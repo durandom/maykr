@@ -217,35 +217,54 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
         })
     }
 
-    /// Takes the word of a session's program that it is ending. A session
-    /// that has work and did not report has crashed: its summons are
-    /// finished and the fact is put down, as the beat would do once the
-    /// mux says the session is gone. A session with nothing in work (it
-    /// fetched no brief, or it reported) leaves nothing to record: `None`.
+    /// Takes the word of a session's program that it is ending. `summon`
+    /// is the one the session was started under: the name the mux knows
+    /// it by.
+    ///
+    /// A session that has work and did not report has crashed: its summons
+    /// are finished and the fact is put down, as the beat would do once
+    /// the mux says the session is gone. A session with nothing in work
+    /// (it fetched no brief, or it reported) leaves nothing to record:
+    /// `None`.
+    ///
+    /// Either way the mux is told to stop the session. A program that says
+    /// it is ending may take a moment to be gone, and a seat whose mux
+    /// still says "running" would be pointed to its next summon instead of
+    /// being started for it.
     pub fn ended(
         &mut self,
+        seat: &SeatAddress,
         session: &SessionId,
+        summon: &SummonId,
         now: Timestamp,
     ) -> Result<Option<Reported>, EngineError> {
         let mut state = self.ledger.load()?;
-        let Some(seat) = seat_of(&state, session) else {
+        let crashed = seat_of(&state, session).is_some();
+        let home = if crashed { self.home(seat)? } else { None };
+        if crashed {
+            self.end_session(
+                &mut state,
+                seat,
+                None,
+                SessionEnd::Crashed,
+                home.clone(),
+                now,
+            );
+            self.ledger.save(&state)?;
+        }
+        // A mux that cannot be reached now is asked again by the beat.
+        if let Some(role) = self.role(seat) {
+            let arena = role.arena.clone();
+            let _ = self.mux.stop(&arena, summon);
+        }
+        if !crashed {
             return Ok(None);
-        };
-        let home = self.home(&seat)?;
-        self.end_session(
-            &mut state,
-            &seat,
-            None,
-            SessionEnd::Crashed,
-            home.clone(),
-            now,
-        );
-        self.ledger.save(&state)?;
+        }
         // Should the fact not get onto the bead now, it is in the ledger
         // and the next tick sees to it.
         let _ = self.settle(&mut state);
         Ok(Some(Reported {
-            seat,
+            seat: seat.clone(),
             recorded_on: home,
         }))
     }

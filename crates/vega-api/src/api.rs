@@ -559,7 +559,7 @@ fn in_project<P: Projects, T: Tokens>(
         }
         Verb::Ended { .. } => {
             let grant = seat()?;
-            let crashed = engine.ended(&grant.session, now)?;
+            let crashed = engine.ended(&grant.seat, &grant.session, &grant.summon, now)?;
             Ok(Reply::Ended {
                 seat: grant.seat.clone(),
                 end: crashed.as_ref().map(|_| EndName::Crashed),

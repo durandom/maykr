@@ -545,6 +545,7 @@ fn a_session_that_says_it_ended_without_a_report_is_recorded_as_a_crash_at_once(
     let seat = sentinel(&w.one);
     let session = w.sentinel_at_work(&w.one);
     brief(&w, &session);
+    let first = w.running(&seat).unwrap();
     assert_eq!(crashes(&w), 0);
 
     assert_eq!(ended(&w, &session), Some(vega_core::EndName::Crashed));
@@ -561,10 +562,18 @@ fn a_session_that_says_it_ended_without_a_report_is_recorded_as_a_crash_at_once(
     let token = session.token.clone().unwrap();
     assert_eq!(w.tokens.lookup(&token), Ok(Lookup::Dead));
     assert_eq!(w.refused(&session, Verb::MayWork {}), ErrorCode::DeadToken);
-    // The beat that finds the process gone records no second crash.
-    w.exit(&seat);
+    // The mux was told to stop it: a program that says it is ending is
+    // not waited for.
+    assert_eq!(w.running(&seat), None);
+    assert_eq!(w.projects.mux().stopped(), [(triton(), first.clone())]);
+    // The beat finds the seat without a session and records no second
+    // crash. Under the default rules it starts the seat again: a new
+    // session, not a pointer into the one that is gone.
     w.beat(t(10));
+    w.beat(t(11));
     assert_eq!(crashes(&w), 1);
+    let again = w.running(&seat).expect("a new session");
+    assert_ne!(again, first);
 }
 
 #[test]
@@ -590,11 +599,14 @@ fn a_session_that_ended_before_its_brief_has_nothing_to_crash_and_loses_its_toke
     let w = world();
     let session = w.sentinel_at_work(&w.one);
 
+    let seat = sentinel(&w.one);
     assert_eq!(ended(&w, &session), None);
 
     assert_eq!(crashes(&w), 0);
     let token = session.token.clone().unwrap();
     assert_eq!(w.tokens.lookup(&token), Ok(Lookup::Dead));
+    // Its program is stopped all the same.
+    assert_eq!(w.running(&seat), None);
 }
 
 #[test]
