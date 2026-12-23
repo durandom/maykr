@@ -283,9 +283,8 @@ No human types into a session in any of them.
       pass the work store. Step 6 or 7 must keep the file where no agent branch reaches it.
       Closed in step 6: a planner could not set a dependency between beads it proposes
       before the go (Scenario 1, step 6: "T2 depends on T1").
-      Open: a preview of a hold on a busy Mission goes stale when a bead is added or claimed
-      below it before the apply. The HUD must preview and apply again; the brake has no
-      shortcut.
+      Closed in step 6: a preview of a hold on a busy Mission went stale when a bead was
+      added or claimed below it before the apply.
       Open: a hold cleared from a Mission wakes no owner below it. R6 sees one bead and
       nothing lists the owned beads to wake; step 6.
       Open: the guard does not stop a claim on a bead without a go, nor a write by a session
@@ -315,6 +314,10 @@ No human types into a session in any of them.
       no go. One bead with a go in effect and one without stay refused, below one topmost
       bead too, and so do two beads below different topmost beads. The daemon is under the
       same rule as an agent.
+      Decided: applying a hold is never refused as stale. It needs its token (so a preview
+      was made), the Slayer and a bead that exists; it takes effect on whatever lies below
+      the bead at that moment. Applied again it writes nothing. Go, clear go and clear hold
+      keep the check.
 - [ ] 7. **API and CLI.** Transport, session tokens, proof of the Slayer's identity, the
       `vega` verbs for agents and for the Slayer, AXI output.
       Exit: every write in step 6's scenarios can be made through the CLI; no token is never

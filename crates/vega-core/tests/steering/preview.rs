@@ -322,6 +322,128 @@ fn a_token_stays_good_when_something_else_changes() {
     assert_eq!(effective(&w.store, &w.one).go, go_from(&w.mission));
 }
 
+/// Everything that makes a preview of go stale, at once: a bead joins, the
+/// content changes, steering changes and a bead gets an owner.
+fn a_busy_mission(w: &mut super::World) -> vega_core::BeadId {
+    let uac = agent("uac@vega");
+    let joined = add_as(
+        &mut w.store,
+        &uac,
+        BeadKind::Task,
+        "Added meanwhile",
+        Some(&w.mission),
+    );
+    let update = BeadUpdate::new().description("Rewritten meanwhile.");
+    w.store.update(&uac, &w.two, update, t(2)).unwrap();
+    steer(&mut w.store, Action::Go, &w.one);
+    let seat = parsed("sentinel@vega/one");
+    w.store
+        .claim(&Actor::Daemon, &w.one, &seat, t(600), t(2))
+        .unwrap();
+    joined
+}
+
+#[test]
+fn a_hold_is_never_stale_and_takes_what_is_below_it_when_it_is_applied() {
+    let mut w = world();
+    let steering = Steering::default();
+    let preview = steering
+        .preview(&w.store, Action::Hold, &w.mission)
+        .unwrap();
+    let joined = a_busy_mission(&mut w);
+    // The same happenings do make another preview: only the check is waived.
+    let now = steering
+        .preview(&w.store, Action::Hold, &w.mission)
+        .unwrap();
+    assert_ne!(now.token, preview.token);
+
+    let before = all_changes(&w.store).len();
+    assert_eq!(
+        steering.apply(&mut w.store, &preview.token, &Actor::Slayer, t(9)),
+        Ok(())
+    );
+
+    let written = &all_changes(&w.store)[before..];
+    assert_eq!(written.len(), 1);
+    assert_eq!(written[0].bead, w.mission);
+    assert_eq!(written[0].actor, Actor::Slayer);
+    assert_eq!(
+        written[0].what,
+        ChangeKind::LabelAdded {
+            label: STEER_HOLD.to_owned()
+        }
+    );
+    // The bead the preview never showed is held like the others.
+    for bead in [&w.mission, &w.one, &w.two, &joined] {
+        assert_eq!(effective(&w.store, bead).hold, Some(w.mission.clone()));
+    }
+}
+
+#[test]
+fn a_hold_applied_again_writes_nothing_more() {
+    let mut w = world();
+    let steering = Steering::default();
+    let preview = steering
+        .preview(&w.store, Action::Hold, &w.mission)
+        .unwrap();
+    for second in [1, 2] {
+        assert_eq!(
+            steering.apply(&mut w.store, &preview.token, &Actor::Slayer, t(second)),
+            Ok(())
+        );
+    }
+    let holds = all_changes(&w.store)
+        .iter()
+        .filter(|c| c.what.name() == ChangeName::LabelAdded)
+        .count();
+    assert_eq!(holds, 1);
+}
+
+#[test]
+fn a_hold_needs_the_bead_to_exist() {
+    let w = world();
+    let steering = Steering::default();
+    let preview = steering
+        .preview(&w.store, Action::Hold, &w.outside)
+        .unwrap();
+    // A store that does not hold the bead: one with fewer beads.
+    let mut other = vega_testkit::FakeBeadStore::new();
+    add(&mut other, BeadKind::Task, "Another bead", None);
+    assert_eq!(
+        steering.apply(&mut other, &preview.token, &Actor::Slayer, t(1)),
+        Err(SteeringError::Store(BeadError::NotFound {
+            id: w.outside.clone()
+        }))
+    );
+    assert_eq!(all_changes(&other).len(), 1, "nothing is written");
+}
+
+#[test]
+fn only_a_hold_is_spared_the_check_go_and_both_clears_go_stale() {
+    for action in [Action::Go, Action::ClearGo, Action::ClearHold] {
+        let mut w = world();
+        // Something to clear.
+        steer(&mut w.store, Action::Go, &w.mission);
+        steer(&mut w.store, Action::Hold, &w.mission);
+        let steering = Steering::default();
+        let preview = steering.preview(&w.store, action, &w.mission).unwrap();
+        add_as(
+            &mut w.store,
+            &agent("uac@vega"),
+            BeadKind::Task,
+            "Added meanwhile",
+            Some(&w.mission),
+        );
+        let before = all_changes(&w.store);
+        assert_eq!(
+            steering.apply(&mut w.store, &preview.token, &Actor::Slayer, t(9)),
+            Err(SteeringError::Stale),
+            "{action}"
+        );
+        assert_eq!(all_changes(&w.store), before, "{action}");
+    }
+}
+
 #[test]
 fn a_token_is_good_once() {
     let mut w = world();

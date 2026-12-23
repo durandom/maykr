@@ -80,7 +80,8 @@ pub enum SteeringError {
     #[error("only the Slayer steers; {actor} may not")]
     NotSlayer { actor: Actor },
 
-    /// The token names a preview that would look different now.
+    /// The token names a preview that would look different now. A hold is
+    /// never refused for this.
     #[error("the preview is stale: what it showed has changed; preview again")]
     Stale,
 
@@ -101,8 +102,11 @@ impl Steering {
 
     /// Does what a preview showed, as the Slayer.
     ///
-    /// Refused for every other actor, and refused when the preview would
-    /// look different now. A refusal writes nothing.
+    /// Refused for every other actor. A go and both clears are refused when
+    /// the preview would look different now. A hold is not: the brake is
+    /// never stale. It needs only its bead to exist and takes effect on
+    /// whatever lies below the bead when it is applied, shown or not. A
+    /// refusal writes nothing.
     pub fn apply(
         &self,
         store: &mut dyn BeadStore,
@@ -116,7 +120,7 @@ impl Steering {
             });
         }
         let (preview, writes) = self.plan(store, token.action, &token.bead)?;
-        if preview.token != *token {
+        if token.action != Action::Hold && preview.token != *token {
             return Err(SteeringError::Stale);
         }
         let Writes {
