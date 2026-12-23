@@ -2,6 +2,7 @@
 resolver = "3"
 members = [
     "crates/adapters/forge-git",
+    "crates/adapters/gate-local",
     "crates/adapters/git-lab",
     "crates/adapters/mux-rex",
     "crates/vega-api",

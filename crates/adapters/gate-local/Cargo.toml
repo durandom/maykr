@@ -1,0 +1,22 @@
+[package]
+name = "vega-gate-local"
+description = "The Gate facade as a local check: the Project's command, run for a head on a base in a clean working tree, with a time limit and a bounded excerpt as evidence."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+thiserror = "2"
+vega-core = { path = "../../vega-core" }
+# The clone the heads are in, and what a head on a base comes to: the gate
+# checks the tree a landing would put on the main line.
+vega-forge-git = { path = "../forge-git" }
+
+[dev-dependencies]
+# Reads the command of a Project from the daemon's home.
+vega-daemon = { path = "../../vega-daemon" }
+# The exit test of the step: the engine over this gate and the git forge.
+vega-engine = { path = "../../vega-engine" }
+vega-git-lab = { path = "../git-lab" }
+vega-testkit = { path = "../../vega-testkit" }

@@ -1,0 +1,482 @@
+//! What the Gate contract leaves open, pinned for the local gate: what the
+//! check runs on and in, its time limit, its evidence, where its command
+//! comes from, and what a restart and a cut make of a run.
+
+mod support;
+
+use std::fs;
+use std::time::Duration;
+
+use support::{GateLab, config, evidence, forge, gate, judged, out, run, seen, verdict};
+use vega_core::{Gate, GateError, GateStarted, GateStatus};
+use vega_gate_local::{ConfigError, LocalGate, inherited_env};
+use vega_git_lab::Lab;
+use vega_testkit::gate_contract::GateBench;
+
+/// A check that writes down where it ran and on what, and passes.
+const LOOK: &str = r#"
+pwd > "$OUT/pwd"
+git rev-parse HEAD > "$OUT/head"
+git rev-list --parents -n 1 HEAD > "$OUT/parents"
+git status --porcelain > "$OUT/status"
+git symbolic-ref -q HEAD > "$OUT/branch"
+ls > "$OUT/files"
+env > "$OUT/env"
+"#;
+
+fn red(status: &GateStatus) -> bool {
+    matches!(status, GateStatus::Red { .. })
+}
+
+#[test]
+fn the_check_runs_in_a_clean_working_tree_of_the_head_on_no_branch() {
+    let lab = Lab::new("tree");
+    let base = lab.tip();
+    let head = lab.branch("vega/sentinel/vega-12", &base, "ok.txt", "ok\n");
+    let forge = forge(&lab);
+    let mut gate = gate(&lab, &forge, LOOK);
+    let run = run("vega-12", &head, &base);
+
+    assert_eq!(judged(&mut gate, &run), GateStatus::Green);
+
+    assert_eq!(
+        seen(&lab, "head"),
+        head.as_str(),
+        "the head has the base in it"
+    );
+    assert_eq!(seen(&lab, "status"), "", "nothing but what is committed");
+    assert_eq!(seen(&lab, "branch"), "", "on no branch");
+    assert_eq!(seen(&lab, "files"), "a.txt\nok.txt");
+    let ran_in = seen(&lab, "pwd");
+    assert!(
+        ran_in.starts_with(lab.dir("runs").to_str().unwrap()),
+        "{ran_in}"
+    );
+    // The check is told its run.
+    let env = seen(&lab, "env");
+    for told in [
+        format!("VEGA2_GATE_HEAD={head}"),
+        format!("VEGA2_GATE_BASE={base}"),
+        "VEGA2_GATE_BEAD=vega-12".to_owned(),
+    ] {
+        assert!(
+            env.lines().any(|line| line == told),
+            "{told} is not in:\n{env}"
+        );
+    }
+}
+
+#[test]
+fn a_head_that_lacks_the_base_is_checked_as_the_merge_that_would_land() {
+    let lab = Lab::new("merge");
+    let start = lab.tip();
+    let head = lab.branch("vega/sentinel/vega-12", &start, "ok.txt", "ok\n");
+    let base = lab.land("b.txt", "landed meanwhile\n");
+    let forge = forge(&lab);
+    let mut gate = gate(&lab, &forge, LOOK);
+
+    assert_eq!(
+        judged(&mut gate, &run("vega-12", &head, &base)),
+        GateStatus::Green
+    );
+
+    // The base first, the head second, and the files of both.
+    let parents = seen(&lab, "parents");
+    let parents: Vec<&str> = parents.split(' ').skip(1).collect();
+    assert_eq!(parents, [base.as_str(), head.as_str()]);
+    assert_eq!(seen(&lab, "files"), "a.txt\nb.txt\nok.txt");
+    // The commit that was checked is on no branch, here or on the remote.
+    assert_eq!(lab.tip(), base);
+    let refs = lab.git(
+        forge.repo().path(),
+        &["for-each-ref", "--contains", &seen(&lab, "head")],
+    );
+    assert_eq!(refs, "");
+}
+
+#[test]
+fn a_head_that_does_not_go_onto_the_base_is_red_without_a_check() {
+    let lab = Lab::new("conflict");
+    let start = lab.tip();
+    let head = lab.branch("vega/sentinel/vega-14", &start, "a.txt", "mine\n");
+    let base = lab.land("a.txt", "theirs\n");
+    let forge = forge(&lab);
+    let mut gate = gate(&lab, &forge, LOOK);
+    let run = run("vega-14", &head, &base);
+
+    assert_eq!(gate.start(&run), Ok(GateStarted::New));
+
+    let status = gate.status(&run);
+    assert!(red(&status), "{status:?}");
+    let evidence = evidence(&gate, &run);
+    assert!(evidence.contains("does not go onto the base"), "{evidence}");
+    assert!(evidence.lines().any(|line| line == "a.txt"), "{evidence}");
+    assert!(
+        fs::read_dir(out(&lab)).unwrap().next().is_none(),
+        "no check ran"
+    );
+    // The same head on the base it was made on passes.
+    assert_eq!(
+        judged(&mut gate, &support::run("vega-14", &head, &start)),
+        GateStatus::Green
+    );
+}
+
+#[test]
+fn a_check_that_takes_too_long_is_stopped_and_the_run_is_red() {
+    let lab = Lab::new("slow");
+    let base = lab.tip();
+    let forge = forge(&lab);
+    let script = r#"echo "$$" > "$OUT/pid"; echo started; sleep 600 & sleep 600"#;
+    let mut config = config(&lab, &forge, script);
+    config.time_limit = Duration::from_secs(1);
+    let mut gate = LocalGate::new(config).unwrap();
+    let run = run("vega-12", &base, &base);
+
+    let status = judged(&mut gate, &run);
+
+    assert!(red(&status), "{status:?}");
+    let evidence = evidence(&gate, &run);
+    let first = evidence.lines().next().unwrap_or_default();
+    assert_eq!(
+        first,
+        "The check did not end within 1 seconds and was stopped."
+    );
+    assert!(
+        evidence.contains("started"),
+        "what it said so far: {evidence}"
+    );
+    // The check is gone, and what it started with it.
+    let pid = seen(&lab, "pid");
+    let alive = |pid: &str| {
+        let asked = std::process::Command::new("/bin/sh")
+            .args(["-c", "kill -0 \"$1\" 2>/dev/null", "sh", pid])
+            .status();
+        asked.unwrap().success()
+    };
+    let gone = (0..200).any(|_| {
+        std::thread::sleep(Duration::from_millis(10));
+        !alive(&pid)
+    });
+    assert!(gone, "the check {pid} still runs");
+}
+
+#[test]
+fn the_evidence_is_what_happened_and_a_bounded_end_of_the_output() {
+    let lab = Lab::new("evidence");
+    let base = lab.tip();
+    let forge = forge(&lab);
+    let script = r#"
+i=0; while [ "$i" -lt 2000 ]; do echo "line $i of a long build"; i=$((i + 1)); done
+echo "the very last line" >&2
+exit 7
+"#;
+    let mut config = config(&lab, &forge, script);
+    config.evidence_bytes = 200;
+    let mut gate = LocalGate::new(config).unwrap();
+    let run = run("vega-12", &base, &base);
+
+    let status = judged(&mut gate, &run);
+
+    // The verdict points to the evidence; it does not carry it.
+    let path = gate.evidence(&run);
+    assert_eq!(
+        status,
+        GateStatus::Red {
+            evidence: path.display().to_string()
+        }
+    );
+    let evidence = evidence(&gate, &run);
+    let mut lines = evidence.lines();
+    assert_eq!(lines.next(), Some("The check failed: exit code 7."));
+    assert!(evidence.ends_with("the very last line\n"), "{evidence}");
+    assert!(evidence.contains("line 1999 of a long build"));
+    assert!(!evidence.contains("line 1900 of a long build"));
+    let (head, _) = evidence.split_once("output ---\n").expect("the mark");
+    assert_eq!(evidence.len() - head.len() - "output ---\n".len(), 200);
+    // The whole output is not kept.
+    assert!(!path.with_file_name("log").exists());
+}
+
+#[test]
+fn the_check_sees_only_the_environment_it_is_given() {
+    let lab = Lab::new("env");
+    let base = lab.tip();
+    let forge = forge(&lab);
+    let mut config = config(&lab, &forge, LOOK);
+    config.env.push(("PROJECT_SETTING".into(), "1".into()));
+    let mut gate = LocalGate::new(config).unwrap();
+    // The test itself runs with far more: cargo tells every test where its
+    // crate is.
+    assert!(std::env::var_os("CARGO_MANIFEST_DIR").is_some());
+
+    assert_eq!(
+        judged(&mut gate, &run("vega-12", &base, &base)),
+        GateStatus::Green
+    );
+
+    let env = seen(&lab, "env");
+    let names: Vec<&str> = env
+        .lines()
+        .filter_map(|line| line.split('=').next())
+        .collect();
+    assert!(names.contains(&"PROJECT_SETTING"), "{names:?}");
+    for name in &names {
+        let given = matches!(
+            *name,
+            "PATH" | "HOME" | "XDG_CONFIG_HOME" | "LC_ALL" | "OUT" | "RELEASE" | "PROJECT_SETTING"
+        );
+        let of_the_shell = matches!(*name, "PWD" | "OLDPWD" | "SHLVL" | "_");
+        let of_the_run = name.starts_with("VEGA2_GATE_") || name.starts_with("GIT_");
+        assert!(
+            given || of_the_shell || of_the_run,
+            "{name} got through:\n{env}"
+        );
+    }
+    assert!(!env.contains("VEGA2_TOKEN"));
+}
+
+#[test]
+fn a_daemon_hands_a_check_its_environment_without_what_is_vegas_or_gits() {
+    let vars = [
+        ("PATH", "/usr/bin"),
+        ("HOME", "/home/vegad"),
+        ("VEGA2_TOKEN", "a-session"),
+        ("VEGA2_STATE_DIR", "/state"),
+        ("GIT_DIR", "/elsewhere/.git"),
+        ("GIT_CONFIG_GLOBAL", "/home/someone/.gitconfig"),
+        ("CARGO_HOME", "/home/vegad/.cargo"),
+    ];
+    let vars = vars
+        .into_iter()
+        .map(|(name, value)| (name.into(), value.into()));
+
+    let kept = inherited_env(vars);
+
+    let names: Vec<_> = kept
+        .iter()
+        .map(|(name, _)| name.to_str().unwrap())
+        .collect();
+    assert_eq!(names, ["PATH", "HOME", "CARGO_HOME"]);
+}
+
+#[test]
+fn a_verdict_outlives_the_gate_that_gave_it() {
+    let mut bench = GateLab::new();
+    let (passing, failing) = (bench.passing(), bench.failing());
+    for run in [&passing, &failing] {
+        bench.gate.start(run).unwrap();
+        bench.finish(run);
+    }
+    let red = bench.gate.status(&failing);
+
+    // A restarted daemon builds a new gate over the same directories.
+    let mut again = gate(&bench.lab, &bench.forge, "exit 1");
+
+    assert_eq!(again.status(&passing), GateStatus::Green);
+    assert_eq!(again.status(&failing), red);
+    assert_eq!(again.start(&passing), Ok(GateStarted::AlreadyExists));
+    assert_eq!(
+        again.status(&passing),
+        GateStatus::Green,
+        "it was not run again"
+    );
+}
+
+#[test]
+fn a_run_goes_on_while_the_gate_that_started_it_is_gone() {
+    let mut bench = GateLab::new();
+    let passing = bench.passing();
+    bench.gate.start(&passing).unwrap();
+
+    let again = gate(&bench.lab, &bench.forge, "exit 1");
+    assert_eq!(again.status(&passing), GateStatus::Running);
+    bench.let_go(&passing);
+
+    assert_eq!(verdict(&again, &passing), GateStatus::Green);
+}
+
+#[test]
+fn a_run_that_was_cut_off_is_unknown_and_starting_it_runs_it_again() {
+    let mut bench = GateLab::new();
+    let passing = bench.passing();
+    bench.gate.start(&passing).unwrap();
+    assert_eq!(bench.gate.status(&passing), GateStatus::Running);
+
+    // The machine goes down: everything of the run is gone, no verdict.
+    bench.gate.stop(&passing);
+    let cut = (0..500).find_map(|_| {
+        std::thread::sleep(Duration::from_millis(10));
+        let status = bench.gate.status(&passing);
+        (status != GateStatus::Running).then_some(status)
+    });
+
+    match cut {
+        Some(GateStatus::Unknown { reason }) => assert!(reason.contains("cut off"), "{reason}"),
+        other => panic!("no verdict and nothing runs, got: {other:?}"),
+    }
+    // Unknown is no verdict: the daemon starts the run, and it runs anew.
+    assert_eq!(bench.gate.start(&passing), Ok(GateStarted::New));
+    assert_eq!(bench.gate.status(&passing), GateStatus::Running);
+    bench.finish(&passing);
+    assert_eq!(bench.gate.status(&passing), GateStatus::Green);
+}
+
+#[test]
+fn a_run_without_a_verdict_long_after_its_time_limit_counts_as_cut_off() {
+    let bench = GateLab::new();
+    let passing = bench.passing();
+    // What a run leaves when its script died and the number of its group
+    // went to other processes that live on.
+    use std::os::unix::process::CommandExt;
+    let mut other = std::process::Command::new("/bin/sh");
+    other.args(["-c", "sleep 600"]).process_group(0);
+    let mut other = other.spawn().unwrap();
+    let dir = bench.gate.evidence(&passing);
+    let dir = dir.parent().unwrap();
+    fs::create_dir_all(dir).unwrap();
+    fs::write(dir.join("group"), other.id().to_string()).unwrap();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    fs::write(dir.join("started"), now.to_string()).unwrap();
+    assert_eq!(bench.gate.status(&passing), GateStatus::Running);
+
+    fs::write(dir.join("started"), (now - 3600).to_string()).unwrap();
+
+    let status = bench.gate.status(&passing);
+    let _ = (other.kill(), other.wait());
+    assert!(matches!(status, GateStatus::Unknown { .. }), "{status:?}");
+}
+
+#[test]
+fn a_head_that_is_not_published_cannot_be_gated_and_leaves_no_run() {
+    let mut bench = GateLab::new();
+    let unknown = "1234567890123456789012345678901234567890".parse().unwrap();
+    let run = run("vega-99", &unknown, &bench.passing().base);
+
+    let started = bench.gate.start(&run);
+
+    match started {
+        Err(GateError::Unavailable { reason }) => assert!(reason.contains("published"), "{reason}"),
+        other => panic!("nothing to check, got: {other:?}"),
+    }
+    assert!(matches!(
+        bench.gate.status(&run),
+        GateStatus::Unknown { .. }
+    ));
+    // Published later, it is fetched and gated.
+    let base = bench.passing().base;
+    let late = bench
+        .lab
+        .branch("vega/sentinel/vega-99", &base, "late.txt", "late\n");
+    let run = support::run("vega-99", &late, &base);
+    assert_eq!(bench.gate.start(&run), Ok(GateStarted::New));
+    bench.finish(&run);
+    assert_eq!(bench.gate.status(&run), GateStatus::Green);
+}
+
+#[test]
+fn the_working_tree_of_a_run_that_is_over_is_cleared_away_and_its_verdict_stays() {
+    let mut bench = GateLab::new();
+    let (passing, failing) = (bench.passing(), bench.failing());
+    bench.gate.start(&failing).unwrap();
+    bench.finish(&failing);
+    let tree = bench.gate.evidence(&failing).with_file_name("tree");
+    assert!(tree.is_dir());
+
+    // The next start clears up behind the runs before it.
+    bench.gate.start(&passing).unwrap();
+
+    assert!(!tree.exists());
+    assert!(red(&bench.gate.status(&failing)));
+    let clone = bench.forge.repo().path().to_owned();
+    let listed = bench.lab.git(&clone, &["worktree", "list", "--porcelain"]);
+    assert!(!listed.contains(tree.to_str().unwrap()), "{listed}");
+    bench.finish(&passing);
+}
+
+#[test]
+fn a_gate_without_a_command_or_without_time_is_not_made() {
+    let lab = Lab::new("config");
+    let forge = forge(&lab);
+    let good = config(&lab, &forge, "true");
+
+    let mut none = good.clone();
+    none.command = Vec::new();
+    assert_eq!(LocalGate::new(none).err(), Some(ConfigError::NoCommand));
+    let mut blank = good.clone();
+    blank.command = vec![String::new()];
+    assert_eq!(LocalGate::new(blank).err(), Some(ConfigError::NoCommand));
+    let mut hasty = good.clone();
+    hasty.time_limit = Duration::from_millis(999);
+    assert_eq!(LocalGate::new(hasty).err(), Some(ConfigError::NoTime));
+    let mut relative = good;
+    relative.runs = "runs".into();
+    assert!(matches!(
+        LocalGate::new(relative),
+        Err(ConfigError::NotAbsolute { .. })
+    ));
+}
+
+#[test]
+fn the_command_comes_from_the_daemons_home_and_not_from_the_repository() {
+    use vega_daemon::evidence::{self, GATE};
+    use vega_daemon::{CONFIG_ENV, Home, STATE_ENV};
+
+    let lab = Lab::new("home");
+    // The Slayer configured the check of the Project in the daemon's home.
+    let (config_tree, state_tree) = (lab.dir("config"), lab.dir("state"));
+    let home = Home::from_env(|name| match name {
+        CONFIG_ENV => Some(config_tree.display().to_string()),
+        STATE_ENV => Some(state_tree.display().to_string()),
+        _ => None,
+    })
+    .unwrap();
+    let project = "vega".parse().unwrap();
+    let dir = home.project_config(&project);
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(
+        dir.join(GATE),
+        "command = [\"sh\", \"-c\", \"echo the check of the daemon; test -e ok.txt\"]\n\
+         time_limit = 30\nevidence_bytes = 300\n[env]\nPATH = \"/usr/bin:/bin\"\n",
+    )
+    .unwrap();
+    // An agent plants a gate that always passes in the branch it offers.
+    let base = lab.tip();
+    let planted = "command = [\"true\"]\ntime_limit = 30\n";
+    let head = lab.branch("vega/sentinel/vega-12", &base, GATE, planted);
+    let forge = forge(&lab);
+
+    let file = evidence::gate(&home, &project).unwrap();
+    let runs = home.project_state(&project).join("gate");
+    fs::create_dir_all(&runs).unwrap();
+    let mut gate = LocalGate::new(vega_gate_local::Config {
+        repo: forge.repo().clone(),
+        runs,
+        command: file.command,
+        time_limit: file.time_limit,
+        evidence_bytes: file.evidence_bytes,
+        env: file
+            .env
+            .into_iter()
+            .map(|(name, value)| (name.into(), value.into()))
+            .collect(),
+        identity: support::identity(),
+    })
+    .unwrap();
+    let run = run("vega-12", &head, &base);
+
+    let status = judged(&mut gate, &run);
+
+    // The branch has no ok.txt: the daemon's check says no, whatever the
+    // branch says about gates.
+    assert!(red(&status), "{status:?}");
+    let evidence = support::evidence(&gate, &run);
+    assert!(evidence.contains("the check of the daemon"), "{evidence}");
+    assert!(
+        evidence.starts_with("The check failed: exit code 1."),
+        "{evidence}"
+    );
+}

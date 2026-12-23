@@ -250,6 +250,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "vega-gate-local"
+version = "0.0.0"
+dependencies = [
+ "thiserror",
+ "vega-core",
+ "vega-daemon",
+ "vega-engine",
+ "vega-forge-git",
+ "vega-git-lab",
+ "vega-testkit",
+]
+
+[[package]]
 name = "vega-git-lab"
 version = "0.0.0"
 dependencies = [
