@@ -4,6 +4,7 @@
 //! caller the Slayer or a seat without the token that says so.
 
 mod commands;
+mod credential;
 mod identity;
 mod output;
 mod scenarios;
@@ -23,7 +24,7 @@ use vega_core::{
     Mux, ParseError, ProjectKey, SeatAddress, SummonId, Timestamp,
 };
 use vega_engine::{Config, DEFAULT_MAX_HOPS, RoleConfig, Ticked};
-use vega_testkit::{FakeProjects, FakeProof, FakeTokens, SharedBeadStore};
+use vega_testkit::{FakeForgeTokens, FakeProjects, FakeProof, FakeTokens, SharedBeadStore};
 
 const T0: Timestamp = Timestamp::from_unix_millis(1_798_000_000_000);
 
@@ -88,6 +89,9 @@ struct World {
     projects: FakeProjects,
     tokens: FakeTokens,
     proof: FakeProof,
+    /// The mint of forge tokens on the daemon's host. It allows nothing
+    /// until a test says so.
+    mint: FakeForgeTokens,
     project: ProjectKey,
     /// Seconds after `T0`.
     clock: Cell<u64>,
@@ -112,6 +116,7 @@ fn nobody() -> World {
         projects: FakeProjects::new(config()),
         tokens: FakeTokens::new(),
         proof: FakeProof::new("the Slayer's key"),
+        mint: FakeForgeTokens::new(),
         project: parsed("vega"),
         clock: Cell::new(0),
         slayer: String::new(),
@@ -167,6 +172,7 @@ impl World {
             self.proof.clone(),
             settings,
         )
+        .with_forge_tokens(Box::new(self.mint.clone()))
     }
 
     /// One run of the CLI with an environment: the command line goes
@@ -453,6 +459,7 @@ impl Busy {
             vec!["close", &two],
             vec!["reopen", &two],
             vec!["land", &one],
+            vec!["forge", "credential", "forge.example/slayer/vega"],
             vec!["steering", "explain", &one],
             vec!["rule", "explain", "3"],
             vec!["project", "list"],

@@ -8,8 +8,8 @@ use vega_core::steering::{
 };
 use vega_core::{
     Actor, Bead, BeadError, BeadFilter, BeadId, BeadKind, BeadState, BeadStore, BeadUpdate,
-    ChangeKind, ChangeSeq, InboxKind, Ledger, LedgerState, Mux, NewBead, ProjectKey, SessionState,
-    Timestamp, field,
+    ChangeKind, ChangeSeq, ForgeTokenError, ForgeTokens, InboxKind, Ledger, LedgerState, Mux,
+    NewBead, ProjectKey, Repository, SessionState, Timestamp, field,
 };
 use vega_engine::{BriefError, Config, Engine, EngineError, NoWork, Pumped, Ticked};
 
@@ -57,6 +57,8 @@ pub struct Api<P, T, V> {
     tokens: T,
     proof: V,
     settings: Settings,
+    /// The mint of forge tokens on this host, when it has one.
+    forge_tokens: Option<Box<dyn ForgeTokens>>,
 }
 
 /// Who the daemon found behind a token.
@@ -173,7 +175,16 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
             tokens,
             proof,
             settings,
+            forge_tokens: None,
         }
+    }
+
+    /// The same API with a mint of forge tokens. Without one no session
+    /// gets a token for the forge.
+    #[must_use]
+    pub fn with_forge_tokens(mut self, mint: Box<dyn ForgeTokens>) -> Self {
+        self.forge_tokens = Some(mint);
+        self
     }
 
     /// Answers one request. `credentials` is what the client handed in and
@@ -266,6 +277,10 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
                 projects: self.projects.list()?,
             }),
             Verb::ProjectAdd { project } => self.project_add(project, &caller, now),
+            Verb::ForgeCredential { repository } => {
+                let project = self.project_of(request, &caller)?;
+                self.forge_credential(&project, repository, now)
+            }
             Verb::Inbox {}
                 if request.project.is_none() && matches!(caller, Caller::Slayer { .. }) =>
             {
@@ -309,6 +324,36 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
         let until = later(now, self.settings.slayer_session);
         let token = self.tokens.mint_slayer(until)?;
         Ok(Reply::Session { token, until })
+    }
+
+    /// Mints a forge token for a repository of a Project. Which repository
+    /// a Project may write to is for the mint to say: the caller only
+    /// names what `git` asked it for. Nothing is kept and nothing is
+    /// written; every call mints anew.
+    fn forge_credential(
+        &mut self,
+        project: &ProjectKey,
+        repository: &Repository,
+        now: Timestamp,
+    ) -> Result<Reply, ApiError> {
+        let Some(mint) = &mut self.forge_tokens else {
+            let message = "this daemon mints no forge tokens";
+            return refuse(ErrorCode::Unavailable, message);
+        };
+        match mint.mint(project, repository, now) {
+            Ok(token) => Ok(Reply::ForgeCredential {
+                repository: repository.clone(),
+                username: token.username,
+                secret: token.secret,
+                expires: token.expires,
+            }),
+            Err(error @ ForgeTokenError::NotAllowed { .. }) => {
+                refuse(ErrorCode::NoCredential, error.to_string())
+            }
+            Err(error @ ForgeTokenError::Unavailable { .. }) => {
+                refuse(ErrorCode::Unavailable, error.to_string())
+            }
+        }
     }
 
     fn home(&mut self, caller: &Caller) -> Result<Reply, ApiError> {
@@ -839,6 +884,7 @@ fn in_project<P: Projects, T: Tokens>(
         | Verb::Logout {}
         | Verb::Home {}
         | Verb::ProjectAdd { .. }
+        | Verb::ForgeCredential { .. }
         | Verb::ProjectList {} => {
             let message = format!("{} is not about one project", verb.name());
             refuse(ErrorCode::BadRequest, message)

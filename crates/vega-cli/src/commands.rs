@@ -551,6 +551,19 @@ pub static COMMANDS: &[Command] = &[
         build: |p| Ok(Verb::Land { bead: p.typed(0)? }),
     },
     Command {
+        path: &["forge", "credential"],
+        who: For::Agent,
+        does: "Check that the daemon hands this session a forge token for a repository; git itself asks through `vega git-credential`",
+        args: &[("repository", true)],
+        flags: &[],
+        examples: &["vega forge credential forge.example/owner/name"],
+        build: |p| {
+            Ok(Verb::ForgeCredential {
+                repository: p.typed(0)?,
+            })
+        },
+    },
+    Command {
         path: &["steering", "explain"],
         who: For::Both,
         does: "Say why a bead would or would not run: go, hold, what it waits for, its owner",
