@@ -7,7 +7,7 @@ use thiserror::Error;
 use vega_core::{
     Actor, BeadError, BeadFilter, BeadId, BeadKind, BeadState, BeadStore, BeadUpdate, ChangeKind,
     Fact, FactIntent, Forge, Gate, Ledger, LedgerError, LedgerState, Mux, Report, SeatAddress,
-    SessionEnd, SessionId, Timestamp, WaitingOn,
+    SessionEnd, SessionId, SummonId, Timestamp, WaitingOn,
 };
 
 use crate::brief::hold;
@@ -28,6 +28,17 @@ pub struct Reported {
     /// owns it, else the tracker bead of the Project. `None` when the
     /// Project has no tracker bead: then no fact is recorded.
     pub recorded_on: Option<BeadId>,
+}
+
+/// What stands against a session ending its turn.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Stop {
+    /// The summons of its seat that were carried out and whose brief
+    /// nobody fetched: the one it was started under, or ones it was
+    /// pointed to since. Oldest first.
+    pub waiting: Vec<SummonId>,
+    /// The session has work it did not report on.
+    pub report_due: bool,
 }
 
 /// Why a session may not work. No work without a claim.
@@ -181,6 +192,62 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
             }
         }
         Ok(())
+    }
+
+    /// What stands against the session of a seat ending its turn: the
+    /// question a harness asks at each turn boundary. This is how a summon
+    /// reaches a session that runs. It writes nothing.
+    pub fn may_stop(&self, seat: &SeatAddress, session: &SessionId) -> Result<Stop, EngineError> {
+        let state = self.ledger.load()?;
+        let of_seat = || state.intents.iter().filter(|(id, _)| id.seat() == seat);
+        let mut waiting: Vec<_> = of_seat()
+            .filter(|(_, intent)| {
+                intent.fired_at.is_some() && intent.receipt.is_none() && intent.refused.is_none()
+            })
+            .map(|(id, intent)| (intent.intended_at, id.clone()))
+            .collect();
+        waiting.sort();
+        let report_due = of_seat().any(|(_, intent)| {
+            let receipt = intent.receipt.as_ref();
+            receipt.is_some_and(|receipt| receipt.session == *session)
+        });
+        Ok(Stop {
+            waiting: waiting.into_iter().map(|(_, id)| id).collect(),
+            report_due,
+        })
+    }
+
+    /// Takes the word of a session's program that it is ending. A session
+    /// that has work and did not report has crashed: its summons are
+    /// finished and the fact is put down, as the beat would do once the
+    /// mux says the session is gone. A session with nothing in work (it
+    /// fetched no brief, or it reported) leaves nothing to record: `None`.
+    pub fn ended(
+        &mut self,
+        session: &SessionId,
+        now: Timestamp,
+    ) -> Result<Option<Reported>, EngineError> {
+        let mut state = self.ledger.load()?;
+        let Some(seat) = seat_of(&state, session) else {
+            return Ok(None);
+        };
+        let home = self.home(&seat)?;
+        self.end_session(
+            &mut state,
+            &seat,
+            None,
+            SessionEnd::Crashed,
+            home.clone(),
+            now,
+        );
+        self.ledger.save(&state)?;
+        // Should the fact not get onto the bead now, it is in the ledger
+        // and the next tick sees to it.
+        let _ = self.settle(&mut state);
+        Ok(Some(Reported {
+            seat,
+            recorded_on: home,
+        }))
     }
 
     /// The tracker bead of the Project: the first bead of that kind.

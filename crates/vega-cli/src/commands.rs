@@ -6,6 +6,7 @@
 use std::collections::BTreeMap;
 
 use vega_api::Verb;
+use vega_core::harness::Mode;
 use vega_core::steering::Action;
 use vega_core::{ChangeSeq, ClaimNumber, InboxKind, Report, WaitingOn};
 
@@ -69,6 +70,13 @@ fn preview(action: Action, parsed: &Parsed) -> Result<Verb, String> {
     Ok(Verb::Preview { action, bead })
 }
 
+const MODE: Flag = Flag::value(
+    "mode",
+    "mode",
+    "How the session is driven: `cli` (default, nobody types) or `interactive`",
+);
+const HOW: Flag = Flag::value("how", "word", "How it ended, in the harness's own word");
+
 const CLAIM: Flag = Flag::value("claim", "n", "The claim number the brief gave (required)");
 
 /// Every command, in the order the help lists them.
@@ -98,6 +106,35 @@ pub static COMMANDS: &[Command] = &[
         flags: &[],
         examples: &["vega may-work"],
         build: |_| Ok(Verb::MayWork {}),
+    },
+    Command {
+        path: &["may-stop"],
+        who: For::Agent,
+        does: "Ask whether the session may end its turn; exit 1 while a brief waits or the report is due",
+        args: &[],
+        flags: &[MODE],
+        examples: &["vega may-stop", "vega may-stop --mode interactive"],
+        build: |p| {
+            let mode = match p.opt("mode") {
+                Some(text) => text
+                    .parse()
+                    .map_err(|_| format!("--mode is `cli` or `interactive`, not `{text}`"))?,
+                None => Mode::Cli,
+            };
+            Ok(Verb::MayStop { mode })
+        },
+    },
+    Command {
+        path: &["ended"],
+        who: For::Agent,
+        does: "Tell the daemon that the program of the session is ending; without a report that is a crash",
+        args: &[],
+        flags: &[HOW],
+        examples: &["vega ended --how exit"],
+        build: |p| {
+            let how = p.opt("how").unwrap_or("unknown").to_owned();
+            Ok(Verb::Ended { how })
+        },
     },
     Command {
         path: &["renew"],

@@ -51,7 +51,8 @@ fn every_response_comes_through_the_wire_as_it_was_given() {
     // What ends a session comes last.
     verbs.sort_by_key(|verb| match verb.name() {
         "report" => 1,
-        "logout" => 2,
+        "ended" => 2,
+        "logout" => 3,
         _ => 0,
     });
     for who in [&nobody, &session, &slayer] {
@@ -74,6 +75,7 @@ fn every_response_comes_through_the_wire_as_it_was_given() {
         "home",
         "brief",
         "work",
+        "stop",
         "posted",
         "mail",
         "inbox",

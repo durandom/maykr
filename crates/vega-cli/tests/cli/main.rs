@@ -418,6 +418,8 @@ impl Busy {
         let lines: Vec<Vec<&str>> = vec![
             vec!["brief"],
             vec!["may-work"],
+            vec!["may-stop"],
+            vec!["ended", "--how", "other"],
             vec!["renew", "--claim", "1"],
             vec!["release", "--claim", "1"],
             vec!["report", "done", "--head", &head],

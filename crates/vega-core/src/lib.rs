@@ -16,6 +16,7 @@ pub mod env;
 mod error;
 mod forge;
 mod gate;
+pub mod harness;
 mod id;
 mod ledger;
 mod mux;
@@ -39,6 +40,7 @@ pub use change::{
 pub use error::ParseError;
 pub use forge::{Forge, ForgeError};
 pub use gate::{Gate, GateError, GateRun, GateStarted, GateStatus};
+pub use harness::{Harness, HarnessError};
 pub use id::{ArenaName, BeadId, CommitId, ProjectKey, RoleName, RuleId, SessionId};
 pub use ledger::{
     FactIntent, Intent, Ledger, LedgerError, LedgerState, ReactionIntent, Receipt, Refused, Stall,

@@ -7,6 +7,7 @@
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
+use vega_core::harness::Mode;
 use vega_core::steering::Action;
 use vega_core::{
     BeadId, BeadKind, BeadState, ChangeSeq, ClaimNumber, InboxKind, ProjectKey, Report,
@@ -52,6 +53,11 @@ pub enum Who {
     Slayer,
 }
 
+/// The mode of a session nobody drives.
+const fn unattended() -> Mode {
+    Mode::Cli
+}
+
 /// Everything the API can be asked.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
@@ -83,6 +89,18 @@ pub enum Verb {
     },
     /// Whether the session may go on working: the check before a tool call.
     MayWork {},
+    /// Whether the session may end its turn: the check at a turn boundary.
+    /// It may not while a summon of its seat waits for its brief, nor,
+    /// when nobody drives it, while it owes its report.
+    MayStop {
+        #[serde(default = "unattended")]
+        mode: Mode,
+    },
+    /// The program of the session is ending, and how, in the harness's own
+    /// word. Without a report before it, that is a crash.
+    Ended {
+        how: String,
+    },
     /// Moves the lease of the bead of the seat on. The claim number is the
     /// fence against an old owner.
     Renew {
@@ -269,6 +287,8 @@ impl Verb {
         "brief",
         "report",
         "may_work",
+        "may_stop",
+        "ended",
         "renew",
         "release",
         "post",
@@ -313,6 +333,8 @@ impl Verb {
             Self::Brief { .. } => "brief",
             Self::Report { .. } => "report",
             Self::MayWork {} => "may_work",
+            Self::MayStop { .. } => "may_stop",
+            Self::Ended { .. } => "ended",
             Self::Renew { .. } => "renew",
             Self::Release { .. } => "release",
             Self::Post { .. } => "post",
@@ -355,6 +377,8 @@ impl Verb {
             Self::Brief { .. }
             | Self::Report { .. }
             | Self::MayWork {}
+            | Self::MayStop { .. }
+            | Self::Ended { .. }
             | Self::Renew { .. }
             | Self::Release { .. }
             | Self::Ack { .. }

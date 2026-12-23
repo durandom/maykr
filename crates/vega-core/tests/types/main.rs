@@ -4,6 +4,7 @@
 mod actor;
 mod bead;
 mod change;
+mod harness;
 mod ids;
 mod launch;
 mod reaction;

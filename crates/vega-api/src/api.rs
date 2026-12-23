@@ -2,14 +2,15 @@
 
 use std::time::Duration;
 
+use vega_core::harness::Mode;
 use vega_core::rule::RuleSet;
 use vega_core::steering::{
     Guarded, PreviewToken, SteeringError, is_reserved_label, is_reserved_metadata,
 };
 use vega_core::{
     Actor, Bead, BeadError, BeadFilter, BeadId, BeadKind, BeadState, BeadStore, BeadUpdate,
-    ChangeKind, ChangeSeq, InboxKind, Ledger, LedgerState, Mux, NewBead, ProjectKey, SessionState,
-    Timestamp, field,
+    ChangeKind, ChangeSeq, EndName, InboxKind, Ledger, LedgerState, Mux, NewBead, ProjectKey,
+    SessionState, Timestamp, field,
 };
 use vega_engine::{BriefError, Config, Engine, EngineError, NoWork, Pumped, Ticked};
 
@@ -282,8 +283,11 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
                 let mut shop = open(&self.projects, &mut self.tokens, &project)?;
                 let reply = in_project(&mut shop, verb, &caller, now)?;
                 drop(shop);
-                // The session ends with its report: its token is dead.
-                if let (Verb::Report { .. }, Caller::Seat { token, .. }) = (verb, &caller) {
+                // The session ends with its report, or with the word of
+                // its program that it is over: its token is dead.
+                if let (Verb::Report { .. } | Verb::Ended { .. }, Caller::Seat { token, .. }) =
+                    (verb, &caller)
+                {
                     self.tokens.kill(token)?;
                 }
                 Ok(reply)
@@ -541,6 +545,25 @@ fn in_project<P: Projects, T: Tokens>(
             Ok(Reply::Work {
                 allowed: why.is_none(),
                 why: why.map(ApiError::from),
+            })
+        }
+        Verb::MayStop { mode } => {
+            let grant = seat()?;
+            let stop = engine.may_stop(&grant.seat, &grant.session)?;
+            let owed = stop.report_due && *mode == Mode::Cli;
+            Ok(Reply::Stop {
+                allowed: stop.waiting.is_empty() && !owed,
+                waiting: stop.waiting,
+                report_due: stop.report_due,
+            })
+        }
+        Verb::Ended { .. } => {
+            let grant = seat()?;
+            let crashed = engine.ended(&grant.session, now)?;
+            Ok(Reply::Ended {
+                seat: grant.seat.clone(),
+                end: crashed.as_ref().map(|_| EndName::Crashed),
+                recorded_on: crashed.and_then(|crashed| crashed.recorded_on),
             })
         }
         Verb::Renew { claim } => {

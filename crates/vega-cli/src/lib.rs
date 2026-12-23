@@ -301,7 +301,7 @@ pub fn run(args: &[String], env: &Env, transport: &mut dyn Transport) -> Output 
     };
 
     let code = match &reply {
-        Reply::Work { allowed: false, .. } => ERROR,
+        Reply::Work { allowed: false, .. } | Reply::Stop { allowed: false, .. } => ERROR,
         _ => OK,
     };
     let stdout = if json {
