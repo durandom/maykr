@@ -26,11 +26,12 @@ pub use bead_store::{
     Bead, BeadError, BeadFilter, BeadStore, BeadUpdate, Comment, NewBead, Owner, field,
 };
 pub use change::{
-    Change, ChangeKind, ChangeSeq, ClaimNumber, LandingResult, SessionEnd, Timestamp, Verdict,
+    Change, ChangeKind, ChangeName, ChangeSeq, ClaimNumber, LandingResult, SessionEnd, Timestamp,
+    Verdict,
 };
 pub use error::ParseError;
 pub use id::{ArenaName, BeadId, CommitId, ProjectKey, RoleName, RuleId, SessionId};
-pub use reaction::{InboxKind, Reaction};
+pub use reaction::{InboxKind, Reaction, ReactionName};
 pub use report::{Report, WaitingOn};
 pub use seat::SeatAddress;
 pub use summon::SummonId;

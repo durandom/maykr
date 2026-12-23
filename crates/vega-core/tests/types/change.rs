@@ -1,6 +1,6 @@
 use vega_core::{
-    Actor, BeadKind, Change, ChangeKind, ChangeSeq, ClaimNumber, LandingResult, Report, SessionEnd,
-    Timestamp, Verdict, WaitingOn,
+    Actor, BeadKind, Change, ChangeKind, ChangeName, ChangeSeq, ClaimNumber, LandingResult,
+    ParseError, Report, SessionEnd, Timestamp, Verdict, WaitingOn,
 };
 
 use crate::{BASE, HEAD, json_rejected, json_round_trip, parsed};
@@ -210,6 +210,36 @@ fn the_json_names_of_the_change_kinds_are_fixed() {
             "lease_expired",
             "timer_fired",
         ]
+    );
+}
+
+#[test]
+fn the_name_of_a_change_kind_is_its_json_name() {
+    for what in every_change_kind() {
+        let json = serde_json::to_value(&what).unwrap();
+        assert_eq!(what.name().as_str(), json["type"].as_str().unwrap());
+    }
+}
+
+#[test]
+fn every_change_name_belongs_to_a_kind_of_change() {
+    let mut names: Vec<ChangeName> = every_change_kind().iter().map(ChangeKind::name).collect();
+    names.dedup();
+    assert_eq!(names, ChangeName::ALL);
+}
+
+#[test]
+fn a_change_name_round_trips() {
+    for name in ChangeName::ALL {
+        assert_eq!(crate::text_round_trip::<ChangeName>(name.as_str()), *name);
+        assert_eq!(json_round_trip(name), format!("\"{name}\""));
+    }
+    assert_eq!(
+        "go_applied".parse::<ChangeName>(),
+        Err(ParseError::Unknown {
+            what: "change name",
+            input: "go_applied".to_owned()
+        })
     );
 }
 

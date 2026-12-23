@@ -110,6 +110,9 @@ macro_rules! text_enum {
         }
 
         impl $name {
+            /// Every value, in the order they are declared.
+            pub const ALL: &'static [Self] = &[ $( Self::$variant ),+ ];
+
             /// The text form.
             pub const fn as_str(self) -> &'static str {
                 match self {

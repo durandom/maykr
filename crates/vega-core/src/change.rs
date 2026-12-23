@@ -118,6 +118,57 @@ pub enum ChangeKind {
     TimerFired,
 }
 
+text_enum!(
+    /// A kind of change without what it carries: the word a Rule names the
+    /// change by. It is the `type` of the kind's JSON form.
+    ChangeName, "change name" {
+        Created => "created",
+        FieldSet => "field_set",
+        LabelAdded => "label_added",
+        LabelRemoved => "label_removed",
+        DependencyAdded => "dependency_added",
+        DependencyRemoved => "dependency_removed",
+        CommentAdded => "comment_added",
+        Assigned => "assigned",
+        Claimed => "claimed",
+        Renewed => "renewed",
+        Released => "released",
+        Closed => "closed",
+        Reopened => "reopened",
+        SessionEnded => "session_ended",
+        GateVerdict => "gate_verdict",
+        LandingResult => "landing_result",
+        LeaseExpired => "lease_expired",
+        TimerFired => "timer_fired",
+    }
+);
+
+impl ChangeKind {
+    /// The kind without what it carries.
+    pub const fn name(&self) -> ChangeName {
+        match self {
+            Self::Created { .. } => ChangeName::Created,
+            Self::FieldSet { .. } => ChangeName::FieldSet,
+            Self::LabelAdded { .. } => ChangeName::LabelAdded,
+            Self::LabelRemoved { .. } => ChangeName::LabelRemoved,
+            Self::DependencyAdded { .. } => ChangeName::DependencyAdded,
+            Self::DependencyRemoved { .. } => ChangeName::DependencyRemoved,
+            Self::CommentAdded { .. } => ChangeName::CommentAdded,
+            Self::Assigned { .. } => ChangeName::Assigned,
+            Self::Claimed { .. } => ChangeName::Claimed,
+            Self::Renewed { .. } => ChangeName::Renewed,
+            Self::Released => ChangeName::Released,
+            Self::Closed => ChangeName::Closed,
+            Self::Reopened => ChangeName::Reopened,
+            Self::SessionEnded { .. } => ChangeName::SessionEnded,
+            Self::GateVerdict { .. } => ChangeName::GateVerdict,
+            Self::LandingResult { .. } => ChangeName::LandingResult,
+            Self::LeaseExpired => ChangeName::LeaseExpired,
+            Self::TimerFired => ChangeName::TimerFired,
+        }
+    }
+}
+
 /// How a session ended.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]

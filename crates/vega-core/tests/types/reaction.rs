@@ -1,42 +1,70 @@
-use vega_core::{InboxKind, ParseError, Reaction};
+use vega_core::{InboxKind, ParseError, Reaction, ReactionName};
 
 use crate::{HEAD, json_rejected, json_round_trip, parsed, text_round_trip};
 
-#[test]
-fn every_reaction_round_trips_as_json() {
-    assert_eq!(
-        json_round_trip(&Reaction::Summon {
+/// One value per reaction of the fixed set.
+fn every_reaction() -> Vec<Reaction> {
+    vec![
+        Reaction::Summon {
             seat: parsed("uac@vega"),
             reason: "the Slayer said go on vega-12".to_owned(),
-        }),
-        r#"{"type":"summon","seat":"uac@vega","reason":"the Slayer said go on vega-12"}"#
-    );
-    assert_eq!(
-        json_round_trip(&Reaction::RunGate {
+        },
+        Reaction::RunGate {
             bead: parsed("vega-12"),
             head: parsed(HEAD),
-        }),
-        format!(r#"{{"type":"run_gate","bead":"vega-12","head":"{HEAD}"}}"#)
-    );
-    assert_eq!(
-        json_round_trip(&Reaction::Land {
+        },
+        Reaction::Land {
             bead: parsed("vega-12"),
             head: parsed(HEAD),
-        }),
-        format!(r#"{{"type":"land","bead":"vega-12","head":"{HEAD}"}}"#)
-    );
-    assert_eq!(
-        json_round_trip(&Reaction::StopSession {
+        },
+        Reaction::StopSession {
             bead: parsed("vega-12"),
-        }),
-        r#"{"type":"stop_session","bead":"vega-12"}"#
-    );
-    assert_eq!(
-        json_round_trip(&Reaction::NotifySlayer {
+        },
+        Reaction::NotifySlayer {
             bead: parsed("vega-12"),
             kind: InboxKind::Decision,
-        }),
-        r#"{"type":"notify_slayer","bead":"vega-12","kind":"decision"}"#
+        },
+    ]
+}
+
+#[test]
+fn every_reaction_round_trips_as_json() {
+    let json: Vec<String> = every_reaction().iter().map(json_round_trip).collect();
+    assert_eq!(
+        json,
+        [
+            r#"{"type":"summon","seat":"uac@vega","reason":"the Slayer said go on vega-12"}"#
+                .to_owned(),
+            format!(r#"{{"type":"run_gate","bead":"vega-12","head":"{HEAD}"}}"#),
+            format!(r#"{{"type":"land","bead":"vega-12","head":"{HEAD}"}}"#),
+            r#"{"type":"stop_session","bead":"vega-12"}"#.to_owned(),
+            r#"{"type":"notify_slayer","bead":"vega-12","kind":"decision"}"#.to_owned(),
+        ]
+    );
+}
+
+#[test]
+fn the_name_of_a_reaction_is_its_json_name() {
+    let names: Vec<ReactionName> = every_reaction().iter().map(Reaction::name).collect();
+    assert_eq!(names, ReactionName::ALL);
+    for reaction in every_reaction() {
+        let json = serde_json::to_value(&reaction).unwrap();
+        assert_eq!(reaction.name().as_str(), json["type"].as_str().unwrap());
+    }
+}
+
+#[test]
+fn a_reaction_name_round_trips() {
+    for name in ReactionName::ALL {
+        assert_eq!(text_round_trip::<ReactionName>(name.as_str()), *name);
+        assert_eq!(json_round_trip(name), format!("\"{name}\""));
+    }
+    assert_eq!(
+        "close".parse::<ReactionName>(),
+        Err(ParseError::Unknown {
+            what: "reaction name",
+            input: "close".to_owned()
+        })
     );
 }
 
