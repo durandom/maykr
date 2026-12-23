@@ -95,7 +95,7 @@ Doom names for actors and places, Beads words for work, plain words for mechanis
 | **Project** | One identity, one work store, one Briefing, one accountable UAC. The daemon creates a Project's work store itself when the Project is added. | add (creates the work store), identify, list, config | normalized git remote |
 | **Mission** | A goal with an end: a feature, an epic or a milestone. Not a new kind of record: one bead and everything below it. | (a view over beads) | a root bead with children |
 | **Briefing** | The pinned status card of a Project: ELI5, TLDR, evidence, next decision. | get, set, age | a field on the tracker bead |
-| **Bead** | A unit of work with a kind, state, dependencies, labels, metadata and a log. Beads terms are kept. Kinds: idea, epic, task, bug, decision, tracker. | create, show, list, update, comment, label, dep, ready (work kinds only), assign, claim, renew, release, close, watch (numbered changes with actor, before, after) | `bd` on a central SQL server |
+| **Bead** | A unit of work with a kind, state, dependencies, labels, metadata and a log. Beads terms are kept. Kinds: idea, epic, task, bug, decision, tracker. | create, show, list, update, comment, label, dep, ready (work kinds only), assign, claim, renew, release, close, watch (numbered changes with actor, before, after) | `bd` with its embedded engine, in the daemon's home |
 | **Steering** | The Slayer's will on a bead, as reserved labels and metadata; the answer to a decision. | preview, apply (on a set), clear, effective, explain | labels on beads |
 | **Rule** | Config: "this change, by this kind of actor, on this kind of bead, triggers this reaction for this role", with bounds. Lives where no agent branch can change it. | validate, match(change) → reactions, explain | a file per Project |
 | **Role** | A durable seat: scope, keycards, memory, degree of freedom. Address `<role>@<project>` or, per bead, `<role>@<project>/<bead>`. **UAC** coordinates one Project. **Sentinel** works one bead. | define, brief (compose from bead, mail, last checkpoint), fill, release | role files |
@@ -168,8 +168,8 @@ tasks. They are proposals until the Slayer steers them; then the UAC coordinates
 | Forge identity | Who pushes and lands. | the factory's GitHub App; the Slayer's account for the UAC |
 | Harness account | Whose model subscription pays. | the harness login per Arena user |
 
-- Agents call `vega`; the daemon stamps the actor. Agents never hold the database password;
-  a shim denies direct `bd`.
+- Agents call `vega`; the daemon stamps the actor. Agents cannot reach the work store; it
+  is a directory in the daemon's home, and a shim denies direct `bd`.
 - Coordination runs over branches on the forge remote. A Sentinel pushes its feature branch
   with a short-lived, single-repository token of the factory's GitHub App, sees all other
   branches, and reads the CI result of its own branch or pull request, so it can fix a red
@@ -192,8 +192,10 @@ tasks. They are proposals until the Slayer steers them; then the UAC coordinates
 - Work store: a thin facade; `bd` does ready, claim and dependencies natively.
 - Post between agents runs over beads. No NATS.
 - Mux: `rex` first; no herdr in 2.0.
-- The MVP runs on two Arenas from the start (ganymede and triton) against one central Dolt
-  server, with shims that deny direct `bd` and with worktrees per Sentinel.
+- The MVP runs on two Arenas from the start (ganymede and triton), with shims that deny
+  direct `bd` and with worktrees per Sentinel.
+- ganymede is the headless host that is always on: the daemon lives there. proteus is the
+  Slayer's laptop: the HUD runs there, and it may be asleep or away at any time.
 - proteus becomes a third Arena after the MVP: a macOS Arena with a desktop, a browser and
   estate credentials. So an Arena's capabilities and trust level, not its name, decide which
   Session may run there, and the tool management must work on macOS and Linux alike.
@@ -201,14 +203,20 @@ tasks. They are proposals until the Slayer steers them; then the UAC coordinates
 - Landing is a rule per Project; the UAC is the default trigger.
 - "Project" is the repository-level unit; "Mission" is a goal with an end.
 - A go covers the whole Mission, including beads added below it later.
-- The daemon creates and owns every Project's work store on the central server, with one
-  account of its own. No other host holds a database password.
+- The daemon creates and owns every Project's work store itself, as a directory in its home,
+  with `bd`'s embedded engine: no database server, no port, no password, no administrator.
+  (Decided 2026-12-23 after a test of `bd` 1.4.2; it replaces the central Dolt server.) The
+  price is speed, about half a second per call, one call at a time. If that hurts, a
+  database server on the daemon's host is a change inside the adapter.
+- The work store now lives on one host only. The daemon copies it to a second host on a
+  rhythm and before every upgrade of the work store's tool, and the restore is tested.
+- The work store's tool sends nothing to its makers: usage metrics are switched off.
 - A repository carries no work store files and no vega configuration, and knows nothing of
   the work store. The daemon's home on its host has one directory per Project, in two trees:
   - configuration (rules, roles, limits): only the Slayer changes it, and it is kept under
     version control of its own;
-  - state (the work store adapter's workspace, the ledger): only the daemon writes it, and it
-    can be rebuilt from the central server and the configuration.
+  - state (the work store itself, the ledger): only the daemon writes it. It is the one
+    source of the work and is covered by the backup above.
   The home does not share a path with vega 1.0.
 - The daemon installs and upgrades every tool its adapters drive, on every host where it is
   needed: the harness and the mux's tool in the Arena user's home on each Arena, the work
