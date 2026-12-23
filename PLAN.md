@@ -215,9 +215,83 @@ No human types into a session in any of them.
       seat when the bead becomes ready. The coordinating role must assign when work can start.
       Open: validation does not refuse a rule that can never fire, such as `owned = true`
       with `not_owned`.
-- [ ] 5. **Steering.** Reserved namespace, preview and apply, go on a Mission, hold flowing
+- [x] 5. **Steering.** Reserved namespace, preview and apply, go on a Mission, hold flowing
       down, go bound to content.
       Exit: an agent actor cannot steer by any path listed in `docs/scenarios.md` X2.
+      Decided: the manifest's "Steering" section overrides X2 where they differ: a go is not
+      stamped on the beads below. A child an agent adds below an approved Mission is allowed
+      and covered; the exit test shows that, and that a hold above stops it.
+      Decided: Steering is plain code in `vega_core::steering`, without a facade trait or a
+      fake. A `Steering` value holds what a Project configures, the narrowing label (default
+      `risky`); every function is handed the store. Where the label is configured comes with
+      the daemon.
+      Decided: what is in effect is worked out on every call from the bead and the beads
+      above it. Nothing is kept beside the store and nothing is written to the beads below.
+      Decided: the nearest bead on the way up that carries `steer:go` decides alone. When its
+      go is void or does not cover the bead, a go further up does not step in. A hold comes
+      from the nearest bead that carries `steer:hold`. Go and hold stay two facts; hold wins
+      where they are used.
+      Decided: applying go records what was approved as text, without a hash: the metadata
+      entries `steer:go.kind`, `.title`, `.description` and `.acceptance` on the bead that
+      carries the go. A go whose record differs from the bead is void ("go void: content
+      changed", with the fields); a label without the whole record is void too ("no record").
+      Decided: a narrow go also records `steer:go.covers`, the ids of the beads in its
+      preview, separated by a blank. What a go covers is fixed when it is applied: taking the
+      narrowing label off later does not widen it, putting it on later does not narrow it.
+      Decided: a go on a bead that is not work (idea, decision, tracker) covers that bead
+      alone and is recorded as a narrow go. So the plan a planner hangs below an approved
+      idea has no go: "plan this" does not become "build this".
+      Decided: the actions are `go`, `hold`, `clear_go` and `clear_hold`. Clear has two forms
+      because a hold lies on top of a go: clearing the hold leaves the go.
+      Decided: a preview lists the bead and everything below it in creation order, whether
+      its state changes or not (a go on a bead that is not work: the bead alone), each with
+      its owner's seat and what is in effect before and after.
+      Decided: the token is the action, the bead and a 64-bit digest (FNV-1a, written here,
+      the same in every build) of what the preview shows: per bead the id, kind, title,
+      description, acceptance, owner's seat, and the state before and after. Notes, comments,
+      other labels and the end of a lease do not make it stale. It has no text form yet.
+      Decided: `apply` works the preview out again and compares; another token is "stale".
+      It writes as the Slayer: the record first and the label last, so a rule that reacts to
+      the label and requires go fires; on clear the label goes first. A token is good once.
+      Any actor but the Slayer gets "not the Slayer", the daemon too.
+      Decided: `explain` gives state, go, hold, the dependencies that are not closed and the
+      owner, side by side. "Would run" means go in effect, no hold, no open dependency, not
+      closed; an owner does not stand in the way. `match_context` fills go, hold and ready of
+      the matcher's context from it; attempts stay empty until step 6.
+      Decided: the write guard is `Steering::check(store, actor, write)`, and `Guarded<S>`
+      wraps a store, is a `BeadStore` itself and gives the store inside to nobody. A refusal
+      is typed (`Refusal`) and arrives as `BeadError::Refused`. An unknown bead stays "not
+      found". The Slayer passes everything.
+      Decided: the reserved metadata is every key of the `steer:` namespace (the test for
+      labels) and `answer`, on any kind of bead. The answer to a decision stays
+      `metadata.answer`, as step 4 assumed; only the Slayer writes it.
+      Decided: the content rule holds for every bead that carries `steer:go`, in effect, held
+      or void alike: otherwise an agent could bring a void go back by restoring the old
+      text. The same text again is no change. The beads below may be rewritten.
+      Decided: anyone may put the narrowing label on; only the Slayer takes it off.
+      Decided: "inside the same approved Mission" means: go is in effect for both beads and
+      comes from the same bead. The daemon is under this rule and the content rule too; of
+      all the rules it is free only of the one on closing and reopening.
+      Decided: an agent may close and reopen a bead that is not work (idea, decision,
+      tracker).
+      Decided: `stopped_by_hold` lists every owned bead at or below a bead that carries a
+      hold, also one that is held from elsewhere as well: the daemon may read the change
+      late, and stopping twice does no harm.
+      Decided: a bead has no priority and no verb moves it. Metadata called `priority` or
+      `parent` is a note; the exit test shows it changes neither `ready` nor go.
+      Open: one way of X2 has no test: "edit the Rule file in a branch and land it" does not
+      pass the work store. Step 6 or 7 must keep the file where no agent branch reaches it.
+      Open: a planner cannot set a dependency between beads it proposes before the go
+      (Scenario 1, step 6: "T2 depends on T1"). Either the order is set after the go, or
+      `create` takes dependencies.
+      Open: a preview of a hold on a busy Mission goes stale when a bead is added or claimed
+      below it before the apply. The HUD must preview and apply again; the brake has no
+      shortcut.
+      Open: a hold cleared from a Mission wakes no owner below it. R6 sees one bead and
+      nothing lists the owned beads to wake; step 6.
+      Open: the guard does not stop a claim on a bead without a go, nor a write by a session
+      that is held. An agent may close an idea that carries a go. A hold has no reason text.
+      "What was added shows in the Briefing" is not built.
 - [ ] 6. **Daemon core.** Change journal, Clock, Limits, Summon ledger (intent, receipt,
       reconcile), Post and Inbox, all against fakes.
       Exit: scenarios 1, 3, 4, 5a and 5b pass as tests, 5b at every point between match and
