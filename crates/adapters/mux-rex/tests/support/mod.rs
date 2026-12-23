@@ -1,12 +1,18 @@
-//! Throwaway rex servers for the tests, and the bench of the Mux contract
-//! on them.
+//! rex servers for the tests, and the bench of the Mux contract on them.
 //!
-//! A server here is private to the test process: its own socket, state
-//! directory, home and empty config, all in a new temporary directory. No
-//! test names a server through the environment or leaves the server to
-//! `rex` to find, so the server of the account that runs the tests is never
-//! asked, let alone changed. A private server ends with the test process,
-//! however that ends, and takes its directory with it.
+//! A test acts only on a server it names by address (`Reached`): no test
+//! names a server through the environment or leaves it to `rex` to find
+//! one, so the server of the account that runs the tests is never asked,
+//! let alone changed.
+//!
+//! A `PrivateServer` belongs to the test process alone: its own socket,
+//! state directory, home and empty config, all in a new temporary
+//! directory. It ends with the test process, however that ends, and takes
+//! its directory with it.
+//!
+//! On a server that is not private (the second host of `two_hosts`), a
+//! bench starts sessions only in a namespace of its own and clears away
+//! only what lies in it.
 
 #![allow(dead_code)]
 
@@ -48,91 +54,21 @@ pub fn next() -> u32 {
     NEXT.fetch_add(1, Ordering::Relaxed)
 }
 
-/// A rex server of this test process alone.
-pub struct PrivateServer {
-    dir: PathBuf,
+/// A rex server a test acts on past the mux, always named by its address.
+#[derive(Debug, Clone)]
+pub struct Reached {
     server: Server,
-    /// The shell that started the server and ends it when its standard
-    /// input closes: when this is dropped, or when the test process is gone.
-    keeper: Child,
-    alive: Option<ChildStdin>,
+    address: String,
 }
 
-/// Starts the server, waits until this process is gone, then ends the
-/// server and removes its directory. `$1` is the directory, `$2` the
-/// address to listen on; what follows goes to the server.
-const KEEPER: &str = r#"
-dir=$1; listen=$2; shift 2
-rex server run --listen "$listen" --state-dir "$dir/state" --restore=false \
-    --config "$dir/init.lua" "$@" >"$dir/server.log" 2>&1 &
-server=$!
-cat >/dev/null
-kill "$server" 2>/dev/null
-wait "$server" 2>/dev/null
-rm -rf "$dir"
-"#;
-
-impl PrivateServer {
-    /// Starts a server in a new directory under the system's temporary
-    /// directory. `name` becomes part of the directory's name; `options`
-    /// go to `rex server run`.
-    pub fn start(name: &str, options: &[&str]) -> Self {
-        let dir =
-            std::env::temp_dir().join(format!("vega-mux-{}-{}-{name}", std::process::id(), next()));
-        for sub in ["home", "state"] {
-            std::fs::create_dir_all(dir.join(sub)).expect("a directory for the server");
-        }
-        std::fs::write(dir.join("init.lua"), "").expect("an empty config");
-        let server = Server::socket(dir.join("s.sock")).expect("an absolute socket path");
-        let listen = server.address().expect("a socket has an address");
-
-        let mut keeper = Command::new("sh");
-        keeper
-            .args(["-c", KEEPER, "keeper"])
-            .arg(&dir)
-            .arg(&listen)
-            .args(options)
-            .env_clear()
-            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-            .env("HOME", dir.join("home"))
-            .env("REX_AUTOSTART", "0")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        let mut keeper = keeper.spawn().expect("sh");
-        let alive = keeper.stdin.take();
-        let started = Self {
-            dir,
-            server,
-            keeper,
-            alive,
-        };
-        started.wait_until_ready();
-        started
-    }
-
-    fn wait_until_ready(&self) {
-        let asked = Instant::now();
-        loop {
-            let status = self.tool(&["server", "status", "--json"], None);
-            if status.status.success() {
-                return;
-            }
-            if asked.elapsed() > Duration::from_secs(20) {
-                let log = std::fs::read_to_string(self.dir.join("server.log")).unwrap_or_default();
-                panic!(
-                    "the private rex server did not come up (is rex installed? set {SWITCH}=skip \
-                     to leave these tests out): {}\n{log}",
-                    String::from_utf8_lossy(&status.stderr)
-                );
-            }
-            thread::sleep(Duration::from_millis(20));
-        }
-    }
-
-    /// The directory the server lives in.
-    pub fn dir(&self) -> &Path {
-        &self.dir
+impl Reached {
+    /// Panics for the account's own server, which has no address: no test
+    /// may act on that one.
+    pub fn new(server: Server) -> Self {
+        let address = server
+            .address()
+            .expect("a test never acts on the account's own server");
+        Self { server, address }
     }
 
     /// Where the server is, for a mux.
@@ -140,18 +76,11 @@ impl PrivateServer {
         self.server.clone()
     }
 
-    /// Where no server is: a socket next to this server's that nobody
-    /// listens on.
-    pub fn no_server(&self) -> Server {
-        Server::socket(self.dir.join("nobody.sock")).expect("an absolute socket path")
-    }
-
     /// Runs `rex` against this server, and only this one.
     pub fn tool(&self, args: &[&str], stdin: Option<&str>) -> Output {
-        let address = self.server.address().expect("a socket has an address");
         let mut command = rex();
         command
-            .args(["-S", &address, "--autostart=false", "--timeout", "5s"])
+            .args(["-S", &self.address, "--autostart=false", "--timeout", "10s"])
             .args(args)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -215,9 +144,113 @@ impl PrivateServer {
         self.script(&script, &serde_json::json!({ "prefix": prefix }));
     }
 
-    /// Destroys every session whose label starts with `prefix`.
+    /// Destroys every session whose label starts with `prefix`, and no
+    /// other.
     pub fn destroy(&self, prefix: &str) {
+        assert!(!prefix.is_empty(), "an empty prefix is every session");
         self.script(DESTROY, &serde_json::json!({ "prefix": prefix }));
+    }
+}
+
+/// A rex server of this test process alone.
+pub struct PrivateServer {
+    dir: PathBuf,
+    reached: Reached,
+    /// The shell that started the server and ends it when its standard
+    /// input closes: when this is dropped, or when the test process is gone.
+    keeper: Child,
+    alive: Option<ChildStdin>,
+}
+
+/// Starts the server, waits until this process is gone, then ends the
+/// server and removes its directory. `$1` is the directory, `$2` the
+/// address to listen on; what follows goes to the server.
+const KEEPER: &str = r#"
+dir=$1; listen=$2; shift 2
+rex server run --listen "$listen" --state-dir "$dir/state" --restore=false \
+    --config "$dir/init.lua" "$@" >"$dir/server.log" 2>&1 &
+server=$!
+cat >/dev/null
+kill "$server" 2>/dev/null
+wait "$server" 2>/dev/null
+rm -rf "$dir"
+"#;
+
+impl PrivateServer {
+    /// Starts a server in a new directory under the system's temporary
+    /// directory. `name` becomes part of the directory's name; `options`
+    /// go to `rex server run`.
+    pub fn start(name: &str, options: &[&str]) -> Self {
+        let dir =
+            std::env::temp_dir().join(format!("vega-mux-{}-{}-{name}", std::process::id(), next()));
+        for sub in ["home", "state"] {
+            std::fs::create_dir_all(dir.join(sub)).expect("a directory for the server");
+        }
+        std::fs::write(dir.join("init.lua"), "").expect("an empty config");
+        let server = Server::socket(dir.join("s.sock")).expect("an absolute socket path");
+        let listen = server.address().expect("a socket has an address");
+
+        let mut keeper = Command::new("sh");
+        keeper
+            .args(["-c", KEEPER, "keeper"])
+            .arg(&dir)
+            .arg(&listen)
+            .args(options)
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+            .env("HOME", dir.join("home"))
+            .env("REX_AUTOSTART", "0")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        let mut keeper = keeper.spawn().expect("sh");
+        let alive = keeper.stdin.take();
+        let started = Self {
+            dir,
+            reached: Reached::new(server),
+            keeper,
+            alive,
+        };
+        started.wait_until_ready();
+        started
+    }
+
+    fn wait_until_ready(&self) {
+        let asked = Instant::now();
+        loop {
+            let status = self.tool(&["server", "status", "--json"], None);
+            if status.status.success() {
+                return;
+            }
+            if asked.elapsed() > Duration::from_secs(20) {
+                let log = std::fs::read_to_string(self.dir.join("server.log")).unwrap_or_default();
+                panic!(
+                    "the private rex server did not come up (is rex installed? set {SWITCH}=skip \
+                     to leave these tests out): {}\n{log}",
+                    String::from_utf8_lossy(&status.stderr)
+                );
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// The directory the server lives in.
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    /// Where no server is: a socket next to this server's that nobody
+    /// listens on.
+    pub fn no_server(&self) -> Server {
+        Server::socket(self.dir.join("nobody.sock")).expect("an absolute socket path")
+    }
+}
+
+impl std::ops::Deref for PrivateServer {
+    type Target = Reached;
+
+    fn deref(&self) -> &Reached {
+        &self.reached
     }
 }
 
@@ -288,9 +321,12 @@ pub fn arena(name: &str) -> ArenaName {
     name.parse().expect("an arena name")
 }
 
-/// A namespace no other bench has, in this process or another.
+/// A namespace no other bench has, in this process or, as good as surely,
+/// in another one that uses the same server.
 pub fn new_namespace() -> String {
-    format!("t{}-{}", std::process::id(), next())
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    let salt = now.map_or(0, |since| since.subsec_micros());
+    format!("t{}-{salt}-{}", std::process::id(), next())
 }
 
 /// Waits until `done` holds; panics with `what` when it does not within
@@ -307,47 +343,19 @@ pub fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
 }
 
 /// The bench of the Mux contract on rex servers. `ganymede` and `triton`
-/// are two servers that can be reached, `nereid` is a socket nobody listens
-/// on. Every bench has a namespace of its own, so it starts without
-/// sessions on servers it shares, and clears away only its own.
-pub struct Bench<'a> {
+/// are two servers that can be reached, `nereid` is one that cannot. Every
+/// bench has a namespace of its own, so it starts without sessions on
+/// servers it shares, and clears away only its own.
+pub struct Bench {
     pub mux: RexMux,
     pub namespace: String,
-    /// The servers behind `ganymede` and `triton`, with what ends a session
-    /// by itself there and what destroys this bench's sessions.
-    arenas: [(ArenaName, Box<dyn Arena + 'a>); 2],
+    arenas: [(ArenaName, Reached); 2],
 }
 
-/// What the bench does in an Arena past the mux.
-pub trait Arena {
-    fn server(&self) -> Server;
-    fn end_input(&self, prefix: &str);
-    fn destroy(&self, prefix: &str);
-}
-
-impl Arena for &PrivateServer {
-    fn server(&self) -> Server {
-        PrivateServer::server(self)
-    }
-
-    fn end_input(&self, prefix: &str) {
-        PrivateServer::end_input(self, prefix);
-    }
-
-    fn destroy(&self, prefix: &str) {
-        PrivateServer::destroy(self, prefix);
-    }
-}
-
-impl<'a> Bench<'a> {
+impl Bench {
     /// A bench whose sessions run `command` on the two servers; `gone` is
     /// where no server is.
-    pub fn new(
-        command: &[&str],
-        ganymede: impl Arena + 'a,
-        triton: impl Arena + 'a,
-        gone: Server,
-    ) -> Self {
+    pub fn new(command: &[&str], ganymede: &Reached, triton: &Reached, gone: Server) -> Self {
         let namespace = new_namespace();
         let mux = RexMux::new(command)
             .expect("a command")
@@ -360,10 +368,16 @@ impl<'a> Bench<'a> {
             mux,
             namespace,
             arenas: [
-                (arena("ganymede"), Box::new(ganymede)),
-                (arena("triton"), Box::new(triton)),
+                (arena("ganymede"), ganymede.clone()),
+                (arena("triton"), triton.clone()),
             ],
         }
+    }
+
+    /// The same bench, letting rex wait this long for a server.
+    pub fn with_patience(mut self, patience: Duration) -> Self {
+        self.mux = self.mux.clone().with_patience(patience);
+        self
     }
 
     /// What the label of every session of this bench under `id` starts
@@ -372,13 +386,13 @@ impl<'a> Bench<'a> {
         format!("{}/{id} ", self.namespace)
     }
 
-    fn at(&self, arena: &ArenaName) -> &dyn Arena {
+    fn at(&self, arena: &ArenaName) -> &Reached {
         let found = self.arenas.iter().find(|(name, _)| name == arena);
-        &*found.expect("an arena of the bench").1
+        &found.expect("an arena of the bench").1
     }
 }
 
-impl MuxBench for Bench<'_> {
+impl MuxBench for Bench {
     fn mux(&mut self) -> &mut dyn Mux {
         &mut self.mux
     }
@@ -403,12 +417,12 @@ impl MuxBench for Bench<'_> {
     }
 }
 
-impl Drop for Bench<'_> {
+impl Drop for Bench {
     fn drop(&mut self) {
         // Only what lies in this bench's namespace.
         let prefix = format!("{}/", self.namespace);
-        for (_, arena) in &self.arenas {
-            arena.destroy(&prefix);
+        for (_, server) in &self.arenas {
+            server.destroy(&prefix);
         }
     }
 }

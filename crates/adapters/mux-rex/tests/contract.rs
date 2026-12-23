@@ -29,7 +29,7 @@ fn servers() -> &'static (PrivateServer, PrivateServer) {
 }
 
 /// A bench whose sessions run `command`.
-fn bench(command: &[&str]) -> Bench<'static> {
+fn bench(command: &[&str]) -> Bench {
     let (ganymede, triton) = servers();
     Bench::new(command, ganymede, triton, ganymede.no_server())
 }
