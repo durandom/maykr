@@ -250,7 +250,8 @@ pub trait BeadStore {
     fn ready(&self) -> Result<Vec<Bead>, BeadError>;
 
     /// Changes the fields named in `update`. Records one `FieldSet` per field
-    /// that got another value.
+    /// that got another value: title, description, acceptance, then the
+    /// metadata entries in the order of their keys.
     fn update(
         &mut self,
         actor: &Actor,

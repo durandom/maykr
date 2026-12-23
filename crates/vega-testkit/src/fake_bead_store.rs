@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use vega_core::{
     Actor, Bead, BeadError, BeadFilter, BeadId, BeadState, BeadStore, BeadUpdate, Change,
-    ChangeKind, ChangeSeq, ClaimNumber, NewBead, SeatAddress, Timestamp,
+    ChangeKind, ChangeSeq, ClaimNumber, Comment, NewBead, SeatAddress, Timestamp, field,
 };
 
 /// A work store in memory. It passes the contract in `bead_contract` and holds
@@ -21,10 +21,11 @@ impl FakeBeadStore {
         Self::default()
     }
 
-    fn find(&self, id: &BeadId) -> Result<&Bead, BeadError> {
+    /// Where the bead lies in `beads`.
+    fn index(&self, id: &BeadId) -> Result<usize, BeadError> {
         self.beads
             .iter()
-            .find(|bead| &bead.id == id)
+            .position(|bead| &bead.id == id)
             .ok_or_else(|| BeadError::NotFound { id: id.clone() })
     }
 
@@ -41,6 +42,22 @@ impl FakeBeadStore {
     }
 }
 
+/// Whether a bead meets every condition of a filter.
+fn meets(bead: &Bead, filter: &BeadFilter) -> bool {
+    let BeadFilter {
+        kind,
+        label,
+        parent,
+        state: _,
+        assigned: _,
+    } = filter;
+    kind.is_none_or(|kind| bead.kind == kind)
+        && label.as_ref().is_none_or(|l| bead.labels.contains(l))
+        && parent
+            .as_ref()
+            .is_none_or(|p| bead.parent.as_ref() == Some(p))
+}
+
 fn not_built<T>() -> Result<T, BeadError> {
     Err(BeadError::Unavailable {
         reason: "not built yet".to_owned(),
@@ -50,7 +67,7 @@ fn not_built<T>() -> Result<T, BeadError> {
 impl BeadStore for FakeBeadStore {
     fn create(&mut self, actor: &Actor, new: NewBead, at: Timestamp) -> Result<BeadId, BeadError> {
         if let Some(parent) = &new.parent {
-            self.find(parent)?;
+            self.index(parent)?;
         }
         let id: BeadId = format!("bead-{}", self.beads.len() + 1)
             .parse()
@@ -75,17 +92,11 @@ impl BeadStore for FakeBeadStore {
     }
 
     fn show(&self, id: &BeadId) -> Result<Bead, BeadError> {
-        self.find(id).cloned()
+        Ok(self.beads[self.index(id)?].clone())
     }
 
     fn list(&self, filter: &BeadFilter) -> Result<Vec<Bead>, BeadError> {
-        let wanted = |bead: &&Bead| {
-            filter.kind.is_none_or(|kind| bead.kind == kind)
-                && filter
-                    .parent
-                    .as_ref()
-                    .is_none_or(|p| bead.parent.as_ref() == Some(p))
-        };
+        let wanted = |bead: &&Bead| meets(bead, filter);
         Ok(self.beads.iter().filter(wanted).cloned().collect())
     }
 
@@ -95,37 +106,106 @@ impl BeadStore for FakeBeadStore {
 
     fn update(
         &mut self,
-        _: &Actor,
-        _: &BeadId,
-        _: BeadUpdate,
-        _: Timestamp,
+        actor: &Actor,
+        id: &BeadId,
+        update: BeadUpdate,
+        at: Timestamp,
     ) -> Result<(), BeadError> {
-        not_built()
+        let index = self.index(id)?;
+        let bead = &mut self.beads[index];
+        let mut done = Vec::new();
+
+        let plain = [
+            (field::TITLE, &mut bead.title, update.title),
+            (
+                field::DESCRIPTION,
+                &mut bead.description,
+                update.description,
+            ),
+            (field::ACCEPTANCE, &mut bead.acceptance, update.acceptance),
+        ];
+        for (name, held, wanted) in plain {
+            let Some(wanted) = wanted.filter(|wanted| wanted != held) else {
+                continue;
+            };
+            let before = std::mem::replace(held, wanted.clone());
+            done.push(ChangeKind::FieldSet {
+                field: name.to_owned(),
+                before: Some(before),
+                after: Some(wanted),
+            });
+        }
+        for (key, wanted) in update.metadata {
+            let before = bead.metadata.get(&key).cloned();
+            if before == wanted {
+                continue;
+            }
+            match &wanted {
+                Some(value) => bead.metadata.insert(key.clone(), value.clone()),
+                None => bead.metadata.remove(&key),
+            };
+            done.push(ChangeKind::FieldSet {
+                field: field::metadata(&key),
+                before,
+                after: wanted,
+            });
+        }
+
+        for what in done {
+            self.record(id, actor, at, what);
+        }
+        Ok(())
     }
 
     fn comment(
         &mut self,
-        _: &Actor,
-        _: &BeadId,
-        _: Option<&SeatAddress>,
-        _: &str,
-        _: Timestamp,
+        actor: &Actor,
+        id: &BeadId,
+        to: Option<&SeatAddress>,
+        text: &str,
+        at: Timestamp,
     ) -> Result<(), BeadError> {
-        not_built()
+        let index = self.index(id)?;
+        let to = to.cloned();
+        let seq = self.record(id, actor, at, ChangeKind::CommentAdded { to: to.clone() });
+        self.beads[index].comments.push(Comment {
+            seq,
+            author: actor.clone(),
+            at,
+            to,
+            text: text.to_owned(),
+        });
+        Ok(())
     }
 
-    fn add_label(&mut self, _: &Actor, _: &BeadId, _: &str, _: Timestamp) -> Result<(), BeadError> {
-        not_built()
+    fn add_label(
+        &mut self,
+        actor: &Actor,
+        id: &BeadId,
+        label: &str,
+        at: Timestamp,
+    ) -> Result<(), BeadError> {
+        let index = self.index(id)?;
+        if self.beads[index].labels.insert(label.to_owned()) {
+            let label = label.to_owned();
+            self.record(id, actor, at, ChangeKind::LabelAdded { label });
+        }
+        Ok(())
     }
 
     fn remove_label(
         &mut self,
-        _: &Actor,
-        _: &BeadId,
-        _: &str,
-        _: Timestamp,
+        actor: &Actor,
+        id: &BeadId,
+        label: &str,
+        at: Timestamp,
     ) -> Result<(), BeadError> {
-        not_built()
+        let index = self.index(id)?;
+        if self.beads[index].labels.remove(label) {
+            let label = label.to_owned();
+            self.record(id, actor, at, ChangeKind::LabelRemoved { label });
+        }
+        Ok(())
     }
 
     fn add_dependency(

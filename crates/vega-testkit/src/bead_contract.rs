@@ -12,8 +12,8 @@
 //! each time.
 
 use vega_core::{
-    Actor, Bead, BeadError, BeadFilter, BeadId, BeadKind, BeadState, BeadStore, Change, ChangeKind,
-    ChangeSeq, NewBead, SeatAddress, Timestamp,
+    Actor, Bead, BeadError, BeadFilter, BeadId, BeadKind, BeadState, BeadStore, BeadUpdate, Change,
+    ChangeKind, ChangeSeq, Comment, NewBead, SeatAddress, Timestamp, field,
 };
 
 /// Lists the cases once. From the list come `CASES` and the tests that
@@ -52,6 +52,19 @@ cases![
     list_returns_every_bead_in_creation_order,
     list_filters_by_kind,
     list_filters_by_parent,
+    list_filters_by_label,
+    update_changes_the_named_fields_and_records_before_and_after,
+    update_leaves_the_other_fields_alone,
+    update_sets_changes_and_removes_metadata,
+    update_keeps_metadata_apart_from_a_field_of_the_same_name,
+    update_that_changes_nothing_records_nothing,
+    comment_is_appended_to_the_log,
+    comment_to_a_seat_names_the_addressee,
+    add_label_puts_it_on_the_bead_and_records_it,
+    add_label_that_is_already_there_records_nothing,
+    remove_label_takes_it_off_and_records_it,
+    remove_label_that_is_not_there_records_nothing,
+    a_steer_label_is_stored_from_any_actor,
     changes_are_numbered_in_strictly_rising_order,
     changes_since_a_cursor_are_exactly_the_later_ones,
     a_change_carries_its_actor_and_its_time,
@@ -128,6 +141,14 @@ fn cursor(store: &dyn BeadStore) -> ChangeSeq {
 
 fn changes_after(store: &dyn BeadStore, cursor: ChangeSeq) -> Vec<Change> {
     store.changes_since(cursor).expect("changes")
+}
+
+/// What the changes after the cursor did, without who and when.
+fn done_after(store: &dyn BeadStore, cursor: ChangeSeq) -> Vec<ChangeKind> {
+    changes_after(store, cursor)
+        .into_iter()
+        .map(|c| c.what)
+        .collect()
 }
 
 fn ids(beads: &[Bead]) -> Vec<BeadId> {
@@ -278,6 +299,372 @@ fn list_filters_by_parent(store: &mut dyn BeadStore) {
     assert_eq!(listed(store, below(&below_task)), []);
     // A parent nobody knows has no children; that is not an error.
     assert_eq!(listed(store, below(&unknown())), []);
+}
+
+fn list_filters_by_label(store: &mut dyn BeadStore) {
+    let one = task(store, "One");
+    let two = task(store, "Two");
+    let three = task(store, "Three");
+    for id in [&one, &three] {
+        store.add_label(&Actor::Slayer, id, "risky", T0).unwrap();
+    }
+    store.add_label(&Actor::Slayer, &two, "docs", T0).unwrap();
+    store.add_label(&Actor::Slayer, &three, "docs", T0).unwrap();
+
+    let with = |label: &str| BeadFilter {
+        label: Some(label.to_owned()),
+        ..BeadFilter::default()
+    };
+    assert_eq!(listed(store, with("risky")), [one, three.clone()]);
+    assert_eq!(listed(store, with("docs")), [two, three]);
+    assert_eq!(listed(store, with("risk")), []);
+}
+
+// update
+
+fn field_set(field: impl Into<String>, before: Option<&str>, after: Option<&str>) -> ChangeKind {
+    ChangeKind::FieldSet {
+        field: field.into(),
+        before: before.map(str::to_owned),
+        after: after.map(str::to_owned),
+    }
+}
+
+fn update_changes_the_named_fields_and_records_before_and_after(store: &mut dyn BeadStore) {
+    let new = NewBead::new(BeadKind::Task, "Old title").description("Old text");
+    let id = store.create(&Actor::Slayer, new, T0).unwrap();
+    let before = cursor(store);
+
+    let update = BeadUpdate::new()
+        .title("New title")
+        .description("New text")
+        .acceptance("The check is green.");
+    store.update(&agent("pm@vega"), &id, update, t(1)).unwrap();
+
+    let bead = store.show(&id).unwrap();
+    assert_eq!(bead.title, "New title");
+    assert_eq!(bead.description, "New text");
+    assert_eq!(bead.acceptance, "The check is green.");
+
+    // One change per field, in the order title, description, acceptance.
+    let changes = changes_after(store, before);
+    let done: Vec<ChangeKind> = changes.iter().map(|c| c.what.clone()).collect();
+    assert_eq!(
+        done,
+        [
+            field_set(field::TITLE, Some("Old title"), Some("New title")),
+            field_set(field::DESCRIPTION, Some("Old text"), Some("New text")),
+            field_set(field::ACCEPTANCE, Some(""), Some("The check is green.")),
+        ]
+    );
+    for change in &changes {
+        assert_eq!(change.bead, id);
+        assert_eq!(change.actor, agent("pm@vega"));
+        assert_eq!(change.at, t(1));
+    }
+    assert!(changes[0].seq < changes[1].seq && changes[1].seq < changes[2].seq);
+}
+
+fn update_leaves_the_other_fields_alone(store: &mut dyn BeadStore) {
+    let new = NewBead::new(BeadKind::Task, "Title")
+        .description("Text")
+        .acceptance("Done when green.");
+    let id = store.create(&Actor::Slayer, new, T0).unwrap();
+    let other = task(store, "Other");
+    let was = store.show(&id).unwrap();
+    let before = cursor(store);
+
+    let update = BeadUpdate::new().description("Better text");
+    store.update(&Actor::Slayer, &id, update, t(1)).unwrap();
+
+    let expected = Bead {
+        description: "Better text".to_owned(),
+        ..was
+    };
+    assert_eq!(store.show(&id).unwrap(), expected);
+    assert_eq!(store.show(&other).unwrap().description, "");
+    assert_eq!(
+        done_after(store, before),
+        [field_set(
+            field::DESCRIPTION,
+            Some("Text"),
+            Some("Better text")
+        )]
+    );
+}
+
+fn update_sets_changes_and_removes_metadata(store: &mut dyn BeadStore) {
+    let id = task(store, "Task");
+    let head = field::metadata("head");
+
+    let before = cursor(store);
+    let update = BeadUpdate::new().set_metadata("head", "abc");
+    store.update(&Actor::Daemon, &id, update, t(1)).unwrap();
+    assert_eq!(store.show(&id).unwrap().metadata["head"], "abc");
+    assert_eq!(
+        done_after(store, before),
+        [field_set(&head, None, Some("abc"))]
+    );
+
+    let before = cursor(store);
+    let update = BeadUpdate::new().set_metadata("head", "def");
+    store.update(&Actor::Daemon, &id, update, t(2)).unwrap();
+    assert_eq!(store.show(&id).unwrap().metadata["head"], "def");
+    assert_eq!(
+        done_after(store, before),
+        [field_set(&head, Some("abc"), Some("def"))]
+    );
+
+    let before = cursor(store);
+    let update = BeadUpdate::new().remove_metadata("head");
+    store.update(&Actor::Daemon, &id, update, t(3)).unwrap();
+    assert!(store.show(&id).unwrap().metadata.is_empty());
+    assert_eq!(
+        done_after(store, before),
+        [field_set(&head, Some("def"), None)]
+    );
+
+    // Several entries in one call: one change each, in the order of the keys,
+    // after the changes to the plain fields.
+    let before = cursor(store);
+    let update = BeadUpdate::new()
+        .set_metadata("branch", "vega-12")
+        .set_metadata("attempt", "1")
+        .title("Renamed");
+    store.update(&Actor::Daemon, &id, update, t(4)).unwrap();
+    assert_eq!(
+        done_after(store, before),
+        [
+            field_set(field::TITLE, Some("Task"), Some("Renamed")),
+            field_set(field::metadata("attempt"), None, Some("1")),
+            field_set(field::metadata("branch"), None, Some("vega-12")),
+        ]
+    );
+    let bead = store.show(&id).unwrap();
+    assert_eq!(bead.metadata.len(), 2);
+    assert_eq!(bead.metadata["attempt"], "1");
+    assert_eq!(bead.metadata["branch"], "vega-12");
+}
+
+fn update_keeps_metadata_apart_from_a_field_of_the_same_name(store: &mut dyn BeadStore) {
+    let id = task(store, "The title");
+    let before = cursor(store);
+
+    let update = BeadUpdate::new().set_metadata("title", "not the title");
+    store.update(&Actor::Slayer, &id, update, t(1)).unwrap();
+
+    let bead = store.show(&id).unwrap();
+    assert_eq!(bead.title, "The title");
+    assert_eq!(bead.metadata["title"], "not the title");
+    assert_eq!(
+        done_after(store, before),
+        [field_set("metadata.title", None, Some("not the title"))]
+    );
+}
+
+fn update_that_changes_nothing_records_nothing(store: &mut dyn BeadStore) {
+    let new = NewBead::new(BeadKind::Task, "Title").description("Text");
+    let id = store.create(&Actor::Slayer, new, T0).unwrap();
+    let update = BeadUpdate::new().set_metadata("head", "abc");
+    store.update(&Actor::Slayer, &id, update, T0).unwrap();
+    let was = store.show(&id).unwrap();
+    let before = cursor(store);
+
+    let same = BeadUpdate::new()
+        .title("Title")
+        .description("Text")
+        .acceptance("")
+        .set_metadata("head", "abc")
+        .remove_metadata("never-set");
+    store.update(&agent("uac@vega"), &id, same, t(1)).unwrap();
+    store
+        .update(&agent("uac@vega"), &id, BeadUpdate::new(), t(2))
+        .unwrap();
+
+    assert_eq!(changes_after(store, before), []);
+    assert_eq!(store.show(&id).unwrap(), was);
+}
+
+// comment
+
+fn comment_is_appended_to_the_log(store: &mut dyn BeadStore) {
+    let id = task(store, "Task");
+    let before = cursor(store);
+
+    store
+        .comment(&Actor::Slayer, &id, None, "Why this way?", t(1))
+        .unwrap();
+    let uac = agent("uac@vega");
+    store.comment(&uac, &id, None, "Because.", t(2)).unwrap();
+    // The same words again are a new comment, not "nothing changed".
+    store.comment(&uac, &id, None, "Because.", t(3)).unwrap();
+
+    let changes = changes_after(store, before);
+    assert_eq!(changes.len(), 3, "{changes:?}");
+    for change in &changes {
+        assert_eq!(change.bead, id);
+        assert_eq!(change.what, ChangeKind::CommentAdded { to: None });
+    }
+    assert_eq!(changes[0].actor, Actor::Slayer);
+    assert_eq!(changes[1].actor, uac);
+
+    let comment = |n: usize, author: &Actor, text: &str, at| Comment {
+        seq: changes[n].seq,
+        author: author.clone(),
+        at,
+        to: None,
+        text: text.to_owned(),
+    };
+    assert_eq!(
+        store.show(&id).unwrap().comments,
+        [
+            comment(0, &Actor::Slayer, "Why this way?", t(1)),
+            comment(1, &uac, "Because.", t(2)),
+            comment(2, &uac, "Because.", t(3)),
+        ]
+    );
+}
+
+fn comment_to_a_seat_names_the_addressee(store: &mut dyn BeadStore) {
+    let id = task(store, "Task");
+    let other = task(store, "Other");
+    let before = cursor(store);
+    let sentinel = agent("sentinel@vega/vega-12");
+    let uac = seat("uac@vega");
+
+    store
+        .comment(&sentinel, &id, Some(&uac), "Which base?", t(1))
+        .unwrap();
+
+    let changes = changes_after(store, before);
+    assert_eq!(changes.len(), 1, "{changes:?}");
+    assert_eq!(changes[0].actor, sentinel);
+    assert_eq!(
+        changes[0].what,
+        ChangeKind::CommentAdded {
+            to: Some(uac.clone())
+        }
+    );
+    let comments = store.show(&id).unwrap().comments;
+    assert_eq!(comments.len(), 1);
+    assert_eq!(comments[0].to, Some(uac));
+    assert_eq!(comments[0].text, "Which base?");
+    assert!(store.show(&other).unwrap().comments.is_empty());
+}
+
+// label
+
+fn label_added(label: &str) -> ChangeKind {
+    ChangeKind::LabelAdded {
+        label: label.to_owned(),
+    }
+}
+
+fn label_removed(label: &str) -> ChangeKind {
+    ChangeKind::LabelRemoved {
+        label: label.to_owned(),
+    }
+}
+
+fn labels(store: &dyn BeadStore, id: &BeadId) -> Vec<String> {
+    let bead = store.show(id).expect("show");
+    bead.labels.into_iter().collect()
+}
+
+fn add_label_puts_it_on_the_bead_and_records_it(store: &mut dyn BeadStore) {
+    let id = task(store, "Task");
+    let other = task(store, "Other");
+    let before = cursor(store);
+
+    store
+        .add_label(&agent("uac@vega"), &id, "risky", t(1))
+        .unwrap();
+    store.add_label(&Actor::Slayer, &id, "docs", t(2)).unwrap();
+
+    assert_eq!(labels(store, &id), ["docs", "risky"]);
+    assert_eq!(labels(store, &other), [] as [&str; 0]);
+    let changes = changes_after(store, before);
+    assert_eq!(changes.len(), 2, "{changes:?}");
+    assert_eq!(changes[0].bead, id);
+    assert_eq!(changes[0].actor, agent("uac@vega"));
+    assert_eq!(changes[0].at, t(1));
+    assert_eq!(changes[0].what, label_added("risky"));
+    assert_eq!(changes[1].actor, Actor::Slayer);
+    assert_eq!(changes[1].what, label_added("docs"));
+}
+
+fn add_label_that_is_already_there_records_nothing(store: &mut dyn BeadStore) {
+    let id = task(store, "Task");
+    store.add_label(&Actor::Slayer, &id, "risky", t(1)).unwrap();
+    let before = cursor(store);
+
+    store.add_label(&Actor::Slayer, &id, "risky", t(2)).unwrap();
+    store
+        .add_label(&agent("uac@vega"), &id, "risky", t(3))
+        .unwrap();
+
+    assert_eq!(changes_after(store, before), []);
+    assert_eq!(labels(store, &id), ["risky"]);
+}
+
+fn remove_label_takes_it_off_and_records_it(store: &mut dyn BeadStore) {
+    let id = task(store, "Task");
+    store.add_label(&Actor::Slayer, &id, "risky", t(1)).unwrap();
+    store.add_label(&Actor::Slayer, &id, "docs", t(1)).unwrap();
+    let before = cursor(store);
+
+    store
+        .remove_label(&agent("uac@vega"), &id, "risky", t(2))
+        .unwrap();
+
+    assert_eq!(labels(store, &id), ["docs"]);
+    let changes = changes_after(store, before);
+    assert_eq!(changes.len(), 1, "{changes:?}");
+    assert_eq!(changes[0].bead, id);
+    assert_eq!(changes[0].actor, agent("uac@vega"));
+    assert_eq!(changes[0].at, t(2));
+    assert_eq!(changes[0].what, label_removed("risky"));
+}
+
+fn remove_label_that_is_not_there_records_nothing(store: &mut dyn BeadStore) {
+    let id = task(store, "Task");
+    store.add_label(&Actor::Slayer, &id, "docs", t(1)).unwrap();
+    let before = cursor(store);
+
+    store
+        .remove_label(&Actor::Slayer, &id, "risky", t(2))
+        .unwrap();
+
+    assert_eq!(changes_after(store, before), []);
+    assert_eq!(labels(store, &id), ["docs"]);
+}
+
+/// The store holds no policy: who may steer is decided above it.
+fn a_steer_label_is_stored_from_any_actor(store: &mut dyn BeadStore) {
+    let id = task(store, "Task");
+    let before = cursor(store);
+    let sentinel = agent("sentinel@vega/vega-12");
+
+    store.add_label(&sentinel, &id, "steer:go", t(1)).unwrap();
+    store
+        .add_label(&Actor::Daemon, &id, "steer:hold", t(2))
+        .unwrap();
+    assert_eq!(labels(store, &id), ["steer:go", "steer:hold"]);
+    store
+        .remove_label(&sentinel, &id, "steer:hold", t(3))
+        .unwrap();
+    assert_eq!(labels(store, &id), ["steer:go"]);
+
+    let changes = changes_after(store, before);
+    let by: Vec<(&Actor, &ChangeKind)> = changes.iter().map(|c| (&c.actor, &c.what)).collect();
+    assert_eq!(
+        by,
+        [
+            (&sentinel, &label_added("steer:go")),
+            (&Actor::Daemon, &label_added("steer:hold")),
+            (&sentinel, &label_removed("steer:hold")),
+        ]
+    );
 }
 
 // changes
