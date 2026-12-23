@@ -4,8 +4,8 @@ use vega_core::rule::{Outcome, WhyNot};
 use vega_core::{Actor, BeadKind, ChangeKind, InboxKind, Reaction, SessionEnd};
 
 use crate::{
-    HEAD, after_attempts, bead, change, context, done, one_rule, outcome, owned, parsed, rule_set,
-    summon,
+    HEAD, after_attempts, bead, change, comment_to, context, done, one_rule, outcome, owned,
+    parsed, rule_set, summon,
 };
 
 /// A crashed session wakes the same seat, twice at most; then `then`.
@@ -182,5 +182,44 @@ fn a_reaction_other_than_a_summon_can_be_bounded_too() {
             .match_change(&reported, &task, &after_attempts("t", 1000))
             .len(),
         1
+    );
+}
+
+#[test]
+fn at_its_bound_a_rule_gives_nothing_where_it_would_have_given_nothing() {
+    // An unaddressed comment never woke anybody under this rule. It does not
+    // set off the notice that ends the bound either.
+    let set = rule_set(&one_rule(&[
+        r#"on = { change = "comment_added" }"#,
+        r#"by = ["human", "agent"]"#,
+        r#"reaction = "summon""#,
+        r#"target = { to = "addressee" }"#,
+        r#"reason = "A comment is addressed to your seat.""#,
+        r#"bound = { max = 1, then = "notify_slayer" }"#,
+    ]));
+    let task = bead(BeadKind::Task);
+    let spent = after_attempts("t", 1);
+    let plain = change(Actor::Slayer, comment_to(None));
+    assert_eq!(
+        outcome(&set, &plain, &task, &spent),
+        Outcome::NotFired(WhyNot::NoAddressee)
+    );
+    let addressed = change(Actor::Slayer, comment_to(Some("uac@vega")));
+    assert!(matches!(
+        outcome(&set, &addressed, &task, &spent),
+        Outcome::AfterBound(Reaction::NotifySlayer { .. })
+    ));
+
+    // The same for a gate without a head to run on.
+    let gate = rule_set(&one_rule(&[
+        r#"on = { change = "session_ended", end = "done" }"#,
+        r#"by = ["system"]"#,
+        r#"reaction = "run_gate""#,
+        r#"bound = { max = 1, then = "notify_slayer" }"#,
+    ]));
+    let no_head = change(Actor::Daemon, done(None));
+    assert_eq!(
+        outcome(&gate, &no_head, &task, &spent),
+        Outcome::NotFired(WhyNot::NoHead)
     );
 }

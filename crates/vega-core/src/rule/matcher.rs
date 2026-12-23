@@ -196,78 +196,93 @@ impl RuleSet {
         applies(rule, change, bead, context)?;
 
         let attempts = context.attempts.get(&rule.id).copied().unwrap_or(0);
-        let after = match &rule.bound {
+        let at_bound = match &rule.bound {
             Some(bound) if attempts > bound.max() => return Err(WhyNot::BoundSpent),
             Some(bound) if attempts == bound.max() => Some(bound),
             _ => None,
         };
-        let reaction = match after {
-            Some(Bound::Summon { .. }) => ReactionName::Summon,
-            Some(Bound::NotifySlayer { .. }) => ReactionName::NotifySlayer,
-            None => rule.reaction,
+
+        // What the rule gives while its bound lasts. At the bound it must
+        // still be able to give it: what follows the last attempt takes the
+        // place of a reaction, it is not set off by a change the rule would
+        // have let pass.
+        let scene = Scene {
+            rule: &rule.id,
+            change,
+            bead,
+            context,
         };
+        let reason = rule.reason.clone().unwrap_or_default();
+        let usual = self.react(&scene, rule.reaction, rule.target.as_ref(), reason)?;
+        let Some(bound) = at_bound else {
+            return Ok(Outcome::Fired(usual));
+        };
+        let after = match bound {
+            Bound::Summon { max, target } => {
+                let reason = format!(
+                    "Rule {} reached its bound of {max} attempts on {}.",
+                    rule.id, bead.id
+                );
+                self.react(&scene, ReactionName::Summon, Some(target), reason)?
+            }
+            Bound::NotifySlayer { .. } => {
+                self.react(&scene, ReactionName::NotifySlayer, None, String::new())?
+            }
+        };
+        Ok(Outcome::AfterBound(after))
+    }
+
+    /// Builds one reaction, or says what stands in its way.
+    fn react(
+        &self,
+        scene: &Scene,
+        reaction: ReactionName,
+        target: Option<&Target>,
+        reason: String,
+    ) -> Result<Reaction, WhyNot> {
         // Hold always wins: nobody is woken, nothing is gated, nothing lands.
         // It holds for every rule, whether the rule requires "no hold" or not.
         let works = matches!(
             reaction,
             ReactionName::Summon | ReactionName::RunGate | ReactionName::Land
         );
-        if context.hold && works {
+        if scene.context.hold && works {
             return Err(WhyNot::Hold);
         }
 
-        let bead_id = || bead.id.clone();
-        let target = match after {
-            Some(bound) => bound.target(),
-            None => rule.target.as_ref(),
-        };
-        let reaction = match reaction {
-            ReactionName::Summon => {
+        let bead = || scene.bead.id.clone();
+        let what = &scene.change.what;
+        Ok(match reaction {
+            ReactionName::Summon => Reaction::Summon {
                 // Validation has seen to it that a summon has a target.
-                let target = target.ok_or(WhyNot::NoAddressee)?;
-                let reason = match after {
-                    Some(bound) => format!(
-                        "Rule {} reached its bound of {} attempts on {}.",
-                        rule.id,
-                        bound.max(),
-                        bead.id
-                    ),
-                    None => rule.reason.clone().unwrap_or_default(),
-                };
-                Reaction::Summon {
-                    seat: self.seat(target, change, bead, context)?,
-                    rule: rule.id.clone(),
-                    reason,
-                }
-            }
+                seat: self.seat(scene, target.ok_or(WhyNot::NoAddressee)?)?,
+                rule: scene.rule.clone(),
+                reason,
+            },
             ReactionName::RunGate => Reaction::RunGate {
-                bead: bead_id(),
-                head: reported_head(&change.what).ok_or(WhyNot::NoHead)?,
+                bead: bead(),
+                head: reported_head(what).ok_or(WhyNot::NoHead)?,
             },
             ReactionName::Land => Reaction::Land {
-                bead: bead_id(),
-                head: green_head(&change.what).ok_or(WhyNot::NoHead)?,
+                bead: bead(),
+                head: green_head(what).ok_or(WhyNot::NoHead)?,
             },
-            ReactionName::StopSession => Reaction::StopSession { bead: bead_id() },
+            ReactionName::StopSession => Reaction::StopSession { bead: bead() },
             ReactionName::NotifySlayer => Reaction::NotifySlayer {
-                bead: bead_id(),
+                bead: bead(),
                 kind: InboxKind::Notice,
             },
-        };
-        Ok(match after {
-            Some(_) => Outcome::AfterBound(reaction),
-            None => Outcome::Fired(reaction),
         })
     }
 
     /// The seat a target stands for, for this change on this bead.
-    fn seat(
-        &self,
-        target: &Target,
-        change: &Change,
-        bead: &Bead,
-        context: &MatchContext,
-    ) -> Result<SeatAddress, WhyNot> {
+    fn seat(&self, scene: &Scene, target: &Target) -> Result<SeatAddress, WhyNot> {
+        let Scene {
+            change,
+            bead,
+            context,
+            ..
+        } = scene;
         let project = || context.project.clone();
         match target {
             Target::Role { role, scope } => Ok(SeatAddress {
@@ -295,6 +310,14 @@ impl RuleSet {
             }),
         }
     }
+}
+
+/// One rule looking at one change.
+struct Scene<'a> {
+    rule: &'a RuleId,
+    change: &'a Change,
+    bead: &'a Bead,
+    context: &'a MatchContext,
 }
 
 /// Whether a rule applies to a change at all: its change, its actor, its

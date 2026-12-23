@@ -7,7 +7,7 @@ use vega_core::{Actor, BeadKind, ChangeKind, InboxKind, Reaction, ReactionName, 
 
 use crate::{
     HEAD, after_attempts, agent, bead, change, comment_to, context, done, label_added, one_rule,
-    owned, parsed, rule_set, summon, verdict,
+    outcome, owned, parsed, rule_set, summon, verdict,
 };
 
 /// No rule here asks for "no hold".
@@ -166,8 +166,12 @@ fn a_hold_lets_a_notice_and_a_stop_through() {
             bead: parsed("vega-12")
         }]
     );
+}
 
-    // A bound that ends in a notice still says so.
+#[test]
+fn a_hold_does_not_use_up_a_bound() {
+    // The rule would wake the owner; held, it gives nothing, not even the
+    // notice that ends its bound. That comes when the hold is gone.
     let bounded = rule_set(&one_rule(&[
         r#"on = { change = "comment_added" }"#,
         r#"by = ["human"]"#,
@@ -176,16 +180,45 @@ fn a_hold_lets_a_notice_and_a_stop_through() {
         r#"reason = "The Slayer wrote.""#,
         r#"bound = { max = 1, then = "notify_slayer" }"#,
     ]));
+    let task = owned(bead(BeadKind::Task), "sentinel@vega/vega-12");
     let comment = change(Actor::Slayer, comment_to(None));
-    let mut spent = after_attempts("t", 1);
-    spent.hold = true;
+    let spent = after_attempts("t", 1);
+    let mut held = spent.clone();
+    held.hold = true;
     assert_eq!(
-        bounded.match_change(&comment, &task, &spent),
-        [Reaction::NotifySlayer {
+        outcome(&bounded, &comment, &task, &held),
+        Outcome::NotFired(WhyNot::Hold)
+    );
+    assert_eq!(
+        outcome(&bounded, &comment, &task, &spent),
+        Outcome::AfterBound(Reaction::NotifySlayer {
             bead: parsed("vega-12"),
             kind: InboxKind::Notice
-        }]
+        })
     );
+}
+
+#[test]
+fn a_notice_that_ends_in_a_summon_wakes_nobody_on_a_held_bead() {
+    let set = rule_set(&one_rule(&[
+        r#"on = { change = "lease_expired" }"#,
+        r#"by = ["system"]"#,
+        r#"reaction = "notify_slayer""#,
+        r#"bound = { max = 1, then = "summon", target = { to = "coordinator" } }"#,
+    ]));
+    let task = owned(bead(BeadKind::Task), "sentinel@vega/vega-12");
+    let expired = change(Actor::Daemon, ChangeKind::LeaseExpired);
+    let mut held = after_attempts("t", 1);
+    held.hold = true;
+    assert_eq!(
+        outcome(&set, &expired, &task, &held),
+        Outcome::NotFired(WhyNot::Hold)
+    );
+    held.hold = false;
+    assert!(matches!(
+        outcome(&set, &expired, &task, &held),
+        Outcome::AfterBound(Reaction::Summon { .. })
+    ));
 }
 
 #[test]
