@@ -713,12 +713,39 @@ No human types into a session in any of them.
       signature against a list of allowed signers in its configuration tree and issues a
       Slayer session. Built now: the protocol (`challenge`, `login`, `logout`), the
       `SlayerProof` facade and its fake. A challenge is good once.
-      Decided (please confirm): a challenge is good for two minutes, a Slayer session for one
-      hour (`Settings`). Steering, answering and dismissing always need a Slayer session.
-      Decided (please confirm): the CLI is one process per command, so "the Slayer's token is
-      kept in memory only" means the environment of the Slayer's shell: `vega login` prints
-      the token, `VEGA2_TOKEN` carries it, the CLI writes it to no file. A HUD keeps it in
-      its own memory.
+      Decided (Slayer, 2026-12-23): the Slayer logs in once per device and stays logged in
+      until they log out. It replaces the one-hour Slayer session: a token of the Slayer has no
+      time after which it ends (`Grant::Slayer` carries none, `Settings` has no session length,
+      the home view shows none). Each login mints a token of its own, so each device has one;
+      `logout` kills that one and leaves the others. A challenge is still good for two minutes
+      and once. Steering, answering and dismissing always need the Slayer's login.
+      Decided (Slayer, 2026-12-23): the CLI keeps the token of the login in a file of the
+      device, for the user alone, and not in a variable of the environment: `<XDG_CONFIG_HOME
+      or ~/.config>/vega2-cli/slayer-token`, mode 0600 in a directory of mode 0700, written
+      beside its place and moved onto it. `vega login` writes it and prints where, never the
+      token; `vega logout` tells the daemon and removes the file, and removes it also when the
+      daemon cannot be told (it says so). A second login on a device gives the first one back.
+      With `--json` such a login prints `{"type":"logged_in","kept_in":...}` and not the reply
+      of the wire, which carries the token.
+      Decided (Slayer, 2026-12-23): inside a Session the CLI uses only the Session's token. The
+      marker is that `VEGA2_TOKEN` is set, be it to nothing: then the file is not read, not
+      written and not removed, whatever the daemon answers to the Session's token. A login made
+      in such an environment prints its token and says that it was not kept.
+      Decided: the file is not in the daemon's configuration tree (`~/.config/vega2`), which is
+      kept under version control, but in a directory of the CLI's own. A file that others can
+      read, or that is no plain file, is refused with `login_file` instead of used.
+      Decided: mutation-tested by hand, three ways: a Session whose token is set to nothing
+      falls back to the file; a Session whose token the daemon refuses asks again with the
+      file; the file is read whether or not a Session runs the CLI. One test caught all three
+      (`crates/vega-cli/tests/cli/login.rs`, the test about the Session); a test of the binary
+      in a fake home holds the same.
+      Open: a Slayer's token lives for ever when its device is lost or its file is deleted by
+      hand: there is no list of logins and no "log out everywhere". The token store is still
+      the fake; the real one must keep the logins over a restart of the daemon.
+      Open: the marker guards against a sloppy agent, not a hostile one: a Session that unsets
+      `VEGA2_TOKEN` and runs as the Slayer's user reads the file. Sessions on the Slayer's own
+      device are the case; on an Arena the Arena user has no such file.
+      Open: a HUD (step 12) has no file of the CLI's: where it keeps its login is not decided.
       Decided (please confirm): the preview of a steering action is for the Slayer only, like
       the apply. It names the sessions a hold would stop; an agent has `steering explain`.
       Decided: a label or a metadata entry of the reserved namespace is refused by `label`
@@ -773,13 +800,34 @@ No human types into a session in any of them.
       Open: the token does not reach the session yet. It is minted before the start, but the
       launch has no field for it; step 8 or 9 must hand it over as `VEGA2_TOKEN`. In the
       tests `FakeTokens::token_of` stands for the launch.
-      Open: three facades have only their fake: the token store (contract suite
-      `tokens_contract!`; a real one must survive a restart of the daemon), the proof of the
-      Slayer (the SSH signature check, and `vega login` signing by itself), and `Projects`
-      (nothing wires the files of the configuration tree to a real work store yet).
+      Open: two facades have only their fake: the token store (contract suite
+      `tokens_contract!`; a real one must survive a restart of the daemon) and the proof of the
+      Slayer (the SSH signature check, and `vega login` signing by itself).
+      Decided: `Projects` has a real work store now (`BdProjects` in the work store's adapter).
+      It stands in front of another `Projects` that holds everything else (mux, ledger, gate,
+      forge, rules, configuration) and replaces only the store: `add` creates
+      `<state>/projects/<project>/beads` and opens it, a start opens every store it finds there
+      once and keeps it open, and `open` hands out a handle to the same store each time. A
+      Project is there when its store is; what stands behind is told of each. A store that
+      cannot be opened is listed and answers `unavailable` with the reason; the others go on.
+      Tested with the real tool behind `VEGA_TEST_BD`, in a home in a throwaway directory,
+      through the API, over the fakes for the rest.
+      Open: nothing wires the files of the configuration tree (`files::load`) into a `Projects`
+      yet: the rest behind the real stores is still the fake. A store keeps the tool it was
+      opened with: after an upgrade of the work store's tool the daemon must open its stores
+      anew. Step 11.
       Open: dead tokens are kept for ever, to tell `dead_token` from `unknown_token`.
-      Open: between hosts a token travels in clear text, and the listener binds whatever
-      address it is given. Step 11 must bind the tailnet address only.
+      Decided: the daemon listens over TCP only on the one address its own file names
+      (`<config>/daemon.toml`, `listen = "<address>:<port>"`); without the file, on the socket
+      of its home alone. No variable of the environment and no default opens a port. The
+      address is one of this host in numbers: `0.0.0.0`, `::` and `::ffff:0.0.0.0` are refused,
+      a name (`localhost`, a host name) too, because what it stands for is decided elsewhere,
+      and so is port 0 off the loopback. The listener itself refuses the same, whoever calls
+      it; `DaemonConfig::listeners` is where the daemon takes its listeners from. An unknown
+      key in the file stops the daemon.
+      Open: between hosts a token travels in clear text. That the named address is the
+      tailnet's is for whoever writes the file; the daemon does not ask the tailnet. One
+      address only: a host with two networks to serve needs a second key.
       Open: the listener answers one client at a time; a client that says nothing holds the
       others up for at most thirty seconds.
       Open: the binary is called `vega`, as vega 1.0's is. Nothing installs it; step 11 must
@@ -1075,13 +1123,150 @@ No human types into a session in any of them.
       a main checkout.
       Exit: a red gate goes back to the owner at most three times; a landing conflict does
       not land.
-- [ ] 10b. **Tools.** One facade for every tool an adapter drives (work store tool, mux tool,
+- [x] 10b. **Tools.** One facade for every tool an adapter drives (work store tool, mux tool,
       harness): which version is there, install or upgrade, check with the adapter's contract
       tests. On macOS and Linux, in the daemon's home or the Arena user's home, never through a
       package manager. Where the daemon cannot install (an app bundle), it checks and reports.
       A work store upgrade is preceded by a backup. No upgrade while a Session runs.
       Exit: a fake tool with a failing contract is not taken into use; a real upgrade of the
       work store tool in a temp home keeps the old version and a restorable backup.
+      Reused from vega 1.0 (`../vega/vega/src/generations.rs`, the map's section 7): the
+      design. A version is staged in a directory of its own, checked, taken into use by one
+      atomic move of a pointer, and the version before stays on disk to go back to. The code is
+      not reused: there every step is a call of the standard library on the daemon's own host;
+      here every step must be a command that an Arena can run (`ArenaExec`), local or remote
+      alike. Not taken over: the journal for publications cut off half way (here a half-made
+      version lies in a staging directory that the next install clears) and the pruning of old
+      generations.
+      Decided: three facades in the core, each with a fake. `Tool`: `installed`, `available`,
+      `install`, `check`, `activate`, `rollback` (contract suite `tool_contract!`). `Backup`:
+      `take` and `verify`, where verify means restored once into a throwaway place and
+      compared. `ArenaExec`: run one command with an environment on an Arena and give its exit
+      code and what it wrote; the real one over ssh is step 11.
+      Decided: the rules live in one manager in the engine (`vega_engine::Tools`), proven over
+      the fakes. The order of an upgrade: what is in use, what could be had, do sessions run,
+      install, check, copy the work and restore the copy once (only for the tool that holds the
+      work, and only when a version is in use), do sessions run now, activate. A version that
+      fails its check stays on disk and is never activated, and is refused again every time.
+      Every outcome is a value the CLI shows: `up_to_date`, `upgraded`, `rolled_back`,
+      `check_failed`, `sessions_running`, `sessions_unknown`, `needs_human`, `backup_failed`,
+      `failed`.
+      Decided (please confirm): while a session runs the manager refuses and names the
+      sessions; it does not wait. A session on any Arena of any Project stands against every
+      upgrade, also of a tool on another Arena, and an Arena that cannot be asked counts as
+      busy. The Slayer runs the command again when the factory is quiet.
+      Decided: on a host a tool lives in `<tools>/<name>/<version>/`, with two small files
+      beside the versions: `active` and `before`. For the daemon's own host `<tools>` is
+      `<state>/tools`. The steps (`vega_daemon::tools`) are commands through `ArenaExec`:
+      `uname` for the platform, `curl` to fetch (https only, or a file for the tests; plain
+      http is refused), `sha256sum` or `shasum` to compare, `tar` to unpack one named member,
+      `mv` to switch. The command a step runs is built from nothing but the home and a fixed
+      `PATH`: no variable of the daemon's environment reaches a tool. Three kinds: an archive
+      with a checksum file (`ArchiveTool`), an installer of the makers (`InstallerTool`: run
+      it, then copy what it placed into the version directory), and a tool a person placed
+      (`PlacedTool`: find, check, record; no install, no going back).
+      Decided: the work store's tool is fetched as the release archive for the host's system
+      and processor with the release's checksum file; an archive that is not listed, or whose
+      sum differs, is not unpacked. The binary must say the version that was asked for. Its
+      usage metrics are off on every call. Its check is the version plus six cases through the
+      adapter's own store code on a throwaway store: create and open; create, change, label,
+      link and comment; claim, renew, release and a stale claim; close, reopen and a fact; the
+      journal read from a cursor and after a reopen; backup and restore. Not covered: a large
+      or an old store, two processes on one store, a store written by an older version, timing.
+      The check runs as local processes on the daemon's host, which is the only place this tool
+      lives.
+      Decided: the backup before a work store upgrade is a full copy of every Project's store
+      into `<backups>/<number>/<project>/`, verified by restoring it into a throwaway directory
+      and comparing beads and journal with the live store.
+      Decided: the mux's tool on Linux is installed by its makers' script, fetched as a file
+      and run with `--user --channel stable`, which puts it into `~/.local/bin` without root.
+      On macOS there is only the app: `install` answers that a person must install or update
+      the app, and `installed` and `check` find the binary inside the bundle and work. Its
+      check is the version, and on the daemon's own host five cases against a server of its own
+      that the candidate starts and that ends with the check: the server comes up; a session
+      started twice is one session; it is listed and running; text is sent to it; it is stopped
+      and gone. Not covered: on a remote Arena only the version is checked; sessions that
+      outlive a restart of the server; the service the script sets up; what the screen shows.
+      Decided: the harness is first installed by its makers' script (fetched as a file, run
+      with `bash`), and after that by its own commands (`update`, or `install <version>`),
+      through the launcher in `~/.local/bin`; what it placed is copied into the version
+      directory. Every call of the daemon sets `DISABLE_AUTOUPDATER=1`, as every session does
+      since step 9: it switches the background update off and leaves the manual one (from
+      https://code.claude.com/docs/en/setup). Its check is the version, and that its help names
+      the eight options the adapter starts a session with and the two commands the daemon
+      updates it with. Not covered: a login, a call of a model, hooks firing, and the option
+      `--append-system-prompt-file`, which the help does not list.
+      Decided: the API has `tool_list` (everybody who is known), `tool_check` and
+      `tool_upgrade` (the Slayer); the CLI has `vega tool list`, `vega tool check <name>
+      [--arena]` and `vega tool upgrade <name> [--arena]`. A check that does not pass and an
+      upgrade after which the tool is not as it should be end with exit code 1, with the failed
+      case or the reason in the output. A tool nobody manages is `no_tool`. The name of a tool
+      is data the composition root gives; the core knows none.
+      Decided (please confirm): `tool check` is for the Slayer only. It starts processes and,
+      for the mux's tool, a server; an agent has `tool list`.
+      Decided: the exit test has two halves. A fake tool whose check fails is not taken into
+      use: `crates/vega-engine/tests/tools.rs`
+      (`a_version_whose_check_fails_is_not_taken_into_use`), and again through API and CLI. A
+      real upgrade in a temp home keeps the old version and a restorable backup:
+      `crates/adapters/bead-bd/tests/store/upgrade.rs`
+      (`a_real_upgrade_keeps_the_version_before_and_a_backup_that_restores`), behind
+      `VEGA_TEST_BD`. There the real 1.4.2 is fetched from a mirror in a directory (`file://`),
+      with a checksum file, installed, checked and used to write a store. The upgrade goes to a
+      stand-in "1.4.3": a script around the same real binary that says the other version,
+      because the adapter accepts only 1.4.2 and no second real version exists that it accepts.
+      The stand-in passes the full check against real stores. After it: 1.4.3 in use, 1.4.2 on
+      disk and able to go back to, one backup, restored with the old binary and equal to the
+      work.
+      Decided: the adapter's list of accepted versions decides which version may hold work, not
+      the check. Tried by hand: the real 1.3.4, told to be accepted, passes all six cases.
+      Published under the name of 1.4.2 it is refused at install, because the binary says
+      1.3.4; under its own name it fails the first case, "works with no other version" (opt-in
+      test, `VEGA_TEST_BD_OLD`). `Tool::accepting` and `BdRelease::accepting` widen the list
+      for tests only.
+      Decided: the three rules were mutation-tested by hand in the manager. Activate despite a
+      failing check: caught (four tests). Skip the backup before a work store upgrade: caught
+      (four tests). Take the backup and never restore it: caught (three tests).
+      Decided: no test asks the network and none installs anything on the machine: every
+      download is a file in a temp directory, every home is a temp directory. Never exercised
+      for real: the download of the work store tool's release and its checksum file from the
+      forge (URL pattern and checksum handling are unit-tested only); the mux tool's install
+      script (never fetched, never run; its flags are from its documentation); the search for
+      the app in `/Applications` (a stand-in bundle in a temp directory); the harness's install
+      script and its `update` and `install <version>` (stand-in scripts); any remote Arena. Run
+      by hand on this machine, read only: the mux tool's five cases against the installed 1.0.1
+      with a server of its own, and the harness's check against the installed binary in an
+      empty home.
+      Open: the facade is used by nothing but the manager and its verbs. No composition root
+      registers the three tools, so `vega tool list` on a real daemon shows none. Step 11.
+      Open: versions and backups pile up on disk; nothing prunes them. vega 1.0 kept three
+      generations or seven days.
+      Open: the copy of the work store to a second host, on a rhythm, is not built. The backup
+      before an upgrade lies in the daemon's state on the same host.
+      Open: the mux tool's script takes no version and has no checksum; what "stable" gives is
+      what is installed, and the daemon learns the version afterwards. On a host with systemd
+      the script also installs and restarts the server's service; what that does to the
+      daemon's own server is not known. Going back switches the daemon's pointer to its copy of
+      the version before; what the script placed in `~/.local/bin`, and a server that runs from
+      it, stay the newer one. On macOS the app updates itself; the daemon sees it only as a
+      version that is not the one it took into use, and checks it anew.
+      Open: the harness is offered as "the newest", on the makers' default channel; the daemon
+      names no channel. The makers' installer checks its own download; the daemon checks
+      nothing of it again. Whether `update` behaves when sessions were started from the copy in
+      the version directory is not tried, nor whether the launcher and the copy can drift
+      apart.
+      Open: on a remote Arena the tools need `curl`, `tar`, `sh` and a sha256 program on the
+      host; the daemon installs none of them. worktrunk, which the manifest names as one more
+      managed tool, has no adapter yet (step 10).
+      Open: the manager can go back to the version before (`Tools::rollback`); no verb and no
+      command asks for it yet.
+      Open: the real upgrade test and the check of a real store make the work store's tests the
+      longest of the check (about three minutes of five).
+      Manifest change needed: none for the contract. Two sentences could be sharper. "No tool
+      upgrades itself while a Session runs" holds for the harness (switched off per call) and
+      for what the daemon installs; the mux's app on macOS updates itself and is only detected.
+      "Does it pass the contract tests" is, for a real tool, a small check built into the
+      adapter (named above per tool), not the adapter's whole contract suite, which needs a
+      test harness the daemon does not carry.
 - [ ] 11. **First install.** Daemon on ganymede, triton as second Arena, the central work
       store, vega 2.0 as the first Project.
       Exit: scenarios 1 and 10 run live. From here the build tracks itself in beads.
