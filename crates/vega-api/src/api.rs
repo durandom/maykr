@@ -1,0 +1,953 @@
+//! The dispatcher: a request, who hands it in, the time, and a response.
+
+use std::time::Duration;
+
+use vega_core::rule::RuleSet;
+use vega_core::steering::{
+    Guarded, PreviewToken, SteeringError, is_reserved_label, is_reserved_metadata,
+};
+use vega_core::{
+    Actor, Bead, BeadError, BeadFilter, BeadId, BeadKind, BeadState, BeadStore, BeadUpdate,
+    ChangeKind, ChangeSeq, InboxKind, Ledger, LedgerState, Mux, NewBead, ProjectKey, SessionState,
+    Timestamp, field,
+};
+use vega_engine::{BriefError, Config, Engine, EngineError, NoWork, Pumped, Ticked};
+
+use crate::identity::{Credentials, Grant, Lookup, SessionGrant, SlayerProof, TokenError, Tokens};
+use crate::mint::Minting;
+use crate::projects::{Added, ProjectError, Projects};
+use crate::request::{Request, Verb, Who};
+use crate::response::{
+    ApiError, BeadRow, BeadView, BriefView, BriefingView, ErrorCode, Home, InboxView, MailView,
+    PreviewView, Reply, Response, RulesView, SteeringView,
+};
+
+/// The metadata entry of the tracker bead that holds the Briefing.
+pub const BRIEFING: &str = "briefing";
+
+/// What the daemon configures about its API.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Settings {
+    /// What the health verb names as the version of the daemon.
+    pub version: String,
+    /// How long a challenge may wait for its signature.
+    pub challenge: Duration,
+    /// How long a Slayer session lasts.
+    pub slayer_session: Duration,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            version: env!("CARGO_PKG_VERSION").to_owned(),
+            challenge: Duration::from_secs(120),
+            slayer_session: Duration::from_secs(3600),
+        }
+    }
+}
+
+/// The API of the daemon, over the Projects, the token store and the proof
+/// of the Slayer.
+///
+/// It reads no clock and keeps nothing in memory between two requests:
+/// built anew over the same three, it answers as before.
+#[derive(Debug)]
+pub struct Api<P, T, V> {
+    projects: P,
+    tokens: T,
+    proof: V,
+    settings: Settings,
+}
+
+/// Who the daemon found behind a token.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Caller {
+    Slayer { token: String, until: Timestamp },
+    Seat { token: String, grant: SessionGrant },
+}
+
+impl Caller {
+    /// The actor of every write the caller makes. This is the one place an
+    /// actor comes from.
+    fn actor(&self) -> Actor {
+        match self {
+            Self::Slayer { .. } => Actor::Slayer,
+            Self::Seat { grant, .. } => Actor::Seat {
+                seat: grant.seat.clone(),
+                session: Some(grant.session.clone()),
+            },
+        }
+    }
+
+    fn token(&self) -> &str {
+        match self {
+            Self::Slayer { token, .. } | Self::Seat { token, .. } => token,
+        }
+    }
+}
+
+/// What one Project did at a tick of the daemon's clock: its pump and its
+/// tick, or why neither ran.
+pub type Beaten = Result<(Pumped, Ticked), ApiError>;
+
+/// What a tick of the daemon's clock did, per Project.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Beat {
+    pub projects: Vec<(ProjectKey, Beaten)>,
+    /// How many session tokens died because their session is gone.
+    pub tokens_killed: u32,
+}
+
+type EngineOf<'a, P, T> = Engine<
+    <P as Projects>::Store,
+    Minting<'a, <P as Projects>::Mux, T>,
+    <P as Projects>::Ledger,
+    <P as Projects>::Gate,
+    <P as Projects>::Forge,
+>;
+
+/// One Project, opened for one request.
+struct Shop<'a, P: Projects, T> {
+    project: ProjectKey,
+    engine: EngineOf<'a, P, T>,
+    rules: RuleSet,
+    config: Config,
+    /// The ledger as it was when the Project was opened.
+    ledger: Option<LedgerState>,
+}
+
+fn open<'a, P: Projects, T: Tokens>(
+    projects: &P,
+    tokens: &'a mut T,
+    project: &ProjectKey,
+) -> Result<Shop<'a, P, T>, ApiError> {
+    let parts = projects.open(project)?;
+    let ledger = parts.ledger.load().ok();
+    let (rules, config) = (parts.rules.clone(), parts.config.clone());
+    let engine = Engine::new(
+        Guarded::new(parts.store, parts.steering),
+        Minting::new(parts.mux, tokens),
+        parts.ledger,
+        (parts.gate, parts.forge),
+        parts.rules,
+        parts.config,
+    );
+    let engine = engine.map_err(|error| {
+        let message = format!("the configuration of project {project} is refused: {error}");
+        ApiError::new(ErrorCode::Unavailable, message)
+    })?;
+    Ok(Shop {
+        project: project.clone(),
+        engine,
+        rules,
+        config,
+        ledger,
+    })
+}
+
+fn later(at: Timestamp, by: Duration) -> Timestamp {
+    let by = u64::try_from(by.as_millis()).unwrap_or(u64::MAX);
+    Timestamp::from_unix_millis(at.unix_millis().saturating_add(by))
+}
+
+fn count(n: usize) -> u32 {
+    u32::try_from(n).unwrap_or(u32::MAX)
+}
+
+fn cut<V>(mut all: Vec<V>, limit: Option<u32>) -> (u32, Vec<V>) {
+    let total = count(all.len());
+    if let Some(limit) = limit {
+        all.truncate(limit as usize);
+    }
+    (total, all)
+}
+
+fn refuse<V>(code: ErrorCode, message: impl Into<String>) -> Result<V, ApiError> {
+    Err(ApiError::new(code, message))
+}
+
+impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
+    pub fn new(projects: P, tokens: T, proof: V, settings: Settings) -> Self {
+        Self {
+            projects,
+            tokens,
+            proof,
+            settings,
+        }
+    }
+
+    /// Answers one request. `credentials` is what the client handed in and
+    /// `now` the time of the daemon's clock.
+    pub fn handle(
+        &mut self,
+        request: &Request,
+        credentials: &Credentials,
+        now: Timestamp,
+    ) -> Response {
+        match self.dispatch(request, credentials, now) {
+            Ok(reply) => Response::Done(reply),
+            Err(error) => Response::Refused(error),
+        }
+    }
+
+    /// Who is calling. No token, a token nobody issued and a dead token are
+    /// nobody: never the Slayer and never a seat.
+    fn identify(&self, credentials: &Credentials, now: Timestamp) -> Result<Caller, ApiError> {
+        let Some(token) = &credentials.token else {
+            return refuse(ErrorCode::NoToken, "the request came without a token");
+        };
+        let dead = || {
+            let message = "the token is dead: its session has ended";
+            refuse(ErrorCode::DeadToken, message)
+        };
+        match self.tokens.lookup(token)? {
+            Lookup::Unknown => refuse(
+                ErrorCode::UnknownToken,
+                "the daemon never issued this token",
+            ),
+            Lookup::Dead => dead(),
+            Lookup::Live(Grant::Slayer { until }) if until < now => dead(),
+            Lookup::Live(Grant::Slayer { until }) => Ok(Caller::Slayer {
+                token: token.clone(),
+                until,
+            }),
+            Lookup::Live(Grant::Session(grant)) => Ok(Caller::Seat {
+                token: token.clone(),
+                grant,
+            }),
+        }
+    }
+
+    fn dispatch(
+        &mut self,
+        request: &Request,
+        credentials: &Credentials,
+        now: Timestamp,
+    ) -> Result<Reply, ApiError> {
+        let verb = &request.verb;
+        // The three verbs nobody needs to be anybody for.
+        match verb {
+            Verb::Health {} => {
+                let version = self.settings.version.clone();
+                return Ok(Reply::Health { version });
+            }
+            Verb::Challenge {} => {
+                let until = later(now, self.settings.challenge);
+                let challenge = self.tokens.challenge(until)?;
+                return Ok(Reply::Challenge { challenge, until });
+            }
+            Verb::Login { challenge, proof } => return self.login(challenge, proof, now),
+            _ => {}
+        }
+        // Everything else: first who, then what.
+        let caller = self.identify(credentials, now)?;
+        match (verb.who(), &caller) {
+            (Who::Slayer, Caller::Seat { grant, .. }) => {
+                let message = format!(
+                    "only the Slayer may {}; {} may not",
+                    verb.name(),
+                    grant.seat
+                );
+                return refuse(ErrorCode::NotSlayer, message);
+            }
+            (Who::Seat, Caller::Slayer { .. }) => {
+                let message = format!("only a session in its seat may {}", verb.name());
+                return refuse(ErrorCode::NotASeat, message);
+            }
+            _ => {}
+        }
+        match verb {
+            Verb::Logout {} => {
+                self.tokens.kill(caller.token())?;
+                Ok(Reply::LoggedOut)
+            }
+            Verb::Home {} => self.home(&caller),
+            Verb::ProjectList {} => Ok(Reply::Projects {
+                projects: self.projects.list()?,
+            }),
+            Verb::ProjectAdd { project } => self.project_add(project, &caller, now),
+            Verb::Inbox {}
+                if request.project.is_none() && matches!(caller, Caller::Slayer { .. }) =>
+            {
+                let mut items = Vec::new();
+                for project in self.projects.list()? {
+                    let shop = open(&self.projects, &mut self.tokens, &project)?;
+                    let found = shop.engine.inbox_slayer()?;
+                    items.extend(found.into_iter().map(|item| InboxView::new(&project, item)));
+                }
+                Ok(Reply::Inbox { items })
+            }
+            _ => {
+                let project = self.project_of(request, &caller)?;
+                let mut shop = open(&self.projects, &mut self.tokens, &project)?;
+                let reply = in_project(&mut shop, verb, &caller, now)?;
+                drop(shop);
+                // The session ends with its report: its token is dead.
+                if let (Verb::Report { .. }, Caller::Seat { token, .. }) = (verb, &caller) {
+                    self.tokens.kill(token)?;
+                }
+                Ok(reply)
+            }
+        }
+    }
+
+    /// The second step of the Slayer's proof. The challenge is good once,
+    /// whatever comes of the proof.
+    fn login(&mut self, challenge: &str, proof: &str, now: Timestamp) -> Result<Reply, ApiError> {
+        if !self.tokens.redeem(challenge, now)? {
+            let message = "the challenge is not one the daemon is waiting for: ask for a new one";
+            return refuse(ErrorCode::BadProof, message);
+        }
+        let proven = self
+            .proof
+            .verify(challenge, proof)
+            .map_err(|error| ApiError::new(ErrorCode::Unavailable, error.to_string()))?;
+        if !proven {
+            let message = "the proof is not a signature of the challenge by an allowed signer";
+            return refuse(ErrorCode::BadProof, message);
+        }
+        let until = later(now, self.settings.slayer_session);
+        let token = self.tokens.mint_slayer(until)?;
+        Ok(Reply::Session { token, until })
+    }
+
+    fn home(&mut self, caller: &Caller) -> Result<Reply, ApiError> {
+        let projects = self.projects.list()?;
+        let mut home = Home {
+            actor: caller.actor(),
+            summon: None,
+            until: None,
+            projects: projects.clone(),
+            mail: None,
+            inbox: None,
+        };
+        match caller {
+            Caller::Seat { grant, .. } => {
+                home.summon = Some(grant.summon.clone());
+                home.projects = vec![grant.seat.project.clone()];
+                let shop = open(&self.projects, &mut self.tokens, &grant.seat.project)?;
+                home.mail = Some(count(shop.engine.inbox(&grant.seat)?.len()));
+            }
+            Caller::Slayer { until, .. } => {
+                home.until = Some(*until);
+                let mut waiting = 0;
+                for project in &projects {
+                    let shop = open(&self.projects, &mut self.tokens, project)?;
+                    waiting += shop.engine.inbox_slayer()?.len();
+                }
+                home.inbox = Some(count(waiting));
+            }
+        }
+        Ok(Reply::Home(Box::new(home)))
+    }
+
+    fn project_add(
+        &mut self,
+        project: &ProjectKey,
+        caller: &Caller,
+        now: Timestamp,
+    ) -> Result<Reply, ApiError> {
+        let created = self.projects.add(project)? == Added::New;
+        let mut shop = open(&self.projects, &mut self.tokens, project)?;
+        // A Project has one tracker bead: mail without a subject and the
+        // Briefing live there. Added again after a crash, it is still one.
+        let tracker = match tracker(shop.engine.store())? {
+            Some(tracker) => tracker,
+            None => {
+                let new = NewBead::new(BeadKind::Tracker, project.as_str());
+                shop.engine.store_mut().create(&caller.actor(), new, now)?
+            }
+        };
+        Ok(Reply::ProjectAdded {
+            project: project.clone(),
+            created,
+            tracker,
+        })
+    }
+
+    /// The Project a request is about. A session is in the Project of its
+    /// seat and in no other; the Slayer names one, unless there is only one.
+    fn project_of(&self, request: &Request, caller: &Caller) -> Result<ProjectKey, ApiError> {
+        match caller {
+            Caller::Seat { grant, .. } => {
+                let own = &grant.seat.project;
+                match &request.project {
+                    Some(other) if other != own => {
+                        let message = format!("the seat {} is in project {own}", grant.seat);
+                        refuse(ErrorCode::OtherProject, message)
+                    }
+                    _ => Ok(own.clone()),
+                }
+            }
+            Caller::Slayer { .. } => {
+                let known = self.projects.list()?;
+                match &request.project {
+                    Some(project) if known.contains(project) => Ok(project.clone()),
+                    Some(project) => {
+                        let message = format!("there is no project {project}");
+                        refuse(ErrorCode::NoProject, message)
+                    }
+                    None => match &known[..] {
+                        [only] => Ok(only.clone()),
+                        [] => refuse(ErrorCode::NoProject, "there is no project yet"),
+                        many => {
+                            let names: Vec<&str> = many.iter().map(ProjectKey::as_str).collect();
+                            let message = format!("name the project: one of {}", names.join(", "));
+                            refuse(ErrorCode::ProjectRequired, message)
+                        }
+                    },
+                }
+            }
+        }
+    }
+
+    /// What the daemon does by itself, at every tick of its clock: every
+    /// Project pumps and ticks, and the token of every session that is
+    /// certainly gone dies.
+    pub fn beat(&mut self, now: Timestamp) -> Beat {
+        let mut beat = Beat {
+            projects: Vec::new(),
+            tokens_killed: 0,
+        };
+        for project in self.projects.list().unwrap_or_default() {
+            let done = (|| {
+                let mut shop = open(&self.projects, &mut self.tokens, &project)?;
+                let pumped = shop.engine.pump(now)?;
+                let ticked = shop.engine.tick(now)?;
+                Ok((pumped, ticked))
+            })();
+            beat.projects.push((project.clone(), done));
+            beat.tokens_killed += self.sweep(&project);
+        }
+        beat
+    }
+
+    /// Kills the token of every session of the Project that the mux says
+    /// has ended or is absent. A session nobody can ask about keeps its
+    /// token: unknown stops.
+    fn sweep(&mut self, project: &ProjectKey) -> u32 {
+        let (Ok(parts), Ok(live)) = (self.projects.open(project), self.tokens.sessions()) else {
+            return 0;
+        };
+        let mut killed = 0;
+        for (token, grant) in live {
+            if grant.seat.project != *project {
+                continue;
+            }
+            let Some(role) = parts.config.roles.get(&grant.seat.role) else {
+                continue;
+            };
+            let gone = matches!(
+                parts.mux.state(&role.arena, &grant.summon),
+                SessionState::Ended | SessionState::Absent
+            );
+            if gone && self.tokens.kill(&token).is_ok() {
+                killed += 1;
+            }
+        }
+        killed
+    }
+}
+
+/// The tracker bead of a Project: the first bead of that kind.
+fn tracker(store: &dyn BeadStore) -> Result<Option<BeadId>, BeadError> {
+    let filter = BeadFilter {
+        kind: Some(BeadKind::Tracker),
+        ..BeadFilter::default()
+    };
+    Ok(store.list(&filter)?.into_iter().next().map(|bead| bead.id))
+}
+
+fn steering_view<S: BeadStore>(
+    store: &Guarded<S>,
+    bead: &BeadId,
+) -> Result<SteeringView, BeadError> {
+    Ok(store.steering().explain(store, bead)?.into())
+}
+
+/// A write to one bead: says whether it changed anything.
+fn written<S: BeadStore>(
+    store: &mut Guarded<S>,
+    bead: &BeadId,
+    write: impl FnOnce(&mut Guarded<S>) -> Result<(), BeadError>,
+) -> Result<Reply, ApiError> {
+    let before = store.show(bead)?;
+    write(store)?;
+    let changed = store.show(bead)? != before;
+    Ok(Reply::Written {
+        bead: bead.clone(),
+        changed,
+    })
+}
+
+fn reserved_label(label: &str) -> Result<(), ApiError> {
+    if is_reserved_label(label) {
+        let message = format!("the label {label} is steering: it goes through preview and apply");
+        return refuse(ErrorCode::Reserved, message);
+    }
+    Ok(())
+}
+
+fn reserved_metadata(key: &str) -> Result<(), ApiError> {
+    if is_reserved_metadata(key) {
+        let message = format!(
+            "the metadata entry {key} is steering: it goes through preview and apply, \
+             or through an answer"
+        );
+        return refuse(ErrorCode::Reserved, message);
+    }
+    Ok(())
+}
+
+/// The verbs that are about one Project.
+#[allow(clippy::too_many_lines)]
+fn in_project<P: Projects, T: Tokens>(
+    shop: &mut Shop<'_, P, T>,
+    verb: &Verb,
+    caller: &Caller,
+    now: Timestamp,
+) -> Result<Reply, ApiError> {
+    let actor = caller.actor();
+    let engine = &mut shop.engine;
+    // `who()` was checked: a verb for a seat has a seat here.
+    let seat = || match caller {
+        Caller::Seat { grant, .. } => Ok(grant),
+        Caller::Slayer { .. } => refuse(ErrorCode::NotASeat, "only a session in its seat may"),
+    };
+    match verb {
+        Verb::Brief { summon } => {
+            let grant = seat()?;
+            let summon = summon.as_ref().unwrap_or(&grant.summon);
+            // A brief claims for the seat of its summon: nobody fetches the
+            // brief of another seat.
+            if summon.seat() != &grant.seat {
+                let message = format!("the summon {summon} is not one of the seat {}", grant.seat);
+                return refuse(ErrorCode::NoSummon, message);
+            }
+            let brief = engine.brief(summon, &grant.session, now)?;
+            let title = engine.store().show(&brief.bead)?.title;
+            let view = BriefView::new(brief, grant.session.clone(), title);
+            Ok(Reply::Brief(Box::new(view)))
+        }
+        Verb::Report { report } => {
+            let reported = engine.report(&seat()?.session, report.clone(), now)?;
+            Ok(Reply::Reported {
+                seat: reported.seat,
+                recorded_on: reported.recorded_on,
+            })
+        }
+        Verb::MayWork {} => {
+            let why = engine.may_work(&seat()?.session, now).err();
+            Ok(Reply::Work {
+                allowed: why.is_none(),
+                why: why.map(ApiError::from),
+            })
+        }
+        Verb::Renew { claim } => {
+            let bead = owned(engine.store(), &seat()?.seat)?;
+            let lease_until = later(now, shop.config.lease);
+            let store = engine.store_mut();
+            store.renew(&actor, &bead, *claim, lease_until, now)?;
+            Ok(Reply::Renewed {
+                bead,
+                claim: *claim,
+                lease_until,
+            })
+        }
+        Verb::Release { claim } => {
+            let bead = owned(engine.store(), &seat()?.seat)?;
+            engine.store_mut().release(&actor, &bead, *claim, now)?;
+            Ok(Reply::Released { bead })
+        }
+        Verb::Post { to, about, text } => {
+            let mail = engine.post(&actor, to, about.as_ref(), text, now)?;
+            Ok(Reply::Posted { mail })
+        }
+        Verb::Reply { mail, text } => {
+            let mail = engine.reply(&actor, *mail, text, now)?;
+            Ok(Reply::Posted { mail })
+        }
+        Verb::Inbox {} => match caller {
+            Caller::Seat { grant, .. } => {
+                let mail = engine.inbox(&grant.seat)?;
+                Ok(Reply::Mail {
+                    mail: mail.into_iter().map(MailView::from).collect(),
+                })
+            }
+            Caller::Slayer { .. } => {
+                let items = engine.inbox_slayer()?.into_iter();
+                Ok(Reply::Inbox {
+                    items: items
+                        .map(|item| InboxView::new(&shop.project, item))
+                        .collect(),
+                })
+            }
+        },
+        Verb::Ack { mail } => {
+            engine.ack(&seat()?.seat, *mail, now)?;
+            Ok(Reply::Acked { mail: *mail })
+        }
+        Verb::Ask {
+            about,
+            question,
+            options,
+            recommendation,
+        } => {
+            let grant = seat()?;
+            let asked = (question.as_str(), &options[..], recommendation.as_deref());
+            let session = Some(&grant.session);
+            let decision = engine.ask_in(&grant.seat, session, about, asked, now)?;
+            Ok(Reply::Asked { decision })
+        }
+        Verb::Notify { bead, kind, text } => {
+            if *kind == InboxKind::Decision {
+                let message = "a decision is asked for, with its options; it is not a note";
+                return refuse(ErrorCode::BadRequest, message);
+            }
+            // The daemon writes the note; the text says whose it is.
+            let text = format!("{}: {text}", seat()?.seat);
+            engine.notify(bead, *kind, &text, now)?;
+            Ok(Reply::Notified { bead: bead.clone() })
+        }
+        Verb::Answer {
+            decision,
+            option,
+            text,
+        } => {
+            engine.answer(decision, option.as_deref(), text.as_deref(), &actor, now)?;
+            Ok(Reply::Answered {
+                decision: decision.clone(),
+            })
+        }
+        Verb::Dismiss { bead } => {
+            engine.dismiss(bead, &actor, now)?;
+            Ok(Reply::Dismissed { bead: bead.clone() })
+        }
+        Verb::Show { bead } => {
+            let store = engine.store();
+            let held = store.show(bead)?;
+            let filter = BeadFilter {
+                parent: Some(bead.clone()),
+                ..BeadFilter::default()
+            };
+            let below = store.list(&filter)?;
+            let open = below.iter().filter(|b| b.state != BeadState::Closed);
+            let steering = steering_view(store, bead)?;
+            let view = BeadView::new(held, count(below.len()), count(open.count()), steering);
+            Ok(Reply::Bead(Box::new(view)))
+        }
+        Verb::List {
+            kind,
+            state,
+            label,
+            parent,
+            assigned,
+            limit,
+        } => {
+            let filter = BeadFilter {
+                kind: *kind,
+                label: label.clone(),
+                parent: parent.clone(),
+                state: *state,
+                assigned: assigned.clone(),
+            };
+            let (total, beads) = cut(engine.store().list(&filter)?, *limit);
+            Ok(Reply::Beads {
+                total,
+                beads: beads.iter().map(BeadRow::from).collect(),
+            })
+        }
+        Verb::Ready { limit } => {
+            let (total, beads) = cut(engine.store().ready()?, *limit);
+            Ok(Reply::Beads {
+                total,
+                beads: beads.iter().map(BeadRow::from).collect(),
+            })
+        }
+        Verb::Changes { since, limit } => {
+            let (total, changes) = cut(engine.store().changes_since(*since)?, *limit);
+            Ok(Reply::Changes { total, changes })
+        }
+        Verb::Briefing {} => {
+            let store = engine.store();
+            let mut view = BriefingView {
+                project: shop.project.clone(),
+                tracker: tracker(store)?,
+                text: None,
+                updated: None,
+                age_ms: None,
+            };
+            if let Some(id) = &view.tracker {
+                view.text = store.show(id)?.metadata.get(BRIEFING).cloned();
+                let name = field::metadata(BRIEFING);
+                let changes = store.changes_since(ChangeSeq(0))?;
+                let written = changes.iter().rev().find(|change| {
+                    change.bead == *id
+                        && matches!(&change.what, ChangeKind::FieldSet { field, .. } if *field == name)
+                });
+                view.updated = written.map(|change| change.at);
+                let age = |at: Timestamp| now.unix_millis().saturating_sub(at.unix_millis());
+                view.age_ms = view.updated.map(age);
+            }
+            Ok(Reply::Briefing(Box::new(view)))
+        }
+        Verb::Create {
+            kind,
+            title,
+            description,
+            acceptance,
+            parent,
+        } => {
+            let mut new = NewBead::new(*kind, title.clone())
+                .description(description.clone())
+                .acceptance(acceptance.clone());
+            new.parent = parent.clone();
+            let bead = engine.store_mut().create(&actor, new, now)?;
+            Ok(Reply::Created { bead })
+        }
+        Verb::Update {
+            bead,
+            title,
+            description,
+            acceptance,
+            set,
+            unset,
+        } => {
+            let mut update = BeadUpdate {
+                title: title.clone(),
+                description: description.clone(),
+                acceptance: acceptance.clone(),
+                ..BeadUpdate::default()
+            };
+            for (key, value) in set {
+                reserved_metadata(key)?;
+                update = update.set_metadata(key.clone(), value.clone());
+            }
+            for key in unset {
+                reserved_metadata(key)?;
+                update = update.remove_metadata(key.clone());
+            }
+            written(engine.store_mut(), bead, |store| {
+                store.update(&actor, bead, update, now)
+            })
+        }
+        Verb::Comment { bead, text } => {
+            let store = engine.store_mut();
+            store.comment(&actor, bead, None, text, now)?;
+            let comments = store.show(bead)?.comments;
+            let Some(last) = comments.last() else {
+                let message = format!("the comment on {bead} is not there after it was added");
+                return refuse(ErrorCode::Unavailable, message);
+            };
+            Ok(Reply::Posted { mail: last.seq })
+        }
+        Verb::LabelAdd { bead, label } => {
+            reserved_label(label)?;
+            written(engine.store_mut(), bead, |store| {
+                store.add_label(&actor, bead, label, now)
+            })
+        }
+        Verb::LabelRemove { bead, label } => {
+            reserved_label(label)?;
+            written(engine.store_mut(), bead, |store| {
+                store.remove_label(&actor, bead, label, now)
+            })
+        }
+        Verb::DepAdd { bead, on } => written(engine.store_mut(), bead, |store| {
+            store.add_dependency(&actor, bead, on, now)
+        }),
+        Verb::DepRemove { bead, on } => written(engine.store_mut(), bead, |store| {
+            store.remove_dependency(&actor, bead, on, now)
+        }),
+        Verb::Assign { bead, seat } => written(engine.store_mut(), bead, |store| {
+            store.assign(&actor, bead, seat, now)
+        }),
+        Verb::Close { bead } => {
+            let closed = engine.store().show(bead)?.state == BeadState::Closed;
+            if !closed {
+                engine.store_mut().close(&actor, bead, now)?;
+            }
+            Ok(Reply::Written {
+                bead: bead.clone(),
+                changed: !closed,
+            })
+        }
+        Verb::Reopen { bead } => {
+            let closed = engine.store().show(bead)?.state == BeadState::Closed;
+            if closed {
+                engine.store_mut().reopen(&actor, bead, now)?;
+            }
+            Ok(Reply::Written {
+                bead: bead.clone(),
+                changed: closed,
+            })
+        }
+        Verb::Land { bead } => match engine.request_landing(&actor, bead, now)? {
+            vega_core::Reaction::Land { bead, head } => Ok(Reply::Landing { bead, head }),
+            other => {
+                let message = format!("asked for a landing, got {}", other.name());
+                refuse(ErrorCode::Unavailable, message)
+            }
+        },
+        Verb::Preview { action, bead } => {
+            let store = engine.store();
+            let preview = store.steering().preview(store, *action, bead)?;
+            let title = |id: &BeadId| store.show(id).map(|b: Bead| b.title).unwrap_or_default();
+            Ok(Reply::Preview(Box::new(PreviewView::new(&preview, title))))
+        }
+        Verb::Apply { token } => {
+            let Ok(token) = token.parse::<PreviewToken>() else {
+                let message = format!("{token:?} is not the token of a preview");
+                return refuse(ErrorCode::BadRequest, message);
+            };
+            let steering = engine.store().steering().clone();
+            steering.apply(engine.store_mut(), &token, &actor, now)?;
+            Ok(Reply::Applied {
+                action: token.action(),
+                bead: token.bead().clone(),
+            })
+        }
+        Verb::ExplainSteering { bead } => Ok(Reply::Steering(Box::new(steering_view(
+            engine.store(),
+            bead,
+        )?))),
+        Verb::ExplainRule { change } => {
+            let store = engine.store();
+            let before = ChangeSeq(change.0.saturating_sub(1));
+            let found = store.changes_since(before)?.into_iter().next();
+            let Some(found) = found.filter(|found| found.seq == *change) else {
+                let message = format!("there is no change {change}");
+                return refuse(ErrorCode::NoChange, message);
+            };
+            let bead = store.show(&found.bead)?;
+            let steering = store.steering();
+            let mut context = steering.match_context(store, shop.project.clone(), &bead.id)?;
+            let attempts = shop.ledger.as_ref().and_then(|l| l.attempts.get(&bead.id));
+            if let Some(attempts) = attempts {
+                context.attempts = attempts.clone();
+            }
+            let explanation = shop.rules.explain(&found, &bead, &context);
+            Ok(Reply::Rules(Box::new(RulesView::new(
+                found,
+                &context,
+                explanation,
+            ))))
+        }
+        Verb::Health {}
+        | Verb::Challenge {}
+        | Verb::Login { .. }
+        | Verb::Logout {}
+        | Verb::Home {}
+        | Verb::ProjectAdd { .. }
+        | Verb::ProjectList {} => {
+            let message = format!("{} is not about one project", verb.name());
+            refuse(ErrorCode::BadRequest, message)
+        }
+    }
+}
+
+/// The bead of a seat, which the seat must own to renew or release it.
+fn owned(store: &dyn BeadStore, seat: &vega_core::SeatAddress) -> Result<BeadId, ApiError> {
+    let Some(bead) = &seat.bead else {
+        let message = format!("the seat {seat} has no bead of its own");
+        return refuse(ErrorCode::NotOwner, message);
+    };
+    let owner = store.show(bead)?.owner;
+    if owner.is_none_or(|owner| owner.seat != *seat) {
+        let message = format!("the seat {seat} does not own bead {bead}");
+        return refuse(ErrorCode::NotOwner, message);
+    }
+    Ok(bead.clone())
+}
+
+impl From<TokenError> for ApiError {
+    fn from(error: TokenError) -> Self {
+        Self::new(ErrorCode::Unavailable, error.to_string())
+    }
+}
+
+impl From<ProjectError> for ApiError {
+    fn from(error: ProjectError) -> Self {
+        let code = match &error {
+            ProjectError::Unknown { .. } => ErrorCode::NoProject,
+            ProjectError::Unavailable { .. } => ErrorCode::Unavailable,
+        };
+        Self::new(code, error.to_string())
+    }
+}
+
+impl From<BeadError> for ApiError {
+    fn from(error: BeadError) -> Self {
+        let code = match &error {
+            BeadError::NotFound { .. } => ErrorCode::NotFound,
+            BeadError::AlreadyOwned { .. } => ErrorCode::Owned,
+            BeadError::StaleClaim { .. } => ErrorCode::StaleClaim,
+            BeadError::NotOwned { .. } => ErrorCode::NotOwner,
+            BeadError::Closed { .. } => ErrorCode::Closed,
+            BeadError::OpenChildren { .. } => ErrorCode::OpenChildren,
+            BeadError::DependencyCycle { .. } => ErrorCode::Cycle,
+            BeadError::Refused(_) => ErrorCode::Refused,
+            BeadError::Unavailable { .. } => ErrorCode::Unavailable,
+        };
+        Self::new(code, error.to_string())
+    }
+}
+
+impl From<EngineError> for ApiError {
+    fn from(error: EngineError) -> Self {
+        let code = match &error {
+            EngineError::Store(store) => return store.clone().into(),
+            EngineError::Ledger(_) => ErrorCode::Unavailable,
+            EngineError::NoSession { .. } => ErrorCode::NoSession,
+            EngineError::NoSuchSeat { .. } => ErrorCode::NoSeat,
+            EngineError::NoTracker => ErrorCode::NoTracker,
+            EngineError::NoSuchMail { .. } | EngineError::NoAuthor { .. } => ErrorCode::NoMail,
+            EngineError::NotADecision { .. } => ErrorCode::NotADecision,
+            EngineError::NoAnswer { .. } | EngineError::NotANote => ErrorCode::BadRequest,
+            EngineError::NoSuchOption { .. } => ErrorCode::NoOption,
+            EngineError::Answered { .. } => ErrorCode::Answered,
+            EngineError::NotSlayer { .. } => ErrorCode::NotSlayer,
+            EngineError::NotCoordinator { .. } => ErrorCode::NotCoordinator,
+            EngineError::NoGreenVerdict { .. } => ErrorCode::NoGreenVerdict,
+        };
+        Self::new(code, error.to_string())
+    }
+}
+
+impl From<BriefError> for ApiError {
+    fn from(error: BriefError) -> Self {
+        let code = match &error {
+            BriefError::UnknownSummon { .. } => ErrorCode::NoSummon,
+            BriefError::OwnedByOther { .. } => ErrorCode::Owned,
+            BriefError::Closed { .. } => ErrorCode::Closed,
+            BriefError::Held { .. } => ErrorCode::Held,
+            BriefError::Store(store) => return store.clone().into(),
+            BriefError::Ledger(_) => ErrorCode::Unavailable,
+        };
+        Self::new(code, error.to_string())
+    }
+}
+
+impl From<SteeringError> for ApiError {
+    fn from(error: SteeringError) -> Self {
+        let code = match &error {
+            SteeringError::NotSlayer { .. } => ErrorCode::NotSlayer,
+            SteeringError::Stale => ErrorCode::Stale,
+            SteeringError::Store(store) => return store.clone().into(),
+        };
+        Self::new(code, error.to_string())
+    }
+}
+
+impl From<NoWork> for ApiError {
+    fn from(error: NoWork) -> Self {
+        let code = match &error {
+            NoWork::NoBrief { .. } => ErrorCode::NoSession,
+            NoWork::Closed { .. } => ErrorCode::Closed,
+            NoWork::NotOwner { .. } => ErrorCode::NotOwner,
+            NoWork::Held { .. } => ErrorCode::Held,
+            NoWork::Unknown { .. } => ErrorCode::Unavailable,
+        };
+        Self::new(code, error.to_string())
+    }
+}

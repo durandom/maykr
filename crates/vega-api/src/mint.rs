@@ -1,0 +1,75 @@
+//! A mux that mints: every session the engine starts gets its token.
+
+use vega_core::{ArenaName, LaunchSpec, Mux, MuxError, Session, SessionState, Started, SummonId};
+
+use crate::Tokens;
+
+/// A mux in front of another that mints a session token whenever a session
+/// is started, before the start is made, so the token is there when the
+/// session makes its first call. Everything else goes straight through.
+///
+/// A seat has one session, so a new session of a seat makes every older
+/// token of that seat dead. A start that started nothing leaves no token
+/// behind.
+#[derive(Debug)]
+pub struct Minting<'a, M, T> {
+    inner: M,
+    tokens: &'a mut T,
+}
+
+impl<'a, M, T> Minting<'a, M, T> {
+    pub fn new(inner: M, tokens: &'a mut T) -> Self {
+        Self { inner, tokens }
+    }
+}
+
+impl<M: Mux, T: Tokens> Mux for Minting<'_, M, T> {
+    fn start(
+        &mut self,
+        arena: &ArenaName,
+        id: &SummonId,
+        spec: &LaunchSpec,
+    ) -> Result<Started, MuxError> {
+        // Without a token the session could call nobody: no start.
+        let minted = match self.tokens.mint_session(&spec.seat, id) {
+            Ok(minted) => minted,
+            Err(error) => {
+                return Err(MuxError::Unreachable {
+                    arena: arena.clone(),
+                    reason: format!("no session token could be minted: {error}"),
+                });
+            }
+        };
+        let started = self.inner.start(arena, id, spec);
+        if let Ok(Started::New) = started {
+            // Should an old token not die here, the next beat finds that
+            // its session is gone.
+            if let Ok(live) = self.tokens.sessions() {
+                for (token, grant) in live {
+                    if grant.seat == spec.seat && token != minted.token {
+                        let _ = self.tokens.kill(&token);
+                    }
+                }
+            }
+        } else {
+            let _ = self.tokens.kill(&minted.token);
+        }
+        started
+    }
+
+    fn list(&self, arena: &ArenaName) -> Result<Vec<Session>, MuxError> {
+        self.inner.list(arena)
+    }
+
+    fn state(&self, arena: &ArenaName, id: &SummonId) -> SessionState {
+        self.inner.state(arena, id)
+    }
+
+    fn send(&mut self, arena: &ArenaName, id: &SummonId, text: &str) -> Result<(), MuxError> {
+        self.inner.send(arena, id, text)
+    }
+
+    fn stop(&mut self, arena: &ArenaName, id: &SummonId) -> Result<(), MuxError> {
+        self.inner.stop(arena, id)
+    }
+}

@@ -1,0 +1,394 @@
+//! The one request type: a verb, and the Project it is about.
+//!
+//! No verb has a field for the actor, the seat or the session of the
+//! caller. Who is calling is decided by the daemon from the token that
+//! comes with the request, and from nothing else.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+use vega_core::steering::Action;
+use vega_core::{
+    BeadId, BeadKind, BeadState, ChangeSeq, ClaimNumber, InboxKind, ProjectKey, Report,
+    SeatAddress, SummonId,
+};
+
+/// One call to the API.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Request {
+    /// The Project the verb is about. A session never needs it: its seat
+    /// names its Project. The Slayer needs it once there is more than one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<ProjectKey>,
+    pub verb: Verb,
+}
+
+impl Request {
+    pub fn new(verb: Verb) -> Self {
+        Self {
+            project: None,
+            verb,
+        }
+    }
+
+    pub fn in_project(mut self, project: ProjectKey) -> Self {
+        self.project = Some(project);
+        self
+    }
+}
+
+/// Who may call a verb.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Who {
+    /// No token is asked for: the health of the daemon, and the two steps
+    /// by which the Slayer proves who they are.
+    Anyone,
+    /// A session in its seat, or the Slayer.
+    Known,
+    /// A session in its seat only.
+    Seat,
+    /// The Slayer only.
+    Slayer,
+}
+
+/// Everything the API can be asked.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Verb {
+    /// Whether the daemon answers. The one verb that needs nobody.
+    Health {},
+    /// Asks for a challenge to sign: the first step of the Slayer's proof.
+    Challenge {},
+    /// Hands in the signed challenge: the second step. Gives a Slayer
+    /// session.
+    Login {
+        challenge: String,
+        proof: String,
+    },
+    /// Gives the token of the call back. It is dead afterwards.
+    Logout {},
+    /// Who the daemon takes the caller for, and what waits for them.
+    Home {},
+
+    /// Fetches a brief: the receipt of a summon. Without an id it is the
+    /// summon the session was started under.
+    Brief {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        summon: Option<SummonId>,
+    },
+    /// Ends the work of the session with its report.
+    Report {
+        report: Report,
+    },
+    /// Whether the session may go on working: the check before a tool call.
+    MayWork {},
+    /// Moves the lease of the bead of the seat on. The claim number is the
+    /// fence against an old owner.
+    Renew {
+        claim: ClaimNumber,
+    },
+    /// Gives the bead of the seat up.
+    Release {
+        claim: ClaimNumber,
+    },
+
+    /// Sends a post to a seat, about a bead or about none.
+    Post {
+        to: SeatAddress,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        about: Option<BeadId>,
+        text: String,
+    },
+    /// Replies to a comment, by the number of its change.
+    Reply {
+        mail: ChangeSeq,
+        text: String,
+    },
+    /// For a seat its mail that is not handled; for the Slayer the Inbox.
+    Inbox {},
+    /// Marks a mail as handled.
+    Ack {
+        mail: ChangeSeq,
+    },
+    /// Asks the Slayer for a decision about a bead.
+    Ask {
+        about: BeadId,
+        question: String,
+        #[serde(default)]
+        options: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        recommendation: Option<String>,
+    },
+    /// Puts a reply or a notice for the Slayer on a bead.
+    Notify {
+        bead: BeadId,
+        kind: InboxKind,
+        text: String,
+    },
+    /// Answers a decision: one of its options, a text, or both.
+    Answer {
+        decision: BeadId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        option: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        text: Option<String>,
+    },
+    /// Takes a bead out of the Inbox.
+    Dismiss {
+        bead: BeadId,
+    },
+
+    Show {
+        bead: BeadId,
+    },
+    List {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        kind: Option<BeadKind>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        state: Option<BeadState>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        label: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        parent: Option<BeadId>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        assigned: Option<SeatAddress>,
+        /// The most beads to give. The total is given whatever this says.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        limit: Option<u32>,
+    },
+    /// The beads work could start on.
+    Ready {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        limit: Option<u32>,
+    },
+    /// The changes with a number greater than `since`.
+    Changes {
+        since: ChangeSeq,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        limit: Option<u32>,
+    },
+    /// The status card of the Project.
+    Briefing {},
+
+    Create {
+        kind: BeadKind,
+        title: String,
+        #[serde(default)]
+        description: String,
+        #[serde(default)]
+        acceptance: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        parent: Option<BeadId>,
+    },
+    Update {
+        bead: BeadId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        title: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        description: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        acceptance: Option<String>,
+        /// Metadata entries to set.
+        #[serde(default)]
+        set: BTreeMap<String, String>,
+        /// Metadata entries to remove.
+        #[serde(default)]
+        unset: Vec<String>,
+    },
+    /// A comment addressed to nobody.
+    Comment {
+        bead: BeadId,
+        text: String,
+    },
+    LabelAdd {
+        bead: BeadId,
+        label: String,
+    },
+    LabelRemove {
+        bead: BeadId,
+        label: String,
+    },
+    DepAdd {
+        bead: BeadId,
+        on: BeadId,
+    },
+    DepRemove {
+        bead: BeadId,
+        on: BeadId,
+    },
+    Assign {
+        bead: BeadId,
+        seat: SeatAddress,
+    },
+    Close {
+        bead: BeadId,
+    },
+    Reopen {
+        bead: BeadId,
+    },
+    /// Asks for the landing of the head the gate judged green.
+    Land {
+        bead: BeadId,
+    },
+
+    /// What a steering action would do. Writes nothing.
+    Preview {
+        action: Action,
+        bead: BeadId,
+    },
+    /// Does what a preview showed. The token is the text the preview gave.
+    Apply {
+        token: String,
+    },
+    /// Why a bead would or would not run.
+    ExplainSteering {
+        bead: BeadId,
+    },
+    /// What the rules make of a change, by its number.
+    ExplainRule {
+        change: ChangeSeq,
+    },
+
+    /// Adds a Project and creates its work store.
+    ProjectAdd {
+        project: ProjectKey,
+    },
+    ProjectList {},
+}
+
+impl Verb {
+    /// The name of every verb, in the order they are declared: the `type`
+    /// of its JSON form.
+    pub const NAMES: &'static [&'static str] = &[
+        "health",
+        "challenge",
+        "login",
+        "logout",
+        "home",
+        "brief",
+        "report",
+        "may_work",
+        "renew",
+        "release",
+        "post",
+        "reply",
+        "inbox",
+        "ack",
+        "ask",
+        "notify",
+        "answer",
+        "dismiss",
+        "show",
+        "list",
+        "ready",
+        "changes",
+        "briefing",
+        "create",
+        "update",
+        "comment",
+        "label_add",
+        "label_remove",
+        "dep_add",
+        "dep_remove",
+        "assign",
+        "close",
+        "reopen",
+        "land",
+        "preview",
+        "apply",
+        "explain_steering",
+        "explain_rule",
+        "project_add",
+        "project_list",
+    ];
+
+    pub const fn name(&self) -> &'static str {
+        match self {
+            Self::Health {} => "health",
+            Self::Challenge {} => "challenge",
+            Self::Login { .. } => "login",
+            Self::Logout {} => "logout",
+            Self::Home {} => "home",
+            Self::Brief { .. } => "brief",
+            Self::Report { .. } => "report",
+            Self::MayWork {} => "may_work",
+            Self::Renew { .. } => "renew",
+            Self::Release { .. } => "release",
+            Self::Post { .. } => "post",
+            Self::Reply { .. } => "reply",
+            Self::Inbox {} => "inbox",
+            Self::Ack { .. } => "ack",
+            Self::Ask { .. } => "ask",
+            Self::Notify { .. } => "notify",
+            Self::Answer { .. } => "answer",
+            Self::Dismiss { .. } => "dismiss",
+            Self::Show { .. } => "show",
+            Self::List { .. } => "list",
+            Self::Ready { .. } => "ready",
+            Self::Changes { .. } => "changes",
+            Self::Briefing {} => "briefing",
+            Self::Create { .. } => "create",
+            Self::Update { .. } => "update",
+            Self::Comment { .. } => "comment",
+            Self::LabelAdd { .. } => "label_add",
+            Self::LabelRemove { .. } => "label_remove",
+            Self::DepAdd { .. } => "dep_add",
+            Self::DepRemove { .. } => "dep_remove",
+            Self::Assign { .. } => "assign",
+            Self::Close { .. } => "close",
+            Self::Reopen { .. } => "reopen",
+            Self::Land { .. } => "land",
+            Self::Preview { .. } => "preview",
+            Self::Apply { .. } => "apply",
+            Self::ExplainSteering { .. } => "explain_steering",
+            Self::ExplainRule { .. } => "explain_rule",
+            Self::ProjectAdd { .. } => "project_add",
+            Self::ProjectList {} => "project_list",
+        }
+    }
+
+    /// Who may call the verb.
+    pub const fn who(&self) -> Who {
+        match self {
+            Self::Health {} | Self::Challenge {} | Self::Login { .. } => Who::Anyone,
+            Self::Brief { .. }
+            | Self::Report { .. }
+            | Self::MayWork {}
+            | Self::Renew { .. }
+            | Self::Release { .. }
+            | Self::Ack { .. }
+            | Self::Ask { .. }
+            | Self::Notify { .. } => Who::Seat,
+            Self::Answer { .. }
+            | Self::Dismiss { .. }
+            | Self::Preview { .. }
+            | Self::Apply { .. }
+            | Self::ProjectAdd { .. } => Who::Slayer,
+            Self::Logout {}
+            | Self::Home {}
+            | Self::Post { .. }
+            | Self::Reply { .. }
+            | Self::Inbox {}
+            | Self::Show { .. }
+            | Self::List { .. }
+            | Self::Ready { .. }
+            | Self::Changes { .. }
+            | Self::Briefing {}
+            | Self::Create { .. }
+            | Self::Update { .. }
+            | Self::Comment { .. }
+            | Self::LabelAdd { .. }
+            | Self::LabelRemove { .. }
+            | Self::DepAdd { .. }
+            | Self::DepRemove { .. }
+            | Self::Assign { .. }
+            | Self::Close { .. }
+            | Self::Reopen { .. }
+            | Self::Land { .. }
+            | Self::ExplainSteering { .. }
+            | Self::ExplainRule { .. }
+            | Self::ProjectList {} => Who::Known,
+        }
+    }
+}

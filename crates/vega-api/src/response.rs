@@ -1,0 +1,657 @@
+//! The one response type: what was done or found, or why not.
+//!
+//! Everything here is plain data with a JSON form. The views are what a
+//! caller gets to see of the core's values; they are made at this boundary
+//! and nowhere else.
+
+use std::collections::BTreeMap;
+use std::fmt;
+
+use serde::{Deserialize, Serialize};
+use vega_core::rule::{Explanation as RuleExplanation, MatchContext, Outcome};
+use vega_core::steering::{Action, Effective, Explanation, Preview};
+use vega_core::{
+    Actor, Bead, BeadId, BeadKind, BeadState, Change, ChangeSeq, ClaimNumber, CommitId, InboxKind,
+    ProjectKey, Reaction, RuleId, SeatAddress, SessionId, SummonId, Timestamp,
+};
+use vega_engine::{Brief, InboxItem, Mail};
+
+/// What the API answers.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Response {
+    Done(Reply),
+    Refused(ApiError),
+}
+
+impl Response {
+    /// The reply, or the refusal as an error.
+    pub fn into_result(self) -> Result<Reply, ApiError> {
+        match self {
+            Self::Done(reply) => Ok(reply),
+            Self::Refused(error) => Err(error),
+        }
+    }
+}
+
+/// Why a request was refused: a stable code for programs and a sentence
+/// for whoever reads it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ApiError {
+    pub code: ErrorCode,
+    pub message: String,
+}
+
+impl ApiError {
+    pub fn new(code: ErrorCode, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            message: message.into(),
+        }
+    }
+}
+
+impl fmt::Display for ApiError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}: {}", self.code, self.message)
+    }
+}
+
+macro_rules! codes {
+    ($( $(#[$meta:meta])* $variant:ident => $text:literal ),+ $(,)?) => {
+        /// The stable codes of a refusal. A code is never renamed and never
+        /// gets another meaning; new ones may be added.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+        #[serde(rename_all = "snake_case")]
+        pub enum ErrorCode {
+            $( $(#[$meta])* $variant ),+
+        }
+
+        impl ErrorCode {
+            pub const ALL: &'static [Self] = &[ $( Self::$variant ),+ ];
+
+            pub const fn as_str(self) -> &'static str {
+                match self {
+                    $( Self::$variant => $text ),+
+                }
+            }
+        }
+    };
+}
+
+codes! {
+    /// The request came without a token.
+    NoToken => "no_token",
+    /// The daemon never issued this token.
+    UnknownToken => "unknown_token",
+    /// The token was good once: its session ended, or its time is up.
+    DeadToken => "dead_token",
+    /// Only the Slayer may do this.
+    NotSlayer => "not_slayer",
+    /// Only a session in its seat may do this.
+    NotASeat => "not_a_seat",
+    /// The proof was not a signature of the challenge by an allowed signer,
+    /// or the challenge was not good any more.
+    BadProof => "bad_proof",
+    /// The request cannot be read, or asks for something that makes no sense.
+    BadRequest => "bad_request",
+    /// There is no such Project.
+    NoProject => "no_project",
+    /// There is more than one Project and the request names none.
+    ProjectRequired => "project_required",
+    /// A session asked about a Project that is not the one of its seat.
+    OtherProject => "other_project",
+    /// There is no such bead.
+    NotFound => "not_found",
+    /// The write guard refused: the actor may not make this write.
+    Refused => "refused",
+    /// A label or a metadata entry of the reserved namespace: steering goes
+    /// through preview and apply, an answer through answer.
+    Reserved => "reserved",
+    /// The preview is stale: what it showed has changed.
+    Stale => "stale",
+    /// The bead has another owner.
+    Owned => "owned",
+    /// The seat is not the owner of the bead.
+    NotOwner => "not_owner",
+    /// The claim number is not the current one.
+    StaleClaim => "stale_claim",
+    /// The bead is closed.
+    Closed => "closed",
+    /// The bead has children that are not closed.
+    OpenChildren => "open_children",
+    /// The dependency would make a bead wait for itself.
+    Cycle => "cycle",
+    /// A hold is in effect.
+    Held => "held",
+    /// There is no such summon, or it is not one of the caller's seat.
+    NoSummon => "no_summon",
+    /// The session has fetched no brief, or its work has ended.
+    NoSession => "no_session",
+    /// No session can be started for the seat a post is addressed to.
+    NoSeat => "no_seat",
+    /// The Project has no tracker bead.
+    NoTracker => "no_tracker",
+    /// There is no such mail for the caller.
+    NoMail => "no_mail",
+    /// The bead is not a decision.
+    NotADecision => "not_a_decision",
+    /// The decision has no such option.
+    NoOption => "no_option",
+    /// The decision is closed, with another answer or with none.
+    Answered => "answered",
+    /// Only the coordinating role and the Slayer ask for a landing.
+    NotCoordinator => "not_coordinator",
+    /// The bead has no green verdict to land on.
+    NoGreenVerdict => "no_green_verdict",
+    /// There is no change of that number.
+    NoChange => "no_change",
+    /// Something behind the API could not be asked. Nothing is known:
+    /// unknown stops. Try again.
+    Unavailable => "unavailable",
+}
+
+impl fmt::Display for ErrorCode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// What a request gave.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Reply {
+    Health {
+        version: String,
+    },
+    Challenge {
+        challenge: String,
+        until: Timestamp,
+    },
+    /// A Slayer session: the token, and when it ends.
+    Session {
+        token: String,
+        until: Timestamp,
+    },
+    LoggedOut,
+    Home(Box<Home>),
+    Brief(Box<BriefView>),
+    Reported {
+        seat: SeatAddress,
+        recorded_on: Option<BeadId>,
+    },
+    /// Whether the session may work, and when not, why not.
+    Work {
+        allowed: bool,
+        why: Option<ApiError>,
+    },
+    Renewed {
+        bead: BeadId,
+        claim: ClaimNumber,
+        lease_until: Timestamp,
+    },
+    Released {
+        bead: BeadId,
+    },
+    /// A post, a reply or a comment is on its bead under this number.
+    Posted {
+        mail: ChangeSeq,
+    },
+    Mail {
+        mail: Vec<MailView>,
+    },
+    Acked {
+        mail: ChangeSeq,
+    },
+    Asked {
+        decision: BeadId,
+    },
+    Notified {
+        bead: BeadId,
+    },
+    Inbox {
+        items: Vec<InboxView>,
+    },
+    Answered {
+        decision: BeadId,
+    },
+    Dismissed {
+        bead: BeadId,
+    },
+    Bead(Box<BeadView>),
+    Beads {
+        /// How many beads there are, whatever the limit.
+        total: u32,
+        beads: Vec<BeadRow>,
+    },
+    Changes {
+        /// How many changes there are after `since`, whatever the limit.
+        total: u32,
+        changes: Vec<Change>,
+    },
+    Briefing(Box<BriefingView>),
+    Created {
+        bead: BeadId,
+    },
+    /// A write to a bead. `changed` is false when the bead was as asked
+    /// already.
+    Written {
+        bead: BeadId,
+        changed: bool,
+    },
+    Landing {
+        bead: BeadId,
+        head: CommitId,
+    },
+    Preview(Box<PreviewView>),
+    Applied {
+        action: Action,
+        bead: BeadId,
+    },
+    Steering(Box<SteeringView>),
+    Rules(Box<RulesView>),
+    ProjectAdded {
+        project: ProjectKey,
+        /// False when the Project was there already.
+        created: bool,
+        tracker: BeadId,
+    },
+    Projects {
+        projects: Vec<ProjectKey>,
+    },
+}
+
+/// Who the daemon takes the caller for, and what waits for them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Home {
+    pub actor: Actor,
+    /// For a session, the summon it was started under.
+    pub summon: Option<SummonId>,
+    /// For the Slayer, when the session ends.
+    pub until: Option<Timestamp>,
+    pub projects: Vec<ProjectKey>,
+    /// For a session: how much mail of its seat is not handled.
+    pub mail: Option<u32>,
+    /// For the Slayer: how much waits in the Inbox, over all Projects.
+    pub inbox: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MailView {
+    pub id: ChangeSeq,
+    pub about: BeadId,
+    pub from: Actor,
+    pub at: Timestamp,
+    pub text: String,
+}
+
+impl From<Mail> for MailView {
+    fn from(mail: Mail) -> Self {
+        Self {
+            id: mail.id,
+            about: mail.about,
+            from: mail.from,
+            at: mail.at,
+            text: mail.text,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BriefView {
+    pub summon: SummonId,
+    pub seat: SeatAddress,
+    /// What the daemon calls this session.
+    pub session: SessionId,
+    /// The bead of the change the seat was woken for.
+    pub bead: BeadId,
+    pub title: String,
+    pub reason: String,
+    pub claim: Option<ClaimNumber>,
+    pub mail: Vec<MailView>,
+}
+
+impl BriefView {
+    pub fn new(brief: Brief, session: SessionId, title: String) -> Self {
+        Self {
+            summon: brief.summon,
+            seat: brief.seat,
+            session,
+            bead: brief.bead,
+            title,
+            reason: brief.reason,
+            claim: brief.claim,
+            mail: brief.mail.into_iter().map(MailView::from).collect(),
+        }
+    }
+}
+
+/// One thing that waits for the Slayer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InboxView {
+    pub project: ProjectKey,
+    /// The bead that carries the mark: what to answer or dismiss.
+    pub bead: BeadId,
+    pub kind: InboxKind,
+    /// The question of a decision, or the text of a reply or notice.
+    pub text: String,
+    /// For a decision: the bead it concerns.
+    pub about: Option<BeadId>,
+    pub options: Vec<String>,
+    pub recommendation: Option<String>,
+    pub asked_by: Option<SeatAddress>,
+}
+
+impl InboxView {
+    pub fn new(project: &ProjectKey, item: InboxItem) -> Self {
+        let project = project.clone();
+        match item {
+            InboxItem::Decision {
+                bead,
+                about,
+                question,
+                options,
+                recommendation,
+                asked_by,
+            } => Self {
+                project,
+                bead,
+                kind: InboxKind::Decision,
+                text: question,
+                about,
+                options,
+                recommendation,
+                asked_by,
+            },
+            InboxItem::Note { bead, kind, text } => Self {
+                project,
+                bead,
+                kind,
+                text,
+                about: None,
+                options: Vec::new(),
+                recommendation: None,
+                asked_by: None,
+            },
+        }
+    }
+}
+
+/// A bead in a list: what tells it apart and what state it is in.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BeadRow {
+    pub id: BeadId,
+    pub kind: BeadKind,
+    pub state: BeadState,
+    pub title: String,
+    pub parent: Option<BeadId>,
+    pub labels: Vec<String>,
+    pub dependencies: Vec<BeadId>,
+    pub assigned: Option<SeatAddress>,
+    /// The seat that owns the bead.
+    pub owner: Option<SeatAddress>,
+}
+
+impl From<&Bead> for BeadRow {
+    fn from(bead: &Bead) -> Self {
+        Self {
+            id: bead.id.clone(),
+            kind: bead.kind,
+            state: bead.state,
+            title: bead.title.clone(),
+            parent: bead.parent.clone(),
+            labels: bead.labels.iter().cloned().collect(),
+            dependencies: bead.dependencies.iter().cloned().collect(),
+            assigned: bead.assigned.clone(),
+            owner: bead.owner.as_ref().map(|owner| owner.seat.clone()),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OwnerView {
+    pub seat: SeatAddress,
+    pub claim: ClaimNumber,
+    pub lease_until: Timestamp,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CommentView {
+    pub seq: ChangeSeq,
+    pub author: Actor,
+    pub at: Timestamp,
+    pub to: Option<SeatAddress>,
+    pub text: String,
+}
+
+/// A bead in full, with what steering says about it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BeadView {
+    pub id: BeadId,
+    pub kind: BeadKind,
+    pub state: BeadState,
+    pub title: String,
+    pub description: String,
+    pub acceptance: String,
+    pub parent: Option<BeadId>,
+    /// How many beads lie directly below, and how many of them are open.
+    pub children: u32,
+    pub children_open: u32,
+    pub labels: Vec<String>,
+    pub metadata: BTreeMap<String, String>,
+    pub dependencies: Vec<BeadId>,
+    pub assigned: Option<SeatAddress>,
+    pub owner: Option<OwnerView>,
+    pub steering: SteeringView,
+    pub comments: Vec<CommentView>,
+}
+
+impl BeadView {
+    pub fn new(bead: Bead, children: u32, children_open: u32, steering: SteeringView) -> Self {
+        Self {
+            id: bead.id,
+            kind: bead.kind,
+            state: bead.state,
+            title: bead.title,
+            description: bead.description,
+            acceptance: bead.acceptance,
+            parent: bead.parent,
+            children,
+            children_open,
+            labels: bead.labels.into_iter().collect(),
+            metadata: bead.metadata,
+            dependencies: bead.dependencies.into_iter().collect(),
+            assigned: bead.assigned,
+            owner: bead.owner.map(|owner| OwnerView {
+                seat: owner.seat,
+                claim: owner.claim,
+                lease_until: owner.lease_until,
+            }),
+            steering,
+            comments: bead.comments.into_iter().map(comment).collect(),
+        }
+    }
+}
+
+fn comment(comment: vega_core::Comment) -> CommentView {
+    CommentView {
+        seq: comment.seq,
+        author: comment.author,
+        at: comment.at,
+        to: comment.to,
+        text: comment.text,
+    }
+}
+
+/// What steering says about one bead: go and hold, two facts.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EffectiveView {
+    pub go_in_effect: bool,
+    /// In words: no go, go from which bead, or why the go does not count.
+    pub go: String,
+    /// The bead a hold in effect comes from.
+    pub hold: Option<BeadId>,
+}
+
+impl From<&Effective> for EffectiveView {
+    fn from(effective: &Effective) -> Self {
+        Self {
+            go_in_effect: effective.go_in_effect(),
+            go: effective.go.to_string(),
+            hold: effective.hold.clone(),
+        }
+    }
+}
+
+/// Why a bead would or would not run: intent, readiness and ownership,
+/// side by side.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SteeringView {
+    pub bead: BeadId,
+    pub state: BeadState,
+    pub would_run: bool,
+    pub go_in_effect: bool,
+    pub go: String,
+    pub hold: Option<BeadId>,
+    /// The beads this one waits for that are not closed.
+    pub blocked_by: Vec<BeadId>,
+    pub owner: Option<SeatAddress>,
+}
+
+impl From<Explanation> for SteeringView {
+    fn from(explanation: Explanation) -> Self {
+        let effective = EffectiveView::from(&explanation.steering);
+        Self {
+            would_run: explanation.would_run(),
+            bead: explanation.bead,
+            state: explanation.state,
+            go_in_effect: effective.go_in_effect,
+            go: effective.go,
+            hold: effective.hold,
+            blocked_by: explanation.blocked_by,
+            owner: explanation.owner.map(|owner| owner.seat),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AffectedView {
+    pub bead: BeadId,
+    pub title: String,
+    pub owner: Option<SeatAddress>,
+    pub before: EffectiveView,
+    pub after: EffectiveView,
+    /// Whether the action changes what is in effect on this bead.
+    pub changes: bool,
+}
+
+/// What a steering action would do.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PreviewView {
+    pub action: Action,
+    pub bead: BeadId,
+    pub narrow: bool,
+    /// What `apply` takes.
+    pub token: String,
+    /// How many of the affected beads the action changes.
+    pub changed: u32,
+    pub affected: Vec<AffectedView>,
+}
+
+impl PreviewView {
+    /// `title` gives the title of an affected bead.
+    pub fn new(preview: &Preview, title: impl Fn(&BeadId) -> String) -> Self {
+        let affected: Vec<AffectedView> = preview
+            .affected
+            .iter()
+            .map(|row| AffectedView {
+                bead: row.bead.clone(),
+                title: title(&row.bead),
+                owner: row.owner.clone(),
+                before: EffectiveView::from(&row.before),
+                after: EffectiveView::from(&row.after),
+                changes: row.before != row.after,
+            })
+            .collect();
+        let changed = affected.iter().filter(|row| row.changes).count();
+        Self {
+            action: preview.action,
+            bead: preview.bead.clone(),
+            narrow: preview.narrow,
+            token: preview.token.to_string(),
+            changed: u32::try_from(changed).unwrap_or(u32::MAX),
+            affected,
+        }
+    }
+}
+
+/// What one rule makes of a change.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RuleView {
+    pub rule: RuleId,
+    /// `fired`, `after_bound` or `not_fired`.
+    pub outcome: String,
+    pub reaction: Option<Reaction>,
+    /// Why it did not fire: the first reason that stood in the way.
+    pub why: Option<String>,
+}
+
+/// What the rules make of a change, with the bead as it is now.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RulesView {
+    pub change: Change,
+    pub go: bool,
+    pub hold: bool,
+    pub ready: bool,
+    /// What the core decides by itself, whatever the rules say.
+    pub core: Vec<Reaction>,
+    pub rules: Vec<RuleView>,
+    /// How many rules give a reaction.
+    pub fired: u32,
+}
+
+impl RulesView {
+    pub fn new(change: Change, context: &MatchContext, explanation: RuleExplanation) -> Self {
+        let rules: Vec<RuleView> = explanation
+            .rules
+            .into_iter()
+            .map(|rule| {
+                let (outcome, reaction, why) = match rule.outcome {
+                    Outcome::Fired(reaction) => ("fired", Some(reaction), None),
+                    Outcome::AfterBound(reaction) => ("after_bound", Some(reaction), None),
+                    Outcome::NotFired(why) => ("not_fired", None, Some(why.to_string())),
+                };
+                RuleView {
+                    rule: rule.rule,
+                    outcome: outcome.to_owned(),
+                    reaction,
+                    why,
+                }
+            })
+            .collect();
+        let fired = rules.iter().filter(|rule| rule.reaction.is_some()).count();
+        Self {
+            change,
+            go: context.go,
+            hold: context.hold,
+            ready: context.ready,
+            core: explanation.core,
+            fired: u32::try_from(fired).unwrap_or(u32::MAX),
+            rules,
+        }
+    }
+}
+
+/// The status card of a Project.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BriefingView {
+    pub project: ProjectKey,
+    /// The tracker bead that carries the card. `None`: the Project has no
+    /// tracker bead.
+    pub tracker: Option<BeadId>,
+    pub text: Option<String>,
+    /// When the card was last written.
+    pub updated: Option<Timestamp>,
+    /// How old the card is, in milliseconds.
+    pub age_ms: Option<u64>,
+}

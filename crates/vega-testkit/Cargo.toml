@@ -7,4 +7,6 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+vega-api = { path = "../vega-api" }
 vega-core = { path = "../vega-core" }
+vega-engine = { path = "../vega-engine" }

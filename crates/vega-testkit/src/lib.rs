@@ -1,4 +1,5 @@
-//! In-memory fakes and contract test suites for the facades in `vega-core`.
+//! In-memory fakes and contract test suites for the facades in `vega-core`
+//! and `vega-api`.
 //!
 //! A fake and its real adapter pass the same contract tests. See `MANIFEST.md`.
 
@@ -9,11 +10,15 @@ mod fake_forge;
 mod fake_gate;
 mod fake_ledger;
 mod fake_mux;
+mod fake_projects;
+mod fake_proof;
+mod fake_tokens;
 pub mod forge_contract;
 pub mod gate_contract;
 pub mod ledger_contract;
 pub mod mux_contract;
 mod shared_bead_store;
+pub mod tokens_contract;
 
 pub use crash::{Crash, Crashed};
 pub use fake_bead_store::FakeBeadStore;
@@ -21,4 +26,7 @@ pub use fake_forge::{FakeForge, FakeForgeBench};
 pub use fake_gate::{FakeGate, FakeGateBench};
 pub use fake_ledger::FakeLedger;
 pub use fake_mux::{FakeMux, FakeMuxBench};
+pub use fake_projects::FakeProjects;
+pub use fake_proof::FakeProof;
+pub use fake_tokens::FakeTokens;
 pub use shared_bead_store::SharedBeadStore;

@@ -1,0 +1,423 @@
+//! A session and its token: minted at the start, bound to seat, session
+//! and summon, and dead when the session ends.
+
+use vega_api::{Credentials, ErrorCode, Grant, Lookup, Reply, Tokens, Verb};
+use vega_core::steering::Action;
+use vega_core::{
+    Actor, BeadStore, ChangeKind, ClaimNumber, Mux, Report, SessionEnd, SummonId, WaitingOn,
+};
+use vega_engine::pointer;
+
+use super::{World, sentinel, t, triton, uac, world};
+
+fn brief(w: &World, session: &Credentials) -> vega_api::BriefView {
+    match w.call(session, Verb::Brief { summon: None }) {
+        Ok(Reply::Brief(brief)) => *brief,
+        other => panic!("no brief: {other:?}"),
+    }
+}
+
+fn done() -> Verb {
+    Verb::Report {
+        report: Report::Done { head: None },
+    }
+}
+
+#[test]
+fn the_daemon_mints_a_token_for_the_session_it_starts() {
+    let w = world();
+    let seat = sentinel(&w.one);
+    assert_eq!(w.tokens.sessions().unwrap(), []);
+    w.sentinel_at_work(&w.one);
+    let summon = w.running(&seat).unwrap();
+    let live = w.tokens.sessions().unwrap();
+    let [(token, grant)] = &live[..] else {
+        panic!("one session, one token: {live:?}");
+    };
+    assert_eq!(grant.seat, seat);
+    assert_eq!(grant.summon, summon);
+    assert_eq!(w.tokens.token_of(&summon).as_ref(), Some(token));
+}
+
+#[test]
+fn the_brief_is_the_one_of_the_summon_the_session_was_started_under() {
+    let w = world();
+    let seat = sentinel(&w.one);
+    let session = w.sentinel_at_work(&w.one);
+    let got = brief(&w, &session);
+    assert_eq!(got.summon, w.running(&seat).unwrap());
+    assert_eq!(got.seat, seat);
+    assert_eq!(got.bead, w.one);
+    assert_eq!(got.title, "Add the workspace");
+    assert_eq!(got.claim, Some(ClaimNumber(1)));
+    // The claim is made for the seat, by the session the daemon named.
+    let (_, grant) = w.tokens.sessions().unwrap().remove(0);
+    assert_eq!(got.session, grant.session);
+    let claimed = w.changes().pop().unwrap();
+    assert!(matches!(claimed.what, ChangeKind::Claimed { .. }));
+    let own = Actor::Seat {
+        seat: seat.clone(),
+        session: Some(grant.session.clone()),
+    };
+    assert_eq!(claimed.actor, own);
+    // The receipt in the ledger names that session too.
+    let state = w.projects.ledger(&w.project).state();
+    let receipt = state.intents[&got.summon].receipt.clone().unwrap();
+    assert_eq!(receipt.session, grant.session);
+    // Fetched again: the same brief.
+    assert_eq!(brief(&w, &session), got);
+}
+
+#[test]
+fn a_session_fetches_the_brief_of_a_summon_it_was_pointed_to() {
+    let w = world();
+    let slayer = w.slayer();
+    // The coordinating role is started for a go on a new epic.
+    let epic = Verb::Create {
+        kind: vega_core::BeadKind::Epic,
+        title: "One more Mission".to_owned(),
+        description: String::new(),
+        acceptance: String::new(),
+        parent: None,
+    };
+    let Ok(Reply::Created { bead: epic }) = w.call(&slayer, epic) else {
+        panic!("no epic");
+    };
+    w.steer(&slayer, Action::Go, &epic);
+    w.beat(t(1));
+    let session = w.session(&uac());
+    let first = brief(&w, &session);
+    // A post arrives while it runs: the daemon points the session to it.
+    let post = Verb::Post {
+        to: uac(),
+        about: Some(w.one.clone()),
+        text: "Look at this.".to_owned(),
+    };
+    w.call(&slayer, post).unwrap();
+    w.beat(t(2));
+    let ganymede = super::ganymede();
+    let sent = w.projects.mux().sent(&ganymede, &first.summon);
+    let state = w.projects.ledger(&w.project).state();
+    let pointed: Vec<&SummonId> = state
+        .intents
+        .keys()
+        .filter(|id| sent.contains(&pointer(id)))
+        .collect();
+    let [second] = &pointed[..] else {
+        panic!("one pointer: {sent:?}");
+    };
+    let fetch = Verb::Brief {
+        summon: Some((*second).clone()),
+    };
+    let Ok(Reply::Brief(got)) = w.call(&session, fetch) else {
+        panic!("no second brief");
+    };
+    assert_eq!(got.bead, w.one);
+    assert_eq!(got.session, first.session);
+    assert_eq!(got.mail.len(), 1);
+    // A summon the daemon never made is none.
+    let made_up = Verb::Brief {
+        summon: Some(super::parsed("999:r3:uac@vega")),
+    };
+    assert_eq!(w.refused(&session, made_up), ErrorCode::NoSummon);
+}
+
+#[test]
+fn the_report_ends_the_session_and_its_token_is_dead() {
+    let w = world();
+    let seat = sentinel(&w.one);
+    let session = w.sentinel_at_work(&w.one);
+    brief(&w, &session);
+    let head: vega_core::CommitId = super::parsed(&"a".repeat(40));
+    let report = Report::Done {
+        head: Some(head.clone()),
+    };
+    let reported = w.call(
+        &session,
+        Verb::Report {
+            report: report.clone(),
+        },
+    );
+    assert_eq!(
+        reported,
+        Ok(Reply::Reported {
+            seat: seat.clone(),
+            recorded_on: Some(w.one.clone())
+        })
+    );
+    let fact = w.changes().pop().unwrap();
+    let end = SessionEnd::Reported { report };
+    assert_eq!(fact.what, ChangeKind::SessionEnded { seat, end });
+    assert_eq!(fact.actor, Actor::Daemon);
+    // The session is over: its token opens nothing, not a second report
+    // and not a read.
+    let token = session.token.clone().unwrap();
+    assert_eq!(w.tokens.lookup(&token), Ok(Lookup::Dead));
+    assert_eq!(w.refused(&session, done()), ErrorCode::DeadToken);
+    let bead = w.one.clone();
+    assert_eq!(
+        w.refused(&session, Verb::Show { bead }),
+        ErrorCode::DeadToken
+    );
+}
+
+#[test]
+fn a_report_before_the_brief_is_refused_and_the_token_lives_on() {
+    let w = world();
+    let session = w.sentinel_at_work(&w.one);
+    assert_eq!(w.refused(&session, done()), ErrorCode::NoSession);
+    assert!(w.call(&session, Verb::Home {}).is_ok());
+    brief(&w, &session);
+    assert!(w.call(&session, done()).is_ok());
+}
+
+#[test]
+fn a_waiting_report_says_what_the_seat_waits_on() {
+    let w = world();
+    let session = w.sentinel_at_work(&w.one);
+    brief(&w, &session);
+    let report = Report::Waiting {
+        on: WaitingOn::Slayer,
+    };
+    w.call(&session, Verb::Report { report }).unwrap();
+    let held = w.store().show(&w.one).unwrap();
+    assert_eq!(
+        held.metadata.get("waiting-on").map(String::as_str),
+        Some("slayer")
+    );
+    assert_eq!(held.owner.unwrap().seat, sentinel(&w.one));
+}
+
+fn may_work(w: &World, session: &Credentials) -> Result<(), ErrorCode> {
+    match w.call(session, Verb::MayWork {}) {
+        Ok(Reply::Work {
+            allowed: true,
+            why: None,
+        }) => Ok(()),
+        Ok(Reply::Work {
+            allowed: false,
+            why: Some(why),
+        }) => Err(why.code),
+        other => panic!("no answer: {other:?}"),
+    }
+}
+
+#[test]
+fn a_session_may_work_after_its_brief_and_not_under_a_hold() {
+    let w = world();
+    let session = w.sentinel_at_work(&w.one);
+    assert_eq!(may_work(&w, &session), Err(ErrorCode::NoSession));
+    brief(&w, &session);
+    assert_eq!(may_work(&w, &session), Ok(()));
+    w.steer(&w.slayer(), Action::Hold, &w.mission);
+    assert_eq!(may_work(&w, &session), Err(ErrorCode::Held));
+    w.steer(&w.slayer(), Action::ClearHold, &w.mission);
+    assert_eq!(may_work(&w, &session), Ok(()));
+}
+
+#[test]
+fn no_brief_under_a_hold() {
+    let w = world();
+    let session = w.sentinel_at_work(&w.one);
+    w.steer(&w.slayer(), Action::Hold, &w.mission);
+    let fetch = Verb::Brief { summon: None };
+    assert_eq!(w.refused(&session, fetch), ErrorCode::Held);
+    assert_eq!(w.store().show(&w.one).unwrap().owner, None);
+}
+
+#[test]
+fn the_owner_renews_and_releases_with_the_number_of_its_claim() {
+    let w = world();
+    let session = w.sentinel_at_work(&w.one);
+    let claim = brief(&w, &session).claim.unwrap();
+    let old = ClaimNumber(claim.0 + 7);
+    assert_eq!(
+        w.refused(&session, Verb::Renew { claim: old }),
+        ErrorCode::StaleClaim
+    );
+    let renewed = w.call_at(&session, Verb::Renew { claim }, t(100));
+    assert_eq!(
+        renewed,
+        Ok(Reply::Renewed {
+            bead: w.one.clone(),
+            claim,
+            lease_until: t(3700)
+        })
+    );
+    assert_eq!(
+        w.store().show(&w.one).unwrap().owner.unwrap().lease_until,
+        t(3700)
+    );
+    assert_eq!(
+        w.refused(&session, Verb::Release { claim: old }),
+        ErrorCode::StaleClaim
+    );
+    let released = w.call(&session, Verb::Release { claim });
+    assert_eq!(
+        released,
+        Ok(Reply::Released {
+            bead: w.one.clone()
+        })
+    );
+    assert_eq!(w.store().show(&w.one).unwrap().owner, None);
+    // Released: there is nothing left to renew.
+    assert_eq!(
+        w.refused(&session, Verb::Renew { claim }),
+        ErrorCode::NotOwner
+    );
+}
+
+#[test]
+fn a_seat_renews_no_bead_but_its_own() {
+    let w = world();
+    let one = w.sentinel_at_work(&w.one);
+    let claim = brief(&w, &one).claim.unwrap();
+    // The Sentinel of the second task has fetched no brief: it owns
+    // nothing, and the claim number of the first opens nothing for it.
+    let two = w.sentinel_at_work(&w.two);
+    assert_eq!(w.refused(&two, Verb::Renew { claim }), ErrorCode::NotOwner);
+    assert_eq!(
+        w.refused(&two, Verb::Release { claim }),
+        ErrorCode::NotOwner
+    );
+    // A seat for the Project has no bead of its own at all.
+    let slayer = w.slayer();
+    let post = Verb::Post {
+        to: uac(),
+        about: None,
+        text: "Hello.".to_owned(),
+    };
+    w.call(&slayer, post).unwrap();
+    w.beat(t(2));
+    let coordinator = w.session(&uac());
+    assert_eq!(
+        w.refused(&coordinator, Verb::Renew { claim }),
+        ErrorCode::NotOwner
+    );
+    assert_eq!(
+        w.store().show(&w.one).unwrap().owner.unwrap().seat,
+        sentinel(&w.one)
+    );
+}
+
+#[test]
+fn a_session_that_is_gone_without_a_report_loses_its_token_at_the_next_beat() {
+    let w = world();
+    let seat = sentinel(&w.one);
+    let session = w.sentinel_at_work(&w.one);
+    brief(&w, &session);
+    let first = w.running(&seat).unwrap();
+    // Its process dies.
+    w.exit(&seat);
+    // The daemon finds the crash: the token of the session is dead.
+    let beat = w.api().beat(t(10));
+    assert_eq!(beat.tokens_killed, 1);
+    let token = session.token.clone().unwrap();
+    assert_eq!(w.tokens.lookup(&token), Ok(Lookup::Dead));
+    assert_eq!(w.refused(&session, Verb::Home {}), ErrorCode::DeadToken);
+    // Under the default rules the seat is started again, with a new token.
+    let beat = w.api().beat(t(11));
+    assert_eq!(beat.tokens_killed, 0);
+    let again = w.session(&seat);
+    assert_ne!(again, session);
+    let second = brief(&w, &again);
+    assert_eq!(second.claim, Some(ClaimNumber(1)), "the seat kept its bead");
+    assert_ne!(second.summon, first);
+}
+
+#[test]
+fn the_beat_kills_the_token_of_a_session_that_ended_and_is_not_started_again() {
+    let w = world();
+    let seat = sentinel(&w.one);
+    let session = w.sentinel_at_work(&w.one);
+    // The session never fetched its brief and its process is gone. The
+    // daemon starts it again under the same summon, up to three times.
+    let token = session.token.clone().unwrap();
+    for second in 2..6 {
+        w.exit(&seat);
+        w.beat(t(second));
+    }
+    assert_eq!(w.running(&seat), None, "the starts are spent");
+    assert_eq!(w.tokens.lookup(&token), Ok(Lookup::Dead));
+    assert_eq!(w.tokens.sessions().unwrap(), []);
+}
+
+#[test]
+fn a_session_in_an_arena_nobody_can_ask_keeps_its_token() {
+    let w = world();
+    let session = w.sentinel_at_work(&w.one);
+    brief(&w, &session);
+    w.projects.mux().make_unreachable(&triton());
+    let beat = w.api().beat(t(10));
+    assert_eq!(beat.tokens_killed, 0);
+    let token = session.token.clone().unwrap();
+    assert!(matches!(
+        w.tokens.lookup(&token),
+        Ok(Lookup::Live(Grant::Session(_)))
+    ));
+}
+
+#[test]
+fn a_start_that_starts_nothing_leaves_no_token_behind() {
+    let w = world();
+    w.projects.mux().make_unreachable(&triton());
+    let assign = Verb::Assign {
+        bead: w.one.clone(),
+        seat: sentinel(&w.one),
+    };
+    w.call(&w.slayer(), assign).unwrap();
+    w.beat(t(1));
+    w.beat(t(2));
+    assert_eq!(w.tokens.sessions().unwrap(), []);
+    assert_eq!(w.projects.mux().started(), []);
+    // Back on the network: one session, one token.
+    w.projects.mux().make_reachable(&triton());
+    w.beat(t(3));
+    assert_eq!(w.tokens.sessions().unwrap().len(), 1);
+    assert_eq!(w.projects.mux().started().len(), 1);
+}
+
+#[test]
+fn without_a_token_store_no_session_is_started() {
+    let w = world();
+    let assign = Verb::Assign {
+        bead: w.one.clone(),
+        seat: sentinel(&w.one),
+    };
+    w.call(&w.slayer(), assign).unwrap();
+    w.tokens.make_unavailable();
+    w.beat(t(1));
+    assert_eq!(w.projects.mux().started(), []);
+    w.tokens.make_available();
+    w.beat(t(2));
+    assert_eq!(w.projects.mux().started().len(), 1);
+    assert_eq!(w.tokens.sessions().unwrap().len(), 1);
+}
+
+#[test]
+fn home_tells_a_session_who_it_is_and_how_much_mail_waits() {
+    let w = world();
+    let seat = sentinel(&w.one);
+    let session = w.sentinel_at_work(&w.one);
+    let post = Verb::Post {
+        to: seat.clone(),
+        about: Some(w.one.clone()),
+        text: "Mind the tests.".to_owned(),
+    };
+    w.call(&w.slayer(), post).unwrap();
+    let Ok(Reply::Home(home)) = w.call(&session, Verb::Home {}) else {
+        panic!("no home");
+    };
+    let (_, grant) = w.tokens.sessions().unwrap().remove(0);
+    let own = Actor::Seat {
+        seat,
+        session: Some(grant.session),
+    };
+    assert_eq!(home.actor, own);
+    assert_eq!(home.summon, Some(grant.summon));
+    assert_eq!(home.projects, std::slice::from_ref(&w.project));
+    assert_eq!(home.mail, Some(1));
+    assert_eq!(home.inbox, None);
+    assert_eq!(home.until, None);
+    assert_eq!(w.projects.mux().list(&triton()).unwrap().len(), 1);
+}

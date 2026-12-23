@@ -183,6 +183,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
 
 [[package]]
+name = "vega-api"
+version = "0.0.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror",
+ "vega-core",
+ "vega-engine",
+ "vega-testkit",
+]
+
+[[package]]
 name = "vega-core"
 version = "0.0.0"
 dependencies = [
@@ -206,7 +218,9 @@ dependencies = [
 name = "vega-testkit"
 version = "0.0.0"
 dependencies = [
+ "vega-api",
  "vega-core",
+ "vega-engine",
 ]
 
 [[package]]

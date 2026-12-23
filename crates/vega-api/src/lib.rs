@@ -1,0 +1,29 @@
+//! The API: the one way in for every CLI and HUD, with proof of identity.
+//!
+//! A request, the credentials it came with and the time go in; a response
+//! comes out. The dispatcher holds no clock and names no backend. Who is
+//! calling is decided here and nowhere else: from the token, by the token
+//! store, never from anything the client says about itself. See
+//! `MANIFEST.md`, "Identities".
+
+mod api;
+mod identity;
+mod mint;
+mod projects;
+mod request;
+mod response;
+pub mod wire;
+
+pub use api::{Api, BRIEFING, Beat, Beaten, Settings};
+pub use identity::{
+    Credentials, Grant, Lookup, Minted, ProofError, SessionGrant, SlayerProof, TokenError, Tokens,
+};
+pub use mint::Minting;
+pub use projects::{Added, Parts, ProjectError, Projects};
+pub use request::{Request, Verb, Who};
+pub use response::{
+    AffectedView, ApiError, BeadRow, BeadView, BriefView, BriefingView, CommentView, EffectiveView,
+    ErrorCode, Home, InboxView, MailView, OwnerView, PreviewView, Reply, Response, RuleView,
+    RulesView, SteeringView,
+};
+pub use wire::{Envelope, InMemory, Transport, TransportError};
