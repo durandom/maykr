@@ -10,3 +10,5 @@ publish.workspace = true
 vega-api = { path = "../vega-api" }
 vega-core = { path = "../vega-core" }
 vega-engine = { path = "../vega-engine" }
+# Reads back what the fake harness rendered.
+toml = { version = "1", default-features = false, features = ["std", "serde", "parse", "display"] }

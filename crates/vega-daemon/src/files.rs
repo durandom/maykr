@@ -2,12 +2,16 @@
 //! the daemon's home and from nowhere else.
 //!
 //! ```text
+//! <config>/arenas.toml       the Arenas and what each can do (see `arenas`)
+//! <config>/harness/           the configuration of each harness (see `profiles`)
 //! <config>/projects/<project>/
 //!     rules.toml           the rule file; without one, the default set
 //!     limits.toml          the cap and the bounds of the daemon
-//!     roles/<role>.toml    one file per role: its Arena, its scope, whether it claims,
-//!                          and what a session of it is run with: the prompt, the
-//!                          harness, what the role may do
+//!     roles/<role>.toml    one file per role: what it needs of an Arena, its scope,
+//!                          whether it claims, and what a session of it is run with:
+//!                          the prompt, the harness, what the role may do
+//!     harness/             the Project's and its roles' layers of a harness's
+//!                          configuration
 //! ```
 //!
 //! No function here takes the path of a repository: a rule, a role or a
@@ -21,12 +25,13 @@ use std::time::Duration;
 
 use serde::Deserialize;
 use thiserror::Error;
-use vega_core::harness::{May, Mode};
+use vega_core::harness::May;
+use vega_core::harness_config::Profile;
 use vega_core::rule::{RuleSet, SeatScope};
 use vega_core::{ArenaName, ProjectKey, RoleName};
 use vega_engine::{Config, DEFAULT_HOLD_DEADLINE, DEFAULT_MAX_HOPS, RoleConfig};
 
-use crate::Home;
+use crate::{Home, arenas, profiles};
 
 /// The name of the rule file of a Project.
 pub const RULES: &str = "rules.toml";
@@ -47,7 +52,7 @@ pub const DEFAULT_ROLES: &[(&str, &str)] = &[
 ];
 
 /// What the files of a Project say.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ProjectFiles {
     pub rules: RuleSet,
     pub config: Config,
@@ -58,7 +63,7 @@ pub struct ProjectFiles {
 }
 
 /// What a session of a role is run with.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct RoleSetup {
     /// What the role is told about itself: what it is for, how it gets
     /// its work, how it hands it back, what it never does.
@@ -67,13 +72,18 @@ pub struct RoleSetup {
     pub harness: String,
     /// The model, as the harness names it. `None`: the harness's choice.
     pub model: Option<String>,
-    /// How a session of the role is driven unless somebody switches it.
-    pub mode: Mode,
     /// What the role may do with the tools of its harness.
     pub may: Vec<May>,
-    /// What the role needs of an Arena. Recorded; the Arena of a role is
-    /// still the one its file names.
+    /// Whether what the role may not do is asked of the person at the
+    /// window. Unless the file says so it is denied without a question:
+    /// as a rule nobody is there.
+    pub asks: bool,
+    /// What the role needs of an Arena: it runs in the first one declared
+    /// that has all of it.
     pub needs: Vec<String>,
+    /// The configuration of its harness: the layers global, Project and
+    /// Role, laid over one another.
+    pub profile: Profile,
 }
 
 /// Why the configuration of a Project cannot be used. Nothing of a
@@ -106,7 +116,9 @@ struct Limits {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Role {
-    arena: ArenaName,
+    /// The exception: the role names its Arena instead of leaving it to
+    /// what it needs.
+    arena: Option<ArenaName>,
     scope: SeatScope,
     #[serde(default)]
     claims: bool,
@@ -114,6 +126,8 @@ struct Role {
     needs: Vec<String>,
     #[serde(default)]
     may: Vec<May>,
+    #[serde(default)]
+    asks: bool,
     prompt: Option<String>,
     harness: Option<RoleHarness>,
 }
@@ -124,12 +138,12 @@ struct Role {
 struct RoleHarness {
     name: String,
     model: Option<String>,
-    mode: Option<Mode>,
 }
 
 impl Role {
-    /// What a session of the role is run with, when the file says so.
-    /// Prompt and harness come together or not at all.
+    /// What a session of the role is run with, when the file says so,
+    /// without the configuration of its harness. Prompt and harness come
+    /// together or not at all.
     fn setup(&mut self) -> Result<Option<RoleSetup>, &'static str> {
         let (prompt, harness) = match (self.prompt.take(), self.harness.take()) {
             (None, None) => return Ok(None),
@@ -140,16 +154,17 @@ impl Role {
         if prompt.trim().is_empty() {
             return Err("its prompt is empty");
         }
-        if harness.name.trim().is_empty() {
-            return Err("the name of its harness is empty");
+        if !profiles::is_harness_name(&harness.name) {
+            return Err("the name of its harness is not lowercase letters, digits and dashes");
         }
         Ok(Some(RoleSetup {
             prompt,
             harness: harness.name,
             model: harness.model,
-            mode: harness.mode.unwrap_or(Mode::Cli),
             may: std::mem::take(&mut self.may),
-            needs: std::mem::take(&mut self.needs),
+            asks: self.asks,
+            needs: self.needs.clone(),
+            profile: Profile::default(),
         }))
     }
 }
@@ -220,6 +235,7 @@ pub fn load(home: &Home, project: &ProjectKey) -> Result<ProjectFiles, FilesErro
     };
     let limits: Limits = toml::from_str(&text).map_err(|error| invalid(&path, error))?;
 
+    let declared = arenas::load(home)?;
     let mut roles = BTreeMap::new();
     let mut setups = BTreeMap::new();
     let path = dir.join(ROLES);
@@ -247,13 +263,23 @@ pub fn load(home: &Home, project: &ProjectKey) -> Result<ProjectFiles, FilesErro
             continue;
         };
         let mut role: Role = toml::from_str(&text).map_err(|error| invalid(&path, error))?;
-        if let Some(setup) = role.setup().map_err(|error| invalid(&path, error))? {
+        if let Some(mut setup) = role.setup().map_err(|error| invalid(&path, error))? {
+            let layers = profiles::layers(home, project, &name, &setup.harness)?;
+            let laid = layers.effective();
+            setup.profile = laid.map_err(|error| {
+                let what = format!(
+                    "the layers of the configuration of {} do not lie over one another: {error}",
+                    setup.harness
+                );
+                invalid(&dir.join(profiles::HARNESS), what)
+            })?;
             setups.insert(name.clone(), setup);
         }
+        let arena = arenas::place(declared.as_ref(), &role.needs, role.arena.as_ref());
         roles.insert(
             name,
             RoleConfig {
-                arena: role.arena,
+                arena: arena.map_err(|error| invalid(&path, error))?,
                 scope: role.scope,
                 claims: role.claims,
             },

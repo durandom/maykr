@@ -1,33 +1,23 @@
-//! A stand-in for the `claude` program: it reads the settings file a plan
-//! names and runs the hooks of an event the way the documentation says
-//! claude does (https://code.claude.com/docs/en/hooks), with the input
-//! JSON of that event on standard input. No model is involved.
+//! What the tests of this crate share: throwaway directories, a home the
+//! harness seems to have run in, and the bench of the two contracts.
 //!
-//! What it knows of the protocol:
-//!
-//! - a `command` hook with `args` is started without a shell, in the
-//!   working directory, with the environment of the program;
-//! - `PreToolUse`: exit 0 lets the call run unless standard output is a
-//!   JSON object whose `hookSpecificOutput.permissionDecision` is `deny`;
-//!   exit 2 blocks it and standard error goes to the model; any other
-//!   exit code, a hook that cannot be started and one that takes longer
-//!   than its `timeout` let the call run, unless the hook says
-//!   `"onFailure": "block"`;
-//! - `Stop`: exit 0 with `{"decision":"block","reason":…}` keeps the model
-//!   working with the reason; so does exit 2, with standard error;
-//! - `SessionEnd`: the hooks run, nothing is decided.
+//! No test touches the home of the account that runs it: every host of a
+//! bench is a directory below the temporary directory of the system.
 
 #![allow(dead_code)]
 
-use std::collections::BTreeMap;
-use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::time::{Duration, Instant};
 
-use serde_json::{Value, json};
-use vega_core::harness::Plan;
+use serde_json::{Map, Value as Json, json};
+use vega_core::harness::{Plan, PlanFile};
+use vega_core::harness_config::{Host, Key, Rendered, Value};
+use vega_core::{Harness, HarnessConfig};
+use vega_harness_claude::config::{self, at, from_json, to_json};
+use vega_harness_claude::trust::{state_file, trusts};
+use vega_harness_claude::{ClaudeHarness, SETTINGS};
+use vega_testkit::harness_config_contract::{ConfigBench, Keys};
+use vega_testkit::harness_contract::HarnessBench;
 
 /// A throwaway directory, removed when the value is dropped.
 pub struct Scratch(pub PathBuf);
@@ -43,6 +33,24 @@ impl Scratch {
         std::fs::create_dir_all(&path).expect("a scratch directory");
         Self(path.canonicalize().expect("a real path"))
     }
+
+    /// A directory in it, made on the way.
+    pub fn dir(&self, name: &str) -> PathBuf {
+        let dir = self.0.join(name);
+        std::fs::create_dir_all(&dir).expect("a directory");
+        dir
+    }
+
+    /// A home in it that the harness seems to have run in: its directory
+    /// and its state file are there, and nothing is configured.
+    pub fn host(&self, name: &str) -> Host {
+        let host = Host {
+            home: self.dir(name),
+        };
+        std::fs::create_dir_all(host.home.join(config::DIR)).expect("the harness's directory");
+        std::fs::write(state_file(&host), "{}\n").expect("a state file");
+        host
+    }
 }
 
 impl Drop for Scratch {
@@ -51,251 +59,154 @@ impl Drop for Scratch {
     }
 }
 
-/// Writes the files of a plan where the plan says.
-pub fn write_files(plan: &Plan) {
-    for file in &plan.files {
-        let dir = file.path.parent().expect("a file in a directory");
-        std::fs::create_dir_all(dir).expect("the session's directory");
-        std::fs::write(&file.path, &file.text).expect("a file of the plan");
+pub fn harness() -> ClaudeHarness {
+    ClaudeHarness {
+        program: PathBuf::from("/opt/arena/bin/claude"),
+        path: vec![PathBuf::from("/opt/vega2/shims"), PathBuf::from("/usr/bin")],
     }
 }
 
-/// What a hook did.
-#[derive(Debug)]
-struct Ran {
-    /// `None`: it could not be started, or was killed past its timeout.
-    code: Option<i32>,
-    stdout: String,
-    stderr: String,
-    /// The hook says its failure blocks.
-    blocks_on_failure: bool,
+pub fn key(text: &str) -> Key {
+    text.parse().expect("a key")
 }
 
-/// What became of a tool call.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Tool {
-    Runs,
-    Blocked(String),
+pub fn text(value: &str) -> Value {
+    Value::String(value.to_owned())
 }
 
-/// What became of the end of a turn.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Turn {
-    Stops,
-    GoesOn(String),
+/// The JSON object of a file. Panics when the file is not one.
+pub fn object(file: &Path) -> Map<String, Json> {
+    let text = std::fs::read_to_string(file).unwrap_or_else(|e| panic!("{file:?}: {e}"));
+    let value: Json = serde_json::from_str(&text).unwrap_or_else(|e| panic!("{file:?}: {e}"));
+    value.as_object().expect("an object").clone()
 }
 
-/// The stand-in program of one session.
-pub struct StandIn {
-    settings: Value,
-    /// The environment the program was started with: what the plan says,
-    /// and what the mux hands it.
-    env: BTreeMap<String, String>,
-    cwd: PathBuf,
-    /// The conversation, as the command line named it.
-    pub session_id: String,
-    pub permission_mode: String,
-    calls: u32,
+/// The settings file among the files of a plan or of a rendering.
+pub fn settings_of(files: &[PlanFile]) -> Map<String, Json> {
+    let file = files.iter().find(|file| file.path.ends_with(SETTINGS));
+    let value: Json = serde_json::from_str(&file.expect("a settings file").text).expect("JSON");
+    value.as_object().expect("an object").clone()
 }
 
-/// The value of an option of a command line.
-fn option<'a>(command: &'a [String], name: &str) -> Option<&'a str> {
-    let at = command.iter().position(|word| word == name)?;
-    command.get(at + 1).map(String::as_str)
+/// The bench of both contracts on the adapter.
+pub struct Bench {
+    pub harness: ClaudeHarness,
+    pub scratch: Scratch,
+    next: u32,
 }
 
-impl StandIn {
-    /// Starts the program of a plan as a mux would: with the environment
-    /// of the plan and `handed` on top (token, daemon), in `cwd`.
-    pub fn start(plan: &Plan, handed: &[(&str, &str)], cwd: &Path) -> Self {
-        let mut env = plan.env.clone();
-        for (name, value) in handed {
-            env.insert((*name).to_owned(), (*value).to_owned());
-        }
-        Self::run(&plan.command, env, cwd)
-    }
-
-    /// Starts a program from its command line and its whole environment.
-    /// It reads the settings file its command line names.
-    pub fn run(command: &[String], env: BTreeMap<String, String>, cwd: &Path) -> Self {
-        let file = option(command, "--settings").expect("a settings file");
-        let text = std::fs::read_to_string(file).expect("the settings file is there");
-        let settings = serde_json::from_str(&text).expect("the settings are JSON");
-        let session = option(command, "--session-id");
-        let session = session.or_else(|| option(command, "--resume"));
-        let mode = option(command, "--permission-mode").unwrap_or("default");
+impl Bench {
+    pub fn new() -> Self {
         Self {
-            settings,
-            env,
-            cwd: cwd.to_owned(),
-            session_id: session.expect("a conversation").to_owned(),
-            permission_mode: mode.to_owned(),
-            calls: 0,
+            harness: harness(),
+            scratch: Scratch::new("bench"),
+            next: 0,
         }
     }
 
-    /// The fields every hook input has.
-    fn input(&self, event: &str) -> Value {
-        json!({
-            "session_id": self.session_id,
-            "transcript_path": format!("/nowhere/projects/-work/{}.jsonl", self.session_id),
-            "cwd": self.cwd,
-            "permission_mode": self.permission_mode,
-            "hook_event_name": event,
-        })
+    fn fresh(&mut self, what: &str) -> String {
+        self.next += 1;
+        format!("{what}-{}", self.next)
+    }
+}
+
+impl HarnessBench for Bench {
+    fn harness(&self) -> &dyn Harness {
+        &self.harness
     }
 
-    /// Runs every hook of an event, in order.
-    fn hooks(&self, event: &str, input: &Value) -> Vec<Ran> {
-        let groups = self.settings.pointer(&format!("/hooks/{event}"));
-        let groups = groups
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
-        let mut ran = Vec::new();
-        for group in &groups {
-            // The plan's hooks have no matcher: they match every tool.
-            assert!(
-                group.get("matcher").is_none(),
-                "the stand-in knows no matcher"
-            );
-            for hook in group["hooks"].as_array().expect("hooks") {
-                ran.push(self.hook(hook, input));
-            }
+    fn session_dir(&mut self) -> PathBuf {
+        let name = self.fresh("session");
+        self.scratch.dir(&name)
+    }
+
+    fn keys(&self) -> Keys {
+        ConfigBench::keys(self)
+    }
+
+    fn configured(&self, plan: &Plan, key: &Key) -> Option<Value> {
+        at(&settings_of(&plan.files), key).and_then(from_json)
+    }
+}
+
+impl ConfigBench for Bench {
+    fn config(&self) -> &dyn HarnessConfig {
+        &self.harness
+    }
+
+    fn keys(&self) -> Keys {
+        Keys {
+            // A managed key and a login side by side in one table: the
+            // one is written, the other never touched.
+            managed: (key("env.DISABLE_AUTOUPDATER"), text("1"), text("0")),
+            also_managed: (key("cleanupPeriodDays"), Value::Integer(30)),
+            fleeting: (key("theme"), text("dark"), text("light")),
+            secret: key("env.ANTHROPIC_AUTH_TOKEN"),
+            undeclared: (key("outputStyle"), text("Explanatory")),
         }
-        ran
     }
 
-    fn hook(&self, hook: &Value, input: &Value) -> Ran {
-        assert_eq!(hook["type"], "command");
-        let args: Vec<&str> = hook["args"]
-            .as_array()
-            .expect("exec form: the hook has args")
-            .iter()
-            .map(|arg| arg.as_str().expect("an argument"))
-            .collect();
-        let timeout = Duration::from_secs(hook["timeout"].as_u64().unwrap_or(600));
-        let blocks_on_failure = hook.get("onFailure") == Some(&json!("block"));
-        let failed = |stderr: String| Ran {
-            code: None,
-            stdout: String::new(),
-            stderr,
-            blocks_on_failure,
+    fn host(&mut self) -> Host {
+        let name = self.fresh("home");
+        self.scratch.host(&name)
+    }
+
+    fn found(&self, host: &Host, key: &Key) -> Option<Value> {
+        let file = config::settings_file(host);
+        if !file.exists() {
+            return None;
+        }
+        at(&object(&file), key).and_then(from_json)
+    }
+
+    fn put(&mut self, host: &Host, key: &Key, value: &Value) {
+        // A hand with an editor: the nested object, as the harness's own
+        // `/config` would write it.
+        let file = config::settings_file(host);
+        let mut root = if file.exists() {
+            Json::Object(object(&file))
+        } else {
+            json!({})
         };
-
-        let mut command = Command::new(hook["command"].as_str().expect("a command"));
-        command
-            .args(args)
-            .env_clear()
-            .envs(&self.env)
-            .current_dir(&self.cwd)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        let mut child = match command.spawn() {
-            Ok(child) => child,
-            Err(error) => return failed(error.to_string()),
-        };
-        if let Some(mut stdin) = child.stdin.take() {
-            let _ = stdin.write_all(input.to_string().as_bytes());
-        }
-        let started = Instant::now();
-        loop {
-            match child.try_wait() {
-                Ok(Some(_)) => break,
-                Ok(None) if started.elapsed() > timeout => {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return failed("timed out".to_owned());
-                }
-                Ok(None) => std::thread::sleep(Duration::from_millis(5)),
-                Err(error) => return failed(error.to_string()),
+        let (last, above) = key.names().split_last().expect("a name");
+        let mut inner = &mut root;
+        for name in above {
+            inner = &mut inner[name.as_str()];
+            if inner.is_null() {
+                *inner = json!({});
             }
         }
-        let output = child.wait_with_output().expect("the output of the hook");
-        Ran {
-            code: output.status.code(),
-            stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
-            stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
-            blocks_on_failure,
-        }
+        inner[last.as_str()] = to_json(value);
+        std::fs::write(&file, root.to_string()).expect("the settings");
     }
 
-    fn tool(&mut self, name: &str, tool_input: Value) -> Tool {
-        self.calls += 1;
-        let mut input = self.input("PreToolUse");
-        input["tool_name"] = json!(name);
-        input["tool_input"] = tool_input;
-        input["tool_use_id"] = json!(format!("toolu_{:024}", self.calls));
-        for ran in self.hooks("PreToolUse", &input) {
-            match ran.code {
-                Some(0) => {
-                    let said: Option<Value> = serde_json::from_str(ran.stdout.trim()).ok();
-                    let decision = said
-                        .as_ref()
-                        .and_then(|said| said.get("hookSpecificOutput"));
-                    if let Some(decision) = decision
-                        && decision["permissionDecision"] == "deny"
-                    {
-                        let why = decision["permissionDecisionReason"].as_str();
-                        return Tool::Blocked(why.unwrap_or_default().to_owned());
-                    }
-                }
-                Some(2) => return Tool::Blocked(ran.stderr),
-                _ if ran.blocks_on_failure => {
-                    let told = format!(
-                        "PreToolUse:{name} hook error: failed; blocking because onFailure is \
-                         \"block\": {}",
-                        ran.stderr
-                    );
-                    return Tool::Blocked(told);
-                }
-                // A non-blocking error: the call goes on.
-                _ => {}
-            }
-        }
-        Tool::Runs
+    fn instructions(&self, host: &Host) -> Option<String> {
+        std::fs::read_to_string(config::instructions_file(host)).ok()
     }
 
-    /// The agent calls the shell tool.
-    pub fn shell(&mut self, command: &str) -> Tool {
-        let tool_input = json!({ "command": command, "description": "A command." });
-        self.tool("Bash", tool_input)
+    fn put_instructions(&mut self, host: &Host, text: &str) {
+        std::fs::write(config::instructions_file(host), text).expect("the instructions");
     }
 
-    /// The agent calls the tool that reads a file.
-    pub fn read(&mut self, path: &Path) -> Tool {
-        self.tool("Read", json!({ "file_path": path }))
+    fn break_settings(&mut self, host: &Host) {
+        std::fs::write(config::settings_file(host), "{ \"theme\": ").expect("the settings");
     }
 
-    /// The model has answered and would stop. `continued`: it is going on
-    /// because a hook of this event kept it going already.
-    pub fn turn_ends(&mut self, continued: bool) -> Turn {
-        let mut input = self.input("Stop");
-        input["stop_hook_active"] = json!(continued);
-        input["last_assistant_message"] = json!("That is all.");
-        for ran in self.hooks("Stop", &input) {
-            match ran.code {
-                Some(0) => {
-                    let said: Option<Value> = serde_json::from_str(ran.stdout.trim()).ok();
-                    if let Some(said) = said
-                        && said["decision"] == "block"
-                    {
-                        let reason = said["reason"].as_str().unwrap_or_default();
-                        return Turn::GoesOn(reason.to_owned());
-                    }
-                }
-                Some(2) => return Turn::GoesOn(ran.stderr),
-                _ => {}
-            }
-        }
-        Turn::Stops
+    fn session_dir(&mut self) -> PathBuf {
+        HarnessBench::session_dir(self)
     }
 
-    /// The program ends.
-    pub fn ends(&mut self, reason: &str) {
-        let mut input = self.input("SessionEnd");
-        input["reason"] = json!(reason);
-        let _ = self.hooks("SessionEnd", &input);
+    fn rendered(&self, rendered: &Rendered, key: &Key) -> Option<Value> {
+        at(&settings_of(&rendered.files), key).and_then(from_json)
+    }
+
+    fn work_dir(&mut self) -> PathBuf {
+        let name = self.fresh("work");
+        self.scratch.dir(&name)
+    }
+
+    fn trusted(&self, host: &Host, dir: &Path) -> bool {
+        let dir = dir.to_str().expect("a path in text");
+        trusts(&object(&state_file(host)), dir)
     }
 }

@@ -1,5 +1,5 @@
-//! What a role file says beyond the Arena: the prompt, the harness, what
-//! the role may do. And the three role files vega ships.
+//! What a role file says: what the role needs of an Arena, the prompt,
+//! the harness, what the role may do. And the three role files vega ships.
 
 mod scratch;
 
@@ -7,9 +7,11 @@ use std::path::Path;
 
 use scratch::Scratch;
 use vega_core::ProjectKey;
-use vega_core::harness::{May, Mode};
+use vega_core::harness::May;
 use vega_core::rule::SeatScope;
+use vega_daemon::arenas::ARENAS;
 use vega_daemon::files::{self, DEFAULT_ROLES, FilesError};
+use vega_daemon::launch::HOUSE;
 use vega_daemon::{CONFIG_ENV, Home, STATE_ENV};
 
 fn home(scratch: &Scratch) -> Home {
@@ -45,6 +47,17 @@ fn with_roles(scratch: &Scratch, roles: &[(&str, &str)]) -> Home {
     home
 }
 
+/// The two Arenas of the first install, the daemon's own first.
+const TWO_ARENAS: &str = r#"
+[[arena]]
+name = "ganymede"
+capabilities = ["daemon"]
+
+[[arena]]
+name = "triton"
+capabilities = ["build"]
+"#;
+
 #[test]
 fn a_role_file_says_what_the_role_is_told_what_runs_it_and_what_it_may_do() {
     let scratch = Scratch::new("roles");
@@ -54,6 +67,7 @@ scope = "bead"
 claims = true
 needs = ["build", "gpu"]
 may = ["read", "shell"]
+asks = true
 prompt = """
 You are the test's role.
 Do one thing.
@@ -62,7 +76,6 @@ Do one thing.
 [harness]
 name = "some-agent"
 model = "large"
-mode = "interactive"
 "#;
     let home = with_roles(&scratch, &[("sentinel", file)]);
 
@@ -75,13 +88,13 @@ mode = "interactive"
     assert_eq!(setup.prompt, "You are the test's role.\nDo one thing.\n");
     assert_eq!(setup.needs, ["build", "gpu"]);
     assert_eq!(setup.may, [May::Read, May::Shell]);
+    assert!(setup.asks);
     assert_eq!(setup.harness, "some-agent");
     assert_eq!(setup.model.as_deref(), Some("large"));
-    assert_eq!(setup.mode, Mode::Interactive);
 }
 
 #[test]
-fn the_mode_is_cli_and_the_role_may_nothing_unless_the_file_says_so() {
+fn a_role_may_nothing_and_asks_nobody_unless_the_file_says_so() {
     let scratch = Scratch::new("roles");
     let file = "arena = \"ganymede\"\nscope = \"project\"\nprompt = \"Coordinate.\"\n\n\
                 [harness]\nname = \"some-agent\"\n";
@@ -90,7 +103,7 @@ fn the_mode_is_cli_and_the_role_may_nothing_unless_the_file_says_so() {
     let files = files::load(&home, &project()).unwrap();
 
     let setup = &files.setups[&"uac".parse().unwrap()];
-    assert_eq!(setup.mode, Mode::Cli);
+    assert!(!setup.asks);
     assert_eq!(
         (setup.may.len(), setup.needs.len(), &setup.model),
         (0, 0, &None)
@@ -122,17 +135,24 @@ fn half_a_setup_a_wrong_word_or_an_empty_prompt_refuses_the_configuration() {
             format!("{head}prompt = \"x\"\nmay = [\"everything\"]\n{harness}"),
             "everything",
         ),
+        // A Session is the harness's normal program: there is no mode to
+        // choose any more.
         (
-            format!("{head}prompt = \"x\"\n{harness}mode = \"print\"\n"),
-            "print",
+            format!("{head}prompt = \"x\"\n{harness}mode = \"cli\"\n"),
+            "mode",
         ),
         (
             format!("{head}prompt = \"x\"\n{harness}login = \"me\"\n"),
             "login",
         ),
         (
-            format!("{head}prompt = \"x\"\n\n[harness]\nmode = \"cli\"\n"),
+            format!("{head}prompt = \"x\"\n\n[harness]\nmodel = \"large\"\n"),
             "name",
+        ),
+        // The name of a harness names files of the configuration tree.
+        (
+            format!("{head}prompt = \"x\"\n\n[harness]\nname = \"../agent\"\n"),
+            "harness",
         ),
     ] {
         let scratch = Scratch::new("roles");
@@ -147,11 +167,86 @@ fn half_a_setup_a_wrong_word_or_an_empty_prompt_refuses_the_configuration() {
 }
 
 #[test]
+fn a_role_runs_in_the_first_arena_that_has_everything_it_needs() {
+    let scratch = Scratch::new("roles");
+    let role = |needs: &str| format!("scope = \"project\"\nneeds = {needs}\n");
+    let home = with_roles(
+        &scratch,
+        &[
+            ("uac", &role("[]")),
+            ("sentinel", &role("[\"build\"]")),
+            ("pm", &role("[\"daemon\"]")),
+        ],
+    );
+    write(&home.config().join(ARENAS), TWO_ARENAS);
+
+    let files = files::load(&home, &project()).unwrap();
+
+    let arena = |role: &str| files.config.roles[&role.parse().unwrap()].arena.to_string();
+    // Nothing needed: the first Arena declared.
+    assert_eq!(arena("uac"), "ganymede");
+    assert_eq!(arena("sentinel"), "triton");
+    assert_eq!(arena("pm"), "ganymede");
+}
+
+#[test]
+fn a_role_no_arena_has_everything_for_refuses_the_configuration() {
+    let scratch = Scratch::new("roles");
+    let role = "scope = \"bead\"\nneeds = [\"build\", \"gpu\"]\n";
+    let home = with_roles(&scratch, &[("sentinel", role)]);
+    write(&home.config().join(ARENAS), TWO_ARENAS);
+
+    let refused = files::load(&home, &project()).unwrap_err();
+
+    let FilesError::Invalid { path, reason } = &refused else {
+        panic!("{refused:?}");
+    };
+    assert!(path.ends_with("roles/sentinel.toml"), "{path:?}");
+    // It says what is missing where, so the Slayer can declare it.
+    assert!(reason.contains("gpu"), "{reason}");
+    assert!(reason.contains("triton"), "{reason}");
+}
+
+#[test]
+fn a_role_may_pin_its_arena_which_must_be_declared_and_have_what_it_needs() {
+    let role =
+        |arena: &str| format!("arena = \"{arena}\"\nscope = \"bead\"\nneeds = [\"build\"]\n");
+    // The pin wins over the order of the Arenas.
+    let both = "[[arena]]\nname = \"ganymede\"\ncapabilities = [\"build\"]\n\n\
+                [[arena]]\nname = \"triton\"\ncapabilities = [\"build\"]\n";
+    let scratch = Scratch::new("roles");
+    let home = with_roles(&scratch, &[("sentinel", &role("triton"))]);
+    write(&home.config().join(ARENAS), both);
+    let files = files::load(&home, &project()).unwrap();
+    let pinned = &files.config.roles[&"sentinel".parse().unwrap()].arena;
+    assert_eq!(pinned.to_string(), "triton");
+
+    for (arena, said) in [("proteus", "not declared"), ("ganymede", "build")] {
+        let scratch = Scratch::new("roles");
+        let home = with_roles(&scratch, &[("sentinel", &role(arena))]);
+        write(&home.config().join(ARENAS), TWO_ARENAS);
+        let refused = files::load(&home, &project()).unwrap_err();
+        assert!(refused.to_string().contains(said), "{arena}: {refused}");
+    }
+}
+
+#[test]
+fn without_declared_arenas_a_role_must_name_its_arena() {
+    let scratch = Scratch::new("roles");
+    let home = with_roles(&scratch, &[("uac", "scope = \"project\"\n")]);
+
+    let refused = files::load(&home, &project()).unwrap_err();
+
+    assert!(refused.to_string().contains(ARENAS), "{refused}");
+}
+
+#[test]
 fn vega_ships_a_role_file_for_pm_uac_and_sentinel_that_the_daemon_loads() {
     let names: Vec<&str> = DEFAULT_ROLES.iter().map(|(name, _)| *name).collect();
     assert_eq!(names, ["pm", "sentinel", "uac"]);
     let scratch = Scratch::new("roles");
     let home = with_roles(&scratch, DEFAULT_ROLES);
+    write(&home.config().join(ARENAS), TWO_ARENAS);
 
     let files = files::load(&home, &project()).unwrap();
 
@@ -162,13 +257,42 @@ fn vega_ships_a_role_file_for_pm_uac_and_sentinel_that_the_daemon_loads() {
         // work comes, how it goes back, and what is never done.
         assert!(prompt.lines().count() <= 40, "{name}: too long to be read");
         assert!(prompt.lines().all(|line| line.len() <= 100), "{name}");
-        for must in ["`vega brief`", "vega report", "Never", "counts as crashed"] {
+        for must in [
+            "`vega brief`",
+            "vega report",
+            "Report once",
+            "Never",
+            "counts as crashed",
+            "a hint or a refusal",
+        ] {
             assert!(prompt.contains(must), "{name} does not say {must:?}");
         }
-        assert_eq!(setup.mode, Mode::Cli, "{name}");
+        // No tool call is refused before the brief any more: nothing asks
+        // before a tool call.
+        for gone in ["tool call", "is refused", "Until you have fetched"] {
+            assert!(!prompt.contains(gone), "{name} still says {gone:?}");
+        }
+        // Nobody sits at the window as a rule: what a shipped role may
+        // not do is denied, not asked.
+        assert!(!setup.asks, "{name}");
         assert!(!setup.harness.is_empty(), "{name}");
     }
     let role = |name: &str| name.parse().unwrap();
+    // No shipped role names its Arena: what it needs decides.
+    assert!(
+        DEFAULT_ROLES
+            .iter()
+            .all(|(_, text)| !text.contains("\narena ="))
+    );
+    assert_eq!(files.setups[&role("sentinel")].needs, ["build"]);
+    assert_eq!(
+        files.config.roles[&role("sentinel")].arena.to_string(),
+        "triton"
+    );
+    assert_eq!(
+        files.config.roles[&role("uac")].arena.to_string(),
+        "ganymede"
+    );
     // Only the Sentinel claims a bead and changes files.
     assert!(files.config.roles[&role("sentinel")].claims);
     assert!(files.setups[&role("sentinel")].may.contains(&May::Write));
@@ -180,16 +304,35 @@ fn vega_ships_a_role_file_for_pm_uac_and_sentinel_that_the_daemon_loads() {
 }
 
 #[test]
+fn every_session_is_told_of_hints_on_stderr_and_that_the_chat_is_no_channel() {
+    for must in [
+        "never through this chat",
+        "stderr",
+        "`vega:`",
+        "Do what the hint says",
+        "If a person types to you here",
+    ] {
+        assert!(HOUSE.contains(must), "the house text does not say {must:?}");
+    }
+    assert!(HOUSE.lines().all(|line| line.len() <= 100));
+    assert!(!HOUSE.contains("tool call"), "{HOUSE}");
+}
+
+#[test]
 fn every_command_a_shipped_prompt_names_is_one_the_cli_has() {
     // The words after `vega` in the prompts. A prompt that names a command
     // nobody has sends its reader into a wall.
     let known = [
         "brief", "show", "report", "ask", "post", "notify", "briefing", "ready", "list", "create",
-        "assign", "land", "update",
+        "assign", "land", "update", "comment", "inbox",
     ];
-    for (name, text) in DEFAULT_ROLES {
+    let house = ("the house text", HOUSE);
+    for (name, text) in DEFAULT_ROLES.iter().chain([&house]) {
         for (at, _) in text.match_indices("`vega ") {
             let rest = &text[at + 6..];
+            if rest.starts_with("--help`") {
+                continue;
+            }
             let word: String = rest.chars().take_while(char::is_ascii_lowercase).collect();
             assert!(known.contains(&word.as_str()), "{name}: `vega {word}`");
         }

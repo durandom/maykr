@@ -1,143 +1,87 @@
-//! The Harness facade (`vega_core::Harness`) over claude.
+//! The Harness facade (`vega_core::Harness`) and the managed
+//! configuration (`vega_core::HarnessConfig`) over claude.
 //!
-//! A session of vega's is one `claude` process. This crate plans how it is
-//! started and writes down, in a settings file of the session's own, the
-//! three hooks that tie it to the daemon. Nothing under `~/.claude` and
-//! nothing in a repository is written or changed.
+//! A Session of vega's is one `claude` process: the normal terminal
+//! program in a terminal of the mux, started with what the role is told
+//! and its first task as the first message. A person may attach to the
+//! terminal and type at any time; nothing else is a different start.
 //!
-//! Read from https://code.claude.com/docs (cli-reference, hooks,
-//! settings, sessions, permission-modes), not from memory:
+//! The adapter writes no hook. Agents are steered by shims that answer on
+//! standard error, the daemon delivers by typing a pointer through the
+//! mux, and the mux says when the program has ended.
 //!
-//! - `--settings <file>` adds a settings file for this one process.
-//! - `--setting-sources ""` loads none of the three file sources (user,
-//!   project, local): no `~/.claude/settings.json`, no global or project
-//!   `CLAUDE.md`, rules, skills, commands, agents, plugins or hooks, and no
-//!   `.claude/` of the repository the session works in.
+//! Read from https://code.claude.com/docs (cli-reference, settings,
+//! permission-modes, permissions, sessions), not from memory:
+//!
+//! - `claude "<prompt>"` starts the terminal program with a first
+//!   message. `--session-id <uuid>` names the new conversation;
+//!   `--resume <id> "<prompt>"` continues one and sends the message into
+//!   it. Without `-p` the program stays and waits for the next message.
+//! - `--settings <file>` adds a settings file for this one process, which
+//!   wins over every file source. `--setting-sources ""` loads none of
+//!   the three file sources (user, project, local): no
+//!   `~/.claude/settings.json`, no global or project `CLAUDE.md`, rules,
+//!   skills, commands, agents, plugins or hooks, and no `.claude/` of the
+//!   repository the session works in. The documentation names the empty
+//!   list for the SDK only; the program took it as an argument in the
+//!   real runs of step 9.
 //! - `--strict-mcp-config` loads no MCP server from `.mcp.json`,
-//!   `~/.claude.json` or a plugin.
-//! - Not covered by the sources: auto memory (off by the settings key and
-//!   the variable below), the connectors of the account (off likewise),
-//!   managed policy settings (the host's administrator's, stay), and
-//!   `~/.claude.json` with the login. Only `CLAUDE_CONFIG_DIR` moves the
-//!   last one, and a directory of its own needs a login of its own: that
-//!   is `Isolation::OwnConfigDir`.
-//! - `--bare` and `--safe-mode` would be the short way and cannot be used:
-//!   both switch hooks off, and the hooks are what this adapter is for.
-//! - `-p` runs one prompt to its end and exits: mode `cli`. Without it the
-//!   program is the terminal UI a person types into: mode `interactive`.
-//! - `--session-id <uuid>` names a new conversation, `--resume <id>`
-//!   continues one.
-//! - A `command` hook with `args` is started without a shell. With
-//!   `onFailure: "block"` a hook that cannot start, times out or fails
-//!   blocks the tool call instead of letting it through.
+//!   `~/.claude.json` or a plugin, and so asks about none.
+//! - `--plugin-dir <dir>` loads one plugin for this one process.
+//! - `--permission-mode dontAsk` denies what no rule allows without a
+//!   question; `permissions.denyInsteadOfPrompting` does the same for
+//!   whatever else would open a question (a plan, a question of the model
+//!   to the user).
+//! - `--no-chrome` keeps the browser extension out, and the question
+//!   about it.
+//! - `--bare` and `--safe-mode` would be the short way to a clean start
+//!   and are not used. Bare mode is documented for scripted calls: other
+//!   tools, and authentication that does not "work normally". Safe mode
+//!   is made to switch customizations off, and what the daemon declares
+//!   (settings, plugins, hooks if any) is exactly that.
+//!
+//! What stops a start with a question, and how each is avoided, is listed
+//! in `PLAN.md` under step 9, "Rework 2026-12-23".
 
-pub mod hook;
+pub mod config;
+mod host;
 pub mod provision;
+pub mod trust;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use serde_json::{Value, json};
-use vega_core::harness::{
-    Ask, CLI, Conversation, ConversationId, Delivery, May, Mode, Plan, PlanFile,
-};
-use vega_core::{Harness, HarnessError};
+use vega_core::harness::{Ask, Conversation, ConversationId, Plan, PlanFile};
+use vega_core::harness_config::{Applied, ConfigError, Drift, Host, Profile, Rendered, Trusted};
+use vega_core::{Harness, HarnessConfig, HarnessError};
 
-/// How far a session is kept from what the Arena user has set up for
-/// their own use of claude.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Isolation {
-    /// The login of the Arena user, and nothing else of theirs: no file
-    /// source, no MCP server, no auto memory, no connectors. What stays
-    /// shared is `~/.claude.json` (read, and written by the program for
-    /// its own bookkeeping) and the transcripts under
-    /// `~/.claude/projects`.
-    SharedLogin,
-    /// A configuration directory of vega's own (`CLAUDE_CONFIG_DIR`):
-    /// nothing is shared. It needs a login of its own in that directory,
-    /// which a person makes once.
-    OwnConfigDir(PathBuf),
-}
+pub use host::BACKUP;
 
 /// The harness. Every path is one in the Arena.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClaudeHarness {
     /// The `claude` program.
     pub program: PathBuf,
-    /// The hook program of this crate, `vega-claude-hook`.
-    pub hook: PathBuf,
     /// The whole `PATH` of a session, in order. The directory of the
-    /// `vega` CLI must be among them; no directory with shims of another
-    /// system may be.
+    /// shims comes first and the directory of the `vega` CLI must be
+    /// among them; no directory with shims of another system may be.
     pub path: Vec<PathBuf>,
-    pub isolation: Isolation,
 }
 
-/// The names of the files of a plan, in the session's directory.
+/// The name of the harness, as role files and the configuration tree of
+/// the daemon name it.
+pub const NAME: &str = "claude";
+
+/// The global layer of its configuration that vega ships: a start for
+/// `<config>/harness/claude.toml`, which only the Slayer changes.
+pub const PROFILE: &str = include_str!("../profile.toml");
+
+/// The name of the one file of a plan, in the session's directory.
 pub const SETTINGS: &str = "settings.json";
-pub const ROLE: &str = "role.md";
 
-/// Seconds a hook may take. The hook asks a daemon on the same host or a
-/// near one; past this the answer is "unknown".
-const HOOK_TIMEOUT: u32 = 30;
-
-/// Seconds for the hook at the end. claude gives the hooks of that event
-/// 1.5 seconds unless one names more.
-const END_TIMEOUT: u32 = 10;
-
-impl ClaudeHarness {
-    /// The settings of one session.
-    fn settings(&self, ask: &Ask) -> Value {
-        let hook = |args: &[&str], timeout: u32| {
-            json!({
-                "type": "command",
-                "command": self.hook,
-                "args": args,
-                "timeout": timeout,
-            })
-        };
-        let mut before = hook(&[hook::BEFORE_TOOL], HOOK_TIMEOUT);
-        // The check must not fail open.
-        before["onFailure"] = json!("block");
-        let turn_end = hook(&[hook::TURN_END, "--mode", ask.mode.as_str()], HOOK_TIMEOUT);
-        let end = hook(&[hook::SESSION_END], END_TIMEOUT);
-
-        // The CLI is every role's.
-        let mut allow = vec![format!("Bash({CLI})"), format!("Bash({CLI} *)")];
-        for may in &ask.may {
-            let tools: &[&str] = match may {
-                May::Read => &["Read", "Glob", "Grep"],
-                May::Write => &["Edit", "Write", "NotebookEdit"],
-                May::Shell => &["Bash"],
-                May::Web => &["WebFetch", "WebSearch"],
-            };
-            allow.extend(tools.iter().map(|&tool| tool.to_owned()));
-        }
-        json!({
-            "hooks": {
-                // No matcher: every tool.
-                "PreToolUse": [{ "hooks": [before] }],
-                "Stop": [{ "hooks": [turn_end] }],
-                "SessionEnd": [{ "hooks": [end] }],
-            },
-            "permissions": {
-                "allow": allow,
-                "defaultMode": permission_mode(ask.mode),
-            },
-            "autoMemoryEnabled": false,
-            "disableClaudeAiConnectors": true,
-        })
-    }
-}
-
-/// With nobody there to ask, what is not allowed is denied; with a person
-/// attached, it is asked.
-const fn permission_mode(mode: Mode) -> &'static str {
-    match mode {
-        Mode::Cli => "dontAsk",
-        Mode::Interactive => "default",
-    }
-}
+/// The most bytes the first message may have. It is one argument of a
+/// program, and Linux gives one argument 128 KiB.
+pub const FIRST_MESSAGE_LIMIT: usize = 100_000;
 
 /// The name of a new conversation: a version 4 UUID made of the salt.
 fn conversation(salt: u128) -> ConversationId {
@@ -155,22 +99,68 @@ fn conversation(salt: u128) -> ConversationId {
     ))
 }
 
-fn text(path: &Path) -> Result<String, HarnessError> {
+fn text(path: &Path) -> Result<String, ConfigError> {
     match path.to_str() {
         Some(text) if path.is_absolute() => Ok(text.to_owned()),
-        _ => Err(HarnessError::Refused {
+        _ => Err(ConfigError::Refused {
             reason: format!("{} is not an absolute path in text", path.display()),
         }),
     }
 }
 
+impl HarnessConfig for ClaudeHarness {
+    fn render(&self, ask: &Ask) -> Result<Rendered, ConfigError> {
+        let file = ask.session_dir.join(SETTINGS);
+        let (settings, leaks) = config::session(ask)?;
+        let mut args = vec![
+            "--settings".to_owned(),
+            text(&file)?,
+            // None of the file sources: see the head of this file.
+            "--setting-sources".to_owned(),
+            String::new(),
+            "--strict-mcp-config".to_owned(),
+            "--permission-mode".to_owned(),
+            config::permission_mode(ask.asks).to_owned(),
+            "--no-chrome".to_owned(),
+        ];
+        for plugin in ask.profile.plugins() {
+            args.extend(["--plugin-dir".to_owned(), text(Path::new(plugin))?]);
+        }
+        let mut dirs = Vec::new();
+        for dir in &self.path {
+            dirs.push(text(dir)?);
+        }
+        Ok(Rendered {
+            files: vec![PlanFile {
+                path: file,
+                text: host::text_of(&settings),
+            }],
+            args,
+            env: BTreeMap::from([("PATH".to_owned(), dirs.join(":"))]),
+            instructions: ask.profile.instructions(),
+            leaks,
+        })
+    }
+
+    fn drift(&self, profile: &Profile, host: &Host) -> Result<Vec<Drift>, ConfigError> {
+        config::drift(profile, host)
+    }
+
+    fn apply(&self, profile: &Profile, host: &Host) -> Result<Applied, ConfigError> {
+        config::apply(profile, host)
+    }
+
+    fn trust(&self, host: &Host, dir: &Path) -> Result<Trusted, ConfigError> {
+        trust::trust(&trust::state_file(host), dir, &host.home)
+    }
+}
+
 impl Harness for ClaudeHarness {
     fn plan(&self, ask: &Ask) -> Result<Plan, HarnessError> {
-        let settings = ask.session_dir.join(SETTINGS);
-        let role = ask.session_dir.join(ROLE);
-        text(&self.hook)?;
-
-        let mut command = vec![text(&self.program)?];
+        let refused = |error: ConfigError| HarnessError::Refused {
+            reason: error.to_string(),
+        };
+        let mut command = vec![text(&self.program).map_err(refused)?];
         let conversation = match &ask.conversation {
             Conversation::Fresh => {
                 let new = conversation(ask.salt);
@@ -182,67 +172,41 @@ impl Harness for ClaudeHarness {
                 earlier.clone()
             }
         };
-        command.extend([
-            "--settings".to_owned(),
-            text(&settings)?,
-            // None of the file sources: see the head of this file.
-            "--setting-sources".to_owned(),
-            String::new(),
-            "--strict-mcp-config".to_owned(),
-            "--permission-mode".to_owned(),
-            permission_mode(ask.mode).to_owned(),
-            "--append-system-prompt-file".to_owned(),
-            text(&role)?,
-        ]);
+        let rendered = self.render(ask).map_err(refused)?;
+        command.extend(rendered.args);
         if let Some(model) = &ask.model {
             command.extend(["--model".to_owned(), model.clone()]);
         }
-        if ask.mode == Mode::Cli {
-            command.push("--print".to_owned());
-        }
-        // The first prompt, as the one positional argument.
-        command.extend(["--".to_owned(), ask.opening.clone()]);
 
-        let mut dirs = Vec::new();
-        for dir in &self.path {
-            dirs.push(text(dir)?);
+        // The first message: the standing instructions, what the role is
+        // told, the first task. It is a message and no system prompt: it
+        // stands in the transcript, and a person who attaches reads what
+        // the session was told.
+        let mut initial_prompt = rendered.instructions;
+        if !initial_prompt.is_empty() {
+            initial_prompt.push('\n');
         }
-        let mut env = BTreeMap::from([
-            ("PATH".to_owned(), dirs.join(":")),
-            ("CLAUDE_CODE_DISABLE_AUTO_MEMORY".to_owned(), "1".to_owned()),
-            ("ENABLE_CLAUDEAI_MCP_SERVERS".to_owned(), "false".to_owned()),
-            // The daemon installs and upgrades the tools of its adapters.
-            ("DISABLE_AUTOUPDATER".to_owned(), "1".to_owned()),
-        ]);
-        if let Isolation::OwnConfigDir(dir) = &self.isolation {
-            env.insert("CLAUDE_CONFIG_DIR".to_owned(), text(dir)?);
+        initial_prompt.push_str(&format!("{}\n{}", ask.prompt, ask.opening));
+        if initial_prompt.len() > FIRST_MESSAGE_LIMIT {
+            return Err(HarnessError::Refused {
+                reason: format!(
+                    "the first message has {} bytes, and one argument of a program holds \
+                     {FIRST_MESSAGE_LIMIT}: shorten the instructions or the role file",
+                    initial_prompt.len()
+                ),
+            });
         }
+        // After `--` nothing is an option, whatever the text begins with.
+        command.extend(["--".to_owned(), initial_prompt.clone()]);
 
-        let mut settings_text = self.settings(ask).to_string();
-        settings_text.push('\n');
         Ok(Plan {
             command,
-            env,
-            files: vec![
-                PlanFile {
-                    path: settings,
-                    text: settings_text,
-                },
-                PlanFile {
-                    path: role,
-                    text: ask.prompt.clone(),
-                },
-            ],
+            env: rendered.env,
+            files: rendered.files,
             conversation: Some(conversation),
+            initial_prompt,
+            leaks: rendered.leaks,
         })
-    }
-
-    /// At a turn boundary the `Stop` hook asks the daemon, in either mode.
-    /// Nothing is typed into a session: a text typed into the window of a
-    /// program that takes no input (mode `cli`) is lost, and one typed
-    /// into a window a person types in lands in the middle of their line.
-    fn delivery(&self, _mode: Mode) -> Delivery {
-        Delivery::Asked
     }
 }
 

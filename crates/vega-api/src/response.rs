@@ -11,9 +11,8 @@ use serde::{Deserialize, Serialize};
 use vega_core::rule::{Explanation as RuleExplanation, MatchContext, Outcome};
 use vega_core::steering::{Action, Effective, Explanation, Preview};
 use vega_core::{
-    Actor, Bead, BeadId, BeadKind, BeadState, Change, ChangeSeq, ClaimNumber, CommitId, EndName,
-    InboxKind, ProjectKey, Reaction, Repository, RuleId, SeatAddress, SessionId, SummonId,
-    Timestamp,
+    Actor, Bead, BeadId, BeadKind, BeadState, Change, ChangeSeq, ClaimNumber, CommitId, InboxKind,
+    ProjectKey, Reaction, Repository, RuleId, SeatAddress, SessionId, SummonId, Timestamp,
 };
 use vega_engine::{Brief, InboxItem, Mail};
 
@@ -190,22 +189,6 @@ pub enum Reply {
     Work {
         allowed: bool,
         why: Option<ApiError>,
-    },
-    /// Whether the session may end its turn, and what stands against it.
-    Stop {
-        allowed: bool,
-        /// The summons whose brief the session has to fetch first.
-        waiting: Vec<SummonId>,
-        /// The session has work it did not report on. It stands against
-        /// the end of a turn only when nobody drives the session.
-        report_due: bool,
-    },
-    /// The end of a session's program was taken. `end` says what was
-    /// recorded for it: a crash, or nothing when it had nothing in work.
-    Ended {
-        seat: SeatAddress,
-        end: Option<EndName>,
-        recorded_on: Option<BeadId>,
     },
     Renewed {
         bead: BeadId,

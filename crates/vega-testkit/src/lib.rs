@@ -19,6 +19,7 @@ mod fake_worktrees;
 pub mod forge_contract;
 pub mod forge_tokens_contract;
 pub mod gate_contract;
+pub mod harness_config_contract;
 pub mod harness_contract;
 pub mod ledger_contract;
 pub mod mux_contract;

@@ -132,41 +132,6 @@ pub fn reply(reply: &Reply, ctx: &Ctx) -> String {
                 hints.push("Stop working now and end the turn; work goes on when the daemon wakes the seat".to_owned());
             }
         }
-        Reply::Stop {
-            allowed,
-            waiting,
-            report_due,
-        } => {
-            out.plain(0, "stop", if *allowed { "allowed" } else { "not yet" });
-            if *report_due {
-                out.plain(0, "report", "due");
-            }
-            if !waiting.is_empty() {
-                let rows: Vec<Vec<Cell>> = waiting.iter().map(|id| vec![Cell::text(id)]).collect();
-                out.table(0, "waiting", &["summon"], &rows);
-                for id in waiting {
-                    let fetch = format!("brief {id}");
-                    hints.push(ctx.run(&fetch, "now: a summon waits for this seat"));
-                }
-            }
-            if *report_due && !*allowed && waiting.is_empty() {
-                hints.push(ctx.run(
-                    "report done|waiting|gave-up",
-                    "before the turn ends: the result counts there, not in the chat",
-                ));
-            }
-        }
-        Reply::Ended {
-            seat,
-            end,
-            recorded_on,
-        } => {
-            let end = end.map_or("nothing in work", |end| end.as_str());
-            out.plain(0, "ended", end);
-            out.text(0, "how", ctx.parsed.opt("how").unwrap_or("unknown"));
-            out.text(0, "seat", seat);
-            out.maybe(0, "recorded_on", recorded_on.as_ref());
-        }
         Reply::Renewed {
             bead,
             claim,

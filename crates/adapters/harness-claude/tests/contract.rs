@@ -1,347 +1,275 @@
-//! The adapter passes the contract of the Harness facade. The program is
-//! played by the stand-in in `support`, which runs the real hook program
-//! against a listener of this test on a socket in a throwaway directory.
+//! The adapter passes the contract of the Harness facade and the contract
+//! of the managed configuration of a harness, and plans the start of the
+//! normal terminal program.
 
 mod support;
 
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
-use std::thread;
-
-use support::{Scratch, StandIn, Tool, Turn, write_files};
-use vega_api::{Credentials, Envelope, Request, Response, Transport, Verb};
-use vega_core::harness::{Ask, Mode, Plan};
-use vega_core::{Harness, env};
-use vega_daemon::{Endpoint, Listener, SocketTransport};
-use vega_harness_claude::{ClaudeHarness, Isolation, ROLE, SETTINGS};
-use vega_testkit::harness_contract::{Daemon, Gate, HarnessBench, Played, ToolCall, TurnEnd, ask};
+use serde_json::json;
+use support::{Bench, harness, key, settings_of, text};
+use vega_core::Harness;
+use vega_core::harness::{Ask, Conversation, ConversationId, May, Plan};
+use vega_core::harness_config::{Profile, Setting, Value};
+use vega_harness_claude::{ClaudeHarness, FIRST_MESSAGE_LIMIT, SETTINGS};
+use vega_testkit::harness_contract::{OPENING, PROMPT, ask};
 
 vega_testkit::harness_contract!(|| Box::new(Bench::new()));
 
-/// The token the stand-in hands to the hooks. No token of a daemon looks
-/// like it.
-const TOKEN: &str = "contract-token-not-a-secret";
+mod configuration {
+    use super::Bench;
 
-fn harness(isolation: Isolation) -> ClaudeHarness {
-    ClaudeHarness {
-        program: PathBuf::from("/opt/arena/bin/claude"),
-        hook: PathBuf::from(env!("CARGO_BIN_EXE_vega-claude-hook")),
-        path: vec![PathBuf::from("/opt/vega2/bin"), PathBuf::from("/usr/bin")],
-        isolation,
-    }
+    vega_testkit::harness_config_contract!(|| Box::new(Bench::new()));
 }
 
-struct Bench {
-    harness: ClaudeHarness,
-    scratch: Scratch,
-    dirs: u32,
-}
-
-impl Bench {
-    fn new() -> Self {
-        Self {
-            harness: harness(Isolation::SharedLogin),
-            scratch: Scratch::new("contract"),
-            dirs: 0,
-        }
-    }
-
-    /// Plays one event against a daemon that answers what `daemon` says,
-    /// and gives what the daemon was asked.
-    fn play<T>(
-        &self,
-        plan: &Plan,
-        daemon: &Daemon,
-        event: impl FnOnce(&mut StandIn) -> T,
-    ) -> Played<T> {
-        write_files(plan);
-        let socket = self.scratch.0.join("d.sock");
-        let _ = std::fs::remove_file(&socket);
-        let endpoint = Endpoint::Unix(socket);
-        let address = endpoint.to_string();
-        let handed = [(env::TOKEN, TOKEN), (env::DAEMON, address.as_str())];
-        let mut program = StandIn::start(plan, &handed, &self.scratch.0);
-        if *daemon == Daemon::Gone {
-            let gave = event(&mut program);
-            return Played {
-                gave,
-                asked: Vec::new(),
-            };
-        }
-
-        let response = match daemon {
-            Daemon::Says(reply) => Response::Done(reply.clone()),
-            Daemon::Refuses(error) => Response::Refused(error.clone()),
-            Daemon::Gone => unreachable!(),
-        };
-        let asked = Arc::new(Mutex::new(Vec::new()));
-        let listener = Listener::bind(&endpoint).expect("bind");
-        let seen = Arc::clone(&asked);
-        let serving = thread::spawn(move || {
-            loop {
-                let mut over = false;
-                let served = listener.serve_next(|request: &Request, who: &Credentials| {
-                    // The test itself says when it is over.
-                    if request.verb == (Verb::Health {}) {
-                        over = true;
-                    } else {
-                        assert_eq!(who.token.as_deref(), Some(TOKEN));
-                        assert_eq!(request.project, None, "a session names no project");
-                        seen.lock().unwrap().push(request.verb.clone());
-                    }
-                    response.clone()
-                });
-                if over || served.is_err() {
-                    break;
-                }
-            }
-        });
-        let gave = event(&mut program);
-        let over = Envelope {
-            request: Request::new(Verb::Health {}),
-            token: None,
-        };
-        let _ = SocketTransport::new(endpoint).call(&over);
-        serving.join().expect("the listener");
-        let asked = asked.lock().unwrap().clone();
-        Played { gave, asked }
-    }
-}
-
-impl HarnessBench for Bench {
-    fn harness(&self) -> &dyn Harness {
-        &self.harness
-    }
-
-    fn session_dir(&mut self) -> PathBuf {
-        self.dirs += 1;
-        let dir = self.scratch.0.join(format!("sessions/{}", self.dirs));
-        std::fs::create_dir_all(&dir).expect("a session directory");
-        dir
-    }
-
-    fn before_tool(&mut self, plan: &Plan, call: &ToolCall, daemon: &Daemon) -> Played<Gate> {
-        let played = self.play(plan, daemon, |program| match call {
-            ToolCall::Shell(command) => program.shell(command),
-            ToolCall::Read(path) => program.read(path),
-        });
-        let gave = match played.gave {
-            Tool::Runs => Gate::Runs,
-            Tool::Blocked(told) => Gate::Blocked { told },
-        };
-        Played {
-            gave,
-            asked: played.asked,
-        }
-    }
-
-    fn at_turn_end(&mut self, plan: &Plan, daemon: &Daemon) -> Played<TurnEnd> {
-        let played = self.play(plan, daemon, |program| program.turn_ends(false));
-        let gave = match played.gave {
-            Turn::Stops => TurnEnd::Stops,
-            Turn::GoesOn(told) => TurnEnd::GoesOn { told },
-        };
-        Played {
-            gave,
-            asked: played.asked,
-        }
-    }
-
-    fn at_end(&mut self, plan: &Plan, daemon: &Daemon) -> Played<()> {
-        self.play(plan, daemon, |program| program.ends("prompt_input_exit"))
-    }
-}
-
-// What is this adapter's own.
-
+/// The plan for the contract's Sentinel, after `change` to the question.
 fn planned(harness: &ClaudeHarness, change: impl FnOnce(&mut Ask)) -> (Ask, Plan) {
     let mut bench = Bench::new();
     let mut ask = ask(&mut bench);
     change(&mut ask);
-    let plan = harness.plan(&ask).expect("a plan");
+    let plan = harness.plan(&ask);
+    let plan = plan.unwrap_or_else(|error| panic!("no plan: {error}"));
     (ask, plan)
 }
 
-fn has(plan: &Plan, option: &[&str]) -> bool {
-    plan.command
-        .windows(option.len())
-        .any(|part| part == option)
+fn refused(change: impl FnOnce(&mut Ask)) -> String {
+    let mut bench = Bench::new();
+    let mut ask = ask(&mut bench);
+    change(&mut ask);
+    harness().plan(&ask).expect_err("it is refused").to_string()
 }
 
-fn settings(plan: &Plan) -> serde_json::Value {
-    let file = plan.files.iter().find(|file| file.path.ends_with(SETTINGS));
-    serde_json::from_str(&file.expect("a settings file").text).expect("JSON")
+/// Whether the words stand in the command in this order, side by side.
+fn has(plan: &Plan, option: &[&str]) -> bool {
+    plan.command.windows(option.len()).any(|at| at == option)
+}
+
+fn declare(ask: &mut Ask, name: &str, setting: Setting) {
+    ask.profile.declare(key(name), setting).expect("a key");
+}
+
+#[test]
+fn a_session_is_the_normal_terminal_program_with_the_role_as_its_first_message() {
+    let (ask, plan) = planned(&harness(), |_| {});
+
+    assert_eq!(plan.command[0], "/opt/arena/bin/claude");
+    // The message is the last word, after the mark that ends the options.
+    let words = plan.command.len();
+    assert_eq!(plan.command[words - 2], "--");
+    assert_eq!(plan.command[words - 1], plan.initial_prompt);
+    assert_eq!(plan.initial_prompt, format!("{PROMPT}\n{OPENING}"));
+    // It is the program a person types into: nothing makes it run one
+    // prompt and leave, and nothing puts the role where no reader of the
+    // transcript finds it.
+    for gone in [
+        "--print",
+        "-p",
+        "--append-system-prompt",
+        "--append-system-prompt-file",
+        "--system-prompt",
+        "--system-prompt-file",
+        "--bare",
+        "--safe-mode",
+        "--dangerously-skip-permissions",
+    ] {
+        assert!(!plan.command.iter().any(|word| word == gone), "{gone}");
+    }
+    // One file: the settings. No file holds the role.
+    let files: Vec<_> = plan.files.iter().map(|file| file.path.clone()).collect();
+    assert_eq!(files, [ask.session_dir.join(SETTINGS)]);
 }
 
 #[test]
 fn a_session_loads_nothing_the_arena_user_has_set_up_for_themselves() {
-    let (ask, plan) = planned(&harness(Isolation::SharedLogin), |_| {});
+    let (ask, plan) = planned(&harness(), |_| {});
 
-    // No settings, instructions, hooks, skills or plugins of the user or
-    // of the repository; no MCP server; no memory; no connectors.
-    assert!(has(&plan, &["--setting-sources", ""]), "{:?}", plan.command);
+    let file = ask.session_dir.join(SETTINGS);
+    assert!(has(&plan, &["--settings", file.to_str().unwrap()]));
+    assert!(has(&plan, &["--setting-sources", ""]));
     assert!(has(&plan, &["--strict-mcp-config"]));
-    let own = ask.session_dir.join(SETTINGS);
-    assert!(has(&plan, &["--settings", own.to_str().unwrap()]));
-    assert_eq!(plan.env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"], "1");
-    assert_eq!(plan.env["ENABLE_CLAUDEAI_MCP_SERVERS"], "false");
-    let settings = settings(&plan);
-    assert_eq!(settings["autoMemoryEnabled"], false);
-    assert_eq!(settings["disableClaudeAiConnectors"], true);
-    // The two short ways switch the hooks off: not taken.
-    assert!(!has(&plan, &["--bare"]) && !has(&plan, &["--safe-mode"]));
-    // The login of the Arena user is used: no directory of its own.
-    assert!(!plan.env.contains_key("CLAUDE_CONFIG_DIR"));
+    assert!(has(&plan, &["--no-chrome"]));
+    let settings = settings_of(&plan.files);
+    assert_eq!(settings["autoMemoryEnabled"], json!(false));
+    assert_eq!(settings["disableClaudeAiConnectors"], json!(true));
+    // No update behind the daemon's back, and nothing that asks.
+    assert_eq!(settings["env"], json!({ "DISABLE_AUTOUPDATER": "1" }));
+    assert_eq!(settings["feedbackSurveyRate"], json!(0));
+    assert_eq!(settings["tui"], json!("default"));
+    // No hook unless a layer declares one: nothing asks the daemon before
+    // a tool call, at the end of a turn or at the end of the program.
+    assert_eq!(settings.get("hooks"), None);
 }
 
 #[test]
 fn the_path_of_a_session_is_the_one_it_is_given_and_nothing_else() {
-    let (_, plan) = planned(&harness(Isolation::SharedLogin), |_| {});
-    // Whatever shims stand on the PATH of the daemon or of the Arena user:
-    // the session does not see them.
-    assert_eq!(plan.env["PATH"], "/opt/vega2/bin:/usr/bin");
-    let mut relative = harness(Isolation::SharedLogin);
-    relative.path.push(PathBuf::from("bin"));
+    let (_, plan) = planned(&harness(), |_| {});
+
+    // The shims come first, so they are what a session finds.
+    assert_eq!(plan.env["PATH"], "/opt/vega2/shims:/usr/bin");
+    assert_eq!(plan.env.len(), 1, "{:?}", plan.env);
+
+    let mut relative = harness();
+    relative.path.push("bin".into());
     let mut bench = Bench::new();
-    assert!(relative.plan(&ask(&mut bench)).is_err());
+    let refused = relative.plan(&ask(&mut bench)).unwrap_err();
+    assert!(refused.to_string().contains("absolute"), "{refused}");
 }
 
 #[test]
-fn a_configuration_directory_of_its_own_is_one_value() {
-    let dir = PathBuf::from("/var/lib/vega2/harness");
-    let mut bench = Bench::new();
-    let ask = ask(&mut bench);
-    let shared = harness(Isolation::SharedLogin).plan(&ask).unwrap();
-    let own = harness(Isolation::OwnConfigDir(dir)).plan(&ask).unwrap();
+fn what_the_role_may_do_is_allowed_and_everything_else_is_denied_without_a_question() {
+    let (_, plan) = planned(&harness(), |ask| ask.may = vec![May::Read, May::Web]);
 
-    assert_eq!(own.env["CLAUDE_CONFIG_DIR"], "/var/lib/vega2/harness");
-    // Nothing else differs.
-    let mut env = own.env.clone();
-    env.remove("CLAUDE_CONFIG_DIR");
-    assert_eq!(env, shared.env);
-    assert_eq!((own.command, own.files), (shared.command, shared.files));
-}
-
-#[test]
-fn nothing_is_planned_outside_the_sessions_directory() {
-    let (ask, plan) = planned(&harness(Isolation::SharedLogin), |_| {});
-    let names: Vec<_> = plan.files.iter().map(|file| file.path.clone()).collect();
-    assert_eq!(
-        names,
-        [ask.session_dir.join(SETTINGS), ask.session_dir.join(ROLE)]
-    );
-    // Not under the home of the user, not in the directory it works in.
-    for file in &plan.files {
-        assert!(!file.path.starts_with(&ask.work_dir));
-        assert!(!file.path.to_string_lossy().contains(".claude"));
-    }
-}
-
-#[test]
-fn mode_cli_runs_one_prompt_and_denies_what_is_not_allowed() {
-    let (ask, plan) = planned(&harness(Isolation::SharedLogin), |_| {});
-
-    assert_eq!(plan.command[0], "/opt/arena/bin/claude");
-    assert!(has(&plan, &["--print"]));
     assert!(has(&plan, &["--permission-mode", "dontAsk"]));
-    // The first prompt is the last word, behind the end of the options.
-    let last: Vec<&str> = plan
-        .command
-        .iter()
-        .rev()
-        .take(2)
-        .map(String::as_str)
-        .collect();
-    assert_eq!(last, [ask.opening.as_str(), "--"]);
-    let role = ask.session_dir.join(ROLE);
-    assert!(has(
-        &plan,
-        &["--append-system-prompt-file", role.to_str().unwrap()]
-    ));
-    let allow = settings(&plan)["permissions"]["allow"].clone();
-    let wanted = [
+    let permissions = &settings_of(&plan.files)["permissions"];
+    assert_eq!(permissions["defaultMode"], json!("dontAsk"));
+    assert_eq!(permissions["denyInsteadOfPrompting"], json!(true));
+    // The CLI is every role's.
+    let allow = json!([
         "Bash(vega)",
         "Bash(vega *)",
         "Read",
         "Glob",
         "Grep",
-        "Edit",
-        "Write",
-        "NotebookEdit",
-        "Bash",
-    ];
-    assert_eq!(allow, serde_json::json!(wanted));
+        "WebFetch",
+        "WebSearch"
+    ]);
+    assert_eq!(permissions["allow"], allow);
 }
 
 #[test]
-fn mode_interactive_is_the_window_a_person_types_into() {
-    let (_, plan) = planned(&harness(Isolation::SharedLogin), |ask| {
-        ask.mode = Mode::Interactive;
-        ask.may = Vec::new();
-        ask.model = Some("fable".to_owned());
-    });
+fn a_role_that_asks_waits_for_the_person_at_the_window() {
+    let (_, plan) = planned(&harness(), |ask| ask.asks = true);
 
-    assert!(!has(&plan, &["--print"]));
-    // What the role may not do by itself, the person is asked.
     assert!(has(&plan, &["--permission-mode", "default"]));
-    assert!(has(&plan, &["--model", "fable"]));
-    let settings = settings(&plan);
-    assert_eq!(settings["permissions"]["defaultMode"], "default");
-    // The CLI is every role's.
-    let allow = serde_json::json!(["Bash(vega)", "Bash(vega *)"]);
-    assert_eq!(settings["permissions"]["allow"], allow);
-    let turn_end = &settings["hooks"]["Stop"][0]["hooks"][0];
-    let args = serde_json::json!(["turn-end", "--mode", "interactive"]);
-    assert_eq!(turn_end["args"], args);
-}
-
-#[test]
-fn the_check_before_a_tool_call_fails_closed() {
-    let (_, plan) = planned(&harness(Isolation::SharedLogin), |_| {});
-    let settings = settings(&plan);
-    let before = &settings["hooks"]["PreToolUse"];
-    // Every tool: one group, without a matcher.
-    assert_eq!(before.as_array().map(Vec::len), Some(1));
-    assert!(before[0].get("matcher").is_none());
-    let hook = &before[0]["hooks"][0];
-    assert_eq!(hook["onFailure"], "block");
-    assert_eq!(hook["command"], env!("CARGO_BIN_EXE_vega-claude-hook"));
-    assert_eq!(hook["args"], serde_json::json!(["before-tool"]));
-    // The hook at the end gets more than the second and a half of the
-    // default.
-    let end = &settings["hooks"]["SessionEnd"][0]["hooks"][0];
-    assert!(end["timeout"].as_u64() >= Some(5));
-}
-
-#[test]
-fn a_hook_program_that_is_not_there_blocks_every_tool_call() {
-    let mut broken = harness(Isolation::SharedLogin);
-    broken.hook = PathBuf::from("/no/such/vega-claude-hook");
-    let mut bench = Bench {
-        harness: broken,
-        scratch: Scratch::new("broken"),
-        dirs: 0,
-    };
-    // The plan of the bench that plays it: its files lie in its directory.
-    let ask = ask(&mut bench);
-    let plan = bench.harness.plan(&ask).expect("a plan");
-    let played = bench.play(&plan, &Daemon::Gone, |program| {
-        program.read(Path::new("/etc/hosts"))
-    });
-    assert!(matches!(played.gave, Tool::Blocked(_)), "{:?}", played.gave);
+    let permissions = &settings_of(&plan.files)["permissions"];
+    assert_eq!(permissions["defaultMode"], json!("default"));
+    assert_eq!(permissions["denyInsteadOfPrompting"], json!(false));
 }
 
 #[test]
 fn a_fresh_session_names_its_conversation_and_a_resumed_one_the_earlier() {
-    let (_, fresh) = planned(&harness(Isolation::SharedLogin), |_| {});
-    let named = fresh.conversation.clone().expect("a name");
+    let (_, fresh) = planned(&harness(), |_| {});
+    let named = fresh.conversation.clone().expect("a conversation");
     assert!(has(&fresh, &["--session-id", &named.0]));
-    assert!(!has(&fresh, &["--resume"]));
+    assert!(!fresh.command.contains(&"--resume".to_owned()));
 
-    let (_, resumed) = planned(&harness(Isolation::SharedLogin), |ask| {
-        ask.conversation = vega_core::harness::Conversation::Resume(named.clone());
+    let earlier = ConversationId("0f6d2c1e-7a3b-4c5d-8e9f-a1b2c3d4e5f6".to_owned());
+    let (_, resumed) = planned(&harness(), |ask| {
+        ask.conversation = Conversation::Resume(earlier.clone());
     });
-    assert!(has(&resumed, &["--resume", &named.0]));
-    assert!(!has(&resumed, &["--session-id"]));
-    assert_eq!(resumed.conversation, Some(named));
+    assert!(has(&resumed, &["--resume", &earlier.0]));
+    assert!(!resumed.command.contains(&"--session-id".to_owned()));
+    // The role goes into the conversation again, as its next message.
+    assert_eq!(resumed.command.last(), Some(&resumed.initial_prompt));
+}
+
+#[test]
+fn what_the_layers_declare_lies_over_what_a_session_has_by_itself() {
+    let (_, plan) = planned(&harness(), |ask| {
+        declare(ask, "env.DISABLE_AUTOUPDATER", Setting::Managed(text("0")));
+        declare(ask, "env.EDITOR", Setting::Managed(text("vi")));
+        declare(
+            ask,
+            "autoMemoryEnabled",
+            Setting::Managed(Value::Boolean(true)),
+        );
+        declare(
+            ask,
+            "hooks",
+            Setting::Managed(Value::Table(Default::default())),
+        );
+        declare(
+            ask,
+            "permissions.deny",
+            Setting::Managed(Value::Array(vec![text("Read(.env)")])),
+        );
+        declare(ask, "theme", Setting::Fleeting(text("dark")));
+        declare(ask, "apiKeyHelper", Setting::Secret);
+    });
+
+    let settings = settings_of(&plan.files);
+    assert_eq!(
+        settings["env"],
+        json!({ "DISABLE_AUTOUPDATER": "0", "EDITOR": "vi" })
+    );
+    assert_eq!(settings["autoMemoryEnabled"], json!(true));
+    assert_eq!(settings["hooks"], json!({}));
+    assert_eq!(settings["theme"], json!("dark"));
+    // A declared rule of the permissions stands beside the role's.
+    assert_eq!(settings["permissions"]["deny"], json!(["Read(.env)"]));
+    assert_eq!(settings["permissions"]["defaultMode"], json!("dontAsk"));
+    assert_eq!(settings.get("apiKeyHelper"), None);
+}
+
+#[test]
+fn a_profile_that_declares_what_the_role_file_decides_is_refused() {
+    for name in [
+        "permissions",
+        "permissions.allow",
+        "permissions.defaultMode",
+        "permissions.denyInsteadOfPrompting",
+    ] {
+        let managed = Setting::Managed(Value::Table(Default::default()));
+        let said = refused(|ask| declare(ask, name, managed));
+        assert!(said.contains(name), "{said}");
+        assert!(said.contains("the role file"), "{said}");
+    }
+}
+
+#[test]
+fn a_plugin_is_a_directory_loaded_for_the_session_and_a_bare_skill_is_refused() {
+    let mut profile = Profile::parse("plugins = [\"/opt/vega2/plugins/beads\"]\n").unwrap();
+    let (_, plan) = planned(&harness(), |ask| ask.profile = profile.clone());
+    assert!(has(&plan, &["--plugin-dir", "/opt/vega2/plugins/beads"]));
+
+    profile = Profile::parse("plugins = [\"plugins/beads\"]\n").unwrap();
+    let said = refused(|ask| ask.profile = profile.clone());
+    assert!(said.contains("absolute"), "{said}");
+
+    profile = Profile::parse("skills = [\"review\"]\n").unwrap();
+    let said = refused(|ask| ask.profile = profile.clone());
+    assert!(said.contains("review") && said.contains("plugin"), "{said}");
+}
+
+#[test]
+fn what_cannot_be_kept_out_of_a_session_is_named() {
+    let (_, plan) = planned(&harness(), |ask| {
+        // A key the program keeps in its state file, not in any settings.
+        declare(
+            ask,
+            "autoConnectIde",
+            Setting::Managed(Value::Boolean(false)),
+        );
+    });
+
+    let names: Vec<&str> = plan.leaks.iter().map(|leak| leak.what.as_str()).collect();
+    for must in [
+        "managed policy settings",
+        "server-managed settings",
+        "~/.claude.json",
+        "the environment of the mux server",
+        "autoConnectIde in ~/.claude.json",
+    ] {
+        assert!(names.contains(&must), "{must}: {names:?}");
+    }
+    let policy = &plan.leaks[0].why;
+    assert!(
+        policy.contains("/etc/claude-code/managed-settings.json"),
+        "{policy}"
+    );
+    // The key is not written where the program would not read it.
+    assert_eq!(settings_of(&plan.files).get("autoConnectIde"), None);
+}
+
+#[test]
+fn a_first_message_too_long_for_one_argument_is_refused() {
+    let said = refused(|ask| ask.prompt = "x".repeat(FIRST_MESSAGE_LIMIT));
+    assert!(said.contains("the first message"), "{said}");
+}
+
+#[test]
+fn a_first_message_that_begins_like_an_option_is_still_the_message() {
+    let (_, plan) = planned(&harness(), |ask| ask.profile.instruct("--print everything"));
+
+    let words = plan.command.len();
+    assert_eq!(plan.command[words - 2], "--");
+    assert!(plan.command[words - 1].starts_with("--print everything\n"));
 }

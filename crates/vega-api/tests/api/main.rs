@@ -294,12 +294,6 @@ fn every_verb(w: &World) -> Vec<Verb> {
             report: Report::Done { head: None },
         },
         Verb::MayWork {},
-        Verb::MayStop {
-            mode: vega_core::harness::Mode::Cli,
-        },
-        Verb::Ended {
-            how: "other".to_owned(),
-        },
         Verb::Renew {
             claim: ClaimNumber(1),
         },

@@ -1,5 +1,6 @@
 //! A launch made complete: the harness's plan becomes files in the
-//! session's own directory and a launch spec the mux can carry out.
+//! session's own directory and a launch spec the mux can carry out, and
+//! the harness trusts the directory the session works in.
 
 mod scratch;
 
@@ -8,10 +9,13 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use scratch::Scratch;
-use vega_core::harness::{Ask, Delivery, May, Mode, Plan, PlanFile};
+use vega_core::harness::{Ask, May, Plan, PlanFile};
+use vega_core::harness_config::{
+    Applied, ConfigError, Drift, Host, Profile, Rendered, Setting, Trusted, Value,
+};
 use vega_core::{
-    ArenaName, Harness, HarnessError, LaunchSpec, Mux, MuxError, RoleName, Secret, SessionState,
-    Started, SummonId, env,
+    ArenaName, Harness, HarnessConfig, HarnessError, LaunchSpec, Mux, MuxError, RoleName, Secret,
+    SessionState, Started, SummonId, env,
 };
 use vega_daemon::launch::{CONVERSATION, HOUSE, OPENING, session_dir};
 use vega_daemon::{Launching, RoleSetup, Setup};
@@ -37,24 +41,37 @@ fn spec(id: &SummonId) -> LaunchSpec {
     spec
 }
 
-fn role(mode: Mode) -> RoleSetup {
+fn role() -> RoleSetup {
+    let mut profile = Profile::default();
+    let managed = Setting::Managed(Value::String("off".to_owned()));
+    profile
+        .declare("updates".parse().expect("a key"), managed)
+        .expect("one key");
     RoleSetup {
         prompt: "You are the test's sentinel.\n".to_owned(),
         harness: "fake".to_owned(),
         model: Some("large".to_owned()),
-        mode,
         may: vec![May::Read, May::Shell],
+        asks: false,
         needs: Vec::new(),
+        profile,
     }
 }
 
-fn setup(scratch: &Scratch, mode: Mode) -> Setup {
+fn host() -> Host {
+    Host {
+        home: PathBuf::from("/home/agent"),
+    }
+}
+
+fn setup(scratch: &Scratch) -> Setup {
     let sentinel: RoleName = "sentinel".parse().expect("a role name");
     let mut next = 0u128;
     Setup {
-        roles: BTreeMap::from([(sentinel, role(mode))]),
+        roles: BTreeMap::from([(sentinel, role())]),
         sessions: scratch.path().join("state/projects/vega/sessions"),
         work_dir: PathBuf::from("/work/vega"),
+        host: host(),
         daemon: "unix:/run/vega2/daemon.sock".to_owned(),
         salt: Box::new(move || {
             next += 1;
@@ -63,9 +80,9 @@ fn setup(scratch: &Scratch, mode: Mode) -> Setup {
     }
 }
 
-fn launching(scratch: &Scratch, mode: Mode) -> (Launching<FakeMux, FakeHarness>, FakeMux) {
+fn launching(scratch: &Scratch) -> (Launching<FakeMux, FakeHarness>, FakeMux) {
     let mux = FakeMux::new();
-    let launching = Launching::new(mux.clone(), FakeHarness::new(), setup(scratch, mode));
+    let launching = Launching::new(mux.clone(), FakeHarness::new(), setup(scratch));
     (launching, mux)
 }
 
@@ -80,7 +97,7 @@ fn mode_of(path: &Path) -> u32 {
 #[test]
 fn a_start_hands_the_mux_the_program_its_environment_its_directory_and_the_daemon() {
     let scratch = Scratch::new("launch");
-    let (mut launching, mux) = launching(&scratch, Mode::Cli);
+    let (mut launching, mux) = launching(&scratch);
     let id = id();
 
     assert_eq!(
@@ -91,8 +108,14 @@ fn a_start_hands_the_mux_the_program_its_environment_its_directory_and_the_daemo
     let launched = mux.launched(&triton(), &id).expect("a session");
     let run = &launched.run;
     assert_eq!(run.command[0], "fake-agent");
-    assert_eq!(run.command[1..3], ["--mode", "cli"]);
-    assert_eq!(run.command.last().map(String::as_str), Some(OPENING));
+    // The last word of the command is the first message: what every
+    // session is told, what its role file says, and its first task.
+    let first = run.command.last().expect("a first message");
+    assert!(first.starts_with(HOUSE), "{first}");
+    assert!(
+        first.ends_with(&format!("You are the test's sentinel.\n\n{OPENING}")),
+        "{first:?}"
+    );
     assert!(
         run.command
             .windows(2)
@@ -112,7 +135,7 @@ fn a_start_hands_the_mux_the_program_its_environment_its_directory_and_the_daemo
 #[test]
 fn the_files_of_the_plan_lie_in_the_sessions_own_directory_for_its_owner_alone() {
     let scratch = Scratch::new("launch");
-    let (mut launching, _) = launching(&scratch, Mode::Cli);
+    let (mut launching, _) = launching(&scratch);
     let id = id();
 
     launching.start(&triton(), &id, &spec(&id)).unwrap();
@@ -127,13 +150,11 @@ fn the_files_of_the_plan_lie_in_the_sessions_own_directory_for_its_owner_alone()
     let file = dir.join(FakeHarness::FILE);
     assert_eq!(mode_of(&file), 0o600);
     let text = std::fs::read_to_string(&file).unwrap();
-    // What every session is told, then what its role file says.
-    assert!(text.contains(HOUSE), "{text}");
-    assert!(
-        text.ends_with("You are the test's sentinel.\n\n"),
-        "{text:?}"
-    );
-    assert!(text.starts_with("may: read shell\n"), "{text}");
+    // What the role may do, that nobody is asked, and the configuration
+    // its role file's harness is declared to have.
+    assert_eq!(text, "may: read shell\nunlisted: deny\nupdates = \"off\"\n");
+    // What the session is told is its first message, not a file.
+    assert!(!text.contains("You are the test's sentinel."), "{text}");
     // The name of the conversation is kept for a session that resumes it.
     let conversation = std::fs::read_to_string(dir.join(CONVERSATION)).unwrap();
     assert_eq!(conversation, format!("fake-{:032x}\n", 1));
@@ -146,24 +167,44 @@ fn the_files_of_the_plan_lie_in_the_sessions_own_directory_for_its_owner_alone()
 }
 
 #[test]
-fn every_session_is_told_that_the_chat_is_not_a_channel_and_that_a_person_may_type() {
-    for must in [
-        "never through this chat",
-        "vega report",
-        "vega post",
-        "vega ask",
-    ] {
-        assert!(HOUSE.contains(must), "{must}");
-    }
-    assert!(HOUSE.contains("If a person types to you here"));
-    assert!(HOUSE.lines().all(|line| line.len() <= 100));
+fn the_directory_a_session_works_in_is_trusted_before_it_starts() {
+    let scratch = Scratch::new("launch");
+    let mux = FakeMux::new();
+    let harness = FakeHarness::new();
+    let mut launching = Launching::new(mux.clone(), harness.clone(), setup(&scratch));
+    let id = id();
+    assert_eq!(harness.trusted(&host()), Vec::<PathBuf>::new());
+
+    launching.start(&triton(), &id, &spec(&id)).unwrap();
+
+    assert_eq!(harness.trusted(&host()), [PathBuf::from("/work/vega")]);
     assert!(OPENING.contains("`vega brief`"));
+}
+
+#[test]
+fn a_session_whose_directory_the_harness_will_not_trust_is_not_started() {
+    let scratch = Scratch::new("launch");
+    let mux = FakeMux::new();
+    let harness = FakeHarness::new();
+    harness.distrust(&host());
+    let mut launching = Launching::new(mux.clone(), harness, setup(&scratch));
+    let id = id();
+
+    // It would sit at a question nobody answers.
+    let refused = launching.start(&triton(), &id, &spec(&id));
+
+    let Err(MuxError::Failed { reason, .. }) = &refused else {
+        panic!("{refused:?}");
+    };
+    assert!(reason.contains("/work/vega"), "{reason}");
+    assert!(reason.contains("not trusted"), "{reason}");
+    assert_eq!(mux.state(&triton(), &id), SessionState::Absent);
 }
 
 #[test]
 fn a_second_start_under_the_same_summon_writes_the_files_anew_and_closes_them_again() {
     let scratch = Scratch::new("launch");
-    let (mut launching, mux) = launching(&scratch, Mode::Cli);
+    let (mut launching, mux) = launching(&scratch);
     let id = id();
     launching.start(&triton(), &id, &spec(&id)).unwrap();
     let dir = session_dir(&scratch.path().join("state/projects/vega/sessions"), &id);
@@ -186,7 +227,7 @@ fn a_second_start_under_the_same_summon_writes_the_files_anew_and_closes_them_ag
     );
 
     assert_eq!((mode_of(&dir), mode_of(&file)), (0o700, 0o600));
-    assert!(std::fs::read_to_string(&file).unwrap().contains(HOUSE));
+    assert!(std::fs::read_to_string(&file).unwrap().starts_with("may: "));
     // A new start, a new conversation.
     let conversation = std::fs::read_to_string(dir.join(CONVERSATION)).unwrap();
     assert_eq!(conversation, format!("fake-{:032x}\n", 2));
@@ -195,7 +236,7 @@ fn a_second_start_under_the_same_summon_writes_the_files_anew_and_closes_them_ag
 #[test]
 fn a_role_nothing_says_how_to_run_is_not_started() {
     let scratch = Scratch::new("launch");
-    let (mut launching, mux) = launching(&scratch, Mode::Cli);
+    let (mut launching, mux) = launching(&scratch);
     let id: SummonId = "7:r1-mail:uac@vega".parse().unwrap();
     let spec = LaunchSpec::for_summon(&id, &"vega-1".parse().unwrap());
 
@@ -218,7 +259,7 @@ fn a_harness_that_refuses_starts_nothing() {
     let mux = FakeMux::new();
     let mut harness = FakeHarness::new();
     harness.refuse("no such model");
-    let mut launching = Launching::new(mux.clone(), harness, setup(&scratch, Mode::Cli));
+    let mut launching = Launching::new(mux.clone(), harness, setup(&scratch));
     let id = id();
 
     let refused = launching.start(&triton(), &id, &spec(&id));
@@ -233,6 +274,24 @@ fn a_harness_that_refuses_starts_nothing() {
 /// A harness that plans a file where none of its business is.
 struct Stray(PathBuf);
 
+impl HarnessConfig for Stray {
+    fn render(&self, ask: &Ask) -> Result<Rendered, ConfigError> {
+        FakeHarness::new().render(ask)
+    }
+
+    fn drift(&self, profile: &Profile, host: &Host) -> Result<Vec<Drift>, ConfigError> {
+        FakeHarness::new().drift(profile, host)
+    }
+
+    fn apply(&self, profile: &Profile, host: &Host) -> Result<Applied, ConfigError> {
+        FakeHarness::new().apply(profile, host)
+    }
+
+    fn trust(&self, host: &Host, dir: &Path) -> Result<Trusted, ConfigError> {
+        FakeHarness::new().trust(host, dir)
+    }
+}
+
 impl Harness for Stray {
     fn plan(&self, ask: &Ask) -> Result<Plan, HarnessError> {
         let mut plan = FakeHarness::new().plan(ask)?;
@@ -241,10 +300,6 @@ impl Harness for Stray {
             text: "hooks".to_owned(),
         });
         Ok(plan)
-    }
-
-    fn delivery(&self, _mode: Mode) -> Delivery {
-        Delivery::Typed
     }
 }
 
@@ -261,7 +316,7 @@ fn a_plan_with_a_file_outside_the_sessions_directory_is_refused_whole() {
     ] {
         let mux = FakeMux::new();
         let harness = Stray(stray.clone());
-        let mut launching = Launching::new(mux.clone(), harness, setup(&scratch, Mode::Cli));
+        let mut launching = Launching::new(mux.clone(), harness, setup(&scratch));
 
         let refused = launching.start(&triton(), &id, &spec(&id));
 
@@ -280,41 +335,29 @@ fn a_plan_with_a_file_outside_the_sessions_directory_is_refused_whole() {
 }
 
 #[test]
-fn a_session_that_asks_at_its_turn_boundary_is_sent_nothing() {
+fn what_is_sent_to_a_session_is_typed_into_it_through_the_mux() {
     let scratch = Scratch::new("launch");
-    let (mut launching, mux) = launching(&scratch, Mode::Cli);
+    let (mut launching, mux) = launching(&scratch);
     let id = id();
     // Nothing runs: no text has reached anybody.
     let not_running = MuxError::NotRunning { id: id.clone() };
     assert_eq!(
-        launching.send(&triton(), &id, "A summon waits."),
+        launching.send(&triton(), &id, "You have mail. Run: vega inbox"),
         Err(not_running.clone())
     );
     launching.start(&triton(), &id, &spec(&id)).unwrap();
 
-    assert_eq!(launching.send(&triton(), &id, "A summon waits."), Ok(()));
+    launching
+        .send(&triton(), &id, "You have mail. Run: vega inbox")
+        .unwrap();
 
-    assert_eq!(mux.sent(&triton(), &id), Vec::<String>::new());
-    mux.end(&triton(), &id);
-    assert_eq!(launching.send(&triton(), &id, "Another."), Err(not_running));
-}
-
-#[test]
-fn a_session_of_a_harness_that_is_typed_to_gets_the_text() {
-    let scratch = Scratch::new("launch");
-    let mux = FakeMux::new();
-    let harness = Stray(session_dir(&setup(&scratch, Mode::Cli).sessions, &id()).join("x"));
-    let mut launching = Launching::new(mux.clone(), harness, setup(&scratch, Mode::Cli));
-    let id = id();
-    launching.start(&triton(), &id, &spec(&id)).unwrap();
-
-    launching.send(&triton(), &id, "A summon waits.").unwrap();
-
-    assert_eq!(mux.sent(&triton(), &id), ["A summon waits."]);
-    // The rest goes straight through.
+    // No hook of a harness stands between the daemon and the session.
+    assert_eq!(mux.sent(&triton(), &id), ["You have mail. Run: vega inbox"]);
+    // The rest goes straight through too.
     assert_eq!(launching.list(&triton()).unwrap().len(), 1);
     launching.stop(&triton(), &id).unwrap();
     assert_ne!(launching.state(&triton(), &id), SessionState::Running);
+    assert_eq!(launching.send(&triton(), &id, "Another."), Err(not_running));
 }
 
 #[test]

@@ -6,10 +6,12 @@
 //! that wires a clock, the adapters and a listener together comes with the
 //! first install. See `MANIFEST.md`, "The daemon".
 
+pub mod arenas;
 pub mod evidence;
 pub mod files;
 pub mod home;
 pub mod launch;
+pub mod profiles;
 pub mod socket;
 
 pub use files::{FilesError, ProjectFiles, RoleSetup};

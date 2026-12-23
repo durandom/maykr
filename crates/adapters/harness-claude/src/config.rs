@@ -1,0 +1,523 @@
+//! The configuration of the program: what one Session reads, and what
+//! the files of a host say.
+//!
+//! Read from https://code.claude.com/docs (settings, settings-reference,
+//! memory, cli-reference), not from memory:
+//!
+//! - A settings file is a JSON object. A key of a profile is a path into
+//!   it: `env.DISABLE_AUTOUPDATER` is the member of that name in `env`.
+//! - `--settings <file>` adds a settings file for one process and wins
+//!   over every file source; `--setting-sources ""` loads none of the
+//!   file sources. So the one file of a Session says everything, but for
+//!   what `LEAKS` names.
+//! - `~/.claude/settings.json` is the settings file of a user, and
+//!   `~/.claude/CLAUDE.md` holds their standing instructions.
+//! - A few keys are no settings: the program keeps them in its state
+//!   file, `~/.claude.json`, beside its login, its bookkeeping and the
+//!   trust for directories (`STATE_KEYS`). No file of a Session can set
+//!   them.
+//!
+//! How the files of a host are owned is adapted from vega 1.0
+//! (`docs/design/config.md`, "Ownership rules", and
+//! `plugins/config/src/merge.rs`):
+//!
+//! - `settings.json` and the state file are merged key by key: a managed
+//!   key is written, a fleeting key is written only where it is missing,
+//!   everything else stays as it is.
+//! - `CLAUDE.md` is owned whole, once a layer declares instructions.
+//! - A file that is not what the program writes is an error and stays
+//!   untouched; a file is written in one step, and what it held before
+//!   stays beside it as `<file>.vega2-bak`.
+//! - A host whose `~/.claude` is not there has no harness to configure:
+//!   nothing is made up.
+
+use std::path::{Path, PathBuf};
+
+use serde_json::{Map, Value as Json, json};
+use vega_core::harness::{Ask, CLI, May};
+use vega_core::harness_config::{
+    Applied, ConfigError, Differs, Drift, Host, Key, Leak, Profile, Setting, Value,
+};
+
+use crate::host::{Lock, read_object, replace, text_of, unreadable};
+use crate::trust::state_file;
+
+/// The directory of the program in the home of its user.
+pub const DIR: &str = ".claude";
+
+pub fn settings_file(host: &Host) -> PathBuf {
+    host.home.join(DIR).join("settings.json")
+}
+
+pub fn instructions_file(host: &Host) -> PathBuf {
+    host.home.join(DIR).join("CLAUDE.md")
+}
+
+/// The keys the program keeps in its state file and reads from no
+/// settings file (settings-reference, "Global config settings").
+pub const STATE_KEYS: &[&str] = &[
+    "autoConnectIde",
+    "autoInstallIdeExtension",
+    "claudeInChromeDefaultEnabled",
+    "copyFullResponse",
+    "copyOnSelect",
+    "defaultToAgentsView",
+    "diffTool",
+    "externalEditorContext",
+    "leftArrowOpensAgents",
+    "permissionExplainerEnabled",
+    "prStatusFooterEnabled",
+    "showNotificationPreviews",
+    "teammateDefaultModel",
+];
+
+fn in_state_file(key: &Key) -> bool {
+    STATE_KEYS.contains(&key.names()[0].as_str())
+}
+
+/// What the role decides, and so no profile: which tools run without a
+/// question, and what becomes of the others.
+const OF_THE_ROLE: &[&str] = &[
+    "permissions.allow",
+    "permissions.defaultMode",
+    "permissions.denyInsteadOfPrompting",
+];
+
+/// What a Session has unless a layer declares the key: nothing shared
+/// with the Arena user's own use of the program, no update behind the
+/// daemon's back, and nothing that asks the person at the window.
+fn defaults() -> Vec<(Key, Json)> {
+    let key = |text: &str| text.parse().expect("a key");
+    vec![
+        (key("autoMemoryEnabled"), json!(false)),
+        (key("disableClaudeAiConnectors"), json!(true)),
+        (key("env.DISABLE_AUTOUPDATER"), json!("1")),
+        // No survey about the session.
+        (key("feedbackSurveyRate"), json!(0)),
+        // With a renderer chosen, the program does not offer the other.
+        (key("tui"), json!("default")),
+    ]
+}
+
+/// What of the host reaches a Session whatever the daemon declares.
+const LEAKS: &[(&str, &str)] = &[
+    (
+        "managed policy settings",
+        "the settings of the Arena's administrator win over every other source and cannot be \
+         left out: /Library/Application Support/ClaudeCode/managed-settings.json on a Mac, \
+         /etc/claude-code/managed-settings.json on Linux, the managed-settings.d beside each, \
+         and a device profile",
+    ),
+    (
+        "server-managed settings",
+        "the organization of the account the Arena user is logged in with may send settings; \
+         they are fetched at the start and win like a policy",
+    ),
+    (
+        "~/.claude.json",
+        "the state file of the Arena user is read by every session: the login, the trust for \
+         directories, and the keys the program keeps there and in no settings file",
+    ),
+    (
+        "the environment of the mux server",
+        "a variable the Arena gives every program, a login among them, reaches the session \
+         unless the plan sets the same name",
+    ),
+];
+
+/// The value as JSON. A date has no JSON of its own and becomes its text.
+pub fn to_json(value: &Value) -> Json {
+    match value {
+        Value::String(text) => json!(text),
+        Value::Integer(number) => json!(number),
+        Value::Float(number) => json!(number),
+        Value::Boolean(flag) => json!(flag),
+        Value::Datetime(date) => json!(date.to_string()),
+        Value::Array(items) => Json::Array(items.iter().map(to_json).collect()),
+        Value::Table(table) => {
+            let members = table
+                .iter()
+                .map(|(name, value)| (name.clone(), to_json(value)));
+            Json::Object(members.collect())
+        }
+    }
+}
+
+/// The JSON as a value of a profile. `None`: it holds a null or a number
+/// no profile can say.
+pub fn from_json(json: &Json) -> Option<Value> {
+    Some(match json {
+        Json::Null => return None,
+        Json::Bool(flag) => Value::Boolean(*flag),
+        Json::Number(number) => match number.as_i64() {
+            Some(whole) => Value::Integer(whole),
+            None => Value::Float(number.as_f64()?),
+        },
+        Json::String(text) => Value::String(text.clone()),
+        Json::Array(items) => Value::Array(items.iter().map(from_json).collect::<Option<_>>()?),
+        Json::Object(members) => {
+            let mut table = toml_table();
+            for (name, value) in members {
+                table.insert(name.clone(), from_json(value)?);
+            }
+            Value::Table(table)
+        }
+    })
+}
+
+fn toml_table() -> vega_core::harness_config::Table {
+    vega_core::harness_config::Table::new()
+}
+
+/// What a JSON object holds under a key.
+pub fn at<'j>(object: &'j Map<String, Json>, key: &Key) -> Option<&'j Json> {
+    let (last, above) = key.names().split_last()?;
+    let mut object = object;
+    for name in above {
+        object = object.get(name)?.as_object()?;
+    }
+    object.get(last)
+}
+
+/// Sets a key, and makes the objects above it that are missing. Gives
+/// the name of what stands in the way when something above it is there
+/// and no object.
+fn put(object: &mut Map<String, Json>, key: &Key, value: Json) -> Result<(), String> {
+    let (last, above) = key.names().split_last().expect("a key has a name");
+    let mut object = object;
+    for (depth, name) in above.iter().enumerate() {
+        let inner = object.entry(name.clone()).or_insert_with(|| json!({}));
+        let Some(inner) = inner.as_object_mut() else {
+            return Err(key.names()[..=depth].join("."));
+        };
+        object = inner;
+    }
+    object.insert(last.clone(), value);
+    Ok(())
+}
+
+fn refused(reason: String) -> ConfigError {
+    ConfigError::Refused { reason }
+}
+
+/// The settings of one Session and what of the host still reaches it.
+pub(crate) fn session(ask: &Ask) -> Result<(Map<String, Json>, Vec<Leak>), ConfigError> {
+    let profile = &ask.profile;
+    let declared = |key: &Key| profile.settings().any(|(other, _)| other.touches(key));
+    for name in OF_THE_ROLE {
+        let key: Key = name.parse().expect("a key");
+        if let Some((given, _)) = profile.settings().find(|(other, _)| other.touches(&key)) {
+            return Err(refused(format!(
+                "the profile declares {given}, but {name} is what the role file says: \
+                 what the role may do, and whether it asks"
+            )));
+        }
+    }
+    if let Some(skill) = profile.skills().first() {
+        return Err(refused(format!(
+            "the profile lists the skill {skill:?}, and the program loads no skill for one \
+             session alone: put it into a plugin directory and list that under plugins"
+        )));
+    }
+
+    let mut settings = Map::new();
+    for (key, value) in defaults() {
+        if !declared(&key) {
+            put(&mut settings, &key, value).expect("the defaults do not touch");
+        }
+    }
+    let mut leaks: Vec<Leak> = LEAKS
+        .iter()
+        .map(|(what, why)| Leak {
+            what: (*what).to_owned(),
+            why: (*why).to_owned(),
+        })
+        .collect();
+    for (key, setting) in profile.settings() {
+        // A secret has no value, and a Session gets none from the daemon.
+        let Some(value) = setting.value() else {
+            continue;
+        };
+        if in_state_file(key) {
+            leaks.push(Leak {
+                what: format!("{key} in ~/.claude.json"),
+                why: "the program keeps this key in the state file all sessions of the Arena \
+                      user share: a session has what the host has, not what is declared"
+                    .to_owned(),
+            });
+            continue;
+        }
+        put(&mut settings, key, to_json(value)).map_err(|inner| {
+            refused(format!(
+                "{key} cannot be set: {inner} is declared as a value"
+            ))
+        })?;
+    }
+
+    // The CLI is every role's.
+    let mut allow = vec![format!("Bash({CLI})"), format!("Bash({CLI} *)")];
+    for may in &ask.may {
+        let tools: &[&str] = match may {
+            May::Read => &["Read", "Glob", "Grep"],
+            May::Write => &["Edit", "Write", "NotebookEdit"],
+            May::Shell => &["Bash"],
+            May::Web => &["WebFetch", "WebSearch"],
+        };
+        allow.extend(tools.iter().map(|&tool| tool.to_owned()));
+    }
+    let key = |at: usize| OF_THE_ROLE[at].parse().expect("a key");
+    let role = [
+        (key(0), json!(allow)),
+        (key(1), json!(permission_mode(ask.asks))),
+        // Whatever would still open a question is denied, and the turn
+        // goes on.
+        (key(2), json!(!ask.asks)),
+    ];
+    for (key, value) in role {
+        put(&mut settings, &key, value)
+            .map_err(|inner| refused(format!("{key} cannot be set: {inner} is no table")))?;
+    }
+    Ok((settings, leaks))
+}
+
+/// Nobody sits at the window as a rule: what the role may not do is
+/// denied without a question. A role that asks waits for the person.
+pub(crate) const fn permission_mode(asks: bool) -> &'static str {
+    if asks { "default" } else { "dontAsk" }
+}
+
+/// A value for a report. A table or a list is not shown: it may hold
+/// what nobody declared, a login among it.
+fn shown(value: &Json) -> String {
+    match value {
+        Json::Object(members) => format!("a table of {}", members.len()),
+        Json::Array(items) => format!("a list of {}", items.len()),
+        scalar => scalar.to_string(),
+    }
+}
+
+/// How one file of a host stands against the profile.
+struct Merge {
+    /// The file after the merge.
+    object: Map<String, Json>,
+    drift: Vec<(String, Differs)>,
+    set: Vec<String>,
+    defaulted: Vec<String>,
+}
+
+/// Lays the keys of the profile that `mine` picks over what the file
+/// holds.
+fn merge(
+    file: &Path,
+    found: Map<String, Json>,
+    profile: &Profile,
+    mine: impl Fn(&Key) -> bool,
+) -> Result<Merge, ConfigError> {
+    let mut merge = Merge {
+        object: found.clone(),
+        drift: Vec::new(),
+        set: Vec::new(),
+        defaulted: Vec::new(),
+    };
+    let blocked = |key: &Key, inner: String| {
+        let why = format!("{key} cannot be set: {inner} is there and is no table");
+        unreadable(file, why)
+    };
+    for (key, setting) in profile.settings().filter(|(key, _)| mine(key)) {
+        let there = at(&found, key);
+        match setting {
+            Setting::Managed(wanted) => {
+                let wanted = to_json(wanted);
+                if there == Some(&wanted) {
+                    continue;
+                }
+                let how = match there {
+                    None => Differs::Missing,
+                    Some(there) => Differs::Changed {
+                        wanted: shown(&wanted),
+                        found: shown(there),
+                    },
+                };
+                merge.drift.push((key.to_string(), how));
+                merge.set.push(key.to_string());
+                put(&mut merge.object, key, wanted).map_err(|inner| blocked(key, inner))?;
+            }
+            Setting::Fleeting(default) if there.is_none() => {
+                merge.defaulted.push(key.to_string());
+                let default = to_json(default);
+                put(&mut merge.object, key, default).map_err(|inner| blocked(key, inner))?;
+            }
+            // A fleeting key that has a value is the user's, and a secret
+            // is not looked at.
+            Setting::Fleeting(_) | Setting::Secret => {}
+        }
+    }
+    Ok(merge)
+}
+
+/// The keys the file holds that no layer declares, outermost first: a
+/// table is looked into only where a declared key lies in it.
+fn undeclared(
+    found: &Map<String, Json>,
+    profile: &Profile,
+    above: &[String],
+    out: &mut Vec<String>,
+) {
+    for (name, value) in found {
+        let path: Vec<&String> = above.iter().chain([name]).collect();
+        let lies_in = |key: &Key, deeper: bool| {
+            let names = key.names();
+            let shared = names.len().min(path.len());
+            let same = names[..shared].iter().eq(path[..shared].iter().copied());
+            same && (names.len() > path.len()) == deeper
+        };
+        if profile.settings().any(|(key, _)| lies_in(key, false)) {
+            continue;
+        }
+        let deeper = profile.settings().any(|(key, _)| lies_in(key, true));
+        match value.as_object() {
+            Some(inner) if deeper => {
+                let above: Vec<String> = path.into_iter().cloned().collect();
+                undeclared(inner, profile, &above, out);
+            }
+            // Something stands where a table was declared: the managed
+            // key in it is reported as missing.
+            _ if deeper => {}
+            _ => out.push(
+                path.iter()
+                    .map(|name| name.as_str())
+                    .collect::<Vec<_>>()
+                    .join("."),
+            ),
+        }
+    }
+}
+
+/// The host has a harness: its directory is there.
+fn set_up(host: &Host) -> Result<(), ConfigError> {
+    let dir = host.home.join(DIR);
+    if dir.is_dir() {
+        return Ok(());
+    }
+    let why = "it is not there: the harness has not been set up for this user";
+    Err(unreadable(&dir, why))
+}
+
+/// How the instructions of the host stand against the declared ones.
+/// `None`: as declared, or none are declared and the file is the user's.
+fn instructions(profile: &Profile, host: &Host) -> Result<Option<(String, Differs)>, ConfigError> {
+    let wanted = profile.instructions();
+    if wanted.is_empty() {
+        return Ok(None);
+    }
+    let file = instructions_file(host);
+    let found = match std::fs::read_to_string(&file) {
+        Ok(found) => found,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(Some((wanted, Differs::Missing)));
+        }
+        Err(error) => return Err(unreadable(&file, error)),
+    };
+    if found == wanted {
+        return Ok(None);
+    }
+    // The texts are not put into a report: the file is the user's own
+    // until it is replaced.
+    let lines = |text: &str| format!("a text of {} lines", text.lines().count());
+    let how = Differs::Changed {
+        wanted: lines(&wanted),
+        found: lines(&found),
+    };
+    Ok(Some((wanted, how)))
+}
+
+/// Whether a layer declares a key the program keeps in its state file.
+fn declares_state(profile: &Profile) -> bool {
+    profile.settings().any(|(key, _)| in_state_file(key))
+}
+
+fn read_state(file: &Path) -> Result<Map<String, Json>, ConfigError> {
+    let why = "it is not there: the harness has not been run and logged in by this user";
+    read_object(file)?.ok_or_else(|| unreadable(file, why))
+}
+
+pub(crate) fn drift(profile: &Profile, host: &Host) -> Result<Vec<Drift>, ConfigError> {
+    set_up(host)?;
+    let mut all = Vec::new();
+    let file = settings_file(host);
+    let found = read_object(&file)?.unwrap_or_default();
+    let mut strays = Vec::new();
+    undeclared(&found, profile, &[], &mut strays);
+    let merged = merge(&file, found, profile, |key| !in_state_file(key))?;
+    let strays = strays.into_iter().map(|key| (key, Differs::Undeclared));
+    for (key, how) in merged.drift.into_iter().chain(strays) {
+        all.push(Drift {
+            file: file.clone(),
+            key,
+            how,
+        });
+    }
+    if let Some((_, how)) = instructions(profile, host)? {
+        all.push(Drift {
+            file: instructions_file(host),
+            key: "instructions".to_owned(),
+            how,
+        });
+    }
+    if declares_state(profile) {
+        // The rest of the state file is the program's own bookkeeping:
+        // only the declared keys are looked at.
+        let file = state_file(host);
+        let merged = merge(&file, read_state(&file)?, profile, in_state_file)?;
+        for (key, how) in merged.drift {
+            all.push(Drift {
+                file: file.clone(),
+                key,
+                how,
+            });
+        }
+    }
+    Ok(all)
+}
+
+pub(crate) fn apply(profile: &Profile, host: &Host) -> Result<Applied, ConfigError> {
+    set_up(host)?;
+    let mut applied = Applied::default();
+    // Everything is read before anything is written: a file that cannot
+    // be read stops the whole of it.
+    let file = settings_file(host);
+    let found = read_object(&file)?.unwrap_or_default();
+    let settings = merge(&file, found, profile, |key| !in_state_file(key))?;
+    let wanted = instructions(profile, host)?;
+    let state = state_file(host);
+    if declares_state(profile) {
+        merge(&state, read_state(&state)?, profile, in_state_file)?;
+    }
+
+    if !settings.set.is_empty() || !settings.defaulted.is_empty() {
+        replace(&file, &text_of(&settings.object), true)?;
+        applied.written.push(file);
+        applied.set.extend(settings.set);
+        applied.defaulted.extend(settings.defaulted);
+    }
+    if let Some((text, _)) = wanted {
+        let file = instructions_file(host);
+        replace(&file, &text, true)?;
+        applied.written.push(file);
+    }
+    if declares_state(profile) {
+        // The program rewrites its state file whenever it likes: merge
+        // again under its lock, into what is there then.
+        let _lock = Lock::take(&state)?;
+        let merged = merge(&state, read_state(&state)?, profile, in_state_file)?;
+        if !merged.set.is_empty() || !merged.defaulted.is_empty() {
+            replace(&state, &text_of(&merged.object), true)?;
+            applied.written.push(state);
+            applied.set.extend(merged.set);
+            applied.defaulted.extend(merged.defaulted);
+        }
+    }
+    applied.set.sort();
+    applied.defaulted.sort();
+    Ok(applied)
+}

@@ -2,15 +2,14 @@
 
 use std::time::Duration;
 
-use vega_core::harness::Mode;
 use vega_core::rule::RuleSet;
 use vega_core::steering::{
     Guarded, PreviewToken, SteeringError, is_reserved_label, is_reserved_metadata,
 };
 use vega_core::{
     Actor, Bead, BeadError, BeadFilter, BeadId, BeadKind, BeadState, BeadStore, BeadUpdate,
-    ChangeKind, ChangeSeq, EndName, ForgeTokenError, ForgeTokens, InboxKind, Ledger, LedgerState,
-    Mux, NewBead, ProjectKey, Repository, SessionState, Timestamp, field,
+    ChangeKind, ChangeSeq, ForgeTokenError, ForgeTokens, InboxKind, Ledger, LedgerState, Mux,
+    NewBead, ProjectKey, Repository, SessionState, Timestamp, field,
 };
 use vega_engine::{BriefError, Config, Engine, EngineError, NoWork, Pumped, Ticked};
 
@@ -318,11 +317,8 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
                 let mut shop = open(&self.projects, &mut self.tokens, &project)?;
                 let reply = in_project(&mut shop, verb, &caller, now)?;
                 drop(shop);
-                // The session ends with its report, or with the word of
-                // its program that it is over: its token is dead.
-                if let (Verb::Report { .. } | Verb::Ended { .. }, Caller::Seat { token, .. }) =
-                    (verb, &caller)
-                {
+                // The session ends with its report: its token is dead.
+                if let (Verb::Report { .. }, Caller::Seat { token, .. }) = (verb, &caller) {
                     self.tokens.kill(token)?;
                 }
                 Ok(reply)
@@ -609,25 +605,6 @@ fn in_project<P: Projects, T: Tokens>(
                 why: why.map(ApiError::from),
             })
         }
-        Verb::MayStop { mode } => {
-            let grant = seat()?;
-            let stop = engine.may_stop(&grant.seat, &grant.session)?;
-            let owed = stop.report_due && *mode == Mode::Cli;
-            Ok(Reply::Stop {
-                allowed: stop.waiting.is_empty() && !owed,
-                waiting: stop.waiting,
-                report_due: stop.report_due,
-            })
-        }
-        Verb::Ended { .. } => {
-            let grant = seat()?;
-            let crashed = engine.ended(&grant.seat, &grant.session, &grant.summon, now)?;
-            Ok(Reply::Ended {
-                seat: grant.seat.clone(),
-                end: crashed.as_ref().map(|_| EndName::Crashed),
-                recorded_on: crashed.and_then(|crashed| crashed.recorded_on),
-            })
-        }
         Verb::Renew { claim } => {
             let bead = owned(engine.store(), &seat()?.seat)?;
             let lease_until = later(now, shop.config.lease);
@@ -867,13 +844,23 @@ fn in_project<P: Projects, T: Tokens>(
                 changed: closed,
             })
         }
-        Verb::Land { bead } => match engine.request_landing(&actor, bead, now)? {
-            vega_core::Reaction::Land { bead, head } => Ok(Reply::Landing { bead, head }),
-            other => {
-                let message = format!("asked for a landing, got {}", other.name());
-                refuse(ErrorCode::Unavailable, message)
+        Verb::Land { bead } => {
+            // No work without a claim, and a landing is work handed in: a
+            // session that has fetched no brief, whose work has ended or
+            // that stands under a hold asks for none.
+            if let Caller::Seat { grant, .. } = caller {
+                engine
+                    .may_work(&grant.session, now)
+                    .map_err(ApiError::from)?;
             }
-        },
+            match engine.request_landing(&actor, bead, now)? {
+                vega_core::Reaction::Land { bead, head } => Ok(Reply::Landing { bead, head }),
+                other => {
+                    let message = format!("asked for a landing, got {}", other.name());
+                    refuse(ErrorCode::Unavailable, message)
+                }
+            }
+        }
         Verb::Preview { action, bead } => {
             let store = engine.store();
             let preview = store.steering().preview(store, *action, bead)?;

@@ -341,8 +341,6 @@ fn the_slayer_is_refused_the_verbs_of_a_session() {
             "brief",
             "report",
             "may_work",
-            "may_stop",
-            "ended",
             "renew",
             "release",
             "ack",
@@ -361,11 +359,10 @@ fn every_write_of_a_session_carries_its_seat_and_its_session() {
     let grants = w.tokens.sessions().unwrap();
     let (_, grant) = grants.iter().find(|(_, g)| g.seat == seat).unwrap();
     let before = w.last_change();
-    // Every verb there is, whatever becomes of it. The report, the word
-    // that the program ended and the logout come last: each ends the
-    // session.
+    // Every verb there is, whatever becomes of it. The report and the
+    // logout come last: each ends the session.
     let mut verbs = every_verb(&w);
-    for last in ["report", "ended", "logout"] {
+    for last in ["report", "logout"] {
         let at = verbs.iter().position(|verb| verb.name() == last);
         let verb = verbs.remove(at.unwrap());
         verbs.push(verb);

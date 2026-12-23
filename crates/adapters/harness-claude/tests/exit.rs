@@ -1,17 +1,19 @@
-//! The exit test of `PLAN.md` step 9: a session without a claim cannot
-//! run a tool, and a session that ends without a report is recorded as a
-//! crash.
+//! The exit test of `PLAN.md` step 9, as reworked on 2026-12-23: a
+//! session without a claim cannot hand anything in, and a session that
+//! ends without a report is recorded as a crash.
 //!
 //! Everything is real but the model and the mux. A daemon over the fakes
 //! listens on a socket in a throwaway directory, configured with the
-//! role files vega ships. The Slayer and the agent call it through the
-//! CLI. The session is started by the engine through the launching mux
-//! with this adapter's plan; the stand-in in `support` then plays the
-//! `claude` program from the command line and the environment the mux
-//! was handed, and runs the hook program for every event.
+//! role files and the harness profile vega ships. The Slayer and the
+//! agent call it through the CLI: CLI, API, engine. The session is
+//! started by the engine through the launching mux with this adapter's
+//! plan. No hook asks the daemon anything: the agent is the test, which
+//! calls the CLI with the environment the mux was handed, and the end of
+//! the program is what the mux reports.
 
 mod support;
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -19,19 +21,24 @@ use std::thread;
 use std::time::Duration;
 
 use serde_json::Value;
-use support::{Scratch, StandIn, Tool, Turn};
+use support::{Scratch, object, settings_of};
 use vega_api::{
     Added, Api, Credentials, Parts, ProjectError, Projects, Reply, Request, Response, Settings,
     Tokens, Verb,
 };
 use vega_cli::Env;
-use vega_core::{ArenaName, ProjectKey, Timestamp, env};
+use vega_core::harness::PlanFile;
+use vega_core::harness_config::Host;
+use vega_core::{ArenaName, ProjectKey, SummonId, Timestamp, env};
+use vega_daemon::arenas::ARENAS;
 use vega_daemon::files::{self, DEFAULT_ROLES};
-use vega_daemon::launch::{CONVERSATION, random, session_dir};
+use vega_daemon::launch::{CONVERSATION, HOUSE, OPENING, random, session_dir};
+use vega_daemon::profiles;
 use vega_daemon::{
     CONFIG_ENV, Endpoint, Home, Launching, Listener, RoleSetup, STATE_ENV, Setup, SocketTransport,
 };
-use vega_harness_claude::{ClaudeHarness, Isolation, SETTINGS};
+use vega_harness_claude::trust::{state_file, trusts};
+use vega_harness_claude::{ClaudeHarness, NAME, PROFILE, SETTINGS};
 use vega_testkit::{
     FakeForge, FakeGate, FakeLedger, FakeMux, FakeProjects, FakeProof, FakeTokens, SharedBeadStore,
 };
@@ -49,6 +56,7 @@ struct Factory {
     roles: BTreeMap<vega_core::RoleName, RoleSetup>,
     sessions: PathBuf,
     work_dir: PathBuf,
+    host: Host,
     daemon: String,
 }
 
@@ -77,6 +85,7 @@ impl Projects for Factory {
             roles: self.roles.clone(),
             sessions: self.sessions.clone(),
             work_dir: self.work_dir.clone(),
+            host: self.host.clone(),
             daemon: self.daemon.clone(),
             salt: Box::new(|| random().expect("random bytes")),
         };
@@ -96,8 +105,18 @@ impl Projects for Factory {
 /// A session the daemon started: what the mux was handed for it.
 #[derive(Debug)]
 struct Launched {
+    arena: ArenaName,
+    id: SummonId,
     command: Vec<String>,
     env: BTreeMap<String, String>,
+}
+
+impl Launched {
+    /// The value of an option of its command line.
+    fn option(&self, name: &str) -> Option<&str> {
+        let at = self.command.iter().position(|word| word == name)?;
+        self.command.get(at + 1).map(String::as_str)
+    }
 }
 
 /// The side of the test that calls the daemon: the Slayer and the agent.
@@ -105,8 +124,13 @@ struct Caller {
     daemon: String,
     slayer: String,
     launched: Receiver<Launched>,
+    /// The sessions that were started and that nobody has asked for yet.
+    waiting: RefCell<Vec<Launched>>,
+    /// Tells the mux of the daemon that the program of a session is over.
+    ending: Sender<(ArenaName, SummonId)>,
     work_dir: PathBuf,
     sessions: PathBuf,
+    host: Host,
 }
 
 impl Caller {
@@ -140,28 +164,62 @@ impl Caller {
         self.slayer(&["apply", preview["token"].as_str().expect("a token")]);
     }
 
-    /// The next session the daemon starts for a seat, as the program in
-    /// its window. Sessions of other seats (the go wakes the UAC) are not
-    /// played: nobody is in them.
-    fn next_session(&self, seat: &str) -> (StandIn, Launched) {
+    /// The next session the daemon starts for a seat: what the mux was
+    /// handed for it. Sessions of other seats wait until they are asked
+    /// for.
+    fn next_session(&self, seat: &str) -> Launched {
         let wait = Duration::from_secs(10);
+        let mut waiting = self.waiting.borrow_mut();
         loop {
-            let launched = self.launched.recv_timeout(wait);
-            let launched = launched.unwrap_or_else(|_| panic!("no session is started for {seat}"));
-            if launched.env[env::SEAT] == seat {
-                let program = StandIn::run(&launched.command, launched.env.clone(), &self.work_dir);
-                return (program, launched);
+            if let Some(at) = waiting.iter().position(|one| one.env[env::SEAT] == seat) {
+                return waiting.remove(at);
             }
+            let launched = self.launched.recv_timeout(wait);
+            waiting.push(launched.unwrap_or_else(|_| panic!("no session is started for {seat}")));
         }
     }
 
-    /// The agent runs a shell command that is a call of the CLI: the hook
-    /// lets it through, then the CLI runs with the session's environment.
-    fn agent(&self, program: &mut StandIn, launched: &Launched, args: &[&str]) -> (u8, Value) {
-        let line = format!("vega {}", args.join(" "));
-        assert_eq!(program.shell(&line), Tool::Runs, "{line}");
+    /// The session the daemon started for the UAC of the Project.
+    fn next_uac(&self, project: &str) -> Launched {
+        self.next_session(&format!("uac@{project}"))
+    }
+
+    /// The agent of a session calls the CLI, with the environment its
+    /// program was started with.
+    fn agent(&self, launched: &Launched, args: &[&str]) -> (u8, Value) {
         assert_eq!(launched.env[env::DAEMON], self.daemon);
         self.vega(&launched.env[env::TOKEN], args)
+    }
+
+    /// What the agent is refused with, by its code.
+    fn refused(&self, launched: &Launched, args: &[&str]) -> String {
+        let (code, reply) = self.agent(launched, args);
+        assert_ne!(code, 0, "vega {}: {reply}", args.join(" "));
+        let code = reply["error"]["code"].as_str();
+        code.unwrap_or_else(|| panic!("{reply}")).to_owned()
+    }
+
+    /// The check a shim makes before a commit and a push: whether the
+    /// session may work, and when not, the code of the reason.
+    fn may_work(&self, launched: &Launched) -> Result<(), String> {
+        let (code, reply) = self.agent(launched, &["may-work"]);
+        if code == 0 {
+            assert_eq!(reply["allowed"], true, "{reply}");
+            return Ok(());
+        }
+        let why = reply["why"]["code"]
+            .as_str()
+            .or(reply["error"]["code"].as_str());
+        Err(why.unwrap_or_else(|| panic!("{reply}")).to_owned())
+    }
+
+    /// The program of a session is over: its window closed, it crashed,
+    /// somebody typed `/exit`. Nothing tells the daemon but its mux, at
+    /// the next beat.
+    fn program_ends(&self, launched: &Launched) {
+        let over = (launched.arena.clone(), launched.id.clone());
+        self.ending.send(over).expect("the daemon runs");
+        self.slayer(&["health"]);
     }
 
     /// How often the daemon recorded that a session of the seat ended in
@@ -197,25 +255,31 @@ fn with_daemon(scenario: impl FnOnce(&Caller, &str) + Send + 'static) {
     for (name, text) in DEFAULT_ROLES {
         std::fs::write(config.join(format!("roles/{name}.toml")), text).expect("a role file");
     }
+    // The Arenas, and what each can do: no shipped role names its own.
+    let arenas = "[[arena]]\nname = \"ganymede\"\ncapabilities = [\"daemon\"]\n\n\
+                  [[arena]]\nname = \"triton\"\ncapabilities = [\"build\"]\n";
+    std::fs::write(home.config().join(ARENAS), arenas).expect("the arenas");
+    // The configuration of the harness: the global layer vega ships.
+    let file = profiles::global_file(&home, NAME);
+    std::fs::create_dir_all(file.parent().expect("a directory")).expect("the profiles");
+    std::fs::write(file, PROFILE).expect("a profile");
     let files = files::load(&home, &project).expect("the configuration");
 
     let work_dir = root.join("work");
     std::fs::create_dir_all(&work_dir).expect("a work directory");
+    // The home of the Arena user, where the harness has run once.
+    let host = scratch.host("home");
     let endpoint = Endpoint::Unix(root.join("d.sock"));
     let listener = Listener::bind(&endpoint).expect("bind");
     let sessions = home.project_state(&project).join("sessions");
     let fakes = FakeProjects::new(files.config.clone());
     let factory = Factory {
         inner: fakes.clone(),
-        harness: ClaudeHarness {
-            program: PathBuf::from("/opt/arena/bin/claude"),
-            hook: PathBuf::from(env!("CARGO_BIN_EXE_vega-claude-hook")),
-            path: vec![PathBuf::from("/opt/vega2/bin"), PathBuf::from("/usr/bin")],
-            isolation: Isolation::SharedLogin,
-        },
+        harness: support::harness(),
         roles: files.setups.clone(),
         sessions: sessions.clone(),
         work_dir: work_dir.clone(),
+        host: host.clone(),
         daemon: endpoint.to_string(),
     };
     let mut tokens = FakeTokens::new();
@@ -224,12 +288,16 @@ fn with_daemon(scenario: impl FnOnce(&Caller, &str) + Send + 'static) {
     let mut api = Api::new(factory, tokens, proof, Settings::default());
 
     let (tell, launched): (Sender<Launched>, _) = channel();
+    let (ending, ended): (Sender<(ArenaName, SummonId)>, _) = channel();
     let caller = Caller {
         daemon: endpoint.to_string(),
         slayer,
         launched,
+        waiting: RefCell::new(Vec::new()),
+        ending,
         work_dir,
         sessions,
+        host,
     };
     let playing = thread::spawn(move || {
         let played = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -264,6 +332,10 @@ fn with_daemon(scenario: impl FnOnce(&Caller, &str) + Send + 'static) {
                 let version = "over".to_owned();
                 return Response::Done(Reply::Health { version });
             }
+            // A program that is over is what the mux says from now on.
+            for (arena, id) in ended.try_iter() {
+                mux.end(&arena, &id);
+            }
             clock += 1;
             let now = Timestamp::from_unix_millis(T0.unix_millis() + clock * 1000);
             let response = api.handle(request, who, now);
@@ -280,6 +352,8 @@ fn with_daemon(scenario: impl FnOnce(&Caller, &str) + Send + 'static) {
             assert!(arenas.contains(arena));
             let spec = mux.launched(arena, id).expect("what it was started with");
             let _ = tell.send(Launched {
+                arena: arena.clone(),
+                id: id.clone(),
                 command: spec.run.command.clone(),
                 env: spec.environment(),
             });
@@ -305,64 +379,50 @@ fn task_assigned(caller: &Caller, project: &str) -> (String, String) {
     (task, seat)
 }
 
-fn blocked(tool: &Tool) -> &str {
-    match tool {
-        Tool::Blocked(told) => told,
-        Tool::Runs => panic!("the tool call must not run"),
-    }
-}
-
 #[test]
-fn a_session_without_a_claim_cannot_run_a_tool() {
+fn a_session_without_a_claim_cannot_hand_anything_in() {
     with_daemon(|caller, project| {
         let (task, seat) = task_assigned(caller, project);
-        let (mut program, launched) = caller.next_session(&seat);
+        let sentinel = caller.next_session(&seat);
 
-        // The session was started and has claimed nothing: no tool runs,
-        // whichever it is, and the agent is told what to do first.
-        let told = program.shell("cargo build");
-        assert!(blocked(&told).contains("no_session"), "{told:?}");
-        assert!(
-            blocked(&told).contains("Run `vega brief` first"),
-            "{told:?}"
-        );
-        let told = program.read(Path::new("/etc/hosts"));
-        assert!(
-            blocked(&told).contains("Run `vega brief` first"),
-            "{told:?}"
-        );
-        // Nor does a command that only begins like a call of the CLI.
-        assert!(matches!(
-            program.shell("vega brief && cargo build"),
-            Tool::Blocked(_)
-        ));
+        // The session was started and has fetched no brief: it has no
+        // claim. Nothing stops its tools any more, and nothing it could
+        // hand in is taken: not its report, and not the commit or the
+        // push its shim asks about.
+        assert_eq!(caller.refused(&sentinel, &["report", "done"]), "no_session");
+        assert_eq!(caller.may_work(&sentinel), Err("no_session".to_owned()));
         let shown = caller.slayer(&["show", &task]);
         assert_eq!(shown["owner"], Value::Null, "{shown}");
 
-        // The brief is the claim. With it the same tools run.
-        let (code, brief) = caller.agent(&mut program, &launched, &["brief"]);
+        // Nor is a landing: the seat that may ask for one is the UAC,
+        // which the go woke. Without its brief it asks for none.
+        let uac = caller.next_uac(project);
+        assert_eq!(caller.refused(&uac, &["land", &task]), "no_session");
+        // With its brief the same call gets as far as the question
+        // itself: there is nothing reported to land yet.
+        let (code, brief) = caller.agent(&uac, &["brief"]);
+        assert_eq!(code, 0, "{brief}");
+        assert_ne!(caller.refused(&uac, &["land", &task]), "no_session");
+
+        // The brief is the claim. With it the shim's check passes.
+        let (code, brief) = caller.agent(&sentinel, &["brief"]);
         assert_eq!(code, 0, "{brief}");
         assert_eq!(brief["claim"], 1, "{brief}");
-        assert_eq!(program.shell("cargo build"), Tool::Runs);
-        assert_eq!(program.read(Path::new("/etc/hosts")), Tool::Runs);
+        assert_eq!(caller.may_work(&sentinel), Ok(()));
 
-        // A hold takes the right to work away at the next tool call, and
-        // clearing it gives it back.
+        // A hold takes the right to hand in away, and clearing it gives
+        // it back.
         caller.steer(&["hold"], &task);
-        let told = program.shell("cargo build");
-        assert!(blocked(&told).contains("(held)"), "{told:?}");
-        assert!(
-            blocked(&told).contains("vega report waiting --slayer"),
-            "{told:?}"
-        );
+        assert_eq!(caller.may_work(&sentinel), Err("held".to_owned()));
         caller.steer(&["clear", "hold"], &task);
-        assert_eq!(program.shell("cargo build"), Tool::Runs);
+        assert_eq!(caller.may_work(&sentinel), Ok(()));
 
-        // After its report the session has no claim to work under.
-        let (code, _) = caller.agent(&mut program, &launched, &["report", "done"]);
-        assert_eq!(code, 0);
-        let told = program.shell("cargo build");
-        assert!(blocked(&told).contains("dead_token"), "{told:?}");
+        // The report is handed in once. After it the session has no claim
+        // to hand anything in under: its token is dead.
+        let (code, reported) = caller.agent(&sentinel, &["report", "done"]);
+        assert_eq!(code, 0, "{reported}");
+        assert_eq!(caller.refused(&sentinel, &["report", "done"]), "dead_token");
+        assert_eq!(caller.may_work(&sentinel), Err("dead_token".to_owned()));
     });
 }
 
@@ -370,43 +430,33 @@ fn a_session_without_a_claim_cannot_run_a_tool() {
 fn a_session_that_ends_without_a_report_is_recorded_as_a_crash() {
     with_daemon(|caller, project| {
         let (task, seat) = task_assigned(caller, project);
-        let (mut program, launched) = caller.next_session(&seat);
-        let (code, _) = caller.agent(&mut program, &launched, &["brief"]);
+        let first = caller.next_session(&seat);
+        let (code, _) = caller.agent(&first, &["brief"]);
         assert_eq!(code, 0);
-        assert_eq!(program.shell("cargo build"), Tool::Runs);
+        assert_eq!(caller.may_work(&first), Ok(()));
         assert_eq!(caller.ends(&seat, "crashed"), 0);
 
-        // The model stops. It is told once to report, and does not.
-        let Turn::GoesOn(told) = program.turn_ends(false) else {
-            panic!("a session that owes its report is told so");
-        };
-        assert!(told.contains("vega report done"), "{told}");
-        assert_eq!(program.turn_ends(true), Turn::Stops);
-        // The program ends.
-        program.ends("other");
+        // The program ends, and the session has not reported. No hook
+        // says so: the mux does, when the daemon next asks it.
+        caller.program_ends(&first);
 
         assert_eq!(caller.ends(&seat, "crashed"), 1);
         // The seat keeps its bead: the next session goes on with it.
         let shown = caller.slayer(&["show", &task]);
         assert_eq!(shown["owner"]["seat"], seat.as_str(), "{shown}");
         // Its token is dead.
-        let (code, refused) = caller.vega(&launched.env[env::TOKEN], &["may-work"]);
-        assert_eq!(
-            (code, refused["error"]["code"].as_str()),
-            (1, Some("dead_token"))
-        );
+        assert_eq!(caller.may_work(&first), Err("dead_token".to_owned()));
 
         // The other way round: the session the daemon starts for the seat
-        // next reports, and its end is no crash.
-        let (mut second, again) = caller.next_session(&seat);
-        assert_ne!(again.env[env::TOKEN], launched.env[env::TOKEN]);
-        assert_ne!(second.session_id, program.session_id);
-        let (code, _) = caller.agent(&mut second, &again, &["brief"]);
+        // next reports, and the end of its program is no crash.
+        let second = caller.next_session(&seat);
+        assert_ne!(second.env[env::TOKEN], first.env[env::TOKEN]);
+        assert_ne!(second.option("--session-id"), first.option("--session-id"));
+        let (code, _) = caller.agent(&second, &["brief"]);
         assert_eq!(code, 0);
-        let (code, _) = caller.agent(&mut second, &again, &["report", "done"]);
+        let (code, _) = caller.agent(&second, &["report", "done"]);
         assert_eq!(code, 0);
-        assert_eq!(second.turn_ends(false), Turn::Stops);
-        second.ends("other");
+        caller.program_ends(&second);
 
         assert_eq!(caller.ends(&seat, "crashed"), 1);
         assert_eq!(caller.ends(&seat, "reported"), 1);
@@ -414,47 +464,80 @@ fn a_session_that_ends_without_a_report_is_recorded_as_a_crash() {
 }
 
 #[test]
-fn a_session_is_started_with_its_token_in_the_environment_and_in_no_file_and_no_argument() {
+fn a_session_is_started_as_the_terminal_program_with_its_role_as_the_first_message() {
     with_daemon(|caller, project| {
         let (_, seat) = task_assigned(caller, project);
-        let (program, launched) = caller.next_session(&seat);
+        let launched = caller.next_session(&seat);
         let token = &launched.env[env::TOKEN];
         let id = &launched.env[env::BRIEF];
 
+        // The token is in the environment, and in no argument and no file.
         assert!(token.len() > 8);
-        assert!(
-            launched
-                .command
-                .iter()
-                .all(|word| !word.contains(token.as_str()))
-        );
+        let in_command = launched
+            .command
+            .iter()
+            .any(|word| word.contains(token.as_str()));
+        assert!(!in_command);
         assert_eq!(launched.env[env::SEAT], seat);
         assert_eq!(launched.env[env::ROLE], "sentinel");
+        // The Sentinel needs an Arena that builds, and runs in the one
+        // that does.
+        assert_eq!(launched.arena.to_string(), "triton");
+
+        // The first message: what every session is told, the shipped
+        // prompt of the Sentinel, and the first task.
+        let first = launched.command.last().expect("a first message");
+        assert!(first.starts_with(HOUSE), "{first}");
+        assert!(first.contains("You are a Sentinel of vega"), "{first}");
+        assert!(first.ends_with(OPENING), "{first}");
+        assert_eq!(launched.option("--permission-mode"), Some("dontAsk"));
+        for gone in ["--print", "--append-system-prompt-file"] {
+            assert!(!launched.command.iter().any(|word| word == gone), "{gone}");
+        }
+
         // The session's files: its own directory in the state tree.
         let dir = session_dir(&caller.sessions, &id.parse().expect("a summon id"));
         let settings = dir.join(SETTINGS);
-        let named = launched
-            .command
-            .windows(2)
-            .any(|pair| pair[0] == "--settings" && Path::new(&pair[1]) == settings);
-        assert!(named, "{:?}", launched.command);
+        assert_eq!(
+            launched.option("--settings").map(Path::new),
+            Some(&*settings)
+        );
+        let mut names = Vec::new();
         for entry in std::fs::read_dir(&dir)
             .expect("the session's directory")
             .flatten()
         {
             let text = std::fs::read_to_string(entry.path()).expect("a text");
             assert!(!text.contains(token.as_str()), "{:?}", entry.path());
+            names.push(entry.file_name().to_string_lossy().into_owned());
         }
+        names.sort();
+        assert_eq!(names, [CONVERSATION, SETTINGS]);
         // The conversation it was started with is kept beside them.
         let conversation = std::fs::read_to_string(dir.join(CONVERSATION)).unwrap();
-        assert_eq!(conversation.trim(), program.session_id);
-        // The role is the shipped Sentinel: one prompt, in mode cli.
-        let role = std::fs::read_to_string(dir.join(vega_harness_claude::ROLE)).unwrap();
-        assert!(role.contains("You are a Sentinel of vega"), "{role}");
-        assert!(role.contains("never through this chat"), "{role}");
-        assert!(launched.command.contains(&"--print".to_owned()));
-        assert_eq!(program.permission_mode, "dontAsk");
-        // Nothing was written into the directory it works in.
+        assert_eq!(Some(conversation.trim()), launched.option("--session-id"));
+
+        // The settings are what the layers declare (here the shipped
+        // global one) and what the role may do. No hook is in them.
+        let file = PlanFile {
+            text: std::fs::read_to_string(&settings).unwrap(),
+            path: settings,
+        };
+        let settings = settings_of(&[file]);
+        assert_eq!(settings["hooks"], serde_json::json!({}));
+        assert_eq!(settings["env"]["DISABLE_AUTOUPDATER"], "1");
+        assert_eq!(settings["theme"], "dark");
+        let allow = settings["permissions"]["allow"].as_array().expect("rules");
+        assert!(allow.contains(&serde_json::json!("Edit")), "{allow:?}");
+        assert!(!allow.contains(&serde_json::json!("WebFetch")), "{allow:?}");
+
+        // The directory it works in was trusted before the start, in the
+        // state file of the Arena user, and nothing was written into it.
+        let state = object(&state_file(&caller.host));
+        assert!(
+            trusts(&state, caller.work_dir.to_str().unwrap()),
+            "{state:?}"
+        );
         assert_eq!(std::fs::read_dir(&caller.work_dir).unwrap().count(), 0);
     });
 }

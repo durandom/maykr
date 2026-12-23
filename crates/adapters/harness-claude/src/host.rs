@@ -1,0 +1,145 @@
+//! Writing a file of a host that a running program may rewrite at any
+//! time: under a lock, as a new file put in place of the old one.
+//!
+//! Adapted from vega 1.0 (`crates/vega-herdr/src/launch.rs`): the lock is
+//! the directory `<file>.lock`, as the program's own lock library makes
+//! it, so the two keep out of each other's way.
+
+use std::fs::{self, OpenOptions};
+use std::io::{self, Write};
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::{Path, PathBuf};
+use std::thread::sleep;
+use std::time::{Duration, Instant, SystemTime};
+
+use serde_json::{Map, Value};
+use vega_core::harness_config::ConfigError;
+
+/// What the copy of a file is called that is kept before it is written.
+pub const BACKUP: &str = ".vega2-bak";
+
+/// A lock older than this was left behind by a program that is gone: the
+/// stale time of the program's lock library.
+const STALE: Duration = Duration::from_secs(10);
+
+/// How long a lock is waited for.
+const WAIT: Duration = Duration::from_secs(5);
+
+/// A lock directory: making a directory is atomic.
+pub struct Lock(PathBuf);
+
+impl Lock {
+    pub fn take(file: &Path) -> Result<Self, ConfigError> {
+        Self::take_within(file, WAIT)
+    }
+
+    pub fn take_within(file: &Path, wait: Duration) -> Result<Self, ConfigError> {
+        let path = with_suffix(file, ".lock");
+        let deadline = Instant::now() + wait;
+        loop {
+            match fs::create_dir(&path) {
+                Ok(()) => return Ok(Self(path)),
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                    if stale(&path) {
+                        let _ = fs::remove_dir(&path);
+                        continue;
+                    }
+                    if Instant::now() > deadline {
+                        return Err(not_written(file, "another program holds its lock"));
+                    }
+                    sleep(Duration::from_millis(50));
+                }
+                Err(error) => return Err(not_written(file, error)),
+            }
+        }
+    }
+}
+
+impl Drop for Lock {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir(&self.0);
+    }
+}
+
+fn stale(path: &Path) -> bool {
+    let modified = fs::metadata(path).and_then(|meta| meta.modified()).ok();
+    let age = modified.and_then(|at| SystemTime::now().duration_since(at).ok());
+    age.is_some_and(|age| age > STALE)
+}
+
+pub fn with_suffix(file: &Path, suffix: &str) -> PathBuf {
+    let mut name = file.as_os_str().to_owned();
+    name.push(suffix);
+    PathBuf::from(name)
+}
+
+pub fn not_written(path: &Path, reason: impl ToString) -> ConfigError {
+    ConfigError::NotWritten {
+        path: path.to_owned(),
+        reason: reason.to_string(),
+    }
+}
+
+pub fn unreadable(path: &Path, reason: impl ToString) -> ConfigError {
+    ConfigError::Unreadable {
+        path: path.to_owned(),
+        reason: reason.to_string(),
+    }
+}
+
+/// A new file for its owner alone. It fails when the file is there.
+fn write_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true).mode(0o600);
+    let mut file = options.open(path)?;
+    file.write_all(bytes)?;
+    file.sync_all()
+}
+
+/// Puts `text` in place of the file in one step: whoever reads it sees
+/// the old text or the new one, never half of either. With `backup`, what
+/// the file held before stays beside it as `<file>.vega2-bak`.
+pub fn replace(file: &Path, text: &str, backup: bool) -> Result<(), ConfigError> {
+    if backup && file.exists() {
+        let kept = with_suffix(file, BACKUP);
+        fs::copy(file, &kept).map_err(|error| not_written(&kept, error))?;
+    }
+    let new = with_suffix(file, &format!(".tmp.vega2.{}", std::process::id()));
+    let _ = fs::remove_file(&new);
+    let put = write_new(&new, text.as_bytes()).and_then(|()| fs::rename(&new, file));
+    put.map_err(|error| {
+        let _ = fs::remove_file(&new);
+        not_written(file, error)
+    })
+}
+
+/// The JSON object a file holds. `None`: the file is not there. A file
+/// that holds anything else is not what the program writes.
+pub fn read_object(file: &Path) -> Result<Option<Map<String, Value>>, ConfigError> {
+    let text = match fs::read_to_string(file) {
+        Ok(text) => text,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(unreadable(file, error)),
+    };
+    // The reason has a line and a column, and nothing of the text: the
+    // file may hold a login.
+    let value: Value = serde_json::from_str(&text).map_err(|error| {
+        let (line, column) = (error.line(), error.column());
+        unreadable(
+            file,
+            format!("it is not JSON (line {line}, column {column})"),
+        )
+    })?;
+    match value {
+        Value::Object(object) => Ok(Some(object)),
+        _ => Err(unreadable(file, "it does not hold a JSON object")),
+    }
+}
+
+/// The text of a JSON object as the program writes its files: indented,
+/// with a new line at the end.
+pub fn text_of(object: &Map<String, Value>) -> String {
+    let mut text = serde_json::to_string_pretty(object).expect("JSON of JSON");
+    text.push('\n');
+    text
+}

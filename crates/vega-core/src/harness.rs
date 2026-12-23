@@ -1,40 +1,37 @@
 //! The Harness facade: what vega needs from a model and its program.
 //!
-//! A harness does not start anything. It answers how a session is started
+//! A harness does not start anything. It answers how a Session is started
 //! (program, arguments, environment, files), and a mux carries that out.
-//! What it plans must make the program keep three promises, which the
-//! contract in the testkit checks by playing the program:
+//! There is one shape for every Session: the harness's normal terminal
+//! program, as a person would start it, with what the Role is told and
+//! its first instruction as the initial prompt, the first message of the
+//! conversation. So a Session can be watched and typed into at any time,
+//! and "interactive" is not a separate way to start it.
 //!
-//! - Before each tool call the daemon is asked whether the session may
-//!   still work (`may_work`). A "no" stops the call and the agent is told
-//!   why; so does a daemon that cannot be asked. The session's own calls
-//!   of the CLI are let through unasked: the daemon checks each of them
-//!   itself, and the first of them, the brief, is what makes the claim.
-//! - When the session's turn ends, the daemon is asked whether it may
-//!   (`may_stop`). A "no" keeps the session going with what it was told:
-//!   that is how a summon or mail reaches a running session at a turn
-//!   boundary.
-//! - When the program ends, the daemon is told (`ended`). A session that
-//!   ended without a report is a crash.
+//! What a plan must make the program do, the contract in the testkit
+//! checks:
 //!
-//! No token is in what a harness is asked or answers: a mux hands the
-//! token to the program in its environment (`LaunchSpec::environment`).
+//! - The Role and the first instruction are the first message: not a
+//!   system prompt, not a setting, not a file the program is pointed to.
+//! - The program reads the configuration the daemon declares for the
+//!   Session (`Ask::profile`, see `harness_config`) and what of the host
+//!   still reaches it is named (`Plan::leaks`).
+//! - No secret is in a plan. No token is in what a harness is asked or
+//!   answers: a mux hands the token to the program in its environment
+//!   (`LaunchSpec::environment`).
+//!
+//! A harness is not asked before a tool call and not at the end of a
+//! turn. Agents are steered by shims and by the answers of the CLI; the
+//! daemon delivers by typing a pointer through the mux; and that the
+//! program of a Session is over is what the mux reports.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use thiserror::Error;
 
+use crate::harness_config::{Leak, Profile};
 use crate::{BeadId, RoleName, SeatAddress, SummonId};
-
-text_enum!(
-    /// How a session is driven. `cli`: nobody types, the session works its
-    /// brief and ends. `interactive`: a person is attached and types.
-    Mode, "session mode" {
-        Cli => "cli",
-        Interactive => "interactive",
-    }
-);
 
 text_enum!(
     /// One thing a role may do with the tools of its harness, beside
@@ -65,7 +62,7 @@ pub enum Conversation {
 }
 
 /// What a harness is asked to plan a session for.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Ask {
     pub role: RoleName,
     pub seat: SeatAddress,
@@ -79,11 +76,18 @@ pub struct Ask {
     pub opening: String,
     /// What the role may do with its tools.
     pub may: Vec<May>,
-    pub mode: Mode,
+    /// What becomes of a tool call the role may not make. `false`: it is
+    /// denied without a question, since as a rule nobody sits at the
+    /// window. `true`: the person at the window is asked, and the Session
+    /// waits for them.
+    pub asks: bool,
     /// The model, as the harness names it. `None` is the harness's own
     /// choice.
     pub model: Option<String>,
     pub conversation: Conversation,
+    /// The configuration the daemon declares for this Session: the layers
+    /// global, Project and Role, laid over one another.
+    pub profile: Profile,
     /// The session's own directory in the daemon's state tree. Every file
     /// of the plan lies in it.
     pub session_dir: PathBuf,
@@ -117,16 +121,13 @@ pub struct Plan {
     /// when the harness lets a caller name it. `None` when a new one gets
     /// its name from the program.
     pub conversation: Option<ConversationId>,
-}
-
-/// How a summon or mail reaches a session that runs.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Delivery {
-    /// The session asks the daemon at each turn boundary. Nothing is sent
-    /// into it.
-    Asked,
-    /// The pointer is typed into the session through the mux.
-    Typed,
+    /// The first message of the conversation, as the program is handed
+    /// it: what the Role is told, then the first instruction. It is one
+    /// argument of `command`.
+    pub initial_prompt: String,
+    /// What of the host still reaches the Session though the daemon did
+    /// not declare it, each by its name.
+    pub leaks: Vec<Leak>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
@@ -140,27 +141,7 @@ pub trait Harness {
     /// How a session for `ask` is started. The same question gives the
     /// same plan.
     fn plan(&self, ask: &Ask) -> Result<Plan, HarnessError>;
-
-    /// How a summon or mail reaches a running session of that mode.
-    fn delivery(&self, mode: Mode) -> Delivery;
 }
 
 /// The name of the CLI, as a session calls it.
 pub const CLI: &str = "vega";
-
-/// Whether a shell command is one call of the CLI and nothing else: the
-/// word `vega`, its arguments, and no sign a shell would read as a second
-/// command, a pipe, a redirection or a substitution. Such a call is let
-/// through before a tool call without asking the daemon.
-///
-/// It errs to "no": a quoted text with one of the signs is refused too.
-pub fn own_call(command: &str) -> bool {
-    let command = command.trim();
-    let mut words = command.split_whitespace();
-    if words.next() != Some(CLI) {
-        return false;
-    }
-    !command.contains([
-        ';', '|', '&', '<', '>', '$', '`', '(', ')', '\n', '\r', '\\',
-    ])
-}

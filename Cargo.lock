@@ -322,6 +322,7 @@ dependencies = [
 name = "vega-testkit"
 version = "0.0.0"
 dependencies = [
+ "toml",
  "vega-api",
  "vega-core",
  "vega-engine",

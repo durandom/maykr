@@ -2,7 +2,6 @@
 //! and summon, and dead when the session ends.
 
 use vega_api::{Credentials, ErrorCode, Grant, Lookup, Reply, Tokens, Verb};
-use vega_core::harness::Mode;
 use vega_core::steering::Action;
 use vega_core::{
     Actor, BeadStore, ChangeKind, ClaimNumber, Mux, Report, SessionEnd, SummonId, WaitingOn,
@@ -439,89 +438,11 @@ fn home_tells_a_session_who_it_is_and_how_much_mail_waits() {
     assert_eq!(w.projects.mux().list(&triton()).unwrap().len(), 1);
 }
 
-fn may_stop(w: &World, session: &Credentials, mode: Mode) -> (bool, Vec<SummonId>, bool) {
-    match w.call(session, Verb::MayStop { mode }) {
-        Ok(Reply::Stop {
-            allowed,
-            waiting,
-            report_due,
-        }) => (allowed, waiting, report_due),
-        other => panic!("no answer: {other:?}"),
-    }
-}
-
-#[test]
-fn a_session_that_has_not_fetched_its_brief_may_not_end_its_turn() {
-    let w = world();
-    let seat = sentinel(&w.one);
-    let session = w.sentinel_at_work(&w.one);
-    let summon = w.running(&seat).unwrap();
-
-    let (allowed, waiting, report_due) = may_stop(&w, &session, Mode::Cli);
-
-    assert!(!allowed);
-    assert_eq!(waiting, [summon]);
-    assert!(!report_due, "nothing is in work yet");
-}
-
-#[test]
-fn a_session_in_work_owes_its_report_before_it_ends_its_turn_unless_a_person_drives_it() {
-    let w = world();
-    let session = w.sentinel_at_work(&w.one);
-    brief(&w, &session);
-
-    assert_eq!(may_stop(&w, &session, Mode::Cli), (false, vec![], true));
-    // A person who types ends turns all the time: nothing is owed yet.
-    let attended = may_stop(&w, &session, Mode::Interactive);
-    assert_eq!(attended, (true, vec![], true));
-    // Asking changed nothing.
-    assert_eq!(may_work(&w, &session), Ok(()));
-}
-
-#[test]
-fn a_summon_that_was_pointed_to_keeps_the_running_session_going_in_either_mode() {
-    let w = world();
-    let me = uac();
-    w.call(&w.slayer(), post(&me, "First.")).unwrap();
-    w.beat(t(1));
-    let session = w.session(&me);
-    brief(&w, &session);
-    // More mail while the session runs: the daemon points it to a second
-    // summon.
-    w.call(&w.slayer(), post(&me, "Second.")).unwrap();
-    w.beat(t(2));
-
-    let (allowed, waiting, _) = may_stop(&w, &session, Mode::Interactive);
-
-    assert!(!allowed);
-    let [second] = &waiting[..] else {
-        panic!("one summon waits: {waiting:?}");
-    };
-    assert_ne!(*second, w.running(&me).unwrap());
-    // Its brief fetched, nothing waits any more.
-    let fetch = Verb::Brief {
-        summon: Some(second.clone()),
-    };
-    w.call(&session, fetch).unwrap();
-    assert_eq!(
-        may_stop(&w, &session, Mode::Interactive),
-        (true, vec![], true)
-    );
-}
-
 fn post(to: &vega_core::SeatAddress, text: &str) -> Verb {
     Verb::Post {
         to: to.clone(),
         about: None,
         text: text.to_owned(),
-    }
-}
-
-fn ended(w: &World, session: &Credentials) -> Option<vega_core::EndName> {
-    let how = "prompt_input_exit".to_owned();
-    match w.call(session, Verb::Ended { how }) {
-        Ok(Reply::Ended { end, .. }) => end,
-        other => panic!("no answer: {other:?}"),
     }
 }
 
@@ -539,7 +460,7 @@ fn crashes(w: &World) -> usize {
 }
 
 #[test]
-fn a_session_that_says_it_ended_without_a_report_is_recorded_as_a_crash_at_once() {
+fn a_session_whose_program_ended_without_a_report_is_recorded_as_a_crash_at_the_next_beat() {
     let w = world();
     let seat = sentinel(&w.one);
     let session = w.sentinel_at_work(&w.one);
@@ -547,73 +468,77 @@ fn a_session_that_says_it_ended_without_a_report_is_recorded_as_a_crash_at_once(
     let first = w.running(&seat).unwrap();
     assert_eq!(crashes(&w), 0);
 
-    assert_eq!(ended(&w, &session), Some(vega_core::EndName::Crashed));
+    // No session says that it ended: the mux does, when it is asked.
+    w.projects.mux().end(&triton(), &first);
+    w.beat(t(10));
 
     assert_eq!(crashes(&w), 1);
-    let crash = w.changes().pop().unwrap();
+    let crashed = |change: &vega_core::Change| matches!(&change.what, ChangeKind::SessionEnded { seat: whose, .. } if *whose == seat);
+    let crash = w.changes().into_iter().rev().find(crashed).unwrap();
     assert_eq!(crash.bead, w.one);
     assert_eq!(crash.actor, Actor::Daemon);
-    let ChangeKind::SessionEnded { seat: whose, .. } = &crash.what else {
-        panic!("{crash:?}");
-    };
-    assert_eq!(*whose, seat);
     // The session is over: its token is dead, and it may not work.
     let token = session.token.clone().unwrap();
     assert_eq!(w.tokens.lookup(&token), Ok(Lookup::Dead));
     assert_eq!(w.refused(&session, Verb::MayWork {}), ErrorCode::DeadToken);
-    // The mux was told to stop it: a program that says it is ending is
-    // not waited for.
-    assert_eq!(w.running(&seat), None);
-    assert_eq!(w.projects.mux().stopped(), [(triton(), first.clone())]);
-    // The beat finds the seat without a session and records no second
-    // crash. Under the default rules it starts the seat again: a new
-    // session, not a pointer into the one that is gone.
-    w.beat(t(10));
+    // Later beats record no second crash. Under the default rules the
+    // seat is started again: a new session, not a pointer into the one
+    // that is gone.
     w.beat(t(11));
+    w.beat(t(12));
     assert_eq!(crashes(&w), 1);
     let again = w.running(&seat).expect("a new session");
     assert_ne!(again, first);
 }
 
 #[test]
-fn a_session_that_reported_has_ended_already_and_no_crash_is_recorded() {
+fn a_session_that_reported_has_ended_already_and_the_end_of_its_program_is_no_crash() {
     let w = world();
+    let seat = sentinel(&w.one);
     let session = w.sentinel_at_work(&w.one);
     brief(&w, &session);
+    let id = w.running(&seat).unwrap();
     w.call(&session, done()).unwrap();
 
-    let refused = w.refused(
-        &session,
-        Verb::Ended {
-            how: "other".to_owned(),
-        },
-    );
+    w.projects.mux().end(&triton(), &id);
+    w.beat(t(10));
+    w.beat(t(11));
 
-    assert_eq!(refused, ErrorCode::DeadToken);
     assert_eq!(crashes(&w), 0);
+    assert_eq!(w.refused(&session, Verb::MayWork {}), ErrorCode::DeadToken);
 }
 
 #[test]
-fn a_session_that_ended_before_its_brief_has_nothing_to_crash_and_loses_its_token() {
+fn a_session_whose_program_ended_before_its_brief_has_nothing_to_crash_and_loses_its_token() {
     let w = world();
-    let session = w.sentinel_at_work(&w.one);
-
     let seat = sentinel(&w.one);
-    assert_eq!(ended(&w, &session), None);
+    let session = w.sentinel_at_work(&w.one);
+    let id = w.running(&seat).unwrap();
 
-    assert_eq!(crashes(&w), 0);
+    w.projects.mux().end(&triton(), &id);
+    w.beat(t(10));
+
     let token = session.token.clone().unwrap();
     assert_eq!(w.tokens.lookup(&token), Ok(Lookup::Dead));
-    // Its program is stopped all the same.
-    assert_eq!(w.running(&seat), None);
+    assert_eq!(w.refused(&session, Verb::MayWork {}), ErrorCode::DeadToken);
 }
 
 #[test]
-fn only_a_session_asks_whether_it_may_stop_or_says_that_it_ended() {
+fn a_seat_without_its_brief_asks_for_no_landing() {
     let w = world();
-    let slayer = w.slayer();
-    let stop = Verb::MayStop { mode: Mode::Cli };
-    assert_eq!(w.refused(&slayer, stop), ErrorCode::NotASeat);
-    let how = "other".to_owned();
-    assert_eq!(w.refused(&slayer, Verb::Ended { how }), ErrorCode::NotASeat);
+    let me = uac();
+    w.call(&w.slayer(), post(&me, "A report is in.")).unwrap();
+    w.beat(t(1));
+    let session = w.session(&me);
+    let land = || Verb::Land {
+        bead: w.one.clone(),
+    };
+
+    // No work without a claim, and a landing is work handed in.
+    assert_eq!(w.refused(&session, land()), ErrorCode::NoSession);
+
+    // With its brief the seat gets as far as the question itself: nothing
+    // was reported that could be landed.
+    brief(&w, &session);
+    assert_ne!(w.refused(&session, land()), ErrorCode::NoSession);
 }

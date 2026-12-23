@@ -1,0 +1,30 @@
+# The configuration of the harness, global layer: for every host, for the
+# Sessions the daemon starts and for the Slayer's own use alike. It is a
+# start for <config>/harness/claude.toml; a Project and a Role may lay
+# their own file over it, and the narrower one wins.
+#
+# A key is the harness's own name for a setting; a key with a dot in it is
+# written in quotes. Every key has one of three kinds.
+
+# Secret: a login. It has no value here, is never written and never shown.
+secret = [
+    "apiKeyHelper",
+    "env.ANTHROPIC_API_KEY",
+    "env.ANTHROPIC_AUTH_TOKEN",
+    "env.CLAUDE_CODE_OAUTH_TOKEN",
+]
+
+# Managed: the daemon writes it. A change by hand is drift, which is
+# reported and put right.
+[managed]
+# The daemon decides when a tool is upgraded: no update in the background,
+# and none while a Session runs.
+"env.DISABLE_AUTOUPDATER" = "1"
+# The hooks are the daemon's to declare. It needs none: agents are steered
+# by shims, the daemon delivers through the mux, and the mux reports the
+# end of a program. A hook nobody declared here is drift.
+hooks = {}
+
+# Fleeting: the daemon sets this default once and leaves the key alone.
+[fleeting]
+theme = "dark"
