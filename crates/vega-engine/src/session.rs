@@ -217,7 +217,10 @@ impl<S: BeadStore, M: Mux, L: Ledger> Engine<S, M, L> {
         if let Some(bead) = home {
             let fact = FactIntent {
                 bead,
-                fact: Fact::SessionEnded { end },
+                fact: Fact::SessionEnded {
+                    seat: seat.clone(),
+                    end,
+                },
                 at: now,
                 after: state.cursor,
             };

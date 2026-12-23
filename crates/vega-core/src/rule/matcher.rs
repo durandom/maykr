@@ -309,6 +309,12 @@ impl RuleSet {
                 project: project(),
                 bead: None,
             }),
+            // Validation has seen to it that the change is a session that
+            // ended.
+            Target::Seat => match &change.what {
+                ChangeKind::SessionEnded { seat, .. } => Ok(seat.clone()),
+                _ => Err(WhyNot::NoAddressee),
+            },
         }
     }
 }
@@ -394,7 +400,7 @@ fn triggers(on: &Trigger, what: &ChangeKind) -> bool {
             on.field.as_ref().is_none_or(|wanted| wanted == field)
         }
         ChangeKind::CommentAdded { to } => on.addressed.is_none_or(|wanted| wanted == to.is_some()),
-        ChangeKind::SessionEnded { end } => on.end.is_none_or(|wanted| wanted == end.name()),
+        ChangeKind::SessionEnded { end, .. } => on.end.is_none_or(|wanted| wanted == end.name()),
         ChangeKind::GateVerdict { verdict, .. } => {
             on.verdict.is_none_or(|wanted| wanted == *verdict)
         }
@@ -422,6 +428,7 @@ fn reported_head(what: &ChangeKind) -> Option<CommitId> {
             end: SessionEnd::Reported {
                 report: Report::Done { head },
             },
+            ..
         } => head.clone(),
         _ => None,
     }

@@ -111,6 +111,7 @@ fn a_session_that_still_runs_at_the_deadline_is_stopped_and_the_owner_keeps_the_
     let ticked = w.engine().tick(t(12 + HOLD_DEADLINE)).unwrap();
     assert_eq!(ticked.crashed, [sentinel(&w.two)]);
     let crashed = ChangeKind::SessionEnded {
+        seat: sentinel(&w.two),
         end: SessionEnd::Crashed,
     };
     assert_eq!(w.facts(&w.two), [crashed]);

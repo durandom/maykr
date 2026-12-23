@@ -3,8 +3,8 @@
 //! the default rule gives the Slayer a notice and wakes nobody.
 
 use vega_core::{
-    Actor, BeadStore, ChangeKind, ClaimNumber, InboxKind, Reaction, Report, SessionEnd, SessionId,
-    WaitingOn,
+    Actor, BeadStore, ChangeKind, ClaimNumber, InboxKind, Reaction, Report, SeatAddress,
+    SessionEnd, SessionId, WaitingOn,
 };
 
 use vega_engine::InboxItem;
@@ -15,8 +15,9 @@ fn s1() -> SessionId {
     parsed("s-1")
 }
 
-fn ended(report: Report) -> ChangeKind {
+fn ended(seat: &SeatAddress, report: Report) -> ChangeKind {
     ChangeKind::SessionEnded {
+        seat: seat.clone(),
         end: SessionEnd::Reported { report },
     }
 }
@@ -144,7 +145,7 @@ fn a_waiting_owner_without_a_session_does_not_expire() {
     }
 
     // The waiting suspends the lease: no fact, no notice, the same owner.
-    assert_eq!(w.facts(&w.one), [ended(waiting)]);
+    assert_eq!(w.facts(&w.one), [ended(&sentinel(&w.one), waiting)]);
     assert_eq!(w.engine().pump(t(101 * LEASE)).unwrap().reactions, []);
     let owner = w.owner(&w.one).unwrap();
     assert_eq!(
@@ -166,7 +167,10 @@ fn an_owner_without_a_session_that_does_not_wait_expires() {
 
     // The bead is done and nobody has closed it: the Slayer hears of it.
     assert_eq!(ticked.expired, std::slice::from_ref(&w.one));
-    assert_eq!(w.facts(&w.one), [ended(done), ChangeKind::LeaseExpired]);
+    assert_eq!(
+        w.facts(&w.one),
+        [ended(&sentinel(&w.one), done), ChangeKind::LeaseExpired]
+    );
     assert_eq!(w.owner(&w.one).unwrap().seat, sentinel(&w.one));
     let pumped = w.engine().pump(t(CLAIMED + LEASE + 2)).unwrap();
     assert_eq!(pumped.reactions.len(), 1);

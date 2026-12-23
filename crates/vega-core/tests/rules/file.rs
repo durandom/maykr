@@ -525,6 +525,40 @@ fn only_a_summon_has_a_target() {
 }
 
 #[test]
+fn the_seat_of_a_session_is_a_target_only_for_a_session_that_ended() {
+    let seat = r#"target = { to = "seat" }"#;
+    for line in [
+        r#"on = { change = "label_added", label = "steer:go" }"#,
+        r#"on = { change = "lease_expired" }"#,
+    ] {
+        let text = summon_with(&["on", "by", "target"], &[line, r#"by = ["system"]"#, seat]);
+        assert!(
+            matches!(problem(&text), RuleProblem::NoSessionSeat { .. }),
+            "{line}"
+        );
+    }
+    // After the bound, too.
+    let text = summon_with(
+        &["bound"],
+        &[r#"bound = { max = 3, then = "summon", target = { to = "seat" } }"#],
+    );
+    assert_eq!(
+        problem(&text),
+        RuleProblem::NoSessionSeat {
+            change: ChangeName::LabelAdded
+        }
+    );
+    for line in [
+        r#"on = { change = "session_ended" }"#,
+        r#"on = { change = "session_ended", end = "crashed" }"#,
+    ] {
+        let text = summon_with(&["on", "by", "target"], &[line, r#"by = ["system"]"#, seat]);
+        let set = rule_set(&text);
+        assert_eq!(set.rules()[0].target, Some(Target::Seat), "{line}");
+    }
+}
+
+#[test]
 fn the_addressee_is_a_target_only_for_a_change_that_names_one() {
     for line in [
         r#"on = { change = "label_added", label = "steer:go" }"#,

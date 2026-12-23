@@ -57,6 +57,9 @@ pub enum RuleProblem {
     #[error("the change {change} names no addressee to summon")]
     NoAddressee { change: ChangeName },
 
+    #[error("the change {change} is no session that ended: it names no seat to summon")]
+    NoSessionSeat { change: ChangeName },
+
     /// The invariant: a change by an agent wakes its addressee and nobody
     /// else, and triggers nothing else.
     #[error("a change by an agent may only summon its addressee")]
@@ -122,6 +125,12 @@ fn check_rule(rule: &Rule) -> Result<(), RuleProblem> {
     let targets = || rule.target.iter().chain(after);
     if targets().any(|target| *target == Target::Addressee) && !names_addressee(rule) {
         return Err(RuleProblem::NoAddressee {
+            change: rule.on.change,
+        });
+    }
+    if targets().any(|target| *target == Target::Seat) && rule.on.change != ChangeName::SessionEnded
+    {
+        return Err(RuleProblem::NoSessionSeat {
             change: rule.on.change,
         });
     }

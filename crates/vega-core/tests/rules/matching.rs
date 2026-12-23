@@ -138,9 +138,11 @@ fn a_trigger_narrows_by_addressee() {
 #[test]
 fn a_trigger_narrows_by_how_a_session_ended() {
     let crashed = ChangeKind::SessionEnded {
+        seat: parsed("sentinel@vega/vega-12"),
         end: SessionEnd::Crashed,
     };
     let waiting = ChangeKind::SessionEnded {
+        seat: parsed("sentinel@vega/vega-12"),
         end: SessionEnd::Reported {
             report: Report::Waiting {
                 on: WaitingOn::Slayer,
@@ -148,6 +150,7 @@ fn a_trigger_narrows_by_how_a_session_ended() {
         },
     };
     let gave_up = ChangeKind::SessionEnded {
+        seat: parsed("sentinel@vega/vega-12"),
         end: SessionEnd::Reported {
             report: Report::GaveUp {
                 reason: "no way".to_owned(),

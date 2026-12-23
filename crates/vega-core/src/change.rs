@@ -102,7 +102,10 @@ pub enum ChangeKind {
     Released,
     Closed,
     Reopened,
+    /// The session of a seat ended, with a report or without one.
     SessionEnded {
+        /// The seat the session filled.
+        seat: SeatAddress,
         end: SessionEnd,
     },
     /// The gate's verdict for a head on a base.
@@ -123,7 +126,10 @@ pub enum ChangeKind {
 /// the last five kinds of change, and the only ones `record_fact` writes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Fact {
+    /// The session of a seat ended, with a report or without one.
     SessionEnded {
+        /// The seat the session filled.
+        seat: SeatAddress,
         end: SessionEnd,
     },
     /// The gate's verdict for a head on a base.
@@ -142,7 +148,7 @@ pub enum Fact {
 impl From<Fact> for ChangeKind {
     fn from(fact: Fact) -> Self {
         match fact {
-            Fact::SessionEnded { end } => Self::SessionEnded { end },
+            Fact::SessionEnded { seat, end } => Self::SessionEnded { seat, end },
             Fact::GateVerdict {
                 head,
                 base,

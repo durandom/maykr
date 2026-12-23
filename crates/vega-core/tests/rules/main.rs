@@ -106,6 +106,7 @@ fn comment_to(seat: Option<&str>) -> ChangeKind {
 /// A session ended with the report "done", with a head or without one.
 fn done(head: Option<&str>) -> ChangeKind {
     ChangeKind::SessionEnded {
+        seat: parsed("sentinel@vega/vega-12"),
         end: SessionEnd::Reported {
             report: Report::Done {
                 head: head.map(parsed),
@@ -208,6 +209,7 @@ fn every_kind_of_change() -> Vec<ChangeKind> {
         after: Some("approve".to_owned()),
     };
     let ended = |report| ChangeKind::SessionEnded {
+        seat: parsed("sentinel@vega/vega-12"),
         end: SessionEnd::Reported { report },
     };
     let landing = |result| ChangeKind::LandingResult { result };
@@ -251,6 +253,7 @@ fn every_kind_of_change() -> Vec<ChangeKind> {
         ChangeKind::Closed,
         ChangeKind::Reopened,
         ChangeKind::SessionEnded {
+            seat: parsed("sentinel@vega/vega-12"),
             end: SessionEnd::Crashed,
         },
         done(Some(HEAD)),

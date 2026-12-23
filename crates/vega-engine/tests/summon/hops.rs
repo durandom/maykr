@@ -194,6 +194,7 @@ fn a_fact_from_evidence_starts_the_count_anew_and_a_session_that_ended_does_not(
 
     // A session ended on the bead: part of the chain, not news.
     let ended = Fact::SessionEnded {
+        seat: sentinel(&w.one),
         end: vega_core::SessionEnd::Reported {
             report: Report::Done { head: None },
         },

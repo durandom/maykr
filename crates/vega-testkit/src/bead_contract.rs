@@ -1696,6 +1696,7 @@ const BASE: &str = "89abcdef0123456789abcdef0123456789abcdef";
 
 fn crashed() -> Fact {
     Fact::SessionEnded {
+        seat: seat(SENTINEL),
         end: SessionEnd::Crashed,
     }
 }
@@ -1716,6 +1717,7 @@ fn record_fact_records_one_change_by_the_actor_given(store: &mut dyn BeadStore) 
     assert_eq!(
         changes[0].what,
         ChangeKind::SessionEnded {
+            seat: seat(SENTINEL),
             end: SessionEnd::Crashed
         }
     );
@@ -1732,8 +1734,14 @@ fn every_fact_is_recorded_as_the_change_of_its_kind(store: &mut dyn BeadStore) {
     let landed = || LandingResult::Landed { commit: head() };
     let facts = [
         (
-            Fact::SessionEnded { end: done() },
-            ChangeKind::SessionEnded { end: done() },
+            Fact::SessionEnded {
+                seat: seat(SENTINEL),
+                end: done(),
+            },
+            ChangeKind::SessionEnded {
+                seat: seat(SENTINEL),
+                end: done(),
+            },
         ),
         (
             Fact::GateVerdict {

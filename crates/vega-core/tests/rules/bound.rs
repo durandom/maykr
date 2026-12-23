@@ -24,6 +24,7 @@ fn crashed() -> vega_core::Change {
     change(
         Actor::Daemon,
         ChangeKind::SessionEnded {
+            seat: parsed("sentinel@vega/vega-12"),
             end: SessionEnd::Crashed,
         },
     )

@@ -3,10 +3,10 @@
 
 use vega_core::rule::SeatScope;
 use vega_core::{
-    Actor, BeadStore, ChangeKind, ClaimNumber, CommitId, Reaction, Report, SeatAddress, SessionEnd,
-    SessionId, WaitingOn,
+    Actor, BeadStore, ChangeKind, ClaimNumber, CommitId, InboxKind, Reaction, Report, SeatAddress,
+    SessionEnd, SessionId, WaitingOn,
 };
-use vega_engine::{EngineError, NoWork, RoleConfig, Step, WAITING_ON};
+use vega_engine::{EngineError, InboxItem, NoWork, Pumped, RoleConfig, Step, WAITING_ON};
 use vega_testkit::Crash;
 
 use super::{World, ganymede, parsed, sentinel, summon, t, triton, uac, world};
@@ -21,14 +21,16 @@ fn done() -> Report {
     Report::Done { head: None }
 }
 
-fn ended(report: Report) -> ChangeKind {
+fn ended(seat: &SeatAddress, report: Report) -> ChangeKind {
     ChangeKind::SessionEnded {
+        seat: seat.clone(),
         end: SessionEnd::Reported { report },
     }
 }
 
-fn crashed() -> ChangeKind {
+fn crashed(seat: &SeatAddress) -> ChangeKind {
     ChangeKind::SessionEnded {
+        seat: seat.clone(),
         end: SessionEnd::Crashed,
     }
 }
@@ -45,7 +47,7 @@ fn a_report_is_recorded_as_a_fact_on_the_bead_and_finishes_the_summon() {
     assert_eq!(reported.seat, sentinel(&w.one));
     assert_eq!(reported.recorded_on, Some(w.one.clone()));
     // The fact is the daemon's, stamped with the time of the report.
-    assert_eq!(w.facts(&w.one), [ended(done())]);
+    assert_eq!(w.facts(&w.one), [ended(&sentinel(&w.one), done())]);
     let changes = w.store.changes_since(vega_core::ChangeSeq(0)).unwrap();
     let fact = changes.last().unwrap();
     assert_eq!((&fact.actor, fact.at), (&Actor::Daemon, t(9)));
@@ -74,7 +76,7 @@ fn done_and_gave_up_release_nothing() {
         let owner = w.owner(&w.one).expect("the seat keeps the bead");
         assert_eq!(owner.seat, sentinel(&w.one), "{report:?}");
         assert_eq!(owner.claim, ClaimNumber(1), "{report:?}");
-        assert_eq!(w.facts(&w.one), [ended(report)]);
+        assert_eq!(w.facts(&w.one), [ended(&sentinel(&w.one), report)]);
         // Nothing was written to the bead but the fact.
         assert!(
             !w.store
@@ -148,7 +150,10 @@ fn waiting_keeps_the_owner_and_says_on_the_bead_what_it_waits_on() {
         let changes = w.changes_to(&w.one);
         let (wrote, _) = &changes[changes.len() - 2];
         assert_eq!(wrote, &seat);
-        assert_eq!(changes.last().unwrap(), &(Actor::Daemon, ended(report)));
+        assert_eq!(
+            changes.last().unwrap(),
+            &(Actor::Daemon, ended(&sentinel(&w.one), report))
+        );
     }
 }
 
@@ -203,7 +208,7 @@ fn a_report_made_twice_is_taken_once() {
     let again = w.engine().report(&s1(), done(), t(10)).unwrap_err();
 
     assert_eq!(again, EngineError::NoSession { session: s1() });
-    assert_eq!(w.facts(&w.one), [ended(done())]);
+    assert_eq!(w.facts(&w.one), [ended(&sentinel(&w.one), done())]);
 }
 
 #[test]
@@ -216,7 +221,7 @@ fn a_session_that_reported_and_then_ended_is_no_crash() {
     let ticked = w.engine().tick(t(10)).unwrap();
 
     assert_eq!(ticked.crashed, []);
-    assert_eq!(w.facts(&w.one), [ended(done())]);
+    assert_eq!(w.facts(&w.one), [ended(&sentinel(&w.one), done())]);
     assert_eq!(w.engine().pump(t(11)).unwrap().summons, []);
     assert_eq!(w.mux.started().len(), 1);
 }
@@ -235,7 +240,7 @@ fn the_report_of_a_seat_without_a_bead_goes_on_the_tracker_bead() {
     // The coordinating role owns no bead; what its session did is not
     // recorded on a bead that may have an owner to wake.
     assert_eq!(reported.recorded_on, Some(tracker.clone()));
-    assert_eq!(w.facts(&tracker), [ended(done())]);
+    assert_eq!(w.facts(&tracker), [ended(&uac(), done())]);
     assert_eq!(w.facts(&epic), []);
     assert!(w.ledger.state().intents.is_empty());
 }
@@ -270,7 +275,7 @@ fn a_seat_that_waits_without_owning_a_bead_writes_nothing_on_a_bead() {
 
     assert_eq!(
         w.changes_to(&tracker)[1..],
-        [(Actor::Daemon, ended(report))]
+        [(Actor::Daemon, ended(&uac(), report))]
     );
 }
 
@@ -309,7 +314,7 @@ fn a_report_cut_short_by_a_crash_of_the_daemon_is_recorded_once() {
         let facts = w.facts(&w.one);
         assert_eq!(
             facts,
-            [ended(waiting.clone())],
+            [ended(&sentinel(&w.one), waiting.clone())],
             "crash after side effect {point}"
         );
         let state = w.ledger.state();
@@ -332,7 +337,7 @@ fn a_session_that_ends_without_a_report_has_crashed() {
     assert_eq!(ticked.crashed, std::slice::from_ref(&seat));
     assert_eq!(
         w.changes_to(&w.one).last().unwrap(),
-        &(Actor::Daemon, crashed())
+        &(Actor::Daemon, crashed(&sentinel(&w.one)))
     );
     assert!(w.ledger.state().intents.is_empty());
     // The seat keeps the bead, and the rule wakes the same seat again.
@@ -380,7 +385,14 @@ fn three_crashes_in_a_row_give_two_restarts_then_the_coordinating_role() {
 
     // Two restarts of the seat, then the coordinating role hears of it.
     assert_eq!(woken, [seat.clone(), seat.clone(), uac()]);
-    assert_eq!(w.facts(&w.one), [crashed(), crashed(), crashed()]);
+    assert_eq!(
+        w.facts(&w.one),
+        [
+            crashed(&sentinel(&w.one)),
+            crashed(&sentinel(&w.one)),
+            crashed(&sentinel(&w.one))
+        ]
+    );
     assert_eq!(w.ledger.state().attempts[&w.one][&parsed("r7")], 3);
     // Three sessions for the seat, one after the other, and one for the
     // coordinating role. Nothing else runs.
@@ -439,14 +451,17 @@ fn a_new_session_in_the_seat_shows_that_the_one_before_crashed() {
     w.engine().brief(&second, &parsed("s-2"), t(8)).unwrap();
 
     // The first session never reported and its seat has a new session.
-    assert_eq!(w.facts(&w.one), [crashed()]);
+    assert_eq!(w.facts(&w.one), [crashed(&sentinel(&w.one))]);
     let state = w.ledger.state();
     assert!(!state.intents.contains_key(&first));
     assert_eq!(w.intent(&second).receipt.unwrap().session, parsed("s-2"));
     // The tick finds nothing more to record, and the new session reports.
     assert_eq!(w.engine().tick(t(9)).unwrap().crashed, []);
     w.engine().report(&parsed("s-2"), done(), t(10)).unwrap();
-    assert_eq!(w.facts(&w.one), [crashed(), ended(done())]);
+    assert_eq!(
+        w.facts(&w.one),
+        [crashed(&sentinel(&w.one)), ended(&sentinel(&w.one), done())]
+    );
 }
 
 #[test]
@@ -462,10 +477,122 @@ fn the_crash_of_a_seat_without_a_bead_is_recorded_on_the_tracker_bead() {
     let ticked = w.engine().tick(t(3)).unwrap();
 
     assert_eq!(ticked.crashed, [uac()]);
-    assert_eq!(w.facts(&tracker), [crashed()]);
+    assert_eq!(w.facts(&tracker), [crashed(&uac())]);
     assert_eq!(w.facts(&epic), []);
-    // No rule of the default set wakes anybody for it.
-    assert_eq!(w.engine().pump(t(4)).unwrap().summons, []);
+    // The rule for a seat without a bead wakes the same seat again.
+    let again = summon(w.last_change(), "r7-seat", &uac());
+    let pumped = w.engine().pump(t(4)).unwrap();
+    assert_eq!(pumped.summons, [(again.clone(), Step::Started)]);
+    let brief = w.engine().brief(&again, &parsed("s-2"), t(5)).unwrap();
+    assert_eq!(brief.bead, tracker);
+    assert!(brief.reason.contains("ended without a report"));
+}
+
+/// The coordinating role is at work as `session`, then its process dies
+/// and the daemon finds that out. Gives what the next pump did.
+fn the_coordinating_role_dies(w: &World, id: &vega_core::SummonId, second: u64) -> Pumped {
+    w.mux.end(&ganymede(), id);
+    let mut engine = w.engine();
+    assert_eq!(engine.tick(t(second)).unwrap().crashed, [uac()]);
+    engine.pump(t(second + 1)).unwrap()
+}
+
+#[test]
+fn a_seat_without_a_bead_that_crashes_is_started_again_twice_then_the_slayer_hears_of_it() {
+    let w = world();
+    let tracker = w.tracker();
+    let mut running = w.coordinating("s-1");
+
+    for (round, session) in ["s-2", "s-3"].into_iter().enumerate() {
+        let second = 10 * (round as u64 + 1);
+        let pumped = the_coordinating_role_dies(&w, &running, second);
+        assert_eq!(pumped.summons.len(), 1, "round {round}");
+        let (id, step) = pumped.summons[0].clone();
+        assert_eq!((id.rule().as_str(), id.seat()), ("r7-seat", &uac()));
+        assert_eq!(step, Step::Started);
+        w.engine()
+            .brief(&id, &parsed(session), t(second + 2))
+            .unwrap();
+        running = id;
+    }
+
+    // The third crash in a row starts nothing: the Slayer gets a notice.
+    let pumped = the_coordinating_role_dies(&w, &running, 30);
+    assert_eq!(pumped.summons, []);
+    let text = format!("Rule r7-seat reached its bound of 2 attempts on {tracker}.");
+    let notice = InboxItem::Note {
+        bead: tracker.clone(),
+        kind: InboxKind::Notice,
+        text,
+    };
+    assert_eq!(w.engine().inbox_slayer().unwrap(), [notice]);
+    assert_eq!(w.mux.started().len(), 3);
+    assert_eq!(w.mux.running(), []);
+    assert_eq!(w.facts(&tracker).len(), 3);
+}
+
+#[test]
+fn a_report_starts_the_count_of_crashes_anew() {
+    let w = world();
+    let tracker = w.tracker();
+    let mut running = w.coordinating("s-1");
+    for (round, session) in ["s-2", "s-3"].into_iter().enumerate() {
+        let second = 10 * (round as u64 + 1);
+        let pumped = the_coordinating_role_dies(&w, &running, second);
+        let (id, _) = pumped.summons[0].clone();
+        w.engine()
+            .brief(&id, &parsed(session), t(second + 2))
+            .unwrap();
+        running = id;
+    }
+    assert_eq!(w.ledger.state().attempts[&tracker][&parsed("r7-seat")], 2);
+
+    // This one ends well: the chain of crashes is broken.
+    w.engine().report(&parsed("s-3"), done(), t(30)).unwrap();
+    w.mux.end(&ganymede(), &running);
+    w.engine().pump(t(31)).unwrap();
+    let attempts = w.ledger.state().attempts;
+    let counted = attempts
+        .get(&tracker)
+        .and_then(|a| a.get(&parsed("r7-seat")));
+    assert_eq!(counted, None);
+
+    // The next crash is a first one again.
+    let next = w.go_on_a_new_epic("And another");
+    w.engine().pump(t(40)).unwrap();
+    w.engine().brief(&next, &parsed("s-4"), t(41)).unwrap();
+    let pumped = the_coordinating_role_dies(&w, &next, 50);
+    assert_eq!(pumped.summons.len(), 1);
+    assert_eq!(pumped.summons[0].0.rule().as_str(), "r7-seat");
+    assert_eq!(pumped.summons[0].1, Step::Started);
+    assert_eq!(w.engine().inbox_slayer().unwrap(), []);
+}
+
+#[test]
+fn a_report_of_the_owner_starts_the_count_of_its_crashes_anew() {
+    let w = world();
+    let seat = sentinel(&w.one);
+    let first = w.at_work(&w.one, "s-1");
+    w.mux.end(&triton(), &first);
+    w.engine().tick(t(10)).unwrap();
+    let pumped = w.engine().pump(t(11)).unwrap();
+    let (second, _) = pumped.summons[0].clone();
+    w.engine().brief(&second, &parsed("s-2"), t(12)).unwrap();
+    assert_eq!(w.ledger.state().attempts[&w.one][&parsed("r7")], 1);
+
+    let waiting = Report::Waiting {
+        on: WaitingOn::Slayer,
+    };
+    w.engine().report(&parsed("s-2"), waiting, t(13)).unwrap();
+    w.mux.end(&triton(), &second);
+    w.engine().pump(t(14)).unwrap();
+
+    let attempts = w.ledger.state().attempts;
+    assert_eq!(
+        attempts.get(&w.one).and_then(|a| a.get(&parsed("r7"))),
+        None
+    );
+    assert_eq!(w.owner(&w.one).unwrap().seat, seat);
 }
 
 #[test]
@@ -585,7 +712,7 @@ fn a_session_of_the_seat_that_lost_the_bead_can_neither_work_nor_have_its_head_g
     let reported = w.engine().report(&s1(), head.clone(), t(8)).unwrap();
     assert_eq!(reported.recorded_on, Some(tracker.clone()));
     assert_eq!(w.facts(&w.one), []);
-    assert_eq!(w.facts(&tracker), [ended(head)]);
+    assert_eq!(w.facts(&tracker), [ended(&sentinel(&w.one), head)]);
     assert_eq!(w.engine().pump(t(9)).unwrap().reactions, []);
     // One owner at a time, the whole way.
     assert_eq!(w.owner(&w.one).unwrap().seat, medic);

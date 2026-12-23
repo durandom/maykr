@@ -145,6 +145,8 @@ pub enum Target {
     Metadata { key: String },
     /// The seat of the role that coordinates the Project.
     Coordinator,
+    /// The seat whose session ended: only a session that ended names one.
+    Seat,
 }
 
 text_enum!(
@@ -155,6 +157,7 @@ text_enum!(
         Addressee => "addressee",
         Metadata => "metadata",
         Coordinator => "coordinator",
+        Seat => "seat",
     }
 );
 
@@ -181,7 +184,10 @@ impl TryFrom<TargetFields> for Target {
         let takes: &[&str] = match to {
             TargetName::Role => &["role", "scope"],
             TargetName::Metadata => &["key"],
-            TargetName::Owner | TargetName::Addressee | TargetName::Coordinator => &[],
+            TargetName::Owner
+            | TargetName::Addressee
+            | TargetName::Coordinator
+            | TargetName::Seat => &[],
         };
         let given = [
             ("role", role.is_some()),
@@ -202,6 +208,7 @@ impl TryFrom<TargetFields> for Target {
             (TargetName::Owner, ..) => Ok(Self::Owner),
             (TargetName::Addressee, ..) => Ok(Self::Addressee),
             (TargetName::Coordinator, ..) => Ok(Self::Coordinator),
+            (TargetName::Seat, ..) => Ok(Self::Seat),
             // The loop above has refused every other mix.
             (to, ..) => Err(format!("the target `{to}` lacks a field")),
         }

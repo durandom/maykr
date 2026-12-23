@@ -17,7 +17,7 @@ use crate::{
 const SENTINEL: &str = "sentinel@vega/vega-12";
 
 /// The ids of the default set, in the order of the file.
-const IDS: [&str; 14] = [
+const IDS: [&str; 15] = [
     "r1",
     "r2",
     "r3",
@@ -26,6 +26,7 @@ const IDS: [&str; 14] = [
     "r5",
     "r6",
     "r7",
+    "r7-seat",
     "r8-gate-red",
     "r8-conflict",
     "r9",
@@ -151,12 +152,22 @@ fn decision() -> Bead {
 
 fn crashed() -> ChangeKind {
     ChangeKind::SessionEnded {
+        seat: parsed("sentinel@vega/vega-12"),
+        end: SessionEnd::Crashed,
+    }
+}
+
+/// The session of a seat ended without a report.
+fn crashed_of(seat: &str) -> ChangeKind {
+    ChangeKind::SessionEnded {
+        seat: parsed(seat),
         end: SessionEnd::Crashed,
     }
 }
 
 fn waiting() -> ChangeKind {
     ChangeKind::SessionEnded {
+        seat: parsed("sentinel@vega/vega-12"),
         end: SessionEnd::Reported {
             report: Report::Waiting {
                 on: WaitingOn::Slayer,
@@ -222,6 +233,15 @@ fn firing() -> Vec<(&'static str, Scene, Reaction)> {
             "r7",
             scene(Actor::Daemon, crashed(), owned_task()),
             woken(SENTINEL, "r7"),
+        ),
+        (
+            "r7-seat",
+            scene(
+                Actor::Daemon,
+                crashed_of("pm@vega"),
+                bead(BeadKind::Tracker),
+            ),
+            woken("pm@vega", "r7-seat"),
         ),
         (
             "r8-gate-red",
@@ -318,6 +338,14 @@ fn silent() -> Vec<(&'static str, Scene, WhyNot)> {
             "r7",
             scene(Actor::Daemon, waiting(), owned_task()),
             WhyNot::OtherChange,
+        ),
+        // The crash of a seat that owns its bead is R7's.
+        (
+            "r7-seat",
+            scene(Actor::Daemon, crashed(), owned_task()),
+            WhyNot::BeadKind {
+                kind: BeadKind::Task,
+            },
         ),
         (
             "r8-gate-red",
@@ -446,6 +474,30 @@ fn a_crashed_session_is_started_again_twice_then_the_coordinator_hears_of_it() {
     );
     assert_eq!(crash(2).reactions(), [handed_on]);
     assert_eq!(crash(3).reactions(), []);
+}
+
+#[test]
+fn a_crashed_session_of_a_seat_without_a_bead_is_started_again_twice_then_the_slayer_hears_of_it() {
+    let tracker = || bead(BeadKind::Tracker);
+    let crash = |seat, attempts| {
+        scene(Actor::Daemon, crashed_of(seat), tracker()).after("r7-seat", attempts)
+    };
+    for seat in ["uac@vega", "pm@vega"] {
+        for attempts in [0, 1] {
+            assert_eq!(crash(seat, attempts).reactions(), [woken(seat, "r7-seat")]);
+        }
+        assert_eq!(
+            crash(seat, 2).outcome("r7-seat"),
+            Outcome::AfterBound(notice())
+        );
+        assert_eq!(crash(seat, 3).reactions(), []);
+    }
+    // The crash of a seat that owns a bead wakes it once, by R7.
+    let owned = scene(Actor::Daemon, crashed(), owned_task());
+    assert_eq!(owned.reactions(), [woken(SENTINEL, "r7")]);
+    // A report is no crash.
+    let reported = scene(Actor::Daemon, waiting(), tracker());
+    assert_eq!(reported.reactions(), []);
 }
 
 #[test]

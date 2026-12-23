@@ -7,9 +7,10 @@ use thiserror::Error;
 use vega_core::rule::{Outcome, Precondition, RuleOutcome, RuleSet, SeatScope, WhyNot};
 use vega_core::steering::{Guarded, STEER_HOLD};
 use vega_core::{
-    Actor, ArenaName, Bead, BeadError, BeadId, BeadState, BeadStore, Change, ChangeKind, ChangeSeq,
-    InboxKind, Intent, LaunchSpec, Ledger, LedgerError, LedgerState, Mux, Reaction, ReactionIntent,
-    SeatAddress, Session, SessionId, Stall, Stalled, Started, SummonId, Timestamp,
+    Actor, ArenaName, Bead, BeadError, BeadId, BeadState, BeadStore, Change, ChangeKind,
+    ChangeName, ChangeSeq, EndName, InboxKind, Intent, LaunchSpec, Ledger, LedgerError,
+    LedgerState, Mux, Reaction, ReactionIntent, SeatAddress, Session, SessionEnd, SessionId, Stall,
+    Stalled, Started, SummonId, Timestamp,
 };
 
 use crate::brief::hold;
@@ -184,6 +185,22 @@ impl<S: BeadStore, M: Mux, L: Ledger> Engine<S, M, L> {
             // get their attempts on it anew.
             if change.actor == Actor::Slayer {
                 state.attempts.remove(&change.bead);
+            }
+            // A session that ended with a report breaks a chain of crashes:
+            // the rules for a crash get their attempts on the bead anew.
+            if let ChangeKind::SessionEnded {
+                end: SessionEnd::Reported { .. },
+                ..
+            } = &change.what
+                && change.actor == Actor::Daemon
+                && let Some(attempts) = state.attempts.get_mut(&change.bead)
+            {
+                for rule in self.rules.rules() {
+                    let on = &rule.on;
+                    if on.change == ChangeName::SessionEnded && on.end == Some(EndName::Crashed) {
+                        attempts.remove(&rule.id);
+                    }
+                }
             }
             // The seat of a bead that closed has nothing left to be woken
             // for: its summons are finished, started or not.

@@ -114,6 +114,20 @@ target = { to = "owner" }
 reason = "Your last session on this bead ended without a report. Read the log, check your worktree, go on."
 bound = { max = 2, then = "summon", target = { to = "coordinator" } }
 
+# R7 for a seat that owns no bead, such as the coordinating role or the
+# planner: its session ended without a report, which is recorded on the
+# tracker bead. The same seat tries again, twice at most. Then the Slayer
+# gets a notice. The count starts anew when a session of such a seat reports.
+[[rule]]
+id = "r7-seat"
+on = { change = "session_ended", end = "crashed" }
+by = ["system"]
+bead = { kinds = ["tracker"] }
+reaction = "summon"
+target = { to = "seat" }
+reason = "Your last session ended without a report. Read your mail and the beads you coordinate, go on."
+bound = { max = 2, then = "notify_slayer" }
+
 # R8, gate. The gate is red: the owner fixes it, three times at most. Then
 # the coordinating role hears of it.
 [[rule]]

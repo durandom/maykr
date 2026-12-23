@@ -295,6 +295,7 @@ fn three_reactions(w: &World) -> Vec<(ChangeSeq, Reaction)> {
     // A session that reported done with a head: the gate.
     let head: CommitId = parsed(HEAD);
     let done = Fact::SessionEnded {
+        seat: sentinel(&w.one),
         end: SessionEnd::Reported {
             report: Report::Done {
                 head: Some(head.clone()),
@@ -421,8 +422,9 @@ fn a_reaction_after_a_bound_says_which_bound() {
     assert_eq!(w.engine().inbox_slayer().unwrap(), [notice]);
 }
 
-fn crashed() -> Fact {
+fn crashed(seat: &SeatAddress) -> Fact {
     Fact::SessionEnded {
+        seat: seat.clone(),
         end: SessionEnd::Crashed,
     }
 }
@@ -445,7 +447,7 @@ fn attempts_are_counted_in_the_ledger_and_the_bound_ends_the_chain() {
     for second in 1..=4 {
         engine
             .store_mut()
-            .record_fact(&daemon, &w.one, crashed(), t(second))
+            .record_fact(&daemon, &w.one, crashed(&sentinel(&w.one)), t(second))
             .unwrap();
         seqs.push(w.last_change());
     }
@@ -476,7 +478,7 @@ fn attempts_are_counted_in_the_ledger_and_the_bound_ends_the_chain() {
     // And it stays ended over a restart: the count is in the ledger.
     w.engine()
         .store_mut()
-        .record_fact(&daemon, &w.one, crashed(), t(6))
+        .record_fact(&daemon, &w.one, crashed(&sentinel(&w.one)), t(6))
         .unwrap();
     assert_eq!(w.engine().pump(t(7)).unwrap().summons, []);
     assert_eq!(w.ledger.state().attempts[&w.one][&parsed("r7")], 3);

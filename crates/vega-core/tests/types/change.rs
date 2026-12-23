@@ -63,6 +63,7 @@ fn every_change_kind() -> Vec<ChangeKind> {
         ChangeKind::Closed,
         ChangeKind::Reopened,
         ChangeKind::SessionEnded {
+            seat: parsed("sentinel@vega/vega-12"),
             end: SessionEnd::Reported {
                 report: Report::Done {
                     head: Some(parsed(HEAD)),
@@ -70,6 +71,7 @@ fn every_change_kind() -> Vec<ChangeKind> {
             },
         },
         ChangeKind::SessionEnded {
+            seat: parsed("sentinel@vega/vega-12"),
             end: SessionEnd::Reported {
                 report: Report::Waiting {
                     on: WaitingOn::Slayer,
@@ -77,6 +79,7 @@ fn every_change_kind() -> Vec<ChangeKind> {
             },
         },
         ChangeKind::SessionEnded {
+            seat: parsed("sentinel@vega/vega-12"),
             end: SessionEnd::Crashed,
         },
         ChangeKind::GateVerdict {
@@ -169,13 +172,14 @@ fn the_json_form_of_a_change_is_fixed() {
     let ended = change(
         9,
         ChangeKind::SessionEnded {
+            seat: parsed("sentinel@vega/vega-12"),
             end: SessionEnd::Crashed,
         },
     );
-    assert!(
-        json_round_trip(&ended)
-            .ends_with(r#""what":{"type":"session_ended","end":{"type":"crashed"}}}"#)
-    );
+    assert!(json_round_trip(&ended).ends_with(concat!(
+        r#""what":{"type":"session_ended","seat":"sentinel@vega/vega-12","#,
+        r#""end":{"type":"crashed"}}}"#
+    )));
 }
 
 #[test]

@@ -624,6 +624,7 @@ fn the_daemon_records_a_fact_and_it_shows_among_the_changes() {
     let mut w = approved();
     let before = all_changes(&w.store).len();
     let crashed = Fact::SessionEnded {
+        seat: parsed("sentinel@vega/bead-2"),
         end: SessionEnd::Crashed,
     };
     w.store
@@ -639,6 +640,7 @@ fn the_daemon_records_a_fact_and_it_shows_among_the_changes() {
         .map(|c| (&c.bead, &c.actor, c.at, &c.what))
         .collect();
     let ended = ChangeKind::SessionEnded {
+        seat: parsed("sentinel@vega/bead-2"),
         end: SessionEnd::Crashed,
     };
     assert_eq!(
@@ -655,6 +657,7 @@ fn nobody_but_the_daemon_records_a_fact() {
     let facts = || {
         [
             Fact::SessionEnded {
+                seat: parsed("sentinel@vega/bead-2"),
                 end: SessionEnd::Crashed,
             },
             Fact::LeaseExpired,

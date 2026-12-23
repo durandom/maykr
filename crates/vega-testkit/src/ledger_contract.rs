@@ -118,6 +118,7 @@ fn some_state() -> LedgerState {
     state.facts.push(FactIntent {
         bead: bead("vega-12"),
         fact: Fact::SessionEnded {
+            seat: "sentinel@vega/vega-12".parse().expect("a seat address"),
             end: SessionEnd::Crashed,
         },
         at: t(5),
