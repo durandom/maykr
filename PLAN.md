@@ -1,0 +1,97 @@
+# PLAN
+
+Status: draft 2, 2026-12-23. This file is the only tracker until step 11; after that, beads.
+Read `MANIFEST.md` first. `docs/scenarios.md` holds the scenario walk, the label vocabulary,
+the rule and role file fields and the contract changes this plan builds on.
+
+## Goal of the MVP
+
+On two Arenas (ganymede with the daemon, triton for Sentinels), against one central work
+store, with vega 2.0 itself as the first Project:
+
+- Scenario 1: an idea becomes a Mission, the Slayer says go, a UAC has Sentinels build it, it lands.
+- Scenario 3: a stuck Sentinel's question reaches the Slayer and the answer flows back.
+- Scenario 4: a hold stops running work.
+- Scenario 5a and 5b: a dead session and a daemon restart lose nothing and start nothing twice.
+- Scenario 10: UAC and Sentinel on different Arenas.
+
+No human types into a session in any of them.
+
+## Rules of the build
+
+- One plain Claude session in this repository. No vega 1.0 tools, shims or hooks.
+- Test first. Every block: contract tests, an in-memory fake that passes them, then the real
+  adapter that passes the same tests.
+- The core is built and tested against fakes only. Real adapters are tested in throwaway
+  directories and databases. Nothing is installed on a host before step 11.
+- A backend name outside its adapter fails the check.
+- Code may be copied from vega 1.0 (`../vega`) when it fits a contract here; it arrives with
+  its tests or gets them first.
+- One step at a time. A step is done when its exit test passes and `check` is green.
+
+## Steps
+
+- [ ] 0. **Prerequisites** (see below) are named, and those needed for steps 1 to 10 are met.
+- [ ] 1. **Skeleton.** Cargo workspace, one `check` command (fmt, clippy with warnings as
+      errors, tests), the backend-name check, CI.
+      Exit: `check` is green on an empty workspace and red when `bd` is named in the core.
+- [ ] 2. **Core types.** Actor and its kinds, seat address, bead kinds, numbered change,
+      reactions, reports. No IO.
+      Exit: the types round-trip and reject malformed input.
+- [ ] 3. **Bead.** Contract tests, fake, then the `bd` adapter.
+      Exit: both pass the same contract tests, including claim numbers and numbered changes.
+- [ ] 4. **Rule.** Parse, validate, match a change to reactions, bounds, explain. The default
+      rule set.
+      Exit: every rule of the default set has a firing and a non-firing test.
+- [ ] 5. **Steering.** Reserved namespace, preview and apply, go on a Mission, hold flowing
+      down, go bound to content.
+      Exit: an agent actor cannot steer by any path listed in `docs/scenarios.md` X2.
+- [ ] 6. **Daemon core.** Change journal, Clock, Limits, Summon ledger (intent, receipt,
+      reconcile), Post and Inbox, all against fakes.
+      Exit: scenarios 1, 3, 4, 5a and 5b pass as tests, 5b at every point between match and
+      receipt; two agents thanking each other are stopped by the hop bound.
+- [ ] 7. **API and CLI.** Transport, session tokens, proof of the Slayer's identity, the
+      `vega` verbs for agents and for the Slayer, AXI output.
+      Exit: every write in step 6's scenarios can be made through the CLI; no token is never
+      the Slayer.
+- [ ] 8. **Mux.** Contract tests, fake, then the `rex` adapter, local and on a second host.
+      Exit: start by id twice gives one session; list, state, send and stop work on both.
+- [ ] 9. **Harness and roles.** The `claude` adapter: start with a brief, resume, deliver at
+      a turn boundary, hooks before each tool call and at session end. Role files `pm`, `uac`,
+      `sentinel`.
+      Exit: a session without a claim cannot run a tool; a session that ends without a report
+      is recorded as a crash.
+- [ ] 10. **Forge, Gate, shims.** Worktree per seat, sync, publish a branch with an App token,
+      land, local gate for a head on a base. Shims: deny direct `bd`, refuse agent commits in
+      a main checkout.
+      Exit: a red gate goes back to the owner at most three times; a landing conflict does
+      not land.
+- [ ] 11. **First install.** Daemon on ganymede, triton as second Arena, the central work
+      store, vega 2.0 as the first Project.
+      Exit: scenarios 1 and 10 run live. From here the build tracks itself in beads.
+- [ ] 12. **HUD.** Briefing and Inbox in the CLI, then the btui fork on the API, with the
+      direct read-only fallback.
+      Exit: the Slayer steers one Mission from the browser alone.
+
+After the MVP: interactive mode, planner and researcher roles, CI in the gate, a second
+Project, spend metering, Arena fail-over, role memory, Keycard as a block.
+
+## Prerequisites
+
+Needed by step 11 unless noted. All are the Slayer's to grant or do.
+
+- [ ] A remote for this repository (needed from step 1 for CI).
+- [ ] A new database and an account for the daemon on the central Dolt server.
+- [ ] `claude` with a login for the Arena user on triton.
+- [ ] Outbound HTTPS to the forge for the Arena user on triton.
+- [ ] The GitHub App installed on this repository; its key available to the daemon on ganymede.
+- [ ] A ruleset on the main branch that refuses pushes by the App.
+- [ ] vega 1.0 stopped on ganymede and triton before 2.0 is installed there.
+
+## Open questions
+
+Carried from the manifest; decide when a step needs them.
+
+- Who closes a bead that does not land (step 4).
+- Post as addressed comments or as beads of their own (step 6).
+- Where role memory lives (after the MVP).

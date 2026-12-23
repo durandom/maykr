@@ -1,0 +1,222 @@
+# vega 2.0 manifest
+
+Status: draft 3, 2026-12-23. Written with the Slayer; not yet approved as a whole.
+Sections marked *(proposal)* have not been confirmed. Draft 3 folds in the findings of
+`docs/scenarios.md` (a walk of ten scenarios through draft 2; it still says "Mission" where
+this text says "Project").
+
+## What vega is
+
+vega is a software factory for one human, the Slayer. The Slayer states intent on beads. The
+daemon sees every change and decides, without a model, what must happen. Roles do the work in
+disposable sessions. Evidence decides what lands. Durable facts live in two places: work in the
+work store, code on the forge remote. Everything else may be lost.
+
+## The loop
+
+```
+Bead ── Steering ── Rule ── Reaction ── Session ── report ── Gate ── Forge
+ work    Slayer     what     summon,     a role     done,     may it   land
+ unit    says so    now?     gate, land  works      waiting   land?    it
+```
+
+## Principles
+
+1. **Work is durable, sessions are disposable.** The assignment hangs on the bead, never on a
+   process. If a session, the daemon or an Arena is lost, the work survives and waits; nothing
+   is done twice.
+2. **One source per fact.** Everything else is a view and may be rebuilt. The Slayer's inbox
+   and agent mail are views over beads, not second stores.
+3. **Four separate facts.** Intent (steering), readiness (dependencies), ownership (claim) and
+   the landing verdict (gate) are never folded into one flag.
+4. **Unknown stops.** Missing or stale evidence means "unknown". vega waits and says why.
+   It never guesses, never starts a second worker, never kills on suspicion.
+5. **Cheap code first.** The daemon reacts to changes and to its clock, and matches rules in
+   plain code. A model is woken only when a rule says there is work it can act on.
+6. **Authority is explicit and attributable.** Every write names its actor. Agents never steer.
+7. **A facade before every building block.** The core speaks vega's vocabulary. A backend's
+   name (`bd`, `dolt`, `rex`, `gh`) appears only inside its adapter; a check enforces it.
+   One adapter is enough to start. The facade exists so the block is never bound to it.
+8. **Contracts, fakes, tests first.** A contract states what vega needs, not what a product
+   offers. Every block has an in-memory fake. Fake and real adapter pass the same contract
+   tests. All code is written test-first against the fakes.
+9. **Freedom fits the risk** ([Anthropic, "Set appropriate degrees of freedom"][dof]: "Match
+   the level of specificity to the task's fragility and variability"). It applies to the
+   system itself:
+
+   | Layer | Freedom | Holds |
+   | --- | --- | --- |
+   | Core (code) | low | the invariants and the fixed set of reactions |
+   | Rules (config per Project) | medium | which change triggers which reaction for which role |
+   | Roles (text) | high | how a PM plans, how a planner asks, how a Sentinel builds |
+
+10. **The core knows reactions, not workflows.** It can summon a role, run a gate, land, stop
+    a session and notify the Slayer. Which of these follows which change is a rule. PM,
+    planner, researcher, bug triage, UAC and Sentinel are role files; vega ships a default
+    set. Labels and metadata are the protocol.
+11. **AXI for every CLI.** The ten [AXI][axi] principles are the output contract. Deviations
+    are written down one by one, with a reason.
+12. **Steer at the tool.** A rule for agents lives in the tool they already use: a shim or a
+    harness hook, not a prompt. A shim keeps the original output and exit code and adds
+    hints; it denies only where a rule demands it (for example direct `bd`).
+13. **The CLI is the default channel.** What counts leaves a session through the `vega` CLI,
+    not through its chat window. A session can be switched to interactive and back.
+14. **Everything ends on a bead.** Every HUD is a client of the same API, and a chat with an
+    agent is a HUD too: what was decided there counts once it is on a bead.
+15. **Few dependencies.** 2.0 starts with a work store, a mux and a harness. No message bus.
+16. **No cruft.** A block enters the core only when the loop needs it.
+
+## Invariants (core, not configurable)
+
+- Only the Slayer steers. The steering namespace is reserved; the daemon rejects any other
+  actor. "No token" never means "Slayer"; the Slayer proves identity separately.
+- Hold always wins: no start, no continuing, no landing, for the bead and everything below it.
+- One owner per bead at a time. A claim carries a lease and a number that rises with each new
+  owner; an old owner can neither write nor land.
+- Every change carries its actor and its kind: human, system or agent.
+- Three things may wake a role: a change by the Slayer; a change by an agent that names an
+  addressee (and then only that addressee); a fact the daemon records from evidence (session
+  ended, gate verdict, landing result, timer).
+- Every chain is bounded: attempts per bead and rule, hops per mail thread.
+- Unknown stops (principle 4).
+- Limits stop new summons; a stopped summon stays pending, it is not lost.
+- A role that writes to a repository works in its own worktree, never in a main checkout.
+- No work without a claim. A hook enforces it, not a prompt.
+
+## Vocabulary
+
+Doom names for actors and places, Beads words for work, plain words for mechanisms.
+
+## Building blocks
+
+| Block | Definition | Contract (what vega needs) | First adapter |
+| --- | --- | --- | --- |
+| **Slayer** | The one human. Source of all intent and authority. | | |
+| **Project** | One identity, one work store, one Briefing, one accountable UAC. | identify, list, config | normalized git remote |
+| **Mission** | A goal with an end: a feature, an epic or a milestone. Not a new kind of record: one bead and everything below it. | (a view over beads) | a root bead with children |
+| **Briefing** | The pinned status card of a Project: ELI5, TLDR, evidence, next decision. | get, set, age | a field on the tracker bead |
+| **Bead** | A unit of work with a kind, state, dependencies, labels, metadata and a log. Beads terms are kept. Kinds: idea, epic, task, bug, decision, tracker. | create, show, list, update, comment, label, dep, ready (work kinds only), assign, claim, renew, release, close, watch (numbered changes with actor, before, after) | `bd` on a central SQL server |
+| **Steering** | The Slayer's will on a bead, as reserved labels and metadata; the answer to a decision. | preview, apply (on a set), clear, effective, explain | labels on beads |
+| **Rule** | Config: "this change, by this kind of actor, on this kind of bead, triggers this reaction for this role", with bounds. Lives where no agent branch can change it. | validate, match(change) → reactions, explain | a file per Project |
+| **Role** | A durable seat: scope, keycards, memory, degree of freedom. Address `<role>@<project>` or, per bead, `<role>@<project>/<bead>`. **UAC** coordinates one Project. **Sentinel** works one bead. | define, brief (compose from bead, mail, last checkpoint), fill, release | role files |
+| **Keycard** | Authority: which `vega` verbs, labels, addressees and secrets a role may use. | check, list | a table in the role file |
+| **Session** | One disposable model run that fills a seat. Ends with a report through the CLI: done (with a head), waiting (on what), gave up (why). No report is a crash. Mode `cli` (default) or `interactive`. | report | |
+| **Harness** | A model plus its program. | start with brief, resume same conversation, deliver at a turn boundary, hooks (before each tool call, at session end), end reason | `claude` |
+| **Arena** | A machine where sessions run, with capabilities and a trust level. | list, capabilities, health | ssh over the tailnet |
+| **Mux** | Starts, observes and stops a session in an Arena. A window is optional; watching is not interacting. | start by id (safe to repeat), list, state, send, stop, watch, set mode | `rex` |
+| **Post** | An addressed, durable message between seats. *(proposal)* It is an addressed comment on the bead it concerns; mail without a subject goes on the tracker bead. | send, reply, inbox, ack (= handled) | comments in the work store |
+| **Inbox** | What waits for the Slayer, across Projects: decisions, replies, notices. | ask, notify, list, answer, dismiss | a label on beads |
+| **Summon** | Wakes a seat at least once, with at most one owner taking effect: delivers to its running session or starts one. | intend, fire, receipt, pending, reconcile, cancel | the daemon |
+| **Gate** | The evidence that a change may land: checks, CI, review. | run, verdict for a head on a base | local check + CI |
+| **Forge** | Repository, worktree, branch and landing. Landing style (direct or pull request) and who triggers it are a rule per Project; the UAC is the default. | worktree, sync, publish branch, CI status for a head, land (landed, conflict, refused) | git + GitHub |
+| **Clock** | Time events: lease expiry, missing receipt, hold not confirmed. Findings are written as system facts. | at, after, cancel | the daemon |
+| **Limits** | Concurrency and spend per Project. | check, reserve, release | a counter in the daemon |
+| **API** | The one way in for every CLI and HUD, with proof of identity. | call, subscribe | the daemon, over the tailnet |
+| **HUD** | Any surface for the Slayer. | client of the API | CLI, then the btui fork |
+
+## The daemon
+
+One daemon per factory, on ganymede. It is the only writer to the work store, the only rule matcher, and
+it owns the clock. `vega` on every Arena and every HUD call its API with a token issued at
+session start. It drives the Arenas through Mux and Forge. It sees every change because it
+made it; `watch` is for restart and for finding writes that went around it.
+
+## Summoning
+
+1. The daemon writes the intent before it starts anything. The id comes from change number,
+   rule and seat, so a restart computes the same id.
+2. Mux starts a session under that id; starting it twice does nothing.
+3. The receipt is the session's first `vega` call: it fetches its brief.
+4. After a restart the daemon checks intents without a receipt against Mux. Running: wait.
+   Certainly absent: start again. Unreachable: stop and say why.
+5. When a session ends, unread mail for its seat fires a new summon.
+
+## Steering
+
+- `steer:go` allows work on a bead; `steer:hold` forbids it. The Slayer sees a preview of the
+  affected set before applying.
+- Hold flows down to everything below, including beads added later.
+- Go is bound to the content it approved: afterwards an agent may add notes and comments,
+  not change kind, title, description or acceptance.
+- A comment by the Slayer is never steering. Only an explicit steering action counts.
+- A go on a Mission covers the beads agents add below it later. Beads an agent creates
+  outside an approved Mission wait for the Slayer. What was added shows in the Briefing.
+- A rule per Project can narrow this: a go on a bead marked risky covers exactly the beads
+  shown in the preview.
+
+## How the Slayer interacts
+
+Mostly in a beads browser, rarely in a harness session.
+
+| Exchange | Direction | Where |
+| --- | --- | --- |
+| Status | UAC → Slayer | Briefing, pinned on top |
+| Decision | role → Slayer → role | a decision bead with options and a recommendation |
+| Steering | Slayer → factory | reserved labels and metadata on a bead |
+| Conversation | Slayer ↔ a planning or research role | comments on a bead |
+| Interactive | Slayer ↔ a session | the session's window, mode `interactive` |
+
+An interactive planning or research session ends by writing its result down as epics and
+tasks. They are proposals until the Slayer steers them; then the UAC coordinates the work.
+
+## Identities
+
+| Layer | What | Issued by |
+| --- | --- | --- |
+| Actor | Who did it: `slayer`, `vegad`, or a seat address, plus the session id as detail. | the daemon, at session start |
+| Arena user | The OS account sessions run as. | the host |
+| Forge identity | Who pushes and lands. | the factory's GitHub App; the Slayer's account for the UAC |
+| Harness account | Whose model subscription pays. | the harness login per Arena user |
+
+- Agents call `vega`; the daemon stamps the actor. Agents never hold the database password;
+  a shim denies direct `bd`.
+- Coordination runs over branches on the forge remote. A Sentinel pushes its feature branch
+  with a short-lived, single-repository token of the factory's GitHub App, sees all other
+  branches, and reads the CI result of its own branch or pull request, so it can fix a red
+  one without the UAC. The App's private key stays on the admin Arena; a credential helper
+  mints tokens on request.
+- Only the UAC acts with the Slayer's forge account, and only the UAC lands. The forge
+  itself refuses a Sentinel's push to the main branch (a ruleset, not a prompt).
+- Every Arena has its own clone; git is the sync. No checkout is shared over a network
+  file system.
+- Threat model: sloppy agents, not hostile ones. Shims, hooks and the daemon as single
+  writer suffice; daemon and agents may share an OS account. Hardening later means moving
+  the daemon to its own account, without a redesign.
+
+## Decisions so far (2026-12-23)
+
+- vega 1.0 and all its projects stand still while 2.0 is built.
+- 2.0 is a new repository, Rust, built test-first by a plain Claude session with `PLAN.md`,
+  without vega 1.0 tooling. Code worth keeping is copied from 1.0.
+- 2.0 is a new, separate operation with few Projects. No migration.
+- Work store: a thin facade; `bd` does ready, claim and dependencies natively.
+- Post between agents runs over beads. No NATS.
+- Mux: `rex` first; no herdr in 2.0.
+- The MVP runs on two Arenas from the start (ganymede and triton) against one central Dolt
+  server, with shims that deny direct `bd` and with worktrees per Sentinel.
+- The first Project is vega 2.0 itself; a second, small one follows for the two-Project case.
+- Landing is a rule per Project; the UAC is the default trigger.
+- "Project" is the repository-level unit; "Mission" is a goal with an end.
+- A go covers the whole Mission, including beads added below it later.
+- The beads browser writes only through the daemon and reads through it by default. If the
+  daemon is down it reads the work store directly, read-only, and says so.
+- One daemon for the whole factory, on ganymede: only writer, only rule matcher, owner of
+  the clock. Every CLI and HUD, including the beads browser, goes through its API.
+
+## Open questions
+
+- Who closes a bead that does not land (research, planning)?
+- Post as addressed comments, or as beads of their own?
+- Where role memory lives.
+- Names not yet confirmed one by one: Briefing, Keycard, Summon, HUD, Inbox, Rule.
+
+## Sources
+
+- Steve Yegge's factories (Gas Town, Gas City, Wheelhouse): vega 1.0 `docs/research/beads-factories.md`.
+- [Skill authoring best practices][dof], Anthropic.
+- [AXI][axi], Agent eXperience Interface.
+- `docs/scenarios.md`: the scenario walk, with a label vocabulary, rule and role file fields,
+  contract changes and a proposed MVP cut.
+
+[dof]: https://platform.claude.com/docs/en/agents-and-tools/agent-skills/best-practices
+[axi]: https://axi.md/
