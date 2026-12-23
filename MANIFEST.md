@@ -228,6 +228,12 @@ tasks. They are proposals until the Slayer steers them; then the UAC coordinates
   The daemon does not use a tool that a package manager put on the host. A new version is
   taken into use only after the adapter's contract tests pass against it; the version before
   it stays on disk to go back to.
+- A Session uses the harness login of its Arena user and writes its transcripts where the
+  harness normally writes them, so the Slayer's transcript collector finds them. It loads
+  none of that user's own instructions, hooks, plugins or skills.
+- Worktrees are made with worktrunk (`wt`), the Slayer's own worktree tool, as the first
+  adapter of the worktree facade; the Project's own worktree hooks run. Landing stays with
+  the daemon. worktrunk is one more tool the daemon manages on every Arena.
 - The Slayer logs in once per device (one signature with their own key) and stays logged in
   on that device until they log out. Inside a Session the `vega` CLI uses only the Session's
   own token, never the Slayer's login, so an agent cannot steer by accident. This guards
