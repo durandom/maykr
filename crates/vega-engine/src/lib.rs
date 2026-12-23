@@ -1,0 +1,17 @@
+//! The daemon's core: it reads the changes of the work store, matches the
+//! rules and summons seats.
+//!
+//! Everything here is plain code over the facades of `vega-core`. The engine
+//! does no IO of its own, starts no thread and reads no clock: every entry
+//! point is handed the time. It keeps nothing in memory between two calls.
+//! What it must not forget is in the ledger, so an engine that is dropped
+//! and built anew over the same work store, mux and ledger goes on where the
+//! old one stopped. See `MANIFEST.md`, "The daemon" and "Summoning".
+
+mod config;
+mod engine;
+mod step;
+
+pub use config::{Config, ConfigError, RoleConfig};
+pub use engine::{Engine, EngineError, Pumped, pointer};
+pub use step::{NoSeat, Pending, Step, Undeliverable};

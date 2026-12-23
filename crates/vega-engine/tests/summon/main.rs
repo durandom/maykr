@@ -1,0 +1,202 @@
+//! The summon pump against the fakes: from a change to one session, the
+//! receipt, the reconciling tick and the cap, and all of it again with the
+//! engine killed after every side effect.
+
+mod pump;
+
+use std::collections::BTreeMap;
+use std::str::FromStr;
+use std::time::Duration;
+
+use vega_core::rule::{RuleSet, SeatScope};
+use vega_core::steering::{Action, Guarded, Steering};
+use vega_core::{
+    Actor, ArenaName, BeadId, BeadKind, BeadStore, ChangeSeq, Intent, LedgerState, NewBead,
+    ParseError, SeatAddress, SummonId, Timestamp,
+};
+use vega_engine::{Config, Engine, RoleConfig};
+use vega_testkit::{Crash, FakeLedger, FakeMux, SharedBeadStore};
+
+const T0: Timestamp = Timestamp::from_unix_millis(1_798_000_000_000);
+
+/// A time some seconds after `T0`.
+const fn t(seconds: u64) -> Timestamp {
+    Timestamp::from_unix_millis(T0.unix_millis() + seconds * 1000)
+}
+
+/// Parses a value the test takes for granted.
+fn parsed<T>(text: &str) -> T
+where
+    T: FromStr<Err = ParseError>,
+{
+    text.parse().unwrap_or_else(|e| panic!("{text:?}: {e}"))
+}
+
+/// Where the coordinating role and the planner run.
+fn ganymede() -> ArenaName {
+    parsed("ganymede")
+}
+
+/// Where the Sentinels run.
+fn triton() -> ArenaName {
+    parsed("triton")
+}
+
+fn uac() -> SeatAddress {
+    parsed("uac@vega")
+}
+
+/// The Sentinel seat of a bead.
+fn sentinel(bead: &BeadId) -> SeatAddress {
+    parsed(&format!("sentinel@vega/{bead}"))
+}
+
+/// The id of the summon that rule `rule` gives for change `seq` and a seat.
+fn summon(seq: ChangeSeq, rule: &str, seat: &SeatAddress) -> SummonId {
+    SummonId::new(seq, &parsed(rule), seat)
+}
+
+/// The receipt deadline of the test configuration, in seconds.
+const DEADLINE: u64 = 60;
+
+/// The lease of the test configuration, in seconds.
+const LEASE: u64 = 600;
+
+/// Three roles on two Arenas: planner and coordinator on ganymede, one seat
+/// each for the Project; Sentinels on triton, one seat per bead, claiming.
+fn config() -> Config {
+    let role = |arena: ArenaName, scope, claims| RoleConfig {
+        arena,
+        scope,
+        claims,
+    };
+    Config {
+        project: parsed("vega"),
+        roles: BTreeMap::from([
+            (parsed("pm"), role(ganymede(), SeatScope::Project, false)),
+            (parsed("uac"), role(ganymede(), SeatScope::Project, false)),
+            (parsed("sentinel"), role(triton(), SeatScope::Bead, true)),
+        ]),
+        cap: 3,
+        receipt_deadline: Duration::from_secs(DEADLINE),
+        lease: Duration::from_secs(LEASE),
+        max_starts: 3,
+    }
+}
+
+type TestEngine = Engine<SharedBeadStore, FakeMux, FakeLedger>;
+
+/// The fakes an engine runs over, and a Mission with a go: the epic
+/// `mission` with the tasks `one` and `two` below it. The fakes outlive
+/// every engine built over them. The ledger is caught up: what the setup
+/// wrote is behind the cursor.
+struct World {
+    store: SharedBeadStore,
+    mux: FakeMux,
+    ledger: FakeLedger,
+    config: Config,
+    mission: BeadId,
+    one: BeadId,
+    two: BeadId,
+}
+
+fn world() -> World {
+    let crash = Crash::new();
+    let mut store = SharedBeadStore::new().crashing(&crash);
+    let mut add = |kind, title: &str, parent: Option<&BeadId>| {
+        let mut new = NewBead::new(kind, title);
+        new.parent = parent.cloned();
+        store.create(&Actor::Slayer, new, T0).expect("create")
+    };
+    let mission = add(BeadKind::Epic, "Ship the skeleton", None);
+    let one = add(BeadKind::Task, "Add the workspace", Some(&mission));
+    let two = add(BeadKind::Task, "Add the check", Some(&mission));
+    let w = World {
+        mux: FakeMux::new().crashing(&crash),
+        ledger: FakeLedger::new().crashing(&crash),
+        store,
+        config: config(),
+        mission,
+        one,
+        two,
+    };
+    w.steer(Action::Go, &w.mission);
+    w.catch_up();
+    w
+}
+
+impl World {
+    /// A new engine over the same fakes: what a restarted daemon is.
+    fn engine(&self) -> TestEngine {
+        let store = Guarded::new(self.store.clone(), Steering::default());
+        let rules = RuleSet::default_set();
+        let (mux, ledger) = (self.mux.clone(), self.ledger.clone());
+        Engine::new(store, mux, ledger, rules, self.config.clone()).expect("a valid configuration")
+    }
+
+    /// The work store as the Slayer and the tests write to it.
+    fn store(&self) -> SharedBeadStore {
+        self.store.clone()
+    }
+
+    /// Creates a bead as the Slayer.
+    fn add(&self, kind: BeadKind, title: &str, parent: Option<&BeadId>) -> BeadId {
+        let mut new = NewBead::new(kind, title);
+        new.parent = parent.cloned();
+        self.store()
+            .create(&Actor::Slayer, new, T0)
+            .expect("create")
+    }
+
+    /// Previews an action and applies it, as the Slayer.
+    fn steer(&self, action: Action, bead: &BeadId) {
+        let steering = Steering::default();
+        let mut store = self.store();
+        let preview = steering.preview(&store, action, bead).expect("preview");
+        steering
+            .apply(&mut store, &preview.token, &Actor::Slayer, T0)
+            .expect("apply");
+    }
+
+    /// The number of the latest change.
+    fn last_change(&self) -> ChangeSeq {
+        let changes = self.store.changes_since(ChangeSeq(0)).expect("changes");
+        changes.last().map_or(ChangeSeq(0), |change| change.seq)
+    }
+
+    /// Puts the cursor on the latest change and forgets everything else, as
+    /// a daemon that begins now.
+    fn catch_up(&self) {
+        self.ledger.set(LedgerState {
+            cursor: self.last_change(),
+            ..LedgerState::default()
+        });
+    }
+
+    /// The Slayer assigns a bead to its Sentinel seat. Gives the id of the
+    /// summon that follows from it under the default rules.
+    fn assign(&self, bead: &BeadId) -> SummonId {
+        let seat = sentinel(bead);
+        self.store()
+            .assign(&Actor::Slayer, bead, &seat, T0)
+            .expect("assign");
+        summon(self.last_change(), "r4-assign", &seat)
+    }
+
+    /// The Slayer says go on a new epic. Gives the id of the summon for the
+    /// coordinating role that follows from it under the default rules.
+    fn go_on_a_new_epic(&self, title: &str) -> SummonId {
+        let epic = self.add(BeadKind::Epic, title, None);
+        self.steer(Action::Go, &epic);
+        summon(self.last_change(), "r3", &uac())
+    }
+
+    /// The intent the ledger holds under an id.
+    fn intent(&self, id: &SummonId) -> Intent {
+        let state = self.ledger.state();
+        let intent = state.intents.get(id);
+        intent
+            .unwrap_or_else(|| panic!("the ledger holds no intent {id}"))
+            .clone()
+    }
+}

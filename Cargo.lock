@@ -194,6 +194,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "vega-engine"
+version = "0.0.0"
+dependencies = [
+ "thiserror",
+ "vega-core",
+ "vega-testkit",
+]
+
+[[package]]
 name = "vega-testkit"
 version = "0.0.0"
 dependencies = [
