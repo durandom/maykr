@@ -102,6 +102,12 @@ impl Home {
         self.state.join("projects").join(project.as_str())
     }
 
+    /// Where the tools the daemon installs for itself live, one directory
+    /// per tool below it. Only the daemon writes here.
+    pub fn tools(&self) -> PathBuf {
+        self.state.join("tools")
+    }
+
     /// The socket the daemon listens on for the clients of its own host.
     pub fn socket(&self) -> PathBuf {
         self.state.join("vegad.sock")

@@ -15,3 +15,7 @@ pub use files::{FilesError, ProjectFiles, RoleSetup};
 pub use home::{CONFIG_ENV, Home, HomeError, STATE_ENV};
 pub use launch::{Launching, Setup};
 pub use socket::{DAEMON_ENV, Endpoint, Listener, SocketTransport};
+
+// Where the tools the adapters drive live on a host, and the steps that
+// put them there.
+pub mod tools;
