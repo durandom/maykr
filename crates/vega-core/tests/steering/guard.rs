@@ -5,8 +5,8 @@ use vega_core::steering::{
     key,
 };
 use vega_core::{
-    Actor, BeadError, BeadFilter, BeadId, BeadKind, BeadState, BeadStore, BeadUpdate, ChangeSeq,
-    NewBead, SeatAddress,
+    Actor, BeadError, BeadFilter, BeadId, BeadKind, BeadState, BeadStore, BeadUpdate, ChangeKind,
+    ChangeSeq, Fact, NewBead, SeatAddress, SessionEnd,
 };
 use vega_testkit::FakeBeadStore;
 
@@ -192,7 +192,7 @@ fn the_guard_knows_the_label_a_project_configured() {
 }
 
 #[test]
-fn the_slayer_passes_everything() {
+fn the_slayer_passes_every_write_that_is_not_a_fact() {
     let mut w = world();
     let slayer = Actor::Slayer;
     w.store
@@ -550,6 +550,82 @@ fn the_daemon_writes_evidence() {
         .unwrap();
 }
 
+// Facts from evidence.
+
+#[test]
+fn the_daemon_records_a_fact_and_it_shows_among_the_changes() {
+    let mut w = approved();
+    let before = all_changes(&w.store).len();
+    let crashed = Fact::SessionEnded {
+        end: SessionEnd::Crashed,
+    };
+    w.store
+        .record_fact(&Actor::Daemon, &w.one, crashed, t(2))
+        .unwrap();
+    w.store
+        .record_fact(&Actor::Daemon, &w.one, Fact::LeaseExpired, t(3))
+        .unwrap();
+
+    let changes = all_changes(&w.store);
+    let new: Vec<_> = changes[before..]
+        .iter()
+        .map(|c| (&c.bead, &c.actor, c.at, &c.what))
+        .collect();
+    let ended = ChangeKind::SessionEnded {
+        end: SessionEnd::Crashed,
+    };
+    assert_eq!(
+        new,
+        [
+            (&w.one, &Actor::Daemon, t(2), &ended),
+            (&w.one, &Actor::Daemon, t(3), &ChangeKind::LeaseExpired),
+        ]
+    );
+}
+
+#[test]
+fn nobody_but_the_daemon_records_a_fact() {
+    let facts = || {
+        [
+            Fact::SessionEnded {
+                end: SessionEnd::Crashed,
+            },
+            Fact::LeaseExpired,
+            Fact::TimerFired,
+        ]
+    };
+    // The Slayer too: a fact is found, not willed.
+    for actor in [
+        Actor::Slayer,
+        agent("uac@vega"),
+        agent("sentinel@vega/bead-2"),
+    ] {
+        for fact in facts() {
+            let mut w = approved();
+            let before = all_changes(&w.store);
+            assert_eq!(
+                refused(w.store.record_fact(&actor, &w.one, fact, t(2))),
+                Refusal::FactNotByDaemon {
+                    actor: actor.clone()
+                },
+                "by {actor}"
+            );
+            assert_eq!(all_changes(&w.store), before, "nothing is written");
+        }
+    }
+}
+
+#[test]
+fn a_fact_on_an_unknown_bead_is_not_found_for_the_daemon() {
+    let mut w = world();
+    let unknown: BeadId = parsed("no-such-bead");
+    assert_eq!(
+        w.store
+            .record_fact(&Actor::Daemon, &unknown, Fact::TimerFired, t(1)),
+        Err(BeadError::NotFound { id: unknown })
+    );
+}
+
 #[test]
 fn reading_goes_through_untouched() {
     let w = approved();
@@ -604,6 +680,10 @@ fn the_guard_is_one_function_over_an_intended_write() {
     assert_eq!(steering.check(&w.store, &Actor::Daemon, &close), Ok(()));
     let comment = Write::Comment { bead: &w.one };
     assert_eq!(steering.check(&w.store, &uac, &comment), Ok(()));
+    let fact = Write::RecordFact { bead: &w.one };
+    assert!(steering.check(&w.store, &uac, &fact).is_err());
+    assert!(steering.check(&w.store, &Actor::Slayer, &fact).is_err());
+    assert_eq!(steering.check(&w.store, &Actor::Daemon, &fact), Ok(()));
 }
 
 #[test]
@@ -648,6 +728,12 @@ fn a_refusal_says_what_stood_in_the_way() {
             Refusal::DependencyOutsideMission { bead, on },
             "vega-12 and vega-13 do not lie in the same approved Mission: \
              only the Slayer sets a dependency between them",
+        ),
+        (
+            Refusal::FactNotByDaemon {
+                actor: agent("uac@vega"),
+            },
+            "only the daemon records a fact from evidence; uac@vega may not",
         ),
     ];
     for (refusal, text) in texts {

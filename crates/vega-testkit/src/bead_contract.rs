@@ -13,7 +13,8 @@
 
 use vega_core::{
     Actor, Bead, BeadError, BeadFilter, BeadId, BeadKind, BeadState, BeadStore, BeadUpdate, Change,
-    ChangeKind, ChangeSeq, ClaimNumber, Comment, NewBead, Owner, SeatAddress, Timestamp, field,
+    ChangeKind, ChangeSeq, ClaimNumber, Comment, Fact, LandingResult, NewBead, Owner, Report,
+    SeatAddress, SessionEnd, Timestamp, Verdict, field,
 };
 
 /// Lists the cases once. From the list come `CASES` and the tests that
@@ -106,6 +107,11 @@ cases![
     ready_skips_an_owned_bead_even_when_its_lease_ran_out,
     ready_skips_a_closed_bead,
     ready_ignores_steering_assignment_and_children,
+    record_fact_records_one_change_by_the_actor_given,
+    every_fact_is_recorded_as_the_change_of_its_kind,
+    record_fact_leaves_the_bead_as_it_is,
+    the_same_fact_recorded_twice_is_two_changes,
+    a_fact_is_stored_from_any_actor,
     every_verb_refuses_an_unknown_id,
     every_writing_verb_records_its_changes_in_rising_order,
     changes_are_numbered_in_strictly_rising_order,
@@ -1683,6 +1689,132 @@ fn ready_ignores_steering_assignment_and_children(store: &mut dyn BeadStore) {
     assert_eq!(ready(store), [epic, held, assigned, plain]);
 }
 
+// facts
+
+const HEAD: &str = "0123456789abcdef0123456789abcdef01234567";
+const BASE: &str = "89abcdef0123456789abcdef0123456789abcdef";
+
+fn crashed() -> Fact {
+    Fact::SessionEnded {
+        end: SessionEnd::Crashed,
+    }
+}
+
+fn record_fact_records_one_change_by_the_actor_given(store: &mut dyn BeadStore) {
+    let id = task(store, "Task");
+    let before = cursor(store);
+
+    store
+        .record_fact(&Actor::Daemon, &id, crashed(), t(7))
+        .unwrap();
+
+    let changes = changes_after(store, before);
+    assert_eq!(changes.len(), 1, "{changes:?}");
+    assert_eq!(changes[0].bead, id);
+    assert_eq!(changes[0].actor, Actor::Daemon);
+    assert_eq!(changes[0].at, t(7));
+    assert_eq!(
+        changes[0].what,
+        ChangeKind::SessionEnded {
+            end: SessionEnd::Crashed
+        }
+    );
+    assert!(changes[0].seq > before, "numbered like any change");
+}
+
+fn every_fact_is_recorded_as_the_change_of_its_kind(store: &mut dyn BeadStore) {
+    let id = task(store, "Task");
+    let head = || HEAD.parse().expect("a commit id");
+    let base = || BASE.parse().expect("a commit id");
+    let done = || SessionEnd::Reported {
+        report: Report::Done { head: Some(head()) },
+    };
+    let landed = || LandingResult::Landed { commit: head() };
+    let facts = [
+        (
+            Fact::SessionEnded { end: done() },
+            ChangeKind::SessionEnded { end: done() },
+        ),
+        (
+            Fact::GateVerdict {
+                head: head(),
+                base: base(),
+                verdict: Verdict::Red,
+            },
+            ChangeKind::GateVerdict {
+                head: head(),
+                base: base(),
+                verdict: Verdict::Red,
+            },
+        ),
+        (
+            Fact::LandingResult { result: landed() },
+            ChangeKind::LandingResult { result: landed() },
+        ),
+        (Fact::LeaseExpired, ChangeKind::LeaseExpired),
+        (Fact::TimerFired, ChangeKind::TimerFired),
+    ];
+    for (fact, change) in facts {
+        let before = cursor(store);
+        store.record_fact(&Actor::Daemon, &id, fact, t(1)).unwrap();
+        assert_eq!(done_after(store, before), [change]);
+    }
+}
+
+/// A fact says what was found. What follows from it is not the store's to
+/// decide: the owner of an expired lease is still the owner.
+fn record_fact_leaves_the_bead_as_it_is(store: &mut dyn BeadStore) {
+    let id = task(store, "Task");
+    store
+        .claim(&agent(SENTINEL), &id, &seat(SENTINEL), LEASE, t(1))
+        .unwrap();
+    let before = store.show(&id).unwrap();
+
+    let daemon = Actor::Daemon;
+    store
+        .record_fact(&daemon, &id, Fact::LeaseExpired, t(900))
+        .unwrap();
+    store.record_fact(&daemon, &id, crashed(), t(901)).unwrap();
+    let landed = Fact::LandingResult {
+        result: LandingResult::Landed {
+            commit: HEAD.parse().expect("a commit id"),
+        },
+    };
+    store.record_fact(&daemon, &id, landed, t(902)).unwrap();
+
+    assert_eq!(store.show(&id).unwrap(), before);
+}
+
+fn the_same_fact_recorded_twice_is_two_changes(store: &mut dyn BeadStore) {
+    let id = task(store, "Task");
+    let before = cursor(store);
+    for second in [1, 2] {
+        store
+            .record_fact(&Actor::Daemon, &id, Fact::TimerFired, t(second))
+            .unwrap();
+    }
+    assert_eq!(
+        done_after(store, before),
+        [ChangeKind::TimerFired, ChangeKind::TimerFired]
+    );
+}
+
+/// The store holds no policy: who may record a fact is the write guard's to
+/// say.
+fn a_fact_is_stored_from_any_actor(store: &mut dyn BeadStore) {
+    let id = task(store, "Task");
+    let before = cursor(store);
+    let actors = [Actor::Slayer, agent(SENTINEL), Actor::Daemon];
+    for actor in &actors {
+        store
+            .record_fact(actor, &id, Fact::LeaseExpired, t(1))
+            .unwrap();
+    }
+    let changes = changes_after(store, before);
+    let by: Vec<&Actor> = changes.iter().map(|c| &c.actor).collect();
+    assert_eq!(by, actors.iter().collect::<Vec<_>>());
+}
+
 // unknown ids
 
 fn every_verb_refuses_an_unknown_id(store: &mut dyn BeadStore) {
@@ -1714,6 +1846,10 @@ fn every_verb_refuses_an_unknown_id(store: &mut dyn BeadStore) {
         ("release", store.release(&slayer, &id, number, t(1))),
         ("close", store.close(&slayer, &id, t(1))),
         ("reopen", store.reopen(&slayer, &id, t(1))),
+        (
+            "record_fact",
+            store.record_fact(&Actor::Daemon, &id, Fact::TimerFired, t(1)),
+        ),
     ];
     for (verb, result) in refused {
         assert_eq!(result, Err(not_found(&id)), "{verb}");

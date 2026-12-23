@@ -7,7 +7,8 @@ use thiserror::Error;
 
 use crate::steering::Refusal;
 use crate::{
-    Actor, BeadId, BeadKind, BeadState, Change, ChangeSeq, ClaimNumber, SeatAddress, Timestamp,
+    Actor, BeadId, BeadKind, BeadState, Change, ChangeSeq, ClaimNumber, Fact, SeatAddress,
+    Timestamp,
 };
 
 /// The names a `FieldSet` change gives the fields of a bead.
@@ -207,9 +208,8 @@ pub enum BeadError {
     #[error("bead {id} cannot depend on {on}: it would wait for itself")]
     DependencyCycle { id: BeadId, on: BeadId },
 
-    /// The write guard in front of the store refused the write: it would
-    /// have been steering by an actor that is not the Slayer. A store without
-    /// the guard never gives this.
+    /// The write guard in front of the store refused the write: the actor
+    /// may not make it. A store without the guard never gives this.
     #[error(transparent)]
     Refused(#[from] Refusal),
 
@@ -226,9 +226,9 @@ fn join(ids: &[BeadId]) -> String {
 
 /// The Bead facade: the work store as vega sees it.
 ///
-/// The store holds no policy. It does not know who may steer, who may close or
-/// who may claim for whom: it stores a `steer:` label from any actor, and it
-/// records whatever actor it is handed. The layers above decide what an actor
+/// The store holds no policy. It does not know who may steer, who may close,
+/// who may claim for whom or who may record a fact: it stores a `steer:` label
+/// from any actor, and it records whatever actor it is handed. The layers above decide what an actor
 /// may do before they call. What the store does guard is the shape of the
 /// work itself: one owner per bead, claim numbers that only rise, no
 /// dependency that waits for itself, no closing above open children.
@@ -367,6 +367,18 @@ pub trait BeadStore {
 
     /// Opens a closed bead again. It comes back without an owner.
     fn reopen(&mut self, actor: &Actor, id: &BeadId, at: Timestamp) -> Result<(), BeadError>;
+
+    /// Records a fact found from evidence on a bead: one change of the
+    /// fact's kind, by the actor given. The bead itself stays as it is: a
+    /// lease that expired still has its owner, a session that ended still
+    /// holds its claim. The same fact recorded twice is two changes.
+    fn record_fact(
+        &mut self,
+        actor: &Actor,
+        id: &BeadId,
+        fact: Fact,
+        at: Timestamp,
+    ) -> Result<(), BeadError>;
 
     /// The changes with a number greater than `cursor`, in order. Numbers
     /// start above zero, so `ChangeSeq(0)` gives every change there is.

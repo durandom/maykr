@@ -1,12 +1,13 @@
 //! The write guard: the one place that says what an actor may write to the
-//! work store. Agents never steer, and neither does the daemon.
+//! work store. Agents never steer, and neither does the daemon; a fact from
+//! evidence is the daemon's alone to record.
 
 use thiserror::Error;
 
 use super::{Go, STEER_GO, Steering, is_reserved_label, is_reserved_metadata};
 use crate::{
     Actor, Bead, BeadError, BeadFilter, BeadId, BeadStore, BeadUpdate, Change, ChangeSeq,
-    ClaimNumber, NewBead, SeatAddress, Timestamp, field,
+    ClaimNumber, Fact, NewBead, SeatAddress, Timestamp, field,
 };
 
 /// A write someone intends to make: one per writing verb of the Bead facade,
@@ -59,10 +60,14 @@ pub enum Write<'a> {
     Reopen {
         bead: &'a BeadId,
     },
+    RecordFact {
+        bead: &'a BeadId,
+    },
 }
 
-/// Why the guard refused a write. The write would have been steering, and
-/// the actor is not the Slayer.
+/// Why the guard refused a write: it would have been steering by an actor
+/// that is not the Slayer, or a fact from evidence by an actor that is not
+/// the daemon.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum Refusal {
     /// A label of the reserved namespace, put on or taken off.
@@ -97,6 +102,11 @@ pub enum Refusal {
          only the Slayer sets a dependency between them"
     )]
     DependencyOutsideMission { bead: BeadId, on: BeadId },
+
+    /// A fact from evidence, recorded by anyone but the daemon. A rule may
+    /// wake a role on a fact, so nobody else may claim to have found one.
+    #[error("only the daemon records a fact from evidence; {actor} may not")]
+    FactNotByDaemon { actor: Actor },
 }
 
 impl Steering {
@@ -106,7 +116,9 @@ impl Steering {
     /// error means the store could not be asked, or does not know a bead the
     /// write names; the write must not be made then either.
     ///
-    /// The Slayer passes everything. For everyone else:
+    /// A fact from evidence is recorded by the daemon and by nobody else, the
+    /// Slayer included. Everything else the Slayer may write. For everyone
+    /// else:
     /// - no label of the reserved namespace is put on or taken off, and no
     ///   metadata entry steering uses is written, the answer to a decision
     ///   included;
@@ -123,6 +135,14 @@ impl Steering {
         actor: &Actor,
         write: &Write<'_>,
     ) -> Result<(), BeadError> {
+        if let Write::RecordFact { .. } = write {
+            return match actor {
+                Actor::Daemon => Ok(()),
+                other => Err(BeadError::Refused(Refusal::FactNotByDaemon {
+                    actor: other.clone(),
+                })),
+            };
+        }
         if *actor == Actor::Slayer {
             return Ok(());
         }
@@ -166,7 +186,8 @@ impl Steering {
             | Write::Assign { .. }
             | Write::Claim { .. }
             | Write::Renew { .. }
-            | Write::Release { .. } => None,
+            | Write::Release { .. }
+            | Write::RecordFact { .. } => None,
         };
         match refusal {
             Some(refusal) => Err(BeadError::Refused(refusal)),
@@ -378,6 +399,17 @@ impl<S: BeadStore> BeadStore for Guarded<S> {
     fn reopen(&mut self, actor: &Actor, id: &BeadId, at: Timestamp) -> Result<(), BeadError> {
         self.check(actor, Write::Reopen { bead: id })?;
         self.store.reopen(actor, id, at)
+    }
+
+    fn record_fact(
+        &mut self,
+        actor: &Actor,
+        id: &BeadId,
+        fact: Fact,
+        at: Timestamp,
+    ) -> Result<(), BeadError> {
+        self.check(actor, Write::RecordFact { bead: id })?;
+        self.store.record_fact(actor, id, fact, at)
     }
 
     fn changes_since(&self, cursor: ChangeSeq) -> Result<Vec<Change>, BeadError> {

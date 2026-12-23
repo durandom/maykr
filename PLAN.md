@@ -118,9 +118,9 @@ No human types into a session in any of them.
       an assignment away. Labels and metadata are stored as given, unchecked.
       Decided: one error, "not available", stands for a store that cannot be asked. The fake
       never gives it.
-      Open: the facade has no verb for the facts the daemon records from evidence (session
-      ended, gate verdict, landing result, lease expired, timer fired). Step 6 decides where
-      they are written.
+      Closed in step 6: the facade had no verb for the facts the daemon records from evidence
+      (session ended, gate verdict, landing result, lease expired, timer fired). It is
+      `record_fact` now.
 - [x] 4. **Rule.** Parse, validate, match a change to reactions, bounds, explain. The default
       rule set.
       Exit: every rule of the default set has a firing and a non-firing test.
@@ -296,6 +296,19 @@ No human types into a session in any of them.
       reconcile), Post and Inbox, all against fakes.
       Exit: scenarios 1, 3, 4, 5a and 5b pass as tests, 5b at every point between match and
       receipt; two agents thanking each other are stopped by the hop bound.
+      Split in two; the step stays unticked until both halves are done.
+      6a: three repairs to steps 3 and 5 (a verb for facts, dependencies before the go, a
+      hold that is never stale), the Mux and Ledger facades with fakes and contract suites,
+      and the engine with the summon pump (`pump`, `brief`, `tick`, the cap).
+      6b, not done: the session lifecycle, Post and Inbox, the hold flow, gate and landing,
+      the Clock facts, and the scenario tests of the exit.
+      Decided: the verb for a fact is `BeadStore::record_fact(actor, bead, fact, at)`. A
+      `Fact` is one of the five kinds of change the daemon records from evidence, so no other
+      change can be written through it. It records one change and leaves the bead as it is:
+      an expired lease keeps its owner. The same fact twice is two changes.
+      Decided: the write guard lets only the daemon record a fact. The Slayer is refused too
+      ("only the daemon records a fact from evidence"): a fact is found, not willed, and a
+      rule may wake a role on it.
 - [ ] 7. **API and CLI.** Transport, session tokens, proof of the Slayer's identity, the
       `vega` verbs for agents and for the Slayer, AXI output.
       Exit: every write in step 6's scenarios can be made through the CLI; no token is never

@@ -118,6 +118,47 @@ pub enum ChangeKind {
     TimerFired,
 }
 
+/// A fact the daemon records from evidence: what it learned from a mux, a
+/// gate, a forge or its clock, not what somebody did to the bead. These are
+/// the last five kinds of change, and the only ones `record_fact` writes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Fact {
+    SessionEnded {
+        end: SessionEnd,
+    },
+    /// The gate's verdict for a head on a base.
+    GateVerdict {
+        head: CommitId,
+        base: CommitId,
+        verdict: Verdict,
+    },
+    LandingResult {
+        result: LandingResult,
+    },
+    LeaseExpired,
+    TimerFired,
+}
+
+impl From<Fact> for ChangeKind {
+    fn from(fact: Fact) -> Self {
+        match fact {
+            Fact::SessionEnded { end } => Self::SessionEnded { end },
+            Fact::GateVerdict {
+                head,
+                base,
+                verdict,
+            } => Self::GateVerdict {
+                head,
+                base,
+                verdict,
+            },
+            Fact::LandingResult { result } => Self::LandingResult { result },
+            Fact::LeaseExpired => Self::LeaseExpired,
+            Fact::TimerFired => Self::TimerFired,
+        }
+    }
+}
+
 text_enum!(
     /// A kind of change without what it carries: the word a Rule names the
     /// change by. It is the `type` of the kind's JSON form.

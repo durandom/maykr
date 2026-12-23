@@ -2,7 +2,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use vega_core::{
     Actor, Bead, BeadError, BeadFilter, BeadId, BeadState, BeadStore, BeadUpdate, Change,
-    ChangeKind, ChangeSeq, ClaimNumber, Comment, NewBead, Owner, SeatAddress, Timestamp, field,
+    ChangeKind, ChangeSeq, ClaimNumber, Comment, Fact, NewBead, Owner, SeatAddress, Timestamp,
+    field,
 };
 
 /// A work store in memory. It passes the contract in `bead_contract` and holds
@@ -416,6 +417,18 @@ impl BeadStore for FakeBeadStore {
             self.beads[index].state = BeadState::Open;
             self.record(id, actor, at, ChangeKind::Reopened);
         }
+        Ok(())
+    }
+
+    fn record_fact(
+        &mut self,
+        actor: &Actor,
+        id: &BeadId,
+        fact: Fact,
+        at: Timestamp,
+    ) -> Result<(), BeadError> {
+        self.index(id)?;
+        self.record(id, actor, at, fact.into());
         Ok(())
     }
 
