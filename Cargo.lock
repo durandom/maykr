@@ -203,6 +203,8 @@ dependencies = [
  "vega-core",
  "vega-daemon",
  "vega-engine",
+ "vega-git-lab",
+ "vega-shims",
  "vega-testkit",
 ]
 
@@ -278,6 +280,13 @@ dependencies = [
  "thiserror",
  "vega-core",
  "vega-testkit",
+]
+
+[[package]]
+name = "vega-shims"
+version = "0.0.0"
+dependencies = [
+ "vega-git-lab",
 ]
 
 [[package]]

@@ -22,4 +22,8 @@ vega-daemon = { path = "../vega-daemon" }
 
 [dev-dependencies]
 vega-engine = { path = "../vega-engine" }
+# The binary as the credential helper of a real `git`, in the environment
+# of a Session.
+vega-git-lab = { path = "../adapters/git-lab" }
+vega-shims = { path = "../adapters/shims" }
 vega-testkit = { path = "../vega-testkit" }

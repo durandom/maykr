@@ -5,6 +5,7 @@ members = [
     "crates/adapters/gate-local",
     "crates/adapters/git-lab",
     "crates/adapters/mux-rex",
+    "crates/adapters/shims",
     "crates/vega-api",
     "crates/vega-cli",
     "crates/vega-core",
