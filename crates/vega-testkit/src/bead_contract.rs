@@ -270,7 +270,10 @@ fn list_filters_by_parent(store: &mut dyn BeadStore) {
     };
     // Only the beads directly below, not their children.
     assert_eq!(listed(store, below(&epic)), [task_1.clone(), task_2]);
-    assert_eq!(listed(store, below(&task_1)), [below_task.clone()]);
+    assert_eq!(
+        listed(store, below(&task_1)),
+        std::slice::from_ref(&below_task)
+    );
     assert_eq!(listed(store, below(&other)), [elsewhere]);
     assert_eq!(listed(store, below(&below_task)), []);
     // A parent nobody knows has no children; that is not an error.
