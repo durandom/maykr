@@ -604,6 +604,101 @@ No human types into a session in any of them.
       the Slayer.
 - [ ] 8. **Mux.** Contract tests, fake, then the `rex` adapter, local and on a second host.
       Exit: start by id twice gives one session; list, state, send and stop work on both.
+      Done, on one host: the adapter (`vega-mux-rex`, `crates/adapters/mux-rex`) passes the Mux
+      contract on rex 1.0.1 servers that are private to the test process.
+      Not done: the run on a second host. It is written and was never run. With
+      `VEGA_TEST_REX_SSH=builder@triton sh scripts/check.sh` the contract runs in both orders,
+      this host first and the other host first (`tests/two_hosts.rs`); without the variable
+      every case says it was not run. The step stays unticked until that run is green.
+      Decided: the facade says how a session ended. `SessionState::Ended` carries an `Ending`:
+      exited by itself, with the exit code when it left one, or stopped from outside. A stop
+      after the end leaves it as it was. The engine does not read it yet.
+      Decided: the contract gives every verb ten seconds to say that an Arena cannot be
+      reached (`UNREACHABLE_WITHIN`).
+      Decided: `MuxError::Failed` is new: the Arena was reached and the mux could not do what
+      it was asked, or the call was cut off and nobody knows how far it got. A server that
+      takes no more sessions, an id that does not fit and an answer that cannot be read are
+      not "cannot be reached". `state` answers unknown for it.
+      Decided: `mux_contract!` takes a second argument, `unless <expression>`: a reason not to
+      run. It serves a machine without rex and the two-host run.
+      Decided: a session of vega's is one rex session on the server of its Arena, with one
+      window and one terminal. The adapter keeps no state of its own. All it knows is in
+      labels, so a restarted daemon finds its sessions by asking the server.
+      Decided: the label of the session is `<namespace>/<summon id> <bead>`; the namespace is
+      `vega` unless the mux is given another. A launch spec that is not the summon's own is
+      written out behind it (`<role> <seat> <brief>`). rex takes 128 characters; a label that
+      would be longer fails the start before anything is done. The window's label is the seat.
+      Decided: the adapter lists, stops and replaces only sessions whose label lies in its
+      namespace. A label in the namespace that it did not write fails `list` (unknown stops:
+      it may be a session of vega's that someone relabelled); `state` of one id still answers.
+      Decided: start looks for a session that runs under the id, and only when there is none
+      removes what an earlier one left and creates the session, in one run of one script on
+      one connection. rex's idempotency key is not used: it would also swallow the start that
+      follows an ended session.
+      Decided: how a session ended is read from rex alone. The terminal is made to stay when
+      its program is over, and then holds the exit code: exited. `stop` closes the terminal
+      and leaves the empty session: stopped. The next start under the id clears either away.
+      rex gives -1 for a program that a signal ended: no code.
+      Decided: the program is started directly, not through a shell and not under `login`:
+      on macOS `login` swallows the exit code. A program is over when its terminal says how it
+      exited, not when its process cannot be seen.
+      Decided: the label of the terminal is the namespace and the instance id of the server
+      that started it. A rex server that is started again restores its sessions with a shell
+      where each program ran, and without the exit codes; read plainly, every such session
+      would run for ever. A terminal of an earlier instance is a session that ended without a
+      code. A terminal that a person opened in the session does not count.
+      Decided: send pastes the text and then enters it with a carriage return: two requests
+      on one connection. When the second fails the text sits there typed, and the error says
+      so.
+      Decided: the launch spec reaches the program as the variables `VEGA_ROLE`, `VEGA_SEAT`,
+      `VEGA_BEAD` and `VEGA_BRIEF`. A mux has one command for all its sessions, given when it
+      is made.
+      Decided: an Arena is one rex server: the daemon's own, a socket on the daemon's host, or
+      `ssh://[user@]host[:port]`, which rex reaches with the daemon's own ssh. The server is
+      named on the command line of every call. Every `REX_` variable is taken out of the
+      environment, so a daemon that was started inside a rex terminal acts on no other server
+      than the one it names. A server that does not run is never started (`--autostart=false`,
+      `REX_AUTOSTART=0`): it cannot be reached, and that is the answer.
+      Decided: every verb is one run of `rex do` with one Lua script (`src/mux.lua`): one
+      process and one connection, also over ssh. rex waits 4 seconds for a server
+      (`--timeout`); a call that does not come back is killed after 9 seconds and has failed.
+      Decided: exit status 4 of rex is "the server could not be reached", as its documentation
+      says. Every other failure is `Failed`.
+      Decided: the adapter's tests against rex run in the normal check, on servers that are
+      private to the test process: own socket, state directory, home and empty config in a new
+      temporary directory, named by address in every call, ended with the test process
+      however that ends. The rex server of the account that runs the check is never asked.
+      `VEGA_TEST_REX=skip` leaves these tests out; without rex and without the variable they
+      fail and name it. The CI workflow sets it: its runner has no rex.
+      Open: nothing was run against a second host. Not known: whether rex gives exit status 4
+      for a refused ssh login or a host that does not answer, whether `--timeout` bounds the
+      ssh connection, and whether `--autostart=false` holds over ssh. rex's documentation says
+      it starts the account's server on the other host unless `REX_AUTOSTART=0` is set there.
+      So the two-host run may start a rex server for `builder` on triton if none runs.
+      Open: an ended session stays on the server until the next start under its id. Nothing
+      else clears it, the facade has no verb to forget a session, and rex refuses new sessions
+      at 64 unless it is started with another `--max-sessions`.
+      Open: two starts for one id at the same moment, from two daemons, can give two sessions.
+      One daemon is the rule. `state` and `list` then show one of them, the running one.
+      Open: stop hangs the program up (closing a terminal sends SIGHUP). A program that
+      ignores it runs on where the mux no longer sees it. Not tested.
+      Open: after a restart rex resumes by itself a program it trusts, and it ships a rule for
+      the harness. Such a program runs while the mux says its session ended; the next start
+      under the id removes it. Step 11 decides whether the Arenas' servers run with
+      `--restore=false`.
+      Open: one command per mux and no working directory. Step 9 needs a command per role,
+      step 10 a worktree per seat. The names of the four variables live in the adapter; they
+      belong where the harness can read them too.
+      Open: send does not look whether the session waits for input. A text for a harness that
+      is busy, or for a terminal a person types in, is entered all the same. Step 9 (deliver
+      at a turn boundary) decides.
+      Open: `list` asks three things per session. Many sessions on a slow connection inside
+      the 9 seconds is not tested.
+      Open: CI never runs the adapter against rex. rex exists for Linux; installing it in the
+      workflow would close this.
+      Open: `watch` and `set mode` stand in the manifest's Mux contract and not in the facade,
+      since step 6. With this adapter a person watches by attaching a rex client to the
+      session, which is found by its label.
 - [ ] 9. **Harness and roles.** The `claude` adapter: start with a brief, resume, deliver at
       a turn boundary, hooks before each tool call and at session end. Role files `pm`, `uac`,
       `sentinel`.
