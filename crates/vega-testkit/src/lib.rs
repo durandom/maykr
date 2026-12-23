@@ -9,8 +9,10 @@ mod fake_ledger;
 mod fake_mux;
 pub mod ledger_contract;
 pub mod mux_contract;
+mod shared_bead_store;
 
 pub use crash::{Crash, Crashed};
 pub use fake_bead_store::FakeBeadStore;
 pub use fake_ledger::FakeLedger;
 pub use fake_mux::{FakeMux, FakeMuxBench};
+pub use shared_bead_store::SharedBeadStore;
