@@ -240,6 +240,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "vega-forge-git"
+version = "0.0.0"
+dependencies = [
+ "thiserror",
+ "vega-core",
+ "vega-git-lab",
+ "vega-testkit",
+]
+
+[[package]]
+name = "vega-git-lab"
+version = "0.0.0"
+dependencies = [
+ "vega-core",
+]
+
+[[package]]
 name = "vega-mux-rex"
 version = "0.0.0"
 dependencies = [

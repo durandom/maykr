@@ -1,0 +1,17 @@
+[package]
+name = "vega-forge-git"
+description = "The Forge and Worktrees facades on plain git: an Arena's clone, a worktree per seat, and the landing on the remote's main line."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+thiserror = "2"
+vega-core = { path = "../../vega-core" }
+
+[dev-dependencies]
+# Throwaway repositories with a bare remote, clean of the host.
+vega-git-lab = { path = "../git-lab" }
+# The contracts of the Forge and Worktrees facades, which the fakes pass too.
+vega-testkit = { path = "../../vega-testkit" }
