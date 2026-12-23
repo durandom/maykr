@@ -69,6 +69,8 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
             ticked.not_saved = Some(error);
             return Ok(ticked);
         }
+        // Before anything is started: a session that ended takes a place.
+        self.tidy();
         let open = state
             .intents
             .iter()
