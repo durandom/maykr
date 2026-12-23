@@ -6,7 +6,9 @@
 //! here and holds whatever a rule file says. See `MANIFEST.md`.
 
 mod file;
+mod matcher;
 mod validate;
 
 pub use file::{BeadPattern, Bound, Precondition, Rule, RuleSet, SeatScope, Target, Trigger};
+pub use matcher::{Explanation, MatchContext, Outcome, RuleOutcome, WhyNot};
 pub use validate::{RuleError, RuleProblem};
