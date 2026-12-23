@@ -301,13 +301,16 @@ fn a_receipt_that_cannot_be_saved_is_fetched_again_without_a_second_claim() {
 }
 
 #[test]
-fn a_brief_fetched_before_the_engine_knows_it_started_the_session_is_good() {
+fn a_brief_fetched_before_the_ledger_knows_of_the_start_is_good() {
     let w = world();
-    let id = w.assign(&w.one);
-    // The session is up and the ledger does not know: the mark was not saved.
-    w.ledger.fail_on_save(2);
-    w.engine().pump(t(1)).unwrap();
-    assert_eq!(w.intent(&id).fired_at, None);
+    let id = started(&w);
+    // The ledger falls back behind the start, as after a restore from an
+    // older copy; the session is up all the same.
+    let mut state = w.ledger.state();
+    let intent = state.intents.get_mut(&id).unwrap();
+    intent.fired_at = None;
+    intent.starts = 0;
+    w.ledger.set(state);
 
     let brief = w.engine().brief(&id, &session("s-1"), t(2)).unwrap();
 

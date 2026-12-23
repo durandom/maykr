@@ -43,8 +43,9 @@ pub struct Intent {
     /// Why the seat is woken: the reason of the rule. It goes into the brief.
     pub reason: String,
     pub intended_at: Timestamp,
-    /// How often a session was started for it, as far as the ledger was
-    /// told: a start the daemon died right after is not counted.
+    /// How often a session was started for it. A start is counted before
+    /// it is made, so a daemon that died in between has counted one that
+    /// did not happen: the number is never too low.
     pub starts: u32,
     /// When it was last carried out: a session started under its id, or the
     /// running session of its seat pointed to it. `None`: nothing was done

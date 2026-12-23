@@ -219,21 +219,62 @@ fn an_intent_saved_but_never_started_is_started_by_the_tick() {
 }
 
 #[test]
-fn a_session_started_but_not_marked_is_found_not_started_again() {
+fn a_start_is_counted_before_it_is_made() {
+    let w = world();
+    let id = w.assign(&w.one);
+    // The daemon dies right after it saved the count, before the start.
+    w.crash.after(2);
+    assert!(Crash::catch(|| w.engine().pump(t(1))).is_err());
+    assert_eq!(w.mux.started(), []);
+    assert_eq!(w.intent(&id).starts, 1);
+    assert_eq!(w.intent(&id).fired_at, Some(t(1)));
+
+    // The Arena has no session for the seat, for certain: the tick starts
+    // one, and counts again. The count is one too high, never too low.
+    let ticked = w.engine().tick(t(2)).unwrap();
+
+    assert_eq!(ticked.summons, [(id.clone(), Step::Started)]);
+    assert_eq!(w.mux.started(), [(triton(), id.clone())]);
+    assert_eq!(w.intent(&id).starts, 2);
+}
+
+#[test]
+fn a_session_started_right_before_a_crash_is_found_and_was_counted() {
     let w = world();
     let id = w.assign(&w.one);
     // The daemon dies right after the start.
-    w.crash.after(2);
+    w.crash.after(3);
     assert!(Crash::catch(|| w.engine().pump(t(1))).is_err());
     assert_eq!(w.mux.started().len(), 1);
-    assert_eq!(w.intent(&id).fired_at, None);
 
     let ticked = w.engine().tick(t(2)).unwrap();
 
     assert_eq!(ticked.summons, [(id.clone(), Step::Running)]);
     assert_eq!(w.mux.started(), [(triton(), id.clone())]);
-    assert_eq!(w.intent(&id).fired_at, Some(t(2)));
-    assert_eq!(w.intent(&id).starts, 0, "this engine started nothing");
+    assert_eq!(w.intent(&id).starts, 1, "the start is in the count");
+}
+
+#[test]
+fn no_crash_makes_a_session_start_more_often_than_allowed() {
+    // The daemon dies after every single side effect of every tick, the
+    // session is gone each time, and still the summon gets at most
+    // `max_starts` sessions.
+    let w = world();
+    let id = w.assign(&w.one);
+    for round in 0..40 {
+        let second = 2 + round;
+        w.mux.forget(&triton(), &id);
+        w.crash.after(1 + round % 3);
+        let _ = Crash::catch(|| {
+            let mut engine = w.engine();
+            engine.pump(t(second)).unwrap();
+            engine.tick(t(second)).unwrap();
+        });
+        w.crash.disarm();
+    }
+    assert_eq!(w.config.max_starts, 3);
+    assert!(w.mux.started().len() <= 3, "{:?}", w.mux.started());
+    assert_eq!(w.intent(&id).starts, 3);
 }
 
 #[test]
@@ -363,18 +404,18 @@ fn a_tick_that_cannot_save_stops_and_the_next_one_goes_on() {
 
     let ticked = w.engine().tick(t(2)).unwrap();
 
-    // The first was started again; the ledger does not know, and the tick
-    // did not go on to the second.
+    // The count of the first could not be saved, so nothing was started,
+    // and the tick did not go on to the second.
     assert!(ticked.not_saved.is_some());
     assert_eq!(ticked.summons, []);
-    assert_eq!(w.mux.running(), [(triton(), first.clone())]);
+    assert_eq!(w.mux.running(), []);
     assert_eq!(w.intent(&first).starts, 1);
 
     let ticked = w.engine().tick(t(3)).unwrap();
     assert_eq!(
         ticked.summons,
         [
-            (first.clone(), Step::Running),
+            (first.clone(), Step::Started),
             (second.clone(), Step::Started)
         ]
     );

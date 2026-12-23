@@ -435,7 +435,7 @@ fn a_summon_no_session_can_be_started_for_is_reported_and_not_kept() {
 }
 
 #[test]
-fn a_summon_saved_but_not_marked_is_reported_and_stands() {
+fn a_summon_whose_start_cannot_be_counted_is_reported_and_stands() {
     let w = world();
     let first = w.assign(&w.one);
     let second = w.assign(&w.two);
@@ -444,14 +444,21 @@ fn a_summon_saved_but_not_marked_is_reported_and_stands() {
 
     let pumped = w.engine().pump(t(1)).unwrap();
 
-    // The engine stopped at the failed save: one session, and both intents
-    // are in the ledger for the next tick.
+    // The engine stopped at the failed save: a start that is not counted
+    // is not made. Both intents are in the ledger for the next tick.
     assert!(pumped.not_saved.is_some());
     assert_eq!(pumped.summons, []);
     assert_eq!(pumped.cursor, w.last_change());
-    assert_eq!(w.mux.started(), [(triton(), first.clone())]);
+    assert_eq!(w.mux.started(), []);
     assert_eq!(w.intent(&first).fired_at, None);
     assert_eq!(w.intent(&second).fired_at, None);
+
+    let ticked = w.engine().tick(t(2)).unwrap();
+    assert_eq!(
+        ticked.summons,
+        [(first.clone(), Step::Started), (second, Step::Started)]
+    );
+    assert_eq!(w.intent(&first).starts, 1);
 }
 
 #[test]

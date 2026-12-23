@@ -203,95 +203,108 @@ impl<S: BeadStore, M: Mux, L: Ledger> Engine<S, M, L> {
         })
     }
 
-    /// Carries out one intent and saves what became of it. An error means:
-    /// what was done stands, the ledger does not know it yet.
+    /// Carries out one intent and saves what became of it: delivers to the
+    /// running session of the seat or starts one, unless a hold, the cap or
+    /// something unknown stands in the way.
+    ///
+    /// A start is counted and saved before it is made. A daemon that dies in
+    /// between has counted a start that did not happen, so the bound on
+    /// starts may give one start fewer, never one more. An error means the
+    /// ledger could not be written: nothing was started then, and a pointer
+    /// that was sent stands without the ledger knowing it.
     pub(crate) fn fire(
         &mut self,
         state: &mut LedgerState,
         id: &SummonId,
         now: Timestamp,
     ) -> Result<Step, LedgerError> {
-        let Some(intent) = state.intents.get_mut(id) else {
+        let Some(intent) = state.intents.get(id) else {
             return Ok(Step::Unknown {
                 reason: format!("the ledger holds no intent {id}"),
             });
         };
-        let before = intent.clone();
-        let step = self.carry_out(id, intent, now);
-        if *intent != before {
-            self.ledger.save(state)?;
-        }
-        Ok(step)
-    }
-
-    /// Delivers to the running session of the seat or starts one, unless a
-    /// hold, the cap or something unknown stands in the way.
-    fn carry_out(&mut self, id: &SummonId, intent: &mut Intent, now: Timestamp) -> Step {
         let seat = id.seat();
         // Hold always wins: no start, and no pointer that makes a session
         // go on.
         match hold(&self.store, &intent.bead, seat) {
             Ok(None) => {}
-            Ok(Some(by)) => return Step::Pending(Pending::Held { by }),
-            Err(error) => return unknown(error),
+            Ok(Some(by)) => return Ok(Step::Pending(Pending::Held { by })),
+            Err(error) => return Ok(unknown(error)),
         }
         let (arena, running) = match self.session_of(seat) {
             Ok(found) => found,
-            Err(reason) => return Step::Unknown { reason },
-        };
-        let fired = |intent: &mut Intent| {
-            intent.fired_at = Some(now);
-            intent.stalled = None;
+            Err(reason) => return Ok(Step::Unknown { reason }),
         };
 
         if let Some(session) = running {
-            if session.id == *id {
-                // Started before a crash: the session is the one intended.
-                fired(intent);
-                return Step::Running;
+            if session.id != *id
+                && let Err(error) = self.mux.send(&arena, &session.id, &pointer(id))
+            {
+                return Ok(unknown(error));
             }
-            return match self.mux.send(&arena, &session.id, &pointer(id)) {
-                Ok(()) => {
-                    fired(intent);
-                    Step::Delivered { to: session.id }
-                }
-                Err(error) => unknown(error),
-            };
+            // Its own session runs, started before a crash, or the session
+            // of the seat was pointed to it.
+            self.mark(state, id, |intent| {
+                intent.fired_at = Some(now);
+                intent.stalled = None;
+            })?;
+            return Ok(if session.id == *id {
+                Step::Running
+            } else {
+                Step::Delivered { to: session.id }
+            });
         }
 
-        if intent.starts >= self.config.max_starts {
-            let spent = Stall::StartsSpent;
-            if intent.stalled.as_ref().map(|stalled| stalled.why) != Some(spent) {
-                intent.stalled = Some(Stalled {
-                    why: spent,
-                    since: now,
-                });
-            }
-            return Step::Pending(Pending::StartsSpent {
-                starts: intent.starts,
-            });
+        let starts = intent.starts;
+        if starts >= self.config.max_starts {
+            self.mark(state, id, |intent| {
+                let spent = Stall::StartsSpent;
+                if intent.stalled.as_ref().map(|stalled| stalled.why) != Some(spent) {
+                    intent.stalled = Some(Stalled {
+                        why: spent,
+                        since: now,
+                    });
+                }
+            })?;
+            return Ok(Step::Pending(Pending::StartsSpent { starts }));
         }
         let cap = self.config.cap;
         match self.running() {
             Ok(running) if running >= cap => {
-                return Step::Pending(Pending::AtCap { running, cap });
+                return Ok(Step::Pending(Pending::AtCap { running, cap }));
             }
             Ok(_) => {}
-            Err(reason) => return Step::Unknown { reason },
+            Err(reason) => return Ok(Step::Unknown { reason }),
         }
         let spec = LaunchSpec::for_summon(id, &intent.bead);
-        match self.mux.start(&arena, id, &spec) {
-            Ok(Started::New) => {
-                intent.starts += 1;
-                fired(intent);
-                Step::Started
-            }
-            Ok(Started::AlreadyExists) => {
-                fired(intent);
-                Step::Running
-            }
+        self.mark(state, id, |intent| {
+            intent.starts += 1;
+            intent.fired_at = Some(now);
+            intent.stalled = None;
+        })?;
+        Ok(match self.mux.start(&arena, id, &spec) {
+            Ok(Started::New) => Step::Started,
+            Ok(Started::AlreadyExists) => Step::Running,
             Err(error) => unknown(error),
+        })
+    }
+
+    /// Changes one intent and saves the ledger if that changed anything.
+    fn mark(
+        &mut self,
+        state: &mut LedgerState,
+        id: &SummonId,
+        change: impl FnOnce(&mut Intent),
+    ) -> Result<(), LedgerError> {
+        let Some(intent) = state.intents.get_mut(id) else {
+            return Ok(());
+        };
+        let before = intent.clone();
+        change(intent);
+        if *intent != before {
+            self.ledger.save(state)?;
         }
+        Ok(())
     }
 
     pub(crate) fn role(&self, seat: &SeatAddress) -> Option<&RoleConfig> {

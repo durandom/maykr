@@ -191,8 +191,10 @@ fn one_session_one_owner_and_the_wake_arrived(ran: &Ran, id: &SummonId, what: &s
     assert_eq!(state.intents.len(), 1, "{what}");
     let intent = w.intent(id);
     assert_eq!(intent.receipt.map(|r| r.session), Some(session()), "{what}");
-    // A start the daemon died right after is not in the count.
-    assert!(intent.starts <= 1, "{what}");
+    // A start is counted before it is made: the count is never too low,
+    // and one too high for each time the daemon died between the two.
+    let most = 1 + u32::try_from(ran.crashes).unwrap();
+    assert!((1..=most).contains(&intent.starts), "{what}");
 
     // Every change is dealt with, and the rule was counted once.
     assert_eq!(state.cursor, w.last_change(), "{what}");
@@ -206,7 +208,7 @@ fn without_a_crash_the_scenario_has_the_side_effects_the_loops_go_through() {
         let ran = run(w, &id, &id, way, &[]);
 
         assert_eq!(ran.crashes, 0);
-        // The save of cursor and intent, the start, the save of the mark,
+        // The save of cursor and intent, the save of the count, the start,
         // the claim, the save of the receipt, the save of the cursor past
         // the claim. If this number falls, the loops below got shorter.
         assert_eq!(ran.effects, 6, "{way:?}");
