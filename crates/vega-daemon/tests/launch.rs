@@ -368,3 +368,36 @@ fn the_system_gives_a_number_for_a_start_and_not_the_same_twice() {
     );
     assert_ne!(one, two);
 }
+
+#[test]
+fn what_the_mux_tells_of_a_session_reaches_the_daemon_through_the_launcher() {
+    let scratch = Scratch::new("launch-view");
+    let (mut launching, mux) = launching(&scratch);
+    let id = id();
+    launching.start(&triton(), &id, &spec(&id)).unwrap();
+    mux.report(&triton(), &id, vega_core::ProgramStatus::Idle);
+
+    // The view is the mux's own, not the "unknown" of a mux that tells nothing.
+    let view = launching.view(&triton(), &id);
+    assert_eq!(view, mux.view(&triton(), &id));
+    assert_ne!(view, vega_core::SessionView::unknown(SessionState::Running));
+    assert_eq!(launching.screen(&triton(), &id), mux.screen(&triton(), &id));
+    assert!(launching.follow(&triton()).is_ok());
+    assert_eq!(
+        launching.report_command(vega_core::ProgramStatus::Idle),
+        mux.report_command(vega_core::ProgramStatus::Idle)
+    );
+
+    // A typing that depends on the screen goes through as it is.
+    let seen = view.seen.expect("the fake saw the screen");
+    assert_eq!(
+        launching.send_if_unchanged(&triton(), &id, "You have mail. Run: vega inbox", &seen),
+        Ok(vega_core::Sent::Typed)
+    );
+    assert_eq!(mux.sent(&triton(), &id), ["You have mail. Run: vega inbox"]);
+
+    // An ended session is forgotten in the mux, not only in the launcher.
+    mux.end(&triton(), &id);
+    launching.forget(&triton(), &id).unwrap();
+    assert_eq!(mux.state(&triton(), &id), SessionState::Absent);
+}

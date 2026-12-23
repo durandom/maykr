@@ -23,8 +23,8 @@ use std::path::{Component, Path, PathBuf};
 use vega_core::harness::{Ask, Conversation, Plan};
 use vega_core::harness_config::Host;
 use vega_core::{
-    ArenaName, Harness, HarnessConfig, LaunchSpec, Mux, MuxError, RoleName, Session, SessionState,
-    Started, SummonId,
+    ArenaName, Following, Harness, HarnessConfig, LaunchSpec, Mux, MuxError, ProgramStatus,
+    RoleName, Screen, Seen, Sent, Session, SessionState, SessionView, Started, SummonId,
 };
 
 use crate::files::RoleSetup;
@@ -255,5 +255,37 @@ impl<M: Mux, H: Harness + HarnessConfig> Mux for Launching<M, H> {
 
     fn stop(&mut self, arena: &ArenaName, id: &SummonId) -> Result<(), MuxError> {
         self.inner.stop(arena, id)
+    }
+
+    // What the mux tells of a session, and what it does to one that runs,
+    // goes straight through: the launcher only stands before a start.
+    fn view(&self, arena: &ArenaName, id: &SummonId) -> SessionView {
+        self.inner.view(arena, id)
+    }
+
+    fn screen(&self, arena: &ArenaName, id: &SummonId) -> Result<Screen, MuxError> {
+        self.inner.screen(arena, id)
+    }
+
+    fn send_if_unchanged(
+        &mut self,
+        arena: &ArenaName,
+        id: &SummonId,
+        text: &str,
+        seen: &Seen,
+    ) -> Result<Sent, MuxError> {
+        self.inner.send_if_unchanged(arena, id, text, seen)
+    }
+
+    fn forget(&mut self, arena: &ArenaName, id: &SummonId) -> Result<(), MuxError> {
+        self.inner.forget(arena, id)
+    }
+
+    fn report_command(&self, status: ProgramStatus) -> Option<String> {
+        self.inner.report_command(status)
+    }
+
+    fn follow(&self, arena: &ArenaName) -> Result<Box<dyn Following>, MuxError> {
+        self.inner.follow(arena)
     }
 }
