@@ -249,6 +249,22 @@ fn a_hold_applied_to_an_owned_bead_stops_its_session() {
 }
 
 #[test]
+fn only_the_slayer_applies_a_hold() {
+    // Only the Slayer steers. The label from any other actor is not a hold,
+    // and no agent stops another seat's session by writing it.
+    let set = rule_set("coordinator = \"uac\"\n");
+    let task = owned(bead(BeadKind::Task), "sentinel@vega/vega-12");
+    for actor in [
+        Actor::Daemon,
+        agent("uac@vega"),
+        agent("sentinel@vega/vega-12"),
+    ] {
+        let label = change(actor, label_added(STEER_HOLD));
+        assert_eq!(set.match_change(&label, &task, &context()), [], "{label:?}");
+    }
+}
+
+#[test]
 fn only_an_applied_hold_stops_a_session() {
     let set = rule_set("coordinator = \"uac\"\n");
     let task = owned(bead(BeadKind::Task), "sentinel@vega/vega-12");

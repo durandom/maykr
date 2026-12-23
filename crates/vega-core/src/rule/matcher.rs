@@ -166,8 +166,9 @@ impl RuleSet {
         debug_assert_eq!(change.bead, bead.id, "the bead must be the changed one");
         let mut core = Vec::new();
         // Hold always wins, and it stops running work. No rule is asked.
-        let hold_applied =
-            matches!(&change.what, ChangeKind::LabelAdded { label } if label == STEER_HOLD);
+        // Only the Slayer steers: the label from any other actor is no hold.
+        let hold_applied = change.actor == Actor::Slayer
+            && matches!(&change.what, ChangeKind::LabelAdded { label } if label == STEER_HOLD);
         if hold_applied && bead.owner.is_some() {
             core.push(Reaction::StopSession {
                 bead: bead.id.clone(),
