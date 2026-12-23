@@ -5,6 +5,7 @@
 mod brief;
 mod config;
 mod crash;
+mod lifecycle;
 mod limits;
 mod pump;
 mod tick;
@@ -16,8 +17,8 @@ use std::time::Duration;
 use vega_core::rule::{RuleSet, SeatScope};
 use vega_core::steering::{Action, Guarded, Steering};
 use vega_core::{
-    Actor, ArenaName, BeadId, BeadKind, BeadStore, ChangeSeq, Intent, LedgerState, NewBead,
-    ParseError, SeatAddress, SummonId, Timestamp,
+    Actor, ArenaName, BeadId, BeadKind, BeadStore, ChangeKind, ChangeSeq, Intent, LedgerState,
+    NewBead, Owner, ParseError, SeatAddress, SummonId, Timestamp,
 };
 use vega_engine::{Config, Engine, RoleConfig};
 use vega_testkit::{Crash, FakeLedger, FakeMux, SharedBeadStore};
@@ -64,8 +65,9 @@ fn summon(seq: ChangeSeq, rule: &str, seat: &SeatAddress) -> SummonId {
 /// The receipt deadline of the test configuration, in seconds.
 const DEADLINE: u64 = 60;
 
-/// The lease of the test configuration, in seconds.
-const LEASE: u64 = 600;
+/// The lease of the test configuration, in seconds. The daemon renews it
+/// when less than half is left.
+const LEASE: u64 = 3600;
 
 /// Three roles on two Arenas: planner and coordinator on ganymede, one seat
 /// each for the Project; Sentinels on triton, one seat per bead, claiming.
@@ -196,6 +198,56 @@ impl World {
         let epic = self.add(BeadKind::Epic, title, None);
         self.steer(Action::Go, &epic);
         summon(self.last_change(), "r3", &uac())
+    }
+
+    /// The Slayer assigns a bead; its Sentinel is started at second 1 and
+    /// fetches its brief as `session` at second 2. Gives the summon the
+    /// session runs under.
+    fn at_work(&self, bead: &BeadId, session: &str) -> SummonId {
+        let id = self.assign(bead);
+        let mut engine = self.engine();
+        engine.pump(t(1)).expect("pump");
+        engine.brief(&id, &parsed(session), t(2)).expect("brief");
+        id
+    }
+
+    /// Creates the tracker bead of the Project.
+    fn tracker(&self) -> BeadId {
+        self.add(BeadKind::Tracker, "vega", None)
+    }
+
+    /// The owner of a bead, if it has one.
+    fn owner(&self, bead: &BeadId) -> Option<Owner> {
+        self.store.show(bead).expect("show").owner
+    }
+
+    /// Every change to a bead that is not a creation, with its actor.
+    fn changes_to(&self, bead: &BeadId) -> Vec<(Actor, ChangeKind)> {
+        let changes = self.store.changes_since(ChangeSeq(0)).expect("changes");
+        let on_bead = changes.into_iter().filter(|change| change.bead == *bead);
+        on_bead.map(|change| (change.actor, change.what)).collect()
+    }
+
+    /// The facts the daemon recorded on a bead, oldest first.
+    fn facts(&self, bead: &BeadId) -> Vec<ChangeKind> {
+        let fact = |what: &ChangeKind| {
+            matches!(
+                what,
+                ChangeKind::SessionEnded { .. }
+                    | ChangeKind::GateVerdict { .. }
+                    | ChangeKind::LandingResult { .. }
+                    | ChangeKind::LeaseExpired
+                    | ChangeKind::TimerFired
+            )
+        };
+        let changes = self.changes_to(bead).into_iter();
+        let facts = changes.filter(|(actor, what)| *actor == Actor::Daemon && fact(what));
+        facts.map(|(_, what)| what).collect()
+    }
+
+    /// The bead of the change that led to a summon the ledger holds.
+    fn intent_bead(&self, id: &SummonId) -> BeadId {
+        self.intent(id).bead
     }
 
     /// The intent the ledger holds under an id.

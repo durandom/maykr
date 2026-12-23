@@ -3,12 +3,12 @@
 
 use thiserror::Error;
 use vega_core::{
-    Actor, BeadError, BeadId, BeadStore, ClaimNumber, Ledger, LedgerError, Mux, Receipt, Refused,
-    SeatAddress, SessionId, SummonId, Timestamp,
+    Actor, BeadError, BeadId, BeadStore, BeadUpdate, ClaimNumber, Ledger, LedgerError, Mux,
+    Receipt, Refused, SeatAddress, SessionEnd, SessionId, SummonId, Timestamp,
 };
 
-use crate::Engine;
 use crate::engine::later;
+use crate::{Engine, WAITING_ON};
 
 /// What a session needs to begin.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -70,7 +70,12 @@ impl<S: BeadStore, M: Mux, L: Ledger> Engine<S, M, L> {
     /// moved on. A bead with another owner refuses the brief for good.
     /// Under a hold there is no brief and no claim; the summon is kept and
     /// has its brief once the hold is cleared. Fetching twice is harmless:
-    /// the same brief, the same claim, the first receipt.
+    /// the same brief, the same claim, the same receipt.
+    ///
+    /// The seat has a session again, so an owner that waited no longer
+    /// does. And when the ledger still holds the receipt of another session
+    /// for the seat, that session is gone without a report: a crash, put
+    /// down in the same save as the receipt.
     pub fn brief(
         &mut self,
         id: &SummonId,
@@ -78,7 +83,7 @@ impl<S: BeadStore, M: Mux, L: Ledger> Engine<S, M, L> {
         now: Timestamp,
     ) -> Result<Brief, BriefError> {
         let mut state = self.ledger.load()?;
-        let Some(intent) = state.intents.get_mut(id) else {
+        let Some(intent) = state.intents.get(id) else {
             return Err(BriefError::UnknownSummon { id: id.clone() });
         };
         let seat = id.seat();
@@ -99,40 +104,58 @@ impl<S: BeadStore, M: Mux, L: Ledger> Engine<S, M, L> {
         if let Some(by) = hold(&self.store, &intent.bead, seat)? {
             return Err(BriefError::Held { by });
         }
-
-        let claim = match claimed {
-            None => None,
-            Some(bead) => match claim(
-                &mut self.store,
-                seat,
-                bead,
-                session,
-                later(now, self.config.lease),
-                now,
-            )? {
-                Ok(number) => Some(number),
-                Err(refused) => {
-                    let error = refusal(&refused, bead);
-                    intent.refused = Some(refused);
-                    self.ledger.save(&state)?;
-                    return Err(error);
-                }
-            },
-        };
-
-        let brief = Brief {
+        let mut brief = Brief {
             summon: id.clone(),
             seat: seat.clone(),
             bead: intent.bead.clone(),
             reason: intent.reason.clone(),
-            claim,
+            claim: None,
         };
-        if intent.receipt.is_none() {
+        let mine = |receipt: &Receipt| receipt.session == *session;
+        let received = intent.receipt.as_ref().is_some_and(mine);
+
+        if let Some(bead) = claimed {
+            let lease_until = later(now, self.config.lease);
+            match claim(&mut self.store, seat, bead, session, lease_until, now)? {
+                Ok(number) => brief.claim = Some(number),
+                Err(refused) => {
+                    let error = refusal(&refused, bead);
+                    if let Some(intent) = state.intents.get_mut(id) {
+                        intent.refused = Some(refused);
+                    }
+                    self.ledger.save(&state)?;
+                    return Err(error);
+                }
+            }
+        }
+
+        // Another session filled the seat and never reported: with a new
+        // session in the seat it is certainly gone. That was a crash. A
+        // summon it had received and this session fetches now goes on with
+        // this one.
+        let stale = state.intents.iter().any(|(held, intent)| {
+            held.seat() == seat && intent.receipt.as_ref().is_some_and(|r| !mine(r))
+        });
+        if !received && let Some(intent) = state.intents.get_mut(id) {
             intent.receipt = Some(Receipt {
                 session: session.clone(),
                 at: now,
             });
+        }
+        if stale {
+            let home = self.home(seat)?;
+            self.end_session(
+                &mut state,
+                seat,
+                Some(session),
+                SessionEnd::Crashed,
+                home,
+                now,
+            );
+        }
+        if stale || !received {
             self.ledger.save(&state)?;
+            let _ = self.settle(&mut state);
         }
         Ok(brief)
     }
@@ -168,12 +191,18 @@ fn claim(
         session: Some(session.clone()),
     };
     let refused = |owner: SeatAddress| Ok(Err(Refused::OwnedByOther { owner }));
-    match store.show(bead)?.owner {
+    let held = store.show(bead)?;
+    match held.owner {
         // The assignment hangs on the bead: a new session of the owning
-        // seat inherits the claim.
+        // seat inherits the claim. It has a session again, so it no longer
+        // waits.
         Some(owner) if owner.seat == *seat => {
             if owner.lease_until < lease_until {
                 store.renew(&actor, bead, owner.claim, lease_until, now)?;
+            }
+            if held.metadata.contains_key(WAITING_ON) {
+                let update = BeadUpdate::new().remove_metadata(WAITING_ON);
+                store.update(&actor, bead, update, now)?;
             }
             Ok(Ok(owner.claim))
         }

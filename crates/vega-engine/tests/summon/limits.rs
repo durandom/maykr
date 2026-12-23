@@ -217,14 +217,16 @@ fn a_seat_in_an_arena_that_cannot_be_reached_is_counted_once() {
 #[test]
 fn a_pending_summon_does_not_start_under_a_hold_that_came_meanwhile() {
     let w = capped(1);
-    let first = w.assign(&w.one);
+    let first = w.go_on_a_new_epic("One more Mission");
     let second = w.assign(&w.two);
     w.engine().pump(t(1)).unwrap();
     w.engine().brief(&first, &session(), t(2)).unwrap();
     // The Slayer holds the Mission while the second summon waits for a place.
     w.steer(Action::Hold, &w.mission);
     w.engine().pump(t(3)).unwrap();
-    w.mux.end(&triton(), &first);
+    let done = vega_core::Report::Done { head: None };
+    w.engine().report(&session(), done, t(3)).unwrap();
+    w.mux.end(&ganymede(), &first);
 
     let ticked = w.engine().tick(t(4)).unwrap();
 

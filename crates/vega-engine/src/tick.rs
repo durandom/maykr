@@ -2,7 +2,8 @@
 //! the mux what became of it.
 
 use vega_core::{
-    BeadStore, Ledger, LedgerError, LedgerState, Mux, Stall, Stalled, SummonId, Timestamp,
+    BeadId, BeadStore, Ledger, LedgerError, LedgerState, Mux, SeatAddress, Stall, Stalled,
+    SummonId, Timestamp,
 };
 
 use crate::engine::later;
@@ -17,14 +18,26 @@ pub struct Ticked {
     /// The notice-worthy states found by this tick and recorded in the
     /// ledger. Each is listed once, by the tick that found it.
     pub stalled: Vec<(SummonId, Stall)>,
+    /// The seats whose session ended without a report, as this tick found:
+    /// a crash. The fact is recorded on the bead.
+    pub crashed: Vec<SeatAddress>,
+    /// The beads whose lease this tick found run out.
+    pub expired: Vec<BeadId>,
     /// A save failed and the tick stopped there. What it had done by then
     /// stands; the next tick finds it and takes up the rest.
     pub not_saved: Option<LedgerError>,
 }
 
 impl<S: BeadStore, M: Mux, L: Ledger> Engine<S, M, L> {
-    /// Reconciles the ledger with what the mux says, for every intent that
-    /// has neither a receipt nor a refusal.
+    /// Looks after what the daemon has in hand, then reconciles the ledger
+    /// with what the mux says, for every intent that has neither a receipt
+    /// nor a refusal.
+    ///
+    /// First the facts that are put down are recorded. Then every seat with
+    /// a session in work is asked about: a session that is gone without a
+    /// report has crashed, and the fact goes on its bead. Then the leases:
+    /// renewed while the session of the owner runs, recorded as run out
+    /// when they are.
     ///
     /// An intent nothing was done about yet, after a crash or because the
     /// cap, a hold or an unknown stood in the way, is carried out now if it
@@ -36,16 +49,22 @@ impl<S: BeadStore, M: Mux, L: Ledger> Engine<S, M, L> {
     /// answer says why.
     pub fn tick(&mut self, now: Timestamp) -> Result<Ticked, EngineError> {
         let mut state = self.ledger.load()?;
+        let mut ticked = Ticked {
+            summons: Vec::new(),
+            stalled: Vec::new(),
+            crashed: Vec::new(),
+            expired: Vec::new(),
+            not_saved: None,
+        };
+        if let Err(error) = self.upkeep(&mut state, now, &mut ticked) {
+            ticked.not_saved = Some(error);
+            return Ok(ticked);
+        }
         let open = state
             .intents
             .iter()
             .filter(|(_, intent)| !intent.is_settled());
         let open: Vec<SummonId> = open.map(|(id, _)| id.clone()).collect();
-        let mut ticked = Ticked {
-            summons: Vec::new(),
-            stalled: Vec::new(),
-            not_saved: None,
-        };
         let stall = |state: &LedgerState, id: &SummonId| {
             let stalled = state.intents.get(id).and_then(|i| i.stalled.as_ref());
             stalled.map(|stalled| stalled.why)
@@ -67,6 +86,20 @@ impl<S: BeadStore, M: Mux, L: Ledger> Engine<S, M, L> {
             ticked.summons.push((id, step));
         }
         Ok(ticked)
+    }
+
+    /// What the daemon looks after besides the open summons: the facts it
+    /// has put down, the sessions in work and the leases.
+    fn upkeep(
+        &mut self,
+        state: &mut LedgerState,
+        now: Timestamp,
+        ticked: &mut Ticked,
+    ) -> Result<(), LedgerError> {
+        self.settle(state)?;
+        self.sessions(state, now, ticked)?;
+        self.leases(state, now, ticked)?;
+        self.settle(state)
     }
 
     fn reconcile(

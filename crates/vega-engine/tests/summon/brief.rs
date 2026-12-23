@@ -110,12 +110,12 @@ fn fetching_the_brief_twice_is_harmless() {
     assert_eq!(claims(&w).len(), 1, "one claim, one owner");
     assert_eq!(w.ledger.saved(), saved, "the receipt is written once");
 
-    // Later, and by another run of the same seat: the same brief, the same
-    // claim, the first receipt.
+    // Later, and by another run of the same seat: the same brief and the
+    // same claim. The receipt goes to the session that holds the seat now.
     let third = w.engine().brief(&id, &session("s-2"), t(50)).unwrap();
     assert_eq!(third, first);
     assert_eq!(claims(&w).len(), 1);
-    assert_eq!(w.intent(&id).receipt.unwrap().session, session("s-1"));
+    assert_eq!(w.intent(&id).receipt.unwrap().session, session("s-2"));
     // The seat is still at work, so its lease is moved on.
     let owner = w.store.show(&w.one).unwrap().owner.unwrap();
     assert_eq!(owner.lease_until, t(50 + LEASE));

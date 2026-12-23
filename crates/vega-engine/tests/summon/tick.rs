@@ -285,12 +285,17 @@ fn a_settled_summon_is_left_alone() {
     let saved = w.ledger.saved();
 
     assert_eq!(w.engine().tick(t(3)).unwrap().summons, []);
-    // The session did its work and ended. The summon was received: nothing
-    // starts again for it.
-    w.mux.end(&triton(), &id);
-    assert_eq!(w.engine().tick(t(1000)).unwrap().summons, []);
-    assert_eq!(w.mux.started().len(), 1);
     assert_eq!(w.ledger.saved(), saved);
+    // The session did its work, reported and ended. The summon is
+    // finished: nothing starts again for it.
+    let done = vega_core::Report::Done { head: None };
+    w.engine().report(&session(), done, t(4)).unwrap();
+    w.mux.end(&triton(), &id);
+    let ticked = w.engine().tick(t(1000)).unwrap();
+    assert_eq!(ticked.summons, []);
+    assert_eq!(ticked.crashed, []);
+    assert_eq!(w.mux.started().len(), 1);
+    assert!(w.ledger.state().intents.is_empty());
 }
 
 #[test]

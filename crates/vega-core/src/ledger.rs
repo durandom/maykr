@@ -8,7 +8,9 @@ use std::collections::BTreeMap;
 
 use thiserror::Error;
 
-use crate::{BeadId, ChangeSeq, Reaction, RuleId, SeatAddress, SessionId, SummonId, Timestamp};
+use crate::{
+    BeadId, ChangeSeq, Fact, Reaction, RuleId, SeatAddress, SessionId, SummonId, Timestamp,
+};
 
 /// Everything the ledger holds. It is read and saved as a whole.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -25,6 +27,13 @@ pub struct LedgerState {
     /// the order of their changes. Like the intents they are saved with the
     /// cursor, so a daemon that dies after the save still has them.
     pub reactions: Vec<ReactionIntent>,
+    /// The facts the daemon found and has not yet recorded on their bead,
+    /// oldest first. A fact is put here in the same save as what it follows
+    /// from, so it is neither lost nor found twice.
+    pub facts: Vec<FactIntent>,
+    /// The leases the daemon has recorded as run out: per bead, the end of
+    /// the lease the fact was recorded for. A lease is recorded once.
+    pub expired: BTreeMap<BeadId, Timestamp>,
 }
 
 impl Default for LedgerState {
@@ -35,8 +44,23 @@ impl Default for LedgerState {
             intents: BTreeMap::new(),
             attempts: BTreeMap::new(),
             reactions: Vec::new(),
+            facts: Vec::new(),
+            expired: BTreeMap::new(),
         }
     }
+}
+
+/// A fact the daemon found from evidence and intends to record on a bead.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FactIntent {
+    pub bead: BeadId,
+    pub fact: Fact,
+    /// When it was found: the time the change is stamped with.
+    pub at: Timestamp,
+    /// The cursor when it was found. The change that records the fact has a
+    /// higher number, so whoever goes on after a crash looks for it there
+    /// before recording it again.
+    pub after: ChangeSeq,
 }
 
 /// A reaction that is not a summon, as the daemon intends it: run the gate,

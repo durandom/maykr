@@ -12,8 +12,8 @@
 //! was saved to.
 
 use vega_core::{
-    BeadId, ChangeSeq, InboxKind, Intent, Ledger, LedgerState, Reaction, ReactionIntent, Receipt,
-    Refused, RuleId, Stall, Stalled, SummonId, Timestamp,
+    BeadId, ChangeSeq, Fact, FactIntent, InboxKind, Intent, Ledger, LedgerState, Reaction,
+    ReactionIntent, Receipt, Refused, RuleId, SessionEnd, Stall, Stalled, SummonId, Timestamp,
 };
 
 /// Lists the cases once; see `bead_contract`.
@@ -115,6 +115,15 @@ fn some_state() -> LedgerState {
         "A lease ran out.",
         t(4),
     ));
+    state.facts.push(FactIntent {
+        bead: bead("vega-12"),
+        fact: Fact::SessionEnded {
+            end: SessionEnd::Crashed,
+        },
+        at: t(5),
+        after: ChangeSeq(42),
+    });
+    state.expired.insert(bead("vega-1"), t(600));
     state
 }
 

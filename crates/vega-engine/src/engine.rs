@@ -9,7 +9,7 @@ use vega_core::steering::Guarded;
 use vega_core::{
     Actor, ArenaName, Bead, BeadError, BeadState, BeadStore, Change, ChangeKind, ChangeSeq, Intent,
     LaunchSpec, Ledger, LedgerError, LedgerState, Mux, Reaction, ReactionIntent, SeatAddress,
-    Session, Stall, Stalled, Started, SummonId, Timestamp,
+    Session, SessionId, Stall, Stalled, Started, SummonId, Timestamp,
 };
 
 use crate::brief::hold;
@@ -33,6 +33,10 @@ pub enum EngineError {
     Store(#[from] BeadError),
     #[error(transparent)]
     Ledger(#[from] LedgerError),
+    /// The ledger knows no receipt of this session: it fetched no brief, or
+    /// its work has ended already.
+    #[error("no session {session} is in work")]
+    NoSession { session: SessionId },
 }
 
 /// What a pump did.
