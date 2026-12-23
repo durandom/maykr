@@ -68,8 +68,9 @@ impl<S: BeadStore, M: Mux, L: Ledger> Engine<S, M, L> {
     /// When the role claims its bead, the claim is made here, for the seat:
     /// a seat that owns the bead already keeps its claim and gets its lease
     /// moved on. A bead with another owner refuses the brief for good.
-    /// Fetching twice is harmless: the same brief, the same claim, the
-    /// first receipt.
+    /// Under a hold there is no brief and no claim; the summon is kept and
+    /// has its brief once the hold is cleared. Fetching twice is harmless:
+    /// the same brief, the same claim, the first receipt.
     pub fn brief(
         &mut self,
         id: &SummonId,

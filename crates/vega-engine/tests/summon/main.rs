@@ -3,6 +3,7 @@
 //! engine killed after every side effect.
 
 mod brief;
+mod config;
 mod crash;
 mod limits;
 mod pump;

@@ -295,11 +295,13 @@ No human types into a session in any of them.
       Exit: scenarios 1, 3, 4, 5a and 5b pass as tests, 5b at every point between match and
       receipt; two agents thanking each other are stopped by the hop bound.
       Split in two; the step stays unticked until both halves are done.
-      6a: three repairs to steps 3 and 5 (a verb for facts, dependencies before the go, a
-      hold that is never stale), the Mux and Ledger facades with fakes and contract suites,
-      and the engine with the summon pump (`pump`, `brief`, `tick`, the cap).
-      6b, not done: the session lifecycle, Post and Inbox, the hold flow, gate and landing,
-      the Clock facts, and the scenario tests of the exit.
+      Done, first half (6a): three repairs to steps 3 and 5 (a verb for facts, dependencies
+      before the go, a hold that is never stale), the Mux and Ledger facades with fakes and
+      contract suites, and the engine with the summon pump (`pump`, `brief`, `tick`, the
+      cap). Its tests kill the engine after every side effect between a change and the
+      receipt: one session, one owner, no lost wake.
+      Not done, second half (6b): the session lifecycle, Post and Inbox, the hold flow, gate
+      and landing, the Clock facts, and the scenario tests of the exit.
       Decided: the verb for a fact is `BeadStore::record_fact(actor, bead, fact, at)`. A
       `Fact` is one of the five kinds of change the daemon records from evidence, so no other
       change can be written through it. It records one change and leaves the bead as it is:
@@ -318,6 +320,91 @@ No human types into a session in any of them.
       was made), the Slayer and a bead that exists; it takes effect on whatever lies below
       the bead at that moment. Applied again it writes nothing. Go, clear go and clear hold
       keep the check.
+      Decided: the Mux facade (`vega_core::Mux`) knows a session by the id of the Summon it
+      was started for, not by a `SessionId`: that is the id the manifest starts it under.
+      The `SessionId` is what a session calls itself when it fetches its brief. Every verb
+      names the Arena.
+      Decided: `Mux::state` answers running, ended, absent or unknown, and unknown (the Arena
+      cannot be reached) is an answer, not an error. `start` under an id that runs does
+      nothing and says "already exists"; under an id whose session has ended it starts a new
+      one. `list` gives running and ended sessions with their launch spec. `send` to a
+      session that does not run is refused; `stop` is safe to repeat.
+      Decided: the launch spec is role, seat, bead and the brief pointer, which is the id of
+      the summon. The mux hands it on unread.
+      Decided: the Mux contract (`vega_testkit::mux_contract!`, 13 cases) runs on a bench
+      (`MuxBench`) that names two Arenas that can be reached and one that cannot, and can
+      make a session end: a mux only observes these.
+      Decided: the Ledger facade (`vega_core::Ledger`) has two verbs, `load` and `save`, over
+      one value: the cursor, the intents by summon id, and the attempts per bead and rule.
+      A save replaces the whole value in one atomic step, so cursor and intents cannot be
+      saved apart. No finer verb exists; step 6b adds fields, not verbs.
+      Decided: an intent holds the bead of its change, the reason, when it was intended,
+      how often a session was started for it, when it was last carried out, the receipt
+      (first session and time), a refusal for good, and a notice-worthy state reported once.
+      Decided: the fakes for Mux and Ledger are handles: a clone shares what it holds, so a
+      test keeps one and the fakes outlive the engine. `SharedBeadStore` is the same for the
+      fake work store and passes the Bead contract. `FakeLedger::fail_on_save(n)` fails one
+      save. `Crash` counts the side effects of the fakes and kills the caller, by a panic
+      that `Crash::catch` takes back, right after the n-th.
+      Decided: the engine is the crate `vega-engine`, generic over the three facades. It
+      keeps nothing in memory between two calls: every entry point loads the ledger, so a
+      new engine over the same store, mux and ledger is a restarted daemon.
+      Decided: `pump` judges a change by the bead and by go, hold and readiness as they are
+      when it reads the change, not as they were when the change was made. A hold that came
+      later stops an earlier wake.
+      Decided: a rule that gave its reaction or what follows its bound has used one attempt
+      on the bead of the change; `pump` counts it in the ledger, in the same save as the
+      cursor. Nothing resets a count yet.
+      Decided: once cursor and intents are saved, `pump` and `tick` no longer fail. A later
+      save that fails stops them and is reported (`not_saved`); what was done stands and
+      the next tick finds it.
+      Decided: a summon for a seat no session can be started for (another Project, a role
+      that is not configured, a seat address that does not fit the role's scope, a bead that
+      does not exist) is returned as undeliverable and not kept.
+      Decided: "the seat has a running session" is asked of the mux: a running session in
+      the role's Arena whose launch spec names the seat. Then the summon is sent as a
+      pointer text naming its id, counts as carried out and needs no free place under the
+      cap. A pointer may arrive twice after a crash; a brief fetched twice is harmless.
+      Decided: `tick` asks the mux about the seat, not about the id, so a summon that went
+      out as a pointer is started as a session when the session it was sent to is gone. A
+      session that ended without a receipt counts like one that is certainly absent: the
+      summon is started again under the same id.
+      Decided: a session is started at most `max_starts` times for one summon (3 in the
+      tests). After that the intent stays, and "starts spent" is reported once.
+      Decided: a receipt that is overdue is recorded on the intent in the ledger and
+      reported by the tick that found it, once. No fact is written to the bead yet.
+      Decided: the cap counts the running sessions of the Project over the Arenas of all its
+      roles, as the mux lists them. When one of these Arenas cannot be reached the count is
+      unknown and nothing new is started in the Project; a pointer is still sent.
+      Decided: hold is asked again before a summon is carried out and when the brief is
+      fetched, for the bead of the change and the bead of the seat. A held summon is kept,
+      not settled: after the hold is cleared the tick starts it.
+      Decided: a role claims the bead of its seat address, so only a role with a seat per
+      bead can claim; the configuration is refused otherwise. The claim is made at the
+      brief, for the seat, with the session's seat as actor. A seat that owns the bead keeps
+      its claim number and gets its lease moved on. Another owner refuses the brief for
+      good, also when the lease ran out: nobody takes over without the Slayer. A closed
+      bead refuses it too.
+      Decided: the receipt keeps the first session that fetched the brief. A brief is
+      given for an intent the ledger does not yet know as started.
+      Decided: besides what the task lists, the configuration has the length of a lease
+      (one for all roles) and `max_starts`.
+      Open: the reactions that are not summons are returned by `pump` and not kept. A daemon
+      that dies after the save loses them, since the cursor is past their change. Step 6b
+      must put them in the ledger in the same save.
+      Open: nothing records that a session ended, so a seat whose session ended after its
+      receipt is not woken by anything, and R7 never fires. Nothing writes a fact, an
+      Inbox notice or a Post for "overdue", "starts spent" or "undeliverable".
+      Open: an Arena that cannot be reached stops every new start in the Project, because
+      the cap cannot be counted. With session records in the ledger, 6b can count without
+      asking.
+      Open: intents are never removed from the ledger and nothing cancels one. A summon
+      whose bead was closed or whose rule no longer applies is still started by the tick.
+      Open: a wake that the matcher drops under a hold (an assignment, a comment) is not
+      kept: clearing the hold does not bring it back. Only a summon that was already
+      intended survives a hold.
+      Open: the planner and the coordinating role claim nothing, though Scenario 1 has both
+      claim the bead they work on.
 - [ ] 7. **API and CLI.** Transport, session tokens, proof of the Slayer's identity, the
       `vega` verbs for agents and for the Slayer, AXI output.
       Exit: every write in step 6's scenarios can be made through the CLI; no token is never
