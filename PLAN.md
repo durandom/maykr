@@ -809,6 +809,13 @@ No human types into a session in any of them.
       a main checkout.
       Exit: a red gate goes back to the owner at most three times; a landing conflict does
       not land.
+- [ ] 10b. **Tools.** One facade for every tool an adapter drives (work store tool, mux tool,
+      harness): which version is there, install or upgrade, check with the adapter's contract
+      tests. On macOS and Linux, in the daemon's home or the Arena user's home, never through a
+      package manager. Where the daemon cannot install (an app bundle), it checks and reports.
+      A work store upgrade is preceded by a backup. No upgrade while a Session runs.
+      Exit: a fake tool with a failing contract is not taken into use; a real upgrade of the
+      work store tool in a temp home keeps the old version and a restorable backup.
 - [ ] 11. **First install.** Daemon on ganymede, triton as second Arena, the central work
       store, vega 2.0 as the first Project.
       Exit: scenarios 1 and 10 run live. From here the build tracks itself in beads.
@@ -824,11 +831,16 @@ Project, spend metering, Arena fail-over, role memory, Keycard as a block.
 Needed by step 11 unless noted. All are the Slayer's to grant or do.
 
 - [x] A remote for this repository (needed from step 1 for CI).
-- [ ] One account for the daemon on the central Dolt server that may create databases; the
-      daemon creates each Project's database itself. Asked of orrery 2026-12-23 (prepare only).
-- [ ] `claude` installed, with a login, for the Arena user on triton. No database password
-      there.
-- [ ] Outbound HTTPS to the forge for the Arena user on triton.
+- [x] No database server and no account: the work store is embedded in the daemon's home
+      (Slayer, 2026-12-23, after a test of the work store tool; orrery told).
+- [ ] A backup target on a second host for the work store.
+- [ ] ssh from the daemon's user on ganymede to the Arena user on triton (the mux tool reaches
+      other hosts over ssh), and one tailnet port from triton to the daemon. Note: the mux tool
+      starts a server for the Arena user on triton on first contact; that needs the Slayer's yes.
+- [ ] A harness login for the Arena user on triton (the Slayer's grant; triton is key-poor).
+      The daemon installs the harness itself. Outbound HTTPS from triton is confirmed (orrery,
+      2026-12-23).
+- [ ] The Slayer's grant for short-lived forge tokens in sessions on triton.
 - [ ] The GitHub App installed on this repository; its key available to the daemon on ganymede.
 - [ ] A ruleset on the main branch that refuses pushes by the App.
 - [ ] vega 1.0 stopped on ganymede and triton before 2.0 is installed there.
