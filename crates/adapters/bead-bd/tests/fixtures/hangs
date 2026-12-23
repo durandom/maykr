@@ -1,0 +1,3 @@
+#!/bin/sh
+# Stands in for a tool that never answers.
+exec /bin/sleep 30

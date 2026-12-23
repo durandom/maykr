@@ -71,11 +71,13 @@ No human types into a session in any of them.
       Decided: a label is reserved when it starts with `steer:` in any case, leading
       whitespace ignored, so a near-miss spelling cannot slip past the test.
       Decided: one `ParseError` for all text forms; `serde_json` is a dev-dependency only.
-- [ ] 3. **Bead.** Contract tests, fake, then the `bd` adapter.
+- [x] 3. **Bead.** Contract tests, fake, then the `bd` adapter.
       Exit: both pass the same contract tests, including claim numbers and numbered changes.
       Done, first half: the facade (`vega_core::BeadStore`), the fake
       (`vega_testkit::FakeBeadStore`) and the contract suite (67 cases); the fake passes it.
-      Not done, second half: the real adapter. The step stays unticked until it passes too.
+      Done, second half: the real adapter (`vega-bead-bd`, `crates/adapters/bead-bd`) on `bd`
+      1.4.2 with its embedded engine passes the same suite (72 cases by now), one store
+      directory per case.
       Decided: the real adapter follows after step 6, because steps 4 to 6 need only the fake.
       Decided: facades are synchronous traits. They are object-safe, name no IO type and
       return typed errors. Writing verbs take `&mut self`, the time and the actor.
@@ -121,6 +123,94 @@ No human types into a session in any of them.
       Closed in step 6: the facade had no verb for the facts the daemon records from evidence
       (session ended, gate verdict, landing result, lease expired, timer fired). It is
       `record_fact` now.
+      Decided: `bead_store_contract!` takes a second argument, `unless <expression>`: a reason
+      not to run, as the Mux suite has it. The adapter's tests need `VEGA_TEST_BD`: the
+      absolute path of a `bd` 1.4.2 binary, or `skip`. Without it they fail and name it. CI
+      downloads the release binary, checks its sha256 and runs them.
+      Decided: the adapter is handed three absolute paths and refuses to work without them:
+      the binary, a home for the tool, the store directory. It never looks for any of them.
+      The tool's environment is built from nothing: that home, a temp directory in it, the
+      store, the actor, metrics off, journal on and never pruned; no `PATH`. Its working
+      directory is the tool's home.
+      Decided: provisioning is two functions of the adapter. `BdStore::create` makes the store
+      of a Project (prefix = project key) and can be repeated; it refuses the store of another
+      Project. `BdStore::open` opens one, and creates and migrates nothing. Step 7's
+      `Projects::add` had no real implementation when this was written; it is to call `create`
+      with `<state>/projects/<p>/beads`. `bd` writes a lock file beside that directory.
+      Decided: the adapter accepts `bd` 1.4.2 and no other version. It asks the binary before
+      anything else, on every create, open and restore. There is no migrate function yet: a
+      newer `bd` means a new adapter release that names it.
+      Decided: the adapter keeps nothing on disk. Beads and changes are read from the tool's
+      journal, from its first record at open, and held in memory. Every verb answers from
+      that; a verb reads the new records first when the adapter has written since, and
+      `changes_since` always does. A writing verb is one call of the tool, so one transaction.
+      What a daemon wrote and never read is found at the next open: nothing is lost in a
+      crash, and a write whose answer never came is not made twice.
+      Decided: a change number is the journal's record number times 1000 plus the place of the
+      change within the record. Numbers rise and have gaps. One update that changes 1000 or
+      more fields is refused.
+      Decided: the facade's actor, its time and a comment's addressee ride in the tool's actor
+      field (`at=<ms> by=<actor> [session=<id>] [to=<seat>]`), which holds 255 bytes; a longer
+      one is refused before the write. A journal record whose actor is not of that shape was
+      not written by vega: reading stops there and names the record ("not available"), and no
+      verb writes on top of it. The tool's own derived records, which carry no actor, are
+      skipped.
+      Decided: owner, claim number and end of the lease, a counter of claims and the fact
+      recorded last are kept in the issue's metadata under `vega`; the bead's own metadata
+      under `data`. So renewals and facts are journal records like any other. The tool's own
+      claim and its lease are not used: nothing would expire it. The tool's status follows the
+      facade's state (in progress exactly while owned).
+      Decided: the claim number rises per bead and survives release, close, reopen, backup and
+      restore. Whether a lease ran out is judged from the time the caller hands in.
+      Decided: `ready`, the close rule and the cycle rule are computed by the adapter from
+      what it read, so they are the facade's rules and cost no call. A test holds `ready` and
+      a bead against the tool's own answers. Dependencies are the tool's `blocks` edges, the
+      parent is the tool's parent.
+      Decided: `close` and `assign` force the tool: it would refuse to close a bead that waits
+      for an open one, and to hand on a bead that another seat has in progress.
+      Decided: the adapter says what the tool stored, never what it was asked to store. The
+      tool cuts blanks off a new title in an update and the line ends off the end of a
+      comment. What it would not keep at all is refused as "not available" before the write:
+      an empty title, an empty comment, a label that is empty or begins or ends with a blank.
+      Decided: a bead waiting for a bead above it is refused as a cycle (by the close rule it
+      waits for itself). A bead waiting for a bead below it is refused by the tool; the
+      adapter says "not available" with the reason.
+      Decided: backup and restore are `BdStore::backup(dir)` and `BdStore::restore(tool, dir,
+      project, backup)`. A restore goes only into a place where nothing is, sets the store's
+      settings again (the backup does not hold them) and leaves nothing behind when it
+      fails. A test compares beads, changes and the journal's head.
+      Decided: at open the adapter checks two things the journal cannot tell: the engine holds
+      one database, and the store holds as many beads as the journal tells of.
+      Manifest change needed: "`bd` does ready, claim and dependencies natively" holds for
+      dependencies only. Ready and claims are the adapter's, as decided above.
+      Manifest change needed: the facade has no error for "the store does not take this
+      value" (empty title, label with blanks at its ends, a wait for a bead below). The
+      adapter says "not available", which otherwise means the store cannot be asked. The fake
+      takes all of these.
+      Open: bd 1.4.2 lists two problems of the embedded engine as known and not fixed: it
+      "can silently stop creating Dolt commits" and "can create a sibling database". Neither
+      showed in the tests. The second is checked at open. Nothing checks the first in running
+      use, and what it would cost (history only, or a backup too) is not known.
+      Open: a write that goes around the daemon with another actor stops the store for good.
+      There is no verb yet to accept or repair such a record.
+      Open: the journal is never pruned and is replayed whole at open, and every change stays
+      in memory. Nobody measured a store of ten thousand records.
+      Open: a call of the tool takes 0.1 s to read and 0.3 to 0.5 s to write, so a writing
+      verb costs about half a second, and calls do not get faster side by side. The engine
+      asks `changes_since` often; each asks the tool.
+      Open: `claim` checks and then writes. That is safe with one daemon as the only writer
+      (`&mut self`); the tool's `--if-revision` guard could fence it at the cost of a call.
+      Open: an issue deleted around the daemon leaves the projection without a change; the
+      facade has no change kind for it.
+      Open: a session id or a seat address long enough to push the actor past 255 bytes makes
+      every write of that actor fail.
+      Open: the adapter's tests add 85 to 130 seconds to `sh scripts/check.sh` on the build
+      Mac, by what else runs there (97 tests, about 1200 calls of the tool). The time goes
+      into the tool's writes: they flush the disk, and on macOS flushes do not run side by
+      side. One store for several contract cases would save the opens only, under ten
+      seconds, and the cases read whole stores. `VEGA_TEST_BD=skip` leaves them out.
+      Open: the CI step that fetches `bd` was written and never ran: nothing was pushed. How
+      long the tests take there is not known.
 - [x] 4. **Rule.** Parse, validate, match a change to reactions, bounds, explain. The default
       rule set.
       Exit: every rule of the default set has a firing and a non-firing test.
