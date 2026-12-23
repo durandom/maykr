@@ -10,8 +10,9 @@
 //! ```
 //!
 //! The Arena on this host is a rex server private to the test process. On
-//! the other host the tests use the account's own server: they start `cat`
-//! sessions in a namespace of their own (`t<pid>-<salt>-<n>`), destroy
+//! the other host the tests use the account's own server: they start
+//! sessions that run a shell script (the stand-in of `support`, which
+//! writes to its terminal alone) in a namespace of their own (`t<pid>-<salt>-<n>`), destroy
 //! only what lies in it when a case is over, and neither stop nor restart
 //! nor configure the server.
 
@@ -79,7 +80,7 @@ mod here_first {
 
     fn bench() -> Bench {
         let (here, there) = servers();
-        Bench::new(&["cat"], here, there, here.no_server()).with_patience(PATIENCE)
+        Bench::stand_in(here, there, here.no_server()).with_patience(PATIENCE)
     }
 
     vega_testkit::mux_contract!(|| Box::new(bench()), unless not_asked_for);
@@ -91,7 +92,7 @@ mod there_first {
 
     fn bench() -> Bench {
         let (here, there) = servers();
-        Bench::new(&["cat"], there, here, here.no_server()).with_patience(PATIENCE)
+        Bench::stand_in(there, here, here.no_server()).with_patience(PATIENCE)
     }
 
     vega_testkit::mux_contract!(|| Box::new(bench()), unless not_asked_for);

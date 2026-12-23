@@ -937,6 +937,129 @@ No human types into a session in any of them.
       Open: `watch` and `set mode` stand in the manifest's Mux contract and not in the facade,
       since step 6. With this adapter a person watches by attaching a rex client to the
       session, which is found by its label.
+      **State and delivery, 2026-12-23.** After the decisions "The daemon delivers" and "The
+      daemon owns the state of every Session's harness". Branch `mux2-state`.
+      Done: the facade gives one view per Session (`Mux::view`): the state as before, the
+      status its program reports (working, idle, done, blocked on a permission, a question, a
+      login or unsaid, error, unknown), whether a human is attached, the input box (empty,
+      draft, unknown) and the dialog on the screen (none, its kind, unknown). Every statement
+      carries who makes it (the tool, a bridge, nobody) and its age where the maker gives one.
+      New verbs: `screen` (the lines, and whether they carry styling), `send_if_unchanged`
+      (type only when the input box still stands as a view saw it), `forget` (take an ended
+      session away), `follow` (hints of changes, in place of polling) and `report_command`
+      (what a program runs to report its status). All have a default that says "cannot", so a
+      mux that tells nothing is a mux whose sessions are unknown. Fake and contract follow (11
+      new cases).
+      Done: who says what with rex 1.0.1, proven on private servers with a stand-in program
+      that reports OSC 7501 and draws the screens:
+        status     the tool. `program_status` of the terminal, root record. Age from its
+                   `updated_at`. No record: unknown, said by nobody.
+        ended      the tool, as before (exit code kept by the terminal, instance label).
+        attached   the tool. `session.list_clients` with the kind each client gives. An `app`
+                   client is a human: yes. Only `cli` or `agent` clients: no. Any other kind,
+                   or none given: unknown. Not proven with a real app client: none can attach
+                   to a private server from a test, the kinds are rex's schema and its docs.
+        input      a bridge. The screen is read with styling (`format` with `vt`) and 1.0's
+                   draft code tells the box, a dimmed suggestion and a draft apart. No box of
+                   the known harness on the screen: unknown, never empty.
+        dialog     a bridge. 1.0's dialog code reads the screen while the program is blocked
+                   or says nothing. Blocked and no known dialog: open, kind unrecognized.
+        age        of what a bridge says: zero, the screen was read for this view.
+      Answers to the four questions. A script can tell that a human client views a session, by
+      the client kind `app`; a client that names no kind cannot be placed. The screen can be
+      read with attributes; dim arrives as SGR 2. There is an event stream a daemon can
+      follow, `rex events --all --json`: session created and destroyed, client joined and
+      left, status changed and removed, child exited. `follow` reads it and gives hints only:
+      what changed is asked with `view`. The status hook is one line, given by
+      `vega_mux_rex::report_command(status)` and by `Mux::report_command`, for the agent that
+      configures the harness; nothing was installed anywhere:
+        { printf '\033]7501;state=working\033\\' >/dev/tty; } 2>/dev/null || :
+      with `state=idle`, `state=done`, `state=error`, `state=blocked:kind=permission`,
+      `state=blocked:kind=question`, `state=blocked:kind=auth`, `state=blocked` and
+      `state=clear` (takes the report back: unknown). It works from a hook, a child without a
+      terminal of its own, because it writes to `/dev/tty`; outside a terminal it does nothing
+      and never fails.
+      Reused from vega 1.0: `crates/vega-herdr/src/draft.rs` whole, with the five draft tests
+      of `plugins/post/src/delivery.rs`, as `mux-rex/src/bridge/draft.rs`; `dialog.rs` for the
+      kinds, with its three tests, as `bridge/dialog.rs`. Both read the harness's screen and
+      so live in the mux adapter for now. Not taken from `dialog.rs`: options and title (the
+      daemon answers no dialog) and the `regex` crate (one pattern, written by hand, with a
+      test). Not copied: `plugins/post/src/delivery.rs` itself. Its rules are in the engine
+      (`vega-engine/src/deliver.rs`, each test names the 1.0 test it stands for), but the
+      file is bound to the wall clock, NATS floors, pause files and bounces, and the engine
+      keeps its state in the ledger and is handed the time.
+      Done: delivery (`vega-engine/src/deliver.rs`, `Engine::point`). A summon for a seat
+      whose Session runs is a pointer typed into that Session. The rules, first match wins:
+      blocked: never. A dialog on the screen: never. A draft in the input box: never, whoever
+      wrote it. An input box seen empty: typed with `send_if_unchanged`, so not when the box
+      changed since the look. No box seen: typed only when the program says what it does and
+      nobody is attached. A Session that works is typed into (the harness queues), as in 1.0.
+      Decided: the rule for each unknown. Status unknown: the program may be blocked, so only
+      an input box seen empty takes a pointer. Attached unknown: as if a human were attached.
+      Input unknown: a draft may stand there, so only when the status is known and nobody is
+      attached. Dialog unknown: the screen was not read, so no box was seen either and the
+      line before decides. State unknown: nothing is done and nothing is written. A statement
+      that nobody makes counts as unknown whatever it says.
+      Decided: the rhythm and the bound. A typed pointer stands for `receipt_deadline`; while
+      the Session works it stands on. Then it is typed again, `max_starts` times in all. Then
+      the intent is `ReceiptOverdue`, the Slayer gets one notice and nothing more is typed. A
+      pointer that could not be typed for `max_starts` deadlines is `NotDelivered` (new), one
+      notice, and is still typed when it can be. The Slayer is told, not the coordinating
+      role: the silent seat is often its own.
+      Decided: the record. `Intent.pointer` holds since when, how often and when last. A
+      typing is counted and saved before it is made, like a start. When the mux says for
+      certain that nothing was typed (box changed, not running, not reached) the count is
+      taken back. When the daemon dies in between, or the call was cut off, the pointer
+      stands as typed and is typed again after its deadline: never lost, never twice in a row.
+      The crash harness kills the daemon after every side effect of the pointer path, after
+      any two, and along a run of ten deadlines with a Session that never fetches.
+      Decided (please confirm): the receipt is the fetch of the brief, as before. A Session
+      that only reads its inbox leaves no receipt and is pointed again.
+      Decided (please confirm): no new settings. The rhythm is `receipt_deadline` and the
+      bound `max_starts`; 1.0 had 5 minutes and a backoff of 2, 5 and 15 minutes.
+      Decided (please confirm): 1.0 waited five minutes on an unknown status and then typed
+      into an empty input box. Here an empty box that is seen takes the pointer at once: the
+      box is looked at again right before the typing.
+      Decided (please confirm): the daemon switches rex's own resume off for its Sessions and
+      starts them itself. The adapter starts every program through a shell that takes
+      `OSC7577_TOKEN` away and then becomes the program; without the token neither the program
+      nor a hook can ask to be brought back. Proven: on a restoring private server with a
+      trust rule, the stand-in that asks comes back in a session of someone else and not in a
+      session of vega's. Why not use it: a program that came back runs in a terminal of an
+      earlier instance, which reads as ended, so the daemon would start a second one; the
+      daemon counts every start and hands each a new token; whether rex brings a program back
+      hangs on rules in the server's `init.lua` and on a hook of `rex skill setup`, and rex
+      tries once. Not covered: a rule with `detect = true` that someone writes for the
+      harness's command line; rex then needs no request. `--restore=false` stays a choice
+      for step 11. This closes the point above for programs that ask.
+      Done: ended sessions are forgotten. The tick keeps the newest 8 ended sessions of the
+      Project in each Arena (`ENDED_KEPT`) for a look and forgets the older ones; a running
+      session and one of another Project is never touched. This closes the point above about
+      the 64 sessions. Decided (please confirm): 8, and a constant.
+      Manifest change needed: the Mux contract names `list`, `state`, `send`, `stop`, `watch`
+      and `set mode`; it now also has the view, the screen, the guarded typing, `forget` and
+      `follow`. The intent states have `NotDelivered` and the step `Held`.
+      Open: `Launching` in `vega-daemon` wraps the mux and forwards none of the new verbs, and
+      that crate is not this branch's. Until it does (six plain forwards; for a harness that
+      asks at its turn boundary, `send_if_unchanged` answers as its `send` does), every view
+      in a real daemon is unknown, so no pointer is typed and the Slayer gets the notice.
+      Open: the look and the typing are two requests. rex 1.0.1 has no write that depends on
+      the screen, so a human can still begin to type in between; the gap is one run of one
+      script. A pointer for a Session without a known input box that nobody is attached to
+      is typed without that second look.
+      Open: every view formats the whole scrollback on the server and reads its end (128 KiB);
+      rex 1.0.1 has no option to format the visible area only. A view is one process and one
+      connection, a tick makes one per pointer that is due.
+      Open: ages are measured against the daemon's clock; an Arena whose clock is off gives
+      wrong ages. Nothing decides on an age yet.
+      Open: the hold text is still typed without a look (`hold.rs`).
+      Open: rex keeps a terminal's environment across a restart (the stand-in came back with
+      its variables). The token of a Session is among them; where rex stores it was not
+      looked at.
+      Open: a start whose program does not exist now gives a session that ended with 127,
+      also without a directory.
+      Open: the daemon does not use `follow` yet; the tick polls. Nothing ran on a second
+      host.
 - [x] 9. **Harness and roles.** The `claude` adapter: start with a brief, resume, deliver at
       a turn boundary, hooks before each tool call and at session end. Role files `pm`, `uac`,
       `sentinel`.

@@ -48,8 +48,10 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
     /// An intent nothing was done about yet, after a crash or because the
     /// cap, a hold or an unknown stood in the way, is carried out now if it
     /// can be. For an intent that was carried out, the mux is asked about
-    /// the seat. A session runs: wait; past the receipt deadline that is
-    /// recorded as notice-worthy, and still no second session is started.
+    /// the seat. Its own session runs: wait; past the receipt deadline that
+    /// is recorded as notice-worthy, and still no second session is started.
+    /// Another session runs for the seat: it was pointed to the summon, and
+    /// is pointed to it again when the pointer went unanswered (`deliver`).
     /// No session runs, for certain: one is started again under the same
     /// id, and counted. The Arena cannot be asked: nothing is done, and the
     /// answer says why.
@@ -67,6 +69,8 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
             ticked.not_saved = Some(error);
             return Ok(ticked);
         }
+        // Before anything is started: a session that ended takes a place.
+        self.tidy();
         let open = state
             .intents
             .iter()
@@ -130,6 +134,9 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
             match self.session_of(id.seat()) {
                 // Unknown stops: neither a second session nor a notice.
                 Err(reason) => return Ok(Step::Unknown { reason }),
+                // The session of the seat was pointed to it: the pointer
+                // has a rhythm of its own, under the same rules as before.
+                Ok((_, Some(session))) if session.id != *id => {}
                 Ok((_, Some(_))) => {
                     if now <= later(fired_at, self.config.receipt_deadline) {
                         return Ok(Step::Running);

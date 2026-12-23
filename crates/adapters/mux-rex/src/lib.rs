@@ -11,6 +11,26 @@
 //! state   running: the program is not over; ended: see below; absent: no label
 //! send    paste the text into the terminal, then Enter
 //! stop    close the terminal; the session stays, empty
+//! view    state, the status the program reports, who is attached, and what
+//!         the screen shows: input box and dialog
+//! screen  the lines the terminal shows, with their styling
+//! forget  destroy what an ended session left
+//! follow  one long run of `rex events`: a hint for every change
+//! ```
+//!
+//! What a view says, and who says it:
+//!
+//! ```text
+//! status    rex: the program reports it to its terminal (OSC 7501), and the
+//!           terminal keeps the report; `report_command` is what a program,
+//!           or a hook of it, runs to report. No report: unknown.
+//! attached  rex: the clients attached to the session and what sort each is.
+//!           An app is a person; a command line client is a script.
+//! input     a bridge: the screen is read for the input box of the harness
+//!           (`bridge::draft`, from vega 1.0). rex says nothing about it.
+//! dialog    a bridge: the screen is read for the dialogs of the harness
+//!           (`bridge::dialog`, from vega 1.0), while the program says it is
+//!           blocked or says nothing.
 //! ```
 //!
 //! rex has no record of how a session ended. The adapter makes the session
@@ -30,20 +50,25 @@
 //! script is told goes in on its standard input: a start carries the token
 //! of the session, which must not stand on a command line.
 
+mod bridge;
+mod follow;
 mod label;
 mod provision;
+mod told;
 mod tool;
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
-use serde::Deserialize;
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use thiserror::Error;
 use vega_core::SummonId;
 use vega_core::{ArenaName, Ending, LaunchSpec, Mux, MuxError, Session, SessionState, Started};
+use vega_core::{Attached, BlockedOn, Following, InputBox, ProgramStatus, Screen, Seen};
+use vega_core::{Sent, SessionView, Told};
 
 pub use provision::{
     APP, CHANNEL, COMES_UP, INSTALL_SCRIPT, RexRelease, RexTool, SMOKE_CASES, TOOL_NAME,
@@ -52,26 +77,48 @@ pub use provision::{
 pub use tool::Server;
 use tool::{Call, Fault};
 
-/// `program` started in `dir`, in the Arena. The server's own option for
-/// a directory falls back to another one without a word when the directory
-/// is not there, and a session must not work in a place it was not sent
-/// to: so a shell changes into it and ends when it cannot. Directory and
-/// program are its arguments, not its text: nothing in them is read as
-/// shell.
-fn in_dir(dir: &str, program: &[String]) -> Vec<String> {
+/// `program` as a session runs it, in `dir` when one is given.
+///
+/// A shell comes first and becomes the program (`exec`), so the program is
+/// still the one process of the terminal and its exit code the terminal's.
+/// The shell does two things before:
+///
+/// It takes away the token the server hands every terminal for asking to
+/// be brought back after a restart of the server. Without it a program
+/// cannot ask, and its hooks cannot either. The daemon starts the sessions
+/// of vega itself, counts every start and hands each a token of its own; a
+/// program the server brought back would run where this adapter says the
+/// session ended.
+///
+/// It changes into the directory. The server's own option for a directory
+/// falls back to another one without a word when the directory is not
+/// there, and a session must not work in a place it was not sent to: so
+/// the shell ends when it cannot.
+///
+/// Directory and program are arguments of the shell, not its text: nothing
+/// in them is read as shell.
+fn through_a_shell(dir: Option<&str>, program: &[String]) -> Vec<String> {
+    let script = match dir {
+        Some(_) => IN_DIR,
+        None => AS_IT_IS,
+    };
     let mut command = vec![
         "/bin/sh".to_owned(),
         "-c".to_owned(),
-        IN_DIR.to_owned(),
+        script.to_owned(),
         "vega".to_owned(),
-        dir.to_owned(),
     ];
+    command.extend(dir.map(str::to_owned));
     command.extend(program.iter().cloned());
     command
 }
 
-/// What the shell of `in_dir` runs. 97 says the directory was not there.
-const IN_DIR: &str = r#"cd -- "$1" || exit 97; shift; exec "$@""#;
+/// What the shell runs for a program without a directory.
+const AS_IT_IS: &str = r#"unset OSC7577_TOKEN; exec "$@""#;
+
+/// What the shell runs for a program in a directory. 97 says the directory
+/// was not there.
+const IN_DIR: &str = r#"unset OSC7577_TOKEN; cd -- "$1" || exit 97; shift; exec "$@""#;
 
 /// The script behind every verb.
 const SCRIPT: &str = include_str!("mux.lua");
@@ -211,6 +258,26 @@ impl RexMux {
             .map_err(|error| failed(format!("the answer cannot be read: {error}: {answer:?}")))
     }
 
+    /// The sessions of rex that lie in the namespace, each with its label:
+    /// what the server has, without a look at any of them.
+    /// With them, the clients that are connected to the server.
+    fn labels(&self, arena: &ArenaName) -> Result<Labels, MuxError> {
+        let prefix = label::namespace_prefix(&self.namespace);
+        let arguments = json!({ "op": "labels", "namespace": self.namespace, "prefix": prefix });
+        self.ask(arena, &arguments)
+    }
+
+    /// One look at the session under `id`: what the server has under the
+    /// id and, when a session runs, what it says and shows.
+    fn look(&self, arena: &ArenaName, id: &SummonId) -> Result<ViewAnswer, MuxError> {
+        let arguments = json!({
+            "op": "view",
+            "namespace": self.namespace,
+            "prefix": label::id_prefix(&self.namespace, id),
+        });
+        self.ask(arena, &arguments)
+    }
+
     /// The sessions on the Arena's server whose label starts with `prefix`.
     fn survey(&self, arena: &ArenaName, prefix: &str) -> Result<Vec<Found>, MuxError> {
         let arguments = json!({ "op": "survey", "namespace": self.namespace, "prefix": prefix });
@@ -242,8 +309,8 @@ impl Mux for RexMux {
         } else {
             &run.command
         };
-        let command = match &run.dir {
-            None => program.clone(),
+        let dir = match &run.dir {
+            None => None,
             Some(dir) => {
                 let Some(dir) = dir.to_str() else {
                     return Err(MuxError::Failed {
@@ -251,9 +318,10 @@ impl Mux for RexMux {
                         reason: format!("the directory {} is not text", dir.display()),
                     });
                 };
-                in_dir(dir, program)
+                Some(dir)
             }
         };
+        let command = through_a_shell(dir, program);
         let arguments = json!({
             "op": "start",
             "namespace": self.namespace,
@@ -312,23 +380,7 @@ impl Mux for RexMux {
                 };
             }
         };
-        let running = found
-            .iter()
-            .find(|found| found.state == FoundState::Running);
-        match running.or(found.first()) {
-            None => SessionState::Absent,
-            Some(found) => match found.state {
-                FoundState::Running => SessionState::Running,
-                FoundState::Exited => SessionState::Ended(Ending::Exited {
-                    // rex gives -1 for a program that left no code.
-                    code: found.exit_code.filter(|code| *code >= 0),
-                }),
-                // The program went with the server that ran it, and left
-                // no code.
-                FoundState::Lost => SessionState::Ended(Ending::Exited { code: None }),
-                FoundState::Stopped => SessionState::Ended(Ending::Stopped),
-            },
-        }
+        state_of(&found)
     }
 
     fn send(&mut self, arena: &ArenaName, id: &SummonId, text: &str) -> Result<(), MuxError> {
@@ -346,6 +398,130 @@ impl Mux for RexMux {
         }
     }
 
+    fn view(&self, arena: &ArenaName, id: &SummonId) -> SessionView {
+        let answer = match self.look(arena, id) {
+            Ok(answer) => answer,
+            Err(error) => {
+                return SessionView::unknown(SessionState::Unknown {
+                    reason: error.to_string(),
+                });
+            }
+        };
+        let state = state_of(&answer.sessions);
+        let Some(look) = answer.look.filter(|_| state == SessionState::Running) else {
+            return SessionView::unknown(state);
+        };
+        let now = SystemTime::now();
+        let status = match &look.records {
+            Some(records) => told::status(records, now),
+            None => Told::by_nobody(ProgramStatus::Unknown),
+        };
+        let attached = match &look.clients {
+            Some(clients) => told::attached(clients, now),
+            None => Told::by_nobody(Attached::Unknown),
+        };
+        let Some(lines) = &look.lines else {
+            return SessionView {
+                status,
+                attached,
+                ..SessionView::unknown(state)
+            };
+        };
+        let reading = bridge::read(lines, status.what);
+        SessionView {
+            state,
+            status,
+            attached,
+            input: match reading.input {
+                // No input box this adapter knows: nobody says what it holds.
+                InputBox::Unknown => Told::by_nobody(InputBox::Unknown),
+                input => Told::by_bridge(input),
+            },
+            dialog: Told::by_bridge(reading.dialog),
+            seen: reading.input_box.map(|boxed| {
+                let seen = SeenBox {
+                    from_bottom: boxed.from_bottom,
+                    lines: boxed.lines,
+                };
+                Seen::new(json!(seen).to_string())
+            }),
+        }
+    }
+
+    fn screen(&self, arena: &ArenaName, id: &SummonId) -> Result<Screen, MuxError> {
+        let answer = self.look(arena, id)?;
+        let Some(look) = answer.look else {
+            return Err(MuxError::NotRunning { id: id.clone() });
+        };
+        match look.lines {
+            Some(lines) => Ok(Screen {
+                text: lines.join("\n"),
+                // Read as escape sequences: dim text is marked as dim.
+                styled: true,
+            }),
+            None => Err(MuxError::Failed {
+                arena: arena.clone(),
+                reason: format!(
+                    "the screen cannot be read: {}",
+                    look.lines_error.unwrap_or_default()
+                ),
+            }),
+        }
+    }
+
+    fn send_if_unchanged(
+        &mut self,
+        arena: &ArenaName,
+        id: &SummonId,
+        text: &str,
+        seen: &Seen,
+    ) -> Result<Sent, MuxError> {
+        let seen: SeenBox = serde_json::from_str(seen.mark()).map_err(|_| MuxError::Failed {
+            arena: arena.clone(),
+            reason: "what was seen is not a look of this mux".to_owned(),
+        })?;
+        let arguments = json!({
+            "op": "send",
+            "namespace": self.namespace,
+            "prefix": label::id_prefix(&self.namespace, id),
+            "text": text,
+            "seen": seen,
+        });
+        let answer: SendAnswer = self.ask(arena, &arguments)?;
+        match (answer.sent, answer.changed) {
+            (false, _) => Err(MuxError::NotRunning { id: id.clone() }),
+            (true, true) => Ok(Sent::Changed),
+            (true, false) => Ok(Sent::Typed),
+        }
+    }
+
+    fn forget(&mut self, arena: &ArenaName, id: &SummonId) -> Result<(), MuxError> {
+        let arguments = json!({
+            "op": "forget",
+            "namespace": self.namespace,
+            "prefix": label::id_prefix(&self.namespace, id),
+        });
+        // How many it took away is the script's affair: none is fine too.
+        let _: serde::de::IgnoredAny = self.ask(arena, &arguments)?;
+        Ok(())
+    }
+
+    fn follow(&self, arena: &ArenaName) -> Result<Box<dyn Following>, MuxError> {
+        let server = self
+            .arenas
+            .get(arena)
+            .ok_or_else(|| MuxError::Unreachable {
+                arena: arena.clone(),
+                reason: "this mux was not told where its server is".to_owned(),
+            })?;
+        let following = follow::RexFollowing::begin(self, arena, server)?;
+        Ok(Box::new(following))
+    }
+
+    fn report_command(&self, status: ProgramStatus) -> Option<String> {
+        Some(report_command(status))
+    }
+
     fn stop(&mut self, arena: &ArenaName, id: &SummonId) -> Result<(), MuxError> {
         let arguments = json!({
             "op": "stop",
@@ -356,6 +532,109 @@ impl Mux for RexMux {
         let _: serde::de::IgnoredAny = self.ask(arena, &arguments)?;
         Ok(())
     }
+}
+
+/// The command a program in a session, or a hook of it, runs to report
+/// `status` to the terminal it runs in: one line for `sh -c`. With
+/// `ProgramStatus::Unknown` the report is taken back.
+///
+/// It is a report of the Program Status Protocol (OSC 7501). It goes to the
+/// terminal itself, `/dev/tty`: what a hook writes to its standard output
+/// is read by its harness and never reaches the terminal. Without a
+/// terminal there is nobody to tell, and the command does nothing; it
+/// never fails, so it cannot fail the hook that runs it.
+///
+/// rex keeps the report until the next one. It drops `working` and
+/// `blocked` by itself when the program is over.
+pub fn report_command(status: ProgramStatus) -> String {
+    let report = match status {
+        ProgramStatus::Working => "state=working",
+        ProgramStatus::Idle => "state=idle",
+        ProgramStatus::Done => "state=done",
+        ProgramStatus::Error => "state=error",
+        ProgramStatus::Blocked(BlockedOn::Permission) => "state=blocked:kind=permission",
+        ProgramStatus::Blocked(BlockedOn::Question) => "state=blocked:kind=question",
+        ProgramStatus::Blocked(BlockedOn::Login) => "state=blocked:kind=auth",
+        ProgramStatus::Blocked(BlockedOn::Unsaid) => "state=blocked",
+        ProgramStatus::Unknown => "state=clear",
+    };
+    format!(r"{{ printf '\033]7501;{report}\033\\' >/dev/tty; }} 2>/dev/null || :")
+}
+
+/// How the session under an id stands, from what the server has under it.
+/// One session under one id: should the server hold two, the one that runs
+/// is the session.
+fn state_of(found: &[Found]) -> SessionState {
+    let running = found
+        .iter()
+        .find(|found| found.state == FoundState::Running);
+    match running.or(found.first()) {
+        None => SessionState::Absent,
+        Some(found) => match found.state {
+            FoundState::Running => SessionState::Running,
+            FoundState::Exited => SessionState::Ended(Ending::Exited {
+                // rex gives -1 for a program that left no code.
+                code: found.exit_code.filter(|code| *code >= 0),
+            }),
+            // The program went with the server that ran it, and left
+            // no code.
+            FoundState::Lost => SessionState::Ended(Ending::Exited { code: None }),
+            FoundState::Stopped => SessionState::Ended(Ending::Stopped),
+        },
+    }
+}
+
+/// What a look saw of the input box, for a typing that depends on it: how
+/// many lines from the bottom of the screen the box began, and its lines
+/// as the terminal gave them, styling included. The script that types
+/// reads the screen once more and compares.
+#[derive(Debug, Serialize, Deserialize)]
+struct SeenBox {
+    from_bottom: usize,
+    lines: Vec<String>,
+}
+
+/// The answer to a look.
+#[derive(Debug, Deserialize)]
+struct ViewAnswer {
+    #[serde(deserialize_with = "list_or_empty_table")]
+    sessions: Vec<Found>,
+    look: Option<Look>,
+}
+
+/// What a running session says and shows. A part that could not be asked
+/// for is left out.
+#[derive(Debug, Deserialize)]
+struct Look {
+    #[serde(default, deserialize_with = "some_list")]
+    records: Option<Vec<told::Record>>,
+    #[serde(default, deserialize_with = "some_list")]
+    clients: Option<Vec<told::Client>>,
+    #[serde(default, deserialize_with = "some_list")]
+    lines: Option<Vec<String>>,
+    lines_error: Option<String>,
+}
+
+/// The sessions of a namespace, by label, and who is connected.
+#[derive(Debug, Deserialize)]
+struct Labels {
+    #[serde(deserialize_with = "list_or_empty_table")]
+    sessions: Vec<Labelled>,
+    #[serde(deserialize_with = "list_or_empty_table")]
+    clients: Vec<Connected>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Labelled {
+    session_id: String,
+    label: String,
+}
+
+/// A client of the server, and what sort of program it said it is.
+#[derive(Debug, Deserialize)]
+struct Connected {
+    client_id: String,
+    kind: Option<String>,
 }
 
 /// The answer to a survey.
@@ -391,6 +670,18 @@ struct StartAnswer {
 #[derive(Debug, Deserialize)]
 struct SendAnswer {
     sent: bool,
+    /// The screen no longer showed what was seen: nothing was typed.
+    #[serde(default)]
+    changed: bool,
+}
+
+/// A list that is there, as a Lua script returns it.
+fn some_list<'de, D, T>(from: D) -> Result<Option<Vec<T>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: DeserializeOwned,
+{
+    list_or_empty_table(from).map(Some)
 }
 
 /// A list as a Lua script returns it: an empty table has no kind, and comes
@@ -469,6 +760,30 @@ mod tests {
             SessionState::Unknown { reason } => assert!(!reason.is_empty()),
             other => panic!("state: {other:?}"),
         }
+        // What was added for the view of a session fails the same way.
+        let seen = Seen::new(r#"{"from_bottom":2,"lines":["x"]}"#);
+        let screen = mux.screen(arena, &id).map(drop);
+        let typed = mux.send_if_unchanged(arena, &id, "Anyone?", &seen);
+        let forget = mux.forget(arena, &id);
+        let follow = mux.follow(arena).map(drop);
+        for (verb, result) in [
+            ("screen", screen),
+            ("send_if_unchanged", typed.map(drop)),
+            ("forget", forget),
+            ("follow", follow),
+        ] {
+            match result {
+                Err(error) if is(&error) => {}
+                other => panic!("{verb}: {other:?}"),
+            }
+        }
+        // A view never fails: it says that nothing can be told.
+        let view = mux.view(arena, &id);
+        assert!(
+            matches!(view.state, SessionState::Unknown { .. }),
+            "{view:?}"
+        );
+        assert_eq!(view, SessionView::unknown(view.state.clone()));
     }
 
     fn unreachable(error: &MuxError) -> bool {
@@ -588,6 +903,85 @@ mod tests {
             }
             other => panic!("{other:?}"),
         }
+    }
+
+    #[test]
+    fn the_report_of_a_status_is_one_line_that_writes_to_the_terminal_and_never_fails() {
+        let line = |status| report_command(status);
+        assert_eq!(
+            line(ProgramStatus::Working),
+            r"{ printf '\033]7501;state=working\033\\' >/dev/tty; } 2>/dev/null || :"
+        );
+        let wanted = [
+            (ProgramStatus::Idle, "state=idle"),
+            (ProgramStatus::Done, "state=done"),
+            (ProgramStatus::Error, "state=error"),
+            (
+                ProgramStatus::Blocked(BlockedOn::Permission),
+                "state=blocked:kind=permission",
+            ),
+            (
+                ProgramStatus::Blocked(BlockedOn::Question),
+                "state=blocked:kind=question",
+            ),
+            (
+                ProgramStatus::Blocked(BlockedOn::Login),
+                "state=blocked:kind=auth",
+            ),
+            (ProgramStatus::Blocked(BlockedOn::Unsaid), "state=blocked"),
+            // Taking the report back removes it.
+            (ProgramStatus::Unknown, "state=clear"),
+        ];
+        for (status, report) in wanted {
+            let line = line(status);
+            assert!(line.contains(&format!(";{report}\\033")), "{line}");
+            assert!(line.ends_with(">/dev/tty; } 2>/dev/null || :"), "{line}");
+            assert!(!line.contains('\n'));
+        }
+        // The mux hands out the same line.
+        let mux = RexMux::new(&["cat"]).unwrap();
+        let handed = Mux::report_command(&mux, ProgramStatus::Idle);
+        assert_eq!(handed, Some(line(ProgramStatus::Idle)));
+    }
+
+    #[test]
+    fn a_look_that_is_not_of_this_mux_types_nothing() {
+        // Were the tool run, the error would be "cannot be reached".
+        let mut mux = mux_running(PathBuf::from("/no/such/program"));
+        let foreign = Seen::new("17");
+
+        let refused = mux.send_if_unchanged(&arena("ganymede"), &id(), "Hello.", &foreign);
+
+        // A number is JSON, and no look: the script would compare nothing.
+        assert!(
+            matches!(refused, Err(MuxError::Failed { .. })),
+            "{refused:?}"
+        );
+    }
+
+    #[test]
+    fn a_look_reads_what_a_script_returns_and_leaves_out_what_it_could_not_ask() {
+        let none: ViewAnswer = serde_json::from_str(r#"{"sessions":{}}"#).unwrap();
+        assert!(none.look.is_none());
+
+        let all: ViewAnswer = serde_json::from_str(
+            r#"{"sessions":[{"label":"vega/a","state":"running"}],
+                "look":{"records":{},"clients":[{"kind":"cli"}],"lines":["a",""]}}"#,
+        )
+        .unwrap();
+        let look = all.look.unwrap();
+        assert_eq!(look.records.map(|records| records.len()), Some(0));
+        assert_eq!(look.clients.map(|clients| clients.len()), Some(1));
+        assert_eq!(look.lines, Some(vec!["a".to_owned(), String::new()]));
+
+        let part: ViewAnswer = serde_json::from_str(
+            r#"{"sessions":[{"label":"vega/a","state":"running"}],
+                "look":{"records_error":"no","clients_error":"no","lines_error":"too large"}}"#,
+        )
+        .unwrap();
+        let look = part.look.unwrap();
+        assert!(look.records.is_none() && look.clients.is_none() && look.lines.is_none());
+        assert_eq!(look.lines_error.as_deref(), Some("too large"));
     }
 
     #[test]

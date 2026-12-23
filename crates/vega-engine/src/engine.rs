@@ -9,11 +9,12 @@ use vega_core::steering::{Guarded, STEER_HOLD};
 use vega_core::{
     Actor, ArenaName, Bead, BeadError, BeadId, BeadState, BeadStore, Change, ChangeKind,
     ChangeName, ChangeSeq, EndName, Forge, Gate, InboxKind, Intent, LaunchSpec, Ledger,
-    LedgerError, LedgerState, Mux, Reaction, ReactionIntent, SeatAddress, Session, SessionEnd,
-    SessionId, Stall, Stalled, Started, SummonId, Timestamp,
+    LedgerError, LedgerState, Mux, MuxError, Pointer, Reaction, ReactionIntent, SeatAddress, Sent,
+    Session, SessionEnd, SessionId, SessionState, Stall, Stalled, Started, SummonId, Timestamp,
 };
 
 use crate::brief::hold;
+use crate::deliver::{Due, How, NotTyped, decide, due, waited_out, works};
 use crate::hold::HOLD_REASON;
 use crate::step::{NoSeat, Pending, Step, Undeliverable, Withdrawn};
 use crate::{Config, ConfigError, RoleConfig};
@@ -550,22 +551,16 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
         };
 
         if let Some(session) = running {
-            if session.id != *id
-                && let Err(error) = self.mux.send(&arena, &session.id, &pointer(id))
-            {
-                return Ok(unknown(error));
+            if session.id != *id {
+                // The session of the seat is pointed to it.
+                return self.point(state, id, &arena, &session.id, now);
             }
-            // Its own session runs, started before a crash, or the session
-            // of the seat was pointed to it.
+            // Its own session runs, started before a crash.
             self.mark(state, id, |intent| {
                 intent.fired_at = Some(now);
                 intent.stalled = None;
             })?;
-            return Ok(if session.id == *id {
-                Step::Running
-            } else {
-                Step::Delivered { to: session.id }
-            });
+            return Ok(Step::Running);
         }
 
         let starts = intent.starts;
@@ -597,6 +592,140 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
             Ok(Started::AlreadyExists) => Step::Running,
             Err(error) => unknown(error),
         })
+    }
+
+    /// Points the session that runs for the seat, under the id `carrier`,
+    /// to the summon: types the pointer when the rules of `deliver` allow
+    /// it and it is due, and writes down what it does before it does it.
+    ///
+    /// The typing is counted and saved first. When the mux then says for
+    /// certain that nothing was typed, the count is taken back. When the
+    /// daemon dies in between, or the mux cannot say how far it got, the
+    /// pointer stands as typed: it is typed again when its time is over,
+    /// and not at once.
+    fn point(
+        &mut self,
+        state: &mut LedgerState,
+        id: &SummonId,
+        arena: &ArenaName,
+        carrier: &SummonId,
+        now: Timestamp,
+    ) -> Result<Step, LedgerError> {
+        let Some(intent) = state.intents.get(id).cloned() else {
+            return Ok(Step::Running);
+        };
+        let (deadline, tries) = (self.config.receipt_deadline, self.config.max_starts);
+        let before = intent.pointer.clone().unwrap_or(Pointer {
+            since: now,
+            typed: 0,
+            last: None,
+        });
+        let due = due(&before, now, deadline, tries);
+        if due == Due::Stands {
+            return Ok(Step::Running);
+        }
+        let view = self.mux.view(arena, carrier);
+        if let SessionState::Unknown { reason } = view.state {
+            return Ok(Step::Unknown { reason });
+        }
+        // A pointer that was typed stands while the session works: it is in
+        // the queue of the harness, or read when the turn is over.
+        if before.typed > 0 && works(&view) {
+            return Ok(Step::Running);
+        }
+        let to = carrier.clone();
+        if due == Due::Spent {
+            let why = format!(
+                "The session of {} was pointed to the summon {id} {} times and did not \
+                 fetch its brief. Nothing more is typed into it.",
+                id.seat(),
+                before.typed
+            );
+            self.stall(state, id, Stall::ReceiptOverdue, why, now)?;
+            return Ok(Step::Overdue);
+        }
+        let how = match decide(&view) {
+            Ok(how) => how,
+            Err(why) => {
+                self.mark(state, id, |intent| intent.pointer = Some(before.clone()))?;
+                if waited_out(&before, now, deadline, tries) {
+                    let waited = now.unix_millis().saturating_sub(before.since.unix_millis());
+                    let told = format!(
+                        "The session of {} could not be pointed to the summon {id} for {} \
+                         seconds: {why}. The pointer is typed when it can be.",
+                        id.seat(),
+                        waited / 1000
+                    );
+                    self.stall(state, id, Stall::NotDelivered, told, now)?;
+                }
+                return Ok(Step::Held { to, why });
+            }
+        };
+        let typed = Pointer {
+            typed: before.typed.saturating_add(1),
+            last: Some(now),
+            ..before.clone()
+        };
+        self.mark(state, id, |intent| {
+            intent.pointer = Some(typed);
+            intent.fired_at = Some(now);
+        })?;
+        let text = pointer(id);
+        let sent = match how {
+            How::Freely => self.mux.send(arena, carrier, &text).map(|()| Sent::Typed),
+            How::IntoTheBox(seen) => self.mux.send_if_unchanged(arena, carrier, &text, &seen),
+        };
+        // Nothing was typed, for certain: the count is taken back, and
+        // what the intent was before stands again.
+        let take_back = |engine: &mut Self, state: &mut LedgerState| {
+            engine.mark(state, id, |held| {
+                *held = Intent {
+                    pointer: Some(before.clone()),
+                    ..intent.clone()
+                };
+            })
+        };
+        Ok(match sent {
+            Ok(Sent::Typed) => Step::Delivered { to },
+            Ok(Sent::Changed) => {
+                take_back(self, state)?;
+                let why = NotTyped::Changed;
+                Step::Held { to, why }
+            }
+            Err(error @ (MuxError::NotRunning { .. } | MuxError::Unreachable { .. })) => {
+                take_back(self, state)?;
+                unknown(error)
+            }
+            // The Arena was reached and nobody knows how far the call got.
+            Err(error @ MuxError::Failed { .. }) => unknown(error),
+        })
+    }
+
+    /// Records a notice-worthy state of an intent and tells the Slayer of
+    /// it, in one save, unless that state is recorded already: it is told
+    /// once.
+    fn stall(
+        &mut self,
+        state: &mut LedgerState,
+        id: &SummonId,
+        why: Stall,
+        told: String,
+        now: Timestamp,
+    ) -> Result<(), LedgerError> {
+        let Some(intent) = state.intents.get_mut(id) else {
+            return Ok(());
+        };
+        if intent.stalled.as_ref().map(|stalled| stalled.why) == Some(why) {
+            return Ok(());
+        }
+        intent.stalled = Some(Stalled { why, since: now });
+        let notice = Reaction::NotifySlayer {
+            bead: intent.bead.clone(),
+            kind: InboxKind::Notice,
+        };
+        let notice = ReactionIntent::new(id.seq(), notice, told, now);
+        state.reactions.push(notice);
+        self.ledger.save(state)
     }
 
     /// Whether a summon that a hold had stopped is still wanted now that

@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 use std::path::PathBuf;
+use std::time::Duration;
 
 use thiserror::Error;
 
@@ -162,6 +163,244 @@ pub enum SessionState {
     },
 }
 
+/// Who says a thing about a session. Every statement of a view has one, so
+/// whoever reads the view can tell a report from a reading and from a gap.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Source {
+    /// The mux's own tool says so, by itself: the program reported it, or
+    /// the tool keeps the fact.
+    Tool,
+    /// A bridge in the adapter worked it out, where the tool says nothing
+    /// yet: it read the screen.
+    Bridge,
+    /// Nobody can tell. What the statement says is then "unknown".
+    Nobody,
+}
+
+/// One statement of a view: what is said, who says it and how old it is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Told<T> {
+    pub what: T,
+    pub source: Source,
+    /// How long the statement has held when the view was taken, by the
+    /// clock of whoever said it. `None`: the source does not say since
+    /// when. A reading of the screen is as old as the view: zero.
+    pub age: Option<Duration>,
+}
+
+impl<T> Told<T> {
+    /// What the tool says by itself.
+    pub fn by_tool(what: T, age: Option<Duration>) -> Self {
+        Self {
+            what,
+            source: Source::Tool,
+            age,
+        }
+    }
+
+    /// What a bridge read at the moment of the view.
+    pub fn by_bridge(what: T) -> Self {
+        Self {
+            what,
+            source: Source::Bridge,
+            age: Some(Duration::ZERO),
+        }
+    }
+
+    /// What nobody can tell: `what` is the "unknown" of its kind.
+    pub fn by_nobody(what: T) -> Self {
+        Self {
+            what,
+            source: Source::Nobody,
+            age: None,
+        }
+    }
+}
+
+/// What the program of a session says it is doing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProgramStatus {
+    /// It runs a turn.
+    Working,
+    /// At rest: it waits for its next instruction.
+    Idle,
+    /// It finished a piece of work and is at rest.
+    Done,
+    /// It cannot go on until someone does something.
+    Blocked(BlockedOn),
+    /// It failed and stopped.
+    Error,
+    /// It said nothing, or nothing this mux can read. Never a guess.
+    Unknown,
+}
+
+/// What a blocked program waits for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BlockedOn {
+    /// Approval to do something.
+    Permission,
+    /// An answer someone must type.
+    Question,
+    /// A login, a token or another credential.
+    Login,
+    /// It did not say.
+    Unsaid,
+}
+
+/// Whether a human looks at the session through a client of the mux.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Attached {
+    Yes,
+    /// The mux was asked and no human's client shows the session.
+    No,
+    Unknown,
+}
+
+/// What stands in the input box of the session's program.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InputBox {
+    /// An input box was seen, and it is empty.
+    Empty,
+    /// Someone's text stands in it, entered or not yet.
+    Draft,
+    /// No input box was seen, or the screen could not be read. Never
+    /// taken for empty.
+    Unknown,
+}
+
+/// Whether a dialog covers the session's screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Dialog {
+    /// The screen was read and shows none.
+    None,
+    Open(DialogKind),
+    /// The screen could not be read.
+    Unknown,
+}
+
+/// The dialogs a screen is read for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DialogKind {
+    /// Whether the folder is trusted.
+    Trust,
+    /// Hooks that changed wait for a review.
+    HookReview,
+    /// An update of the program waits.
+    Update,
+    Permission,
+    Question,
+    /// The program says it is blocked and the screen shows no dialog this
+    /// mux knows.
+    Unrecognized,
+}
+
+/// What a mux saw on a session's screen when it took a view. It says
+/// nothing to anyone but the mux that made it: `Mux::send_if_unchanged`
+/// takes it back and compares.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Seen(String);
+
+impl Seen {
+    pub fn new(mark: impl Into<String>) -> Self {
+        Self(mark.into())
+    }
+
+    /// What the mux put in.
+    pub fn mark(&self) -> &str {
+        &self.0
+    }
+}
+
+/// A screen may show anything, a token for one: it is not shown.
+impl fmt::Debug for Seen {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Seen(..)")
+    }
+}
+
+/// Everything a mux can say about one session at one moment: one view,
+/// in the words of vega, each statement with its source and its age.
+///
+/// It grows one statement at a time. A statement nobody can make is
+/// "unknown", with `Source::Nobody`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionView {
+    /// Whether it runs, has ended, is absent, or cannot be asked about.
+    pub state: SessionState,
+    pub status: Told<ProgramStatus>,
+    pub attached: Told<Attached>,
+    pub input: Told<InputBox>,
+    pub dialog: Told<Dialog>,
+    /// What the screen showed, for a typing that depends on it. `None`:
+    /// the screen was not read.
+    pub seen: Option<Seen>,
+}
+
+impl SessionView {
+    /// The view of a session nothing is known about beyond `state`.
+    pub fn unknown(state: SessionState) -> Self {
+        Self {
+            state,
+            status: Told::by_nobody(ProgramStatus::Unknown),
+            attached: Told::by_nobody(Attached::Unknown),
+            input: Told::by_nobody(InputBox::Unknown),
+            dialog: Told::by_nobody(Dialog::Unknown),
+            seen: None,
+        }
+    }
+}
+
+/// What a session's terminal shows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Screen {
+    /// The visible lines, top to bottom.
+    pub text: String,
+    /// Whether `text` carries the terminal's own marks for styling (SGR
+    /// escape sequences), so dim text can be told from plain text. A
+    /// reader that needs the difference and finds `false` must not guess.
+    pub styled: bool,
+}
+
+/// What became of a typing that depended on the screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sent {
+    /// The text was typed and entered.
+    Typed,
+    /// The screen no longer showed what was seen. Nothing was typed.
+    Changed,
+}
+
+/// Something about a session changed. It is a hint to look again, with
+/// `Mux::view`; it is not the new state.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionChange {
+    pub id: SummonId,
+    pub what: Changed,
+}
+
+/// What kind of change a mux saw.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Changed {
+    /// A session was started under the id.
+    Started,
+    /// Its program reported another status, or took its report back.
+    Status,
+    /// A client that may be a human's came or went.
+    Clients,
+    /// Its program is over, or it was stopped.
+    Ended,
+    /// The mux no longer has it.
+    Forgotten,
+}
+
+/// The changes in one Arena, as they come. Dropping it ends the following.
+pub trait Following {
+    /// The next change, or `None` when none came within `wait`. An error
+    /// means the stream is over: the Arena went away. Follow again later;
+    /// what happened in between is found with `list` and `view`.
+    fn next(&mut self, wait: Duration) -> Result<Option<SessionChange>, MuxError>;
+}
+
 /// Why the mux did not do what it was asked.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum MuxError {
@@ -215,4 +454,69 @@ pub trait Mux {
     /// or one the Arena does not have, does nothing, and how a session ended
     /// stays as it was.
     fn stop(&mut self, arena: &ArenaName, id: &SummonId) -> Result<(), MuxError>;
+
+    /// Everything this mux can say about one session now, as one view.
+    /// It never fails: what cannot be told is "unknown" and says so. A mux
+    /// that tells nothing gives the state and unknowns.
+    fn view(&self, arena: &ArenaName, id: &SummonId) -> SessionView {
+        SessionView::unknown(self.state(arena, id))
+    }
+
+    /// What the terminal of a running session shows.
+    fn screen(&self, arena: &ArenaName, id: &SummonId) -> Result<Screen, MuxError> {
+        let _ = id;
+        Err(MuxError::Failed {
+            arena: arena.clone(),
+            reason: "this mux reads no screen".to_owned(),
+        })
+    }
+
+    /// Hands a text to a running session only if its screen still shows
+    /// what `seen` saw: a look and a typing with as little time between
+    /// them as the mux can manage. The gap that is left is the mux's to
+    /// state; it is never zero unless the mux says so.
+    fn send_if_unchanged(
+        &mut self,
+        arena: &ArenaName,
+        id: &SummonId,
+        text: &str,
+        seen: &Seen,
+    ) -> Result<Sent, MuxError> {
+        let _ = (id, text, seen);
+        Err(MuxError::Failed {
+            arena: arena.clone(),
+            reason: "this mux cannot look at a screen before it types".to_owned(),
+        })
+    }
+
+    /// Forgets a session that has ended: it is absent from then on, and
+    /// takes no room in the Arena. A session that runs is left alone and
+    /// stays listed; one the Arena does not have is fine. Safe to repeat.
+    fn forget(&mut self, arena: &ArenaName, id: &SummonId) -> Result<(), MuxError> {
+        let _ = id;
+        Err(MuxError::Failed {
+            arena: arena.clone(),
+            reason: "this mux forgets no session".to_owned(),
+        })
+    }
+
+    /// The command a program of a session, or a hook of it, runs to tell
+    /// this mux its status: one line for a shell. With
+    /// `ProgramStatus::Unknown` it takes the report back. Whoever
+    /// configures a harness gives it these lines for the moments the
+    /// harness has hooks for. `None`: this mux takes no reports, and the
+    /// status of its sessions stays unknown.
+    fn report_command(&self, status: ProgramStatus) -> Option<String> {
+        let _ = status;
+        None
+    }
+
+    /// Follows what changes in the sessions of an Arena, in place of
+    /// asking again and again.
+    fn follow(&self, arena: &ArenaName) -> Result<Box<dyn Following>, MuxError> {
+        Err(MuxError::Failed {
+            arena: arena.clone(),
+            reason: "this mux cannot be followed".to_owned(),
+        })
+    }
 }

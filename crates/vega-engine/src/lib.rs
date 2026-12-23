@@ -10,7 +10,9 @@
 
 mod brief;
 mod config;
+mod deliver;
 mod engine;
+mod forget;
 mod hold;
 mod inbox;
 mod landing;
@@ -21,7 +23,9 @@ mod tick;
 
 pub use brief::{Brief, BriefError};
 pub use config::{Config, ConfigError, DEFAULT_HOLD_DEADLINE, DEFAULT_MAX_HOPS, RoleConfig};
+pub use deliver::NotTyped;
 pub use engine::{Engine, EngineError, Pumped, pointer};
+pub use forget::ENDED_KEPT;
 pub use hold::HOLD_TEXT;
 pub use inbox::{INBOX, INBOX_ENTRY, InboxItem, OPTIONS, RECOMMENDATION, REPLY_TO};
 pub use post::{MAIL_RULE, Mail};

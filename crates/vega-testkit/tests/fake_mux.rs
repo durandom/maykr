@@ -3,7 +3,9 @@
 
 use vega_core::SummonId;
 use vega_core::{ArenaName, BeadId, Ending, LaunchSpec, Mux, MuxError, SessionState, Started};
-use vega_testkit::{Crash, FakeMux, FakeMuxBench};
+use vega_core::{Attached, BlockedOn, Dialog, DialogKind, InputBox, ProgramStatus, Sent, Source};
+use vega_testkit::mux_contract::Shown;
+use vega_testkit::{Crash, FakeMux, FakeMuxBench, Interference};
 
 vega_testkit::mux_contract!(|| Box::new(FakeMuxBench::new()));
 
@@ -89,9 +91,118 @@ fn a_test_ends_a_session_and_the_mux_reports_it_ended() {
 }
 
 #[test]
-fn a_forgotten_session_is_certainly_absent() {
+fn a_session_starts_at_rest_with_an_empty_input_box_and_nobody_looking() {
     let (mux, triton, id) = running();
-    mux.forget(&triton, &id);
+
+    let view = mux.view(&triton, &id);
+
+    assert_eq!(view.state, SessionState::Running);
+    assert_eq!(view.status.what, ProgramStatus::Idle);
+    assert_eq!(view.attached.what, Attached::No);
+    assert_eq!(view.input.what, InputBox::Empty);
+    assert_eq!(view.dialog.what, Dialog::None);
+    for source in [view.status.source, view.attached.source, view.input.source] {
+        assert_eq!(source, Source::Tool);
+    }
+}
+
+#[test]
+fn a_test_makes_a_human_look_at_a_session_or_the_mux_unable_to_tell() {
+    let (mux, triton, id) = running();
+
+    mux.attach(&triton, &id, Attached::Yes);
+    let attached = mux.view(&triton, &id).attached;
+    assert_eq!(
+        (attached.what, attached.source),
+        (Attached::Yes, Source::Tool)
+    );
+
+    mux.attach(&triton, &id, Attached::Unknown);
+    let attached = mux.view(&triton, &id).attached;
+    assert_eq!(attached.what, Attached::Unknown);
+    assert_eq!((attached.source, attached.age), (Source::Nobody, None));
+}
+
+#[test]
+fn a_blocked_program_whose_screen_shows_no_known_dialog_has_an_unrecognized_one() {
+    let (mux, triton, id) = running();
+    mux.show(&triton, &id, Shown::Output);
+    assert_eq!(mux.view(&triton, &id).dialog.what, Dialog::None);
+
+    mux.report(&triton, &id, ProgramStatus::Blocked(BlockedOn::Login));
+
+    let unrecognized = Dialog::Open(DialogKind::Unrecognized);
+    assert_eq!(mux.view(&triton, &id).dialog.what, unrecognized);
+}
+
+#[test]
+fn every_typing_changes_the_screen_so_an_old_look_types_nothing() {
+    let (mut mux, triton, id) = running();
+    let seen = mux.view(&triton, &id).seen.unwrap();
+
+    mux.send(&triton, &id, "First.").unwrap();
+
+    let late = mux.send_if_unchanged(&triton, &id, "Second.", &seen);
+    assert_eq!(late, Ok(Sent::Changed));
+    let seen = mux.view(&triton, &id).seen.unwrap();
+    let fresh = mux.send_if_unchanged(&triton, &id, "Second.", &seen);
+    assert_eq!(fresh, Ok(Sent::Typed));
+    let again = mux.send_if_unchanged(&triton, &id, "Third.", &seen);
+    assert_eq!(again, Ok(Sent::Changed));
+    assert_eq!(mux.sent(&triton, &id), ["First.", "Second."]);
+    // The screen shows what the program was handed.
+    let screen = mux.screen(&triton, &id).unwrap();
+    assert!(screen.text.contains("First.\nSecond."), "{screen:?}");
+    assert!(!screen.styled);
+}
+
+#[test]
+fn a_test_puts_something_between_a_look_and_the_next_typing_once() {
+    let (mut mux, triton, id) = running();
+    let look = |mux: &FakeMux| mux.view(&triton, &id).seen.unwrap();
+
+    // A human begins to type right after the look.
+    let seen = look(&mux);
+    mux.interfere(&triton, &id, Interference::Shows(Shown::Draft));
+    let typed = mux.send_if_unchanged(&triton, &id, "First.", &seen);
+    assert_eq!(typed, Ok(Sent::Changed));
+    assert_eq!(mux.view(&triton, &id).input.what, InputBox::Draft);
+    // Once: the next typing is as any other.
+    let seen = look(&mux);
+    assert_eq!(
+        mux.send_if_unchanged(&triton, &id, "First.", &seen),
+        Ok(Sent::Typed)
+    );
+
+    // The call is cut off, and the text arrived all the same.
+    let seen = look(&mux);
+    mux.interfere(&triton, &id, Interference::Garbles);
+    let cut_off = mux.send_if_unchanged(&triton, &id, "Second.", &seen);
+    assert!(
+        matches!(cut_off, Err(MuxError::Failed { .. })),
+        "{cut_off:?}"
+    );
+    mux.interfere(&triton, &id, Interference::Garbles);
+    assert!(matches!(
+        mux.send(&triton, &id, "Third."),
+        Err(MuxError::Failed { .. })
+    ));
+    assert_eq!(mux.sent(&triton, &id), ["First.", "Second.", "Third."]);
+
+    // The session ends before the typing.
+    let seen = look(&mux);
+    mux.interfere(&triton, &id, Interference::Ends);
+    assert_eq!(
+        mux.send_if_unchanged(&triton, &id, "Fourth.", &seen),
+        Err(MuxError::NotRunning { id: id.clone() })
+    );
+    assert_eq!(mux.sent(&triton, &id).len(), 3);
+}
+
+#[test]
+fn a_session_that_vanished_is_certainly_absent() {
+    let (mux, triton, id) = running();
+    mux.vanish(&triton, &id);
     assert_eq!(mux.state(&triton, &id), SessionState::Absent);
     assert_eq!(mux.list(&triton).unwrap(), []);
 }
@@ -180,7 +291,22 @@ fn what_changes_nothing_is_no_side_effect() {
     assert!(mux.send(&triton, &summon("43:r3:uac@vega"), "x").is_err());
     assert_eq!(crash.effects(), 1);
 
+    mux.view(&triton, &id);
+    mux.screen(&triton, &id).unwrap();
+    mux.follow(&triton).map(drop).unwrap();
+    // A running session is not forgotten, and a late look types nothing.
+    mux.forget(&triton, &id).unwrap();
+    let seen = mux.view(&triton, &id).seen.unwrap();
+    mux.show(&triton, &id, Shown::Draft);
+    mux.send_if_unchanged(&triton, &id, "x", &seen).unwrap();
+    assert_eq!(crash.effects(), 1);
+
     mux.send(&triton, &id, "x").unwrap();
+    let seen = mux.view(&triton, &id).seen.unwrap();
+    mux.send_if_unchanged(&triton, &id, "y", &seen).unwrap();
     mux.stop(&triton, &id).unwrap();
-    assert_eq!(crash.effects(), 3);
+    mux.forget(&triton, &id).unwrap();
+    assert_eq!(crash.effects(), 5);
+    mux.forget(&triton, &id).unwrap();
+    assert_eq!(crash.effects(), 5);
 }

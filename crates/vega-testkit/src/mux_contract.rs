@@ -18,7 +18,8 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use vega_core::{ArenaName, BeadId, Ending, LaunchSpec, Mux, MuxError, Session, SessionState};
-use vega_core::{Run, SeatAddress, Secret, Started, SummonId};
+use vega_core::{Attached, BlockedOn, Changed, Dialog, DialogKind, InputBox, ProgramStatus, Sent};
+use vega_core::{Run, SeatAddress, Secret, Source, Started, SummonId};
 
 /// How long a mux may take to say that an Arena cannot be reached. The
 /// daemon asks every Arena on every tick: an answer may be "unknown", it may
@@ -40,6 +41,34 @@ pub trait MuxBench {
 
     /// Makes the session end by itself, as when its process exits.
     fn end(&mut self, arena: &ArenaName, id: &SummonId);
+
+    /// Makes the program of the session report a status; with `Unknown`
+    /// it takes its report back. Comes back when the mux can see it.
+    fn report(&mut self, arena: &ArenaName, id: &SummonId, status: ProgramStatus);
+
+    /// Makes the program of the session draw a screen. Comes back when
+    /// the mux can see it.
+    fn show(&mut self, arena: &ArenaName, id: &SummonId, shown: Shown);
+
+    /// Whether the program of the session was handed `text` as a line of
+    /// its input.
+    fn received(&mut self, arena: &ArenaName, id: &SummonId, text: &str) -> bool;
+}
+
+/// A screen a bench can make the program of a session draw.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shown {
+    /// An input box with nothing in it.
+    EmptyInput,
+    /// An input box in which the program itself suggests a text, dimmed.
+    /// Nobody typed it.
+    Suggestion,
+    /// An input box with a text someone typed and did not enter.
+    Draft,
+    /// A dialog of this kind, and no input box.
+    Dialog(DialogKind),
+    /// Plain output: no input box and no dialog.
+    Output,
 }
 
 /// Lists the cases once; see `bead_contract`.
@@ -94,6 +123,17 @@ cases![
     stop_is_safe_to_repeat,
     an_arena_that_cannot_be_reached_is_unknown_not_absent,
     nothing_is_done_in_an_arena_that_cannot_be_reached,
+    a_view_gives_the_status_the_program_reports_and_who_says_so,
+    a_status_that_is_taken_back_is_unknown_and_nobody_says_it,
+    a_view_tells_an_empty_input_box_from_a_draft_and_from_no_box_at_all,
+    a_view_names_the_dialog_on_the_screen,
+    a_session_nobody_looks_at_has_no_human_attached_or_says_it_cannot_tell,
+    the_view_of_a_session_that_does_not_run_is_all_unknown,
+    the_screen_is_read_as_it_stands,
+    a_typing_that_depends_on_the_screen_is_refused_when_the_screen_changed,
+    forget_takes_an_ended_session_away_and_leaves_a_running_one,
+    following_tells_of_a_start_a_status_an_end_and_a_forgetting,
+    an_arena_that_cannot_be_reached_is_neither_viewed_nor_followed,
 ];
 
 /// Runs one case of the contract on a new bench. Panics when the mux breaks
@@ -407,4 +447,341 @@ fn nothing_is_done_in_an_arena_that_cannot_be_reached(bench: &mut dyn MuxBench) 
     assert_eq!(listed(bench, &arena), []);
     started(bench, &arena, &id);
     assert_eq!(bench.mux().state(&arena, &id), SessionState::Running);
+}
+
+// the view
+
+/// Every status a program can report.
+const STATUSES: [ProgramStatus; 8] = [
+    ProgramStatus::Working,
+    ProgramStatus::Idle,
+    ProgramStatus::Done,
+    ProgramStatus::Blocked(BlockedOn::Permission),
+    ProgramStatus::Blocked(BlockedOn::Question),
+    ProgramStatus::Blocked(BlockedOn::Login),
+    ProgramStatus::Blocked(BlockedOn::Unsaid),
+    ProgramStatus::Error,
+];
+
+fn a_view_gives_the_status_the_program_reports_and_who_says_so(bench: &mut dyn MuxBench) {
+    let arena = bench.arena();
+    let id = summon(42, SENTINEL);
+    let other = summon(7, UAC);
+    started(bench, &arena, &id);
+    started(bench, &arena, &other);
+    bench.report(&arena, &other, ProgramStatus::Error);
+
+    for status in STATUSES {
+        bench.report(&arena, &id, status);
+
+        let view = bench.mux().view(&arena, &id);
+        assert_eq!(view.state, SessionState::Running, "{status:?}");
+        assert_eq!(view.status.what, status);
+        // A status is reported, never read off a screen or guessed.
+        assert_eq!(view.status.source, Source::Tool, "{status:?}");
+        assert!(view.status.age.is_some(), "{status:?}: since when?");
+    }
+    // Each session has its own.
+    let view = bench.mux().view(&arena, &other);
+    assert_eq!(view.status.what, ProgramStatus::Error);
+}
+
+fn a_status_that_is_taken_back_is_unknown_and_nobody_says_it(bench: &mut dyn MuxBench) {
+    let arena = bench.arena();
+    let id = summon(42, SENTINEL);
+    started(bench, &arena, &id);
+    bench.report(&arena, &id, ProgramStatus::Working);
+
+    bench.report(&arena, &id, ProgramStatus::Unknown);
+
+    let view = bench.mux().view(&arena, &id);
+    assert_eq!(view.state, SessionState::Running);
+    assert_eq!(view.status.what, ProgramStatus::Unknown);
+    assert_eq!(view.status.source, Source::Nobody);
+    assert_eq!(view.status.age, None);
+}
+
+fn a_view_tells_an_empty_input_box_from_a_draft_and_from_no_box_at_all(bench: &mut dyn MuxBench) {
+    let arena = bench.arena();
+    let id = summon(42, SENTINEL);
+    started(bench, &arena, &id);
+    let wanted = [
+        (Shown::EmptyInput, InputBox::Empty),
+        (Shown::Draft, InputBox::Draft),
+        // What the program suggests, dimmed, nobody typed.
+        (Shown::Suggestion, InputBox::Empty),
+        // No box is not an empty box.
+        (Shown::Output, InputBox::Unknown),
+        (Shown::Dialog(DialogKind::Permission), InputBox::Unknown),
+        (Shown::EmptyInput, InputBox::Empty),
+    ];
+
+    for (shown, input) in wanted {
+        bench.show(&arena, &id, shown);
+
+        let view = bench.mux().view(&arena, &id);
+        assert_eq!(view.input.what, input, "{shown:?}");
+        if input != InputBox::Unknown {
+            assert_ne!(view.input.source, Source::Nobody, "{shown:?}");
+            assert!(view.seen.is_some(), "{shown:?}: the screen was read");
+        }
+    }
+}
+
+fn a_view_names_the_dialog_on_the_screen(bench: &mut dyn MuxBench) {
+    let arena = bench.arena();
+    let id = summon(42, SENTINEL);
+    started(bench, &arena, &id);
+    let kinds = [
+        (DialogKind::Trust, BlockedOn::Unsaid),
+        (DialogKind::HookReview, BlockedOn::Unsaid),
+        (DialogKind::Update, BlockedOn::Unsaid),
+        (DialogKind::Permission, BlockedOn::Permission),
+        (DialogKind::Question, BlockedOn::Question),
+    ];
+
+    for (kind, on) in kinds {
+        bench.report(&arena, &id, ProgramStatus::Blocked(on));
+        bench.show(&arena, &id, Shown::Dialog(kind));
+
+        let view = bench.mux().view(&arena, &id);
+        assert_eq!(view.dialog.what, Dialog::Open(kind));
+        assert_ne!(view.dialog.source, Source::Nobody, "{kind:?}");
+    }
+    // At its start a program has reported nothing, and may sit at a dialog.
+    bench.report(&arena, &id, ProgramStatus::Unknown);
+    bench.show(&arena, &id, Shown::Dialog(DialogKind::Trust));
+    let view = bench.mux().view(&arena, &id);
+    assert_eq!(view.dialog.what, Dialog::Open(DialogKind::Trust));
+    // Blocked, and nothing on the screen that anyone knows.
+    bench.report(&arena, &id, ProgramStatus::Blocked(BlockedOn::Unsaid));
+    bench.show(&arena, &id, Shown::Output);
+    let view = bench.mux().view(&arena, &id);
+    assert_eq!(view.dialog.what, Dialog::Open(DialogKind::Unrecognized));
+    // A program that works may write what a dialog says: that is none.
+    bench.report(&arena, &id, ProgramStatus::Working);
+    bench.show(&arena, &id, Shown::Dialog(DialogKind::Permission));
+    let view = bench.mux().view(&arena, &id);
+    assert_eq!(view.dialog.what, Dialog::None);
+    // The dialog is answered: the program works on and shows its box.
+    bench.show(&arena, &id, Shown::EmptyInput);
+    let view = bench.mux().view(&arena, &id);
+    assert_eq!(view.dialog.what, Dialog::None);
+    assert_ne!(view.dialog.source, Source::Nobody);
+}
+
+fn a_session_nobody_looks_at_has_no_human_attached_or_says_it_cannot_tell(
+    bench: &mut dyn MuxBench,
+) {
+    let arena = bench.arena();
+    let id = summon(42, SENTINEL);
+    started(bench, &arena, &id);
+
+    // Asked twice: the mux's own asking is not somebody looking.
+    for _ in 0..2 {
+        let attached = bench.mux().view(&arena, &id).attached;
+        match attached.what {
+            Attached::No => assert_ne!(attached.source, Source::Nobody),
+            Attached::Unknown => assert_eq!(attached.source, Source::Nobody),
+            Attached::Yes => panic!("nobody looks at the session, got: {attached:?}"),
+        }
+    }
+}
+
+fn the_view_of_a_session_that_does_not_run_is_all_unknown(bench: &mut dyn MuxBench) {
+    let arena = bench.arena();
+    let ended = summon(42, SENTINEL);
+    let never = summon(43, SENTINEL);
+    started(bench, &arena, &ended);
+    bench.report(&arena, &ended, ProgramStatus::Working);
+    bench.show(&arena, &ended, Shown::EmptyInput);
+    bench.end(&arena, &ended);
+
+    let view = bench.mux().view(&arena, &ended);
+    assert!(exited(&view.state), "{:?}", view.state);
+    // What it said and showed while it ran says nothing about it now.
+    assert_eq!(view.status.what, ProgramStatus::Unknown);
+    assert_eq!(view.input.what, InputBox::Unknown);
+    assert_eq!(view.dialog.what, Dialog::Unknown);
+    assert_eq!(view.seen, None);
+
+    let view = bench.mux().view(&arena, &never);
+    assert_eq!(view.state, SessionState::Absent);
+    assert_eq!(view.status.what, ProgramStatus::Unknown);
+    assert_eq!(view.attached.what, Attached::Unknown);
+}
+
+fn the_screen_is_read_as_it_stands(bench: &mut dyn MuxBench) {
+    let arena = bench.arena();
+    let id = summon(42, SENTINEL);
+    let ended = summon(43, SENTINEL);
+    started(bench, &arena, &id);
+    bench.show(&arena, &id, Shown::Draft);
+
+    let screen = bench.mux().screen(&arena, &id).expect("a screen");
+
+    // Whether it is styled the mux says itself; a reader must not guess.
+    assert!(!screen.text.trim().is_empty(), "{screen:?}");
+    let again = bench.mux().screen(&arena, &id).expect("a screen");
+    assert_eq!(again, screen, "nothing changed in between");
+
+    started(bench, &arena, &ended);
+    bench.end(&arena, &ended);
+    for gone in [ended, summon(44, SENTINEL)] {
+        assert_eq!(
+            bench.mux().screen(&arena, &gone),
+            Err(MuxError::NotRunning { id: gone.clone() })
+        );
+    }
+}
+
+fn a_typing_that_depends_on_the_screen_is_refused_when_the_screen_changed(
+    bench: &mut dyn MuxBench,
+) {
+    let arena = bench.arena();
+    let id = summon(42, SENTINEL);
+    started(bench, &arena, &id);
+    bench.show(&arena, &id, Shown::EmptyInput);
+    let empty = bench.mux().view(&arena, &id).seen.expect("the screen");
+
+    // Someone begins to type between the look and the typing.
+    bench.show(&arena, &id, Shown::Draft);
+    let refused = bench
+        .mux()
+        .send_if_unchanged(&arena, &id, "You have mail.", &empty);
+
+    assert_eq!(refused, Ok(Sent::Changed));
+    assert!(!bench.received(&arena, &id, "You have mail."));
+
+    // With nothing in between it is typed and entered.
+    bench.show(&arena, &id, Shown::EmptyInput);
+    let seen = bench.mux().view(&arena, &id).seen.expect("the screen");
+    let typed = bench
+        .mux()
+        .send_if_unchanged(&arena, &id, "You have mail.", &seen);
+    assert_eq!(typed, Ok(Sent::Typed));
+    let asked = Instant::now();
+    while !bench.received(&arena, &id, "You have mail.") {
+        assert!(
+            asked.elapsed() < Duration::from_secs(10),
+            "it never arrived"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    // To a session that does not run nothing is typed, whatever was seen.
+    bench.end(&arena, &id);
+    assert_eq!(
+        bench.mux().send_if_unchanged(&arena, &id, "Anyone?", &seen),
+        Err(MuxError::NotRunning { id: id.clone() })
+    );
+}
+
+// forget
+
+fn forget_takes_an_ended_session_away_and_leaves_a_running_one(bench: &mut dyn MuxBench) {
+    let arena = bench.arena();
+    let ended = summon(42, SENTINEL);
+    let stopped = summon(43, SENTINEL);
+    let runs = summon(7, UAC);
+    for id in [&ended, &stopped, &runs] {
+        started(bench, &arena, id);
+    }
+    bench.end(&arena, &ended);
+    bench.mux().stop(&arena, &stopped).unwrap();
+    assert_eq!(listed(bench, &arena).len(), 3);
+
+    for id in [&ended, &stopped, &runs] {
+        // Safe to repeat.
+        assert_eq!(bench.mux().forget(&arena, id), Ok(()));
+        assert_eq!(bench.mux().forget(&arena, id), Ok(()));
+    }
+
+    assert_eq!(bench.mux().state(&arena, &ended), SessionState::Absent);
+    assert_eq!(bench.mux().state(&arena, &stopped), SessionState::Absent);
+    // A session that runs is not one to forget.
+    assert_eq!(bench.mux().state(&arena, &runs), SessionState::Running);
+    let left: Vec<SummonId> = listed(bench, &arena).into_iter().map(|s| s.id).collect();
+    assert_eq!(left, [runs]);
+    // One the Arena never had is fine, and a forgotten id starts anew.
+    assert_eq!(bench.mux().forget(&arena, &summon(44, SENTINEL)), Ok(()));
+    started(bench, &arena, &ended);
+    assert_eq!(bench.mux().state(&arena, &ended), SessionState::Running);
+}
+
+// follow
+
+/// Reads changes until one for `id` of kind `what` comes; panics when none
+/// does within ten seconds. Changes of other sessions and other kinds are
+/// passed over: a mux may tell more than it must.
+fn awaited(following: &mut dyn vega_core::Following, id: &SummonId, what: Changed) {
+    let asked = Instant::now();
+    while asked.elapsed() < Duration::from_secs(10) {
+        match following.next(Duration::from_millis(200)) {
+            Ok(Some(change)) if change.id == *id && change.what == what => return,
+            Ok(_) => {}
+            Err(error) => panic!("the following ended: {error}"),
+        }
+    }
+    panic!("no change {what:?} of {id} came within ten seconds");
+}
+
+fn following_tells_of_a_start_a_status_an_end_and_a_forgetting(bench: &mut dyn MuxBench) {
+    let arena = bench.arena();
+    let id = summon(42, SENTINEL);
+    let before = summon(7, UAC);
+    started(bench, &arena, &before);
+    let mut following = bench.mux().follow(&arena).expect("a following");
+    // Nothing happens: soon nothing more is told, and the wait is kept.
+    // What a mux tells is a hint to look again, so one too many is fine.
+    let asked = Instant::now();
+    while following.next(Duration::from_millis(300)) != Ok(None) {
+        assert!(asked.elapsed() < Duration::from_secs(5), "it never rests");
+    }
+    let asked = Instant::now();
+    assert_eq!(following.next(Duration::from_millis(300)), Ok(None));
+    assert!(asked.elapsed() < Duration::from_secs(2));
+
+    started(bench, &arena, &id);
+    awaited(&mut *following, &id, Changed::Started);
+    bench.report(&arena, &id, ProgramStatus::Blocked(BlockedOn::Permission));
+    awaited(&mut *following, &id, Changed::Status);
+    // A session that ran before the following began is told of as well.
+    bench.report(&arena, &before, ProgramStatus::Working);
+    awaited(&mut *following, &before, Changed::Status);
+    bench.end(&arena, &id);
+    awaited(&mut *following, &id, Changed::Ended);
+    bench.mux().forget(&arena, &id).unwrap();
+    awaited(&mut *following, &id, Changed::Forgotten);
+    bench.mux().stop(&arena, &before).unwrap();
+    awaited(&mut *following, &before, Changed::Ended);
+}
+
+fn an_arena_that_cannot_be_reached_is_neither_viewed_nor_followed(bench: &mut dyn MuxBench) {
+    let gone = bench.unreachable_arena();
+    let id = summon(42, SENTINEL);
+    // A look at a session that can be reached, to type with elsewhere.
+    let arena = bench.arena();
+    started(bench, &arena, &id);
+    bench.show(&arena, &id, Shown::EmptyInput);
+    let seen = bench.mux().view(&arena, &id).seen.expect("the screen");
+
+    let view = in_time(|| bench.mux().view(&gone, &id));
+    assert!(
+        matches!(view.state, SessionState::Unknown { .. }),
+        "{view:?}"
+    );
+    assert_eq!(view.status.what, ProgramStatus::Unknown);
+    assert_eq!(view.attached.what, Attached::Unknown);
+    assert_eq!(view.input.what, InputBox::Unknown);
+    assert_eq!(view.dialog.what, Dialog::Unknown);
+    unreachable(in_time(|| bench.mux().screen(&gone, &id)), &gone);
+    unreachable(in_time(|| bench.mux().forget(&gone, &id)), &gone);
+    let typed = in_time(|| bench.mux().send_if_unchanged(&gone, &id, "Anyone?", &seen));
+    unreachable(typed, &gone);
+    match in_time(|| bench.mux().follow(&gone)) {
+        Err(MuxError::Unreachable { arena, .. }) => assert_eq!(arena, gone),
+        Err(other) => panic!("{gone} cannot be reached, got: {other}"),
+        Ok(_) => panic!("{gone} cannot be reached and was followed"),
+    }
 }

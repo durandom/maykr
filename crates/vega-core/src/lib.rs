@@ -48,10 +48,14 @@ pub use harness::{Harness, HarnessError};
 pub use harness_config::{ConfigError, HarnessConfig};
 pub use id::{ArenaName, BeadId, CommitId, ProjectKey, RoleName, RuleId, SessionId};
 pub use ledger::{
-    FactIntent, Intent, Ledger, LedgerError, LedgerState, ReactionIntent, Receipt, Refused, Stall,
-    Stalled,
+    FactIntent, Intent, Ledger, LedgerError, LedgerState, Pointer, ReactionIntent, Receipt,
+    Refused, Stall, Stalled,
 };
-pub use mux::{Ending, LaunchSpec, Mux, MuxError, Run, Secret, Session, SessionState, Started};
+pub use mux::{
+    Attached, BlockedOn, Changed, Dialog, DialogKind, Ending, Following, InputBox, LaunchSpec, Mux,
+    MuxError, ProgramStatus, Run, Screen, Secret, Seen, Sent, Session, SessionChange, SessionState,
+    SessionView, Source, Started, Told,
+};
 pub use reaction::{InboxKind, Reaction, ReactionName};
 pub use report::{Report, WaitingOn};
 pub use seat::SeatAddress;
