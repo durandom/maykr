@@ -3,7 +3,9 @@
 //! engine killed after every side effect.
 
 mod brief;
+mod limits;
 mod pump;
+mod tick;
 
 use std::collections::BTreeMap;
 use std::str::FromStr;
@@ -92,6 +94,7 @@ type TestEngine = Engine<SharedBeadStore, FakeMux, FakeLedger>;
 /// every engine built over them. The ledger is caught up: what the setup
 /// wrote is behind the cursor.
 struct World {
+    crash: Crash,
     store: SharedBeadStore,
     mux: FakeMux,
     ledger: FakeLedger,
@@ -115,6 +118,7 @@ fn world() -> World {
     let w = World {
         mux: FakeMux::new().crashing(&crash),
         ledger: FakeLedger::new().crashing(&crash),
+        crash,
         store,
         config: config(),
         mission,
