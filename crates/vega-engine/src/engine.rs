@@ -3,11 +3,12 @@
 use std::time::Duration;
 
 use thiserror::Error;
-use vega_core::rule::{Outcome, RuleSet, SeatScope};
+use vega_core::rule::{Explanation, Outcome, RuleSet, SeatScope};
 use vega_core::steering::Guarded;
 use vega_core::{
-    ArenaName, BeadError, BeadStore, ChangeSeq, Intent, LaunchSpec, Ledger, LedgerError,
-    LedgerState, Mux, Reaction, SeatAddress, Session, Stall, Stalled, Started, SummonId, Timestamp,
+    ArenaName, Bead, BeadError, BeadStore, Change, ChangeSeq, Intent, LaunchSpec, Ledger,
+    LedgerError, LedgerState, Mux, Reaction, ReactionIntent, SeatAddress, Session, Stall, Stalled,
+    Started, SummonId, Timestamp,
 };
 
 use crate::brief::hold;
@@ -42,7 +43,8 @@ pub struct Pumped {
     /// with what was done about it. Every one of them is in the ledger.
     pub summons: Vec<(SummonId, Step)>,
     /// The reactions that are not summons, each with the number of its
-    /// change, as the rules gave them. The engine does nothing about them.
+    /// change, as the rules gave them. Every one of them is in the ledger
+    /// too, saved with the cursor.
     pub reactions: Vec<(ChangeSeq, Reaction)>,
     /// The summons no session can be started for.
     pub undeliverable: Vec<Undeliverable>,
@@ -100,8 +102,9 @@ impl<S: BeadStore, M: Mux, L: Ledger> Engine<S, M, L> {
     ///
     /// Each change is matched against the rules, with go, hold and readiness
     /// as they are now and the attempts from the ledger. Every summon that
-    /// comes out becomes an intent under its id. The cursor, the intents and
-    /// the attempts are then saved in one step, and only after that is
+    /// comes out becomes an intent under its id, every other reaction a
+    /// reaction intent. The cursor, the intents, the reactions and the
+    /// attempts are then saved in one step, and only after that is
     /// anything started. When that save fails, nothing was started and the
     /// next pump reads the same changes and computes the same ids.
     pub fn pump(&mut self, now: Timestamp) -> Result<Pumped, EngineError> {
@@ -121,46 +124,7 @@ impl<S: BeadStore, M: Mux, L: Ledger> Engine<S, M, L> {
         let mut new = Vec::new();
         for change in &changes {
             let bead = self.store.show(&change.bead)?;
-            let steering = self.store.steering();
-            let project = self.config.project.clone();
-            let mut context = steering.match_context(&self.store, project, &change.bead)?;
-            if let Some(attempts) = state.attempts.get(&change.bead) {
-                context.attempts = attempts.clone();
-            }
-            let explanation = self.rules.explain(change, &bead, &context);
-
-            // A rule that gave something has used one attempt, whether it
-            // gave its reaction or what follows its bound.
-            for rule in &explanation.rules {
-                if let Outcome::Fired(_) | Outcome::AfterBound(_) = rule.outcome {
-                    let attempts = state.attempts.entry(change.bead.clone()).or_default();
-                    *attempts.entry(rule.rule.clone()).or_insert(0) += 1;
-                }
-            }
-
-            for reaction in explanation.reactions() {
-                let Reaction::Summon { seat, rule, reason } = reaction else {
-                    pumped.reactions.push((change.seq, reaction));
-                    continue;
-                };
-                if let Err(why) = self.fits(&seat)? {
-                    pumped.undeliverable.push(Undeliverable {
-                        change: change.seq,
-                        rule,
-                        seat,
-                        why,
-                    });
-                    continue;
-                }
-                let id = SummonId::new(change.seq, &rule, &seat);
-                // The same change read twice gives the same id: the intent
-                // that is there already stays as it is.
-                state
-                    .intents
-                    .entry(id.clone())
-                    .or_insert_with(|| Intent::new(change.bead.clone(), reason, now));
-                new.push(id);
-            }
+            self.react(&mut state, change, &bead, now, &mut pumped, &mut new)?;
             state.cursor = change.seq;
         }
 
@@ -181,6 +145,116 @@ impl<S: BeadStore, M: Mux, L: Ledger> Engine<S, M, L> {
             }
         }
         Ok(pumped)
+    }
+
+    /// Matches one change against the rules, for one bead, and puts what
+    /// comes out into the state: a summon as an intent under its id, every
+    /// other reaction as a reaction intent. Nothing is carried out here.
+    fn react(
+        &mut self,
+        state: &mut LedgerState,
+        change: &Change,
+        bead: &Bead,
+        now: Timestamp,
+        pumped: &mut Pumped,
+        new: &mut Vec<SummonId>,
+    ) -> Result<(), BeadError> {
+        let steering = self.store.steering();
+        let project = self.config.project.clone();
+        let mut context = steering.match_context(&self.store, project, &bead.id)?;
+        if let Some(attempts) = state.attempts.get(&bead.id) {
+            context.attempts = attempts.clone();
+        }
+        let explanation = self.rules.explain(change, bead, &context);
+
+        // A rule that gave something has used one attempt, whether it
+        // gave its reaction or what follows its bound.
+        for rule in &explanation.rules {
+            if let Outcome::Fired(_) | Outcome::AfterBound(_) = rule.outcome {
+                let attempts = state.attempts.entry(bead.id.clone()).or_default();
+                *attempts.entry(rule.rule.clone()).or_insert(0) += 1;
+            }
+        }
+
+        for (reaction, why) in self.given(&explanation, change) {
+            let Reaction::Summon { seat, rule, reason } = reaction else {
+                // The same change read twice gives the same reaction: the
+                // one that is there already stays as it is.
+                let known =
+                    |held: &ReactionIntent| held.change == change.seq && held.reaction == reaction;
+                if !state.reactions.iter().any(known) {
+                    let intent = ReactionIntent::new(change.seq, reaction.clone(), why, now);
+                    state.reactions.push(intent);
+                }
+                pumped.reactions.push((change.seq, reaction));
+                continue;
+            };
+            if let Err(why) = self.fits(&seat)? {
+                pumped.undeliverable.push(Undeliverable {
+                    change: change.seq,
+                    rule,
+                    seat,
+                    why,
+                });
+                continue;
+            }
+            let id = SummonId::new(change.seq, &rule, &seat);
+            // The same change read twice gives the same id: the intent
+            // that is there already stays as it is.
+            state
+                .intents
+                .entry(id.clone())
+                .or_insert_with(|| Intent::new(bead.id.clone(), reason, now));
+            new.push(id);
+        }
+        Ok(())
+    }
+
+    /// The reactions of an explanation, each with why it was given: the
+    /// core's first, then those of the rules in the order of the file. A
+    /// reaction equal to an earlier one is left out.
+    fn given(&self, explanation: &Explanation, change: &Change) -> Vec<(Reaction, String)> {
+        let mut given: Vec<(Reaction, String)> = Vec::new();
+        let mut give = |reaction: &Reaction, why: String| {
+            if !given.iter().any(|(held, _)| held == reaction) {
+                given.push((reaction.clone(), why));
+            }
+        };
+        for reaction in &explanation.core {
+            give(reaction, "The Slayer applied a hold.".to_owned());
+        }
+        for outcome in &explanation.rules {
+            let id = &outcome.rule;
+            let rule = self.rules.rules().iter().find(|rule| rule.id == *id);
+            match &outcome.outcome {
+                Outcome::NotFired(_) => {}
+                Outcome::Fired(reaction) => {
+                    let reason = rule.and_then(|rule| rule.reason.clone());
+                    let what = change.what.name();
+                    let bead = &change.bead;
+                    give(
+                        reaction,
+                        reason.unwrap_or_else(|| format!("Rule {id} reacted to {what} on {bead}.")),
+                    );
+                }
+                Outcome::AfterBound(reaction) => {
+                    let bound = rule.and_then(|rule| rule.bound.as_ref());
+                    let max = bound.map_or(0, vega_core::rule::Bound::max);
+                    let bead = &change.bead;
+                    give(
+                        reaction,
+                        format!("Rule {id} reached its bound of {max} attempts on {bead}."),
+                    );
+                }
+            }
+        }
+        given
+    }
+
+    /// The reactions that are not summons and are not carried out yet, in
+    /// the order of their changes.
+    pub fn reactions(&self) -> Result<Vec<ReactionIntent>, EngineError> {
+        Ok(self.ledger.load()?.reactions)
     }
 
     /// Whether a session can be started for a seat at all.

@@ -12,8 +12,8 @@
 //! was saved to.
 
 use vega_core::{
-    BeadId, ChangeSeq, Intent, Ledger, LedgerState, Receipt, Refused, RuleId, Stall, Stalled,
-    SummonId, Timestamp,
+    BeadId, ChangeSeq, InboxKind, Intent, Ledger, LedgerState, Reaction, ReactionIntent, Receipt,
+    Refused, RuleId, Stall, Stalled, SummonId, Timestamp,
 };
 
 /// Lists the cases once; see `bead_contract`.
@@ -98,6 +98,23 @@ fn some_state() -> LedgerState {
     let second = state.attempts.entry(bead("vega-12")).or_default();
     second.insert(rule("r4-assign"), 2);
     second.insert(rule("r7"), 1);
+    state.reactions.push(ReactionIntent::new(
+        ChangeSeq(40),
+        Reaction::StopSession {
+            bead: bead("vega-12"),
+        },
+        "The Slayer put a hold on it.",
+        t(3),
+    ));
+    state.reactions.push(ReactionIntent::new(
+        ChangeSeq(42),
+        Reaction::NotifySlayer {
+            bead: bead("vega-1"),
+            kind: InboxKind::Notice,
+        },
+        "A lease ran out.",
+        t(4),
+    ));
     state
 }
 
@@ -106,6 +123,7 @@ fn a_new_ledger_holds_nothing(ledger: &mut dyn Ledger) {
     assert_eq!(state.cursor, ChangeSeq(0));
     assert!(state.intents.is_empty());
     assert!(state.attempts.is_empty());
+    assert!(state.reactions.is_empty());
     assert_eq!(state, LedgerState::default());
 }
 
@@ -176,7 +194,8 @@ fn save_puts_the_new_state_in_place_of_the_old(ledger: &mut dyn Ledger) {
     );
     ledger.save(&later).unwrap();
 
-    // Nothing of the first state is left: no intent, no attempt.
+    // Nothing of the first state is left: no intent, no attempt, no
+    // reaction.
     assert_eq!(ledger.load().unwrap(), later);
 }
 

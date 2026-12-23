@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 
 use thiserror::Error;
 
-use crate::{BeadId, ChangeSeq, RuleId, SeatAddress, SessionId, SummonId, Timestamp};
+use crate::{BeadId, ChangeSeq, Reaction, RuleId, SeatAddress, SessionId, SummonId, Timestamp};
 
 /// Everything the ledger holds. It is read and saved as a whole.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -21,6 +21,10 @@ pub struct LedgerState {
     /// How often each rule has given a reaction, per bead. This is what a
     /// bound is counted against.
     pub attempts: BTreeMap<BeadId, BTreeMap<RuleId, u32>>,
+    /// The reactions that are not summons and are not carried out yet, in
+    /// the order of their changes. Like the intents they are saved with the
+    /// cursor, so a daemon that dies after the save still has them.
+    pub reactions: Vec<ReactionIntent>,
 }
 
 impl Default for LedgerState {
@@ -30,6 +34,38 @@ impl Default for LedgerState {
             cursor: ChangeSeq(0),
             intents: BTreeMap::new(),
             attempts: BTreeMap::new(),
+            reactions: Vec::new(),
+        }
+    }
+}
+
+/// A reaction that is not a summon, as the daemon intends it: run the gate,
+/// land, stop a session, notify the Slayer. It is taken from the ledger when
+/// it is carried out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReactionIntent {
+    /// The number of the change it follows from.
+    pub change: ChangeSeq,
+    pub reaction: Reaction,
+    /// Why, in plain words: the rule that gave it or what the daemon found.
+    /// It is the text of a notice.
+    pub reason: String,
+    pub intended_at: Timestamp,
+}
+
+impl ReactionIntent {
+    /// A reaction nothing has been done about yet.
+    pub fn new(
+        change: ChangeSeq,
+        reaction: Reaction,
+        reason: impl Into<String>,
+        at: Timestamp,
+    ) -> Self {
+        Self {
+            change,
+            reaction,
+            reason: reason.into(),
+            intended_at: at,
         }
     }
 }

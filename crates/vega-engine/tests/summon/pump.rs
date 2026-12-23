@@ -8,7 +8,9 @@ use vega_core::{
 };
 use vega_engine::{EngineError, NoSeat, Pending, Step, Undeliverable, pointer};
 
-use super::{ganymede, parsed, sentinel, summon, t, triton, uac, world};
+use vega_testkit::Crash;
+
+use super::{World, ganymede, parsed, sentinel, summon, t, triton, uac, world};
 
 #[test]
 fn a_change_by_the_slayer_that_fires_a_summon_starts_one_session_under_its_id() {
@@ -262,12 +264,13 @@ fn two_wakes_in_one_pump_give_one_session_and_one_pointer() {
 
 const HEAD: &str = "0123456789abcdef0123456789abcdef01234567";
 
-#[test]
-fn reactions_that_are_not_summons_are_handed_back_untouched() {
-    let w = world();
+/// Two owned beads, and three changes that lead to reactions that are not
+/// summons: a hold on the first, then an expired lease and a session that
+/// reported done with a head on the second. Gives the reactions with the
+/// numbers of their changes.
+fn three_reactions(w: &World) -> Vec<(ChangeSeq, Reaction)> {
     let mut engine = w.engine();
     let daemon = Actor::Daemon;
-    // Two owned beads.
     for bead in [&w.one, &w.two] {
         engine
             .store_mut()
@@ -297,8 +300,6 @@ fn reactions_that_are_not_summons_are_handed_back_untouched() {
     store.record_fact(&daemon, &w.two, done, t(701)).unwrap();
     let reported = w.last_change();
 
-    let pumped = engine.pump(t(702)).unwrap();
-
     let stop = Reaction::StopSession {
         bead: w.one.clone(),
     };
@@ -310,15 +311,106 @@ fn reactions_that_are_not_summons_are_handed_back_untouched() {
         bead: w.two.clone(),
         head,
     };
-    assert_eq!(
-        pumped.reactions,
-        [(held, stop), (expired, notice), (reported, gate)]
-    );
+    vec![(held, stop), (expired, notice), (reported, gate)]
+}
+
+#[test]
+fn reactions_that_are_not_summons_are_handed_back() {
+    let w = world();
+    let wanted = three_reactions(&w);
+
+    let pumped = w.engine().pump(t(702)).unwrap();
+
+    assert_eq!(pumped.reactions, wanted);
     assert_eq!(pumped.summons, []);
-    assert_eq!(pumped.cursor, reported);
-    // The engine did nothing about them.
+    assert_eq!(pumped.cursor, wanted[2].0);
     assert_eq!(w.mux.started(), []);
     assert!(w.ledger.state().intents.is_empty());
+}
+
+#[test]
+fn every_reaction_is_saved_in_the_same_step_as_the_cursor() {
+    let w = world();
+    let wanted = three_reactions(&w);
+    // The daemon dies right after the one save of the pump.
+    w.crash.after(1);
+    assert!(Crash::catch(|| w.engine().pump(t(702))).is_err());
+
+    // The cursor is past the changes, and what they led to is beside it.
+    let state = w.ledger.state();
+    assert_eq!(state.cursor, w.last_change());
+    let saved: Vec<(ChangeSeq, Reaction)> = state
+        .reactions
+        .iter()
+        .map(|held| (held.change, held.reaction.clone()))
+        .collect();
+    assert_eq!(saved, wanted);
+    assert!(state.reactions.iter().all(|r| r.intended_at == t(702)));
+    assert_eq!(state.reactions[0].reason, "The Slayer applied a hold.");
+    assert_eq!(
+        state.reactions[1].reason,
+        format!("Rule r11 reacted to lease_expired on {}.", w.two)
+    );
+
+    // The restarted daemon reads nothing again and still has them.
+    let mut engine = w.engine();
+    assert_eq!(engine.pump(t(703)).unwrap().reactions, []);
+    let held: Vec<Reaction> = engine
+        .reactions()
+        .unwrap()
+        .into_iter()
+        .map(|r| r.reaction)
+        .collect();
+    let wanted: Vec<Reaction> = wanted.into_iter().map(|(_, reaction)| reaction).collect();
+    assert_eq!(held, wanted);
+}
+
+#[test]
+fn a_change_read_twice_gives_its_reaction_once() {
+    let w = world();
+    let behind = w.ledger.state().cursor;
+    three_reactions(&w);
+    let behind = ChangeSeq(behind.0.max(w.ledger.state().cursor.0));
+    w.engine().pump(t(702)).unwrap();
+    let first = w.ledger.state().reactions;
+
+    // Only the cursor falls back; the reactions are still there.
+    let mut state = w.ledger.state();
+    state.cursor = behind;
+    w.ledger.set(state);
+    w.engine().pump(t(900)).unwrap();
+
+    assert_eq!(w.ledger.state().reactions, first);
+}
+
+#[test]
+fn a_reaction_after_a_bound_says_which_bound() {
+    let w = world();
+    // The coordinating role hands the bead back and forth, four times. The
+    // rule for an assignment allows three attempts, then the Slayer gets a
+    // notice.
+    let agent = Actor::Seat {
+        seat: uac(),
+        session: None,
+    };
+    let mut store = w.store();
+    for seat in [sentinel(&w.one), parsed("pm@vega")].iter().cycle().take(4) {
+        store.assign(&agent, &w.one, seat, t(0)).unwrap();
+    }
+
+    let pumped = w.engine().pump(t(1)).unwrap();
+
+    assert_eq!(pumped.summons.len(), 3);
+    let held = w.ledger.state().reactions;
+    assert_eq!(held.len(), 1);
+    assert_eq!(held[0].change, w.last_change());
+    assert_eq!(
+        held[0].reason,
+        format!(
+            "Rule r4-assign reached its bound of 3 attempts on {}.",
+            w.one
+        )
+    );
 }
 
 fn crashed() -> Fact {

@@ -34,7 +34,9 @@ pub use change::{
 };
 pub use error::ParseError;
 pub use id::{ArenaName, BeadId, CommitId, ProjectKey, RoleName, RuleId, SessionId};
-pub use ledger::{Intent, Ledger, LedgerError, LedgerState, Receipt, Refused, Stall, Stalled};
+pub use ledger::{
+    Intent, Ledger, LedgerError, LedgerState, ReactionIntent, Receipt, Refused, Stall, Stalled,
+};
 pub use mux::{LaunchSpec, Mux, MuxError, Session, SessionState, Started};
 pub use reaction::{InboxKind, Reaction, ReactionName};
 pub use report::{Report, WaitingOn};
