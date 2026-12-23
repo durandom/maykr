@@ -247,6 +247,14 @@ tasks. They are proposals until the Slayer steers them; then the UAC coordinates
   human is writing or into a dialog. No harness hook is needed for delivery, so a Session is
   just a harness's normal terminal program in the Mux: it can be watched and typed into at
   any time, and "interactive" is not a separate way to start it.
+- The daemon owns the state of every Session's harness, as one view: working, idle, blocked
+  (on a permission, a question, a login, a trust dialog), a draft in the input box, an
+  update waiting, ended. It also manages trust (a new worktree is trusted before the
+  harness starts, so no Session sits at a dialog). This grows one state at a time, not all
+  at once. Each state has a source: first what the mux tool reports about the program by
+  itself; where it reports nothing yet, a bridge in the adapter (reading the screen, a file
+  the harness writes) until it does. A state nobody can tell is "unknown", never a guess,
+  and the daemon acts on "unknown" the careful way.
 - A Role reaches its Session as the initial prompt, the first message of the conversation,
   not as a system prompt or a harness setting. So it works with any harness and can be read
   in the transcript.
