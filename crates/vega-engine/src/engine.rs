@@ -106,7 +106,9 @@ impl<S: BeadStore, M: Mux, L: Ledger> Engine<S, M, L> {
     /// Deals with the changes after the cursor.
     ///
     /// Each change is matched against the rules, with go, hold and readiness
-    /// as they are now and the attempts from the ledger. Every summon that
+    /// as they are now and the attempts from the ledger. One thing is
+    /// written to the work store before that: the claim of an owner whose
+    /// bead was handed to another seat is released. Every summon that
     /// comes out becomes an intent under its id, every other reaction a
     /// reaction intent. The cursor, the intents, the reactions and the
     /// attempts are then saved in one step, and only after that is
@@ -128,7 +130,21 @@ impl<S: BeadStore, M: Mux, L: Ledger> Engine<S, M, L> {
 
         let mut new = Vec::new();
         for change in &changes {
-            let bead = self.store.show(&change.bead)?;
+            let mut bead = self.store.show(&change.bead)?;
+            // The Slayer or the coordinating role hands an owned bead to
+            // another seat: the ownership ends here, before the rules are
+            // asked, so the new seat can be woken and claim. Read again
+            // after a crash, the bead has no owner and nothing is released.
+            if let ChangeKind::Assigned { seat } = &change.what
+                && bead.assigned.as_ref() == Some(seat)
+                && let Some(owner) = &bead.owner
+                && owner.seat != *seat
+                && self.may_reassign(&change.actor)
+            {
+                let daemon = Actor::Daemon;
+                (self.store).release(&daemon, &bead.id, owner.claim, now)?;
+                bead = self.store.show(&change.bead)?;
+            }
             // What the Slayer does to a bead is fresh intent: the rules
             // get their attempts on it anew.
             if change.actor == Actor::Slayer {
@@ -272,6 +288,20 @@ impl<S: BeadStore, M: Mux, L: Ledger> Engine<S, M, L> {
     /// the order of their changes.
     pub fn reactions(&self) -> Result<Vec<ReactionIntent>, EngineError> {
         Ok(self.ledger.load()?.reactions)
+    }
+
+    /// Whether an assignment by this actor takes a bead from its owner: the
+    /// Slayer's does, and that of the seat of the coordinating role.
+    fn may_reassign(&self, actor: &Actor) -> bool {
+        match actor {
+            Actor::Slayer => true,
+            Actor::Daemon => false,
+            Actor::Seat { seat, .. } => {
+                seat.role == *self.rules.coordinator()
+                    && seat.project == self.config.project
+                    && seat.bead.is_none()
+            }
+        }
     }
 
     /// Whether a session can be started for a seat at all.

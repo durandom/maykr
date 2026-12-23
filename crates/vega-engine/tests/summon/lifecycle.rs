@@ -1,11 +1,12 @@
 //! The life of a session: it reports done, waiting or gave up, or it ends
 //! without a word, which is a crash. The seat keeps the bead either way.
 
+use vega_core::rule::SeatScope;
 use vega_core::{
-    Actor, BeadStore, ChangeKind, ClaimNumber, CommitId, Reaction, Report, SessionEnd, SessionId,
-    WaitingOn,
+    Actor, BeadStore, ChangeKind, ClaimNumber, CommitId, Reaction, Report, SeatAddress, SessionEnd,
+    SessionId, WaitingOn,
 };
-use vega_engine::{EngineError, Step, WAITING_ON};
+use vega_engine::{EngineError, NoWork, RoleConfig, Step, WAITING_ON};
 use vega_testkit::Crash;
 
 use super::{World, ganymede, parsed, sentinel, summon, t, triton, uac, world};
@@ -488,4 +489,164 @@ fn a_summon_that_was_refused_is_finished_when_its_session_has_ended() {
     assert_eq!(ticked.crashed, [], "it never worked, so it did not crash");
     assert!(w.ledger.state().intents.is_empty());
     assert_eq!(w.facts(&w.one), []);
+}
+
+// Where the ownership ends: the bead is closed, or it is handed on.
+
+/// A second role with a seat per bead that claims: a seat a bead can be
+/// handed to.
+fn with_medic() -> (World, SeatAddress) {
+    let mut w = world();
+    let role = RoleConfig {
+        arena: triton(),
+        scope: SeatScope::Bead,
+        claims: true,
+    };
+    w.config.roles.insert(parsed("medic"), role);
+    let medic = parsed(&format!("medic@vega/{}", w.one));
+    (w, medic)
+}
+
+fn agent(seat: &SeatAddress) -> Actor {
+    Actor::Seat {
+        seat: seat.clone(),
+        session: None,
+    }
+}
+
+#[test]
+fn closing_the_bead_ends_the_ownership() {
+    let w = world();
+    w.at_work(&w.one, "s-1");
+    w.engine().report(&s1(), done(), t(3)).unwrap();
+    assert!(w.owner(&w.one).is_some(), "done released nothing");
+
+    w.store().close(&Actor::Slayer, &w.one, t(4)).unwrap();
+
+    assert_eq!(w.owner(&w.one), None);
+}
+
+#[test]
+fn the_coordinating_role_hands_an_owned_bead_to_another_seat() {
+    for by in [agent(&uac()), Actor::Slayer] {
+        let (w, medic) = with_medic();
+        w.at_work(&w.one, "s-1");
+        let gave_up = Report::GaveUp {
+            reason: "I cannot reproduce it.".to_owned(),
+        };
+        w.engine().report(&s1(), gave_up, t(3)).unwrap();
+        assert_eq!(w.owner(&w.one).unwrap().seat, sentinel(&w.one));
+
+        w.store().assign(&by, &w.one, &medic, t(4)).unwrap();
+        let id = summon(w.last_change(), "r4-assign", &medic);
+        let pumped = w.engine().pump(t(5)).unwrap();
+
+        // The claim of the old owner is released by the daemon, and the
+        // rule for an assignment wakes the new seat: the bead is free.
+        assert_eq!(pumped.summons, [(id.clone(), Step::Started)], "{by}");
+        let changes = w.changes_to(&w.one);
+        assert!(changes.contains(&(Actor::Daemon, ChangeKind::Released)));
+        let brief = w.engine().brief(&id, &parsed("s-2"), t(6)).unwrap();
+        // A new owner, under a higher claim number.
+        assert_eq!(brief.claim, Some(ClaimNumber(2)));
+        let owner = w.owner(&w.one).unwrap();
+        assert_eq!((owner.seat, owner.claim), (medic, ClaimNumber(2)));
+    }
+}
+
+#[test]
+fn a_session_of_the_seat_that_lost_the_bead_can_neither_work_nor_have_its_head_gated() {
+    let (w, medic) = with_medic();
+    let tracker = w.tracker();
+    w.catch_up();
+    let old = w.at_work(&w.one, "s-1");
+    // The old owner is still at work when the bead is handed on.
+    w.store()
+        .assign(&agent(&uac()), &w.one, &medic, t(4))
+        .unwrap();
+    let id = summon(w.last_change(), "r4-assign", &medic);
+    w.engine().pump(t(5)).unwrap();
+    w.engine().brief(&id, &parsed("s-2"), t(6)).unwrap();
+
+    let refused = w.engine().may_work(&s1(), t(7)).unwrap_err();
+    assert_eq!(
+        refused,
+        NoWork::NotOwner {
+            bead: w.one.clone(),
+            owner: Some(medic.clone())
+        }
+    );
+
+    // Its report is taken, and not recorded on the bead it lost: no rule
+    // reacts to a head from an old owner.
+    let head = Report::Done {
+        head: Some(parsed(HEAD)),
+    };
+    let reported = w.engine().report(&s1(), head.clone(), t(8)).unwrap();
+    assert_eq!(reported.recorded_on, Some(tracker.clone()));
+    assert_eq!(w.facts(&w.one), []);
+    assert_eq!(w.facts(&tracker), [ended(head)]);
+    assert_eq!(w.engine().pump(t(9)).unwrap().reactions, []);
+    // One owner at a time, the whole way.
+    assert_eq!(w.owner(&w.one).unwrap().seat, medic);
+    assert!(w.mux.running().contains(&(triton(), old)));
+}
+
+#[test]
+fn an_assignment_by_any_other_agent_takes_the_bead_from_nobody() {
+    let (w, medic) = with_medic();
+    w.at_work(&w.one, "s-1");
+    let other = sentinel(&w.two);
+
+    w.store()
+        .assign(&agent(&other), &w.one, &medic, t(4))
+        .unwrap();
+    let pumped = w.engine().pump(t(5)).unwrap();
+
+    // The bead has its owner, so the rule for an assignment wakes nobody.
+    assert_eq!(pumped.summons, []);
+    let owner = w.owner(&w.one).unwrap();
+    assert_eq!(
+        (owner.seat, owner.claim),
+        (sentinel(&w.one), ClaimNumber(1))
+    );
+}
+
+#[test]
+fn an_assignment_that_was_overtaken_releases_nothing() {
+    let (w, medic) = with_medic();
+    w.at_work(&w.one, "s-1");
+    // Handed on and handed back before the daemon reads either change.
+    let mut store = w.store();
+    store.assign(&agent(&uac()), &w.one, &medic, t(4)).unwrap();
+    let back = sentinel(&w.one);
+    store.assign(&agent(&uac()), &w.one, &back, t(4)).unwrap();
+
+    let pumped = w.engine().pump(t(5)).unwrap();
+
+    assert_eq!(pumped.summons, []);
+    assert_eq!(w.owner(&w.one).unwrap().claim, ClaimNumber(1));
+}
+
+#[test]
+fn a_release_the_daemon_died_right_after_is_not_made_twice() {
+    let (w, medic) = with_medic();
+    w.at_work(&w.one, "s-1");
+    w.store()
+        .assign(&agent(&uac()), &w.one, &medic, t(4))
+        .unwrap();
+    let id = summon(w.last_change(), "r4-assign", &medic);
+    // The release is the first side effect of this pump.
+    w.crash.after(1);
+    assert!(Crash::catch(|| w.engine().pump(t(5))).is_err());
+    assert_eq!(w.owner(&w.one), None);
+
+    let pumped = w.engine().pump(t(6)).unwrap();
+
+    assert_eq!(pumped.summons, [(id, Step::Started)]);
+    let released = |(_, what): &(Actor, ChangeKind)| *what == ChangeKind::Released;
+    assert_eq!(
+        w.changes_to(&w.one).iter().filter(|c| released(c)).count(),
+        1
+    );
 }
