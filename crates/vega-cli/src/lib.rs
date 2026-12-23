@@ -302,6 +302,10 @@ pub fn run(args: &[String], env: &Env, transport: &mut dyn Transport) -> Output 
 
     let code = match &reply {
         Reply::Work { allowed: false, .. } | Reply::Stop { allowed: false, .. } => ERROR,
+        // A tool that is not as it should be: a check that did not pass,
+        // an upgrade that changed nothing it was asked to.
+        Reply::ToolChecks { checks } if checks.iter().any(|check| !check.passed) => ERROR,
+        Reply::ToolUpgrades { upgrades } if upgrades.iter().any(|done| !done.good) => ERROR,
         _ => OK,
     };
     let stdout = if json {

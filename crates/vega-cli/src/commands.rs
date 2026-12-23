@@ -622,6 +622,15 @@ pub static COMMANDS: &[Command] = &[
         build: |_| Ok(Verb::ProjectList {}),
     },
     Command {
+        path: &["tool", "list"],
+        who: For::Both,
+        does: "List the tools the daemon drives: the version in use and the one that could be installed",
+        args: &[],
+        flags: &[],
+        examples: &["vega tool list"],
+        build: |_| Ok(Verb::ToolList {}),
+    },
+    Command {
         path: &["health"],
         who: For::Both,
         does: "Ask whether the daemon answers; needs no token",
@@ -768,7 +777,44 @@ pub static COMMANDS: &[Command] = &[
             })
         },
     },
+    Command {
+        path: &["tool", "check"],
+        who: For::Slayer,
+        does: "Run the acceptance check of the version of a tool in use; exit 1 when it does not pass",
+        args: &[("name", true)],
+        flags: &[TOOL_ARENA],
+        examples: &["vega tool check mux", "vega tool check mux --arena triton"],
+        build: |p| {
+            Ok(Verb::ToolCheck {
+                name: p.typed(0)?,
+                arena: p.typed_opt("arena")?,
+            })
+        },
+    },
+    Command {
+        path: &["tool", "upgrade"],
+        who: For::Slayer,
+        does: "Bring a tool to the version that could be installed: checked first, never while a session runs; exit 1 when it is not as it should be afterwards",
+        args: &[("name", true)],
+        flags: &[TOOL_ARENA],
+        examples: &[
+            "vega tool upgrade mux",
+            "vega tool upgrade mux --arena triton",
+        ],
+        build: |p| {
+            Ok(Verb::ToolUpgrade {
+                name: p.typed(0)?,
+                arena: p.typed_opt("arena")?,
+            })
+        },
+    },
 ];
+
+const TOOL_ARENA: Flag = Flag::value(
+    "arena",
+    "name",
+    "Only on this Arena (default: every Arena that has the tool)",
+);
 
 /// The command with a path, for the tests and the hints.
 pub fn command(path: &[&str]) -> Option<&'static Command> {

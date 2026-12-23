@@ -264,6 +264,9 @@ pub fn reply(reply: &Reply, ctx: &Ctx) -> String {
                 out.list(0, "projects", projects);
             }
         }
+        Reply::Tools { tools } => self::tools(&mut out, &mut hints, tools),
+        Reply::ToolChecks { checks } => tool_checks(&mut out, &mut hints, checks, ctx),
+        Reply::ToolUpgrades { upgrades } => tool_upgrades(&mut out, &mut hints, upgrades, ctx),
     }
     out.help(&hints);
     out.finish()
@@ -727,10 +730,189 @@ pub fn advice(error: &ApiError, ctx: Option<&Ctx>) -> Vec<String> {
         ErrorCode::NoOption | ErrorCode::NotADecision | ErrorCode::Answered => {
             vec![run("inbox", "to see the decisions and their options")]
         }
+        ErrorCode::NoTool => vec![run("tool list", "to see the tools and the Arenas they are on")],
         ErrorCode::NoChange => vec![run("changes", "to see the changes and their numbers")],
         ErrorCode::Unavailable => {
             vec!["Nothing is known and nothing was assumed: try again in a moment".to_owned()]
         }
         _ => Vec::new(),
+    }
+}
+
+// The tools the adapters drive.
+
+fn tools(out: &mut Toon, hints: &mut Vec<String>, tools: &[vega_api::ToolView]) {
+    if tools.is_empty() {
+        out.plain(0, "tools", "0 tools, this daemon manages none");
+        return;
+    }
+    let row = |tool: &vega_api::ToolView| {
+        vec![
+            Cell::text(&tool.name),
+            Cell::text(&tool.arena),
+            Cell::maybe(tool.in_use.as_ref()),
+            Cell::maybe(tool.available.as_ref()),
+            Cell::bare(&tool.state),
+        ]
+    };
+    let rows: Vec<Vec<Cell>> = tools.iter().map(row).collect();
+    let fields = ["name", "arena", "in_use", "available", "state"];
+    out.table(0, "tools", &fields, &rows);
+    let problem = |tool: &vega_api::ToolView| {
+        let problem = tool.problem.as_ref()?;
+        Some(vec![
+            Cell::text(&tool.name),
+            Cell::text(&tool.arena),
+            Cell::text(problem),
+        ])
+    };
+    let problems: Vec<Vec<Cell>> = tools.iter().filter_map(problem).collect();
+    if !problems.is_empty() {
+        out.table(0, "problems", &["name", "arena", "problem"], &problems);
+    }
+    if let Some(tool) = tools.iter().find(|tool| tool.state != "up_to_date") {
+        let name = &tool.name;
+        hints.push(format!(
+            "Run `vega tool upgrade {name}` to install, check and take into use what is available (Slayer only)"
+        ));
+    }
+    let name = &tools[0].name;
+    hints.push(format!(
+        "Run `vega tool check {name}` to run the check of the version in use (Slayer only)"
+    ));
+}
+
+/// The cases that failed, per Arena.
+fn failed_cases<'a>(
+    out: &mut Toon,
+    failed: impl Iterator<Item = (&'a vega_core::ArenaName, &'a vega_api::CheckCaseView)>,
+) {
+    let row = |(arena, case): (&vega_core::ArenaName, &vega_api::CheckCaseView)| {
+        let failure = case.failure.as_ref()?;
+        Some(vec![
+            Cell::text(arena),
+            Cell::text(&case.name),
+            Cell::text(failure),
+        ])
+    };
+    let rows: Vec<Vec<Cell>> = failed.filter_map(row).collect();
+    if !rows.is_empty() {
+        out.table(0, "failed", &["arena", "case", "failure"], &rows);
+    }
+}
+
+fn tool_checks(
+    out: &mut Toon,
+    hints: &mut Vec<String>,
+    checks: &[vega_api::ToolCheckView],
+    ctx: &Ctx,
+) {
+    let row = |check: &vega_api::ToolCheckView| {
+        let failed = check.cases.iter().filter(|case| case.failure.is_some());
+        vec![
+            Cell::text(&check.name),
+            Cell::text(&check.arena),
+            Cell::maybe(check.version.as_ref()),
+            Cell::bare(check.passed),
+            Cell::bare(check.cases.len()),
+            Cell::bare(failed.count()),
+        ]
+    };
+    let rows: Vec<Vec<Cell>> = checks.iter().map(row).collect();
+    let fields = ["name", "arena", "version", "passed", "cases", "failed"];
+    out.table(0, "checks", &fields, &rows);
+    let failed = checks
+        .iter()
+        .flat_map(|check| check.cases.iter().map(move |case| (&check.arena, case)));
+    failed_cases(out, failed);
+    let problem = |check: &vega_api::ToolCheckView| {
+        let problem = check.problem.as_ref()?;
+        Some(vec![Cell::text(&check.arena), Cell::text(problem)])
+    };
+    let problems: Vec<Vec<Cell>> = checks.iter().filter_map(problem).collect();
+    if !problems.is_empty() {
+        out.table(0, "problems", &["arena", "problem"], &problems);
+    }
+    if checks.iter().any(|check| !check.passed) {
+        hints.push(
+            "A version that does not pass is not one to work with: no session should start on it"
+                .to_owned(),
+        );
+        hints.push(ctx.run(
+            "tool list",
+            "to see what is in use and what could be installed",
+        ));
+    }
+}
+
+fn tool_upgrades(
+    out: &mut Toon,
+    hints: &mut Vec<String>,
+    upgrades: &[vega_api::ToolUpgradeView],
+    ctx: &Ctx,
+) {
+    let row = |done: &vega_api::ToolUpgradeView| {
+        vec![
+            Cell::text(&done.name),
+            Cell::text(&done.arena),
+            Cell::bare(&done.outcome),
+            Cell::maybe(done.from.as_ref()),
+            Cell::maybe(done.to.as_ref()),
+            Cell::maybe(done.backup.as_ref()),
+        ]
+    };
+    let rows: Vec<Vec<Cell>> = upgrades.iter().map(row).collect();
+    let fields = ["name", "arena", "outcome", "from", "to", "backup"];
+    out.table(0, "upgrades", &fields, &rows);
+    let failed = upgrades
+        .iter()
+        .flat_map(|done| done.failed.iter().map(move |case| (&done.arena, case)));
+    failed_cases(out, failed);
+    let mut sessions: Vec<Vec<Cell>> = Vec::new();
+    for running in upgrades.iter().flat_map(|done| &done.sessions) {
+        let row = vec![Cell::text(&running.arena), Cell::text(&running.session)];
+        if !sessions.contains(&row) {
+            sessions.push(row);
+        }
+    }
+    if !sessions.is_empty() {
+        out.table(0, "sessions", &["arena", "session"], &sessions);
+    }
+    let reason = |done: &vega_api::ToolUpgradeView| {
+        let reason = done.reason.as_ref()?;
+        Some(vec![Cell::text(&done.arena), Cell::text(reason)])
+    };
+    let reasons: Vec<Vec<Cell>> = upgrades.iter().filter_map(reason).collect();
+    if !reasons.is_empty() {
+        out.table(0, "reasons", &["arena", "reason"], &reasons);
+    }
+    let outcome = |word: &str| upgrades.iter().any(|done| done.outcome == word);
+    if outcome("sessions_running") {
+        hints.push(
+            "Nothing was changed: no tool is changed while a session runs. Run it again when they have ended"
+                .to_owned(),
+        );
+    }
+    if outcome("sessions_unknown") {
+        hints.push(
+            "Nothing was changed: an Arena could not be asked, and a session may run there"
+                .to_owned(),
+        );
+    }
+    if outcome("check_failed") {
+        hints.push(
+            "The version that failed lies on disk and is not in use; the one before still is"
+                .to_owned(),
+        );
+    }
+    if outcome("needs_human") {
+        let name = &upgrades[0].name;
+        hints.push(ctx.run(
+            &format!("tool upgrade {name}"),
+            "again once that is done: it is checked before it is used",
+        ));
+    }
+    if outcome("upgraded") {
+        hints.push("The version before stays on disk to go back to".to_owned());
     }
 }
