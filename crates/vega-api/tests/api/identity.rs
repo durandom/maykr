@@ -231,10 +231,16 @@ fn a_session_is_refused_every_verb_of_the_slayer() {
         refused.push(name);
         assert_eq!(w.refused(&session, verb), ErrorCode::NotSlayer, "{name}");
     }
-    assert_eq!(
-        refused,
-        ["answer", "dismiss", "preview", "apply", "project_add"]
-    );
+    let only_the_slayer = [
+        "answer",
+        "dismiss",
+        "preview",
+        "apply",
+        "project_add",
+        "tool_check",
+        "tool_upgrade",
+    ];
+    assert_eq!(refused, only_the_slayer);
     assert_eq!(w.changes(), before);
 }
 

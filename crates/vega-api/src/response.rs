@@ -132,6 +132,8 @@ codes! {
     NoSeat => "no_seat",
     /// The Project has no tracker bead.
     NoTracker => "no_tracker",
+    /// The daemon manages no tool of that name, or none on that Arena.
+    NoTool => "no_tool",
     /// There is no such mail for the caller.
     NoMail => "no_mail",
     /// The bead is not a decision.
@@ -274,6 +276,19 @@ pub enum Reply {
     },
     Projects {
         projects: Vec<ProjectKey>,
+    },
+    /// Every tool the daemon manages, on every Arena.
+    Tools {
+        tools: Vec<ToolView>,
+    },
+    /// What the check of a tool gave, per Arena.
+    ToolChecks {
+        checks: Vec<ToolCheckView>,
+    },
+    /// What came of an upgrade, per Arena. Most outcomes say that nothing
+    /// was changed, and why.
+    ToolUpgrades {
+        upgrades: Vec<ToolUpgradeView>,
     },
 }
 
@@ -670,4 +685,168 @@ pub struct BriefingView {
     pub updated: Option<Timestamp>,
     /// How old the card is, in milliseconds.
     pub age_ms: Option<u64>,
+}
+
+// The tools the adapters drive.
+
+use vega_core::{ArenaName, CheckCase, ToolName, ToolVersion};
+use vega_engine::{ToolCheck, ToolStatus, ToolUpgrade, Upgrade};
+
+/// One tool on one Arena.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ToolView {
+    pub name: ToolName,
+    pub arena: ArenaName,
+    /// The version in use. `None`: none was taken into use yet.
+    pub in_use: Option<ToolVersion>,
+    /// What could be installed: a version, or `newest` when the tool's
+    /// maker offers only that. `None`: it could not be asked.
+    pub available: Option<String>,
+    /// `up_to_date`, `behind`, `not_in_use` or `unknown`.
+    pub state: String,
+    /// Why the state is unknown, or what is wrong with what is there.
+    pub problem: Option<String>,
+}
+
+impl ToolView {
+    pub fn new(status: ToolStatus) -> Self {
+        Self {
+            name: status.name,
+            arena: status.arena,
+            in_use: status.in_use,
+            available: status.available.map(|wanted| match wanted {
+                vega_core::Wanted::Version(version) => version.to_string(),
+                vega_core::Wanted::Newest => "newest".to_owned(),
+            }),
+            state: status.state.as_str().to_owned(),
+            problem: status.problem,
+        }
+    }
+}
+
+/// One case of a check: its name, and why it failed when it did.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CheckCaseView {
+    pub name: String,
+    pub failure: Option<String>,
+}
+
+impl From<CheckCase> for CheckCaseView {
+    fn from(case: CheckCase) -> Self {
+        Self {
+            name: case.name,
+            failure: case.failure,
+        }
+    }
+}
+
+/// The check of one tool on one Arena.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ToolCheckView {
+    pub name: ToolName,
+    pub arena: ArenaName,
+    /// The version that was checked: the one in use.
+    pub version: Option<ToolVersion>,
+    /// True only when every case ran and none failed.
+    pub passed: bool,
+    pub cases: Vec<CheckCaseView>,
+    /// Why there was nothing to check, or why the check could not run.
+    pub problem: Option<String>,
+}
+
+impl ToolCheckView {
+    pub fn new(check: ToolCheck) -> Self {
+        let passed = check.passed();
+        let cases = check.report.map(|report| report.cases).unwrap_or_default();
+        Self {
+            name: check.name,
+            arena: check.arena,
+            version: check.version,
+            passed,
+            cases: cases.into_iter().map(CheckCaseView::from).collect(),
+            problem: check.problem,
+        }
+    }
+}
+
+/// A session that runs, and so stands against a change of a tool.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunningView {
+    pub arena: ArenaName,
+    pub session: SummonId,
+}
+
+/// What came of the upgrade of one tool on one Arena.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ToolUpgradeView {
+    pub name: ToolName,
+    pub arena: ArenaName,
+    /// `up_to_date`, `upgraded`, `rolled_back`, `check_failed`,
+    /// `sessions_running`, `sessions_unknown`, `needs_human`,
+    /// `backup_failed` or `failed`.
+    pub outcome: String,
+    /// True when the tool is as it should be: up to date, or changed.
+    pub good: bool,
+    /// The version in use before, when something was or would be changed.
+    pub from: Option<ToolVersion>,
+    /// The version in use now (`upgraded`, `rolled_back`, `up_to_date`),
+    /// or the one that failed its check.
+    pub to: Option<ToolVersion>,
+    /// The backup of the work that was made and restored once before the
+    /// change.
+    pub backup: Option<String>,
+    /// The cases a version failed at.
+    pub failed: Vec<CheckCaseView>,
+    /// The sessions that stand against the change.
+    pub sessions: Vec<RunningView>,
+    /// Why nothing was changed, in a sentence. For `needs_human`: what
+    /// the person must do.
+    pub reason: Option<String>,
+}
+
+impl ToolUpgradeView {
+    pub fn new(upgrade: ToolUpgrade) -> Self {
+        let mut view = Self {
+            name: upgrade.name,
+            arena: upgrade.arena,
+            outcome: upgrade.outcome.as_str().to_owned(),
+            good: upgrade.outcome.good(),
+            from: None,
+            to: None,
+            backup: None,
+            failed: Vec::new(),
+            sessions: Vec::new(),
+            reason: None,
+        };
+        match upgrade.outcome {
+            Upgrade::UpToDate { version } => view.to = Some(version),
+            Upgrade::Upgraded { from, to, backup } => {
+                (view.from, view.to, view.backup) = (from, Some(to), backup);
+            }
+            Upgrade::RolledBack { from, to, backup } => {
+                (view.from, view.to, view.backup) = (Some(from), Some(to), backup);
+            }
+            Upgrade::CheckFailed {
+                version,
+                failed,
+                in_use,
+            } => {
+                (view.from, view.to) = (in_use, Some(version));
+                view.failed = failed.into_iter().map(CheckCaseView::from).collect();
+            }
+            Upgrade::SessionsRunning { sessions } => {
+                let seen = |running: vega_engine::Running| RunningView {
+                    arena: running.arena,
+                    session: running.session,
+                };
+                view.sessions = sessions.into_iter().map(seen).collect();
+            }
+            Upgrade::SessionsUnknown { reason } | Upgrade::BackupFailed { reason } => {
+                view.reason = Some(reason);
+            }
+            Upgrade::NeedsHuman { human } => view.reason = Some(human),
+            Upgrade::Failed { step, reason } => view.reason = Some(format!("{step}: {reason}")),
+        }
+        view
+    }
 }

@@ -54,6 +54,8 @@ impl Default for Settings {
 /// built anew over the same three, it answers as before.
 #[derive(Debug)]
 pub struct Api<P, T, V> {
+    /// The tools the adapters drive. None, unless `with_tools` named them.
+    tools: vega_engine::Tools,
     projects: P,
     tokens: T,
     proof: V,
@@ -170,11 +172,19 @@ fn refuse<V>(code: ErrorCode, message: impl Into<String>) -> Result<V, ApiError>
 impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
     pub fn new(projects: P, tokens: T, proof: V, settings: Settings) -> Self {
         Self {
+            tools: vega_engine::Tools::new(),
             projects,
             tokens,
             proof,
             settings,
         }
+    }
+
+    /// The same API, managing these tools.
+    #[must_use]
+    pub fn with_tools(mut self, tools: vega_engine::Tools) -> Self {
+        self.tools = tools;
+        self
     }
 
     /// Answers one request. `credentials` is what the client handed in and
@@ -263,6 +273,26 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
                 Ok(Reply::LoggedOut)
             }
             Verb::Home {} => self.home(&caller),
+            Verb::ToolList {} => Ok(Reply::Tools {
+                tools: self.tools.list().into_iter().map(ToolView::new).collect(),
+            }),
+            Verb::ToolCheck { name, arena } => {
+                let checks = self.tools.check(name, arena.as_ref()).map_err(no_tool)?;
+                Ok(Reply::ToolChecks {
+                    checks: checks.into_iter().map(ToolCheckView::new).collect(),
+                })
+            }
+            Verb::ToolUpgrade { name, arena } => {
+                let sessions = EverySession(&self.projects);
+                let done = self.tools.upgrade(name, arena.as_ref(), &sessions);
+                Ok(Reply::ToolUpgrades {
+                    upgrades: done
+                        .map_err(no_tool)?
+                        .into_iter()
+                        .map(ToolUpgradeView::new)
+                        .collect(),
+                })
+            }
             Verb::ProjectList {} => Ok(Reply::Projects {
                 projects: self.projects.list()?,
             }),
@@ -862,7 +892,10 @@ fn in_project<P: Projects, T: Tokens>(
         | Verb::Logout {}
         | Verb::Home {}
         | Verb::ProjectAdd { .. }
-        | Verb::ProjectList {} => {
+        | Verb::ProjectList {}
+        | Verb::ToolList {}
+        | Verb::ToolCheck { .. }
+        | Verb::ToolUpgrade { .. } => {
             let message = format!("{} is not about one project", verb.name());
             refuse(ErrorCode::BadRequest, message)
         }
@@ -972,5 +1005,50 @@ impl From<NoWork> for ApiError {
             NoWork::Unknown { .. } => ErrorCode::Unavailable,
         };
         Self::new(code, error.to_string())
+    }
+}
+
+// The tools the adapters drive.
+
+use std::collections::BTreeSet;
+
+use vega_core::ArenaName;
+use vega_engine::{MuxSessions, Running, Sessions};
+
+use crate::response::{ToolCheckView, ToolUpgradeView, ToolView};
+
+fn no_tool(error: vega_engine::NoSuchTool) -> ApiError {
+    ApiError::new(ErrorCode::NoTool, error.to_string())
+}
+
+/// The sessions that run, on every Arena of every Project: what stands
+/// against a change of a tool. Asked anew each time, so a session that
+/// started while a tool was being installed is seen before the switch.
+struct EverySession<'a, P>(&'a P);
+
+impl<P: Projects> Sessions for EverySession<'_, P> {
+    fn running(&self) -> Result<Vec<Running>, String> {
+        let mut running = Vec::new();
+        let projects = self.0.list().map_err(|error| error.to_string())?;
+        for project in &projects {
+            let parts = self.0.open(project).map_err(|error| error.to_string())?;
+            let arenas: BTreeSet<ArenaName> = parts
+                .config
+                .roles
+                .values()
+                .map(|role| role.arena.clone())
+                .collect();
+            running.extend(MuxSessions::new(&parts.mux, arenas).running()?);
+        }
+        // An Arena that two Projects share is asked twice.
+        let mut seen = Vec::new();
+        running.retain(|one: &Running| {
+            let new = !seen.contains(one);
+            if new {
+                seen.push(one.clone());
+            }
+            new
+        });
+        Ok(running)
     }
 }

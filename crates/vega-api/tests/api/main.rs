@@ -8,6 +8,7 @@ mod inbox;
 mod projects;
 mod sessions;
 mod steering;
+mod tools;
 mod wire;
 
 use std::collections::BTreeMap;
@@ -404,6 +405,15 @@ fn every_verb(w: &World) -> Vec<Verb> {
             project: parsed("other"),
         },
         Verb::ProjectList {},
+        Verb::ToolList {},
+        Verb::ToolCheck {
+            name: parsed("mux"),
+            arena: None,
+        },
+        Verb::ToolUpgrade {
+            name: parsed("mux"),
+            arena: Some(triton()),
+        },
     ];
     // Every verb there is, once: a new verb must be added here to compile
     // into the tests below.

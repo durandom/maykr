@@ -273,6 +273,25 @@ pub enum Verb {
         project: ProjectKey,
     },
     ProjectList {},
+
+    /// The tools the daemon's adapters drive, on every Arena: the version
+    /// in use and the one that could be installed. Nothing is run.
+    ToolList {},
+    /// Runs the acceptance check of the version of a tool in use, on one
+    /// Arena or on every Arena that has it. Nothing is changed.
+    ToolCheck {
+        name: vega_core::ToolName,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        arena: Option<vega_core::ArenaName>,
+    },
+    /// Brings a tool to the version that could be installed, on one Arena
+    /// or on every Arena that has it. The new version is taken into use
+    /// only after its check passed, and never while a session runs.
+    ToolUpgrade {
+        name: vega_core::ToolName,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        arena: Option<vega_core::ArenaName>,
+    },
 }
 
 impl Verb {
@@ -321,6 +340,9 @@ impl Verb {
         "explain_rule",
         "project_add",
         "project_list",
+        "tool_list",
+        "tool_check",
+        "tool_upgrade",
     ];
 
     pub const fn name(&self) -> &'static str {
@@ -367,6 +389,9 @@ impl Verb {
             Self::ExplainRule { .. } => "explain_rule",
             Self::ProjectAdd { .. } => "project_add",
             Self::ProjectList {} => "project_list",
+            Self::ToolList {} => "tool_list",
+            Self::ToolCheck { .. } => "tool_check",
+            Self::ToolUpgrade { .. } => "tool_upgrade",
         }
     }
 
@@ -388,7 +413,9 @@ impl Verb {
             | Self::Dismiss { .. }
             | Self::Preview { .. }
             | Self::Apply { .. }
-            | Self::ProjectAdd { .. } => Who::Slayer,
+            | Self::ProjectAdd { .. }
+            | Self::ToolCheck { .. }
+            | Self::ToolUpgrade { .. } => Who::Slayer,
             Self::Logout {}
             | Self::Home {}
             | Self::Post { .. }
@@ -412,7 +439,8 @@ impl Verb {
             | Self::Land { .. }
             | Self::ExplainSteering { .. }
             | Self::ExplainRule { .. }
-            | Self::ProjectList {} => Who::Known,
+            | Self::ProjectList {}
+            | Self::ToolList {} => Who::Known,
         }
     }
 }

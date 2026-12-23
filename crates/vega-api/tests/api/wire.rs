@@ -90,6 +90,7 @@ fn every_response_comes_through_the_wire_as_it_was_given() {
         "rules",
         "projects",
         "project_added",
+        "tools",
         "asked",
         "notified",
         "logged_out",
