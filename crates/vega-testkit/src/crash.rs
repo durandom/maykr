@@ -71,6 +71,18 @@ impl Crash {
         }
     }
 
+    /// Runs `run` as somebody the crash is not for: what it does is not
+    /// counted, and the crash does not come in it. A test uses this for
+    /// what the Slayer writes while a crash for the daemon is armed.
+    pub fn outside<T>(&self, run: impl FnOnce() -> T) -> T {
+        let done = self.inner.done.get();
+        let left = self.inner.left.replace(None);
+        let out = run();
+        self.inner.done.set(done);
+        self.inner.left.set(left);
+        out
+    }
+
     /// Runs `run` and says whether the crash came in it. Any other panic, a
     /// failed assertion for one, goes on as it was.
     pub fn catch<T>(run: impl FnOnce() -> T) -> Result<T, Crashed> {

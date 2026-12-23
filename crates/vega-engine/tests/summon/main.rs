@@ -5,6 +5,7 @@
 mod brief;
 mod config;
 mod crash;
+mod flows;
 mod hold;
 mod hops;
 mod inbox;

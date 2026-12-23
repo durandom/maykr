@@ -1,0 +1,554 @@
+//! The crash harness over whole flows: a question that goes to the Slayer
+//! and back (report, post, ask, answer, ack), and a hold on work that runs.
+//! The daemon dies after each single side effect of a flow, and is built
+//! anew over the same work store, mux and ledger. Whatever the point: no
+//! wake is lost, no session exists twice, no bead has two owners.
+//!
+//! A flow is a list of steps, each one call of a session or of the Slayer.
+//! One life of the daemon: it pumps and ticks, the step is tried, it pumps
+//! and ticks again. A step that is not due yet, because the session it
+//! belongs to was not woken yet, is tried again in the next life; so is a
+//! step the daemon died in, as a caller that got no answer calls again.
+//! A step that never comes due is a lost wake.
+
+use vega_core::steering::Action;
+use vega_core::{
+    Actor, BeadFilter, BeadId, BeadKind, BeadState, BeadStore, ChangeKind, ChangeSeq, ClaimNumber,
+    Report, SeatAddress, Timestamp, WaitingOn,
+};
+use vega_engine::{EngineError, HOLD_TEXT, NoWork};
+use vega_testkit::Crash;
+
+use super::{DEADLINE, HOLD_DEADLINE, TestEngine, World, sentinel, t, triton, uac, world};
+
+/// One step of a flow: true when it is done, false when it is not due yet.
+type Act = dyn Fn(&World, &mut TestEngine, Timestamp) -> bool;
+
+struct Step {
+    what: &'static str,
+    /// The seconds from one life to the next while this step is tried;
+    /// zero for the pace of the run.
+    pace: u64,
+    act: Box<Act>,
+}
+
+fn step(
+    what: &'static str,
+    act: impl Fn(&World, &mut TestEngine, Timestamp) -> bool + 'static,
+) -> Step {
+    Step {
+        what,
+        pace: 0,
+        act: Box::new(act),
+    }
+}
+
+/// The lives a step gets to come due. A lost wake uses them up.
+const LIVES: u64 = 12;
+
+/// What a run left behind.
+struct Ran {
+    w: World,
+    crashes: usize,
+    /// The side effects of the daemon over the whole flow.
+    effects: u64,
+    /// The time of the last life.
+    end: u64,
+}
+
+fn agent(seat: &SeatAddress) -> Actor {
+    Actor::Seat {
+        seat: seat.clone(),
+        session: None,
+    }
+}
+
+/// What must hold at every moment of every run.
+fn sound(w: &World, what: &str) {
+    // No session exists twice: no seat has two running sessions.
+    let mut seats: Vec<SeatAddress> = Vec::new();
+    for (_, id) in w.mux.running() {
+        assert!(
+            !seats.contains(id.seat()),
+            "{what}: two sessions for {}",
+            id.seat()
+        );
+        seats.push(id.seat().clone());
+    }
+    // No bead has two owners: the bead was claimed at most once, by its
+    // seat, and whoever owns it now is that seat under that claim.
+    let changes = w.store.changes_since(ChangeSeq(0)).expect("changes");
+    let claims = changes.iter().filter_map(|change| match &change.what {
+        ChangeKind::Claimed { owner, claim, .. } => Some((change.bead.clone(), owner, *claim)),
+        _ => None,
+    });
+    let claims: Vec<_> = claims.collect();
+    assert!(claims.len() <= 1, "{what}: {claims:?}");
+    for (bead, owner, claim) in claims {
+        assert_eq!((owner, claim), (&sentinel(&bead), ClaimNumber(1)), "{what}");
+        let now = w
+            .owner(&bead)
+            .unwrap_or_else(|| panic!("{what}: the owner is gone"));
+        assert_eq!(
+            (now.seat, now.claim),
+            (sentinel(&bead), ClaimNumber(1)),
+            "{what}"
+        );
+    }
+}
+
+/// Runs a flow, killing the daemon after the side effects counted in
+/// `crash_after`: the first number counts from the start, each further one
+/// from the restart before it.
+fn run(w: World, steps: &[Step], pace: u64, crash_after: &[u64]) -> Ran {
+    let before = w.crash.effects();
+    let mut to_come = crash_after.iter();
+    let mut arm = |crash: &Crash| {
+        if let Some(n) = to_come.next() {
+            crash.after(*n);
+        }
+    };
+    arm(&w.crash);
+    let mut clock = 0;
+    let mut crashes = 0;
+    for step in steps {
+        let mut done = false;
+        for _ in 0..LIVES {
+            clock += if step.pace == 0 { pace } else { step.pace };
+            let now = t(clock);
+            let lived = Crash::catch(|| {
+                let mut engine = w.engine();
+                engine.pump(now).expect("pump");
+                engine.tick(now).expect("tick");
+                let done = (step.act)(&w, &mut engine, now);
+                engine.pump(now).expect("pump");
+                engine.tick(now).expect("tick");
+                done
+            });
+            let what = format!("{crash_after:?}, pace {pace}, at {:?}", step.what);
+            sound(&w, &what);
+            match lived {
+                Ok(true) => {
+                    done = true;
+                    break;
+                }
+                Ok(false) => {}
+                Err(_) => {
+                    crashes += 1;
+                    arm(&w.crash);
+                }
+            }
+        }
+        assert!(
+            done,
+            "the wake was lost: {:?} never came due ({crash_after:?}, pace {pace})",
+            step.what
+        );
+    }
+    w.crash.disarm();
+    let effects = w.crash.effects() - before;
+    Ran {
+        w,
+        crashes,
+        effects,
+        end: clock,
+    }
+}
+
+/// Long after the flow, with everything quiet: the daemon starts nothing
+/// and tells nobody anything, and every change is dealt with.
+fn quiet_afterwards(ran: &Ran, what: &str) {
+    let w = &ran.w;
+    let started = w.mux.started().len();
+    let mut engine = w.engine();
+    for later in [1, 10 * DEADLINE, 20 * DEADLINE] {
+        let now = t(ran.end + later);
+        engine.pump(now).expect("pump");
+        engine.tick(now).expect("tick");
+        sound(w, what);
+    }
+    assert_eq!(w.mux.started().len(), started, "{what}");
+    assert_eq!(w.ledger.state().cursor, w.last_change(), "{what}");
+    assert!(w.ledger.state().facts.is_empty(), "{what}");
+}
+
+/// A session makes its report and ends. A caller that got no answer
+/// reports again; "no such session" then says the first one was taken.
+fn report_and_exit(
+    w: &World,
+    engine: &mut TestEngine,
+    seat: &SeatAddress,
+    report: Report,
+    now: Timestamp,
+) {
+    let Some((_, session)) = w.session_of(seat) else {
+        return;
+    };
+    match engine.report(&session, report, now) {
+        Ok(_) | Err(EngineError::NoSession { .. }) => {}
+        Err(error) => panic!("the report of {seat} was refused: {error}"),
+    }
+    w.exit(seat);
+}
+
+/// The seat handles all its mail.
+fn ack_all(engine: &mut TestEngine, seat: &SeatAddress, now: Timestamp) {
+    for mail in engine.inbox(seat).expect("inbox") {
+        engine.ack(seat, mail.id, now).expect("ack");
+    }
+}
+
+// A question goes from the Sentinel over the coordinating role to the
+// Slayer, and the answer comes back (scenario 3).
+
+const QUESTION: &str = "Old API or new?";
+const ANSWER: &str = "The Slayer says: new.";
+
+fn decision(w: &World) -> Option<BeadId> {
+    let filter = BeadFilter {
+        kind: Some(BeadKind::Decision),
+        ..BeadFilter::default()
+    };
+    let found = w.store.list(&filter).expect("list");
+    assert!(found.len() <= 1, "the decision was made twice");
+    found.into_iter().next().map(|bead| bead.id)
+}
+
+/// The Slayer has assigned the second task to its Sentinel seat.
+fn question_world() -> World {
+    let w = world();
+    w.assign(&w.two);
+    w
+}
+
+fn question_flow() -> Vec<Step> {
+    vec![
+        step("the Sentinel fetches its brief", |w, engine, now| {
+            !w.fetch(engine, &sentinel(&w.two), now).is_empty()
+        }),
+        step("the Sentinel posts its question", |w, engine, now| {
+            let from = agent(&sentinel(&w.two));
+            engine
+                .post(&from, &uac(), Some(&w.two), QUESTION, now)
+                .expect("post");
+            true
+        }),
+        step(
+            "the Sentinel reports that it waits, and ends",
+            |w, engine, now| {
+                let waiting = Report::Waiting {
+                    on: WaitingOn::Seat { seat: uac() },
+                };
+                report_and_exit(w, engine, &sentinel(&w.two), waiting, now);
+                true
+            },
+        ),
+        step(
+            "the coordinating role is woken with the question",
+            |w, engine, now| {
+                let briefs = w.fetch(engine, &uac(), now);
+                briefs
+                    .iter()
+                    .any(|brief| brief.mail.iter().any(|mail| mail.text == QUESTION))
+            },
+        ),
+        step("the coordinating role asks the Slayer", |w, engine, now| {
+            let options = ["Old".to_owned(), "New".to_owned()];
+            engine
+                .ask(&uac(), &w.two, QUESTION, &options, Some("New"), now)
+                .expect("ask");
+            true
+        }),
+        step(
+            "the coordinating role handles its mail",
+            |_, engine, now| {
+                ack_all(engine, &uac(), now);
+                true
+            },
+        ),
+        step(
+            "the coordinating role reports that it waits, and ends",
+            |w, engine, now| {
+                let bead = decision(w).expect("a decision");
+                let waiting = Report::Waiting {
+                    on: WaitingOn::Bead { bead },
+                };
+                report_and_exit(w, engine, &uac(), waiting, now);
+                true
+            },
+        ),
+        step("the Slayer answers", |w, engine, now| {
+            let decision = decision(w).expect("a decision");
+            engine
+                .answer(&decision, Some("New"), None, &Actor::Slayer, now)
+                .expect("answer");
+            true
+        }),
+        step(
+            "the coordinating role is woken with the answer",
+            |w, engine, now| {
+                let decision = decision(w).expect("a decision");
+                let briefs = w.fetch(engine, &uac(), now);
+                briefs.iter().any(|brief| brief.bead == decision)
+            },
+        ),
+        step(
+            "the coordinating role relays the answer by post",
+            |w, engine, now| {
+                let to = sentinel(&w.two);
+                engine
+                    .post(&agent(&uac()), &to, Some(&w.two), ANSWER, now)
+                    .expect("post");
+                true
+            },
+        ),
+        step(
+            "the coordinating role reports done, and ends",
+            |w, engine, now| {
+                report_and_exit(w, engine, &uac(), Report::Done { head: None }, now);
+                true
+            },
+        ),
+        step(
+            "the Sentinel is woken with the answer in its mail",
+            |w, engine, now| {
+                let briefs = w.fetch(engine, &sentinel(&w.two), now);
+                let answered = |brief: &vega_engine::Brief| {
+                    brief.claim == Some(ClaimNumber(1))
+                        && brief.mail.iter().any(|mail| mail.text == ANSWER)
+                };
+                briefs.iter().any(answered)
+            },
+        ),
+        step("the Sentinel handles its mail", |w, engine, now| {
+            ack_all(engine, &sentinel(&w.two), now);
+            true
+        }),
+    ]
+}
+
+fn the_answer_arrived(ran: &Ran, what: &str) {
+    let w = &ran.w;
+    quiet_afterwards(ran, what);
+    let engine = w.engine();
+    // The decision is answered and closed, and nothing waits anywhere.
+    let decision = w.store.show(&decision(w).expect("a decision")).unwrap();
+    assert_eq!(decision.state, BeadState::Closed, "{what}");
+    assert_eq!(decision.metadata["answer"], "New", "{what}");
+    assert_eq!(engine.inbox_slayer().unwrap(), [], "{what}");
+    assert_eq!(engine.inbox(&uac()).unwrap(), [], "{what}");
+    assert_eq!(engine.inbox(&sentinel(&w.two)).unwrap(), [], "{what}");
+    // The Sentinel is at work again, as the one owner of its bead.
+    let (_, session) = w.session_of(&sentinel(&w.two)).expect("a session");
+    assert_eq!(engine.may_work(&session, t(ran.end)), Ok(()), "{what}");
+    assert_eq!(w.mux.running().len(), 1, "{what}");
+    assert_eq!(
+        w.owner(&w.two).map(|owner| owner.claim),
+        Some(ClaimNumber(1)),
+        "{what}"
+    );
+    // Mail may come twice when the daemon died while taking it, never
+    // more often than it died.
+    let posts = w.store.show(&w.two).unwrap().comments.len();
+    assert!(
+        (2..=2 + ran.crashes).contains(&posts),
+        "{what}: {posts} posts"
+    );
+}
+
+/// A quick restart, and one that takes longer than the receipt deadline.
+const PACES: [u64; 2] = [1, DEADLINE + 10];
+
+#[test]
+fn without_a_crash_the_question_flow_runs_through() {
+    for pace in PACES {
+        let ran = run(question_world(), &question_flow(), pace, &[]);
+        assert_eq!(ran.crashes, 0);
+        // If this number falls, the loop below got shorter.
+        assert!(ran.effects >= 35, "{} side effects", ran.effects);
+        the_answer_arrived(&ran, "no crash");
+        // Four sessions carried it.
+        assert_eq!(ran.w.mux.started().len(), 4);
+    }
+}
+
+#[test]
+fn a_crash_after_any_side_effect_of_the_question_flow_loses_no_wake_and_doubles_nothing() {
+    for pace in PACES {
+        let points = run(question_world(), &question_flow(), pace, &[]).effects;
+        for point in 1..=points {
+            let ran = run(question_world(), &question_flow(), pace, &[point]);
+            let what = format!("pace {pace}, crash after side effect {point}");
+            assert_eq!(ran.crashes, 1, "{what}");
+            the_answer_arrived(&ran, &what);
+        }
+    }
+}
+
+#[test]
+fn a_daemon_that_dies_again_right_after_it_came_up_changes_nothing_about_it() {
+    let pace = PACES[0];
+    let points = run(question_world(), &question_flow(), pace, &[]).effects;
+    let mut both = 0;
+    for first in 1..=points {
+        for second in 1..=3 {
+            let ran = run(question_world(), &question_flow(), pace, &[first, second]);
+            let what = format!("crashes after {first} and then {second}");
+            both += usize::from(ran.crashes == 2);
+            the_answer_arrived(&ran, &what);
+        }
+    }
+    assert!(both >= 100, "only {both} runs died twice");
+}
+
+// A hold on the Mission while a Sentinel works below it (scenario 4).
+
+const NEWS: &str = "Use the new API when you are back.";
+
+fn held(w: &World) -> bool {
+    w.store
+        .show(&w.mission)
+        .unwrap()
+        .labels
+        .contains("steer:hold")
+}
+
+/// The flow of a hold. A session that obeys checkpoints, reports and ends
+/// when it is told; one that does not is stopped at the deadline.
+fn hold_flow(obeys: bool) -> Vec<Step> {
+    let mut wait = step("no session runs for the held seat", |w, engine, now| {
+        // Whatever the daemon does, the session may not work.
+        if let Some((_, session)) = w.session_of(&sentinel(&w.two)) {
+            let by = w.mission.clone();
+            assert_eq!(engine.may_work(&session, now), Err(NoWork::Held { by }));
+            return false;
+        }
+        true
+    });
+    wait.pace = HOLD_DEADLINE;
+    let mut still = step("under the hold nothing starts", |w, _, _| {
+        assert_eq!(w.session_of(&sentinel(&w.two)), None);
+        true
+    });
+    still.pace = HOLD_DEADLINE;
+    vec![
+        step("the Sentinel fetches its brief", |w, engine, now| {
+            !w.fetch(engine, &sentinel(&w.two), now).is_empty()
+        }),
+        step("the Slayer holds the Mission", |w, _, _| {
+            if !held(w) {
+                w.crash.outside(|| w.steer(Action::Hold, &w.mission));
+            }
+            true
+        }),
+        step(
+            "the session is told to checkpoint and stop",
+            move |w, engine, now| {
+                let seat = sentinel(&w.two);
+                let Some((carrier, _)) = w.session_of(&seat) else {
+                    return true;
+                };
+                if !w
+                    .mux
+                    .sent(&triton(), &carrier)
+                    .iter()
+                    .any(|text| text == HOLD_TEXT)
+                {
+                    return false;
+                }
+                if obeys {
+                    let waiting = Report::Waiting {
+                        on: WaitingOn::Slayer,
+                    };
+                    report_and_exit(w, engine, &seat, waiting, now);
+                }
+                true
+            },
+        ),
+        wait,
+        step("a post for the held seat arrives", |w, engine, now| {
+            let to = sentinel(&w.two);
+            engine
+                .post(&agent(&uac()), &to, Some(&w.two), NEWS, now)
+                .expect("post");
+            true
+        }),
+        still,
+        step("the Slayer clears the hold", |w, _, _| {
+            if held(w) {
+                w.crash.outside(|| w.steer(Action::ClearHold, &w.mission));
+            }
+            true
+        }),
+        step(
+            "the Sentinel is woken again, with the post in its mail",
+            |w, engine, now| {
+                let briefs = w.fetch(engine, &sentinel(&w.two), now);
+                let back = |brief: &vega_engine::Brief| {
+                    brief.claim == Some(ClaimNumber(1))
+                        && brief.mail.iter().any(|mail| mail.text == NEWS)
+                };
+                briefs.iter().any(back)
+            },
+        ),
+        step("the Sentinel handles its mail", |w, engine, now| {
+            ack_all(engine, &sentinel(&w.two), now);
+            true
+        }),
+    ]
+}
+
+fn the_work_went_on(ran: &Ran, obeys: bool, what: &str) {
+    let w = &ran.w;
+    quiet_afterwards(ran, what);
+    let seat = sentinel(&w.two);
+    // The session that did not obey was stopped, once. The one that did
+    // was not, unless the daemon was down while it tried to report and it
+    // still ran at the deadline.
+    let stopped = w.mux.stopped().len();
+    if obeys {
+        assert!(stopped <= ran.crashes, "{what}: stopped {stopped} times");
+    } else {
+        assert_eq!(stopped, 1, "{what}");
+    }
+    // The seat is at work again: one session, the old claim.
+    let (_, session) = w.session_of(&seat).expect("a session");
+    assert_eq!(w.engine().may_work(&session, t(ran.end)), Ok(()), "{what}");
+    assert_eq!(w.mux.running().len(), 1, "{what}");
+    assert_eq!(
+        w.owner(&w.two).map(|owner| owner.claim),
+        Some(ClaimNumber(1)),
+        "{what}"
+    );
+    assert_eq!(w.engine().reactions().unwrap(), [], "{what}");
+    assert_eq!(w.engine().inbox(&seat).unwrap(), [], "{what}");
+}
+
+#[test]
+fn without_a_crash_the_hold_flow_runs_through() {
+    for obeys in [true, false] {
+        for pace in PACES {
+            let ran = run(question_world(), &hold_flow(obeys), pace, &[]);
+            assert_eq!(ran.crashes, 0);
+            assert!(ran.effects >= 15, "{} side effects", ran.effects);
+            the_work_went_on(&ran, obeys, "no crash");
+            // Two sessions: before the hold and after it.
+            assert_eq!(ran.w.mux.started().len(), 2, "obeys: {obeys}");
+        }
+    }
+}
+
+#[test]
+fn a_crash_after_any_side_effect_of_the_hold_flow_loses_no_wake_and_doubles_nothing() {
+    for obeys in [true, false] {
+        for pace in PACES {
+            let points = run(question_world(), &hold_flow(obeys), pace, &[]).effects;
+            for point in 1..=points {
+                let ran = run(question_world(), &hold_flow(obeys), pace, &[point]);
+                let what = format!("obeys: {obeys}, pace {pace}, crash after side effect {point}");
+                assert_eq!(ran.crashes, 1, "{what}");
+                the_work_went_on(&ran, obeys, &what);
+            }
+        }
+    }
+}
