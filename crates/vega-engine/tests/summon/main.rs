@@ -5,10 +5,12 @@
 mod brief;
 mod config;
 mod crash;
+mod lease;
 mod lifecycle;
 mod limits;
 mod pump;
 mod tick;
+mod work;
 
 use std::collections::BTreeMap;
 use std::str::FromStr;
