@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use thiserror::Error;
 
+use crate::steering::Refusal;
 use crate::{
     Actor, BeadId, BeadKind, BeadState, Change, ChangeSeq, ClaimNumber, SeatAddress, Timestamp,
 };
@@ -205,6 +206,12 @@ pub enum BeadError {
     /// through others, and never become ready.
     #[error("bead {id} cannot depend on {on}: it would wait for itself")]
     DependencyCycle { id: BeadId, on: BeadId },
+
+    /// The write guard in front of the store refused the write: it would
+    /// have been steering by an actor that is not the Slayer. A store without
+    /// the guard never gives this.
+    #[error(transparent)]
+    Refused(#[from] Refusal),
 
     /// The store could not be asked, or gave an answer that cannot be read.
     /// Nothing is known about what it holds: unknown stops.

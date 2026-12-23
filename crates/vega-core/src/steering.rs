@@ -7,10 +7,12 @@
 
 mod effective;
 mod explain;
+mod guard;
 mod preview;
 
 pub use effective::{Effective, Go, Void};
 pub use explain::Explanation;
+pub use guard::{Guarded, Refusal, Write};
 pub use preview::{Action, Affected, Preview, PreviewToken, SteeringError};
 
 /// Every label and every metadata key that starts with this is steering.
@@ -50,6 +52,17 @@ pub fn is_reserved_label(label: &str) -> bool {
         .trim_start()
         .get(..STEER_PREFIX.len())
         .is_some_and(|start| start.eq_ignore_ascii_case(STEER_PREFIX))
+}
+
+/// The metadata entry that holds the Slayer's answer to a decision. An answer
+/// is steering, so the entry is reserved like the namespace.
+pub const ANSWER: &str = "answer";
+
+/// Whether a metadata key is one steering uses: a key of the reserved
+/// namespace, or the answer. As with labels, another case or blanks around it
+/// do not make it another key.
+pub fn is_reserved_metadata(key: &str) -> bool {
+    is_reserved_label(key) || key.trim().eq_ignore_ascii_case(ANSWER)
 }
 
 /// Steering for one Project: the functions of the block, and the one thing a

@@ -1,0 +1,386 @@
+//! The write guard: the one place that says what an actor may write to the
+//! work store. Agents never steer, and neither does the daemon.
+
+use thiserror::Error;
+
+use super::{Go, STEER_GO, Steering, is_reserved_label, is_reserved_metadata};
+use crate::{
+    Actor, Bead, BeadError, BeadFilter, BeadId, BeadStore, BeadUpdate, Change, ChangeSeq,
+    ClaimNumber, NewBead, SeatAddress, Timestamp, field,
+};
+
+/// A write someone intends to make: one per writing verb of the Bead facade,
+/// with what the guard needs to judge it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Write<'a> {
+    Create {
+        new: &'a NewBead,
+    },
+    Update {
+        bead: &'a BeadId,
+        update: &'a BeadUpdate,
+    },
+    Comment {
+        bead: &'a BeadId,
+    },
+    AddLabel {
+        bead: &'a BeadId,
+        label: &'a str,
+    },
+    RemoveLabel {
+        bead: &'a BeadId,
+        label: &'a str,
+    },
+    AddDependency {
+        bead: &'a BeadId,
+        on: &'a BeadId,
+    },
+    RemoveDependency {
+        bead: &'a BeadId,
+        on: &'a BeadId,
+    },
+    Assign {
+        bead: &'a BeadId,
+        seat: &'a SeatAddress,
+    },
+    Claim {
+        bead: &'a BeadId,
+        owner: &'a SeatAddress,
+    },
+    Renew {
+        bead: &'a BeadId,
+    },
+    Release {
+        bead: &'a BeadId,
+    },
+    Close {
+        bead: &'a BeadId,
+    },
+    Reopen {
+        bead: &'a BeadId,
+    },
+}
+
+/// Why the guard refused a write. The write would have been steering, and
+/// the actor is not the Slayer.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum Refusal {
+    /// A label of the reserved namespace, put on or taken off.
+    #[error("only the Slayer steers: the label {label} is reserved")]
+    ReservedLabel { label: String },
+
+    /// A metadata entry steering uses, set or taken away.
+    #[error("only the Slayer steers: the metadata entry {key} is reserved")]
+    ReservedMetadata { key: String },
+
+    /// The label that narrows a go, taken off. Putting it on is open to all.
+    #[error("only the Slayer takes the label {label} off: it narrows what a go covers")]
+    NarrowLabel { label: String },
+
+    /// Another title, description or acceptance for a bead that carries a
+    /// go: the go is bound to what it approved.
+    #[error("bead {bead} carries a go: only the Slayer changes its {field}")]
+    ApprovedContent { bead: BeadId, field: &'static str },
+
+    /// An agent closing an epic, a task or a bug.
+    #[error("an agent does not close work: it reports, and the daemon closes {bead} on evidence")]
+    CloseByAgent { bead: BeadId },
+
+    /// An agent reopening an epic, a task or a bug.
+    #[error("an agent does not reopen work: {bead} stays closed")]
+    ReopenByAgent { bead: BeadId },
+
+    /// A dependency, added or removed, between two beads that are not both
+    /// covered by the go of one Mission.
+    #[error(
+        "{bead} and {on} do not lie in the same approved Mission: \
+         only the Slayer sets a dependency between them"
+    )]
+    DependencyOutsideMission { bead: BeadId, on: BeadId },
+}
+
+impl Steering {
+    /// Whether an actor may make a write, given what the store holds.
+    ///
+    /// `Ok` allows it. `BeadError::Refused` is the guard's refusal. Any other
+    /// error means the store could not be asked, or does not know a bead the
+    /// write names; the write must not be made then either.
+    ///
+    /// The Slayer passes everything. For everyone else:
+    /// - no label of the reserved namespace is put on or taken off, and no
+    ///   metadata entry steering uses is written, the answer to a decision
+    ///   included;
+    /// - the label that narrows a go is not taken off;
+    /// - title, description and acceptance of a bead that carries a go stay
+    ///   as they are, whether that go is in effect, held or void;
+    /// - a dependency is added or removed only between two beads for which
+    ///   the go of the same bead is in effect;
+    /// - an agent neither closes nor reopens an epic, a task or a bug. The
+    ///   daemon does.
+    pub fn check(
+        &self,
+        store: &dyn BeadStore,
+        actor: &Actor,
+        write: &Write<'_>,
+    ) -> Result<(), BeadError> {
+        if *actor == Actor::Slayer {
+            return Ok(());
+        }
+        let is_agent = matches!(actor, Actor::Seat { .. });
+        let refusal = match *write {
+            Write::AddLabel { label, .. } => reserved_label(label),
+            Write::RemoveLabel { label, .. } => reserved_label(label).or_else(|| {
+                let label = label.to_owned();
+                (label == self.narrow_label()).then_some(Refusal::NarrowLabel { label })
+            }),
+            Write::Update { bead, update } => match reserved_entry(update) {
+                Some(refusal) => Some(refusal),
+                None => rewrite(&store.show(bead)?, update),
+            },
+            Write::AddDependency { bead, on } | Write::RemoveDependency { bead, on } => {
+                let approved = |id: &BeadId| match self.effective(store, id)?.go {
+                    Go::InEffect { source } => Ok::<_, BeadError>(Some(source)),
+                    _ => Ok(None),
+                };
+                // Both are asked before either is judged: a bead the store
+                // does not know is "not found", not a refusal.
+                let (mission, other) = (approved(bead)?, approved(on)?);
+                let same = mission.is_some() && mission == other;
+                (!same).then(|| Refusal::DependencyOutsideMission {
+                    bead: bead.clone(),
+                    on: on.clone(),
+                })
+            }
+            Write::Close { bead } if is_agent => {
+                let work = store.show(bead)?.kind.is_work();
+                work.then(|| Refusal::CloseByAgent { bead: bead.clone() })
+            }
+            Write::Reopen { bead } if is_agent => {
+                let work = store.show(bead)?.kind.is_work();
+                work.then(|| Refusal::ReopenByAgent { bead: bead.clone() })
+            }
+            Write::Close { .. }
+            | Write::Reopen { .. }
+            | Write::Create { .. }
+            | Write::Comment { .. }
+            | Write::Assign { .. }
+            | Write::Claim { .. }
+            | Write::Renew { .. }
+            | Write::Release { .. } => None,
+        };
+        match refusal {
+            Some(refusal) => Err(BeadError::Refused(refusal)),
+            None => Ok(()),
+        }
+    }
+}
+
+fn reserved_label(label: &str) -> Option<Refusal> {
+    let label = label.to_owned();
+    is_reserved_label(&label).then_some(Refusal::ReservedLabel { label })
+}
+
+/// The first metadata entry of an update that steering uses.
+fn reserved_entry(update: &BeadUpdate) -> Option<Refusal> {
+    let key = update
+        .metadata
+        .keys()
+        .find(|key| is_reserved_metadata(key))?;
+    Some(Refusal::ReservedMetadata { key: key.clone() })
+}
+
+/// The first field of a bead that carries a go which an update would give
+/// another text.
+fn rewrite(bead: &Bead, update: &BeadUpdate) -> Option<Refusal> {
+    if !bead.labels.contains(STEER_GO) {
+        return None;
+    }
+    let fields = [
+        (field::TITLE, &bead.title, &update.title),
+        (field::DESCRIPTION, &bead.description, &update.description),
+        (field::ACCEPTANCE, &bead.acceptance, &update.acceptance),
+    ];
+    let (field, ..) = fields
+        .into_iter()
+        .find(|(_, held, wanted)| wanted.as_ref().is_some_and(|wanted| wanted != *held))?;
+    Some(Refusal::ApprovedContent {
+        bead: bead.id.clone(),
+        field,
+    })
+}
+
+/// A work store behind the write guard. It is a work store itself, so code
+/// that is handed this one has no way around the guard: every writing verb
+/// asks `Steering::check` first, and a refused write never reaches the store
+/// inside. Reading goes straight through.
+#[derive(Debug)]
+pub struct Guarded<S> {
+    store: S,
+    steering: Steering,
+}
+
+impl<S: BeadStore> Guarded<S> {
+    /// Puts a store behind the guard. There is no way to get it back out.
+    pub fn new(store: S, steering: Steering) -> Self {
+        Self { store, steering }
+    }
+
+    /// The steering the guard judges by, with the Project's configuration.
+    pub fn steering(&self) -> &Steering {
+        &self.steering
+    }
+
+    fn check(&self, actor: &Actor, write: Write<'_>) -> Result<(), BeadError> {
+        self.steering.check(&self.store, actor, &write)
+    }
+}
+
+impl<S: BeadStore> BeadStore for Guarded<S> {
+    fn create(&mut self, actor: &Actor, new: NewBead, at: Timestamp) -> Result<BeadId, BeadError> {
+        self.check(actor, Write::Create { new: &new })?;
+        self.store.create(actor, new, at)
+    }
+
+    fn show(&self, id: &BeadId) -> Result<Bead, BeadError> {
+        self.store.show(id)
+    }
+
+    fn list(&self, filter: &BeadFilter) -> Result<Vec<Bead>, BeadError> {
+        self.store.list(filter)
+    }
+
+    fn ready(&self) -> Result<Vec<Bead>, BeadError> {
+        self.store.ready()
+    }
+
+    fn update(
+        &mut self,
+        actor: &Actor,
+        id: &BeadId,
+        update: BeadUpdate,
+        at: Timestamp,
+    ) -> Result<(), BeadError> {
+        let write = Write::Update {
+            bead: id,
+            update: &update,
+        };
+        self.check(actor, write)?;
+        self.store.update(actor, id, update, at)
+    }
+
+    fn comment(
+        &mut self,
+        actor: &Actor,
+        id: &BeadId,
+        to: Option<&SeatAddress>,
+        text: &str,
+        at: Timestamp,
+    ) -> Result<(), BeadError> {
+        self.check(actor, Write::Comment { bead: id })?;
+        self.store.comment(actor, id, to, text, at)
+    }
+
+    fn add_label(
+        &mut self,
+        actor: &Actor,
+        id: &BeadId,
+        label: &str,
+        at: Timestamp,
+    ) -> Result<(), BeadError> {
+        self.check(actor, Write::AddLabel { bead: id, label })?;
+        self.store.add_label(actor, id, label, at)
+    }
+
+    fn remove_label(
+        &mut self,
+        actor: &Actor,
+        id: &BeadId,
+        label: &str,
+        at: Timestamp,
+    ) -> Result<(), BeadError> {
+        self.check(actor, Write::RemoveLabel { bead: id, label })?;
+        self.store.remove_label(actor, id, label, at)
+    }
+
+    fn add_dependency(
+        &mut self,
+        actor: &Actor,
+        id: &BeadId,
+        on: &BeadId,
+        at: Timestamp,
+    ) -> Result<(), BeadError> {
+        self.check(actor, Write::AddDependency { bead: id, on })?;
+        self.store.add_dependency(actor, id, on, at)
+    }
+
+    fn remove_dependency(
+        &mut self,
+        actor: &Actor,
+        id: &BeadId,
+        on: &BeadId,
+        at: Timestamp,
+    ) -> Result<(), BeadError> {
+        self.check(actor, Write::RemoveDependency { bead: id, on })?;
+        self.store.remove_dependency(actor, id, on, at)
+    }
+
+    fn assign(
+        &mut self,
+        actor: &Actor,
+        id: &BeadId,
+        seat: &SeatAddress,
+        at: Timestamp,
+    ) -> Result<(), BeadError> {
+        self.check(actor, Write::Assign { bead: id, seat })?;
+        self.store.assign(actor, id, seat, at)
+    }
+
+    fn claim(
+        &mut self,
+        actor: &Actor,
+        id: &BeadId,
+        owner: &SeatAddress,
+        lease_until: Timestamp,
+        at: Timestamp,
+    ) -> Result<ClaimNumber, BeadError> {
+        self.check(actor, Write::Claim { bead: id, owner })?;
+        self.store.claim(actor, id, owner, lease_until, at)
+    }
+
+    fn renew(
+        &mut self,
+        actor: &Actor,
+        id: &BeadId,
+        claim: ClaimNumber,
+        lease_until: Timestamp,
+        at: Timestamp,
+    ) -> Result<(), BeadError> {
+        self.check(actor, Write::Renew { bead: id })?;
+        self.store.renew(actor, id, claim, lease_until, at)
+    }
+
+    fn release(
+        &mut self,
+        actor: &Actor,
+        id: &BeadId,
+        claim: ClaimNumber,
+        at: Timestamp,
+    ) -> Result<(), BeadError> {
+        self.check(actor, Write::Release { bead: id })?;
+        self.store.release(actor, id, claim, at)
+    }
+
+    fn close(&mut self, actor: &Actor, id: &BeadId, at: Timestamp) -> Result<(), BeadError> {
+        self.check(actor, Write::Close { bead: id })?;
+        self.store.close(actor, id, at)
+    }
+
+    fn reopen(&mut self, actor: &Actor, id: &BeadId, at: Timestamp) -> Result<(), BeadError> {
+        self.check(actor, Write::Reopen { bead: id })?;
+        self.store.reopen(actor, id, at)
+    }
+
+    fn changes_since(&self, cursor: ChangeSeq) -> Result<Vec<Change>, BeadError> {
+        self.store.changes_since(cursor)
+    }
+}

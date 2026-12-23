@@ -353,3 +353,13 @@ fn the_refusals_read_as_plain_text() {
         "the preview is stale: what it showed has changed; preview again"
     );
 }
+
+#[test]
+fn the_actions_have_fixed_words() {
+    let words: Vec<&str> = Action::ALL.iter().map(|action| action.as_str()).collect();
+    assert_eq!(words, ["go", "hold", "clear_go", "clear_hold"]);
+    for action in Action::ALL {
+        assert_eq!(action.as_str().parse::<Action>().as_ref(), Ok(action));
+    }
+    assert!("clear".parse::<Action>().is_err());
+}

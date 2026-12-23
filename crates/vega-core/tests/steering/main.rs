@@ -5,15 +5,17 @@
 mod binding;
 mod effective;
 mod explain;
+mod guard;
 mod hold;
 mod narrow;
 mod preview;
 
 use std::str::FromStr;
 
-use vega_core::steering::{Action, Effective, Go, Steering};
+use vega_core::steering::{Action, Effective, Go, Guarded, Refusal, Steering};
 use vega_core::{
-    Actor, Bead, BeadId, BeadKind, BeadStore, Change, ChangeSeq, NewBead, ParseError, Timestamp,
+    Actor, Bead, BeadError, BeadId, BeadKind, BeadStore, Change, ChangeSeq, NewBead, ParseError,
+    Timestamp,
 };
 use vega_testkit::FakeBeadStore;
 
@@ -91,10 +93,19 @@ fn all_changes(store: &dyn BeadStore) -> Vec<Change> {
     store.changes_since(ChangeSeq(0)).expect("changes")
 }
 
+/// Expects a write to be refused by the guard. Returns the refusal.
+fn refused<T: std::fmt::Debug>(result: Result<T, BeadError>) -> Refusal {
+    match result {
+        Err(BeadError::Refused(refusal)) => refusal,
+        other => panic!("must be refused by the guard, got: {other:?}"),
+    }
+}
+
 /// A Mission, the epic `mission` with the tasks `one` and `two` below it, and
-/// the task `outside` that lies below nothing. Nothing is steered.
+/// the task `outside` that lies below nothing. Nothing is steered. The store
+/// is the guarded one, as every caller holds it.
 struct World {
-    store: FakeBeadStore,
+    store: Guarded<FakeBeadStore>,
     mission: BeadId,
     one: BeadId,
     two: BeadId,
@@ -102,7 +113,7 @@ struct World {
 }
 
 fn world() -> World {
-    let mut store = FakeBeadStore::new();
+    let mut store = Guarded::new(FakeBeadStore::new(), Steering::default());
     let mission = add(&mut store, BeadKind::Epic, "Ship the skeleton", None);
     let one = add(
         &mut store,
