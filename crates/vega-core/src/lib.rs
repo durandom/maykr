@@ -13,6 +13,8 @@ mod bead;
 mod bead_store;
 mod change;
 mod error;
+mod forge;
+mod gate;
 mod id;
 mod ledger;
 mod mux;
@@ -34,6 +36,8 @@ pub use change::{
     LandingResult, SessionEnd, Timestamp, Verdict,
 };
 pub use error::ParseError;
+pub use forge::{Forge, ForgeError};
+pub use gate::{Gate, GateError, GateRun, GateStarted, GateStatus};
 pub use id::{ArenaName, BeadId, CommitId, ProjectKey, RoleName, RuleId, SessionId};
 pub use ledger::{
     FactIntent, Intent, Ledger, LedgerError, LedgerState, ReactionIntent, Receipt, Refused, Stall,
