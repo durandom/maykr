@@ -1,6 +1,8 @@
-use vega_core::{BeadKind, BeadState, ParseError};
+use vega_core::{
+    BeadError, BeadKind, BeadState, BeadStore, ClaimNumber, Owner, ParseError, Timestamp, field,
+};
 
-use crate::{json_rejected, json_round_trip, text_round_trip};
+use crate::{json_rejected, json_round_trip, parsed, text_round_trip};
 
 const KINDS: [(&str, BeadKind); 6] = [
     ("idea", BeadKind::Idea),
@@ -70,4 +72,46 @@ fn an_unknown_bead_state_is_rejected() {
         );
     }
     assert!(json_rejected::<BeadState>(r#""ready""#).contains("bead state"));
+}
+
+#[test]
+fn a_metadata_field_name_cannot_be_taken_for_a_plain_field() {
+    assert_eq!(field::metadata("head"), "metadata.head");
+    assert_ne!(field::metadata(field::TITLE), field::TITLE);
+    assert!(field::metadata("").starts_with(field::METADATA_PREFIX));
+}
+
+#[test]
+fn a_refused_claim_names_the_owner_in_its_text() {
+    let error = BeadError::AlreadyOwned {
+        id: parsed("vega-12"),
+        owner: Owner {
+            seat: parsed("sentinel@vega/vega-12"),
+            claim: ClaimNumber(3),
+            lease_until: Timestamp::from_unix_millis(1_798_000_600_000),
+        },
+    };
+    assert_eq!(
+        error.to_string(),
+        "bead vega-12 is owned by sentinel@vega/vega-12 under claim 3 until 1798000600000"
+    );
+}
+
+#[test]
+fn open_children_are_listed_in_the_error_text() {
+    let error = BeadError::OpenChildren {
+        id: parsed("vega-1"),
+        open: vec![parsed("vega-2"), parsed("vega-3")],
+    };
+    assert_eq!(
+        error.to_string(),
+        "bead vega-1 has children that are not closed: vega-2, vega-3"
+    );
+}
+
+/// The facade can be held as a trait object: the daemon does not know which
+/// store it talks to.
+#[test]
+fn the_bead_facade_is_object_safe() {
+    fn _takes(_: &mut dyn BeadStore) {}
 }

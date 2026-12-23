@@ -10,6 +10,7 @@ mod text;
 
 mod actor;
 mod bead;
+mod bead_store;
 mod change;
 mod error;
 mod id;
@@ -21,6 +22,9 @@ mod summon;
 
 pub use actor::{Actor, ActorKind};
 pub use bead::{BeadKind, BeadState};
+pub use bead_store::{
+    Bead, BeadError, BeadFilter, BeadStore, BeadUpdate, Comment, NewBead, Owner, field,
+};
 pub use change::{
     Change, ChangeKind, ChangeSeq, ClaimNumber, LandingResult, SessionEnd, Timestamp, Verdict,
 };

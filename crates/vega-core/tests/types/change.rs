@@ -37,6 +37,12 @@ fn every_change_kind() -> Vec<ChangeKind> {
         ChangeKind::LabelRemoved {
             label: "steer:hold".to_owned(),
         },
+        ChangeKind::DependencyAdded {
+            on: parsed("vega-11"),
+        },
+        ChangeKind::DependencyRemoved {
+            on: parsed("vega-11"),
+        },
         ChangeKind::CommentAdded { to: None },
         ChangeKind::CommentAdded {
             to: Some(parsed("uac@vega")),
@@ -45,10 +51,17 @@ fn every_change_kind() -> Vec<ChangeKind> {
             seat: parsed("sentinel@vega/vega-12"),
         },
         ChangeKind::Claimed {
+            owner: parsed("sentinel@vega/vega-12"),
             claim: ClaimNumber(3),
+            lease_until: Timestamp::from_unix_millis(1_798_000_600_000),
+        },
+        ChangeKind::Renewed {
+            claim: ClaimNumber(3),
+            lease_until: Timestamp::from_unix_millis(1_798_001_200_000),
         },
         ChangeKind::Released,
         ChangeKind::Closed,
+        ChangeKind::Reopened,
         ChangeKind::SessionEnded {
             end: SessionEnd::Reported {
                 report: Report::Done {
@@ -182,11 +195,15 @@ fn the_json_names_of_the_change_kinds_are_fixed() {
             "field_set",
             "label_added",
             "label_removed",
+            "dependency_added",
+            "dependency_removed",
             "comment_added",
             "assigned",
             "claimed",
+            "renewed",
             "released",
             "closed",
+            "reopened",
             "session_ended",
             "gate_verdict",
             "landing_result",

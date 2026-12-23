@@ -72,6 +72,13 @@ pub enum ChangeKind {
     LabelRemoved {
         label: String,
     },
+    /// The bead now waits for another bead: it is not ready until that one is closed.
+    DependencyAdded {
+        on: BeadId,
+    },
+    DependencyRemoved {
+        on: BeadId,
+    },
     /// A comment. With an addressee it is addressed to that seat.
     CommentAdded {
         to: Option<SeatAddress>,
@@ -80,11 +87,21 @@ pub enum ChangeKind {
     Assigned {
         seat: SeatAddress,
     },
+    /// A seat became the owner, under a new claim number, until the lease runs out.
     Claimed {
+        owner: SeatAddress,
         claim: ClaimNumber,
+        lease_until: Timestamp,
     },
+    /// The owner's lease got a new expiry time.
+    Renewed {
+        claim: ClaimNumber,
+        lease_until: Timestamp,
+    },
+    /// The bead has no owner any more.
     Released,
     Closed,
+    Reopened,
     SessionEnded {
         end: SessionEnd,
     },
