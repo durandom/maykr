@@ -316,9 +316,17 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
                 let project = self.project_of(request, &caller)?;
                 let mut shop = open(&self.projects, &mut self.tokens, &project)?;
                 let reply = in_project(&mut shop, verb, &caller, now)?;
+                // The session ends with its report: its program is stopped
+                // and its token is dead.
+                let reported = match (verb, &caller) {
+                    (Verb::Report { .. }, Caller::Seat { token, grant }) => Some((token, grant)),
+                    _ => None,
+                };
+                if let Some((_, grant)) = reported {
+                    shop.engine.stop_session(&grant.seat, &grant.summon);
+                }
                 drop(shop);
-                // The session ends with its report: its token is dead.
-                if let (Verb::Report { .. }, Caller::Seat { token, .. }) = (verb, &caller) {
+                if let Some((token, _)) = reported {
                     self.tokens.kill(token)?;
                 }
                 Ok(reply)

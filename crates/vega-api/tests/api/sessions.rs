@@ -509,6 +509,26 @@ fn a_session_that_reported_has_ended_already_and_the_end_of_its_program_is_no_cr
 }
 
 #[test]
+fn the_program_of_a_session_that_reported_is_stopped_through_the_mux() {
+    let w = world();
+    let seat = sentinel(&w.one);
+    let session = w.sentinel_at_work(&w.one);
+    brief(&w, &session);
+    let id = w.running(&seat).unwrap();
+
+    w.call(&session, done()).unwrap();
+
+    // The terminal program does not end by itself, and a seat whose mux
+    // still says "running" would be pointed to its next summon instead of
+    // being started for it.
+    assert_eq!(w.running(&seat), None);
+    assert_eq!(w.projects.mux().stopped(), [(triton(), id)]);
+    // That end is the daemon's doing and no crash.
+    w.beat(t(10));
+    assert_eq!(crashes(&w), 0);
+}
+
+#[test]
 fn a_session_whose_program_ended_before_its_brief_has_nothing_to_crash_and_loses_its_token() {
     let w = world();
     let seat = sentinel(&w.one);

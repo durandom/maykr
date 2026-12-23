@@ -7,7 +7,7 @@ use thiserror::Error;
 use vega_core::{
     Actor, BeadError, BeadFilter, BeadId, BeadKind, BeadState, BeadStore, BeadUpdate, ChangeKind,
     Fact, FactIntent, Forge, Gate, Ledger, LedgerError, LedgerState, Mux, Report, SeatAddress,
-    SessionEnd, SessionId, Timestamp, WaitingOn,
+    SessionEnd, SessionId, SummonId, Timestamp, WaitingOn,
 };
 
 use crate::brief::hold;
@@ -182,6 +182,22 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
             }
         }
         Ok(())
+    }
+
+    /// Stops the program of a session whose work is over: it has reported.
+    /// `summon` is the one the session was started under, the name the mux
+    /// knows it by.
+    ///
+    /// The program is the harness's terminal program and does not end by
+    /// itself. A seat whose mux still says "running" would be pointed to
+    /// its next summon instead of being started for it, and would count
+    /// against the cap. A mux that cannot be reached now is not asked
+    /// again: the session stays until somebody closes it.
+    pub fn stop_session(&mut self, seat: &SeatAddress, summon: &SummonId) {
+        if let Some(role) = self.role(seat) {
+            let arena = role.arena.clone();
+            let _ = self.mux.stop(&arena, summon);
+        }
     }
 
     /// The tracker bead of the Project: the first bead of that kind.
