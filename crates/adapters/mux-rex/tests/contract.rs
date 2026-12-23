@@ -257,10 +257,10 @@ fn a_session_is_handed_its_launch_spec_and_shows_its_seat() {
 }
 
 /// A launch spec whose program shows how it was run: its directory, a
-/// variable of the run, the daemon's address and the token.
+/// variable of the run, the daemon's address, the token and its own
+/// arguments, each on a line of its own.
 fn shown(id: &SummonId, dir: &std::path::Path) -> LaunchSpec {
-    let show =
-        r#"echo "at=$(pwd -P)|$NOTE|$VEGA2_DAEMON|$VEGA2_TOKEN|$VEGA2_SEAT|$0|$1"; exec cat"#;
+    let show = r#"printf '%s\n' "at=$(pwd -P)" "note=$NOTE" "daemon=$VEGA2_DAEMON" "token=$VEGA2_TOKEN" "seat=$VEGA2_SEAT" "0=$0" "1=$1" shown; exec cat"#;
     let mut spec = spec(id);
     spec.run = vega_core::Run {
         command: ["sh", "-c", show, "first word", "a 'b' \"c\" $d"]
@@ -294,14 +294,27 @@ fn the_program_of_the_launch_spec_runs_in_its_directory_with_token_and_daemon_in
     assert_eq!(bench.mux.start(&ganymede, &id, &spec), Ok(Started::New));
 
     let prefix = bench.prefix(&id);
-    let handed = format!(
-        "at={}|a b; $c|tcp:ganymede:7411|{TOKEN}|sentinel@vega/vega-12|first word|a 'b' \"c\" $d",
-        dir.display()
-    );
     wait_until("the program to show how it was run", || {
-        // A long line is wrapped on the screen.
-        server.screen(&prefix).replace('\n', "").contains(&handed)
+        server.screen(&prefix).contains("\nshown")
     });
+    let screen = server.screen(&prefix);
+    // Every value arrives as it was given: blanks, quotes and signs of the
+    // shell included.
+    for line in [
+        "note=a b; $c",
+        "daemon=tcp:ganymede:7411",
+        &format!("token={TOKEN}"),
+        "seat=sentinel@vega/vega-12",
+        "0=first word",
+        "1=a 'b' \"c\" $d",
+    ] {
+        assert!(screen.contains(&format!("\n{line}\n")), "{line}: {screen}");
+    }
+    // The path is longer than the window is wide: the screen wraps it, at
+    // any sign of it.
+    let unwrapped = |text: &str| text.split_whitespace().collect::<String>();
+    let at = unwrapped(&format!("at={}", dir.display()));
+    assert!(unwrapped(&screen).contains(&at), "{screen}");
     assert_eq!(bench.mux.state(&ganymede, &id), SessionState::Running);
     // The token is in no label, and the list gives none back.
     assert!(server.labels().iter().all(|label| !label.contains(TOKEN)));

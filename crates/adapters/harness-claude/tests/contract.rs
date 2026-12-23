@@ -317,12 +317,14 @@ fn the_check_before_a_tool_call_fails_closed() {
 fn a_hook_program_that_is_not_there_blocks_every_tool_call() {
     let mut broken = harness(Isolation::SharedLogin);
     broken.hook = PathBuf::from("/no/such/vega-claude-hook");
-    let bench = Bench {
-        harness: broken.clone(),
+    let mut bench = Bench {
+        harness: broken,
         scratch: Scratch::new("broken"),
         dirs: 0,
     };
-    let (_, plan) = planned(&broken, |_| {});
+    // The plan of the bench that plays it: its files lie in its directory.
+    let ask = ask(&mut bench);
+    let plan = bench.harness.plan(&ask).expect("a plan");
     let played = bench.play(&plan, &Daemon::Gone, |program| {
         program.read(Path::new("/etc/hosts"))
     });
