@@ -16,3 +16,7 @@ jobs:
         run: rustup toolchain install
       - name: Check
         run: sh scripts/check.sh
+        env:
+          # The runner has no rex: the Mux adapter's tests against a private
+          # rex server are left out here. They run wherever rex is installed.
+          VEGA_TEST_REX: skip

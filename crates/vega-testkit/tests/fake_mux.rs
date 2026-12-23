@@ -1,10 +1,22 @@
 //! The in-memory mux passes the contract of the Mux facade, and gives a test
 //! the handles a real mux has no verbs for.
 
-use vega_core::{ArenaName, BeadId, LaunchSpec, Mux, MuxError, SessionState, Started, SummonId};
+use vega_core::SummonId;
+use vega_core::{ArenaName, BeadId, Ending, LaunchSpec, Mux, MuxError, SessionState, Started};
 use vega_testkit::{Crash, FakeMux, FakeMuxBench};
 
 vega_testkit::mux_contract!(|| Box::new(FakeMuxBench::new()));
+
+/// A contract that is told not to run makes no bench and runs no case.
+mod not_run {
+    use vega_testkit::mux_contract::MuxBench;
+
+    fn no_bench() -> Box<dyn MuxBench> {
+        panic!("a case that was not to run made its bench")
+    }
+
+    vega_testkit::mux_contract!(no_bench, unless || Some("this test says so"));
+}
 
 fn arena(name: &str) -> ArenaName {
     name.parse().expect("an arena name")
@@ -56,7 +68,8 @@ fn a_refused_send_is_not_among_what_was_sent() {
 fn a_test_ends_a_session_and_the_mux_reports_it_ended() {
     let (mux, triton, id) = running();
     mux.end(&triton, &id);
-    assert_eq!(mux.state(&triton, &id), SessionState::Ended);
+    let exited = SessionState::Ended(Ending::Exited { code: Some(0) });
+    assert_eq!(mux.state(&triton, &id), exited);
     assert_eq!(mux.running(), []);
 }
 

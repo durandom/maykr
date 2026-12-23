@@ -51,13 +51,25 @@ pub struct Session {
     pub running: bool,
 }
 
+/// How a session ended, as far as a mux sees it. Whether the session
+/// reported before it ended is not the mux's to know.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ending {
+    /// Its program ended by itself. `code` is the exit code it left; a
+    /// program that a signal ended leaves none.
+    Exited { code: Option<i32> },
+    /// It was stopped from outside: by `stop`, or by someone who closed it
+    /// in the Arena.
+    Stopped,
+}
+
 /// What a mux can say about one session. Unknown is an answer of its own:
 /// a session nobody can ask about is neither running nor gone.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SessionState {
     Running,
     /// It ran under this id and is over.
-    Ended,
+    Ended(Ending),
     /// The Arena was asked and has no session of this id. This is certain.
     Absent,
     /// The Arena could not be asked. Unknown stops.
@@ -78,6 +90,12 @@ pub enum MuxError {
     /// to.
     #[error("no session runs under {id}")]
     NotRunning { id: SummonId },
+
+    /// The Arena was reached and the mux could not do what it was asked, or
+    /// could not read the answer. Whether anything was done there is not
+    /// known. Asking again is safe: `start` and `stop` are safe to repeat.
+    #[error("the mux failed in the arena {arena}: {reason}")]
+    Failed { arena: ArenaName, reason: String },
 }
 
 /// The Mux facade: sessions in Arenas, as vega sees them.
@@ -108,6 +126,7 @@ pub trait Mux {
     fn send(&mut self, arena: &ArenaName, id: &SummonId, text: &str) -> Result<(), MuxError>;
 
     /// Stops the session. Safe to repeat: stopping a session that has ended,
-    /// or one the Arena does not have, does nothing.
+    /// or one the Arena does not have, does nothing, and how a session ended
+    /// stays as it was.
     fn stop(&mut self, arena: &ArenaName, id: &SummonId) -> Result<(), MuxError>;
 }

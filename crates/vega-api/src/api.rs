@@ -439,7 +439,7 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
             };
             let gone = matches!(
                 parts.mux.state(&role.arena, &grant.summon),
-                SessionState::Ended | SessionState::Absent
+                SessionState::Ended(_) | SessionState::Absent
             );
             if gone && self.tokens.kill(&token).is_ok() {
                 killed += 1;

@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
 members = [
+    "crates/adapters/mux-rex",
     "crates/vega-api",
     "crates/vega-cli",
     "crates/vega-core",
