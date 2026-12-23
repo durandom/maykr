@@ -35,7 +35,7 @@ fn err(output: &Output) -> String {
 }
 
 /// What the `vega` of the test says for the daemon.
-const MAY: &str = r#"{"type":"work","allowed":true}"#;
+const MAY: &str = r#"{"type":"work","allowed":true,"why":null}"#;
 const NO_BRIEF: &str = r#"{"type":"work","allowed":false,"why":{"code":"no_session","message":"session s-1 has no brief to work on"}}"#;
 const HELD: &str = r#"{"type":"work","allowed":false,"why":{"code":"held","message":"a hold on vega-1 is in effect"}}"#;
 const ENDED: &str = r#"{"error":{"code":"dead_token","message":"the token is dead: its session has ended"},"help":[]}"#;

@@ -93,6 +93,41 @@ fn the_token_of_the_environment_goes_to_the_daemon_the_environment_names() {
 }
 
 #[test]
+fn the_hints_of_the_daemon_go_to_stderr_and_stdout_is_what_it_was() {
+    let scratch = Scratch::new("hints");
+    let socket = scratch.0.join("d.sock");
+    let endpoint = format!("unix:{}", socket.display());
+    let server = serve(&socket, 2);
+    let vars = [
+        ("VEGA2_DAEMON", endpoint.as_str()),
+        ("VEGA2_TOKEN", "session-token-0042"),
+    ];
+
+    // The echo of the contract adds two hints to its answer to may-work.
+    let out = vega(&["may-work"], &vars);
+
+    assert!(out.status.success(), "{}", stdout(&out));
+    assert_eq!(stdout(&out), "work: allowed\n");
+    let said = String::from_utf8_lossy(&out.stderr).into_owned();
+    let lines: Vec<&str> = said.lines().collect();
+    assert_eq!(lines.len(), 2, "{said}");
+    // One line each, whatever the reason of the daemon holds.
+    assert_eq!(
+        lines[0],
+        "hint: stop working and end the turn: a hold on \"vega-1\" is in effect; the daemon wakes the seat when the hold is gone"
+    );
+    assert_eq!(lines[1], "hint: 2 mails wait: run `vega inbox`");
+    // With --json too: one line of JSON on stdout, the hints beside it.
+    let out = vega(&["may-work", "--json"], &vars);
+    assert_eq!(
+        stdout(&out),
+        "{\"type\":\"work\",\"allowed\":true,\"why\":null}\n"
+    );
+    assert_eq!(String::from_utf8_lossy(&out.stderr), said);
+    server.join().unwrap();
+}
+
+#[test]
 fn the_login_of_the_device_is_sent_from_its_file_and_never_from_inside_a_session() {
     use std::os::unix::fs::PermissionsExt;
 

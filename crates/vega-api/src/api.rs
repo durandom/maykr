@@ -1094,3 +1094,6 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
         self
     }
 }
+
+// The hints of a Session: what the daemon adds to its answers.
+mod hints;

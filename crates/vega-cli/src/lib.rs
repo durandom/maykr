@@ -10,6 +10,7 @@
 pub mod args;
 pub mod commands;
 pub mod credential;
+pub mod hints;
 pub mod render;
 pub mod toon;
 
@@ -196,6 +197,11 @@ fn help_all() -> String {
         "exit",
         "0 done (a no-op too), 1 refused or unreachable, 2 wrong command line",
     );
+    out.plain(
+        0,
+        "stderr",
+        "in a session, at most two lines `hint: ...` on what matters to it now; stdout and the exit code are the same without them",
+    );
     out.help(&[
         "Run `vega <command> --help` for one command".to_owned(),
         "Run `vega` to see who you are to the daemon and what waits".to_owned(),
@@ -244,7 +250,21 @@ fn help_group(word: &str) -> String {
 /// Runs the CLI once: reads the command line, asks the daemon at most
 /// once, and gives what to print and the exit code. `args` are the
 /// arguments without the name of the program.
+///
+/// What the daemon adds to its answer for a Session (`hints`) goes to
+/// stderr, after everything else: stdout and the exit code are the same
+/// with and without it.
 pub fn run(args: &[String], env: &Env, transport: &mut dyn Transport) -> Output {
+    let mut transport = hints::Hinted::new(transport);
+    let mut output = answered(args, env, &mut transport);
+    output
+        .stderr
+        .push_str(&hints::lines(&transport.into_hints()));
+    output
+}
+
+/// `run`, without the hints.
+fn answered(args: &[String], env: &Env, transport: &mut dyn Transport) -> Output {
     let json_asked = args.iter().any(|arg| arg == "--json");
     let (globals, invocation) = match args::parse(COMMANDS, args) {
         Ok(parsed) => parsed,

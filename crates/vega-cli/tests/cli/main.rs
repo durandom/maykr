@@ -5,6 +5,7 @@
 
 mod commands;
 mod credential;
+mod hints;
 mod identity;
 mod login;
 mod output;
@@ -182,7 +183,7 @@ impl World {
         let mut api = self.api();
         let now = self.now();
         let mut transport =
-            InMemory::new(|request: &Request, who: &Credentials| api.handle(request, who, now));
+            InMemory::new(|request: &Request, who: &Credentials| api.answer(request, who, now));
         let args: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
         vega_cli::run(&args, env, &mut transport)
     }
@@ -210,7 +211,9 @@ impl World {
     fn toon(&self, token: &str, args: &[&str]) -> String {
         let out = self.run(Some(token), args);
         assert_eq!(out.code, 0, "vega {}: {}", args.join(" "), out.stdout);
-        assert_eq!(out.stderr, "");
+        // Nothing but what the daemon adds for a Session (`hints`).
+        let added = out.stderr.lines().all(|line| line.starts_with("hint: "));
+        assert!(added, "{}", out.stderr);
         out.stdout
     }
 

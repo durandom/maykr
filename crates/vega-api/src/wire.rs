@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::{ApiError, Credentials, ErrorCode, Request, Response};
+use crate::{Answer, ApiError, Credentials, ErrorCode, Request, Response};
 
 /// What goes over the wire for one call: the request, and the token the
 /// client holds. There is no field for an actor, and a line that has one is
@@ -34,6 +34,14 @@ pub enum TransportError {
 /// response back. It reads neither.
 pub trait Transport {
     fn call(&mut self, envelope: &Envelope) -> Result<Response, TransportError>;
+
+    /// The same call, with the hints the daemon added to its answer. A
+    /// transport that carries none gives none; one that hands its calls
+    /// to another transport hands this one on too, or the hints are lost
+    /// (the Transport contract has a case for it).
+    fn ask(&mut self, envelope: &Envelope) -> Result<Answer, TransportError> {
+        self.call(envelope).map(Answer::from)
+    }
 }
 
 /// The line a client sends. It holds no line break.
@@ -42,29 +50,38 @@ pub fn request_line(envelope: &Envelope) -> String {
     serde_json::to_string(envelope).unwrap_or_default()
 }
 
-/// The line the daemon answers a request line with: the response of
-/// `handle`, or a refusal when the line is not a request.
-pub fn answer_line(line: &str, handle: impl FnOnce(&Request, &Credentials) -> Response) -> String {
-    let response = match serde_json::from_str::<Envelope>(line) {
+/// The line the daemon answers a request line with: what `handle` gives,
+/// a response alone or an answer with hints, or a refusal when the line
+/// is not a request.
+pub fn answer_line<A: Into<Answer>>(
+    line: &str,
+    handle: impl FnOnce(&Request, &Credentials) -> A,
+) -> String {
+    let answer: Answer = match serde_json::from_str::<Envelope>(line) {
         Ok(envelope) => {
             let credentials = Credentials {
                 token: envelope.token,
             };
-            handle(&envelope.request, &credentials)
+            handle(&envelope.request, &credentials).into()
         }
         Err(error) => {
             let message = format!("the request cannot be read: {error}");
-            Response::Refused(ApiError::new(ErrorCode::BadRequest, message))
+            Response::Refused(ApiError::new(ErrorCode::BadRequest, message)).into()
         }
     };
-    serde_json::to_string(&response).unwrap_or_default()
+    serde_json::to_string(&answer).unwrap_or_default()
 }
 
-/// Reads the line the daemon answered with.
-pub fn response_of(line: &str) -> Result<Response, TransportError> {
+/// Reads the line the daemon answered with: the response and its hints.
+pub fn answer_of(line: &str) -> Result<Answer, TransportError> {
     serde_json::from_str(line).map_err(|error| TransportError::Garbled {
         reason: error.to_string(),
     })
+}
+
+/// Reads the response of the line the daemon answered with.
+pub fn response_of(line: &str) -> Result<Response, TransportError> {
+    answer_of(line).map(|answer| answer.response)
 }
 
 /// A transport in memory: the call goes to a function, through the same
@@ -73,15 +90,19 @@ pub struct InMemory<H> {
     handle: H,
 }
 
-impl<H: FnMut(&Request, &Credentials) -> Response> InMemory<H> {
+impl<A: Into<Answer>, H: FnMut(&Request, &Credentials) -> A> InMemory<H> {
     pub fn new(handle: H) -> Self {
         Self { handle }
     }
 }
 
-impl<H: FnMut(&Request, &Credentials) -> Response> Transport for InMemory<H> {
+impl<A: Into<Answer>, H: FnMut(&Request, &Credentials) -> A> Transport for InMemory<H> {
     fn call(&mut self, envelope: &Envelope) -> Result<Response, TransportError> {
+        self.ask(envelope).map(|answer| answer.response)
+    }
+
+    fn ask(&mut self, envelope: &Envelope) -> Result<Answer, TransportError> {
         let line = request_line(envelope);
-        response_of(&answer_line(&line, &mut self.handle))
+        answer_of(&answer_line(&line, &mut self.handle))
     }
 }

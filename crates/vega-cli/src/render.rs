@@ -47,7 +47,7 @@ impl Ctx<'_> {
     }
 }
 
-fn at(when: Timestamp) -> String {
+pub(crate) fn at(when: Timestamp) -> String {
     time(when.unix_millis())
 }
 
