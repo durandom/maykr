@@ -121,9 +121,100 @@ No human types into a session in any of them.
       Open: the facade has no verb for the facts the daemon records from evidence (session
       ended, gate verdict, landing result, lease expired, timer fired). Step 6 decides where
       they are written.
-- [ ] 4. **Rule.** Parse, validate, match a change to reactions, bounds, explain. The default
+- [x] 4. **Rule.** Parse, validate, match a change to reactions, bounds, explain. The default
       rule set.
       Exit: every rule of the default set has a firing and a non-firing test.
+      Decided: the Rule block is plain code in `vega_core::rule`, without a facade trait or a
+      fake: it reads a text and does no IO. Where the file lives and who reads it comes with
+      the daemon. The `toml` crate (parsing and serde only) is a dependency of the core.
+      Decided: `RuleSet::parse` reads and validates in one step and is the only way to make a
+      rule set, so the matcher never runs an unchecked one. It reports the first problem only.
+      The manifest's `match` is `match_change`: the word is taken in Rust.
+      Decided: the file has `coordinator` (the Project's coordinating role, required) and a
+      list of `[[rule]]`. A rule has `id`, `on`, `by`, `role`, `bead`, `require`, `reaction`,
+      `target`, `reason` and `bound`. Roles are plain strings.
+      Decided: one rule reacts to one change. `on` names it by the JSON name of the change
+      kind (`ChangeName`) and may narrow it: `label`, `field`, `addressed`, `end`, `verdict`,
+      `result`. A narrowing that the change does not carry is refused.
+      Decided: go applied, hold cleared and decision answered are no change kinds of their
+      own: they are `label_added` with `steer:go`, `label_removed` with `steer:hold` and
+      `field_set` with `metadata.answer`. Step 5 may record an answer differently.
+      Decided: `by` is a list of actor kinds, because R4 reacts to "any". `role` narrows to
+      one role and is allowed only with `by = ["agent"]`.
+      Decided: the bead filter is `kinds`, `labels`, `without_labels` and `owned`; the
+      preconditions are `go`, `no_hold`, `ready` and `not_owned`, checked in the order listed.
+      Decided: a target is a table with `to`: `role` (with `role` and `scope`, project or
+      bead), `owner`, `addressee`, `metadata` (with `key`) or `coordinator`. Only a summon
+      has a target. A seat that cannot be found (no owner, no addressee, no seat address in
+      the metadata entry) means the rule does not fire.
+      Decided: `Reaction::Summon` carries the rule id. The reason is the rule's fixed text. A
+      notice from a rule has the inbox kind `notice`. Run gate takes the head of a "done"
+      report, land the head of a green verdict; the bead is always the changed one.
+      Decided: validation refuses duplicate ids; unknown fields and values (with the line);
+      an empty `by`; a summon without target, reason or bound; a bound of zero; a target on
+      another reaction; the addressee as target of a change that names none; run gate on
+      anything but a session that ended (done, or not narrowed); land on anything but a green
+      verdict.
+      Decided: the agent invariant is read strictly. A rule whose `by` holds `agent` may do
+      one thing: summon the addressee of an addressed comment or an assignment. Any other
+      target, any other reaction (run gate, land, stop session, notify) and any other seat
+      after its bound is refused with an error that names the rule. It can be loosened later
+      without breaking a file; tightening could not.
+      Decided: a bound is `max` and `then` (`notify_slayer`, or `summon` with a `target`); a
+      summon must have one, other reactions may. The context gives how often the rule has
+      given a reaction for the bead. Below `max`: the reaction. At `max`: what follows, once,
+      with the reason "Rule <id> reached its bound of <max> attempts on <bead>.". Above:
+      nothing. At its bound a rule gives nothing for a change it would not have reacted to
+      (held, no seat, no head), and that uses nothing up.
+      Decided: the context is plain data per bead: project key, go in effect, hold in effect,
+      ready, attempts per rule. The bead snapshot is the store's `Bead`, as it is after the
+      change.
+      Decided: hold wins in the matcher, not in a rule: with a hold in effect no summon, no
+      run gate and no land comes out, after a bound either. A stop or a notice passes.
+      Decided: the stop on "hold applied" is given when the Slayer adds `steer:hold` to an
+      owned bead, whatever the context says. The label from any other actor is no hold and
+      stops nothing; the loop over all change kinds found that an agent could otherwise stop
+      another seat's session.
+      Decided: explain lists what the core did by itself and, per rule in file order, fired,
+      gave what follows its bound, or did not fire with the first reason. The order of the
+      checks is change, actor kind, role, bead kind, labels, owner, preconditions, bound,
+      hold, seat or head. `match_change` is the reactions of explain, so the two cannot
+      differ; a reaction equal to an earlier one is given once.
+      Decided: a session that ended is a system fact also when it carries a report, so the
+      gate rule and R7 react to `by = ["system"]`.
+      Decided: the default set (`rule/default.toml`, embedded) maps the walk so. R1 is `r1`:
+      go on an idea, go in effect, wakes `pm` for the Project. R2 is `r2`: an unaddressed
+      comment by the Slayer on any owned bead wakes the owner; "the owner reported waiting"
+      is not asked. R3 is `r3`: go on an epic, task or bug wakes the coordinating role;
+      "without an epic" is dropped, since a go on a Mission is not stamped on its children.
+      R4 is `r4-comment` (an addressed comment by the Slayer or an agent wakes the addressee,
+      no go needed) and `r4-assign` (an assignment of work wakes the addressee when go is in
+      effect, the bead is ready and not owned). R5 is `r5`: the Slayer sets `metadata.answer`
+      on a decision, the seat in `reply-to` is woken. R6 is `r6`: the Slayer removes the hold
+      label from an owned bead of any kind, go in effect, the owner is woken. R7 is `r7`: a
+      crashed session on an owned bead wakes the owner, twice at most, then the coordinating
+      role. R8 is `r8-gate-red` and `r8-conflict`: the owner, three times at most each, then
+      the coordinating role. R9 is `r9`: a landing on a task or bug wakes the coordinating
+      role. R10 is not in the set (no triage role in the first cut); a test shows that it can
+      be written. R11 is `r11`: lease expired on an owned bead without a hold gives a notice.
+      Decided: gate and landing are rules of the default set. `gate`: a session ended "done"
+      with a head on an owned work bead, go in effect, runs the gate. `landing`: a green
+      verdict, go in effect, wakes the coordinating role, which asks for the landing. A
+      Project that lands on the verdict alone writes `reaction = "land"` there.
+      Decided: the bounds of the default set are 5 for a go, 50 for comments, 10 for a hold
+      cleared, 3 for an assignment, a red gate, a conflict, a landing and a green verdict, 2
+      for a crash. Only 2 and 3 come from the walk; the others are guesses.
+      Open: nothing counts or resets attempts yet; step 6 does. Until a reset exists, a bound
+      on a change by the Slayer (r1, r2, r3, r5, r6) ends for good after a notice.
+      Open: the matcher sees one bead. A hold applied to or cleared from an epic gives no
+      stop and no wake for the owned beads below it; step 5 or 6 must ask per bead.
+      Open: no rule reacts to a landing that was refused, to "gave up", or to "done" without
+      a head. Who closes a bead that does not land was not needed here: closing is not one of
+      the five reactions.
+      Open: an assignment of a bead that is not ready wakes nobody, and nothing wakes the
+      seat when the bead becomes ready. The coordinating role must assign when work can start.
+      Open: validation does not refuse a rule that can never fire, such as `owned = true`
+      with `not_owned`.
 - [ ] 5. **Steering.** Reserved namespace, preview and apply, go on a Mission, hold flowing
       down, go bound to content.
       Exit: an agent actor cannot steer by any path listed in `docs/scenarios.md` X2.
