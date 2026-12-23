@@ -799,11 +799,187 @@ No human types into a session in any of them.
       Open: `watch` and `set mode` stand in the manifest's Mux contract and not in the facade,
       since step 6. With this adapter a person watches by attaching a rex client to the
       session, which is found by its label.
-- [ ] 9. **Harness and roles.** The `claude` adapter: start with a brief, resume, deliver at
+- [x] 9. **Harness and roles.** The `claude` adapter: start with a brief, resume, deliver at
       a turn boundary, hooks before each tool call and at session end. Role files `pm`, `uac`,
       `sentinel`.
       Exit: a session without a claim cannot run a tool; a session that ends without a report
       is recorded as a crash.
+      Decided: the exit test is `crates/adapters/harness-claude/tests/exit.rs`. A daemon over
+      the fakes listens on a socket and is configured with the shipped role files. The engine
+      starts the session through the minting mux and the launching mux with the adapter's
+      plan. A stand-in (`tests/support`) plays the program from the command line and the
+      environment the mux was handed: it reads the session's settings file and runs the real
+      hook program with the input JSON of each event, by the rules of
+      https://code.claude.com/docs/en/hooks. Slayer and agent call through the CLI's code.
+      Only the model and the mux are not real.
+      Decided: one test runs the real program: `tests/real.rs`, only with
+      `VEGA2_TEST_CLAUDE=1` (`VEGA2_TEST_CLAUDE_BIN` names the program), never in the check.
+      It was run on 2026-12-23 against version 2.1.357, three times, about 0.002 USD each at
+      list price (smallest model, one prompt, at most four turns), with the login of the
+      account that ran it. Shown: the program takes the plan's command line, with every file
+      source off it loads no MCP server, no plugin but its built-in ones and none of the
+      account's skills, it asks the hook before the tool call, the "no" stops the call, the
+      model then ran `vega report waiting --slayer` as the refusal told it, and the hooks at
+      the turn boundary and at the end reach the daemon. Each run leaves a transcript under
+      `~/.claude/projects` of that account: the cost of the shared login, see below.
+      Decided: mutations by hand. `may_work` always yes: 11 tests fail, the exit test among
+      them. The hook lets every call through: unit, contract and exit test fail. No crash is
+      ever recorded: 11 tests fail, the exit test among them. The hook at the end tells
+      nobody: unit and exit test fail. The verb `ended` records nothing: only its API test
+      fails; the exit test still passes, because the verb stops the session in the mux and
+      the next beat records the crash. The property holds on both ways.
+      Decided: the Harness facade (`vega_core::Harness`) answers one question, `plan`: the
+      program and its arguments, its environment, the files it needs, and the name of its
+      conversation, for a fresh start or a resumed one, in mode `cli` or `interactive`. It
+      starts nothing: a mux carries the plan out. It is asked without the token, so no plan
+      can hold one. `delivery` says how a summon reaches a running session. The contract
+      (`harness_contract!`) plays the program on a bench: before a tool call, at the end of a
+      turn, at the end of the program, against a daemon that answers what the case says.
+      Decided: the launch spec has two parts. Who the session is (role, seat, bead, brief) is
+      what a mux keeps and lists. How its program is run (command, directory, environment,
+      token, daemon address) a mux carries out once and keeps nowhere; `list` gives none of
+      it back. The token reaches the program in `VEGA2_TOKEN` and by no other way. The mux
+      adapter now hands its tool the arguments on standard input: a command line can be read
+      by every user of the host. This closes the open point of step 7 (the token reaches the
+      session) and two of step 8 (a command per start, a working directory).
+      Decided: the names of the variables are in the core (`vega_core::env`), all with the
+      prefix `VEGA2_`: `TOKEN`, `DAEMON`, `PROJECT`, `ROLE`, `SEAT`, `BEAD`, `BRIEF`.
+      Decided: the mux adapter starts a program that has a directory through
+      `/bin/sh -c 'cd -- "$1" || exit 97; shift; exec "$@"'`. rex's own option for a
+      directory falls back to another one without a word when the directory is not there,
+      and a session must not work where it was not sent. Directory and program are arguments
+      of that shell, not its text.
+      Decided: the hooks run a hook program of the adapter, `vega-claude-hook`, not
+      `vega may-work` itself. Two reasons, both from the documentation. A hook that exits 1
+      does not block a tool call (only exit 2 does), and `vega may-work` exits 1 for "no".
+      And the hook must see the tool call, to let the session's own calls of the CLI through.
+      The hook program is the CLI under another dialect: it runs the CLI's own code
+      (`vega_cli::run`) over the CLI's own transport and reads its `--json` answer.
+      Decided (please confirm): the session's own call of the CLI runs without asking the
+      daemon: a shell command that is the word `vega`, its arguments, and no sign a shell
+      reads as a second command, a pipe, a redirection or a substitution
+      (`vega_core::harness::own_call`). The brief is the first call of a session and what
+      makes its claim, and under a hold the report must still get out. The daemon checks
+      every such call by its token. Everything else is asked about, also `./vega`, a full
+      path and `vega brief && make`.
+      Decided: the check before a tool call fails closed. The hook has `onFailure: "block"`:
+      a hook program that is missing, crashes or takes longer than 30 seconds blocks the
+      call. A daemon that cannot be reached, a dead token and an answer nobody can read
+      block it too. Every refusal says why and what to do next, per reason.
+      Decided (please confirm): delivery at a turn boundary is asked, not typed. The hook at
+      the end of a turn runs `vega may-stop`; while a summon of the seat waits for its brief
+      the session is kept going and told which brief to fetch. Typing through the mux was
+      the other way: in mode `cli` the program reads no input, so the text is lost; in mode
+      `interactive` it lands in the line a person is typing. The launching mux therefore
+      sends nothing to a session whose harness asks, and answers as the mux would (a session
+      that does not run is not reached). The engine is unchanged: it still "points" the
+      running session, which is what makes the summon show up in `may-stop`.
+      Decided (please confirm): in mode `cli` a session that has work and has not reported is
+      told once, at the end of its turn, to report. If it stops again, it stops, and the
+      crash is recorded. In mode `interactive` this is not asked: a person ends turns all
+      the time.
+      Decided: two verbs beside `may-work`, both for a session only. `vega may-stop
+      [--mode cli|interactive]` exits 1 while something stands against the end of the turn.
+      `vega ended --how <word>` is the word of the program that it is ending: without a
+      report before it the crash is recorded at once (the engine's existing fact), the token
+      is dead, and the mux is told to stop the session, so the seat is started for its next
+      summon and not pointed into a program that is going away. The beat stays the backstop
+      for a program that dies without a word.
+      Decided: chat is not a channel, said in three places. Every session's prompt starts
+      with the same paragraph (`vega_daemon::launch::HOUSE`): results leave through `vega`,
+      nobody reads the chat, and if a person types here, answer them and put what was
+      decided on the bead. The brief ends with it. The refusal at the turn boundary says it.
+      Decided: isolation from what the Arena user has set up for themselves is one value of
+      the adapter, `Isolation`. Both values switch off all three file sources
+      (`--setting-sources ""`: no settings, instructions, rules, hooks, skills, commands,
+      agents or plugins of the user or of the repository), load no MCP server
+      (`--strict-mcp-config`), no auto memory and no connectors of the account, add only the
+      session's own settings file (`--settings`), and set the whole `PATH` to the list the
+      adapter is given, so no shim of another system is seen. `SharedLogin` uses the login of
+      the Arena user. It costs: `~/.claude.json` is still read and written by the program,
+      transcripts land under `~/.claude/projects` beside the user's own, and managed policy
+      settings of the host still apply. `OwnConfigDir(dir)` sets `CLAUDE_CONFIG_DIR`:
+      nothing is shared, and it needs a login of its own in that directory. The two short
+      ways cannot be used: `--bare` and `--safe-mode` both switch hooks off, and `--bare`
+      takes no subscription login.
+      Open (Slayer decides): which isolation the Arenas get. `OwnConfigDir` is the clean one
+      and needs a person once per Arena user: an interactive login in that directory, or a
+      long-lived token from `claude setup-token` that the daemon would have to keep and hand
+      over. Nothing of that was done or worked around; the tests and the default use
+      `SharedLogin`. A dedicated Arena user (already wanted for triton) makes `SharedLogin`
+      clean by itself, because that user has nothing of its own.
+      Open: the mux adds to the environment of its server, it does not replace it. A server
+      started from a shell of vega 1.0 hands every session that shell's variables. The
+      `PATH` is replaced; the rest is only as clean as the server's start. Step 11.
+      Decided: what a role may do is `may` in its role file: `read`, `write`, `shell`, `web`.
+      The adapter turns it into allow rules; the CLI is every role's. In mode `cli` what is
+      not allowed is denied without a question (`dontAsk`); in mode `interactive` the person
+      is asked (`default`).
+      Decided: the mode is a field, of the role file (`[harness] mode`, default `cli`) and of
+      the question to the harness. `cli` is one prompt run to its end (`--print`): the
+      process ends with the work, so the mux sees the end. `interactive` is the window a
+      person types into. A switch is: stop, then resume the same conversation in the other
+      mode. The facade can plan that; nothing calls it yet.
+      Open: who switches the mode and through which verb (`set mode` is in the manifest's
+      Mux contract and in no facade), and what wakes an interactive session that sits idle:
+      it reaches no turn boundary until somebody types, so a summon waits for the receipt
+      deadline.
+      Decided: every start is a fresh conversation. The adapter names it
+      (`--session-id`, a UUID made of a random number of the daemon) and the launching mux
+      writes the name into the session's directory (`conversation`), so a later start can
+      resume it (`--resume`). The facade and the adapter plan a resume; the contract tests
+      the plan.
+      Open: nothing resumes yet. Who decides (the rule file's "resume or fresh"), what is
+      done when the conversation is not there (not tried against the real program), and
+      that a transcript lies on the disk of one Arena and not of another.
+      Decided: role files. `roles/<role>.toml` gains `prompt`, `may`, `needs` and a
+      `[harness]` table (`name`, `model`, `mode`). Prompt and harness come together or not at
+      all; a role with neither is known to the engine and cannot be started. vega ships
+      `pm`, `uac` and `sentinel` in `crates/vega-daemon/roles/`
+      (`vega_daemon::files::DEFAULT_ROLES`). Tests keep them honest: the daemon loads them,
+      each says how the work comes, how it goes back and what is never done, in at most 40
+      lines, and every command and flag they name is one the CLI has.
+      Decided (please confirm): the shipped role files name the harness (`name = "claude"`).
+      It is the one place a backend name stands outside `crates/adapters/`: in data the
+      Slayer edits, not in code. The check does not scan `.toml` files beside `Cargo.toml`.
+      Open: nothing reads `[harness] name` or `needs` yet. With one harness there is nothing
+      to choose, and the Arena of a role is still the one its file names. Keycards, the
+      workspace kind, the brief's contents and the limits of the role file in
+      `docs/scenarios.md` are not in the file.
+      Decided: the launching mux (`vega_daemon::Launching`) stands between the minting mux
+      and the real one. It asks the harness, writes the plan's files (mode 0600, directory
+      0700) into `<state>/projects/<project>/sessions/<summon id>/`, refuses a plan with a
+      file anywhere else, and never touches the token. Nothing is written under `~/.claude`
+      or into the directory the session works in.
+      Open: the settings file lies in the state tree on the daemon's host. An Arena on
+      another host cannot read it. Ways out: `--settings` takes the JSON itself on the
+      command line (it holds no secret), or the mux copies the files. Step 9 is one host.
+      Open: a session works in the one directory the launching mux is given. Step 10 gives
+      each seat its worktree.
+      Open: with the project source off, the repository's own `CLAUDE.md` is not loaded.
+      That is on purpose: the same switch keeps out `.claude/settings.json` of a branch,
+      whose hooks an agent could write. The Sentinel's prompt says to read the file.
+      Open: under a hold nothing runs but `vega`. `docs/scenarios.md` scenario 4 wants the
+      Sentinel to commit its work in progress first; that needs a verb of the Forge or an
+      exception, step 10. The refusal tells the session to report `waiting --slayer`.
+      Open: how the program ended (`--how`: `prompt_input_exit`, `logout`, `other`) is taken
+      and not kept: the fact `session_ended` has no place for it.
+      Open: the verb `ended` stops the session in the mux while the program is still on its
+      way out. Not tried with the real mux and the real program together: whether the last
+      lines of the transcript are written before that.
+      Open: the real program was only run in mode `cli`. Not tried: mode `interactive` (the
+      trust question for a new directory, permission questions), a resume, tool calls of
+      sub-agents, a hook that runs into its timeout, and the hook's cost per tool call (one
+      process and one call to the daemon).
+      Open: a rex server that saves its sessions was checked: every file of its state is
+      readable by its user alone, and the token stands in no file outside it in plain text.
+      Its snapshot is a database that was not decoded.
+      Manifest change needed: the Harness contract names two hooks. There are three: the one
+      at the turn boundary is how "deliver at a turn boundary" works. "End reason" is taken
+      and not recorded (see above). The Mux contract's `send` stays for a harness that is
+      typed to; none is.
+      Manifest change needed: the API has two verbs the manifest does not name, `may_stop`
+      and `ended`, both for a session only.
 - [ ] 10. **Forge, Gate, shims.** Worktree per seat, sync, publish a branch with an App token,
       land, local gate for a head on a base. Shims: deny direct `bd`, refuse agent commits in
       a main checkout.
