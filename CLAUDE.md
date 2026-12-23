@@ -27,4 +27,13 @@ before any work. `docs/scenarios.md` is the stress test behind both.
 
 ## Build
 
-To be filled in by `PLAN.md` step 1: the one check command.
+One check, the same locally and in CI:
+
+```
+sh scripts/check.sh
+```
+
+It runs `cargo fmt --check`, clippy with warnings as errors, the tests and the backend-name
+check (`scripts/check-backend-names.sh`, with its own test). `mise run check` runs the same
+script. The script sets `CARGO_TARGET_DIR` to `target/` in this repository itself; a bare
+`cargo` call outside it must set it too.

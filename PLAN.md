@@ -32,9 +32,19 @@ No human types into a session in any of them.
 ## Steps
 
 - [ ] 0. **Prerequisites** (see below) are named, and those needed for steps 1 to 10 are met.
-- [ ] 1. **Skeleton.** Cargo workspace, one `check` command (fmt, clippy with warnings as
+- [x] 1. **Skeleton.** Cargo workspace, one `check` command (fmt, clippy with warnings as
       errors, tests), the backend-name check, CI.
       Exit: `check` is green on an empty workspace and red when `bd` is named in the core.
+      Decided: the check is `sh scripts/check.sh`; `mise run check` only calls it. The script
+      sets `CARGO_TARGET_DIR` to `target/` here itself.
+      Decided: the backend names are bd, dolt, rex, gh, github, claude, herdr, nats, matched in
+      any case in `.rs` and `Cargo.toml` files under `crates/` outside `crates/adapters/`.
+      Decided: a name counts as a whole word when no letter or digit touches it. The underscore
+      ends a word, so `bd_show` fails and `bdd` passes. A name inside a CamelCase identifier
+      (`BdStore`) is not caught.
+      Decided: the backend-name check exits 2, not 0, when it cannot run (no `crates/`, a
+      failing grep).
+      Open: the CI workflow is written but has never run; this repository has no remote yet.
 - [ ] 2. **Core types.** Actor and its kinds, seat address, bead kinds, numbered change,
       reactions, reports. No IO.
       Exit: the types round-trip and reject malformed input.

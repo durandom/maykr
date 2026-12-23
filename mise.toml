@@ -1,0 +1,6 @@
+[env]
+CARGO_TARGET_DIR = "{{config_root}}/target"
+
+[tasks.check]
+description = "The one check: fmt, clippy with warnings as errors, tests, backend names"
+run = "sh scripts/check.sh"

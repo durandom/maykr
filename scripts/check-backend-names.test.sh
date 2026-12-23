@@ -1,0 +1,92 @@
+#!/bin/sh
+# Tests for check-backend-names.sh. Builds throwaway trees in a temp dir.
+set -eu
+
+here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+check="$here/check-backend-names.sh"
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+failed=0
+
+# clean_tree <name>: a core without any backend name. Sets $root.
+clean_tree() {
+    root="$tmp/$1"
+    mkdir -p "$root/crates/vega-core/src"
+    printf '[package]\nname = "vega-core"\n' >"$root/crates/vega-core/Cargo.toml"
+    printf '//! Core types.\n' >"$root/crates/vega-core/src/lib.rs"
+}
+
+# expect <exit code> <label>: runs the check on $root. Sets $out.
+expect() {
+    if out=$(sh "$check" "$root" 2>&1); then got=0; else got=$?; fi
+    if [ "$got" -eq "$1" ]; then
+        echo "ok: $2"
+    else
+        echo "FAIL: $2: expected exit $1, got $got"
+        echo "$out" | sed 's/^/    /'
+        failed=1
+    fi
+}
+
+# expect_output <text> <label>: $out of the last run contains the text.
+expect_output() {
+    case "$out" in
+    *"$1"*) echo "ok: $2" ;;
+    *)
+        echo "FAIL: $2: output lacks '$1'"
+        echo "$out" | sed 's/^/    /'
+        failed=1
+        ;;
+    esac
+}
+
+clean_tree clean
+expect 0 "a clean core passes"
+
+clean_tree planted
+printf '//! Core types.\n\n// bd\n' >"$root/crates/vega-core/src/lib.rs"
+expect 1 "bd in the core fails"
+expect_output "crates/vega-core/src/lib.rs:3:" "the failure names file and line"
+
+clean_tree adapter
+mkdir -p "$root/crates/adapters/x/src"
+printf '// bd\n' >"$root/crates/adapters/x/src/lib.rs"
+printf '[package]\nname = "vega-bd"\n' >"$root/crates/adapters/x/Cargo.toml"
+expect 0 "bd inside crates/adapters/ passes"
+
+clean_tree contained
+printf '// regex bdd rexx sigh claudette donats\n' >"$root/crates/vega-core/src/lib.rs"
+expect 0 "a word that only contains a name passes"
+
+clean_tree mixed_case
+printf '// see GitHub\n' >"$root/crates/vega-core/src/lib.rs"
+expect 1 "a name in another case fails"
+
+clean_tree identifier
+printf 'fn bd_show() {}\n' >"$root/crates/vega-core/src/lib.rs"
+expect 1 "a name as one part of a snake_case identifier fails"
+
+clean_tree manifest
+printf '[package]\nname = "vega-core"\n\n[dependencies]\nnats = "1"\n' >"$root/crates/vega-core/Cargo.toml"
+expect 1 "a name in a Cargo.toml fails"
+expect_output "crates/vega-core/Cargo.toml:5:" "the failure names the Cargo.toml line"
+
+clean_tree other_files
+printf 'bd dolt rex\n' >"$root/crates/vega-core/notes.md"
+expect 0 "files other than .rs and Cargo.toml are not checked"
+
+for name in bd dolt rex gh github claude herdr nats; do
+    clean_tree "name_$name"
+    printf '// uses %s here\n' "$name" >"$root/crates/vega-core/src/lib.rs"
+    expect 1 "$name in the core fails"
+done
+
+root="$tmp/missing"
+mkdir -p "$root"
+expect 2 "a root without crates/ is an error, not a pass"
+
+if [ "$failed" -ne 0 ]; then
+    echo "check-backend-names.test.sh: FAILED"
+    exit 1
+fi
+echo "check-backend-names.test.sh: all passed"

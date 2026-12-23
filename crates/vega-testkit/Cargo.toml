@@ -1,0 +1,10 @@
+[package]
+name = "vega-testkit"
+description = "In-memory fakes and contract test suites for vega's facades."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+vega-core = { path = "../vega-core" }

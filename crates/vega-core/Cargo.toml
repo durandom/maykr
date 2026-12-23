@@ -1,0 +1,7 @@
+[package]
+name = "vega-core"
+description = "vega's vocabulary: types and facade traits. No IO, no async, no backend names."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
