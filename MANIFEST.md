@@ -236,6 +236,13 @@ tasks. They are proposals until the Slayer steers them; then the UAC coordinates
   on stderr. If the daemon cannot be reached, a shim lets the call through and says so. This
   works the same for every harness. What a shim lets slip is caught where it counts: the
   daemon checks every report and every landing.
+- The daemon delivers. It knows each Session's state through the Mux and types a short
+  pointer into the Session ("you have mail; run `vega inbox`"), as vega 1.0 did; the content
+  stays in the work store. A pointer is safe to repeat and is repeated until the Session has
+  fetched its mail, so a lost one costs nothing. The daemon does not type into a draft a
+  human is writing or into a dialog. No harness hook is needed for delivery, so a Session is
+  just a harness's normal terminal program in the Mux: it can be watched and typed into at
+  any time, and "interactive" is not a separate way to start it.
 - A Role reaches its Session as the initial prompt, the first message of the conversation,
   not as a system prompt or a harness setting. So it works with any harness and can be read
   in the transcript.
