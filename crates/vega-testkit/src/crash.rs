@@ -42,6 +42,11 @@ impl Crash {
         self.inner.left.set(Some(n));
     }
 
+    /// Calls it off: no crash comes until it is armed again.
+    pub fn disarm(&self) {
+        self.inner.left.set(None);
+    }
+
     /// Whether it is armed and has not come yet.
     pub fn is_armed(&self) -> bool {
         self.inner.left.get().is_some()

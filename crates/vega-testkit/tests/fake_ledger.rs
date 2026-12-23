@@ -103,6 +103,17 @@ fn a_failed_save_is_no_side_effect() {
 }
 
 #[test]
+fn a_crash_that_was_called_off_does_not_come() {
+    let crash = Crash::new();
+    let mut ledger = FakeLedger::new().crashing(&crash);
+    crash.after(1);
+    crash.disarm();
+    assert!(!crash.is_armed());
+    assert_eq!(Crash::catch(|| ledger.save(&state(1))), Ok(Ok(())));
+    assert_eq!(crash.effects(), 1);
+}
+
+#[test]
 fn any_other_panic_goes_through_the_catch() {
     let caught = std::panic::catch_unwind(|| Crash::catch(|| panic!("a failed assertion")));
     let payload = caught.expect_err("the panic is not swallowed");
