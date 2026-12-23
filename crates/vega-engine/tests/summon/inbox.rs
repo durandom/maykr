@@ -3,7 +3,9 @@
 //! until the Slayer dismisses them.
 
 use vega_core::steering::{Guarded, Refusal, Steering};
-use vega_core::{Actor, BeadError, BeadId, BeadKind, BeadState, BeadStore, InboxKind, SeatAddress};
+use vega_core::{
+    Actor, BeadError, BeadId, BeadKind, BeadState, BeadStore, InboxKind, SeatAddress, SessionId,
+};
 use vega_engine::{EngineError, INBOX, InboxItem, Step};
 use vega_testkit::Crash;
 
@@ -512,4 +514,25 @@ fn a_notice_reaction_the_daemon_died_before_carrying_out_is_carried_out_by_the_t
     let waits = w.engine().inbox_slayer().unwrap();
     assert_eq!(waits.len(), 1, "{waits:?}");
     assert!(w.ledger.state().reactions.is_empty());
+}
+
+#[test]
+fn a_decision_asked_in_a_session_names_that_session_on_every_write() {
+    let w = world();
+    let seat = sentinel(&w.one);
+    let session: SessionId = parsed("s-7");
+    let question = ("Left or right?", &["left".to_owned()][..], None);
+    let decision = w
+        .engine()
+        .ask_in(&seat, Some(&session), &w.one, question, t(1))
+        .unwrap();
+    let writes = w.changes_to(&decision);
+    assert!(!writes.is_empty());
+    let asking = Actor::Seat {
+        seat,
+        session: Some(session),
+    };
+    for (actor, what) in writes {
+        assert_eq!(actor, asking, "{what:?}");
+    }
 }

@@ -5,7 +5,8 @@
 use vega_core::steering::ANSWER;
 use vega_core::{
     Actor, BeadError, BeadFilter, BeadId, BeadKind, BeadState, BeadStore, BeadUpdate, Forge, Gate,
-    InboxKind, Ledger, LedgerError, LedgerState, Mux, NewBead, Reaction, SeatAddress, Timestamp,
+    InboxKind, Ledger, LedgerError, LedgerState, Mux, NewBead, Reaction, SeatAddress, SessionId,
+    Timestamp,
 };
 
 use crate::hold::Stop;
@@ -79,9 +80,23 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
         recommendation: Option<&str>,
         now: Timestamp,
     ) -> Result<BeadId, EngineError> {
+        self.ask_in(from, None, about, (question, options, recommendation), now)
+    }
+
+    /// As `ask`, and the writes name the session of the asking seat: the
+    /// API knows which run of the seat it is talking to. The question is
+    /// its text, its options and the recommendation.
+    pub fn ask_in(
+        &mut self,
+        from: &SeatAddress,
+        session: Option<&SessionId>,
+        about: &BeadId,
+        (question, options, recommendation): (&str, &[String], Option<&str>),
+        now: Timestamp,
+    ) -> Result<BeadId, EngineError> {
         let actor = Actor::Seat {
             seat: from.clone(),
-            session: None,
+            session: session.cloned(),
         };
         let asked = from.to_string();
         let filter = BeadFilter {
