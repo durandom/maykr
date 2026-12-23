@@ -12,3 +12,6 @@ mod validate;
 pub use file::{BeadPattern, Bound, Precondition, Rule, RuleSet, SeatScope, Target, Trigger};
 pub use matcher::{Explanation, MatchContext, Outcome, RuleOutcome, WhyNot};
 pub use validate::{RuleError, RuleProblem};
+
+/// The default rule set, as the text of its file.
+pub const DEFAULT_RULES: &str = include_str!("rule/default.toml");

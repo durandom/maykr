@@ -1,0 +1,186 @@
+# The default rule set of vega. A Project starts from a copy of this file.
+#
+# A rule reads: this change (`on`), made by this kind of actor (`by`), on this
+# kind of bead (`bead`), with these facts given (`require`), triggers this
+# `reaction` for this seat (`target`), at most so often per bead (`bound`).
+# What follows the last attempt is given once; after that the rule is silent
+# for the bead.
+#
+# What no rule decides, here or in any other file:
+# - Hold always wins. On a held bead no rule wakes a seat, runs the gate or
+#   lands, whether it asks for "no_hold" or not. A hold applied to an owned
+#   bead stops its session.
+# - A change by an agent wakes the seat it is addressed to and nobody else.
+#   A file that says otherwise is refused as a whole.
+#
+# R1 to R11 are the rules of the scenario walk in docs/scenarios.md.
+
+# The role that coordinates the Project. Its seat is <role>@<project>.
+coordinator = "uac"
+
+# R1. The Slayer says go on an idea: the planner makes a plan of it.
+[[rule]]
+id = "r1"
+on = { change = "label_added", label = "steer:go" }
+by = ["human"]
+bead = { kinds = ["idea"] }
+require = ["go"]
+reaction = "summon"
+target = { to = "role", role = "pm", scope = "project" }
+reason = "The Slayer said go on this idea. Plan it."
+bound = { max = 5, then = "notify_slayer" }
+
+# R2. The Slayer comments on a bead that has an owner: the owner hears it.
+# A comment addressed to a seat is R4's.
+[[rule]]
+id = "r2"
+on = { change = "comment_added", addressed = false }
+by = ["human"]
+bead = { owned = true }
+reaction = "summon"
+target = { to = "owner" }
+reason = "The Slayer commented on a bead you own."
+bound = { max = 50, then = "notify_slayer" }
+
+# R3. The Slayer says go on work: the coordinating role takes it up.
+[[rule]]
+id = "r3"
+on = { change = "label_added", label = "steer:go" }
+by = ["human"]
+bead = { kinds = ["epic", "task", "bug"] }
+require = ["go"]
+reaction = "summon"
+target = { to = "coordinator" }
+reason = "The Slayer said go on this work. Coordinate it."
+bound = { max = 5, then = "notify_slayer" }
+
+# R4, post. A comment addressed to a seat wakes that seat. Mail needs no go.
+[[rule]]
+id = "r4-comment"
+on = { change = "comment_added", addressed = true }
+by = ["human", "agent"]
+reaction = "summon"
+target = { to = "addressee" }
+reason = "A comment on this bead is addressed to your seat."
+bound = { max = 50, then = "notify_slayer" }
+
+# R4, dispatch. Work assigned to a seat wakes that seat, if the work can
+# start: go in effect, ready, nobody on it yet.
+[[rule]]
+id = "r4-assign"
+on = { change = "assigned" }
+by = ["human", "agent"]
+bead = { kinds = ["epic", "task", "bug"] }
+require = ["go", "ready", "not_owned"]
+reaction = "summon"
+target = { to = "addressee" }
+reason = "This bead was assigned to your seat. Claim it and do the work."
+bound = { max = 3, then = "notify_slayer" }
+
+# R5. The Slayer answers a decision: the seat that asked hears the answer.
+[[rule]]
+id = "r5"
+on = { change = "field_set", field = "metadata.answer" }
+by = ["human"]
+bead = { kinds = ["decision"] }
+reaction = "summon"
+target = { to = "metadata", key = "reply-to" }
+reason = "The Slayer answered this decision."
+bound = { max = 5, then = "notify_slayer" }
+
+# R6. The Slayer clears a hold: the owner goes on. A hold that still lies on
+# a bead above keeps the owner asleep.
+[[rule]]
+id = "r6"
+on = { change = "label_removed", label = "steer:hold" }
+by = ["human"]
+bead = { owned = true }
+require = ["go"]
+reaction = "summon"
+target = { to = "owner" }
+reason = "The hold on this bead was cleared. Go on from your last checkpoint."
+bound = { max = 10, then = "notify_slayer" }
+
+# R7. A session ended without a report: the same seat tries again, twice at
+# most. Then the coordinating role hears of it.
+[[rule]]
+id = "r7"
+on = { change = "session_ended", end = "crashed" }
+by = ["system"]
+bead = { owned = true }
+require = ["go"]
+reaction = "summon"
+target = { to = "owner" }
+reason = "Your last session on this bead ended without a report. Read the log, check your worktree, go on."
+bound = { max = 2, then = "summon", target = { to = "coordinator" } }
+
+# R8, gate. The gate is red: the owner fixes it, three times at most. Then
+# the coordinating role hears of it.
+[[rule]]
+id = "r8-gate-red"
+on = { change = "gate_verdict", verdict = "red" }
+by = ["system"]
+bead = { kinds = ["epic", "task", "bug"], owned = true }
+require = ["go"]
+reaction = "summon"
+target = { to = "owner" }
+reason = "The gate is red for the head you reported. Fix it and report a new head."
+bound = { max = 3, then = "summon", target = { to = "coordinator" } }
+
+# R8, landing. The landing met a conflict: the owner resolves it.
+[[rule]]
+id = "r8-conflict"
+on = { change = "landing_result", result = "conflict" }
+by = ["system"]
+bead = { kinds = ["epic", "task", "bug"], owned = true }
+require = ["go"]
+reaction = "summon"
+target = { to = "owner" }
+reason = "The landing of your head met a conflict. Bring your branch up to its base and report a new head."
+bound = { max = 3, then = "summon", target = { to = "coordinator" } }
+
+# R9. Work has landed: the coordinating role sees what is next.
+[[rule]]
+id = "r9"
+on = { change = "landing_result", result = "landed" }
+by = ["system"]
+bead = { kinds = ["task", "bug"] }
+reaction = "summon"
+target = { to = "coordinator" }
+reason = "This bead has landed. See what is ready next."
+bound = { max = 3, then = "notify_slayer" }
+
+# R11. A lease ran out and the bead still has its owner: the Slayer gets a
+# notice. Nobody is woken and no second worker starts: unknown stops. Held
+# work is expected to stand still, so it gives no notice.
+[[rule]]
+id = "r11"
+on = { change = "lease_expired" }
+by = ["system"]
+bead = { owned = true }
+require = ["no_hold"]
+reaction = "notify_slayer"
+
+# Gate. A session reported "done" with a head: the gate runs for that head.
+# R8 bounds how often a red verdict goes back to the owner.
+[[rule]]
+id = "gate"
+on = { change = "session_ended", end = "done" }
+by = ["system"]
+bead = { kinds = ["epic", "task", "bug"], owned = true }
+require = ["go"]
+reaction = "run_gate"
+
+# Landing. The gate is green: the coordinating role is woken and asks for the
+# landing. A Project that lands on the verdict alone writes
+# `reaction = "land"` here and leaves out target, reason and bound.
+[[rule]]
+id = "landing"
+on = { change = "gate_verdict", verdict = "green" }
+by = ["system"]
+bead = { kinds = ["epic", "task", "bug"] }
+require = ["go"]
+reaction = "summon"
+target = { to = "coordinator" }
+reason = "The gate is green for the head reported on this bead. Ask for the landing."
+bound = { max = 3, then = "notify_slayer" }

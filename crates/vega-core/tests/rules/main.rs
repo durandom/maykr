@@ -3,9 +3,11 @@
 //! default rule set.
 
 mod bound;
+mod default_set;
 mod explain;
 mod file;
 mod hold;
+mod invariant;
 mod matching;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -13,8 +15,8 @@ use std::str::FromStr;
 
 use vega_core::rule::{MatchContext, Outcome, RuleError, RuleProblem, RuleSet};
 use vega_core::{
-    Actor, Bead, BeadKind, BeadState, Change, ChangeKind, ChangeSeq, ClaimNumber, Owner,
-    ParseError, Reaction, Report, SessionEnd, Timestamp, Verdict,
+    Actor, Bead, BeadKind, BeadState, Change, ChangeKind, ChangeName, ChangeSeq, ClaimNumber,
+    LandingResult, Owner, ParseError, Reaction, Report, SessionEnd, Timestamp, Verdict, WaitingOn,
 };
 
 const HEAD: &str = "0123456789abcdef0123456789abcdef01234567";
@@ -196,4 +198,87 @@ fn summon_with(keys: &[&str], lines: &[&str]) -> String {
         .collect();
     all.extend(lines);
     one_rule(&all)
+}
+
+/// Every kind of change, and every form of it a rule can tell apart.
+fn every_kind_of_change() -> Vec<ChangeKind> {
+    let field_set = |field: &str| ChangeKind::FieldSet {
+        field: field.to_owned(),
+        before: None,
+        after: Some("approve".to_owned()),
+    };
+    let ended = |report| ChangeKind::SessionEnded {
+        end: SessionEnd::Reported { report },
+    };
+    let landing = |result| ChangeKind::LandingResult { result };
+    vec![
+        ChangeKind::Created {
+            kind: BeadKind::Task,
+        },
+        field_set("title"),
+        field_set("metadata.answer"),
+        label_added("steer:go"),
+        label_added("steer:hold"),
+        label_added("urgent"),
+        ChangeKind::LabelRemoved {
+            label: "steer:go".to_owned(),
+        },
+        ChangeKind::LabelRemoved {
+            label: "steer:hold".to_owned(),
+        },
+        ChangeKind::DependencyAdded {
+            on: parsed("vega-11"),
+        },
+        ChangeKind::DependencyRemoved {
+            on: parsed("vega-11"),
+        },
+        comment_to(None),
+        comment_to(Some("uac@vega")),
+        comment_to(Some("sentinel@vega/vega-12")),
+        ChangeKind::Assigned {
+            seat: parsed("sentinel@vega/vega-12"),
+        },
+        ChangeKind::Claimed {
+            owner: parsed("sentinel@vega/vega-12"),
+            claim: ClaimNumber(1),
+            lease_until: Timestamp::from_unix_millis(1_798_000_600_000),
+        },
+        ChangeKind::Renewed {
+            claim: ClaimNumber(1),
+            lease_until: Timestamp::from_unix_millis(1_798_001_200_000),
+        },
+        ChangeKind::Released,
+        ChangeKind::Closed,
+        ChangeKind::Reopened,
+        ChangeKind::SessionEnded {
+            end: SessionEnd::Crashed,
+        },
+        done(Some(HEAD)),
+        done(None),
+        ended(Report::Waiting {
+            on: WaitingOn::Slayer,
+        }),
+        ended(Report::GaveUp {
+            reason: "the acceptance cannot be met".to_owned(),
+        }),
+        verdict(Verdict::Green),
+        verdict(Verdict::Red),
+        landing(LandingResult::Landed {
+            commit: parsed(HEAD),
+        }),
+        landing(LandingResult::Conflict),
+        landing(LandingResult::Refused),
+        ChangeKind::LeaseExpired,
+        ChangeKind::TimerFired,
+    ]
+}
+
+#[test]
+fn the_sample_changes_cover_every_kind_of_change() {
+    let mut names: Vec<ChangeName> = every_kind_of_change()
+        .iter()
+        .map(ChangeKind::name)
+        .collect();
+    names.dedup();
+    assert_eq!(names, ChangeName::ALL);
 }

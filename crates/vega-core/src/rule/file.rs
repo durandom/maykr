@@ -31,6 +31,11 @@ impl RuleSet {
         })
     }
 
+    /// The default rule set vega ships.
+    pub fn default_set() -> Self {
+        Self::parse(super::DEFAULT_RULES).expect("the default rule set is valid; a test reads it")
+    }
+
     /// The role that coordinates the Project. Its seat is `<role>@<project>`.
     pub fn coordinator(&self) -> &RoleName {
         &self.coordinator
