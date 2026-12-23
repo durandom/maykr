@@ -32,6 +32,7 @@
 //!   blocks the tool call instead of letting it through.
 
 pub mod hook;
+pub mod provision;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
