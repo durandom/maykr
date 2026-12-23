@@ -295,6 +295,7 @@ dependencies = [
  "vega-core",
  "vega-daemon",
  "vega-engine",
+ "vega-mux-rex",
  "vega-testkit",
 ]
 

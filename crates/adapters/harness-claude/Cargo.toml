@@ -17,6 +17,8 @@ vega-api = { path = "../../vega-api" }
 # The exit test calls the daemon the way a session does.
 vega-cli = { path = "../../vega-cli" }
 vega-engine = { path = "../../vega-engine" }
+# The real test starts the real program in a server of its own.
+vega-mux-rex = { path = "../mux-rex" }
 # The contracts of the Harness facade and of the managed configuration,
 # which the in-memory fake passes too.
 vega-testkit = { path = "../../vega-testkit" }
