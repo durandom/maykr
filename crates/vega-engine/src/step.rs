@@ -21,6 +21,9 @@ pub enum Step {
     Overdue,
     /// Nothing runs and nothing was started. The intent is kept.
     Pending(Pending),
+    /// The summon was kept under a hold, the hold is gone, and the summon
+    /// is not wanted any more. It is taken from the ledger.
+    Withdrawn(Withdrawn),
     /// An Arena or the work store could not be asked. Nothing was done:
     /// unknown stops.
     Unknown { reason: String },
@@ -35,6 +38,17 @@ pub enum Pending {
     Held { by: BeadId },
     /// A session was started for it as often as allowed.
     StartsSpent { starts: u32 },
+}
+
+/// Why a summon that a hold had stopped is not carried out after the hold.
+/// Only a summon of a rule that requires go is asked this: mail, an answer
+/// and a landing are news, and news is delivered.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Withdrawn {
+    /// The bead of its change was closed meanwhile.
+    Closed { bead: BeadId },
+    /// Go is not in effect for the bead of its change any more.
+    NoGo { bead: BeadId },
 }
 
 /// A summon a rule asked for that no session can be started for. It is

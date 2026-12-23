@@ -4,8 +4,8 @@ use std::collections::BTreeSet;
 use std::time::Duration;
 
 use thiserror::Error;
-use vega_core::rule::{Explanation, Outcome, RuleSet, SeatScope};
-use vega_core::steering::Guarded;
+use vega_core::rule::{Outcome, Precondition, RuleOutcome, RuleSet, SeatScope, WhyNot};
+use vega_core::steering::{Guarded, STEER_HOLD};
 use vega_core::{
     Actor, ArenaName, Bead, BeadError, BeadId, BeadState, BeadStore, Change, ChangeKind, ChangeSeq,
     InboxKind, Intent, LaunchSpec, Ledger, LedgerError, LedgerState, Mux, Reaction, ReactionIntent,
@@ -14,7 +14,7 @@ use vega_core::{
 
 use crate::brief::hold;
 use crate::hold::HOLD_REASON;
-use crate::step::{NoSeat, Pending, Step, Undeliverable};
+use crate::step::{NoSeat, Pending, Step, Undeliverable, Withdrawn};
 use crate::{Config, ConfigError, RoleConfig};
 
 /// The daemon's core for one Project. See the crate.
@@ -239,17 +239,43 @@ impl<S: BeadStore, M: Mux, L: Ledger> Engine<S, M, L> {
             context.attempts = attempts.clone();
         }
         let explanation = self.rules.explain(change, bead, &context);
+        // Hold always wins, and what it stops is kept, not lost: what the
+        // rules would give without the hold is saved all the same, and the
+        // hold is asked again when it is to be carried out. A rule that
+        // asks for "no hold" itself wants nothing under one.
+        // The clearing of a hold is not kept under another hold: when that
+        // one is cleared, the owners below are woken for it anyway.
+        let clearing = change.actor == Actor::Slayer
+            && matches!(&change.what, ChangeKind::LabelRemoved { label } if label == STEER_HOLD);
+        let free = (context.hold && !clearing).then(|| {
+            let mut free = context.clone();
+            free.hold = false;
+            self.rules.explain(change, bead, &free)
+        });
+        let mut outcomes: Vec<(RuleOutcome, bool)> = Vec::new();
+        for (at, held) in explanation.rules.iter().enumerate() {
+            let rule = self.rules.rules().get(at);
+            let asks = rule.is_some_and(|rule| rule.require.contains(&Precondition::NoHold));
+            let stopped = held.outcome == Outcome::NotFired(WhyNot::Hold) && !asks;
+            let kept = free.as_ref().and_then(|free| free.rules.get(at));
+            match kept {
+                Some(kept) if stopped && !matches!(kept.outcome, Outcome::NotFired(_)) => {
+                    outcomes.push((kept.clone(), true));
+                }
+                _ => outcomes.push((held.clone(), false)),
+            }
+        }
 
         // A rule that gave something has used one attempt, whether it
         // gave its reaction or what follows its bound.
-        for rule in &explanation.rules {
+        for (rule, _) in &outcomes {
             if let Outcome::Fired(_) | Outcome::AfterBound(_) = rule.outcome {
                 let attempts = state.attempts.entry(bead.id.clone()).or_default();
                 *attempts.entry(rule.rule.clone()).or_insert(0) += 1;
             }
         }
 
-        for (reaction, why) in self.given(&explanation, change) {
+        for (reaction, why, kept) in self.given(&explanation.core, &outcomes, change) {
             let Reaction::Summon { seat, rule, reason } = reaction else {
                 // The same change read twice gives the same reaction: the
                 // one that is there already stays as it is.
@@ -274,29 +300,35 @@ impl<S: BeadStore, M: Mux, L: Ledger> Engine<S, M, L> {
             let id = SummonId::new(change.seq, &rule, &seat);
             // The same change read twice gives the same id: the intent
             // that is there already stays as it is.
-            state
-                .intents
-                .entry(id.clone())
-                .or_insert_with(|| Intent::new(bead.id.clone(), reason, now));
+            state.intents.entry(id.clone()).or_insert_with(|| Intent {
+                held: kept,
+                ..Intent::new(bead.id.clone(), reason, now)
+            });
             new.push(id);
         }
         Ok(())
     }
 
-    /// The reactions of an explanation, each with why it was given: the
-    /// core's first, then those of the rules in the order of the file. A
-    /// reaction equal to an earlier one is left out.
-    fn given(&self, explanation: &Explanation, change: &Change) -> Vec<(Reaction, String)> {
-        let mut given: Vec<(Reaction, String)> = Vec::new();
-        let mut give = |reaction: &Reaction, why: String| {
-            if !given.iter().any(|(held, _)| held == reaction) {
-                given.push((reaction.clone(), why));
+    /// The reactions a change led to, each with why it was given and
+    /// whether a hold stops it for now: the core's first, then those of the
+    /// rules in the order of the file. A reaction equal to an earlier one
+    /// is left out.
+    fn given(
+        &self,
+        core: &[Reaction],
+        outcomes: &[(RuleOutcome, bool)],
+        change: &Change,
+    ) -> Vec<(Reaction, String, bool)> {
+        let mut given: Vec<(Reaction, String, bool)> = Vec::new();
+        let mut give = |reaction: &Reaction, why: String, kept: bool| {
+            if !given.iter().any(|(held, ..)| held == reaction) {
+                given.push((reaction.clone(), why, kept));
             }
         };
-        for reaction in &explanation.core {
-            give(reaction, HOLD_REASON.to_owned());
+        for reaction in core {
+            give(reaction, HOLD_REASON.to_owned(), false);
         }
-        for outcome in &explanation.rules {
+        for (outcome, kept) in outcomes {
             let id = &outcome.rule;
             let rule = self.rules.rules().iter().find(|rule| rule.id == *id);
             match &outcome.outcome {
@@ -308,6 +340,7 @@ impl<S: BeadStore, M: Mux, L: Ledger> Engine<S, M, L> {
                     give(
                         reaction,
                         reason.unwrap_or_else(|| format!("Rule {id} reacted to {what} on {bead}.")),
+                        *kept,
                     );
                 }
                 Outcome::AfterBound(reaction) => {
@@ -317,6 +350,7 @@ impl<S: BeadStore, M: Mux, L: Ledger> Engine<S, M, L> {
                     give(
                         reaction,
                         format!("Rule {id} reached its bound of {max} attempts on {bead}."),
+                        *kept,
                     );
                 }
             }
@@ -442,7 +476,7 @@ impl<S: BeadStore, M: Mux, L: Ledger> Engine<S, M, L> {
         id: &SummonId,
         now: Timestamp,
     ) -> Result<Step, LedgerError> {
-        let Some(intent) = state.intents.get(id) else {
+        let Some(intent) = state.intents.get(id).cloned() else {
             return Ok(Step::Unknown {
                 reason: format!("the ledger holds no intent {id}"),
             });
@@ -452,8 +486,23 @@ impl<S: BeadStore, M: Mux, L: Ledger> Engine<S, M, L> {
         // go on.
         match hold(&self.store, &intent.bead, seat) {
             Ok(None) => {}
-            Ok(Some(by)) => return Ok(Step::Pending(Pending::Held { by })),
+            Ok(Some(by)) => {
+                self.mark(state, id, |intent| intent.held = true)?;
+                return Ok(Step::Pending(Pending::Held { by }));
+            }
             Err(error) => return Ok(unknown(error)),
+        }
+        // A hold had stopped it and is gone now. Is it still wanted?
+        if intent.held {
+            match self.wanted(id, &intent.bead) {
+                Ok(None) => {}
+                Ok(Some(why)) => {
+                    state.intents.remove(id);
+                    self.ledger.save(state)?;
+                    return Ok(Step::Withdrawn(why));
+                }
+                Err(error) => return Ok(unknown(error)),
+            }
         }
         let (arena, running) = match self.session_of(seat) {
             Ok(found) => found,
@@ -508,6 +557,34 @@ impl<S: BeadStore, M: Mux, L: Ledger> Engine<S, M, L> {
             Ok(Started::AlreadyExists) => Step::Running,
             Err(error) => unknown(error),
         })
+    }
+
+    /// Whether a summon that a hold had stopped is still wanted now that
+    /// the hold is gone; when not, why not.
+    ///
+    /// A summon of a rule that requires go is about work on the bead of its
+    /// change: it is withdrawn when that bead is closed or go is no longer
+    /// in effect for it. Any other summon is news (mail, an answer to a
+    /// decision, a landing) and is delivered whatever became of the bead.
+    fn wanted(&self, id: &SummonId, bead: &BeadId) -> Result<Option<Withdrawn>, BeadError> {
+        let rule = self.rules.rules().iter().find(|rule| rule.id == *id.rule());
+        if !rule.is_some_and(|rule| rule.require.contains(&Precondition::Go)) {
+            return Ok(None);
+        }
+        let bead = bead.clone();
+        let held = match self.store.show(&bead) {
+            Ok(held) => held,
+            Err(BeadError::NotFound { .. }) => return Ok(Some(Withdrawn::Closed { bead })),
+            Err(error) => return Err(error),
+        };
+        if held.state == BeadState::Closed {
+            return Ok(Some(Withdrawn::Closed { bead }));
+        }
+        let steering = self.store.steering();
+        if !steering.effective(&self.store, &bead)?.go_in_effect() {
+            return Ok(Some(Withdrawn::NoGo { bead }));
+        }
+        Ok(None)
     }
 
     /// Changes one intent and saves the ledger if that changed anything.

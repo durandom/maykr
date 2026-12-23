@@ -25,5 +25,5 @@ pub use hold::HOLD_TEXT;
 pub use inbox::{INBOX, INBOX_ENTRY, InboxItem, OPTIONS, RECOMMENDATION, REPLY_TO};
 pub use post::{MAIL_RULE, Mail};
 pub use session::{NoWork, Reported, WAITING_ON, WAITING_ON_SLAYER};
-pub use step::{NoSeat, Pending, Step, Undeliverable};
+pub use step::{NoSeat, Pending, Step, Undeliverable, Withdrawn};
 pub use tick::Ticked;

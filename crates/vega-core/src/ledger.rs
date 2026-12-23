@@ -134,6 +134,10 @@ pub struct Intent {
     pub refused: Option<Refused>,
     /// A notice-worthy state the daemon found and has reported once.
     pub stalled: Option<Stalled>,
+    /// A hold stood in its way: when the rule gave it, or when it was to be
+    /// carried out. It is kept, not lost. Before it is carried out after
+    /// the hold, the daemon asks whether it is still wanted.
+    pub held: bool,
 }
 
 impl Intent {
@@ -148,6 +152,7 @@ impl Intent {
             receipt: None,
             refused: None,
             stalled: None,
+            held: false,
         }
     }
 

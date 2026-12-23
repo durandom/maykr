@@ -38,7 +38,17 @@ fn stopped_at_the_deadline(w: &World) {
     let mut engine = w.engine();
     engine.tick(t(11 + HOLD_DEADLINE)).unwrap();
     engine.tick(t(12 + HOLD_DEADLINE)).unwrap();
-    assert_eq!(engine.pump(t(13 + HOLD_DEADLINE)).unwrap().summons, []);
+    let pumped = engine.pump(t(13 + HOLD_DEADLINE)).unwrap();
+    all_held(&pumped.summons);
+    assert_eq!(w.mux.running(), []);
+}
+
+/// Every summon listed is kept under a hold: none started, none delivered.
+fn all_held(summons: &[(vega_core::SummonId, Step)]) {
+    for (id, step) in summons {
+        let held = matches!(step, Step::Pending(Pending::Held { .. }));
+        assert!(held, "{id}: {step:?}");
+    }
 }
 
 #[test]
@@ -104,11 +114,15 @@ fn a_session_that_still_runs_at_the_deadline_is_stopped_and_the_owner_keeps_the_
         end: SessionEnd::Crashed,
     };
     assert_eq!(w.facts(&w.two), [crashed]);
+    // The wake for the crash is kept for when the hold is cleared.
     for later in [13 + HOLD_DEADLINE, 10 * LEASE] {
         let mut engine = w.engine();
-        assert_eq!(engine.pump(t(later)).unwrap().summons, []);
+        all_held(&engine.pump(t(later)).unwrap().summons);
         let ticked = engine.tick(t(later)).unwrap();
-        assert_eq!((ticked.summons, ticked.expired), (vec![], vec![]));
+        assert_eq!(ticked.summons.len(), 1);
+        assert_eq!(ticked.summons[0].0.rule().as_str(), "r7");
+        all_held(&ticked.summons);
+        assert_eq!(ticked.expired, []);
     }
     assert_eq!(w.mux.started().len(), 1);
     assert_eq!(w.engine().inbox_slayer().unwrap(), []);
@@ -279,7 +293,9 @@ fn clearing_the_hold_on_the_mission_wakes_the_owner_of_every_owned_bead_below() 
     });
     let again = w.engine().pump(t(501)).unwrap();
     assert_eq!(again.summons, [(one, Step::Running), (two, Step::Running)]);
-    assert_eq!(w.ledger.state().intents.len(), 2);
+    let state = w.ledger.state();
+    let cleared = |id: &&vega_core::SummonId| id.rule().as_str() == "r6";
+    assert_eq!(state.intents.keys().filter(cleared).count(), 2);
     assert_eq!(w.mux.started().len(), 4);
 }
 
@@ -345,10 +361,14 @@ fn under_a_hold_that_came_while_no_session_ran_nothing_starts_until_it_is_cleare
     store
         .comment(&Actor::Slayer, &w.two, Some(&seat), "Any news?", t(14))
         .unwrap();
+    // The two comments are kept under the hold; the assignment of a bead
+    // that has its owner asks for nothing.
     for later in [15, 15 + HOLD_DEADLINE, 10 * LEASE] {
-        assert_eq!(engine.pump(t(later)).unwrap().summons, []);
+        all_held(&engine.pump(t(later)).unwrap().summons);
         let ticked = engine.tick(t(later)).unwrap();
-        assert_eq!((ticked.summons, ticked.expired), (vec![], vec![]));
+        assert_eq!(ticked.summons.len(), 2);
+        all_held(&ticked.summons);
+        assert_eq!(ticked.expired, []);
     }
     assert_eq!(w.mux.started().len(), 1);
     assert_eq!(w.mux.running(), []);

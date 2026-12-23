@@ -185,13 +185,17 @@ fn a_hold_in_effect_starts_no_session() {
     w.steer(Action::Hold, &w.mission);
     // Go is in effect, the bead is ready and has no owner: without the hold
     // this assignment wakes the Sentinel.
-    w.assign(&w.one);
+    let id = w.assign(&w.one);
 
     let pumped = w.engine().pump(t(1)).unwrap();
 
-    assert_eq!(pumped.summons, []);
+    // The summon is kept under the hold, and nothing starts.
+    let held = Step::Pending(Pending::Held {
+        by: w.mission.clone(),
+    });
+    assert_eq!(pumped.summons, [(id.clone(), held)]);
     assert_eq!(pumped.cursor, w.last_change());
-    assert!(w.ledger.state().intents.is_empty());
+    assert_eq!(w.intent(&id).fired_at, None);
     assert_eq!(w.mux.started(), []);
 
     // The same without the hold, to show the hold was what stood in the way.
