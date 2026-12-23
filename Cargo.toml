@@ -2,8 +2,12 @@
 resolver = "3"
 members = [
     "crates/adapters/bead-bd",
+    "crates/adapters/forge-git",
+    "crates/adapters/gate-local",
+    "crates/adapters/git-lab",
     "crates/adapters/harness-claude",
     "crates/adapters/mux-rex",
+    "crates/adapters/shims",
     "crates/vega-api",
     "crates/vega-cli",
     "crates/vega-core",

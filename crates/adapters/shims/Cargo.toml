@@ -1,0 +1,12 @@
+[package]
+name = "vega-shims"
+description = "The shims of a Session: small executables first on its PATH that deny the direct work store tool and refuse a commit in a main checkout, and the environment that hands git its credential helper."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[dev-dependencies]
+vega-git-lab = { path = "../git-lab" }

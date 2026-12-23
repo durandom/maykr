@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use vega_core::harness::Mode;
 use vega_core::steering::Action;
 use vega_core::{
-    BeadId, BeadKind, BeadState, ChangeSeq, ClaimNumber, InboxKind, ProjectKey, Report,
+    BeadId, BeadKind, BeadState, ChangeSeq, ClaimNumber, InboxKind, ProjectKey, Report, Repository,
     SeatAddress, SummonId,
 };
 
@@ -249,6 +249,12 @@ pub enum Verb {
     Land {
         bead: BeadId,
     },
+    /// Asks for a short-lived token that may write contents to one
+    /// repository on the forge: the one of the Project of the seat. This is
+    /// what `git` publishes a branch with.
+    ForgeCredential {
+        repository: Repository,
+    },
 
     /// What a steering action would do. Writes nothing.
     Preview {
@@ -334,6 +340,7 @@ impl Verb {
         "close",
         "reopen",
         "land",
+        "forge_credential",
         "preview",
         "apply",
         "explain_steering",
@@ -383,6 +390,7 @@ impl Verb {
             Self::Close { .. } => "close",
             Self::Reopen { .. } => "reopen",
             Self::Land { .. } => "land",
+            Self::ForgeCredential { .. } => "forge_credential",
             Self::Preview { .. } => "preview",
             Self::Apply { .. } => "apply",
             Self::ExplainSteering { .. } => "explain_steering",
@@ -408,7 +416,8 @@ impl Verb {
             | Self::Release { .. }
             | Self::Ack { .. }
             | Self::Ask { .. }
-            | Self::Notify { .. } => Who::Seat,
+            | Self::Notify { .. }
+            | Self::ForgeCredential { .. } => Who::Seat,
             Self::Answer { .. }
             | Self::Dismiss { .. }
             | Self::Preview { .. }

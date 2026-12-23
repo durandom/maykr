@@ -555,6 +555,7 @@ fn building() -> (Stage, Mission) {
         projects: m.w.projects.clone(),
         tokens: m.w.tokens.clone(),
         proof: m.w.proof.clone(),
+        mint: m.w.mint.clone(),
         project: m.w.project.clone(),
         clock: m.w.clock.clone(),
         slayer: m.w.slayer.clone(),

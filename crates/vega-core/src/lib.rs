@@ -15,6 +15,7 @@ mod change;
 pub mod env;
 mod error;
 mod forge;
+mod forge_token;
 mod gate;
 pub mod harness;
 mod id;
@@ -27,6 +28,7 @@ pub mod rule;
 mod seat;
 pub mod steering;
 mod summon;
+mod worktree;
 
 pub use actor::{Actor, ActorKind};
 pub use bead::{BeadKind, BeadState};
@@ -39,6 +41,7 @@ pub use change::{
 };
 pub use error::ParseError;
 pub use forge::{Forge, ForgeError};
+pub use forge_token::{FORGE_TOKEN_MAX_LIFE, ForgeToken, ForgeTokenError, ForgeTokens, Repository};
 pub use gate::{Gate, GateError, GateRun, GateStarted, GateStatus};
 pub use harness::{Harness, HarnessError};
 pub use id::{ArenaName, BeadId, CommitId, ProjectKey, RoleName, RuleId, SessionId};
@@ -51,6 +54,7 @@ pub use reaction::{InboxKind, Reaction, ReactionName};
 pub use report::{Report, WaitingOn};
 pub use seat::SeatAddress;
 pub use summon::SummonId;
+pub use worktree::{Worktree, WorktreeError, Worktrees};
 
 // The tools an adapter drives, and the commands that put them on a host.
 mod arena_exec;

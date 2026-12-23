@@ -9,6 +9,7 @@
 
 pub mod args;
 pub mod commands;
+pub mod credential;
 pub mod render;
 pub mod toon;
 
@@ -391,6 +392,22 @@ pub fn run(args: &[String], env: &Env, transport: &mut dyn Transport) -> Output 
         return Output::ok(stdout);
     }
 
+    // A secret goes to `git` through the credential helper and is shown
+    // nowhere else, in no form.
+    let reply = match reply {
+        Reply::ForgeCredential {
+            repository,
+            username,
+            expires,
+            ..
+        } => Reply::ForgeCredential {
+            repository,
+            username,
+            secret: credential::NOT_SHOWN.to_owned(),
+            expires,
+        },
+        other => other,
+    };
     let code = match &reply {
         Reply::Work { allowed: false, .. } | Reply::Stop { allowed: false, .. } => ERROR,
         // A tool that is not as it should be: a check that did not pass,

@@ -338,8 +338,17 @@ fn the_slayer_is_refused_the_verbs_of_a_session() {
     assert_eq!(
         refused,
         [
-            "brief", "report", "may_work", "may_stop", "ended", "renew", "release", "ack", "ask",
-            "notify"
+            "brief",
+            "report",
+            "may_work",
+            "may_stop",
+            "ended",
+            "renew",
+            "release",
+            "ack",
+            "ask",
+            "notify",
+            "forge_credential"
         ]
     );
 }

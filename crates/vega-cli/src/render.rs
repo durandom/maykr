@@ -235,6 +235,20 @@ pub fn reply(reply: &Reply, ctx: &Ctx) -> String {
             out.text(0, "head", head);
             hints.push(ctx.run(&format!("show {bead}"), "to see whether it landed"));
         }
+        Reply::ForgeCredential {
+            repository,
+            username,
+            secret,
+            expires,
+        } => {
+            out.text(0, "repository", repository);
+            out.text(0, "username", username).text(0, "secret", secret);
+            out.plain(0, "expires", at(*expires));
+            hints.push(
+                "`git` gets the token by itself: in a session it asks `vega git-credential`"
+                    .to_owned(),
+            );
+        }
         Reply::Preview(preview) => self::preview(&mut out, &mut hints, preview, ctx),
         Reply::Applied { action, bead } => {
             out.plain(0, "applied", action).text(0, "bead", bead);
@@ -733,6 +747,9 @@ pub fn advice(error: &ApiError, ctx: Option<&Ctx>) -> Vec<String> {
         }
         ErrorCode::NoTool => vec![run("tool list", "to see the tools and the Arenas they are on")],
         ErrorCode::NoChange => vec![run("changes", "to see the changes and their numbers")],
+        ErrorCode::NoCredential => vec![
+            "A session writes to the repository of its Project and to no other: check the address of the remote".to_owned(),
+        ],
         ErrorCode::Unavailable => {
             vec!["Nothing is known and nothing was assumed: try again in a moment".to_owned()]
         }

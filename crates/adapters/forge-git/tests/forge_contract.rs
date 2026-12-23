@@ -1,0 +1,6 @@
+//! The git adapter passes the contract of the Forge facade, against a bare
+//! repository in a temporary directory that plays the remote.
+
+mod support;
+
+vega_testkit::forge_contract!(|| Box::new(support::ForgeLab::new()));

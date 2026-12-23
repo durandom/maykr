@@ -217,6 +217,8 @@ dependencies = [
  "vega-core",
  "vega-daemon",
  "vega-engine",
+ "vega-git-lab",
+ "vega-shims",
  "vega-testkit",
 ]
 
@@ -254,6 +256,36 @@ dependencies = [
 ]
 
 [[package]]
+name = "vega-forge-git"
+version = "0.0.0"
+dependencies = [
+ "thiserror",
+ "vega-core",
+ "vega-git-lab",
+ "vega-testkit",
+]
+
+[[package]]
+name = "vega-gate-local"
+version = "0.0.0"
+dependencies = [
+ "thiserror",
+ "vega-core",
+ "vega-daemon",
+ "vega-engine",
+ "vega-forge-git",
+ "vega-git-lab",
+ "vega-testkit",
+]
+
+[[package]]
+name = "vega-git-lab"
+version = "0.0.0"
+dependencies = [
+ "vega-core",
+]
+
+[[package]]
 name = "vega-harness-claude"
 version = "0.0.0"
 dependencies = [
@@ -277,6 +309,13 @@ dependencies = [
  "vega-daemon",
  "vega-engine",
  "vega-testkit",
+]
+
+[[package]]
+name = "vega-shims"
+version = "0.0.0"
+dependencies = [
+ "vega-git-lab",
 ]
 
 [[package]]

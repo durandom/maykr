@@ -6,6 +6,7 @@
 //! that wires a clock, the adapters and a listener together comes with the
 //! first install. See `MANIFEST.md`, "The daemon".
 
+pub mod evidence;
 pub mod files;
 pub mod home;
 pub mod launch;

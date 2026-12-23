@@ -1118,11 +1118,133 @@ No human types into a session in any of them.
       typed to; none is.
       Manifest change needed: the API has two verbs the manifest does not name, `may_stop`
       and `ended`, both for a session only.
-- [ ] 10. **Forge, Gate, shims.** Worktree per seat, sync, publish a branch with an App token,
+- [x] 10. **Forge, Gate, shims.** Worktree per seat, sync, publish a branch with an App token,
       land, local gate for a head on a base. Shims: deny direct `bd`, refuse agent commits in
       a main checkout.
       Exit: a red gate goes back to the owner at most three times; a landing conflict does
       not land.
+      Done as adapters with their tests: `crates/adapters/forge-git` (Forge and Worktrees on
+      plain git), `gate-local` (Gate), `shims`, `git-lab` (the throwaway repositories of the
+      tests). The exit test is `gate-local/tests/exit.rs`: the engine over the fake work
+      store, mux and ledger, the real gate and the real forge, with a bare repository as
+      remote. Not done: the real mint of App tokens, and everything that puts these parts
+      into a running daemon (see Open).
+      Decided (please confirm): the Forge block has two facades. `Forge` (the base, land) is
+      as step 6c left it. `Worktrees` is new: the worktree of a seat (make, reuse, remove,
+      discard), sync, publish, what is published, what is ahead. One adapter, `GitForge`,
+      is both. Remove refuses while work is in the worktree that is not on the remote;
+      discard is the way to say "whatever is in it".
+      Decided (please confirm): a landing is the main line moved forward to the head when the
+      head has the base in it, else one merge commit (base first, head second) by the
+      identity the Project configures for landings. It is made in the clone without a
+      working tree (`git merge-tree --write-tree`, git 2.38 or newer; an older git is refused
+      when the clone is opened) and pushed with a lease on the base the verdict was for. So
+      the remote itself refuses when the base moved between the look and the push. A base
+      that moved is also said before anything is tried. A conflict makes no commit and pushes
+      nothing. A head that landed before is answered with the commit it landed as.
+      Decided: a head with no history in common with the base is a conflict, not a failure:
+      asked again it would be the same, and "unavailable" would be asked again for ever.
+      Decided: every `git` of the adapters runs in an emptied environment: no system or user
+      configuration, no prompt, no hooks, a home in the daemon's own tree. A remote address
+      with a credential in it is refused. A clone the adapter makes is bare, so it has no
+      main checkout; a clone that has one is taken as it is, and worktrees are refused inside
+      it. Branch `vega/<role>/<bead>` or `vega/<role>`; worktree `bead/<role>/<bead>` or
+      `seat/<role>` below the directory configured.
+      Decided (please confirm): the gate checks what would land: the head when it has the
+      base in it, else the merge of the two, in a working tree of its own on no branch. A
+      head that does not merge is red without a check. So with this gate the owner hears of a
+      conflict as a red gate (r8-gate-red) and both count against the same bound; the forge
+      says conflict only where the gate did not look. Both are in the exit test.
+      Decided: a run is a directory `<head>-<base>-<bead>` under the Project's state. A script
+      that is no child of the daemon runs the check, stops it and everything it started at
+      the time limit, and writes the evidence (what happened, then the last bytes of the
+      output) and last the verdict. The adapter keeps nothing in memory: a verdict outlives
+      the daemon, a run goes on while the daemon restarts, and a run whose processes are gone
+      without a verdict is unknown, which the engine answers by starting it again. The
+      working tree of a finished run is removed at the next start; verdict and evidence stay.
+      Decided (please confirm): the gate reads the clock of its host to tell a run that still
+      runs from one that was cut off (30 seconds past the time limit). Everything else in the
+      engine is handed its time.
+      Decided: the check of a Project is `gate.toml` in the daemon's configuration of the
+      Project: `command` (program and arguments), `time_limit` in seconds, `evidence_bytes`
+      (8192), `[env]`. `forge.toml` there has `remote`, `base` (main) and `repository`.
+      `vega_daemon::evidence` reads both. Nothing is read from the repository. A check gets
+      the environment it is given and `VEGA2_GATE_BEAD`, `_HEAD`, `_BASE`; a `VEGA2_` name in
+      `[env]` is refused.
+      Decided: forge tokens are a facade of their own, `ForgeTokens`: a token for one
+      repository of one Project, at most an hour. Which repository a Project has is the
+      mint's configuration, never the caller's word. A session asks with the new verb
+      `forge_credential` (a seat only; the Project is the one of its seat), refused as
+      `no_credential` for any other repository. Nothing is kept or written; every call mints.
+      Decided: git gets the token through `vega git-credential`, which speaks git's
+      credential helper protocol and asks the daemon with the session's token. Without a
+      credential it says `quit=true`: git asks no other helper and no person. The helper is
+      configured by the environment of the session alone (`GIT_CONFIG_COUNT` and its keys,
+      with every other helper dropped and `credential.useHttpPath`), never in a repository or
+      a home; the secret is on no command line and in no address. Tested with the real git
+      and the real binary against a daemon on a socket.
+      Decided (please confirm): `vega forge credential <repository>` shows that a credential
+      is there and never the secret, with `--json` too. The secret leaves the CLI through
+      the helper only.
+      Decided (please confirm): every seat of a Project gets a token for the Project's
+      repository: no rule per role, and a hold does not stop it.
+      Decided (please confirm): the guard of the main checkout is a `git` shim, not a hook. A
+      hook would be written into a repository the Slayer uses too, or would take the place
+      of the Project's own hooks, and it sees neither a pull nor a merge that moves the
+      branch forward nor `--no-verify`. The shim refuses commit, merge, cherry-pick, revert,
+      rebase, am and pull (an alias for one of them too) in the main checkout of the clone
+      that `VEGA2_WORKTREE` belongs to, and in no other repository: a test suite that makes
+      repositories of its own is left alone. It is a rail, not a wall.
+      Decided: a shim is inert without `VEGA2_TOKEN`: the call goes to the next tool of the
+      name on PATH with its output and exit code. A refusal is exit code 126, nothing on
+      stdout, and the `vega` command to use on stderr. `materialise` writes the shims into a
+      directory; `session_env` gives PATH with that directory first, `VEGA2_WORKTREE` and the
+      helper configuration. Nothing is installed and no real PATH or hook is touched.
+      Decided: the tests with git run against throwaway repositories with a bare repository
+      as remote (`git-lab`), with `/usr/bin/git` or `VEGA_TEST_GIT` and an emptied
+      environment. One such repository at a time per test program: many `git` at once are
+      slow on macOS. The scripts were also run under `dash`.
+      Decided: mutation-tested by hand, each put in, the tests run, taken out. Caught: a
+      conflicting landing let through (5 tests, the exit test among them); a landing onto the
+      base as it is now, whatever was judged (2); the lease of the push taken out (1); the
+      `bd` shim passing the call (4), and denying but still running the tool (2); the guard
+      letting a commit through (3), guarding every repository (1); no time limit (1);
+      unbounded evidence (1); a failing check green (6); the CLI showing the secret (1).
+      Two were not caught at first and got a test each: the early look at the base taken out
+      alone, and the guard active without a token.
+      Open: the real mint is not built. It needs a signature with the App's key and a call
+      to the forge: two new dependencies, a key made at test time, and an App that does not
+      exist yet. Only `FakeForgeTokens` passes the contract. Until then no session can publish
+      with an App token; the adapter publishes with whatever credential its git has.
+      Open: nothing here is in a running daemon. No real `Projects` builds a `GitForge` and a
+      `LocalGate` from the two files; no launch calls `Worktrees::worktree`, `materialise` or
+      `session_env`, and the mux has no working directory to start a session in. Step 11.
+      Open: the adapters run git on the host they are on. A worktree on another Arena needs
+      the adapter there, or git over ssh as the mux does it. Not built, not tested.
+      Open: the evidence of a red verdict is a path on the daemon's host. A Sentinel on
+      another Arena cannot read it. A verb that gives the evidence, or the excerpt in the
+      brief, is missing.
+      Open: a check is the Project's code at the head an agent wrote, run as the daemon's
+      account with what that account can read. The threat model allows it; an account or a
+      sandbox for the gate is the hardening.
+      Open: the token may write to the whole repository, the main line too. That only the
+      landing moves the main line is the forge's ruleset to hold; nothing here tests it. How
+      the daemon's own push authenticates (the Slayer's account, says the manifest) is step
+      11: the adapter's git has no credential helper and takes named variables only.
+      Open: git drops a credential whose `password_expiry_utc` is past. A clock on an Arena
+      that runs ahead of the daemon's by the life of a token would refuse every push.
+      Open: the guard does not see an alias that runs a shell, a git called by its full path,
+      or another program that commits; and it refuses commits only, not a reset or a checkout
+      in the main checkout. In a session every other `git` call costs one more `git` (the
+      alias lookup).
+      Open: gate runs are not capped: every head offered runs the whole check at once. Run
+      directories and the commits of checked merges are never cleared away.
+      Open: CI has not run any of this. On Linux `/bin/sh` is another shell and git another
+      build; the scripts passed under `dash` here and the tests need git 2.38.
+      Open: under load on this Mac the tests with git take a minute and more, and a test
+      waits at most 60 seconds for a gate run.
+      Manifest change needed: the Forge row names one contract. The code has it as `Forge`,
+      `Worktrees` and `ForgeTokens`. `CI status for a head` is in the row and in no facade.
 - [x] 10b. **Tools.** One facade for every tool an adapter drives (work store tool, mux tool,
       harness): which version is there, install or upgrade, check with the adapter's contract
       tests. On macOS and Linux, in the daemon's home or the Arena user's home, never through a

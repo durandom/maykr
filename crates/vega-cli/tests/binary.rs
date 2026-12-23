@@ -194,3 +194,182 @@ fn a_daemon_that_is_not_there_is_exit_code_1_and_a_wrong_command_line_2() {
         stdout(&out)
     );
 }
+
+// The hand-over of a forge token: git, the binary, the socket, the daemon.
+
+mod forge_token {
+    use std::collections::BTreeMap;
+    use std::io::Write;
+    use std::path::Path;
+    use std::process::{Command, Output, Stdio};
+    use std::sync::mpsc;
+    use std::thread;
+    use std::time::Duration;
+
+    use vega_api::{Api, Credentials, Projects, Request, Settings, Tokens};
+    use vega_core::rule::SeatScope;
+    use vega_core::{ProjectKey, Repository, SeatAddress, SummonId, Timestamp};
+    use vega_daemon::{Endpoint, Listener};
+    use vega_engine::{Config, DEFAULT_HOLD_DEADLINE, DEFAULT_MAX_HOPS, RoleConfig};
+    use vega_git_lab::{clean_env, git_program};
+    use vega_shims::{Session, materialise, session_env};
+    use vega_testkit::{FakeForgeTokens, FakeProjects, FakeProof, FakeTokens};
+
+    use super::{Scratch, stdout};
+
+    /// The time of the host: git drops a credential whose time is up.
+    fn now() -> Timestamp {
+        let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+        let millis = since.expect("a clock after 1970").as_millis();
+        Timestamp::from_unix_millis(u64::try_from(millis).expect("a time that fits"))
+    }
+
+    fn config() -> Config {
+        let role = RoleConfig {
+            arena: "triton".parse().unwrap(),
+            scope: SeatScope::Bead,
+            claims: true,
+        };
+        let coordinator = RoleConfig {
+            arena: "ganymede".parse().unwrap(),
+            scope: SeatScope::Project,
+            claims: false,
+        };
+        Config {
+            project: "vega".parse().unwrap(),
+            roles: BTreeMap::from([
+                ("pm".parse().unwrap(), coordinator.clone()),
+                ("uac".parse().unwrap(), coordinator),
+                ("sentinel".parse().unwrap(), role),
+            ]),
+            cap: 3,
+            receipt_deadline: Duration::from_secs(60),
+            lease: Duration::from_secs(3600),
+            max_starts: 3,
+            max_hops: DEFAULT_MAX_HOPS,
+            hold_deadline: DEFAULT_HOLD_DEADLINE,
+        }
+    }
+
+    /// What the mint of the daemon gave out: secrets and repositories.
+    type Minted = Vec<(String, Repository)>;
+
+    /// A daemon on a socket with a session of a Sentinel and a mint that
+    /// knows the repository of the Project. It answers `calls` clients and
+    /// then says what its mint gave out. Gives the token of the session.
+    fn daemon(socket: &Path, calls: usize) -> (String, mpsc::Receiver<Minted>) {
+        let (tell, told) = mpsc::channel();
+        let (report, reported) = mpsc::channel();
+        let socket = socket.to_owned();
+        thread::spawn(move || {
+            // The fakes are built in the daemon's thread and never leave it.
+            let mut projects = FakeProjects::new(config());
+            let mut tokens = FakeTokens::new();
+            let project: ProjectKey = "vega".parse().unwrap();
+            projects.add(&project).unwrap();
+            let seat: SeatAddress = "sentinel@vega/vega-1".parse().unwrap();
+            let summon: SummonId = "1:r4-assign:sentinel@vega/vega-1".parse().unwrap();
+            let session = tokens.mint_session(&seat, &summon).unwrap().token;
+            let mint = FakeForgeTokens::new();
+            mint.allow(&project, &"forge.example/slayer/vega".parse().unwrap());
+            let proof = FakeProof::new("the Slayer's key");
+            let api = Api::new(projects, tokens, proof, Settings::default());
+            let mut api = api.with_forge_tokens(Box::new(mint.clone()));
+            let listener = Listener::bind(&Endpoint::Unix(socket)).unwrap();
+            tell.send(session).unwrap();
+            for _ in 0..calls {
+                let _ = listener.serve_next(|request: &Request, who: &Credentials| {
+                    api.handle(request, who, now())
+                });
+            }
+            let minted = mint.minted().into_iter();
+            let minted = minted.map(|(secret, repository, _)| (secret, repository));
+            report.send(minted.collect()).unwrap();
+        });
+        (told.recv().unwrap(), reported)
+    }
+
+    /// `git credential fill` in the environment of a Session whose `vega`
+    /// is the binary of this crate.
+    fn fill(scratch: &Scratch, socket: &Path, token: &str, path: &str) -> Output {
+        let home = scratch.0.join("home");
+        std::fs::create_dir_all(&home).unwrap();
+        let shims = scratch.0.join("shims");
+        materialise(&shims).unwrap();
+        let git = git_program();
+        let session = Session {
+            shims,
+            path: format!("{}:/usr/bin:/bin", git.parent().unwrap().display()).into(),
+            worktree: scratch.0.clone(),
+            vega: env!("CARGO_BIN_EXE_vega").into(),
+        };
+        let mut command = Command::new("/bin/sh");
+        command.args(["-c", "git credential fill"]);
+        command.env_clear().envs(clean_env(&home));
+        command.env("VEGA2_TOKEN", token);
+        command.env("VEGA2_DAEMON", format!("unix:{}", socket.display()));
+        command.envs(session_env(&session));
+        command.current_dir(&scratch.0);
+        command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let mut child = command.spawn().expect("git runs");
+        let asked = format!("protocol=https\nhost=forge.example\npath={path}\n\n");
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(asked.as_bytes())
+            .unwrap();
+        child.wait_with_output().unwrap()
+    }
+
+    #[test]
+    fn the_git_of_a_session_gets_its_token_from_the_daemon_and_only_for_its_repository() {
+        let scratch = Scratch::new("forge-token");
+        let socket = scratch.0.join("d.sock");
+        let (session, minted) = daemon(&socket, 2);
+
+        let own = fill(&scratch, &socket, &session, "slayer/vega.git");
+        let other = fill(&scratch, &socket, &session, "slayer/other.git");
+
+        let minted = minted.recv().unwrap();
+        // One token was minted, for the repository of the Project, and git
+        // has it as the password of an https remote.
+        let [(secret, repository)] = &minted[..] else {
+            panic!("one token, got {}", minted.len());
+        };
+        assert_eq!(repository.to_string(), "forge.example/slayer/vega");
+        assert!(
+            own.status.success(),
+            "{}",
+            String::from_utf8_lossy(&own.stderr)
+        );
+        let said = stdout(&own);
+        assert!(said.contains(&format!("password={secret}\n")), "{said}");
+        assert!(said.contains("password_expiry_utc="), "{said}");
+        // For another repository git gets nothing and gives up.
+        assert!(!other.status.success());
+        assert!(!stdout(&other).contains("password="), "{}", stdout(&other));
+        let why = String::from_utf8_lossy(&other.stderr);
+        assert!(
+            why.contains("is not the repository of project vega"),
+            "{why}"
+        );
+        // Nothing was written: no credential store, no configuration.
+        let home = scratch.0.join("home");
+        assert_eq!(std::fs::read_dir(home).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn without_a_daemon_git_gets_nothing() {
+        let scratch = Scratch::new("forge-token-gone");
+        let socket = scratch.0.join("none.sock");
+
+        let none = fill(&scratch, &socket, "a-token", "slayer/vega.git");
+
+        assert!(!none.status.success());
+        assert!(!stdout(&none).contains("password="), "{}", stdout(&none));
+    }
+}

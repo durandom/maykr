@@ -7,6 +7,7 @@ pub mod bead_contract;
 mod crash;
 mod fake_bead_store;
 mod fake_forge;
+mod fake_forge_tokens;
 mod fake_gate;
 mod fake_harness;
 mod fake_ledger;
@@ -14,7 +15,9 @@ mod fake_mux;
 mod fake_projects;
 mod fake_proof;
 mod fake_tokens;
+mod fake_worktrees;
 pub mod forge_contract;
+pub mod forge_tokens_contract;
 pub mod gate_contract;
 pub mod harness_contract;
 pub mod ledger_contract;
@@ -22,10 +25,12 @@ pub mod mux_contract;
 mod shared_bead_store;
 pub mod tokens_contract;
 pub mod transport_contract;
+pub mod worktrees_contract;
 
 pub use crash::{Crash, Crashed};
 pub use fake_bead_store::FakeBeadStore;
 pub use fake_forge::{FakeForge, FakeForgeBench};
+pub use fake_forge_tokens::{FakeForgeTokens, FakeForgeTokensBench};
 pub use fake_gate::{FakeGate, FakeGateBench};
 pub use fake_harness::{FakeHarness, FakeHarnessBench};
 pub use fake_ledger::FakeLedger;
@@ -33,6 +38,7 @@ pub use fake_mux::{FakeMux, FakeMuxBench};
 pub use fake_projects::FakeProjects;
 pub use fake_proof::FakeProof;
 pub use fake_tokens::FakeTokens;
+pub use fake_worktrees::{FakeWorktrees, FakeWorktreesBench};
 pub use shared_bead_store::SharedBeadStore;
 
 // The tools an adapter drives, and the commands that put them on a host.

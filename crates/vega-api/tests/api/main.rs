@@ -3,6 +3,7 @@
 //! engine can be reached by the one who may reach it.
 
 mod beads;
+mod forge;
 mod identity;
 mod inbox;
 mod projects;
@@ -390,6 +391,9 @@ fn every_verb(w: &World) -> Vec<Verb> {
         Verb::Close { bead: bead() },
         Verb::Reopen { bead: bead() },
         Verb::Land { bead: bead() },
+        Verb::ForgeCredential {
+            repository: parsed("forge.example/slayer/vega"),
+        },
         Verb::Preview {
             action: Action::Hold,
             bead: bead(),

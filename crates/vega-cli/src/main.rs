@@ -1,10 +1,10 @@
 //! The binary `vega`: the arguments and the environment of the process go
 //! in, what `vega_cli::run` gives comes out.
 
-use std::io::Write;
+use std::io::{Read, Write};
 use std::process::ExitCode;
 
-use vega_cli::{Env, VERSION, connect, run};
+use vega_cli::{Env, VERSION, connect, credential, run};
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -17,7 +17,14 @@ fn main() -> ExitCode {
     }
     let env = Env::from_process();
     let mut transport = connect(&env);
-    let output = run(&args, &env, &mut *transport);
+    // `git` asks for a credential: its question is on stdin.
+    let output = if args.first().is_some_and(|word| word == credential::WORD) {
+        let mut input = String::new();
+        let _ = std::io::stdin().read_to_string(&mut input);
+        credential::run(&args[1..], &input, &env, &mut *transport)
+    } else {
+        run(&args, &env, &mut *transport)
+    };
     // A reader that went away is no error of the CLI.
     let _ = std::io::stdout().write_all(output.stdout.as_bytes());
     let _ = std::io::stderr().write_all(output.stderr.as_bytes());

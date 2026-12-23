@@ -12,7 +12,8 @@ use vega_core::rule::{Explanation as RuleExplanation, MatchContext, Outcome};
 use vega_core::steering::{Action, Effective, Explanation, Preview};
 use vega_core::{
     Actor, Bead, BeadId, BeadKind, BeadState, Change, ChangeSeq, ClaimNumber, CommitId, EndName,
-    InboxKind, ProjectKey, Reaction, RuleId, SeatAddress, SessionId, SummonId, Timestamp,
+    InboxKind, ProjectKey, Reaction, Repository, RuleId, SeatAddress, SessionId, SummonId,
+    Timestamp,
 };
 use vega_engine::{Brief, InboxItem, Mail};
 
@@ -148,6 +149,9 @@ codes! {
     NoGreenVerdict => "no_green_verdict",
     /// There is no change of that number.
     NoChange => "no_change",
+    /// The repository is not the one of the Project: no forge token is
+    /// handed out for it.
+    NoCredential => "no_credential",
     /// Something behind the API could not be asked. Nothing is known:
     /// unknown stops. Try again.
     Unavailable => "unavailable",
@@ -260,6 +264,14 @@ pub enum Reply {
     Landing {
         bead: BeadId,
         head: CommitId,
+    },
+    /// A token for the forge, as `git` takes a credential. It may write
+    /// contents to this repository and to nothing else, until `expires`.
+    ForgeCredential {
+        repository: Repository,
+        username: String,
+        secret: String,
+        expires: Timestamp,
     },
     Preview(Box<PreviewView>),
     Applied {
