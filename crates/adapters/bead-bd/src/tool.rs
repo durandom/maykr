@@ -35,6 +35,7 @@ pub struct Tool {
     program: PathBuf,
     home: PathBuf,
     patience: Duration,
+    accepted: Vec<String>,
 }
 
 impl Tool {
@@ -48,7 +49,18 @@ impl Tool {
             program,
             home,
             patience: PATIENCE,
+            accepted: ACCEPTED_VERSIONS.iter().map(|v| (*v).to_owned()).collect(),
         })
+    }
+
+    /// The same tool, for an adapter that accepts these versions and no
+    /// others. The versions the adapter was tested against are
+    /// `ACCEPTED_VERSIONS`; this is for the tests, which let a stand-in
+    /// play the version after them.
+    #[must_use]
+    pub fn accepting(mut self, versions: &[&str]) -> Self {
+        self.accepted = versions.iter().map(|v| (*v).to_owned()).collect();
+        self
     }
 
     /// The same tool, with another limit for one call.
@@ -90,13 +102,13 @@ impl Tool {
     /// Fails unless the binary is of a version this adapter accepts.
     pub fn check_version(&self) -> Result<(), StoreError> {
         let found = self.version()?;
-        if ACCEPTED_VERSIONS.contains(&found.as_str()) {
+        if self.accepted.contains(&found) {
             return Ok(());
         }
         Err(StoreError::Version {
             program: self.program.clone(),
             found,
-            accepted: ACCEPTED_VERSIONS.join(", "),
+            accepted: self.accepted.join(", "),
         })
     }
 

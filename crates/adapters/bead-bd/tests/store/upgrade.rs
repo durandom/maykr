@@ -1,0 +1,434 @@
+//! Installing `bd` and changing its version, in a home in a throwaway
+//! directory: the second half of the exit test of step 10b.
+//!
+//! The release host is a directory. The archive of 1.4.2 in it holds the
+//! real binary that `VEGA_TEST_BD` names; it is fetched, compared with its
+//! checksum and unpacked like one from the makers. There is no real
+//! version after 1.4.2 that the adapter accepts, so the version after it
+//! is a stand-in: a script that says another version and hands every
+//! other call to the real binary.
+//!
+//! Nothing is fetched from a network, and nothing is installed outside
+//! the throwaway directory.
+
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::rc::Rc;
+
+use vega_bead_bd::{
+    ACCEPTED_VERSIONS, BdRelease, BdStore, SMOKE_CASES, StoreBackups, TOOL_NAME, archive_name,
+};
+use vega_core::{
+    ArenaName, Backup, Bead, BeadFilter, BeadStore, Tool as _, ToolError, ToolName, ToolVersion,
+    Wanted,
+};
+use vega_daemon::tools::{ArchiveTool, LocalExec, Recipe, Site};
+use vega_engine::{ManagedTool, Running, Sessions, Tools, Upgrade};
+
+use crate::support::{Scratch, program, project, skipped, task};
+
+const REAL: &str = "1.4.2";
+const NEXT: &str = "1.4.3";
+
+fn version(text: &str) -> ToolVersion {
+    text.parse().expect("a tool version")
+}
+
+fn arena() -> ArenaName {
+    "ganymede".parse().expect("an arena name")
+}
+
+fn name() -> ToolName {
+    TOOL_NAME.parse().expect("a tool name")
+}
+
+fn text(path: &Path) -> String {
+    path.to_str().expect("a path in text").to_owned()
+}
+
+/// No session runs.
+struct Quiet;
+
+impl Sessions for Quiet {
+    fn running(&self) -> Result<Vec<Running>, String> {
+        Ok(Vec::new())
+    }
+}
+
+/// A script that says it is `bd` of another version and is the real
+/// binary in everything else. `broken` names a command it fails at.
+fn stand_in(says: &str, broken: Option<&str>) -> String {
+    let real = text(&program());
+    let broken = broken.map_or_else(String::new, |command| {
+        format!(
+            "if [ \"$1\" = {command} ]; then echo 'Error: {command} is broken in this build' >&2; exit 1; fi\n"
+        )
+    });
+    format!(
+        "#!/bin/sh\nif [ \"$1\" = version ]; then echo 'bd version {says} (stand-in)'; exit 0; fi\n{broken}exec '{real}' \"$@\"\n"
+    )
+}
+
+/// A daemon's home in a throwaway directory, and a directory that plays
+/// the release host.
+struct Bench {
+    scratch: Scratch,
+    site: Site,
+}
+
+impl Bench {
+    fn new() -> Self {
+        let scratch = Scratch::new("upgrade");
+        let exec = LocalExec::new(arena(), scratch.path().join("home"));
+        let root = text(&scratch.path().join("state/tools").join(TOOL_NAME));
+        let site = Site::new(Rc::new(exec), arena(), &root).expect("a site");
+        Self { scratch, site }
+    }
+
+    fn state(&self) -> PathBuf {
+        self.scratch.path().join("state")
+    }
+
+    fn stores(&self) -> PathBuf {
+        self.state().join("projects")
+    }
+
+    fn releases(&self) -> PathBuf {
+        self.scratch.path().join("releases")
+    }
+
+    /// What this build of the adapter knows: the versions it accepts.
+    fn release(&self, accepted: &[&str]) -> BdRelease {
+        let tools = self.state().join("tools");
+        BdRelease::new(tools.join(".home"), tools.join(".scratch"))
+            .from_mirror(&format!("file://{}", text(&self.releases())))
+            .accepting(accepted)
+    }
+
+    fn backups(&self, release: &BdRelease) -> StoreBackups {
+        let backups = self.state().join("backups/work-store");
+        release.backups(self.site.clone(), &self.stores(), &backups)
+    }
+
+    /// The manager of a daemon whose adapter accepts these versions.
+    fn manager(&self, accepted: &[&str]) -> Tools {
+        let release = self.release(accepted);
+        Tools::new().with(ManagedTool {
+            name: name(),
+            arena: arena(),
+            tool: Box::new(ArchiveTool::new(self.site.clone(), release.clone())),
+            backup: Some(Box::new(self.backups(&release))),
+        })
+    }
+
+    /// Puts an archive with `binary` as its `bd` on the release host,
+    /// under the version given, and lists its checksum.
+    fn publish(&self, version: &str, binary: &Path) {
+        let platform = self.site.platform().expect("this host has a platform");
+        let dir = self.releases().join(format!("v{version}"));
+        fs::create_dir_all(&dir).expect("a directory");
+        let file = archive_name(version, platform);
+        let archive = dir.join(&file);
+        let parent = text(binary.parent().expect("a parent"));
+        assert_eq!(
+            binary.file_name().and_then(|name| name.to_str()),
+            Some("bd")
+        );
+        // Packed quickly rather than small: the real binary is large.
+        let pack = format!(
+            "/usr/bin/tar -cf - -C '{parent}' bd | /usr/bin/gzip -1 > '{}'",
+            text(&archive)
+        );
+        let packed = Command::new("/bin/sh").args(["-c", &pack]).status();
+        assert!(packed.expect("tar").success());
+        let sum = self.site.sha256(&text(&archive)).expect("a checksum");
+        fs::write(dir.join("checksums.txt"), format!("{sum}  {file}\n")).expect("checksums");
+    }
+
+    /// The real binary, as the archive of the version it is.
+    fn publish_real(&self) {
+        let real = program();
+        if real.file_name().and_then(|name| name.to_str()) == Some("bd") {
+            return self.publish(REAL, &real);
+        }
+        let named = self.scratch.path().join("real/bd");
+        fs::create_dir_all(named.parent().expect("a parent")).expect("a directory");
+        fs::copy(&real, &named).expect("a copy of the binary");
+        self.publish(REAL, &named);
+    }
+
+    /// The real binary, installed and in use, as an earlier run of the
+    /// daemon left it. Its check is not run again here: it takes half a
+    /// minute, and the first test runs it.
+    fn with_real_in_use(&self) {
+        self.publish_real();
+        let mut tool = ArchiveTool::new(self.site.clone(), self.release(ACCEPTED_VERSIONS));
+        tool.install(&Wanted::Version(version(REAL)))
+            .expect("installed");
+        tool.activate(&version(REAL)).expect("in use");
+    }
+
+    /// A stand-in, as the archive of the version it says it is.
+    fn publish_stand_in(&self, says: &str, broken: Option<&str>) {
+        let script = self.scratch.path().join(format!("build-{says}/bd"));
+        fs::create_dir_all(script.parent().expect("a parent")).expect("a directory");
+        fs::write(&script, stand_in(says, broken)).expect("a script");
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).expect("mode");
+        self.publish(says, &script);
+    }
+
+    /// The store of the one Project, opened with the tool in use.
+    fn store(&self, accepted: &[&str]) -> BdStore {
+        let release = self.release(accepted);
+        let tool = release.tool_in_use(&self.site).expect("the site answers");
+        let tool = tool.expect("a version in use");
+        let dir = self.stores().join("vega/beads");
+        if dir.exists() {
+            // Opening is the cheaper of the two by seconds.
+            return BdStore::open(&tool, &dir).expect("the store");
+        }
+        BdStore::create(&tool, &dir, &project()).expect("the store")
+    }
+
+    fn beads(&self, accepted: &[&str]) -> Vec<Bead> {
+        let store = self.store(accepted);
+        store.list(&BeadFilter::default()).expect("the beads")
+    }
+
+    fn on_disk(&self) -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(self.site.root())
+            .expect("the tool's directory")
+            .map(|entry| {
+                entry
+                    .expect("an entry")
+                    .file_name()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect();
+        names.sort();
+        names
+    }
+
+    fn upgrade(&self, accepted: &[&str]) -> Upgrade {
+        let mut tools = self.manager(accepted);
+        let mut done = tools
+            .upgrade(&name(), None, &Quiet)
+            .expect("the tool is managed");
+        assert_eq!(done.len(), 1);
+        done.remove(0).outcome
+    }
+}
+
+#[test]
+fn a_real_upgrade_keeps_the_version_before_and_a_backup_that_restores() {
+    if skipped().is_some() {
+        return;
+    }
+    let bench = Bench::new();
+    bench.with_real_in_use();
+    assert_eq!(bench.on_disk(), ["1.4.2", "active"]);
+    // The version in use is the one the adapter was written for: there
+    // is nothing to do.
+    assert_eq!(
+        bench.upgrade(ACCEPTED_VERSIONS),
+        Upgrade::UpToDate {
+            version: version(REAL)
+        }
+    );
+
+    // Work, written with the tool in use.
+    let mut store = bench.store(ACCEPTED_VERSIONS);
+    let one = task(&mut store, "Written before the upgrade");
+    let two = task(&mut store, "And a second one");
+    store
+        .add_label(
+            &vega_core::Actor::Slayer,
+            &two,
+            "risky",
+            crate::support::t(1),
+        )
+        .unwrap();
+    let before = store.list(&BeadFilter::default()).unwrap();
+    assert_eq!(before.len(), 2);
+    drop(store);
+
+    // The next build of the adapter accepts a version after it.
+    bench.publish_stand_in(NEXT, None);
+    let next = [REAL, NEXT];
+    let upgraded = bench.upgrade(&next);
+
+    assert_eq!(
+        upgraded,
+        Upgrade::Upgraded {
+            from: Some(version(REAL)),
+            to: version(NEXT),
+            backup: Some("0001".to_owned()),
+        }
+    );
+    // The version before stays on disk, and is still what it was.
+    assert_eq!(bench.on_disk(), ["1.4.2", "1.4.3", "active", "before"]);
+    let release = bench.release(&next);
+    let old = bench.site.binary(&release, &version(REAL));
+    assert_eq!(bench.site.says(&release, &old), Ok(Some(REAL.to_owned())));
+    assert_eq!(
+        fs::read(&old).unwrap().len() as u64,
+        fs::metadata(program()).unwrap().len()
+    );
+    // The work goes on with the version now in use.
+    assert_eq!(bench.beads(&next), before);
+
+    // The backup that was made before restores, with the version before,
+    // into a place of its own, to the work as it was.
+    let backups = bench.backups(&release);
+    let copy = backups.dir("0001").join("vega");
+    let tool = bench.release(ACCEPTED_VERSIONS).tool_at(&old).unwrap();
+    let dir = bench.scratch.path().join("restored/beads");
+    let restored = BdStore::restore(&tool, &dir, &project(), &copy).unwrap();
+    assert_eq!(restored.list(&BeadFilter::default()).unwrap(), before);
+    assert_eq!(
+        restored.show(&one).unwrap().title,
+        "Written before the upgrade"
+    );
+
+    // And going back takes the version before into use again, after a
+    // backup of its own.
+    let mut tools = bench.manager(&next);
+    let back = tools.rollback(&name(), None, &Quiet).unwrap().remove(0);
+    assert_eq!(
+        back.outcome,
+        Upgrade::RolledBack {
+            from: version(NEXT),
+            to: version(REAL),
+            backup: Some("0002".to_owned()),
+        }
+    );
+    assert_eq!(bench.beads(ACCEPTED_VERSIONS), before);
+}
+
+#[test]
+fn a_version_that_fails_at_a_verb_the_adapter_uses_is_not_taken_into_use() {
+    if skipped().is_some() {
+        return;
+    }
+    let bench = Bench::new();
+    bench.with_real_in_use();
+    let mut store = bench.store(ACCEPTED_VERSIONS);
+    task(&mut store, "Written before");
+    drop(store);
+
+    // The version after it cannot make a backup any more.
+    bench.publish_stand_in(NEXT, Some("backup"));
+    let next = [REAL, NEXT];
+    let refused = bench.upgrade(&next);
+
+    let Upgrade::CheckFailed {
+        version: failed_version,
+        failed,
+        in_use,
+    } = &refused
+    else {
+        panic!("the check fails: {refused:?}");
+    };
+    assert_eq!(*failed_version, version(NEXT));
+    assert_eq!(*in_use, Some(version(REAL)));
+    // Every case before the broken verb passed; that one is named.
+    let names: Vec<&str> = failed.iter().map(|case| case.name.as_str()).collect();
+    assert_eq!(names, [*SMOKE_CASES.last().unwrap()]);
+    let why = failed[0].failure.as_deref().unwrap_or_default();
+    assert!(why.contains("backup is broken in this build"), "{why}");
+
+    // It lies on disk and is not in use; the work was not touched, and no
+    // backup was made for a change that did not happen.
+    assert_eq!(bench.on_disk(), ["1.4.2", "1.4.3", "active"]);
+    let release = bench.release(&next);
+    let tool = ArchiveTool::new(bench.site.clone(), release.clone());
+    assert_eq!(tool.installed(), Ok(Some(version(REAL))));
+    assert_eq!(tool.available(), Ok(Wanted::Version(version(NEXT))));
+    assert!(!bench.backups(&release).dir("0001").exists());
+    assert_eq!(bench.beads(ACCEPTED_VERSIONS).len(), 1);
+}
+
+#[test]
+fn a_backup_is_refused_unless_it_restores_to_the_work_it_was_made_of() {
+    if skipped().is_some() {
+        return;
+    }
+    let bench = Bench::new();
+    bench.with_real_in_use();
+    let mut store = bench.store(ACCEPTED_VERSIONS);
+    task(&mut store, "Written before the backup");
+    let release = bench.release(ACCEPTED_VERSIONS);
+    let mut backups = bench.backups(&release);
+
+    let taken = backups.take().unwrap();
+    assert_eq!(taken, "0001");
+    assert_eq!(backups.verify(&taken), Ok(()));
+    // The test restore left nothing behind.
+    let scratch = bench.state().join("tools/.scratch");
+    let left = fs::read_dir(&scratch).map_or(0, Iterator::count);
+    assert_eq!(left, 0);
+
+    // The work moved on: the copy is no longer the work.
+    task(&mut store, "Written after the backup");
+    assert!(backups.verify(&taken).is_err());
+    // A name that is no backup, and one that leads elsewhere.
+    for no_backup in ["0009", "", "../projects", "0001/vega"] {
+        assert!(backups.verify(no_backup).is_err(), "{no_backup:?}");
+    }
+    // The next one has the next number, and holds the work as it is now.
+    let second = backups.take().unwrap();
+    assert_eq!(second, "0002");
+    assert_eq!(backups.verify(&second), Ok(()));
+}
+
+/// With `VEGA_TEST_BD_OLD` naming a real `bd` of an older version, one the
+/// adapter does not accept.
+#[test]
+fn a_real_older_version_is_neither_installed_under_another_name_nor_passes_the_check() {
+    let Ok(old) = std::env::var("VEGA_TEST_BD_OLD") else {
+        return;
+    };
+    if skipped().is_some() {
+        return;
+    }
+    let bench = Bench::new();
+    let old = PathBuf::from(old);
+    let release = bench.release(ACCEPTED_VERSIONS);
+    let says = Command::new(&old)
+        .arg("version")
+        .env_clear()
+        .env("HOME", bench.scratch.path().join("home"))
+        .env("BD_DISABLE_METRICS", "1")
+        .output()
+        .expect("the older binary runs");
+    let says = release
+        .read_version(&String::from_utf8_lossy(&says.stdout))
+        .expect("it says its version");
+    assert!(!ACCEPTED_VERSIONS.contains(&says.as_str()));
+    let mut tool = ArchiveTool::new(bench.site.clone(), release);
+
+    // Somebody put it on the release host as the version the adapter
+    // wants, with a checksum that fits: the binary itself gives it away.
+    bench.publish(REAL, &old);
+    let refused = tool.install(&Wanted::Version(version(REAL)));
+    assert!(
+        matches!(&refused, Err(ToolError::Failed { reason }) if reason.contains(&says)),
+        "{refused:?}"
+    );
+    assert_eq!(bench.on_disk(), Vec::<String>::new());
+
+    // Under its own version it is installed, and fails the check at the
+    // first case: the adapter works with no version it was not tested
+    // against.
+    bench.publish(&says, &old);
+    tool.install(&Wanted::Version(version(&says))).unwrap();
+    let report = tool.check(&version(&says)).unwrap();
+    assert!(!report.passed());
+    let failed = report.failures();
+    assert_eq!(failed[0].name, SMOKE_CASES[0]);
+    let why = failed[0].failure.as_deref().unwrap_or_default();
+    assert!(why.contains("works with no other version"), "{why}");
+}

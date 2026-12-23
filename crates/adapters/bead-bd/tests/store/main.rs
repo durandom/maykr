@@ -10,6 +10,7 @@ mod backup;
 mod journal;
 mod provisioning;
 mod support;
+mod upgrade;
 mod values;
 
 use support::{new_store, skipped};
