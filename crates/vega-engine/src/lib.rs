@@ -28,3 +28,11 @@ pub use post::{MAIL_RULE, Mail};
 pub use session::{NoWork, Reported, Stop, WAITING_ON, WAITING_ON_SLAYER};
 pub use step::{NoSeat, Pending, Step, Undeliverable, Withdrawn};
 pub use tick::Ticked;
+
+// The tools the adapters drive.
+mod tools;
+
+pub use tools::{
+    ManagedTool, MuxSessions, NoSuchTool, Running, Sessions, ToolCheck, ToolState, ToolStatus,
+    ToolUpgrade, Tools, Upgrade,
+};
