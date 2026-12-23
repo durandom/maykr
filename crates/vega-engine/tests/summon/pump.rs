@@ -475,6 +475,98 @@ fn attempts_are_counted_in_the_ledger_and_the_bound_ends_the_chain() {
 }
 
 #[test]
+fn a_change_by_the_slayer_gives_the_rules_their_attempts_on_the_bead_anew() {
+    let w = world();
+    let agent = Actor::Seat {
+        seat: uac(),
+        session: None,
+    };
+    let seats = [sentinel(&w.one), parsed("pm@vega")];
+    let hand_over = |times: usize| {
+        let mut store = w.store();
+        for seat in seats.iter().cycle().take(times) {
+            store.assign(&agent, &w.one, seat, t(0)).unwrap();
+        }
+        w.engine().pump(t(1)).unwrap()
+    };
+    // The bound of three is used up, the notice given, the rule silent.
+    assert_eq!(hand_over(4).summons.len(), 3);
+    assert_eq!(hand_over(2).summons, []);
+    assert_eq!(w.ledger.state().attempts[&w.one][&parsed("r4-assign")], 4);
+
+    // The Slayer touches the bead: whatever it is, it is fresh intent.
+    w.store()
+        .add_label(&Actor::Slayer, &w.one, "docs", t(2))
+        .unwrap();
+
+    assert_eq!(hand_over(2).summons.len(), 2);
+    assert_eq!(w.ledger.state().attempts[&w.one][&parsed("r4-assign")], 2);
+    // The attempts on another bead are not touched by it.
+    assert!(!w.ledger.state().attempts.contains_key(&w.two));
+}
+
+#[test]
+fn a_rule_that_reacts_to_the_slayer_is_counted_from_that_change_on() {
+    let w = world();
+    // The Slayer assigns the bead again and again. Each time is fresh
+    // intent, so the bound of three never ends it.
+    let seats = [sentinel(&w.one), parsed("pm@vega")];
+    let mut store = w.store();
+    for seat in seats.iter().cycle().take(7) {
+        store.assign(&Actor::Slayer, &w.one, seat, t(0)).unwrap();
+    }
+
+    let pumped = w.engine().pump(t(1)).unwrap();
+
+    assert_eq!(pumped.summons.len(), 7);
+    assert_eq!(pumped.reactions, []);
+    assert_eq!(w.ledger.state().attempts[&w.one][&parsed("r4-assign")], 1);
+}
+
+#[test]
+fn the_summons_of_a_seat_whose_bead_closed_are_finished() {
+    let mut w = world();
+    w.config.cap = 1;
+    let first = w.assign(&w.one);
+    let second = w.assign(&w.two);
+    let other = w.go_on_a_new_epic("One more Mission");
+    w.engine().pump(t(1)).unwrap();
+    w.engine().brief(&first, &parsed("s-1"), t(2)).unwrap();
+    assert_eq!(w.ledger.state().intents.len(), 3);
+
+    // The Slayer closes both beads: one in work, one whose summon waits
+    // for a free place.
+    for bead in [&w.one, &w.two] {
+        w.store().close(&Actor::Slayer, bead, t(3)).unwrap();
+    }
+    let pumped = w.engine().pump(t(4)).unwrap();
+
+    assert_eq!(pumped.summons, []);
+    let left: Vec<_> = w.ledger.state().intents.into_keys().collect();
+    assert_eq!(left, std::slice::from_ref(&other));
+    assert!(first != other && second != other);
+    // The place is free now, and it goes to the summon that is left: no
+    // session is started for a closed bead.
+    w.mux.end(&triton(), &first);
+    let ticked = w.engine().tick(t(5)).unwrap();
+    assert_eq!(ticked.summons, [(other.clone(), Step::Started)]);
+    assert_eq!(w.mux.running(), [(ganymede(), other)]);
+}
+
+#[test]
+fn a_summon_made_and_finished_in_one_pump_is_not_started() {
+    let w = world();
+    let id = w.assign(&w.one);
+    w.store().close(&Actor::Slayer, &w.one, t(0)).unwrap();
+
+    let pumped = w.engine().pump(t(1)).unwrap();
+
+    assert_eq!(pumped.summons, []);
+    assert!(!w.ledger.state().intents.contains_key(&id));
+    assert_eq!(w.mux.started(), []);
+}
+
+#[test]
 fn attempts_are_counted_per_bead() {
     let w = world();
     w.assign(&w.one);

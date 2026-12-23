@@ -6,9 +6,9 @@ use thiserror::Error;
 use vega_core::rule::{Explanation, Outcome, RuleSet, SeatScope};
 use vega_core::steering::Guarded;
 use vega_core::{
-    ArenaName, Bead, BeadError, BeadStore, Change, ChangeSeq, Intent, LaunchSpec, Ledger,
-    LedgerError, LedgerState, Mux, Reaction, ReactionIntent, SeatAddress, Session, Stall, Stalled,
-    Started, SummonId, Timestamp,
+    Actor, ArenaName, Bead, BeadError, BeadState, BeadStore, Change, ChangeKind, ChangeSeq, Intent,
+    LaunchSpec, Ledger, LedgerError, LedgerState, Mux, Reaction, ReactionIntent, SeatAddress,
+    Session, Stall, Stalled, Started, SummonId, Timestamp,
 };
 
 use crate::brief::hold;
@@ -124,6 +124,17 @@ impl<S: BeadStore, M: Mux, L: Ledger> Engine<S, M, L> {
         let mut new = Vec::new();
         for change in &changes {
             let bead = self.store.show(&change.bead)?;
+            // What the Slayer does to a bead is fresh intent: the rules
+            // get their attempts on it anew.
+            if change.actor == Actor::Slayer {
+                state.attempts.remove(&change.bead);
+            }
+            // The seat of a bead that closed has nothing left to be woken
+            // for: its summons are finished, started or not.
+            if change.what == ChangeKind::Closed && bead.state == BeadState::Closed {
+                let of_bead = |id: &SummonId| id.seat().bead.as_ref() == Some(&bead.id);
+                state.intents.retain(|id, _| !of_bead(id));
+            }
             self.react(&mut state, change, &bead, now, &mut pumped, &mut new)?;
             state.cursor = change.seq;
         }
@@ -133,7 +144,8 @@ impl<S: BeadStore, M: Mux, L: Ledger> Engine<S, M, L> {
         pumped.cursor = state.cursor;
 
         for id in new {
-            if state.intents.get(&id).is_some_and(Intent::is_settled) {
+            // Settled before, or finished by a later change of this pump.
+            if state.intents.get(&id).is_none_or(Intent::is_settled) {
                 continue;
             }
             match self.fire(&mut state, &id, now) {
