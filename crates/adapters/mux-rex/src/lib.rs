@@ -19,6 +19,12 @@
 //! terminal and leaves the session: a session without its terminal was
 //! stopped. The next `start` under the id clears either away.
 //!
+//! A rex server that is started again restores its sessions, each terminal
+//! with a shell in place of the program it ran. So the terminal's label
+//! names the instance of the server that started it, and a terminal of an
+//! earlier instance is a session whose program is gone: it has ended, and
+//! left no code.
+//!
 //! Every verb is one run of `rex do` with the script in `mux.lua`, so one
 //! process and one connection, also to a server on another host.
 
@@ -188,7 +194,8 @@ impl RexMux {
 
     /// The sessions on the Arena's server whose label starts with `prefix`.
     fn survey(&self, arena: &ArenaName, prefix: &str) -> Result<Vec<Found>, MuxError> {
-        let survey: Survey = self.ask(arena, &json!({ "op": "survey", "prefix": prefix }))?;
+        let arguments = json!({ "op": "survey", "namespace": self.namespace, "prefix": prefix });
+        let survey: Survey = self.ask(arena, &arguments)?;
         Ok(survey.sessions)
     }
 }
@@ -212,6 +219,7 @@ impl Mux for RexMux {
             .collect();
         let arguments = json!({
             "op": "start",
+            "namespace": self.namespace,
             "prefix": label::id_prefix(&self.namespace, id),
             "label": label,
             "window": window,
@@ -281,6 +289,9 @@ impl Mux for RexMux {
                     // rex gives -1 for a program that left no code.
                     code: found.exit_code.filter(|code| *code >= 0),
                 }),
+                // The program went with the server that ran it, and left
+                // no code.
+                FoundState::Lost => SessionState::Ended(Ending::Exited { code: None }),
                 FoundState::Stopped => SessionState::Ended(Ending::Stopped),
             },
         }
@@ -289,6 +300,7 @@ impl Mux for RexMux {
     fn send(&mut self, arena: &ArenaName, id: &SummonId, text: &str) -> Result<(), MuxError> {
         let arguments = json!({
             "op": "send",
+            "namespace": self.namespace,
             "prefix": label::id_prefix(&self.namespace, id),
             "text": text,
         });
@@ -303,6 +315,7 @@ impl Mux for RexMux {
     fn stop(&mut self, arena: &ArenaName, id: &SummonId) -> Result<(), MuxError> {
         let arguments = json!({
             "op": "stop",
+            "namespace": self.namespace,
             "prefix": label::id_prefix(&self.namespace, id),
         });
         // How many it stopped is the script's affair: none is fine too.
@@ -331,6 +344,8 @@ struct Found {
 enum FoundState {
     Running,
     Exited,
+    /// Its terminal is from an earlier instance of the server.
+    Lost,
     Stopped,
 }
 
@@ -549,7 +564,8 @@ mod tests {
             r#"{"sessions":[
                 {"label":"vega/a","session_id":"session:1","state":"running","block_id":"block:1"},
                 {"label":"vega/b","session_id":"session:2","state":"exited","exit_code":7},
-                {"label":"vega/c","session_id":"session:3","state":"stopped"}
+                {"label":"vega/c","session_id":"session:3","state":"stopped"},
+                {"label":"vega/d","session_id":"session:4","state":"lost"}
             ]}"#,
         )
         .unwrap();
@@ -563,7 +579,8 @@ mod tests {
             [
                 (FoundState::Running, None),
                 (FoundState::Exited, Some(7)),
-                (FoundState::Stopped, None)
+                (FoundState::Stopped, None),
+                (FoundState::Lost, None)
             ]
         );
 

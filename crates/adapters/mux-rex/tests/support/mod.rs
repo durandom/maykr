@@ -163,26 +163,60 @@ pub struct PrivateServer {
 }
 
 /// Starts the server, waits until this process is gone, then ends the
-/// server and removes its directory. `$1` is the directory, `$2` the
-/// address to listen on; what follows goes to the server.
+/// server and, unless told to keep it, removes its directory. `$1` is the
+/// directory, `$2` the address to listen on, `$3` is `keep` or `remove`;
+/// what follows goes to the server.
 const KEEPER: &str = r#"
-dir=$1; listen=$2; shift 2
-rex server run --listen "$listen" --state-dir "$dir/state" --restore=false \
-    --config "$dir/init.lua" "$@" >"$dir/server.log" 2>&1 &
+dir=$1; listen=$2; after=$3; shift 3
+rex server run --listen "$listen" --state-dir "$dir/state" \
+    --config "$dir/init.lua" "$@" >>"$dir/server.log" 2>&1 &
 server=$!
 cat >/dev/null
 kill "$server" 2>/dev/null
 wait "$server" 2>/dev/null
-rm -rf "$dir"
+[ "$after" = keep ] || rm -rf "$dir"
 "#;
 
+/// A new directory for a private server, under the system's temporary
+/// directory. `name` becomes part of its name.
+fn new_dir(name: &str) -> PathBuf {
+    std::env::temp_dir().join(format!("vega-mux-{}-{}-{name}", std::process::id(), next()))
+}
+
+/// A directory for a server that is started more than once. It goes when
+/// this value does, also when the test fails: declare it before the
+/// servers that live in it.
+pub struct KeptDir(PathBuf);
+
+impl KeptDir {
+    pub fn new(name: &str) -> Self {
+        Self(new_dir(name))
+    }
+}
+
+impl Drop for KeptDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 impl PrivateServer {
-    /// Starts a server in a new directory under the system's temporary
-    /// directory. `name` becomes part of the directory's name; `options`
-    /// go to `rex server run`.
+    /// Starts a server in a new directory that goes when the server does.
+    /// The server saves no sessions. `name` becomes part of the directory's
+    /// name; `options` go to `rex server run`.
     pub fn start(name: &str, options: &[&str]) -> Self {
-        let dir =
-            std::env::temp_dir().join(format!("vega-mux-{}-{}-{name}", std::process::id(), next()));
+        let options = [&["--restore=false"], options].concat();
+        Self::start_in(new_dir(name), &options, "remove")
+    }
+
+    /// Starts a server in `dir` that saves its sessions there when it ends,
+    /// and restores the ones it finds: a server that is started again. The
+    /// directory stays when the server ends.
+    pub fn start_again_in(dir: &KeptDir) -> Self {
+        Self::start_in(dir.0.clone(), &["--max-sessions", "0"], "keep")
+    }
+
+    fn start_in(dir: PathBuf, options: &[&str], after: &str) -> Self {
         for sub in ["home", "state"] {
             std::fs::create_dir_all(dir.join(sub)).expect("a directory for the server");
         }
@@ -195,6 +229,7 @@ impl PrivateServer {
             .args(["-c", KEEPER, "keeper"])
             .arg(&dir)
             .arg(&listen)
+            .arg(after)
             .args(options)
             .env_clear()
             .env("PATH", std::env::var_os("PATH").unwrap_or_default())
@@ -263,16 +298,18 @@ impl Drop for PrivateServer {
 }
 
 /// Lua: calls `act` for the terminal of every session whose label starts
-/// with `rex.args.prefix`. The terminal carries the label of its session.
+/// with `rex.args.prefix`. The label of the terminal starts with the
+/// namespace, which is the prefix up to its slash.
 const EACH_TERMINAL: &str = r#"
 local function each_terminal(act)
+  local marks = rex.args.prefix:match("^([^/]*)/") .. " "
   local list = assert(rex.call("session.list"))
   for _, s in ipairs(list.sessions or {}) do
     if s.label:sub(1, #rex.args.prefix) == rex.args.prefix then
       assert(rex.call("session.attach", { session_id = s.session_id }))
       local blocks = assert(rex.call("session.list_blocks", { session_id = s.session_id }))
       for _, b in ipairs(blocks.blocks or {}) do
-        if b.label == s.label then
+        if b.label:sub(1, #marks) == marks then
           act({ session_id = s.session_id, block_id = b.block_id })
         end
       end
@@ -419,10 +456,14 @@ impl MuxBench for Bench {
 
 impl Drop for Bench {
     fn drop(&mut self) {
-        // Only what lies in this bench's namespace.
-        let prefix = format!("{}/", self.namespace);
+        // Only what lies in this bench's namespace. A server that is gone
+        // has nothing left to clear.
+        let arguments = serde_json::json!({ "prefix": format!("{}/", self.namespace) });
         for (_, server) in &self.arenas {
-            server.destroy(&prefix);
+            let _ = server.tool(
+                &["do", "-", "--args", &arguments.to_string()],
+                Some(DESTROY),
+            );
         }
     }
 }

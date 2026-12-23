@@ -1,20 +1,25 @@
 -- One verb of the Mux facade is one run of this script: one process and one
 -- connection to the server. Its arguments (rex.args):
 --
---   op       survey | start | send | stop
---   prefix   what the labels of the sessions in question start with
---   label    start: the label of the new session and of its terminal
---   window   start: the label of its window
---   command  start: the program and its arguments
---   env      start: variables for the program
---   text     send: what to hand to the session
+--   op         survey | start | send | stop
+--   namespace  the namespace of the mux
+--   prefix     what the labels of the sessions in question start with
+--   label      start: the label of the new session
+--   window     start: the label of its window
+--   command    start: the program and its arguments
+--   env        start: variables for the program
+--   text       send: what to hand to the session
 --
 -- A session of vega's is a session whose label starts with the prefix. Its
--- program runs in the one terminal that carries the session's own label;
--- a terminal someone added by hand does not count. The session is
+-- program runs in the one terminal the adapter made. That terminal's label
+-- is the namespace and the id of the server instance that started it; a
+-- terminal someone added by hand does not count. The session is
 --
---   running  while that terminal's program runs,
+--   running  while the terminal's program runs,
 --   exited   when the program is over and the terminal still there,
+--   lost     when the terminal is from an earlier instance of the server:
+--            a restarted server restores its sessions with a shell in place
+--            of each program, and that shell is not the session,
 --   stopped  when the terminal is gone and the session still there.
 
 local a = rex.args
@@ -31,7 +36,16 @@ local function gone(err)
     or text:find("code=session_not_found)", 1, true) ~= nil
 end
 
+-- The label of a terminal the adapter makes on this instance of the server.
+local function terminal_label()
+  local status, err = rex.call("server.status")
+  if status == nil then fail("server.status", err) end
+  return a.namespace .. " " .. status.instance_id
+end
+
 local function survey(prefix)
+  local mine = terminal_label()
+  local earlier = a.namespace .. " "
   local list, err = rex.call("session.list")
   if list == nil then fail("session.list", err) end
   local found = {}
@@ -54,7 +68,9 @@ local function survey(prefix)
       end
       if here then
         for _, b in ipairs(blocks.blocks or {}) do
-          if b.label == s.label and b.flavor == SHELL then
+          if b.flavor ~= SHELL then
+            -- Not a terminal.
+          elseif b.label == mine then
             local p, e3 = rex.call("block.method",
               { session_id = s.session_id, block_id = b.block_id, method = "process" })
             if p == nil then
@@ -66,6 +82,8 @@ local function survey(prefix)
               entry.state = "exited"
               if p.last_exit ~= nil then entry.exit_code = p.last_exit.exit_code end
             end
+          elseif b.label:sub(1, #earlier) == earlier and entry.state == "stopped" then
+            entry.state = "lost"
           end
         end
         table.insert(found, entry)
@@ -101,7 +119,7 @@ if a.op == "start" then
       window_label = a.window,
       layout = rex.layout.block{
         flavor = SHELL,
-        label = a.label,
+        label = terminal_label(),
         options = {
           -- The program itself, not a shell around it and not `login`,
           -- which would swallow its exit code.
