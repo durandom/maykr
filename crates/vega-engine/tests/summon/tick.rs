@@ -74,7 +74,7 @@ fn a_session_that_is_certainly_absent_is_started_again_under_the_same_id() {
     let w = world();
     let id = started(&w);
     // The Arena came back from a reboot without it.
-    w.mux.forget(&triton(), &id);
+    w.mux.vanish(&triton(), &id);
     assert_eq!(w.mux.state(&triton(), &id), SessionState::Absent);
 
     let ticked = w.engine().tick(t(9)).unwrap();
@@ -114,14 +114,14 @@ fn starts_for_one_summon_are_bounded() {
     let id = started(&w);
     assert_eq!(w.config.max_starts, 3);
     for second in [2, 3] {
-        w.mux.forget(&triton(), &id);
+        w.mux.vanish(&triton(), &id);
         let ticked = w.engine().tick(t(second)).unwrap();
         assert_eq!(ticked.summons, [(id.clone(), Step::Started)]);
     }
     assert_eq!(w.intent(&id).starts, 3);
 
     // The third session is gone too. That was the last.
-    w.mux.forget(&triton(), &id);
+    w.mux.vanish(&triton(), &id);
     let ticked = w.engine().tick(t(4)).unwrap();
 
     let spent = Step::Pending(Pending::StartsSpent { starts: 3 });
@@ -263,7 +263,7 @@ fn no_crash_makes_a_session_start_more_often_than_allowed() {
     let id = w.assign(&w.one);
     for round in 0..40 {
         let second = 2 + round;
-        w.mux.forget(&triton(), &id);
+        w.mux.vanish(&triton(), &id);
         w.crash.after(1 + round % 3);
         let _ = Crash::catch(|| {
             let mut engine = w.engine();
@@ -403,8 +403,8 @@ fn a_tick_that_cannot_save_stops_and_the_next_one_goes_on() {
     let first = w.assign(&w.one);
     let second = w.assign(&w.two);
     w.engine().pump(t(1)).unwrap();
-    w.mux.forget(&triton(), &first);
-    w.mux.forget(&triton(), &second);
+    w.mux.vanish(&triton(), &first);
+    w.mux.vanish(&triton(), &second);
     w.ledger.fail_on_save(1);
 
     let ticked = w.engine().tick(t(2)).unwrap();

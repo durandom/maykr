@@ -2,7 +2,7 @@
 -- connection to the server. Its arguments (rex.args), which the adapter
 -- hands in on standard input, never on the command line:
 --
---   op         survey | start | send | stop
+--   op         survey | start | send | stop | view | forget | labels
 --   namespace  the namespace of the mux
 --   prefix     what the labels of the sessions in question start with
 --   label      start: the label of the new session
@@ -10,6 +10,8 @@
 --   command    start: the program and its arguments
 --   env        start: variables for the program, the session token among them
 --   text       send: what to hand to the session
+--   seen       send: where the input box stood and what its lines held
+--              (from_bottom, lines); the text is typed only if they still do
 --
 -- A session of vega's is a session whose label starts with the prefix. Its
 -- program runs in the one terminal the adapter made. That terminal's label
@@ -105,8 +107,108 @@ local function running(found)
   return live
 end
 
+-- A method of the terminal the session's program runs in.
+local function terminal(s, method, args)
+  return rex.call("block.method",
+    { session_id = s.session_id, block_id = s.block_id, method = method, args = args })
+end
+
+-- How much of the end of a terminal's output is read, in bytes of the
+-- output: more than a screen holds, styling included, and far less than a
+-- long scrollback. An answer is measured as it is sent, where one byte of
+-- styling can take six: ANSWER is the most the server gives at once.
+local TAIL = 131072
+local ANSWER = 983040
+
+-- The lines the terminal shows, top to bottom, with the terminal's own
+-- marks for styling: a dim text can be told from a plain one.
+local function screen(s)
+  local size, e1 = terminal(s, "size")
+  if size == nil then return nil, e1 end
+  local all, e2 = terminal(s, "format", { format = "vt", trim = true, max_bytes = TAIL })
+  if all == nil then return nil, e2 end
+  local text = all.content or ""
+  if all.id ~= nil then
+    -- More than one answer holds. The screen is the end of it.
+    local at = math.max(0, (all.total or 0) - TAIL)
+    local cut = at > 0
+    text = ""
+    repeat
+      local part, e3 = terminal(s, "blob_read", { id = all.id, offset = at, max_bytes = ANSWER })
+      if part == nil then return nil, e3 end
+      local data = part.data or ""
+      text = text .. data
+      at = at + #data
+    until part.eof or #data == 0
+    -- The first byte may lie inside a line or inside a sign: the line it
+    -- lies in is dropped.
+    if cut then text = text:gsub("^[^\n]*\n", "", 1) end
+  end
+  local lines = {}
+  for line in (text .. "\n"):gmatch("([^\n]*)\n") do
+    table.insert(lines, (line:gsub("\r$", "")))
+  end
+  local shown = {}
+  for i = math.max(1, #lines - size.rows + 1), #lines do
+    table.insert(shown, lines[i])
+  end
+  return shown
+end
+
+-- Whether the lines of `seen` still stand where they stood.
+local function unchanged(shown, seen)
+  local first = #shown - seen.from_bottom
+  if first < 0 then return false end
+  for i, line in ipairs(seen.lines or {}) do
+    if shown[first + i] ~= line then return false end
+  end
+  return true
+end
+
 if a.op == "survey" then
   return { sessions = survey(a.prefix) }
+end
+
+if a.op == "labels" then
+  local list, err = rex.call("session.list")
+  if list == nil then fail("session.list", err) end
+  local found = {}
+  for _, s in ipairs(list.sessions or {}) do
+    if s.label:sub(1, #a.prefix) == a.prefix then
+      table.insert(found, { session_id = s.session_id, label = s.label })
+    end
+  end
+  -- Who is connected, and what sort of program each said it is. A server
+  -- that does not say is not asked twice: the sessions are the answer.
+  local connected = {}
+  local clients = rex.call("client.list")
+  for _, c in ipairs((clients or {}).clients or {}) do
+    table.insert(connected, { client_id = c.client_id, kind = (c.info or {}).kind })
+  end
+  return { sessions = found, clients = connected }
+end
+
+if a.op == "view" then
+  local found = survey(a.prefix)
+  local live = running(found)[1]
+  if live == nil then return { sessions = found } end
+  -- Each part is asked for by itself: what cannot be told is left out and
+  -- says why, and the rest still stands.
+  local look = {}
+  local status, e1 = terminal(live, "program_status")
+  if status ~= nil then look.records = status.records or {} else look.records_error = tostring(e1) end
+  local clients, e2 = rex.call("session.list_clients", { session_id = live.session_id })
+  if clients ~= nil then
+    look.clients = {}
+    for _, c in ipairs(clients.clients or {}) do
+      table.insert(look.clients, { kind = (c.info or {}).kind, since = c.connected_at })
+    end
+  else
+    look.clients_error = tostring(e2)
+  end
+  local shown, e3 = screen(live)
+  if shown ~= nil then look.lines = shown else look.lines_error = tostring(e3) end
+  return { sessions = found, look = look }
 end
 
 if a.op == "start" then
@@ -145,6 +247,14 @@ end
 if a.op == "send" then
   local live = running(survey(a.prefix))
   for _, s in ipairs(live) do
+    if a.seen ~= nil then
+      -- The look and the typing are two requests on one connection. In
+      -- between, a person can still begin to type: the tool has no write
+      -- that it refuses by itself.
+      local shown, err = screen(s)
+      if shown == nil then fail("the screen cannot be read, so nothing is typed", err) end
+      if not unchanged(shown, a.seen) then return { sent = true, changed = true } end
+    end
     local _, e1 = rex.call("block.event", {
       session_id = s.session_id,
       block_id = s.block_id,
@@ -171,6 +281,18 @@ if a.op == "stop" then
     if err ~= nil and not gone(err) then fail("block.close", err) end
   end
   return { stopped = #live }
+end
+
+if a.op == "forget" then
+  local found = survey(a.prefix)
+  -- A session that runs is not one to forget, and what an earlier one left
+  -- under its id goes with the next start.
+  if #running(found) > 0 then return { forgotten = 0 } end
+  for _, s in ipairs(found) do
+    local _, err = rex.call("session.destroy", { session_id = s.session_id })
+    if err ~= nil and not gone(err) then fail("session.destroy", err) end
+  end
+  return { forgotten = #found }
 end
 
 fail("op", "no such verb: " .. tostring(a.op))

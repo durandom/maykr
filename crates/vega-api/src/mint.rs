@@ -3,6 +3,7 @@
 use vega_core::{
     ArenaName, LaunchSpec, Mux, MuxError, Secret, Session, SessionState, Started, SummonId,
 };
+use vega_core::{Following, ProgramStatus, Screen, Seen, Sent, SessionView};
 
 use crate::Tokens;
 
@@ -77,5 +78,35 @@ impl<M: Mux, T: Tokens> Mux for Minting<'_, M, T> {
 
     fn stop(&mut self, arena: &ArenaName, id: &SummonId) -> Result<(), MuxError> {
         self.inner.stop(arena, id)
+    }
+
+    fn view(&self, arena: &ArenaName, id: &SummonId) -> SessionView {
+        self.inner.view(arena, id)
+    }
+
+    fn screen(&self, arena: &ArenaName, id: &SummonId) -> Result<Screen, MuxError> {
+        self.inner.screen(arena, id)
+    }
+
+    fn send_if_unchanged(
+        &mut self,
+        arena: &ArenaName,
+        id: &SummonId,
+        text: &str,
+        seen: &Seen,
+    ) -> Result<Sent, MuxError> {
+        self.inner.send_if_unchanged(arena, id, text, seen)
+    }
+
+    fn forget(&mut self, arena: &ArenaName, id: &SummonId) -> Result<(), MuxError> {
+        self.inner.forget(arena, id)
+    }
+
+    fn follow(&self, arena: &ArenaName) -> Result<Box<dyn Following>, MuxError> {
+        self.inner.follow(arena)
+    }
+
+    fn report_command(&self, status: ProgramStatus) -> Option<String> {
+        self.inner.report_command(status)
     }
 }

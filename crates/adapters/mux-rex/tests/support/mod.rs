@@ -22,9 +22,9 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use vega_core::{ArenaName, Mux, SessionState, SummonId};
+use vega_core::{ArenaName, DialogKind, Mux, ProgramStatus, SessionState, SummonId};
 use vega_mux_rex::{RexMux, Server};
-use vega_testkit::mux_contract::MuxBench;
+use vega_testkit::mux_contract::{MuxBench, Shown};
 
 /// Set to `skip`, the tests that need a rex server are not run.
 pub const SWITCH: &str = "VEGA_TEST_REX";
@@ -144,6 +144,16 @@ impl Reached {
         self.script(&script, &serde_json::json!({ "prefix": prefix }));
     }
 
+    /// Types a line into the terminal of every session whose label starts
+    /// with `prefix`, and enters it.
+    pub fn type_line(&self, prefix: &str, line: &str) {
+        let script = format!("{EACH_TERMINAL}{TYPE_LINE}");
+        self.script(
+            &script,
+            &serde_json::json!({ "prefix": prefix, "line": line }),
+        );
+    }
+
     /// Destroys every session whose label starts with `prefix`, and no
     /// other.
     pub fn destroy(&self, prefix: &str) {
@@ -192,6 +202,12 @@ impl KeptDir {
     pub fn new(name: &str) -> Self {
         Self(new_dir(name))
     }
+
+    /// The directory, which is there from now on.
+    pub fn path(&self) -> &Path {
+        std::fs::create_dir_all(&self.0).expect("a directory for the server");
+        &self.0
+    }
 }
 
 impl Drop for KeptDir {
@@ -206,21 +222,26 @@ impl PrivateServer {
     /// name; `options` go to `rex server run`.
     pub fn start(name: &str, options: &[&str]) -> Self {
         let options = [&["--restore=false"], options].concat();
-        Self::start_in(new_dir(name), &options, "remove")
+        Self::start_in(new_dir(name), "", &options, "remove")
     }
 
     /// Starts a server in `dir` that saves its sessions there when it ends,
     /// and restores the ones it finds: a server that is started again. The
     /// directory stays when the server ends.
     pub fn start_again_in(dir: &KeptDir) -> Self {
-        Self::start_in(dir.0.clone(), &["--max-sessions", "0"], "keep")
+        Self::start_again_with(dir, "")
     }
 
-    fn start_in(dir: PathBuf, options: &[&str], after: &str) -> Self {
+    /// As `start_again_in`, with `config` as the server's `init.lua`.
+    pub fn start_again_with(dir: &KeptDir, config: &str) -> Self {
+        Self::start_in(dir.0.clone(), config, &["--max-sessions", "0"], "keep")
+    }
+
+    fn start_in(dir: PathBuf, config: &str, options: &[&str], after: &str) -> Self {
         for sub in ["home", "state"] {
             std::fs::create_dir_all(dir.join(sub)).expect("a directory for the server");
         }
-        std::fs::write(dir.join("init.lua"), "").expect("an empty config");
+        std::fs::write(dir.join("init.lua"), config).expect("a config");
         let server = Server::socket(dir.join("s.sock")).expect("an absolute socket path");
         let listen = server.address().expect("a socket has an address");
 
@@ -345,6 +366,58 @@ each_terminal(function(at)
 end)
 "#;
 
+const TYPE_LINE: &str = r#"
+each_terminal(function(at)
+  at.method = "write"
+  at.args = { data = rex.args.line .. "\n" }
+  assert(rex.call("block.method", at))
+end)
+"#;
+
+/// A stand-in for a harness, as the program of a session: a shell script
+/// that is told what to do through its input, as everything else is typed
+/// through rex, so it works the same on another host.
+///
+/// ```text
+/// %%bench run <command>      runs the command as a child whose output goes
+///                            nowhere, as a harness runs a hook
+/// %%bench show <n> <screen>  clears the terminal and draws a screen, with
+///                            "stand-in screen <n>." as its first line
+/// any other line             "received: <line>"
+/// ```
+///
+/// It shows nothing of what is typed (a harness draws its input box
+/// itself), and ends when its input ends. The screens are the ones the
+/// readers of vega 1.0 were tested with.
+pub const STAND_IN: &str = r#"
+stty -echo 2>/dev/null
+set -f
+rule='────────────────────────────────────────'
+box() { printf 'An answer.\n\n%s\n❯ %b\n%s\n  ? for shortcuts\n' "$rule" "$1" "$rule"; }
+draw() {
+  printf '\033[H\033[2J\033[3J'
+  printf 'stand-in screen %s.\n\n' "$1"
+  case "$2" in
+    empty) box '' ;;
+    suggestion) box '\033[2mTry "fix lint errors"\033[0m' ;;
+    draft) box 'half a sentence' ;;
+    trust) printf '%s\n' 'Quick safety check: Is this a project you' 'created or one you trust?' '❯ No, exit' ' Yes, I trust this folder' 'Enter to confirm · Esc to cancel' ;;
+    hooks) printf '%s\n' 'Hooks need review' '› 1. Review hooks' '2. Trust all and continue' ;;
+    update) printf '%s\n' '  Update available · 0.162.0 → 0.162.1' '› 1. Update now' '  2. Skip' '  3. Skip until next version' '  enter continue · esc skip' ;;
+    permission) printf '%s\n' 'Bash command' 'curl -sI https://example.com' 'Do you want to proceed?' '❯ 1. Yes' '2. No' 'Esc to cancel · Tab to amend' ;;
+    question) printf '%s\n' '←  ☐ Colour  ☐ Pets  ✔ Submit  →' 'Which colour do you prefer?' '❯ 1. Red' '2. Blue' 'Enter to select · Tab/Arrow keys to navigate · Esc to cancel' ;;
+    *) printf '%s\n' 'some output' 'more output' ;;
+  esac
+}
+while IFS= read -r line; do
+  case "$line" in
+    '%%bench run '*) sh -c "${line#%%bench run }" >/dev/null 2>&1 </dev/null ;;
+    '%%bench show '*) set -- $line; draw "$3" "$4" ;;
+    *) printf 'received: %s\n' "$line" ;;
+  esac
+done
+"#;
+
 const DESTROY: &str = r#"
 for _, s in ipairs(assert(rex.call("session.list")).sessions or {}) do
   if s.label:sub(1, #rex.args.prefix) == rex.args.prefix then
@@ -411,6 +484,12 @@ impl Bench {
         }
     }
 
+    /// A bench whose sessions run the stand-in for a harness: what the
+    /// contract needs to make a session report a status and draw a screen.
+    pub fn stand_in(ganymede: &Reached, triton: &Reached, gone: Server) -> Self {
+        Self::new(&["sh", "-c", STAND_IN], ganymede, triton, gone)
+    }
+
     /// The same bench, letting rex wait this long for a server.
     pub fn with_patience(mut self, patience: Duration) -> Self {
         self.mux = self.mux.clone().with_patience(patience);
@@ -451,6 +530,42 @@ impl MuxBench for Bench {
         wait_until("the session to end by itself", || {
             self.mux.state(arena, id) != SessionState::Running
         });
+    }
+
+    fn report(&mut self, arena: &ArenaName, id: &SummonId, status: ProgramStatus) {
+        // The very line a hook of a harness is given.
+        let command = self.mux.report_command(status).expect("a command");
+        let line = format!("%%bench run {command}");
+        self.at(arena).type_line(&self.prefix(id), &line);
+        wait_until("the report to reach the terminal", || {
+            self.mux.view(arena, id).status.what == status
+        });
+    }
+
+    fn show(&mut self, arena: &ArenaName, id: &SummonId, shown: Shown) {
+        let screen = match shown {
+            Shown::EmptyInput => "empty",
+            Shown::Suggestion => "suggestion",
+            Shown::Draft => "draft",
+            Shown::Dialog(DialogKind::Trust) => "trust",
+            Shown::Dialog(DialogKind::HookReview) => "hooks",
+            Shown::Dialog(DialogKind::Update) => "update",
+            Shown::Dialog(DialogKind::Permission) => "permission",
+            Shown::Dialog(DialogKind::Question) => "question",
+            Shown::Dialog(DialogKind::Unrecognized) | Shown::Output => "output",
+        };
+        let (number, prefix) = (next(), self.prefix(id));
+        let line = format!("%%bench show {number} {screen}");
+        self.at(arena).type_line(&prefix, &line);
+        let drawn = format!("stand-in screen {number}.");
+        wait_until("the screen to be drawn", || {
+            self.at(arena).screen(&prefix).contains(&drawn)
+        });
+    }
+
+    fn received(&mut self, arena: &ArenaName, id: &SummonId, text: &str) -> bool {
+        let line = format!("received: {text}");
+        self.at(arena).screen(&self.prefix(id)).contains(&line)
     }
 }
 

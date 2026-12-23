@@ -34,7 +34,7 @@ pub use fake_forge_tokens::{FakeForgeTokens, FakeForgeTokensBench};
 pub use fake_gate::{FakeGate, FakeGateBench};
 pub use fake_harness::{FakeHarness, FakeHarnessBench};
 pub use fake_ledger::FakeLedger;
-pub use fake_mux::{FakeMux, FakeMuxBench};
+pub use fake_mux::{FakeMux, FakeMuxBench, Interference};
 pub use fake_projects::FakeProjects;
 pub use fake_proof::FakeProof;
 pub use fake_tokens::FakeTokens;

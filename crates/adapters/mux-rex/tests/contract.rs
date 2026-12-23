@@ -12,8 +12,9 @@ use std::time::Duration;
 use support::{Bench, PrivateServer, arena, skipped, wait_until};
 use vega_core::SummonId;
 use vega_core::{ArenaName, BeadId, Ending, LaunchSpec, Mux, MuxError, SessionState, Started};
+use vega_core::{Attached, Changed, Dialog, InputBox, ProgramStatus, Sent, Source};
 use vega_mux_rex::RexMux;
-use vega_testkit::mux_contract::MuxBench;
+use vega_testkit::mux_contract::{MuxBench, Shown};
 
 /// The two servers all tests of this process share. Each test has a
 /// namespace of its own on them. They take any number of sessions.
@@ -34,8 +35,15 @@ fn bench(command: &[&str]) -> Bench {
     Bench::new(command, ganymede, triton, ganymede.no_server())
 }
 
-// `cat` runs until its input ends, and shows what it is sent.
-vega_testkit::mux_contract!(|| Box::new(bench(&["cat"])), unless skipped);
+/// A bench whose sessions run the stand-in for a harness. Like `cat` it
+/// runs until its input ends; unlike `cat` it reports a status and draws a
+/// screen when the bench tells it to.
+fn harness_bench() -> Bench {
+    let (ganymede, triton) = servers();
+    Bench::stand_in(ganymede, triton, ganymede.no_server())
+}
+
+vega_testkit::mux_contract!(|| Box::new(harness_bench()), unless skipped);
 
 fn id() -> SummonId {
     "42:r4-assign:sentinel@vega/vega-12".parse().expect("an id")
@@ -414,6 +422,219 @@ fn a_sent_text_arrives_as_it_is_and_is_entered() {
     wait_until("cat to repeat the line", || {
         server.screen(&prefix).matches(text).count() == 2
     });
+}
+
+// What a session says and shows.
+
+#[test]
+fn a_program_that_reports_nothing_has_an_unknown_status_and_its_screen_is_read_all_the_same() {
+    if skipped().is_some() {
+        return;
+    }
+    let mut bench = harness_bench();
+    let (ganymede, id) = started(&mut bench);
+    bench.show(&ganymede, &id, Shown::EmptyInput);
+
+    let view = bench.mux.view(&ganymede, &id);
+
+    assert_eq!(view.state, SessionState::Running);
+    // No hook, no report: nobody says what the program does.
+    assert_eq!(view.status.what, ProgramStatus::Unknown);
+    assert_eq!(view.status.source, Source::Nobody);
+    // rex says who is attached: this adapter's own calls, and nobody else.
+    assert_eq!(view.attached.what, Attached::No);
+    assert_eq!(view.attached.source, Source::Tool);
+    // The screen is read by the bridge, at the moment of the view.
+    assert_eq!(view.input.what, InputBox::Empty);
+    assert_eq!(view.input.source, Source::Bridge);
+    assert_eq!(view.input.age, Some(Duration::ZERO));
+    assert_eq!(view.dialog.what, Dialog::None);
+    assert_eq!(view.dialog.source, Source::Bridge);
+}
+
+#[test]
+fn the_screen_is_read_with_its_styling_so_dim_text_is_told_from_typed_text() {
+    if skipped().is_some() {
+        return;
+    }
+    let mut bench = harness_bench();
+    let (ganymede, id) = started(&mut bench);
+    bench.show(&ganymede, &id, Shown::Suggestion);
+
+    let screen = bench.mux.screen(&ganymede, &id).unwrap();
+
+    assert!(screen.styled);
+    // The suggestion stands between the marks for "dim" and "as before".
+    let dim = "\u{1b}[2mTry \"fix lint errors\"\u{1b}[0m";
+    assert!(screen.text.contains(dim), "{:?}", screen.text);
+    // The screen is as tall as the terminal, and no more.
+    assert!(screen.text.lines().count() <= 24, "{:?}", screen.text);
+    assert!(
+        screen.text.starts_with("stand-in screen"),
+        "{:?}",
+        screen.text
+    );
+}
+
+#[test]
+fn only_the_end_of_a_long_output_is_read_and_the_input_box_is_found_in_it() {
+    if skipped().is_some() {
+        return;
+    }
+    // Far more than one answer of the server holds, then an input box.
+    let rule = "─".repeat(40);
+    let script = format!(
+        r#"i=0; while [ $i -lt 30000 ]; do echo "line $i of a long output with ünïcödé in it ──────"; i=$((i+1)); done; printf '%s\n❯ \n%s\n  ? for shortcuts\n' '{rule}' '{rule}'; exec cat"#
+    );
+    let mut bench = bench(&["sh", "-c", &script]);
+    let (ganymede, id) = started(&mut bench);
+
+    wait_until("the input box to be read", || {
+        bench.mux.view(&ganymede, &id).input.what == InputBox::Empty
+    });
+
+    let screen = bench.mux.screen(&ganymede, &id).unwrap();
+    let lines: Vec<&str> = screen.text.lines().collect();
+    assert!(lines.len() <= 24, "{}", lines.len());
+    // Whole lines, the last of the output among them.
+    assert!(screen.text.contains("line 29999 of a long output"));
+    assert!(!screen.text.contains('\u{fffd}'), "{:?}", lines[0]);
+}
+
+#[test]
+fn a_typing_looks_only_at_the_input_box_not_at_what_changes_around_it() {
+    if skipped().is_some() {
+        return;
+    }
+    let mut bench = harness_bench();
+    let (ganymede, id) = started(&mut bench);
+    bench.show(&ganymede, &id, Shown::EmptyInput);
+    let seen = bench.mux.view(&ganymede, &id).seen.unwrap();
+
+    // The harness draws on: the line above the box counts up, as a
+    // spinner or a clock does. The box stands where it stood, empty.
+    bench.show(&ganymede, &id, Shown::EmptyInput);
+    let typed = bench
+        .mux
+        .send_if_unchanged(&ganymede, &id, "You have mail.", &seen);
+    assert_eq!(typed, Ok(Sent::Typed));
+    wait_until("the text to arrive", || {
+        bench.received(&ganymede, &id, "You have mail.")
+    });
+
+    // What was typed moved the box: the same look types nothing more.
+    let again = bench
+        .mux
+        .send_if_unchanged(&ganymede, &id, "Once more.", &seen);
+    assert_eq!(again, Ok(Sent::Changed));
+    // And a suggestion in the box is not what was seen either.
+    bench.show(&ganymede, &id, Shown::Suggestion);
+    let other = bench
+        .mux
+        .send_if_unchanged(&ganymede, &id, "Once more.", &seen);
+    assert_eq!(other, Ok(Sent::Changed));
+    assert!(!bench.received(&ganymede, &id, "Once more."));
+}
+
+#[test]
+fn a_session_that_a_restart_of_the_server_took_shows_nothing_and_is_forgotten() {
+    if skipped().is_some() {
+        return;
+    }
+    let dir = support::KeptDir::new("lost");
+    let server = PrivateServer::start_again_in(&dir);
+    let mut bench = Bench::stand_in(&server, &server, server.no_server());
+    let (ganymede, id) = started(&mut bench);
+    bench.report(&ganymede, &id, ProgramStatus::Working);
+    bench.show(&ganymede, &id, Shown::EmptyInput);
+
+    drop(server);
+    let server = PrivateServer::start_again_in(&dir);
+
+    // A shell sits where the program ran. What it shows is not the
+    // session's, and nothing is typed into it.
+    let view = bench.mux.view(&ganymede, &id);
+    let gone = SessionState::Ended(Ending::Exited { code: None });
+    assert_eq!(view, vega_core::SessionView::unknown(gone));
+    assert_eq!(
+        bench.mux.screen(&ganymede, &id),
+        Err(MuxError::NotRunning { id: id.clone() })
+    );
+    assert_eq!(server.labels().len(), 1);
+
+    bench.mux.forget(&ganymede, &id).unwrap();
+
+    assert_eq!(bench.mux.state(&ganymede, &id), SessionState::Absent);
+    assert!(server.labels().is_empty(), "{:?}", server.labels());
+}
+
+#[test]
+fn forgetting_an_ended_session_makes_room_on_a_server_that_is_full() {
+    if skipped().is_some() {
+        return;
+    }
+    let small = PrivateServer::start("two sessions", &["--max-sessions", "2"]);
+    let mut bench = Bench::new(&["cat"], &small, &small, small.no_server());
+    let ganymede = arena("ganymede");
+    let ids: Vec<SummonId> = ["1:r:uac@vega", "2:r:uac@vega", "3:r:uac@vega"]
+        .iter()
+        .map(|id| id.parse().unwrap())
+        .collect();
+    for id in &ids[..2] {
+        assert_eq!(bench.mux.start(&ganymede, id, &spec(id)), Ok(Started::New));
+    }
+    // An ended session takes a place as a running one does.
+    bench.end(&ganymede, &ids[0]);
+    let full = bench.mux.start(&ganymede, &ids[2], &spec(&ids[2]));
+    assert!(matches!(full, Err(MuxError::Failed { .. })), "{full:?}");
+
+    bench.mux.forget(&ganymede, &ids[0]).unwrap();
+
+    let third = bench.mux.start(&ganymede, &ids[2], &spec(&ids[2]));
+    assert_eq!(third, Ok(Started::New));
+    assert_eq!(bench.mux.list(&ganymede).unwrap().len(), 2);
+}
+
+#[test]
+fn a_following_ends_when_its_server_goes_away() {
+    if skipped().is_some() {
+        return;
+    }
+    let server = PrivateServer::start("followed", &[]);
+    let mut bench = Bench::stand_in(&server, &server, server.no_server());
+    let (ganymede, id) = started(&mut bench);
+    let mut following = bench.mux.follow(&ganymede).unwrap();
+    bench.report(&ganymede, &id, ProgramStatus::Idle);
+    let mut told = Vec::new();
+    wait_until("the report to be told", || {
+        let next = following.next(Duration::from_millis(200));
+        told.extend(next.unwrap());
+        told.iter().any(|change| change.what == Changed::Status)
+    });
+    // The bench looked at the session many times to see the report
+    // arrive. None of those looks was somebody looking.
+    assert!(
+        told.iter().all(|change| change.what != Changed::Clients),
+        "{told:?}"
+    );
+    drop(bench);
+
+    drop(server);
+
+    let asked = std::time::Instant::now();
+    let over = loop {
+        match following.next(Duration::from_millis(200)) {
+            Ok(_) if asked.elapsed() < Duration::from_secs(10) => {}
+            other => break other,
+        }
+    };
+    assert!(
+        matches!(over, Err(MuxError::Unreachable { .. })),
+        "{over:?}"
+    );
+    // Over stays over.
+    let again = following.next(Duration::from_millis(10));
+    assert!(matches!(again, Err(MuxError::Unreachable { .. })));
 }
 
 // What is not vega's.
