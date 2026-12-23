@@ -19,3 +19,8 @@ pub use socket::{DAEMON_ENV, Endpoint, Listener, SocketTransport};
 // Where the tools the adapters drive live on a host, and the steps that
 // put them there.
 pub mod tools;
+
+// Where the daemon listens, as its own configuration names it.
+pub mod listen;
+
+pub use listen::{DAEMON_FILE, DaemonConfig, ListenAddress, ListenError};

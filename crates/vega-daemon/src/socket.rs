@@ -149,8 +149,9 @@ pub enum Listener {
 impl Listener {
     /// Starts to listen. A unix socket is made for the daemon's user
     /// alone; a socket file nobody listens on any more is replaced, one
-    /// somebody listens on is not. For TCP, port 0 takes a free port:
-    /// `local` says which.
+    /// somebody listens on is not. For TCP the address is one of this
+    /// host in numbers, never "every interface" (`ListenAddress`); on the
+    /// loopback, port 0 takes a free port: `local` says which.
     pub fn bind(endpoint: &Endpoint) -> io::Result<Self> {
         match endpoint {
             Endpoint::Unix(path) => {
@@ -165,7 +166,15 @@ impl Listener {
                 fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
                 Ok(Self::Unix(listener, path.clone()))
             }
-            Endpoint::Tcp(address) => Ok(Self::Tcp(TcpListener::bind(address)?)),
+            Endpoint::Tcp(address) => {
+                // Not the address as a text: a name could stand for every
+                // interface, and so could a wildcard.
+                let address: crate::ListenAddress =
+                    address.parse().map_err(|error: crate::ListenError| {
+                        io::Error::new(io::ErrorKind::InvalidInput, error.to_string())
+                    })?;
+                Ok(Self::Tcp(TcpListener::bind(address.addr())?))
+            }
         }
     }
 
