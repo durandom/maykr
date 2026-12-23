@@ -206,6 +206,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "vega-daemon"
+version = "0.0.0"
+dependencies = [
+ "serde",
+ "thiserror",
+ "toml",
+ "vega-api",
+ "vega-core",
+ "vega-engine",
+ "vega-testkit",
+]
+
+[[package]]
 name = "vega-engine"
 version = "0.0.0"
 dependencies = [

@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "crates/vega-api",
     "crates/vega-core",
+    "crates/vega-daemon",
     "crates/vega-engine",
     "crates/vega-testkit",
 ]

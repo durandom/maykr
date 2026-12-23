@@ -19,6 +19,7 @@ pub mod ledger_contract;
 pub mod mux_contract;
 mod shared_bead_store;
 pub mod tokens_contract;
+pub mod transport_contract;
 
 pub use crash::{Crash, Crashed};
 pub use fake_bead_store::FakeBeadStore;

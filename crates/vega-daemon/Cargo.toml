@@ -1,0 +1,19 @@
+[package]
+name = "vega-daemon"
+description = "The IO around the API: the daemon's home, the files of a Project's configuration, and the transport over a socket."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+thiserror = "2"
+# Reads the limits and the role files of a Project, as the core reads its rules.
+toml = { version = "1", default-features = false, features = ["std", "serde", "parse"] }
+vega-api = { path = "../vega-api" }
+vega-core = { path = "../vega-core" }
+vega-engine = { path = "../vega-engine" }
+
+[dev-dependencies]
+vega-testkit = { path = "../vega-testkit" }

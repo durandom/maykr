@@ -1,0 +1,214 @@
+//! The transport over a socket: a unix socket for the clients on the
+//! daemon's host, TCP for the sessions on another. One line of JSON goes
+//! there, one comes back.
+//!
+//! The lines carry a token and are not encrypted here: between two hosts
+//! the tailnet is the wire.
+
+use std::fmt;
+use std::fs;
+use std::io::{self, BufRead, BufReader, Write};
+use std::net::{TcpListener, TcpStream};
+use std::os::unix::fs::PermissionsExt;
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::PathBuf;
+use std::str::FromStr;
+use std::time::Duration;
+
+use vega_api::wire::{answer_line, request_line, response_of};
+use vega_api::{Credentials, Envelope, Request, Response, Transport, TransportError};
+
+/// The environment variable that says where the daemon listens:
+/// `unix:<path>` or `tcp:<host>:<port>`.
+pub const DAEMON_ENV: &str = "VEGA2_DAEMON";
+
+/// How long a client waits for the daemon, and the daemon for the next
+/// line of a client.
+pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Where the daemon listens.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Endpoint {
+    /// A socket in the file system of the daemon's host.
+    Unix(PathBuf),
+    /// `<host>:<port>`.
+    Tcp(String),
+}
+
+impl fmt::Display for Endpoint {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Unix(path) => write!(f, "unix:{}", path.display()),
+            Self::Tcp(address) => write!(f, "tcp:{address}"),
+        }
+    }
+}
+
+impl FromStr for Endpoint {
+    type Err = String;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        match text.split_once(':') {
+            Some(("unix", path)) if path.starts_with('/') => Ok(Self::Unix(PathBuf::from(path))),
+            Some(("tcp", address)) if address.rsplit_once(':').is_some_and(port) => {
+                Ok(Self::Tcp(address.to_owned()))
+            }
+            _ => Err(format!(
+                "{text:?} is no endpoint: write unix:<absolute path> or tcp:<host>:<port>"
+            )),
+        }
+    }
+}
+
+fn port((host, port): (&str, &str)) -> bool {
+    !host.is_empty() && port.parse::<u16>().is_ok()
+}
+
+/// Reader and writer over one connection.
+trait Stream: io::Read + io::Write {
+    fn timeout(&self, timeout: Duration) -> io::Result<()>;
+}
+
+impl Stream for UnixStream {
+    fn timeout(&self, timeout: Duration) -> io::Result<()> {
+        self.set_read_timeout(Some(timeout))?;
+        self.set_write_timeout(Some(timeout))
+    }
+}
+
+impl Stream for TcpStream {
+    fn timeout(&self, timeout: Duration) -> io::Result<()> {
+        self.set_read_timeout(Some(timeout))?;
+        self.set_write_timeout(Some(timeout))
+    }
+}
+
+/// The client's end: one connection per call.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SocketTransport {
+    endpoint: Endpoint,
+    timeout: Duration,
+}
+
+impl SocketTransport {
+    pub fn new(endpoint: Endpoint) -> Self {
+        Self {
+            endpoint,
+            timeout: DEFAULT_TIMEOUT,
+        }
+    }
+
+    /// How long a call waits for the daemon before it gives up.
+    pub fn with_timeout(mut self, timeout: Duration) -> Self {
+        self.timeout = timeout;
+        self
+    }
+
+    fn connect(&self) -> io::Result<Box<dyn Stream>> {
+        let stream: Box<dyn Stream> = match &self.endpoint {
+            Endpoint::Unix(path) => Box::new(UnixStream::connect(path)?),
+            Endpoint::Tcp(address) => Box::new(TcpStream::connect(address)?),
+        };
+        stream.timeout(self.timeout)?;
+        Ok(stream)
+    }
+
+    fn exchange(&self, line: &str) -> io::Result<String> {
+        let mut stream = self.connect()?;
+        stream.write_all(line.as_bytes())?;
+        stream.write_all(b"\n")?;
+        stream.flush()?;
+        let mut answer = String::new();
+        BufReader::new(stream).read_line(&mut answer)?;
+        Ok(answer)
+    }
+}
+
+impl Transport for SocketTransport {
+    fn call(&mut self, envelope: &Envelope) -> Result<Response, TransportError> {
+        let answer = self.exchange(&request_line(envelope));
+        let answer = answer.map_err(|error| TransportError::Unreachable {
+            reason: format!("{}: {error}", self.endpoint),
+        })?;
+        if answer.is_empty() {
+            return Err(TransportError::Unreachable {
+                reason: format!("{}: the daemon closed without an answer", self.endpoint),
+            });
+        }
+        response_of(answer.trim_end())
+    }
+}
+
+/// The daemon's end.
+#[derive(Debug)]
+pub enum Listener {
+    Unix(UnixListener, PathBuf),
+    Tcp(TcpListener),
+}
+
+impl Listener {
+    /// Starts to listen. A unix socket is made for the daemon's user
+    /// alone; a socket file nobody listens on any more is replaced, one
+    /// somebody listens on is not. For TCP, port 0 takes a free port:
+    /// `local` says which.
+    pub fn bind(endpoint: &Endpoint) -> io::Result<Self> {
+        match endpoint {
+            Endpoint::Unix(path) => {
+                if path.exists() {
+                    if UnixStream::connect(path).is_ok() {
+                        let message = format!("a daemon listens on {} already", path.display());
+                        return Err(io::Error::new(io::ErrorKind::AddrInUse, message));
+                    }
+                    fs::remove_file(path)?;
+                }
+                let listener = UnixListener::bind(path)?;
+                fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
+                Ok(Self::Unix(listener, path.clone()))
+            }
+            Endpoint::Tcp(address) => Ok(Self::Tcp(TcpListener::bind(address)?)),
+        }
+    }
+
+    /// Where a client finds this listener.
+    pub fn local(&self) -> io::Result<Endpoint> {
+        match self {
+            Self::Unix(_, path) => Ok(Endpoint::Unix(path.clone())),
+            Self::Tcp(listener) => Ok(Endpoint::Tcp(listener.local_addr()?.to_string())),
+        }
+    }
+
+    /// Waits for one client and answers every line it sends, until it
+    /// closes or says nothing for the time of the timeout. `handle` is
+    /// the API. An error is about this one client; the listener goes on.
+    pub fn serve_next(
+        &self,
+        mut handle: impl FnMut(&Request, &Credentials) -> Response,
+    ) -> io::Result<()> {
+        let stream: Box<dyn Stream> = match self {
+            Self::Unix(listener, _) => Box::new(listener.accept()?.0),
+            Self::Tcp(listener) => Box::new(listener.accept()?.0),
+        };
+        stream.timeout(DEFAULT_TIMEOUT)?;
+        let mut stream = BufReader::new(stream);
+        let mut line = String::new();
+        loop {
+            line.clear();
+            if stream.read_line(&mut line)? == 0 {
+                return Ok(());
+            }
+            let answer = answer_line(line.trim_end(), &mut handle);
+            let out = stream.get_mut();
+            out.write_all(answer.as_bytes())?;
+            out.write_all(b"\n")?;
+            out.flush()?;
+        }
+    }
+}
+
+impl Drop for Listener {
+    fn drop(&mut self) {
+        if let Self::Unix(_, path) = self {
+            let _ = fs::remove_file(path);
+        }
+    }
+}
