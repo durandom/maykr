@@ -1,0 +1,739 @@
+//! The commands of the CLI: what each takes and the request it makes.
+//!
+//! No command has a way to say who is calling. The token of the
+//! environment goes with every request, and the daemon decides.
+
+use std::collections::BTreeMap;
+
+use vega_api::Verb;
+use vega_core::steering::Action;
+use vega_core::{ChangeSeq, ClaimNumber, InboxKind, Report, WaitingOn};
+
+use crate::args::{Command, Flag, For, Parsed};
+
+/// How many beads a list gives when no limit is named.
+pub const DEFAULT_LIMIT: u32 = 100;
+
+/// The fields a list can show beyond the ones it always shows.
+pub const MORE_FIELDS: &[&str] = &["parent", "labels", "dependencies", "assigned", "owner"];
+
+const LIMIT: Flag = Flag::value("limit", "n", "The most to show (default 100)");
+const FIELDS: Flag = Flag::value(
+    "fields",
+    "a,b",
+    "More columns: parent, labels, dependencies, assigned, owner",
+);
+const FULL: Flag = Flag::switch("full", "Show long texts whole");
+
+fn limit(parsed: &Parsed) -> Result<Option<u32>, String> {
+    let limit = match parsed.opt("limit") {
+        Some(text) => parsed.number(text, "--limit")?,
+        None => DEFAULT_LIMIT,
+    };
+    Ok(Some(limit))
+}
+
+/// The fields asked for with `--fields`, checked.
+pub fn fields(parsed: &Parsed) -> Result<Vec<&'static str>, String> {
+    let Some(asked) = parsed.opt("fields") else {
+        return Ok(Vec::new());
+    };
+    let mut fields = Vec::new();
+    for name in asked.split(',').filter(|name| !name.is_empty()) {
+        let Some(known) = MORE_FIELDS.iter().find(|known| **known == name) else {
+            let known = MORE_FIELDS.join(", ");
+            return Err(format!(
+                "unknown field {name:?} for --fields: one of {known}"
+            ));
+        };
+        if !fields.contains(known) {
+            fields.push(*known);
+        }
+    }
+    Ok(fields)
+}
+
+fn change(parsed: &Parsed, at: usize, what: &str) -> Result<ChangeSeq, String> {
+    parsed.number(parsed.arg(at), what).map(ChangeSeq)
+}
+
+fn claim(parsed: &Parsed) -> Result<ClaimNumber, String> {
+    let Some(text) = parsed.opt("claim") else {
+        return Err("--claim is required: the claim number of the brief".to_owned());
+    };
+    parsed.number(text, "--claim").map(ClaimNumber)
+}
+
+fn preview(action: Action, parsed: &Parsed) -> Result<Verb, String> {
+    let bead = parsed.typed(0)?;
+    Ok(Verb::Preview { action, bead })
+}
+
+const CLAIM: Flag = Flag::value("claim", "n", "The claim number the brief gave (required)");
+
+/// Every command, in the order the help lists them.
+pub static COMMANDS: &[Command] = &[
+    // What a session does.
+    Command {
+        path: &["brief"],
+        who: For::Agent,
+        does: "Fetch the brief of the summon the session was started for, or of one it was pointed to",
+        args: &[("summon", false)],
+        flags: &[FULL],
+        examples: &["vega brief", "vega brief 41:r4-assign:sentinel@vega/vega-7"],
+        build: |p| {
+            let summon = if p.args.is_empty() {
+                None
+            } else {
+                Some(p.typed(0)?)
+            };
+            Ok(Verb::Brief { summon })
+        },
+    },
+    Command {
+        path: &["may-work"],
+        who: For::Agent,
+        does: "Ask whether the session may go on working; exit 1 when it may not",
+        args: &[],
+        flags: &[],
+        examples: &["vega may-work"],
+        build: |_| Ok(Verb::MayWork {}),
+    },
+    Command {
+        path: &["renew"],
+        who: For::Agent,
+        does: "Move the lease of the bead of the seat on",
+        args: &[],
+        flags: &[CLAIM],
+        examples: &["vega renew --claim 3"],
+        build: |p| Ok(Verb::Renew { claim: claim(p)? }),
+    },
+    Command {
+        path: &["release"],
+        who: For::Agent,
+        does: "Give the bead of the seat up",
+        args: &[],
+        flags: &[CLAIM],
+        examples: &["vega release --claim 3"],
+        build: |p| Ok(Verb::Release { claim: claim(p)? }),
+    },
+    Command {
+        path: &["report", "done"],
+        who: For::Agent,
+        does: "End the session: the work is done",
+        args: &[],
+        flags: &[Flag::value(
+            "head",
+            "commit",
+            "The commit offered for landing",
+        )],
+        examples: &["vega report done", "vega report done --head 3f2a...c41d"],
+        build: |p| {
+            let head = p.typed_opt("head")?;
+            Ok(Verb::Report {
+                report: Report::Done { head },
+            })
+        },
+    },
+    Command {
+        path: &["report", "waiting"],
+        who: For::Agent,
+        does: "End the session: the seat waits, for a bead, a seat or the Slayer",
+        args: &[],
+        flags: &[
+            Flag::value("bead", "bead", "The bead waited for"),
+            Flag::value("seat", "seat", "The seat waited for"),
+            Flag::switch("slayer", "The Slayer is waited for"),
+        ],
+        examples: &[
+            "vega report waiting --bead vega-12",
+            "vega report waiting --slayer",
+        ],
+        build: |p| {
+            let on = match (p.typed_opt("bead")?, p.typed_opt("seat")?, p.has("slayer")) {
+                (Some(bead), None, false) => WaitingOn::Bead { bead },
+                (None, Some(seat), false) => WaitingOn::Seat { seat },
+                (None, None, true) => WaitingOn::Slayer,
+                _ => {
+                    let one =
+                        "say what the seat waits for: exactly one of --bead, --seat, --slayer";
+                    return Err(one.to_owned());
+                }
+            };
+            Ok(Verb::Report {
+                report: Report::Waiting { on },
+            })
+        },
+    },
+    Command {
+        path: &["report", "gave-up"],
+        who: For::Agent,
+        does: "End the session: the seat cannot do it",
+        args: &[],
+        flags: &[Flag::value("reason", "text", "Why (required)")],
+        examples: &["vega report gave-up --reason \"The test host is gone\""],
+        build: |p| {
+            let Some(reason) = p.opt("reason").filter(|reason| !reason.trim().is_empty()) else {
+                return Err("--reason is required: say why".to_owned());
+            };
+            Ok(Verb::Report {
+                report: Report::GaveUp {
+                    reason: reason.to_owned(),
+                },
+            })
+        },
+    },
+    Command {
+        path: &["ack"],
+        who: For::Agent,
+        does: "Mark a mail of the seat as handled",
+        args: &[("mail", true)],
+        flags: &[],
+        examples: &["vega ack 57"],
+        build: |p| {
+            Ok(Verb::Ack {
+                mail: change(p, 0, "<mail>")?,
+            })
+        },
+    },
+    Command {
+        path: &["ask"],
+        who: For::Agent,
+        does: "Ask the Slayer for a decision about a bead",
+        args: &[("bead", true), ("question", true)],
+        flags: &[
+            Flag::many(
+                "option",
+                "text",
+                "An answer to choose from; give it once per option",
+            ),
+            Flag::value("recommend", "text", "The option recommended"),
+        ],
+        examples: &[
+            "vega ask vega-7 \"Keep the old API?\" --option keep --option break --recommend keep",
+        ],
+        build: |p| {
+            Ok(Verb::Ask {
+                about: p.typed(0)?,
+                question: p.arg(1).to_owned(),
+                options: p.all("option").to_vec(),
+                recommendation: p.opt("recommend").map(str::to_owned),
+            })
+        },
+    },
+    Command {
+        path: &["notify"],
+        who: For::Agent,
+        does: "Put a reply or a notice for the Slayer on a bead",
+        args: &[("bead", true), ("text", true)],
+        flags: &[Flag::value(
+            "kind",
+            "kind",
+            "reply or notice (default notice)",
+        )],
+        examples: &["vega notify vega-7 \"The plan is ready.\" --kind reply"],
+        build: |p| {
+            let kind = p.typed_opt("kind")?.unwrap_or(InboxKind::Notice);
+            if kind == InboxKind::Decision {
+                return Err(
+                    "--kind is reply or notice; a decision is asked with `vega ask`".to_owned(),
+                );
+            }
+            Ok(Verb::Notify {
+                bead: p.typed(0)?,
+                kind,
+                text: p.arg(1).to_owned(),
+            })
+        },
+    },
+    // What a session and the Slayer do alike.
+    Command {
+        path: &["inbox"],
+        who: For::Both,
+        does: "For a session the mail of its seat that is not handled; for the Slayer the Inbox",
+        args: &[],
+        flags: &[FULL],
+        examples: &["vega inbox"],
+        build: |_| Ok(Verb::Inbox {}),
+    },
+    Command {
+        path: &["post"],
+        who: For::Both,
+        does: "Send a post to a seat",
+        args: &[("seat", true), ("text", true)],
+        flags: &[Flag::value("about", "bead", "The bead the post is about")],
+        examples: &["vega post uac@vega \"The model is in.\" --about vega-7"],
+        build: |p| {
+            Ok(Verb::Post {
+                to: p.typed(0)?,
+                about: p.typed_opt("about")?,
+                text: p.arg(1).to_owned(),
+            })
+        },
+    },
+    Command {
+        path: &["reply"],
+        who: For::Both,
+        does: "Reply to a mail or a comment, by its number",
+        args: &[("mail", true), ("text", true)],
+        flags: &[],
+        examples: &["vega reply 57 \"Yes.\""],
+        build: |p| {
+            Ok(Verb::Reply {
+                mail: change(p, 0, "<mail>")?,
+                text: p.arg(1).to_owned(),
+            })
+        },
+    },
+    Command {
+        path: &["show"],
+        who: For::Both,
+        does: "Show one bead, with what steering says about it",
+        args: &[("bead", true)],
+        flags: &[FULL],
+        examples: &["vega show vega-7", "vega show vega-7 --full"],
+        build: |p| Ok(Verb::Show { bead: p.typed(0)? }),
+    },
+    Command {
+        path: &["list"],
+        who: For::Both,
+        does: "List beads",
+        args: &[],
+        flags: &[
+            Flag::value("kind", "kind", "idea, epic, task, bug, decision or tracker"),
+            Flag::value("state", "state", "open, in_progress or closed"),
+            Flag::value("label", "label", "Only beads with this label"),
+            Flag::value("parent", "bead", "Only beads directly below this one"),
+            Flag::value("assigned", "seat", "Only beads assigned to this seat"),
+            LIMIT,
+            FIELDS,
+        ],
+        examples: &[
+            "vega list --state open",
+            "vega list --parent vega-1 --fields owner,dependencies",
+        ],
+        build: |p| {
+            fields(p)?;
+            Ok(Verb::List {
+                kind: p.typed_opt("kind")?,
+                state: p.typed_opt("state")?,
+                label: p.opt("label").map(str::to_owned),
+                parent: p.typed_opt("parent")?,
+                assigned: p.typed_opt("assigned")?,
+                limit: limit(p)?,
+            })
+        },
+    },
+    Command {
+        path: &["ready"],
+        who: For::Both,
+        does: "List the beads work could start on",
+        args: &[],
+        flags: &[LIMIT, FIELDS],
+        examples: &["vega ready"],
+        build: |p| {
+            fields(p)?;
+            Ok(Verb::Ready { limit: limit(p)? })
+        },
+    },
+    Command {
+        path: &["changes"],
+        who: For::Both,
+        does: "List what happened in the work store, oldest first",
+        args: &[],
+        flags: &[
+            Flag::value("since", "n", "Only changes after this number (default 0)"),
+            LIMIT,
+        ],
+        examples: &["vega changes --since 120"],
+        build: |p| {
+            let since = match p.opt("since") {
+                Some(text) => p.number(text, "--since")?,
+                None => 0,
+            };
+            Ok(Verb::Changes {
+                since: ChangeSeq(since),
+                limit: limit(p)?,
+            })
+        },
+    },
+    Command {
+        path: &["briefing"],
+        who: For::Both,
+        does: "Show the status card of the Project, with its age",
+        args: &[],
+        flags: &[FULL],
+        examples: &["vega briefing"],
+        build: |_| Ok(Verb::Briefing {}),
+    },
+    Command {
+        path: &["create"],
+        who: For::Both,
+        does: "Create a bead",
+        args: &[("kind", true), ("title", true)],
+        flags: &[
+            Flag::value("description", "text", "Why and what"),
+            Flag::value("acceptance", "text", "When it is done"),
+            Flag::value("parent", "bead", "The bead it lies below"),
+        ],
+        examples: &[
+            "vega create task \"Add the model\" --parent vega-1 --acceptance \"The check is green.\"",
+        ],
+        build: |p| {
+            Ok(Verb::Create {
+                kind: p.typed(0)?,
+                title: p.arg(1).to_owned(),
+                description: p.opt("description").unwrap_or_default().to_owned(),
+                acceptance: p.opt("acceptance").unwrap_or_default().to_owned(),
+                parent: p.typed_opt("parent")?,
+            })
+        },
+    },
+    Command {
+        path: &["update"],
+        who: For::Both,
+        does: "Change the texts or the metadata of a bead",
+        args: &[("bead", true)],
+        flags: &[
+            Flag::value("title", "text", "A new title"),
+            Flag::value("description", "text", "A new description"),
+            Flag::value("acceptance", "text", "A new acceptance"),
+            Flag::many(
+                "set",
+                "key=value",
+                "A metadata entry to set; may be given more than once",
+            ),
+            Flag::many(
+                "unset",
+                "key",
+                "A metadata entry to remove; may be given more than once",
+            ),
+        ],
+        examples: &[
+            "vega update vega-7 --title \"Add the model\"",
+            "vega update vega-7 --set branch=model",
+        ],
+        build: |p| {
+            let mut set = BTreeMap::new();
+            for entry in p.all("set") {
+                let Some((key, value)) = entry.split_once('=').filter(|(key, _)| !key.is_empty())
+                else {
+                    return Err(format!("--set takes key=value, got {entry:?}"));
+                };
+                set.insert(key.to_owned(), value.to_owned());
+            }
+            let verb = Verb::Update {
+                bead: p.typed(0)?,
+                title: p.opt("title").map(str::to_owned),
+                description: p.opt("description").map(str::to_owned),
+                acceptance: p.opt("acceptance").map(str::to_owned),
+                set,
+                unset: p.all("unset").to_vec(),
+            };
+            let nothing = !["title", "description", "acceptance", "set", "unset"]
+                .iter()
+                .any(|flag| p.has(flag));
+            if nothing {
+                return Err("nothing to change: give --title, --description, --acceptance, --set or --unset".to_owned());
+            }
+            Ok(verb)
+        },
+    },
+    Command {
+        path: &["comment"],
+        who: For::Both,
+        does: "Write a comment on a bead, addressed to nobody",
+        args: &[("bead", true), ("text", true)],
+        flags: &[],
+        examples: &["vega comment vega-7 \"The model needs a migration.\""],
+        build: |p| {
+            Ok(Verb::Comment {
+                bead: p.typed(0)?,
+                text: p.arg(1).to_owned(),
+            })
+        },
+    },
+    Command {
+        path: &["label", "add"],
+        who: For::Both,
+        does: "Put a label on a bead (steering and the Inbox have their own commands)",
+        args: &[("bead", true), ("label", true)],
+        flags: &[],
+        examples: &["vega label add vega-7 parser"],
+        build: |p| {
+            Ok(Verb::LabelAdd {
+                bead: p.typed(0)?,
+                label: p.arg(1).to_owned(),
+            })
+        },
+    },
+    Command {
+        path: &["label", "remove"],
+        who: For::Both,
+        does: "Take a label off a bead",
+        args: &[("bead", true), ("label", true)],
+        flags: &[],
+        examples: &["vega label remove vega-7 parser"],
+        build: |p| {
+            Ok(Verb::LabelRemove {
+                bead: p.typed(0)?,
+                label: p.arg(1).to_owned(),
+            })
+        },
+    },
+    Command {
+        path: &["dep", "add"],
+        who: For::Both,
+        does: "Make a bead wait for another",
+        args: &[("bead", true), ("on", true)],
+        flags: &[],
+        examples: &["vega dep add vega-9 vega-7"],
+        build: |p| {
+            Ok(Verb::DepAdd {
+                bead: p.typed(0)?,
+                on: p.typed(1)?,
+            })
+        },
+    },
+    Command {
+        path: &["dep", "remove"],
+        who: For::Both,
+        does: "Stop a bead waiting for another",
+        args: &[("bead", true), ("on", true)],
+        flags: &[],
+        examples: &["vega dep remove vega-9 vega-7"],
+        build: |p| {
+            Ok(Verb::DepRemove {
+                bead: p.typed(0)?,
+                on: p.typed(1)?,
+            })
+        },
+    },
+    Command {
+        path: &["assign"],
+        who: For::Both,
+        does: "Hand a bead to a seat",
+        args: &[("bead", true), ("seat", true)],
+        flags: &[],
+        examples: &["vega assign vega-7 sentinel@vega/vega-7"],
+        build: |p| {
+            Ok(Verb::Assign {
+                bead: p.typed(0)?,
+                seat: p.typed(1)?,
+            })
+        },
+    },
+    Command {
+        path: &["close"],
+        who: For::Both,
+        does: "Close a bead",
+        args: &[("bead", true)],
+        flags: &[],
+        examples: &["vega close vega-7"],
+        build: |p| Ok(Verb::Close { bead: p.typed(0)? }),
+    },
+    Command {
+        path: &["reopen"],
+        who: For::Both,
+        does: "Open a closed bead again",
+        args: &[("bead", true)],
+        flags: &[],
+        examples: &["vega reopen vega-7"],
+        build: |p| Ok(Verb::Reopen { bead: p.typed(0)? }),
+    },
+    Command {
+        path: &["land"],
+        who: For::Both,
+        does: "Ask for the landing of the head the gate judged green (coordinating role and Slayer)",
+        args: &[("bead", true)],
+        flags: &[],
+        examples: &["vega land vega-7"],
+        build: |p| Ok(Verb::Land { bead: p.typed(0)? }),
+    },
+    Command {
+        path: &["steering", "explain"],
+        who: For::Both,
+        does: "Say why a bead would or would not run: go, hold, what it waits for, its owner",
+        args: &[("bead", true)],
+        flags: &[],
+        examples: &["vega steering explain vega-7"],
+        build: |p| Ok(Verb::ExplainSteering { bead: p.typed(0)? }),
+    },
+    Command {
+        path: &["rule", "explain"],
+        who: For::Both,
+        does: "Say what every rule makes of a change, by its number",
+        args: &[("change", true)],
+        flags: &[Flag::switch(
+            "full",
+            "Show the rules for other kinds of change too",
+        )],
+        examples: &["vega rule explain 120"],
+        build: |p| {
+            Ok(Verb::ExplainRule {
+                change: change(p, 0, "<change>")?,
+            })
+        },
+    },
+    Command {
+        path: &["project", "list"],
+        who: For::Both,
+        does: "List the Projects",
+        args: &[],
+        flags: &[],
+        examples: &["vega project list"],
+        build: |_| Ok(Verb::ProjectList {}),
+    },
+    Command {
+        path: &["health"],
+        who: For::Both,
+        does: "Ask whether the daemon answers; needs no token",
+        args: &[],
+        flags: &[],
+        examples: &["vega health"],
+        build: |_| Ok(Verb::Health {}),
+    },
+    // What only the Slayer does.
+    Command {
+        path: &["login"],
+        who: For::Slayer,
+        does: "Prove to be the Slayer: first ask for a challenge, then hand in its signature",
+        args: &[],
+        flags: &[
+            Flag::value("challenge", "text", "The challenge the first step gave"),
+            Flag::value("proof", "signature", "The signature of the challenge"),
+        ],
+        examples: &[
+            "vega login",
+            "vega login --challenge <challenge> --proof <signature>",
+        ],
+        build: |p| match (p.opt("challenge"), p.opt("proof")) {
+            (None, None) => Ok(Verb::Challenge {}),
+            (Some(challenge), Some(proof)) => Ok(Verb::Login {
+                challenge: challenge.to_owned(),
+                proof: proof.to_owned(),
+            }),
+            _ => Err(
+                "give --challenge and --proof together, or neither for a new challenge".to_owned(),
+            ),
+        },
+    },
+    Command {
+        path: &["logout"],
+        who: For::Slayer,
+        does: "Give the token back; it is dead afterwards",
+        args: &[],
+        flags: &[],
+        examples: &["vega logout"],
+        build: |_| Ok(Verb::Logout {}),
+    },
+    Command {
+        path: &["go"],
+        who: For::Slayer,
+        does: "Preview a go on a bead and what lies below; `vega apply` does it",
+        args: &[("bead", true)],
+        flags: &[],
+        examples: &["vega go vega-1"],
+        build: |p| preview(Action::Go, p),
+    },
+    Command {
+        path: &["hold"],
+        who: For::Slayer,
+        does: "Preview a hold on a bead and what lies below; `vega apply` does it",
+        args: &[("bead", true)],
+        flags: &[],
+        examples: &["vega hold vega-1"],
+        build: |p| preview(Action::Hold, p),
+    },
+    Command {
+        path: &["clear", "go"],
+        who: For::Slayer,
+        does: "Preview taking the go off a bead; `vega apply` does it",
+        args: &[("bead", true)],
+        flags: &[],
+        examples: &["vega clear go vega-1"],
+        build: |p| preview(Action::ClearGo, p),
+    },
+    Command {
+        path: &["clear", "hold"],
+        who: For::Slayer,
+        does: "Preview taking the hold off a bead (the go stays); `vega apply` does it",
+        args: &[("bead", true)],
+        flags: &[],
+        examples: &["vega clear hold vega-1"],
+        build: |p| preview(Action::ClearHold, p),
+    },
+    Command {
+        path: &["apply"],
+        who: For::Slayer,
+        does: "Do what a preview showed, by the token it gave; refused when the preview is stale",
+        args: &[("token", true)],
+        flags: &[],
+        examples: &["vega apply go:00c0ffee00c0ffee:vega-1"],
+        build: |p| {
+            Ok(Verb::Apply {
+                token: p.arg(0).to_owned(),
+            })
+        },
+    },
+    Command {
+        path: &["answer"],
+        who: For::Slayer,
+        does: "Answer a decision: one of its options, a text, or both",
+        args: &[("decision", true)],
+        flags: &[
+            Flag::value("option", "text", "The option chosen"),
+            Flag::value("text", "text", "An answer in words"),
+        ],
+        examples: &[
+            "vega answer vega-12 --option keep",
+            "vega answer vega-12 --text \"Neither: drop it.\"",
+        ],
+        build: |p| {
+            if !p.has("option") && !p.has("text") {
+                return Err("an answer needs --option, --text or both".to_owned());
+            }
+            Ok(Verb::Answer {
+                decision: p.typed(0)?,
+                option: p.opt("option").map(str::to_owned),
+                text: p.opt("text").map(str::to_owned),
+            })
+        },
+    },
+    Command {
+        path: &["dismiss"],
+        who: For::Slayer,
+        does: "Take a reply or a notice out of the Inbox",
+        args: &[("bead", true)],
+        flags: &[],
+        examples: &["vega dismiss vega-7"],
+        build: |p| Ok(Verb::Dismiss { bead: p.typed(0)? }),
+    },
+    Command {
+        path: &["notify", "list"],
+        who: For::Slayer,
+        does: "List the replies and notices that wait in the Inbox, without the decisions",
+        args: &[],
+        flags: &[FULL],
+        examples: &["vega notify list"],
+        build: |_| Ok(Verb::Inbox {}),
+    },
+    Command {
+        path: &["project", "add"],
+        who: For::Slayer,
+        does: "Add a Project and create its work store",
+        args: &[("key", true)],
+        flags: &[],
+        examples: &["vega project add vega"],
+        build: |p| {
+            Ok(Verb::ProjectAdd {
+                project: p.typed(0)?,
+            })
+        },
+    },
+];
+
+/// The command with a path, for the tests and the hints.
+pub fn command(path: &[&str]) -> Option<&'static Command> {
+    COMMANDS.iter().find(|command| command.path == path)
+}

@@ -1,0 +1,501 @@
+//! From a command line to the one request it makes: every verb of the API
+//! has a command, and a request carries the token of the environment, the
+//! Project meant and nothing about who is calling.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use vega_api::{Envelope, ErrorCode, Reply, Request, Response, Transport, TransportError, Verb};
+use vega_cli::commands::COMMANDS;
+use vega_cli::{Env, PROJECT_ENV, TOKEN_ENV};
+use vega_core::steering::Action;
+use vega_core::{BeadKind, BeadState, ChangeSeq, ClaimNumber, InboxKind, Report, WaitingOn};
+
+use super::{BIN, busy, command_of, parsed};
+
+/// A daemon that keeps what it is sent and says the same to everything.
+#[derive(Default)]
+struct Recorder {
+    seen: Vec<Envelope>,
+}
+
+impl Transport for Recorder {
+    fn call(&mut self, envelope: &Envelope) -> Result<Response, TransportError> {
+        self.seen.push(envelope.clone());
+        let version = "recorded".to_owned();
+        Ok(Response::Done(Reply::Health { version }))
+    }
+}
+
+/// The one request a command line makes, in an environment.
+fn sent_in(env: &Env, line: &[&str]) -> Envelope {
+    let args: Vec<String> = line.iter().map(|arg| (*arg).to_owned()).collect();
+    let mut recorder = Recorder::default();
+    let out = vega_cli::run(&args, env, &mut recorder);
+    assert_eq!(out.code, 0, "vega {}: {}", line.join(" "), out.stdout);
+    let [envelope] = &recorder.seen[..] else {
+        panic!(
+            "vega {} made {} requests",
+            line.join(" "),
+            recorder.seen.len()
+        );
+    };
+    envelope.clone()
+}
+
+fn verb(line: &[&str]) -> Verb {
+    let env = Env::new(BIN).with(TOKEN_ENV, "a-token");
+    let envelope = sent_in(&env, line);
+    assert_eq!(envelope.token.as_deref(), Some("a-token"));
+    assert_eq!(envelope.request.project, None);
+    envelope.request.verb
+}
+
+#[test]
+fn every_example_of_the_help_is_a_command_line_that_makes_one_request() {
+    for command in COMMANDS {
+        for example in command.examples {
+            // The examples quote as a shell does.
+            let mut words: Vec<String> = Vec::new();
+            let mut quoted = false;
+            let mut word = String::new();
+            for c in example.strip_prefix("vega ").expect(example).chars() {
+                match c {
+                    '\\' => {}
+                    '"' => quoted = !quoted,
+                    ' ' if !quoted => words.push(std::mem::take(&mut word)),
+                    c => word.push(c),
+                }
+            }
+            words.push(word);
+            // What stands for a value in an example is no value.
+            let stands_in = |word: &String| word.contains("...") || word.starts_with('<');
+            if words.iter().any(stands_in) {
+                continue;
+            }
+            let line: Vec<&str> = words.iter().map(String::as_str).collect();
+            let env = Env::new(BIN);
+            let made = sent_in(&env, &line).request.verb;
+            let own = (command.build)(&Default::default()).map(|verb| verb.name());
+            if let Ok(own) = own {
+                assert_eq!(made.name(), own, "{example}");
+            }
+        }
+    }
+}
+
+#[test]
+fn every_verb_of_the_api_has_a_command() {
+    let b = busy();
+    let mut made = BTreeSet::from(["home"]);
+    let env = Env::new(BIN);
+    assert_eq!(sent_in(&env, &[]).request.verb, Verb::Home {});
+    let mut commands = BTreeSet::new();
+    for line in b.lines() {
+        let line: Vec<&str> = line.iter().map(String::as_str).collect();
+        made.insert(sent_in(&env, &line).request.verb.name());
+        commands.insert(command_of(&b.lines()[commands.len()]).name());
+    }
+    // The second step of the proof is the same command with its flags.
+    let login = ["login", "--challenge", "c", "--proof", "p"];
+    made.insert(sent_in(&env, &login).request.verb.name());
+    let verbs: BTreeSet<&str> = Verb::NAMES.iter().copied().collect();
+    assert_eq!(made, verbs);
+    // And the lines of the tests are one per command.
+    let all: BTreeSet<String> = COMMANDS.iter().map(|command| command.name()).collect();
+    assert_eq!(commands, all);
+    assert_eq!(b.lines().len(), COMMANDS.len());
+}
+
+#[test]
+fn a_request_carries_the_token_of_the_environment_and_names_no_actor() {
+    let none = sent_in(&Env::new(BIN), &["inbox"]);
+    assert_eq!(none.token, None);
+    let empty = sent_in(&Env::new(BIN).with(TOKEN_ENV, ""), &["inbox"]);
+    assert_eq!(empty.token, None);
+    let env = Env::new(BIN).with(TOKEN_ENV, "session-token-0007");
+    let some = sent_in(&env, &["inbox"]);
+    assert_eq!(some.token.as_deref(), Some("session-token-0007"));
+    // What goes over the wire has the token, the verb, and nothing else:
+    // no word about who is calling.
+    let line = vega_api::wire::request_line(&some);
+    let wire = r#"{"token":"session-token-0007","request":{"verb":{"type":"inbox"}}}"#;
+    assert_eq!(line, wire);
+    // Nothing else in the environment makes it into the request.
+    let env = Env::new(BIN)
+        .with("VEGA2_ACTOR", "slayer")
+        .with("VEGA_ACTOR", "slayer")
+        .with("USER", "slayer")
+        .with("VEGA2_SEAT", "uac@vega")
+        .with("VEGA2_SESSION", "s1");
+    assert_eq!(sent_in(&env, &["inbox"]), none);
+}
+
+#[test]
+fn the_project_comes_from_the_flag_or_the_environment_and_the_flag_wins() {
+    let env = Env::new(BIN).with(PROJECT_ENV, "vega");
+    let project = |env: &Env, line: &[&str]| sent_in(env, line).request.project;
+    assert_eq!(project(&Env::new(BIN), &["ready"]), None);
+    assert_eq!(project(&env, &["ready"]), Some(parsed("vega")));
+    assert_eq!(
+        project(&env, &["ready", "--project", "other"]),
+        Some(parsed("other"))
+    );
+    assert_eq!(
+        project(&env, &["--project=other", "ready"]),
+        Some(parsed("other"))
+    );
+    assert_eq!(
+        project(&Env::new(BIN), &["--project", "other"]),
+        Some(parsed("other"))
+    );
+}
+
+#[test]
+fn the_arguments_and_flags_of_a_command_become_the_fields_of_its_verb() {
+    let head = "a".repeat(40);
+    let cases: Vec<(Vec<&str>, Verb)> = vec![
+        (vec!["brief"], Verb::Brief { summon: None }),
+        (
+            vec!["brief", "41:r4-assign:sentinel@vega/vega-7"],
+            Verb::Brief {
+                summon: Some(parsed("41:r4-assign:sentinel@vega/vega-7")),
+            },
+        ),
+        (
+            vec!["renew", "--claim", "3"],
+            Verb::Renew {
+                claim: ClaimNumber(3),
+            },
+        ),
+        (
+            vec!["release", "--claim=3"],
+            Verb::Release {
+                claim: ClaimNumber(3),
+            },
+        ),
+        (
+            vec!["report", "done"],
+            Verb::Report {
+                report: Report::Done { head: None },
+            },
+        ),
+        (
+            vec!["report", "done", "--head", &head],
+            Verb::Report {
+                report: Report::Done {
+                    head: Some(parsed(&head)),
+                },
+            },
+        ),
+        (
+            vec!["report", "waiting", "--bead", "vega-12"],
+            Verb::Report {
+                report: Report::Waiting {
+                    on: WaitingOn::Bead {
+                        bead: parsed("vega-12"),
+                    },
+                },
+            },
+        ),
+        (
+            vec!["report", "waiting", "--seat", "uac@vega"],
+            Verb::Report {
+                report: Report::Waiting {
+                    on: WaitingOn::Seat {
+                        seat: parsed("uac@vega"),
+                    },
+                },
+            },
+        ),
+        (
+            vec!["report", "waiting", "--slayer"],
+            Verb::Report {
+                report: Report::Waiting {
+                    on: WaitingOn::Slayer,
+                },
+            },
+        ),
+        (
+            vec!["report", "gave-up", "--reason", "The host is gone."],
+            Verb::Report {
+                report: Report::GaveUp {
+                    reason: "The host is gone.".to_owned(),
+                },
+            },
+        ),
+        (
+            vec!["post", "uac@vega", "The model is in."],
+            Verb::Post {
+                to: parsed("uac@vega"),
+                about: None,
+                text: "The model is in.".to_owned(),
+            },
+        ),
+        (
+            vec!["post", "--about", "vega-7", "uac@vega", "In."],
+            Verb::Post {
+                to: parsed("uac@vega"),
+                about: Some(parsed("vega-7")),
+                text: "In.".to_owned(),
+            },
+        ),
+        (
+            vec!["reply", "57", "Yes."],
+            Verb::Reply {
+                mail: ChangeSeq(57),
+                text: "Yes.".to_owned(),
+            },
+        ),
+        (
+            vec!["ack", "57"],
+            Verb::Ack {
+                mail: ChangeSeq(57),
+            },
+        ),
+        (
+            vec![
+                "ask",
+                "vega-7",
+                "Keep it?",
+                "--option",
+                "keep",
+                "--option",
+                "break",
+                "--recommend",
+                "keep",
+            ],
+            Verb::Ask {
+                about: parsed("vega-7"),
+                question: "Keep it?".to_owned(),
+                options: vec!["keep".to_owned(), "break".to_owned()],
+                recommendation: Some("keep".to_owned()),
+            },
+        ),
+        (
+            vec!["notify", "vega-7", "Done."],
+            Verb::Notify {
+                bead: parsed("vega-7"),
+                kind: InboxKind::Notice,
+                text: "Done.".to_owned(),
+            },
+        ),
+        (
+            vec!["notify", "vega-7", "The plan.", "--kind", "reply"],
+            Verb::Notify {
+                bead: parsed("vega-7"),
+                kind: InboxKind::Reply,
+                text: "The plan.".to_owned(),
+            },
+        ),
+        (vec!["notify", "list"], Verb::Inbox {}),
+        (
+            vec![
+                "answer",
+                "vega-12",
+                "--option",
+                "keep",
+                "--text",
+                "As before.",
+            ],
+            Verb::Answer {
+                decision: parsed("vega-12"),
+                option: Some("keep".to_owned()),
+                text: Some("As before.".to_owned()),
+            },
+        ),
+        (
+            vec!["list"],
+            Verb::List {
+                kind: None,
+                state: None,
+                label: None,
+                parent: None,
+                assigned: None,
+                limit: Some(100),
+            },
+        ),
+        (
+            vec![
+                "list",
+                "--kind",
+                "task",
+                "--state",
+                "in_progress",
+                "--label",
+                "parser",
+                "--parent",
+                "vega-1",
+                "--assigned",
+                "sentinel@vega/vega-7",
+                "--limit",
+                "5",
+                "--fields",
+                "owner",
+            ],
+            Verb::List {
+                kind: Some(BeadKind::Task),
+                state: Some(BeadState::InProgress),
+                label: Some("parser".to_owned()),
+                parent: Some(parsed("vega-1")),
+                assigned: Some(parsed("sentinel@vega/vega-7")),
+                limit: Some(5),
+            },
+        ),
+        (vec!["ready"], Verb::Ready { limit: Some(100) }),
+        (
+            vec!["changes"],
+            Verb::Changes {
+                since: ChangeSeq(0),
+                limit: Some(100),
+            },
+        ),
+        (
+            vec!["changes", "--since", "120", "--limit", "10"],
+            Verb::Changes {
+                since: ChangeSeq(120),
+                limit: Some(10),
+            },
+        ),
+        (
+            vec![
+                "create",
+                "task",
+                "Add the model",
+                "--parent",
+                "vega-1",
+                "--description",
+                "Why.",
+                "--acceptance",
+                "Green.",
+            ],
+            Verb::Create {
+                kind: BeadKind::Task,
+                title: "Add the model".to_owned(),
+                description: "Why.".to_owned(),
+                acceptance: "Green.".to_owned(),
+                parent: Some(parsed("vega-1")),
+            },
+        ),
+        (
+            vec![
+                "update", "vega-7", "--title", "New", "--set", "a=1", "--set", "b=x=y", "--unset",
+                "c", "--unset", "d",
+            ],
+            Verb::Update {
+                bead: parsed("vega-7"),
+                title: Some("New".to_owned()),
+                description: None,
+                acceptance: None,
+                set: BTreeMap::from([
+                    ("a".to_owned(), "1".to_owned()),
+                    ("b".to_owned(), "x=y".to_owned()),
+                ]),
+                unset: vec!["c".to_owned(), "d".to_owned()],
+            },
+        ),
+        (
+            vec![
+                "comment",
+                "vega-7",
+                "--",
+                "- a text that starts with a dash",
+            ],
+            Verb::Comment {
+                bead: parsed("vega-7"),
+                text: "- a text that starts with a dash".to_owned(),
+            },
+        ),
+        (
+            vec!["dep", "add", "vega-9", "vega-7"],
+            Verb::DepAdd {
+                bead: parsed("vega-9"),
+                on: parsed("vega-7"),
+            },
+        ),
+        (
+            vec!["assign", "vega-7", "sentinel@vega/vega-7"],
+            Verb::Assign {
+                bead: parsed("vega-7"),
+                seat: parsed("sentinel@vega/vega-7"),
+            },
+        ),
+        (
+            vec!["go", "vega-1"],
+            Verb::Preview {
+                action: Action::Go,
+                bead: parsed("vega-1"),
+            },
+        ),
+        (
+            vec!["hold", "vega-1"],
+            Verb::Preview {
+                action: Action::Hold,
+                bead: parsed("vega-1"),
+            },
+        ),
+        (
+            vec!["clear", "go", "vega-1"],
+            Verb::Preview {
+                action: Action::ClearGo,
+                bead: parsed("vega-1"),
+            },
+        ),
+        (
+            vec!["clear", "hold", "vega-1"],
+            Verb::Preview {
+                action: Action::ClearHold,
+                bead: parsed("vega-1"),
+            },
+        ),
+        (
+            vec!["apply", "go:00c0ffee00c0ffee:vega-1"],
+            Verb::Apply {
+                token: "go:00c0ffee00c0ffee:vega-1".to_owned(),
+            },
+        ),
+        (vec!["login"], Verb::Challenge {}),
+        (
+            vec!["login", "--challenge", "c-1", "--proof", "signed"],
+            Verb::Login {
+                challenge: "c-1".to_owned(),
+                proof: "signed".to_owned(),
+            },
+        ),
+        (
+            vec!["rule", "explain", "120"],
+            Verb::ExplainRule {
+                change: ChangeSeq(120),
+            },
+        ),
+        (
+            vec!["project", "add", "other"],
+            Verb::ProjectAdd {
+                project: parsed("other"),
+            },
+        ),
+    ];
+    for (line, wanted) in cases {
+        assert_eq!(verb(&line), wanted, "vega {}", line.join(" "));
+    }
+}
+
+#[test]
+fn a_request_that_is_refused_ends_with_exit_code_1_and_the_code_of_the_refusal() {
+    struct Refusing;
+    impl Transport for Refusing {
+        fn call(&mut self, _: &Envelope) -> Result<Response, TransportError> {
+            let error = vega_api::ApiError::new(ErrorCode::Held, "a hold is in effect");
+            Ok(Response::Refused(error))
+        }
+    }
+    let args = ["land".to_owned(), "vega-1".to_owned()];
+    let out = vega_cli::run(&args, &Env::new(BIN), &mut Refusing);
+    assert_eq!(out.code, 1);
+    assert!(
+        out.stdout
+            .starts_with("error: a hold is in effect\ncode: held\n"),
+        "{}",
+        out.stdout
+    );
+    let _ = Request::new(Verb::Health {});
+}

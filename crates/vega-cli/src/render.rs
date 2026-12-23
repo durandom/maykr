@@ -1,0 +1,697 @@
+//! What the CLI prints for a reply: TOON, the fewest fields that let the
+//! reader decide what to do next, and the next commands that make sense.
+
+use std::fmt::Display;
+
+use vega_api::{
+    ApiError, BeadRow, BeadView, BriefView, BriefingView, ErrorCode, Home, InboxView, MailView,
+    PreviewView, Reply, RuleView, RulesView, SteeringView,
+};
+use vega_core::rule::WhyNot;
+use vega_core::{Actor, Change, InboxKind, Timestamp};
+
+use crate::args::{Command, Parsed};
+use crate::commands;
+use crate::toon::{CLIP, Cell, Toon, clip, span, time};
+
+/// How much of a text a row of a table shows before it cuts.
+const ROW_CLIP: usize = 200;
+
+/// How many comments a bead shows before it cuts.
+const COMMENTS: usize = 10;
+
+/// What the rendering of one reply knows of the call.
+#[derive(Debug, Clone, Copy)]
+pub struct Ctx<'a> {
+    pub command: &'a Command,
+    pub parsed: &'a Parsed,
+    /// The Project named with `--project`: the hints carry it on.
+    pub project: Option<&'a str>,
+}
+
+impl Ctx<'_> {
+    /// A next step: `` Run `vega <command>` <to what end> ``.
+    fn run(&self, command: &str, why: &str) -> String {
+        match self.project {
+            Some(project) => format!("Run `vega {command} --project {project}` {why}"),
+            None => format!("Run `vega {command}` {why}"),
+        }
+    }
+
+    fn full(&self) -> bool {
+        self.parsed.has("full")
+    }
+
+    fn is(&self, path: &[&str]) -> bool {
+        self.command.path == path
+    }
+}
+
+fn at(when: Timestamp) -> String {
+    time(when.unix_millis())
+}
+
+/// The members of a list in one cell.
+fn joined<T: Display>(items: &[T]) -> Cell {
+    let items: Vec<String> = items.iter().map(ToString::to_string).collect();
+    Cell::text(items.join("|"))
+}
+
+/// The JSON form of a tagged value as words: its type, then `key=value`
+/// for what it carries.
+fn words(value: serde_json::Result<serde_json::Value>) -> String {
+    use serde_json::Value;
+    let Ok(Value::Object(fields)) = value else {
+        return String::new();
+    };
+    let mut words = Vec::new();
+    if let Some(Value::String(kind)) = fields.get("type") {
+        words.push(kind.clone());
+    }
+    for (key, value) in &fields {
+        let text = match value {
+            _ if key == "type" => continue,
+            Value::Null => continue,
+            Value::String(text) => text.clone(),
+            other => other.to_string(),
+        };
+        let (text, _) = clip(&text, 60, false);
+        words.push(format!("{key}={text}"));
+    }
+    words.join(" ")
+}
+
+fn change_row(change: &Change) -> Vec<Cell> {
+    vec![
+        Cell::bare(change.seq),
+        Cell::text(&change.bead),
+        Cell::text(&change.actor),
+        Cell::text(at(change.at)),
+        Cell::text(words(serde_json::to_value(&change.what))),
+    ]
+}
+
+/// The text of a reply and the next steps.
+pub fn reply(reply: &Reply, ctx: &Ctx) -> String {
+    let mut out = Toon::new();
+    let mut hints = Vec::new();
+    match reply {
+        Reply::Health { version } => {
+            out.plain(0, "daemon", "ok").text(0, "version", version);
+        }
+        Reply::Challenge { challenge, until } => {
+            out.text(0, "challenge", challenge);
+            out.text(0, "until", at(*until));
+            let login = "login --challenge <challenge> --proof <signature>";
+            hints.push(ctx.run(login, "with the signature of the challenge by your key"));
+        }
+        Reply::Session { token, until } => {
+            out.text(0, "token", token).text(0, "until", at(*until));
+            hints.push(
+                "Keep the token in the environment of this shell only: `export VEGA2_TOKEN=<token>`"
+                    .to_owned(),
+            );
+            hints.push(ctx.run("logout", "to end the session before its time"));
+        }
+        Reply::LoggedOut => {
+            out.plain(0, "logout", "done, the token is dead");
+        }
+        Reply::Home(home) => self::home(&mut out, &mut hints, home, ctx),
+        Reply::Brief(brief) => self::brief(&mut out, &mut hints, brief, ctx),
+        Reply::Reported { seat, recorded_on } => {
+            out.plain(0, "report", "recorded").text(0, "seat", seat);
+            out.maybe(0, "recorded_on", recorded_on.as_ref());
+            out.plain(0, "session", "ended, its token is dead");
+        }
+        Reply::Work { allowed, why } => {
+            out.plain(0, "work", if *allowed { "allowed" } else { "stopped" });
+            if let Some(why) = why {
+                out.plain(0, "code", why.code).text(0, "why", &why.message);
+                hints.push("Stop working now and end the turn; work goes on when the daemon wakes the seat".to_owned());
+            }
+        }
+        Reply::Renewed {
+            bead,
+            claim,
+            lease_until,
+        } => {
+            out.text(0, "renewed", bead).plain(0, "claim", claim);
+            out.text(0, "lease_until", at(*lease_until));
+        }
+        Reply::Released { bead } => {
+            out.text(0, "released", bead);
+        }
+        Reply::Posted { mail } => {
+            out.plain(0, "posted", mail);
+        }
+        Reply::Mail { mail } => self::mail(&mut out, &mut hints, 0, mail, ctx),
+        Reply::Acked { mail } => {
+            out.plain(0, "acked", mail);
+        }
+        Reply::Asked { decision } => {
+            out.text(0, "asked", decision);
+            let wait = format!("report waiting --bead {decision}");
+            hints.push(ctx.run(&wait, "to end the session until the Slayer answers"));
+        }
+        Reply::Notified { bead } => {
+            out.text(0, "notified", bead);
+        }
+        Reply::Inbox { items } => inbox(&mut out, &mut hints, items, ctx),
+        Reply::Answered { decision } => {
+            out.text(0, "answered", decision);
+        }
+        Reply::Dismissed { bead } => {
+            out.text(0, "dismissed", bead);
+        }
+        Reply::Bead(bead) => self::bead(&mut out, &mut hints, bead, ctx),
+        Reply::Beads { total, beads } => self::beads(&mut out, &mut hints, *total, beads, ctx),
+        Reply::Changes { total, changes } => {
+            if changes.is_empty() {
+                let since = ctx.parsed.opt("since").unwrap_or("0");
+                out.plain(0, "changes", format!("0 changes after {since}"));
+            } else {
+                out.plain(0, "count", format!("{} of {total} total", changes.len()));
+                let rows: Vec<Vec<Cell>> = changes.iter().map(change_row).collect();
+                out.table(0, "changes", &["seq", "bead", "actor", "at", "what"], &rows);
+                if let Some(last) = changes.last().filter(|_| changes.len() < *total as usize) {
+                    let next = format!("changes --since {}", last.seq);
+                    hints.push(ctx.run(&next, "for the next ones"));
+                }
+                hints.push(ctx.run("rule explain <seq>", "to see what the rules make of one"));
+            }
+        }
+        Reply::Briefing(card) => briefing(&mut out, &mut hints, card, ctx),
+        Reply::Created { bead } => {
+            out.text(0, "created", bead);
+            hints.push(ctx.run(&format!("show {bead}"), "to see it"));
+        }
+        Reply::Written { bead, changed } => {
+            out.text(0, "bead", bead);
+            if *changed {
+                out.plain(0, "changed", "true");
+            } else {
+                out.plain(0, "changed", "false (no-op: it was so already)");
+            }
+        }
+        Reply::Landing { bead, head } => {
+            out.text(0, "landing", "asked for").text(0, "bead", bead);
+            out.text(0, "head", head);
+            hints.push(ctx.run(&format!("show {bead}"), "to see whether it landed"));
+        }
+        Reply::Preview(preview) => self::preview(&mut out, &mut hints, preview, ctx),
+        Reply::Applied { action, bead } => {
+            out.plain(0, "applied", action).text(0, "bead", bead);
+            let explain = format!("steering explain {bead}");
+            hints.push(ctx.run(&explain, "to see what is in effect now"));
+        }
+        Reply::Steering(why) => steering(&mut out, 0, why),
+        Reply::Rules(rules) => self::rules(&mut out, &mut hints, rules, ctx),
+        Reply::ProjectAdded {
+            project,
+            created,
+            tracker,
+        } => {
+            out.text(0, "project", project);
+            if *created {
+                out.plain(0, "created", "true");
+            } else {
+                out.plain(0, "created", "false (no-op: it was there already)");
+            }
+            out.text(0, "tracker", tracker);
+            let create = format!("create epic \"<title>\" --project {project}");
+            hints.push(format!("Run `vega {create}` to plan the first Mission"));
+        }
+        Reply::Projects { projects } => {
+            if projects.is_empty() {
+                out.plain(0, "projects", "0 Projects, none was added yet");
+                hints.push("Run `vega project add <key>` to add one".to_owned());
+            } else {
+                out.list(0, "projects", projects);
+            }
+        }
+    }
+    out.help(&hints);
+    out.finish()
+}
+
+fn home(out: &mut Toon, hints: &mut Vec<String>, home: &Home, ctx: &Ctx) {
+    out.text(0, "you", &home.actor);
+    out.maybe(0, "summon", home.summon.as_ref());
+    out.maybe(0, "session_until", home.until.map(at));
+    if home.projects.is_empty() {
+        out.plain(0, "projects", "0 Projects, none was added yet");
+    } else {
+        out.list(0, "projects", &home.projects);
+    }
+    match &home.actor {
+        Actor::Seat { .. } => {
+            let mail = home.mail.unwrap_or(0);
+            out.plain(0, "mail", format!("{mail} not handled"));
+            hints.push(ctx.run("brief", "to fetch what the seat was woken for"));
+            if mail > 0 {
+                hints.push(ctx.run("inbox", "to read the mail"));
+            }
+            hints.push(ctx.run(
+                "report done",
+                "when the work is done (see `vega report --help`)",
+            ));
+        }
+        _ => {
+            let waiting = home.inbox.unwrap_or(0);
+            out.plain(0, "inbox", format!("{waiting} waiting"));
+            if home.projects.is_empty() {
+                hints.push("Run `vega project add <key>` to add a Project".to_owned());
+            } else {
+                if waiting > 0 {
+                    hints.push(ctx.run("inbox", "to see what waits for you"));
+                }
+                hints.push(ctx.run("ready", "to see the work that could start"));
+                hints.push(ctx.run("go <bead>", "to preview a go"));
+            }
+        }
+    }
+    hints.push("Run `vega --help` for every command".to_owned());
+}
+
+fn mail_rows(mail: &[MailView], full: bool) -> (Vec<Vec<Cell>>, bool) {
+    let mut cut = false;
+    let rows = mail.iter().map(|mail| {
+        let (text, clipped) = clip(&mail.text, ROW_CLIP, full);
+        cut |= clipped;
+        vec![
+            Cell::bare(mail.id),
+            Cell::text(&mail.about),
+            Cell::text(&mail.from),
+            Cell::text(at(mail.at)),
+            Cell::text(text),
+        ]
+    });
+    (rows.collect(), cut)
+}
+
+const MAIL_FIELDS: &[&str] = &["id", "about", "from", "at", "text"];
+
+fn mail(out: &mut Toon, hints: &mut Vec<String>, indent: usize, mail: &[MailView], ctx: &Ctx) {
+    if mail.is_empty() {
+        out.plain(indent, "mail", "0 not handled for this seat");
+        return;
+    }
+    let (rows, cut) = mail_rows(mail, ctx.full());
+    out.table(indent, "mail", MAIL_FIELDS, &rows);
+    if cut {
+        hints.push(ctx.run("inbox --full", "for the complete texts"));
+    }
+    hints.push(ctx.run("ack <id>", "when a mail is handled"));
+    hints.push(ctx.run("reply <id> \"<text>\"", "to answer its author"));
+}
+
+fn brief(out: &mut Toon, hints: &mut Vec<String>, brief: &BriefView, ctx: &Ctx) {
+    out.open(0, "brief");
+    out.text(1, "summon", &brief.summon);
+    out.text(1, "seat", &brief.seat);
+    out.text(1, "session", &brief.session);
+    out.text(1, "bead", &brief.bead);
+    out.text(1, "title", &brief.title);
+    out.text(1, "reason", &brief.reason);
+    match brief.claim {
+        Some(claim) => out.plain(1, "claim", claim),
+        None => out.plain(1, "claim", "none (this seat owns no bead)"),
+    };
+    if brief.mail.is_empty() {
+        out.plain(1, "mail", "0 not handled for this seat");
+    } else {
+        let (rows, cut) = mail_rows(&brief.mail, ctx.full());
+        out.table(1, "mail", MAIL_FIELDS, &rows);
+        if cut {
+            hints.push(ctx.run("brief --full", "for the complete texts"));
+        }
+        hints.push(ctx.run("ack <id>", "when a mail is handled"));
+    }
+    hints.push(ctx.run(&format!("show {}", brief.bead), "for the bead"));
+    hints.push(ctx.run(
+        "report done|waiting|gave-up",
+        "to end the session; without a report it counts as crashed",
+    ));
+}
+
+fn inbox(out: &mut Toon, hints: &mut Vec<String>, items: &[InboxView], ctx: &Ctx) {
+    let notes_only = ctx.is(&["notify", "list"]);
+    let items: Vec<&InboxView> = items
+        .iter()
+        .filter(|item| !notes_only || item.kind != InboxKind::Decision)
+        .collect();
+    if items.is_empty() {
+        if notes_only {
+            out.plain(0, "notes", "0 replies and notices wait for the Slayer");
+        } else {
+            out.plain(0, "inbox", "0 items wait for the Slayer");
+        }
+        return;
+    }
+    let mut cut = false;
+    let mut decisions = false;
+    let rows: Vec<Vec<Cell>> = items
+        .iter()
+        .map(|item| {
+            let (text, clipped) = clip(&item.text, ROW_CLIP, ctx.full());
+            cut |= clipped;
+            decisions |= item.kind == InboxKind::Decision;
+            let mut row = vec![
+                Cell::text(&item.project),
+                Cell::text(&item.bead),
+                Cell::text(item.kind),
+                Cell::text(text),
+            ];
+            if !notes_only {
+                row.push(joined(&item.options));
+                row.push(Cell::maybe(item.recommendation.as_ref()));
+            }
+            row
+        })
+        .collect();
+    if notes_only {
+        out.table(0, "notes", &["project", "bead", "kind", "text"], &rows);
+    } else {
+        let fields = ["project", "bead", "kind", "text", "options", "recommended"];
+        out.table(0, "inbox", &fields, &rows);
+    }
+    if cut {
+        let again = format!("{} --full", ctx.command.name());
+        hints.push(ctx.run(&again, "for the complete texts"));
+    }
+    if decisions {
+        let answer = "answer <bead> --option <option> --project <project>";
+        hints.push(format!("Run `vega {answer}` to decide"));
+    }
+    if items.iter().any(|item| item.kind != InboxKind::Decision) {
+        let dismiss = "dismiss <bead> --project <project>";
+        hints.push(format!(
+            "Run `vega {dismiss}` when a reply or notice is read"
+        ));
+    }
+}
+
+fn steering(out: &mut Toon, indent: usize, why: &SteeringView) {
+    if indent == 0 {
+        out.text(0, "bead", &why.bead).plain(0, "state", why.state);
+    }
+    out.plain(indent, "would_run", why.would_run);
+    out.text(indent, "go", &why.go);
+    match &why.hold {
+        Some(from) => out.text(indent, "hold", format!("hold from {from}")),
+        None => out.plain(indent, "hold", "no hold"),
+    };
+    if !why.blocked_by.is_empty() {
+        out.list(indent, "waits_for", &why.blocked_by);
+    }
+    if indent == 0 {
+        match &why.owner {
+            Some(owner) => out.text(0, "owner", owner),
+            None => out.plain(0, "owner", "none"),
+        };
+    }
+}
+
+fn bead(out: &mut Toon, hints: &mut Vec<String>, bead: &BeadView, ctx: &Ctx) {
+    let full = ctx.full();
+    let mut cut = false;
+    let mut long = |out: &mut Toon, key: &str, text: &str| {
+        if !text.is_empty() {
+            let (text, clipped) = clip(text, CLIP, full);
+            cut |= clipped;
+            out.text(1, key, text);
+        }
+    };
+    out.open(0, "bead");
+    out.text(1, "id", &bead.id).plain(1, "kind", bead.kind);
+    out.plain(1, "state", bead.state)
+        .text(1, "title", &bead.title);
+    out.maybe(1, "parent", bead.parent.as_ref());
+    if bead.children > 0 {
+        let below = format!("{} below, {} not closed", bead.children, bead.children_open);
+        out.plain(1, "children", below);
+    }
+    if !bead.labels.is_empty() {
+        out.list(1, "labels", &bead.labels);
+    }
+    if !bead.dependencies.is_empty() {
+        out.list(1, "dependencies", &bead.dependencies);
+    }
+    out.maybe(1, "assigned", bead.assigned.as_ref());
+    if let Some(owner) = &bead.owner {
+        out.text(1, "owner", &owner.seat)
+            .plain(1, "claim", owner.claim);
+        out.text(1, "lease_until", at(owner.lease_until));
+    }
+    steering(out, 1, &bead.steering);
+    long(out, "description", &bead.description);
+    long(out, "acceptance", &bead.acceptance);
+    if !bead.metadata.is_empty() {
+        out.open(1, "metadata");
+        for (key, value) in &bead.metadata {
+            let (value, clipped) = clip(value, CLIP, full);
+            cut |= clipped;
+            out.text(2, key, value);
+        }
+    }
+    let total = bead.comments.len();
+    let shown = if full { total } else { total.min(COMMENTS) };
+    if total > 0 {
+        let rows: Vec<Vec<Cell>> = bead.comments[total - shown..]
+            .iter()
+            .map(|comment| {
+                let (text, clipped) = clip(&comment.text, CLIP, full);
+                cut |= clipped;
+                vec![
+                    Cell::bare(comment.seq),
+                    Cell::text(&comment.author),
+                    Cell::text(at(comment.at)),
+                    Cell::maybe(comment.to.as_ref()),
+                    Cell::text(text),
+                ]
+            })
+            .collect();
+        if shown < total {
+            out.plain(1, "comments_shown", format!("the last {shown} of {total}"));
+        }
+        out.table(1, "comments", &["seq", "author", "at", "to", "text"], &rows);
+    }
+    if cut || shown < total {
+        let again = format!("show {} --full", bead.id);
+        hints.push(ctx.run(&again, "for the complete texts and every comment"));
+    }
+}
+
+fn beads(out: &mut Toon, hints: &mut Vec<String>, total: u32, beads: &[BeadRow], ctx: &Ctx) {
+    let ready = ctx.is(&["ready"]);
+    if total == 0 {
+        if ready {
+            out.plain(0, "beads", "0 beads are ready to be worked on");
+            hints.push(ctx.run("list --state open", "to see what is open and why it waits"));
+        } else {
+            out.plain(0, "beads", "0 beads match");
+        }
+        return;
+    }
+    let more = commands::fields(ctx.parsed).unwrap_or_default();
+    let mut fields = vec!["id", "kind", "state", "title"];
+    fields.extend(&more);
+    let rows: Vec<Vec<Cell>> = beads
+        .iter()
+        .map(|bead| {
+            let mut row = vec![
+                Cell::text(&bead.id),
+                Cell::text(bead.kind),
+                Cell::text(bead.state),
+                Cell::text(&bead.title),
+            ];
+            for field in &more {
+                row.push(match *field {
+                    "parent" => Cell::maybe(bead.parent.as_ref()),
+                    "labels" => joined(&bead.labels),
+                    "dependencies" => joined(&bead.dependencies),
+                    "assigned" => Cell::maybe(bead.assigned.as_ref()),
+                    _ => Cell::maybe(bead.owner.as_ref()),
+                });
+            }
+            row
+        })
+        .collect();
+    out.plain(0, "count", format!("{} of {total} total", beads.len()));
+    out.table(0, "beads", &fields, &rows);
+    if beads.len() < total as usize {
+        let all = format!("{} --limit {total}", ctx.command.name());
+        hints.push(ctx.run(&all, &format!("for all {total}")));
+    }
+    hints.push(ctx.run("show <id>", "for one bead"));
+    if ready {
+        hints.push(ctx.run(
+            "steering explain <id>",
+            "to see why a bead does or does not run",
+        ));
+    }
+}
+
+fn briefing(out: &mut Toon, hints: &mut Vec<String>, card: &BriefingView, ctx: &Ctx) {
+    let Some(text) = &card.text else {
+        let none = format!("no status card is written for {}", card.project);
+        out.plain(0, "briefing", none);
+        if let Some(tracker) = &card.tracker {
+            let write = format!("update {tracker} --set briefing=\"<text>\"");
+            hints.push(ctx.run(&write, "to write it"));
+        }
+        return;
+    };
+    out.open(0, "briefing");
+    out.text(1, "project", &card.project);
+    out.maybe(1, "updated", card.updated.map(at));
+    out.maybe(1, "age", card.age_ms.map(span));
+    let (text, cut) = clip(text, CLIP * 3, ctx.full());
+    out.text(1, "text", text);
+    if cut {
+        hints.push(ctx.run("briefing --full", "for the complete card"));
+    }
+}
+
+fn preview(out: &mut Toon, hints: &mut Vec<String>, preview: &PreviewView, ctx: &Ctx) {
+    out.open(0, "preview");
+    out.plain(1, "action", preview.action);
+    out.text(1, "bead", &preview.bead);
+    if preview.narrow {
+        out.plain(1, "narrow", "true (this bead alone, not what lies below)");
+    }
+    let total = preview.affected.len();
+    out.plain(
+        1,
+        "changes",
+        format!("{} of {total} beads", preview.changed),
+    );
+    out.text(1, "token", &preview.token);
+    let rows: Vec<Vec<Cell>> = preview
+        .affected
+        .iter()
+        .map(|row| {
+            let hold = row.after.hold.as_ref();
+            vec![
+                Cell::text(&row.bead),
+                Cell::text(&row.title),
+                Cell::maybe(row.owner.as_ref()),
+                Cell::text(&row.after.go),
+                Cell::maybe(hold.map(|from| format!("hold from {from}"))),
+                Cell::bare(row.changes),
+            ]
+        })
+        .collect();
+    let fields = [
+        "bead",
+        "title",
+        "owner",
+        "go_after",
+        "hold_after",
+        "changes",
+    ];
+    out.table(0, "affected", &fields, &rows);
+    out.plain(0, "written", "nothing yet");
+    let apply = format!("apply {}", preview.token);
+    hints.push(ctx.run(
+        &apply,
+        "to do it; it is refused when the beads changed since",
+    ));
+}
+
+fn rules(out: &mut Toon, hints: &mut Vec<String>, rules: &RulesView, ctx: &Ctx) {
+    out.open(0, "change");
+    out.plain(1, "seq", rules.change.seq);
+    out.text(1, "bead", &rules.change.bead);
+    out.text(1, "actor", &rules.change.actor);
+    out.text(1, "at", at(rules.change.at));
+    out.text(1, "what", words(serde_json::to_value(&rules.change.what)));
+    out.open(0, "bead_now");
+    out.plain(1, "go", rules.go).plain(1, "hold", rules.hold);
+    out.plain(1, "ready", rules.ready);
+    if !rules.core.is_empty() {
+        let core = rules.core.iter();
+        let core: Vec<String> = core.map(|core| words(serde_json::to_value(core))).collect();
+        out.list(0, "core", &core);
+    }
+    let fired = format!("{} of {} rules", rules.fired, rules.rules.len());
+    out.plain(0, "fired", fired);
+    // A rule for another kind of change says nothing about this one.
+    let elsewhere = WhyNot::OtherChange.to_string();
+    let concerned = |rule: &&RuleView| ctx.full() || rule.why.as_deref() != Some(&elsewhere);
+    let shown: Vec<&RuleView> = rules.rules.iter().filter(concerned).collect();
+    let rows: Vec<Vec<Cell>> = shown
+        .iter()
+        .map(|rule| {
+            let reaction = rule.reaction.as_ref();
+            let reaction = reaction.map(|reaction| words(serde_json::to_value(reaction)));
+            vec![
+                Cell::text(&rule.rule),
+                Cell::text(&rule.outcome),
+                Cell::maybe(reaction),
+                Cell::maybe(rule.why.as_ref()),
+            ]
+        })
+        .collect();
+    if shown.is_empty() {
+        out.plain(0, "rules", "0 rules react to a change of this kind");
+    } else {
+        out.table(0, "rules", &["rule", "outcome", "reaction", "why"], &rows);
+    }
+    let left_out = rules.rules.len() - shown.len();
+    if left_out > 0 {
+        let all = format!("rule explain {} --full", rules.change.seq);
+        let why = format!("for the {left_out} rules that react to another kind of change");
+        hints.push(ctx.run(&all, &why));
+    }
+}
+
+/// What to do about a refusal.
+pub fn advice(error: &ApiError, ctx: Option<&Ctx>) -> Vec<String> {
+    let run = |command: &str, why: &str| match ctx {
+        Some(ctx) => ctx.run(command, why),
+        None => format!("Run `vega {command}` {why}"),
+    };
+    match error.code {
+        ErrorCode::NoToken => vec![
+            "A session finds its token in VEGA2_TOKEN, set by the daemon at its start".to_owned(),
+            run("login", "to prove to be the Slayer"),
+        ],
+        ErrorCode::UnknownToken | ErrorCode::DeadToken => vec![
+            "A session whose token is dead has ended: stop working".to_owned(),
+            run("login", "for a new Slayer session"),
+        ],
+        ErrorCode::NotSlayer => {
+            vec!["Only the Slayer does this: ask with `vega ask <bead> \"<question>\"`".to_owned()]
+        }
+        ErrorCode::NotASeat => vec!["Only a session in its seat does this".to_owned()],
+        ErrorCode::BadProof => vec![run("login", "for a new challenge, and sign that one")],
+        ErrorCode::ProjectRequired => {
+            vec!["Name the Project: add `--project <key>` or set VEGA2_PROJECT".to_owned()]
+        }
+        ErrorCode::NoProject => vec![run("project list", "to see the Projects")],
+        ErrorCode::NotFound => vec![run("list", "to see the beads there are")],
+        ErrorCode::Reserved => vec![
+            "Steering goes through `vega go|hold|clear go|clear hold <bead>` and `vega apply`"
+                .to_owned(),
+            "An answer goes through `vega answer`, the Inbox through `vega notify` and `vega dismiss`"
+                .to_owned(),
+        ],
+        ErrorCode::Stale => {
+            vec!["Preview again (`vega go|hold|clear go|clear hold <bead>`) and apply the new token".to_owned()]
+        }
+        ErrorCode::Held => vec![run("steering explain <bead>", "to see where the hold comes from")],
+        ErrorCode::NoSession => vec![run("brief", "first: the brief is the receipt of the summon")],
+        ErrorCode::OpenChildren => vec![run("list --parent <bead> --state open", "to see what is open below")],
+        ErrorCode::NoGreenVerdict => vec![run("show <bead>", "to see what the gate said")],
+        ErrorCode::NoMail => vec![run("inbox", "to see the mail of the seat")],
+        ErrorCode::NoOption | ErrorCode::NotADecision | ErrorCode::Answered => {
+            vec![run("inbox", "to see the decisions and their options")]
+        }
+        ErrorCode::NoChange => vec![run("changes", "to see the changes and their numbers")],
+        ErrorCode::Unavailable => {
+            vec!["Nothing is known and nothing was assumed: try again in a moment".to_owned()]
+        }
+        _ => Vec::new(),
+    }
+}

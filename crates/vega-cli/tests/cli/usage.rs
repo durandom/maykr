@@ -1,0 +1,281 @@
+//! The command line: what is wrong with it is said before the daemon is
+//! asked anything, with exit code 2 and what to write instead.
+
+use serde_json::Value;
+use vega_api::{Envelope, Response, Transport, TransportError};
+use vega_cli::commands::COMMANDS;
+use vega_cli::{Env, Output, TOKEN_ENV, USAGE, VERSION};
+
+/// A daemon that must not be asked.
+struct Never;
+
+impl Transport for Never {
+    fn call(&mut self, envelope: &Envelope) -> Result<Response, TransportError> {
+        panic!("the daemon was asked: {envelope:?}");
+    }
+}
+
+/// One run that asks the daemon nothing.
+fn vega(args: &[&str]) -> Output {
+    let args: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
+    let env = Env::new(super::BIN).with(TOKEN_ENV, "a-token");
+    vega_cli::run(&args, &env, &mut Never)
+}
+
+/// One run that must end as a usage error; gives what it printed.
+fn wrong(args: &[&str]) -> String {
+    let out = vega(args);
+    assert_eq!(out.code, USAGE, "vega {}: {}", args.join(" "), out.stdout);
+    assert!(out.stdout.starts_with("error: "), "{}", out.stdout);
+    assert!(out.stdout.contains("\ncode: usage\n"), "{}", out.stdout);
+    assert!(
+        out.stdout.contains("\nhelp["),
+        "no next step: {}",
+        out.stdout
+    );
+    assert_eq!(out.stderr, "");
+    out.stdout
+}
+
+#[test]
+fn the_version_is_the_bare_version_under_three_names() {
+    for flag in ["-v", "-V", "--version"] {
+        let out = vega(&[flag]);
+        assert_eq!(
+            (out.code, out.stdout.as_str()),
+            (0, format!("{VERSION}\n").as_str())
+        );
+    }
+}
+
+#[test]
+fn help_lists_every_command_and_asks_nobody() {
+    for flag in ["--help", "-h"] {
+        let out = vega(&[flag]);
+        assert_eq!(out.code, 0);
+        assert!(
+            out.stdout.starts_with("usage: vega <command>"),
+            "{}",
+            out.stdout
+        );
+        let head = format!("commands[{}]{{command,for,does}}:", COMMANDS.len());
+        assert!(out.stdout.contains(&head), "{}", out.stdout);
+        for command in COMMANDS {
+            let row = format!("\n  {},{},", command.name(), command.who.as_str());
+            assert!(out.stdout.contains(&row), "{row}");
+        }
+    }
+}
+
+#[test]
+fn every_command_has_a_help_of_its_own_with_usage_flags_and_examples() {
+    for command in COMMANDS {
+        let mut line: Vec<&str> = command.path.to_vec();
+        line.push("--help");
+        let out = vega(&line);
+        assert_eq!(out.code, 0, "{}", command.name());
+        let usage = format!("usage: vega {}", command.name());
+        assert!(out.stdout.starts_with(&usage), "{}", out.stdout);
+        assert!(out.stdout.contains("\ndoes: "), "{}", out.stdout);
+        for flag in command.flags {
+            assert!(
+                out.stdout.contains(&format!("--{}", flag.name)),
+                "{}",
+                out.stdout
+            );
+            assert!(!flag.does.is_empty());
+        }
+        assert!(
+            !command.examples.is_empty(),
+            "{} has no example",
+            command.name()
+        );
+        for example in command.examples {
+            assert!(out.stdout.contains(example), "{}", out.stdout);
+            assert!(
+                example.starts_with(&format!("vega {}", command.name())),
+                "{example}"
+            );
+        }
+        // The help of one command is about that command alone.
+        assert!(out.stdout.lines().count() < 20, "{}", out.stdout);
+        // `-h` is the same, and so is the flag in front of the arguments.
+        let mut short: Vec<&str> = command.path.to_vec();
+        short.push("-h");
+        assert_eq!(vega(&short).stdout, out.stdout);
+    }
+}
+
+#[test]
+fn the_first_word_of_two_gives_the_help_of_its_commands() {
+    let out = vega(&["dep", "--help"]);
+    assert_eq!(out.code, 0);
+    assert!(
+        out.stdout.contains("vega dep add <bead> <on>"),
+        "{}",
+        out.stdout
+    );
+    assert!(
+        out.stdout.contains("vega dep remove <bead> <on>"),
+        "{}",
+        out.stdout
+    );
+    // Without the second word it is a usage error that names the words.
+    let said = wrong(&["dep"]);
+    assert!(
+        said.contains("`vega dep` needs one of: add, remove"),
+        "{said}"
+    );
+    let said = wrong(&["label", "rename", "a", "b"]);
+    assert!(
+        said.contains("unknown command \\\"label rename\\\""),
+        "{said}"
+    );
+    assert!(said.contains("vega label add <bead> <label>"), "{said}");
+}
+
+#[test]
+fn an_unknown_command_is_refused() {
+    let said = wrong(&["frobnicate"]);
+    assert!(said.contains("unknown command"), "{said}");
+    assert!(
+        said.contains("Run `vega --help` for the commands"),
+        "{said}"
+    );
+}
+
+#[test]
+fn an_unknown_flag_is_refused_by_name_for_every_command_with_the_flags_it_has() {
+    for command in COMMANDS {
+        let mut line: Vec<&str> = command.path.to_vec();
+        line.push("--frobnicate");
+        let said = wrong(&line);
+        let named = format!("unknown flag --frobnicate for `{}`", command.name());
+        assert!(said.contains(&named), "{said}");
+        assert!(
+            said.contains(&format!("valid flags for `{}`: ", command.name())),
+            "{said}"
+        );
+        for flag in command.flags {
+            assert!(said.contains(&format!("--{}", flag.name)), "{said}");
+        }
+        assert!(
+            said.contains("(--json, --project, --help always allowed)"),
+            "{said}"
+        );
+    }
+    // A flag of one command is unknown to the next.
+    let said = wrong(&["ready", "--state", "open"]);
+    assert!(said.contains("unknown flag --state for `ready`"), "{said}");
+    assert!(said.contains("--limit, --fields"), "{said}");
+    // Before the command only the flags every command takes.
+    let said = wrong(&["--state", "open", "list"]);
+    assert!(said.contains("unknown flag --state"), "{said}");
+    let said = wrong(&["list", "-x"]);
+    assert!(said.contains("unknown flag -x for `list`"), "{said}");
+}
+
+#[test]
+fn an_argument_that_is_missing_or_too_many_is_named() {
+    let said = wrong(&["show"]);
+    assert!(said.contains("`vega show` needs <bead>"), "{said}");
+    assert!(said.contains("usage: vega show <bead> [--full]"), "{said}");
+    let said = wrong(&["post", "uac@vega"]);
+    assert!(said.contains("`vega post` needs <text>"), "{said}");
+    // A text of two words without quotes.
+    let said = wrong(&["comment", "vega-1", "two", "words"]);
+    assert!(said.contains("unexpected argument \\\"words\\\""), "{said}");
+    assert!(
+        said.contains("Quote a text of more than one word"),
+        "{said}"
+    );
+    let said = wrong(&["inbox", "all"]);
+    assert!(said.contains("unexpected argument"), "{said}");
+}
+
+#[test]
+fn a_flag_without_its_value_twice_or_with_a_value_it_does_not_take_is_refused() {
+    let said = wrong(&["list", "--state"]);
+    assert!(said.contains("--state needs a value: <state>"), "{said}");
+    let said = wrong(&["list", "--state", "open", "--state", "closed"]);
+    assert!(said.contains("--state is given twice"), "{said}");
+    let said = wrong(&["show", "vega-1", "--full=yes"]);
+    assert!(said.contains("--full takes no value"), "{said}");
+    let said = wrong(&["--project"]);
+    assert!(said.contains("--project needs a value"), "{said}");
+}
+
+#[test]
+fn a_value_that_is_not_what_it_must_be_is_refused_before_the_daemon_is_asked() {
+    let cases: [&[&str]; 14] = [
+        &["show", "Not A Bead"],
+        &["post", "nobody", "Hello"],
+        &["ack", "seven"],
+        &["reply", "-", "Hello"],
+        &["renew", "--claim", "one"],
+        &["renew"],
+        &["list", "--state", "done"],
+        &["list", "--kind", "story"],
+        &["list", "--limit", "many"],
+        &["list", "--fields", "parent,colour"],
+        &["changes", "--since", "yesterday"],
+        &["create", "story", "A title"],
+        &["report", "done", "--head", "not-a-commit"],
+        &["rule", "explain", "r3"],
+    ];
+    for line in cases {
+        wrong(line);
+    }
+    let said = wrong(&["list", "--fields", "parent,colour"]);
+    assert!(
+        said.contains("parent, labels, dependencies, assigned, owner"),
+        "{said}"
+    );
+    let said = wrong(&["--project", "Not A Key", "list"]);
+    assert!(said.contains("vega project list"), "{said}");
+}
+
+#[test]
+fn a_command_that_needs_one_of_several_flags_says_which() {
+    let said = wrong(&["report", "waiting"]);
+    assert!(
+        said.contains("exactly one of --bead, --seat, --slayer"),
+        "{said}"
+    );
+    wrong(&["report", "waiting", "--slayer", "--bead", "vega-1"]);
+    let said = wrong(&["report", "gave-up"]);
+    assert!(said.contains("--reason is required"), "{said}");
+    wrong(&["report", "gave-up", "--reason", "  "]);
+    let said = wrong(&["update", "vega-1"]);
+    assert!(said.contains("nothing to change"), "{said}");
+    let said = wrong(&["update", "vega-1", "--set", "novalue"]);
+    assert!(said.contains("--set takes key=value"), "{said}");
+    let said = wrong(&["answer", "vega-1"]);
+    assert!(said.contains("--option, --text or both"), "{said}");
+    let said = wrong(&["login", "--challenge", "c"]);
+    assert!(said.contains("--challenge and --proof together"), "{said}");
+    let said = wrong(&["notify", "vega-1", "Decide!", "--kind", "decision"]);
+    assert!(said.contains("vega ask"), "{said}");
+    // There is one `report` per way to end; which one is never guessed.
+    let said = wrong(&["report"]);
+    assert!(
+        said.contains("needs one of: done, waiting, gave-up"),
+        "{said}"
+    );
+}
+
+#[test]
+fn with_json_a_usage_error_is_json() {
+    let out = vega(&["list", "--stat", "open", "--json"]);
+    assert_eq!(out.code, USAGE);
+    let error: Value = serde_json::from_str(&out.stdout).expect(&out.stdout);
+    assert_eq!(error["error"]["code"], "usage");
+    assert_eq!(error["error"]["message"], "unknown flag --stat for `list`");
+    assert!(
+        error["help"][0]
+            .as_str()
+            .unwrap()
+            .starts_with("valid flags for `list`")
+    );
+    assert_eq!(out.stdout.lines().count(), 1);
+}

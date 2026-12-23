@@ -1,0 +1,25 @@
+[package]
+name = "vega-cli"
+description = "The vega CLI: the default channel of every session and the first HUD of the Slayer."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+name = "vega_cli"
+
+[[bin]]
+name = "vega"
+path = "src/main.rs"
+
+[dependencies]
+# The JSON form of a reply, for --json.
+serde_json = "1"
+vega-api = { path = "../vega-api" }
+vega-core = { path = "../vega-core" }
+vega-daemon = { path = "../vega-daemon" }
+
+[dev-dependencies]
+vega-engine = { path = "../vega-engine" }
+vega-testkit = { path = "../vega-testkit" }

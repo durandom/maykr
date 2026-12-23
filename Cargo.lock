@@ -195,6 +195,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "vega-cli"
+version = "0.0.0"
+dependencies = [
+ "serde_json",
+ "vega-api",
+ "vega-core",
+ "vega-daemon",
+ "vega-engine",
+ "vega-testkit",
+]
+
+[[package]]
 name = "vega-core"
 version = "0.0.0"
 dependencies = [
