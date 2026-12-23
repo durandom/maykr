@@ -65,6 +65,20 @@ cases![
     remove_label_takes_it_off_and_records_it,
     remove_label_that_is_not_there_records_nothing,
     a_steer_label_is_stored_from_any_actor,
+    add_dependency_makes_the_bead_wait_and_records_it,
+    add_dependency_that_is_already_there_records_nothing,
+    remove_dependency_ends_the_wait_and_records_it,
+    remove_dependency_that_is_not_there_records_nothing,
+    a_dependency_needs_both_beads,
+    a_bead_cannot_depend_on_itself,
+    a_dependency_cycle_is_refused,
+    close_closes_the_bead_and_records_it,
+    close_of_a_closed_bead_records_nothing,
+    close_is_refused_while_a_child_is_not_closed,
+    reopen_opens_a_closed_bead_and_records_it,
+    reopen_of_an_open_bead_records_nothing,
+    a_closed_parent_takes_new_and_reopened_children,
+    a_closed_bead_still_takes_comments_labels_and_updates,
     changes_are_numbered_in_strictly_rising_order,
     changes_since_a_cursor_are_exactly_the_later_ones,
     a_change_carries_its_actor_and_its_time,
@@ -665,6 +679,307 @@ fn a_steer_label_is_stored_from_any_actor(store: &mut dyn BeadStore) {
             (&sentinel, &label_removed("steer:hold")),
         ]
     );
+}
+
+// dependency
+
+fn dependencies(store: &dyn BeadStore, id: &BeadId) -> Vec<BeadId> {
+    let bead = store.show(id).expect("show");
+    bead.dependencies.into_iter().collect()
+}
+
+fn add_dependency_makes_the_bead_wait_and_records_it(store: &mut dyn BeadStore) {
+    let first = task(store, "First");
+    let second = task(store, "Second");
+    let before = cursor(store);
+    let uac = agent("uac@vega");
+
+    store.add_dependency(&uac, &second, &first, t(1)).unwrap();
+
+    assert_eq!(dependencies(store, &second), std::slice::from_ref(&first));
+    // The wait has a direction: the first bead waits for nothing.
+    assert_eq!(dependencies(store, &first), []);
+    let changes = changes_after(store, before);
+    assert_eq!(changes.len(), 1, "{changes:?}");
+    assert_eq!(changes[0].bead, second);
+    assert_eq!(changes[0].actor, uac);
+    assert_eq!(changes[0].at, t(1));
+    assert_eq!(changes[0].what, ChangeKind::DependencyAdded { on: first });
+}
+
+fn add_dependency_that_is_already_there_records_nothing(store: &mut dyn BeadStore) {
+    let first = task(store, "First");
+    let second = task(store, "Second");
+    let slayer = Actor::Slayer;
+    store
+        .add_dependency(&slayer, &second, &first, t(1))
+        .unwrap();
+    let before = cursor(store);
+
+    store
+        .add_dependency(&slayer, &second, &first, t(2))
+        .unwrap();
+
+    assert_eq!(changes_after(store, before), []);
+    assert_eq!(dependencies(store, &second), [first]);
+}
+
+fn remove_dependency_ends_the_wait_and_records_it(store: &mut dyn BeadStore) {
+    let first = task(store, "First");
+    let other = task(store, "Other");
+    let second = task(store, "Second");
+    let slayer = Actor::Slayer;
+    store
+        .add_dependency(&slayer, &second, &first, t(1))
+        .unwrap();
+    store
+        .add_dependency(&slayer, &second, &other, t(1))
+        .unwrap();
+    let before = cursor(store);
+    let uac = agent("uac@vega");
+
+    store
+        .remove_dependency(&uac, &second, &first, t(2))
+        .unwrap();
+
+    assert_eq!(dependencies(store, &second), [other]);
+    let changes = changes_after(store, before);
+    assert_eq!(changes.len(), 1, "{changes:?}");
+    assert_eq!(changes[0].bead, second);
+    assert_eq!(changes[0].actor, uac);
+    assert_eq!(changes[0].at, t(2));
+    assert_eq!(changes[0].what, ChangeKind::DependencyRemoved { on: first });
+}
+
+fn remove_dependency_that_is_not_there_records_nothing(store: &mut dyn BeadStore) {
+    let first = task(store, "First");
+    let second = task(store, "Second");
+    let slayer = Actor::Slayer;
+    store
+        .add_dependency(&slayer, &second, &first, t(1))
+        .unwrap();
+    let before = cursor(store);
+
+    // The other direction was never there.
+    store
+        .remove_dependency(&slayer, &first, &second, t(2))
+        .unwrap();
+
+    assert_eq!(changes_after(store, before), []);
+    assert_eq!(dependencies(store, &second), [first]);
+}
+
+fn a_dependency_needs_both_beads(store: &mut dyn BeadStore) {
+    let id = task(store, "Task");
+    let before = cursor(store);
+    let slayer = Actor::Slayer;
+
+    assert_eq!(
+        store.add_dependency(&slayer, &id, &unknown(), t(1)),
+        Err(not_found(&unknown()))
+    );
+    assert_eq!(
+        store.add_dependency(&slayer, &unknown(), &id, t(1)),
+        Err(not_found(&unknown()))
+    );
+    assert_eq!(
+        store.remove_dependency(&slayer, &id, &unknown(), t(1)),
+        Err(not_found(&unknown()))
+    );
+    assert_eq!(
+        store.remove_dependency(&slayer, &unknown(), &id, t(1)),
+        Err(not_found(&unknown()))
+    );
+    assert_eq!(changes_after(store, before), []);
+    assert_eq!(dependencies(store, &id), []);
+}
+
+fn a_bead_cannot_depend_on_itself(store: &mut dyn BeadStore) {
+    let id = task(store, "Task");
+    let before = cursor(store);
+
+    assert_eq!(
+        store.add_dependency(&Actor::Slayer, &id, &id, t(1)),
+        Err(BeadError::DependencyCycle {
+            id: id.clone(),
+            on: id.clone()
+        })
+    );
+    assert_eq!(changes_after(store, before), []);
+    assert_eq!(dependencies(store, &id), []);
+}
+
+fn a_dependency_cycle_is_refused(store: &mut dyn BeadStore) {
+    let a = task(store, "A");
+    let b = task(store, "B");
+    let c = task(store, "C");
+    let slayer = Actor::Slayer;
+    // C waits for B, B waits for A.
+    store.add_dependency(&slayer, &b, &a, t(1)).unwrap();
+    store.add_dependency(&slayer, &c, &b, t(1)).unwrap();
+    let before = cursor(store);
+
+    let cycle = |id: &BeadId, on: &BeadId| {
+        Err(BeadError::DependencyCycle {
+            id: id.clone(),
+            on: on.clone(),
+        })
+    };
+    assert_eq!(store.add_dependency(&slayer, &a, &b, t(2)), cycle(&a, &b));
+    assert_eq!(store.add_dependency(&slayer, &a, &c, t(2)), cycle(&a, &c));
+    assert_eq!(changes_after(store, before), []);
+    assert_eq!(dependencies(store, &a), []);
+
+    // Waiting for the same bead on two paths is no cycle.
+    store.add_dependency(&slayer, &c, &a, t(3)).unwrap();
+    // Once B no longer waits for A, A may wait for B.
+    store.remove_dependency(&slayer, &b, &a, t(4)).unwrap();
+    store.add_dependency(&slayer, &a, &b, t(5)).unwrap();
+    assert_eq!(dependencies(store, &a), [b]);
+}
+
+// close, reopen
+
+fn state(store: &dyn BeadStore, id: &BeadId) -> BeadState {
+    store.show(id).expect("show").state
+}
+
+fn close_closes_the_bead_and_records_it(store: &mut dyn BeadStore) {
+    let id = task(store, "Task");
+    let other = task(store, "Other");
+    let before = cursor(store);
+
+    store.close(&Actor::Daemon, &id, t(1)).unwrap();
+
+    assert_eq!(state(store, &id), BeadState::Closed);
+    assert_eq!(state(store, &other), BeadState::Open);
+    let changes = changes_after(store, before);
+    assert_eq!(changes.len(), 1, "{changes:?}");
+    assert_eq!(changes[0].bead, id);
+    assert_eq!(changes[0].actor, Actor::Daemon);
+    assert_eq!(changes[0].at, t(1));
+    assert_eq!(changes[0].what, ChangeKind::Closed);
+}
+
+fn close_of_a_closed_bead_records_nothing(store: &mut dyn BeadStore) {
+    let id = task(store, "Task");
+    store.close(&Actor::Daemon, &id, t(1)).unwrap();
+    let before = cursor(store);
+
+    store.close(&Actor::Slayer, &id, t(2)).unwrap();
+
+    assert_eq!(changes_after(store, before), []);
+    assert_eq!(state(store, &id), BeadState::Closed);
+}
+
+fn close_is_refused_while_a_child_is_not_closed(store: &mut dyn BeadStore) {
+    let epic = add(store, BeadKind::Epic, "Epic");
+    let one = child(store, BeadKind::Task, "One", &epic);
+    let two = child(store, BeadKind::Bug, "Two", &epic);
+    let before = cursor(store);
+    let slayer = Actor::Slayer;
+
+    // The error names the children in the way, in the order they were created.
+    let open = |open: &[&BeadId]| {
+        Err(BeadError::OpenChildren {
+            id: epic.clone(),
+            open: open.iter().map(|id| (*id).clone()).collect(),
+        })
+    };
+    assert_eq!(store.close(&slayer, &epic, t(1)), open(&[&one, &two]));
+    assert_eq!(changes_after(store, before), []);
+    assert_eq!(state(store, &epic), BeadState::Open);
+
+    store.close(&slayer, &one, t(2)).unwrap();
+    assert_eq!(store.close(&slayer, &epic, t(3)), open(&[&two]));
+    assert_eq!(state(store, &epic), BeadState::Open);
+
+    store.close(&slayer, &two, t(4)).unwrap();
+    store.close(&slayer, &epic, t(5)).unwrap();
+    assert_eq!(state(store, &epic), BeadState::Closed);
+}
+
+fn reopen_opens_a_closed_bead_and_records_it(store: &mut dyn BeadStore) {
+    let id = task(store, "Task");
+    store.close(&Actor::Daemon, &id, t(1)).unwrap();
+    let before = cursor(store);
+
+    store.reopen(&Actor::Slayer, &id, t(2)).unwrap();
+
+    assert_eq!(state(store, &id), BeadState::Open);
+    let changes = changes_after(store, before);
+    assert_eq!(changes.len(), 1, "{changes:?}");
+    assert_eq!(changes[0].bead, id);
+    assert_eq!(changes[0].actor, Actor::Slayer);
+    assert_eq!(changes[0].at, t(2));
+    assert_eq!(changes[0].what, ChangeKind::Reopened);
+}
+
+fn reopen_of_an_open_bead_records_nothing(store: &mut dyn BeadStore) {
+    let id = task(store, "Task");
+    let before = cursor(store);
+
+    store.reopen(&Actor::Slayer, &id, t(1)).unwrap();
+
+    assert_eq!(changes_after(store, before), []);
+    assert_eq!(state(store, &id), BeadState::Open);
+}
+
+/// The rule about children guards the moment of closing, nothing more.
+fn a_closed_parent_takes_new_and_reopened_children(store: &mut dyn BeadStore) {
+    let epic = add(store, BeadKind::Epic, "Epic");
+    let one = child(store, BeadKind::Task, "One", &epic);
+    let below_one = child(store, BeadKind::Task, "Below one", &one);
+    let slayer = Actor::Slayer;
+    store.close(&slayer, &below_one, t(1)).unwrap();
+    store.close(&slayer, &one, t(1)).unwrap();
+    store.close(&slayer, &epic, t(1)).unwrap();
+
+    // A bug found later goes below the closed epic.
+    let late = child(store, BeadKind::Bug, "Found later", &epic);
+    assert_eq!(state(store, &late), BeadState::Open);
+    store.reopen(&slayer, &below_one, t(2)).unwrap();
+    assert_eq!(state(store, &below_one), BeadState::Open);
+    assert_eq!(state(store, &one), BeadState::Closed);
+    assert_eq!(state(store, &epic), BeadState::Closed);
+
+    // Only the beads directly below count: the epic can be reopened and
+    // closed again once its own children are closed, whatever lies deeper.
+    store.reopen(&slayer, &epic, t(3)).unwrap();
+    assert_eq!(
+        store.close(&slayer, &epic, t(4)),
+        Err(BeadError::OpenChildren {
+            id: epic.clone(),
+            open: vec![late.clone()]
+        })
+    );
+    store.close(&slayer, &late, t(5)).unwrap();
+    store.close(&slayer, &epic, t(6)).unwrap();
+    assert_eq!(state(store, &below_one), BeadState::Open);
+}
+
+fn a_closed_bead_still_takes_comments_labels_and_updates(store: &mut dyn BeadStore) {
+    let id = task(store, "Task");
+    let other = task(store, "Other");
+    store.close(&Actor::Daemon, &id, t(1)).unwrap();
+    let before = cursor(store);
+    let daemon = Actor::Daemon;
+
+    let update = BeadUpdate::new().set_metadata("landed", "abc");
+    store.update(&daemon, &id, update, t(2)).unwrap();
+    store
+        .comment(&Actor::Slayer, &id, None, "Thanks.", t(3))
+        .unwrap();
+    store.add_label(&daemon, &id, "docs", t(4)).unwrap();
+    store.add_dependency(&daemon, &id, &other, t(5)).unwrap();
+
+    assert_eq!(changes_after(store, before).len(), 4);
+    let bead = store.show(&id).unwrap();
+    assert_eq!(bead.state, BeadState::Closed);
+    assert_eq!(bead.metadata["landed"], "abc");
+    assert_eq!(bead.comments.len(), 1);
+    assert!(bead.labels.contains("docs"));
+    assert!(bead.dependencies.contains(&other));
 }
 
 // changes

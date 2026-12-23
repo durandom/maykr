@@ -29,6 +29,24 @@ impl FakeBeadStore {
             .ok_or_else(|| BeadError::NotFound { id: id.clone() })
     }
 
+    /// Whether `bead` is `other` or waits for it, directly or through others.
+    fn waits_for(&self, bead: &BeadId, other: &BeadId) -> bool {
+        let mut seen = BTreeSet::new();
+        let mut todo = vec![bead];
+        while let Some(next) = todo.pop() {
+            if next == other {
+                return true;
+            }
+            if !seen.insert(next) {
+                continue;
+            }
+            if let Ok(index) = self.index(next) {
+                todo.extend(&self.beads[index].dependencies);
+            }
+        }
+        false
+    }
+
     fn record(&mut self, id: &BeadId, actor: &Actor, at: Timestamp, what: ChangeKind) -> ChangeSeq {
         let seq = ChangeSeq(self.changes.len() as u64 + 1);
         self.changes.push(Change {
@@ -210,22 +228,48 @@ impl BeadStore for FakeBeadStore {
 
     fn add_dependency(
         &mut self,
-        _: &Actor,
-        _: &BeadId,
-        _: &BeadId,
-        _: Timestamp,
+        actor: &Actor,
+        id: &BeadId,
+        on: &BeadId,
+        at: Timestamp,
     ) -> Result<(), BeadError> {
-        not_built()
+        let index = self.index(id)?;
+        self.index(on)?;
+        if self.waits_for(on, id) {
+            return Err(BeadError::DependencyCycle {
+                id: id.clone(),
+                on: on.clone(),
+            });
+        }
+        if self.beads[index].dependencies.insert(on.clone()) {
+            self.record(
+                id,
+                actor,
+                at,
+                ChangeKind::DependencyAdded { on: on.clone() },
+            );
+        }
+        Ok(())
     }
 
     fn remove_dependency(
         &mut self,
-        _: &Actor,
-        _: &BeadId,
-        _: &BeadId,
-        _: Timestamp,
+        actor: &Actor,
+        id: &BeadId,
+        on: &BeadId,
+        at: Timestamp,
     ) -> Result<(), BeadError> {
-        not_built()
+        let index = self.index(id)?;
+        self.index(on)?;
+        if self.beads[index].dependencies.remove(on) {
+            self.record(
+                id,
+                actor,
+                at,
+                ChangeKind::DependencyRemoved { on: on.clone() },
+            );
+        }
+        Ok(())
     }
 
     fn assign(
@@ -270,12 +314,37 @@ impl BeadStore for FakeBeadStore {
         not_built()
     }
 
-    fn close(&mut self, _: &Actor, _: &BeadId, _: Timestamp) -> Result<(), BeadError> {
-        not_built()
+    fn close(&mut self, actor: &Actor, id: &BeadId, at: Timestamp) -> Result<(), BeadError> {
+        let index = self.index(id)?;
+        if self.beads[index].state == BeadState::Closed {
+            return Ok(());
+        }
+        let below = |bead: &&Bead| bead.parent.as_ref() == Some(id);
+        let open: Vec<BeadId> = self
+            .beads
+            .iter()
+            .filter(below)
+            .filter(|bead| bead.state != BeadState::Closed)
+            .map(|bead| bead.id.clone())
+            .collect();
+        if !open.is_empty() {
+            return Err(BeadError::OpenChildren {
+                id: id.clone(),
+                open,
+            });
+        }
+        self.beads[index].state = BeadState::Closed;
+        self.record(id, actor, at, ChangeKind::Closed);
+        Ok(())
     }
 
-    fn reopen(&mut self, _: &Actor, _: &BeadId, _: Timestamp) -> Result<(), BeadError> {
-        not_built()
+    fn reopen(&mut self, actor: &Actor, id: &BeadId, at: Timestamp) -> Result<(), BeadError> {
+        let index = self.index(id)?;
+        if self.beads[index].state == BeadState::Closed {
+            self.beads[index].state = BeadState::Open;
+            self.record(id, actor, at, ChangeKind::Reopened);
+        }
+        Ok(())
     }
 
     fn changes_since(&self, cursor: ChangeSeq) -> Result<Vec<Change>, BeadError> {
