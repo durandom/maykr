@@ -5,7 +5,9 @@
 //! <config>/projects/<project>/
 //!     rules.toml           the rule file; without one, the default set
 //!     limits.toml          the cap and the bounds of the daemon
-//!     roles/<role>.toml    one file per role: its Arena, its scope, whether it claims
+//!     roles/<role>.toml    one file per role: its Arena, its scope, whether it claims,
+//!                          and what a session of it is run with: the prompt, the
+//!                          harness, what the role may do
 //! ```
 //!
 //! No function here takes the path of a repository: a rule, a role or a
@@ -19,6 +21,7 @@ use std::time::Duration;
 
 use serde::Deserialize;
 use thiserror::Error;
+use vega_core::harness::{May, Mode};
 use vega_core::rule::{RuleSet, SeatScope};
 use vega_core::{ArenaName, ProjectKey, RoleName};
 use vega_engine::{Config, DEFAULT_HOLD_DEADLINE, DEFAULT_MAX_HOPS, RoleConfig};
@@ -34,11 +37,43 @@ pub const LIMITS: &str = "limits.toml";
 /// The directory with one file per role.
 pub const ROLES: &str = "roles";
 
+/// The role files vega ships: a name and the text of its file, in the
+/// order of the names. They are a start for a Project's `roles/`
+/// directory, which only the Slayer changes.
+pub const DEFAULT_ROLES: &[(&str, &str)] = &[
+    ("pm", include_str!("../roles/pm.toml")),
+    ("sentinel", include_str!("../roles/sentinel.toml")),
+    ("uac", include_str!("../roles/uac.toml")),
+];
+
 /// What the files of a Project say.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProjectFiles {
     pub rules: RuleSet,
     pub config: Config,
+    /// What a session of each role is run with. A role whose file says
+    /// neither a prompt nor a harness has none: no session can be started
+    /// for it.
+    pub setups: BTreeMap<RoleName, RoleSetup>,
+}
+
+/// What a session of a role is run with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RoleSetup {
+    /// What the role is told about itself: what it is for, how it gets
+    /// its work, how it hands it back, what it never does.
+    pub prompt: String,
+    /// The harness that runs it, by the name of its adapter.
+    pub harness: String,
+    /// The model, as the harness names it. `None`: the harness's choice.
+    pub model: Option<String>,
+    /// How a session of the role is driven unless somebody switches it.
+    pub mode: Mode,
+    /// What the role may do with the tools of its harness.
+    pub may: Vec<May>,
+    /// What the role needs of an Arena. Recorded; the Arena of a role is
+    /// still the one its file names.
+    pub needs: Vec<String>,
 }
 
 /// Why the configuration of a Project cannot be used. Nothing of a
@@ -75,6 +110,48 @@ struct Role {
     scope: SeatScope,
     #[serde(default)]
     claims: bool,
+    #[serde(default)]
+    needs: Vec<String>,
+    #[serde(default)]
+    may: Vec<May>,
+    prompt: Option<String>,
+    harness: Option<RoleHarness>,
+}
+
+/// The `[harness]` table of a role file.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RoleHarness {
+    name: String,
+    model: Option<String>,
+    mode: Option<Mode>,
+}
+
+impl Role {
+    /// What a session of the role is run with, when the file says so.
+    /// Prompt and harness come together or not at all.
+    fn setup(&mut self) -> Result<Option<RoleSetup>, &'static str> {
+        let (prompt, harness) = match (self.prompt.take(), self.harness.take()) {
+            (None, None) => return Ok(None),
+            (Some(_), None) => return Err("it has a prompt and no [harness] to run it"),
+            (None, Some(_)) => return Err("it has a [harness] and no prompt"),
+            (Some(prompt), Some(harness)) => (prompt, harness),
+        };
+        if prompt.trim().is_empty() {
+            return Err("its prompt is empty");
+        }
+        if harness.name.trim().is_empty() {
+            return Err("the name of its harness is empty");
+        }
+        Ok(Some(RoleSetup {
+            prompt,
+            harness: harness.name,
+            model: harness.model,
+            mode: harness.mode.unwrap_or(Mode::Cli),
+            may: std::mem::take(&mut self.may),
+            needs: std::mem::take(&mut self.needs),
+        }))
+    }
 }
 
 fn read(path: &Path) -> Result<Option<String>, FilesError> {
@@ -144,6 +221,7 @@ pub fn load(home: &Home, project: &ProjectKey) -> Result<ProjectFiles, FilesErro
     let limits: Limits = toml::from_str(&text).map_err(|error| invalid(&path, error))?;
 
     let mut roles = BTreeMap::new();
+    let mut setups = BTreeMap::new();
     let path = dir.join(ROLES);
     let entries = match fs::read_dir(&path) {
         Ok(entries) => entries.flatten().collect(),
@@ -168,7 +246,10 @@ pub fn load(home: &Home, project: &ProjectKey) -> Result<ProjectFiles, FilesErro
         let Some(text) = read(&path)? else {
             continue;
         };
-        let role: Role = toml::from_str(&text).map_err(|error| invalid(&path, error))?;
+        let mut role: Role = toml::from_str(&text).map_err(|error| invalid(&path, error))?;
+        if let Some(setup) = role.setup().map_err(|error| invalid(&path, error))? {
+            setups.insert(name.clone(), setup);
+        }
         roles.insert(
             name,
             RoleConfig {
@@ -192,5 +273,9 @@ pub fn load(home: &Home, project: &ProjectKey) -> Result<ProjectFiles, FilesErro
             .map_or(DEFAULT_HOLD_DEADLINE, Duration::from_secs),
     };
     config.check().map_err(|error| invalid(&dir, error))?;
-    Ok(ProjectFiles { rules, config })
+    Ok(ProjectFiles {
+        rules,
+        config,
+        setups,
+    })
 }

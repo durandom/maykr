@@ -279,3 +279,46 @@ fn with_json_a_usage_error_is_json() {
     );
     assert_eq!(out.stdout.lines().count(), 1);
 }
+
+/// The words of a command line a prompt shows between backticks.
+fn snippet_words(snippet: &str) -> Vec<&str> {
+    snippet.split_whitespace().skip(1).collect()
+}
+
+#[test]
+fn every_command_and_flag_the_shipped_role_prompts_name_is_one_the_cli_has() {
+    let mut seen = 0;
+    for (role, text) in vega_daemon::files::DEFAULT_ROLES {
+        for (at, _) in text.match_indices("`vega ") {
+            let rest = &text[at + 1..];
+            let snippet = &rest[..rest.find('`').expect("a closing backtick")];
+            let words = snippet_words(snippet);
+            // The command is the longest path the first words spell.
+            let command = COMMANDS
+                .iter()
+                .filter(|command| words.starts_with(command.path))
+                .max_by_key(|command| command.path.len());
+            let Some(command) = command else {
+                // `vega report done|waiting|gave-up` and the like: the
+                // first word must still lead somewhere.
+                let group = COMMANDS.iter().any(|command| command.path[0] == words[0]);
+                assert!(group, "{role}: `{snippet}` names no command");
+                continue;
+            };
+            for flag in words.iter().filter_map(|word| word.strip_prefix("--")) {
+                let name = flag.split('=').next().unwrap_or(flag);
+                let known = command.flags.iter().any(|flag| flag.name == name);
+                assert!(
+                    known,
+                    "{role}: `{snippet}`: {} has no --{name}",
+                    command.name()
+                );
+            }
+            seen += 1;
+        }
+    }
+    assert!(
+        seen > 20,
+        "the prompts name the commands of the CLI: {seen}"
+    );
+}

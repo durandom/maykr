@@ -1,5 +1,6 @@
 //! The IO around the API: where the daemon's home is, what a Project's
-//! configuration says, and the transport that carries a call over a socket.
+//! configuration says, the files a session is started with, and the
+//! transport that carries a call over a socket.
 //!
 //! Nothing here decides anything. The dispatcher is `vega-api`; the daemon
 //! that wires a clock, the adapters and a listener together comes with the
@@ -7,8 +8,10 @@
 
 pub mod files;
 pub mod home;
+pub mod launch;
 pub mod socket;
 
-pub use files::{FilesError, ProjectFiles};
+pub use files::{FilesError, ProjectFiles, RoleSetup};
 pub use home::{CONFIG_ENV, Home, HomeError, STATE_ENV};
+pub use launch::{Launching, Setup};
 pub use socket::{DAEMON_ENV, Endpoint, Listener, SocketTransport};
