@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use vega_core::{
     Actor, Bead, BeadError, BeadFilter, BeadId, BeadState, BeadStore, BeadUpdate, Change,
-    ChangeKind, ChangeSeq, ClaimNumber, Comment, NewBead, SeatAddress, Timestamp, field,
+    ChangeKind, ChangeSeq, ClaimNumber, Comment, NewBead, Owner, SeatAddress, Timestamp, field,
 };
 
 /// A work store in memory. It passes the contract in `bead_contract` and holds
@@ -13,6 +13,8 @@ pub struct FakeBeadStore {
     beads: Vec<Bead>,
     /// In the order they were made; a change's number is its place, from one.
     changes: Vec<Change>,
+    /// The highest claim number given out so far, per bead.
+    last_claim: BTreeMap<BeadId, u64>,
 }
 
 impl FakeBeadStore {
@@ -66,14 +68,32 @@ fn meets(bead: &Bead, filter: &BeadFilter) -> bool {
         kind,
         label,
         parent,
-        state: _,
-        assigned: _,
+        state,
+        assigned,
     } = filter;
     kind.is_none_or(|kind| bead.kind == kind)
+        && state.is_none_or(|state| bead.state == state)
+        && assigned
+            .as_ref()
+            .is_none_or(|seat| bead.assigned.as_ref() == Some(seat))
         && label.as_ref().is_none_or(|l| bead.labels.contains(l))
         && parent
             .as_ref()
             .is_none_or(|p| bead.parent.as_ref() == Some(p))
+}
+
+/// The owner of a bead, if `claim` is the number of its claim.
+fn current_owner(bead: &mut Bead, claim: ClaimNumber) -> Result<&mut Owner, BeadError> {
+    let id = &bead.id;
+    match &mut bead.owner {
+        None => Err(BeadError::NotOwned { id: id.clone() }),
+        Some(owner) if owner.claim != claim => Err(BeadError::StaleClaim {
+            id: id.clone(),
+            given: claim,
+            current: owner.claim,
+        }),
+        Some(owner) => Ok(owner),
+    }
 }
 
 fn not_built<T>() -> Result<T, BeadError> {
@@ -274,44 +294,89 @@ impl BeadStore for FakeBeadStore {
 
     fn assign(
         &mut self,
-        _: &Actor,
-        _: &BeadId,
-        _: &SeatAddress,
-        _: Timestamp,
+        actor: &Actor,
+        id: &BeadId,
+        seat: &SeatAddress,
+        at: Timestamp,
     ) -> Result<(), BeadError> {
-        not_built()
+        let index = self.index(id)?;
+        if self.beads[index].assigned.as_ref() != Some(seat) {
+            self.beads[index].assigned = Some(seat.clone());
+            self.record(id, actor, at, ChangeKind::Assigned { seat: seat.clone() });
+        }
+        Ok(())
     }
 
     fn claim(
         &mut self,
-        _: &Actor,
-        _: &BeadId,
-        _: &SeatAddress,
-        _: Timestamp,
-        _: Timestamp,
+        actor: &Actor,
+        id: &BeadId,
+        owner: &SeatAddress,
+        lease_until: Timestamp,
+        at: Timestamp,
     ) -> Result<ClaimNumber, BeadError> {
-        not_built()
+        let index = self.index(id)?;
+        let bead = &mut self.beads[index];
+        if bead.state == BeadState::Closed {
+            return Err(BeadError::Closed { id: id.clone() });
+        }
+        if let Some(held) = &bead.owner
+            && at <= held.lease_until
+        {
+            return Err(BeadError::AlreadyOwned {
+                id: id.clone(),
+                owner: held.clone(),
+            });
+        }
+        let last = self.last_claim.entry(id.clone()).or_insert(0);
+        *last += 1;
+        let claim = ClaimNumber(*last);
+        bead.owner = Some(Owner {
+            seat: owner.clone(),
+            claim,
+            lease_until,
+        });
+        bead.state = BeadState::InProgress;
+        let what = ChangeKind::Claimed {
+            owner: owner.clone(),
+            claim,
+            lease_until,
+        };
+        self.record(id, actor, at, what);
+        Ok(claim)
     }
 
     fn renew(
         &mut self,
-        _: &Actor,
-        _: &BeadId,
-        _: ClaimNumber,
-        _: Timestamp,
-        _: Timestamp,
+        actor: &Actor,
+        id: &BeadId,
+        claim: ClaimNumber,
+        lease_until: Timestamp,
+        at: Timestamp,
     ) -> Result<(), BeadError> {
-        not_built()
+        let index = self.index(id)?;
+        let owner = current_owner(&mut self.beads[index], claim)?;
+        if owner.lease_until != lease_until {
+            owner.lease_until = lease_until;
+            self.record(id, actor, at, ChangeKind::Renewed { claim, lease_until });
+        }
+        Ok(())
     }
 
     fn release(
         &mut self,
-        _: &Actor,
-        _: &BeadId,
-        _: ClaimNumber,
-        _: Timestamp,
+        actor: &Actor,
+        id: &BeadId,
+        claim: ClaimNumber,
+        at: Timestamp,
     ) -> Result<(), BeadError> {
-        not_built()
+        let index = self.index(id)?;
+        let bead = &mut self.beads[index];
+        current_owner(bead, claim)?;
+        bead.owner = None;
+        bead.state = BeadState::Open;
+        self.record(id, actor, at, ChangeKind::Released);
+        Ok(())
     }
 
     fn close(&mut self, actor: &Actor, id: &BeadId, at: Timestamp) -> Result<(), BeadError> {
@@ -332,6 +397,9 @@ impl BeadStore for FakeBeadStore {
                 id: id.clone(),
                 open,
             });
+        }
+        if self.beads[index].owner.take().is_some() {
+            self.record(id, actor, at, ChangeKind::Released);
         }
         self.beads[index].state = BeadState::Closed;
         self.record(id, actor, at, ChangeKind::Closed);

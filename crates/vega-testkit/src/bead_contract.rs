@@ -13,7 +13,7 @@
 
 use vega_core::{
     Actor, Bead, BeadError, BeadFilter, BeadId, BeadKind, BeadState, BeadStore, BeadUpdate, Change,
-    ChangeKind, ChangeSeq, Comment, NewBead, SeatAddress, Timestamp, field,
+    ChangeKind, ChangeSeq, ClaimNumber, Comment, NewBead, Owner, SeatAddress, Timestamp, field,
 };
 
 /// Lists the cases once. From the list come `CASES` and the tests that
@@ -79,6 +79,26 @@ cases![
     reopen_of_an_open_bead_records_nothing,
     a_closed_parent_takes_new_and_reopened_children,
     a_closed_bead_still_takes_comments_labels_and_updates,
+    assign_hands_the_bead_to_a_seat_and_records_it,
+    assign_to_the_same_seat_again_records_nothing,
+    assign_to_another_seat_replaces_the_first,
+    list_filters_by_assigned_seat,
+    claim_makes_the_seat_the_owner_and_records_it,
+    claim_records_the_owner_apart_from_the_actor,
+    claim_of_an_owned_bead_is_refused_and_names_the_owner,
+    claim_after_the_lease_ran_out_succeeds_and_the_old_number_is_dead,
+    claim_numbers_rise_with_every_new_owner,
+    claim_of_a_closed_bead_is_refused,
+    renew_moves_the_end_of_the_lease_and_records_it,
+    renew_to_the_same_end_records_nothing,
+    renew_with_a_number_that_is_not_current_is_refused,
+    renew_after_the_lease_ran_out_succeeds_while_nobody_else_claimed,
+    release_frees_the_bead_and_records_it,
+    release_with_an_old_number_is_refused,
+    renew_and_release_need_an_owner,
+    close_ends_the_claim,
+    an_owned_child_keeps_its_parent_from_closing,
+    list_filters_by_state,
     changes_are_numbered_in_strictly_rising_order,
     changes_since_a_cursor_are_exactly_the_later_ones,
     a_change_carries_its_actor_and_its_time,
@@ -980,6 +1000,537 @@ fn a_closed_bead_still_takes_comments_labels_and_updates(store: &mut dyn BeadSto
     assert_eq!(bead.comments.len(), 1);
     assert!(bead.labels.contains("docs"));
     assert!(bead.dependencies.contains(&other));
+}
+
+// assign
+
+fn assign_hands_the_bead_to_a_seat_and_records_it(store: &mut dyn BeadStore) {
+    let id = task(store, "Task");
+    let other = task(store, "Other");
+    let before = cursor(store);
+    let uac = agent("uac@vega");
+    let sentinel = seat("sentinel@vega/vega-12");
+
+    store.assign(&uac, &id, &sentinel, t(1)).unwrap();
+
+    let bead = store.show(&id).unwrap();
+    assert_eq!(bead.assigned, Some(sentinel.clone()));
+    // Being handed a bead is not owning it.
+    assert_eq!(bead.owner, None);
+    assert_eq!(bead.state, BeadState::Open);
+    assert_eq!(store.show(&other).unwrap().assigned, None);
+    let changes = changes_after(store, before);
+    assert_eq!(changes.len(), 1, "{changes:?}");
+    assert_eq!(changes[0].bead, id);
+    assert_eq!(changes[0].actor, uac);
+    assert_eq!(changes[0].at, t(1));
+    assert_eq!(changes[0].what, ChangeKind::Assigned { seat: sentinel });
+}
+
+fn assign_to_the_same_seat_again_records_nothing(store: &mut dyn BeadStore) {
+    let id = task(store, "Task");
+    let sentinel = seat("sentinel@vega/vega-12");
+    store
+        .assign(&agent("uac@vega"), &id, &sentinel, t(1))
+        .unwrap();
+    let before = cursor(store);
+
+    store
+        .assign(&agent("uac@vega"), &id, &sentinel, t(2))
+        .unwrap();
+    store.assign(&Actor::Slayer, &id, &sentinel, t(3)).unwrap();
+
+    assert_eq!(changes_after(store, before), []);
+    assert_eq!(store.show(&id).unwrap().assigned, Some(sentinel));
+}
+
+fn assign_to_another_seat_replaces_the_first(store: &mut dyn BeadStore) {
+    let id = task(store, "Task");
+    let first = seat("sentinel@vega/vega-12");
+    let second = seat("planner@vega");
+    store.assign(&agent("uac@vega"), &id, &first, t(1)).unwrap();
+    let before = cursor(store);
+
+    store
+        .assign(&agent("uac@vega"), &id, &second, t(2))
+        .unwrap();
+
+    assert_eq!(store.show(&id).unwrap().assigned, Some(second.clone()));
+    assert_eq!(
+        done_after(store, before),
+        [ChangeKind::Assigned { seat: second }]
+    );
+}
+
+fn list_filters_by_assigned_seat(store: &mut dyn BeadStore) {
+    let one = task(store, "One");
+    let two = task(store, "Two");
+    let three = task(store, "Three");
+    let _nobody = task(store, "Four");
+    let uac = agent("uac@vega");
+    let sentinel = seat("sentinel@vega/vega-12");
+    let planner = seat("planner@vega");
+    store.assign(&uac, &one, &sentinel, t(1)).unwrap();
+    store.assign(&uac, &two, &planner, t(1)).unwrap();
+    store.assign(&uac, &three, &sentinel, t(1)).unwrap();
+
+    let to = |seat: &SeatAddress| BeadFilter {
+        assigned: Some(seat.clone()),
+        ..BeadFilter::default()
+    };
+    assert_eq!(listed(store, to(&sentinel)), [one, three]);
+    assert_eq!(listed(store, to(&planner)), [two]);
+    // A seat address is matched whole: the role's seat on another bead is another seat.
+    assert_eq!(listed(store, to(&seat("sentinel@vega/vega-13"))), []);
+    assert_eq!(listed(store, to(&seat("sentinel@vega"))), []);
+}
+
+// claim, renew, release
+
+const SENTINEL: &str = "sentinel@vega/vega-12";
+const OTHER: &str = "sentinel@vega/vega-13";
+
+/// The lease used where its length does not matter: ten minutes from `T0`.
+const LEASE: Timestamp = t(600);
+
+/// The first moment after a time: one millisecond later.
+fn just_after(time: Timestamp) -> Timestamp {
+    Timestamp::from_unix_millis(time.unix_millis() + 1)
+}
+
+/// Claims a bead for a seat, with the seat itself as the actor.
+fn claim(
+    store: &mut dyn BeadStore,
+    id: &BeadId,
+    owner: &str,
+    lease_until: Timestamp,
+    at: Timestamp,
+) -> Result<ClaimNumber, BeadError> {
+    store.claim(&agent(owner), id, &seat(owner), lease_until, at)
+}
+
+fn owner(store: &dyn BeadStore, id: &BeadId) -> Option<Owner> {
+    store.show(id).expect("show").owner
+}
+
+fn stale(id: &BeadId, given: ClaimNumber, current: ClaimNumber) -> BeadError {
+    BeadError::StaleClaim {
+        id: id.clone(),
+        given,
+        current,
+    }
+}
+
+fn claim_makes_the_seat_the_owner_and_records_it(store: &mut dyn BeadStore) {
+    let id = task(store, "Task");
+    let other = task(store, "Other");
+    let before = cursor(store);
+
+    let number = claim(store, &id, SENTINEL, LEASE, t(1)).unwrap();
+
+    let bead = store.show(&id).unwrap();
+    let expected = Owner {
+        seat: seat(SENTINEL),
+        claim: number,
+        lease_until: LEASE,
+    };
+    assert_eq!(bead.owner, Some(expected));
+    assert_eq!(bead.state, BeadState::InProgress);
+    // Owning a bead is not being handed it.
+    assert_eq!(bead.assigned, None);
+    assert_eq!(owner(store, &other), None);
+    assert_eq!(state(store, &other), BeadState::Open);
+
+    let changes = changes_after(store, before);
+    assert_eq!(changes.len(), 1, "{changes:?}");
+    assert_eq!(changes[0].bead, id);
+    assert_eq!(changes[0].actor, agent(SENTINEL));
+    assert_eq!(changes[0].at, t(1));
+    assert_eq!(
+        changes[0].what,
+        ChangeKind::Claimed {
+            owner: seat(SENTINEL),
+            claim: number,
+            lease_until: LEASE
+        }
+    );
+}
+
+/// The store does not decide who may claim for whom.
+fn claim_records_the_owner_apart_from_the_actor(store: &mut dyn BeadStore) {
+    let id = task(store, "Task");
+    let before = cursor(store);
+
+    let number = store
+        .claim(&Actor::Daemon, &id, &seat(SENTINEL), LEASE, t(1))
+        .unwrap();
+
+    assert_eq!(owner(store, &id).unwrap().seat, seat(SENTINEL));
+    let changes = changes_after(store, before);
+    assert_eq!(changes.len(), 1, "{changes:?}");
+    assert_eq!(changes[0].actor, Actor::Daemon);
+    assert_eq!(
+        changes[0].what,
+        ChangeKind::Claimed {
+            owner: seat(SENTINEL),
+            claim: number,
+            lease_until: LEASE
+        }
+    );
+}
+
+fn claim_of_an_owned_bead_is_refused_and_names_the_owner(store: &mut dyn BeadStore) {
+    let id = task(store, "Task");
+    let number = claim(store, &id, SENTINEL, LEASE, t(1)).unwrap();
+    let held = Owner {
+        seat: seat(SENTINEL),
+        claim: number,
+        lease_until: LEASE,
+    };
+    let before = cursor(store);
+
+    let refused = Err(BeadError::AlreadyOwned {
+        id: id.clone(),
+        owner: held.clone(),
+    });
+    assert_eq!(claim(store, &id, OTHER, t(900), t(2)), refused);
+    // The lease holds up to and including its last moment.
+    assert_eq!(claim(store, &id, OTHER, t(900), LEASE), refused);
+    // The owner's own seat is refused too: it renews, it does not claim again.
+    assert_eq!(claim(store, &id, SENTINEL, t(900), t(3)), refused);
+    // So is the daemon: the store knows no actor that may take a held bead.
+    let by_daemon = store.claim(&Actor::Daemon, &id, &seat(OTHER), t(900), t(4));
+    assert_eq!(by_daemon, refused);
+
+    assert_eq!(changes_after(store, before), []);
+    assert_eq!(owner(store, &id), Some(held));
+}
+
+fn claim_after_the_lease_ran_out_succeeds_and_the_old_number_is_dead(store: &mut dyn BeadStore) {
+    let id = task(store, "Task");
+    let old = claim(store, &id, SENTINEL, LEASE, t(1)).unwrap();
+    let before = cursor(store);
+
+    let late = just_after(LEASE);
+    let new = claim(store, &id, OTHER, t(1200), late).unwrap();
+
+    assert!(new > old, "{new} must be greater than {old}");
+    let taken = Owner {
+        seat: seat(OTHER),
+        claim: new,
+        lease_until: t(1200),
+    };
+    assert_eq!(owner(store, &id), Some(taken.clone()));
+    assert_eq!(state(store, &id), BeadState::InProgress);
+    assert_eq!(
+        done_after(store, before),
+        [ChangeKind::Claimed {
+            owner: seat(OTHER),
+            claim: new,
+            lease_until: t(1200)
+        }]
+    );
+
+    // The old owner can neither renew nor release.
+    let before = cursor(store);
+    let old_owner = agent(SENTINEL);
+    assert_eq!(
+        store.renew(&old_owner, &id, old, t(1800), t(700)),
+        Err(stale(&id, old, new))
+    );
+    assert_eq!(
+        store.release(&old_owner, &id, old, t(700)),
+        Err(stale(&id, old, new))
+    );
+    assert_eq!(changes_after(store, before), []);
+    assert_eq!(owner(store, &id), Some(taken));
+}
+
+fn claim_numbers_rise_with_every_new_owner(store: &mut dyn BeadStore) {
+    let id = task(store, "Task");
+    let slayer = Actor::Slayer;
+    let mut numbers = Vec::new();
+
+    // Released, then claimed by the same seat and by another one.
+    let n = claim(store, &id, SENTINEL, t(100), t(1)).unwrap();
+    numbers.push(n);
+    store.release(&agent(SENTINEL), &id, n, t(2)).unwrap();
+    let n = claim(store, &id, SENTINEL, t(100), t(3)).unwrap();
+    numbers.push(n);
+    store.release(&agent(SENTINEL), &id, n, t(4)).unwrap();
+    numbers.push(claim(store, &id, OTHER, t(100), t(5)).unwrap());
+    // Taken over after the lease ran out.
+    numbers.push(claim(store, &id, SENTINEL, t(300), t(200)).unwrap());
+    // Closed and reopened.
+    store.close(&slayer, &id, t(210)).unwrap();
+    store.reopen(&slayer, &id, t(220)).unwrap();
+    numbers.push(claim(store, &id, OTHER, t(400), t(230)).unwrap());
+
+    for pair in numbers.windows(2) {
+        assert!(pair[0] < pair[1], "{} then {}", pair[0], pair[1]);
+    }
+}
+
+fn claim_of_a_closed_bead_is_refused(store: &mut dyn BeadStore) {
+    let id = task(store, "Task");
+    store.close(&Actor::Daemon, &id, t(1)).unwrap();
+    let before = cursor(store);
+
+    assert_eq!(
+        claim(store, &id, SENTINEL, LEASE, t(2)),
+        Err(BeadError::Closed { id: id.clone() })
+    );
+    assert_eq!(changes_after(store, before), []);
+    assert_eq!(owner(store, &id), None);
+    assert_eq!(state(store, &id), BeadState::Closed);
+}
+
+fn renew_moves_the_end_of_the_lease_and_records_it(store: &mut dyn BeadStore) {
+    let id = task(store, "Task");
+    let number = claim(store, &id, SENTINEL, LEASE, t(1)).unwrap();
+    let before = cursor(store);
+    let sentinel = agent(SENTINEL);
+
+    store
+        .renew(&sentinel, &id, number, t(1200), t(300))
+        .unwrap();
+
+    let renewed = Owner {
+        seat: seat(SENTINEL),
+        claim: number,
+        lease_until: t(1200),
+    };
+    assert_eq!(owner(store, &id), Some(renewed));
+    let changes = changes_after(store, before);
+    assert_eq!(changes.len(), 1, "{changes:?}");
+    assert_eq!(changes[0].bead, id);
+    assert_eq!(changes[0].actor, sentinel);
+    assert_eq!(changes[0].at, t(300));
+    assert_eq!(
+        changes[0].what,
+        ChangeKind::Renewed {
+            claim: number,
+            lease_until: t(1200)
+        }
+    );
+
+    // The new end counts: the old one has passed, the bead is still held.
+    let refused = claim(store, &id, OTHER, t(2000), just_after(LEASE));
+    assert!(
+        matches!(refused, Err(BeadError::AlreadyOwned { .. })),
+        "{refused:?}"
+    );
+}
+
+fn renew_to_the_same_end_records_nothing(store: &mut dyn BeadStore) {
+    let id = task(store, "Task");
+    let number = claim(store, &id, SENTINEL, LEASE, t(1)).unwrap();
+    let before = cursor(store);
+
+    store
+        .renew(&agent(SENTINEL), &id, number, LEASE, t(2))
+        .unwrap();
+
+    assert_eq!(changes_after(store, before), []);
+    assert_eq!(owner(store, &id).unwrap().lease_until, LEASE);
+}
+
+fn renew_with_a_number_that_is_not_current_is_refused(store: &mut dyn BeadStore) {
+    let id = task(store, "Task");
+    let old = claim(store, &id, SENTINEL, LEASE, t(1)).unwrap();
+    store.release(&agent(SENTINEL), &id, old, t(2)).unwrap();
+    let current = claim(store, &id, OTHER, LEASE, t(3)).unwrap();
+    let held = owner(store, &id);
+    let before = cursor(store);
+
+    let old_owner = agent(SENTINEL);
+    assert_eq!(
+        store.renew(&old_owner, &id, old, t(1200), t(4)),
+        Err(stale(&id, old, current))
+    );
+    // A number never given out is no better than an old one.
+    let never = ClaimNumber(current.0 + 1);
+    assert_eq!(
+        store.renew(&old_owner, &id, never, t(1200), t(4)),
+        Err(stale(&id, never, current))
+    );
+    // Not even the owner's seat gets by with the wrong number.
+    assert_eq!(
+        store.renew(&agent(OTHER), &id, old, t(1200), t(4)),
+        Err(stale(&id, old, current))
+    );
+
+    assert_eq!(changes_after(store, before), []);
+    assert_eq!(owner(store, &id), held);
+}
+
+/// The number is the only fence; the store does not time the owner out.
+fn renew_after_the_lease_ran_out_succeeds_while_nobody_else_claimed(store: &mut dyn BeadStore) {
+    let id = task(store, "Task");
+    let number = claim(store, &id, SENTINEL, LEASE, t(1)).unwrap();
+    let before = cursor(store);
+
+    let late = t(900);
+    store
+        .renew(&agent(SENTINEL), &id, number, t(1500), late)
+        .unwrap();
+
+    assert_eq!(owner(store, &id).unwrap().lease_until, t(1500));
+    assert_eq!(
+        done_after(store, before),
+        [ChangeKind::Renewed {
+            claim: number,
+            lease_until: t(1500)
+        }]
+    );
+}
+
+fn release_frees_the_bead_and_records_it(store: &mut dyn BeadStore) {
+    let id = task(store, "Task");
+    let number = claim(store, &id, SENTINEL, LEASE, t(1)).unwrap();
+    let before = cursor(store);
+    let sentinel = agent(SENTINEL);
+
+    store.release(&sentinel, &id, number, t(2)).unwrap();
+
+    assert_eq!(owner(store, &id), None);
+    assert_eq!(state(store, &id), BeadState::Open);
+    let changes = changes_after(store, before);
+    assert_eq!(changes.len(), 1, "{changes:?}");
+    assert_eq!(changes[0].bead, id);
+    assert_eq!(changes[0].actor, sentinel);
+    assert_eq!(changes[0].at, t(2));
+    assert_eq!(changes[0].what, ChangeKind::Released);
+
+    // Free at once: the next owner need not wait for the old lease to end.
+    let next = claim(store, &id, OTHER, LEASE, t(3)).unwrap();
+    assert!(next > number);
+    assert_eq!(owner(store, &id).unwrap().seat, seat(OTHER));
+}
+
+fn release_with_an_old_number_is_refused(store: &mut dyn BeadStore) {
+    let id = task(store, "Task");
+    let old = claim(store, &id, SENTINEL, LEASE, t(1)).unwrap();
+    store.release(&agent(SENTINEL), &id, old, t(2)).unwrap();
+    let current = claim(store, &id, OTHER, LEASE, t(3)).unwrap();
+    let held = owner(store, &id);
+    let before = cursor(store);
+
+    assert_eq!(
+        store.release(&agent(SENTINEL), &id, old, t(4)),
+        Err(stale(&id, old, current))
+    );
+
+    assert_eq!(changes_after(store, before), []);
+    assert_eq!(owner(store, &id), held);
+    assert_eq!(state(store, &id), BeadState::InProgress);
+}
+
+fn renew_and_release_need_an_owner(store: &mut dyn BeadStore) {
+    let id = task(store, "Task");
+    let sentinel = agent(SENTINEL);
+    let not_owned = Err(BeadError::NotOwned { id: id.clone() });
+
+    // Never claimed.
+    let guess = ClaimNumber(1);
+    assert_eq!(store.renew(&sentinel, &id, guess, LEASE, t(1)), not_owned);
+    assert_eq!(store.release(&sentinel, &id, guess, t(1)), not_owned);
+
+    // Claimed and given up: the number died with the release.
+    let number = claim(store, &id, SENTINEL, LEASE, t(2)).unwrap();
+    store.release(&sentinel, &id, number, t(3)).unwrap();
+    let before = cursor(store);
+    assert_eq!(store.renew(&sentinel, &id, number, LEASE, t(4)), not_owned);
+    assert_eq!(store.release(&sentinel, &id, number, t(4)), not_owned);
+
+    assert_eq!(changes_after(store, before), []);
+    assert_eq!(owner(store, &id), None);
+}
+
+fn close_ends_the_claim(store: &mut dyn BeadStore) {
+    let id = task(store, "Task");
+    let number = claim(store, &id, SENTINEL, LEASE, t(1)).unwrap();
+    let before = cursor(store);
+
+    store.close(&Actor::Daemon, &id, t(2)).unwrap();
+
+    assert_eq!(owner(store, &id), None);
+    assert_eq!(state(store, &id), BeadState::Closed);
+    let changes = changes_after(store, before);
+    let done: Vec<&ChangeKind> = changes.iter().map(|c| &c.what).collect();
+    assert_eq!(done, [&ChangeKind::Released, &ChangeKind::Closed]);
+    for change in &changes {
+        assert_eq!(change.bead, id);
+        assert_eq!(change.actor, Actor::Daemon);
+        assert_eq!(change.at, t(2));
+    }
+
+    // The old owner holds nothing, also after a reopen.
+    let sentinel = agent(SENTINEL);
+    let not_owned = Err(BeadError::NotOwned { id: id.clone() });
+    assert_eq!(store.renew(&sentinel, &id, number, t(900), t(3)), not_owned);
+    store.reopen(&Actor::Slayer, &id, t(4)).unwrap();
+    assert_eq!(owner(store, &id), None);
+    assert_eq!(state(store, &id), BeadState::Open);
+    assert_eq!(store.renew(&sentinel, &id, number, t(900), t(5)), not_owned);
+}
+
+fn an_owned_child_keeps_its_parent_from_closing(store: &mut dyn BeadStore) {
+    let epic = add(store, BeadKind::Epic, "Epic");
+    let one = child(store, BeadKind::Task, "One", &epic);
+    claim(store, &one, SENTINEL, LEASE, t(1)).unwrap();
+
+    assert_eq!(
+        store.close(&Actor::Slayer, &epic, t(2)),
+        Err(BeadError::OpenChildren {
+            id: epic.clone(),
+            open: vec![one]
+        })
+    );
+    assert_eq!(state(store, &epic), BeadState::Open);
+}
+
+fn list_filters_by_state(store: &mut dyn BeadStore) {
+    let open = task(store, "Open");
+    let owned = task(store, "Owned");
+    let closed = task(store, "Closed");
+    let back = task(store, "Released again");
+    let number = claim(store, &owned, SENTINEL, LEASE, t(1)).unwrap();
+    store.close(&Actor::Daemon, &closed, t(1)).unwrap();
+    let given_up = claim(store, &back, OTHER, LEASE, t(1)).unwrap();
+    store.release(&agent(OTHER), &back, given_up, t(2)).unwrap();
+
+    let in_state = |state| BeadFilter {
+        state: Some(state),
+        ..BeadFilter::default()
+    };
+    assert_eq!(
+        listed(store, in_state(BeadState::Open)),
+        [open.clone(), back.clone()]
+    );
+    assert_eq!(
+        listed(store, in_state(BeadState::InProgress)),
+        std::slice::from_ref(&owned)
+    );
+    assert_eq!(listed(store, in_state(BeadState::Closed)), [closed]);
+
+    // A bead is in progress exactly while it has an owner, whatever the lease says.
+    let long_after = t(100_000);
+    store
+        .comment(&Actor::Slayer, &open, None, "Later.", long_after)
+        .unwrap();
+    assert_eq!(
+        listed(store, in_state(BeadState::InProgress)),
+        std::slice::from_ref(&owned)
+    );
+    store
+        .release(&agent(SENTINEL), &owned, number, long_after)
+        .unwrap();
+    assert_eq!(listed(store, in_state(BeadState::InProgress)), []);
+    assert_eq!(
+        listed(store, in_state(BeadState::Open)),
+        [open, owned, back]
+    );
 }
 
 // changes
