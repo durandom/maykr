@@ -9,6 +9,7 @@ mod guard;
 mod hold;
 mod narrow;
 mod preview;
+mod x2;
 
 use std::str::FromStr;
 
