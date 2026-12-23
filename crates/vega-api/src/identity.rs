@@ -46,10 +46,8 @@ pub struct SessionGrant {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Grant {
     Session(SessionGrant),
-    /// The Slayer, up to and including this time.
-    Slayer {
-        until: Timestamp,
-    },
+    /// The Slayer, on the device that logged in, until they log out.
+    Slayer,
 }
 
 /// What the token store says about a token.
@@ -79,18 +77,20 @@ pub enum TokenError {
 
 /// The token store: what the daemon has issued and not taken back.
 ///
-/// It mints, it remembers and it forgets; it decides nothing. It reads no
-/// clock: the time a Slayer session ends is stored, and whoever looks it up
-/// compares. Tokens and challenges are texts nobody can guess from what
-/// they stand for; how a store makes them is its own business.
+/// It mints, it remembers and it forgets; it decides nothing, and it reads
+/// no clock. A token of the Slayer lives until it is given back: there is
+/// no time after which it ends by itself. Tokens and challenges are texts
+/// nobody can guess from what they stand for; how a store makes them is
+/// its own business.
 pub trait Tokens {
     /// Mints a token for a session of a seat, started under a summon. Every
     /// call gives a new token and a new session name.
     fn mint_session(&mut self, seat: &SeatAddress, summon: &SummonId)
     -> Result<Minted, TokenError>;
 
-    /// Mints a token that stands for the Slayer until `until`.
-    fn mint_slayer(&mut self, until: Timestamp) -> Result<String, TokenError>;
+    /// Mints a token that stands for the Slayer until it is killed: one
+    /// per login, and so one per device.
+    fn mint_slayer(&mut self) -> Result<String, TokenError>;
 
     fn lookup(&self, token: &str) -> Result<Lookup, TokenError>;
 

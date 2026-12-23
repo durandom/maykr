@@ -86,17 +86,15 @@ fn the_two_steps_of_the_login_lead_from_one_to_the_other() {
         .unwrap()
         .strip_prefix("token: ")
         .unwrap();
+    // This environment has no place to keep a login in: the token is
+    // shown, and it says so. With a place, see `login.rs`.
     assert!(
-        out.stdout.contains("\nuntil: \"2026-12-23T05:26:40Z\"\n"),
+        out.stdout.contains("The login was not kept on this device"),
         "{}",
         out.stdout
     );
-    assert!(
-        out.stdout.contains("export VEGA2_TOKEN=<token>"),
-        "{}",
-        out.stdout
-    );
-    // The token is the Slayer's session, for an hour and until it is given back.
+    assert!(!out.stdout.contains("until"), "{}", out.stdout);
+    // The token is the Slayer's login, until it is given back.
     assert!(w.toon(token, &[]).contains("\nyou: slayer\n"));
     assert_eq!(
         w.toon(token, &["logout"]),

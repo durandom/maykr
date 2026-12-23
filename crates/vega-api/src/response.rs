@@ -84,7 +84,7 @@ codes! {
     NoToken => "no_token",
     /// The daemon never issued this token.
     UnknownToken => "unknown_token",
-    /// The token was good once: its session ended, or its time is up.
+    /// The token was good once: its session ended, or it was given back.
     DeadToken => "dead_token",
     /// Only the Slayer may do this.
     NotSlayer => "not_slayer",
@@ -170,10 +170,10 @@ pub enum Reply {
         challenge: String,
         until: Timestamp,
     },
-    /// A Slayer session: the token, and when it ends.
+    /// The Slayer is logged in: the token of this login. It is good until
+    /// it is given back with `logout`.
     Session {
         token: String,
-        until: Timestamp,
     },
     LoggedOut,
     Home(Box<Home>),
@@ -298,8 +298,6 @@ pub struct Home {
     pub actor: Actor,
     /// For a session, the summon it was started under.
     pub summon: Option<SummonId>,
-    /// For the Slayer, when the session ends.
-    pub until: Option<Timestamp>,
     pub projects: Vec<ProjectKey>,
     /// For a session: how much mail of its seat is not handled.
     pub mail: Option<u32>,

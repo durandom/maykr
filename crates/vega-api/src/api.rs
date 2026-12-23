@@ -33,8 +33,6 @@ pub struct Settings {
     pub version: String,
     /// How long a challenge may wait for its signature.
     pub challenge: Duration,
-    /// How long a Slayer session lasts.
-    pub slayer_session: Duration,
 }
 
 impl Default for Settings {
@@ -42,7 +40,6 @@ impl Default for Settings {
         Self {
             version: env!("CARGO_PKG_VERSION").to_owned(),
             challenge: Duration::from_secs(120),
-            slayer_session: Duration::from_secs(3600),
         }
     }
 }
@@ -65,7 +62,7 @@ pub struct Api<P, T, V> {
 /// Who the daemon found behind a token.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Caller {
-    Slayer { token: String, until: Timestamp },
+    Slayer { token: String },
     Seat { token: String, grant: SessionGrant },
 }
 
@@ -180,13 +177,6 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
         }
     }
 
-    /// The same API, managing these tools.
-    #[must_use]
-    pub fn with_tools(mut self, tools: vega_engine::Tools) -> Self {
-        self.tools = tools;
-        self
-    }
-
     /// Answers one request. `credentials` is what the client handed in and
     /// `now` the time of the daemon's clock.
     pub fn handle(
@@ -203,7 +193,7 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
 
     /// Who is calling. No token, a token nobody issued and a dead token are
     /// nobody: never the Slayer and never a seat.
-    fn identify(&self, credentials: &Credentials, now: Timestamp) -> Result<Caller, ApiError> {
+    fn identify(&self, credentials: &Credentials) -> Result<Caller, ApiError> {
         let Some(token) = &credentials.token else {
             return refuse(ErrorCode::NoToken, "the request came without a token");
         };
@@ -217,10 +207,10 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
                 "the daemon never issued this token",
             ),
             Lookup::Dead => dead(),
-            Lookup::Live(Grant::Slayer { until }) if until < now => dead(),
-            Lookup::Live(Grant::Slayer { until }) => Ok(Caller::Slayer {
+            // The Slayer's login has no end of its own: it lasts until
+            // the token is given back.
+            Lookup::Live(Grant::Slayer) => Ok(Caller::Slayer {
                 token: token.clone(),
-                until,
             }),
             Lookup::Live(Grant::Session(grant)) => Ok(Caller::Seat {
                 token: token.clone(),
@@ -251,7 +241,7 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
             _ => {}
         }
         // Everything else: first who, then what.
-        let caller = self.identify(credentials, now)?;
+        let caller = self.identify(credentials)?;
         match (verb.who(), &caller) {
             (Who::Slayer, Caller::Seat { grant, .. }) => {
                 let message = format!(
@@ -340,9 +330,8 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
             let message = "the proof is not a signature of the challenge by an allowed signer";
             return refuse(ErrorCode::BadProof, message);
         }
-        let until = later(now, self.settings.slayer_session);
-        let token = self.tokens.mint_slayer(until)?;
-        Ok(Reply::Session { token, until })
+        let token = self.tokens.mint_slayer()?;
+        Ok(Reply::Session { token })
     }
 
     fn home(&mut self, caller: &Caller) -> Result<Reply, ApiError> {
@@ -350,7 +339,6 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
         let mut home = Home {
             actor: caller.actor(),
             summon: None,
-            until: None,
             projects: projects.clone(),
             mail: None,
             inbox: None,
@@ -362,8 +350,7 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
                 let shop = open(&self.projects, &mut self.tokens, &grant.seat.project)?;
                 home.mail = Some(count(shop.engine.inbox(&grant.seat)?.len()));
             }
-            Caller::Slayer { until, .. } => {
-                home.until = Some(*until);
+            Caller::Slayer { .. } => {
                 let mut waiting = 0;
                 for project in &projects {
                     let shop = open(&self.projects, &mut self.tokens, project)?;
@@ -1050,5 +1037,14 @@ impl<P: Projects> Sessions for EverySession<'_, P> {
             new
         });
         Ok(running)
+    }
+}
+
+impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
+    /// The same API, managing these tools.
+    #[must_use]
+    pub fn with_tools(mut self, tools: vega_engine::Tools) -> Self {
+        self.tools = tools;
+        self
     }
 }

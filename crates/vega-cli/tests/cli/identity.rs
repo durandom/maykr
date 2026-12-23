@@ -88,19 +88,23 @@ fn with_the_token_of_a_session_that_crashed_every_command_is_refused() {
 }
 
 #[test]
-fn with_a_slayer_token_given_back_or_past_its_time_every_command_is_refused() {
+fn with_a_slayer_token_that_was_given_back_every_command_is_refused() {
     let logged_out = |b: &Busy| {
         let token = b.m.w.login();
         b.m.w.ok(&token, &["logout"]);
         Some(token)
     };
     nobody_with(logged_out, "dead_token");
-    let expired = |b: &Busy| {
-        // The session of the Slayer lasts an hour.
-        b.m.w.pass(3601);
-        Some(b.m.w.slayer.clone())
-    };
-    nobody_with(expired, "dead_token");
+}
+
+#[test]
+fn a_slayer_token_has_no_time_after_which_it_ends() {
+    let b = busy();
+    // The login lasts until the logout: an hour and a year change nothing.
+    for seconds in [3601, 365 * 24 * 3600] {
+        b.m.w.pass(seconds);
+        b.m.w.slayer(&["list"]);
+    }
 }
 
 #[test]

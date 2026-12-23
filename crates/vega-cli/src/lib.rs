@@ -12,6 +12,9 @@ pub mod commands;
 pub mod render;
 pub mod toon;
 
+// The Slayer's login on this device.
+pub mod login;
+
 use std::collections::BTreeMap;
 
 use vega_api::{Envelope, Reply, Request, Response, Transport, TransportError, Verb};
@@ -25,8 +28,10 @@ use toon::{Cell, Toon};
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-/// The environment variable a client finds its token in. The daemon sets
-/// it for a session; the Slayer sets it after `vega login`.
+/// The environment variable a session finds its token in: the daemon sets
+/// it at the start of the session. Where it is set, the CLI is run by a
+/// session. The Slayer's login is not kept here but in a file of the
+/// device (`login`).
 pub const TOKEN_ENV: &str = vega_core::env::TOKEN;
 
 /// The environment variable that names the Project meant.
@@ -48,6 +53,8 @@ pub struct Env {
     /// The path of the executable, the home directory written as `~`.
     pub bin: String,
     vars: BTreeMap<String, String>,
+    /// Where the Slayer's login of this device is kept. `None`: nowhere.
+    login: Option<std::path::PathBuf>,
 }
 
 impl Env {
@@ -55,7 +62,25 @@ impl Env {
         Self {
             bin: bin.into(),
             vars: BTreeMap::new(),
+            login: None,
         }
+    }
+
+    /// The same environment, keeping the Slayer's login in this file.
+    #[must_use]
+    pub fn with_login_file(mut self, path: impl Into<std::path::PathBuf>) -> Self {
+        self.login = Some(path.into());
+        self
+    }
+
+    /// Whether a variable is set at all, be it to nothing.
+    pub fn is_set(&self, name: &str) -> bool {
+        self.vars.contains_key(name)
+    }
+
+    /// Whether the CLI is run by a session: the daemon gave it a token.
+    pub fn in_session(&self) -> bool {
+        self.is_set(TOKEN_ENV)
     }
 
     pub fn with(mut self, name: &str, value: impl Into<String>) -> Self {
@@ -73,6 +98,7 @@ impl Env {
             CONFIG_ENV,
             STATE_ENV,
             "HOME",
+            "XDG_CONFIG_HOME",
         ];
         let vars = names.iter().filter_map(|name| {
             let value = std::env::var(name).ok()?;
@@ -87,7 +113,8 @@ impl Env {
         {
             bin = format!("~{rest}");
         }
-        Self { bin, vars }
+        let login = login::path(|name| vars.get(name).cloned());
+        Self { bin, vars, login }
     }
 
     /// A variable that is set and not empty.
@@ -252,8 +279,22 @@ pub fn run(args: &[String], env: &Env, transport: &mut dyn Transport) -> Output 
             }
         },
     };
+    // A session uses the token it was given, and only that one. Everybody
+    // else is the Slayer, with the login of this device.
+    let kept = env.login.as_deref().filter(|_| !env.in_session());
+    let logout = matches!(verb, Verb::Logout {});
+    let token = match kept.map(login::read) {
+        None => env.var(TOKEN_ENV).map(str::to_owned),
+        Some(Ok(token)) => token,
+        // A logout removes a file that cannot be used, too.
+        Some(Err(_)) if logout => None,
+        Some(Err(reason)) => {
+            let help = "Run `vega logout` to remove it, then log in again".to_owned();
+            return failure(json, "login_file", &reason, &[help], ERROR);
+        }
+    };
     let envelope = Envelope {
-        token: env.var(TOKEN_ENV).map(str::to_owned),
+        token,
         request: Request { project, verb },
     };
 
@@ -272,10 +313,22 @@ pub fn run(args: &[String], env: &Env, transport: &mut dyn Transport) -> Output 
     }
     let head = head.finish();
 
-    let reply = match transport.call(&envelope) {
+    let answer = transport.call(&envelope);
+    // A logout takes the login off this device, whatever the daemon says.
+    let forgotten = match kept {
+        Some(path) if logout => login::remove(path),
+        _ => Ok(false),
+    };
+    let gone = match &forgotten {
+        Ok(true) => Some("The login was removed from this device all the same".to_owned()),
+        Ok(false) => None,
+        Err(reason) => Some(format!("The login is still on this device: {reason}")),
+    };
+    let reply = match answer {
         Ok(Response::Done(reply)) => reply,
         Ok(Response::Refused(error)) => {
-            let help = render::advice(&error, Some(&ctx));
+            let mut help = render::advice(&error, Some(&ctx));
+            help.extend(gone);
             let code = error.code.as_str();
             let mut out = failure(json, code, &error.message, &help, ERROR);
             out.stdout.insert_str(0, &head);
@@ -294,11 +347,49 @@ pub fn run(args: &[String], env: &Env, transport: &mut dyn Transport) -> Output 
                     format!("What answered is not the daemon of this version. Check {DAEMON_ENV}"),
                 ),
             };
-            let mut out = failure(json, code, &error.to_string(), &[help], ERROR);
+            let mut help = vec![help];
+            if let Some(gone) = gone {
+                help.push(format!(
+                    "{gone}; the daemon was not told, and the token lives on there"
+                ));
+            }
+            let mut out = failure(json, code, &error.to_string(), &help, ERROR);
             out.stdout.insert_str(0, &head);
             return out;
         }
     };
+    if let Err(reason) = &forgotten {
+        return failure(json, "login_file", reason, &[], ERROR);
+    }
+    // A new login is kept on this device, and not shown.
+    if let (Reply::Session { token: new }, Some(path)) = (&reply, kept) {
+        let give_back = |token: &str, transport: &mut dyn Transport| {
+            let token = Some(token.to_owned());
+            let request = Request::new(Verb::Logout {});
+            let _ = transport.call(&Envelope { token, request });
+        };
+        if let Err(reason) = login::write(path, new) {
+            // Nobody holds the new token: it is given back.
+            give_back(new, transport);
+            return failure(json, "login_file", &reason, &[], ERROR);
+        }
+        // The login it replaces is given back too.
+        if let Some(old) = envelope.token.as_deref().filter(|old| old != new) {
+            give_back(old, transport);
+        }
+        let place = path.display().to_string();
+        let stdout = if json {
+            let line = serde_json::json!({ "type": "logged_in", "kept_in": place });
+            format!("{line}\n")
+        } else {
+            let mut out = Toon::new();
+            out.plain(0, "login", "done, until you log out on this device");
+            out.text(0, "kept_in", &place);
+            out.help(&["Run `vega logout` to end it".to_owned()]);
+            out.finish()
+        };
+        return Output::ok(stdout);
+    }
 
     let code = match &reply {
         Reply::Work { allowed: false, .. } | Reply::Stop { allowed: false, .. } => ERROR,

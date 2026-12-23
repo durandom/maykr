@@ -643,7 +643,7 @@ pub static COMMANDS: &[Command] = &[
     Command {
         path: &["login"],
         who: For::Slayer,
-        does: "Prove to be the Slayer: first ask for a challenge, then hand in its signature",
+        does: "Prove to be the Slayer, once per device: ask for a challenge, then hand in its signature",
         args: &[],
         flags: &[
             Flag::value("challenge", "text", "The challenge the first step gave"),
@@ -667,7 +667,7 @@ pub static COMMANDS: &[Command] = &[
     Command {
         path: &["logout"],
         who: For::Slayer,
-        does: "Give the token back; it is dead afterwards",
+        does: "End the login of this device: the token is given back and dead afterwards",
         args: &[],
         flags: &[],
         examples: &["vega logout"],

@@ -45,7 +45,7 @@ cases![
     a_token_does_not_spell_out_what_it_stands_for,
     a_killed_token_is_dead_and_stays_dead,
     killing_what_never_was_a_token_leaves_it_unknown,
-    a_slayer_token_carries_its_end_and_is_no_session,
+    a_slayer_token_lives_until_it_is_killed_and_is_no_session,
     sessions_lists_the_live_session_tokens_in_order,
     a_challenge_is_good_once,
     a_challenge_past_its_time_is_not_good,
@@ -108,8 +108,8 @@ fn every_mint_gives_another_token_and_another_session(tokens: &mut dyn Tokens) {
             "a session name was given twice"
         );
     }
-    assert!(seen.insert(tokens.mint_slayer(t(60)).unwrap()));
-    assert!(seen.insert(tokens.mint_slayer(t(60)).unwrap()));
+    assert!(seen.insert(tokens.mint_slayer().unwrap()));
+    assert!(seen.insert(tokens.mint_slayer().unwrap()));
 }
 
 fn a_token_does_not_spell_out_what_it_stands_for(tokens: &mut dyn Tokens) {
@@ -130,7 +130,7 @@ fn a_killed_token_is_dead_and_stays_dead(tokens: &mut dyn Tokens) {
     let minted = tokens
         .mint_session(&seat("uac@vega"), &summon("3:r3:uac@vega"))
         .unwrap();
-    let slayer = tokens.mint_slayer(t(60)).unwrap();
+    let slayer = tokens.mint_slayer().unwrap();
     tokens.kill(&minted.token).unwrap();
     tokens.kill(&slayer).unwrap();
     assert_eq!(tokens.lookup(&minted.token), Ok(Lookup::Dead));
@@ -152,13 +152,16 @@ fn killing_what_never_was_a_token_leaves_it_unknown(tokens: &mut dyn Tokens) {
     assert_eq!(tokens.lookup("made-up"), Ok(Lookup::Unknown));
 }
 
-fn a_slayer_token_carries_its_end_and_is_no_session(tokens: &mut dyn Tokens) {
-    let token = tokens.mint_slayer(t(900)).unwrap();
-    assert_eq!(
-        tokens.lookup(&token),
-        Ok(Lookup::Live(Grant::Slayer { until: t(900) }))
-    );
+fn a_slayer_token_lives_until_it_is_killed_and_is_no_session(tokens: &mut dyn Tokens) {
+    let token = tokens.mint_slayer().unwrap();
+    assert_eq!(tokens.lookup(&token), Ok(Lookup::Live(Grant::Slayer)));
     assert_eq!(tokens.sessions(), Ok(Vec::new()));
+    // A second login, on a second device, has a token of its own, and
+    // giving one back leaves the other.
+    let other = tokens.mint_slayer().unwrap();
+    tokens.kill(&token).unwrap();
+    assert_eq!(tokens.lookup(&token), Ok(Lookup::Dead));
+    assert_eq!(tokens.lookup(&other), Ok(Lookup::Live(Grant::Slayer)));
 }
 
 fn sessions_lists_the_live_session_tokens_in_order(tokens: &mut dyn Tokens) {
@@ -171,7 +174,7 @@ fn sessions_lists_the_live_session_tokens_in_order(tokens: &mut dyn Tokens) {
     let third = tokens
         .mint_session(&seat("uac@vega"), &summon("9:r9:uac@vega"))
         .unwrap();
-    tokens.mint_slayer(t(60)).unwrap();
+    tokens.mint_slayer().unwrap();
     tokens.kill(&second.token).unwrap();
     let live = tokens.sessions().unwrap();
     let listed: Vec<&str> = live.iter().map(|(token, _)| token.as_str()).collect();

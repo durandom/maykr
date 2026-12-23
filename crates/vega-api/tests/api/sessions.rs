@@ -436,7 +436,6 @@ fn home_tells_a_session_who_it_is_and_how_much_mail_waits() {
     assert_eq!(home.projects, std::slice::from_ref(&w.project));
     assert_eq!(home.mail, Some(1));
     assert_eq!(home.inbox, None);
-    assert_eq!(home.until, None);
     assert_eq!(w.projects.mux().list(&triton()).unwrap().len(), 1);
 }
 

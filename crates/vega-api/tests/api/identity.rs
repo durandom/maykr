@@ -70,20 +70,30 @@ fn with_the_token_of_a_session_that_ended_every_verb_is_refused() {
 }
 
 #[test]
-fn with_a_slayer_session_past_its_time_every_verb_is_refused() {
+fn a_slayer_login_has_no_end_of_its_own_and_ends_when_it_is_given_back() {
     let w = world();
     let slayer = w.slayer();
-    // It lasts an hour, up to and including its last moment.
-    w.call_at(&slayer, Verb::Home {}, t(3600)).unwrap();
-    let late = t(3601);
-    for verb in every_verb(&w) {
-        if OPEN.contains(&verb.name()) {
-            continue;
-        }
-        let name = verb.name();
-        let error = w.call_at(&slayer, verb, late).expect_err(name);
-        assert_eq!(error.code, ErrorCode::DeadToken, "{name}");
+    // An hour later, a year later: the login of the device still stands.
+    let year = 365 * 24 * 3600;
+    for later in [3600, 3601, year] {
+        let home = w.call_at(&slayer, Verb::Home {}, t(later));
+        assert!(
+            matches!(home, Ok(Reply::Home(_))),
+            "after {later}s: {home:?}"
+        );
     }
+    // A second device logs in: each login has a token of its own.
+    let other = w.slayer();
+    assert_ne!(other, slayer);
+
+    w.call_at(&slayer, Verb::Logout {}, t(year)).unwrap();
+
+    // The login that was given back is dead; the other device's is not.
+    let dead = w
+        .call_at(&slayer, Verb::Home {}, t(year))
+        .expect_err("dead");
+    assert_eq!(dead.code, ErrorCode::DeadToken);
+    assert!(w.call_at(&other, Verb::Home {}, t(year)).is_ok());
 }
 
 #[test]
@@ -123,7 +133,6 @@ fn the_slayer_is_whoever_signs_the_challenge_of_the_daemon() {
         panic!("no home: {home:?}");
     };
     assert_eq!(home.actor, Actor::Slayer);
-    assert_eq!(home.until, Some(t(3600)));
 }
 
 fn challenge(w: &World, now: Timestamp) -> String {

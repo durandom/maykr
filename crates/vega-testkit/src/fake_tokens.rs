@@ -93,11 +93,11 @@ impl Tokens for FakeTokens {
         Ok(minted)
     }
 
-    fn mint_slayer(&mut self, until: Timestamp) -> Result<String, TokenError> {
+    fn mint_slayer(&mut self) -> Result<String, TokenError> {
         let mut inner = self.inner.borrow_mut();
         inner.ask()?;
         let token = inner.next("slayer-token");
-        inner.live.push((token.clone(), Grant::Slayer { until }));
+        inner.live.push((token.clone(), Grant::Slayer));
         Ok(token)
     }
 
@@ -127,7 +127,7 @@ impl Tokens for FakeTokens {
         inner.ask()?;
         let sessions = inner.live.iter().filter_map(|(token, grant)| match grant {
             Grant::Session(session) => Some((token.clone(), session.clone())),
-            Grant::Slayer { .. } => None,
+            Grant::Slayer => None,
         });
         Ok(sessions.collect())
     }

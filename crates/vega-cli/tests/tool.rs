@@ -80,9 +80,7 @@ struct World {
 impl World {
     fn new() -> Self {
         let mut tokens = FakeTokens::new();
-        let slayer = tokens
-            .mint_slayer(Timestamp::from_unix_millis(u64::MAX))
-            .expect("a token");
+        let slayer = tokens.mint_slayer().expect("a token");
         Self {
             projects: FakeProjects::new(config()),
             tokens,

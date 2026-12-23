@@ -105,13 +105,15 @@ pub fn reply(reply: &Reply, ctx: &Ctx) -> String {
             let login = "login --challenge <challenge> --proof <signature>";
             hints.push(ctx.run(login, "with the signature of the challenge by your key"));
         }
-        Reply::Session { token, until } => {
-            out.text(0, "token", token).text(0, "until", at(*until));
+        // Only where the login could not be kept on the device: inside a
+        // session's environment, or without a home directory.
+        Reply::Session { token } => {
+            out.text(0, "token", token);
             hints.push(
-                "Keep the token in the environment of this shell only: `export VEGA2_TOKEN=<token>`"
+                "The login was not kept on this device: VEGA2_TOKEN is set here, or there is no home directory"
                     .to_owned(),
             );
-            hints.push(ctx.run("logout", "to end the session before its time"));
+            hints.push(ctx.run("logout", "with this token to give it back"));
         }
         Reply::LoggedOut => {
             out.plain(0, "logout", "done, the token is dead");
@@ -275,7 +277,6 @@ pub fn reply(reply: &Reply, ctx: &Ctx) -> String {
 fn home(out: &mut Toon, hints: &mut Vec<String>, home: &Home, ctx: &Ctx) {
     out.text(0, "you", &home.actor);
     out.maybe(0, "summon", home.summon.as_ref());
-    out.maybe(0, "session_until", home.until.map(at));
     if home.projects.is_empty() {
         out.plain(0, "projects", "0 Projects, none was added yet");
     } else {
@@ -697,11 +698,11 @@ pub fn advice(error: &ApiError, ctx: Option<&Ctx>) -> Vec<String> {
     match error.code {
         ErrorCode::NoToken => vec![
             "A session finds its token in VEGA2_TOKEN, set by the daemon at its start".to_owned(),
-            run("login", "to prove to be the Slayer"),
+            run("login", "to prove to be the Slayer; the login is kept on this device"),
         ],
         ErrorCode::UnknownToken | ErrorCode::DeadToken => vec![
             "A session whose token is dead has ended: stop working".to_owned(),
-            run("login", "for a new Slayer session"),
+            run("login", "if you are the Slayer and the login of this device was given back"),
         ],
         ErrorCode::NotSlayer => {
             vec!["Only the Slayer does this: ask with `vega ask <bead> \"<question>\"`".to_owned()]

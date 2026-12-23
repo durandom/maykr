@@ -219,9 +219,7 @@ fn with_daemon(scenario: impl FnOnce(&Caller, &str) + Send + 'static) {
         daemon: endpoint.to_string(),
     };
     let mut tokens = FakeTokens::new();
-    let slayer = tokens
-        .mint_slayer(Timestamp::from_unix_millis(T0.unix_millis() + 3_600_000))
-        .expect("a Slayer session");
+    let slayer = tokens.mint_slayer().expect("a Slayer login");
     let proof = FakeProof::new("the Slayer's key");
     let mut api = Api::new(factory, tokens, proof, Settings::default());
 

@@ -5,6 +5,7 @@
 
 mod commands;
 mod identity;
+mod login;
 mod output;
 mod scenarios;
 mod usage;
