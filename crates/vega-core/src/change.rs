@@ -181,6 +181,30 @@ pub enum SessionEnd {
 }
 
 text_enum!(
+    /// How a session ended, in one word: without a report, or with which one.
+    EndName, "session end" {
+        Crashed => "crashed",
+        Done => "done",
+        Waiting => "waiting",
+        GaveUp => "gave_up",
+    }
+);
+
+impl SessionEnd {
+    /// The end without what it carries.
+    pub const fn name(&self) -> EndName {
+        match self {
+            Self::Crashed => EndName::Crashed,
+            Self::Reported { report } => match report {
+                Report::Done { .. } => EndName::Done,
+                Report::Waiting { .. } => EndName::Waiting,
+                Report::GaveUp { .. } => EndName::GaveUp,
+            },
+        }
+    }
+}
+
+text_enum!(
     /// The landing verdict of the gate. There is no "unknown" verdict: missing
     /// evidence is no verdict at all.
     Verdict, "gate verdict" {
@@ -199,4 +223,25 @@ pub enum LandingResult {
     },
     Conflict,
     Refused,
+}
+
+text_enum!(
+    /// What came of an attempt to land, without what it carries. It is the
+    /// `type` of the result's JSON form.
+    LandingName, "landing result" {
+        Landed => "landed",
+        Conflict => "conflict",
+        Refused => "refused",
+    }
+);
+
+impl LandingResult {
+    /// The result without what it carries.
+    pub const fn name(&self) -> LandingName {
+        match self {
+            Self::Landed { .. } => LandingName::Landed,
+            Self::Conflict => LandingName::Conflict,
+            Self::Refused => LandingName::Refused,
+        }
+    }
 }

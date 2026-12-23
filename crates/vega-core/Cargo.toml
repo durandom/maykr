@@ -9,6 +9,8 @@ publish.workspace = true
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 thiserror = "2"
+# Reads a rule file from a text. No file is opened here.
+toml = { version = "1", default-features = false, features = ["std", "serde", "parse"] }
 
 [dev-dependencies]
 serde_json = "1"

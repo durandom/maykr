@@ -16,6 +16,7 @@ mod error;
 mod id;
 mod reaction;
 mod report;
+pub mod rule;
 mod seat;
 pub mod steering;
 mod summon;
@@ -26,8 +27,8 @@ pub use bead_store::{
     Bead, BeadError, BeadFilter, BeadStore, BeadUpdate, Comment, NewBead, Owner, field,
 };
 pub use change::{
-    Change, ChangeKind, ChangeName, ChangeSeq, ClaimNumber, LandingResult, SessionEnd, Timestamp,
-    Verdict,
+    Change, ChangeKind, ChangeName, ChangeSeq, ClaimNumber, EndName, LandingName, LandingResult,
+    SessionEnd, Timestamp, Verdict,
 };
 pub use error::ParseError;
 pub use id::{ArenaName, BeadId, CommitId, ProjectKey, RoleName, RuleId, SessionId};

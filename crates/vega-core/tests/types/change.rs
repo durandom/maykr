@@ -1,6 +1,6 @@
 use vega_core::{
-    Actor, BeadKind, Change, ChangeKind, ChangeName, ChangeSeq, ClaimNumber, LandingResult,
-    ParseError, Report, SessionEnd, Timestamp, Verdict, WaitingOn,
+    Actor, BeadKind, Change, ChangeKind, ChangeName, ChangeSeq, ClaimNumber, EndName, LandingName,
+    LandingResult, ParseError, Report, SessionEnd, Timestamp, Verdict, WaitingOn,
 };
 
 use crate::{BASE, HEAD, json_rejected, json_round_trip, parsed};
@@ -241,6 +241,53 @@ fn a_change_name_round_trips() {
             input: "go_applied".to_owned()
         })
     );
+}
+
+#[test]
+fn the_end_of_a_session_has_a_name() {
+    let ends = [
+        SessionEnd::Crashed,
+        SessionEnd::Reported {
+            report: Report::Done { head: None },
+        },
+        SessionEnd::Reported {
+            report: Report::Waiting {
+                on: WaitingOn::Slayer,
+            },
+        },
+        SessionEnd::Reported {
+            report: Report::GaveUp {
+                reason: "the acceptance cannot be met".to_owned(),
+            },
+        },
+    ];
+    let names: Vec<EndName> = ends.iter().map(SessionEnd::name).collect();
+    assert_eq!(names, EndName::ALL);
+    let texts: Vec<&str> = names.iter().map(|name| name.as_str()).collect();
+    assert_eq!(texts, ["crashed", "done", "waiting", "gave_up"]);
+    for name in EndName::ALL {
+        assert_eq!(crate::text_round_trip::<EndName>(name.as_str()), *name);
+    }
+    assert!("reported".parse::<EndName>().is_err());
+}
+
+#[test]
+fn the_result_of_a_landing_has_a_name() {
+    let results = [
+        LandingResult::Landed {
+            commit: parsed(HEAD),
+        },
+        LandingResult::Conflict,
+        LandingResult::Refused,
+    ];
+    let names: Vec<LandingName> = results.iter().map(LandingResult::name).collect();
+    assert_eq!(names, LandingName::ALL);
+    for (result, name) in results.iter().zip(LandingName::ALL) {
+        let json = serde_json::to_value(result).unwrap();
+        assert_eq!(name.as_str(), json["type"].as_str().unwrap());
+        assert_eq!(crate::text_round_trip::<LandingName>(name.as_str()), *name);
+    }
+    assert!("merged".parse::<LandingName>().is_err());
 }
 
 #[test]
