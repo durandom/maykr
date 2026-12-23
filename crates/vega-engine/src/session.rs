@@ -14,10 +14,7 @@ use crate::brief::hold;
 use crate::engine::later;
 use crate::{Engine, EngineError, Ticked};
 
-/// The metadata entry that says what a waiting owner waits on: a bead id, a
-/// seat address or `slayer`. The owner has no session and is not dead; its
-/// lease does not run out while the entry is there.
-pub const WAITING_ON: &str = "waiting-on";
+pub use vega_core::protocol::WAITING_ON;
 
 /// What `waiting-on` says when the owner waits on the Slayer.
 pub const WAITING_ON_SLAYER: &str = "slayer";

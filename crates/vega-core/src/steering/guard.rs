@@ -6,6 +6,7 @@ use thiserror::Error;
 
 use super::effective::{judge, path};
 use super::{Go, STEER_GO, Steering, is_reserved_label, is_reserved_metadata};
+use crate::protocol::{INBOX, INBOX_ENTRY, REPLY_TO, WAITING_ON};
 use crate::{
     Actor, Bead, BeadError, BeadFilter, BeadId, BeadStore, BeadUpdate, Change, ChangeSeq,
     ClaimNumber, Fact, NewBead, SeatAddress, Timestamp, field,
@@ -105,6 +106,24 @@ pub enum Refusal {
     )]
     DependencyOutsideMission { bead: BeadId, on: BeadId },
 
+    /// The Inbox mark, taken off by anyone but the Slayer: what waits for
+    /// the Slayer leaves the Inbox by an answer or a dismissal.
+    #[error("only the Slayer takes {bead} out of the Inbox")]
+    InboxMark { bead: BeadId },
+
+    /// A reply or a notice of the Inbox, written or removed by an agent.
+    #[error("an agent writes no entry of the Inbox: the metadata entry {key} is the daemon's")]
+    InboxEntry { key: String },
+
+    /// The seat a decision wakes, changed or removed after it was set.
+    #[error("the seat that the answer to {bead} wakes is set once: only the Slayer changes it")]
+    ReplyTo { bead: BeadId },
+
+    /// The waiting state of a bead, set or cleared by an agent whose seat
+    /// does not own it.
+    #[error("only the seat that owns {bead} and the daemon say what its owner waits on")]
+    WaitingState { bead: BeadId },
+
     /// A fact from evidence, recorded by anyone but the daemon. A rule may
     /// wake a role on a fact, so nobody else may claim to have found one.
     #[error("only the daemon records a fact from evidence; {actor} may not")]
@@ -133,7 +152,11 @@ impl Steering {
     ///   a plan may be ordered before the Slayer says go, approved work may
     ///   not be made to wait for work that is not approved;
     /// - an agent neither closes nor reopens an epic, a task or a bug. The
-    ///   daemon does.
+    ///   daemon does;
+    /// - the marks the daemon relies on stay true: nobody takes a bead out
+    ///   of the Inbox, an agent writes no reply or notice there, the seat a
+    ///   decision wakes is set once, and what an owner waits on is said by
+    ///   the seat that owns the bead or by the daemon.
     pub fn check(
         &self,
         store: &dyn BeadStore,
@@ -154,13 +177,18 @@ impl Steering {
         let is_agent = matches!(actor, Actor::Seat { .. });
         let refusal = match *write {
             Write::AddLabel { label, .. } => reserved_label(label),
-            Write::RemoveLabel { label, .. } => reserved_label(label).or_else(|| {
-                let label = label.to_owned();
-                (label == self.narrow_label()).then_some(Refusal::NarrowLabel { label })
-            }),
+            Write::RemoveLabel { bead, label } => reserved_label(label)
+                .or_else(|| {
+                    let label = label.to_owned();
+                    (label == self.narrow_label()).then_some(Refusal::NarrowLabel { label })
+                })
+                .or_else(|| (label == INBOX).then(|| Refusal::InboxMark { bead: bead.clone() })),
             Write::Update { bead, update } => match reserved_entry(update) {
                 Some(refusal) => Some(refusal),
-                None => rewrite(&store.show(bead)?, update),
+                None => {
+                    let held = store.show(bead)?;
+                    marks(&held, actor, update).or_else(|| rewrite(&held, update))
+                }
             },
             Write::AddDependency { bead, on } | Write::RemoveDependency { bead, on } => {
                 // Both are asked before either is judged: a bead the store
@@ -237,6 +265,37 @@ fn reserved_entry(update: &BeadUpdate) -> Option<Refusal> {
         .keys()
         .find(|key| is_reserved_metadata(key))?;
     Some(Refusal::ReservedMetadata { key: key.clone() })
+}
+
+/// The first mark the daemon relies on that an update by this actor, who is
+/// not the Slayer, may not write: a note of the Inbox by an agent, the seat
+/// a decision wakes once it is set, the waiting state by anyone but the
+/// owner seat and the daemon.
+fn marks(bead: &Bead, actor: &Actor, update: &BeadUpdate) -> Option<Refusal> {
+    let seat = match actor {
+        Actor::Seat { seat, .. } => Some(seat),
+        Actor::Slayer | Actor::Daemon => None,
+    };
+    for (key, value) in &update.metadata {
+        if key.starts_with(INBOX_ENTRY) && seat.is_some() {
+            return Some(Refusal::InboxEntry { key: key.clone() });
+        }
+        if key == REPLY_TO
+            && let Some(held) = bead.metadata.get(REPLY_TO)
+            && value.as_ref() != Some(held)
+        {
+            return Some(Refusal::ReplyTo {
+                bead: bead.id.clone(),
+            });
+        }
+        let owner = bead.owner.as_ref().map(|owner| &owner.seat);
+        if key == WAITING_ON && seat.is_some() && seat != owner {
+            return Some(Refusal::WaitingState {
+                bead: bead.id.clone(),
+            });
+        }
+    }
+    None
 }
 
 /// The first field of a bead that carries a go which an update would give

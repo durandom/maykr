@@ -11,17 +11,7 @@ use vega_core::{
 use crate::hold::Stop;
 use crate::{Engine, EngineError};
 
-/// The label of a bead that has something for the Slayer.
-pub const INBOX: &str = "inbox";
-
-/// What the metadata entry of a reply or a notice starts with. The entries
-/// of a bead are numbered: `inbox.1`, `inbox.2`. The text of an entry is
-/// its kind, a colon, a blank and the text.
-pub const INBOX_ENTRY: &str = "inbox.";
-
-/// The metadata entry of a decision that names the seat to wake when the
-/// Slayer answers.
-pub const REPLY_TO: &str = "reply-to";
+pub use vega_core::protocol::{INBOX, INBOX_ENTRY, REPLY_TO};
 
 /// The metadata entry of a decision that holds its options, one per line.
 pub const OPTIONS: &str = "options";

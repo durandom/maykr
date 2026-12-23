@@ -16,6 +16,7 @@ mod error;
 mod id;
 mod ledger;
 mod mux;
+pub mod protocol;
 mod reaction;
 mod report;
 pub mod rule;
