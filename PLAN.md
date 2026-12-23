@@ -294,14 +294,23 @@ No human types into a session in any of them.
       reconcile), Post and Inbox, all against fakes.
       Exit: scenarios 1, 3, 4, 5a and 5b pass as tests, 5b at every point between match and
       receipt; two agents thanking each other are stopped by the hop bound.
-      Split in two; the step stays unticked until both halves are done.
-      Done, first half (6a): three repairs to steps 3 and 5 (a verb for facts, dependencies
+      Split in three; the step stays unticked until all parts are done.
+      Done, first part (6a): three repairs to steps 3 and 5 (a verb for facts, dependencies
       before the go, a hold that is never stale), the Mux and Ledger facades with fakes and
       contract suites, and the engine with the summon pump (`pump`, `brief`, `tick`, the
       cap). Its tests kill the engine after every side effect between a change and the
       receipt: one session, one owner, no lost wake.
-      Not done, second half (6b): the session lifecycle, Post and Inbox, the hold flow, gate
-      and landing, the Clock facts, and the scenario tests of the exit.
+      Done, second part (6b): four repairs to 6a (a start counted before it is made, every
+      reaction saved with the cursor, intents finished and attempts reset, the cap with an
+      Arena off the network), the session lifecycle (`report`, crash, leases, `may_work`),
+      Post (`post`, `reply`, `inbox`, `ack`, the hop bound), the Inbox (`ask`, `answer`,
+      `notify`, `inbox_slayer`, `dismiss`) and the hold flow. Scenarios 3, 4 and 5a pass as
+      tests, and two seats thanking each other are stopped by the hop bound. The crash harness
+      also kills the daemon after every side effect of the question flow (report, post, ask,
+      answer, ack) and of the hold flow.
+      Not done, third part (6c): gate and landing (the reactions `run_gate` and `land` are
+      saved and handed out by `Engine::reactions`; nothing carries them out), the timer
+      fact, and scenario 1 end to end.
       Decided: the verb for a fact is `BeadStore::record_fact(actor, bead, fact, at)`. A
       `Fact` is one of the five kinds of change the daemon records from evidence, so no other
       change can be written through it. It records one change and leaves the bead as it is:
@@ -354,7 +363,7 @@ No human types into a session in any of them.
       later stops an earlier wake.
       Decided: a rule that gave its reaction or what follows its bound has used one attempt
       on the bead of the change; `pump` counts it in the ledger, in the same save as the
-      cursor. Nothing resets a count yet.
+      cursor. Nothing resets a count yet (6b: the Slayer does, see below).
       Decided: once cursor and intents are saved, `pump` and `tick` no longer fail. A later
       save that fails stops them and is reported (`not_saved`); what was done stands and
       the next tick finds it.
@@ -375,7 +384,8 @@ No human types into a session in any of them.
       reported by the tick that found it, once. No fact is written to the bead yet.
       Decided: the cap counts the running sessions of the Project over the Arenas of all its
       roles, as the mux lists them. When one of these Arenas cannot be reached the count is
-      unknown and nothing new is started in the Project; a pointer is still sent.
+      unknown and nothing new is started in the Project; a pointer is still sent (6b counts
+      such an Arena from the ledger, see below).
       Decided: hold is asked again before a summon is carried out and when the brief is
       fetched, for the bead of the change and the bead of the seat. A held summon is kept,
       not settled: after the hold is cleared the tick starts it.
@@ -385,24 +395,124 @@ No human types into a session in any of them.
       its claim number and gets its lease moved on. Another owner refuses the brief for
       good, also when the lease ran out: nobody takes over without the Slayer. A closed
       bead refuses it too.
-      Decided: the receipt keeps the first session that fetched the brief. A brief is
-      given for an intent the ledger does not yet know as started.
+      Decided: the receipt keeps the first session that fetched the brief (6b: the newest,
+      see below). A brief is given for an intent the ledger does not yet know as started.
       Decided: besides what the task lists, the configuration has the length of a lease
       (one for all roles) and `max_starts`.
-      Open: the reactions that are not summons are returned by `pump` and not kept. A daemon
-      that dies after the save loses them, since the cursor is past their change. Step 6b
-      must put them in the ledger in the same save.
-      Open: nothing records that a session ended, so a seat whose session ended after its
-      receipt is not woken by anything, and R7 never fires. Nothing writes a fact, an
-      Inbox notice or a Post for "overdue", "starts spent" or "undeliverable".
-      Open: an Arena that cannot be reached stops every new start in the Project, because
-      the cap cannot be counted. With session records in the ledger, 6b can count without
-      asking.
-      Open: intents are never removed from the ledger and nothing cancels one. A summon
-      whose bead was closed or whose rule no longer applies is still started by the tick.
-      Open: a wake that the matcher drops under a hold (an assignment, a comment) is not
-      kept: clearing the hold does not bring it back. Only a summon that was already
-      intended survives a hold.
+      Decided (6b): a start is counted and saved before it is made. So the count is never
+      too low; it is one too high for each time the daemon died between the save and the
+      start, and a start whose count cannot be saved is not made. `max_starts` holds over any
+      crash.
+      Decided (6b): every reaction that is not a summon is saved as a reaction intent in the
+      same save as the cursor: the change, the reaction and why, once per change and
+      reaction. `Engine::reactions` gives those not carried out yet. A notice and a stop are
+      carried out by `pump`, after the summons, and by `tick`, and then removed. `run_gate`
+      and `land` stay saved for 6c.
+      Decided (6b): any change the Slayer makes to a bead removes the attempt counts of that
+      bead, before the change is matched.
+      Decided (6b): an intent is finished, that is removed, when the session that received
+      it reports or is found crashed, when the bead of its seat closes (started or not), and,
+      once refused, when its seat has no session. A summon for a seat of the Project about a
+      closed bead is kept.
+      Decided (6b): an Arena that cannot be reached is counted from the ledger: each seat
+      there with an intent that was carried out and not refused counts as a running session.
+      The count may be too high, never too low, and the other Arenas go on.
+      Decided (6b): a session is known by its receipts. `report(session, report, now)`
+      finishes its intents and has the daemon record `session_ended` on the home of its seat:
+      the bead of the seat when the seat owns it, else the tracker bead of the Project (the
+      first bead of kind tracker; without one no fact is written). A fact about a session
+      never goes onto a bead another seat owns. A session without a receipt, or a second
+      report, gets "no session".
+      Decided (6b): the daemon's facts go through an outbox in the ledger. A fact is queued in
+      the same save as its cause and recorded once: it is found again by kind and time among
+      the daemon's changes to the bead since it was queued.
+      Decided (6b): done and gave up release nothing. Ownership ends when the bead closes, or
+      when the Slayer or the Project seat of the coordinating role assigns the bead to another
+      seat: the pump then releases the claim, as the daemon, before the rules are asked. An
+      assignment by any other agent releases nothing.
+      Decided (6b): a seat that reports waiting keeps the bead without a session. What it
+      waits on is the metadata `waiting-on` on its bead (a bead id, a seat address or
+      `slayer`), written as the seat and only when it owns its bead. The next brief of the
+      seat removes it.
+      Decided (6b): `tick` asks the mux about every seat that has a received intent. No
+      session, for certain: the session crashed; its intents are finished and the fact is
+      queued. Unknown: nothing. A brief fetched by another session than the one the receipts
+      of the seat name means that one crashed as well, and the receipts move to the new
+      session. Three crashes in a row give two restarts of the seat (R7), then the
+      coordinating role, and one claim throughout.
+      Decided (6b): the daemon renews a lease when the mux says the owner's session runs and
+      less than half of it is left. Unknown or no session: no renewal. A lease that ran out
+      gives one `lease_expired` fact per lease (a marker in the ledger); R11 turns it into a
+      notice and wakes nobody. A lease does not run out for an owner that waits
+      (`waiting-on`) or whose bead is under a hold. An owner that reported done or gave up
+      and has no session does expire.
+      Decided (6b): `may_work(session, now)` says allowed or why not: no brief, bead closed,
+      not the owner (and who is), held (and from which bead), or unknown. It reads the store
+      when asked, so a hold refuses at once, before any pump.
+      Decided (6b): `post(from, to, about, text, now)` is an addressed comment written as the
+      sender through the write guard. Without a subject it goes on the tracker bead; without
+      a tracker it is refused, and so is a post to a seat no session could be started for.
+      The number of its change names the mail. `reply` to a seat's comment is a post on the
+      same bead; to a comment of the Slayer it is an unaddressed comment and a reply in the
+      Inbox. A post sent twice is stored twice: mail may come twice, never not at all.
+      Decided (6b): `inbox(seat)` is every comment addressed to the seat that the ledger does
+      not mark as handled, oldest first; `ack(seat, mail)` sets the mark. The brief carries
+      the unhandled mail of its seat.
+      Decided (6b): when a session ends (report, crash, or replaced by a new one) with mail
+      not handled and no summon on its way to the seat, the daemon makes the summon
+      `<newest mail>:unhandled-mail:<seat>` in the same save. A seat is woken once for the
+      same newest mail; the second time the Slayer gets a notice instead.
+      Decided (6b): the hop count is kept per bead in the ledger: addressed comments by
+      agents, one after the other. Any change by the Slayer to the bead and a gate verdict,
+      landing result, expired lease or timer start it anew; `session_ended` does not, since
+      every agent that posts ends its session. A comment past `max_hops` (default 8) is not
+      matched at all; the first one cut gives the Slayer a notice. A post by the Slayer is no
+      hop.
+      Decided (6b): the Inbox is a view over beads with the label `inbox`. A decision is a
+      bead of kind decision below the bead it concerns, with the metadata `reply-to` (the
+      asking seat), `options` (one per line) and `recommendation`, written as the asking
+      seat, the label last. The same question by the same seat about the same bead, while
+      open, is the same decision. Replies and notices are metadata `inbox.<n>` with the text
+      `<kind>: <text>`, written by the daemon; the same text is not put there twice.
+      Decided (6b): `answer(decision, option, text, actor, now)` writes the reserved metadata
+      `answer` (the option, the text, or both on two lines) as the actor, so the write guard
+      lets only the Slayer answer; then the label goes and the bead closes. The option must
+      be one of the options. The same answer again changes nothing, another one is refused.
+      `dismiss(bead, actor, now)` is per bead and for the Slayer only, checked by the engine;
+      a dismissed decision closes without an answer and wakes nobody.
+      Decided (6b): a decision is never ready work: the work store's `ready` leaves it out,
+      it wakes nobody when it is made, and an assignment of it starts no session.
+      Decided (6b): a hold by the Slayer gives a stop for the bead (core) and for every owned
+      bead below it (the engine, from `stopped_by_hold`). Carrying one out: the session of
+      the owner is sent `hold: checkpoint and stop`, once, and the deadline (`hold_deadline`,
+      default 120 s) is saved on the reaction; a session that still runs then is stopped
+      through the Mux. No hold in effect any more, no owner or no session: nothing is done.
+      An Arena that cannot be asked: the stop waits. The owner keeps the bead. A session
+      stopped at the deadline is later recorded as ended without a report; under the hold
+      R7 wakes nobody for it.
+      Decided (6b): a hold the Slayer clears is matched again for every owned bead below, as
+      if cleared there, so R6 wakes each owner unless another hold still covers the bead.
+      Decided (6b): the configuration also has `max_hops` and `hold_deadline`.
+      Decided (6b): in the flow harness a caller whose call the daemon died in calls again,
+      and what the Slayer writes directly is no side effect of the daemon
+      (`Crash::outside`). A session that obeys a hold may still be stopped when the daemon
+      was down while it reported.
+      Open: a wake that the matcher drops under a hold is still not kept. Mail survives (the
+      brief after R6 carries it); an assignment of an unowned bead and an answer to a
+      decision below a held bead do not: clearing the hold does not bring them back.
+      Open: a crash fact that is read only after its hold was cleared fires R7 next to R6.
+      One session, two summons.
+      Open: the write guard reserves neither the label `inbox` nor the metadata `inbox.<n>`,
+      `reply-to` and `waiting-on`. An agent can take a bead out of the Inbox, forge a notice
+      or redirect an answer.
+      Open: "overdue", "starts spent" and "undeliverable" still give no notice.
+      Open: the crash of a session of a Project seat is recorded on the tracker bead, and no
+      default rule wakes the seat again; only mail left behind does. No default rule reacts
+      to "gave up".
+      Open: `inbox`, `reply` and the mail wake read every bead of the Project. Fine against
+      the fake; an adapter needs a query for addressed comments.
+      Open: handled marks are never pruned. `NoWork::Unknown` and every failed read of the
+      work store are untested: the fakes never fail a read.
       Open: the planner and the coordinating role claim nothing, though Scenario 1 has both
       claim the bead they work on.
 - [ ] 7. **API and CLI.** Transport, session tokens, proof of the Slayer's identity, the

@@ -98,7 +98,7 @@ fn a_decision_wakes_no_model_and_is_never_ready_work() {
     assert_eq!(ready, [w.mission.clone(), w.one.clone(), w.two.clone()]);
     // Assigned to a seat like work, it still starts nobody.
     w.store()
-        .assign(&Actor::Slayer, &decision, &sentinel(&w.one), t(7))
+        .assign(&Actor::Slayer, &decision, &sentinel(&decision), t(7))
         .unwrap();
     assert_eq!(w.engine().pump(t(8)).unwrap().summons, []);
 }
