@@ -207,6 +207,9 @@ tasks. They are proposals until the Slayer steers them; then the UAC coordinates
   - state (the work store adapter's workspace, the ledger): only the daemon writes it, and it
     can be rebuilt from the central server and the configuration.
   The home does not share a path with vega 1.0.
+- The daemon installs and upgrades the tools its adapters drive: the harness in the Arena
+  user's home on each Arena, the work store's tool in its own home. Nobody pins a version
+  from outside, and no tool upgrades itself while a Session runs; the daemon decides when.
 - The beads browser writes only through the daemon and reads through it by default. If the
   daemon is down it reads the work store directly, read-only, and says so.
 - One daemon for the whole factory, on ganymede: only writer, only rule matcher, owner of
