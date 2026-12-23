@@ -1,0 +1,138 @@
+//! The Ledger facade: the daemon's own durable state, and what it holds.
+//!
+//! Work lives in the work store and code on the forge. The ledger holds only
+//! what the daemon must not forget between two of its own steps: how far it
+//! has read the changes, which summons it intends, and how often it tried.
+
+use std::collections::BTreeMap;
+
+use thiserror::Error;
+
+use crate::{BeadId, ChangeSeq, RuleId, SeatAddress, SessionId, SummonId, Timestamp};
+
+/// Everything the ledger holds. It is read and saved as a whole.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LedgerState {
+    /// The number of the last change the daemon has dealt with. Every intent
+    /// that follows from a change up to this number is in `intents`.
+    pub cursor: ChangeSeq,
+    /// The summons the daemon intends or has carried out, by their id.
+    pub intents: BTreeMap<SummonId, Intent>,
+    /// How often each rule has given a reaction, per bead. This is what a
+    /// bound is counted against.
+    pub attempts: BTreeMap<BeadId, BTreeMap<RuleId, u32>>,
+}
+
+impl Default for LedgerState {
+    /// Nothing read, nothing intended, nothing tried.
+    fn default() -> Self {
+        Self {
+            cursor: ChangeSeq(0),
+            intents: BTreeMap::new(),
+            attempts: BTreeMap::new(),
+        }
+    }
+}
+
+/// One summon the daemon intends: written before anything is started. The
+/// seat it wakes is that of its id.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Intent {
+    /// The bead of the change that led to it.
+    pub bead: BeadId,
+    /// Why the seat is woken: the reason of the rule. It goes into the brief.
+    pub reason: String,
+    pub intended_at: Timestamp,
+    /// How often a session was started for it.
+    pub starts: u32,
+    /// When it was last carried out: a session started under its id, or the
+    /// running session of its seat pointed to it. `None`: nothing was done
+    /// yet, it is pending.
+    pub fired_at: Option<Timestamp>,
+    /// The receipt: a session fetched the brief.
+    pub receipt: Option<Receipt>,
+    /// The brief was refused for good and the session told to end.
+    pub refused: Option<Refused>,
+    /// A notice-worthy state the daemon found and has reported once.
+    pub stalled: Option<Stalled>,
+}
+
+impl Intent {
+    /// An intent nothing has been done about yet.
+    pub fn new(bead: BeadId, reason: impl Into<String>, at: Timestamp) -> Self {
+        Self {
+            bead,
+            reason: reason.into(),
+            intended_at: at,
+            starts: 0,
+            fired_at: None,
+            receipt: None,
+            refused: None,
+            stalled: None,
+        }
+    }
+
+    /// Nothing is left to do about it: the brief was fetched or refused.
+    pub fn is_settled(&self) -> bool {
+        self.receipt.is_some() || self.refused.is_some()
+    }
+}
+
+/// The receipt of a summon: which session fetched the brief first, and when.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Receipt {
+    pub session: SessionId,
+    pub at: Timestamp,
+}
+
+/// Why a brief was refused for good.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Refused {
+    /// The bead the seat would claim has another owner.
+    OwnedByOther { owner: SeatAddress },
+    /// The bead the seat would claim is closed.
+    Closed,
+}
+
+/// A notice-worthy state of an intent, and since when.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Stalled {
+    pub why: Stall,
+    pub since: Timestamp,
+}
+
+/// What is notice-worthy about an intent that is not settled.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stall {
+    /// A session runs for it and has not fetched the brief in time.
+    ReceiptOverdue,
+    /// A session was started for it as often as allowed and none fetched the
+    /// brief.
+    StartsSpent,
+}
+
+/// Why the ledger did not do what it was asked.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum LedgerError {
+    /// The ledger could not be read or written. A save that fails has
+    /// changed nothing.
+    #[error("the ledger is not available: {reason}")]
+    Unavailable { reason: String },
+}
+
+/// The Ledger facade: the daemon's durable state.
+///
+/// Its one essential property: a save is one atomic step. The cursor and the
+/// intents that follow from the changes up to it are in one state, so they
+/// are saved together or not at all. A daemon that dies between reading a
+/// change and starting a session finds either the old cursor (and reads the
+/// change again) or the new one with the intent beside it; never a cursor
+/// past a change whose intent is lost.
+pub trait Ledger {
+    /// The state as it was last saved. A ledger nothing was saved to gives
+    /// the default: cursor 0, no intents, no attempts.
+    fn load(&self) -> Result<LedgerState, LedgerError>;
+
+    /// Puts `state` in place of what the ledger held, all of it or nothing.
+    fn save(&mut self, state: &LedgerState) -> Result<(), LedgerError>;
+}

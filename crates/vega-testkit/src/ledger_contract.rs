@@ -1,0 +1,197 @@
+//! The contract of the Ledger facade (`vega_core::Ledger`): what every ledger
+//! must do, the in-memory fake and a real adapter alike.
+//!
+//! Each case is one behaviour. `ledger_contract!` turns every case into a
+//! test of its own:
+//!
+//! ```text
+//! vega_testkit::ledger_contract!(|| Box::new(MyLedger::new()));
+//! ```
+//!
+//! The expression is called once per case and must give a new ledger nothing
+//! was saved to.
+
+use vega_core::{
+    BeadId, ChangeSeq, Intent, Ledger, LedgerState, Receipt, Refused, RuleId, Stall, Stalled,
+    SummonId, Timestamp,
+};
+
+/// Lists the cases once; see `bead_contract`.
+macro_rules! cases {
+    ($($name:ident),+ $(,)?) => {
+        /// Every case of the contract, by name.
+        pub const CASES: &[(&str, fn(&mut dyn Ledger))] = &[
+            $((stringify!($name), $name)),+
+        ];
+
+        /// Expands to one test per case of the Ledger contract. The argument
+        /// is an expression that can be called without arguments and gives a
+        /// new ledger in a box.
+        #[macro_export]
+        macro_rules! ledger_contract {
+            ($make:expr) => {
+                $(
+                    #[test]
+                    fn $name() {
+                        $crate::ledger_contract::run_case(stringify!($name), &mut *($make)());
+                    }
+                )+
+            };
+        }
+    };
+}
+
+cases![
+    a_new_ledger_holds_nothing,
+    save_keeps_cursor_intents_and_attempts_together,
+    an_intent_comes_back_with_everything_it_carried,
+    save_puts_the_new_state_in_place_of_the_old,
+    load_changes_nothing,
+    saving_the_same_state_again_is_harmless,
+];
+
+/// Runs one case of the contract against a new ledger. Panics when the
+/// ledger breaks the contract, and when there is no case of that name.
+pub fn run_case(name: &str, ledger: &mut dyn Ledger) {
+    let Some((_, case)) = CASES.iter().find(|(case, _)| *case == name) else {
+        panic!("the Ledger contract has no case {name:?}");
+    };
+    case(ledger);
+}
+
+// What the cases share.
+
+const T0: Timestamp = Timestamp::from_unix_millis(1_798_000_000_000);
+
+const fn t(seconds: u64) -> Timestamp {
+    Timestamp::from_unix_millis(T0.unix_millis() + seconds * 1000)
+}
+
+fn bead(text: &str) -> BeadId {
+    text.parse().expect("a bead id")
+}
+
+fn rule(text: &str) -> RuleId {
+    text.parse().expect("a rule id")
+}
+
+fn summon(text: &str) -> SummonId {
+    text.parse().expect("a summon id")
+}
+
+/// A state with a cursor, two intents and attempts on two beads.
+fn some_state() -> LedgerState {
+    let mut state = LedgerState {
+        cursor: ChangeSeq(42),
+        ..LedgerState::default()
+    };
+    state.intents.insert(
+        summon("41:r3:uac@vega"),
+        Intent::new(bead("vega-1"), "Coordinate it.", t(1)),
+    );
+    state.intents.insert(
+        summon("42:r4-assign:sentinel@vega/vega-12"),
+        Intent::new(bead("vega-12"), "Claim it and do the work.", t(2)),
+    );
+    let first = state.attempts.entry(bead("vega-1")).or_default();
+    first.insert(rule("r3"), 1);
+    let second = state.attempts.entry(bead("vega-12")).or_default();
+    second.insert(rule("r4-assign"), 2);
+    second.insert(rule("r7"), 1);
+    state
+}
+
+fn a_new_ledger_holds_nothing(ledger: &mut dyn Ledger) {
+    let state = ledger.load().unwrap();
+    assert_eq!(state.cursor, ChangeSeq(0));
+    assert!(state.intents.is_empty());
+    assert!(state.attempts.is_empty());
+    assert_eq!(state, LedgerState::default());
+}
+
+/// The essential property, as far as a single save shows it: what is saved
+/// in one step is read back as one state.
+fn save_keeps_cursor_intents_and_attempts_together(ledger: &mut dyn Ledger) {
+    let state = some_state();
+    ledger.save(&state).unwrap();
+    assert_eq!(ledger.load().unwrap(), state);
+}
+
+fn an_intent_comes_back_with_everything_it_carried(ledger: &mut dyn Ledger) {
+    let mut state = LedgerState::default();
+    let pending = Intent::new(bead("vega-1"), "Coordinate it.", t(1));
+    let received = Intent {
+        starts: 2,
+        fired_at: Some(t(5)),
+        receipt: Some(Receipt {
+            session: "s-7".parse().expect("a session id"),
+            at: t(6),
+        }),
+        ..Intent::new(bead("vega-12"), "Claim it and do the work.", t(2))
+    };
+    let refused = Intent {
+        starts: 1,
+        fired_at: Some(t(7)),
+        refused: Some(Refused::OwnedByOther {
+            owner: "sentinel@vega/vega-13".parse().expect("a seat address"),
+        }),
+        ..Intent::new(bead("vega-13"), "Claim it and do the work.", t(3))
+    };
+    let stalled = Intent {
+        starts: 1,
+        fired_at: Some(t(8)),
+        stalled: Some(Stalled {
+            why: Stall::ReceiptOverdue,
+            since: t(900),
+        }),
+        ..Intent::new(bead("vega-14"), "Fix it.", t(4))
+    };
+    state.intents.insert(summon("1:r3:uac@vega"), pending);
+    state
+        .intents
+        .insert(summon("2:r4-assign:sentinel@vega/vega-12"), received);
+    state
+        .intents
+        .insert(summon("3:r4-assign:sentinel@vega/vega-13"), refused);
+    state
+        .intents
+        .insert(summon("4:r8-gate-red:sentinel@vega/vega-14"), stalled);
+
+    ledger.save(&state).unwrap();
+
+    assert_eq!(ledger.load().unwrap(), state);
+}
+
+fn save_puts_the_new_state_in_place_of_the_old(ledger: &mut dyn Ledger) {
+    ledger.save(&some_state()).unwrap();
+
+    // A later state: the cursor moved on, one intent is gone, one is new.
+    let mut later = LedgerState {
+        cursor: ChangeSeq(50),
+        ..LedgerState::default()
+    };
+    later.intents.insert(
+        summon("50:r9:uac@vega"),
+        Intent::new(bead("vega-12"), "See what is ready next.", t(9)),
+    );
+    ledger.save(&later).unwrap();
+
+    // Nothing of the first state is left: no intent, no attempt.
+    assert_eq!(ledger.load().unwrap(), later);
+}
+
+fn load_changes_nothing(ledger: &mut dyn Ledger) {
+    let state = some_state();
+    ledger.save(&state).unwrap();
+    for _ in 0..3 {
+        assert_eq!(ledger.load().unwrap(), state);
+    }
+}
+
+fn saving_the_same_state_again_is_harmless(ledger: &mut dyn Ledger) {
+    let state = some_state();
+    for _ in 0..3 {
+        ledger.save(&state).unwrap();
+    }
+    assert_eq!(ledger.load().unwrap(), state);
+}

@@ -14,6 +14,7 @@ mod bead_store;
 mod change;
 mod error;
 mod id;
+mod ledger;
 mod mux;
 mod reaction;
 mod report;
@@ -33,6 +34,7 @@ pub use change::{
 };
 pub use error::ParseError;
 pub use id::{ArenaName, BeadId, CommitId, ProjectKey, RoleName, RuleId, SessionId};
+pub use ledger::{Intent, Ledger, LedgerError, LedgerState, Receipt, Refused, Stall, Stalled};
 pub use mux::{LaunchSpec, Mux, MuxError, Session, SessionState, Started};
 pub use reaction::{InboxKind, Reaction, ReactionName};
 pub use report::{Report, WaitingOn};

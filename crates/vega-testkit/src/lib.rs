@@ -5,9 +5,12 @@
 pub mod bead_contract;
 mod crash;
 mod fake_bead_store;
+mod fake_ledger;
 mod fake_mux;
+pub mod ledger_contract;
 pub mod mux_contract;
 
 pub use crash::{Crash, Crashed};
 pub use fake_bead_store::FakeBeadStore;
+pub use fake_ledger::FakeLedger;
 pub use fake_mux::{FakeMux, FakeMuxBench};
