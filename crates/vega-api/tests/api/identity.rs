@@ -6,7 +6,7 @@ use vega_api::{Credentials, ErrorCode, Lookup, Reply, Request, Response, Tokens,
 use vega_core::steering::Action;
 use vega_core::{Actor, BeadStore, ChangeKind, ProjectKey, Timestamp};
 
-use super::{T0, World, every_verb, login, sentinel, t, uac, world};
+use super::{T0, World, every_verb, login, parsed, sentinel, t, uac, world};
 
 /// The verbs nobody needs to be anybody for.
 const OPEN: [&str; 3] = ["health", "challenge", "login"];
@@ -415,18 +415,7 @@ fn a_request_that_names_its_own_actor_is_refused() {
     // Nor inside the request or the verb.
     let inside = [
         format!(
-            r#"{{"token":"{token}","request":{{"actor":"slayer","verb":{{"type":"comment","bead":"{}","text":"hi"}}}}}}"#,
-            w.one
-        ),
-        format!(
-            r#"{{"token":"{token}","request":{{"verb":{{"type":"comment","bead":"{}","text":"hi","actor":{{"type":"slayer"}}}}}}}}"#,
-            w.one
-        ),
-        format!(
             r#"{{"token":"{token}","request":{{"verb":{{"type":"post","from":"uac@vega","to":"uac@vega","text":"hi"}}}}}}"#
-        ),
-        format!(
-            r#"{{"token":"{token}","request":{{"verb":{{"type":"inbox","actor":{{"type":"slayer"}}}}}}}}"#
         ),
         r#"{"request":{"verb":{"type":"inbox","actor":"slayer"}}}"#.to_owned(),
     ];
@@ -444,6 +433,96 @@ fn a_request_that_names_its_own_actor_is_refused() {
     let written = w.changes().pop().unwrap();
     assert!(matches!(written.what, ChangeKind::CommentAdded { .. }));
     assert!(matches!(&written.actor, Actor::Seat { seat, .. } if *seat == sentinel(&w.one)));
+}
+
+/// Every way a request could say who is calling: a field of any of these
+/// names, with any of these values, at any of the three levels of the line.
+fn claims() -> Vec<(&'static str, serde_json::Value)> {
+    use serde_json::json;
+    let slayer = Actor::Slayer;
+    let daemon = Actor::Daemon;
+    let seat = Actor::Seat {
+        seat: uac(),
+        session: None,
+    };
+    // The forms an actor really has on the wire come first.
+    let mut claims = vec![
+        ("actor", serde_json::to_value(&slayer).unwrap()),
+        ("actor", serde_json::to_value(&daemon).unwrap()),
+        ("actor", serde_json::to_value(&seat).unwrap()),
+        ("actor", json!("slayer")),
+        ("actor", json!("human")),
+        ("actor", json!(null)),
+    ];
+    for name in [
+        "as", "by", "from", "who", "caller", "author", "user", "role", "kind",
+    ] {
+        claims.push((name, json!("slayer")));
+        claims.push((name, serde_json::to_value(&slayer).unwrap()));
+    }
+    claims.push(("slayer", json!(true)));
+    claims.push(("seat", json!("uac@vega")));
+    claims.push(("session", json!("s1")));
+    claims.push(("summon", json!("1:r3:uac@vega")));
+    claims
+}
+
+#[test]
+fn no_field_at_any_level_of_a_request_says_who_is_calling() {
+    let w = world();
+    let session = w.sentinel_at_work(&w.one);
+    let slayer = w.slayer();
+    // One write any caller may make, and three things only the Slayer does.
+    let verbs = [
+        Verb::Comment {
+            bead: w.one.clone(),
+            text: "hi".to_owned(),
+        },
+        Verb::Preview {
+            action: Action::Hold,
+            bead: w.mission.clone(),
+        },
+        Verb::ProjectAdd {
+            project: parsed("other"),
+        },
+        Verb::Dismiss {
+            bead: w.one.clone(),
+        },
+    ];
+    let before = (w.changes(), w.call(&slayer, Verb::ProjectList {}));
+    let mut tried = 0;
+    for who in [&session, &Credentials::none(), &Credentials::token("guess")] {
+        for verb in &verbs {
+            let envelope = vega_api::Envelope {
+                token: who.token.clone(),
+                request: Request::new(verb.clone()),
+            };
+            let line = serde_json::to_value(&envelope).unwrap();
+            for (name, value) in claims() {
+                for level in ["/", "/request", "/request/verb"] {
+                    let mut line = line.clone();
+                    let at = if level == "/" {
+                        &mut line
+                    } else {
+                        line.pointer_mut(level).expect(level)
+                    };
+                    let fields = at.as_object_mut().expect("an object");
+                    // A session has a use for none of these names but the
+                    // ones its verb has; none of the verbs here has one.
+                    assert!(fields.insert(name.to_owned(), value.clone()).is_none());
+                    let line = line.to_string();
+                    let Response::Refused(error) = raw(&w, &line) else {
+                        panic!("was answered: {line}");
+                    };
+                    assert_eq!(error.code, ErrorCode::BadRequest, "{line}");
+                    tried += 1;
+                }
+            }
+        }
+    }
+    assert!(tried > 800, "{tried}");
+    // Nothing was written, as anybody, and no Project was added.
+    assert_eq!((w.changes(), w.call(&slayer, Verb::ProjectList {})), before);
 }
 
 #[test]
