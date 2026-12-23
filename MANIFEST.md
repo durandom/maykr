@@ -237,8 +237,12 @@ tasks. They are proposals until the Slayer steers them; then the UAC coordinates
   works the same for every harness. What a shim lets slip is caught where it counts: the
   daemon checks every report and every landing.
 - The daemon delivers. It knows each Session's state through the Mux and types a short
-  pointer into the Session ("you have mail; run `vega inbox`"), as vega 1.0 did; the content
-  stays in the work store. A pointer is safe to repeat and is repeated until the Session has
+  pointer into the Session ("you have mail; run `vega inbox`"); the content stays in the
+  work store. vega 1.0 did this only on its old multiplexer, which could refuse a send to a
+  busy Session by itself; on the present mux tool 1.0 held such pointers on purpose, because
+  a look at the screen followed by typing leaves a gap in which a human may start a draft.
+  2.0 accepts that gap under rules still to be proven against the real tool: type freely
+  when no human is attached; when one is, type only into an input box seen to be empty. A pointer is safe to repeat and is repeated until the Session has
   fetched its mail, so a lost one costs nothing. The daemon does not type into a draft a
   human is writing or into a dialog. No harness hook is needed for delivery, so a Session is
   just a harness's normal terminal program in the Mux: it can be watched and typed into at
