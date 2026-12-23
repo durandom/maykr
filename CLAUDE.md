@@ -20,7 +20,11 @@ before any work. `docs/scenarios.md` is the stress test behind both.
 ## Boundaries
 
 - Do not use vega 1.0 tooling (`vega`, `bd` shims, hooks) to build this.
-- Code may be copied from `../vega` when it fits a contract here; bring its tests.
+- Look at vega 1.0 first (`../vega`: code, `docs/design/`, its tests). It solved many of
+  these problems and paid for the lessons. Before building a block, find what it has, reuse
+  the code or the design where it fits a contract here (code arrives with its tests), and
+  write under the step in `PLAN.md` what was reused or why not. `docs/reuse-from-vega1.md`
+  is the map.
 - Nothing is installed on a host and no real service is touched before `PLAN.md` step 11.
   Adapter tests use throwaway directories and databases.
 - Never commit key material, not even fake test keys.
