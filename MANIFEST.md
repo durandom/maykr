@@ -228,6 +228,11 @@ tasks. They are proposals until the Slayer steers them; then the UAC coordinates
   The daemon does not use a tool that a package manager put on the host. A new version is
   taken into use only after the adapter's contract tests pass against it; the version before
   it stays on disk to go back to.
+- The Slayer logs in once per device (one signature with their own key) and stays logged in
+  on that device until they log out. Inside a Session the `vega` CLI uses only the Session's
+  own token, never the Slayer's login, so an agent cannot steer by accident. This guards
+  against sloppy agents, not hostile ones; a proof per action can be added behind the same
+  facade later.
 - The beads browser writes only through the daemon and reads through it by default. If the
   daemon is down it reads the work store directly, read-only, and says so.
 - One daemon for the whole factory, on ganymede: only writer, only rule matcher, owner of
