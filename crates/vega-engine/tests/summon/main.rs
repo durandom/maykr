@@ -6,6 +6,7 @@ mod brief;
 mod closing;
 mod config;
 mod crash;
+mod end_to_end;
 mod flows;
 mod gate;
 mod hold;

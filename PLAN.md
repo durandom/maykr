@@ -213,6 +213,9 @@ No human types into a session in any of them.
       the five reactions.
       Open: an assignment of a bead that is not ready wakes nobody, and nothing wakes the
       seat when the bead becomes ready. The coordinating role must assign when work can start.
+      Closed in step 6: a refused landing gives the Slayer a notice, the daemon closes on
+      "done" without a head, and a bead that became ready wakes its assigned seat. "Gave up"
+      still has no rule.
       Open: validation does not refuse a rule that can never fire, such as `owned = true`
       with `not_owned`.
 - [x] 5. **Steering.** Reserved namespace, preview and apply, go on a Mission, hold flowing
@@ -290,11 +293,11 @@ No human types into a session in any of them.
       Open: the guard does not stop a claim on a bead without a go, nor a write by a session
       that is held. An agent may close an idea that carries a go. A hold has no reason text.
       "What was added shows in the Briefing" is not built.
-- [ ] 6. **Daemon core.** Change journal, Clock, Limits, Summon ledger (intent, receipt,
+- [x] 6. **Daemon core.** Change journal, Clock, Limits, Summon ledger (intent, receipt,
       reconcile), Post and Inbox, all against fakes.
       Exit: scenarios 1, 3, 4, 5a and 5b pass as tests, 5b at every point between match and
       receipt; two agents thanking each other are stopped by the hop bound.
-      Split in three; the step stays unticked until all parts are done.
+      Split in three; all three parts are done.
       Done, first part (6a): three repairs to steps 3 and 5 (a verb for facts, dependencies
       before the go, a hold that is never stale), the Mux and Ledger facades with fakes and
       contract suites, and the engine with the summon pump (`pump`, `brief`, `tick`, the
@@ -308,9 +311,14 @@ No human types into a session in any of them.
       tests, and two seats thanking each other are stopped by the hop bound. The crash harness
       also kills the daemon after every side effect of the question flow (report, post, ask,
       answer, ack) and of the hold flow.
-      Not done, third part (6c): gate and landing (the reactions `run_gate` and `land` are
-      saved and handed out by `Engine::reactions`; nothing carries them out), the timer
-      fact, and scenario 1 end to end.
+      Done, third part (6c): four repairs to 6b (a summon a hold stops is kept, the guard
+      reserves the Inbox mark and the protocol's metadata, a crashed seat without a bead is
+      started again, the crash harness mutation-tested), the Gate and Forge facades with
+      fakes and contract suites, and the engine carrying out gate and landing
+      (`request_landing`, the close after a landing, the close on "done" without a head,
+      readiness). Scenarios 1, 8, the second half of 4 and 10 pass as tests on a stage with
+      scripted sessions, and the crash harness kills the daemon after every side effect
+      from the done report to the close.
       Decided: the verb for a fact is `BeadStore::record_fact(actor, bead, fact, at)`. A
       `Fact` is one of the five kinds of change the daemon records from evidence, so no other
       change can be written through it. It records one change and leaves the bead as it is:
@@ -538,8 +546,9 @@ No human types into a session in any of them.
       and the Slayer; it asks for the head of the latest verdict on the bead, which must be
       green. A landing is made only when go is in effect, no hold is, the bead is open and
       the latest verdict is green for this head on the base as the forge has it at that
-      moment. A base that moved: the gate runs again first, and that second green verdict
-      wakes nobody. One landing is under way at a time. Landed: fact with the commit, then
+      moment. A base that moved: the gate runs again first. A green verdict that follows
+      a green verdict for the same head on its bead, with no landing result between, wakes
+      nobody: the landing is asked for already. One landing is under way at a time. Landed: fact with the commit, then
       the daemon closes the bead, which ends the ownership, and R9 wakes the coordinating
       role. Conflict: fact, R8 wakes the owner (three times, then the coordinating role).
       Refused: fact, `landing-refused` gives the Slayer a notice.
@@ -554,6 +563,21 @@ No human types into a session in any of them.
       (go, ready, no owner); `ready-unassigned` wakes the coordinating role. For this a rule
       can name the target `assigned` and the bead pattern `assigned`.
       Decided (6c): a tick names the Arenas it could not ask (`unreachable`).
+      Decided (6c): the scenarios run on a stage with scripted sessions
+      (`tests/summon/end_to_end.rs`): a script per role says what a session does with its
+      briefs and what it reports; a round is pump, tick, every running session, then every
+      gate run comes to its end. Scenario 1 needs eleven sessions at a cap of three: the
+      planner twice, a Sentinel per task, the coordinating role six times (the go, the
+      green verdicts, each landing). It also runs through at a cap of one.
+      Decided (6c): the crash harness for report, gate, landing and close was mutation-tested
+      too. Caught: the verdict put down in a save after the one that removes the gate run,
+      the bead to close put down in a save after the landing result, the landing result
+      saved before the landing is removed, a fact recorded without looking for it. Not
+      caught: closing a bead before its facts are on it; against the fakes the facts are
+      always recorded first, so the harness cannot see the difference.
+      Open: nothing records the timer fact (`timer_fired`). No scenario of the exit test
+      needs a timer; the deadlines the daemon keeps (receipt, lease, hold) are compared with
+      the time each entry point is handed.
       Open: a session stopped at a hold deadline counts as ended without a report; R7 is
       kept under the hold and delivered next to R6 when it is cleared. One session, two
       briefs, one attempt of R7 used.
