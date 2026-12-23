@@ -119,6 +119,42 @@ fn a_conflict_leaves_the_remote_and_the_clone_as_they_were() {
 }
 
 #[test]
+fn a_base_that_moved_is_said_before_anything_is_tried_on_the_old_one() {
+    // The verdict was for a base the head does not go onto, and the main
+    // line has moved on since. What the head would do on the old base is
+    // nobody's question any more: the base moved, and that is the answer.
+    let mut bench = ForgeLab::new();
+    let (bead, head) = bench.conflicting();
+    let judged_on = bench.forge.base().unwrap();
+    let now = bench.lab.advance();
+
+    let result = bench.forge.land(&bead, &head, &judged_on);
+
+    assert_eq!(result, Err(ForgeError::BaseMoved { base: now.clone() }));
+    assert_eq!(bench.lab.tip(), now);
+}
+
+#[test]
+fn a_head_with_no_history_in_common_with_the_base_does_not_land() {
+    // An agent began anew on an empty branch. Git calls it a failure, not
+    // a conflict; for the landing it is one: the head does not go onto the
+    // base, and asking again changes nothing.
+    let mut bench = ForgeLab::new();
+    let head = bench
+        .lab
+        .orphan("vega/sentinel/vega-20", "b.txt", "alone\n");
+    let onto = bench.forge.base().unwrap();
+    let bead = "vega-20".parse().unwrap();
+
+    let result = bench.forge.land(&bead, &head, &onto);
+
+    assert_eq!(result, Ok(LandingResult::Conflict));
+    assert_eq!(bench.lab.tip(), onto);
+    let candidate = bench.forge.repo().candidate(&head, &onto).unwrap();
+    assert_eq!(candidate, Candidate::Conflict { paths: Vec::new() });
+}
+
+#[test]
 fn the_remote_itself_takes_a_commit_only_on_the_base_it_was_made_for() {
     // The landing looks at the base and then pushes. Somebody lands in
     // between: the push names the base it expects, and the remote says no.

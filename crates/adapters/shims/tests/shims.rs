@@ -528,18 +528,22 @@ fn outside_a_session_the_guard_is_not_there() {
         );
         assert_ne!(host.head(&host.main), before, "{shell}");
     }
-    // A token without a worktree is no Session the guard knows.
-    host.stage(&host.main, "one more\n");
-    let mut command = Command::new("/bin/sh");
-    command
-        .arg(host.shims.join("git"))
-        .args(["commit", "-q", "-m", "Mine"]);
-    command
-        .env_clear()
-        .envs(host.env(false))
-        .env(MARKER_ENV, "a-token");
-    let made = command.current_dir(&host.main).output().unwrap();
-    assert_eq!(made.status.code(), Some(0), "{}", err(&made));
+    // A token without a worktree is no Session the guard knows, and a
+    // worktree without a token is no Session at all.
+    let halves = [
+        (MARKER_ENV, "a-token".into()),
+        (WORKTREE_ENV, host.worktree.clone().into_os_string()),
+    ];
+    for (nth, (name, value)) in halves.into_iter().enumerate() {
+        host.stage(&host.main, &format!("one more, {nth}\n"));
+        let mut command = Command::new("/bin/sh");
+        command
+            .arg(host.shims.join("git"))
+            .args(["commit", "-q", "-m", "Mine"]);
+        command.env_clear().envs(host.env(false)).env(name, value);
+        let made = command.current_dir(&host.main).output().unwrap();
+        assert_eq!(made.status.code(), Some(0), "{name}: {}", err(&made));
+    }
 }
 
 #[test]

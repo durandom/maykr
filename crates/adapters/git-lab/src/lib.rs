@@ -241,6 +241,18 @@ impl Lab {
         head
     }
 
+    /// Puts a commit with a history of its own on the remote as `branch`:
+    /// a head that has nothing in common with the main line. Gives it.
+    pub fn orphan(&self, branch: &str, file: &str, text: &str) -> CommitId {
+        let author = self.author();
+        self.git(&author, &["checkout", "-q", "--orphan", branch]);
+        self.git(&author, &["rm", "-q", "-r", "-f", "--ignore-unmatch", "."]);
+        let head = self.commit_in(&author, file, text);
+        let spec = format!("+{branch}:refs/heads/{branch}");
+        self.git(&author, &["push", "-q", "origin", &spec]);
+        head
+    }
+
     /// Moves the main line on the remote by a commit that sets `file` to
     /// `text`, as when somebody else lands. Gives the new tip.
     pub fn land(&self, file: &str, text: &str) -> CommitId {

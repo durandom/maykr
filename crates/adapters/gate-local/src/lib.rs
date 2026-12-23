@@ -265,11 +265,16 @@ impl LocalGate {
                 merged.map_err(unavailable)?
             }
             Candidate::Conflict { paths } => {
-                let evidence = format!(
-                    "The head does not go onto the base: both changed the same lines.\n\
-                     --- the files with a conflict ---\n{}\n",
-                    paths.join("\n")
-                );
+                let evidence = if paths.is_empty() {
+                    "The head does not go onto the base: the two have no history in common.\n"
+                        .to_owned()
+                } else {
+                    format!(
+                        "The head does not go onto the base: both changed the same lines.\n\
+                         --- the files with a conflict ---\n{}\n",
+                        paths.join("\n")
+                    )
+                };
                 return self.settle(&dir, "red", &evidence).map_err(unavailable);
             }
         };

@@ -123,6 +123,27 @@ fn a_head_that_does_not_go_onto_the_base_is_red_without_a_check() {
 }
 
 #[test]
+fn a_head_with_no_history_in_common_with_the_base_is_red_without_a_check() {
+    let lab = Lab::new("unrelated");
+    let base = lab.tip();
+    let head = lab.orphan("vega/sentinel/vega-20", "b.txt", "alone\n");
+    let forge = forge(&lab);
+    let mut gate = gate(&lab, &forge, LOOK);
+    let run = run("vega-20", &head, &base);
+
+    assert_eq!(gate.start(&run), Ok(GateStarted::New));
+
+    let status = gate.status(&run);
+    assert!(red(&status), "{status:?}");
+    let evidence = evidence(&gate, &run);
+    assert!(evidence.contains("no history in common"), "{evidence}");
+    assert!(
+        fs::read_dir(out(&lab)).unwrap().next().is_none(),
+        "no check ran"
+    );
+}
+
+#[test]
 fn a_check_that_takes_too_long_is_stopped_and_the_run_is_red() {
     let lab = Lab::new("slow");
     let base = lab.tip();

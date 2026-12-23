@@ -38,7 +38,8 @@ pub enum Candidate {
     /// conflict: a merge with this tree.
     Merge { tree: String },
     /// The head does not go onto the base as it is. The paths are the
-    /// files both sides changed.
+    /// files both sides changed; there are none when the two have no
+    /// history in common.
     Conflict { paths: Vec<String> },
 }
 
@@ -162,6 +163,15 @@ impl Repo {
     pub fn candidate(&self, head: &CommitId, base: &CommitId) -> Result<Candidate, Failure> {
         if self.within(base, head)? {
             return Ok(Candidate::Forward);
+        }
+        // A head with a history of its own: git calls merging it a
+        // failure. For a landing it is a head that does not go onto the
+        // base, and it stays one however often it is asked.
+        let common = self.run(&["merge-base", base.as_str(), head.as_str()])?;
+        match common.code {
+            Some(0) => {}
+            Some(1) => return Ok(Candidate::Conflict { paths: Vec::new() }),
+            _ => return Err(Failure::new(common.complaint())),
         }
         let args = [
             "merge-tree",
