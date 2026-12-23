@@ -214,7 +214,7 @@ impl Steering {
 }
 
 /// A bead and everything below it, in the order of `all`.
-fn below<'a>(all: &'a [Bead], top: &BeadId) -> Vec<&'a Bead> {
+pub(super) fn below<'a>(all: &'a [Bead], top: &BeadId) -> Vec<&'a Bead> {
     let mut inside: BTreeSet<&BeadId> = BTreeSet::from([top]);
     // A store lists a bead after the bead it lies below, so one pass finds
     // all. The loop does not rely on it.

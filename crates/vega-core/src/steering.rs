@@ -6,9 +6,11 @@
 //! nothing is lost with a restart. See `MANIFEST.md`, "Steering".
 
 mod effective;
+mod explain;
 mod preview;
 
 pub use effective::{Effective, Go, Void};
+pub use explain::Explanation;
 pub use preview::{Action, Affected, Preview, PreviewToken, SteeringError};
 
 /// Every label and every metadata key that starts with this is steering.

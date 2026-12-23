@@ -4,6 +4,8 @@
 
 mod binding;
 mod effective;
+mod explain;
+mod hold;
 mod narrow;
 mod preview;
 
