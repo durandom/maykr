@@ -228,6 +228,11 @@ impl<S: BeadStore, M: Mux, L: Ledger> Engine<S, M, L> {
                 state.facts.push(fact);
             }
         }
+        // The seat has no session now. Mail it has not handled must not
+        // wait for a wake that never comes.
+        if keep.is_none() {
+            self.wake_for_mail(state, seat, now);
+        }
     }
 
     /// Records the facts the ledger holds, oldest first, each once: a fact

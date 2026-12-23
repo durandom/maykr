@@ -46,6 +46,7 @@ fn the_brief_gives_what_the_session_needs_and_is_the_receipt() {
             bead: w.one.clone(),
             reason: "This bead was assigned to your seat. Claim it and do the work.".to_owned(),
             claim: Some(ClaimNumber(1)),
+            mail: Vec::new(),
         }
     );
     let receipt = Receipt {

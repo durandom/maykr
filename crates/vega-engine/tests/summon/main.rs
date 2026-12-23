@@ -8,6 +8,7 @@ mod crash;
 mod lease;
 mod lifecycle;
 mod limits;
+mod mail;
 mod pump;
 mod tick;
 mod work;
@@ -207,6 +208,17 @@ impl World {
     /// session runs under.
     fn at_work(&self, bead: &BeadId, session: &str) -> SummonId {
         let id = self.assign(bead);
+        let mut engine = self.engine();
+        engine.pump(t(1)).expect("pump");
+        engine.brief(&id, &parsed(session), t(2)).expect("brief");
+        id
+    }
+
+    /// The coordinating role is at work: the Slayer said go on a new epic,
+    /// the session was started at second 1 and fetched its brief as
+    /// `session` at second 2. Gives the summon the session runs under.
+    fn coordinating(&self, session: &str) -> SummonId {
+        let id = self.go_on_a_new_epic("One more Mission");
         let mut engine = self.engine();
         engine.pump(t(1)).expect("pump");
         engine.brief(&id, &parsed(session), t(2)).expect("brief");

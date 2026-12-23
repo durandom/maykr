@@ -4,7 +4,7 @@
 //! what the daemon must not forget between two of its own steps: how far it
 //! has read the changes, which summons it intends, and how often it tried.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use thiserror::Error;
 
@@ -34,6 +34,15 @@ pub struct LedgerState {
     /// The leases the daemon has recorded as run out: per bead, the end of
     /// the lease the fact was recorded for. A lease is recorded once.
     pub expired: BTreeMap<BeadId, Timestamp>,
+    /// The mail each seat has handled: the numbers of the changes that
+    /// added the comments. Mail that is not here waits in the seat's inbox.
+    pub handled: BTreeMap<SeatAddress, BTreeSet<ChangeSeq>>,
+    /// Per seat, the newest mail it had not handled when the daemon last
+    /// woke it for its mail. A seat is woken once for the same mail.
+    pub mail_woken: BTreeMap<SeatAddress, ChangeSeq>,
+    /// How many addressed comments by agents followed one another on a
+    /// bead, with nothing new from the Slayer or from evidence in between.
+    pub hops: BTreeMap<BeadId, u32>,
 }
 
 impl Default for LedgerState {
@@ -46,6 +55,9 @@ impl Default for LedgerState {
             reactions: Vec::new(),
             facts: Vec::new(),
             expired: BTreeMap::new(),
+            handled: BTreeMap::new(),
+            mail_woken: BTreeMap::new(),
+            hops: BTreeMap::new(),
         }
     }
 }

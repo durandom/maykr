@@ -8,7 +8,7 @@ use vega_core::{
 };
 
 use crate::engine::later;
-use crate::{Engine, WAITING_ON};
+use crate::{Engine, Mail, WAITING_ON};
 
 /// What a session needs to begin.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -23,6 +23,8 @@ pub struct Brief {
     /// The number of the claim on the bead of its seat, when its role
     /// claims. The session needs it to renew and to release.
     pub claim: Option<ClaimNumber>,
+    /// The mail of the seat that is not handled, oldest first.
+    pub mail: Vec<Mail>,
 }
 
 /// Why there is no brief.
@@ -110,6 +112,7 @@ impl<S: BeadStore, M: Mux, L: Ledger> Engine<S, M, L> {
             bead: intent.bead.clone(),
             reason: intent.reason.clone(),
             claim: None,
+            mail: self.unhandled(&state, seat)?,
         };
         let mine = |receipt: &Receipt| receipt.session == *session;
         let received = intent.receipt.as_ref().is_some_and(mine);

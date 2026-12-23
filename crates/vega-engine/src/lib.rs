@@ -11,6 +11,7 @@
 mod brief;
 mod config;
 mod engine;
+mod post;
 mod session;
 mod step;
 mod tick;
@@ -18,6 +19,7 @@ mod tick;
 pub use brief::{Brief, BriefError};
 pub use config::{Config, ConfigError, RoleConfig};
 pub use engine::{Engine, EngineError, Pumped, pointer};
+pub use post::{MAIL_RULE, Mail};
 pub use session::{NoWork, Reported, WAITING_ON, WAITING_ON_SLAYER};
 pub use step::{NoSeat, Pending, Step, Undeliverable};
 pub use tick::Ticked;

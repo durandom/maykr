@@ -37,6 +37,21 @@ pub enum EngineError {
     /// its work has ended already.
     #[error("no session {session} is in work")]
     NoSession { session: SessionId },
+    /// No session can be started for the seat a post is addressed to, so
+    /// nobody would ever read it.
+    #[error("there is no seat {seat}")]
+    NoSuchSeat { seat: SeatAddress, why: NoSeat },
+    /// A post without a subject goes on the tracker bead of the Project,
+    /// and the work store holds none.
+    #[error("the Project has no tracker bead to put a post without a subject on")]
+    NoTracker,
+    /// No comment of that number is addressed to the seat, or there is no
+    /// comment of that number at all.
+    #[error("there is no mail {mail}")]
+    NoSuchMail { mail: ChangeSeq },
+    /// The comment was written by the daemon: there is nobody to reply to.
+    #[error("the comment {mail} has no author to reply to")]
+    NoAuthor { mail: ChangeSeq },
 }
 
 /// What a pump did.
@@ -305,7 +320,7 @@ impl<S: BeadStore, M: Mux, L: Ledger> Engine<S, M, L> {
     }
 
     /// Whether a session can be started for a seat at all.
-    fn fits(&self, seat: &SeatAddress) -> Result<Result<(), NoSeat>, BeadError> {
+    pub(crate) fn fits(&self, seat: &SeatAddress) -> Result<Result<(), NoSeat>, BeadError> {
         if seat.project != self.config.project {
             return Ok(Err(NoSeat::OtherProject));
         }
