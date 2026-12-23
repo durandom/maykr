@@ -12,6 +12,7 @@ mod report;
 mod seat;
 mod steering;
 mod summon;
+mod tool;
 
 use std::fmt::{Debug, Display};
 use std::str::FromStr;

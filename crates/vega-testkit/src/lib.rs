@@ -34,3 +34,9 @@ pub use fake_projects::FakeProjects;
 pub use fake_proof::FakeProof;
 pub use fake_tokens::FakeTokens;
 pub use shared_bead_store::SharedBeadStore;
+
+// The tools an adapter drives, and the commands that put them on a host.
+mod fake_tool;
+pub mod tool_contract;
+
+pub use fake_tool::{FakeArenaExec, FakeBackup, FakeTool, FakeToolBench, StepLog, ran, ran_failed};

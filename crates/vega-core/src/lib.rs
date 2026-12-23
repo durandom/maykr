@@ -51,3 +51,13 @@ pub use reaction::{InboxKind, Reaction, ReactionName};
 pub use report::{Report, WaitingOn};
 pub use seat::SeatAddress;
 pub use summon::SummonId;
+
+// The tools an adapter drives, and the commands that put them on a host.
+mod arena_exec;
+mod tool;
+
+pub use arena_exec::{ArenaExec, Call, ExecError, Ran};
+pub use tool::{
+    Backup, BackupError, CheckCase, CheckReport, Installed, Tool, ToolError, ToolName, ToolVersion,
+    Wanted,
+};
