@@ -11,7 +11,7 @@ use std::thread;
 use std::time::Duration;
 
 use scratch::Scratch;
-use vega_api::{Envelope, Reply, Request, Response, Transport, TransportError, Verb};
+use vega_api::{Answer, Envelope, Reply, Request, Response, Transport, TransportError, Verb};
 use vega_daemon::{Endpoint, Listener, SocketTransport};
 use vega_testkit::transport_contract::echo;
 
@@ -25,6 +25,10 @@ struct Served {
 impl Transport for Served {
     fn call(&mut self, envelope: &Envelope) -> Result<Response, TransportError> {
         self.transport.call(envelope)
+    }
+
+    fn ask(&mut self, envelope: &Envelope) -> Result<Answer, TransportError> {
+        self.transport.ask(envelope)
     }
 }
 

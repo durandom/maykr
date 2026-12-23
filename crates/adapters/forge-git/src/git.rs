@@ -154,45 +154,55 @@ impl Git {
     ) -> Result<Ran, Failure> {
         let mut command = self.command(cwd);
         command.args(args).envs(env.iter().copied());
-        command
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        let mut child = command
-            .spawn()
-            .map_err(|error| Failure::new(format!("{:?} cannot be run: {error}", self.program)))?;
-        let stdout = child.stdout.take().map(read_all);
-        let stderr = child.stderr.take().map(read_all);
-        let deadline = Instant::now() + self.patience;
-        let status = loop {
-            match child.try_wait() {
-                Ok(Some(status)) => break status,
-                Ok(None) if Instant::now() >= deadline => {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    let seconds = self.patience.as_secs_f32();
-                    return Err(Failure::new(format!(
-                        "git did not come back within {seconds} seconds"
-                    )));
-                }
-                Ok(None) => thread::sleep(Duration::from_millis(2)),
-                Err(error) => {
-                    let _ = child.kill();
-                    return Err(Failure::new(format!("git cannot be waited for: {error}")));
-                }
-            }
-        };
-        let read = |reader: Option<thread::JoinHandle<String>>| {
-            reader
-                .and_then(|reader| reader.join().ok())
-                .unwrap_or_default()
-        };
-        Ok(Ran {
-            code: status.code(),
-            stdout: read(stdout),
-            stderr: read(stderr),
-        })
+        run_bounded(&mut command, self.patience, "git")
     }
+}
+
+/// Runs a command to its end with nobody at its input, or kills it when
+/// it takes longer than `patience`. `what` names the program in a reason.
+/// An exit code that says "no" is an answer, not a failure.
+pub fn run_bounded(command: &mut Command, patience: Duration, what: &str) -> Result<Ran, Failure> {
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let program = command.get_program().to_owned();
+    let mut child = command
+        .spawn()
+        .map_err(|error| Failure::new(format!("{program:?} cannot be run: {error}")))?;
+    let stdout = child.stdout.take().map(read_all);
+    let stderr = child.stderr.take().map(read_all);
+    let deadline = Instant::now() + patience;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if Instant::now() >= deadline => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let seconds = patience.as_secs_f32();
+                return Err(Failure::new(format!(
+                    "{what} did not come back within {seconds} seconds"
+                )));
+            }
+            Ok(None) => thread::sleep(Duration::from_millis(2)),
+            Err(error) => {
+                let _ = child.kill();
+                return Err(Failure::new(format!(
+                    "{what} cannot be waited for: {error}"
+                )));
+            }
+        }
+    };
+    let read = |reader: Option<thread::JoinHandle<String>>| {
+        reader
+            .and_then(|reader| reader.join().ok())
+            .unwrap_or_default()
+    };
+    Ok(Ran {
+        code: status.code(),
+        stdout: read(stdout),
+        stderr: read(stderr),
+    })
 }
 
 fn read_all(mut from: impl Read + Send + 'static) -> thread::JoinHandle<String> {

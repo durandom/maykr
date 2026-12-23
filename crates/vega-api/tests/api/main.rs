@@ -4,6 +4,7 @@
 
 mod beads;
 mod forge;
+mod hints;
 mod identity;
 mod inbox;
 mod projects;

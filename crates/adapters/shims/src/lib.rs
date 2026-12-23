@@ -1,25 +1,30 @@
 //! The shims of a Session, and the environment that goes with them.
 //!
-//! A shim is a small executable that stands first on the PATH of a Session
-//! under the name of a known tool:
+//! A shim stands first on the PATH of a Session under the name of a known
+//! tool:
 //!
 //! - `bd` denies the direct work store tool and says which `vega` command
 //!   to use in its place.
 //! - `git` refuses a commit in the main checkout of the clone the
-//!   Session's worktree belongs to, and is the real `git` for everything
+//!   Session's worktree belongs to, asks the daemon at `commit` and `push`
+//!   whether the Session may work, and is the real `git` for everything
 //!   else.
 //!
 //! Outside a Session a shim is not there: without `VEGA2_TOKEN` in the
 //! environment every call goes to the next tool of the name on PATH,
 //! unchanged. Where a shim passes a call through, the output and the exit
-//! code are the original's.
+//! code are the original's; what a shim says itself goes to stderr.
 //!
-//! Nothing here installs anything. `materialise` writes the shims into a
+//! All shims are one program (`vega-shim`), built on the shim core of
+//! vega 1.0 (`core`): it finds the original past every shim, hands the
+//! call over by `exec`, and stops a call that comes back to it.
+//!
+//! Nothing here installs anything. `materialise` puts the shims into a
 //! directory it is given, and `session_env` gives the variables a launch
 //! adds to the environment of one Session. The PATH of the host and the
 //! hooks and the configuration of every repository stay as they are.
 //!
-//! # Why the guard is a shim and not a hook
+//! # Why the rails are a shim and not a hook
 //!
 //! A hook of the clone would have to be written into a repository the
 //! Slayer may use too, and a hooks directory set from the environment
@@ -27,6 +32,11 @@
 //! also sees `commit` only: not a merge that fast-forwards, not a pull,
 //! not a rebase, and not a commit made with `--no-verify`. The shim sees
 //! every call, changes no repository, and is gone with the Session.
+
+pub mod ask;
+pub mod bd;
+pub mod core;
+pub mod git;
 
 use std::ffi::{OsStr, OsString};
 use std::fs;
@@ -38,55 +48,69 @@ use std::path::{Path, PathBuf};
 /// daemon hands a session at its start. Without it every shim is inert.
 pub const MARKER_ENV: &str = "VEGA2_TOKEN";
 
-/// The variable that names the worktree of the Session's seat. The guard
-/// of the main checkout guards the clone this worktree belongs to.
+/// The variable that names the worktree of the Session's seat. The rails
+/// of `git` are about the clone this worktree belongs to.
 pub const WORKTREE_ENV: &str = "VEGA2_WORKTREE";
+
+/// The variable that names the `vega` of the Session by its whole path: a
+/// shim asks the daemon through it and through no `vega` of the PATH.
+pub const VEGA_ENV: &str = "VEGA2_VEGA";
+
+/// The variable that names the directory of the shims: `activate.sh` puts
+/// it first on PATH again where a shell moved it.
+pub const SHIMS_ENV: &str = "VEGA2_SHIMS";
 
 /// The exit code of a shim that refused a call: the tool was found and was
 /// not run.
-pub const REFUSED: i32 = 126;
+pub const REFUSED: u8 = 126;
 
-/// One shim: the name it stands under and its text.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Shim {
-    pub name: &'static str,
-    pub script: &'static str,
+/// The tools a Session finds a shim for.
+pub const TOOLS: &[&str] = &["bd", "git"];
+
+/// The name of the file beside the shims that a shell sources.
+pub const ACTIVATE: &str = "activate.sh";
+
+/// The text of `activate.sh`.
+pub const ACTIVATE_SCRIPT: &str = include_str!("activate.sh");
+
+/// A variable of the Session that is set and not empty.
+pub(crate) fn session_var(name: &str) -> Option<OsString> {
+    std::env::var_os(name).filter(|value| !value.is_empty())
 }
 
-/// Every shim of a Session.
-pub const SHIMS: &[Shim] = &[
-    Shim {
-        name: "bd",
-        script: include_str!("bd.sh"),
-    },
-    Shim {
-        name: "git",
-        script: include_str!("git.sh"),
-    },
-];
-
-/// Writes the shims into a directory, which is made when it is not there.
-/// Each file is written beside its place and moved there, so a Session
-/// that runs never finds half a shim. Done again, it changes nothing.
-pub fn materialise(dir: &Path) -> io::Result<()> {
-    if !dir.is_absolute() {
-        let message = format!("{} is not an absolute path", dir.display());
-        return Err(io::Error::new(io::ErrorKind::InvalidInput, message));
+/// Puts the shims into a directory, which is made when it is not there:
+/// under the name of each tool a link to the shim program `binary`, and
+/// `activate.sh` beside them. Each is made beside its place and moved
+/// there, so a Session that runs never finds half a shim. Done again, it
+/// changes nothing.
+pub fn materialise(dir: &Path, binary: &Path) -> io::Result<()> {
+    for path in [dir, binary] {
+        if !path.is_absolute() {
+            let message = format!("{} is not an absolute path", path.display());
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, message));
+        }
     }
     fs::create_dir_all(dir)?;
-    for shim in SHIMS {
-        let path = dir.join(shim.name);
-        if fs::read(&path).is_ok_and(|held| held == shim.script.as_bytes())
-            && fs::metadata(&path).is_ok_and(|held| held.permissions().mode() & 0o777 == 0o755)
-        {
+    let beside = |name: &str| dir.join(format!(".{name}.{}", std::process::id()));
+    for tool in TOOLS {
+        let path = dir.join(tool);
+        let linked = fs::symlink_metadata(&path).is_ok_and(|held| held.is_symlink());
+        if linked && fs::read_link(&path).is_ok_and(|held| held == binary) {
             continue;
         }
-        let beside = dir.join(format!(".{}.{}", shim.name, std::process::id()));
-        fs::write(&beside, shim.script)?;
-        fs::set_permissions(&beside, fs::Permissions::from_mode(0o755))?;
-        fs::rename(&beside, &path)?;
+        let new = beside(tool);
+        let _ = fs::remove_file(&new);
+        std::os::unix::fs::symlink(binary, &new)?;
+        fs::rename(&new, &path)?;
     }
-    Ok(())
+    let path = dir.join(ACTIVATE);
+    if fs::read(&path).is_ok_and(|held| held == ACTIVATE_SCRIPT.as_bytes()) {
+        return Ok(());
+    }
+    let new = beside(ACTIVATE);
+    fs::write(&new, ACTIVATE_SCRIPT)?;
+    fs::set_permissions(&new, fs::Permissions::from_mode(0o644))?;
+    fs::rename(&new, &path)
 }
 
 /// What the environment of one Session is made from.
@@ -98,7 +122,8 @@ pub struct Session {
     pub path: OsString,
     /// The worktree of the Session's seat.
     pub worktree: PathBuf,
-    /// The `vega` executable the Session's `git` asks for a credential.
+    /// The `vega` executable of the Session: its `git` asks it for a
+    /// credential, and the shims ask the daemon through it.
     pub vega: PathBuf,
 }
 
@@ -126,8 +151,9 @@ fn part_of(bytes: &[u8]) -> &OsStr {
 
 /// The variables a launch adds to the environment of one Session.
 ///
-/// - `PATH` with the shims first.
+/// - `PATH` with the shims first, and `VEGA2_SHIMS`, which names them.
 /// - `VEGA2_WORKTREE`.
+/// - `VEGA2_VEGA`: the `vega` the shims ask the daemon through.
 /// - The credential helper of `git`, by `GIT_CONFIG_COUNT` and its keys:
 ///   every helper configured elsewhere is dropped, `vega git-credential`
 ///   is the one helper, and git names the repository when it asks. The
@@ -147,9 +173,11 @@ pub fn session_env(session: &Session) -> Vec<(OsString, OsString)> {
     let mut helper = OsString::from("!");
     helper.push(quoted(session.vega.as_os_str()));
     helper.push(" git-credential");
-    let pairs: [(&str, OsString); 10] = [
+    let pairs: [(&str, OsString); 12] = [
         ("PATH", path),
+        (SHIMS_ENV, session.shims.clone().into_os_string()),
         (WORKTREE_ENV, session.worktree.clone().into_os_string()),
+        (VEGA_ENV, session.vega.clone().into_os_string()),
         ("GIT_TERMINAL_PROMPT", "0".into()),
         ("GIT_CONFIG_COUNT", "3".into()),
         // An empty value drops every helper configured before this one.

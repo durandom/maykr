@@ -15,8 +15,8 @@ use std::path::PathBuf;
 use std::str::FromStr;
 use std::time::Duration;
 
-use vega_api::wire::{answer_line, request_line, response_of};
-use vega_api::{Credentials, Envelope, Request, Response, Transport, TransportError};
+use vega_api::wire::{answer_line, answer_of, request_line};
+use vega_api::{Answer, Credentials, Envelope, Request, Response, Transport, TransportError};
 
 /// The environment variable that says where the daemon listens:
 /// `unix:<path>` or `tcp:<host>:<port>`.
@@ -126,6 +126,10 @@ impl SocketTransport {
 
 impl Transport for SocketTransport {
     fn call(&mut self, envelope: &Envelope) -> Result<Response, TransportError> {
+        self.ask(envelope).map(|answer| answer.response)
+    }
+
+    fn ask(&mut self, envelope: &Envelope) -> Result<Answer, TransportError> {
         let answer = self.exchange(&request_line(envelope));
         let answer = answer.map_err(|error| TransportError::Unreachable {
             reason: format!("{}: {error}", self.endpoint),
@@ -135,7 +139,7 @@ impl Transport for SocketTransport {
                 reason: format!("{}: the daemon closed without an answer", self.endpoint),
             });
         }
-        response_of(answer.trim_end())
+        answer_of(answer.trim_end())
     }
 }
 
@@ -188,10 +192,12 @@ impl Listener {
 
     /// Waits for one client and answers every line it sends, until it
     /// closes or says nothing for the time of the timeout. `handle` is
-    /// the API. An error is about this one client; the listener goes on.
-    pub fn serve_next(
+    /// the API: it gives a response alone, or an answer with the hints for
+    /// the Session that asked (`Api::answer`). An error is about this one
+    /// client; the listener goes on.
+    pub fn serve_next<A: Into<Answer>>(
         &self,
-        mut handle: impl FnMut(&Request, &Credentials) -> Response,
+        mut handle: impl FnMut(&Request, &Credentials) -> A,
     ) -> io::Result<()> {
         let stream: Box<dyn Stream> = match self {
             Self::Unix(listener, _) => Box::new(listener.accept()?.0),

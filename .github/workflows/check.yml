@@ -32,3 +32,6 @@ jobs:
           # The runner has no rex: the Mux adapter's tests against a private
           # rex server are left out here. They run wherever rex is installed.
           VEGA_TEST_REX: skip
+          # The runner has no wt (worktrunk) either: the worktree adapter's
+          # tests against the real tool are left out here.
+          VEGA_TEST_WT: skip

@@ -9,7 +9,8 @@
 //! other end answers every request with `echo`.
 
 use vega_api::{
-    ApiError, Credentials, Envelope, ErrorCode, Reply, Request, Response, Transport, Verb,
+    Answer, ApiError, Credentials, Envelope, ErrorCode, Hint, Reply, Request, Response, Transport,
+    Verb,
 };
 use vega_core::{BeadId, ProjectKey};
 
@@ -47,6 +48,7 @@ cases![
     a_text_with_line_breaks_and_quotes_arrives_whole,
     a_long_request_arrives_whole,
     one_call_after_the_other_each_gets_its_own_answer,
+    the_hints_of_the_daemon_arrive_with_the_answer,
 ];
 
 /// Runs one case of the contract. Panics when the transport breaks the
@@ -64,8 +66,28 @@ pub fn run_case(name: &str, transport: &mut dyn Transport) {
 /// - health: the token, or `nobody`;
 /// - a comment: its text;
 /// - show: a refusal that names the bead;
+/// - may-work: a yes, with the hints of `echo_hints`;
 /// - anything else: the Project of the request.
-pub fn echo(request: &Request, who: &Credentials) -> Response {
+pub fn echo(request: &Request, who: &Credentials) -> Answer {
+    if request.verb == (Verb::MayWork {}) {
+        return Answer {
+            response: Response::Done(Reply::Work {
+                allowed: true,
+                why: None,
+            }),
+            hints: echo_hints(),
+        };
+    }
+    echo_response(request, who).into()
+}
+
+/// The hints the other end adds to its answer to may-work.
+pub fn echo_hints() -> Vec<Hint> {
+    let why = ApiError::new(ErrorCode::Held, "a hold on \"vega-1\"\nis in effect");
+    vec![Hint::Stopped { why }, Hint::Mail { waiting: 2 }]
+}
+
+fn echo_response(request: &Request, who: &Credentials) -> Response {
     match &request.verb {
         Verb::Health {} => Response::Done(Reply::Health {
             version: who.token.clone().unwrap_or_else(|| "nobody".to_owned()),
@@ -155,4 +177,28 @@ fn one_call_after_the_other_each_gets_its_own_answer(transport: &mut dyn Transpo
         let answer = call(transport, Some(&token), Request::new(Verb::Health {}));
         assert_eq!(said(answer), token);
     }
+}
+
+fn the_hints_of_the_daemon_arrive_with_the_answer(transport: &mut dyn Transport) {
+    let envelope = |verb| Envelope {
+        token: Some("session-token-0042".to_owned()),
+        request: Request::new(verb),
+    };
+    let answer = transport
+        .ask(&envelope(Verb::MayWork {}))
+        .expect("an answer");
+    assert_eq!(answer.hints, echo_hints());
+    let may = Response::Done(Reply::Work {
+        allowed: true,
+        why: None,
+    });
+    assert_eq!(answer.response, may);
+    // Who asks for the response alone gets the same response.
+    assert_eq!(transport.call(&envelope(Verb::MayWork {})), Ok(may));
+    // An answer without hints comes with none.
+    let plain = transport
+        .ask(&envelope(Verb::Health {}))
+        .expect("an answer");
+    assert_eq!(plain.hints, []);
+    assert_eq!(said(plain.response), "session-token-0042");
 }

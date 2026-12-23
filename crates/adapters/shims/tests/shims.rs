@@ -1,8 +1,8 @@
-//! The shims as a Session finds them: first on its PATH, run by the shell
-//! of the host and by `dash` where there is one, against the real `git` in
-//! throwaway repositories and a `bd` of the test. The environment is
-//! emptied first: nothing of the host's git configuration, of its hooks or
-//! of its PATH takes part.
+//! The shims as a Session finds them: first on its PATH, run under the
+//! names of the tools, against the real `git` in throwaway repositories, a
+//! `bd` of the test and a `vega` of the test that answers for the daemon.
+//! The environment is emptied first: nothing of the host's git
+//! configuration, of its hooks or of its PATH takes part.
 
 use std::ffi::OsString;
 use std::fs;
@@ -12,17 +12,13 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
 use vega_git_lab::{Scratch, clean_env, git_program};
-use vega_shims::{MARKER_ENV, REFUSED, SHIMS, Session, WORKTREE_ENV, materialise, session_env};
+use vega_shims::{
+    ACTIVATE, ACTIVATE_SCRIPT, MARKER_ENV, REFUSED, SHIMS_ENV, Session, TOOLS, VEGA_ENV,
+    WORKTREE_ENV, materialise, session_env,
+};
 
-/// The shells a shim is run by: the one of the host, and `dash`, which is
-/// the `/bin/sh` of the CI's host, where it is there.
-fn shells() -> Vec<&'static str> {
-    let mut shells = vec!["/bin/sh"];
-    if Path::new("/bin/dash").exists() {
-        shells.push("/bin/dash");
-    }
-    shells
-}
+/// The shim program of this crate.
+const SHIM: &str = env!("CARGO_BIN_EXE_vega-shim");
 
 fn script(path: &Path, text: &str) {
     fs::create_dir_all(path.parent().expect("a parent")).expect("mkdir");
@@ -38,10 +34,18 @@ fn err(output: &Output) -> String {
     String::from_utf8_lossy(&output.stderr).into_owned()
 }
 
+/// What the `vega` of the test says for the daemon.
+const MAY: &str = r#"{"type":"work","allowed":true,"why":null}"#;
+const NO_BRIEF: &str = r#"{"type":"work","allowed":false,"why":{"code":"no_session","message":"session s-1 has no brief to work on"}}"#;
+const HELD: &str = r#"{"type":"work","allowed":false,"why":{"code":"held","message":"a hold on vega-1 is in effect"}}"#;
+const ENDED: &str = r#"{"error":{"code":"dead_token","message":"the token is dead: its session has ended"},"help":[]}"#;
+const UNREACHABLE: &str = r#"{"error":{"code":"unreachable","message":"the daemon cannot be reached: unix:/nowhere/d.sock: No such file or directory"},"help":["Check VEGA2_DAEMON"]}"#;
+
 /// A host for the tests: the shims in a directory, a `bd` of the test in
-/// another, and three working trees: the main checkout of a clone, a
-/// worktree of that clone for a seat, and a repository that has nothing to
-/// do with either.
+/// another, a `vega` of the test, and three working trees: the main
+/// checkout of a clone, a worktree of that clone for a seat, and a
+/// repository that has nothing to do with either. The clone has a remote
+/// to push to.
 struct Host {
     scratch: Scratch,
     shims: PathBuf,
@@ -49,6 +53,7 @@ struct Host {
     main: PathBuf,
     worktree: PathBuf,
     other: PathBuf,
+    remote: PathBuf,
 }
 
 impl Host {
@@ -61,10 +66,11 @@ impl Host {
             main: dir("main"),
             worktree: dir("seat"),
             other: dir("other"),
+            remote: dir("remote.git"),
             scratch,
         };
         fs::create_dir_all(host.home()).expect("a home");
-        materialise(&host.shims).expect("the shims");
+        materialise(&host.shims, Path::new(SHIM)).expect("the shims");
         // The `bd` of the host: it says what it was called with, warns,
         // leaves a mark and ends with a code of its own.
         let mark = host.mark();
@@ -75,6 +81,7 @@ impl Host {
             mark.display()
         );
         script(&host.tools.join("bd"), &bd);
+        host.says(MAY, 0);
         for repository in [&host.main, &host.other] {
             fs::create_dir_all(repository).expect("mkdir");
             host.real(repository, &["init", "-q", "-b", "main"]);
@@ -87,6 +94,9 @@ impl Host {
             &host.main,
             &["worktree", "add", "-q", "-b", "vega/sentinel/vega-1", &seat],
         );
+        let remote = host.remote.to_str().expect("text").to_owned();
+        host.real(host.scratch.path(), &["init", "-q", "--bare", &remote]);
+        host.real(&host.main, &["remote", "add", "origin", &remote]);
         host
     }
 
@@ -97,6 +107,39 @@ impl Host {
     /// The file the `bd` of the host leaves when it runs.
     fn mark(&self) -> PathBuf {
         self.scratch.path().join("bd-ran")
+    }
+
+    /// The `vega` of the test, at a path a shell would have to quote.
+    fn vega(&self) -> PathBuf {
+        self.scratch.path().join("it's here/vega")
+    }
+
+    /// What the `vega` of the test keeps: what it was asked, and by whom.
+    fn kept(&self) -> PathBuf {
+        self.scratch.path().join("vega-kept")
+    }
+
+    /// From now on the `vega` of the test prints `line` and ends with
+    /// `code`. It keeps what it was called with, and the token it was
+    /// called by.
+    fn says(&self, line: &str, code: u8) {
+        let kept = self.kept();
+        fs::create_dir_all(&kept).expect("mkdir");
+        let text = format!(
+            "#!/bin/sh\nprintf '%s|%s\\n' \"$*\" \"${{VEGA2_TOKEN:-}}\" >> '{kept}/asked'\n\
+             echo 'a hint of vega for nobody' >&2\ncat <<'SAID'\n{line}\nSAID\nexit {code}\n",
+            kept = kept.display()
+        );
+        script(&self.vega(), &text);
+    }
+
+    /// What the `vega` of the test was asked since the last look, one
+    /// line a call: `<arguments>|<token>`.
+    fn asked(&self) -> Vec<String> {
+        let file = self.kept().join("asked");
+        let text = fs::read_to_string(&file).unwrap_or_default();
+        let _ = fs::remove_file(file);
+        text.lines().map(str::to_owned).collect()
     }
 
     /// The PATH of a Session: the shims first, then the tools of the host.
@@ -112,7 +155,7 @@ impl Host {
     }
 
     /// The clean environment with the shims on PATH. In a Session the
-    /// token and the worktree of the seat are in it too.
+    /// token, the worktree of the seat and its `vega` are in it too.
     fn env(&self, session: bool) -> Vec<(OsString, OsString)> {
         let mut env = clean_env(&self.home());
         env.retain(|(name, _)| name != "PATH");
@@ -120,6 +163,7 @@ impl Host {
         if session {
             env.push((MARKER_ENV.into(), "a-session-token".into()));
             env.push((WORKTREE_ENV.into(), self.worktree.clone().into()));
+            env.push((VEGA_ENV.into(), self.vega().into()));
         }
         env
     }
@@ -137,10 +181,10 @@ impl Host {
         out(&output).trim().to_owned()
     }
 
-    /// Runs a shim by a shell, as `<shell> <shim> <arguments>`.
-    fn shim(&self, shell: &str, session: bool, cwd: &Path, tool: &str, args: &[&str]) -> Output {
-        let mut command = Command::new(shell);
-        command.arg(self.shims.join(tool)).args(args);
+    /// Runs a shim by its place among the shims.
+    fn shim(&self, session: bool, cwd: &Path, tool: &str, args: &[&str]) -> Output {
+        let mut command = Command::new(self.shims.join(tool));
+        command.args(args);
         command.env_clear().envs(self.env(session));
         command.current_dir(cwd).stdin(Stdio::null());
         command.output().expect("the shim runs")
@@ -155,69 +199,80 @@ impl Host {
         fs::write(tree.join("a.txt"), text).expect("a file");
         self.real(tree, &["add", "a.txt"]);
     }
+
+    /// The branches the remote has.
+    fn published(&self) -> String {
+        self.real(&self.remote, &["for-each-ref", "--format=%(refname)"])
+    }
 }
 
 // The shims as files.
 
 #[test]
-fn the_shims_are_written_as_executables_and_writing_them_again_changes_nothing() {
+fn the_shims_are_links_to_the_shim_program_and_making_them_again_changes_nothing() {
     let scratch = Scratch::new("materialise");
     let dir = scratch.path().join("deep/shims");
+    let binary = Path::new(SHIM);
 
-    materialise(&dir).unwrap();
+    materialise(&dir, binary).unwrap();
 
-    let mut names: Vec<String> = fs::read_dir(&dir)
-        .unwrap()
-        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
-        .collect();
-    names.sort();
-    assert_eq!(names, ["bd", "git"]);
-    for shim in SHIMS {
-        let path = dir.join(shim.name);
-        assert_eq!(fs::read_to_string(&path).unwrap(), shim.script);
-        assert_eq!(
-            fs::metadata(&path).unwrap().permissions().mode() & 0o777,
-            0o755
-        );
-        assert!(shim.script.starts_with("#!/bin/sh\n"), "{}", shim.name);
+    let names = || {
+        let mut names: Vec<String> = fs::read_dir(&dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    };
+    assert_eq!(names(), [ACTIVATE, "bd", "git"]);
+    assert_eq!(TOOLS, ["bd", "git"]);
+    for tool in TOOLS {
+        assert_eq!(fs::read_link(dir.join(tool)).unwrap(), binary, "{tool}");
     }
-    let written = fs::metadata(dir.join("git")).unwrap().modified().unwrap();
-    materialise(&dir).unwrap();
+    // What a shell sources is no program.
+    let activate = dir.join(ACTIVATE);
+    assert_eq!(fs::read_to_string(&activate).unwrap(), ACTIVATE_SCRIPT);
     assert_eq!(
-        fs::metadata(dir.join("git")).unwrap().modified().unwrap(),
-        written
+        fs::metadata(&activate).unwrap().permissions().mode() & 0o777,
+        0o644
     );
-    // A shim somebody changed is put right.
+    let made = |name: &str| {
+        fs::symlink_metadata(dir.join(name))
+            .unwrap()
+            .modified()
+            .unwrap()
+    };
+    let before = (made("git"), made(ACTIVATE));
+    materialise(&dir, binary).unwrap();
+    assert_eq!((made("git"), made(ACTIVATE)), before);
+    // A shim somebody changed is put right, be it a file or another link.
+    fs::remove_file(dir.join("bd")).unwrap();
     fs::write(dir.join("bd"), "#!/bin/sh\nexec /somewhere/bd \"$@\"\n").unwrap();
-    materialise(&dir).unwrap();
-    assert_eq!(fs::read_to_string(dir.join("bd")).unwrap(), SHIMS[0].script);
-    assert_eq!(
-        fs::read_dir(&dir).unwrap().count(),
-        2,
-        "nothing is left beside them"
-    );
-    // Where the shims go is said in full.
-    assert!(materialise(Path::new("shims")).is_err());
+    fs::remove_file(dir.join("git")).unwrap();
+    std::os::unix::fs::symlink("/somewhere/git", dir.join("git")).unwrap();
+    fs::write(&activate, "export PATH=/somewhere\n").unwrap();
+    materialise(&dir, binary).unwrap();
+    for tool in TOOLS {
+        assert_eq!(fs::read_link(dir.join(tool)).unwrap(), binary, "{tool}");
+    }
+    assert_eq!(fs::read_to_string(&activate).unwrap(), ACTIVATE_SCRIPT);
+    assert_eq!(names().len(), 3, "nothing is left beside them");
+    // Where the shims go, and what they are, is said in full.
+    assert!(materialise(Path::new("shims"), binary).is_err());
+    assert!(materialise(&dir, Path::new("vega-shim")).is_err());
 }
 
 #[test]
-fn every_shell_reads_the_shims() {
-    let host = Host::new("parse");
-    for shell in shells() {
-        for shim in SHIMS {
-            let read = Command::new(shell)
-                .arg("-n")
-                .arg(host.shims.join(shim.name))
-                .output();
-            let read = read.unwrap();
-            assert!(
-                read.status.success(),
-                "{shell} {}: {}",
-                shim.name,
-                err(&read)
-            );
-        }
-    }
+fn the_shim_program_is_a_tool_only_by_the_name_of_one() {
+    let run = Command::new(SHIM)
+        .arg("status")
+        .env_clear()
+        .output()
+        .unwrap();
+
+    assert_eq!(run.status.code(), Some(2));
+    assert_eq!(out(&run), "");
+    assert!(err(&run).contains("one of bd, git"), "{}", err(&run));
 }
 
 // The work store tool.
@@ -225,16 +280,17 @@ fn every_shell_reads_the_shims() {
 #[test]
 fn in_a_session_the_work_store_tool_is_denied_and_nothing_is_run() {
     let host = Host::new("bd-denied");
-    for shell in shells() {
-        let denied = host.shim(shell, true, &host.worktree, "bd", &["ready", "--json"]);
 
-        assert_eq!(denied.status.code(), Some(REFUSED), "{shell}");
-        assert_eq!(out(&denied), "", "{shell}");
-        let said = err(&denied);
-        assert!(said.contains("Nothing was run"), "{shell}: {said}");
-        assert!(said.contains("\n  vega ready\n"), "{shell}: {said}");
-        assert!(!host.mark().exists(), "{shell}: the real tool ran");
-    }
+    let denied = host.shim(true, &host.worktree, "bd", &["ready", "--json"]);
+
+    assert_eq!(denied.status.code(), Some(i32::from(REFUSED)));
+    assert_eq!(out(&denied), "");
+    let said = err(&denied);
+    assert!(said.contains("Nothing was run"), "{said}");
+    assert!(said.contains("\n  vega ready\n"), "{said}");
+    assert!(!host.mark().exists(), "the real tool ran");
+    // The daemon is not asked: the answer is always the same.
+    assert_eq!(host.asked(), [""; 0]);
 }
 
 #[test]
@@ -265,8 +321,8 @@ fn the_denial_names_the_vega_command_for_what_was_asked() {
         (&[], "vega --help"),
     ];
     for (args, instead) in cases {
-        let denied = host.shim("/bin/sh", true, &host.worktree, "bd", args);
-        assert_eq!(denied.status.code(), Some(REFUSED), "{args:?}");
+        let denied = host.shim(true, &host.worktree, "bd", args);
+        assert_eq!(denied.status.code(), Some(i32::from(REFUSED)), "{args:?}");
         assert!(err(&denied).contains(instead), "{args:?}: {}", err(&denied));
     }
     assert!(!host.mark().exists());
@@ -275,30 +331,17 @@ fn the_denial_names_the_vega_command_for_what_was_asked() {
 #[test]
 fn outside_a_session_the_work_store_tool_is_the_one_of_the_host() {
     let host = Host::new("bd-through");
-    for shell in shells() {
-        let _ = fs::remove_file(host.mark());
 
-        let through = host.shim(
-            shell,
-            false,
-            &host.other,
-            "bd",
-            &["show", "a bead", "--json"],
-        );
+    let through = host.shim(false, &host.other, "bd", &["show", "a bead", "--json"]);
 
-        // Its output, its warning and its exit code, and nothing added.
-        assert_eq!(
-            out(&through),
-            "the real bd: <show> <a bead> <--json>\n",
-            "{shell}"
-        );
-        assert_eq!(err(&through), "a warning of bd\n", "{shell}");
-        assert_eq!(through.status.code(), Some(7), "{shell}");
-        assert!(host.mark().exists(), "{shell}");
-    }
+    // Its output, its warning and its exit code, and nothing added.
+    assert_eq!(out(&through), "the real bd: <show> <a bead> <--json>\n");
+    assert_eq!(err(&through), "a warning of bd\n");
+    assert_eq!(through.status.code(), Some(7));
+    assert!(host.mark().exists());
     // An empty token is no token.
-    let mut command = Command::new("/bin/sh");
-    command.arg(host.shims.join("bd")).arg("ready");
+    let mut command = Command::new(host.shims.join("bd"));
+    command.arg("ready");
     command
         .env_clear()
         .envs(host.env(false))
@@ -316,19 +359,23 @@ fn a_shim_never_runs_itself_and_says_when_the_tool_is_not_there() {
     path.push(":");
     path.push(&alias);
     path.push(":/usr/bin:/bin");
-    for shell in shells() {
-        let mut command = Command::new(shell);
-        command.arg(host.shims.join("bd")).arg("ready");
-        command
-            .env_clear()
-            .envs(clean_env(&host.home()))
-            .env("PATH", &path);
+    let mut command = Command::new(host.shims.join("bd"));
+    command.arg("ready");
+    command
+        .env_clear()
+        .envs(clean_env(&host.home()))
+        .env("PATH", &path);
 
-        let none = command.output().unwrap();
+    let none = command.output().unwrap();
 
-        assert_eq!(none.status.code(), Some(127), "{shell}");
-        assert_eq!(err(&none), "bd: command not found\n", "{shell}");
-    }
+    assert_eq!(none.status.code(), Some(127));
+    assert_eq!(out(&none), "");
+    assert!(
+        err(&none).starts_with("bd: command not found ("),
+        "{}",
+        err(&none)
+    );
+    assert_eq!(err(&none).lines().count(), 1);
 }
 
 // The guard of the main checkout.
@@ -338,20 +385,19 @@ fn in_a_session_a_commit_in_the_main_checkout_is_refused() {
     let host = Host::new("git-refused");
     host.stage(&host.main, "changed in the main checkout\n");
     let before = host.head(&host.main);
-    for shell in shells() {
-        let refused = host.shim(shell, true, &host.main, "git", &["commit", "-m", "Oops"]);
 
-        assert_eq!(refused.status.code(), Some(REFUSED), "{shell}");
-        assert_eq!(out(&refused), "", "{shell}");
-        let said = err(&refused);
-        assert!(
-            said.contains("refused: git commit in the main checkout"),
-            "{shell}: {said}"
-        );
-        let there = format!("cd {}", host.worktree.display());
-        assert!(said.contains(&there), "{shell}: {said}");
-        assert_eq!(host.head(&host.main), before, "{shell}: a commit was made");
-    }
+    let refused = host.shim(true, &host.main, "git", &["commit", "-m", "Oops"]);
+
+    assert_eq!(refused.status.code(), Some(i32::from(REFUSED)));
+    assert_eq!(out(&refused), "");
+    let said = err(&refused);
+    assert!(
+        said.contains("refused: git commit in the main checkout"),
+        "{said}"
+    );
+    let there = format!("cd {}", host.worktree.display());
+    assert!(said.contains(&there), "{said}");
+    assert_eq!(host.head(&host.main), before, "a commit was made");
     // What was staged is still staged: the shim ran nothing.
     assert_eq!(
         host.real(&host.main, &["diff", "--cached", "--name-only"]),
@@ -389,146 +435,315 @@ fn the_guard_finds_the_main_checkout_however_the_call_names_it() {
         &["-C", main, "merge", "vega/sentinel/vega-1"],
         &["-C", main, "cherry-pick", "vega/sentinel/vega-1"],
     ];
-    for shell in shells() {
-        for call in calls {
-            let refused = host.shim(shell, true, &host.worktree, "git", call);
-            assert_eq!(
-                refused.status.code(),
-                Some(REFUSED),
-                "{shell} {call:?}: {}",
-                err(&refused)
-            );
-            assert_eq!(host.head(&host.main), before, "{shell} {call:?}");
-        }
+    for call in calls {
+        let refused = host.shim(true, &host.worktree, "git", call);
+        assert_eq!(
+            refused.status.code(),
+            Some(i32::from(REFUSED)),
+            "{call:?}: {}",
+            err(&refused)
+        );
+        assert_eq!(host.head(&host.main), before, "{call:?}");
     }
     for command in ["revert", "rebase", "am", "pull"] {
-        let refused = host.shim("/bin/sh", true, &host.main, "git", &[command]);
-        assert_eq!(refused.status.code(), Some(REFUSED), "{command}");
+        let refused = host.shim(true, &host.main, "git", &[command]);
+        assert_eq!(refused.status.code(), Some(i32::from(REFUSED)), "{command}");
     }
+    // The environment of the call may name the main checkout too.
+    let mut command = Command::new(host.shims.join("git"));
+    command.args(["commit", "-m", "x"]);
+    command.env_clear().envs(host.env(true));
+    command
+        .env("GIT_DIR", host.main.join(".git"))
+        .env("GIT_WORK_TREE", &host.main);
+    let refused = command.current_dir(&host.worktree).output().unwrap();
+    assert_eq!(
+        refused.status.code(),
+        Some(i32::from(REFUSED)),
+        "{}",
+        err(&refused)
+    );
+    assert_eq!(host.head(&host.main), before);
+}
+
+// No work without a claim.
+
+#[test]
+fn in_a_session_that_may_work_a_seat_commits_in_its_own_worktree() {
+    let host = Host::new("git-worktree");
+    host.stage(&host.worktree, "the work of the seat\n");
+    let before = host.head(&host.worktree);
+
+    let made = host.shim(true, &host.worktree, "git", &["commit", "-q", "-m", "Work"]);
+
+    assert_eq!(made.status.code(), Some(0), "{}", err(&made));
+    // The original ran untouched: the shim added nothing, and what `vega`
+    // says beside its answer reaches nobody.
+    assert_eq!((out(&made).as_str(), err(&made).as_str()), ("", ""));
+    assert_ne!(host.head(&host.worktree), before);
+    // The daemon was asked once, by the token of the Session.
+    assert_eq!(host.asked(), ["may-work --json|a-session-token"]);
+    // From elsewhere too, named with -C, and by an alias.
+    host.stage(&host.worktree, "more work\n");
+    let seat = host.worktree.to_str().unwrap();
+    let call = ["-C", seat, "-c", "alias.ci=commit -q", "ci", "-m", "More"];
+    let made = host.shim(true, &host.main, "git", &call);
+    assert_eq!(made.status.code(), Some(0), "{}", err(&made));
+    assert_eq!(host.asked().len(), 1);
 }
 
 #[test]
-fn in_a_session_a_seat_commits_in_its_own_worktree() {
-    let host = Host::new("git-worktree");
-    for (nth, shell) in shells().into_iter().enumerate() {
-        host.stage(&host.worktree, &format!("the work of the seat, {nth}\n"));
-        let before = host.head(&host.worktree);
+fn without_a_claim_a_commit_is_refused_with_the_reason_and_the_command_to_use() {
+    let host = Host::new("git-no-claim");
+    host.stage(&host.worktree, "work nobody asked for\n");
+    let before = host.head(&host.worktree);
+    // The CLI ends with 1 when the daemon says no.
+    host.says(NO_BRIEF, 1);
+    let seat = host.worktree.to_str().unwrap();
+    let calls: [&[&str]; 4] = [
+        &["commit", "-m", "Work"],
+        &["commit", "--amend", "--no-edit", "--no-verify"],
+        &["-C", seat, "commit", "-m", "Work"],
+        &["-c", "alias.ci=commit", "ci", "-m", "Work"],
+    ];
+    for call in calls {
+        let refused = host.shim(true, &host.worktree, "git", call);
 
-        let made = host.shim(
-            shell,
-            true,
-            &host.worktree,
-            "git",
-            &["commit", "-q", "-m", "Work"],
+        assert_eq!(refused.status.code(), Some(i32::from(REFUSED)), "{call:?}");
+        assert_eq!(out(&refused), "", "{call:?}");
+        assert_eq!(
+            err(&refused),
+            "vega: refused: git commit: session s-1 has no brief to work on.\n\
+             Nothing was run. Work starts with the brief: it is the receipt of the summon.\n  vega brief\n",
+            "{call:?}"
         );
-
-        assert_eq!(made.status.code(), Some(0), "{shell}: {}", err(&made));
-        assert_eq!(err(&made), "", "{shell}");
-        assert_ne!(host.head(&host.worktree), before, "{shell}");
-        // From elsewhere too, named with -C.
-        host.stage(&host.worktree, &format!("more work, {nth}\n"));
-        let seat = host.worktree.to_str().unwrap();
-        let call = ["-C", seat, "commit", "-q", "-m", "More"];
-        let made = host.shim(shell, true, &host.main, "git", &call);
-        assert_eq!(made.status.code(), Some(0), "{shell}: {}", err(&made));
+        assert_eq!(host.head(&host.worktree), before, "{call:?}: a commit");
+        assert_eq!(host.asked(), ["may-work --json|a-session-token"]);
     }
+    // What was staged is still staged: the shim ran nothing.
+    assert_eq!(
+        host.real(&host.worktree, &["diff", "--cached", "--name-only"]),
+        "a.txt"
+    );
+}
+
+#[test]
+fn under_a_hold_nothing_is_published_and_after_it_the_push_is_the_real_one() {
+    let host = Host::new("git-push");
+    let push = [
+        "push",
+        "-q",
+        "origin",
+        "HEAD:refs/heads/vega/sentinel/vega-1",
+    ];
+    host.says(HELD, 1);
+
+    let refused = host.shim(true, &host.worktree, "git", &push);
+
+    assert_eq!(refused.status.code(), Some(i32::from(REFUSED)));
+    assert_eq!(out(&refused), "");
+    let said = err(&refused);
+    assert!(
+        said.starts_with(
+            "vega: refused: git push: a hold on vega-1 is in effect.\nNothing was run. "
+        ),
+        "{said}"
+    );
+    assert!(
+        said.ends_with("\n  vega steering explain <bead>\n"),
+        "{said}"
+    );
+    assert_eq!(host.published(), "", "the remote was written to");
+    // A commit is refused for the same reason, and a Session that has
+    // ended is told so.
+    host.stage(&host.worktree, "work under a hold\n");
+    let refused = host.shim(true, &host.worktree, "git", &["commit", "-m", "Work"]);
+    assert_eq!(refused.status.code(), Some(i32::from(REFUSED)));
+    host.says(ENDED, 1);
+    let refused = host.shim(true, &host.worktree, "git", &push);
+    assert_eq!(refused.status.code(), Some(i32::from(REFUSED)));
+    assert!(
+        err(&refused).contains("the token is dead: its session has ended"),
+        "{}",
+        err(&refused)
+    );
+    assert_eq!(host.published(), "");
+
+    // The hold is gone.
+    host.says(MAY, 0);
+    let _ = host.asked();
+    let pushed = host.shim(true, &host.worktree, "git", &push);
+    assert_eq!(pushed.status.code(), Some(0), "{}", err(&pushed));
+    assert_eq!(err(&pushed), "");
+    assert_eq!(host.published(), "refs/heads/vega/sentinel/vega-1");
+    assert_eq!(host.asked(), ["may-work --json|a-session-token"]);
+    // A push from the main checkout is the Session's clone too.
+    host.says(HELD, 1);
+    let refused = host.shim(true, &host.main, "git", &["push", "origin", "main"]);
+    assert_eq!(refused.status.code(), Some(i32::from(REFUSED)));
+    assert_eq!(host.published(), "refs/heads/vega/sentinel/vega-1");
+}
+
+#[test]
+fn when_the_daemon_cannot_be_asked_the_call_goes_through_with_one_line() {
+    let host = Host::new("git-open");
+    let commit = |host: &Host, env: &[(&str, &str)], nth: usize| {
+        host.stage(&host.worktree, &format!("work, {nth}\n"));
+        let before = host.head(&host.worktree);
+        let mut command = Command::new(host.shims.join("git"));
+        command.args(["commit", "-q", "-m", "Work"]);
+        command.env_clear().envs(host.env(true));
+        for (name, value) in env {
+            command.env(name, value);
+        }
+        let made = command.current_dir(&host.worktree).output().unwrap();
+        assert_eq!(made.status.code(), Some(0), "{nth}: {}", err(&made));
+        assert_eq!(out(&made), "", "{nth}");
+        assert_ne!(host.head(&host.worktree), before, "{nth}: no commit");
+        let said = err(&made);
+        assert_eq!(said.lines().count(), 1, "{nth}: {said}");
+        assert!(
+            said.starts_with("vega: the daemon was not asked (")
+                && said.ends_with("); git runs unchecked\n"),
+            "{nth}: {said}"
+        );
+        said
+    };
+
+    // The daemon is not there: the CLI says so and ends with 1.
+    host.says(UNREACHABLE, 1);
+    let said = commit(&host, &[], 0);
+    assert!(said.contains("the daemon cannot be reached"), "{said}");
+    // The daemon could not find out.
+    host.says(
+        r#"{"type":"work","allowed":false,"why":{"code":"unavailable","message":"the work store is away"}}"#,
+        1,
+    );
+    assert!(commit(&host, &[], 1).contains("the work store is away"));
+    // What answers is no `vega` a shim can read, or ends without a word.
+    host.says("work: allowed", 0);
+    commit(&host, &[], 2);
+    script(&host.vega(), "#!/bin/sh\nexit 3\n");
+    commit(&host, &[], 3);
+    // There is no `vega`, the Session names none, or names it by half.
+    fs::remove_file(host.vega()).unwrap();
+    assert!(commit(&host, &[], 4).contains("cannot be run"));
+    assert!(commit(&host, &[(VEGA_ENV, "")], 5).contains("VEGA2_VEGA is not set"));
+    assert!(commit(&host, &[(VEGA_ENV, "vega")], 6).contains("not an absolute path"));
+}
+
+#[test]
+fn a_vega_that_does_not_answer_is_waited_for_only_so_long() {
+    use std::time::{Duration, Instant};
+    use vega_shims::ask::{Answer, ask};
+
+    let host = Host::new("git-slow");
+    script(&host.vega(), "#!/bin/sh\nexec /bin/sleep 20\n");
+    let entered = vega_shims::core::enter("git").expect("no shim is in the way");
+    let asked = Instant::now();
+
+    let answer = ask(&host.vega(), &entered, Duration::from_millis(300));
+
+    assert!(asked.elapsed() < Duration::from_secs(10));
+    let Answer::Unknown { reason } = answer else {
+        panic!("an answer nobody gave: {answer:?}");
+    };
+    assert!(reason.contains("no answer within"), "{reason}");
+    // And an answer in time is read.
+    host.says(HELD, 1);
+    let answer = ask(&host.vega(), &entered, Duration::from_secs(20));
+    assert!(matches!(answer, Answer::No { code, .. } if code == "held"));
 }
 
 #[test]
 fn in_a_session_everything_else_is_the_real_git_with_its_output_and_its_exit_code() {
     let host = Host::new("git-through");
+    // Nothing here is the daemon's concern: a "no" changes nothing.
+    host.says(HELD, 1);
     let head = host.head(&host.main);
-    for shell in shells() {
-        // Reading in the main checkout is nobody's concern.
-        let read = host.shim(shell, true, &host.main, "git", &["rev-parse", "HEAD"]);
-        assert_eq!(
-            (out(&read).trim(), err(&read).as_str()),
-            (head.as_str(), ""),
-            "{shell}"
-        );
-        assert_eq!(read.status.code(), Some(0), "{shell}");
-        let log = host.shim(shell, true, &host.main, "git", &["log", "--format=%s"]);
-        assert_eq!(out(&log), "Begin\n", "{shell}");
-        // A failure of git is that failure: the same words, the same code.
-        let call = ["rev-parse", "--verify", "no-such-branch"];
-        let failed = host.shim(shell, true, &host.main, "git", &call);
-        let mut real = Command::new(git_program());
-        real.args(call).env_clear().envs(clean_env(&host.home()));
-        let real = real.current_dir(&host.main).output().unwrap();
-        assert_eq!(failed.status.code(), real.status.code(), "{shell}");
-        assert_eq!(failed.status.code(), Some(128), "{shell}");
-        assert_eq!(
-            (out(&failed), err(&failed)),
-            (out(&real), err(&real)),
-            "{shell}"
-        );
-        // No repository at all, no command at all, a flag alone.
-        let nowhere = host.shim(
-            shell,
-            true,
-            host.scratch.path(),
-            "git",
-            &["commit", "-m", "x"],
-        );
-        assert_eq!(
-            nowhere.status.code(),
-            Some(128),
-            "{shell}: {}",
-            err(&nowhere)
-        );
-        let version = host.shim(shell, true, &host.main, "git", &["--version"]);
-        assert!(out(&version).starts_with("git version "), "{shell}");
-        let bare = host.shim(shell, true, &host.main, "git", &[]);
-        assert_eq!(bare.status.code(), Some(1), "{shell}");
+    // Reading in the main checkout is nobody's concern.
+    let read = host.shim(true, &host.main, "git", &["rev-parse", "HEAD"]);
+    assert_eq!(
+        (out(&read).trim(), err(&read).as_str()),
+        (head.as_str(), "")
+    );
+    assert_eq!(read.status.code(), Some(0));
+    let log = host.shim(true, &host.main, "git", &["log", "--format=%s"]);
+    assert_eq!(out(&log), "Begin\n");
+    // A failure of git is that failure: the same words, the same code.
+    let call = ["rev-parse", "--verify", "no-such-branch"];
+    let failed = host.shim(true, &host.main, "git", &call);
+    let mut real = Command::new(git_program());
+    real.args(call).env_clear().envs(clean_env(&host.home()));
+    let real = real.current_dir(&host.main).output().unwrap();
+    assert_eq!(failed.status.code(), real.status.code());
+    assert_eq!(failed.status.code(), Some(128));
+    assert_eq!((out(&failed), err(&failed)), (out(&real), err(&real)));
+    // No repository at all, no command at all, a flag alone.
+    let nowhere = host.shim(true, host.scratch.path(), "git", &["commit", "-m", "x"]);
+    assert_eq!(nowhere.status.code(), Some(128), "{}", err(&nowhere));
+    let version = host.shim(true, &host.main, "git", &["--version"]);
+    assert!(out(&version).starts_with("git version "));
+    let bare = host.shim(true, &host.main, "git", &[]);
+    assert_eq!(bare.status.code(), Some(1));
+    // Work in the seat's worktree that is neither a commit nor a push.
+    fs::write(host.worktree.join("b.txt"), "new\n").unwrap();
+    for call in [
+        &["add", "b.txt"][..],
+        &["status", "--porcelain"],
+        &["stash"],
+        &["fetch", "origin"],
+        &["merge", "main"],
+        &["rebase", "main"],
+        &["stash", "pop"],
+        &["branch", "aside"],
+        &["tag", "v1"],
+    ] {
+        let ran = host.shim(true, &host.worktree, "git", call);
+        assert_eq!(ran.status.code(), Some(0), "{call:?}: {}", err(&ran));
     }
+    assert_eq!(host.asked(), [""; 0], "the daemon was asked");
 }
 
 #[test]
-fn a_repository_that_is_not_the_sessions_is_none_of_the_guards_business() {
+fn a_repository_that_is_not_the_sessions_is_none_of_the_shims_business() {
     let host = Host::new("git-other");
-    for (nth, shell) in shells().into_iter().enumerate() {
-        // What the test suite of a Project does: a repository of its own,
-        // with commits in its main checkout.
-        host.stage(&host.other, &format!("a test of the project, {nth}\n"));
-        let before = host.head(&host.other);
+    // What the test suite of a Project does: a repository of its own, with
+    // commits in its main checkout and pushes to a remote of its own. No
+    // claim is needed for it, and the daemon is not asked.
+    host.says(NO_BRIEF, 1);
+    host.stage(&host.other, "a test of the project\n");
+    let before = host.head(&host.other);
 
-        let made = host.shim(
-            shell,
-            true,
-            &host.other,
-            "git",
-            &["commit", "-q", "-m", "A test"],
-        );
+    let made = host.shim(true, &host.other, "git", &["commit", "-q", "-m", "A test"]);
 
-        assert_eq!(made.status.code(), Some(0), "{shell}: {}", err(&made));
-        assert_ne!(host.head(&host.other), before, "{shell}");
-    }
+    assert_eq!(made.status.code(), Some(0), "{}", err(&made));
+    assert_eq!(err(&made), "");
+    assert_ne!(host.head(&host.other), before);
+    let remote = host.remote.to_str().unwrap();
+    let pushed = host.shim(
+        true,
+        &host.other,
+        "git",
+        &["push", "-q", remote, "main:refs/heads/a-test"],
+    );
+    assert_eq!(pushed.status.code(), Some(0), "{}", err(&pushed));
+    assert_eq!(host.asked(), [""; 0]);
 }
 
 #[test]
-fn outside_a_session_the_guard_is_not_there() {
+fn outside_a_session_the_shim_is_not_there() {
     let host = Host::new("git-outside");
-    for (nth, shell) in shells().into_iter().enumerate() {
-        host.stage(&host.main, &format!("the Slayer's own change, {nth}\n"));
-        let before = host.head(&host.main);
+    host.says(NO_BRIEF, 1);
+    host.stage(&host.main, "the Slayer's own change\n");
+    let before = host.head(&host.main);
 
-        let made = host.shim(
-            shell,
-            false,
-            &host.main,
-            "git",
-            &["commit", "-q", "-m", "Mine"],
-        );
+    let made = host.shim(false, &host.main, "git", &["commit", "-q", "-m", "Mine"]);
 
-        assert_eq!(made.status.code(), Some(0), "{shell}: {}", err(&made));
-        assert_eq!(
-            (out(&made).as_str(), err(&made).as_str()),
-            ("", ""),
-            "{shell}"
-        );
-        assert_ne!(host.head(&host.main), before, "{shell}");
-    }
-    // A token without a worktree is no Session the guard knows, and a
+    assert_eq!(made.status.code(), Some(0), "{}", err(&made));
+    assert_eq!((out(&made).as_str(), err(&made).as_str()), ("", ""));
+    assert_ne!(host.head(&host.main), before);
+    // A token without a worktree is no Session the shim can judge, and a
     // worktree without a token is no Session at all.
     let halves = [
         (MARKER_ENV, "a-token".into()),
@@ -536,21 +751,24 @@ fn outside_a_session_the_guard_is_not_there() {
     ];
     for (nth, (name, value)) in halves.into_iter().enumerate() {
         host.stage(&host.main, &format!("one more, {nth}\n"));
-        let mut command = Command::new("/bin/sh");
+        let mut command = Command::new(host.shims.join("git"));
+        command.args(["commit", "-q", "-m", "Mine"]);
         command
-            .arg(host.shims.join("git"))
-            .args(["commit", "-q", "-m", "Mine"]);
-        command.env_clear().envs(host.env(false)).env(name, value);
+            .env_clear()
+            .envs(host.env(false))
+            .env(VEGA_ENV, host.vega())
+            .env(name, value);
         let made = command.current_dir(&host.main).output().unwrap();
         assert_eq!(made.status.code(), Some(0), "{name}: {}", err(&made));
     }
+    assert_eq!(host.asked(), [""; 0]);
 }
 
 #[test]
 fn the_shims_are_found_first_on_the_path_of_a_session() {
     let host = Host::new("path");
     host.stage(&host.main, "changed\n");
-    // Not `<shell> <shim>` but the name alone, as an agent types it.
+    // Not the shim by its place but the name alone, as an agent types it.
     let run = |tool: &str, args: &[&str]| {
         let mut command = Command::new("/bin/sh");
         command.args(["-c", "\"$@\"", "sh", tool]).args(args);
@@ -558,10 +776,13 @@ fn the_shims_are_found_first_on_the_path_of_a_session() {
         command.current_dir(&host.main).output().unwrap()
     };
 
-    assert_eq!(run("bd", &["ready"]).status.code(), Some(REFUSED));
+    assert_eq!(
+        run("bd", &["ready"]).status.code(),
+        Some(i32::from(REFUSED))
+    );
     assert_eq!(
         run("git", &["commit", "-m", "x"]).status.code(),
-        Some(REFUSED)
+        Some(i32::from(REFUSED))
     );
     assert_eq!(
         run("git", &["status", "--porcelain"]).status.code(),
@@ -574,8 +795,7 @@ fn the_shims_are_found_first_on_the_path_of_a_session() {
 /// A stand-in for `vega` at a path a shell must quote: it keeps what it
 /// was called with and what it was sent, and answers as the helper does.
 fn helper(host: &Host, answer: &str) -> PathBuf {
-    let dir = host.scratch.path().join("it's here");
-    let path = dir.join("vega");
+    let path = host.vega();
     let kept = host.scratch.path().join("helper");
     fs::create_dir_all(&kept).unwrap();
     let text = format!(
@@ -651,7 +871,9 @@ fn the_environment_of_a_session_puts_the_shims_first_and_names_the_worktree() {
             .to_owned()
     };
     assert_eq!(value("PATH"), "/state/shims:/usr/local/bin:/usr/bin");
+    assert_eq!(value(SHIMS_ENV), "/state/shims");
     assert_eq!(value(WORKTREE_ENV), "/state/worktrees/bead/sentinel/vega-1");
+    assert_eq!(value(VEGA_ENV), "/opt/vega/bin/vega");
     assert_eq!(value("GIT_TERMINAL_PROMPT"), "0");
     assert_eq!(
         value("GIT_CONFIG_VALUE_1"),
@@ -661,7 +883,7 @@ fn the_environment_of_a_session_puts_the_shims_first_and_names_the_worktree() {
     // no address of a remote is in what is set here.
     assert!(env.iter().all(|(name, _)| name != MARKER_ENV));
     let names: Vec<&str> = env.iter().map(|(name, _)| name.to_str().unwrap()).collect();
-    assert_eq!(names.len(), 10, "{names:?}");
+    assert_eq!(names.len(), 12, "{names:?}");
 }
 
 #[test]
@@ -709,7 +931,8 @@ fn the_git_of_a_session_asks_vega_for_its_credential_and_nobody_else() {
         .collect();
     assert_eq!(home, ["gitconfig"], "nothing was written into the home");
     let kept_config = fs::read_to_string(host.main.join(".git/config")).unwrap();
-    assert!(!kept_config.contains("credential"), "{kept_config}");
+    assert!(!kept_config.contains("[credential"), "{kept_config}");
+    assert!(!kept_config.contains("helper"), "{kept_config}");
 }
 
 #[test]

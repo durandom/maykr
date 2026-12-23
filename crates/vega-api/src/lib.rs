@@ -6,6 +6,7 @@
 //! store, never from anything the client says about itself. See
 //! `MANIFEST.md`, "Identities".
 
+mod answer;
 mod api;
 mod identity;
 mod mint;
@@ -14,6 +15,7 @@ mod request;
 mod response;
 pub mod wire;
 
+pub use answer::{Answer, Hint, MAX_HINTS};
 pub use api::{Api, BRIEFING, Beat, Beaten, Settings};
 pub use identity::{
     Credentials, Grant, Lookup, Minted, ProofError, SessionGrant, SlayerProof, TokenError, Tokens,

@@ -93,6 +93,41 @@ fn the_token_of_the_environment_goes_to_the_daemon_the_environment_names() {
 }
 
 #[test]
+fn the_hints_of_the_daemon_go_to_stderr_and_stdout_is_what_it_was() {
+    let scratch = Scratch::new("hints");
+    let socket = scratch.0.join("d.sock");
+    let endpoint = format!("unix:{}", socket.display());
+    let server = serve(&socket, 2);
+    let vars = [
+        ("VEGA2_DAEMON", endpoint.as_str()),
+        ("VEGA2_TOKEN", "session-token-0042"),
+    ];
+
+    // The echo of the contract adds two hints to its answer to may-work.
+    let out = vega(&["may-work"], &vars);
+
+    assert!(out.status.success(), "{}", stdout(&out));
+    assert_eq!(stdout(&out), "work: allowed\n");
+    let said = String::from_utf8_lossy(&out.stderr).into_owned();
+    let lines: Vec<&str> = said.lines().collect();
+    assert_eq!(lines.len(), 2, "{said}");
+    // One line each, whatever the reason of the daemon holds.
+    assert_eq!(
+        lines[0],
+        "hint: stop working and end the turn: a hold on \"vega-1\" is in effect; the daemon wakes the seat when the hold is gone"
+    );
+    assert_eq!(lines[1], "hint: 2 mails wait: run `vega inbox`");
+    // With --json too: one line of JSON on stdout, the hints beside it.
+    let out = vega(&["may-work", "--json"], &vars);
+    assert_eq!(
+        stdout(&out),
+        "{\"type\":\"work\",\"allowed\":true,\"why\":null}\n"
+    );
+    assert_eq!(String::from_utf8_lossy(&out.stderr), said);
+    server.join().unwrap();
+}
+
+#[test]
 fn the_login_of_the_device_is_sent_from_its_file_and_never_from_inside_a_session() {
     use std::os::unix::fs::PermissionsExt;
 
@@ -200,7 +235,7 @@ fn a_daemon_that_is_not_there_is_exit_code_1_and_a_wrong_command_line_2() {
 mod forge_token {
     use std::collections::BTreeMap;
     use std::io::Write;
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
     use std::process::{Command, Output, Stdio};
     use std::sync::mpsc;
     use std::thread;
@@ -289,27 +324,46 @@ mod forge_token {
         (told.recv().unwrap(), reported)
     }
 
-    /// `git credential fill` in the environment of a Session whose `vega`
-    /// is the binary of this crate.
-    fn fill(scratch: &Scratch, socket: &Path, token: &str, path: &str) -> Output {
+    /// The shim program. It is built beside `vega` when the workspace is
+    /// built, which is what the one check does.
+    fn shim_program() -> PathBuf {
+        let shim = Path::new(env!("CARGO_BIN_EXE_vega")).with_file_name("vega-shim");
+        assert!(
+            shim.is_file(),
+            "{} is not there: build the whole workspace (`sh scripts/check.sh`)",
+            shim.display()
+        );
+        shim
+    }
+
+    /// A shell command in the environment of a Session whose `vega` is the
+    /// binary of this crate and whose shims are the shim program: `git` is
+    /// the shim, as an agent finds it.
+    fn in_session(scratch: &Scratch, socket: &Path, token: &str, worktree: &Path) -> Command {
         let home = scratch.0.join("home");
         std::fs::create_dir_all(&home).unwrap();
         let shims = scratch.0.join("shims");
-        materialise(&shims).unwrap();
+        materialise(&shims, &shim_program()).unwrap();
         let git = git_program();
         let session = Session {
             shims,
             path: format!("{}:/usr/bin:/bin", git.parent().unwrap().display()).into(),
-            worktree: scratch.0.clone(),
+            worktree: worktree.to_owned(),
             vega: env!("CARGO_BIN_EXE_vega").into(),
         };
         let mut command = Command::new("/bin/sh");
-        command.args(["-c", "git credential fill"]);
         command.env_clear().envs(clean_env(&home));
         command.env("VEGA2_TOKEN", token);
         command.env("VEGA2_DAEMON", format!("unix:{}", socket.display()));
         command.envs(session_env(&session));
-        command.current_dir(&scratch.0);
+        command.current_dir(worktree);
+        command
+    }
+
+    /// `git credential fill` in the environment of a Session.
+    fn fill(scratch: &Scratch, socket: &Path, token: &str, path: &str) -> Output {
+        let mut command = in_session(scratch, socket, token, &scratch.0);
+        command.args(["-c", "git credential fill"]);
         command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -360,6 +414,92 @@ mod forge_token {
         // Nothing was written: no credential store, no configuration.
         let home = scratch.0.join("home");
         assert_eq!(std::fs::read_dir(home).unwrap().count(), 0);
+    }
+
+    /// A clone with a commit and a worktree of a seat in it, with a
+    /// change staged there. Gives the worktree.
+    fn seat_worktree(scratch: &Scratch) -> PathBuf {
+        let home = scratch.0.join("home");
+        std::fs::create_dir_all(&home).unwrap();
+        let main = scratch.0.join("main");
+        let seat = scratch.0.join("seat");
+        std::fs::create_dir_all(&main).unwrap();
+        let git = |cwd: &Path, args: &[&str]| {
+            let mut command = Command::new(git_program());
+            command.args(args).env_clear().envs(clean_env(&home));
+            let output = command.current_dir(cwd).output().expect("git runs");
+            assert!(
+                output.status.success(),
+                "git {args:?}: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            String::from_utf8_lossy(&output.stdout).trim().to_owned()
+        };
+        git(&main, &["init", "-q", "-b", "main"]);
+        std::fs::write(main.join("a.txt"), "one\n").unwrap();
+        git(&main, &["add", "a.txt"]);
+        git(&main, &["commit", "-q", "-m", "Begin"]);
+        let there = seat.to_str().unwrap();
+        git(
+            &main,
+            &["worktree", "add", "-q", "-b", "vega/sentinel/vega-1", there],
+        );
+        std::fs::write(seat.join("a.txt"), "the work of the seat\n").unwrap();
+        git(&seat, &["add", "a.txt"]);
+        seat
+    }
+
+    fn commits(scratch: &Scratch, seat: &Path) -> String {
+        let home = scratch.0.join("home");
+        let mut command = Command::new(git_program());
+        command.args(["rev-list", "--count", "HEAD"]);
+        command.env_clear().envs(clean_env(&home));
+        let output = command.current_dir(seat).output().expect("git runs");
+        String::from_utf8_lossy(&output.stdout).trim().to_owned()
+    }
+
+    #[test]
+    fn the_git_of_a_session_without_a_brief_does_not_commit() {
+        // The shim, the binary and the daemon together: the line the shim
+        // reads is the line this CLI prints.
+        let scratch = Scratch::new("shim-no-brief");
+        let socket = scratch.0.join("d.sock");
+        let seat = seat_worktree(&scratch);
+        let (session, _minted) = daemon(&socket, 1);
+
+        let mut command = in_session(&scratch, &socket, &session, &seat);
+        command.args(["-c", "git commit -q -m Work"]);
+        let refused = command.stdin(Stdio::null()).output().unwrap();
+
+        assert_eq!(refused.status.code(), Some(126));
+        assert_eq!(stdout(&refused), "");
+        let said = String::from_utf8_lossy(&refused.stderr).into_owned();
+        assert!(said.starts_with("vega: refused: git commit: "), "{said}");
+        assert!(said.contains("has no brief to work on"), "{said}");
+        assert!(said.ends_with("\n  vega brief\n"), "{said}");
+        assert_eq!(commits(&scratch, &seat), "1");
+    }
+
+    #[test]
+    fn without_a_daemon_the_git_of_a_session_commits_and_says_so_in_one_line() {
+        let scratch = Scratch::new("shim-no-daemon");
+        let socket = scratch.0.join("none.sock");
+        let seat = seat_worktree(&scratch);
+
+        let mut command = in_session(&scratch, &socket, "a-token", &seat);
+        command.args(["-c", "git commit -q -m Work"]);
+        let made = command.stdin(Stdio::null()).output().unwrap();
+
+        let said = String::from_utf8_lossy(&made.stderr).into_owned();
+        assert_eq!(made.status.code(), Some(0), "{said}");
+        assert_eq!(stdout(&made), "");
+        assert_eq!(said.lines().count(), 1, "{said}");
+        assert!(
+            said.starts_with("vega: the daemon was not asked ("),
+            "{said}"
+        );
+        assert!(said.ends_with("; git runs unchecked\n"), "{said}");
+        assert_eq!(commits(&scratch, &seat), "2");
     }
 
     #[test]

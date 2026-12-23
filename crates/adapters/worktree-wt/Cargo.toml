@@ -1,0 +1,24 @@
+[package]
+name = "vega-worktree-wt"
+description = "The Worktrees facade on worktrunk: the worktree of a seat is made and removed with wt, so the Project's own worktree hooks run, once the Slayer approved them."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+# Reads what wt prints with --format=json.
+serde_json = "1"
+vega-core = { path = "../../vega-core" }
+# Finding and checking the tool on an Arena, as every managed tool.
+vega-daemon = { path = "../../vega-daemon" }
+# The clone, the branch of a seat and the way to the remote: plain git.
+vega-forge-git = { path = "../forge-git" }
+
+[dev-dependencies]
+# The manager of the tools: taking wt into use is tested through it.
+vega-engine = { path = "../../vega-engine" }
+# Throwaway repositories with a bare remote, clean of the host.
+vega-git-lab = { path = "../git-lab" }
+# The contract of the Worktrees facade, which the plain git adapter passes too.
+vega-testkit = { path = "../../vega-testkit" }
