@@ -4,6 +4,7 @@
 mod actor;
 mod bead;
 mod change;
+mod forge_token;
 mod ids;
 mod reaction;
 mod report;
