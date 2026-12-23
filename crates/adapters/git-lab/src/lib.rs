@@ -220,8 +220,11 @@ impl Lab {
     }
 
     /// Writes a file in a working tree and commits it. Gives the commit.
+    /// The file may lie in a directory that is not there yet.
     pub fn commit_in(&self, tree: &Path, file: &str, text: &str) -> CommitId {
-        fs::write(tree.join(file), text).expect("a file");
+        let path = tree.join(file);
+        fs::create_dir_all(path.parent().expect("a file in a tree")).expect("a directory");
+        fs::write(path, text).expect("a file");
         self.git(tree, &["add", "--", file]);
         let message = format!("Change {file}");
         self.git(tree, &["commit", "-q", "-m", &message]);

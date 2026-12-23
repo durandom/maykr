@@ -8,6 +8,7 @@ members = [
     "crates/adapters/harness-claude",
     "crates/adapters/mux-rex",
     "crates/adapters/shims",
+    "crates/adapters/worktree-wt",
     "crates/vega-api",
     "crates/vega-cli",
     "crates/vega-core",

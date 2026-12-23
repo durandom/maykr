@@ -31,7 +31,7 @@ use vega_core::{
     Worktrees,
 };
 
-pub use git::{DEFAULT_PATIENCE, Failure, Git, Ran};
+pub use git::{DEFAULT_PATIENCE, Failure, Git, Ran, run_bounded};
 pub use repo::{Candidate, Identity, OLDEST_GIT, Put, REMOTE, Repo};
 
 /// The first part of the name of every seat's branch, unless the adapter
@@ -97,6 +97,18 @@ impl From<Failure> for ConfigError {
             reason: failure.reason,
         }
     }
+}
+
+/// Where a new worktree on the branch of a seat starts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Start {
+    /// The clone has the branch: the worktree goes on where it stands.
+    Branch,
+    /// The clone knows the branch only as it was published, here or from
+    /// another Arena: under this name.
+    Published { name: String },
+    /// Nobody has the branch: a new one at the base as last synced.
+    New { base: String },
 }
 
 /// One clone of a Project's repository: its main line and its worktrees.
@@ -260,7 +272,7 @@ impl GitForge {
 
     /// The branch of a seat and the directory of its worktree. A seat
     /// whose role or bead cannot be part of a branch name has neither.
-    fn place(&self, seat: &SeatAddress) -> Result<(String, PathBuf), WorktreeError> {
+    pub fn place(&self, seat: &SeatAddress) -> Result<(String, PathBuf), WorktreeError> {
         let (branch, dir) = match &seat.bead {
             Some(bead) => (
                 format!("{}/{}/{bead}", self.namespace, seat.role),
@@ -286,7 +298,7 @@ impl GitForge {
     }
 
     /// Whether the clone has a worktree at a directory.
-    fn has_worktree(&self, dir: &Path) -> Result<bool, WorktreeError> {
+    pub fn has_worktree(&self, dir: &Path) -> Result<bool, WorktreeError> {
         self.repo.prune().map_err(unavailable)?;
         let listed = self.repo.done(&["worktree", "list", "--porcelain"]);
         let listed = listed.map_err(unavailable)?;
@@ -295,6 +307,45 @@ impl GitForge {
             .lines()
             .filter_map(|line| line.strip_prefix("worktree "));
         Ok(paths.any(|path| Path::new(path) == dir))
+    }
+
+    /// Where a new worktree on a branch starts: on the branch where the
+    /// clone has it, on the branch as it was published where the clone
+    /// knows it only from the remote, else on a new branch at the base as
+    /// last synced. The remote is not asked.
+    pub fn start(&self, branch: &str) -> Result<Start, WorktreeError> {
+        let repo = &self.repo;
+        let known = |name: &str| repo.commit(name).map(|found| found.is_some());
+        if known(&format!("refs/heads/{branch}")).map_err(unavailable)? {
+            return Ok(Start::Branch);
+        }
+        let published = format!("refs/remotes/{REMOTE}/{branch}");
+        if known(&published).map_err(unavailable)? {
+            return Ok(Start::Published { name: published });
+        }
+        let base = repo.seen_base();
+        if !known(&base).map_err(unavailable)? {
+            return Err(WorktreeError::Unavailable {
+                reason: "the clone has not seen the main line of its remote yet: sync first"
+                    .to_owned(),
+            });
+        }
+        Ok(Start::New { base })
+    }
+
+    /// Whether the worktree at `dir` on `branch` holds work the remote
+    /// does not have: a change that is not committed, or a commit no
+    /// branch of the remote has, as last synced.
+    pub fn holds_unpublished(&self, branch: &str, dir: &Path) -> Result<bool, WorktreeError> {
+        // Anything git does not ignore and has not committed is work.
+        let changed = self.in_tree(dir, &["status", "--porcelain", "--untracked-files=normal"])?;
+        // What the session committed, here or on the branch of the seat,
+        // and no branch of the remote has.
+        let local = format!("refs/heads/{branch}");
+        let remotes = format!("--remotes={REMOTE}");
+        let args = ["rev-list", "--count", "HEAD", &local, "--not", &remotes];
+        let unpublished = self.in_tree(dir, &args)?;
+        Ok(!changed.text().is_empty() || unpublished.text() != "0")
     }
 
     /// The place of the worktree of a seat that has one.
@@ -414,39 +465,28 @@ impl Worktrees for GitForge {
                 });
             }
             let repo = &self.repo;
-            let local = format!("refs/heads/{branch}");
-            let published = format!("refs/remotes/{REMOTE}/{branch}");
-            let known = |name: &str| repo.commit(name).map(|found| found.is_some());
             let path = dir.to_str().ok_or_else(|| WorktreeError::Refused {
                 reason: format!("{dir:?} is not text"),
             })?;
-            let added = if known(&local).map_err(unavailable)? {
-                repo.done(&["worktree", "add", "--quiet", path, &branch])
-            } else if known(&published).map_err(unavailable)? {
-                let args = [
-                    "worktree", "add", "--quiet", "-b", &branch, path, &published,
-                ];
-                repo.done(&args)
-            } else {
-                let base = repo.seen_base();
-                if !known(&base).map_err(unavailable)? {
-                    return Err(WorktreeError::Unavailable {
-                        reason:
-                            "the clone has not seen the main line of its remote yet: sync first"
-                                .to_owned(),
-                    });
+            let added = match self.start(&branch)? {
+                Start::Branch => repo.done(&["worktree", "add", "--quiet", path, &branch]),
+                Start::Published { name } => {
+                    let args = ["worktree", "add", "--quiet", "-b", &branch, path, &name];
+                    repo.done(&args)
                 }
-                let args = [
-                    "worktree",
-                    "add",
-                    "--quiet",
-                    "--no-track",
-                    "-b",
-                    &branch,
-                    path,
-                    &base,
-                ];
-                repo.done(&args)
+                Start::New { base } => {
+                    let args = [
+                        "worktree",
+                        "add",
+                        "--quiet",
+                        "--no-track",
+                        "-b",
+                        &branch,
+                        path,
+                        &base,
+                    ];
+                    repo.done(&args)
+                }
             };
             added.map_err(unavailable)?;
         }
@@ -469,15 +509,7 @@ impl Worktrees for GitForge {
         if !self.has_worktree(&dir)? {
             return Ok(());
         }
-        // Anything git does not ignore and has not committed is work.
-        let changed = self.in_tree(&dir, &["status", "--porcelain", "--untracked-files=normal"])?;
-        // What the session committed, here or on the branch of the seat,
-        // and no branch of the remote has.
-        let local = format!("refs/heads/{branch}");
-        let remotes = format!("--remotes={REMOTE}");
-        let args = ["rev-list", "--count", "HEAD", &local, "--not", &remotes];
-        let unpublished = self.in_tree(&dir, &args)?;
-        if !changed.text().is_empty() || unpublished.text() != "0" {
+        if self.holds_unpublished(&branch, &dir)? {
             return Err(WorktreeError::NotPublished { seat: seat.clone() });
         }
         self.take_away(&branch, &dir)

@@ -330,6 +330,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "vega-worktree-wt"
+version = "0.0.0"
+dependencies = [
+ "serde_json",
+ "vega-core",
+ "vega-daemon",
+ "vega-forge-git",
+ "vega-git-lab",
+ "vega-testkit",
+]
+
+[[package]]
 name = "winnow"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
