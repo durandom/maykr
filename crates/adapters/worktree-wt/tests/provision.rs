@@ -13,10 +13,11 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use vega_core::{ArenaName, Installed, Tool, ToolError, ToolVersion, Wanted};
+use vega_core::{ArenaName, Installed, Tool, ToolError, ToolName, ToolVersion, Wanted};
 use vega_daemon::tools::{LocalExec, Site};
+use vega_engine::{ManagedTool, Running, Sessions, Tools, Upgrade};
 use vega_git_lab::Scratch;
-use vega_worktree_wt::{USED, WtRelease, WtTool};
+use vega_worktree_wt::{TOOL_NAME, USED, WtRelease, WtTool};
 
 fn version(text: &str) -> ToolVersion {
     text.parse().expect("a tool version")
@@ -75,6 +76,68 @@ impl Host {
         let release = WtRelease::new().in_places(&[&text(&self.place()), "$HOME/.cargo/bin/wt"]);
         WtTool::new(self.site.clone(), release)
     }
+
+    /// What the manager of the tools does with it when asked to upgrade.
+    fn upgrade(&self) -> Upgrade {
+        let name: ToolName = TOOL_NAME.parse().expect("a tool name");
+        let mut tools = Tools::new().with(ManagedTool {
+            name: name.clone(),
+            arena: arena(),
+            tool: Box::new(self.tool()),
+            backup: None,
+        });
+        let mut done = tools
+            .upgrade(&name, None, &Quiet)
+            .expect("the tool is managed");
+        done.remove(0).outcome
+    }
+}
+
+/// No session runs.
+struct Quiet;
+
+impl Sessions for Quiet {
+    fn running(&self) -> Result<Vec<Running>, String> {
+        Ok(Vec::new())
+    }
+}
+
+#[test]
+fn the_manager_of_the_tools_takes_a_checked_wt_into_use_and_installs_none() {
+    let host = Host::new("wt-managed");
+
+    // Nothing is there: a person must install it, and nothing is written.
+    let outcome = host.upgrade();
+    let Upgrade::NeedsHuman { human } = &outcome else {
+        panic!("a person must install it: {outcome:?}");
+    };
+    assert!(human.contains("brew install worktrunk"), "{human}");
+    assert!(!host.place().exists());
+
+    // A version that lacks what the adapter uses is not taken into use.
+    write_script(&host.place(), &stand_in("0.40.0", &["--no-hooks"]));
+    let outcome = host.upgrade();
+    assert!(
+        !matches!(outcome, Upgrade::Upgraded { .. } | Upgrade::UpToDate { .. }),
+        "{outcome:?}"
+    );
+    assert_eq!(host.tool().installed(), Ok(None));
+
+    // One that has it all is checked and recorded, where the person put it.
+    write_script(&host.place(), &stand_in("0.85.1", &[]));
+    let taken = Upgrade::Upgraded {
+        from: None,
+        to: version("0.85.1"),
+        backup: None,
+    };
+    assert_eq!(host.upgrade(), taken);
+    assert_eq!(host.tool().installed(), Ok(Some(version("0.85.1"))));
+    assert_eq!(
+        host.upgrade(),
+        Upgrade::UpToDate {
+            version: version("0.85.1")
+        }
+    );
 }
 
 #[test]

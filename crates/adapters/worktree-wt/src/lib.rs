@@ -49,7 +49,6 @@ mod wt;
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 use serde_json::Value;
 use vega_core::{CommitId, SeatAddress, Worktree, WorktreeError, Worktrees};
@@ -213,12 +212,18 @@ impl WtWorktrees {
                     wt::complaint(&ran)
                 )));
             }
-            let still: Vec<HookCommand> = self.hooks(dir)?;
-            let still: Vec<&HookCommand> = still.iter().filter(|hook| !hook.approved).collect();
-            if !still.is_empty() {
+            // `add` records whatever the Project declares when it runs.
+            // What it recorded must be what was looked at.
+            let now = self.hooks(dir)?;
+            let known =
+                |hook: &&HookCommand| hooks.iter().any(|seen| seen.template == hook.template);
+            let slipped: Vec<&HookCommand> = now.iter().filter(|hook| !known(hook)).collect();
+            let still: Vec<&HookCommand> = now.iter().filter(|hook| !hook.approved).collect();
+            if !slipped.is_empty() || !still.is_empty() {
+                let record = self.wt.approvals();
                 return Err(refused(format!(
-                    "the hook commands of the Project changed while they were approved: {}",
-                    named(&still)
+                    "the hook commands of the Project changed while they were approved, and none was run. Look at the record in {record:?}: {}",
+                    named(&[slipped, still].concat())
                 )));
             }
         }
@@ -358,6 +363,3 @@ impl Worktrees for WtWorktrees {
         self.forge.ahead(seat)
     }
 }
-
-/// How long the hooks of a Project may take unless told otherwise.
-pub const HOOK_PATIENCE: Duration = DEFAULT_HOOK_PATIENCE;

@@ -16,6 +16,8 @@ vega-daemon = { path = "../../vega-daemon" }
 vega-forge-git = { path = "../forge-git" }
 
 [dev-dependencies]
+# The manager of the tools: taking wt into use is tested through it.
+vega-engine = { path = "../../vega-engine" }
 # Throwaway repositories with a bare remote, clean of the host.
 vega-git-lab = { path = "../git-lab" }
 # The contract of the Worktrees facade, which the plain git adapter passes too.

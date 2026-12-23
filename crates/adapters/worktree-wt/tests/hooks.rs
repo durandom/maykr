@@ -7,8 +7,9 @@ mod support;
 
 use std::fs;
 use std::path::Path;
+use std::time::{Duration, Instant};
 
-use support::{BYE, POST, PRE, seat, settings, skipped, worktrees};
+use support::{BYE, POST, PRE, seat, settings, skipped, worktrees, worktrees_with, wt};
 use vega_core::{SeatAddress, WorktreeError, Worktrees};
 use vega_git_lab::Lab;
 
@@ -301,6 +302,39 @@ fn a_hook_that_fails_leaves_the_worktree_to_be_set_up_again() {
     fs::write(&needs, "").unwrap();
     let made = trees.worktree(&first()).expect("a worktree");
     assert!(made.path.join("set-up.mark").exists());
+}
+
+#[test]
+fn hooks_that_take_longer_than_their_limit_are_given_up_on() {
+    if left_out("hooks_that_take_longer_than_their_limit_are_given_up_on") {
+        return;
+    }
+    let lab = Lab::new("wt-slow");
+    lab.land(".gitignore", "*.mark\n");
+    let slow = "sleep 3 && echo late > late.mark";
+    lab.land(".config/wt.toml", &hooks(&[("post-start", "warm", slow)]));
+    let impatient = wt(&lab).hook_patience(Duration::from_millis(300));
+    let mut trees = worktrees_with(&lab, &[slow], impatient);
+
+    let started = Instant::now();
+    let failed = trees.worktree(&first());
+
+    let Err(WorktreeError::Unavailable { reason }) = &failed else {
+        panic!("the hook was waited for: {failed:?}");
+    };
+    assert!(
+        reason.contains("post-start hooks of the Project"),
+        "{reason}"
+    );
+    assert!(reason.contains("did not come back"), "{reason}");
+    assert!(
+        started.elapsed() < Duration::from_secs(3),
+        "it was waited for"
+    );
+    // With the time it needs it is run again, to its end.
+    let mut patient = worktrees(&lab, &[]);
+    let made = patient.worktree(&first()).expect("a worktree");
+    assert!(made.path.join("late.mark").exists());
 }
 
 #[test]

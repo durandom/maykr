@@ -14,9 +14,9 @@ use std::time::Duration;
 
 use vega_forge_git::{DEFAULT_PATIENCE, Git, Ran, run_bounded};
 
-/// How long the hooks of a Project may take unless told otherwise: they
-/// install what the Project needs.
-pub const DEFAULT_HOOK_PATIENCE: Duration = Duration::from_secs(900);
+/// How long the hooks of a Project may take unless told otherwise, all of
+/// one phase together. The call that asks for the worktree waits for them.
+pub const DEFAULT_HOOK_PATIENCE: Duration = Duration::from_secs(90);
 
 /// The `wt` an adapter runs, and what it sees.
 #[derive(Debug, Clone, PartialEq, Eq)]

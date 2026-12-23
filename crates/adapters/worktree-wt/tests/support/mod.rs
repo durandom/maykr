@@ -80,9 +80,14 @@ fn git_config(lab: &Lab) -> GitConfig {
 /// The worktrees of a clone the adapter made, in step with the remote of
 /// the lab, with these hook commands approved by the Slayer.
 pub fn worktrees(lab: &Lab, approved: &[&str]) -> WtWorktrees {
+    worktrees_with(lab, approved, wt(lab))
+}
+
+/// The same, with this `wt`.
+pub fn worktrees_with(lab: &Lab, approved: &[&str], wt: Wt) -> WtWorktrees {
     let forge = GitForge::open(git_config(lab)).expect("the clone opens");
     let config = Config {
-        wt: wt(lab),
+        wt,
         approved: approved.iter().map(|text| (*text).to_owned()).collect(),
     };
     let mut trees = WtWorktrees::new(forge, config);

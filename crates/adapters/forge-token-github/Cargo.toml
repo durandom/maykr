@@ -1,0 +1,32 @@
+[package]
+name = "vega-forge-token-github"
+description = "The mint of forge tokens on GitHub: an installation token of a GitHub App, for exactly one repository, to write its contents."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+# Signs the JWT of the App, in memory.
+jsonwebtoken = "9"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+# Reads when the forge says a token ends.
+time = { version = "0.3", features = ["parsing"] }
+toml = { version = "1", default-features = false, features = ["std", "serde", "parse"] }
+# The one call to the forge. TLS only; no proxy, no redirect.
+ureq = { version = "2", default-features = false, features = ["tls"] }
+vega-core = { path = "../../vega-core" }
+
+[dev-dependencies]
+# A key for the tests is made when they run. None is ever in the repository.
+rand = "0.8"
+rsa = "0.9"
+time = { version = "0.3", features = ["formatting"] }
+# The contract of the mint, which the in-memory fake passes too.
+vega-testkit = { path = "../../vega-testkit" }
+
+[[test]]
+name = "tokens"
+path = "tests/tokens/main.rs"
