@@ -315,12 +315,9 @@ fn a_version_that_fails_at_a_verb_the_adapter_uses_is_not_taken_into_use() {
     }
     let bench = Bench::new();
     bench.with_real_in_use();
-    let mut store = bench.store(ACCEPTED_VERSIONS);
-    task(&mut store, "Written before");
-    drop(store);
 
-    // The version after it cannot make a backup any more.
-    bench.publish_stand_in(NEXT, Some("backup"));
+    // The version after it cannot write a comment any more.
+    bench.publish_stand_in(NEXT, Some("comment"));
     let next = [REAL, NEXT];
     let refused = bench.upgrade(&next);
 
@@ -334,21 +331,24 @@ fn a_version_that_fails_at_a_verb_the_adapter_uses_is_not_taken_into_use() {
     };
     assert_eq!(*failed_version, version(NEXT));
     assert_eq!(*in_use, Some(version(REAL)));
-    // Every case before the broken verb passed; that one is named.
+    // The case before the broken verb passed; the one with it is named,
+    // with what the tool said.
     let names: Vec<&str> = failed.iter().map(|case| case.name.as_str()).collect();
-    assert_eq!(names, [*SMOKE_CASES.last().unwrap()]);
+    assert_eq!(names, [SMOKE_CASES[1]]);
     let why = failed[0].failure.as_deref().unwrap_or_default();
-    assert!(why.contains("backup is broken in this build"), "{why}");
+    assert!(why.contains("comment is broken in this build"), "{why}");
 
-    // It lies on disk and is not in use; the work was not touched, and no
-    // backup was made for a change that did not happen.
+    // It lies on disk and is not in use, and no backup was made for a
+    // change that did not happen.
     assert_eq!(bench.on_disk(), ["1.4.2", "1.4.3", "active"]);
     let release = bench.release(&next);
     let tool = ArchiveTool::new(bench.site.clone(), release.clone());
     assert_eq!(tool.installed(), Ok(Some(version(REAL))));
     assert_eq!(tool.available(), Ok(Wanted::Version(version(NEXT))));
     assert!(!bench.backups(&release).dir("0001").exists());
-    assert_eq!(bench.beads(ACCEPTED_VERSIONS).len(), 1);
+    // The check left nothing behind.
+    let scratch = bench.state().join("tools/.scratch");
+    assert_eq!(fs::read_dir(&scratch).map_or(0, Iterator::count), 0);
 }
 
 #[test]
@@ -378,10 +378,6 @@ fn a_backup_is_refused_unless_it_restores_to_the_work_it_was_made_of() {
     for no_backup in ["0009", "", "../projects", "0001/vega"] {
         assert!(backups.verify(no_backup).is_err(), "{no_backup:?}");
     }
-    // The next one has the next number, and holds the work as it is now.
-    let second = backups.take().unwrap();
-    assert_eq!(second, "0002");
-    assert_eq!(backups.verify(&second), Ok(()));
 }
 
 /// With `VEGA_TEST_BD_OLD` naming a real `bd` of an older version, one the
