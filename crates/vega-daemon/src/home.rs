@@ -2,8 +2,8 @@
 //! Project.
 //!
 //! - configuration (rules, roles, limits): only the Slayer changes it;
-//! - state (the workspace of the work store adapter, the ledger, the
-//!   socket): only the daemon writes it, and it can be rebuilt.
+//! - state (the work store itself, the ledger, the socket): only the
+//!   daemon writes it. It is the one source of the work.
 //!
 //! Neither shares a path with vega 1.0.
 

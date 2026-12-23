@@ -282,8 +282,10 @@ No human types into a session in any of them.
       late, and stopping twice does no harm.
       Decided: a bead has no priority and no verb moves it. Metadata called `priority` or
       `parent` is a note; the exit test shows it changes neither `ready` nor go.
-      Open: one way of X2 has no test: "edit the Rule file in a branch and land it" does not
-      pass the work store. Step 6 or 7 must keep the file where no agent branch reaches it.
+      Closed in step 7: one way of X2 had no test: "edit the Rule file in a branch and land
+      it" does not pass the work store. Rules, roles and limits are now read from the
+      configuration tree of the daemon's home and from nowhere else (`vega-daemon`, `files`);
+      a test plants all three in a checkout and in the state tree and they change nothing.
       Closed in step 6: a planner could not set a dependency between beads it proposes
       before the go (Scenario 1, step 6: "T2 depends on T1").
       Closed in step 6: a preview of a hold on a busy Mission went stale when a bead was
@@ -598,10 +600,108 @@ No human types into a session in any of them.
       work store are untested: the fakes never fail a read.
       Open: the planner and the coordinating role claim nothing, though Scenario 1 has both
       claim the bead they work on.
-- [ ] 7. **API and CLI.** Transport, session tokens, proof of the Slayer's identity, the
+- [x] 7. **API and CLI.** Transport, session tokens, proof of the Slayer's identity, the
       `vega` verbs for agents and for the Slayer, AXI output.
       Exit: every write in step 6's scenarios can be made through the CLI; no token is never
       the Slayer.
+      Decided: three crates. `vega-api` is the dispatcher `handle(request, credentials, now)`
+      and holds no clock and no IO; `vega-daemon` is the IO around it (the home, the files of
+      a Project, the socket); `vega-cli` is `run(args, env, transport)` and the binary `vega`.
+      Decided: a client hands in a token or nothing. The lookup of the token is the one place
+      an actor comes from. Request, verb and envelope refuse fields they do not know, so a
+      line that names an actor, a seat or a session of its own is a bad request.
+      Decided: only `health` and the two steps of the Slayer's proof need no token. Every
+      other verb, reads included, is refused without a token (`no_token`), with one the
+      daemon never issued (`unknown_token`) and with a dead one (`dead_token`).
+      Decided: a session token is minted by a mux in front of the mux (`Minting`), before
+      every start, bound to seat, summon and a session id the daemon makes up. That id is the
+      session of the actor on every write and of the receipt. The token dies with the
+      report, at the next beat once the mux says the session has ended or is absent, and
+      when the seat is started again. An Arena that cannot be asked kills nothing.
+      Decided (please confirm): the Slayer proves who they are by signing a challenge of the
+      daemon with their presence-bound SSH key (a touch per login). The daemon checks the
+      signature against a list of allowed signers in its configuration tree and issues a
+      Slayer session. Built now: the protocol (`challenge`, `login`, `logout`), the
+      `SlayerProof` facade and its fake. A challenge is good once.
+      Decided (please confirm): a challenge is good for two minutes, a Slayer session for one
+      hour (`Settings`). Steering, answering and dismissing always need a Slayer session.
+      Decided (please confirm): the CLI is one process per command, so "the Slayer's token is
+      kept in memory only" means the environment of the Slayer's shell: `vega login` prints
+      the token, `VEGA2_TOKEN` carries it, the CLI writes it to no file. A HUD keeps it in
+      its own memory.
+      Decided (please confirm): the preview of a steering action is for the Slayer only, like
+      the apply. It names the sessions a hold would stop; an agent has `steering explain`.
+      Decided: a label or a metadata entry of the reserved namespace is refused by `label`
+      and `update` for everybody, the Slayer too (`reserved`). Steering has one way in:
+      preview and apply; an answer has one: `answer`.
+      Decided: there is no `claim` verb. The brief claims, as step 6 built it; `renew` and
+      `release` take the claim number the brief gave.
+      Decided: an agent puts a reply or a notice for the Slayer with `notify`. The daemon
+      writes it, with the seat in front of the text, because the write guard lets no agent
+      write an entry of the Inbox. `notify list` is the Inbox without the decisions.
+      Decided (please confirm): the Briefing is the metadata entry `briefing` on the tracker
+      bead. `briefing` reads it with its age; `update <tracker> --set briefing=...` writes it.
+      Decided: `project add` creates the work store through the `Projects` facade and the
+      tracker bead, and does nothing the second time. With one Project nobody names it; with
+      more the Slayer must (`--project`, `VEGA2_PROJECT`). A session never names one, and is
+      refused another than its seat's.
+      Decided: the daemon's home is `~/.config/vega2` and `~/.local/state/vega2`, each with
+      `projects/<project>/` below; `VEGA2_CONFIG_DIR` and `VEGA2_STATE_DIR` move them. A path
+      in or below a home of vega 1.0 is refused. A Project's configuration is `rules.toml`
+      (without one, the default set), `limits.toml` and `roles/<role>.toml`.
+      Decided: everything the CLI reads from its environment starts with `VEGA2_`
+      (`VEGA2_TOKEN`, `VEGA2_PROJECT`, `VEGA2_DAEMON`): vega 1.0 runs on the same hosts.
+      Decided (please confirm): the transport is one line of JSON each way, over a unix
+      socket on the daemon's host (mode 0600, `<state>/vegad.sock`) and over TCP between
+      hosts. It is not encrypted and knows nobody but by token: the tailnet is the wire.
+      Decided: `go`, `hold`, `clear go` and `clear hold` print a preview with its token and
+      write nothing; `apply <token>` does it. No flag does both in one call.
+      Decided: beyond the verbs named for this step the CLI has `assign`, `close`, `reopen`,
+      `land`, `update`, `changes`, `briefing`, `may-work`, `health` and `logout`: the
+      scenarios need the first four, the rest are entry points of the engine or of the API.
+      `may-work` ends with exit code 1 when the session may not work, for the harness hook.
+      Decided: the CLI writes TOON itself (no dependency); `--json` prints the reply as it is
+      on the wire. Exit codes: 0 done or no-op, 1 refused or unreachable, 2 wrong command
+      line. An unknown flag is refused by name before the daemon is asked.
+      Decided: two changes outside the new crates. The core gives the preview token a text
+      form (`go:<digest>:<bead>`), which the wire and the CLI need. The engine's `ask` got a
+      sibling `ask_in` that takes the session, because the decision was the one write of a
+      session that did not name it.
+      Decided: the exit test replays scenarios 1 (at a cap of three and of one), 8, 4 and 10
+      through CLI, transport in memory and API (`crates/vega-cli/tests/cli/scenarios.rs`),
+      with the numbers of the engine's own test: eleven sessions, the same rules in the same
+      order. The Slayer and every script act by command line alone; every write of a seat
+      carries a session, which only the token of its launch gives.
+      Decided: the two security properties were mutation-tested by hand. Caught by tests of
+      the API, the CLI and the socket: an unknown token, no token and a dead token taken for
+      the Slayer; a token whose text says `slayer` believed; unknown fields of a request let
+      through. Not caught at first: an `actor` field on the request, honoured by the
+      dispatcher, because the one test line for that level wrote an actor in a form no actor
+      has. A test now puts every claim at every level of the line in its true wire form.
+      Decided: no daemon binary yet. There is no real token store, proof or Project to wire,
+      and nothing may be started; `Api::beat(now)` is what a clock will call. Step 11.
+      Open: the token does not reach the session yet. It is minted before the start, but the
+      launch has no field for it; step 8 or 9 must hand it over as `VEGA2_TOKEN`. In the
+      tests `FakeTokens::token_of` stands for the launch.
+      Open: three facades have only their fake: the token store (contract suite
+      `tokens_contract!`; a real one must survive a restart of the daemon), the proof of the
+      Slayer (the SSH signature check, and `vega login` signing by itself), and `Projects`
+      (nothing wires the files of the configuration tree to a real work store yet).
+      Open: dead tokens are kept for ever, to tell `dead_token` from `unknown_token`.
+      Open: between hosts a token travels in clear text, and the listener binds whatever
+      address it is given. Step 11 must bind the tailnet address only.
+      Open: the listener answers one client at a time; a client that says nothing holds the
+      others up for at most thirty seconds.
+      Open: the binary is called `vega`, as vega 1.0's is. Nothing installs it; step 11 must
+      say how both live on one host.
+      Open: an agent can put the label `inbox` on a bead with `label add` (the guard only
+      refuses taking it off), and a session can give its own token back with `logout`; it
+      then counts as crashed.
+      Open: the hints of a list carry `--project` on, but not its other filters. AXI 7 (a
+      session hook) is not built: vega's deviation applies, a skill stub comes with step 9.
+      Open: the scenarios run over the transport in memory. The socket has the contract
+      suite and two tests with the API behind a TCP listener on loopback; no scenario runs
+      over it, and nothing ran between two real hosts.
 - [ ] 8. **Mux.** Contract tests, fake, then the `rex` adapter, local and on a second host.
       Exit: start by id twice gives one session; list, state, send and stop work on both.
 - [ ] 9. **Harness and roles.** The `claude` adapter: start with a brief, resume, deliver at
