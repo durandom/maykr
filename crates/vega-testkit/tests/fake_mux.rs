@@ -7,6 +7,17 @@ use vega_testkit::{Crash, FakeMux, FakeMuxBench};
 
 vega_testkit::mux_contract!(|| Box::new(FakeMuxBench::new()));
 
+/// A contract that is told not to run makes no bench and runs no case.
+mod not_run {
+    use vega_testkit::mux_contract::MuxBench;
+
+    fn no_bench() -> Box<dyn MuxBench> {
+        panic!("a case that was not to run made its bench")
+    }
+
+    vega_testkit::mux_contract!(no_bench, unless || Some("this test says so"));
+}
+
 fn arena(name: &str) -> ArenaName {
     name.parse().expect("an arena name")
 }

@@ -90,6 +90,12 @@ pub enum MuxError {
     /// to.
     #[error("no session runs under {id}")]
     NotRunning { id: SummonId },
+
+    /// The Arena was reached and the mux could not do what it was asked, or
+    /// could not read the answer. Whether anything was done there is not
+    /// known. Asking again is safe: `start` and `stop` are safe to repeat.
+    #[error("the mux failed in the arena {arena}: {reason}")]
+    Failed { arena: ArenaName, reason: String },
 }
 
 /// The Mux facade: sessions in Arenas, as vega sees them.

@@ -50,12 +50,24 @@ macro_rules! cases {
         /// Expands to one test per case of the Mux contract. The argument is
         /// an expression that can be called without arguments and gives a new
         /// bench in a box.
+        ///
+        /// A second argument, `unless <expression>`, is for an adapter whose
+        /// tool is not installed everywhere. The expression is called
+        /// without arguments before each case; when it gives a reason, the
+        /// case is not run and says so.
         #[macro_export]
         macro_rules! mux_contract {
             ($make:expr) => {
+                $crate::mux_contract!($make, unless || None::<String>);
+            };
+            ($make:expr, unless $skip:expr) => {
                 $(
                     #[test]
                     fn $name() {
+                        if let Some(reason) = ($skip)() {
+                            eprintln!("{} was not run: {reason}", stringify!($name));
+                            return;
+                        }
                         $crate::mux_contract::run_case(stringify!($name), &mut *($make)());
                     }
                 )+
