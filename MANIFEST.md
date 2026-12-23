@@ -210,6 +210,9 @@ tasks. They are proposals until the Slayer steers them; then the UAC coordinates
 - The daemon installs and upgrades the tools its adapters drive: the harness in the Arena
   user's home on each Arena, the work store's tool in its own home. Nobody pins a version
   from outside, and no tool upgrades itself while a Session runs; the daemon decides when.
+  The daemon does not use a tool that a package manager put on the host. A new version is
+  taken into use only after the adapter's contract tests pass against it; the version before
+  it stays on disk to go back to.
 - The beads browser writes only through the daemon and reads through it by default. If the
   daemon is down it reads the work store directly, read-only, and says so.
 - One daemon for the whole factory, on ganymede: only writer, only rule matcher, owner of
