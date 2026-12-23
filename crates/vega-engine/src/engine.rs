@@ -1,13 +1,16 @@
 //! The engine and its pump: from a change to a session.
 
+use std::time::Duration;
+
 use thiserror::Error;
 use vega_core::rule::{Outcome, RuleSet, SeatScope};
 use vega_core::steering::Guarded;
 use vega_core::{
-    ArenaName, BeadError, BeadId, BeadStore, ChangeSeq, Intent, LaunchSpec, Ledger, LedgerError,
+    ArenaName, BeadError, BeadStore, ChangeSeq, Intent, LaunchSpec, Ledger, LedgerError,
     LedgerState, Mux, Reaction, SeatAddress, Session, Stall, Stalled, Started, SummonId, Timestamp,
 };
 
+use crate::brief::hold;
 use crate::step::{NoSeat, Pending, Step, Undeliverable};
 use crate::{Config, ConfigError, RoleConfig};
 
@@ -47,6 +50,12 @@ pub struct Pumped {
     /// the engine stopped there. What it had done by then stands; the next
     /// tick finds it and takes up the intents that are left.
     pub not_saved: Option<LedgerError>,
+}
+
+/// A time `by` after `at`.
+pub(crate) fn later(at: Timestamp, by: Duration) -> Timestamp {
+    let by = u64::try_from(by.as_millis()).unwrap_or(u64::MAX);
+    Timestamp::from_unix_millis(at.unix_millis().saturating_add(by))
 }
 
 /// The text sent to a running session in place of a second session: a
@@ -221,7 +230,7 @@ impl<S: BeadStore, M: Mux, L: Ledger> Engine<S, M, L> {
         let seat = id.seat();
         // Hold always wins: no start, and no pointer that makes a session
         // go on.
-        match self.hold_on(&intent.bead, seat) {
+        match hold(&self.store, &intent.bead, seat) {
             Ok(None) => {}
             Ok(Some(by)) => return Step::Pending(Pending::Held { by }),
             Err(error) => return unknown(error),
@@ -283,22 +292,6 @@ impl<S: BeadStore, M: Mux, L: Ledger> Engine<S, M, L> {
             }
             Err(error) => unknown(error),
         }
-    }
-
-    /// The bead a hold in effect comes from, for the bead of the change or
-    /// for the bead of the seat.
-    pub(crate) fn hold_on(
-        &self,
-        bead: &BeadId,
-        seat: &SeatAddress,
-    ) -> Result<Option<BeadId>, BeadError> {
-        let steering = self.store.steering();
-        for bead in std::iter::once(bead).chain(&seat.bead) {
-            if let Some(by) = steering.effective(&self.store, bead)?.hold {
-                return Ok(Some(by));
-            }
-        }
-        Ok(None)
     }
 
     pub(crate) fn role(&self, seat: &SeatAddress) -> Option<&RoleConfig> {

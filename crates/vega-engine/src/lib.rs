@@ -8,10 +8,12 @@
 //! and built anew over the same work store, mux and ledger goes on where the
 //! old one stopped. See `MANIFEST.md`, "The daemon" and "Summoning".
 
+mod brief;
 mod config;
 mod engine;
 mod step;
 
+pub use brief::{Brief, BriefError};
 pub use config::{Config, ConfigError, RoleConfig};
 pub use engine::{Engine, EngineError, Pumped, pointer};
 pub use step::{NoSeat, Pending, Step, Undeliverable};
