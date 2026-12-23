@@ -2,22 +2,33 @@
 
 use vega_core::{BeadId, ChangeSeq, RuleId, SeatAddress, SummonId};
 
+use crate::deliver::NotTyped;
+
 /// What the engine did about one intent, or why it did nothing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Step {
     /// A session was started under the id of the summon.
     Started,
-    /// The seat has a running session. It was sent a pointer to the summon;
-    /// no second session was started.
+    /// The seat has a running session. A pointer to the summon was typed
+    /// into it, for the first time or again; no second session was started.
     Delivered {
         /// The id the running session was started under.
         to: SummonId,
     },
-    /// A session runs for the seat and the receipt is awaited. Nothing was
-    /// done.
+    /// The seat has a running session, and the pointer was not typed into
+    /// it: as the session stands, that is not allowed. It is tried again.
+    Held {
+        /// The id the running session was started under.
+        to: SummonId,
+        why: NotTyped,
+    },
+    /// A session runs for the seat and the receipt is awaited: of a session
+    /// started under the id, or of a pointer that stands. Nothing was done.
     Running,
-    /// As `Running`, and the receipt deadline has passed. Still no second
-    /// session is started.
+    /// As `Running`, and the receipt did not come in time: the deadline of
+    /// a started session has passed, or a pointer was typed as often as
+    /// allowed. Still no second session is started, and nothing more is
+    /// typed.
     Overdue,
     /// Nothing runs and nothing was started. The intent is kept.
     Pending(Pending),

@@ -67,6 +67,8 @@ struct Ran {
     w: World,
     /// The brief as the session got it in the end.
     brief: Brief,
+    /// The second at which the session got it.
+    fetched_at: u64,
     /// How often the daemon died.
     crashes: usize,
     /// The side effects from the change to the receipt and the quiet after.
@@ -81,6 +83,21 @@ struct Ran {
 /// `carrier`, once it knows of the summon, fetches the brief for `id`; the
 /// daemon pumps and ticks again. In which order, the way says.
 fn run(w: World, id: &SummonId, carrier: &SummonId, way: Way, crash_after: &[u64]) -> Ran {
+    run_on(w, id, carrier, way, crash_after, 0)
+}
+
+/// As `run`, and when the lives are over and the session has no brief, the
+/// daemon lives on, for `patient` more lives that are a little more than a
+/// receipt deadline apart: a pointer that was counted and never typed is
+/// typed when it went unanswered, and no sooner.
+fn run_on(
+    w: World,
+    id: &SummonId,
+    carrier: &SummonId,
+    way: Way,
+    crash_after: &[u64],
+    patient: u64,
+) -> Ran {
     let arena = w.config.roles[&id.seat().role].arena.clone();
     let before = w.crash.effects();
     let mut to_come = crash_after.iter();
@@ -93,8 +110,10 @@ fn run(w: World, id: &SummonId, carrier: &SummonId, way: Way, crash_after: &[u64
 
     let mut brief = None;
     let mut crashes = 0;
-    for life in 0..LIVES {
-        let now = t(1 + life * way.downtime);
+    for life in 0..LIVES + patient {
+        let waited = life.saturating_sub(LIVES - 1) * (DEADLINE + 1);
+        let second = 1 + life.min(LIVES - 1) * way.downtime + waited;
+        let now = t(second);
         let lived = Crash::catch(|| {
             let mut engine = w.engine();
             let mut got = None;
@@ -119,7 +138,7 @@ fn run(w: World, id: &SummonId, carrier: &SummonId, way: Way, crash_after: &[u64
         });
         match lived {
             Ok(Some(got)) => {
-                brief = Some(got);
+                brief = Some((got, second));
                 break;
             }
             // A life in which no session ran yet; the next one goes on.
@@ -131,10 +150,11 @@ fn run(w: World, id: &SummonId, carrier: &SummonId, way: Way, crash_after: &[u64
         }
     }
     w.crash.disarm();
-    let brief = brief.unwrap_or_else(|| panic!("the wake was lost: {way:?}, {crash_after:?}"));
+    let (brief, fetched_at) =
+        brief.unwrap_or_else(|| panic!("the wake was lost: {way:?}, {crash_after:?}"));
 
     // Long after, with everything quiet: nothing more happens.
-    let late = t(LIVES * way.downtime + 10 * DEADLINE);
+    let late = t(LIVES * way.downtime + (10 + patient) * DEADLINE);
     let mut engine = w.engine();
     assert_eq!(engine.pump(late).expect("pump").summons, []);
     assert_eq!(engine.tick(late).expect("tick").summons, []);
@@ -143,6 +163,7 @@ fn run(w: World, id: &SummonId, carrier: &SummonId, way: Way, crash_after: &[u64
     Ran {
         w,
         brief,
+        fetched_at,
         crashes,
         effects,
     }
@@ -271,37 +292,205 @@ fn woken_again() -> (World, SummonId, SummonId) {
     (w, running, id)
 }
 
+/// As many more lives as a pointer may be typed: each of them can make up
+/// for one typing that was counted and not made.
+const PATIENT: u64 = 3;
+
+/// What must hold for a pointer however the daemon died on the way.
+fn one_session_and_the_pointer_arrived(ran: &Ran, running: &SummonId, id: &SummonId, what: &str) {
+    let w = &ran.w;
+    // No second session for the seat, ever.
+    assert_eq!(w.mux.started(), [(ganymede(), running.clone())], "{what}");
+    // The pointer arrived, and nothing else was typed.
+    let sent = w.mux.sent(&ganymede(), running);
+    assert!(sent.iter().all(|text| *text == pointer(id)), "{what}");
+    if ran.fetched_at <= 1 + DEADLINE {
+        // Within the time a pointer stands it is never typed a second
+        // time, however often the daemon died: it knows what it set out to
+        // do.
+        assert_eq!(sent.len(), 1, "{what}: {sent:?}");
+    } else {
+        // A daemon that was away for longer finds a pointer that went
+        // unanswered for its time, and types it again before the session
+        // calls: once more for each time it died.
+        assert!((1..=1 + ran.crashes).contains(&sent.len()), "{what}");
+    }
+    // A typing is counted before it is made: the count is never too low,
+    // and one too high for each time the daemon died between the two.
+    let intent = w.intent(id);
+    let counted = intent.pointer.as_ref().expect("a pointer").typed;
+    let made = u32::try_from(sent.len()).unwrap();
+    let most = made + u32::try_from(ran.crashes).unwrap();
+    assert!((made..=most).contains(&counted), "{what}: {counted}");
+    assert!(counted <= w.config.max_starts, "{what}: {counted}");
+    // And the wake with it.
+    assert_eq!(ran.brief.summon, *id, "{what}");
+    assert_eq!(ran.brief.seat, uac(), "{what}");
+    assert!(intent.is_settled(), "{what}");
+    assert_eq!(intent.starts, 0, "{what}");
+    assert_eq!(intent.stalled, None, "{what}");
+    assert_eq!(w.ledger.state().cursor, w.last_change(), "{what}");
+    assert_eq!(w.ledger.state().intents.len(), 2, "{what}");
+    assert_eq!(w.engine().inbox_slayer().unwrap(), [], "{what}");
+}
+
 #[test]
 fn a_crash_at_any_point_of_a_pointer_starts_no_second_session_and_loses_no_wake() {
     for way in WAYS {
         let (w, running, id) = woken_again();
         let points = run(w, &id, &running, way, &[]).effects;
-        // The save of cursor and intent, the pointer, the save of the mark,
-        // the save of the receipt.
+        // The save of cursor and intent, the save of the count, the
+        // pointer, the save of the receipt.
         assert_eq!(points, 4, "{way:?}");
 
         for point in 1..=points {
             let (w, running, id) = woken_again();
-            let ran = run(w, &id, &running, way, &[point]);
+            let ran = run_on(w, &id, &running, way, &[point], PATIENT);
             let what = format!("{way:?}, crash after side effect {point}");
-            let w = &ran.w;
 
-            // No second session for the seat, ever.
             assert_eq!(ran.crashes, 1, "{what}");
-            assert_eq!(w.mux.started(), [(ganymede(), running.clone())], "{what}");
-            // The pointer arrived: at least once, twice when the daemon
-            // died between sending it and writing that down.
-            let sent = w.mux.sent(&ganymede(), &running);
-            assert!(matches!(sent.len(), 1 | 2), "{what}: {sent:?}");
-            assert!(sent.iter().all(|text| *text == pointer(&id)), "{what}");
-            // And the wake with it.
-            assert_eq!(ran.brief.summon, id, "{what}");
-            assert_eq!(ran.brief.seat, uac(), "{what}");
-            assert!(w.intent(&id).is_settled(), "{what}");
-            assert_eq!(w.intent(&id).starts, 0, "{what}");
-            assert_eq!(w.ledger.state().cursor, w.last_change(), "{what}");
-            assert_eq!(w.ledger.state().intents.len(), 2, "{what}");
+            one_session_and_the_pointer_arrived(&ran, &running, &id, &what);
         }
+    }
+}
+
+#[test]
+fn a_pointer_that_was_counted_and_not_typed_is_typed_when_its_time_is_over() {
+    // The one point at which a pointer could be lost: the daemon wrote
+    // down that it types, and died before it did.
+    let way = WAYS[0];
+    let (w, running, id) = woken_again();
+
+    let ran = run_on(w, &id, &running, way, &[2], PATIENT);
+
+    let pointed = ran.w.intent(&id).pointer.expect("a pointer");
+    assert_eq!(ran.w.mux.sent(&ganymede(), &running), [pointer(&id)]);
+    // Counted twice, typed once: not in any of the lives right after the
+    // crash, in a hurry, but in the first one after the time it would have
+    // stood had it been typed.
+    assert_eq!(pointed.typed, 2);
+    assert_eq!(pointed.since, t(1));
+    assert_eq!(pointed.last, Some(t(LIVES + DEADLINE + 1)));
+    assert_eq!(ran.fetched_at, LIVES + DEADLINE + 1);
+}
+
+#[test]
+fn two_crashes_at_any_two_points_of_a_pointer_change_nothing_about_it() {
+    for way in WAYS {
+        let mut both = 0;
+        for first in 1..=4 {
+            for second in 1..=4 {
+                let (w, running, id) = woken_again();
+                let ran = run_on(w, &id, &running, way, &[first, second], PATIENT);
+                let what = format!("{way:?}, crashes after {first} and then {second}");
+
+                assert!(ran.crashes >= 1, "{what}");
+                both += usize::from(ran.crashes == 2);
+                one_session_and_the_pointer_arrived(&ran, &running, &id, &what);
+            }
+        }
+        assert!(both >= 4, "{way:?}: only {both} runs died twice");
+    }
+}
+
+// A session that never fetches: the pointer is typed again on its rhythm,
+// up to its bound, and then the Slayer is told. The daemon dies on the way.
+
+/// The seconds between two ticks of the daemon in the long run.
+const BEAT: u64 = 20;
+
+/// What the long run left behind.
+struct Repeated {
+    w: World,
+    /// When a pointer was typed.
+    typings: Vec<u64>,
+    crashes: usize,
+    effects: u64,
+}
+
+/// The daemon ticks every `BEAT` seconds for ten deadlines, and the session
+/// of the seat never fetches its brief. The daemon dies after the side
+/// effects counted in `crash_after`, as in `run`, and comes up for the next
+/// tick.
+fn never_fetched(crash_after: &[u64]) -> Repeated {
+    let (w, running, id) = woken_again();
+    let before = w.crash.effects();
+    let mut to_come = crash_after.iter();
+    let mut arm = |crash: &Crash| {
+        if let Some(n) = to_come.next() {
+            crash.after(*n);
+        }
+    };
+    arm(&w.crash);
+
+    let (mut typings, mut crashes) = (Vec::new(), 0);
+    for beat in 0..=10 * DEADLINE / BEAT {
+        let at = 1 + beat * BEAT;
+        let lived = Crash::catch(|| {
+            let mut engine = w.engine();
+            engine.pump(t(at)).expect("pump");
+            engine.tick(t(at)).expect("tick");
+        });
+        if lived.is_err() {
+            crashes += 1;
+            arm(&w.crash);
+        }
+        let typed = w.mux.sent(&ganymede(), &running).len();
+        assert!(typed <= typings.len() + 1, "two pointers in one tick");
+        if typed > typings.len() {
+            typings.push(at);
+        }
+    }
+    w.crash.disarm();
+    let sent = w.mux.sent(&ganymede(), &running);
+    assert!(sent.iter().all(|text| *text == pointer(&id)));
+    assert_eq!(w.mux.started(), [(ganymede(), running)]);
+    let effects = w.crash.effects() - before;
+    Repeated {
+        w,
+        typings,
+        crashes,
+        effects,
+    }
+}
+
+/// The notices in the Slayer's inbox.
+fn notices(w: &World) -> usize {
+    w.engine().inbox_slayer().unwrap().len()
+}
+
+#[test]
+fn a_pointer_nobody_answers_is_typed_on_its_rhythm_up_to_its_bound_whenever_the_daemon_dies() {
+    let quiet = never_fetched(&[]);
+    assert_eq!(quiet.crashes, 0);
+    // Three pointers, each when the one before stood for its time at the
+    // tick before, and then one notice.
+    assert_eq!(quiet.typings, [1, 81, 161]);
+    assert_eq!(notices(&quiet.w), 1);
+    // The save of cursor and intent; a save and a typing for each pointer;
+    // the save of the notice-worthy state with the notice, the note in the
+    // inbox, the save of the ledger without the notice.
+    assert!(quiet.effects >= 9, "{}", quiet.effects);
+
+    for point in 1..=quiet.effects {
+        let ran = never_fetched(&[point]);
+        let what = format!("crash after side effect {point}: {:?}", ran.typings);
+        assert_eq!(ran.crashes, 1, "{what}");
+
+        // Never more than the bound, and at most one typing less: the one
+        // the daemon had counted when it died.
+        assert!(matches!(ran.typings.len(), 2 | 3), "{what}");
+        // Never twice in a row: a pointer stands for its deadline, whether
+        // the daemon typed it, or only knows that it set out to.
+        for pair in ran.typings.windows(2) {
+            assert!(pair[1] - pair[0] > DEADLINE, "{what}");
+        }
+        // The Slayer is told, once.
+        assert_eq!(notices(&ran.w), 1, "{what}");
+        let state = ran.w.ledger.state();
+        assert!(state.reactions.is_empty(), "{what}");
+        let counted = state.intents.values().filter_map(|i| i.pointer.clone());
+        assert_eq!(counted.map(|p| p.typed).collect::<Vec<_>>(), [3], "{what}");
     }
 }
 

@@ -151,6 +151,9 @@ pub struct Intent {
     /// carried out. It is kept, not lost. Before it is carried out after
     /// the hold, the daemon asks whether it is still wanted.
     pub held: bool,
+    /// The pointer to it, when its seat had a running session to type it
+    /// into. `None`: there was no such session, or nothing was tried yet.
+    pub pointer: Option<Pointer>,
 }
 
 impl Intent {
@@ -166,6 +169,7 @@ impl Intent {
             refused: None,
             stalled: None,
             held: false,
+            pointer: None,
         }
     }
 
@@ -173,6 +177,24 @@ impl Intent {
     pub fn is_settled(&self) -> bool {
         self.receipt.is_some() || self.refused.is_some()
     }
+}
+
+/// What the daemon did to point the running session of a seat to a summon.
+///
+/// It is written before the pointer is typed, as a start is counted before
+/// it is made. A daemon that died in between has counted a typing that did
+/// not happen: the pointer then stands as typed and is typed again when it
+/// has gone unanswered for its time, so it is never lost, and never typed
+/// twice in a row because nobody knew.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Pointer {
+    /// When the daemon first set out to type it. A pointer that cannot be
+    /// typed is notice-worthy when it has waited too long since then.
+    pub since: Timestamp,
+    /// How often it was typed. Never too low.
+    pub typed: u32,
+    /// When it was typed last.
+    pub last: Option<Timestamp>,
 }
 
 /// The receipt of a summon: which session fetched the brief first, and when.
@@ -206,6 +228,10 @@ pub enum Stall {
     /// A session was started for it as often as allowed and none fetched the
     /// brief.
     StartsSpent,
+    /// The session of its seat runs, and the pointer could not be typed
+    /// into it for too long: the session is blocked, shows a dialog, holds
+    /// a draft, or nobody can tell.
+    NotDelivered,
 }
 
 /// Why the ledger did not do what it was asked.

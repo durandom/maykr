@@ -12,7 +12,7 @@
 //! was saved to.
 
 use vega_core::{
-    BeadId, ChangeSeq, Fact, FactIntent, InboxKind, Intent, Ledger, LedgerState, Reaction,
+    BeadId, ChangeSeq, Fact, FactIntent, InboxKind, Intent, Ledger, LedgerState, Pointer, Reaction,
     ReactionIntent, Receipt, Refused, RuleId, SessionEnd, Stall, Stalled, SummonId, Timestamp,
 };
 
@@ -199,6 +199,20 @@ fn an_intent_comes_back_with_everything_it_carried(ledger: &mut dyn Ledger) {
         }),
         ..Intent::new(bead("vega-14"), "Fix it.", t(4))
     };
+    let pointed = Intent {
+        fired_at: Some(t(70)),
+        pointer: Some(Pointer {
+            since: t(9),
+            typed: 2,
+            last: Some(t(70)),
+        }),
+        stalled: Some(Stalled {
+            why: Stall::NotDelivered,
+            since: t(200),
+        }),
+        ..Intent::new(bead("vega-15"), "Coordinate it.", t(9))
+    };
+    state.intents.insert(summon("5:r3:uac@vega"), pointed);
     state.intents.insert(summon("1:r3:uac@vega"), pending);
     state
         .intents

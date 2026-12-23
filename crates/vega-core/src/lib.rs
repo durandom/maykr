@@ -46,8 +46,8 @@ pub use gate::{Gate, GateError, GateRun, GateStarted, GateStatus};
 pub use harness::{Harness, HarnessError};
 pub use id::{ArenaName, BeadId, CommitId, ProjectKey, RoleName, RuleId, SessionId};
 pub use ledger::{
-    FactIntent, Intent, Ledger, LedgerError, LedgerState, ReactionIntent, Receipt, Refused, Stall,
-    Stalled,
+    FactIntent, Intent, Ledger, LedgerError, LedgerState, Pointer, ReactionIntent, Receipt,
+    Refused, Stall, Stalled,
 };
 pub use mux::{
     Attached, BlockedOn, Changed, Dialog, DialogKind, Ending, Following, InputBox, LaunchSpec, Mux,
