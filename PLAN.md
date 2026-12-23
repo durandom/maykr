@@ -628,9 +628,11 @@ Project, spend metering, Arena fail-over, role memory, Keycard as a block.
 
 Needed by step 11 unless noted. All are the Slayer's to grant or do.
 
-- [ ] A remote for this repository (needed from step 1 for CI).
-- [ ] A new database and an account for the daemon on the central Dolt server.
-- [ ] `claude` with a login for the Arena user on triton.
+- [x] A remote for this repository (needed from step 1 for CI).
+- [ ] One account for the daemon on the central Dolt server that may create databases; the
+      daemon creates each Project's database itself. Asked of orrery 2026-12-23 (prepare only).
+- [ ] `claude` installed, with a login, for the Arena user on triton. No database password
+      there.
 - [ ] Outbound HTTPS to the forge for the Arena user on triton.
 - [ ] The GitHub App installed on this repository; its key available to the daemon on ganymede.
 - [ ] A ruleset on the main branch that refuses pushes by the App.
