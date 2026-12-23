@@ -14,7 +14,7 @@
 use vega_core::steering::Action;
 use vega_core::{
     Actor, BeadFilter, BeadId, BeadKind, BeadState, BeadStore, ChangeKind, ChangeSeq, ClaimNumber,
-    Report, SeatAddress, Timestamp, WaitingOn,
+    Report, SeatAddress, SessionEnd, Timestamp, WaitingOn,
 };
 use vega_engine::{EngineError, HOLD_TEXT, NoWork};
 use vega_testkit::Crash;
@@ -63,6 +63,18 @@ fn agent(seat: &SeatAddress) -> Actor {
     }
 }
 
+/// Whether a change is a fact the daemon records from evidence.
+fn is_fact(what: &ChangeKind) -> bool {
+    matches!(
+        what,
+        ChangeKind::SessionEnded { .. }
+            | ChangeKind::GateVerdict { .. }
+            | ChangeKind::LandingResult { .. }
+            | ChangeKind::LeaseExpired
+            | ChangeKind::TimerFired
+    )
+}
+
 /// What must hold at every moment of every run.
 fn sound(w: &World, what: &str) {
     // No session exists twice: no seat has two running sessions.
@@ -84,6 +96,14 @@ fn sound(w: &World, what: &str) {
     });
     let claims: Vec<_> = claims.collect();
     assert!(claims.len() <= 1, "{what}: {claims:?}");
+    // No fact is recorded twice: what the daemon found at one moment is on
+    // its bead once.
+    let mut facts: Vec<(&BeadId, &ChangeKind, Timestamp)> = Vec::new();
+    for change in changes.iter().filter(|change| is_fact(&change.what)) {
+        let fact = (&change.bead, &change.what, change.at);
+        assert!(!facts.contains(&fact), "{what}: recorded twice: {fact:?}");
+        facts.push(fact);
+    }
     for (bead, owner, claim) in claims {
         assert_eq!((owner, claim), (&sentinel(&bead), ClaimNumber(1)), "{what}");
         let now = w
@@ -214,11 +234,32 @@ fn decision(w: &World) -> Option<BeadId> {
     found.into_iter().next().map(|bead| bead.id)
 }
 
-/// The Slayer has assigned the second task to its Sentinel seat.
+/// The Slayer has assigned the second task to its Sentinel seat. The
+/// Project has a tracker bead, so the reports of the coordinating role are
+/// recorded too.
 fn question_world() -> World {
     let w = world();
+    w.tracker();
+    w.catch_up();
     w.assign(&w.two);
     w
+}
+
+/// The tracker bead of a world that has one.
+fn tracker_of(w: &World) -> BeadId {
+    let filter = BeadFilter {
+        kind: Some(BeadKind::Tracker),
+        ..BeadFilter::default()
+    };
+    let found = w.store.list(&filter).expect("list");
+    found.into_iter().next().expect("a tracker bead").id
+}
+
+fn reported(seat: &SeatAddress, report: Report) -> ChangeKind {
+    ChangeKind::SessionEnded {
+        seat: seat.clone(),
+        end: SessionEnd::Reported { report },
+    }
 }
 
 fn question_flow() -> Vec<Step> {
@@ -345,6 +386,25 @@ fn the_answer_arrived(ran: &Ran, what: &str) {
     assert_eq!(
         w.owner(&w.two).map(|owner| owner.claim),
         Some(ClaimNumber(1)),
+        "{what}"
+    );
+    // Every report was taken once and is on its bead once, none is lost:
+    // the Sentinel's on the bead it owns, those of the coordinating role
+    // on the tracker bead.
+    let waits_on = |on| Report::Waiting { on };
+    let asked = waits_on(WaitingOn::Seat { seat: uac() });
+    assert_eq!(
+        w.facts(&w.two),
+        [reported(&sentinel(&w.two), asked)],
+        "{what}"
+    );
+    let on_decision = waits_on(WaitingOn::Bead {
+        bead: decision.id.clone(),
+    });
+    let relayed = Report::Done { head: None };
+    assert_eq!(
+        w.facts(&tracker_of(w)),
+        [reported(&uac(), on_decision), reported(&uac(), relayed)],
         "{what}"
     );
     // Mail may come twice when the daemon died while taking it, never

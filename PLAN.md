@@ -497,6 +497,16 @@ No human types into a session in any of them.
       and what the Slayer writes directly is no side effect of the daemon
       (`Crash::outside`). A session that obeys a hold may still be stopped when the daemon
       was down while it reported.
+      Decided (6c): the crash harness was mutation-tested by hand: each mutation put in, the
+      crash tests run, the code restored. Caught as the harness stood: a start made before
+      its count is saved (the count stays too low), the cursor saved before the intents (the
+      wake is lost), the claim at the brief made without asking who owns the bead (the
+      session that asks twice gets no brief), a decision asked without looking for the open
+      one (it is made twice). Missed as it stood: a fact recorded without looking whether it
+      is on its bead already, and a report whose summons are finished in one save and whose
+      fact is put down in the next. The flow harness now checks at every moment that no fact
+      is on a bead twice and at the end that every report is on its bead once; with that it
+      catches both.
       Open: a wake that the matcher drops under a hold is still not kept. Mail survives (the
       brief after R6 carries it); an assignment of an unowned bead and an answer to a
       decision below a held bead do not: clearing the hold does not bring them back.
