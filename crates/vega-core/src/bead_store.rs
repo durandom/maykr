@@ -241,7 +241,9 @@ pub trait BeadStore {
 
     fn show(&self, id: &BeadId) -> Result<Bead, BeadError>;
 
-    /// The beads that meet the filter, in the order they were created.
+    /// The beads that meet the filter, in the order they were created. A
+    /// filter that names a parent or a seat nobody knows finds nothing; that
+    /// is not an error.
     fn list(&self, filter: &BeadFilter) -> Result<Vec<Bead>, BeadError>;
 
     /// The beads work could start on, in the order they were created: work
@@ -303,7 +305,8 @@ pub trait BeadStore {
         at: Timestamp,
     ) -> Result<(), BeadError>;
 
-    /// Hands the bead to a seat. This does not make the seat the owner.
+    /// Hands the bead to a seat, in place of the seat it was handed to
+    /// before. This does not make the seat the owner.
     fn assign(
         &mut self,
         actor: &Actor,
@@ -340,7 +343,8 @@ pub trait BeadStore {
         at: Timestamp,
     ) -> Result<(), BeadError>;
 
-    /// Gives the bead up. Needs the current claim number.
+    /// Gives the bead up: it has no owner afterwards and can be claimed at
+    /// once. Needs the current claim number.
     fn release(
         &mut self,
         actor: &Actor,
@@ -350,9 +354,11 @@ pub trait BeadStore {
     ) -> Result<(), BeadError>;
 
     /// Closes the bead. Refused with `OpenChildren` while a bead directly
-    /// below it is not closed. Closing an owned bead ends the claim first.
+    /// below it is not closed; nothing is closed along with it. Closing an
+    /// owned bead ends the claim first.
     fn close(&mut self, actor: &Actor, id: &BeadId, at: Timestamp) -> Result<(), BeadError>;
 
+    /// Opens a closed bead again. It comes back without an owner.
     fn reopen(&mut self, actor: &Actor, id: &BeadId, at: Timestamp) -> Result<(), BeadError>;
 
     /// The changes with a number greater than `cursor`, in order. Numbers

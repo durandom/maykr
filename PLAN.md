@@ -73,6 +73,54 @@ No human types into a session in any of them.
       Decided: one `ParseError` for all text forms; `serde_json` is a dev-dependency only.
 - [ ] 3. **Bead.** Contract tests, fake, then the `bd` adapter.
       Exit: both pass the same contract tests, including claim numbers and numbered changes.
+      Done, first half: the facade (`vega_core::BeadStore`), the fake
+      (`vega_testkit::FakeBeadStore`) and the contract suite (67 cases); the fake passes it.
+      Not done, second half: the real adapter. The step stays unticked until it passes too.
+      Decided: the real adapter follows after step 6, because steps 4 to 6 need only the fake.
+      Decided: facades are synchronous traits. They are object-safe, name no IO type and
+      return typed errors. Writing verbs take `&mut self`, the time and the actor.
+      Decided: the contract suite is the macro `vega_testkit::bead_store_contract!`. It expands
+      to one named test per case, each against a new, empty store.
+      Decided: a writing verb returns only what the caller cannot know (the new id, the claim
+      number). What it changed is read with changes-since, the one path for seeing changes.
+      Change numbers start above zero, so cursor 0 gives everything.
+      Decided: the store never reads a clock. The time handed to a verb is stamped on its
+      changes; only `claim` judges by it.
+      Decided: the owner of a bead is a seat, not a session. `claim` names the owner apart
+      from the actor, so the store does not decide who may claim for whom.
+      Decided: a lease holds up to and including its expiry time; a claim later than that
+      takes the bead over. Until then every claim is refused, the owner's own seat included:
+      it renews.
+      Decided: the claim number is the only fence for renew and release. Any number but the
+      current one is refused; a bead without an owner answers "not owned". A renewal after the
+      lease ran out succeeds while nobody else has claimed.
+      Decided: the state is derived, no verb sets it: closed after close, in progress exactly
+      while the bead has an owner, open otherwise.
+      Decided: `ready` takes no time. An owner whose lease ran out is still an owner until the
+      bead is released or claimed anew (unknown stops). `ready` ignores steering, assignment
+      and children.
+      Decided: `close` is refused while a bead directly below is not closed; the error names
+      those beads. Nothing cascades, and the rule guards the moment of closing only: a closed
+      parent takes new and reopened children.
+      Decided: `close` on an owned bead ends the claim first (released, then closed). A closed
+      bead cannot be claimed; it still takes comments, labels, dependencies and updates.
+      Decided: a dependency that would make a bead wait for itself, directly or through
+      others, is refused. Both beads of a dependency must exist.
+      Decided: the fields of a field change are `title`, `description`, `acceptance` and
+      `metadata.<key>`. The three texts are empty when not given, never absent. One update
+      records one change per field that got another value, in that order, metadata by key.
+      Decided: `list` and `ready` answer in creation order. A filter's conditions must all
+      hold; its parent condition means directly below.
+      Decided: the change kinds gained dependency added and removed, renewed and reopened;
+      claimed now carries the owner and the end of the lease. A comment carries the number of
+      the change that added it.
+      Decided: `assign` to the seat already assigned changes nothing; there is no verb to take
+      an assignment away. Labels and metadata are stored as given, unchecked.
+      Decided: one error, "not available", stands for a store that cannot be asked. The fake
+      never gives it.
+      Open: the facade has no verb for the facts the daemon records from evidence (session
+      ended, gate verdict, landing result, lease expired, timer fired). Step 6 decides where
+      they are written.
 - [ ] 4. **Rule.** Parse, validate, match a change to reactions, bounds, explain. The default
       rule set.
       Exit: every rule of the default set has a firing and a non-firing test.
