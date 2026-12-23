@@ -31,6 +31,7 @@
 //! of the session, which must not stand on a command line.
 
 mod label;
+mod provision;
 mod tool;
 
 use std::collections::BTreeMap;
@@ -44,6 +45,10 @@ use thiserror::Error;
 use vega_core::SummonId;
 use vega_core::{ArenaName, Ending, LaunchSpec, Mux, MuxError, Session, SessionState, Started};
 
+pub use provision::{
+    APP, CHANNEL, COMES_UP, INSTALL_SCRIPT, RexRelease, RexTool, SMOKE_CASES, TOOL_NAME,
+    read_version, smoke,
+};
 pub use tool::Server;
 use tool::{Call, Fault};
 
