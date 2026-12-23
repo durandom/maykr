@@ -942,6 +942,8 @@ No human types into a session in any of them.
       `sentinel`.
       Exit: a session without a claim cannot run a tool; a session that ends without a report
       is recorded as a crash.
+      (Reworked on 2026-12-23: see "Rework 2026-12-23" at the end of this step for the exit
+      as it holds now and for which of the lines below no longer hold.)
       Decided: the exit test is `crates/adapters/harness-claude/tests/exit.rs`. A daemon over
       the fakes listens on a socket and is configured with the shipped role files. The engine
       starts the session through the minting mux and the launching mux with the adapter's
@@ -1118,6 +1120,266 @@ No human types into a session in any of them.
       typed to; none is.
       Manifest change needed: the API has two verbs the manifest does not name, `may_stop`
       and `ended`, both for a session only.
+      **Rework 2026-12-23.** The manifest's decisions of that day change this step: agents are
+      steered by shims and not by a check before every tool call, the daemon delivers by
+      typing a pointer through the Mux, a Session is the harness's normal terminal program
+      with the Role as its first message, and the daemon owns the configuration and the
+      trust of every harness. The lines above stay as the record of the first cut. No longer
+      true of them: the hook program and its three hooks, `own_call`, the verbs `may-stop`
+      and `ended`, the mode (`cli`, `interactive`, `--print`), `delivery` and the launching
+      mux that swallows a send, the role as a system prompt file, `Isolation` with
+      `OwnConfigDir`, `arena = ` as the way a role finds its Arena, the stand-in program of
+      the tests, and the first real runs (they showed the hooks).
+      Exit (reworked): a session without a claim cannot hand anything in; a session that ends
+      without a report is recorded as a crash, through the Mux's report that its program
+      ended.
+      Decided: the exit test is still `crates/adapters/harness-claude/tests/exit.rs`, through
+      CLI, API and engine over the fakes, with the shipped role files, the shipped profile
+      and the adapter's plan; no hook and no stand-in program. Without its brief a Sentinel
+      is refused `vega report done` and `vega may-work` (the check of the shim before a
+      commit and a push), both with `no_session`, and the UAC, which the go woke, is refused
+      `vega land` the same way. With the brief the check passes, a hold stops it (`held`),
+      and after the report the token is dead. For the crash the test ends the program in the
+      fake mux and nothing else: the next beat records the crash, kills the token and starts
+      the seat again; a session that reported leaves no crash.
+      Decided (please confirm): a seat asks for a landing only while it may work. `vega land`
+      by a session now runs the engine's `may_work` first (no brief, work ended, hold: no
+      landing). Before, a UAC session that had fetched no brief could ask. The Slayer's own
+      `vega land` is unchanged.
+      Decided: `may-stop` and `ended` are removed everywhere (API verbs, CLI commands, the
+      engine's `may_stop` and `ended`, the replies `stop` and `ended`), and so is the hook
+      program. `may-work` stays, for the shims. No end hook: the Mux reports a program's end
+      (`SessionState::Ended`), the beat records the crash and the sweep kills the token.
+      What that costs: a crash is known at the next beat, not at once; a session is no longer
+      told once, at the end of its turn, that it owes its report; and how a program ended is
+      the exit code the mux has, not the harness's word.
+      Decided (please confirm): the daemon stops the program of a session when it reports
+      (`Engine::stop_session`, called by the API where the token dies). The terminal program
+      does not end by itself as `--print` did; a seat whose mux still says "running" would be
+      pointed to its next summon instead of being started for it, and would count against
+      the cap. The role files say it: the report ends the Session.
+      Open: that stop comes while the program is still in the turn that ran `vega report`.
+      Whether the transcript keeps its last lines was not tried. A mux that cannot be reached
+      at that moment is not asked again: the program stays until somebody closes it.
+      Open: a session that goes silent without a report and whose program stays open is no
+      crash: nothing is recorded until the program ends. Before, the hook at the turn
+      boundary reminded it once. Whether the daemon types a reminder through the Mux, or a
+      lease that runs out ends the session, is not decided.
+      Decided: the Harness facade answers one question, `plan`, for one shape of start. The
+      question has no mode; it has `asks` and the declared `profile`. The plan has the
+      command, the environment, the files, the conversation, the first message
+      (`initial_prompt`) and what of the host still reaches the Session (`leaks`). The
+      contract (`harness_contract!`, 10 cases) reads the plan: the role and the first task
+      are the first message, one argument of the program, and stand in no file, variable or
+      other argument; a resume names the conversation and sends the role again; `may`,
+      `asks`, the model and the declared configuration reach the program; a secret does not.
+      Decided: the `claude` adapter plans `claude --session-id <uuid> | --resume <id>
+      --settings <session file> --setting-sources "" --strict-mcp-config --permission-mode
+      <mode> --no-chrome [--plugin-dir <dir>]… [--model <m>] -- <first message>`: no
+      `--print`, no system prompt flag. The first message is the standing instructions of
+      the profile, the house text, the prompt of the role file and the first task. It is
+      refused above 100 000 bytes (one argument of a program holds 128 KiB on Linux). The
+      environment of the plan is the `PATH` alone; everything else is in the settings file.
+      Decided (please confirm): a resumed session is sent the role again, as its next
+      message. The role file may have changed, and a long conversation may have lost the
+      text.
+      Open: nothing resumes yet; every start is fresh, as before. Two things stand in the
+      way, both from the documentation: `--resume` of a conversation whose transcript is not
+      there ends with exit code 1, and the program may ask "resume from summary?" for a
+      long conversation, with no setting to answer it.
+      Decided: the permission mode comes from the Role. `may` becomes allow rules as before.
+      A new key `asks` (default `false`) says what becomes of everything else: denied without
+      a question (`dontAsk`, and `permissions.denyInsteadOfPrompting` for a plan or a
+      question of the model), since as a rule nobody sits at the window; with `asks = true`
+      the person is asked (`default`). The shipped roles do not ask.
+      Decided: the house text every session starts with (`vega_daemon::launch::HOUSE`) now
+      also says: some tools, `git` among them, answer with a hint on stderr, a line that
+      begins with `vega:`; do what it says. And: the daemon may type a short line here; run
+      the `vega` command it names. The sentence about refused tool calls is gone.
+      Decided: the role files `pm`, `uac`, `sentinel` are rewritten as first messages for a
+      reader who knows nothing else: who you are, how the work comes (`vega brief`), how it
+      goes back (one report; a question through `vega ask`, never a question dialog and
+      never waiting in the window), what is never done. Tests keep them short (40 lines, 100
+      columns), keep every `vega` command they name real, and keep the old sentences out.
+      Reused from vega 1.0: from `.beads/PRIME.md` the rules for discovered work (a bead of
+      its own, never a wider scope), for a bead that stands alone and has a testable
+      acceptance, and that agents never steer; from the sentinel footer of
+      `plugins/mux/src/unix.rs` report once, no acknowledgements and no progress mail; from
+      `docs/design/uac-rules.md` coordinate and do not do the Sentinel's work, never read
+      silence as a yes, land only what the gate found green, never rebase pushed history,
+      never weaken a test for a green check, never approve a trust or permission question.
+      Not reused: everything about `bd`, Dolt, mux panes, worktree handling and the close
+      reason contract: the daemon does that here.
+      Decided: a role says what it needs, and the daemon picks the Arena.
+      `<config>/arenas.toml` lists the Arenas with their capabilities, in the order of
+      preference; a role runs in the first one that has everything in its `needs`
+      (`vega_daemon::arenas`). The pick is made when the configuration is loaded, so the
+      engine still reads one Arena per role and is untouched. A role file may still say
+      `arena = "<name>"`: the exception; the Arena must be declared and have what the role
+      needs. A role no Arena fits refuses the configuration and says what is missing where.
+      Shipped: `sentinel` needs `build`, `pm` and `uac` need nothing.
+      Decided (please confirm): without an `arenas.toml` a pinned Arena is taken as it is
+      (the configurations of the earlier steps keep loading), and a role without a pin is
+      refused.
+      Open: capabilities are free words. The trust level of an Arena (key-poor triton) is not
+      a field; a role that must not run there says so by a need the Arena lacks. The pick is
+      per role, not per Session: load and reachability do not move a Session elsewhere.
+      Decided: the managed configuration of a harness is a facade of its own,
+      `vega_core::harness_config`, with no backend name. A profile is a TOML file:
+      `instructions`, `skills`, `plugins`, `secret = [keys]`, `[managed]`, `[fleeting]`. A
+      key is the harness's own name with dots; it stands for everything below it. Managed:
+      the daemon writes it, a change by hand is drift. Fleeting: the daemon sets a default
+      once and leaves the key alone. Secret: named only; the format has no place for its
+      value, and a `[secret]` table is refused. A key is declared once, and two keys of
+      which one lies below the other are refused. Three layers lie over one another, the
+      narrower wins key by key (also over the kind); instructions and lists add up, widest
+      first; no layer may give a value to what a wider one calls secret. `HarnessConfig` has
+      `render` (the configuration of one Session), `drift` (what on a host differs),
+      `apply` and `trust`. The fake and the contract (`harness_config_contract!`, 13 cases)
+      are in the testkit; the contract puts a marker where a secret is and looks for it in
+      every answer.
+      Decided: the tree. `<config>/harness/<harness>.toml` is the global layer,
+      `<config>/projects/<project>/harness/<harness>.toml` the Project's,
+      `<config>/projects/<project>/harness/<harness>/<role>.toml` the Role's
+      (`vega_daemon::profiles`). A missing file declares nothing. The loader lays them over
+      one another into `RoleSetup.profile`; a file with a problem refuses the configuration
+      and names the file, never a value.
+      Decided: the global layer vega ships lies in the adapter
+      (`crates/adapters/harness-claude/profile.toml`, `vega_harness_claude::PROFILE`), not in
+      `crates/vega-daemon`: the code that names the file would otherwise name the backend
+      outside `crates/adapters/`. It declares the logins as secret (`apiKeyHelper`,
+      `env.ANTHROPIC_API_KEY`, `env.ANTHROPIC_AUTH_TOKEN`, `env.CLAUDE_CODE_OAUTH_TOKEN`),
+      manages `env.DISABLE_AUTOUPDATER = "1"` and `hooks = {}` (a hook nobody declared is
+      drift), and has `theme` as a fleeting default.
+      Open: nothing installs that file into the tree, and no verb shows drift or applies it.
+      Step 11.
+      Decided: what a Session reads. The adapter renders one settings file into the
+      session's directory, and the documented precedence does the rest: `--settings` wins
+      over every file source and `--setting-sources ""` loads none of them. The file holds
+      the managed keys and the fleeting defaults of the layers, the role's permissions, and
+      what a Session has unless a layer declares the key: `autoMemoryEnabled: false`,
+      `disableClaudeAiConnectors: true`, `env.DISABLE_AUTOUPDATER: "1"`,
+      `feedbackSurveyRate: 0`, `tui: "default"`. A secret is never rendered. A profile that
+      declares a key of `permissions.allow`, `permissions.defaultMode` or
+      `permissions.denyInsteadOfPrompting` is refused: that is the role file's. A plugin is
+      a directory, loaded with `--plugin-dir`. Hooks are rendered if a layer declares any;
+      the adapter itself writes none.
+      Decided: what still applies to a Session is named in every plan (`Plan.leaks`), since
+      it cannot be kept out: the managed policy settings of the Arena's administrator
+      (`/Library/Application Support/ClaudeCode/managed-settings.json` on a Mac,
+      `/etc/claude-code/managed-settings.json` on Linux, the `managed-settings.d` beside
+      each, a device profile), settings the account's organization sends, the state file
+      `~/.claude.json` (login, trust, and the keys the program keeps there and in no
+      settings file), and the environment of the mux server. A declared key that lives in
+      the state file (`autoConnectIde` and twelve others, `config::STATE_KEYS`) is named as a
+      leak of its own and not written into the settings, where the program would not read
+      it.
+      Decided (please confirm): the standing instructions of the profile go to the head of
+      the first message of a Session, not into an instructions file. With the user source
+      off, the program reads no `~/.claude/CLAUDE.md`, and the Role is a message too.
+      Open: `skills`. The program loads no skill for one Session alone, so a profile that
+      lists one is refused for a Session with the advice to ship it in a plugin directory.
+      On a host the lists are not applied at all; `enabledPlugins` is a key and can be
+      declared as one.
+      Decided: the take-over of a host's own harness files, designed and tested, applied to
+      no real home. Adapted from vega 1.0 (`docs/design/config.md`, "Ownership rules", and
+      `plugins/config/src/merge.rs`). `~/.claude/settings.json` is merged key by key: a
+      managed key that differs is written, a fleeting key is written only where it is
+      missing, a secret is neither read nor written, everything else stays. Drift is every
+      managed key that is missing or changed, and every key of the file that no layer
+      declares, named without its value (it may be a login); a table is looked into only
+      where a declared key lies in it, and a changed table or list is shown as its size,
+      not its contents. `~/.claude/CLAUDE.md` is owned whole once a layer declares
+      instructions, and left alone otherwise. `~/.claude.json` is merged only for the
+      declared keys the program keeps there, under the program's own lock, and the rest of
+      it is never looked at. Before a file is written its old text is kept beside it
+      (`<file>.vega2-bak`); the new text is a new file put in its place in one step. A file
+      that is not what the program writes is an error and stays untouched; everything is
+      read before anything is written. A home without `~/.claude` gets nothing made up.
+      Tests: the contract on throwaway homes and `tests/takeover.rs`.
+      Not reused from vega 1.0: `upsert_hook` and the seeded keys of `merge.rs` (2.0 declares
+      no hook and has the fleeting kind for a default), and the per-tool registry of
+      `plugins/config`: the profile is the registry.
+      Decided (please confirm): a file vega rewrites comes out with its keys sorted. The
+      program does not mind, a person reading a diff might. Keeping the order needs a
+      feature of the JSON library that would change the order of every JSON the workspace
+      prints. vega 1.0 kept the order.
+      Decided: folder trust. The program keeps it in the state file of the user,
+      `~/.claude.json`, as `projects["<path>"].hasTrustDialogAccepted`; no flag, variable or
+      settings key answers the question for the terminal program, and trust for the home
+      directory is never kept. The writer (`vega_harness_claude::trust`) is adapted from
+      vega 1.0 (`crates/vega-herdr/src/launch.rs`: `trust_claude_in`, `set_trust`, `Lock`,
+      with its tests): under the program's lock directory `<file>.lock` it reads again,
+      sets the one key, puts the new file in place in one step and reads it back. It keys
+      on the top of the working tree (the nearest directory with a `.git`), as vega 1.0 saw
+      the program do, and for a worktree also on the root of its main checkout, as the
+      documentation says. It refuses the home directory, a path that is not absolute, a
+      state file that is broken, and a state file that is not there (the harness has never
+      run for that user). Not reused: trust for the second harness, and vega 1.0's rule
+      that trust only spreads from a repository that is trusted already (see the next
+      line).
+      Decided (please confirm): the launching mux has the harness trust the directory of a
+      Session before every start (`Setup.host` is the home of the Arena user); a start whose
+      directory cannot be trusted is not made. So adding a Project is the Slayer's word
+      that its checkouts are trusted, also for their own use of the program there.
+      Decided: no test writes a real home. The writer runs against throwaway homes; the real
+      test tries it on a copy of the real state file and compares the rest (one entry more,
+      111 keys and 316 projects unchanged).
+      Open: the trust entry and the session's files are written on the daemon's own file
+      system. An Arena on another host needs the mux, or a helper there, to write them: the
+      open point of the settings file above, now also for trust.
+      Open: a worktree of a bare clone (`repo/.bare`): which path the program looks up is
+      not documented and was not tried. The writer trusts the worktree itself.
+      Decided: what can stop a start with a question, from the documentation, and how each
+      is avoided. Folder trust: written before the start (above). The first-run setup of a
+      user (theme, login, security notes, terminal setup): cannot be answered ahead by any
+      documented key, so it is a prerequisite: a person runs the program and logs in once
+      per Arena user; the state file then says so (this account's has a key
+      `hasCompletedOnboarding`; it is not documented and the adapter does not write it).
+      Approval of a project's `.mcp.json`
+      servers: `--strict-mcp-config`. Approval of imports of a project `CLAUDE.md`, and
+      project settings that ask for a mode: the project and local sources are off. A broken
+      settings file: the one file is JSON the adapter makes. Approval of an API key found
+      in the environment: the plan sets none; the environment of the mux server must not
+      (named as a leak). The offer of the fullscreen renderer: `tui` is set. The browser
+      extension: `--no-chrome`. The survey about a session: `feedbackSurveyRate: 0`. The
+      warning of the mode that skips permissions: that mode is not used. Questions of the
+      model to the user and plan approval: `permissions.denyInsteadOfPrompting`. Permission
+      questions: `dontAsk`. Not avoided, named: "resume from summary?" (nothing resumes
+      yet), a changed account on resume, the consent for usage credits of a larger model
+      (the model is the role file's choice), approval of server-managed settings and of an
+      `--add-dir` directory (not used).
+      Decided: the real test, `tests/real.rs`, never in the check. `VEGA2_TEST_CLAUDE=1`
+      uses the real home and writes nothing there itself: it runs only where the checkout is
+      trusted already. `VEGA2_TEST_CLAUDE=home` gives the program a home of the test's own
+      with a copy of the state file, in which the adapter's writer trusts a new directory.
+      The mux is the real adapter on a server of the test alone.
+      It was run on 2026-12-24 against 2.1.357, twice with `=home`, at no cost: the program
+      found no login from that home, so no model was called. Shown: started in a directory
+      only the adapter's writer had trusted, the program asked nothing and went straight to
+      the first message; the session's settings file was in force (its status line command
+      and the `dontAsk` mode stood on the screen); the transcript lay at
+      `<home>/.claude/projects/<directory with dashes>/<conversation>.jsonl`; the program
+      stayed, waiting for input. Not shown: that the model acts on the first message. From
+      a home of its own the program finds the login keychain of the user locked, whether
+      the home links to the keychains or names the keychain by its path. With `=1` the test
+      stopped before starting anything: this checkout is not trusted by the program of the
+      account, no directory that is trusted is the test's to use, and the test does not
+      write the real state file. One start by a person in the checkout (or the Slayer's
+      word that the test may write one trust entry) makes `=1` runnable.
+      Decided: mutations by hand. No claim check before a landing: the API test and the exit
+      test fail. A trust that fails no longer stops the start: the launch test fails. No
+      stop at the report: only its API test fails; the exit test passes either way.
+      Open: the daemon's own composition is not written: nothing builds `Setup.host`, the
+      `PATH` with the shims first, or the mux for the first install. Step 11.
+      Manifest change needed: the Harness contract row still names hooks and "deliver at a
+      turn boundary"; it is now "plan the start of the terminal program with the Role as
+      first message; resume; render, drift, apply and trust of the managed configuration".
+      The Session row still names the modes `cli` and `interactive`. The invariant "no work
+      without a claim" says a hook enforces it: it is the API (report, landing) and the
+      shims (`may-work` before a commit and a push). The API verbs `may_stop` and `ended`
+      were never in the manifest and are gone. The manifest names no file for the Arenas and
+      their capabilities (`arenas.toml`) and no key for a role that asks (`asks`).
 - [x] 10. **Forge, Gate, shims.** Worktree per seat, sync, publish a branch with an App token,
       land, local gate for a head on a base. Shims: deny direct `bd`, refuse agent commits in
       a main checkout.
