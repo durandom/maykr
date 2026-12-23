@@ -190,6 +190,7 @@ dependencies = [
  "serde_json",
  "thiserror",
  "toml",
+ "vega-testkit",
 ]
 
 [[package]]

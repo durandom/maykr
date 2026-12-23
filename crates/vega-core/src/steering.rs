@@ -1,6 +1,17 @@
-//! The reserved steering namespace. Only the Slayer writes into it.
+//! Steering: the Slayer's will on a bead, as reserved labels and metadata.
+//!
+//! Everything here is plain code over the Bead facade: no IO and no clock.
+//! What is in effect on a bead is worked out from the bead and the beads
+//! above it each time it is asked; nothing is kept beside the work store, so
+//! nothing is lost with a restart. See `MANIFEST.md`, "Steering".
 
-/// Every label that starts with this is steering.
+mod effective;
+mod preview;
+
+pub use effective::{Effective, Go, Void};
+pub use preview::{Action, Affected, Preview, PreviewToken, SteeringError};
+
+/// Every label and every metadata key that starts with this is steering.
 pub const STEER_PREFIX: &str = "steer:";
 
 /// Allows work on a bead.
@@ -8,6 +19,24 @@ pub const STEER_GO: &str = "steer:go";
 
 /// Forbids work on a bead and on everything below it.
 pub const STEER_HOLD: &str = "steer:hold";
+
+/// The label that narrows a go, unless a Project configures another.
+pub const DEFAULT_NARROW_LABEL: &str = "risky";
+
+/// The metadata keys steering writes. All lie in the reserved namespace.
+pub mod key {
+    /// What a go approved: the kind of the bead that carries it.
+    pub const GO_KIND: &str = "steer:go.kind";
+    /// What a go approved: the title.
+    pub const GO_TITLE: &str = "steer:go.title";
+    /// What a go approved: the description.
+    pub const GO_DESCRIPTION: &str = "steer:go.description";
+    /// What a go approved: the acceptance.
+    pub const GO_ACCEPTANCE: &str = "steer:go.acceptance";
+    /// The beads a narrow go covers, their ids separated by one blank. A go
+    /// without this entry covers everything below its bead.
+    pub const GO_COVERS: &str = "steer:go.covers";
+}
 
 /// Whether a label lies in the reserved namespace.
 ///
@@ -19,4 +48,32 @@ pub fn is_reserved_label(label: &str) -> bool {
         .trim_start()
         .get(..STEER_PREFIX.len())
         .is_some_and(|start| start.eq_ignore_ascii_case(STEER_PREFIX))
+}
+
+/// Steering for one Project: the functions of the block, and the one thing a
+/// Project configures about them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Steering {
+    narrow_label: String,
+}
+
+impl Default for Steering {
+    fn default() -> Self {
+        Self::with_narrow_label(DEFAULT_NARROW_LABEL)
+    }
+}
+
+impl Steering {
+    /// Steering in which a go on a bead that carries `label` covers exactly
+    /// the beads of its preview.
+    pub fn with_narrow_label(label: impl Into<String>) -> Self {
+        Self {
+            narrow_label: label.into(),
+        }
+    }
+
+    /// The label that narrows a go.
+    pub fn narrow_label(&self) -> &str {
+        &self.narrow_label
+    }
 }
