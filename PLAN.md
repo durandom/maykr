@@ -1245,6 +1245,173 @@ No human types into a session in any of them.
       waits at most 60 seconds for a gate run.
       Manifest change needed: the Forge row names one contract. The code has it as `Forge`,
       `Worktrees` and `ForgeTokens`. `CI status for a head` is in the row and in no facade.
+      **Rework 2026-12-23** (after the Slayer's decisions of that day: the shims on vega
+      1.0's shim core and asking the daemon, hints with every answer, worktrees with
+      worktrunk, the real mint).
+      Shims. Reused from vega 1.0 (the map's section 1): `crates/vega-shim/src/lib.rs` is
+      copied as `shims/src/core.rs` with its tests (find the real tool past every shim
+      directory, same file and shim binary; the marker per tool with the process id; exit 126
+      on a loop, 127 without an original; exec unchanged), `shims/activate.sh` as
+      `shims/src/activate.sh`, and the recursion tests of `shims/git` and `shims/bd` (two
+      shims on PATH, a wrapper loop, a hard link, no real tool). The global options of git
+      that take a value are from `plugins/gate/src/push.rs`. Not copied: `session_id`,
+      `pane_key`, `is_pane`, the once-a-session hint files and the call counter (they know the
+      old multiplexer and a state directory 2.0 does not have), the override variable for the
+      real tool, the legacy marker value, `shims/gh`, `shims/bd` (it routes 1.0 commands) and
+      the `wt-guard` hook. The shell scripts of step 10 are gone: one binary, `vega-shim`,
+      linked under the name of each tool.
+      Decided: the markers are `VEGA2_<TOOL>_SHIM_ACTIVE` and `VEGA2_SHIM_HOPS`, and the
+      signature in the binary is 2.0's own. A 1.0 shim on the same PATH is an ordinary tool
+      to a 2.0 shim and the other way round; the hop limit ends a loop of the two.
+      Decided: the `git` shim asks the daemon at `commit` and `push` and at nothing else, an
+      alias for one of them too, in the clone of `VEGA2_WORKTREE` only. A commit is where work
+      comes into being, a push is where it leaves the Arena. Everything that reads, and
+      everything that moves work that is already there (rebase, merge, stash, checkout,
+      reset), is not asked: each question is a round trip to the daemon, and a Session that
+      may not work is stopped by its harness, not by git. The shim runs
+      `"$VEGA2_VEGA" may-work --json` (the `vega` of the Session by its whole path, never one
+      from PATH) and waits 10 seconds. `allowed: false` refuses with the daemon's reason and
+      the command to use (`vega brief`, `vega steering explain <bead>`, `vega show <bead>`)
+      on stderr, exit 126, nothing on stdout. A token the daemon does not know refuses too.
+      A daemon that cannot be reached, an answer nobody can read, and a panic of the shim
+      itself let the call through with one line on stderr. The guard of the main checkout is
+      as it was. Everything else is `exec`ed unchanged.
+      Decided: no `gh` shim. 1.0 denies a watch loop and names its replacement; 2.0 has no
+      command to name in its place, and a Session has no credential for the hosted forge
+      besides the one-repository token.
+      Decided (please confirm): `wt-guard` (the post-checkout hook of 1.0) is not copied.
+      Nothing of vega is written into a repository; a worktree made without the adapter has
+      no ready mark and is set up when the adapter is asked for it.
+      Hints. Decided: an answer of the API is `Answer`: the response as it was, and beside it
+      `hints` (left out when empty, so an answer without hints is the line it always was).
+      `Api::answer` is `handle` plus the hints, found after the request in the same call, for
+      a caller that is a live Session and for nobody else. At most two, in this order: no
+      brief yet or the work is stopped (the reason of `may-work`), the claim runs out (a
+      quarter of the Project's lease or less is left), mail waits. A hint that repeats what
+      the response itself says is left out. `Transport::ask` carries them; it is a provided
+      method, so a transport that knows only `call` still works and carries none, and the
+      transport contract has a case that fails for a transport that drops them. The CLI
+      writes each hint as one line `hint: ...` after everything else on stderr, cut to one
+      line and 120 characters of the daemon's words. stdout and the exit code are untouched.
+      Decided (please confirm): the hints are written with `--json` too, on stderr only.
+      stdout stays one JSON document. A caller that reads stderr as an error text sees them.
+      Worktrees. Reused from vega 1.0 (the map's section 6): the design of
+      `plugins/mux/src/worktree.rs` and `worktree/hooks.rs` (`wt switch` with `--no-hooks
+      --no-cd --format=json`, then each phase with `wt hook <phase>` under a time limit,
+      "needs approval" as an answer of its own, removal only through `wt remove
+      --foreground`). The code is not reused: it is bound to the old multiplexer's `Failure`
+      and builder, and it leaves the approval to a person at a terminal.
+      Done as `crates/adapters/worktree-wt` (`WtWorktrees`), which passes the Worktrees
+      contract three times with the real `wt` (a clone the adapter made, a clone with a main
+      checkout, a Project with approved hooks). It wraps `GitForge`: the branch and the
+      directory of a seat, sync, publish and the check for work that is not published are the
+      plain git adapter's; only making and removing a worktree go through `wt`. Landing stays
+      with `Forge`; `wt merge` is not used.
+      Decided: the hooks are run from inside the new worktree (`wt hook pre-start`, then
+      `wt hook post-start --foreground`), because worktrunk reads a Project's hooks from the
+      worktree a command runs in and the clone of an Arena is bare. A worktree whose hooks ran
+      is marked in its own git directory and not set up again; one without the mark is set
+      up when it is asked for again. A hook that fails or takes longer than its limit (90
+      seconds unless configured, as in 1.0) is `Unavailable`, and is run again next time.
+      Decided (please confirm): who approves a Project's hooks. worktrunk runs no command of
+      a Project that was not approved, keeps approvals by Project and by the text of the
+      command, and asks at a terminal; without one it stops with exit code 3. The adapter
+      never asks and never passes `--yes` to a command that runs hooks. It is given a list
+      of command texts the Slayer approved (`Config::approved`, from the daemon's
+      configuration). In a new worktree it asks worktrunk which commands of the Project wait
+      for approval (`wt config approvals list --format=json`; hooks of every phase and
+      aliases). Only when every one of them is in the Slayer's list does it record them
+      (`wt config approvals add --yes`), in a settings directory of its own
+      (`XDG_CONFIG_HOME` of every `wt` it runs), whose `worktrunk/approvals.toml` is the
+      record. Otherwise nothing is recorded and nothing runs: `worktree` answers `Refused`
+      and names the commands. A command that changed is a command that waits again. At a
+      removal nothing is ever recorded: `remove` is `Refused` when a hook of the removal is
+      not approved as the worktree has it, `discard` then removes without hooks. vega 1.0
+      never recorded an approval itself; this is the one place where 2.0 does, on the
+      Slayer's written list. The Slayer can also approve by hand, with `wt config approvals
+      add` and that settings directory, and leave the list empty.
+      Decided (please confirm): `pre-switch` and `post-switch` hooks are not run: no shell
+      changes its directory. The check of 1.0 that the worktree's `mise` configuration is
+      trusted is not copied; a Project that needs it says so in a hook.
+      Decided: `wt` is a managed tool of step 10b that is checked and not installed
+      (`WtTool`, a `PlacedTool`): found where a package manager or `cargo` puts it, its
+      version read from `wt --version`, and checked by the help of every command the adapter
+      runs naming every flag it passes. Installing is a person's: `brew install worktrunk`
+      (macOS and Linux), `pacman -S worktrunk` (Arch), `cargo install worktrunk` (any host
+      with Rust), `conda install -c conda-forge worktrunk`, `winget install
+      max-sixty.worktrunk` (Windows), as its documentation says.
+      Decided: the tests against the real `wt` are switched by `VEGA_TEST_WT` (the path of
+      the tool, or `skip`; CI sets `skip`). They run in throwaway repositories with an
+      emptied environment and a settings directory of their own.
+      Mint. Reused from vega 1.0 (the map's section 4): `plugins/secrets/src/git_credential.rs`
+      is copied into `crates/adapters/forge-token-github`: the JWT (RS256, signed in memory,
+      made a minute ago, at its end in nine), the call (`POST
+      /app/installations/<id>/access_tokens` with one repository and `contents: write`, 15
+      seconds, no redirect, no proxy, at most 128 KiB), `valid_token`, `check_expiry` with
+      its bounds, the fixed reasons that repeat nothing, and the tests (the request and the
+      JWT as the forge sees them, every bad answer, a key that is no key, the expiry bounds,
+      the request over a listener on this host). Not copied: the git helper protocol and the
+      ssh forced command (2.0's API and its helper do that), the callers of the policy (a
+      Session is its Project here), the App ids in the code (they are configuration), and the
+      secret store (the key is a file).
+      Done: `GithubAppTokens` passes the ForgeTokens contract on a forge in memory that
+      checks the JWT against the App's public key, as the real one does. The allowlist maps a
+      Project to its repository, the App id, the installation id and the path of the key
+      file (`Allowlist::from_toml`, one table a Project). The keys of the tests are made
+      when the tests run and lie in a temporary directory; none is in the repository.
+      Decided: the answer of the forge is checked beyond 1.0: when it says what the token is
+      for (`repository_selection`, `repositories`, `permissions`), that must be the one
+      repository and no more than writing contents, or no token is handed out.
+      Decided: the end of a token is the forge's, and never later than an hour after the
+      daemon's own time, so a forge clock that is ahead breaks no promise of the facade.
+      Decided: a key file that its group or others can read is refused, as ssh does it. The
+      key is read for one mint and kept nowhere; the mint asks no clock.
+      Decided: the versions are 1.0's (`jsonwebtoken` 9, `ureq` 2), though newer ones exist:
+      the copy stays the copy.
+      Decided: mutation-tested by hand, each put in, the tests run, taken out. Caught: the
+      `git` shim letting a commit through without a claim (3 tests, one of them through the
+      `vega` binary), the shim refusing when the daemon cannot be asked (2), a hint line on
+      stdout (24), the mint not naming the one repository (5, by the mint's own look at the
+      answer; with that look taken out too, 3, the contract's case of the scope among them),
+      the worktree adapter recording commands the Slayer did not approve (2).
+      Open (step 11): a first real use of the mint needs the id of the GitHub App, the id of
+      its installation on the owner of the repository, and its private key as a file on the
+      daemon's host that only the daemon's account can read. The App needs the permission
+      to write contents and must be installed for the repository. Nothing here has talked to
+      the real forge: that the answer names `repositories` and `permissions` as the fake
+      does is from its documentation, to be looked at with the first real token.
+      Open (step 11): no daemon calls `Api::answer` yet; the serve loop must, or no hint is
+      ever sent. Nothing builds a `WtWorktrees` or a `GithubAppTokens` from the daemon's
+      configuration: where the Slayer's list of approved commands, the settings directory
+      and the mint's file lie is not decided. `forge.toml` names a Project's repository and
+      the mint's file names it again; they must say the same.
+      Open (step 11): who sources `activate.sh` and sets `VEGA2_SHIMS` and `VEGA2_VEGA` is
+      the harness configuration's. The hooks of a Project run with the adapter's emptied
+      environment (the git of the adapter and `/usr/bin:/bin` on PATH); what a real
+      Project's hooks need on PATH must be given to the adapter.
+      Open: the hints cost reads of the work store with every call of a Session (the bead,
+      the claim, the inbox). Not measured against the real store.
+      Open: the shim drops what `vega may-work` writes to stderr, so a hint does not reach a
+      Session through `git`. A push of a Session to the main line is not refused by the
+      shim; the forge's ruleset is the wall.
+      Open: `cargo test -p vega-cli` alone does not build `vega-shim`; two tests of the
+      binary need the whole workspace built, as the check does it.
+      Open: the Worktrees facade has no verb that lists worktrees, so the adapter has none.
+      worktrunk writes `worktrunk.*` keys into the configuration of the clone and a `wt`
+      directory into its git directory. Hooks block the call that asks for the worktree;
+      a hook that is given up on is not killed with `wt`, and what it started runs on. That
+      a command slipped in between the look at the hooks and their recording is refused in
+      the code and has no test. A worktree on another Arena needs the adapter there.
+      Open: the test of the local gate for a run that is cut off
+      (`a_run_that_was_cut_off_is_unknown_and_starting_it_runs_it_again`) failed once in a
+      whole check under load (the run still counted as running after 5 seconds) and passed
+      in every run after it. Not looked into further.
+      Open: the lock file grew by 110 packages for the mint (the signature, TLS, and the key
+      of the tests). It was resolved without a network from this machine's cache.
+      Manifest change needed: the answer of the API carries hints beside the response, and
+      the CLI writes them to stderr. The Forge row: `Worktrees` has two adapters (plain git,
+      worktrunk), and the mint of `ForgeTokens` is real. worktrunk is a managed tool that
+      is checked, not installed.
 - [x] 10b. **Tools.** One facade for every tool an adapter drives (work store tool, mux tool,
       harness): which version is there, install or upgrade, check with the adapter's contract
       tests. On macOS and Linux, in the daemon's home or the Arena user's home, never through a
