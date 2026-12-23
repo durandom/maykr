@@ -53,7 +53,7 @@ pub fn main() -> ExitCode {
     }
     let args: Vec<OsString> = env::args_os().skip(1).collect();
     eprintln!(
-        "bd is not for a vega 2.0 Session: the work store is reached through the daemon, which knows who is calling."
+        "vega: refused: bd: the work store is reached through the daemon, which knows who is calling."
     );
     eprintln!("Nothing was run. Use in its place:");
     eprintln!("  {}", instead(&args));

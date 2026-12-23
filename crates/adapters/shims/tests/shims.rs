@@ -286,6 +286,8 @@ fn in_a_session_the_work_store_tool_is_denied_and_nothing_is_run() {
     assert_eq!(denied.status.code(), Some(i32::from(REFUSED)));
     assert_eq!(out(&denied), "");
     let said = err(&denied);
+    // A hint of vega begins as every other does: the house text names it.
+    assert!(said.starts_with("vega: refused: bd: "), "{said}");
     assert!(said.contains("Nothing was run"), "{said}");
     assert!(said.contains("\n  vega ready\n"), "{said}");
     assert!(!host.mark().exists(), "the real tool ran");
