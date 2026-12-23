@@ -92,7 +92,7 @@ Doom names for actors and places, Beads words for work, plain words for mechanis
 | Block | Definition | Contract (what vega needs) | First adapter |
 | --- | --- | --- | --- |
 | **Slayer** | The one human. Source of all intent and authority. | | |
-| **Project** | One identity, one work store, one Briefing, one accountable UAC. | identify, list, config | normalized git remote |
+| **Project** | One identity, one work store, one Briefing, one accountable UAC. The daemon creates a Project's work store itself when the Project is added. | add (creates the work store), identify, list, config | normalized git remote |
 | **Mission** | A goal with an end: a feature, an epic or a milestone. Not a new kind of record: one bead and everything below it. | (a view over beads) | a root bead with children |
 | **Briefing** | The pinned status card of a Project: ELI5, TLDR, evidence, next decision. | get, set, age | a field on the tracker bead |
 | **Bead** | A unit of work with a kind, state, dependencies, labels, metadata and a log. Beads terms are kept. Kinds: idea, epic, task, bug, decision, tracker. | create, show, list, update, comment, label, dep, ready (work kinds only), assign, claim, renew, release, close, watch (numbered changes with actor, before, after) | `bd` on a central SQL server |
@@ -198,6 +198,11 @@ tasks. They are proposals until the Slayer steers them; then the UAC coordinates
 - Landing is a rule per Project; the UAC is the default trigger.
 - "Project" is the repository-level unit; "Mission" is a goal with an end.
 - A go covers the whole Mission, including beads added below it later.
+- The daemon creates and owns every Project's work store on the central server, with one
+  account of its own. No other host holds a database password.
+- A repository carries no work store files and no vega configuration. The work store's own
+  workspace, the rules, the roles and the limits live in the daemon's configuration, which
+  only the Slayer changes and which is kept under version control of its own.
 - The beads browser writes only through the daemon and reads through it by default. If the
   daemon is down it reads the work store directly, read-only, and says so.
 - One daemon for the whole factory, on ganymede: only writer, only rule matcher, owner of
