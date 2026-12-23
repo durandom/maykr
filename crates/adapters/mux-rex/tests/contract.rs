@@ -1,0 +1,277 @@
+//! The rex adapter passes the contract of the Mux facade, on rex servers
+//! that are private to this test process (see `support`), and fills what
+//! rex lacks.
+//!
+//! `VEGA_TEST_REX=skip` leaves these tests out, for a machine without rex.
+
+mod support;
+
+use std::sync::OnceLock;
+use std::time::Duration;
+
+use support::{Bench, PrivateServer, arena, skipped, wait_until};
+use vega_core::SummonId;
+use vega_core::{ArenaName, BeadId, Ending, LaunchSpec, Mux, MuxError, SessionState, Started};
+use vega_mux_rex::RexMux;
+use vega_testkit::mux_contract::MuxBench;
+
+/// The two servers all tests of this process share. Each test has a
+/// namespace of its own on them. They take any number of sessions.
+fn servers() -> &'static (PrivateServer, PrivateServer) {
+    static SERVERS: OnceLock<(PrivateServer, PrivateServer)> = OnceLock::new();
+    SERVERS.get_or_init(|| {
+        let unlimited = ["--max-sessions", "0"];
+        (
+            PrivateServer::start("a", &unlimited),
+            PrivateServer::start("b", &unlimited),
+        )
+    })
+}
+
+/// A bench whose sessions run `command`.
+fn bench(command: &[&str]) -> Bench<'static> {
+    let (ganymede, triton) = servers();
+    Bench::new(command, ganymede, triton, ganymede.no_server())
+}
+
+// `cat` runs until its input ends, and shows what it is sent.
+vega_testkit::mux_contract!(|| Box::new(bench(&["cat"])), unless skipped);
+
+fn id() -> SummonId {
+    "42:r4-assign:sentinel@vega/vega-12".parse().expect("an id")
+}
+
+fn spec(id: &SummonId) -> LaunchSpec {
+    let bead: BeadId = "vega-12".parse().expect("a bead id");
+    LaunchSpec::for_summon(id, &bead)
+}
+
+/// Starts a session under `id()` on ganymede.
+fn started(bench: &mut Bench) -> (ArenaName, SummonId) {
+    let (ganymede, id) = (arena("ganymede"), id());
+    assert_eq!(
+        bench.mux.start(&ganymede, &id, &spec(&id)),
+        Ok(Started::New)
+    );
+    (ganymede, id)
+}
+
+/// Runs a session of `script` to its end and gives how it ended.
+fn ended(script: &str) -> SessionState {
+    let mut bench = bench(&["sh", "-c", script]);
+    let (ganymede, id) = started(&mut bench);
+    wait_until("the program to end", || {
+        bench.mux.state(&ganymede, &id) != SessionState::Running
+    });
+    bench.mux.state(&ganymede, &id)
+}
+
+// How a session ended: rex keeps no such record, the adapter makes the
+// session the record.
+
+#[test]
+fn a_program_that_ends_leaves_its_exit_code() {
+    if skipped().is_some() {
+        return;
+    }
+    let exited = |code| SessionState::Ended(Ending::Exited { code: Some(code) });
+
+    assert_eq!(ended("exit 0"), exited(0));
+    assert_eq!(ended("sleep 0.2; exit 7"), exited(7));
+}
+
+#[test]
+fn a_program_that_a_signal_ended_leaves_no_code() {
+    if skipped().is_some() {
+        return;
+    }
+    assert_eq!(
+        ended("kill -9 $$"),
+        SessionState::Ended(Ending::Exited { code: None })
+    );
+}
+
+#[test]
+fn a_stopped_session_leaves_a_record_that_a_new_mux_reads_and_the_next_start_clears() {
+    if skipped().is_some() {
+        return;
+    }
+    let mut bench = bench(&["cat"]);
+    let (ganymede, id) = started(&mut bench);
+    let server = &servers().0;
+    let prefix = bench.prefix(&id);
+    let records = || {
+        let labels = server.labels();
+        labels
+            .iter()
+            .filter(|label| label.starts_with(&prefix))
+            .count()
+    };
+
+    bench.mux.stop(&ganymede, &id).unwrap();
+
+    // The mux holds nothing: one that knows only the namespace and the
+    // server, as a restarted daemon does, reads the same.
+    let restarted = RexMux::new(&["cat"])
+        .unwrap()
+        .with_namespace(&bench.namespace)
+        .unwrap()
+        .with_arena(ganymede.clone(), server.server());
+    let stopped = SessionState::Ended(Ending::Stopped);
+    assert_eq!(restarted.state(&ganymede, &id), stopped);
+    assert_eq!(restarted.list(&ganymede).unwrap().len(), 1);
+    assert_eq!(records(), 1);
+
+    // A new session under the id takes the place of the record.
+    assert_eq!(
+        bench.mux.start(&ganymede, &id, &spec(&id)),
+        Ok(Started::New)
+    );
+    assert_eq!(bench.mux.state(&ganymede, &id), SessionState::Running);
+    assert_eq!(records(), 1);
+}
+
+// What a session is handed, and what it is sent.
+
+#[test]
+fn a_session_is_handed_its_launch_spec_and_shows_its_seat() {
+    if skipped().is_some() {
+        return;
+    }
+    let show = r#"echo "$VEGA_ROLE|$VEGA_SEAT|$VEGA_BEAD|$VEGA_BRIEF"; exec cat"#;
+    let mut bench = bench(&["sh", "-c", show]);
+    let (_, id) = started(&mut bench);
+    let server = &servers().0;
+    let prefix = bench.prefix(&id);
+
+    let handed = "sentinel|sentinel@vega/vega-12|vega-12|42:r4-assign:sentinel@vega/vega-12";
+    wait_until("the program to show what it was handed", || {
+        server.screen(&prefix).contains(handed)
+    });
+    // The label is the whole record: namespace, id and bead.
+    let label = format!("{prefix}vega-12");
+    assert!(server.labels().contains(&label), "{:?}", server.labels());
+}
+
+#[test]
+fn a_sent_text_arrives_as_it_is_and_is_entered() {
+    if skipped().is_some() {
+        return;
+    }
+    let mut bench = bench(&["cat"]);
+    let (ganymede, id) = started(&mut bench);
+    let server = &servers().0;
+    let prefix = bench.prefix(&id);
+    // A text that a command line or a shell would read as something else.
+    let text = r#"--help 'single' "double" $HOME; ü"#;
+
+    bench.mux.send(&ganymede, &id, text).unwrap();
+
+    // Typed once, and once more from `cat`, which gets a line only when it
+    // is entered.
+    wait_until("cat to repeat the line", || {
+        server.screen(&prefix).matches(text).count() == 2
+    });
+}
+
+// What is not vega's.
+
+#[test]
+fn a_mux_sees_and_stops_only_the_sessions_of_its_namespace() {
+    if skipped().is_some() {
+        return;
+    }
+    let (mut ours, mut theirs) = (bench(&["cat"]), bench(&["cat"]));
+    let (ganymede, id) = started(&mut ours);
+    started(&mut theirs);
+    let server = &servers().0;
+    // A session someone keeps by hand, under a label of their own.
+    let by_hand = format!("by-hand-{}", ours.namespace);
+    let made = server.tool(&["new", &by_hand, "--shell=none", "--", "cat"], None);
+    assert!(made.status.success());
+
+    assert_eq!(ours.mux.list(&ganymede).unwrap().len(), 1);
+    ours.mux.stop(&ganymede, &id).unwrap();
+
+    assert_eq!(theirs.mux.state(&ganymede, &id), SessionState::Running);
+    assert_eq!(theirs.mux.list(&ganymede).unwrap().len(), 1);
+    assert!(server.labels().contains(&by_hand));
+    server.destroy(&by_hand);
+}
+
+#[test]
+fn a_session_in_the_namespace_that_the_mux_did_not_write_stops_the_list() {
+    if skipped().is_some() {
+        return;
+    }
+    let mut bench = bench(&["cat"]);
+    let (ganymede, id) = started(&mut bench);
+    let server = &servers().0;
+    let stray = format!("{}/notes", bench.namespace);
+    let made = server.tool(&["new", &stray, "--shell=none", "--", "cat"], None);
+    assert!(made.status.success());
+
+    match bench.mux.list(&ganymede) {
+        Err(MuxError::Failed { reason, .. }) => assert!(reason.contains(&stray), "{reason}"),
+        other => panic!("{other:?}"),
+    }
+    // One session can still be asked about.
+    assert_eq!(bench.mux.state(&ganymede, &id), SessionState::Running);
+}
+
+// A server that is there and does not do it.
+
+#[test]
+fn a_server_that_refuses_a_session_fails_the_start_and_can_still_be_reached() {
+    if skipped().is_some() {
+        return;
+    }
+    // Its directory has a space in its name: the address of the socket
+    // carries it escaped.
+    let small = PrivateServer::start("one session", &["--max-sessions", "1"]);
+    assert!(small.dir().to_string_lossy().contains(' '));
+    let mut mux = RexMux::new(&["cat"])
+        .unwrap()
+        .with_namespace(&support::new_namespace())
+        .unwrap()
+        .with_patience(Duration::from_secs(5))
+        .with_arena(arena("ganymede"), small.server());
+    let (ganymede, first) = (arena("ganymede"), id());
+    let second: SummonId = "43:r4-assign:sentinel@vega/vega-13".parse().unwrap();
+    assert_eq!(
+        mux.start(&ganymede, &first, &spec(&first)),
+        Ok(Started::New)
+    );
+
+    let refused = mux.start(&ganymede, &second, &spec(&second));
+
+    match refused {
+        Err(MuxError::Failed { arena, reason }) => {
+            assert_eq!(arena, ganymede);
+            assert!(reason.contains("session.create"), "{reason}");
+        }
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(mux.state(&ganymede, &second), SessionState::Absent);
+    assert_eq!(mux.state(&ganymede, &first), SessionState::Running);
+    assert_eq!(mux.list(&ganymede).unwrap().len(), 1);
+}
+
+#[test]
+fn a_private_server_ends_when_its_test_lets_go_of_it() {
+    if skipped().is_some() {
+        return;
+    }
+    let server = PrivateServer::start("short", &[]);
+    let dir = server.dir().to_owned();
+    assert!(dir.join("s.sock").exists());
+    // The check that follows must not be passed by a bench that never ran.
+    let mut bench = Bench::new(&["cat"], &server, &server, server.no_server());
+    let (ganymede, id) = started(&mut bench);
+    assert_eq!(bench.mux().state(&ganymede, &id), SessionState::Running);
+    drop(bench);
+
+    drop(server);
+
+    assert!(!dir.exists(), "{} is still there", dir.display());
+}

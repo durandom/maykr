@@ -203,6 +203,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "vega-mux-rex"
+version = "0.0.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror",
+ "vega-core",
+ "vega-testkit",
+]
+
+[[package]]
 name = "vega-testkit"
 version = "0.0.0"
 dependencies = [

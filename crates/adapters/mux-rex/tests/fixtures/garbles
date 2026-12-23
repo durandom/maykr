@@ -1,0 +1,4 @@
+#!/bin/sh
+# Stands in for a tool that answers what nobody can read.
+cat >/dev/null
+echo "not an answer"
