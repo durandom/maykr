@@ -207,8 +207,12 @@ tasks. They are proposals until the Slayer steers them; then the UAC coordinates
   - state (the work store adapter's workspace, the ledger): only the daemon writes it, and it
     can be rebuilt from the central server and the configuration.
   The home does not share a path with vega 1.0.
-- The daemon installs and upgrades the tools its adapters drive: the harness in the Arena
-  user's home on each Arena, the work store's tool in its own home. Nobody pins a version
+- The daemon installs and upgrades every tool its adapters drive, on every host where it is
+  needed: the harness and the mux's tool in the Arena user's home on each Arena, the work
+  store's tool in its own home. Each tool answers the same three questions: which version is
+  there, install or upgrade it, does it pass the contract tests. Where the daemon cannot
+  install a tool itself, it still checks the version and the tests and tells the Slayer what
+  is missing; it never works with an unchecked one. Nobody pins a version
   from outside, and no tool upgrades itself while a Session runs; the daemon decides when.
   The daemon does not use a tool that a package manager put on the host. A new version is
   taken into use only after the adapter's contract tests pass against it; the version before
