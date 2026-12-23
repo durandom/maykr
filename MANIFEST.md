@@ -255,6 +255,12 @@ tasks. They are proposals until the Slayer steers them; then the UAC coordinates
   itself; where it reports nothing yet, a bridge in the adapter (reading the screen, a file
   the harness writes) until it does. A state nobody can tell is "unknown", never a guess,
   and the daemon acts on "unknown" the careful way.
+- The daemon manages the whole configuration of every harness it supports, for the Sessions
+  it starts: hooks, settings, permissions, trust, update behaviour, state reporting, and
+  whatever else the harness reads. It is declared per harness in the daemon's configuration
+  and rendered by the adapter; nobody sets it by hand, and no other tool installs a hook of
+  its own (the mux tool's own setup for a harness is not run; if its hook is wanted, the
+  daemon writes it). Hooks are not forbidden; unmanaged ones are.
 - A Role reaches its Session as the initial prompt, the first message of the conversation,
   not as a system prompt or a harness setting. So it works with any harness and can be read
   in the transcript.
