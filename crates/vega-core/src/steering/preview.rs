@@ -1,13 +1,16 @@
 //! Preview and apply: the one way steering gets onto a bead.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
+use std::str::FromStr;
 
 use thiserror::Error;
 
 use super::effective::{content, judge, path};
 use super::{Effective, Go, STEER_GO, STEER_HOLD, Steering, Void, key};
 use crate::{
-    Actor, Bead, BeadError, BeadFilter, BeadId, BeadStore, BeadUpdate, SeatAddress, Timestamp,
+    Actor, Bead, BeadError, BeadFilter, BeadId, BeadStore, BeadUpdate, ParseError, SeatAddress,
+    Timestamp,
 };
 
 text_enum!(
@@ -56,6 +59,10 @@ pub struct Affected {
 /// it before and after. A change to any of these, a bead more or a bead less
 /// gives another token. Notes, comments, other labels and the end of a lease
 /// do not.
+///
+/// Its text is `<action>:<digest>:<bead>`, the digest as sixteen lowercase
+/// hex digits, for example `go:00c0ffee00c0ffee:vega-12`. It is how a
+/// preview made in one call is applied in another.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PreviewToken {
     action: Action,
@@ -70,6 +77,34 @@ impl PreviewToken {
 
     pub fn bead(&self) -> &BeadId {
         &self.bead
+    }
+}
+
+impl fmt::Display for PreviewToken {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}:{:016x}:{}", self.action, self.digest, self.bead)
+    }
+}
+
+impl FromStr for PreviewToken {
+    type Err = ParseError;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        let what = "preview token";
+        let no_colon = ParseError::MissingSeparator { what, missing: ':' };
+        let (action, rest) = text.split_once(':').ok_or(no_colon.clone())?;
+        let (digest, bead) = rest.split_once(':').ok_or(no_colon)?;
+        // One token, one text: sixteen lowercase hex digits, nothing else.
+        let hex = |c: char| c.is_ascii_digit() || ('a'..='f').contains(&c);
+        if digest.len() != 16 || !digest.chars().all(hex) {
+            return Err(ParseError::BadNumber { what });
+        }
+        let digest = u64::from_str_radix(digest, 16).map_err(|_| ParseError::BadNumber { what })?;
+        Ok(Self {
+            action: action.parse()?,
+            bead: bead.parse()?,
+            digest,
+        })
     }
 }
 

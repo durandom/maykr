@@ -485,3 +485,51 @@ fn the_actions_have_fixed_words() {
     }
     assert!("clear".parse::<Action>().is_err());
 }
+
+#[test]
+fn a_token_has_a_text_form_that_reads_back() {
+    let w = world();
+    for action in Action::ALL {
+        let preview = Steering::default()
+            .preview(&w.store, *action, &w.mission)
+            .unwrap();
+        let text = preview.token.to_string();
+        let read: vega_core::steering::PreviewToken = text.parse().unwrap();
+        assert_eq!(read, preview.token, "{text}");
+        assert!(text.starts_with(&format!("{action}:")), "{text}");
+        assert!(text.ends_with(&format!(":{}", w.mission)), "{text}");
+    }
+}
+
+#[test]
+fn a_token_read_from_its_text_applies_like_the_token_itself() {
+    let mut w = world();
+    let steering = Steering::default();
+    let preview = steering.preview(&w.store, Action::Go, &w.mission).unwrap();
+    let token = preview.token.to_string().parse().unwrap();
+    steering
+        .apply(&mut w.store, &token, &Actor::Slayer, t(1))
+        .unwrap();
+    assert_eq!(effective(&w.store, &w.one).go, go_from(&w.mission));
+}
+
+#[test]
+fn a_text_that_is_no_token_is_refused() {
+    let bad = [
+        "",
+        "go",
+        "go:0123456789abcdef",
+        "go::one",
+        "go:xyz:one",
+        "go:0123456789ABCDEF:one",
+        "go:123:one",
+        "go:0123456789abcdef0:one",
+        "steer:0123456789abcdef:one",
+        "go:0123456789abcdef:",
+        "go:0123456789abcdef:a b",
+    ];
+    for text in bad {
+        let read = text.parse::<vega_core::steering::PreviewToken>();
+        assert!(read.is_err(), "{text:?} was read as {read:?}");
+    }
+}
