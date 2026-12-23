@@ -45,9 +45,32 @@ No human types into a session in any of them.
       Decided: the backend-name check exits 2, not 0, when it cannot run (no `crates/`, a
       failing grep).
       Open: the CI workflow is written but has never run; this repository has no remote yet.
-- [ ] 2. **Core types.** Actor and its kinds, seat address, bead kinds, numbered change,
+- [x] 2. **Core types.** Actor and its kinds, seat address, bead kinds, numbered change,
       reactions, reports. No IO.
       Exit: the types round-trip and reject malformed input.
+      Decided: `ProjectKey` is a short slug: lowercase letters, digits and dashes, first a
+      letter or digit, at most 64 bytes. It is the `<project>` of a seat address; the mapping
+      to a git remote comes later. `RoleName`, `ArenaName` and `RuleId` follow the same rule.
+      Decided: `SessionId` follows the `BeadId` rule (not empty, no whitespace, no `/`, no
+      `@`). Both refuse control characters too.
+      Decided: `CommitId` is a full commit id, 40 or 64 lowercase hex digits. A branch name or
+      a short id is refused, so a head or a base always names one commit.
+      Decided: the text of a `SummonId` is `<change number>:<rule>:<seat>`, for example
+      `42:r3:sentinel@vega/vega-12`. It parses back into its parts; a number written as `042`
+      or `+42` is refused.
+      Decided: `Timestamp`, `ChangeSeq` and `ClaimNumber` are unsigned 64-bit numbers.
+      Decided: in JSON, ids, seat addresses and fixed words are strings (`in_progress` for
+      the state), and enums with data are objects with a `type` field in snake_case. Unknown
+      fields are ignored.
+      Decided: an `Actor` prints as `slayer`, `vegad` or its seat address, and `vegad` is the
+      daemon's `type` in JSON. The printed form leaves the session out, so it does not parse
+      back; JSON does.
+      Decided: labels, field names and field values are plain strings for now (`before` and
+      `after` are optional text). A comment change carries its addressee, not its text; lease
+      expired and timer fired carry no data. Steps 3 to 6 add what they need.
+      Decided: a label is reserved when it starts with `steer:` in any case, leading
+      whitespace ignored, so a near-miss spelling cannot slip past the test.
+      Decided: one `ParseError` for all text forms; `serde_json` is a dev-dependency only.
 - [ ] 3. **Bead.** Contract tests, fake, then the `bd` adapter.
       Exit: both pass the same contract tests, including claim numbers and numbered changes.
 - [ ] 4. **Rule.** Parse, validate, match a change to reactions, bounds, explain. The default

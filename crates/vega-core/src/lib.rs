@@ -1,3 +1,32 @@
 //! vega's vocabulary: the types and facade traits the core speaks.
 //!
-//! No IO, no async and no backend names live here. See `MANIFEST.md`.
+//! No IO, no async and no backend names live here. Nothing in this crate reads
+//! a clock or rolls dice: the same input always gives the same output. Texts
+//! are checked once, where they enter, and are values of their own type from
+//! then on. See `MANIFEST.md`.
+
+#[macro_use]
+mod text;
+
+mod actor;
+mod bead;
+mod change;
+mod error;
+mod id;
+mod reaction;
+mod report;
+mod seat;
+pub mod steering;
+mod summon;
+
+pub use actor::{Actor, ActorKind};
+pub use bead::{BeadKind, BeadState};
+pub use change::{
+    Change, ChangeKind, ChangeSeq, ClaimNumber, LandingResult, SessionEnd, Timestamp, Verdict,
+};
+pub use error::ParseError;
+pub use id::{ArenaName, BeadId, CommitId, ProjectKey, RoleName, RuleId, SessionId};
+pub use reaction::{InboxKind, Reaction};
+pub use report::{Report, WaitingOn};
+pub use seat::SeatAddress;
+pub use summon::SummonId;
