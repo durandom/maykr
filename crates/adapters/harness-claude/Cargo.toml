@@ -16,10 +16,11 @@ serde_json = "1"
 # code over the CLI's own transport.
 vega-cli = { path = "../../vega-cli" }
 vega-core = { path = "../../vega-core" }
+# The steps that put a tool on a host: fetch, run the installer, switch.
+vega-daemon = { path = "../../vega-daemon" }
 
 [dev-dependencies]
 vega-api = { path = "../../vega-api" }
-vega-daemon = { path = "../../vega-daemon" }
 vega-engine = { path = "../../vega-engine" }
 # The contract of the Harness facade, which the in-memory fake passes too.
 vega-testkit = { path = "../../vega-testkit" }
