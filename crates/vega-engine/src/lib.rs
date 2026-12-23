@@ -17,7 +17,7 @@ mod step;
 mod tick;
 
 pub use brief::{Brief, BriefError};
-pub use config::{Config, ConfigError, RoleConfig};
+pub use config::{Config, ConfigError, DEFAULT_MAX_HOPS, RoleConfig};
 pub use engine::{Engine, EngineError, Pumped, pointer};
 pub use post::{MAIL_RULE, Mail};
 pub use session::{NoWork, Reported, WAITING_ON, WAITING_ON_SLAYER};

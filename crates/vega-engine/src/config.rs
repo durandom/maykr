@@ -24,7 +24,14 @@ pub struct Config {
     pub lease: Duration,
     /// How often a session is started for one summon at most.
     pub max_starts: u32,
+    /// How many addressed comments by agents may follow one another on one
+    /// bead and still wake their addressee. The next one is stored and
+    /// wakes nobody.
+    pub max_hops: u32,
 }
+
+/// The hop bound a Project has unless it configures another.
+pub const DEFAULT_MAX_HOPS: u32 = 8;
 
 /// What the engine knows about a role.
 #[derive(Debug, Clone, PartialEq, Eq)]

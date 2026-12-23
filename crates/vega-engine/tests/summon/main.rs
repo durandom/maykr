@@ -5,6 +5,7 @@
 mod brief;
 mod config;
 mod crash;
+mod hops;
 mod lease;
 mod lifecycle;
 mod limits;
@@ -20,10 +21,10 @@ use std::time::Duration;
 use vega_core::rule::{RuleSet, SeatScope};
 use vega_core::steering::{Action, Guarded, Steering};
 use vega_core::{
-    Actor, ArenaName, BeadId, BeadKind, BeadStore, ChangeKind, ChangeSeq, Intent, LedgerState,
-    NewBead, Owner, ParseError, SeatAddress, SummonId, Timestamp,
+    Actor, ArenaName, BeadId, BeadKind, BeadStore, ChangeKind, ChangeSeq, Intent, LedgerState, Mux,
+    NewBead, Owner, ParseError, SeatAddress, SessionId, SummonId, Timestamp,
 };
-use vega_engine::{Config, Engine, RoleConfig};
+use vega_engine::{Brief, Config, DEFAULT_MAX_HOPS, Engine, RoleConfig, pointer};
 use vega_testkit::{Crash, FakeLedger, FakeMux, SharedBeadStore};
 
 const T0: Timestamp = Timestamp::from_unix_millis(1_798_000_000_000);
@@ -91,6 +92,7 @@ fn config() -> Config {
         receipt_deadline: Duration::from_secs(DEADLINE),
         lease: Duration::from_secs(LEASE),
         max_starts: 3,
+        max_hops: DEFAULT_MAX_HOPS,
     }
 }
 
@@ -223,6 +225,44 @@ impl World {
         engine.pump(t(1)).expect("pump");
         engine.brief(&id, &parsed(session), t(2)).expect("brief");
         id
+    }
+
+    /// The session that runs for a seat: the id it runs under, and what it
+    /// calls itself. Every start gives a session of another name.
+    fn session_of(&self, seat: &SeatAddress) -> Option<(SummonId, SessionId)> {
+        let arena = &self.config.roles[&seat.role].arena;
+        let sessions = self.mux.list(arena).ok()?;
+        let fills = |session: &vega_core::Session| session.running && session.spec.seat == *seat;
+        let running = sessions.into_iter().find(fills)?;
+        let started = self.mux.started();
+        let nth = started.iter().rposition(|(_, id)| *id == running.id)?;
+        Some((running.id, parsed(&format!("s-{}", nth + 1))))
+    }
+
+    /// The session of a seat makes its first calls: it fetches the brief it
+    /// was started with and every brief it was pointed to. Gives what it
+    /// got; nothing when no session runs for the seat.
+    fn fetch(&self, engine: &mut TestEngine, seat: &SeatAddress, now: Timestamp) -> Vec<Brief> {
+        let Some((carrier, session)) = self.session_of(seat) else {
+            return Vec::new();
+        };
+        let arena = &self.config.roles[&seat.role].arena;
+        let sent = self.mux.sent(arena, &carrier);
+        let state = self.ledger.state();
+        let pointed = state
+            .intents
+            .keys()
+            .filter(|id| sent.contains(&pointer(id)));
+        let ids = std::iter::once(&carrier).chain(pointed);
+        ids.filter_map(|id| engine.brief(id, &session, now).ok())
+            .collect()
+    }
+
+    /// The process of the session of a seat exits.
+    fn exit(&self, seat: &SeatAddress) {
+        if let Some((carrier, _)) = self.session_of(seat) {
+            self.mux.end(&self.config.roles[&seat.role].arena, &carrier);
+        }
     }
 
     /// Creates the tracker bead of the Project.

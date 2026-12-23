@@ -7,9 +7,9 @@ use thiserror::Error;
 use vega_core::rule::{Explanation, Outcome, RuleSet, SeatScope};
 use vega_core::steering::Guarded;
 use vega_core::{
-    Actor, ArenaName, Bead, BeadError, BeadState, BeadStore, Change, ChangeKind, ChangeSeq, Intent,
-    LaunchSpec, Ledger, LedgerError, LedgerState, Mux, Reaction, ReactionIntent, SeatAddress,
-    Session, SessionId, Stall, Stalled, Started, SummonId, Timestamp,
+    Actor, ArenaName, Bead, BeadError, BeadState, BeadStore, Change, ChangeKind, ChangeSeq,
+    InboxKind, Intent, LaunchSpec, Ledger, LedgerError, LedgerState, Mux, Reaction, ReactionIntent,
+    SeatAddress, Session, SessionId, Stall, Stalled, Started, SummonId, Timestamp,
 };
 
 use crate::brief::hold;
@@ -171,7 +171,9 @@ impl<S: BeadStore, M: Mux, L: Ledger> Engine<S, M, L> {
                 let of_bead = |id: &SummonId| id.seat().bead.as_ref() == Some(&bead.id);
                 state.intents.retain(|id, _| !of_bead(id));
             }
-            self.react(&mut state, change, &bead, now, &mut pumped, &mut new)?;
+            if !self.hop(&mut state, change, now, &mut pumped) {
+                self.react(&mut state, change, &bead, now, &mut pumped, &mut new)?;
+            }
             state.cursor = change.seq;
         }
 
@@ -303,6 +305,69 @@ impl<S: BeadStore, M: Mux, L: Ledger> Engine<S, M, L> {
     /// the order of their changes.
     pub fn reactions(&self) -> Result<Vec<ReactionIntent>, EngineError> {
         Ok(self.ledger.load()?.reactions)
+    }
+
+    /// Counts the hops of a mail thread and says whether this change is cut
+    /// off: an addressed comment by an agent that follows more than
+    /// `max_hops` others on its bead wakes nobody. The first one cut off
+    /// gives the Slayer a notice.
+    ///
+    /// The count of a bead starts anew with any change by the Slayer and
+    /// with a fact the daemon found from evidence. A session that ended is
+    /// not such a fact here: every agent that posts ends its session right
+    /// after, so that would start every count anew.
+    fn hop(
+        &self,
+        state: &mut LedgerState,
+        change: &Change,
+        now: Timestamp,
+        pumped: &mut Pumped,
+    ) -> bool {
+        let news = match (&change.actor, &change.what) {
+            (Actor::Slayer, _) => true,
+            (Actor::Daemon, what) => matches!(
+                what,
+                ChangeKind::GateVerdict { .. }
+                    | ChangeKind::LandingResult { .. }
+                    | ChangeKind::LeaseExpired
+                    | ChangeKind::TimerFired
+            ),
+            (Actor::Seat { .. }, _) => false,
+        };
+        if news {
+            state.hops.remove(&change.bead);
+            return false;
+        }
+        let (Actor::Seat { seat: from, .. }, ChangeKind::CommentAdded { to: Some(to) }) =
+            (&change.actor, &change.what)
+        else {
+            return false;
+        };
+        let max = self.config.max_hops;
+        let hops = state.hops.entry(change.bead.clone()).or_insert(0);
+        *hops = hops.saturating_add(1);
+        if *hops <= max {
+            return false;
+        }
+        if *hops == max.saturating_add(1) {
+            let bead = &change.bead;
+            let notice = Reaction::NotifySlayer {
+                bead: bead.clone(),
+                kind: InboxKind::Notice,
+            };
+            let why = format!(
+                "The mail thread on {bead} was cut after {max} hops: \
+                 the post of {from} to {to} is stored and wakes nobody."
+            );
+            let known =
+                |held: &ReactionIntent| held.change == change.seq && held.reaction == notice;
+            if !state.reactions.iter().any(known) {
+                let intent = ReactionIntent::new(change.seq, notice.clone(), why, now);
+                state.reactions.push(intent);
+            }
+            pumped.reactions.push((change.seq, notice));
+        }
+        true
     }
 
     /// Whether an assignment by this actor takes a bead from its owner: the
