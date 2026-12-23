@@ -6,11 +6,13 @@ mod brief;
 mod config;
 mod crash;
 mod hops;
+mod inbox;
 mod lease;
 mod lifecycle;
 mod limits;
 mod mail;
 mod pump;
+mod scenario;
 mod tick;
 mod work;
 
@@ -176,6 +178,13 @@ impl World {
     fn last_change(&self) -> ChangeSeq {
         let changes = self.store.changes_since(ChangeSeq(0)).expect("changes");
         changes.last().map_or(ChangeSeq(0), |change| change.seq)
+    }
+
+    /// The number of the latest change an actor made.
+    fn last_change_of(&self, actor: &Actor) -> ChangeSeq {
+        let changes = self.store.changes_since(ChangeSeq(0)).expect("changes");
+        let theirs = changes.iter().rev().find(|change| change.actor == *actor);
+        theirs.map_or(ChangeSeq(0), |change| change.seq)
     }
 
     /// Puts the cursor on the latest change and forgets everything else, as

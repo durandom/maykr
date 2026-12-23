@@ -71,7 +71,9 @@ impl<S: BeadStore, M: Mux, L: Ledger> Engine<S, M, L> {
         Ok(posted.seq)
     }
 
-    /// Replies to a mail: a post to its author, on the same bead.
+    /// Replies to a comment: a post to its author, on the same bead. A
+    /// reply to the Slayer is a comment to nobody, and a reply in the
+    /// Inbox.
     pub fn reply(
         &mut self,
         from: &Actor,
@@ -84,7 +86,16 @@ impl<S: BeadStore, M: Mux, L: Ledger> Engine<S, M, L> {
         };
         match author {
             Actor::Seat { seat, .. } => self.post(from, &seat, Some(&about), text, now),
-            Actor::Slayer | Actor::Daemon => Err(EngineError::NoAuthor { mail }),
+            // The Slayer has no seat to wake: the reply is a comment on the
+            // bead, and the bead goes into the Inbox.
+            Actor::Slayer => {
+                self.store.comment(from, &about, None, text, now)?;
+                let comments = self.store.show(&about)?.comments;
+                let seq = comments.last().map_or(mail, |comment| comment.seq);
+                self.notify(&about, InboxKind::Reply, &format!("{from}: {text}"), now)?;
+                Ok(seq)
+            }
+            Actor::Daemon => Err(EngineError::NoAuthor { mail }),
         }
     }
 

@@ -7,6 +7,8 @@ use vega_core::{
     WaitingOn,
 };
 
+use vega_engine::InboxItem;
+
 use super::{LEASE, parsed, sentinel, summon, t, triton, world};
 
 fn s1() -> SessionId {
@@ -83,14 +85,25 @@ fn when_the_mux_cannot_say_the_lease_is_not_renewed_and_its_end_is_recorded_once
     assert_eq!(w.facts(&w.one), [ChangeKind::LeaseExpired]);
     // The default rule gives a notice for the Slayer and wakes nobody. No
     // second worker starts: unknown stops.
+    let fact = w.last_change();
     let pumped = w.engine().pump(t(CLAIMED + LEASE + 2)).unwrap();
     let notice = Reaction::NotifySlayer {
         bead: w.one.clone(),
         kind: InboxKind::Notice,
     };
-    assert_eq!(pumped.reactions, [(w.last_change(), notice)]);
+    assert_eq!(pumped.reactions, [(fact, notice)]);
     assert_eq!(pumped.summons, []);
     assert_eq!(w.mux.started().len(), 1);
+    let waits = w.engine().inbox_slayer().unwrap();
+    let text = format!("Rule r11 reacted to lease_expired on {}.", w.one);
+    assert_eq!(
+        waits,
+        [InboxItem::Note {
+            bead: w.one.clone(),
+            kind: InboxKind::Notice,
+            text
+        }]
+    );
     // The seat is still the owner, under the same claim.
     let owner = w.owner(&w.one).unwrap();
     assert_eq!(

@@ -1,10 +1,8 @@
 //! The hop bound: a chain of addressed comments between agents on one bead
 //! is cut after `max_hops`. The next post is stored and wakes nobody.
 
-use vega_core::{
-    Actor, BeadStore, CommitId, Fact, InboxKind, Reaction, Report, SeatAddress, Verdict,
-};
-use vega_engine::{DEFAULT_MAX_HOPS, Pending, Step};
+use vega_core::{Actor, BeadStore, CommitId, Fact, InboxKind, Report, SeatAddress, Verdict};
+use vega_engine::{DEFAULT_MAX_HOPS, InboxItem, Pending, Step};
 
 use super::{World, parsed, sentinel, summon, t, uac, world};
 
@@ -110,24 +108,18 @@ fn two_seats_thanking_each_other_are_stopped_by_the_hop_bound() {
     assert_eq!(cut[0].from, agent(&a));
     assert_eq!(w.engine().inbox(&a).unwrap(), []);
     // The Slayer gets a notice, once.
-    let notice = Reaction::NotifySlayer {
+    assert!(state.reactions.is_empty(), "the notice was carried out");
+    let text = format!(
+        "The mail thread on {} was cut after 8 hops: the post of {a} to uac@vega is stored and \
+         wakes nobody.",
+        w.one
+    );
+    let notice = InboxItem::Note {
         bead: w.one.clone(),
         kind: InboxKind::Notice,
+        text,
     };
-    let notices: Vec<_> = state
-        .reactions
-        .iter()
-        .filter(|r| r.reaction == notice)
-        .collect();
-    assert_eq!(notices.len(), 1);
-    assert_eq!(
-        notices[0].reason,
-        format!(
-            "The mail thread on {} was cut after 8 hops: the post of {a} to uac@vega is stored \
-             and wakes nobody.",
-            w.one
-        )
-    );
+    assert_eq!(w.engine().inbox_slayer().unwrap(), [notice]);
 }
 
 #[test]

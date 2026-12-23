@@ -401,16 +401,20 @@ fn a_reaction_after_a_bound_says_which_bound() {
     let pumped = w.engine().pump(t(1)).unwrap();
 
     assert_eq!(pumped.summons.len(), 3);
-    let held = w.ledger.state().reactions;
-    assert_eq!(held.len(), 1);
-    assert_eq!(held[0].change, w.last_change());
-    assert_eq!(
-        held[0].reason,
-        format!(
-            "Rule r4-assign reached its bound of 3 attempts on {}.",
-            w.one
-        )
+    assert_eq!(pumped.reactions.len(), 1);
+    assert_eq!(pumped.reactions[0].0, w.last_change_of(&agent));
+    // The notice is carried out: it is in the Inbox and out of the ledger.
+    assert_eq!(w.ledger.state().reactions, []);
+    let text = format!(
+        "Rule r4-assign reached its bound of 3 attempts on {}.",
+        w.one
     );
+    let notice = vega_engine::InboxItem::Note {
+        bead: w.one.clone(),
+        kind: InboxKind::Notice,
+        text,
+    };
+    assert_eq!(w.engine().inbox_slayer().unwrap(), [notice]);
 }
 
 fn crashed() -> Fact {

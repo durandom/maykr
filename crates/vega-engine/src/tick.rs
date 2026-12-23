@@ -89,7 +89,8 @@ impl<S: BeadStore, M: Mux, L: Ledger> Engine<S, M, L> {
     }
 
     /// What the daemon looks after besides the open summons: the facts it
-    /// has put down, the sessions in work and the leases.
+    /// has put down, the sessions in work, the leases and the reactions
+    /// that are not carried out yet.
     fn upkeep(
         &mut self,
         state: &mut LedgerState,
@@ -99,7 +100,8 @@ impl<S: BeadStore, M: Mux, L: Ledger> Engine<S, M, L> {
         self.settle(state)?;
         self.sessions(state, now, ticked)?;
         self.leases(state, now, ticked)?;
-        self.settle(state)
+        self.settle(state)?;
+        self.work_off(state, now)
     }
 
     fn reconcile(

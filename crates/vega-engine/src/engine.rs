@@ -7,7 +7,7 @@ use thiserror::Error;
 use vega_core::rule::{Explanation, Outcome, RuleSet, SeatScope};
 use vega_core::steering::Guarded;
 use vega_core::{
-    Actor, ArenaName, Bead, BeadError, BeadState, BeadStore, Change, ChangeKind, ChangeSeq,
+    Actor, ArenaName, Bead, BeadError, BeadId, BeadState, BeadStore, Change, ChangeKind, ChangeSeq,
     InboxKind, Intent, LaunchSpec, Ledger, LedgerError, LedgerState, Mux, Reaction, ReactionIntent,
     SeatAddress, Session, SessionId, Stall, Stalled, Started, SummonId, Timestamp,
 };
@@ -52,6 +52,22 @@ pub enum EngineError {
     /// The comment was written by the daemon: there is nobody to reply to.
     #[error("the comment {mail} has no author to reply to")]
     NoAuthor { mail: ChangeSeq },
+    /// Only a decision is answered.
+    #[error("bead {bead} is not a decision")]
+    NotADecision { bead: BeadId },
+    /// An answer is an option, a text or both.
+    #[error("the answer to {bead} names no option and has no text")]
+    NoAnswer { bead: BeadId },
+    #[error("the decision {bead} has no option {option:?}")]
+    NoSuchOption { bead: BeadId, option: String },
+    /// The decision is closed, with another answer or with none.
+    #[error("the decision {bead} is closed")]
+    Answered { bead: BeadId },
+    /// A decision is asked for, with its options; it is not a note.
+    #[error("a decision is asked for, not notified")]
+    NotANote,
+    #[error("only the Slayer dismisses; {actor} may not")]
+    NotSlayer { actor: Actor },
 }
 
 /// What a pump did.
@@ -128,7 +144,9 @@ impl<S: BeadStore, M: Mux, L: Ledger> Engine<S, M, L> {
     /// reaction intent. The cursor, the intents, the reactions and the
     /// attempts are then saved in one step, and only after that is
     /// anything started. When that save fails, nothing was started and the
-    /// next pump reads the same changes and computes the same ids.
+    /// next pump reads the same changes and computes the same ids. After
+    /// the summons the other reactions are carried out: a notice goes into
+    /// the Inbox. What is left over, the tick takes up.
     pub fn pump(&mut self, now: Timestamp) -> Result<Pumped, EngineError> {
         let mut state = self.ledger.load()?;
         let changes = self.store.changes_since(state.cursor)?;
@@ -190,10 +208,12 @@ impl<S: BeadStore, M: Mux, L: Ledger> Engine<S, M, L> {
                 Ok(step) => pumped.summons.push((id, step)),
                 Err(error) => {
                     pumped.not_saved = Some(error);
-                    break;
+                    return Ok(pumped);
                 }
             }
         }
+        // And the other reactions, as far as the engine carries them out.
+        pumped.not_saved = self.work_off(&mut state, now).err();
         Ok(pumped)
     }
 
