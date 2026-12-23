@@ -104,6 +104,15 @@ impl FakeMux {
         self.inner.borrow_mut().unreachable.remove(arena);
     }
 
+    /// What the session was started with, in full: how its program is run
+    /// too, which `list` does not say. `None` when the mux has no session
+    /// of this id.
+    pub fn launched(&self, arena: &ArenaName, id: &SummonId) -> Option<LaunchSpec> {
+        let inner = self.inner.borrow();
+        let session = inner.sessions.get(&key(arena, id));
+        session.map(|session| session.spec.clone())
+    }
+
     /// The texts sent to the session since it was last started, in order.
     /// Empty when the mux has no session of this id.
     pub fn sent(&self, arena: &ArenaName, id: &SummonId) -> Vec<String> {
@@ -169,7 +178,7 @@ impl Mux for FakeMux {
         Ok(here
             .map(|((_, id), session)| Session {
                 id: id.clone(),
-                spec: session.spec.clone(),
+                spec: session.spec.who(),
                 running: session.running(),
             })
             .collect())

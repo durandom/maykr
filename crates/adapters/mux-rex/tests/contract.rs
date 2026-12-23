@@ -239,19 +239,147 @@ fn a_session_is_handed_its_launch_spec_and_shows_its_seat() {
     if skipped().is_some() {
         return;
     }
-    let show = r#"echo "$VEGA_ROLE|$VEGA_SEAT|$VEGA_BEAD|$VEGA_BRIEF"; exec cat"#;
+    let show =
+        r#"echo "$VEGA2_ROLE|$VEGA2_SEAT|$VEGA2_BEAD|$VEGA2_BRIEF|${VEGA_SEAT:-none}"; exec cat"#;
     let mut bench = bench(&["sh", "-c", show]);
     let (_, id) = started(&mut bench);
     let server = &servers().0;
     let prefix = bench.prefix(&id);
 
-    let handed = "sentinel|sentinel@vega/vega-12|vega-12|42:r4-assign:sentinel@vega/vega-12";
+    // Under the names of vega 2.0, and under none of vega 1.0.
+    let handed = "sentinel|sentinel@vega/vega-12|vega-12|42:r4-assign:sentinel@vega/vega-12|none";
     wait_until("the program to show what it was handed", || {
         server.screen(&prefix).contains(handed)
     });
     // The label is the whole record: namespace, id and bead.
     let label = format!("{prefix}vega-12");
     assert!(server.labels().contains(&label), "{:?}", server.labels());
+}
+
+/// A launch spec whose program shows how it was run: its directory, a
+/// variable of the run, the daemon's address and the token.
+fn shown(id: &SummonId, dir: &std::path::Path) -> LaunchSpec {
+    let show =
+        r#"echo "at=$(pwd -P)|$NOTE|$VEGA2_DAEMON|$VEGA2_TOKEN|$VEGA2_SEAT|$0|$1"; exec cat"#;
+    let mut spec = spec(id);
+    spec.run = vega_core::Run {
+        command: ["sh", "-c", show, "first word", "a 'b' \"c\" $d"]
+            .map(str::to_owned)
+            .to_vec(),
+        dir: Some(dir.to_owned()),
+        env: std::collections::BTreeMap::from([("NOTE".to_owned(), "a b; $c".to_owned())]),
+        token: Some(vega_core::Secret::new(TOKEN)),
+        daemon: Some("tcp:ganymede:7411".to_owned()),
+    };
+    spec
+}
+
+/// No token of a daemon looks like it.
+const TOKEN: &str = "handed-token-not-a-secret";
+
+#[test]
+fn the_program_of_the_launch_spec_runs_in_its_directory_with_token_and_daemon_in_its_environment() {
+    if skipped().is_some() {
+        return;
+    }
+    // The mux's own program would end at once: the launch spec's runs.
+    let mut bench = bench(&["false"]);
+    let (ganymede, id) = (arena("ganymede"), id());
+    let server = &servers().0;
+    let dir = server.dir().join("a work dir");
+    std::fs::create_dir_all(&dir).unwrap();
+    let dir = dir.canonicalize().unwrap();
+    let spec = shown(&id, &dir);
+
+    assert_eq!(bench.mux.start(&ganymede, &id, &spec), Ok(Started::New));
+
+    let prefix = bench.prefix(&id);
+    let handed = format!(
+        "at={}|a b; $c|tcp:ganymede:7411|{TOKEN}|sentinel@vega/vega-12|first word|a 'b' \"c\" $d",
+        dir.display()
+    );
+    wait_until("the program to show how it was run", || {
+        // A long line is wrapped on the screen.
+        server.screen(&prefix).replace('\n', "").contains(&handed)
+    });
+    assert_eq!(bench.mux.state(&ganymede, &id), SessionState::Running);
+    // The token is in no label, and the list gives none back.
+    assert!(server.labels().iter().all(|label| !label.contains(TOKEN)));
+    let listed = bench.mux.list(&ganymede).unwrap();
+    assert_eq!(listed[0].spec, spec.who());
+}
+
+#[test]
+fn a_directory_that_is_not_there_fails_the_start_and_leaves_no_session() {
+    if skipped().is_some() {
+        return;
+    }
+    let mut bench = bench(&["cat"]);
+    let (ganymede, id) = (arena("ganymede"), id());
+    let spec = shown(&id, std::path::Path::new("/no/such/directory/for/vega"));
+
+    assert_eq!(bench.mux.start(&ganymede, &id, &spec), Ok(Started::New));
+
+    // The program is not run somewhere else instead: the session ends,
+    // and says with what.
+    wait_until("the session to be over", || {
+        bench.mux.state(&ganymede, &id) != SessionState::Running
+    });
+    let ended = SessionState::Ended(Ending::Exited { code: Some(97) });
+    assert_eq!(bench.mux.state(&ganymede, &id), ended);
+    let screen = servers().0.screen(&bench.prefix(&id));
+    assert!(!screen.contains(TOKEN), "{screen}");
+}
+
+#[test]
+fn a_server_that_saves_its_sessions_keeps_what_it_saves_from_other_users() {
+    if skipped().is_some() {
+        return;
+    }
+    use std::os::unix::fs::PermissionsExt;
+    let dir = support::KeptDir::new("saved");
+    let server = PrivateServer::start_again_in(&dir);
+    let mut bench = Bench::new(&["cat"], &server, &server, server.no_server());
+    let (ganymede, id) = (arena("ganymede"), id());
+    let spec = shown(&id, std::path::Path::new("/"));
+    assert_eq!(bench.mux.start(&ganymede, &id, &spec), Ok(Started::New));
+    let home = server.dir().to_owned();
+
+    // Ended, the server saves what it restores from.
+    drop(bench);
+    drop(server);
+
+    let state = home.join("state");
+    let (mut saved, mut open) = (0, vec![home]);
+    while let Some(at) = open.pop() {
+        for entry in std::fs::read_dir(&at).unwrap().flatten() {
+            let path = entry.path();
+            let Ok(meta) = std::fs::symlink_metadata(&path) else {
+                continue;
+            };
+            if meta.is_dir() {
+                open.push(path);
+                continue;
+            }
+            if !meta.is_file() {
+                continue;
+            }
+            if path.starts_with(&state) {
+                // What the server keeps, in whatever form, only its own
+                // user reads.
+                let others = meta.permissions().mode() & 0o077;
+                assert_eq!(others, 0, "{} is readable by others", path.display());
+                saved += 1;
+            } else {
+                // Outside of it, its log for one, the token stands nowhere.
+                let bytes = std::fs::read(&path).unwrap_or_default();
+                let token = TOKEN.as_bytes();
+                let found = bytes.windows(token.len()).any(|part| part == token);
+                assert!(!found, "{} holds the token", path.display());
+            }
+        }
+    }
+    assert!(saved > 0, "the server saved nothing");
 }
 
 #[test]

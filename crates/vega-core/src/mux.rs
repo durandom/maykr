@@ -1,12 +1,19 @@
 //! The Mux facade: what vega needs from whatever starts, observes and stops a
 //! session in an Arena.
 
+use std::collections::BTreeMap;
+use std::fmt;
+use std::path::PathBuf;
+
 use thiserror::Error;
 
-use crate::{ArenaName, BeadId, RoleName, SeatAddress, SummonId};
+use crate::{ArenaName, BeadId, RoleName, SeatAddress, SummonId, env};
 
-/// What a session is started with. The mux hands it to the session and does
-/// not read it.
+/// What a session is started with: who it is, and how its program is run.
+///
+/// A mux keeps who a session is and lists it. How the program is run it
+/// carries out once and keeps none of it: a token is not a thing to store
+/// where a session can be looked at.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LaunchSpec {
     /// The role the session plays.
@@ -17,18 +24,94 @@ pub struct LaunchSpec {
     pub bead: BeadId,
     /// What it fetches its brief with: its first call.
     pub brief: SummonId,
+    /// How its program is run.
+    pub run: Run,
+}
+
+/// How the program of a session is run. Everything here is handed to the
+/// program at its start and is not read back from a mux.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Run {
+    /// The program and its arguments, started as they are, without a
+    /// shell. Empty means the program the mux runs when it is told none.
+    pub command: Vec<String>,
+    /// The directory the program starts in, in the Arena. `None` leaves it
+    /// to the mux.
+    pub dir: Option<PathBuf>,
+    /// Variables for the program, beside the ones every session gets (see
+    /// `LaunchSpec::environment`).
+    pub env: BTreeMap<String, String>,
+    /// The token the session calls the daemon with. It reaches the program
+    /// through its environment and by no other way: not on a command line
+    /// and not in a label.
+    pub token: Option<Secret>,
+    /// Where the daemon listens, as the session's CLI reads it.
+    pub daemon: Option<String>,
+}
+
+/// A text that must not be shown: a session token. Its debug form hides
+/// it, so it does not get into a log or a failed assertion by accident.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Secret(String);
+
+impl Secret {
+    pub fn new(text: impl Into<String>) -> Self {
+        Self(text.into())
+    }
+
+    /// The text itself, for the one place that hands it on.
+    pub fn expose(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Debug for Secret {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Secret(..)")
+    }
 }
 
 impl LaunchSpec {
     /// The launch spec of a summon: seat and role are those of its id, and
-    /// the id is the pointer to the brief.
+    /// the id is the pointer to the brief. How the program is run is left
+    /// open.
     pub fn for_summon(id: &SummonId, bead: &BeadId) -> Self {
         Self {
             role: id.seat().role.clone(),
             seat: id.seat().clone(),
             bead: bead.clone(),
             brief: id.clone(),
+            run: Run::default(),
         }
+    }
+
+    /// Who the session is, without how its program is run: what a mux
+    /// keeps and lists.
+    pub fn who(&self) -> Self {
+        Self {
+            run: Run::default(),
+            ..self.clone()
+        }
+    }
+
+    /// The whole environment the program is handed beside what the Arena
+    /// gives it anyway: the variables of `run`, then who the session is,
+    /// where the daemon listens and the token. The names of vega's own
+    /// variables win over a variable of `run` with the same name.
+    pub fn environment(&self) -> BTreeMap<String, String> {
+        let mut all = self.run.env.clone();
+        let mut set = |name: &str, value: String| all.insert(name.to_owned(), value);
+        set(env::ROLE, self.role.to_string());
+        set(env::SEAT, self.seat.to_string());
+        set(env::BEAD, self.bead.to_string());
+        set(env::BRIEF, self.brief.to_string());
+        if let Some(daemon) = &self.run.daemon {
+            set(env::DAEMON, daemon.clone());
+        }
+        if let Some(token) = &self.run.token {
+            set(env::TOKEN, token.expose().to_owned());
+        }
+        all
     }
 }
 
@@ -45,7 +128,8 @@ pub enum Started {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Session {
     pub id: SummonId,
-    /// What it was started with.
+    /// Who it is, as it was started. How its program was run is not
+    /// kept: `spec.run` is empty.
     pub spec: LaunchSpec,
     /// Whether it runs. A session that ended is still listed.
     pub running: bool,
@@ -105,10 +189,11 @@ pub enum MuxError {
 /// what lets the daemon repeat a start after a restart without a second
 /// worker. The mux holds no policy and reads no clock.
 pub trait Mux {
-    /// Starts a session under `id` in the Arena. When one already runs under
-    /// that id, nothing happens and the answer says so: the first launch
-    /// spec stays. When the session under that id has ended, a new one is
-    /// started in its place.
+    /// Starts a session under `id` in the Arena: the program of `spec.run`
+    /// in its directory, with `spec.environment()`. When one already runs
+    /// under that id, nothing happens and the answer says so: the first
+    /// launch spec stays. When the session under that id has ended, a new
+    /// one is started in its place.
     fn start(
         &mut self,
         arena: &ArenaName,
@@ -116,7 +201,8 @@ pub trait Mux {
         spec: &LaunchSpec,
     ) -> Result<Started, MuxError>;
 
-    /// The sessions of the Arena, running and ended, in no promised order.
+    /// The sessions of the Arena, running and ended, in no promised order,
+    /// each with who it is (`LaunchSpec::who`).
     fn list(&self, arena: &ArenaName) -> Result<Vec<Session>, MuxError>;
 
     /// What is known about one session.

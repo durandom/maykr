@@ -126,23 +126,44 @@ fn percent_encoded(path: &str) -> String {
     out
 }
 
-/// One run of `rex do`: the script goes in on standard input, its arguments
-/// as one JSON text.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// One run of `rex do`: the script stands on the command line, its
+/// arguments go in on standard input as one JSON text. The arguments of a
+/// start hold the token of the session, and a command line can be read by
+/// every user of the machine.
+#[derive(Clone, PartialEq, Eq)]
 pub(crate) struct Call {
     pub program: PathBuf,
     pub args: Vec<String>,
+    /// The arguments of the script, for its standard input.
+    pub input: String,
     /// How long `rex` itself waits for a connection and for each answer.
     pub patience: Duration,
 }
 
+/// The arguments of the script may hold a token: they are not shown.
+impl std::fmt::Debug for Call {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Call")
+            .field("program", &self.program)
+            .field("args", &self.args)
+            .field("patience", &self.patience)
+            .finish_non_exhaustive()
+    }
+}
+
 impl Call {
-    /// The call that runs a script with `arguments` against `server`.
+    /// The call that runs `script` with `arguments` against `server`.
     ///
     /// The server is always named on the command line, never through the
     /// environment, and a server that is not running is never started: an
     /// Arena without a server cannot be reached, and that is an answer.
-    pub fn script(program: &Path, server: &Server, patience: Duration, arguments: &str) -> Self {
+    pub fn script(
+        program: &Path,
+        server: &Server,
+        patience: Duration,
+        script: &str,
+        arguments: &str,
+    ) -> Self {
         let mut args = Vec::new();
         if let Some(address) = server.address() {
             args.extend(["-S".to_owned(), address]);
@@ -154,25 +175,28 @@ impl Call {
             "--color".to_owned(),
             "never".to_owned(),
             "do".to_owned(),
-            "-".to_owned(),
+            // One word, so a script that begins with a Lua comment is not
+            // taken for an option.
+            format!("--eval={script}"),
             "--args".to_owned(),
-            arguments.to_owned(),
+            "-".to_owned(),
         ]);
         Self {
             program: program.to_owned(),
             args,
+            input: arguments.to_owned(),
             patience,
         }
     }
 
-    /// Runs the call with `script` on its standard input and gives what it
-    /// wrote to standard output.
+    /// Runs the call with its arguments on standard input and gives what
+    /// it wrote to standard output.
     ///
     /// `rex` bounds its own waiting by `patience`, and says so when it
     /// cannot reach the server. Should it not come back all the same, it is
     /// killed after twice that plus a second, and the call has failed:
     /// nobody knows then how far it got.
-    pub fn run(&self, script: &str) -> Result<String, Fault> {
+    pub fn run(&self) -> Result<String, Fault> {
         let mut command = Command::new(&self.program);
         command
             .args(&self.args)
@@ -189,10 +213,10 @@ impl Call {
             .spawn()
             .map_err(|error| Fault::Unreachable(format!("{program} cannot be run: {error}")))?;
 
-        // The script is far smaller than a pipe's buffer, so writing it
-        // cannot block on a tool that does not read.
+        // The arguments are far smaller than a pipe's buffer, so writing
+        // them cannot block on a tool that does not read.
         if let Some(mut stdin) = child.stdin.take() {
-            let _ = stdin.write_all(script.as_bytes());
+            let _ = stdin.write_all(self.input.as_bytes());
         }
         let stdout = child.stdout.take().map(read_all);
         let stderr = child.stderr.take().map(read_all);
@@ -288,8 +312,13 @@ mod tests {
 
     const PATIENCE: Duration = Duration::from_millis(2500);
 
+    fn call(server: &Server) -> Call {
+        let arguments = r#"{"op":"survey"}"#;
+        Call::script(Path::new("rex"), server, PATIENCE, "-- a script", arguments)
+    }
+
     fn args(server: &Server) -> Vec<String> {
-        Call::script(Path::new("rex"), server, PATIENCE, r#"{"op":"survey"}"#).args
+        call(server).args
     }
 
     /// What every call ends with, whatever the server.
@@ -300,10 +329,20 @@ mod tests {
         "--color",
         "never",
         "do",
-        "-",
+        "--eval=-- a script",
         "--args",
-        r#"{"op":"survey"}"#,
+        "-",
     ];
+
+    #[test]
+    fn the_arguments_of_the_script_go_in_on_standard_input_not_on_the_command_line() {
+        let call = call(&Server::own());
+
+        assert_eq!(call.input, r#"{"op":"survey"}"#);
+        assert!(!call.args.iter().any(|arg| arg.contains("survey")));
+        // And they are not shown with the call.
+        assert!(!format!("{call:?}").contains("survey"));
+    }
 
     #[test]
     fn the_daemons_own_server_is_not_named() {
@@ -388,7 +427,7 @@ mod tests {
 
     #[test]
     fn a_patience_below_a_millisecond_is_still_a_time() {
-        let call = Call::script(Path::new("rex"), &Server::own(), Duration::ZERO, "{}");
+        let call = Call::script(Path::new("rex"), &Server::own(), Duration::ZERO, "", "{}");
         assert_eq!(call.args[2], "1ms");
     }
 

@@ -44,6 +44,21 @@ fn running() -> (FakeMux, ArenaName, SummonId) {
 }
 
 #[test]
+fn a_test_sees_how_a_session_was_run_though_the_list_does_not_say() {
+    let mut mux = FakeMux::new();
+    let (triton, id) = (arena("triton"), id());
+    let full = vega_testkit::mux_contract::full_spec(&id, "vega-12");
+    assert_eq!(mux.launched(&triton, &id), None);
+
+    mux.start(&triton, &id, &full).unwrap();
+
+    assert_eq!(mux.launched(&triton, &id), Some(full.clone()));
+    assert_eq!(mux.list(&triton).unwrap()[0].spec, full.who());
+    let token = full.run.token.as_ref().map(|token| token.expose());
+    assert_eq!(token, Some(vega_testkit::mux_contract::TOKEN));
+}
+
+#[test]
 fn a_test_sees_what_was_sent_to_a_session() {
     let (mut mux, triton, id) = running();
     assert_eq!(mux.sent(&triton, &id), Vec::<String>::new());

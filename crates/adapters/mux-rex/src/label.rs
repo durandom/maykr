@@ -10,7 +10,7 @@
 //! (`LaunchSpec::for_summon`), which is the one the daemon gives. No part
 //! holds a space, so the parts are split at spaces.
 
-use vega_core::{BeadId, LaunchSpec, SummonId};
+use vega_core::{BeadId, LaunchSpec, Run, SummonId};
 
 /// The most characters rex takes for a label.
 pub(crate) const LABEL_MAX: usize = 128;
@@ -33,7 +33,9 @@ pub(crate) fn id_prefix(namespace: &str, id: &SummonId) -> String {
 /// says why rex would not take it.
 pub(crate) fn label(namespace: &str, id: &SummonId, spec: &LaunchSpec) -> Result<String, String> {
     let mut label = format!("{}{}", id_prefix(namespace, id), spec.bead);
-    if *spec != LaunchSpec::for_summon(id, &spec.bead) {
+    // Who the session is, and nothing of how its program is run: a label
+    // can be read by anyone who can list the sessions.
+    if spec.who() != LaunchSpec::for_summon(id, &spec.bead) {
         label.push_str(&format!(" {} {} {}", spec.role, spec.seat, spec.brief));
     }
     let length = label.chars().count();
@@ -63,6 +65,7 @@ pub(crate) fn read(namespace: &str, label: &str) -> Option<(SummonId, LaunchSpec
                 seat: seat.parse().ok()?,
                 bead: bead.parse().ok()?,
                 brief: brief.parse().ok()?,
+                run: Run::default(),
             };
             Some((id.parse().ok()?, spec))
         }
@@ -115,6 +118,7 @@ mod tests {
             seat: "uac@vega".parse().unwrap(),
             bead: bead("vega-1"),
             brief: summon("7:r1-mail:uac@vega"),
+            run: Run::default(),
         };
 
         let label = label("vega", &id, &spec).unwrap();
@@ -124,6 +128,20 @@ mod tests {
             "vega/42:r4-assign:sentinel@vega/vega-12 vega-1 uac uac@vega 7:r1-mail:uac@vega"
         );
         assert_eq!(read("vega", &label), Some((id, spec)));
+    }
+
+    #[test]
+    fn a_label_says_nothing_of_how_the_program_is_run() {
+        let id = summon(ID);
+        let mut spec = LaunchSpec::for_summon(&id, &bead("vega-99"));
+        spec.run.token = Some(vega_core::Secret::new("session-token-0042"));
+        spec.run.command = vec!["agent".to_owned(), "--go".to_owned()];
+        spec.run.env.insert("NOTE".to_owned(), "x".to_owned());
+
+        let label = label("vega", &id, &spec).unwrap();
+
+        assert_eq!(label, "vega/42:r4-assign:sentinel@vega/vega-12 vega-99");
+        assert_eq!(read("vega", &label), Some((id, spec.who())));
     }
 
     #[test]

@@ -27,10 +27,10 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// The environment variable a client finds its token in. The daemon sets
 /// it for a session; the Slayer sets it after `vega login`.
-pub const TOKEN_ENV: &str = "VEGA2_TOKEN";
+pub const TOKEN_ENV: &str = vega_core::env::TOKEN;
 
 /// The environment variable that names the Project meant.
-pub const PROJECT_ENV: &str = "VEGA2_PROJECT";
+pub const PROJECT_ENV: &str = vega_core::env::PROJECT;
 
 pub const DESCRIPTION: &str =
     "The channel of every vega 2.0 session to the daemon, and the first HUD of the Slayer";

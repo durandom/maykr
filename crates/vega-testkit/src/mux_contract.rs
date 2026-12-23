@@ -14,8 +14,11 @@
 
 use std::time::{Duration, Instant};
 
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
 use vega_core::{ArenaName, BeadId, Ending, LaunchSpec, Mux, MuxError, Session, SessionState};
-use vega_core::{SeatAddress, Started, SummonId};
+use vega_core::{Run, SeatAddress, Secret, Started, SummonId};
 
 /// How long a mux may take to say that an Arena cannot be reached. The
 /// daemon asks every Arena on every tick: an answer may be "unknown", it may
@@ -80,6 +83,7 @@ cases![
     start_starts_a_session_that_runs,
     start_of_the_same_id_again_does_nothing_and_says_it_exists,
     list_gives_the_sessions_of_the_arena_with_what_they_were_started_with,
+    list_says_who_a_session_is_and_nothing_of_how_it_is_run,
     a_session_lives_in_the_arena_it_was_started_in,
     an_id_never_started_is_certainly_absent,
     a_session_that_ended_is_ended_and_still_listed,
@@ -224,6 +228,42 @@ fn list_gives_the_sessions_of_the_arena_with_what_they_were_started_with(bench: 
     assert_eq!(uac.seat, seat(UAC));
     assert_eq!(uac.bead, bead("vega-1"));
     assert_eq!(uac.brief, first);
+}
+
+/// A launch spec with everything a real session is run with. Its program
+/// is one that every Arena has and that runs until it is stopped.
+pub fn full_spec(id: &SummonId, on: &str) -> LaunchSpec {
+    let mut spec = spec(id, on);
+    spec.run = Run {
+        command: vec!["cat".to_owned()],
+        dir: Some(PathBuf::from("/")),
+        env: BTreeMap::from([("VEGA2_TEST_NOTE".to_owned(), "a b; $c".to_owned())]),
+        token: Some(Secret::new(TOKEN)),
+        daemon: Some("tcp:ganymede:7411".to_owned()),
+    };
+    spec
+}
+
+/// The token of `full_spec`. No token of a daemon looks like it.
+pub const TOKEN: &str = "contract-token-not-a-secret";
+
+fn list_says_who_a_session_is_and_nothing_of_how_it_is_run(bench: &mut dyn MuxBench) {
+    let arena = bench.arena();
+    let id = summon(42, SENTINEL);
+    let full = full_spec(&id, "vega-12");
+    assert_eq!(bench.mux().start(&arena, &id, &full), Ok(Started::New));
+    assert_eq!(bench.mux().state(&arena, &id), SessionState::Running);
+
+    let sessions = listed(bench, &arena);
+
+    assert_eq!(sessions.len(), 1, "{sessions:?}");
+    assert_eq!(sessions[0].spec, full.who());
+    assert_eq!(sessions[0].spec.run, Run::default(), "no token is kept");
+    // Started again while it runs: nothing is done, with any launch spec.
+    assert_eq!(
+        bench.mux().start(&arena, &id, &spec(&id, "vega-12")),
+        Ok(Started::AlreadyExists)
+    );
 }
 
 fn a_session_lives_in_the_arena_it_was_started_in(bench: &mut dyn MuxBench) {

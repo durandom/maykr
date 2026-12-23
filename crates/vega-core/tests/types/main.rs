@@ -5,6 +5,7 @@ mod actor;
 mod bead;
 mod change;
 mod ids;
+mod launch;
 mod reaction;
 mod report;
 mod seat;

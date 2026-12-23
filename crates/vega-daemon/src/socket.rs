@@ -20,7 +20,7 @@ use vega_api::{Credentials, Envelope, Request, Response, Transport, TransportErr
 
 /// The environment variable that says where the daemon listens:
 /// `unix:<path>` or `tcp:<host>:<port>`.
-pub const DAEMON_ENV: &str = "VEGA2_DAEMON";
+pub const DAEMON_ENV: &str = vega_core::env::DAEMON;
 
 /// How long a client waits for the daemon, and the daemon for the next
 /// line of a client.

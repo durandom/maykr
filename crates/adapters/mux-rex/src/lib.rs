@@ -26,7 +26,9 @@
 //! left no code.
 //!
 //! Every verb is one run of `rex do` with the script in `mux.lua`, so one
-//! process and one connection, also to a server on another host.
+//! process and one connection, also to a server on another host. What the
+//! script is told goes in on its standard input: a start carries the token
+//! of the session, which must not stand on a command line.
 
 mod label;
 mod tool;
@@ -45,6 +47,27 @@ use vega_core::{ArenaName, Ending, LaunchSpec, Mux, MuxError, Session, SessionSt
 pub use tool::Server;
 use tool::{Call, Fault};
 
+/// `program` started in `dir`, in the Arena. The server's own option for
+/// a directory falls back to another one without a word when the directory
+/// is not there, and a session must not work in a place it was not sent
+/// to: so a shell changes into it and ends when it cannot. Directory and
+/// program are its arguments, not its text: nothing in them is read as
+/// shell.
+fn in_dir(dir: &str, program: &[String]) -> Vec<String> {
+    let mut command = vec![
+        "/bin/sh".to_owned(),
+        "-c".to_owned(),
+        IN_DIR.to_owned(),
+        "vega".to_owned(),
+        dir.to_owned(),
+    ];
+    command.extend(program.iter().cloned());
+    command
+}
+
+/// What the shell of `in_dir` runs. 97 says the directory was not there.
+const IN_DIR: &str = r#"cd -- "$1" || exit 97; shift; exec "$@""#;
+
 /// The script behind every verb.
 const SCRIPT: &str = include_str!("mux.lua");
 
@@ -56,18 +79,6 @@ pub const DEFAULT_NAMESPACE: &str = "vega";
 /// second, which stays inside the ten seconds the Mux contract gives an
 /// Arena that cannot be reached.
 pub const DEFAULT_PATIENCE: Duration = Duration::from_secs(4);
-
-/// The variables through which a session is handed its launch spec.
-pub mod env {
-    /// The role the session plays.
-    pub const ROLE: &str = "VEGA_ROLE";
-    /// The seat it fills.
-    pub const SEAT: &str = "VEGA_SEAT";
-    /// The bead it was woken for.
-    pub const BEAD: &str = "VEGA_BEAD";
-    /// What it fetches its brief with.
-    pub const BRIEF: &str = "VEGA_BRIEF";
-}
 
 /// Why a mux cannot be set up as asked.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
@@ -104,8 +115,9 @@ pub struct RexMux {
 }
 
 impl RexMux {
-    /// A mux whose sessions run `command`: a program and its arguments,
-    /// started as they are, without a shell. It knows no Arena yet.
+    /// A mux whose sessions run `command` when their launch spec names no
+    /// program: a program and its arguments, started as they are, without
+    /// a shell. It knows no Arena yet.
     pub fn new<S: AsRef<str>>(command: &[S]) -> Result<Self, ConfigError> {
         if command.is_empty() {
             return Err(ConfigError::NoCommand);
@@ -164,6 +176,7 @@ impl RexMux {
             &self.program,
             server,
             self.patience,
+            SCRIPT,
             &arguments,
         ))
     }
@@ -179,7 +192,7 @@ impl RexMux {
             arena: arena.clone(),
             reason,
         };
-        let answer = match self.call(arena, arguments)?.run(SCRIPT) {
+        let answer = match self.call(arena, arguments)?.run() {
             Ok(answer) => answer,
             Err(Fault::Unreachable(reason)) => {
                 return Err(MuxError::Unreachable {
@@ -218,19 +231,34 @@ impl Mux for RexMux {
             .chars()
             .take(label::LABEL_MAX)
             .collect();
+        let run = &spec.run;
+        let program = if run.command.is_empty() {
+            &self.command
+        } else {
+            &run.command
+        };
+        let command = match &run.dir {
+            None => program.clone(),
+            Some(dir) => {
+                let Some(dir) = dir.to_str() else {
+                    return Err(MuxError::Failed {
+                        arena: arena.clone(),
+                        reason: format!("the directory {} is not text", dir.display()),
+                    });
+                };
+                in_dir(dir, program)
+            }
+        };
         let arguments = json!({
             "op": "start",
             "namespace": self.namespace,
             "prefix": label::id_prefix(&self.namespace, id),
             "label": label,
             "window": window,
-            "command": self.command,
-            "env": {
-                env::ROLE: spec.role.as_str(),
-                env::SEAT: spec.seat.to_string(),
-                env::BEAD: spec.bead.as_str(),
-                env::BRIEF: spec.brief.to_string(),
-            },
+            "command": command,
+            // Who the session is, where the daemon listens and the token:
+            // they reach the program through its environment alone.
+            "env": spec.environment(),
         });
         let answer: StartAnswer = self.ask(arena, &arguments)?;
         Ok(if answer.started {
@@ -479,10 +507,8 @@ mod tests {
         );
         // Past the server, the two calls are the same.
         assert_eq!(here.args[..], there.args[2..]);
-        assert_eq!(
-            there.args.last().map(String::as_str),
-            Some(r#"{"op":"survey","prefix":"vega/"}"#)
-        );
+        assert_eq!(there.input, r#"{"op":"survey","prefix":"vega/"}"#);
+        assert_eq!(there.args.last().map(String::as_str), Some("-"));
         assert_eq!(there.patience, DEFAULT_PATIENCE);
     }
 

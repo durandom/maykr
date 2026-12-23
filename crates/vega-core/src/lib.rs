@@ -12,6 +12,7 @@ mod actor;
 mod bead;
 mod bead_store;
 mod change;
+pub mod env;
 mod error;
 mod forge;
 mod gate;
@@ -43,7 +44,7 @@ pub use ledger::{
     FactIntent, Intent, Ledger, LedgerError, LedgerState, ReactionIntent, Receipt, Refused, Stall,
     Stalled,
 };
-pub use mux::{Ending, LaunchSpec, Mux, MuxError, Session, SessionState, Started};
+pub use mux::{Ending, LaunchSpec, Mux, MuxError, Run, Secret, Session, SessionState, Started};
 pub use reaction::{InboxKind, Reaction, ReactionName};
 pub use report::{Report, WaitingOn};
 pub use seat::SeatAddress;

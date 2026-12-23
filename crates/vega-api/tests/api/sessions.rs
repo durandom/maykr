@@ -40,6 +40,23 @@ fn the_daemon_mints_a_token_for_the_session_it_starts() {
 }
 
 #[test]
+fn the_token_is_handed_to_the_session_in_its_launch_spec_and_the_mux_does_not_list_it() {
+    let w = world();
+    let seat = sentinel(&w.one);
+    w.sentinel_at_work(&w.one);
+    let summon = w.running(&seat).unwrap();
+    let token = w.tokens.token_of(&summon).unwrap();
+
+    let launched = w.projects.mux().launched(&triton(), &summon).unwrap();
+
+    let handed = launched.run.token.as_ref().map(|token| token.expose());
+    assert_eq!(handed, Some(token.as_str()));
+    assert_eq!(launched.environment()[vega_core::env::TOKEN], token);
+    let listed = w.projects.mux().list(&triton()).unwrap();
+    assert_eq!(listed[0].spec.run.token, None);
+}
+
+#[test]
 fn the_brief_is_the_one_of_the_summon_the_session_was_started_under() {
     let w = world();
     let seat = sentinel(&w.one);

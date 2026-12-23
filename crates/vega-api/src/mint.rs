@@ -1,12 +1,16 @@
 //! A mux that mints: every session the engine starts gets its token.
 
-use vega_core::{ArenaName, LaunchSpec, Mux, MuxError, Session, SessionState, Started, SummonId};
+use vega_core::{
+    ArenaName, LaunchSpec, Mux, MuxError, Secret, Session, SessionState, Started, SummonId,
+};
 
 use crate::Tokens;
 
 /// A mux in front of another that mints a session token whenever a session
 /// is started, before the start is made, so the token is there when the
-/// session makes its first call. Everything else goes straight through.
+/// session makes its first call, and hands it to the mux in the launch
+/// spec: the session finds it in its environment. Everything else goes
+/// straight through.
 ///
 /// A seat has one session, so a new session of a seat makes every older
 /// token of that seat dead. A start that started nothing leaves no token
@@ -40,7 +44,9 @@ impl<M: Mux, T: Tokens> Mux for Minting<'_, M, T> {
                 });
             }
         };
-        let started = self.inner.start(arena, id, spec);
+        let mut spec = spec.clone();
+        spec.run.token = Some(Secret::new(minted.token.clone()));
+        let started = self.inner.start(arena, id, &spec);
         if let Ok(Started::New) = started {
             // Should an old token not die here, the next beat finds that
             // its session is gone.

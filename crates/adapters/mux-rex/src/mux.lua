@@ -1,5 +1,6 @@
 -- One verb of the Mux facade is one run of this script: one process and one
--- connection to the server. Its arguments (rex.args):
+-- connection to the server. Its arguments (rex.args), which the adapter
+-- hands in on standard input, never on the command line:
 --
 --   op         survey | start | send | stop
 --   namespace  the namespace of the mux
@@ -7,7 +8,7 @@
 --   label      start: the label of the new session
 --   window     start: the label of its window
 --   command    start: the program and its arguments
---   env        start: variables for the program
+--   env        start: variables for the program, the session token among them
 --   text       send: what to hand to the session
 --
 -- A session of vega's is a session whose label starts with the prefix. Its
