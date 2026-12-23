@@ -99,6 +99,15 @@ cases![
     close_ends_the_claim,
     an_owned_child_keeps_its_parent_from_closing,
     list_filters_by_state,
+    list_needs_every_condition_of_the_filter_met,
+    ready_returns_open_work_beads_in_creation_order,
+    ready_never_returns_an_idea_a_decision_or_a_tracker,
+    ready_skips_a_bead_that_waits_for_one_that_is_not_closed,
+    ready_skips_an_owned_bead_even_when_its_lease_ran_out,
+    ready_skips_a_closed_bead,
+    ready_ignores_steering_assignment_and_children,
+    every_verb_refuses_an_unknown_id,
+    every_writing_verb_records_its_changes_in_rising_order,
     changes_are_numbered_in_strictly_rising_order,
     changes_since_a_cursor_are_exactly_the_later_ones,
     a_change_carries_its_actor_and_its_time,
@@ -111,14 +120,6 @@ pub fn run_case(name: &str, store: &mut dyn BeadStore) {
         panic!("the Bead contract has no case {name:?}");
     };
     case(store);
-}
-
-/// Runs the whole contract, each case against a store of its own. Prefer
-/// `bead_store_contract!`: it gives one named test per case.
-pub fn run_contract(make: impl Fn() -> Box<dyn BeadStore>) {
-    for (_, case) in CASES {
-        case(&mut *make());
-    }
 }
 
 // What the cases share.
@@ -1533,7 +1534,290 @@ fn list_filters_by_state(store: &mut dyn BeadStore) {
     );
 }
 
+fn list_needs_every_condition_of_the_filter_met(store: &mut dyn BeadStore) {
+    let epic = add(store, BeadKind::Epic, "Epic");
+    let uac = agent("uac@vega");
+    let sentinel = seat(SENTINEL);
+    // Five beads below the epic. The first meets every condition; each of the
+    // others misses exactly one.
+    let hit = child(store, BeadKind::Task, "Hit", &epic);
+    let wrong_kind = child(store, BeadKind::Bug, "A bug", &epic);
+    let no_label = child(store, BeadKind::Task, "No label", &epic);
+    let closed = child(store, BeadKind::Task, "Closed", &epic);
+    let not_assigned = child(store, BeadKind::Task, "Not assigned", &epic);
+    let elsewhere = task(store, "Not below the epic");
+    for id in [&hit, &wrong_kind, &closed, &not_assigned, &elsewhere] {
+        store.add_label(&uac, id, "risky", t(1)).unwrap();
+    }
+    for id in [&hit, &wrong_kind, &no_label, &closed, &elsewhere] {
+        store.assign(&uac, id, &sentinel, t(1)).unwrap();
+    }
+    store.close(&uac, &closed, t(2)).unwrap();
+
+    let filter = BeadFilter {
+        kind: Some(BeadKind::Task),
+        label: Some("risky".to_owned()),
+        parent: Some(epic),
+        state: Some(BeadState::Open),
+        assigned: Some(sentinel),
+    };
+    assert_eq!(listed(store, filter), [hit]);
+}
+
+// ready
+
+fn ready(store: &dyn BeadStore) -> Vec<BeadId> {
+    ids(&store.ready().expect("ready"))
+}
+
+fn ready_returns_open_work_beads_in_creation_order(store: &mut dyn BeadStore) {
+    assert_eq!(ready(store), []);
+    let bug = add(store, BeadKind::Bug, "Bug");
+    let epic = add(store, BeadKind::Epic, "Epic");
+    let one = task(store, "Task");
+    let below = child(store, BeadKind::Task, "Task below the epic", &epic);
+
+    assert_eq!(ready(store), [bug, epic, one, below]);
+    for bead in store.ready().unwrap() {
+        assert_eq!(Ok(&bead), store.show(&bead.id).as_ref());
+    }
+}
+
+fn ready_never_returns_an_idea_a_decision_or_a_tracker(store: &mut dyn BeadStore) {
+    let uac = agent("uac@vega");
+    for kind in [BeadKind::Idea, BeadKind::Decision, BeadKind::Tracker] {
+        let id = add(store, kind, kind.as_str());
+        // Nothing done to such a bead makes it work.
+        store
+            .add_label(&Actor::Slayer, &id, "steer:go", t(1))
+            .unwrap();
+        store.assign(&uac, &id, &seat("pm@vega"), t(1)).unwrap();
+    }
+    assert_eq!(ready(store), []);
+
+    let work = task(store, "Task");
+    assert_eq!(ready(store), [work]);
+}
+
+fn ready_skips_a_bead_that_waits_for_one_that_is_not_closed(store: &mut dyn BeadStore) {
+    let first = task(store, "First");
+    let question = add(store, BeadKind::Decision, "Which base?");
+    let second = task(store, "Second");
+    let slayer = Actor::Slayer;
+    store
+        .add_dependency(&slayer, &second, &first, t(1))
+        .unwrap();
+    assert_eq!(ready(store), std::slice::from_ref(&first));
+
+    // In progress is not closed: the second still waits, the first is owned.
+    let number = claim(store, &first, SENTINEL, LEASE, t(2)).unwrap();
+    assert_eq!(ready(store), []);
+    store
+        .release(&agent(SENTINEL), &first, number, t(3))
+        .unwrap();
+
+    store.close(&slayer, &first, t(4)).unwrap();
+    assert_eq!(ready(store), std::slice::from_ref(&second));
+
+    // Every dependency counts, of whatever kind: here a decision.
+    store
+        .add_dependency(&slayer, &second, &question, t(5))
+        .unwrap();
+    assert_eq!(ready(store), []);
+    store.close(&slayer, &question, t(6)).unwrap();
+    assert_eq!(ready(store), std::slice::from_ref(&second));
+
+    // A dependency that is opened again is waited for again.
+    store.reopen(&slayer, &first, t(7)).unwrap();
+    assert_eq!(ready(store), std::slice::from_ref(&first));
+    // Without the dependency there is nothing to wait for.
+    store
+        .remove_dependency(&slayer, &second, &first, t(8))
+        .unwrap();
+    assert_eq!(ready(store), [first, second]);
+}
+
+/// Unknown stops: the store does not hand a bead out again because time
+/// passed. Whoever knows the owner is gone releases it or claims it anew.
+fn ready_skips_an_owned_bead_even_when_its_lease_ran_out(store: &mut dyn BeadStore) {
+    let owned = task(store, "Owned");
+    let free = task(store, "Free");
+    let number = claim(store, &owned, SENTINEL, LEASE, t(1)).unwrap();
+    assert_eq!(ready(store), std::slice::from_ref(&free));
+
+    // Long after the lease: a write with a late time changes nothing about it.
+    let late = t(100_000);
+    store
+        .comment(&Actor::Daemon, &free, None, "Still here.", late)
+        .unwrap();
+    assert_eq!(ready(store), std::slice::from_ref(&free));
+
+    store.release(&Actor::Daemon, &owned, number, late).unwrap();
+    assert_eq!(ready(store), [owned, free]);
+}
+
+fn ready_skips_a_closed_bead(store: &mut dyn BeadStore) {
+    let done = task(store, "Done");
+    let open = task(store, "Open");
+    store.close(&Actor::Daemon, &done, t(1)).unwrap();
+    assert_eq!(ready(store), std::slice::from_ref(&open));
+
+    store.reopen(&Actor::Slayer, &done, t(2)).unwrap();
+    assert_eq!(ready(store), [done, open]);
+}
+
+/// Readiness is one fact, steering and assignment are others: the store does
+/// not fold them. A hold is honoured above the store.
+fn ready_ignores_steering_assignment_and_children(store: &mut dyn BeadStore) {
+    let epic = add(store, BeadKind::Epic, "Epic with an open child");
+    let held = child(store, BeadKind::Task, "On hold", &epic);
+    let assigned = child(store, BeadKind::Task, "Assigned", &epic);
+    let plain = child(store, BeadKind::Task, "No go yet", &epic);
+    store
+        .add_label(&Actor::Slayer, &held, "steer:hold", t(1))
+        .unwrap();
+    store
+        .assign(&agent("uac@vega"), &assigned, &seat(SENTINEL), t(1))
+        .unwrap();
+
+    assert_eq!(ready(store), [epic, held, assigned, plain]);
+}
+
+// unknown ids
+
+fn every_verb_refuses_an_unknown_id(store: &mut dyn BeadStore) {
+    task(store, "A bead, so the store is not empty");
+    let before = cursor(store);
+    let slayer = Actor::Slayer;
+    let id = unknown();
+    let sentinel = seat(SENTINEL);
+    let number = ClaimNumber(1);
+
+    let refused = [
+        ("show", store.show(&id).map(drop)),
+        (
+            "update",
+            store.update(&slayer, &id, BeadUpdate::new().title("New"), t(1)),
+        ),
+        ("comment", store.comment(&slayer, &id, None, "Hello?", t(1))),
+        ("add_label", store.add_label(&slayer, &id, "risky", t(1))),
+        (
+            "remove_label",
+            store.remove_label(&slayer, &id, "risky", t(1)),
+        ),
+        ("assign", store.assign(&slayer, &id, &sentinel, t(1))),
+        (
+            "claim",
+            store.claim(&slayer, &id, &sentinel, LEASE, t(1)).map(drop),
+        ),
+        ("renew", store.renew(&slayer, &id, number, LEASE, t(1))),
+        ("release", store.release(&slayer, &id, number, t(1))),
+        ("close", store.close(&slayer, &id, t(1))),
+        ("reopen", store.reopen(&slayer, &id, t(1))),
+    ];
+    for (verb, result) in refused {
+        assert_eq!(result, Err(not_found(&id)), "{verb}");
+    }
+    assert_eq!(changes_after(store, before), []);
+}
+
 // changes
+
+/// One short life of a bead, every writing verb once, each by another actor.
+fn every_writing_verb_records_its_changes_in_rising_order(store: &mut dyn BeadStore) {
+    let slayer = Actor::Slayer;
+    let daemon = Actor::Daemon;
+    let pm = agent("pm@vega");
+    let uac = agent("uac@vega");
+    let sentinel = agent(SENTINEL);
+
+    let first = store
+        .create(&pm, NewBead::new(BeadKind::Task, "First"), t(1))
+        .unwrap();
+    let id = store
+        .create(&pm, NewBead::new(BeadKind::Task, "Second"), t(2))
+        .unwrap();
+    let update = BeadUpdate::new()
+        .description("Text")
+        .set_metadata("branch", "b");
+    store.update(&pm, &id, update, t(3)).unwrap();
+    store.add_dependency(&pm, &id, &first, t(4)).unwrap();
+    store.add_label(&slayer, &id, "steer:go", t(5)).unwrap();
+    store.assign(&uac, &id, &seat(SENTINEL), t(6)).unwrap();
+    store.remove_dependency(&uac, &id, &first, t(7)).unwrap();
+    let number = store
+        .claim(&sentinel, &id, &seat(SENTINEL), t(600), t(8))
+        .unwrap();
+    store
+        .comment(&sentinel, &id, Some(&seat("uac@vega")), "Started.", t(9))
+        .unwrap();
+    store.renew(&sentinel, &id, number, t(1200), t(10)).unwrap();
+    store.release(&sentinel, &id, number, t(11)).unwrap();
+    store.remove_label(&slayer, &id, "steer:go", t(12)).unwrap();
+    store.close(&daemon, &id, t(13)).unwrap();
+    store.reopen(&slayer, &id, t(14)).unwrap();
+
+    let created = ChangeKind::Created {
+        kind: BeadKind::Task,
+    };
+    let text = field_set(field::DESCRIPTION, Some(""), Some("Text"));
+    let branch = field_set(field::metadata("branch"), None, Some("b"));
+    let waits = ChangeKind::DependencyAdded { on: first.clone() };
+    let waits_no_more = ChangeKind::DependencyRemoved { on: first.clone() };
+    let assigned = ChangeKind::Assigned {
+        seat: seat(SENTINEL),
+    };
+    let claimed = ChangeKind::Claimed {
+        owner: seat(SENTINEL),
+        claim: number,
+        lease_until: t(600),
+    };
+    let to_uac = ChangeKind::CommentAdded {
+        to: Some(seat("uac@vega")),
+    };
+    let renewed = ChangeKind::Renewed {
+        claim: number,
+        lease_until: t(1200),
+    };
+    // Who did what, in which second. The first change is on the first bead,
+    // all others on the second.
+    let expected = [
+        (&pm, 1, created.clone()),
+        (&pm, 2, created),
+        (&pm, 3, text),
+        (&pm, 3, branch),
+        (&pm, 4, waits),
+        (&slayer, 5, label_added("steer:go")),
+        (&uac, 6, assigned),
+        (&uac, 7, waits_no_more),
+        (&sentinel, 8, claimed),
+        (&sentinel, 9, to_uac),
+        (&sentinel, 10, renewed),
+        (&sentinel, 11, ChangeKind::Released),
+        (&slayer, 12, label_removed("steer:go")),
+        (&daemon, 13, ChangeKind::Closed),
+        (&slayer, 14, ChangeKind::Reopened),
+    ];
+    let changes = all_changes(store);
+    assert_eq!(changes.len(), expected.len(), "{changes:#?}");
+    for (n, (change, (actor, second, what))) in changes.iter().zip(&expected).enumerate() {
+        let on = if n == 0 { &first } else { &id };
+        assert_eq!(&change.bead, on, "change {}", change.seq);
+        assert_eq!(&change.actor, *actor, "change {}", change.seq);
+        assert_eq!(change.at, t(*second), "change {}", change.seq);
+        assert_eq!(&change.what, what, "change {}", change.seq);
+    }
+    assert_rising(&changes);
+}
+
+/// Change numbers start above zero and each is greater than the one before.
+fn assert_rising(changes: &[Change]) {
+    assert!(changes[0].seq > ChangeSeq(0), "numbers start above zero");
+    for pair in changes.windows(2) {
+        let (earlier, later) = (pair[0].seq, pair[1].seq);
+        assert!(earlier < later, "{earlier} then {later}");
+    }
+}
 
 fn changes_are_numbered_in_strictly_rising_order(store: &mut dyn BeadStore) {
     assert_eq!(all_changes(store), []);
@@ -1542,15 +1826,7 @@ fn changes_are_numbered_in_strictly_rising_order(store: &mut dyn BeadStore) {
     }
     let changes = all_changes(store);
     assert_eq!(changes.len(), 10);
-    assert!(changes[0].seq > ChangeSeq(0), "numbers start above zero");
-    for pair in changes.windows(2) {
-        assert!(
-            pair[0].seq < pair[1].seq,
-            "{} then {}",
-            pair[0].seq,
-            pair[1].seq
-        );
-    }
+    assert_rising(&changes);
 }
 
 fn changes_since_a_cursor_are_exactly_the_later_ones(store: &mut dyn BeadStore) {

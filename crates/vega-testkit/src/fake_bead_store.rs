@@ -96,12 +96,6 @@ fn current_owner(bead: &mut Bead, claim: ClaimNumber) -> Result<&mut Owner, Bead
     }
 }
 
-fn not_built<T>() -> Result<T, BeadError> {
-    Err(BeadError::Unavailable {
-        reason: "not built yet".to_owned(),
-    })
-}
-
 impl BeadStore for FakeBeadStore {
     fn create(&mut self, actor: &Actor, new: NewBead, at: Timestamp) -> Result<BeadId, BeadError> {
         if let Some(parent) = &new.parent {
@@ -139,7 +133,17 @@ impl BeadStore for FakeBeadStore {
     }
 
     fn ready(&self) -> Result<Vec<Bead>, BeadError> {
-        not_built()
+        let closed = |id: &BeadId| {
+            let bead = self.beads.iter().find(|bead| &bead.id == id);
+            bead.is_some_and(|bead| bead.state == BeadState::Closed)
+        };
+        // Open means: not closed and without an owner.
+        let ready = |bead: &&Bead| {
+            bead.kind.is_work()
+                && bead.state == BeadState::Open
+                && bead.dependencies.iter().all(closed)
+        };
+        Ok(self.beads.iter().filter(ready).cloned().collect())
     }
 
     fn update(
