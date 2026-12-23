@@ -10,12 +10,11 @@ use vega_core::{
     Actor, ArenaName, Bead, BeadError, BeadId, BeadState, BeadStore, Change, ChangeKind,
     ChangeName, ChangeSeq, EndName, Forge, Gate, InboxKind, Intent, LaunchSpec, Ledger,
     LedgerError, LedgerState, Mux, Reaction, ReactionIntent, SeatAddress, Session, SessionEnd,
-    SessionId, Stall, Stalled, Started, SummonId, Timestamp, Verdict,
+    SessionId, Stall, Stalled, Started, SummonId, Timestamp,
 };
 
 use crate::brief::hold;
 use crate::hold::HOLD_REASON;
-use crate::landing::landing_asked;
 use crate::step::{NoSeat, Pending, Step, Undeliverable, Withdrawn};
 use crate::{Config, ConfigError, RoleConfig};
 
@@ -224,16 +223,10 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
                 // And what waited for it may wait no longer.
                 self.readied(&mut state, change, now)?;
             }
-            // The gate ran again for a head whose landing is asked for
-            // already, because the base had moved: nobody is asked twice.
-            if let ChangeKind::GateVerdict {
-                head,
-                verdict: Verdict::Green,
-                ..
-            } = &change.what
-                && change.actor == Actor::Daemon
-                && landing_asked(&state, &change.bead, head)
-            {
+            // The gate ran again for a head that was green already,
+            // because the base had moved before its landing: the landing
+            // is asked for, and nobody is asked twice.
+            if change.actor == Actor::Daemon && self.green_again(change)? {
                 state.cursor = change.seq;
                 continue;
             }

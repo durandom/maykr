@@ -39,15 +39,6 @@ enum Way {
     Gone,
 }
 
-/// Whether the ledger holds a landing asked for this head of this bead.
-pub(crate) fn landing_asked(state: &LedgerState, bead: &BeadId, head: &CommitId) -> bool {
-    let wanted = Reaction::Land {
-        bead: bead.clone(),
-        head: head.clone(),
-    };
-    state.reactions.iter().any(|held| held.reaction == wanted)
-}
-
 /// The latest verdict of the gate on a bead: the number of its change, its
 /// head, its base and what it says.
 struct Judged {
@@ -163,6 +154,38 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
             })
         });
         Ok(verdicts.next_back())
+    }
+
+    /// Whether a change is a green verdict that only repeats the one before
+    /// it: of all the verdicts and landing results the daemon recorded on
+    /// the bead, the last one before this change is a green verdict for the
+    /// same head. That is the gate run again on a base that moved.
+    pub(crate) fn green_again(&self, change: &Change) -> Result<bool, BeadError> {
+        let ChangeKind::GateVerdict {
+            head,
+            verdict: Verdict::Green,
+            ..
+        } = &change.what
+        else {
+            return Ok(false);
+        };
+        let changes = self.store.changes_since(ChangeSeq(0))?;
+        let before = changes.iter().rev().find(|earlier| {
+            let evidence = matches!(
+                earlier.what,
+                ChangeKind::GateVerdict { .. } | ChangeKind::LandingResult { .. }
+            );
+            earlier.seq < change.seq
+                && earlier.bead == change.bead
+                && earlier.actor == Actor::Daemon
+                && evidence
+        });
+        Ok(before.is_some_and(|earlier| {
+            matches!(
+                &earlier.what,
+                ChangeKind::GateVerdict { head: same, verdict: Verdict::Green, .. } if same == head
+            )
+        }))
     }
 
     /// Takes a reaction from the ledger: nothing is left to do about it.

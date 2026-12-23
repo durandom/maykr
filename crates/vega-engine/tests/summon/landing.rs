@@ -269,6 +269,74 @@ fn a_base_that_moved_makes_the_gate_run_again_before_the_landing() {
 }
 
 #[test]
+fn a_second_green_verdict_that_is_read_after_the_landing_wakes_nobody_to_ask_again() {
+    for conflict in [false, true] {
+        let w = world();
+        let head = commit('1');
+        w.judged(&w.one, "s-1", &head);
+        w.engine().pump(t(6)).unwrap();
+        w.forge.advance();
+        if conflict {
+            w.forge.conflict(&head);
+        }
+        w.engine()
+            .request_landing(&agent(&uac()), &w.one, t(7))
+            .unwrap();
+        w.gate.finish_all();
+        // Two ticks before the next pump: the second verdict is recorded
+        // and the landing is made before the verdict is read.
+        w.engine().tick(t(8)).unwrap();
+        w.engine().tick(t(9)).unwrap();
+        assert_eq!(in_hand(&w), [], "conflict: {conflict}");
+
+        let pumped = w.engine().pump(t(10)).unwrap();
+
+        let rules: Vec<&str> = pumped
+            .summons
+            .iter()
+            .map(|(id, _)| id.rule().as_str())
+            .collect();
+        let wanted = if conflict { "r8-conflict" } else { "r9" };
+        assert_eq!(rules, [wanted]);
+        w.engine().tick(t(11)).unwrap();
+        assert_eq!(w.facts(&w.one).len(), 4, "report, two verdicts, one result");
+    }
+}
+
+#[test]
+fn a_green_verdict_after_a_landing_result_is_news_again() {
+    let w = world();
+    let head = commit('1');
+    w.judged(&w.one, "s-1", &head);
+    w.engine().pump(t(6)).unwrap();
+    w.forge.conflict(&head);
+    w.engine()
+        .request_landing(&agent(&uac()), &w.one, t(7))
+        .unwrap();
+    let woken = summon(w.last_change(), "r8-conflict", &sentinel(&w.one));
+    let mut engine = w.engine();
+    engine.pump(t(8)).unwrap();
+    engine.brief(&woken, &parsed("s-9"), t(9)).unwrap();
+
+    // The owner reports the same head again, and the forge takes it now.
+    w.forge.accept(&head);
+    let report = vega_core::Report::Done {
+        head: Some(head.clone()),
+    };
+    engine.report(&parsed("s-9"), report, t(10)).unwrap();
+    w.exit(&sentinel(&w.one));
+    engine.pump(t(11)).unwrap();
+    engine.tick(t(12)).unwrap();
+
+    // Green for the same head as before, but a landing result lies
+    // between: the coordinating role is asked again.
+    let wake = summon(w.last_change(), "landing", &uac());
+    let pumped = engine.pump(t(13)).unwrap();
+    assert_eq!(pumped.summons.len(), 1);
+    assert_eq!(pumped.summons[0].0, wake);
+}
+
+#[test]
 fn a_gate_that_turns_red_on_the_new_base_lands_nothing() {
     let w = world();
     let head = commit('1');

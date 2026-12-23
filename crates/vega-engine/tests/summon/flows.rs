@@ -1,5 +1,6 @@
 //! The crash harness over whole flows: a question that goes to the Slayer
-//! and back (report, post, ask, answer, ack), and a hold on work that runs.
+//! and back (report, post, ask, answer, ack), a hold on work that runs, and
+//! a head that is reported, gated, landed and closed.
 //! The daemon dies after each single side effect of a flow, and is built
 //! anew over the same work store, mux and ledger. Whatever the point: no
 //! wake is lost, no session exists twice, no bead has two owners.
@@ -13,13 +14,16 @@
 
 use vega_core::steering::Action;
 use vega_core::{
-    Actor, BeadFilter, BeadId, BeadKind, BeadState, BeadStore, ChangeKind, ChangeSeq, ClaimNumber,
-    Report, SeatAddress, SessionEnd, Timestamp, WaitingOn,
+    Actor, BeadError, BeadFilter, BeadId, BeadKind, BeadState, BeadStore, ChangeKind, ChangeSeq,
+    ClaimNumber, CommitId, Report, SeatAddress, SessionEnd, Timestamp, Verdict, WaitingOn,
 };
 use vega_engine::{EngineError, HOLD_TEXT, NoWork};
 use vega_testkit::Crash;
 
-use super::{DEADLINE, HOLD_DEADLINE, TestEngine, World, sentinel, t, triton, uac, world};
+use super::{
+    DEADLINE, HOLD_DEADLINE, TestEngine, World, commit, landed, sentinel, t, triton, uac, verdict,
+    world,
+};
 
 /// One step of a flow: true when it is done, false when it is not due yet.
 type Act = dyn Fn(&World, &mut TestEngine, Timestamp) -> bool;
@@ -107,6 +111,11 @@ fn sound(w: &World, what: &str) {
     }
     for (bead, owner, claim) in claims {
         assert_eq!((owner, claim), (&sentinel(&bead), ClaimNumber(1)), "{what}");
+        // A closed bead is never left owned.
+        if w.is_closed(&bead) {
+            assert_eq!(w.owner(&bead), None, "{what}: closed and owned");
+            continue;
+        }
         let now = w
             .owner(&bead)
             .unwrap_or_else(|| panic!("{what}: the owner is gone"));
@@ -116,6 +125,13 @@ fn sound(w: &World, what: &str) {
             "{what}"
         );
     }
+    // Nothing lands twice, and nothing is gated twice on the same base.
+    let landings = w.forge.landings();
+    assert!(landings.len() <= 1, "{what}: {landings:?}");
+    let mut runs = w.gate.started();
+    let started = runs.len();
+    runs.dedup();
+    assert_eq!(runs.len(), started, "{what}: a gate run started twice");
 }
 
 /// Runs a flow, killing the daemon after the side effects counted in
@@ -612,4 +628,185 @@ fn a_crash_after_any_side_effect_of_the_hold_flow_loses_no_wake_and_doubles_noth
             }
         }
     }
+}
+
+// A head is reported done, gated, landed and its bead closed (scenario 1,
+// steps 8 to 10).
+
+fn head() -> CommitId {
+    commit('1')
+}
+
+/// The Slayer has assigned the first task to its Sentinel seat. The
+/// Project has a tracker bead.
+fn landing_world() -> World {
+    let w = world();
+    w.tracker();
+    w.catch_up();
+    w.assign(&w.one);
+    w
+}
+
+/// Whether the session of a seat has a brief of this rule to work on.
+fn woken_by(
+    w: &World,
+    engine: &mut TestEngine,
+    seat: &SeatAddress,
+    rule: &str,
+    now: Timestamp,
+) -> bool {
+    let briefs = w.fetch(engine, seat, now);
+    briefs
+        .iter()
+        .any(|brief| brief.summon.rule().as_str() == rule)
+}
+
+/// The session of the coordinating role that was started for a summon of
+/// this rule reports done and ends. Tried again after a crash, that session
+/// may be gone and the next one of the seat running: that one is left
+/// alone.
+fn coordinator_ends(w: &World, engine: &mut TestEngine, rule: &str, now: Timestamp) {
+    let started_for = w.session_of(&uac()).map(|(carrier, _)| carrier);
+    if started_for.is_some_and(|carrier| carrier.rule().as_str() == rule) {
+        report_and_exit(w, engine, &uac(), Report::Done { head: None }, now);
+    }
+}
+
+fn landing_flow() -> Vec<Step> {
+    vec![
+        step("the Sentinel fetches its brief", |w, engine, now| {
+            !w.fetch(engine, &sentinel(&w.one), now).is_empty()
+        }),
+        step(
+            "the Sentinel reports done with a head, and ends",
+            |w, engine, now| {
+                let done = Report::Done { head: Some(head()) };
+                report_and_exit(w, engine, &sentinel(&w.one), done, now);
+                true
+            },
+        ),
+        step("the gate comes to its verdict", |w, _, _| {
+            w.gate.finish_all();
+            let on_bead = |what: &ChangeKind| matches!(what, ChangeKind::GateVerdict { .. });
+            w.facts(&w.one).iter().any(on_bead)
+        }),
+        step(
+            "the coordinating role is woken for the green verdict",
+            |w, engine, now| woken_by(w, engine, &uac(), "landing", now),
+        ),
+        step(
+            "the coordinating role asks for the landing",
+            |w, engine, now| {
+                // Asked again after a crash, the bead may have landed and
+                // be closed: then there is nothing left to ask for.
+                let closed = BeadError::Closed { id: w.one.clone() };
+                match engine.request_landing(&agent(&uac()), &w.one, now) {
+                    Ok(_) => {}
+                    Err(EngineError::Store(error)) if error == closed => {}
+                    Err(error) => panic!("the landing was refused: {error}"),
+                }
+                true
+            },
+        ),
+        step(
+            "the coordinating role reports done, and ends",
+            |w, engine, now| {
+                coordinator_ends(w, engine, "landing", now);
+                true
+            },
+        ),
+        step("the bead has landed and is closed", |w, _, _| {
+            w.is_closed(&w.one)
+        }),
+        step(
+            "the coordinating role is woken for the landing",
+            |w, engine, now| woken_by(w, engine, &uac(), "r9", now),
+        ),
+        step(
+            "the coordinating role reports done again, and ends",
+            |w, engine, now| {
+                coordinator_ends(w, engine, "r9", now);
+                true
+            },
+        ),
+    ]
+}
+
+/// The head landed once, its verdict and its landing are on the bead once,
+/// and the bead is closed and owned by nobody. The Mission above it stays
+/// open: its other task is.
+fn landed_once(ran: &Ran, what: &str) {
+    let w = &ran.w;
+    quiet_afterwards(ran, what);
+    let landings = w.forge.landings();
+    assert_eq!(landings.len(), 1, "{what}");
+    let (bead, landed_head, on_main) = landings[0].clone();
+    assert_eq!((bead, landed_head), (w.one.clone(), head()), "{what}");
+    assert_eq!(w.forge.tip(), on_main, "{what}");
+    // No verdict is lost and none is there twice.
+    let done = Report::Done { head: Some(head()) };
+    let base = w.gate.started()[0].base.clone();
+    assert_eq!(
+        w.facts(&w.one),
+        [
+            reported(&sentinel(&w.one), done),
+            verdict(&head(), &base, Verdict::Green),
+            landed(&on_main)
+        ],
+        "{what}"
+    );
+    assert_eq!(w.gate.started().len(), 1, "{what}");
+    assert!(w.is_closed(&w.one), "{what}");
+    assert_eq!(w.owner(&w.one), None, "{what}");
+    assert!(!w.is_closed(&w.mission), "{what}");
+    // One session of the Sentinel did the work.
+    let started = w.mux.started();
+    let sentinels = started.iter().filter(|(arena, _)| *arena == triton());
+    assert_eq!(sentinels.count(), 1, "{what}");
+    let state = w.ledger.state();
+    assert_eq!(state.reactions, [], "{what}");
+    assert_eq!(state.closing, [], "{what}");
+    assert!(state.intents.is_empty(), "{what}: {:?}", state.intents);
+}
+
+#[test]
+fn without_a_crash_the_landing_flow_runs_through() {
+    for pace in PACES {
+        let ran = run(landing_world(), &landing_flow(), pace, &[]);
+        assert_eq!(ran.crashes, 0);
+        // If this number falls, the loop below got shorter.
+        assert!(ran.effects >= 30, "{} side effects", ran.effects);
+        landed_once(&ran, "no crash");
+        // The Sentinel, and the coordinating role twice.
+        assert_eq!(ran.w.mux.started().len(), 3);
+    }
+}
+
+#[test]
+fn a_crash_after_any_side_effect_of_the_landing_flow_lands_once_and_loses_no_verdict() {
+    for pace in PACES {
+        let points = run(landing_world(), &landing_flow(), pace, &[]).effects;
+        for point in 1..=points {
+            let ran = run(landing_world(), &landing_flow(), pace, &[point]);
+            let what = format!("pace {pace}, crash after side effect {point}");
+            assert_eq!(ran.crashes, 1, "{what}");
+            landed_once(&ran, &what);
+        }
+    }
+}
+
+#[test]
+fn two_crashes_in_the_landing_flow_change_nothing_about_it() {
+    let pace = PACES[0];
+    let points = run(landing_world(), &landing_flow(), pace, &[]).effects;
+    let mut both = 0;
+    for first in 1..=points {
+        for second in 1..=3 {
+            let ran = run(landing_world(), &landing_flow(), pace, &[first, second]);
+            let what = format!("crashes after {first} and then {second}");
+            both += usize::from(ran.crashes == 2);
+            landed_once(&ran, &what);
+        }
+    }
+    assert!(both >= 80, "only {both} runs died twice");
 }
