@@ -13,6 +13,7 @@ use vega_core::{
 };
 
 use crate::brief::hold;
+use crate::hold::HOLD_REASON;
 use crate::step::{NoSeat, Pending, Step, Undeliverable};
 use crate::{Config, ConfigError, RoleConfig};
 
@@ -146,7 +147,8 @@ impl<S: BeadStore, M: Mux, L: Ledger> Engine<S, M, L> {
     /// anything started. When that save fails, nothing was started and the
     /// next pump reads the same changes and computes the same ids. After
     /// the summons the other reactions are carried out: a notice goes into
-    /// the Inbox. What is left over, the tick takes up.
+    /// the Inbox, a session on a held bead is told to checkpoint and stop.
+    /// What is left over, the tick takes up.
     pub fn pump(&mut self, now: Timestamp) -> Result<Pumped, EngineError> {
         let mut state = self.ledger.load()?;
         let changes = self.store.changes_since(state.cursor)?;
@@ -191,6 +193,7 @@ impl<S: BeadStore, M: Mux, L: Ledger> Engine<S, M, L> {
             }
             if !self.hop(&mut state, change, now, &mut pumped) {
                 self.react(&mut state, change, &bead, now, &mut pumped, &mut new)?;
+                self.spread(&mut state, change, now, &mut pumped, &mut new)?;
             }
             state.cursor = change.seq;
         }
@@ -220,7 +223,7 @@ impl<S: BeadStore, M: Mux, L: Ledger> Engine<S, M, L> {
     /// Matches one change against the rules, for one bead, and puts what
     /// comes out into the state: a summon as an intent under its id, every
     /// other reaction as a reaction intent. Nothing is carried out here.
-    fn react(
+    pub(crate) fn react(
         &mut self,
         state: &mut LedgerState,
         change: &Change,
@@ -291,7 +294,7 @@ impl<S: BeadStore, M: Mux, L: Ledger> Engine<S, M, L> {
             }
         };
         for reaction in &explanation.core {
-            give(reaction, "The Slayer applied a hold.".to_owned());
+            give(reaction, HOLD_REASON.to_owned());
         }
         for outcome in &explanation.rules {
             let id = &outcome.rule;

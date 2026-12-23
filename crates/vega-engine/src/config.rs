@@ -28,7 +28,14 @@ pub struct Config {
     /// bead and still wake their addressee. The next one is stored and
     /// wakes nobody.
     pub max_hops: u32,
+    /// How long a session that was told of a hold has to checkpoint and
+    /// end by itself. A session that still runs then is stopped.
+    pub hold_deadline: Duration,
 }
+
+/// The time a session gets to stop on a hold unless a Project configures
+/// another.
+pub const DEFAULT_HOLD_DEADLINE: Duration = Duration::from_secs(120);
 
 /// The hop bound a Project has unless it configures another.
 pub const DEFAULT_MAX_HOPS: u32 = 8;

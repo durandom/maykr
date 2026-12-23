@@ -8,6 +8,7 @@ use vega_core::{
     Ledger, LedgerError, LedgerState, Mux, NewBead, Reaction, SeatAddress, Timestamp,
 };
 
+use crate::hold::Stop;
 use crate::{Engine, EngineError};
 
 /// The label of a bead that has something for the Slayer.
@@ -271,8 +272,10 @@ impl<S: BeadStore, M: Mux, L: Ledger> Engine<S, M, L> {
     }
 
     /// Carries out the reactions the ledger holds that the engine can carry
-    /// out: a notice is put into the Inbox and taken from the ledger. What
-    /// it cannot carry out yet stays where it is.
+    /// out. A notice is put into the Inbox and taken from the ledger. A
+    /// stop is carried out in two steps, the second at its deadline. What
+    /// the engine cannot carry out yet, the gate and the landing, stays
+    /// where it is.
     pub(crate) fn work_off(
         &mut self,
         state: &mut LedgerState,
@@ -280,22 +283,30 @@ impl<S: BeadStore, M: Mux, L: Ledger> Engine<S, M, L> {
     ) -> Result<(), LedgerError> {
         let mut at = 0;
         while let Some(intent) = state.reactions.get(at).cloned() {
-            let done = match &intent.reaction {
+            let stop = match &intent.reaction {
                 Reaction::NotifySlayer { bead, kind } => {
                     match self.put_note(bead, *kind, &intent.reason, now) {
                         // A bead that is gone takes no notice.
-                        Ok(()) | Err(BeadError::NotFound { .. }) => true,
-                        Err(_) => false,
+                        Ok(()) | Err(BeadError::NotFound { .. }) => Stop::Done,
+                        Err(_) => Stop::Wait,
                     }
                 }
-                _ => false,
+                Reaction::StopSession { bead } => self.stop(&intent, bead, now),
+                _ => Stop::Wait,
             };
-            if done {
-                state.reactions.remove(at);
-                self.ledger.save(state)?;
-            } else {
-                at += 1;
+            match stop {
+                Stop::Done => {
+                    state.reactions.remove(at);
+                    self.ledger.save(state)?;
+                    continue;
+                }
+                Stop::Told { until } => {
+                    state.reactions[at].deadline = Some(until);
+                    self.ledger.save(state)?;
+                }
+                Stop::Wait => {}
             }
+            at += 1;
         }
         Ok(())
     }

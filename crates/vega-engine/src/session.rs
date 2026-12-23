@@ -354,7 +354,12 @@ impl<S: BeadStore, M: Mux, L: Ledger> Engine<S, M, L> {
             }
             let waiting = bead.metadata.contains_key(WAITING_ON);
             let known = state.expired.get(&bead.id) == Some(&owner.lease_until);
-            if owner.lease_until < now && !waiting && !known {
+            // Held work keeps its owner for as long as the hold lasts. When
+            // the store cannot say, nothing is recorded.
+            let steering = self.store.steering();
+            let held = steering.effective(&self.store, &bead.id);
+            let held = held.map_or(true, |effective| effective.hold_in_effect());
+            if owner.lease_until < now && !waiting && !known && !held {
                 state.expired.insert(bead.id.clone(), owner.lease_until);
                 state.facts.push(FactIntent {
                     bead: bead.id.clone(),

@@ -5,6 +5,7 @@
 mod brief;
 mod config;
 mod crash;
+mod hold;
 mod hops;
 mod inbox;
 mod lease;
@@ -71,6 +72,10 @@ fn summon(seq: ChangeSeq, rule: &str, seat: &SeatAddress) -> SummonId {
 /// The receipt deadline of the test configuration, in seconds.
 const DEADLINE: u64 = 60;
 
+/// How long a session has to stop on a hold in the test configuration, in
+/// seconds.
+const HOLD_DEADLINE: u64 = 120;
+
 /// The lease of the test configuration, in seconds. The daemon renews it
 /// when less than half is left.
 const LEASE: u64 = 3600;
@@ -95,6 +100,7 @@ fn config() -> Config {
         lease: Duration::from_secs(LEASE),
         max_starts: 3,
         max_hops: DEFAULT_MAX_HOPS,
+        hold_deadline: Duration::from_secs(HOLD_DEADLINE),
     }
 }
 

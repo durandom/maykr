@@ -87,6 +87,10 @@ pub struct ReactionIntent {
     /// It is the text of a notice.
     pub reason: String,
     pub intended_at: Timestamp,
+    /// Until when the daemon waits before it goes on with the reaction by
+    /// force: set when a session was told to stop, and at that time the
+    /// session is stopped. Unset as long as nothing was done.
+    pub deadline: Option<Timestamp>,
 }
 
 impl ReactionIntent {
@@ -102,6 +106,7 @@ impl ReactionIntent {
             reaction,
             reason: reason.into(),
             intended_at: at,
+            deadline: None,
         }
     }
 }

@@ -123,6 +123,9 @@ fn some_state() -> LedgerState {
         at: t(5),
         after: ChangeSeq(42),
     });
+    if let Some(told) = state.reactions.first_mut() {
+        told.deadline = Some(t(700));
+    }
     state.expired.insert(bead("vega-1"), t(600));
     let seat: vega_core::SeatAddress = "uac@vega".parse().expect("a seat address");
     let handled = state.handled.entry(seat.clone()).or_default();

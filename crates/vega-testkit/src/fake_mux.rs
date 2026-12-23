@@ -25,6 +25,8 @@ struct Inner {
     unreachable: BTreeSet<ArenaName>,
     /// Every start that started a session, in order.
     started: Vec<(ArenaName, SummonId)>,
+    /// Every stop that stopped a running session, in order.
+    stopped: Vec<(ArenaName, SummonId)>,
 }
 
 #[derive(Debug)]
@@ -100,6 +102,12 @@ impl FakeMux {
     /// session running is not among them.
     pub fn started(&self) -> Vec<(ArenaName, SummonId)> {
         self.inner.borrow().started.clone()
+    }
+
+    /// Every stop that stopped a running session, in order. A session that
+    /// ended by itself is not among them.
+    pub fn stopped(&self) -> Vec<(ArenaName, SummonId)> {
+        self.inner.borrow().stopped.clone()
     }
 
     /// The sessions that run, in every Arena, reachable or not: what is
@@ -190,6 +198,7 @@ impl Mux for FakeMux {
                 Some(session) if session.running => session.running = false,
                 _ => return Ok(()),
             }
+            inner.stopped.push(key(arena, id));
         }
         self.crash.effect();
         Ok(())
