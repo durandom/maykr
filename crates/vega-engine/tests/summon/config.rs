@@ -3,7 +3,7 @@
 use vega_core::rule::{RuleSet, SeatScope};
 use vega_core::steering::{Guarded, Steering};
 use vega_engine::{ConfigError, Engine};
-use vega_testkit::{FakeLedger, FakeMux, SharedBeadStore};
+use vega_testkit::{FakeForge, FakeGate, FakeLedger, FakeMux, SharedBeadStore};
 
 use super::{config, parsed};
 
@@ -25,6 +25,7 @@ fn a_role_with_one_seat_for_the_project_cannot_claim_its_bead() {
         store,
         FakeMux::new(),
         FakeLedger::new(),
+        (FakeGate::new(), FakeForge::new()),
         RuleSet::default_set(),
         config,
     );

@@ -1748,11 +1748,13 @@ fn every_fact_is_recorded_as_the_change_of_its_kind(store: &mut dyn BeadStore) {
                 head: head(),
                 base: base(),
                 verdict: Verdict::Red,
+                evidence: Some("gate/vega-12/1.log".to_owned()),
             },
             ChangeKind::GateVerdict {
                 head: head(),
                 base: base(),
                 verdict: Verdict::Red,
+                evidence: Some("gate/vega-12/1.log".to_owned()),
             },
         ),
         (
@@ -1761,6 +1763,7 @@ fn every_fact_is_recorded_as_the_change_of_its_kind(store: &mut dyn BeadStore) {
         ),
         (Fact::LeaseExpired, ChangeKind::LeaseExpired),
         (Fact::TimerFired, ChangeKind::TimerFired),
+        (Fact::BecameReady, ChangeKind::BecameReady),
     ];
     for (fact, change) in facts {
         let before = cursor(store);

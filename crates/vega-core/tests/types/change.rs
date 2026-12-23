@@ -86,11 +86,13 @@ fn every_change_kind() -> Vec<ChangeKind> {
             head: parsed(HEAD),
             base: parsed(BASE),
             verdict: Verdict::Green,
+            evidence: None,
         },
         ChangeKind::GateVerdict {
             head: parsed(HEAD),
             base: parsed(BASE),
             verdict: Verdict::Red,
+            evidence: Some("gate/vega-12/1.log".to_owned()),
         },
         ChangeKind::LandingResult {
             result: LandingResult::Landed {
@@ -105,6 +107,7 @@ fn every_change_kind() -> Vec<ChangeKind> {
         },
         ChangeKind::LeaseExpired,
         ChangeKind::TimerFired,
+        ChangeKind::BecameReady,
     ]
 }
 
@@ -156,6 +159,7 @@ fn the_json_form_of_a_change_is_fixed() {
             head: parsed(HEAD),
             base: parsed(BASE),
             verdict: Verdict::Red,
+            evidence: Some("gate/vega-12/1.log".to_owned()),
         },
     );
     assert_eq!(
@@ -163,7 +167,8 @@ fn the_json_form_of_a_change_is_fixed() {
         format!(
             concat!(
                 r#"{{"seq":8,"bead":"vega-12","actor":{{"type":"vegad"}},"at":1798000000000,"#,
-                r#""what":{{"type":"gate_verdict","head":"{}","base":"{}","verdict":"red"}}}}"#
+                r#""what":{{"type":"gate_verdict","head":"{}","base":"{}","verdict":"red","#,
+                r#""evidence":"gate/vega-12/1.log"}}}}"#
             ),
             HEAD, BASE
         )
@@ -213,6 +218,7 @@ fn the_json_names_of_the_change_kinds_are_fixed() {
             "landing_result",
             "lease_expired",
             "timer_fired",
+            "became_ready",
         ]
     );
 }

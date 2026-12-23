@@ -6,8 +6,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use thiserror::Error;
 use vega_core::{
     Actor, BeadError, BeadFilter, BeadId, BeadKind, BeadState, BeadStore, BeadUpdate, ChangeKind,
-    Fact, FactIntent, Ledger, LedgerError, LedgerState, Mux, Report, SeatAddress, SessionEnd,
-    SessionId, Timestamp, WaitingOn,
+    Fact, FactIntent, Forge, Gate, Ledger, LedgerError, LedgerState, Mux, Report, SeatAddress,
+    SessionEnd, SessionId, Timestamp, WaitingOn,
 };
 
 use crate::brief::hold;
@@ -77,7 +77,7 @@ fn seat_of(state: &LedgerState, session: &SessionId) -> Option<SeatAddress> {
     received.next().map(|(id, _)| id.seat().clone())
 }
 
-impl<S: BeadStore, M: Mux, L: Ledger> Engine<S, M, L> {
+impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
     /// Takes the report a session ends its work with.
     ///
     /// The report is recorded as a fact on the bead of the seat, so the
@@ -86,6 +86,11 @@ impl<S: BeadStore, M: Mux, L: Ledger> Engine<S, M, L> {
     /// until the bead is closed or handed to another seat. A seat that
     /// reports waiting has what it waits on written to its bead, as the
     /// seat; that suspends its lease.
+    ///
+    /// "Done" without a head has nothing to land. The daemon closes on it:
+    /// the bead of the owner that reports, or, when the coordinating role
+    /// reports, the unowned work its summons were about whose beads below
+    /// are all closed. See `finished`.
     ///
     /// A session the ledger knows no receipt of has nothing to report; that
     /// is also the answer to a report made twice.
@@ -112,12 +117,23 @@ impl<S: BeadStore, M: Mux, L: Ledger> Engine<S, M, L> {
             let update = BeadUpdate::new().set_metadata(WAITING_ON, waiting_on(on));
             self.store.update(&actor, bead, update, now)?;
         }
+        // Done, and nothing to land: what the report finishes is closed.
+        if report == (Report::Done { head: None }) {
+            for bead in self.finished(&state, &seat, session)? {
+                if !state.closing.contains(&bead) {
+                    state.closing.push(bead);
+                }
+            }
+        }
         let end = SessionEnd::Reported { report };
         self.end_session(&mut state, &seat, None, end, home.clone(), now);
         self.ledger.save(&state)?;
         // The report is taken. Should the fact not get onto the bead now,
-        // it is in the ledger and the next tick records it.
-        let _ = self.settle(&mut state);
+        // or a bead not get closed, it is in the ledger and the next tick
+        // sees to it.
+        if self.settle(&mut state).is_ok() {
+            let _ = self.close_out(&mut state, now);
+        }
         Ok(Reported {
             seat,
             recorded_on: home,

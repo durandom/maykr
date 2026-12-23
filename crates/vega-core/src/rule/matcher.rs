@@ -106,6 +106,10 @@ pub enum WhyNot {
     /// The rule wants an owner, or wakes the owner, and the bead has none.
     NotOwned,
     Owned,
+    /// The rule wants an assigned bead, or wakes the seat a bead is
+    /// assigned to, and the bead is assigned to none.
+    NotAssigned,
+    Assigned,
     NoGo,
     /// The rule requires "no hold", or the core refused: hold always wins.
     Hold,
@@ -136,6 +140,8 @@ impl fmt::Display for WhyNot {
             Self::LabelPresent { label } => write!(f, "the bead carries the label {label}"),
             Self::NotOwned => f.write_str("the bead has no owner"),
             Self::Owned => f.write_str("the bead has an owner"),
+            Self::NotAssigned => f.write_str("the bead is assigned to no seat"),
+            Self::Assigned => f.write_str("the bead is assigned to a seat"),
             Self::NoGo => f.write_str("go is not in effect"),
             Self::Hold => f.write_str("a hold is in effect"),
             Self::NotReady => f.write_str("the bead is not ready"),
@@ -315,6 +321,7 @@ impl RuleSet {
                 ChangeKind::SessionEnded { seat, .. } => Ok(seat.clone()),
                 _ => Err(WhyNot::NoAddressee),
             },
+            Target::Assigned => bead.assigned.clone().ok_or(WhyNot::NotAssigned),
         }
     }
 }
@@ -372,6 +379,11 @@ fn applies(
     match pattern.owned {
         Some(true) if !is_owned => return Err(WhyNot::NotOwned),
         Some(false) if is_owned => return Err(WhyNot::Owned),
+        _ => {}
+    }
+    match pattern.assigned {
+        Some(true) if bead.assigned.is_none() => return Err(WhyNot::NotAssigned),
+        Some(false) if bead.assigned.is_some() => return Err(WhyNot::Assigned),
         _ => {}
     }
 

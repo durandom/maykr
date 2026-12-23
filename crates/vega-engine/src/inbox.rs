@@ -4,11 +4,12 @@
 
 use vega_core::steering::ANSWER;
 use vega_core::{
-    Actor, BeadError, BeadFilter, BeadId, BeadKind, BeadState, BeadStore, BeadUpdate, InboxKind,
-    Ledger, LedgerError, LedgerState, Mux, NewBead, Reaction, SeatAddress, Timestamp,
+    Actor, BeadError, BeadFilter, BeadId, BeadKind, BeadState, BeadStore, BeadUpdate, Forge, Gate,
+    InboxKind, Ledger, LedgerError, LedgerState, Mux, NewBead, Reaction, SeatAddress, Timestamp,
 };
 
 use crate::hold::Stop;
+use crate::landing::Next;
 use crate::{Engine, EngineError};
 
 pub use vega_core::protocol::{INBOX, INBOX_ENTRY, REPLY_TO};
@@ -59,7 +60,7 @@ fn note(key: &str, value: &str) -> Option<(u32, InboxKind, String)> {
     Some((number, kind.parse().ok()?, text.to_owned()))
 }
 
-impl<S: BeadStore, M: Mux, L: Ledger> Engine<S, M, L> {
+impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
     /// Asks the Slayer for a decision: a decision bead below the bead it
     /// concerns, with the options, the recommendation and the seat to wake
     /// on the answer, marked for the Inbox. All of it is written as the
@@ -282,7 +283,19 @@ impl<S: BeadStore, M: Mux, L: Ledger> Engine<S, M, L> {
                     }
                 }
                 Reaction::StopSession { bead } => self.stop(&intent, bead, now),
-                _ => Stop::Wait,
+                Reaction::RunGate { bead, head } => {
+                    match self.gate_step(state, at, bead, head, now)? {
+                        Next::Again => continue,
+                        Next::On => Stop::Wait,
+                    }
+                }
+                Reaction::Land { bead, head } => {
+                    match self.land_step(state, at, bead, head, now)? {
+                        Next::Again => continue,
+                        Next::On => Stop::Wait,
+                    }
+                }
+                Reaction::Summon { .. } => Stop::Wait,
             };
             match stop {
                 Stop::Done => {

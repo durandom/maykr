@@ -559,6 +559,24 @@ fn the_seat_of_a_session_is_a_target_only_for_a_session_that_ended() {
 }
 
 #[test]
+fn the_seat_a_bead_is_assigned_to_is_a_target_and_part_of_the_bead_pattern() {
+    let text = summon_with(
+        &["on", "by", "target", "bead"],
+        &[
+            r#"on = { change = "became_ready" }"#,
+            r#"by = ["system"]"#,
+            r#"target = { to = "assigned" }"#,
+            r#"bead = { assigned = true }"#,
+        ],
+    );
+    let set = rule_set(&text);
+    let rule = &set.rules()[0];
+    assert_eq!(rule.on.change, ChangeName::BecameReady);
+    assert_eq!(rule.target, Some(Target::Assigned));
+    assert_eq!(rule.bead.assigned, Some(true));
+}
+
+#[test]
 fn the_addressee_is_a_target_only_for_a_change_that_names_one() {
     for line in [
         r#"on = { change = "label_added", label = "steer:go" }"#,

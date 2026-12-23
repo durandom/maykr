@@ -120,6 +120,7 @@ fn verdict(verdict: Verdict) -> ChangeKind {
         head: parsed(HEAD),
         base: parsed(BASE),
         verdict,
+        evidence: None,
     }
 }
 
@@ -273,6 +274,7 @@ fn every_kind_of_change() -> Vec<ChangeKind> {
         landing(LandingResult::Refused),
         ChangeKind::LeaseExpired,
         ChangeKind::TimerFired,
+        ChangeKind::BecameReady,
     ]
 }
 

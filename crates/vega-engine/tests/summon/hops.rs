@@ -1,7 +1,9 @@
 //! The hop bound: a chain of addressed comments between agents on one bead
 //! is cut after `max_hops`. The next post is stored and wakes nobody.
 
-use vega_core::{Actor, BeadStore, CommitId, Fact, InboxKind, Report, SeatAddress, Verdict};
+use vega_core::{
+    Actor, BeadStore, CommitId, Fact, InboxKind, Report, SeatAddress, Verdict, WaitingOn,
+};
 use vega_engine::{DEFAULT_MAX_HOPS, InboxItem, Pending, Step};
 
 use super::{World, parsed, sentinel, summon, t, uac, world};
@@ -25,7 +27,7 @@ struct Thanked {
 
 /// Two seats thank each other on `bead` until nobody is woken any more.
 /// The first post is `a`'s. A seat that is woken acknowledges its mail,
-/// thanks the sender, reports done and ends.
+/// thanks the sender, reports that it waits for the other and ends.
 fn thank_each_other(w: &World, a: &SeatAddress, b: &SeatAddress) -> Thanked {
     let mut engine = w.engine();
     let bead = &w.one;
@@ -64,7 +66,13 @@ fn thank_each_other(w: &World, a: &SeatAddress, b: &SeatAddress) -> Thanked {
                     .post(&agent(me), other, Some(bead), "Thanks!", now)
                     .unwrap();
             }
-            let _ = engine.report(&session, Report::Done { head: None }, now);
+            // The work is not done by a word of thanks: the seat waits.
+            let waits = Report::Waiting {
+                on: WaitingOn::Seat {
+                    seat: other.clone(),
+                },
+            };
+            let _ = engine.report(&session, waits, now);
             w.exit(me);
         }
     }
@@ -214,6 +222,7 @@ fn a_fact_from_evidence_starts_the_count_anew_and_a_session_that_ended_does_not(
         head: commit.clone(),
         base: commit,
         verdict: Verdict::Red,
+        evidence: None,
     };
     engine
         .store_mut()

@@ -72,6 +72,7 @@ fn is_fact(what: &ChangeKind) -> bool {
             | ChangeKind::LandingResult { .. }
             | ChangeKind::LeaseExpired
             | ChangeKind::TimerFired
+            | ChangeKind::BecameReady
     )
 }
 

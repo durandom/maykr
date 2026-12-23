@@ -4,8 +4,8 @@
 
 use vega_core::steering::STEER_HOLD;
 use vega_core::{
-    Actor, Bead, BeadError, BeadFilter, BeadId, BeadStore, Change, ChangeKind, Ledger, LedgerState,
-    Mux, Reaction, ReactionIntent, SummonId, Timestamp,
+    Actor, Bead, BeadError, BeadFilter, BeadId, BeadStore, Change, ChangeKind, Forge, Gate, Ledger,
+    LedgerState, Mux, Reaction, ReactionIntent, SummonId, Timestamp,
 };
 
 use crate::Engine;
@@ -29,7 +29,7 @@ pub(crate) enum Stop {
     Wait,
 }
 
-impl<S: BeadStore, M: Mux, L: Ledger> Engine<S, M, L> {
+impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
     /// Carries a change of a hold by the Slayer to the owned beads below
     /// the bead it was made on. The rule matcher sees one bead at a time.
     ///

@@ -9,7 +9,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use thiserror::Error;
 
 use crate::{
-    BeadId, ChangeSeq, Fact, Reaction, RuleId, SeatAddress, SessionId, SummonId, Timestamp,
+    BeadId, ChangeSeq, CommitId, Fact, Reaction, RuleId, SeatAddress, SessionId, SummonId,
+    Timestamp,
 };
 
 /// Everything the ledger holds. It is read and saved as a whole.
@@ -43,6 +44,10 @@ pub struct LedgerState {
     /// How many addressed comments by agents followed one another on a
     /// bead, with nothing new from the Slayer or from evidence in between.
     pub hops: BTreeMap<BeadId, u32>,
+    /// The beads the daemon is to close, on evidence: one that landed, or
+    /// one that was reported done and has nothing to land. A bead is put
+    /// here in the same save as what it follows from.
+    pub closing: Vec<BeadId>,
 }
 
 impl Default for LedgerState {
@@ -58,6 +63,7 @@ impl Default for LedgerState {
             handled: BTreeMap::new(),
             mail_woken: BTreeMap::new(),
             hops: BTreeMap::new(),
+            closing: Vec::new(),
         }
     }
 }
@@ -91,6 +97,12 @@ pub struct ReactionIntent {
     /// force: set when a session was told to stop, and at that time the
     /// session is stopped. Unset as long as nothing was done.
     pub deadline: Option<Timestamp>,
+    /// The base the reaction is carried out on, once the daemon has asked
+    /// for it: the base a gate run was started on, or the base a landing
+    /// is under way on. It is saved before the run is started or the
+    /// landing is made, so whoever goes on after a crash asks about the
+    /// same run and the same landing.
+    pub base: Option<CommitId>,
 }
 
 impl ReactionIntent {
@@ -107,6 +119,7 @@ impl ReactionIntent {
             reason: reason.into(),
             intended_at: at,
             deadline: None,
+            base: None,
         }
     }
 }

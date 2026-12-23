@@ -4,8 +4,8 @@
 //! comments, and what the seat has handled is marked in the ledger.
 
 use vega_core::{
-    Actor, BeadError, BeadFilter, BeadId, BeadStore, ChangeSeq, InboxKind, Intent, Ledger,
-    LedgerState, Mux, Reaction, ReactionIntent, RuleId, SeatAddress, SummonId, Timestamp,
+    Actor, BeadError, BeadFilter, BeadId, BeadStore, ChangeSeq, Forge, Gate, InboxKind, Intent,
+    Ledger, LedgerState, Mux, Reaction, ReactionIntent, RuleId, SeatAddress, SummonId, Timestamp,
 };
 
 use crate::{Engine, EngineError};
@@ -31,7 +31,7 @@ pub struct Mail {
     pub text: String,
 }
 
-impl<S: BeadStore, M: Mux, L: Ledger> Engine<S, M, L> {
+impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
     /// Sends a post: an addressed comment by the sender on the bead it
     /// concerns, or on the tracker bead when it concerns none. It goes
     /// through the write guard as the sender. Gives the number that names

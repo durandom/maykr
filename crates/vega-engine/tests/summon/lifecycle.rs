@@ -58,9 +58,8 @@ fn a_report_is_recorded_as_a_fact_on_the_bead_and_finishes_the_summon() {
 }
 
 #[test]
-fn done_and_gave_up_release_nothing() {
+fn done_with_a_head_and_gave_up_release_nothing() {
     for report in [
-        done(),
         Report::Done {
             head: Some(parsed(HEAD)),
         },
@@ -645,8 +644,11 @@ fn agent(seat: &SeatAddress) -> Actor {
 fn closing_the_bead_ends_the_ownership() {
     let w = world();
     w.at_work(&w.one, "s-1");
-    w.engine().report(&s1(), done(), t(3)).unwrap();
-    assert!(w.owner(&w.one).is_some(), "done released nothing");
+    let gave_up = Report::GaveUp {
+        reason: "I cannot reproduce it.".to_owned(),
+    };
+    w.engine().report(&s1(), gave_up, t(3)).unwrap();
+    assert!(w.owner(&w.one).is_some(), "the report released nothing");
 
     w.store().close(&Actor::Slayer, &w.one, t(4)).unwrap();
 

@@ -8,22 +8,25 @@ use vega_core::rule::{Outcome, Precondition, RuleOutcome, RuleSet, SeatScope, Wh
 use vega_core::steering::{Guarded, STEER_HOLD};
 use vega_core::{
     Actor, ArenaName, Bead, BeadError, BeadId, BeadState, BeadStore, Change, ChangeKind,
-    ChangeName, ChangeSeq, EndName, InboxKind, Intent, LaunchSpec, Ledger, LedgerError,
-    LedgerState, Mux, Reaction, ReactionIntent, SeatAddress, Session, SessionEnd, SessionId, Stall,
-    Stalled, Started, SummonId, Timestamp,
+    ChangeName, ChangeSeq, EndName, Forge, Gate, InboxKind, Intent, LaunchSpec, Ledger,
+    LedgerError, LedgerState, Mux, Reaction, ReactionIntent, SeatAddress, Session, SessionEnd,
+    SessionId, Stall, Stalled, Started, SummonId, Timestamp, Verdict,
 };
 
 use crate::brief::hold;
 use crate::hold::HOLD_REASON;
+use crate::landing::landing_asked;
 use crate::step::{NoSeat, Pending, Step, Undeliverable, Withdrawn};
 use crate::{Config, ConfigError, RoleConfig};
 
 /// The daemon's core for one Project. See the crate.
 #[derive(Debug)]
-pub struct Engine<S, M, L> {
+pub struct Engine<S, M, L, G, F> {
     pub(crate) store: Guarded<S>,
     pub(crate) mux: M,
     pub(crate) ledger: L,
+    pub(crate) gate: G,
+    pub(crate) forge: F,
     pub(crate) rules: RuleSet,
     pub(crate) config: Config,
 }
@@ -70,6 +73,14 @@ pub enum EngineError {
     NotANote,
     #[error("only the Slayer dismisses; {actor} may not")]
     NotSlayer { actor: Actor },
+    /// A landing is asked for by the seat of the coordinating role or by
+    /// the Slayer, and by nobody else.
+    #[error("only the coordinating role and the Slayer ask for a landing; {actor} may not")]
+    NotCoordinator { actor: Actor },
+    /// The latest verdict of the gate on the bead is not green, or there
+    /// is none: nothing can land.
+    #[error("bead {bead} has no green verdict to land on")]
+    NoGreenVerdict { bead: BeadId },
 }
 
 /// What a pump did.
@@ -104,14 +115,15 @@ pub fn pointer(id: &SummonId) -> String {
     format!("A new summon waits for your seat. Fetch its brief: {id}")
 }
 
-impl<S: BeadStore, M: Mux, L: Ledger> Engine<S, M, L> {
-    /// An engine over a guarded work store, a mux and a ledger. It holds
-    /// nothing else: built anew over the same three, it goes on where the
-    /// last one stopped.
+impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
+    /// An engine over a guarded work store, a mux, a ledger, a gate and a
+    /// forge. It holds nothing else: built anew over the same five, it goes
+    /// on where the last one stopped.
     pub fn new(
         store: Guarded<S>,
         mux: M,
         ledger: L,
+        (gate, forge): (G, F),
         rules: RuleSet,
         config: Config,
     ) -> Result<Self, ConfigError> {
@@ -120,6 +132,8 @@ impl<S: BeadStore, M: Mux, L: Ledger> Engine<S, M, L> {
             store,
             mux,
             ledger,
+            gate,
+            forge,
             rules,
             config,
         })
@@ -207,6 +221,21 @@ impl<S: BeadStore, M: Mux, L: Ledger> Engine<S, M, L> {
             if change.what == ChangeKind::Closed && bead.state == BeadState::Closed {
                 let of_bead = |id: &SummonId| id.seat().bead.as_ref() == Some(&bead.id);
                 state.intents.retain(|id, _| !of_bead(id));
+                // And what waited for it may wait no longer.
+                self.readied(&mut state, change, now)?;
+            }
+            // The gate ran again for a head whose landing is asked for
+            // already, because the base had moved: nobody is asked twice.
+            if let ChangeKind::GateVerdict {
+                head,
+                verdict: Verdict::Green,
+                ..
+            } = &change.what
+                && change.actor == Actor::Daemon
+                && landing_asked(&state, &change.bead, head)
+            {
+                state.cursor = change.seq;
+                continue;
             }
             if !self.hop(&mut state, change, now, &mut pumped) {
                 self.react(&mut state, change, &bead, now, &mut pumped, &mut new)?;
@@ -233,7 +262,7 @@ impl<S: BeadStore, M: Mux, L: Ledger> Engine<S, M, L> {
             }
         }
         // And the other reactions, as far as the engine carries them out.
-        pumped.not_saved = self.work_off(&mut state, now).err();
+        pumped.not_saved = self.carry_on(&mut state, now).err();
         Ok(pumped)
     }
 
@@ -405,6 +434,7 @@ impl<S: BeadStore, M: Mux, L: Ledger> Engine<S, M, L> {
                     | ChangeKind::LandingResult { .. }
                     | ChangeKind::LeaseExpired
                     | ChangeKind::TimerFired
+                    | ChangeKind::BecameReady
             ),
             (Actor::Seat { .. }, _) => false,
         };

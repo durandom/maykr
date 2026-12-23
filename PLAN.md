@@ -507,18 +507,67 @@ No human types into a session in any of them.
       fact is put down in the next. The flow harness now checks at every moment that no fact
       is on a bead twice and at the end that every report is on its bead once; with that it
       catches both.
-      Open: a wake that the matcher drops under a hold is still not kept. Mail survives (the
-      brief after R6 carries it); an assignment of an unowned bead and an answer to a
-      decision below a held bead do not: clearing the hold does not bring them back.
-      Open: a crash fact that is read only after its hold was cleared fires R7 next to R6.
-      One session, two summons.
-      Open: the write guard reserves neither the label `inbox` nor the metadata `inbox.<n>`,
-      `reply-to` and `waiting-on`. An agent can take a bead out of the Inbox, forge a notice
-      or redirect an answer.
+      Decided (6c): a summon a hold stops is kept. The rules are asked a second time as if
+      no hold stood; what they would give is saved, the summon marked as held. When it is
+      carried out after the hold, a summon of a rule that requires go is withdrawn if its
+      bead is closed or go is gone; any other summon is news (mail, an answer, a landing)
+      and is delivered. A rule that itself requires "no hold" keeps nothing. The wake for a
+      hold that was cleared is not kept under another hold.
+      Decided (6c): the write guard reserves the Inbox mark and what the protocol keeps on a
+      bead: only the Slayer removes `inbox`; no agent writes `inbox.<n>`; `reply-to`, once
+      set, is changed by the Slayer only; `waiting-on` is written by the seat that owns the
+      bead, the daemon or the Slayer. The names live in `vega_core::protocol`.
+      Decided (6c): the fact that a session ended names the seat. `r7-seat` starts a seat
+      that owns no bead again when its session ended without a report (the fact is on the
+      tracker bead), twice, then the Slayer gets a notice. A session that ends with a report
+      gives the crash rules their attempts on that bead anew.
+      Decided (6c): the Gate facade knows a run by bead, head and base: `start` (a run it
+      knows is not started again) and `status` (running, green, red with a pointer to the
+      evidence, unknown). The Forge facade has `base` and `land(bead, head, onto)`: the head
+      lands on the base named or not at all (`BaseMoved`), and a head that landed is not
+      landed again, the answer is the commit of the first time. Worktree, publish and CI
+      status are further verbs of step 10.
+      Decided (6c): a gate run and a landing are reactions in the ledger. The base is asked
+      of the forge once and saved on the reaction before the run is started or the landing
+      made; the verdict or the result is put down as a fact in the same save that removes
+      the reaction. The red verdict carries the pointer to its evidence (`evidence` on the
+      fact). A later report with another head replaces the run and the landing of the one
+      before. Under a hold and without go nothing is started, no verdict taken, nothing
+      landed; it all waits in the ledger.
+      Decided (6c): `request_landing(actor, bead)` is for the seat of the coordinating role
+      and the Slayer; it asks for the head of the latest verdict on the bead, which must be
+      green. A landing is made only when go is in effect, no hold is, the bead is open and
+      the latest verdict is green for this head on the base as the forge has it at that
+      moment. A base that moved: the gate runs again first, and that second green verdict
+      wakes nobody. One landing is under way at a time. Landed: fact with the commit, then
+      the daemon closes the bead, which ends the ownership, and R9 wakes the coordinating
+      role. Conflict: fact, R8 wakes the owner (three times, then the coordinating role).
+      Refused: fact, `landing-refused` gives the Slayer a notice.
+      Decided (please confirm): a bead that does not land is closed by the daemon on a
+      "done" report without a head. From its owner: that bead. From the coordinating role:
+      the unowned work with beads below that its summons were about, and the beads above
+      them. Always only when every bead directly below is closed, go is in effect and no
+      hold is. So "done" without a head from a Sentinel means "finished, nothing to land";
+      a session that only answered mail reports that it waits.
+      Decided (6c): when a bead closes, every open bead that waited for it and now waits for
+      none gets the fact `became_ready`. `ready-assigned` starts the seat it is assigned to
+      (go, ready, no owner); `ready-unassigned` wakes the coordinating role. For this a rule
+      can name the target `assigned` and the bead pattern `assigned`.
+      Decided (6c): a tick names the Arenas it could not ask (`unreachable`).
+      Open: a session stopped at a hold deadline counts as ended without a report; R7 is
+      kept under the hold and delivered next to R6 when it is cleared. One session, two
+      briefs, one attempt of R7 used.
+      Open: a seat of the Project that is started again after a crash is not told which
+      summons its last session had received.
+      Open: a bead the daemon closes without a landing wakes the coordinating role by no
+      rule; only the seats of beads that waited for it are woken. A Mission with such a
+      task closes when the coordinating role is next woken and reports done.
+      Open: a bead that landed and has an open bead below stays in the daemon's list of
+      beads to close until that one is closed; nobody is told.
+      Open: `judged` reads every change of the work store to find the latest verdict of a
+      bead. Fine against the fake; an adapter needs a query.
       Open: "overdue", "starts spent" and "undeliverable" still give no notice.
-      Open: the crash of a session of a Project seat is recorded on the tracker bead, and no
-      default rule wakes the seat again; only mail left behind does. No default rule reacts
-      to "gave up".
+      Open: no default rule reacts to "gave up".
       Open: `inbox`, `reply` and the mail wake read every bead of the Project. Fine against
       the fake; an adapter needs a query for addressed comments.
       Open: handled marks are never pruned. `NoWork::Unknown` and every failed read of the

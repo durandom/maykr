@@ -3,13 +3,16 @@
 //! engine killed after every side effect.
 
 mod brief;
+mod closing;
 mod config;
 mod crash;
 mod flows;
+mod gate;
 mod hold;
 mod hops;
 mod inbox;
 mod kept;
+mod landing;
 mod lease;
 mod lifecycle;
 mod limits;
@@ -26,11 +29,12 @@ use std::time::Duration;
 use vega_core::rule::{RuleSet, SeatScope};
 use vega_core::steering::{Action, Guarded, Steering};
 use vega_core::{
-    Actor, ArenaName, BeadId, BeadKind, BeadStore, ChangeKind, ChangeSeq, Intent, LedgerState, Mux,
-    NewBead, Owner, ParseError, SeatAddress, SessionId, SummonId, Timestamp,
+    Actor, ArenaName, BeadId, BeadKind, BeadState, BeadStore, ChangeKind, ChangeSeq, CommitId,
+    GateRun, Intent, LandingResult, LedgerState, Mux, NewBead, Owner, ParseError, Report,
+    SeatAddress, SessionId, SummonId, Timestamp, Verdict,
 };
 use vega_engine::{Brief, Config, DEFAULT_MAX_HOPS, Engine, RoleConfig, pointer};
-use vega_testkit::{Crash, FakeLedger, FakeMux, SharedBeadStore};
+use vega_testkit::{Crash, FakeForge, FakeGate, FakeLedger, FakeMux, SharedBeadStore};
 
 const T0: Timestamp = Timestamp::from_unix_millis(1_798_000_000_000);
 
@@ -71,6 +75,34 @@ fn summon(seq: ChangeSeq, rule: &str, seat: &SeatAddress) -> SummonId {
     SummonId::new(seq, &parsed(rule), seat)
 }
 
+/// A commit id made of one hex digit: a head a Sentinel reports.
+fn commit(digit: char) -> CommitId {
+    let text: String = std::iter::repeat_n(digit, 40).collect();
+    parsed(&text)
+}
+
+/// The verdict of the gate as the daemon records it.
+fn verdict(head: &CommitId, base: &CommitId, verdict: Verdict) -> ChangeKind {
+    let evidence = (verdict == Verdict::Red).then(|| EVIDENCE.to_owned());
+    ChangeKind::GateVerdict {
+        head: head.clone(),
+        base: base.clone(),
+        verdict,
+        evidence,
+    }
+}
+
+/// Where the gate of the tests says the evidence of a red run is.
+const EVIDENCE: &str = "gate/run.log";
+
+fn landed(commit: &CommitId) -> ChangeKind {
+    ChangeKind::LandingResult {
+        result: LandingResult::Landed {
+            commit: commit.clone(),
+        },
+    }
+}
+
 /// The receipt deadline of the test configuration, in seconds.
 const DEADLINE: u64 = 60;
 
@@ -106,7 +138,7 @@ fn config() -> Config {
     }
 }
 
-type TestEngine = Engine<SharedBeadStore, FakeMux, FakeLedger>;
+type TestEngine = Engine<SharedBeadStore, FakeMux, FakeLedger, FakeGate, FakeForge>;
 
 /// The fakes an engine runs over, and a Mission with a go: the epic
 /// `mission` with the tasks `one` and `two` below it. The fakes outlive
@@ -117,6 +149,10 @@ struct World {
     store: SharedBeadStore,
     mux: FakeMux,
     ledger: FakeLedger,
+    gate: FakeGate,
+    forge: FakeForge,
+    /// The rules the engines of this world run under.
+    rules: RuleSet,
     config: Config,
     mission: BeadId,
     one: BeadId,
@@ -137,6 +173,9 @@ fn world() -> World {
     let w = World {
         mux: FakeMux::new().crashing(&crash),
         ledger: FakeLedger::new().crashing(&crash),
+        gate: FakeGate::new().crashing(&crash),
+        forge: FakeForge::new().crashing(&crash),
+        rules: RuleSet::default_set(),
         crash,
         store,
         config: config(),
@@ -153,9 +192,17 @@ impl World {
     /// A new engine over the same fakes: what a restarted daemon is.
     fn engine(&self) -> TestEngine {
         let store = Guarded::new(self.store.clone(), Steering::default());
-        let rules = RuleSet::default_set();
         let (mux, ledger) = (self.mux.clone(), self.ledger.clone());
-        Engine::new(store, mux, ledger, rules, self.config.clone()).expect("a valid configuration")
+        let evidence = (self.gate.clone(), self.forge.clone());
+        Engine::new(
+            store,
+            mux,
+            ledger,
+            evidence,
+            self.rules.clone(),
+            self.config.clone(),
+        )
+        .expect("a valid configuration")
     }
 
     /// The work store as the Slayer and the tests write to it.
@@ -244,6 +291,43 @@ impl World {
         id
     }
 
+    /// The Sentinel of a bead works as `session`, reports done with a head
+    /// at second 3 and its process exits. The daemon reads the report at
+    /// second 4: under the default rules the gate is started for the head.
+    fn offered(&self, bead: &BeadId, session: &str, head: &CommitId) {
+        self.at_work(bead, session);
+        let report = Report::Done {
+            head: Some(head.clone()),
+        };
+        let mut engine = self.engine();
+        engine
+            .report(&parsed(session), report, t(3))
+            .expect("report");
+        self.exit(&sentinel(bead));
+        engine.pump(t(4)).expect("pump");
+    }
+
+    /// As `offered`, and the gate has run: its verdict is on the bead at
+    /// second 5. Green unless the test scripted the head to fail.
+    fn judged(&self, bead: &BeadId, session: &str, head: &CommitId) {
+        self.offered(bead, session, head);
+        self.gate.finish_all();
+        self.engine().tick(t(5)).expect("tick");
+    }
+
+    /// The run of the gate for a head of a bead on a base.
+    fn run(&self, bead: &BeadId, head: &CommitId, base: &CommitId) -> GateRun {
+        GateRun {
+            bead: bead.clone(),
+            head: head.clone(),
+            base: base.clone(),
+        }
+    }
+
+    fn is_closed(&self, bead: &BeadId) -> bool {
+        self.store.show(bead).expect("show").state == BeadState::Closed
+    }
+
     /// The session that runs for a seat: the id it runs under, and what it
     /// calls itself. Every start gives a session of another name.
     fn session_of(&self, seat: &SeatAddress) -> Option<(SummonId, SessionId)> {
@@ -309,6 +393,7 @@ impl World {
                     | ChangeKind::LandingResult { .. }
                     | ChangeKind::LeaseExpired
                     | ChangeKind::TimerFired
+                    | ChangeKind::BecameReady
             )
         };
         let changes = self.changes_to(bead).into_iter();

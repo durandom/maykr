@@ -3,8 +3,8 @@
 
 use thiserror::Error;
 use vega_core::{
-    Actor, BeadError, BeadId, BeadStore, BeadUpdate, ClaimNumber, Ledger, LedgerError, Mux,
-    Receipt, Refused, SeatAddress, SessionEnd, SessionId, SummonId, Timestamp,
+    Actor, BeadError, BeadId, BeadStore, BeadUpdate, ClaimNumber, Forge, Gate, Ledger, LedgerError,
+    Mux, Receipt, Refused, SeatAddress, SessionEnd, SessionId, SummonId, Timestamp,
 };
 
 use crate::engine::later;
@@ -64,7 +64,7 @@ impl BriefError {
     }
 }
 
-impl<S: BeadStore, M: Mux, L: Ledger> Engine<S, M, L> {
+impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
     /// Hands a session its brief and records the receipt of the summon.
     ///
     /// When the role claims its bead, the claim is made here, for the seat:

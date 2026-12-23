@@ -17,7 +17,7 @@ use crate::{
 const SENTINEL: &str = "sentinel@vega/vega-12";
 
 /// The ids of the default set, in the order of the file.
-const IDS: [&str; 15] = [
+const IDS: [&str; 18] = [
     "r1",
     "r2",
     "r3",
@@ -31,6 +31,9 @@ const IDS: [&str; 15] = [
     "r8-conflict",
     "r9",
     "r11",
+    "landing-refused",
+    "ready-assigned",
+    "ready-unassigned",
     "gate",
     "landing",
 ];
@@ -180,6 +183,13 @@ fn landing(result: LandingResult) -> ChangeKind {
     ChangeKind::LandingResult { result }
 }
 
+/// The task, assigned to its Sentinel seat.
+fn assigned_task() -> Bead {
+    let mut task = task();
+    task.assigned = Some(parsed(SENTINEL));
+    task
+}
+
 fn landed() -> ChangeKind {
     landing(LandingResult::Landed {
         commit: parsed(HEAD),
@@ -279,6 +289,21 @@ fn firing() -> Vec<(&'static str, Scene, Reaction)> {
             "landing",
             scene(Actor::Daemon, verdict(Verdict::Green), owned_task()),
             woken("uac@vega", "landing"),
+        ),
+        (
+            "landing-refused",
+            scene(Actor::Daemon, landing(LandingResult::Refused), owned_task()),
+            notice(),
+        ),
+        (
+            "ready-assigned",
+            scene(Actor::Daemon, ChangeKind::BecameReady, assigned_task()),
+            woken(SENTINEL, "ready-assigned"),
+        ),
+        (
+            "ready-unassigned",
+            scene(Actor::Daemon, ChangeKind::BecameReady, task()),
+            woken("uac@vega", "ready-unassigned"),
         ),
     ]
 }
@@ -380,7 +405,67 @@ fn silent() -> Vec<(&'static str, Scene, WhyNot)> {
             scene(Actor::Daemon, verdict(Verdict::Green), owned_task()).without_go(),
             WhyNot::NoGo,
         ),
+        // A conflict is the owner's to mend, not the Slayer's.
+        (
+            "landing-refused",
+            scene(
+                Actor::Daemon,
+                landing(LandingResult::Conflict),
+                owned_task(),
+            ),
+            WhyNot::OtherChange,
+        ),
+        // Nobody is assigned: that is for the coordinating role.
+        (
+            "ready-assigned",
+            scene(Actor::Daemon, ChangeKind::BecameReady, task()),
+            WhyNot::NotAssigned,
+        ),
+        // A seat is assigned: it starts by itself.
+        (
+            "ready-unassigned",
+            scene(Actor::Daemon, ChangeKind::BecameReady, assigned_task()),
+            WhyNot::Assigned,
+        ),
     ]
+}
+
+#[test]
+fn a_bead_that_became_ready_starts_its_assigned_seat_only_with_go_and_without_an_owner() {
+    let ready = || scene(Actor::Daemon, ChangeKind::BecameReady, assigned_task());
+    assert_eq!(
+        ready().without_go().outcome("ready-assigned"),
+        Outcome::NotFired(WhyNot::NoGo)
+    );
+    // It waits for yet another bead after all.
+    assert_eq!(
+        ready().not_ready().outcome("ready-assigned"),
+        Outcome::NotFired(WhyNot::NotReady)
+    );
+    assert_eq!(
+        ready().held().outcome("ready-assigned"),
+        Outcome::NotFired(WhyNot::Hold)
+    );
+    let mut at_work = ready();
+    at_work.bead = owned(assigned_task(), SENTINEL);
+    assert_eq!(
+        at_work.outcome("ready-assigned"),
+        Outcome::NotFired(WhyNot::Owned)
+    );
+    // Only the daemon finds that a bead became ready.
+    let claimed = scene(agent(SENTINEL), ChangeKind::BecameReady, assigned_task());
+    assert_eq!(
+        claimed.outcome("ready-assigned"),
+        Outcome::NotFired(WhyNot::ActorKind {
+            actor: ActorKind::Agent
+        })
+    );
+}
+
+#[test]
+fn a_refused_landing_gives_the_slayer_a_notice_and_wakes_nobody() {
+    let refused = scene(Actor::Daemon, landing(LandingResult::Refused), owned_task());
+    assert_eq!(refused.reactions(), [notice()]);
 }
 
 #[test]
@@ -602,12 +687,21 @@ fn the_default_set_leaves_a_held_bead_alone() {
                         context.attempts.insert(parsed(id), attempts);
                     }
                     let change = change(actor.clone(), what.clone());
+                    // A landing the forge refused is told to the Slayer
+                    // all the same: a notice makes nothing go on.
+                    let refused = matches!(
+                        what,
+                        ChangeKind::LandingResult {
+                            result: LandingResult::Refused
+                        }
+                    );
                     for reaction in set.match_change(&change, bead, &context) {
-                        assert_eq!(
-                            reaction.name(),
-                            ReactionName::StopSession,
-                            "{change:?} on {bead:?}"
-                        );
+                        let wanted = if refused && actor == Actor::Daemon {
+                            ReactionName::NotifySlayer
+                        } else {
+                            ReactionName::StopSession
+                        };
+                        assert_eq!(reaction.name(), wanted, "{change:?} on {bead:?}");
                     }
                 }
             }

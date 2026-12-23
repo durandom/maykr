@@ -53,7 +53,7 @@ pub struct Change {
     pub what: ChangeKind,
 }
 
-/// What a change did. The last five are facts the daemon records from evidence.
+/// What a change did. The last six are facts the daemon records from evidence.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ChangeKind {
@@ -108,22 +108,28 @@ pub enum ChangeKind {
         seat: SeatAddress,
         end: SessionEnd,
     },
-    /// The gate's verdict for a head on a base.
+    /// The gate's verdict for a head on a base. A red verdict comes with a
+    /// pointer to the evidence, where the gate gave one.
     GateVerdict {
         head: CommitId,
         base: CommitId,
         verdict: Verdict,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        evidence: Option<String>,
     },
     LandingResult {
         result: LandingResult,
     },
     LeaseExpired,
     TimerFired,
+    /// The bead waits for no other bead any more: the last one it waited
+    /// for was closed.
+    BecameReady,
 }
 
 /// A fact the daemon records from evidence: what it learned from a mux, a
 /// gate, a forge or its clock, not what somebody did to the bead. These are
-/// the last five kinds of change, and the only ones `record_fact` writes.
+/// the last six kinds of change, and the only ones `record_fact` writes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Fact {
     /// The session of a seat ended, with a report or without one.
@@ -132,17 +138,22 @@ pub enum Fact {
         seat: SeatAddress,
         end: SessionEnd,
     },
-    /// The gate's verdict for a head on a base.
+    /// The gate's verdict for a head on a base. A red verdict comes with a
+    /// pointer to the evidence, where the gate gave one.
     GateVerdict {
         head: CommitId,
         base: CommitId,
         verdict: Verdict,
+        evidence: Option<String>,
     },
     LandingResult {
         result: LandingResult,
     },
     LeaseExpired,
     TimerFired,
+    /// The bead waits for no other bead any more: the last one it waited
+    /// for was closed.
+    BecameReady,
 }
 
 impl From<Fact> for ChangeKind {
@@ -153,14 +164,17 @@ impl From<Fact> for ChangeKind {
                 head,
                 base,
                 verdict,
+                evidence,
             } => Self::GateVerdict {
                 head,
                 base,
                 verdict,
+                evidence,
             },
             Fact::LandingResult { result } => Self::LandingResult { result },
             Fact::LeaseExpired => Self::LeaseExpired,
             Fact::TimerFired => Self::TimerFired,
+            Fact::BecameReady => Self::BecameReady,
         }
     }
 }
@@ -187,6 +201,7 @@ text_enum!(
         LandingResult => "landing_result",
         LeaseExpired => "lease_expired",
         TimerFired => "timer_fired",
+        BecameReady => "became_ready",
     }
 );
 
@@ -212,6 +227,7 @@ impl ChangeKind {
             Self::LandingResult { .. } => ChangeName::LandingResult,
             Self::LeaseExpired => ChangeName::LeaseExpired,
             Self::TimerFired => ChangeName::TimerFired,
+            Self::BecameReady => ChangeName::BecameReady,
         }
     }
 }

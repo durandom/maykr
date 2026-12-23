@@ -1,9 +1,11 @@
 //! The tick: the engine looks at every summon that is not settled and asks
 //! the mux what became of it.
 
+use std::collections::BTreeSet;
+
 use vega_core::{
-    BeadId, BeadStore, Ledger, LedgerError, LedgerState, Mux, SeatAddress, Stall, Stalled,
-    SummonId, Timestamp,
+    ArenaName, BeadId, BeadStore, Forge, Gate, Ledger, LedgerError, LedgerState, Mux, SeatAddress,
+    Stall, Stalled, SummonId, Timestamp,
 };
 
 use crate::engine::later;
@@ -23,12 +25,16 @@ pub struct Ticked {
     pub crashed: Vec<SeatAddress>,
     /// The beads whose lease this tick found run out.
     pub expired: Vec<BeadId>,
+    /// The Arenas of the Project that could not be asked at this tick.
+    /// Nothing is started or stopped there and no session there is taken
+    /// for crashed; what does not need them goes on.
+    pub unreachable: Vec<ArenaName>,
     /// A save failed and the tick stopped there. What it had done by then
     /// stands; the next tick finds it and takes up the rest.
     pub not_saved: Option<LedgerError>,
 }
 
-impl<S: BeadStore, M: Mux, L: Ledger> Engine<S, M, L> {
+impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
     /// Looks after what the daemon has in hand, then reconciles the ledger
     /// with what the mux says, for every intent that has neither a receipt
     /// nor a refusal.
@@ -54,6 +60,7 @@ impl<S: BeadStore, M: Mux, L: Ledger> Engine<S, M, L> {
             stalled: Vec::new(),
             crashed: Vec::new(),
             expired: Vec::new(),
+            unreachable: self.unreachable(),
             not_saved: None,
         };
         if let Err(error) = self.upkeep(&mut state, now, &mut ticked) {
@@ -100,8 +107,16 @@ impl<S: BeadStore, M: Mux, L: Ledger> Engine<S, M, L> {
         self.settle(state)?;
         self.sessions(state, now, ticked)?;
         self.leases(state, now, ticked)?;
-        self.settle(state)?;
-        self.work_off(state, now)
+        self.carry_on(state, now)
+    }
+
+    /// The Arenas of the Project that cannot be asked now, by name.
+    fn unreachable(&self) -> Vec<ArenaName> {
+        let arenas: BTreeSet<&ArenaName> = self.config.roles.values().map(|r| &r.arena).collect();
+        let cut_off = arenas
+            .into_iter()
+            .filter(|arena| self.mux.list(arena).is_err());
+        cut_off.cloned().collect()
     }
 
     fn reconcile(

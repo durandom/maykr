@@ -159,13 +159,16 @@ fn a_waiting_owner_without_a_session_does_not_expire() {
 fn an_owner_without_a_session_that_does_not_wait_expires() {
     let w = world();
     let id = w.at_work(&w.one, "s-1");
-    let done = Report::Done { head: None };
+    let done = Report::GaveUp {
+        reason: "I cannot reproduce it.".to_owned(),
+    };
     w.engine().report(&s1(), done.clone(), t(3)).unwrap();
     w.mux.end(&triton(), &id);
 
     let ticked = w.engine().tick(t(CLAIMED + LEASE + 1)).unwrap();
 
-    // The bead is done and nobody has closed it: the Slayer hears of it.
+    // The seat gave up and nobody took the bead from it: the Slayer hears
+    // of it.
     assert_eq!(ticked.expired, std::slice::from_ref(&w.one));
     assert_eq!(
         w.facts(&w.one),
@@ -181,7 +184,9 @@ fn an_owner_without_a_session_that_does_not_wait_expires() {
 fn a_new_lease_that_runs_out_is_recorded_again() {
     let w = world();
     let first = w.at_work(&w.one, "s-1");
-    let done = Report::Done { head: None };
+    let done = Report::GaveUp {
+        reason: "I cannot reproduce it.".to_owned(),
+    };
     w.engine().report(&s1(), done.clone(), t(3)).unwrap();
     w.mux.end(&triton(), &first);
     let late = CLAIMED + LEASE + 1;

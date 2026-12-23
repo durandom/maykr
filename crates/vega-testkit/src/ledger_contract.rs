@@ -127,6 +127,23 @@ fn some_state() -> LedgerState {
     if let Some(told) = state.reactions.first_mut() {
         told.deadline = Some(t(700));
     }
+    // A landing that is under way, on the base it was begun on.
+    let commit = |digit: char| -> vega_core::CommitId {
+        let text: String = std::iter::repeat_n(digit, 40).collect();
+        text.parse().expect("a commit id")
+    };
+    let mut landing = ReactionIntent::new(
+        ChangeSeq(43),
+        Reaction::Land {
+            bead: bead("vega-12"),
+            head: commit('1'),
+        },
+        "The gate is green.",
+        t(6),
+    );
+    landing.base = Some(commit('a'));
+    state.reactions.push(landing);
+    state.closing.push(bead("vega-11"));
     state.expired.insert(bead("vega-1"), t(600));
     let seat: vega_core::SeatAddress = "uac@vega".parse().expect("a seat address");
     let handled = state.handled.entry(seat.clone()).or_default();

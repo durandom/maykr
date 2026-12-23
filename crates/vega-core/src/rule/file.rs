@@ -113,6 +113,8 @@ pub struct BeadPattern {
     pub without_labels: Vec<String>,
     /// The bead has an owner, or has none.
     pub owned: Option<bool>,
+    /// The bead is assigned to a seat, or to none.
+    pub assigned: Option<bool>,
 }
 
 text_enum!(
@@ -147,6 +149,8 @@ pub enum Target {
     Coordinator,
     /// The seat whose session ended: only a session that ended names one.
     Seat,
+    /// The seat the bead is assigned to.
+    Assigned,
 }
 
 text_enum!(
@@ -158,6 +162,7 @@ text_enum!(
         Metadata => "metadata",
         Coordinator => "coordinator",
         Seat => "seat",
+        Assigned => "assigned",
     }
 );
 
@@ -187,7 +192,8 @@ impl TryFrom<TargetFields> for Target {
             TargetName::Owner
             | TargetName::Addressee
             | TargetName::Coordinator
-            | TargetName::Seat => &[],
+            | TargetName::Seat
+            | TargetName::Assigned => &[],
         };
         let given = [
             ("role", role.is_some()),
@@ -209,6 +215,7 @@ impl TryFrom<TargetFields> for Target {
             (TargetName::Addressee, ..) => Ok(Self::Addressee),
             (TargetName::Coordinator, ..) => Ok(Self::Coordinator),
             (TargetName::Seat, ..) => Ok(Self::Seat),
+            (TargetName::Assigned, ..) => Ok(Self::Assigned),
             // The loop above has refused every other mix.
             (to, ..) => Err(format!("the target `{to}` lacks a field")),
         }
