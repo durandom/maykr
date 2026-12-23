@@ -228,6 +228,17 @@ tasks. They are proposals until the Slayer steers them; then the UAC coordinates
   The daemon does not use a tool that a package manager put on the host. A new version is
   taken into use only after the adapter's contract tests pass against it; the version before
   it stays on disk to go back to.
+- Agents are steered by shims and by the `vega` CLI's own answers, not by a check before
+  every tool call (Slayer, 2026-12-23; it replaces step 9's hook before each tool call). A
+  shim sits in front of a known tool at the few moments that matter (a commit, a push, the
+  work store's tool), asks the daemon there, and otherwise passes the call through with the
+  original output and exit code. A refusal names the reason and the command to use instead,
+  on stderr. If the daemon cannot be reached, a shim lets the call through and says so. This
+  works the same for every harness. What a shim lets slip is caught where it counts: the
+  daemon checks every report and every landing.
+- A Role reaches its Session as the initial prompt, the first message of the conversation,
+  not as a system prompt or a harness setting. So it works with any harness and can be read
+  in the transcript.
 - A Session uses the harness login of its Arena user and writes its transcripts where the
   harness normally writes them, so the Slayer's transcript collector finds them. It loads
   none of that user's own instructions, hooks, plugins or skills.
