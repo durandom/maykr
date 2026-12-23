@@ -2,7 +2,8 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
-use vega_core::{ArenaName, LaunchSpec, Mux, MuxError, Session, SessionState, Started, SummonId};
+use vega_core::SummonId;
+use vega_core::{ArenaName, Ending, LaunchSpec, Mux, MuxError, Session, SessionState, Started};
 
 use crate::Crash;
 use crate::mux_contract::MuxBench;
@@ -32,8 +33,20 @@ struct Inner {
 #[derive(Debug)]
 struct FakeSession {
     spec: LaunchSpec,
-    running: bool,
+    /// How it ended; nothing while it runs.
+    ended: Option<Ending>,
     sent: Vec<String>,
+}
+
+impl FakeSession {
+    fn running(&self) -> bool {
+        self.ended.is_none()
+    }
+
+    /// Ends the session, unless it has ended: how it ended stays.
+    fn end(&mut self, how: Ending) {
+        self.ended.get_or_insert(how);
+    }
 }
 
 impl Inner {
@@ -65,11 +78,12 @@ impl FakeMux {
         self
     }
 
-    /// The session ends by itself, as when its process exits. The mux still
-    /// knows it. Nothing happens when no session runs under the id.
+    /// The session ends by itself, as when its process exits with code 0.
+    /// The mux still knows it. Nothing happens when no session runs under
+    /// the id.
     pub fn end(&self, arena: &ArenaName, id: &SummonId) {
         if let Some(session) = self.inner.borrow_mut().sessions.get_mut(&key(arena, id)) {
-            session.running = false;
+            session.end(Ending::Exited { code: Some(0) });
         }
     }
 
@@ -114,7 +128,7 @@ impl FakeMux {
     /// true, not what can be known.
     pub fn running(&self) -> Vec<(ArenaName, SummonId)> {
         let inner = self.inner.borrow();
-        let running = inner.sessions.iter().filter(|(_, s)| s.running);
+        let running = inner.sessions.iter().filter(|(_, s)| s.running());
         running.map(|(key, _)| key.clone()).collect()
     }
 }
@@ -132,13 +146,13 @@ impl Mux for FakeMux {
             if inner
                 .sessions
                 .get(&key(arena, id))
-                .is_some_and(|s| s.running)
+                .is_some_and(FakeSession::running)
             {
                 return Ok(Started::AlreadyExists);
             }
             let session = FakeSession {
                 spec: spec.clone(),
-                running: true,
+                ended: None,
                 sent: Vec::new(),
             };
             inner.sessions.insert(key(arena, id), session);
@@ -156,7 +170,7 @@ impl Mux for FakeMux {
             .map(|((_, id), session)| Session {
                 id: id.clone(),
                 spec: session.spec.clone(),
-                running: session.running,
+                running: session.running(),
             })
             .collect())
     }
@@ -170,8 +184,9 @@ impl Mux for FakeMux {
         }
         match inner.sessions.get(&key(arena, id)) {
             None => SessionState::Absent,
-            Some(session) if session.running => SessionState::Running,
-            Some(_) => SessionState::Ended,
+            Some(session) => session
+                .ended
+                .map_or(SessionState::Running, SessionState::Ended),
         }
     }
 
@@ -180,7 +195,7 @@ impl Mux for FakeMux {
             let mut inner = self.inner.borrow_mut();
             inner.reach(arena)?;
             match inner.sessions.get_mut(&key(arena, id)) {
-                Some(session) if session.running => session.sent.push(text.to_owned()),
+                Some(session) if session.running() => session.sent.push(text.to_owned()),
                 _ => {
                     return Err(MuxError::NotRunning { id: id.clone() });
                 }
@@ -195,7 +210,7 @@ impl Mux for FakeMux {
             let mut inner = self.inner.borrow_mut();
             inner.reach(arena)?;
             match inner.sessions.get_mut(&key(arena, id)) {
-                Some(session) if session.running => session.running = false,
+                Some(session) if session.running() => session.end(Ending::Stopped),
                 _ => return Ok(()),
             }
             inner.stopped.push(key(arena, id));

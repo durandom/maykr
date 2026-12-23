@@ -43,7 +43,7 @@ pub use ledger::{
     FactIntent, Intent, Ledger, LedgerError, LedgerState, ReactionIntent, Receipt, Refused, Stall,
     Stalled,
 };
-pub use mux::{LaunchSpec, Mux, MuxError, Session, SessionState, Started};
+pub use mux::{Ending, LaunchSpec, Mux, MuxError, Session, SessionState, Started};
 pub use reaction::{InboxKind, Reaction, ReactionName};
 pub use report::{Report, WaitingOn};
 pub use seat::SeatAddress;

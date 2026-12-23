@@ -1,7 +1,8 @@
 //! The in-memory mux passes the contract of the Mux facade, and gives a test
 //! the handles a real mux has no verbs for.
 
-use vega_core::{ArenaName, BeadId, LaunchSpec, Mux, MuxError, SessionState, Started, SummonId};
+use vega_core::SummonId;
+use vega_core::{ArenaName, BeadId, Ending, LaunchSpec, Mux, MuxError, SessionState, Started};
 use vega_testkit::{Crash, FakeMux, FakeMuxBench};
 
 vega_testkit::mux_contract!(|| Box::new(FakeMuxBench::new()));
@@ -56,7 +57,8 @@ fn a_refused_send_is_not_among_what_was_sent() {
 fn a_test_ends_a_session_and_the_mux_reports_it_ended() {
     let (mux, triton, id) = running();
     mux.end(&triton, &id);
-    assert_eq!(mux.state(&triton, &id), SessionState::Ended);
+    let exited = SessionState::Ended(Ending::Exited { code: Some(0) });
+    assert_eq!(mux.state(&triton, &id), exited);
     assert_eq!(mux.running(), []);
 }
 

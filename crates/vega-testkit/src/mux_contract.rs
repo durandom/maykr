@@ -12,8 +12,15 @@
 //! gone. So the cases run on a bench (`MuxBench`) that can. The expression is
 //! called once per case and must give a new bench without sessions.
 
-use vega_core::{ArenaName, BeadId, LaunchSpec, Mux, MuxError, Session, SessionState, Started};
-use vega_core::{SeatAddress, SummonId};
+use std::time::{Duration, Instant};
+
+use vega_core::{ArenaName, BeadId, Ending, LaunchSpec, Mux, MuxError, Session, SessionState};
+use vega_core::{SeatAddress, Started, SummonId};
+
+/// How long a mux may take to say that an Arena cannot be reached. The
+/// daemon asks every Arena on every tick: an answer may be "unknown", it may
+/// not be a wait without end.
+pub const UNREACHABLE_WITHIN: Duration = Duration::from_secs(10);
 
 /// What the contract needs besides the mux itself.
 pub trait MuxBench {
@@ -126,6 +133,24 @@ fn unreachable(result: Result<impl std::fmt::Debug, MuxError>, arena: &ArenaName
     }
 }
 
+/// Asks, and holds the mux to the time it has for an Arena that cannot be
+/// reached.
+fn in_time<T>(ask: impl FnOnce() -> T) -> T {
+    let asked = Instant::now();
+    let answer = ask();
+    let took = asked.elapsed();
+    assert!(
+        took <= UNREACHABLE_WITHIN,
+        "the answer took {took:?}, more than {UNREACHABLE_WITHIN:?}"
+    );
+    answer
+}
+
+/// The session ended by itself; with which exit code is the bench's affair.
+fn exited(state: &SessionState) -> bool {
+    matches!(state, SessionState::Ended(Ending::Exited { .. }))
+}
+
 // start, list, state
 
 fn start_starts_a_session_that_runs(bench: &mut dyn MuxBench) {
@@ -216,7 +241,8 @@ fn a_session_that_ended_is_ended_and_still_listed(bench: &mut dyn MuxBench) {
 
     bench.end(&arena, &id);
 
-    assert_eq!(bench.mux().state(&arena, &id), SessionState::Ended);
+    let state = bench.mux().state(&arena, &id);
+    assert!(exited(&state), "it ended by itself, got: {state:?}");
     assert_eq!(bench.mux().state(&arena, &stays), SessionState::Running);
     let running: Vec<(SummonId, bool)> = listed(bench, &arena)
         .into_iter()
@@ -274,7 +300,8 @@ fn stop_ends_a_running_session(bench: &mut dyn MuxBench) {
 
     assert_eq!(bench.mux().stop(&arena, &id), Ok(()));
 
-    assert_eq!(bench.mux().state(&arena, &id), SessionState::Ended);
+    let stopped = SessionState::Ended(Ending::Stopped);
+    assert_eq!(bench.mux().state(&arena, &id), stopped);
     assert_eq!(bench.mux().state(&arena, &stays), SessionState::Running);
 }
 
@@ -286,13 +313,17 @@ fn stop_is_safe_to_repeat(bench: &mut dyn MuxBench) {
     for _ in 0..3 {
         assert_eq!(bench.mux().stop(&arena, &id), Ok(()));
     }
-    assert_eq!(bench.mux().state(&arena, &id), SessionState::Ended);
+    let stopped = SessionState::Ended(Ending::Stopped);
+    assert_eq!(bench.mux().state(&arena, &id), stopped);
 
-    // A session that ended by itself, and one that never was.
+    // A session that ended by itself, and one that never was. A stop after
+    // the end does not change how it ended.
     let ended = summon(43, SENTINEL);
     started(bench, &arena, &ended);
     bench.end(&arena, &ended);
     assert_eq!(bench.mux().stop(&arena, &ended), Ok(()));
+    let state = bench.mux().state(&arena, &ended);
+    assert!(exited(&state), "it had ended by itself, got: {state:?}");
     let never = summon(44, SENTINEL);
     assert_eq!(bench.mux().stop(&arena, &never), Ok(()));
     assert_eq!(bench.mux().state(&arena, &never), SessionState::Absent);
@@ -304,11 +335,11 @@ fn an_arena_that_cannot_be_reached_is_unknown_not_absent(bench: &mut dyn MuxBenc
     let gone = bench.unreachable_arena();
     let id = summon(42, SENTINEL);
 
-    match bench.mux().state(&gone, &id) {
+    match in_time(|| bench.mux().state(&gone, &id)) {
         SessionState::Unknown { reason } => assert!(!reason.is_empty(), "it says why"),
         other => panic!("nothing is known about {gone}, got: {other:?}"),
     }
-    unreachable(bench.mux().list(&gone), &gone);
+    unreachable(in_time(|| bench.mux().list(&gone)), &gone);
 }
 
 fn nothing_is_done_in_an_arena_that_cannot_be_reached(bench: &mut dyn MuxBench) {
@@ -316,9 +347,9 @@ fn nothing_is_done_in_an_arena_that_cannot_be_reached(bench: &mut dyn MuxBench) 
     let id = summon(42, SENTINEL);
     let launch = spec(&id, "vega-12");
 
-    unreachable(bench.mux().start(&gone, &id, &launch), &gone);
-    unreachable(bench.mux().send(&gone, &id, "Anyone?"), &gone);
-    unreachable(bench.mux().stop(&gone, &id), &gone);
+    unreachable(in_time(|| bench.mux().start(&gone, &id, &launch)), &gone);
+    unreachable(in_time(|| bench.mux().send(&gone, &id, "Anyone?")), &gone);
+    unreachable(in_time(|| bench.mux().stop(&gone, &id)), &gone);
 
     // The Arenas that can be reached are not touched by it.
     assert_eq!(listed(bench, &arena), []);
