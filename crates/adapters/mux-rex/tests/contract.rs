@@ -194,6 +194,130 @@ fn a_session_that_a_restart_of_the_server_took_has_ended_though_a_shell_runs_in_
     assert_eq!(server.labels().len(), 3);
 }
 
+/// A stand-in for a harness that carries the hook `rex skill setup` writes:
+/// it asks the server to bring it back after a restart (OSC 7577, signed
+/// with the token the terminal hands it), when it is handed a token. Every
+/// start is written to the file `{log}`.
+const ASKS_TO_COME_BACK: &str = r#"#!/bin/sh
+echo "$1 token=${OSC7577_TOKEN:+yes}" >> '{log}'
+if [ -n "$OSC7577_TOKEN" ]; then
+  args=$(for a in "$0" "$@"; do printf '%s' "$a" | base64 | tr -d '\n'; echo; done | paste -sd, -)
+  body=$(printf 'pid=%s:time=%s:argv=%s' "$$" "$(date +%s)" "$args")
+  mac=$(printf '%s:%s' "$body" "$OSC7577_TOKEN" | { sha256sum 2>/dev/null || shasum -a 256; } | cut -c1-64)
+  printf '\033]7577;%s:mac=%s\033\\' "$body" "$mac" > /dev/tty
+fi
+while IFS= read -r line; do :; done
+"#;
+
+/// Lua: a session with one terminal that runs `rex.args.command`, as a
+/// person starts one: not through the adapter.
+const A_SESSION_OF_SOMEONE_ELSE: &str = r#"
+return assert(rex.call("session.create", {
+  label = rex.args.label,
+  initial_windows = { {
+    window_label = "w",
+    layout = rex.layout.block{
+      flavor = "com.superlogical.terminal.shell",
+      label = "t",
+      options = { shell = "none", login = false, command = rex.args.command },
+    },
+  } },
+}))
+"#;
+
+#[test]
+fn a_program_that_asks_to_be_brought_back_after_a_restart_is_not_in_a_session_of_vegas() {
+    if skipped().is_some() {
+        return;
+    }
+    // rex brings a program back by itself when the program asked for it
+    // and a rule trusts its command. The daemon starts its sessions
+    // itself and counts every start: the program of a session of vega's
+    // is not handed the token it needs to ask.
+    let dir = support::KeptDir::new("resume");
+    let (asks, log) = (dir.path().join("asks.sh"), dir.path().join("starts.log"));
+    let script = ASKS_TO_COME_BACK.replace("{log}", log.to_str().unwrap());
+    std::fs::write(&asks, script).unwrap();
+    let mut executable = std::fs::metadata(&asks).unwrap().permissions();
+    std::os::unix::fs::PermissionsExt::set_mode(&mut executable, 0o755);
+    std::fs::set_permissions(&asks, executable).unwrap();
+    let asks = asks.to_str().unwrap();
+    let trusted = format!(
+        r#"rex.set("resume.trust.standin", {{ command = {{ "{asks}", {{ "own", "vegas" }} }} }})"#
+    );
+    let starts = |tag: &str| {
+        let log = std::fs::read_to_string(&log).unwrap_or_default();
+        let of_tag = log.lines().filter(|line| line.starts_with(tag));
+        of_tag.map(str::to_owned).collect::<Vec<_>>()
+    };
+
+    let server = PrivateServer::start_again_with(&dir, &trusted);
+    let mut bench = Bench::new(&[asks, "vegas"], &server, &server, server.no_server());
+    let ganymede = arena("ganymede");
+    let id: SummonId = "1:r:uac@vega".parse().unwrap();
+    assert_eq!(
+        bench.mux.start(&ganymede, &id, &spec(&id)),
+        Ok(Started::New)
+    );
+    // The same program in a session that is not vega's, to show that this
+    // server does bring it back.
+    let own = serde_json::json!({ "label": "elsewhere", "command": [asks, "own"] });
+    server.script(A_SESSION_OF_SOMEONE_ELSE, &own);
+    wait_until("both programs have started", || {
+        starts("own").len() == 1 && starts("vegas").len() == 1
+    });
+    // The one was handed a token and asked; the other was handed none.
+    assert_eq!(starts("own"), ["own token=yes"]);
+    assert_eq!(starts("vegas"), ["vegas token="]);
+    assert_eq!(bench.mux.state(&ganymede, &id), SessionState::Running);
+    // The server has taken the request of the one that asked.
+    wait_until("the server knows who wants to come back", || {
+        let known = server.script(RESUME_RECORDS, &serde_json::json!({}));
+        known.as_u64() == Some(1)
+    });
+
+    drop(server);
+    let server = PrivateServer::start_again_with(&dir, &trusted);
+
+    wait_until("the program that asked is back", || {
+        starts("own").len() == 2
+    });
+    // Both terminals were restored at once: had the other come back, it
+    // would be there by now.
+    std::thread::sleep(Duration::from_millis(1500));
+    assert_eq!(starts("vegas"), ["vegas token="]);
+    assert_eq!(starts("own").len(), 2);
+    // The session ended with the old server, as every session does, and
+    // the daemon is the one to start it again.
+    let gone = SessionState::Ended(Ending::Exited { code: None });
+    assert_eq!(bench.mux.state(&ganymede, &id), gone);
+    assert_eq!(
+        bench.mux.start(&ganymede, &id, &spec(&id)),
+        Ok(Started::New)
+    );
+    wait_until("the daemon's start has run", || starts("vegas").len() == 2);
+    assert_eq!(server.labels().len(), 2, "{:?}", server.labels());
+}
+
+/// Lua: how many terminals hold a request to be brought back that the
+/// server trusts.
+const RESUME_RECORDS: &str = r#"
+local trusted = 0
+for _, s in ipairs(assert(rex.call("session.list")).sessions or {}) do
+  assert(rex.call("session.attach", { session_id = s.session_id }))
+  local blocks = assert(rex.call("session.list_blocks", { session_id = s.session_id }))
+  for _, b in ipairs(blocks.blocks or {}) do
+    local at = { session_id = s.session_id, block_id = b.block_id }
+    at.method, at.args = "program_resume_records", {}
+    local answer = rex.call("block.method", at)
+    for _, record in ipairs(answer and answer.records or {}) do
+      if record.trusted then trusted = trusted + 1 end
+    end
+  end
+end
+return trusted
+"#;
+
 /// Lua: opens one more terminal, running `cat`, in every session whose label
 /// starts with `rex.args.prefix`, as a person at a rex client can.
 const ONE_MORE_TERMINAL: &str = r#"

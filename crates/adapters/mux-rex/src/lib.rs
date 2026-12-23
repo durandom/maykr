@@ -77,26 +77,48 @@ pub use provision::{
 pub use tool::Server;
 use tool::{Call, Fault};
 
-/// `program` started in `dir`, in the Arena. The server's own option for
-/// a directory falls back to another one without a word when the directory
-/// is not there, and a session must not work in a place it was not sent
-/// to: so a shell changes into it and ends when it cannot. Directory and
-/// program are its arguments, not its text: nothing in them is read as
-/// shell.
-fn in_dir(dir: &str, program: &[String]) -> Vec<String> {
+/// `program` as a session runs it, in `dir` when one is given.
+///
+/// A shell comes first and becomes the program (`exec`), so the program is
+/// still the one process of the terminal and its exit code the terminal's.
+/// The shell does two things before:
+///
+/// It takes away the token the server hands every terminal for asking to
+/// be brought back after a restart of the server. Without it a program
+/// cannot ask, and its hooks cannot either. The daemon starts the sessions
+/// of vega itself, counts every start and hands each a token of its own; a
+/// program the server brought back would run where this adapter says the
+/// session ended.
+///
+/// It changes into the directory. The server's own option for a directory
+/// falls back to another one without a word when the directory is not
+/// there, and a session must not work in a place it was not sent to: so
+/// the shell ends when it cannot.
+///
+/// Directory and program are arguments of the shell, not its text: nothing
+/// in them is read as shell.
+fn through_a_shell(dir: Option<&str>, program: &[String]) -> Vec<String> {
+    let script = match dir {
+        Some(_) => IN_DIR,
+        None => AS_IT_IS,
+    };
     let mut command = vec![
         "/bin/sh".to_owned(),
         "-c".to_owned(),
-        IN_DIR.to_owned(),
+        script.to_owned(),
         "vega".to_owned(),
-        dir.to_owned(),
     ];
+    command.extend(dir.map(str::to_owned));
     command.extend(program.iter().cloned());
     command
 }
 
-/// What the shell of `in_dir` runs. 97 says the directory was not there.
-const IN_DIR: &str = r#"cd -- "$1" || exit 97; shift; exec "$@""#;
+/// What the shell runs for a program without a directory.
+const AS_IT_IS: &str = r#"unset OSC7577_TOKEN; exec "$@""#;
+
+/// What the shell runs for a program in a directory. 97 says the directory
+/// was not there.
+const IN_DIR: &str = r#"unset OSC7577_TOKEN; cd -- "$1" || exit 97; shift; exec "$@""#;
 
 /// The script behind every verb.
 const SCRIPT: &str = include_str!("mux.lua");
@@ -287,8 +309,8 @@ impl Mux for RexMux {
         } else {
             &run.command
         };
-        let command = match &run.dir {
-            None => program.clone(),
+        let dir = match &run.dir {
+            None => None,
             Some(dir) => {
                 let Some(dir) = dir.to_str() else {
                     return Err(MuxError::Failed {
@@ -296,9 +318,10 @@ impl Mux for RexMux {
                         reason: format!("the directory {} is not text", dir.display()),
                     });
                 };
-                in_dir(dir, program)
+                Some(dir)
             }
         };
+        let command = through_a_shell(dir, program);
         let arguments = json!({
             "op": "start",
             "namespace": self.namespace,
