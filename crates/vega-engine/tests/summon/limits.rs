@@ -140,30 +140,78 @@ fn a_session_of_another_project_takes_no_place() {
 }
 
 #[test]
-fn when_the_running_sessions_cannot_be_counted_nothing_is_started() {
+fn an_arena_that_cannot_be_reached_does_not_stop_the_starts_in_another() {
     let w = capped(3);
-    // The coordinating role runs on ganymede, which can be reached. But the
-    // Sentinels' Arena cannot, so nobody knows how many sessions run.
+    // The Sentinels' Arena is off the network. The coordinating role runs
+    // on ganymede, which can be reached.
     w.mux.make_unreachable(&triton());
     let id = w.go_on_a_new_epic("One more Mission");
 
     let pumped = w.engine().pump(t(1)).unwrap();
 
-    match &pumped.summons[..] {
-        [(found, Step::Unknown { reason })] => {
-            assert_eq!(found, &id);
-            assert!(reason.contains("cannot be counted"), "{reason}");
-            assert!(reason.contains("triton"), "{reason}");
-        }
-        other => panic!("the count is unknown, got: {other:?}"),
-    }
-    assert_eq!(w.mux.started(), []);
-    assert_eq!(w.intent(&id).fired_at, None);
-
-    w.mux.make_reachable(&triton());
-    let ticked = w.engine().tick(t(2)).unwrap();
-    assert_eq!(ticked.summons, [(id.clone(), Step::Started)]);
+    assert_eq!(pumped.summons, [(id.clone(), Step::Started)]);
     assert_eq!(w.mux.started(), [(ganymede(), id)]);
+}
+
+#[test]
+fn the_sessions_of_an_arena_that_cannot_be_reached_count_as_the_ledger_knows_them() {
+    let w = capped(2);
+    let sentinel = w.assign(&w.one);
+    w.engine().pump(t(1)).unwrap();
+    // The Arena with the one running session drops off the network.
+    w.mux.make_unreachable(&triton());
+    let coordinator = w.go_on_a_new_epic("One more Mission");
+    let idea = w.add(vega_core::BeadKind::Idea, "A dark mode", None);
+    w.steer(Action::Go, &idea);
+    let planner = super::summon(w.last_change(), "r1", &parsed("pm@vega"));
+
+    let pumped = w.engine().pump(t(2)).unwrap();
+
+    // The session nobody can ask about still takes its place: one start
+    // fits under the cap of two, the next does not.
+    assert_eq!(
+        pumped.summons,
+        [
+            (coordinator.clone(), Step::Started),
+            (planner.clone(), at_cap(2, 2)),
+        ]
+    );
+
+    // The Arena comes back, the session was alive the whole time: the
+    // count was right.
+    w.mux.make_reachable(&triton());
+    let ticked = w.engine().tick(t(3)).unwrap();
+    assert!(ticked.summons.contains(&(planner, at_cap(2, 2))));
+    assert_eq!(
+        w.mux.running(),
+        [(ganymede(), coordinator), (triton(), sentinel)]
+    );
+}
+
+#[test]
+fn a_seat_in_an_arena_that_cannot_be_reached_is_counted_once() {
+    let w = capped(3);
+    // Two summons for one seat: one session.
+    let first = w.go_on_a_new_epic("One more Mission");
+    let second = w.go_on_a_new_epic("And another");
+    w.engine().pump(t(1)).unwrap();
+    assert_eq!(w.mux.sent(&ganymede(), &first), [pointer(&second)]);
+    w.mux.make_unreachable(&ganymede());
+    let one = w.assign(&w.one);
+    let two = w.assign(&w.two);
+    let third = w.add(vega_core::BeadKind::Task, "Add CI", Some(&w.mission));
+    let three = w.assign(&third);
+
+    let pumped = w.engine().pump(t(2)).unwrap();
+
+    assert_eq!(
+        pumped.summons,
+        [
+            (one, Step::Started),
+            (two, Step::Started),
+            (three, at_cap(3, 3)),
+        ]
+    );
 }
 
 #[test]

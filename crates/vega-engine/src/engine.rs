@@ -1,5 +1,6 @@
 //! The engine and its pump: from a change to a session.
 
+use std::collections::BTreeSet;
 use std::time::Duration;
 
 use thiserror::Error;
@@ -355,12 +356,9 @@ impl<S: BeadStore, M: Mux, L: Ledger> Engine<S, M, L> {
             return Ok(Step::Pending(Pending::StartsSpent { starts }));
         }
         let cap = self.config.cap;
-        match self.running() {
-            Ok(running) if running >= cap => {
-                return Ok(Step::Pending(Pending::AtCap { running, cap }));
-            }
-            Ok(_) => {}
-            Err(reason) => return Ok(Step::Unknown { reason }),
+        let running = self.running(state);
+        if running >= cap {
+            return Ok(Step::Pending(Pending::AtCap { running, cap }));
         }
         let spec = LaunchSpec::for_summon(id, &intent.bead);
         self.mark(state, id, |intent| {
@@ -414,26 +412,41 @@ impl<S: BeadStore, M: Mux, L: Ledger> Engine<S, M, L> {
         Ok((arena, running.next()))
     }
 
-    /// How many sessions of the Project run, over all its Arenas. When one
-    /// Arena cannot be asked the number is not known, and an error says so.
-    fn running(&self) -> Result<u32, String> {
+    /// How many sessions of the Project run, over all its Arenas.
+    ///
+    /// An Arena that can be asked is asked. One that cannot is counted from
+    /// the ledger: every seat there that a summon was carried out for and
+    /// that has not finished counts as a running session. So the number may
+    /// be too high for that Arena, never too low, and one Arena off the
+    /// network does not stop the starts in the others.
+    fn running(&self, state: &LedgerState) -> u32 {
         let mut arenas: Vec<&ArenaName> = self.config.roles.values().map(|r| &r.arena).collect();
         arenas.sort();
         arenas.dedup();
         let mut running = 0;
         for arena in arenas {
-            let sessions = self.mux.list(arena).map_err(|error| {
-                format!(
-                    "the running sessions of {} cannot be counted: {error}",
-                    self.config.project
-                )
-            })?;
-            let ours = |session: &&Session| {
-                session.running && session.spec.seat.project == self.config.project
+            let here = match self.mux.list(arena) {
+                Ok(sessions) => {
+                    let ours = |session: &&Session| {
+                        session.running && session.spec.seat.project == self.config.project
+                    };
+                    sessions.iter().filter(ours).count()
+                }
+                Err(_) => {
+                    let there = |seat: &SeatAddress| {
+                        self.role(seat).is_some_and(|role| role.arena == *arena)
+                    };
+                    let carried_out = state.intents.iter().filter(|(id, intent)| {
+                        intent.fired_at.is_some() && intent.refused.is_none() && there(id.seat())
+                    });
+                    let seats: BTreeSet<&SeatAddress> =
+                        carried_out.map(|(id, _)| id.seat()).collect();
+                    seats.len()
+                }
             };
-            running += u32::try_from(sessions.iter().filter(ours).count()).unwrap_or(u32::MAX);
+            running += u32::try_from(here).unwrap_or(u32::MAX);
         }
-        Ok(running)
+        running
     }
 }
 
