@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
 members = [
+    "crates/adapters/bead-bd",
     "crates/vega-api",
     "crates/vega-core",
     "crates/vega-daemon",

@@ -1,0 +1,6 @@
+#!/bin/sh
+# Stands in for a tool of the right version that answers what nobody can read.
+case "$1" in
+version) echo "bd version 1.4.2 (fixture)" ;;
+*) echo "not an answer" ;;
+esac

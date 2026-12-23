@@ -1,0 +1,10 @@
+#!/bin/sh
+# Stands in for a tool of a version the adapter does not accept. It leaves a
+# mark when it is asked for anything but its version.
+case "$1" in
+version) echo "bd version 1.3.4 (fixture)" ;;
+*)
+    echo "$*" >>"$HOME/asked"
+    echo "[]"
+    ;;
+esac

@@ -1,0 +1,9 @@
+#!/bin/sh
+# Stands in for a tool of the right version that fails every call on a store.
+case "$1" in
+version) echo "bd version 1.4.2 (fixture)" ;;
+*)
+    echo "Error: the engine is on fire" >&2
+    exit 1
+    ;;
+esac

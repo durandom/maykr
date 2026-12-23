@@ -195,6 +195,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "vega-bead-bd"
+version = "0.0.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror",
+ "vega-core",
+ "vega-testkit",
+]
+
+[[package]]
 name = "vega-core"
 version = "0.0.0"
 dependencies = [
