@@ -168,8 +168,10 @@ impl Call {
     /// Runs the call with `script` on its standard input and gives what it
     /// wrote to standard output.
     ///
-    /// `rex` bounds its own waiting by `patience`. Should it not come back
-    /// all the same, it is killed after twice that plus a second.
+    /// `rex` bounds its own waiting by `patience`, and says so when it
+    /// cannot reach the server. Should it not come back all the same, it is
+    /// killed after twice that plus a second, and the call has failed:
+    /// nobody knows then how far it got.
     pub fn run(&self, script: &str) -> Result<String, Fault> {
         let mut command = Command::new(&self.program);
         command
@@ -204,7 +206,8 @@ impl Call {
                 Ok(None) => {
                     let _ = child.kill();
                     let _ = child.wait();
-                    return Err(Fault::Unreachable(format!(
+                    // It may have reached the server and done its work.
+                    return Err(Fault::Failed(format!(
                         "{program} gave no answer within {limit:?}"
                     )));
                 }

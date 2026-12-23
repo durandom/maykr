@@ -15,7 +15,7 @@
 -- is the namespace and the id of the server instance that started it; a
 -- terminal someone added by hand does not count. The session is
 --
---   running  while the terminal's program runs,
+--   running  until the terminal says how its program exited,
 --   exited   when the program is over and the terminal still there,
 --   lost     when the terminal is from an earlier instance of the server:
 --            a restarted server restores its sessions with a shell in place
@@ -73,14 +73,17 @@ local function survey(prefix)
           elseif b.label == mine then
             local p, e3 = rex.call("block.method",
               { session_id = s.session_id, block_id = b.block_id, method = "process" })
+            -- The program is over when the terminal says how it exited,
+            -- and not before: its process may not be there yet, or not be
+            -- readable.
             if p == nil then
               if not gone(e3) then fail("process", e3) end
-            elseif p.child ~= nil then
+            elseif p.last_exit == nil then
               entry.state = "running"
               entry.block_id = b.block_id
             elseif entry.state ~= "running" then
               entry.state = "exited"
-              if p.last_exit ~= nil then entry.exit_code = p.last_exit.exit_code end
+              entry.exit_code = p.last_exit.exit_code
             end
           elseif b.label:sub(1, #earlier) == earlier and entry.state == "stopped" then
             entry.state = "lost"

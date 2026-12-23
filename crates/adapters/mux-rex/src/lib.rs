@@ -8,7 +8,7 @@
 //! ```text
 //! start   look for the label; nothing runs under it: create the session
 //! list    the sessions whose label lies in the namespace
-//! state   running: the program runs; ended: see below; absent: no label
+//! state   running: the program is not over; ended: see below; absent: no label
 //! send    paste the text into the terminal, then Enter
 //! stop    close the terminal; the session stays, empty
 //! ```
@@ -52,8 +52,9 @@ const SCRIPT: &str = include_str!("mux.lua");
 pub const DEFAULT_NAMESPACE: &str = "vega";
 
 /// How long a mux that is told nothing else lets rex wait for a server.
-/// A call is cut off after twice that plus a second, which stays inside
-/// the ten seconds the Mux contract gives an Arena that cannot be reached.
+/// A call that does not come back is cut off after twice that plus a
+/// second, which stays inside the ten seconds the Mux contract gives an
+/// Arena that cannot be reached.
 pub const DEFAULT_PATIENCE: Duration = Duration::from_secs(4);
 
 /// The variables through which a session is handed its launch spec.
@@ -513,12 +514,15 @@ mod tests {
             "{:?}",
             asked.elapsed()
         );
+        // Not "cannot be reached": the tool may have got through.
         match listed {
-            Err(MuxError::Unreachable { reason, .. }) => {
+            Err(MuxError::Failed { reason, .. }) => {
                 assert!(reason.contains("no answer within"), "{reason}");
             }
             other => panic!("{other:?}"),
         }
+        let state = mux.state(&arena("ganymede"), &id());
+        assert!(matches!(state, SessionState::Unknown { .. }), "{state:?}");
     }
 
     #[test]
