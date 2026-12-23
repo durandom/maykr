@@ -14,5 +14,17 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install the toolchain pinned in rust-toolchain.toml
         run: rustup toolchain install
+      - name: Fetch the work store's tool for the adapter's tests
+        run: |
+          set -eu
+          dir="$RUNNER_TEMP/bd-1.4.2"
+          mkdir "$dir"
+          cd "$dir"
+          asset=beads_1.4.2_linux_amd64.tar.gz
+          curl --fail --silent --show-error --location --remote-name \
+            "https://github.com/gastownhall/beads/releases/download/v1.4.2/$asset"
+          echo "14b7d8edd3c45a1799f45bdfdfcf1a57dd85a83ec05432d9bcc8f4eb434d676b  $asset" | sha256sum --check
+          tar -xzf "$asset" bd
+          echo "VEGA_TEST_BD=$dir/bd" >> "$GITHUB_ENV"
       - name: Check
         run: sh scripts/check.sh
