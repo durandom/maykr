@@ -8,6 +8,7 @@
 
 mod backup;
 mod journal;
+mod projects;
 mod provisioning;
 mod support;
 mod upgrade;

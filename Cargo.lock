@@ -201,6 +201,7 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror",
+ "vega-api",
  "vega-core",
  "vega-daemon",
  "vega-engine",
