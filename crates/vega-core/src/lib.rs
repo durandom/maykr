@@ -18,6 +18,7 @@ mod forge;
 mod forge_token;
 mod gate;
 pub mod harness;
+pub mod harness_config;
 mod id;
 mod ledger;
 mod mux;
@@ -44,6 +45,7 @@ pub use forge::{Forge, ForgeError};
 pub use forge_token::{FORGE_TOKEN_MAX_LIFE, ForgeToken, ForgeTokenError, ForgeTokens, Repository};
 pub use gate::{Gate, GateError, GateRun, GateStarted, GateStatus};
 pub use harness::{Harness, HarnessError};
+pub use harness_config::{ConfigError, HarnessConfig};
 pub use id::{ArenaName, BeadId, CommitId, ProjectKey, RoleName, RuleId, SessionId};
 pub use ledger::{
     FactIntent, Intent, Ledger, LedgerError, LedgerState, ReactionIntent, Receipt, Refused, Stall,

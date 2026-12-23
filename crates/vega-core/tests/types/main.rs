@@ -6,6 +6,7 @@ mod bead;
 mod change;
 mod forge_token;
 mod harness;
+mod harness_config;
 mod ids;
 mod launch;
 mod reaction;
