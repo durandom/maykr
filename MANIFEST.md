@@ -194,6 +194,9 @@ tasks. They are proposals until the Slayer steers them; then the UAC coordinates
 - Mux: `rex` first; no herdr in 2.0.
 - The MVP runs on two Arenas from the start (ganymede and triton) against one central Dolt
   server, with shims that deny direct `bd` and with worktrees per Sentinel.
+- proteus becomes a third Arena after the MVP: a macOS Arena with a desktop, a browser and
+  estate credentials. So an Arena's capabilities and trust level, not its name, decide which
+  Session may run there, and the tool management must work on macOS and Linux alike.
 - The first Project is vega 2.0 itself; a second, small one follows for the two-Project case.
 - Landing is a rule per Project; the UAC is the default trigger.
 - "Project" is the repository-level unit; "Mission" is a goal with an end.
