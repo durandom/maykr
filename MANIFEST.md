@@ -255,18 +255,24 @@ tasks. They are proposals until the Slayer steers them; then the UAC coordinates
   itself; where it reports nothing yet, a bridge in the adapter (reading the screen, a file
   the harness writes) until it does. A state nobody can tell is "unknown", never a guess,
   and the daemon acts on "unknown" the careful way.
-- The daemon manages the whole configuration of every harness it supports, for the Sessions
-  it starts: hooks, settings, permissions, trust, update behaviour, state reporting, and
-  whatever else the harness reads. It is declared per harness in the daemon's configuration
-  and rendered by the adapter; nobody sets it by hand, and no other tool installs a hook of
-  its own (the mux tool's own setup for a harness is not run; if its hook is wanted, the
-  daemon writes it). Hooks are not forbidden; unmanaged ones are.
+- The daemon manages the whole configuration of every harness it supports, globally: on
+  every host, for the Sessions it starts and for the Slayer's own use of the harness alike
+  (Slayer, 2026-12-23: "vegad managed alles, global"). Hooks, settings, permissions, trust,
+  update behaviour, state reporting, instructions, skills, plugins and whatever else the
+  harness reads. It is declared in the daemon's configuration, in layers (global, then
+  Project, then Role), and rendered by the harness's adapter. Every setting has one of three
+  kinds: managed (the daemon writes it; a change by hand is drift, which is reported and
+  put right), fleeting (the daemon sets at most a default and leaves it alone, such as a
+  light or dark theme), or secret (a login; never in the configuration). No other tool
+  manages these files or installs a hook of its own; the mux tool's own setup for a harness
+  is not run. Hooks are not forbidden; unmanaged ones are. This is taken over one harness
+  and one host at a time, starting with the Sessions the daemon starts.
 - A Role reaches its Session as the initial prompt, the first message of the conversation,
   not as a system prompt or a harness setting. So it works with any harness and can be read
   in the transcript.
 - A Session uses the harness login of its Arena user and writes its transcripts where the
-  harness normally writes them, so the Slayer's transcript collector finds them. It loads
-  none of that user's own instructions, hooks, plugins or skills.
+  harness normally writes them, so the Slayer's transcript collector finds them. What it
+  loads is what the daemon declares for it, nothing a hand or another tool left on the host.
 - Worktrees are made with worktrunk (`wt`), the Slayer's own worktree tool, as the first
   adapter of the worktree facade; the Project's own worktree hooks run. Landing stays with
   the daemon. worktrunk is one more tool the daemon manages on every Arena.
