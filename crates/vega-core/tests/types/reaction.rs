@@ -7,6 +7,7 @@ fn every_reaction() -> Vec<Reaction> {
     vec![
         Reaction::Summon {
             seat: parsed("uac@vega"),
+            rule: parsed("r3"),
             reason: "the Slayer said go on vega-12".to_owned(),
         },
         Reaction::RunGate {
@@ -33,8 +34,11 @@ fn every_reaction_round_trips_as_json() {
     assert_eq!(
         json,
         [
-            r#"{"type":"summon","seat":"uac@vega","reason":"the Slayer said go on vega-12"}"#
-                .to_owned(),
+            concat!(
+                r#"{"type":"summon","seat":"uac@vega","rule":"r3","#,
+                r#""reason":"the Slayer said go on vega-12"}"#
+            )
+            .to_owned(),
             format!(r#"{{"type":"run_gate","bead":"vega-12","head":"{HEAD}"}}"#),
             format!(r#"{{"type":"land","bead":"vega-12","head":"{HEAD}"}}"#),
             r#"{"type":"stop_session","bead":"vega-12"}"#.to_owned(),
@@ -71,11 +75,18 @@ fn a_reaction_name_round_trips() {
 #[test]
 fn a_malformed_reaction_is_rejected() {
     json_rejected::<Reaction>(r#"{"type":"deploy","bead":"vega-12"}"#);
-    json_rejected::<Reaction>(r#"{"type":"summon","seat":"uac@vega"}"#);
+    json_rejected::<Reaction>(r#"{"type":"summon","seat":"uac@vega","rule":"r3"}"#);
+    json_rejected::<Reaction>(r#"{"type":"summon","seat":"uac@vega","reason":"x"}"#);
     json_rejected::<Reaction>(r#"{"type":"land","bead":"vega-12"}"#);
     assert!(
-        json_rejected::<Reaction>(r#"{"type":"summon","seat":"uac","reason":"x"}"#)
+        json_rejected::<Reaction>(r#"{"type":"summon","seat":"uac","rule":"r3","reason":"x"}"#)
             .contains("seat address")
+    );
+    assert!(
+        json_rejected::<Reaction>(
+            r#"{"type":"summon","seat":"uac@vega","rule":"R 3","reason":"x"}"#
+        )
+        .contains("rule id")
     );
     assert!(
         json_rejected::<Reaction>(r#"{"type":"run_gate","bead":"vega-12","head":"main"}"#)

@@ -1,15 +1,18 @@
 use serde::{Deserialize, Serialize};
 
-use crate::{BeadId, CommitId, SeatAddress};
+use crate::{BeadId, CommitId, RuleId, SeatAddress};
 
 /// What the core can do in answer to a change. The set is fixed; which change
 /// leads to which reaction is a Rule.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Reaction {
-    /// Wake a seat. The reason goes into its brief: why it was woken.
+    /// Wake a seat. The rule is the one that asked for it; with the number of
+    /// the change and the seat it gives the id of the Summon. The reason goes
+    /// into the brief: why the seat was woken.
     Summon {
         seat: SeatAddress,
+        rule: RuleId,
         reason: String,
     },
     RunGate {
