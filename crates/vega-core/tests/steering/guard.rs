@@ -437,13 +437,73 @@ fn no_dependency(w: &mut World, actor: &Actor, a: &BeadId, b: &BeadId) {
     }
 }
 
+/// Adds a dependency and takes it away again, both allowed.
+fn dependency(w: &mut World, actor: &Actor, bead: &BeadId, on: &BeadId) {
+    w.store.add_dependency(actor, bead, on, t(5)).unwrap();
+    assert!(show(&w.store, bead).dependencies.contains(on));
+    w.store.remove_dependency(actor, bead, on, t(6)).unwrap();
+    assert!(show(&w.store, bead).dependencies.is_empty());
+}
+
 #[test]
-fn a_dependency_needs_an_approved_mission() {
+fn a_plan_is_ordered_before_the_go() {
+    // Scenario 1, step 6: "T2 depends on T1", before the Slayer approves.
     for actor in others() {
         let mut w = world();
-        let (one, two) = (w.one.clone(), w.two.clone());
-        no_dependency(&mut w, &actor, &one, &two);
+        let (mission, one, two) = (w.mission.clone(), w.one.clone(), w.two.clone());
+        dependency(&mut w, &actor, &two, &one);
+        // The bead on top belongs to its own plan.
+        dependency(&mut w, &actor, &mission, &one);
     }
+}
+
+#[test]
+fn a_plan_below_an_approved_idea_is_ordered_and_not_tied_to_the_idea() {
+    let mut store = Guarded::new(FakeBeadStore::new(), Steering::default());
+    let idea = add(&mut store, BeadKind::Idea, "A factory", None);
+    // The go on an idea covers the idea alone.
+    steer(&mut store, Action::Go, &idea);
+    let pm = agent("pm@vega");
+    let epic = add_as(&mut store, &pm, BeadKind::Epic, "Skeleton", Some(&idea));
+    let other = add_as(&mut store, &pm, BeadKind::Epic, "Daemon", Some(&idea));
+    let first = add_as(&mut store, &pm, BeadKind::Task, "Workspace", Some(&epic));
+    let second = add_as(&mut store, &pm, BeadKind::Task, "Journal", Some(&other));
+
+    // Two beads deep below the same topmost bead, in different epics.
+    store.add_dependency(&pm, &second, &first, t(2)).unwrap();
+    store.add_dependency(&pm, &other, &epic, t(2)).unwrap();
+    store.remove_dependency(&pm, &other, &epic, t(3)).unwrap();
+    assert!(show(&store, &second).dependencies.contains(&first));
+
+    // The idea has a go, the plan has none.
+    for (bead, on) in [(&idea, &epic), (&epic, &idea)] {
+        refused(store.add_dependency(&pm, bead, on, t(4)));
+    }
+}
+
+#[test]
+fn a_dependency_before_the_go_does_not_leave_its_topmost_bead() {
+    for actor in others() {
+        let mut w = world();
+        // `outside` lies below nothing: it is its own topmost bead.
+        let (one, outside) = (w.one.clone(), w.outside.clone());
+        no_dependency(&mut w, &actor, &one, &outside);
+        let stray = add_as(&mut w.store, &actor, BeadKind::Task, "Stray", None);
+        no_dependency(&mut w, &actor, &stray, &outside);
+    }
+}
+
+#[test]
+fn a_dependency_set_before_the_go_stays_when_the_go_comes() {
+    let mut w = world();
+    let uac = agent("uac@vega");
+    w.store.add_dependency(&uac, &w.two, &w.one, t(2)).unwrap();
+    steer(&mut w.store, Action::Go, &w.mission);
+    assert!(show(&w.store, &w.two).dependencies.contains(&w.one));
+    // And inside the approved Mission it can still be taken away.
+    w.store
+        .remove_dependency(&uac, &w.two, &w.one, t(3))
+        .unwrap();
 }
 
 #[test]
@@ -466,17 +526,9 @@ fn a_dependency_does_not_join_two_approved_missions() {
 }
 
 #[test]
-fn a_dependency_needs_the_go_to_be_in_effect_for_both_beads() {
-    // A void go approves nothing.
-    let mut w = approved();
-    let update = BeadUpdate::new().title("Ship something else");
-    w.store
-        .update(&Actor::Slayer, &w.mission, update, t(2))
-        .unwrap();
-    let (one, two) = (w.one.clone(), w.two.clone());
-    no_dependency(&mut w, &agent("uac@vega"), &one, &two);
-
-    // A narrow go does not cover the bead that was added later.
+fn a_dependency_does_not_join_approved_work_and_work_without_a_go() {
+    // A narrow go does not cover the bead that was added later: one bead
+    // has a go in effect and the other has none, below the same Mission.
     let mut w = world();
     w.store
         .add_label(&Actor::Slayer, &w.mission, "risky", t(0))
@@ -492,6 +544,21 @@ fn a_dependency_needs_the_go_to_be_in_effect_for_both_beads() {
     );
     let one = w.one.clone();
     no_dependency(&mut w, &uac, &one, &later);
+}
+
+#[test]
+fn a_void_go_is_no_go_for_a_dependency() {
+    // The Mission was rewritten after its go: nothing below it may run, so
+    // its beads are a plan again and may be ordered.
+    let mut w = approved();
+    let update = BeadUpdate::new().title("Ship something else");
+    w.store
+        .update(&Actor::Slayer, &w.mission, update, t(2))
+        .unwrap();
+    assert!(!effective(&w.store, &w.one).go_in_effect());
+    let (one, two, outside) = (w.one.clone(), w.two.clone(), w.outside.clone());
+    dependency(&mut w, &agent("uac@vega"), &two, &one);
+    no_dependency(&mut w, &agent("uac@vega"), &one, &outside);
 }
 
 // What stays allowed, and what the guard leaves to the store.
@@ -726,8 +793,8 @@ fn a_refusal_says_what_stood_in_the_way() {
         ),
         (
             Refusal::DependencyOutsideMission { bead, on },
-            "vega-12 and vega-13 do not lie in the same approved Mission: \
-             only the Slayer sets a dependency between them",
+            "vega-12 and vega-13 lie neither in one approved Mission nor, both without a go, \
+             below one topmost bead: only the Slayer sets a dependency between them",
         ),
         (
             Refusal::FactNotByDaemon {

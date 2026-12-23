@@ -281,9 +281,8 @@ No human types into a session in any of them.
       `parent` is a note; the exit test shows it changes neither `ready` nor go.
       Open: one way of X2 has no test: "edit the Rule file in a branch and land it" does not
       pass the work store. Step 6 or 7 must keep the file where no agent branch reaches it.
-      Open: a planner cannot set a dependency between beads it proposes before the go
-      (Scenario 1, step 6: "T2 depends on T1"). Either the order is set after the go, or
-      `create` takes dependencies.
+      Closed in step 6: a planner could not set a dependency between beads it proposes
+      before the go (Scenario 1, step 6: "T2 depends on T1").
       Open: a preview of a hold on a busy Mission goes stale when a bead is added or claimed
       below it before the apply. The HUD must preview and apply again; the brake has no
       shortcut.
@@ -309,6 +308,13 @@ No human types into a session in any of them.
       Decided: the write guard lets only the daemon record a fact. The Slayer is refused too
       ("only the daemon records a fact from evidence"): a fact is found, not willed, and a
       rule may wake a role on it.
+      Decided: besides inside one approved Mission, anyone may add or remove a dependency
+      between two beads for which no go is in effect and which lie below the same topmost
+      bead (the last bead on the way up; a bead below nothing is its own). So a plan is
+      ordered before the go. A void go and a narrow go that does not cover a bead count as
+      no go. One bead with a go in effect and one without stay refused, below one topmost
+      bead too, and so do two beads below different topmost beads. The daemon is under the
+      same rule as an agent.
 - [ ] 7. **API and CLI.** Transport, session tokens, proof of the Slayer's identity, the
       `vega` verbs for agents and for the Slayer, AXI output.
       Exit: every write in step 6's scenarios can be made through the CLI; no token is never

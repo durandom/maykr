@@ -4,6 +4,7 @@
 
 use thiserror::Error;
 
+use super::effective::{judge, path};
 use super::{Go, STEER_GO, Steering, is_reserved_label, is_reserved_metadata};
 use crate::{
     Actor, Bead, BeadError, BeadFilter, BeadId, BeadStore, BeadUpdate, Change, ChangeSeq,
@@ -95,11 +96,12 @@ pub enum Refusal {
     #[error("an agent does not reopen work: {bead} stays closed")]
     ReopenByAgent { bead: BeadId },
 
-    /// A dependency, added or removed, between two beads that are not both
-    /// covered by the go of one Mission.
+    /// A dependency, added or removed, between two beads that are neither
+    /// both covered by the go of one Mission nor both without a go below one
+    /// topmost bead.
     #[error(
-        "{bead} and {on} do not lie in the same approved Mission: \
-         only the Slayer sets a dependency between them"
+        "{bead} and {on} lie neither in one approved Mission nor, both without a go, \
+         below one topmost bead: only the Slayer sets a dependency between them"
     )]
     DependencyOutsideMission { bead: BeadId, on: BeadId },
 
@@ -126,7 +128,10 @@ impl Steering {
     /// - title, description and acceptance of a bead that carries a go stay
     ///   as they are, whether that go is in effect, held or void;
     /// - a dependency is added or removed only between two beads for which
-    ///   the go of the same bead is in effect;
+    ///   the go of the same bead is in effect, or between two beads for
+    ///   which no go is in effect and which lie below the same topmost bead:
+    ///   a plan may be ordered before the Slayer says go, approved work may
+    ///   not be made to wait for work that is not approved;
     /// - an agent neither closes nor reopens an epic, a task or a bug. The
     ///   daemon does.
     pub fn check(
@@ -158,14 +163,18 @@ impl Steering {
                 None => rewrite(&store.show(bead)?, update),
             },
             Write::AddDependency { bead, on } | Write::RemoveDependency { bead, on } => {
-                let approved = |id: &BeadId| match self.effective(store, id)?.go {
-                    Go::InEffect { source } => Ok::<_, BeadError>(Some(source)),
-                    _ => Ok(None),
-                };
                 // Both are asked before either is judged: a bead the store
                 // does not know is "not found", not a refusal.
-                let (mission, other) = (approved(bead)?, approved(on)?);
-                let same = mission.is_some() && mission == other;
+                let (one, other) = (standing(store, bead)?, standing(store, on)?);
+                let same = match (&one.approved_by, &other.approved_by) {
+                    // Inside one approved Mission.
+                    (Some(mission), Some(theirs)) => mission == theirs,
+                    // A plan before the go: nothing here may run yet.
+                    (None, None) => one.top == other.top,
+                    // Approved work and work that is not: the dependency
+                    // would hold the one back or pull the other in.
+                    _ => false,
+                };
                 (!same).then(|| Refusal::DependencyOutsideMission {
                     bead: bead.clone(),
                     on: on.clone(),
@@ -194,6 +203,26 @@ impl Steering {
             None => Ok(()),
         }
     }
+}
+
+/// Where a bead stands for the rule on dependencies.
+struct Standing {
+    /// The bead whose go is in effect for it, if one is.
+    approved_by: Option<BeadId>,
+    /// The topmost bead it lies below; itself when it lies below nothing.
+    top: BeadId,
+}
+
+fn standing(store: &dyn BeadStore, bead: &BeadId) -> Result<Standing, BeadError> {
+    let path = path(&|id| store.show(id), bead)?;
+    let approved_by = match judge(&path).go {
+        Go::InEffect { source } => Some(source),
+        _ => None,
+    };
+    let top = path
+        .last()
+        .map_or_else(|| bead.clone(), |top| top.id.clone());
+    Ok(Standing { approved_by, top })
 }
 
 fn reserved_label(label: &str) -> Option<Refusal> {
