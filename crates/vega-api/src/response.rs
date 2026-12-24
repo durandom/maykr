@@ -16,6 +16,8 @@ use vega_core::{
 };
 use vega_engine::{Brief, InboxItem, Mail};
 
+use crate::identity::Login;
+
 /// What the API answers.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -179,6 +181,14 @@ pub enum Reply {
         token: String,
     },
     LoggedOut,
+    /// Every login of the Slayer has ended: so many.
+    LoggedOutEverywhere {
+        logins: u32,
+    },
+    /// The logins of the Slayer that live, oldest first.
+    Logins {
+        logins: Vec<LoginView>,
+    },
     Home(Box<Home>),
     Brief(Box<BriefView>),
     Reported {
@@ -285,6 +295,29 @@ pub enum Reply {
     ToolUpgrades {
         upgrades: Vec<ToolUpgradeView>,
     },
+}
+
+/// One login of the Slayer. No part of its token is in it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LoginView {
+    /// What the device called itself.
+    pub device: String,
+    pub since: Timestamp,
+    /// To about a minute.
+    pub used: Timestamp,
+    /// It is the login the question was asked with.
+    pub this: bool,
+}
+
+impl From<Login> for LoginView {
+    fn from(login: Login) -> Self {
+        Self {
+            device: login.device,
+            since: login.since,
+            used: login.used,
+            this: login.this,
+        }
+    }
 }
 
 /// Who the daemon takes the caller for, and what waits for them.

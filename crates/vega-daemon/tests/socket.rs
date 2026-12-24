@@ -286,7 +286,7 @@ mod between_two_hosts {
             let proof = FakeProof::new("the Slayer's key");
             let project: ProjectKey = "vega".parse().unwrap();
             projects.add(&project).unwrap();
-            let slayer = tokens.mint_slayer().unwrap();
+            let slayer = tokens.mint_slayer("a device", NOW).unwrap();
             let seat: SeatAddress = "uac@vega".parse().unwrap();
             let summon: SummonId = "1:r3:uac@vega".parse().unwrap();
             let session = tokens.mint_session(&seat, &summon).unwrap().token;

@@ -18,16 +18,16 @@ pub mod wire;
 pub use answer::{Answer, Hint, MAX_HINTS};
 pub use api::{Api, BRIEFING, Beat, Beaten, Settings};
 pub use identity::{
-    Credentials, DEAD_KEPT, Grant, Lookup, Minted, ProofError, SessionGrant, SlayerProof,
-    TokenError, Tokens,
+    Credentials, DEAD_KEPT, Grant, Login, Lookup, Minted, ProofError, SessionGrant, SlayerProof,
+    TokenError, Tokens, USED_STEP,
 };
 pub use mint::Minting;
 pub use projects::{Added, Parts, ProjectError, Projects};
 pub use request::{Request, Verb, Who};
 pub use response::{
     AffectedView, ApiError, BeadRow, BeadView, BriefView, BriefingView, CommentView, EffectiveView,
-    ErrorCode, Home, InboxView, MailView, OwnerView, PreviewView, Reply, Response, RuleView,
-    RulesView, SteeringView,
+    ErrorCode, Home, InboxView, LoginView, MailView, OwnerView, PreviewView, Reply, Response,
+    RuleView, RulesView, SteeringView,
 };
 pub use wire::{Envelope, InMemory, Transport, TransportError};
 

@@ -624,6 +624,11 @@ pub static COMMANDS: &[Command] = &[
         flags: &[
             Flag::value("challenge", "text", "The challenge the first step gave"),
             Flag::value("proof", "signature", "The signature of the challenge"),
+            Flag::value(
+                "device",
+                "name",
+                "What `vega login list` calls this device (default: the name of the host)",
+            ),
         ],
         examples: &[
             "vega login",
@@ -634,6 +639,7 @@ pub static COMMANDS: &[Command] = &[
             (Some(challenge), Some(proof)) => Ok(Verb::Login {
                 challenge: challenge.to_owned(),
                 proof: proof.to_owned(),
+                device: p.opt("device").map(str::to_owned),
             }),
             _ => Err(
                 "give --challenge and --proof together, or neither for a new challenge".to_owned(),
@@ -641,13 +647,31 @@ pub static COMMANDS: &[Command] = &[
         },
     },
     Command {
+        path: &["login", "list"],
+        who: For::Slayer,
+        does: "List the logins of the Slayer: the device, since when, when it was last used",
+        args: &[],
+        flags: &[],
+        examples: &["vega login list"],
+        build: |_| Ok(Verb::LoginList {}),
+    },
+    Command {
         path: &["logout"],
         who: For::Slayer,
         does: "End the login of this device: the token is given back and dead afterwards",
         args: &[],
-        flags: &[],
+        flags: &[Flag::switch(
+            "everywhere",
+            "End every login of the Slayer on every device; the sessions go on",
+        )],
         examples: &["vega logout"],
-        build: |_| Ok(Verb::Logout {}),
+        build: |p| {
+            Ok(if p.has("everywhere") {
+                Verb::LogoutEverywhere {}
+            } else {
+                Verb::Logout {}
+            })
+        },
     },
     Command {
         path: &["go"],

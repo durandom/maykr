@@ -118,6 +118,34 @@ pub fn reply(reply: &Reply, ctx: &Ctx) -> String {
         Reply::LoggedOut => {
             out.plain(0, "logout", "done, the token is dead");
         }
+        Reply::LoggedOutEverywhere { logins } => {
+            out.plain(
+                0,
+                "logout",
+                format!("done, {logins} logins ended on every device"),
+            );
+            hints.push(ctx.run("login", "to log in again on this device"));
+        }
+        Reply::Logins { logins } => {
+            let rows: Vec<Vec<Cell>> = logins
+                .iter()
+                .map(|login| {
+                    vec![
+                        Cell::text(&login.device),
+                        Cell::text(at(login.since)),
+                        Cell::text(at(login.used)),
+                        Cell::bare(login.this),
+                    ]
+                })
+                .collect();
+            out.table(
+                0,
+                "logins",
+                &["device", "since", "last_used", "this"],
+                &rows,
+            );
+            hints.push(ctx.run("logout --everywhere", "to end all of them"));
+        }
         Reply::Home(home) => self::home(&mut out, &mut hints, home, ctx),
         Reply::Brief(brief) => self::brief(&mut out, &mut hints, brief, ctx),
         Reply::Reported { seat, recorded_on } => {

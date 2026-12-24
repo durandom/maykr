@@ -76,7 +76,7 @@ fn a_project_that_is_added_gets_a_work_store_in_the_daemons_home_and_a_new_start
     let home = home(&scratch);
     let vega = key("vega");
     let mut tokens = FakeTokens::new();
-    let slayer = Credentials::token(tokens.mint_slayer().expect("a token"));
+    let slayer = Credentials::token(tokens.mint_slayer("a device", T0).expect("a token"));
     let call = |api: &mut Api<_, _, _>, project: Option<&ProjectKey>, verb: Verb| {
         let request = Request {
             project: project.cloned(),

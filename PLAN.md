@@ -2143,6 +2143,26 @@ No human types into a session in any of them.
       `end_session` ends every session
       (`a_session_that_is_ended_by_its_name_has_a_dead_token_and_no_other_has`); a new session
       leaves the older tokens of its seat alive (`tests/api/sessions.rs`).
+      *Logins.* `logout_everywhere` (`vega logout --everywhere`) ends every login of the Slayer
+      on every device in one write, the caller's own too, and lets go of every challenge that
+      waits, so nothing begun before becomes a login afterwards. `login_list`
+      (`vega login list`) gives the device's name, since when and when last used, and marks the
+      login that asks. Both are the Slayer's alone; the sessions' tokens are not touched. A login
+      carries the name of its device (`--device`, else what `uname -n` says); it is the client's
+      word, cut to one line of 64 characters, and decides nothing. Nothing like it is in vega
+      1.0: there is no login to end there.
+      Decided (please confirm): "last used" is noted to about a minute (`USED_STEP`), so that
+      not every request is a write to the disk; every call of the Slayer counts as a use, the
+      list too. `vega logout --everywhere` removes the login of this device only after the
+      daemon said that all have ended: it is what the Slayer asks again with.
+      Open: no single login on another device can be ended; everywhere is the way.
+      Mutations seen red: the sessions end too, or the waiting challenges stay (the Tokens
+      contract); only the caller's login ends, a session may ask for it
+      (`the_slayer_logs_out_everywhere_at_once_and_no_session_ends`,
+      `a_session_is_refused_every_verb_of_the_slayer`); the list shows a token, a use is not
+      noted (`the_logins_say_which_device_since_when_and_last_used_and_show_no_secret`); the
+      device forgets its login when the daemon did not answer
+      (`a_logout_everywhere_the_daemon_did_not_hear_keeps_the_login_to_ask_again_with`).
 - [ ] 11. **First install.** Daemon on ganymede, triton as second Arena, the central work
       store, vega 2.0 as the first Project.
       Exit: scenarios 1 and 10 run live. From here the build tracks itself in beads.

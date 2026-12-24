@@ -2,8 +2,10 @@
 //! outlives whoever was given a handle, and can be taken away.
 
 use vega_api::{Lookup, TokenError, Tokens};
-use vega_core::{SeatAddress, SummonId};
+use vega_core::{SeatAddress, SummonId, Timestamp};
 use vega_testkit::FakeTokens;
+
+const T0: Timestamp = Timestamp::from_unix_millis(1_798_000_000_000);
 
 vega_testkit::tokens_contract!(|| Box::new(FakeTokens::new()));
 
@@ -48,6 +50,10 @@ fn a_store_that_is_taken_away_answers_nothing() {
     gone(tokens.kill(&minted.token));
     gone(tokens.sessions().map(|_| ()));
     gone(tokens.end_session(&minted.session));
+    gone(tokens.mint_slayer("a device", T0).map(|_| ()));
+    gone(tokens.used(&minted.token, T0));
+    gone(tokens.logins("").map(|_| ()));
+    gone(tokens.end_logins().map(|_| ()));
     tokens.make_available();
     assert!(matches!(tokens.lookup(&minted.token), Ok(Lookup::Live(_))));
 }
@@ -55,11 +61,11 @@ fn a_store_that_is_taken_away_answers_nothing() {
 #[test]
 fn it_forgets_a_dead_token_after_so_many_newer_ones() {
     let mut tokens = FakeTokens::new();
-    let first = tokens.mint_slayer().unwrap();
+    let first = tokens.mint_slayer("a device", T0).unwrap();
     tokens.kill(&first).unwrap();
     for _ in 0..vega_api::DEAD_KEPT {
         assert_eq!(tokens.lookup(&first), Ok(Lookup::Dead));
-        let next = tokens.mint_slayer().unwrap();
+        let next = tokens.mint_slayer("a device", T0).unwrap();
         tokens.kill(&next).unwrap();
     }
     assert_eq!(tokens.lookup(&first), Ok(Lookup::Unknown));

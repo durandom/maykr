@@ -98,6 +98,9 @@ fn every_verb_of_the_api_has_a_command() {
     // The second step of the proof is the same command with its flags.
     let login = ["login", "--challenge", "c", "--proof", "p"];
     made.insert(sent_in(&env, &login).request.verb.name());
+    // So is the logout from every device.
+    let everywhere = ["logout", "--everywhere"];
+    made.insert(sent_in(&env, &everywhere).request.verb.name());
     let verbs: BTreeSet<&str> = Verb::NAMES.iter().copied().collect();
     assert_eq!(made, verbs);
     // And the lines of the tests are one per command.
@@ -459,8 +462,27 @@ fn the_arguments_and_flags_of_a_command_become_the_fields_of_its_verb() {
             Verb::Login {
                 challenge: "c-1".to_owned(),
                 proof: "signed".to_owned(),
+                device: None,
             },
         ),
+        (
+            vec![
+                "login",
+                "--challenge",
+                "c-1",
+                "--proof",
+                "signed",
+                "--device",
+                "desk",
+            ],
+            Verb::Login {
+                challenge: "c-1".to_owned(),
+                proof: "signed".to_owned(),
+                device: Some("desk".to_owned()),
+            },
+        ),
+        (vec!["login", "list"], Verb::LoginList {}),
+        (vec!["logout", "--everywhere"], Verb::LogoutEverywhere {}),
         (
             vec!["rule", "explain", "120"],
             Verb::ExplainRule {

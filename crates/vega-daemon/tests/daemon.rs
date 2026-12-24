@@ -302,6 +302,7 @@ impl Stage {
         let login = Verb::Login {
             proof: self.proof.sign(&challenge),
             challenge,
+            device: None,
         };
         match self.ok(&nobody, login) {
             Reply::Session { token } => Credentials::token(token),

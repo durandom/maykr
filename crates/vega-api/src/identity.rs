@@ -7,6 +7,8 @@
 //! session is issued after the Slayer proved who they are, and it is short.
 //! No token, a dead token and an unknown token stand for nobody.
 
+use std::time::Duration;
+
 use thiserror::Error;
 use vega_core::{SeatAddress, SessionId, SummonId, Timestamp};
 
@@ -67,6 +69,24 @@ pub struct Minted {
     pub session: SessionId,
 }
 
+/// One login of the Slayer: which device it was made on, and when it was
+/// used. Nothing in it opens anything.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Login {
+    /// What the device calls itself. Its word alone: it is there for the
+    /// Slayer to tell their logins apart, and decides nothing.
+    pub device: String,
+    pub since: Timestamp,
+    /// When it was last used, to about `USED_STEP`.
+    pub used: Timestamp,
+    /// It is the login the question was asked with.
+    pub this: bool,
+}
+
+/// How exactly a store notes that a login was used. A use this soon after
+/// the one it knows is not written down: not every request is a write.
+pub const USED_STEP: Duration = Duration::from_secs(60);
+
 /// How many dead tokens a store remembers, the newest ones. Telling a dead
 /// token from one that was never issued is a courtesy to whoever still
 /// holds it, and both are refused: what is older is forgotten, so the
@@ -99,8 +119,21 @@ pub trait Tokens {
     -> Result<Minted, TokenError>;
 
     /// Mints a token that stands for the Slayer until it is killed: one
-    /// per login, and so one per device.
-    fn mint_slayer(&mut self) -> Result<String, TokenError>;
+    /// per login, and so one per device, which names itself.
+    fn mint_slayer(&mut self, device: &str, now: Timestamp) -> Result<String, TokenError>;
+
+    /// Notes that a login of the Slayer was used, to about `USED_STEP`.
+    /// Any other text changes nothing.
+    fn used(&mut self, token: &str, now: Timestamp) -> Result<(), TokenError>;
+
+    /// The logins of the Slayer that live, oldest first. `asking` is the
+    /// token the question was asked with: its login is marked.
+    fn logins(&self, asking: &str) -> Result<Vec<Login>, TokenError>;
+
+    /// Makes every token of the Slayer dead, in one step, and lets go of
+    /// every challenge that waits: what was begun before is over too. The
+    /// tokens of the sessions stay. Gives how many logins ended.
+    fn end_logins(&mut self) -> Result<u32, TokenError>;
 
     fn lookup(&self, token: &str) -> Result<Lookup, TokenError>;
 

@@ -2,7 +2,9 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, VecDeque};
 use std::rc::Rc;
 
-use vega_api::{DEAD_KEPT, Grant, Lookup, Minted, SessionGrant, TokenError, Tokens};
+use vega_api::{
+    DEAD_KEPT, Grant, Login, Lookup, Minted, SessionGrant, TokenError, Tokens, USED_STEP,
+};
 use vega_core::{SeatAddress, SessionId, SummonId, Timestamp};
 
 /// A token store in memory. It passes the contract in `tokens_contract`.
@@ -20,6 +22,8 @@ pub struct FakeTokens {
 struct Inner {
     minted: u64,
     live: Vec<(String, Grant)>,
+    /// The logins of the live Slayer tokens, by token.
+    logins: BTreeMap<String, Login>,
     /// The newest last.
     dead: VecDeque<String>,
     challenges: BTreeMap<String, Timestamp>,
@@ -38,10 +42,13 @@ impl Inner {
 
     /// Makes dead what `over` picks.
     fn end(&mut self, over: impl Fn(&str, &Grant) -> bool) {
-        let (dead, live) = std::mem::take(&mut self.live)
+        let (dead, live): (Vec<_>, Vec<_>) = std::mem::take(&mut self.live)
             .into_iter()
             .partition(|(token, grant)| over(token, grant));
         self.live = live;
+        for (token, _) in &dead {
+            self.logins.remove(token);
+        }
         self.dead.extend(dead.into_iter().map(|(token, _)| token));
         while self.dead.len() > DEAD_KEPT {
             self.dead.pop_front();
@@ -106,12 +113,53 @@ impl Tokens for FakeTokens {
         Ok(minted)
     }
 
-    fn mint_slayer(&mut self) -> Result<String, TokenError> {
+    fn mint_slayer(&mut self, device: &str, now: Timestamp) -> Result<String, TokenError> {
         let mut inner = self.inner.borrow_mut();
         inner.ask()?;
         let token = inner.next("slayer-token");
         inner.live.push((token.clone(), Grant::Slayer));
+        let login = Login {
+            device: device.to_owned(),
+            since: now,
+            used: now,
+            this: false,
+        };
+        inner.logins.insert(token.clone(), login);
         Ok(token)
+    }
+
+    fn used(&mut self, token: &str, now: Timestamp) -> Result<(), TokenError> {
+        let mut inner = self.inner.borrow_mut();
+        inner.ask()?;
+        if let Some(login) = inner.logins.get_mut(token) {
+            let gone = now.unix_millis().checked_sub(login.used.unix_millis());
+            if gone.is_none_or(|gone| u128::from(gone) >= USED_STEP.as_millis()) {
+                login.used = now;
+            }
+        }
+        Ok(())
+    }
+
+    fn logins(&self, asking: &str) -> Result<Vec<Login>, TokenError> {
+        let inner = self.inner.borrow();
+        inner.ask()?;
+        let logins = inner.live.iter().filter_map(|(token, _)| {
+            let login = inner.logins.get(token)?.clone();
+            Some(Login {
+                this: token == asking,
+                ..login
+            })
+        });
+        Ok(logins.collect())
+    }
+
+    fn end_logins(&mut self) -> Result<u32, TokenError> {
+        let mut inner = self.inner.borrow_mut();
+        inner.ask()?;
+        let logins = inner.logins.len();
+        inner.end(|_, grant| *grant == Grant::Slayer);
+        inner.challenges.clear();
+        Ok(u32::try_from(logins).unwrap_or(u32::MAX))
     }
 
     fn lookup(&self, token: &str) -> Result<Lookup, TokenError> {

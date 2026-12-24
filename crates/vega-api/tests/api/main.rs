@@ -122,6 +122,7 @@ fn login(api: &mut TestApi, proof: &FakeProof, now: Timestamp) -> Credentials {
     let login = Verb::Login {
         proof: proof.sign(&challenge),
         challenge,
+        device: None,
     };
     match api.handle(&Request::new(login), &nobody, now) {
         Response::Done(Reply::Session { token, .. }) => Credentials::token(token),
@@ -287,8 +288,11 @@ fn every_verb(w: &World) -> Vec<Verb> {
         Verb::Login {
             challenge: "made-up".to_owned(),
             proof: "made-up".to_owned(),
+            device: None,
         },
         Verb::Logout {},
+        Verb::LogoutEverywhere {},
+        Verb::LoginList {},
         Verb::Home {},
         Verb::Brief { summon: None },
         Verb::Report {

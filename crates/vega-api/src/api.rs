@@ -18,8 +18,8 @@ use crate::mint::Minting;
 use crate::projects::{Added, ProjectError, Projects};
 use crate::request::{Request, Verb, Who};
 use crate::response::{
-    ApiError, BeadRow, BeadView, BriefView, BriefingView, ErrorCode, Home, InboxView, MailView,
-    PreviewView, Reply, Response, RulesView, SteeringView,
+    ApiError, BeadRow, BeadView, BriefView, BriefingView, ErrorCode, Home, InboxView, LoginView,
+    MailView, PreviewView, Reply, Response, RulesView, SteeringView,
 };
 
 /// The metadata entry of the tracker bead that holds the Briefing.
@@ -151,6 +151,19 @@ fn later(at: Timestamp, by: Duration) -> Timestamp {
     Timestamp::from_unix_millis(at.unix_millis().saturating_add(by))
 }
 
+/// The longest name of a device that is kept, in characters.
+const DEVICE_MAX: usize = 64;
+
+/// What a device calls itself, as it is kept: one line of plain text.
+fn label(device: &str) -> String {
+    let plain: String = device.chars().filter(|c| !c.is_control()).collect();
+    let short: String = plain.trim().chars().take(DEVICE_MAX).collect();
+    if short.is_empty() {
+        return "a device without a name".to_owned();
+    }
+    short
+}
+
 fn count(n: usize) -> u32 {
     u32::try_from(n).unwrap_or(u32::MAX)
 }
@@ -247,11 +260,23 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
                 let challenge = self.tokens.challenge(until)?;
                 return Ok(Reply::Challenge { challenge, until });
             }
-            Verb::Login { challenge, proof } => return self.login(challenge, proof, now),
+            Verb::Login {
+                challenge,
+                proof,
+                device,
+            } => {
+                let device = device.as_deref().unwrap_or_default();
+                return self.login(challenge, proof, device, now);
+            }
             _ => {}
         }
         // Everything else: first who, then what.
         let caller = self.identify(credentials)?;
+        if let Caller::Slayer { token } = &caller {
+            // A note for the list of the logins. That it cannot be made
+            // refuses nobody.
+            let _ = self.tokens.used(token, now);
+        }
         match (verb.who(), &caller) {
             (Who::Slayer, Caller::Seat { grant, .. }) => {
                 let message = format!(
@@ -271,6 +296,15 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
             Verb::Logout {} => {
                 self.tokens.kill(caller.token())?;
                 Ok(Reply::LoggedOut)
+            }
+            Verb::LogoutEverywhere {} => Ok(Reply::LoggedOutEverywhere {
+                logins: self.tokens.end_logins()?,
+            }),
+            Verb::LoginList {} => {
+                let logins = self.tokens.logins(caller.token())?;
+                Ok(Reply::Logins {
+                    logins: logins.into_iter().map(LoginView::from).collect(),
+                })
             }
             Verb::Home {} => self.home(&caller),
             Verb::ToolList {} => Ok(Reply::Tools {
@@ -336,7 +370,13 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
 
     /// The second step of the Slayer's proof. The challenge is good once,
     /// whatever comes of the proof.
-    fn login(&mut self, challenge: &str, proof: &str, now: Timestamp) -> Result<Reply, ApiError> {
+    fn login(
+        &mut self,
+        challenge: &str,
+        proof: &str,
+        device: &str,
+        now: Timestamp,
+    ) -> Result<Reply, ApiError> {
         if !self.tokens.redeem(challenge, now)? {
             let message = "the challenge is not one the daemon is waiting for: ask for a new one";
             return refuse(ErrorCode::BadProof, message);
@@ -349,7 +389,7 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
             let message = "the proof is not a signature of the challenge by an allowed signer";
             return refuse(ErrorCode::BadProof, message);
         }
-        let token = self.tokens.mint_slayer()?;
+        let token = self.tokens.mint_slayer(&label(device), now)?;
         Ok(Reply::Session { token })
     }
 
@@ -957,6 +997,8 @@ fn in_project<P: Projects, T: Tokens>(
         Verb::Health {}
         | Verb::Challenge {}
         | Verb::Login { .. }
+        | Verb::LogoutEverywhere {}
+        | Verb::LoginList {}
         | Verb::Logout {}
         | Verb::Home {}
         | Verb::ProjectAdd { .. }
