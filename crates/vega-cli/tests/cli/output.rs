@@ -3,7 +3,7 @@
 //! and the next command that makes sense.
 
 use serde_json::Value;
-use vega_api::{Envelope, Response, Transport, TransportError};
+use vega_api::{Envelope, Response, Transport, TransportError, Verb};
 use vega_cli::{DESCRIPTION, Env, TOKEN_ENV};
 
 use super::{BIN, busy, empty, mission, nobody, project, sentinel, text};
@@ -628,6 +628,51 @@ fn the_briefing_has_its_age() {
     let wanted = "briefing:\n  project: vega\n  updated: \"2026-12-23T04:26:40Z\"\n  age: 2h\n  \
                   text: \"TLDR: two tasks open.\"\n";
     assert_eq!(briefing, wanted);
+}
+
+/// A daemon that took the request and does not answer.
+struct Silent(Option<Verb>);
+
+impl Transport for Silent {
+    fn call(&mut self, envelope: &Envelope) -> Result<Response, TransportError> {
+        self.0 = Some(envelope.request.verb.clone());
+        Err(TransportError::NoAnswer {
+            waited: vega_api::CLIENT_WAIT,
+        })
+    }
+}
+
+#[test]
+fn a_daemon_that_does_not_answer_in_time_may_still_be_at_it_and_every_command_says_how_to_look() {
+    let b = busy();
+    let env = Env::new(BIN).with(TOKEN_ENV, "a-token");
+    for line in b.lines() {
+        let mut silent = Silent(None);
+        let out = vega_cli::run(&line, &env, &mut silent);
+        assert_eq!(out.code, 1, "{line:?}");
+        let said = &out.stdout;
+        assert!(said.contains("did not answer within 110 s"), "{said}");
+        assert!(said.contains("\ncode: no_answer\n"), "{said}");
+        assert!(said.contains("may still be doing it"), "{said}");
+        let asked = silent.0.expect("a request");
+        // The command it names is one that only reads; where it names
+        // none, the request itself did.
+        let Some((_, named)) = said.split_once("Run `vega ") else {
+            assert!(said.contains("safe to ask again"), "{said}");
+            let read = !asked.writes() || asked.name() == "brief";
+            assert!(read && asked.name() != "tool_upgrade", "{line:?}: {said}");
+            continue;
+        };
+        let named = named.split_once('`').expect("a whole command").0;
+        let named: Vec<String> = named.split(' ').map(str::to_owned).collect();
+        let mut looks = Silent(None);
+        vega_cli::run(&named, &env, &mut looks);
+        let looks = looks
+            .0
+            .unwrap_or_else(|| panic!("{line:?}: no command {named:?}"));
+        assert!(!looks.writes(), "{line:?} is answered with {named:?}");
+        assert_ne!(looks.name(), asked.name(), "{line:?}");
+    }
 }
 
 #[test]

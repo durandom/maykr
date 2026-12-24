@@ -10,6 +10,12 @@
 //!     [author]                      who the daemon's own commits are by
 //!     name = "vega"
 //!     email = "vega@localhost"
+//!
+//!     [backup]                      the copies of every Project's work
+//!     every = 21600                 seconds between two copies of a Project
+//!     keep = 28                     copies kept of each, here and at the target
+//!     to = "dir:/mnt/backups"       where they are shipped: a directory a
+//!                                   person marked (`vega_daemon::TARGET_MARK`)
 //! ```
 //!
 //! The daemon always listens on the socket in its home, for the clients of
@@ -23,11 +29,14 @@ use std::fmt;
 use std::fs;
 use std::io::{self, ErrorKind};
 use std::net::{IpAddr, SocketAddr};
+use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::time::Duration;
 
 use serde::Deserialize;
 use thiserror::Error;
+
+use crate::backups::Plan;
 
 use crate::{Endpoint, FilesError, Home, Listener};
 
@@ -114,6 +123,56 @@ struct File {
     log_calls: Option<bool>,
     namespace: Option<String>,
     author: Option<Author>,
+    backup: Option<BackupFile>,
+}
+
+/// The part about the backups, as it is written.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BackupFile {
+    every: Option<u64>,
+    keep: Option<usize>,
+    to: Option<String>,
+}
+
+/// How the work is backed up: `[backup]` in the daemon's own file.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BackupConfig {
+    pub plan: Plan,
+    /// The directory every copy is shipped to. `None`: the copies stay on
+    /// the daemon's host, and are lost with it.
+    pub to: Option<PathBuf>,
+}
+
+impl BackupFile {
+    fn read(self) -> Result<BackupConfig, String> {
+        let default = Plan::default();
+        if self.every == Some(0) {
+            return Err("[backup] every is zero: a backup would follow the other".to_owned());
+        }
+        if self.keep == Some(0) {
+            return Err("[backup] keep is zero: no backup would be left".to_owned());
+        }
+        let to = match self.to.as_deref() {
+            None => None,
+            Some(text) => match text.strip_prefix("dir:") {
+                Some(path) if Path::new(path).is_absolute() => Some(PathBuf::from(path)),
+                _ => {
+                    return Err(format!(
+                        "[backup] to = {text:?} is no target: write dir:<absolute path>, the \
+                         directory of another host where it is mounted"
+                    ));
+                }
+            },
+        };
+        Ok(BackupConfig {
+            plan: Plan {
+                every: self.every.map_or(default.every, Duration::from_secs),
+                keep: self.keep.unwrap_or(default.keep),
+            },
+            to,
+        })
+    }
 }
 
 /// Who the commits the daemon itself makes are by: the merge of a
@@ -151,6 +210,9 @@ pub struct DaemonConfig {
     /// adapter uses when told nothing.
     pub namespace: Option<String>,
     pub author: Author,
+    /// How often the work is copied, how many copies are kept, and where
+    /// they go.
+    pub backup: BackupConfig,
 }
 
 impl Default for DaemonConfig {
@@ -161,6 +223,7 @@ impl Default for DaemonConfig {
             log_calls: false,
             namespace: None,
             author: Author::default(),
+            backup: BackupConfig::default(),
         }
     }
 }
@@ -207,7 +270,12 @@ impl DaemonConfig {
             return Err(invalid("the namespace is empty".to_owned()));
         }
         let default = Self::default();
+        let backup = match file.backup {
+            Some(backup) => backup.read().map_err(invalid)?,
+            None => default.backup,
+        };
         Ok(Self {
+            backup,
             listen,
             rhythm: file.rhythm.map_or(default.rhythm, Duration::from_secs),
             log_calls: file.log_calls.unwrap_or(default.log_calls),

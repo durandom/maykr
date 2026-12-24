@@ -7,6 +7,7 @@
 //! to name an actor. All of it is the function `run`; the binary is a thin
 //! shell around it.
 
+pub mod again;
 pub mod args;
 pub mod commands;
 pub mod credential;
@@ -57,6 +58,8 @@ pub struct Env {
     vars: BTreeMap<String, String>,
     /// Where the Slayer's login of this device is kept. `None`: nowhere.
     login: Option<std::path::PathBuf>,
+    /// What this device calls itself in a login that names none.
+    device: Option<String>,
 }
 
 impl Env {
@@ -65,6 +68,26 @@ impl Env {
             bin: bin.into(),
             vars: BTreeMap::new(),
             login: None,
+            device: None,
+        }
+    }
+
+    /// The same environment, on a device of this name.
+    #[must_use]
+    pub fn on_device(mut self, name: impl Into<String>) -> Self {
+        self.device = Some(name.into());
+        self
+    }
+
+    /// The same environment, with the name this host gives itself. It is
+    /// asked for only when somebody logs in: it costs a process.
+    #[must_use]
+    pub fn on_this_host(self) -> Self {
+        let said = std::process::Command::new("uname").arg("-n").output();
+        let name = said.ok().filter(|said| said.status.success());
+        match name.and_then(|said| String::from_utf8(said.stdout).ok()) {
+            Some(name) if !name.trim().is_empty() => self.on_device(name.trim()),
+            _ => self,
         }
     }
 
@@ -116,7 +139,12 @@ impl Env {
             bin = format!("~{rest}");
         }
         let login = login::path(|name| vars.get(name).cloned());
-        Self { bin, vars, login }
+        Self {
+            bin,
+            vars,
+            login,
+            device: None,
+        }
     }
 
     /// A variable that is set and not empty.
@@ -281,13 +309,19 @@ fn answered(args: &[String], env: &Env, transport: &mut dyn Transport) -> Output
     };
 
     // The request, checked before the daemon is asked anything.
-    let verb = match command {
+    let mut verb = match command {
         None => Verb::Home {},
         Some(command) => match (command.build)(&parsed) {
             Ok(verb) => verb,
             Err(message) => return usage(json, &Usage::of(command, message)),
         },
     };
+    // A login says which device it is made on.
+    if let Verb::Login { device, .. } = &mut verb
+        && device.is_none()
+    {
+        device.clone_from(&env.device);
+    }
     let named = globals.project.as_deref();
     let project = match named.or_else(|| env.var(PROJECT_ENV)) {
         None => None,
@@ -335,6 +369,7 @@ fn answered(args: &[String], env: &Env, transport: &mut dyn Transport) -> Output
     let head = head.finish();
 
     let answer = transport.call(&envelope);
+    let silent = matches!(answer, Err(TransportError::NoAnswer { .. }));
     // A logout takes the login off this device, whatever the daemon says.
     let forgotten = match kept {
         Some(path) if logout => login::remove(path),
@@ -363,6 +398,9 @@ fn answered(args: &[String], env: &Env, transport: &mut dyn Transport) -> Output
                         "Whether the request was carried out is not known. Check {DAEMON_ENV} and that the daemon runs, then look before you repeat a write"
                     ),
                 ),
+                TransportError::NoAnswer { .. } => {
+                    ("no_answer", ctx.no_answer(&envelope.request.verb))
+                }
                 TransportError::Garbled { .. } => (
                     "garbled",
                     format!("What answered is not the daemon of this version. Check {DAEMON_ENV}"),
@@ -370,9 +408,11 @@ fn answered(args: &[String], env: &Env, transport: &mut dyn Transport) -> Output
             };
             let mut help = vec![help];
             if let Some(gone) = gone {
-                help.push(format!(
-                    "{gone}; the daemon was not told, and the token lives on there"
-                ));
+                help.push(if silent {
+                    format!("{gone}; whether the token is dead is not known")
+                } else {
+                    format!("{gone}; the daemon was not told, and the token lives on there")
+                });
             }
             let mut out = failure(json, code, &error.to_string(), &help, ERROR);
             out.stdout.insert_str(0, &head);
@@ -381,6 +421,15 @@ fn answered(args: &[String], env: &Env, transport: &mut dyn Transport) -> Output
     };
     if let Err(reason) = &forgotten {
         return failure(json, "login_file", reason, &[], ERROR);
+    }
+    // Every login has ended, the one of this device too: what is kept of
+    // it opens nothing any more. Where the daemon did not say so it is
+    // kept, for it is what the Slayer asks again with.
+    if let (Reply::LoggedOutEverywhere { .. }, Some(path)) = (&reply, kept)
+        && let Err(reason) = login::remove(path)
+    {
+        let help = "Every login has ended all the same. Remove the file by hand".to_owned();
+        return failure(json, "login_file", &reason, &[help], ERROR);
     }
     // A new login is kept on this device, and not shown.
     if let (Reply::Session { token: new }, Some(path)) = (&reply, kept) {

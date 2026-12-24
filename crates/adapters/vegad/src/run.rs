@@ -73,6 +73,7 @@ pub fn run(home: &Home, stop: &AtomicBool, log: &mut dyn Write) -> Result<(), St
             took.as_millis()
         )),
         Event::Answered { .. } => {}
+        Event::Kept { line, took } => say(&format!("backup {line} took_ms={}", took.as_millis())),
         Event::Turned { turn, took } => {
             let line = turn.line();
             let changed = match &line {

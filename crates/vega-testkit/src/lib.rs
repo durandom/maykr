@@ -54,3 +54,9 @@ pub mod arena_exec_contract;
 mod far_arena;
 
 pub use far_arena::FarArena;
+
+// Where a copy of the work goes that must outlive the host.
+mod fake_shipping;
+pub mod shipping_contract;
+
+pub use fake_shipping::{FakeShipping, FakeShippingBench};

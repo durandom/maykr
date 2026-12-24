@@ -5,10 +5,11 @@
 use std::cell::Cell;
 
 use vega_core::{
-    ArenaName, BeadId, CheckReport, LaunchSpec, Mux, SummonId, Tool, ToolName, ToolVersion, Wanted,
+    ArenaName, BeadId, CheckReport, Installed, LaunchSpec, Mux, SummonId, Tool, ToolError,
+    ToolName, ToolVersion, Wanted,
 };
 use vega_engine::{
-    ManagedTool, MuxSessions, NoSuchTool, Running, Sessions, ToolState, Tools, Upgrade,
+    HeldWork, ManagedTool, MuxSessions, NoSuchTool, Running, Sessions, ToolState, Tools, Upgrade,
 };
 use vega_testkit::{FakeBackup, FakeMux, FakeTool, StepLog};
 
@@ -766,4 +767,178 @@ fn a_tool_that_was_changed_past_the_daemon_is_not_trusted_and_is_checked_anew() 
         }
     );
     assert_eq!(w.steps(), ["check 1.2", "activate 1.2"]);
+}
+
+// The work is opened with every version before it is taken into use.
+
+/// The work of the store's tool: says what it is asked, and fails where
+/// the test wants it to.
+#[derive(Clone)]
+struct Work {
+    log: StepLog,
+    any: bool,
+    fail: Option<&'static str>,
+}
+
+impl HeldWork for Work {
+    fn any(&self) -> Result<bool, String> {
+        Ok(self.any)
+    }
+
+    fn prepare(&mut self, version: Option<&ToolVersion>) -> Result<(), String> {
+        let with = version.map_or_else(|| "the one before".to_owned(), ToString::to_string);
+        self.log.push(format!("open the work with {with}"));
+        if self.fail == Some("prepare") {
+            return Err("project vega: other beads".to_owned());
+        }
+        Ok(())
+    }
+
+    fn settle(&mut self) {
+        self.log.push("go on with it");
+    }
+
+    fn undo(&mut self) -> Result<(), String> {
+        self.log.push("put the work back");
+        if self.fail == Some("undo") {
+            return Err("the disk is full".to_owned());
+        }
+        Ok(())
+    }
+}
+
+/// A tool that cannot be taken into use.
+struct Stuck(FakeTool);
+
+impl Tool for Stuck {
+    fn installed(&self) -> Result<Option<ToolVersion>, ToolError> {
+        self.0.installed()
+    }
+    fn available(&self) -> Result<Wanted, ToolError> {
+        self.0.available()
+    }
+    fn install(&mut self, wanted: &Wanted) -> Result<Installed, ToolError> {
+        self.0.install(wanted)
+    }
+    fn check(&self, version: &ToolVersion) -> Result<CheckReport, ToolError> {
+        self.0.check(version)
+    }
+    fn activate(&mut self, _: &ToolVersion) -> Result<(), ToolError> {
+        Err(ToolError::Failed {
+            reason: "the pointer cannot be moved".to_owned(),
+        })
+    }
+    fn rollback(&mut self) -> Result<ToolVersion, ToolError> {
+        self.activate(&version("1.1")).map(|()| version("1.1"))
+    }
+}
+
+impl World {
+    fn holding(mut self, any: bool, fail: Option<&'static str>) -> Self {
+        let work = Work {
+            log: self.log.clone(),
+            any,
+            fail,
+        };
+        self.tools = self.tools.holding(name("work-store"), Box::new(work));
+        self
+    }
+}
+
+#[test]
+fn the_work_is_backed_up_then_opened_with_the_new_version_and_only_then_is_that_in_use() {
+    let mut w = work_store().using("1.1").holding(true, None);
+    w.tool.offer(&version("1.2"));
+    let outcome = w.upgrade("work-store", &Quiet);
+    assert!(matches!(outcome, Upgrade::Upgraded { .. }), "{outcome:?}");
+    let steps = w.steps();
+    assert_eq!(steps[..2], ["install 1.2", "check 1.2"]);
+    let backed = &steps[2..steps.len() - 3];
+    assert!(
+        !backed.is_empty() && backed.iter().all(|step| step.contains("backup")),
+        "{steps:?}"
+    );
+    assert_eq!(
+        steps[steps.len() - 3..],
+        ["open the work with 1.2", "activate 1.2", "go on with it"]
+    );
+    // Going back is the same way.
+    w.log.push(SETUP_DONE);
+    let back = w.tools.rollback(&name("work-store"), None, &Quiet).unwrap();
+    assert!(back[0].outcome.good(), "{back:?}");
+    let steps = w.steps();
+    let at = steps
+        .iter()
+        .position(|step| step == "open the work with the one before")
+        .expect("the work is opened");
+    assert!(steps[..at].iter().any(|step| step.contains("backup")));
+    assert_eq!(steps.last().map(String::as_str), Some("go on with it"));
+}
+
+#[test]
+fn work_the_new_version_does_not_open_keeps_the_old_version_in_use() {
+    let mut w = work_store().using("1.1").holding(true, Some("prepare"));
+    w.tool.offer(&version("1.2"));
+    let outcome = w.upgrade("work-store", &Quiet);
+    let Upgrade::Failed { step, reason } = &outcome else {
+        panic!("{outcome:?}");
+    };
+    assert_eq!(
+        (*step, reason.as_str()),
+        ("reopen", "project vega: other beads")
+    );
+    assert!(!w.steps().iter().any(|step| step.starts_with("activate")));
+    assert_eq!(w.tool.in_use(), Some(version("1.1")));
+}
+
+#[test]
+fn a_version_that_cannot_be_taken_into_use_gives_the_work_back_as_it_was() {
+    for (fail, also) in [(None, false), (Some("undo"), true)] {
+        let mut w = work_store().using("1.1");
+        w.tools = Tools::new().with(ManagedTool {
+            name: name("work-store"),
+            arena: arena("ganymede"),
+            tool: Box::new(Stuck(w.tool.clone())),
+            backup: Some(Box::new(w.backup.clone())),
+        });
+        let mut w = w.holding(true, fail);
+        w.tool.offer(&version("1.2"));
+        let outcome = w.upgrade("work-store", &Quiet);
+        let Upgrade::Failed { step, reason } = &outcome else {
+            panic!("{outcome:?}");
+        };
+        assert_eq!(*step, "activate");
+        assert!(reason.contains("the pointer cannot be moved"), "{reason}");
+        assert_eq!(reason.contains("the disk is full"), also, "{reason}");
+        assert_eq!(
+            w.steps().last().map(String::as_str),
+            Some("put the work back")
+        );
+    }
+}
+
+#[test]
+fn work_that_was_made_before_the_tool_was_managed_is_backed_up_before_the_first_version() {
+    let mut w = work_store().holding(true, None);
+    w.tool.offer(&version("1.1"));
+    let outcome = w.upgrade("work-store", &Quiet);
+    assert!(
+        matches!(
+            &outcome,
+            Upgrade::Upgraded {
+                from: None,
+                backup: Some(_),
+                ..
+            }
+        ),
+        "{outcome:?}"
+    );
+    // Without any there is nothing to back up.
+    let mut w = work_store().holding(false, None);
+    w.tool.offer(&version("1.1"));
+    let outcome = w.upgrade("work-store", &Quiet);
+    assert!(
+        matches!(&outcome, Upgrade::Upgraded { backup: None, .. }),
+        "{outcome:?}"
+    );
 }

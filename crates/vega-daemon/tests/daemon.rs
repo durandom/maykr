@@ -19,8 +19,8 @@ use std::time::Duration;
 
 use scratch::Scratch;
 use vega_api::{
-    Added, Answer, Api, ApiError, Credentials, ErrorCode, Hint, Parts, ProjectError, Projects,
-    Reply, Request, Response, Settings, Tokens, Verb,
+    Added, Answer, Api, ApiError, Credentials, ErrorCode, Hint, Lookup, Parts, ProjectError,
+    Projects, Reply, Request, Response, Settings, Tokens, Verb,
 };
 use vega_core::rule::{RuleSet, SeatScope};
 use vega_core::steering::{Action, Steering};
@@ -29,10 +29,11 @@ use vega_core::{
     LedgerError, LedgerState, ParseError, ProjectKey, Report, SeatAddress, SummonId, Timestamp,
     Worktrees,
 };
+use vega_daemon::backups::{Backups, Copies, Inline, Plan};
 use vega_daemon::{Daemon, FileLedger, FileTokens, Turn};
 use vega_engine::{Config, DEFAULT_MAX_HOPS, RoleConfig, pointer};
 use vega_testkit::{
-    Crash, FakeForge, FakeGate, FakeMux, FakeProof, FakeWorktrees, SharedBeadStore,
+    Crash, FakeForge, FakeGate, FakeMux, FakeProof, FakeShipping, FakeWorktrees, SharedBeadStore,
 };
 
 const T0: u64 = 1_798_000_000_000;
@@ -313,6 +314,7 @@ impl Stage {
         let login = Verb::Login {
             proof: self.proof.sign(&challenge),
             challenge,
+            device: None,
         };
         match self.ok(&nobody, login) {
             Reply::Session { token } => Credentials::token(token),
@@ -374,14 +376,13 @@ impl Stage {
         }
     }
 
-    /// The live token of the session that runs under a summon.
+    /// The live token of the session that runs under a summon: what its
+    /// launch handed it, for the store does not tell it again.
     fn token_of(&self, summon: &SummonId) -> Option<Credentials> {
-        let live = self.tokens.sessions().expect("the sessions");
-        let theirs = live
-            .into_iter()
-            .rev()
-            .find(|(_, grant)| grant.summon == *summon);
-        theirs.map(|(token, _)| Credentials::token(token))
+        let arena = &config().roles[&summon.seat().role].arena;
+        let token = self.factory.mux.launched(arena, summon)?.run.token?;
+        let live = self.tokens.lookup(token.expose()).expect("the tokens");
+        matches!(live, Lookup::Live(_)).then(|| Credentials::token(token.expose()))
     }
 
     fn ledger(&self, project: &ProjectKey) -> LedgerState {
@@ -914,4 +915,155 @@ fn a_daemon_killed_again_and_again_still_brings_the_mission_to_its_end() {
         );
         landed_once_and_closed(&stage, &m);
     }
+}
+
+// The backups beside the beats.
+
+/// Copies nothing worth keeping, and fails for the Projects it is told to.
+#[derive(Debug, Clone)]
+struct Copying {
+    projects: Vec<ProjectKey>,
+    broken: Rc<RefCell<BTreeSet<ProjectKey>>>,
+}
+
+impl Copies for Copying {
+    fn projects(&self) -> Result<Vec<ProjectKey>, String> {
+        Ok(self.projects.clone())
+    }
+
+    fn copy(&mut self, project: &ProjectKey, to: &std::path::Path) -> Result<(), String> {
+        if self.broken.borrow().contains(project) {
+            return Err("the copy does not restore".to_owned());
+        }
+        std::fs::create_dir_all(to).map_err(|error| error.to_string())
+    }
+}
+
+#[test]
+fn a_backup_that_fails_and_a_target_out_of_reach_reach_the_inbox_once_and_stop_no_beat() {
+    let stage = Stage::new();
+    let orrery = stage.add_project("orrery");
+    let vega = stage.add_project("vega");
+    let every = Duration::from_secs(3600);
+    let target = FakeShipping::new();
+    target.make_unreachable();
+    let copying = Copying {
+        projects: vec![orrery.clone(), vega.clone()],
+        broken: Rc::new(RefCell::new(BTreeSet::from([vega.clone()]))),
+    };
+    let dir = stage._scratch.path().join("state/backups");
+    let build_daemon = || {
+        let backups = Backups::new(&dir, Plan { every, keep: 3 }, Box::new(copying.clone()))
+            .not_waiting_for_the_disk()
+            .shipping(Box::new(Inline::new(Box::new(target.clone()))));
+        build(&stage.factory, &stage.tokens, &stage.proof)
+            .with_backups(Rc::new(RefCell::new(backups)))
+    };
+    *stage.daemon.borrow_mut() = build_daemon();
+    let keep = || {
+        for _ in 0..50 {
+            if stage.daemon.borrow_mut().keep(stage.now()).is_none() {
+                return;
+            }
+        }
+        panic!("the backups never come to rest");
+    };
+    let notices = || -> Vec<(ProjectKey, String)> {
+        match stage.ok(&stage.slayer, Verb::Inbox {}) {
+            Reply::Inbox { items } => items
+                .iter()
+                .map(|item| {
+                    let text = serde_json::to_string(item).unwrap();
+                    (item.project.clone(), text)
+                })
+                .collect(),
+            other => panic!("no inbox: {other:?}"),
+        }
+    };
+
+    keep();
+
+    let told = notices();
+    let about = |project: &ProjectKey, what: &str| {
+        told.iter()
+            .filter(|(at, text)| at == project && text.contains(what))
+            .count()
+    };
+    assert_eq!(told.len(), 2, "{told:?}");
+    // The failed copy lies with its own Project; the target is about none.
+    assert_eq!(about(&vega, "cannot be backed up"), 1);
+    assert_eq!(about(&orrery, "do not reach their target memory"), 1);
+    // The beats go on, and it stays at one notice each, over the rhythm
+    // and over a daemon that starts again, even one that is dismissed.
+    assert_eq!(stage.turns().len(), 2);
+    let trackers = [&orrery, &vega].map(|project| {
+        let store = stage.factory.of(project).store;
+        let beads = store.list(&vega_core::BeadFilter::default()).unwrap();
+        (project.clone(), beads[0].id.clone())
+    });
+    for (project, bead) in trackers {
+        let dismiss = Request::new(Verb::Dismiss { bead }).in_project(project);
+        let done = stage.ask(&stage.slayer, &dismiss);
+        assert!(done.response.into_result().is_ok());
+    }
+    for _ in 0..3 {
+        stage.pass(every);
+        keep();
+        *stage.daemon.borrow_mut() = build_daemon();
+        keep();
+    }
+    assert_eq!(notices(), []);
+
+    // Both are well again, and the next failure is news.
+    copying.broken.borrow_mut().clear();
+    target.make_reachable();
+    stage.pass(every);
+    keep();
+    assert_eq!(notices(), []);
+    target.make_unreachable();
+    stage.pass(every);
+    keep();
+    assert_eq!(notices().len(), 1);
+}
+
+#[test]
+fn what_no_project_takes_is_told_when_one_does() {
+    let stage = Stage::new();
+    let broken = Rc::new(RefCell::new(BTreeSet::from([parsed("vega")])));
+    let copying = Copying {
+        projects: vec![parsed("vega")],
+        broken,
+    };
+    let dir = stage._scratch.path().join("state/backups");
+    let plan = Plan {
+        every: Duration::from_secs(3600),
+        keep: 3,
+    };
+    let backups = Rc::new(RefCell::new(
+        Backups::new(dir, plan, Box::new(copying)).not_waiting_for_the_disk(),
+    ));
+    *stage.daemon.borrow_mut() =
+        build(&stage.factory, &stage.tokens, &stage.proof).with_backups(Rc::clone(&backups));
+    let keep = || stage.daemon.borrow_mut().keep(stage.now());
+    backups
+        .borrow_mut()
+        .add_news("Something happened.")
+        .unwrap();
+    // There is no Project yet: it is not lost, and not tried in a loop.
+    assert!(keep().is_some_and(|line| line.contains("cannot be told")));
+    assert_eq!(keep(), None);
+    let vega = stage.add_project("vega");
+    stage.pass(Duration::from_secs(60));
+    for _ in 0..10 {
+        keep();
+    }
+    assert_eq!(backups.borrow().untold(), []);
+    let store = stage.factory.of(&vega).store;
+    let beads = store.list(&vega_core::BeadFilter::default()).unwrap();
+    assert!(
+        beads[0]
+            .metadata
+            .values()
+            .any(|entry| entry.contains("Something happened."))
+    );
 }

@@ -13,16 +13,21 @@ use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 
-use vega_core::ProjectKey;
 use vega_core::harness_config::Host;
+use vega_core::{ProjectKey, Timestamp};
 use vega_daemon::arenas::{self, ARENAS, Arenas};
+use vega_daemon::backups::{Copy, Kept, Record};
 use vega_daemon::programs::{self, PROGRAMS};
 use vega_daemon::proof::{ALLOWED_SIGNERS, DEFAULT_IDENTITY};
-use vega_daemon::{DaemonConfig, Home, Programs, evidence, files, profiles};
+use vega_daemon::{
+    DAEMON_FILE, DaemonConfig, DirShipping, Home, Programs, TARGET_MARK, evidence, files, profiles,
+    utc,
+};
 use vega_forge_token_github::Allowlist;
 use vega_harness_claude::NAME as HARNESS;
 
-use crate::compose::{mint_file, server, tokens_file};
+use crate::compose::{backups_dir, mint_file, server, tokens_file};
+use crate::run::clock;
 use crate::ways::is_here;
 use crate::{MINT, check_there};
 
@@ -463,6 +468,91 @@ fn check_mint(
 
 /// Reads the whole configuration of the home. See the head of this file.
 pub fn check(home: &Home) -> Report {
+    check_at(home, clock())
+}
+
+/// The backups: when the last good one of each Project was made and when
+/// it was shipped, and what stands in the way of the next.
+fn check_backups(home: &Home, stored: &[ProjectKey], now: Timestamp, report: &mut Report) {
+    // A daemon file that cannot be read is a finding of its own.
+    let config = DaemonConfig::read(home).unwrap_or_default().backup;
+    match &config.to {
+        None => report.fix(
+            Status::Note,
+            "backups",
+            "no target is named: the backups stay on this host and are lost with it",
+            format!("mount a directory of another host, mark it with a file {TARGET_MARK} and name it in {DAEMON_FILE}: [backup] to = \"dir:<path>\""),
+        ),
+        Some(to) => match DirShipping::new(to).reach() {
+            Ok(()) => report.add(Status::Ok, "backups", format!("the target {} is there and marked", to.display())),
+            Err(error) => report.fix(
+                Status::Wrong,
+                "backups",
+                error,
+                format!("mount it; the first time, and only when the right directory is mounted there, make the file {TARGET_MARK} in it"),
+            ),
+        },
+    }
+    let record = match Record::read(&backups_dir(home)) {
+        Ok(record) => record,
+        Err(error) => {
+            report.fix(
+                Status::Wrong,
+                "backups",
+                error,
+                "start the daemon: it puts the record aside and begins a new one",
+            );
+            return;
+        }
+    };
+    let late = config.plan.every * 2;
+    let when = |copy: Option<&Copy>| match copy {
+        None => "never".to_owned(),
+        Some(copy) => utc(copy.at.unix_millis()),
+    };
+    // Twice the rhythm: one round may be missed, two are a finding.
+    let old = |copy: Option<&Copy>| {
+        copy.is_none_or(|copy| {
+            let gone = now.unix_millis().saturating_sub(copy.at.unix_millis());
+            u128::from(gone) > late.as_millis()
+        })
+    };
+    let none = Kept::default();
+    for project in stored {
+        let kept = record.projects.get(project).unwrap_or(&none);
+        let name = format!("backup {project}");
+        let (made, shipped) = (kept.made.as_ref(), kept.shipped.as_ref());
+        let line = format!(
+            "the last good backup was made {} and shipped {}",
+            when(made),
+            when(shipped)
+        );
+        if let Some(trouble) = &kept.trouble {
+            let fix = "put right what it says; the daemon tries again on its rhythm";
+            report.fix(
+                Status::Wrong,
+                name,
+                format!("{line}. {}", trouble.text),
+                fix,
+            );
+        } else if made.is_none() && kept.tried.is_none() {
+            let fix = "start the daemon: it makes the first one at once";
+            report.fix(Status::Note, name, line, fix);
+        } else if old(made) || (config.to.is_some() && old(shipped)) {
+            report.fix(
+                Status::Wrong,
+                name,
+                format!("{line}: that is more than {} s ago", late.as_secs()),
+                "look whether the daemon runs, and at what its log says of the backups",
+            );
+        } else {
+            report.add(Status::Ok, name, line);
+        }
+    }
+}
+
+/// `check`, at this time.
+pub fn check_at(home: &Home, now: Timestamp) -> Report {
     let mut report = Report::default();
     if !home.config().is_dir() {
         report.fix(
@@ -610,6 +700,7 @@ pub fn check(home: &Home) -> Report {
             .filter(|project| vega_bead_bd::store_dir(home, project).is_dir())
             .collect();
         stored.sort();
+        check_backups(home, &stored, now, &mut report);
         for project in stored
             .iter()
             .filter(|project| !configured.contains(project))

@@ -1,19 +1,24 @@
 //! From the daemon's home to the daemon: every real adapter, made from
 //! the configuration and from nothing else.
 
+use std::cell::RefCell;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::PathBuf;
 use std::rc::Rc;
 
 use vega_api::{Api, Settings};
-use vega_bead_bd::{BdProjects, BdRelease, Tool};
-use vega_core::ArenaExec;
+use vega_bead_bd::{BdProjects, BdRelease, Tool, recover_stores};
+use vega_core::{ArenaExec, ArenaName};
 use vega_daemon::arenas::{self, ARENAS, Arenas, MuxServer};
+use vega_daemon::backups::Courier;
 use vega_daemon::programs::{self, PROGRAMS};
 use vega_daemon::proof::ALLOWED_SIGNERS;
 use vega_daemon::tools::{ArchiveTool, InstallerTool, LocalExec, PlacedTool, Site};
-use vega_daemon::{Daemon, DaemonConfig, FileTokens, Home, Programs, SshProof, launch};
+use vega_daemon::{
+    Backups, BeforeAnUpgrade, DAEMON_FILE, Daemon, DaemonConfig, DirShipping, FileTokens, Home,
+    Programs, SshProof, launch,
+};
 use vega_engine::{ManagedTool, Tools};
 use vega_forge_token_github::{Allowlist, GithubAppTokens, HttpsTransport};
 use vega_harness_claude::provision::ClaudeRelease;
@@ -101,9 +106,55 @@ pub fn mint(home: &Home) -> Result<Option<GithubAppTokens<HttpsTransport>>, Stri
     Ok(Some(GithubAppTokens::new(allow, HttpsTransport::new())))
 }
 
+/// Where the copies of the work are kept on the daemon's own host.
+pub fn backups_dir(home: &Home) -> PathBuf {
+    home.state().join("backups")
+}
+
+/// Where the work store's tool lies on the daemon's own host. The host is
+/// asked as the Arena it is, but needs not be declared as one.
+fn store_site(home: &Home) -> Result<Site, String> {
+    let name = "daemon";
+    let arena: ArenaName = name
+        .parse()
+        .map_err(|_| format!("{name:?} is no name of an arena"))?;
+    let exec = LocalExec::new(arena.clone(), store_home(home));
+    let root = home.tools().join(vega_bead_bd::TOOL_NAME);
+    Site::new(Rc::new(exec), arena, &root.display().to_string()).map_err(|error| error.to_string())
+}
+
+fn store_release(home: &Home) -> BdRelease {
+    BdRelease::new(store_home(home), home.state().join("tool-checks"))
+}
+
+/// The backups of every work store: made with the tool the stores are
+/// opened with, kept in the state tree, and shipped to the target the
+/// configuration names.
+pub fn backups(home: &Home, config: &DaemonConfig, tool: Tool) -> Result<Backups, String> {
+    let release = store_release(home);
+    let dir = backups_dir(home);
+    let copies = release
+        .backups(store_site(home)?, &home.state().join("projects"), &dir)
+        .or_with(tool);
+    let backups = Backups::new(dir, config.backup.plan, Box::new(copies));
+    Ok(match &config.backup.to {
+        Some(to) => {
+            let target = DirShipping::new(to);
+            backups.shipping(Box::new(Courier::new(Box::new(target))))
+        }
+        None => backups,
+    })
+}
+
 /// The tools the daemon manages, on every Arena of its own host. An Arena
-/// on another host has none yet: its tools are placed by hand.
-pub fn tools(home: &Home, arenas: &Arenas, programs: &Programs) -> Result<Tools, String> {
+/// on another host has none yet: its tools are placed by hand. The work is
+/// backed up by `backups` before the tool that holds it changes.
+pub fn tools(
+    home: &Home,
+    arenas: &Arenas,
+    programs: &Programs,
+    backups: &Rc<RefCell<Backups>>,
+) -> Result<Tools, String> {
     let mut tools = Tools::new();
     let failed = |error: vega_core::ToolError| error.to_string();
     let mut store_placed = false;
@@ -123,11 +174,8 @@ pub fn tools(home: &Home, arenas: &Arenas, programs: &Programs) -> Result<Tools,
         // The work store lives on the daemon's host alone: once.
         if !store_placed {
             store_placed = true;
-            let scratch = home.state().join("tool-checks");
-            let release = BdRelease::new(store_home(home), scratch);
-            let stores = home.state().join("projects");
-            let backups = home.state().join("backups");
-            let backup = release.backups(site(vega_bead_bd::TOOL_NAME)?, &stores, &backups);
+            let release = store_release(home);
+            let backup = BeforeAnUpgrade::new(Rc::clone(backups));
             tools = tools.with(ManagedTool {
                 name: name(vega_bead_bd::TOOL_NAME)?,
                 arena: arena.name.clone(),
@@ -195,11 +243,31 @@ pub fn compose(home: &Home) -> Result<Composed, String> {
         programs: programs.clone(),
         seed,
     };
-    let tool = Tool::new(&programs.store, store_home(home)).map_err(|error| error.to_string())?;
+    // The tool the stores are opened with: the version the daemon took
+    // into use, or, before it took any, the one the configuration names.
+    let named = Tool::new(&programs.store, store_home(home)).map_err(|error| error.to_string())?;
+    let (site, release) = (store_site(home)?, store_release(home));
+    let unknown = |error: vega_core::ToolError| {
+        format!("which version of the work stores' tool is in use cannot be told: {error}")
+    };
+    let in_use = site.in_use(&release).map_err(unknown)?;
+    let tool = release.tool_in_use(&site).map_err(unknown)?;
+    let tool = tool.unwrap_or_else(|| named.clone());
+    let backups = Rc::new(RefCell::new(backups(home, &config, named)?));
+    // A change of that tool the last daemon died in comes to its end
+    // before any store is opened.
+    let mut news = Vec::new();
+    recover_stores(home, in_use.as_ref(), &mut |text| {
+        news.push(text.to_owned())
+    })?;
+    for text in &news {
+        backups.borrow_mut().add_news(text.clone())?;
+    }
     let projects = BdProjects::start(home, tool, Rest::new(shared))
         .map_err(|error| format!("the projects of the home cannot be listed: {error}"))?;
+    let reopening = projects.reopening(release, site);
 
-    let mut notes = Vec::new();
+    let mut notes = news;
     for (project, reason) in projects.rest().failed() {
         notes.push(format!("the project {project} is not available: {reason}"));
     }
@@ -225,9 +293,18 @@ pub fn compose(home: &Home) -> Result<Composed, String> {
              for one needs"
         )),
     }
-    api = api.with_tools(tools(home, &arenas, &programs)?);
+    let store_tool = vega_bead_bd::TOOL_NAME
+        .parse()
+        .map_err(|_| "the work stores' tool has no name".to_owned())?;
+    let tools = tools(home, &arenas, &programs, &backups)?.holding(store_tool, Box::new(reopening));
+    api = api.with_tools(tools);
+    if config.backup.to.is_none() {
+        notes.push(format!(
+            "no [backup] to in {DAEMON_FILE}: the backups stay on this host and are lost with it"
+        ));
+    }
     Ok(Composed {
-        daemon: Daemon::new(api, config.rhythm),
+        daemon: Daemon::new(api, config.rhythm).with_backups(backups),
         config,
         notes,
     })

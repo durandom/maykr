@@ -61,6 +61,8 @@ pub enum Event {
     },
     /// A Project had its beat.
     Turned { turn: Box<Turn>, took: Duration },
+    /// The backups were looked after: what was done, or what went wrong.
+    Kept { line: String, took: Duration },
 }
 
 /// Reads the sockets: every client of every listener gets a thread that
@@ -156,6 +158,12 @@ pub fn run<P: Projects, T: Tokens, V: SlayerProof>(
         }
         let began = Instant::now();
         let now = clock();
+        // A backup is a job like a beat: what waits goes before the next.
+        if let Some(line) = daemon.keep(now) {
+            let took = began.elapsed();
+            log(&Event::Kept { line, took });
+            continue;
+        }
         if let Some(turn) = daemon.turn(now) {
             let took = began.elapsed();
             let turn = Box::new(turn);

@@ -470,6 +470,7 @@ impl Busy {
             vec!["tool", "list"],
             vec!["health"],
             vec!["login"],
+            vec!["login", "list"],
             vec!["logout"],
             vec!["go", &two],
             vec!["hold", &mission],

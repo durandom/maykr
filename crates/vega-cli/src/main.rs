@@ -15,7 +15,10 @@ fn main() -> ExitCode {
         println!("{VERSION}");
         return ExitCode::SUCCESS;
     }
-    let env = Env::from_process();
+    let mut env = Env::from_process();
+    if args.iter().any(|word| word == "login") {
+        env = env.on_this_host();
+    }
     let mut transport = connect(&env);
     // `git` asks for a credential: its question is on stdin.
     let output = if args.first().is_some_and(|word| word == credential::WORD) {

@@ -52,9 +52,9 @@ impl<M: Mux, T: Tokens> Mux for Minting<'_, M, T> {
             // Should an old token not die here, the next beat finds that
             // its session is gone.
             if let Ok(live) = self.tokens.sessions() {
-                for (token, grant) in live {
-                    if grant.seat == spec.seat && token != minted.token {
-                        let _ = self.tokens.kill(&token);
+                for grant in live {
+                    if grant.seat == spec.seat && grant.session != minted.session {
+                        let _ = self.tokens.end_session(&grant.session);
                     }
                 }
             }

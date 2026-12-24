@@ -310,3 +310,61 @@ fn the_login_lies_in_the_users_configuration_directory_and_not_in_the_daemons() 
         assert!(!path.starts_with(other), "{path:?} lies in {other}");
     }
 }
+
+#[test]
+fn logout_everywhere_ends_the_logins_of_every_device_and_of_no_session() {
+    let b = busy();
+    let w = &b.m.w;
+    let (desk, phone) = (Device::new(), Device::new());
+    log_in(w, &desk.shell());
+    log_in(w, &phone.shell());
+
+    let out = w.run_in(&desk.shell(), &["logout", "--everywhere"]);
+
+    assert_eq!(out.code, 0, "{}", out.stdout);
+    assert!(out.stdout.contains("logins ended on every device"));
+    assert_eq!(desk.kept(), None, "nothing is left of it here");
+    let out = w.run_in(&phone.shell(), &["list", "--json"]);
+    assert_eq!(code(&out), "dead_token");
+    // The session works on, and could not have done it.
+    w.ok(&b.session, &["list"]);
+    let (_, said) = w.fails(Some(&b.session), &["logout", "--everywhere"]);
+    assert_eq!(said, "not_slayer");
+    let (_, said) = w.fails(Some(&b.session), &["login", "list"]);
+    assert_eq!(said, "not_slayer");
+}
+
+#[test]
+fn a_logout_everywhere_the_daemon_did_not_hear_keeps_the_login_to_ask_again_with() {
+    let m = mission();
+    let device = Device::new();
+    log_in(&m.w, &device.shell());
+    let kept = device.kept();
+    let args = ["logout".to_owned(), "--everywhere".to_owned()];
+    let out = vega_cli::run(&args, &device.shell(), &mut Down);
+    assert_eq!(out.code, 1, "{}", out.stdout);
+    assert_eq!(device.kept(), kept);
+    let out = m.w.run_in(&device.shell(), &["logout", "--everywhere"]);
+    assert_eq!(out.code, 0, "{}", out.stdout);
+    assert_eq!(device.kept(), None);
+}
+
+#[test]
+fn the_logins_are_listed_by_the_name_of_the_device_and_show_no_token() {
+    let m = mission();
+    let (desk, phone) = (Device::new(), Device::new());
+    log_in(&m.w, &desk.shell().on_device("desk"));
+    log_in(&m.w, &phone.shell().on_device("phone"));
+    let out = m.w.run_in(&desk.shell(), &["login", "list"]);
+    assert_eq!(out.code, 0, "{}", out.stdout);
+    let row = |device: &str, this: bool| {
+        out.stdout
+            .lines()
+            .any(|line| line.trim().starts_with(device) && line.ends_with(&format!(",{this}")))
+    };
+    assert!(row("desk", true) && row("phone", false), "{}", out.stdout);
+    for device in [&desk, &phone] {
+        let token = device.kept().expect("the login is kept");
+        assert!(!out.stdout.contains(token.trim()), "{}", out.stdout);
+    }
+}

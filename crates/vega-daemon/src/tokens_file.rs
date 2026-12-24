@@ -13,9 +13,18 @@
 //! the Slayer lasts until it is given back.
 //!
 //! A token is 256 bits from the system's source of random bytes. The
-//! file holds the tokens as they are: whoever reads it is every session
-//! and the Slayer, so it is the daemon's user's alone, and a file that
-//! others can read is not used. Nothing here prints a token.
+//! file holds no token: of each it keeps a mark, which is a salt made for
+//! this one token and the keyed hash (HMAC-SHA256) of the token under it.
+//! A mark recognises the token it was made from and gives nobody the
+//! token back, so the file alone opens nothing. Marks are compared in
+//! constant time, and a token is held against every mark there is: how
+//! long the answer takes says nothing about how near a guess came. Of the
+//! dead tokens the newest `DEAD_KEPT` are remembered.
+//!
+//! The file is the daemon's user's alone all the same: whoever can write
+//! it can put a login of their own in, and the challenges in it are as
+//! they are (a challenge opens nothing without the Slayer's signature).
+//! A file that others can read is not used. Nothing here prints a token.
 
 use std::fmt;
 use std::fs;
@@ -23,14 +32,18 @@ use std::io::{ErrorKind, Read};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
+use ring::hmac;
 use serde::{Deserialize, Serialize};
-use vega_api::{Grant, Lookup, Minted, SessionGrant, TokenError, Tokens};
+use vega_api::{
+    DEAD_KEPT, Grant, Login, Lookup, Minted, SessionGrant, TokenError, Tokens, USED_STEP,
+};
 use vega_core::{SeatAddress, SessionId, SummonId, Timestamp};
 
 use crate::private;
 
-/// The form this code writes. A file with another number is not read.
-const FORMAT: u32 = 1;
+/// The form this code writes. A file with another number is not read: form
+/// 1 held the tokens themselves.
+const FORMAT: u32 = 2;
 
 /// See the head of this file.
 #[derive(Clone, PartialEq, Eq)]
@@ -55,18 +68,90 @@ struct File {
     /// The live tokens, in the order they were minted.
     #[serde(default)]
     live: Vec<Held>,
+    /// The dead ones, the newest last.
     #[serde(default)]
-    dead: Vec<String>,
+    dead: Vec<Mark>,
     #[serde(default)]
     challenges: Vec<Challenge>,
 }
 
+impl File {
+    /// Makes dead what `over` picks. Gives whether there was any.
+    fn end(&mut self, over: impl Fn(&Held) -> bool) -> bool {
+        let (dead, live): (Vec<Held>, Vec<Held>) =
+            std::mem::take(&mut self.live).into_iter().partition(over);
+        self.live = live;
+        let any = !dead.is_empty();
+        self.dead.extend(dead.into_iter().map(|held| held.mark));
+        let old = self.dead.len().saturating_sub(DEAD_KEPT);
+        self.dead.drain(..old);
+        any
+    }
+}
+
+/// What recognises a token without holding it: the salt of this token and
+/// the keyed hash of the token under it, both in hex.
+#[derive(Serialize, Deserialize)]
+struct Mark {
+    salt: String,
+    hash: String,
+}
+
+impl Mark {
+    fn of(token: &str) -> Result<Self, TokenError> {
+        let salt = random_hex(32)?;
+        let hash = hmac::sign(&key(&salt), token.as_bytes());
+        Ok(Self {
+            hash: hex(hash.as_ref()),
+            salt,
+        })
+    }
+
+    /// Whether this is the mark of the token, found in constant time.
+    fn is_of(&self, token: &str) -> bool {
+        let Some(hash) = unhex(&self.hash) else {
+            return false;
+        };
+        hmac::verify(&key(&self.salt), token.as_bytes(), &hash).is_ok()
+    }
+}
+
+fn key(salt: &str) -> hmac::Key {
+    hmac::Key::new(hmac::HMAC_SHA256, salt.as_bytes())
+}
+
+/// The last of these that is the mark of the token. Every one is looked
+/// at, whichever it is.
+fn position<'a>(marks: impl Iterator<Item = &'a Mark>, token: &str) -> Option<usize> {
+    marks.enumerate().fold(
+        None,
+        |found, (at, mark)| {
+            if mark.is_of(token) { Some(at) } else { found }
+        },
+    )
+}
+
 #[derive(Serialize, Deserialize)]
 struct Held {
-    token: String,
-    /// What a session token is bound to. `None`: a login of the Slayer.
-    #[serde(default)]
-    session: Option<Bound>,
+    mark: Mark,
+    stands_for: Stands,
+}
+
+/// What a token stands for.
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Stands {
+    Session(Bound),
+    Slayer(Device),
+}
+
+/// A login of the Slayer: what the device calls itself, since when, and
+/// when it was last used.
+#[derive(Serialize, Deserialize)]
+struct Device {
+    name: String,
+    since: Timestamp,
+    used: Timestamp,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -74,6 +159,16 @@ struct Bound {
     seat: SeatAddress,
     session: SessionId,
     summon: SummonId,
+}
+
+impl From<Bound> for SessionGrant {
+    fn from(bound: Bound) -> Self {
+        Self {
+            seat: bound.seat,
+            session: bound.session,
+            summon: bound.summon,
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -93,7 +188,21 @@ fn random_hex(bytes: usize) -> Result<String, TokenError> {
     fs::File::open("/dev/urandom")
         .and_then(|mut source| source.read_exact(&mut raw))
         .map_err(|error| unavailable(format!("the system gives no random bytes: {error}")))?;
-    Ok(raw.iter().map(|byte| format!("{byte:02x}")).collect())
+    Ok(hex(&raw))
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn unhex(text: &str) -> Option<Vec<u8>> {
+    if !text.is_ascii() || !text.len().is_multiple_of(2) {
+        return None;
+    }
+    (0..text.len())
+        .step_by(2)
+        .map(|at| u8::from_str_radix(&text[at..at + 2], 16).ok())
+        .collect()
 }
 
 impl FileTokens {
@@ -138,13 +247,14 @@ impl FileTokens {
             return Err(self.failed("used", "it is not a file"));
         }
         if held.permissions().mode() & 0o077 != 0 {
-            let why = "others than the daemon's user can read it; no token in it is a secret \
-                       any more. Remove it and start the daemon again: every session and \
-                       every login ends";
+            let why = "others than the daemon's user can get at it, so what it says is not \
+                       to be trusted. Remove it and start the daemon again: every session \
+                       and every login ends";
             return Err(self.failed("used", why));
         }
         let text = fs::read_to_string(&self.path).map_err(|error| self.failed("read", error))?;
-        // The text of the file is never repeated in an error: it is tokens.
+        // The text of the file is never repeated in an error: it is for
+        // the daemon alone.
         let file: File = serde_json::from_str(&text).map_err(|error| {
             let place = format!("line {}, column {}", error.line(), error.column());
             self.failed("read as a token store", place)
@@ -154,6 +264,16 @@ impl FileTokens {
             return Err(self.failed("read as a token store", why));
         }
         Ok(file)
+    }
+
+    /// Makes dead what `over` picks, in one write; without one when there
+    /// is nothing to end.
+    fn end(&self, over: impl Fn(&Held) -> bool) -> Result<(), TokenError> {
+        let mut file = self.read()?;
+        if !file.end(over) {
+            return Ok(());
+        }
+        self.write(&file)
     }
 
     fn write(&self, file: &File) -> Result<(), TokenError> {
@@ -176,8 +296,8 @@ impl Tokens for FileTokens {
             .parse()
             .map_err(|error| unavailable(format!("no session id could be made: {error}")))?;
         file.live.push(Held {
-            token: token.clone(),
-            session: Some(Bound {
+            mark: Mark::of(&token)?,
+            stands_for: Stands::Session(Bound {
                 seat: seat.clone(),
                 session: session.clone(),
                 summon: summon.clone(),
@@ -187,58 +307,97 @@ impl Tokens for FileTokens {
         Ok(Minted { token, session })
     }
 
-    fn mint_slayer(&mut self) -> Result<String, TokenError> {
+    fn mint_slayer(&mut self, device: &str, now: Timestamp) -> Result<String, TokenError> {
         let mut file = self.read()?;
         let token = random_hex(32)?;
         file.live.push(Held {
-            token: token.clone(),
-            session: None,
+            mark: Mark::of(&token)?,
+            stands_for: Stands::Slayer(Device {
+                name: device.to_owned(),
+                since: now,
+                used: now,
+            }),
         });
         self.write(&file)?;
         Ok(token)
     }
 
-    fn lookup(&self, token: &str) -> Result<Lookup, TokenError> {
-        let file = self.read()?;
-        if file.dead.iter().any(|dead| dead == token) {
-            return Ok(Lookup::Dead);
-        }
-        let Some(held) = file.live.into_iter().find(|held| held.token == token) else {
-            return Ok(Lookup::Unknown);
-        };
-        Ok(Lookup::Live(match held.session {
-            Some(bound) => Grant::Session(SessionGrant {
-                seat: bound.seat,
-                session: bound.session,
-                summon: bound.summon,
-            }),
-            None => Grant::Slayer,
-        }))
-    }
-
-    fn kill(&mut self, token: &str) -> Result<(), TokenError> {
+    fn used(&mut self, token: &str, now: Timestamp) -> Result<(), TokenError> {
         let mut file = self.read()?;
-        let before = file.live.len();
-        file.live.retain(|held| held.token != token);
-        if file.live.len() == before {
+        let Some(at) = position(file.live.iter().map(|held| &held.mark), token) else {
+            return Ok(());
+        };
+        let Stands::Slayer(device) = &mut file.live[at].stands_for else {
+            return Ok(());
+        };
+        // A clock that was set back is written down like one that went on.
+        let gone = now.unix_millis().checked_sub(device.used.unix_millis());
+        if gone.is_some_and(|gone| u128::from(gone) < USED_STEP.as_millis()) {
             return Ok(());
         }
-        file.dead.push(token.to_owned());
+        device.used = now;
         self.write(&file)
     }
 
-    fn sessions(&self) -> Result<Vec<(String, SessionGrant)>, TokenError> {
+    fn logins(&self, asking: &str) -> Result<Vec<Login>, TokenError> {
         let file = self.read()?;
-        let sessions = file.live.into_iter().filter_map(|held| {
-            let bound = held.session?;
-            let grant = SessionGrant {
-                seat: bound.seat,
-                session: bound.session,
-                summon: bound.summon,
-            };
-            Some((held.token, grant))
-        });
-        Ok(sessions.collect())
+        let mine = position(file.live.iter().map(|held| &held.mark), asking);
+        let logins = file.live.into_iter().enumerate();
+        Ok(logins
+            .filter_map(|(at, held)| match held.stands_for {
+                Stands::Session(_) => None,
+                Stands::Slayer(device) => Some(Login {
+                    device: device.name,
+                    since: device.since,
+                    used: device.used,
+                    this: mine == Some(at),
+                }),
+            })
+            .collect())
+    }
+
+    fn end_logins(&mut self) -> Result<u32, TokenError> {
+        let mut file = self.read()?;
+        let login = |held: &Held| matches!(held.stands_for, Stands::Slayer(_));
+        let logins = file.live.iter().filter(|held| login(held)).count();
+        file.end(login);
+        file.challenges.clear();
+        self.write(&file)?;
+        Ok(u32::try_from(logins).unwrap_or(u32::MAX))
+    }
+
+    fn lookup(&self, token: &str) -> Result<Lookup, TokenError> {
+        let mut file = self.read()?;
+        let dead = position(file.dead.iter(), token);
+        let live = position(file.live.iter().map(|held| &held.mark), token);
+        Ok(match (dead, live) {
+            (Some(_), _) => Lookup::Dead,
+            (None, None) => Lookup::Unknown,
+            (None, Some(at)) => Lookup::Live(match file.live.swap_remove(at).stands_for {
+                Stands::Session(bound) => Grant::Session(bound.into()),
+                Stands::Slayer(_) => Grant::Slayer,
+            }),
+        })
+    }
+
+    fn kill(&mut self, token: &str) -> Result<(), TokenError> {
+        self.end(|held| held.mark.is_of(token))
+    }
+
+    fn sessions(&self) -> Result<Vec<SessionGrant>, TokenError> {
+        let live = self.read()?.live.into_iter();
+        Ok(live
+            .filter_map(|held| match held.stands_for {
+                Stands::Session(bound) => Some(bound.into()),
+                Stands::Slayer(_) => None,
+            })
+            .collect())
+    }
+
+    fn end_session(&mut self, session: &SessionId) -> Result<(), TokenError> {
+        self.end(
+            |held| matches!(&held.stands_for, Stands::Session(bound) if bound.session == *session),
+        )
     }
 
     fn challenge(&mut self, until: Timestamp) -> Result<String, TokenError> {

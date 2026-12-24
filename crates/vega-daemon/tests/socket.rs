@@ -11,7 +11,10 @@ use std::thread;
 use std::time::Duration;
 
 use scratch::Scratch;
-use vega_api::{Answer, Envelope, Reply, Request, Response, Transport, TransportError, Verb};
+use vega_api::{
+    Answer, CLIENT_WAIT, Envelope, Reply, Request, Response, STORE_CALL, Transport, TransportError,
+    Verb,
+};
 use vega_daemon::{Endpoint, Listener, SocketTransport};
 use vega_testkit::transport_contract::echo;
 
@@ -163,13 +166,20 @@ fn a_daemon_that_says_nothing_is_given_up_on() {
         drop(stream);
     });
     let transport = SocketTransport::new(Endpoint::Tcp(address));
-    let mut transport = transport.with_timeout(Duration::from_millis(50));
+    let waited = Duration::from_millis(50);
+    let mut transport = transport.with_timeout(waited);
+    // It is there and does not answer: another thing than one that cannot
+    // be reached, for it may still do what it was asked.
     let gone = transport.call(&health());
-    assert!(
-        matches!(gone, Err(TransportError::Unreachable { .. })),
-        "{gone:?}"
-    );
+    assert_eq!(gone, Err(TransportError::NoAnswer { waited }));
     silent.join().unwrap();
+}
+
+#[test]
+fn a_client_waits_for_a_slow_store_call_and_for_the_one_of_the_request_ahead() {
+    let transport = SocketTransport::new(Endpoint::Tcp("127.0.0.1:1".to_owned()));
+    assert_eq!(transport.timeout(), CLIENT_WAIT);
+    assert!(transport.timeout() > STORE_CALL * 2);
 }
 
 #[test]
@@ -286,7 +296,7 @@ mod between_two_hosts {
             let proof = FakeProof::new("the Slayer's key");
             let project: ProjectKey = "vega".parse().unwrap();
             projects.add(&project).unwrap();
-            let slayer = tokens.mint_slayer().unwrap();
+            let slayer = tokens.mint_slayer("a device", NOW).unwrap();
             let seat: SeatAddress = "uac@vega".parse().unwrap();
             let summon: SummonId = "1:r3:uac@vega".parse().unwrap();
             let session = tokens.mint_session(&seat, &summon).unwrap().token;

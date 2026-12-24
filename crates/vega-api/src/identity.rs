@@ -7,6 +7,8 @@
 //! session is issued after the Slayer proved who they are, and it is short.
 //! No token, a dead token and an unknown token stand for nobody.
 
+use std::time::Duration;
+
 use thiserror::Error;
 use vega_core::{SeatAddress, SessionId, SummonId, Timestamp};
 
@@ -67,6 +69,30 @@ pub struct Minted {
     pub session: SessionId,
 }
 
+/// One login of the Slayer: which device it was made on, and when it was
+/// used. Nothing in it opens anything.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Login {
+    /// What the device calls itself. Its word alone: it is there for the
+    /// Slayer to tell their logins apart, and decides nothing.
+    pub device: String,
+    pub since: Timestamp,
+    /// When it was last used, to about `USED_STEP`.
+    pub used: Timestamp,
+    /// It is the login the question was asked with.
+    pub this: bool,
+}
+
+/// How exactly a store notes that a login was used. A use this soon after
+/// the one it knows is not written down: not every request is a write.
+pub const USED_STEP: Duration = Duration::from_secs(60);
+
+/// How many dead tokens a store remembers, the newest ones. Telling a dead
+/// token from one that was never issued is a courtesy to whoever still
+/// holds it, and both are refused: what is older is forgotten, so the
+/// store does not grow with every session there ever was.
+pub const DEAD_KEPT: usize = 256;
+
 /// Why the token store did not do what it was asked.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum TokenError {
@@ -82,6 +108,10 @@ pub enum TokenError {
 /// no time after which it ends by itself. Tokens and challenges are texts
 /// nobody can guess from what they stand for; how a store makes them is
 /// its own business.
+///
+/// A store is asked about a token it is shown, and never gives one out
+/// again: a token is told once, when it is minted. So a store needs to
+/// keep only what recognises a token.
 pub trait Tokens {
     /// Mints a token for a session of a seat, started under a summon. Every
     /// call gives a new token and a new session name.
@@ -89,18 +119,36 @@ pub trait Tokens {
     -> Result<Minted, TokenError>;
 
     /// Mints a token that stands for the Slayer until it is killed: one
-    /// per login, and so one per device.
-    fn mint_slayer(&mut self) -> Result<String, TokenError>;
+    /// per login, and so one per device, which names itself.
+    fn mint_slayer(&mut self, device: &str, now: Timestamp) -> Result<String, TokenError>;
+
+    /// Notes that a login of the Slayer was used, to about `USED_STEP`.
+    /// Any other text changes nothing.
+    fn used(&mut self, token: &str, now: Timestamp) -> Result<(), TokenError>;
+
+    /// The logins of the Slayer that live, oldest first. `asking` is the
+    /// token the question was asked with: its login is marked.
+    fn logins(&self, asking: &str) -> Result<Vec<Login>, TokenError>;
+
+    /// Makes every token of the Slayer dead, in one step, and lets go of
+    /// every challenge that waits: what was begun before is over too. The
+    /// tokens of the sessions stay. Gives how many logins ended.
+    fn end_logins(&mut self) -> Result<u32, TokenError>;
 
     fn lookup(&self, token: &str) -> Result<Lookup, TokenError>;
 
     /// Makes a token dead. Safe to repeat; a text that never was a token
-    /// stays unknown.
+    /// stays unknown. The store remembers the newest `DEAD_KEPT` dead
+    /// tokens as dead; an older one is unknown to it.
     fn kill(&mut self, token: &str) -> Result<(), TokenError>;
 
-    /// The live session tokens with what they are bound to, in the order
-    /// they were minted.
-    fn sessions(&self) -> Result<Vec<(String, SessionGrant)>, TokenError>;
+    /// What the live session tokens are bound to, in the order they were
+    /// minted. The tokens themselves are not given.
+    fn sessions(&self) -> Result<Vec<SessionGrant>, TokenError>;
+
+    /// Makes the token of a session dead, by the name of the session. Safe
+    /// to repeat; a session the store does not know is none to end.
+    fn end_session(&mut self, session: &SessionId) -> Result<(), TokenError>;
 
     /// A new challenge for the Slayer to sign, good until `until`.
     fn challenge(&mut self, until: Timestamp) -> Result<String, TokenError>;

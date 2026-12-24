@@ -32,12 +32,18 @@ fn the_daemon_mints_a_token_for_the_session_it_starts() {
     w.sentinel_at_work(&w.one);
     let summon = w.running(&seat).unwrap();
     let live = w.tokens.sessions().unwrap();
-    let [(token, grant)] = &live[..] else {
+    let [grant] = &live[..] else {
         panic!("one session, one token: {live:?}");
     };
     assert_eq!(grant.seat, seat);
     assert_eq!(grant.summon, summon);
-    assert_eq!(w.tokens.token_of(&summon).as_ref(), Some(token));
+    let token = w.tokens.token_of(&summon).expect("its token");
+    assert_eq!(
+        w.tokens.lookup(&token),
+        Ok(vega_api::Lookup::Live(vega_api::Grant::Session(
+            grant.clone()
+        )))
+    );
 }
 
 #[test]
@@ -69,7 +75,7 @@ fn the_brief_is_the_one_of_the_summon_the_session_was_started_under() {
     assert_eq!(got.title, "Add the workspace");
     assert_eq!(got.claim, Some(ClaimNumber(1)));
     // The claim is made for the seat, by the session the daemon named.
-    let (_, grant) = w.tokens.sessions().unwrap().remove(0);
+    let grant = w.tokens.sessions().unwrap().remove(0);
     assert_eq!(got.session, grant.session);
     let claimed = w.changes().pop().unwrap();
     assert!(matches!(claimed.what, ChangeKind::Claimed { .. }));
@@ -426,7 +432,7 @@ fn home_tells_a_session_who_it_is_and_how_much_mail_waits() {
     let Ok(Reply::Home(home)) = w.call(&session, Verb::Home {}) else {
         panic!("no home");
     };
-    let (_, grant) = w.tokens.sessions().unwrap().remove(0);
+    let grant = w.tokens.sessions().unwrap().remove(0);
     let own = Actor::Seat {
         seat,
         session: Some(grant.session),

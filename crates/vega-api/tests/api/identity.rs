@@ -146,6 +146,7 @@ fn try_login(w: &World, challenge: &str, proof: &str, now: Timestamp) -> Result<
     let login = Verb::Login {
         challenge: challenge.to_owned(),
         proof: proof.to_owned(),
+        device: None,
     };
     let nobody = Credentials::none();
     w.call_at(&nobody, login, now).map_err(|error| error.code)
@@ -241,6 +242,8 @@ fn a_session_is_refused_every_verb_of_the_slayer() {
         assert_eq!(w.refused(&session, verb), ErrorCode::NotSlayer, "{name}");
     }
     let only_the_slayer = [
+        "logout_everywhere",
+        "login_list",
         "answer",
         "dismiss",
         "preview",
@@ -357,7 +360,7 @@ fn every_write_of_a_session_carries_its_seat_and_its_session() {
     let session = w.sentinel_at_work(&w.one);
     let seat = sentinel(&w.one);
     let grants = w.tokens.sessions().unwrap();
-    let (_, grant) = grants.iter().find(|(_, g)| g.seat == seat).unwrap();
+    let grant = grants.iter().find(|g| g.seat == seat).unwrap();
     let before = w.last_change();
     // Every verb there is, whatever becomes of it. The report and the
     // logout come last: each ends the session.
@@ -592,4 +595,86 @@ fn the_tokens_of_a_restarted_daemon_are_the_ones_it_had() {
     assert!(w.call(&session, Verb::Home {}).is_ok());
     let token = session.token.unwrap();
     assert!(matches!(w.tokens.lookup(&token), Ok(Lookup::Live(_))));
+}
+
+/// A login on a device that calls itself something.
+fn login_on(w: &World, device: Option<&str>, now: Timestamp) -> Credentials {
+    let asked = challenge(w, now);
+    let login = Verb::Login {
+        proof: w.proof.sign(&asked),
+        challenge: asked,
+        device: device.map(str::to_owned),
+    };
+    match w.call_at(&Credentials::none(), login, now) {
+        Ok(Reply::Session { token }) => Credentials::token(token),
+        other => panic!("no login: {other:?}"),
+    }
+}
+
+fn logins(w: &World, who: &Credentials, now: Timestamp) -> Vec<vega_api::LoginView> {
+    match w.call_at(who, Verb::LoginList {}, now) {
+        Ok(Reply::Logins { logins }) => logins,
+        other => panic!("no logins: {other:?}"),
+    }
+}
+
+#[test]
+fn the_slayer_logs_out_everywhere_at_once_and_no_session_ends() {
+    let w = world();
+    let session = w.sentinel_at_work(&w.one);
+    w.tokens.clone().end_logins().unwrap();
+    let phone = login_on(&w, Some("phone"), t(1));
+    let desk = login_on(&w, Some("desk"), t(2));
+    // Signed on the phone before, and not handed in yet.
+    let begun = challenge(&w, t(2));
+
+    let done = w.call_at(&desk, Verb::LogoutEverywhere {}, t(3));
+
+    assert_eq!(done, Ok(Reply::LoggedOutEverywhere { logins: 2 }));
+    for ended in [&phone, &desk] {
+        refused_for_all(&w, ended, ErrorCode::DeadToken);
+    }
+    let late = try_login(&w, &begun, &w.proof.sign(&begun), t(4));
+    assert_eq!(late, Err(ErrorCode::BadProof));
+    // The session goes on, and the Slayer logs in again.
+    assert!(
+        w.call_at(&session, Verb::Brief { summon: None }, t(4))
+            .is_ok()
+    );
+    let again = login_on(&w, Some("desk"), t(5));
+    let listed = logins(&w, &again, t(5));
+    assert!(listed.iter().all(|login| login.device != "phone"));
+    assert!(w.call_at(&again, Verb::Home {}, t(5)).is_ok());
+}
+
+#[test]
+fn the_logins_say_which_device_since_when_and_last_used_and_show_no_secret() {
+    let w = world();
+    w.tokens.clone().end_logins().unwrap();
+    let phone = login_on(&w, Some("phone"), t(1));
+    let desk = login_on(&w, Some("  desk\u{1b}[31m\n"), t(2));
+    let quiet = login_on(&w, None, t(3));
+    // The phone is used ten minutes later, by any verb at all.
+    w.call_at(&phone, Verb::ProjectList {}, t(601)).unwrap();
+
+    let list = logins(&w, &desk, t(700));
+
+    let listed: Vec<_> = list
+        .iter()
+        .map(|l| (l.device.as_str(), l.since, l.used, l.this))
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            ("phone", t(1), t(601), false),
+            // Its name is one line of plain text, whatever was sent.
+            ("desk[31m", t(2), t(700), true),
+            ("a device without a name", t(3), t(3), false),
+        ]
+    );
+    let line = serde_json::to_string(&list).unwrap();
+    for login in [&phone, &desk, &quiet] {
+        let token = login.token.as_deref().unwrap();
+        assert!(!line.contains(token), "the list shows a token");
+    }
 }

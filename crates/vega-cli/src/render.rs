@@ -5,11 +5,12 @@ use std::fmt::Display;
 
 use vega_api::{
     ApiError, BeadRow, BeadView, BriefView, BriefingView, ErrorCode, Home, InboxView, MailView,
-    PreviewView, Reply, RuleView, RulesView, SteeringView,
+    PreviewView, Reply, RuleView, RulesView, SteeringView, Verb,
 };
 use vega_core::rule::WhyNot;
 use vega_core::{Actor, Change, InboxKind, Timestamp};
 
+use crate::again::{After, after};
 use crate::args::{Command, Parsed};
 use crate::commands;
 use crate::toon::{CLIP, Cell, Toon, clip, span, time};
@@ -35,6 +36,20 @@ impl Ctx<'_> {
         match self.project {
             Some(project) => format!("Run `vega {command} --project {project}` {why}"),
             None => format!("Run `vega {command}` {why}"),
+        }
+    }
+
+    /// What to do when the daemon did not answer in time.
+    pub(crate) fn no_answer(&self, verb: &Verb) -> String {
+        let still = "The daemon may still be doing it: it does one request after the other.";
+        match after(verb) {
+            After::AskAgain => {
+                format!("{still} The request changes nothing: it is safe to ask again")
+            }
+            After::Look { command, shows } => format!(
+                "{still} Do not repeat it blindly. {}; that is safe to ask again and again",
+                self.run(&command, &format!("to see {shows}"))
+            ),
         }
     }
 
@@ -117,6 +132,34 @@ pub fn reply(reply: &Reply, ctx: &Ctx) -> String {
         }
         Reply::LoggedOut => {
             out.plain(0, "logout", "done, the token is dead");
+        }
+        Reply::LoggedOutEverywhere { logins } => {
+            out.plain(
+                0,
+                "logout",
+                format!("done, {logins} logins ended on every device"),
+            );
+            hints.push(ctx.run("login", "to log in again on this device"));
+        }
+        Reply::Logins { logins } => {
+            let rows: Vec<Vec<Cell>> = logins
+                .iter()
+                .map(|login| {
+                    vec![
+                        Cell::text(&login.device),
+                        Cell::text(at(login.since)),
+                        Cell::text(at(login.used)),
+                        Cell::bare(login.this),
+                    ]
+                })
+                .collect();
+            out.table(
+                0,
+                "logins",
+                &["device", "since", "last_used", "this"],
+                &rows,
+            );
+            hints.push(ctx.run("logout --everywhere", "to end all of them"));
         }
         Reply::Home(home) => self::home(&mut out, &mut hints, home, ctx),
         Reply::Brief(brief) => self::brief(&mut out, &mut hints, brief, ctx),

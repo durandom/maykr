@@ -815,8 +815,8 @@ No human types into a session in any of them.
       Open: nothing wires the files of the configuration tree (`files::load`) into a `Projects`
       yet: the rest behind the real stores is still the fake. A store keeps the tool it was
       opened with: after an upgrade of the work store's tool the daemon must open its stores
-      anew. Step 11.
-      Open: dead tokens are kept for ever, to tell `dead_token` from `unknown_token`.
+      anew. Step 11. (Closed in 10g.)
+      Closed in 10g: dead tokens were kept for ever, to tell `dead_token` from `unknown_token`.
       Decided: the daemon listens over TCP only on the one address its own file names
       (`<config>/daemon.toml`, `listen = "<address>:<port>"`); without the file, on the socket
       of its home alone. No variable of the environment and no default opens a port. The
@@ -1912,10 +1912,8 @@ No human types into a session in any of them.
       empty home.
       Open: the facade is used by nothing but the manager and its verbs. No composition root
       registers the three tools, so `vega tool list` on a real daemon shows none. Step 11.
-      Open: versions and backups pile up on disk; nothing prunes them. vega 1.0 kept three
-      generations or seven days.
-      Open: the copy of the work store to a second host, on a rhythm, is not built. The backup
-      before an upgrade lies in the daemon's state on the same host.
+      Open: versions pile up on disk; nothing prunes them. vega 1.0 kept three generations or
+      seven days. (Backups piled up too, and were copied to no second host: closed in 10g.)
       Open: the mux tool's script takes no version and has no checksum; what "stable" gives is
       what is installed, and the daemon learns the version afterwards. On a host with systemd
       the script also installs and restarts the server's service; what that does to the
@@ -2112,10 +2110,9 @@ No human types into a session in any of them.
       Open then, mended in 10e: a session's report was answered after its program was stopped,
       so the program never saw the answer of its own report.
       Open: nothing removes a session directory when a bead is closed, or a daemon clone when a
-      Project is dropped (the worktrees: 10e). Tokens lie in the clear in a file of mode 0600; dead
-      ones are kept for good. `tools.toml` and the managed tools are two sources for one path.
-      Open: the CLI gives up after 30 s while one store call may take 60 s: a request that
-      waits behind a slow beat can fail at the client and still be done by the daemon.
+      Project is dropped (the worktrees: 10e). `tools.toml` and the managed tools are two sources
+      for one path. (Tokens in the clear in their file, and dead ones kept for good: closed in 10g.)
+      (The CLI gave up after 30 s while one store call may take 60 s: closed in 10g.)
       Open: an Arena on another host: worktrees, session files, trust and tools (see above).
       Built in 10d, but for the tools.
       Open: the worktree tool was not rehearsed here (no binary given); the adapter's own
@@ -2325,6 +2322,130 @@ No human types into a session in any of them.
       Survived at first and got a test: a landed head kept, a failed stop ignored, the Slayer
       told at every refusal, the worktree tool's adapter ignoring a cut-off removal. One
       showed a fault: a session listed and never readable had no deadline at all.
+- [x] 10g. **Backups, upgrades, tokens at rest, logins.** Five gaps closed before the first
+      install.
+      *Tokens at rest.* The token store (`FileTokens`, form 2) holds no token: of each it keeps
+      a mark, a random salt of its own and the HMAC-SHA256 of the token under it (`ring`, which
+      the forge token adapter brought in already). Marks are compared in constant time and
+      every mark is looked at. The facade `Tokens` (in `vega-api`, not in the core) gives no
+      token out again: `sessions` gives what the live ones are bound to, `end_session` ends one
+      by the name of its session. The newest 256 dead tokens are remembered (`DEAD_KEPT`); an
+      older one is `unknown_token` where it was `dead_token`, and refused either way.
+      Reused from vega 1.0: nothing. Its tokens lie in the clear in files of mode 0600; the one
+      constant-time comparison there (`plugins/browser/src/dev/share.rs`) guards a link of a
+      development server, with a hash without a salt.
+      Decided (please confirm): the bound for dead tokens is a number, not an age, because the
+      store reads no clock. A file of form 1 is refused, not taken over: nothing is installed.
+      Open: the challenges lie in the file as they are; one opens nothing without the Slayer's
+      signature, and it lives two minutes.
+      Mutations seen red: the token itself in the place of its hash, or as its own salt
+      (`no_file_of_the_store_holds_a_token_live_or_dead`, `what_the_file_holds_opens_nothing`);
+      one salt for all (`every_token_has_a_salt_of_its_own`); no purge, or the newest purged
+      (`a_dead_token_is_forgotten_after_so_many_newer_ones_and_is_refused_all_the_same`);
+      `end_session` ends every session
+      (`a_session_that_is_ended_by_its_name_has_a_dead_token_and_no_other_has`); a new session
+      leaves the older tokens of its seat alive (`tests/api/sessions.rs`).
+      *Logins.* `logout_everywhere` (`vega logout --everywhere`) ends every login of the Slayer
+      on every device in one write, the caller's own too, and lets go of every challenge that
+      waits, so nothing begun before becomes a login afterwards. `login_list`
+      (`vega login list`) gives the device's name, since when and when last used, and marks the
+      login that asks. Both are the Slayer's alone; the sessions' tokens are not touched. A login
+      carries the name of its device (`--device`, else what `uname -n` says); it is the client's
+      word, cut to one line of 64 characters, and decides nothing. Nothing like it is in vega
+      1.0: there is no login to end there.
+      Decided (please confirm): "last used" is noted to about a minute (`USED_STEP`), so that
+      not every request is a write to the disk; every call of the Slayer counts as a use, the
+      list too. `vega logout --everywhere` removes the login of this device only after the
+      daemon said that all have ended: it is what the Slayer asks again with.
+      Open: no single login on another device can be ended; everywhere is the way.
+      Mutations seen red: the sessions end too, or the waiting challenges stay (the Tokens
+      contract); only the caller's login ends, a session may ask for it
+      (`the_slayer_logs_out_everywhere_at_once_and_no_session_ends`,
+      `a_session_is_refused_every_verb_of_the_slayer`); the list shows a token, a use is not
+      noted (`the_logins_say_which_device_since_when_and_last_used_and_show_no_secret`); the
+      device forgets its login when the daemon did not answer
+      (`a_logout_everywhere_the_daemon_did_not_hear_keeps_the_login_to_ask_again_with`).
+      *How long who waits.* The two bounds stand together in `vega-api/src/bounds.rs`, and the
+      build fails when they do not fit: one store call at most 45 s (it was 60; the slowest
+      measured took 4.2 s), a client 110 s: two store calls, its own and the one of the request
+      ahead, and 20 s besides. Silence after the connection was made is an error of its own
+      (`no_answer`, not `unreachable`): the message says that the daemon may still be doing
+      it, and names for every verb the command that shows what became of it, which only reads;
+      where the request itself only read, it says to ask again (`vega-cli/src/again.rs`). vega
+      1.0 has no such pair of bounds to reuse.
+      Decided (please confirm): 45 s and 110 s. A harness gives a command up after two minutes
+      by default; a client that waited longer would never be heard.
+      Open: a request that makes several slow store calls, or that waits behind a tool upgrade
+      or several other requests, can still outlast the client. That is what the message is for.
+      Mutations seen red: the client waits 30 s again
+      (`a_client_waits_for_a_slow_store_call_and_for_the_one_of_the_request_ahead`); a store
+      call may take 60 s (the build); silence counts as unreachable
+      (`a_daemon_that_says_nothing_is_given_up_on`); the help names the command that was just
+      sent (`a_daemon_that_does_not_answer_in_time_may_still_be_at_it_and_every_command_says_how_to_look`).
+      *Backups.* `vega_daemon::Backups` copies the work of every Project on a rhythm
+      (`[backup] every`, 6 h), one Project per job between two beats, and before the store tool
+      is changed all of them at once. A copy is written beside its place, restored into a
+      throwaway directory, compared bead by bead and change by change, and only then gets its
+      name, the time it was made: `<state>/backups/<project>/<time>`. The newest `keep` (28) stay,
+      here and at the target. Shipping is a new facade, `vega_core::Shipping`, with a contract,
+      a fake and one real adapter, `DirShipping`: a directory, which may be a mount. It runs on
+      a thread of its own, so a mount that hangs holds up nothing. A directory without the mark
+      `.vega2-backups` is not reached: an unmounted mount point looks like an empty directory,
+      and the backups would land on the disk they are to outlive. A copy that fails and a target
+      that is not reached come into the Slayer's Inbox once (`Api::tell`, on a tracker bead) and
+      are tried again on the rhythm; when it is well again the next failure is news. No failure
+      stops a beat. `vegad check` says per Project when the last good backup was made and when it
+      was shipped, and calls it wrong after two missed rounds. The rehearsal ships to a directory.
+      Restoring is `DirShipping::fetch` and `BdStore::restore`; no verb does it.
+      Reuse: vega 1.0 has no backup on a rhythm to take over; `docs/design/beads-central.md` there
+      asks for one with a restore that is proven and an alarm on its age, which is what this does.
+      From `generations.rs` comes the rule that what is in use or not known is never pruned: only
+      copies this daemon's record says it shipped are removed at the target.
+      Decided (please confirm): four copies a day, 28 kept, about a week. Before an upgrade of the
+      store tool a configured target must take the copy, or the tool is not changed
+      (`backup_failed`); without a target the copy on this host is enough.
+      Decided (please confirm): a copy holds the whole of the work in the clear, at the target too.
+      Files are 0600 and directories 0700; nothing is encrypted.
+      Open: no adapter over ssh. Open: a copy is made on the core's thread (requests wait for it;
+      a real store of size was not measured). Open: a record that is lost leaves the older copies
+      at the target for a person to remove. Open: `StoreBackups` as a `Backup` of its own (step
+      10b) is used by its tests alone now.
+      Mutations seen red (`vega-daemon/tests/backups.rs` unless named): a copy that does not
+      restore gets its name; a copy is written at its name (the crash test); nothing is pruned
+      here, or at the target; a failure is told every time; a failed copy is tried again at once;
+      a copy that did not arrive is not sent again; an upgrade goes on though the target did not
+      take the copy; any backup counts as proven; a directory without the mark is taken; a half
+      copy at the target has a name; the notice is not marked as told, the daemon never turns the
+      backups (`tests/daemon.rs`).
+      *Stores and the version of their tool.* The order, in `vega-engine/src/tools.rs`: no Session
+      runs; the version is fetched and passes its check; the work is backed up, proven and
+      shipped; still no Session runs; every store is opened with the new version and found the
+      same (`HeldWork::prepare`); the version is taken into use, one step and the last that can
+      fail; the daemon goes on with the stores it opened (`settle`). If a step fails the version
+      before and the stores as they were stay in use, the answer says at which step, and a
+      notice lies in the Inbox for whoever did not wait. The stores change over in
+      `vega_daemon::StoreSwitch`: the new version opens a copy first, so a form it cannot go back
+      from happens to the copy alone; then the copies take the place of the stores under a mark
+      (`.switch.json`). A daemon killed in it looks, when it starts and before it opens a store,
+      at the mark and at the version in use, and goes on or puts the stores back. The daemon now
+      opens its stores with the version it took into use, and with `store` of `tools.toml` only
+      while there is none. Going back is the same way; a store in a form the version before
+      cannot read makes it refuse, and the backup is the way then.
+      Reuse: vega 1.0's switch of a generation is one pointer that is moved last, the same idea;
+      it has no stores to change over with it.
+      Decided (please confirm): when the version in use cannot be told, or its binary is not what
+      was taken into use, the daemon does not start and says so. It would guess otherwise.
+      Decided (please confirm): the backup is made after the check of the new version, as in step
+      10b, not before the download: a version that fails its check costs no backup.
+      Open: during a change the disk holds every store twice, and the core answers nobody.
+      Mutations seen red: the version is in use before the work is opened, the work is not put
+      back, no backup of work from before the tool was managed (`vega-engine/tests/tools.rs`);
+      stores are moved without a mark, the mark goes too early, the stores do not go back, an old
+      mark is ended by the next change, the recovery does not look at the version in use, copies
+      are left beside the store (`vega-daemon/tests/store_switch.rs`); the work is not compared,
+      the daemon keeps its old handle, a new Project gets the old tool (`bead-bd`, with the real
+      tool); the start does not recover (`vegad/tests/check.rs`); a failed upgrade is not told
+      (`vega-api/tests/api/tools.rs`).
 - [ ] 11. **First install.** Daemon on ganymede, triton as second Arena, the central work
       store, vega 2.0 as the first Project.
       Exit: scenarios 1 and 10 run live. From here the build tracks itself in beads.
@@ -2342,7 +2463,10 @@ Needed by step 11 unless noted. All are the Slayer's to grant or do.
 - [x] A remote for this repository (needed from step 1 for CI).
 - [x] No database server and no account: the work store is embedded in the daemon's home
       (Slayer, 2026-12-23, after a test of the work store tool; orrery told).
-- [ ] A backup target on a second host for the work store.
+- [ ] A backup target on a second host for the work store. A person mounts a directory of that
+      host on the daemon's, makes the empty file `.vega2-backups` in it while it is mounted, and
+      names it in `daemon.toml`: `[backup] to = "dir:<path>"`. `vegad check` says whether it is
+      reached. Nothing was shipped to a second host yet.
 - [ ] ssh from the daemon's user on ganymede to the Arena user on triton (the mux tool reaches
       other hosts over ssh), and one tailnet port from triton to the daemon. Note: the mux tool
       starts a server for the Arena user on triton on first contact; that needs the Slayer's yes.

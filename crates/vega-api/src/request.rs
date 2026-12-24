@@ -65,9 +65,17 @@ pub enum Verb {
     Login {
         challenge: String,
         proof: String,
+        /// What the device calls itself, for the list of the logins.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        device: Option<String>,
     },
     /// Gives the token of the call back. It is dead afterwards.
     Logout {},
+    /// Ends every login of the Slayer, on every device, this one too. The
+    /// sessions go on.
+    LogoutEverywhere {},
+    /// The logins of the Slayer: device, since when, last used.
+    LoginList {},
     /// Who the daemon takes the caller for, and what waits for them.
     Home {},
 
@@ -291,6 +299,8 @@ impl Verb {
         "challenge",
         "login",
         "logout",
+        "logout_everywhere",
+        "login_list",
         "home",
         "brief",
         "report",
@@ -339,6 +349,8 @@ impl Verb {
             Self::Challenge {} => "challenge",
             Self::Login { .. } => "login",
             Self::Logout {} => "logout",
+            Self::LogoutEverywhere {} => "logout_everywhere",
+            Self::LoginList {} => "login_list",
             Self::Home {} => "home",
             Self::Brief { .. } => "brief",
             Self::Report { .. } => "report",
@@ -392,6 +404,8 @@ impl Verb {
             | Self::Challenge {}
             | Self::Login { .. }
             | Self::Logout {}
+            | Self::LogoutEverywhere {}
+            | Self::LoginList {}
             | Self::Home {}
             | Self::MayWork {}
             | Self::ForgeCredential { .. }
@@ -448,7 +462,9 @@ impl Verb {
             | Self::Ask { .. }
             | Self::Notify { .. }
             | Self::ForgeCredential { .. } => Who::Seat,
-            Self::Answer { .. }
+            Self::LogoutEverywhere {}
+            | Self::LoginList {}
+            | Self::Answer { .. }
             | Self::Dismiss { .. }
             | Self::Preview { .. }
             | Self::Apply { .. }

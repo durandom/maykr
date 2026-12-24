@@ -14,21 +14,28 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::{self, ErrorKind};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use vega_api::{Added, Parts, ProjectError, Projects};
 use vega_core::{
     Actor, ArenaName, Bead, BeadError, BeadFilter, BeadId, BeadStore, BeadUpdate, Change,
-    ChangeSeq, ClaimNumber, Fact, NewBead, ProjectKey, SeatAddress, Timestamp, Worktrees,
+    ChangeSeq, ClaimNumber, Fact, NewBead, ProjectKey, SeatAddress, Timestamp, ToolVersion,
+    Worktrees,
 };
-use vega_daemon::Home;
+use vega_daemon::store_switch::{Opener, recover};
+use vega_daemon::tools::Site;
+use vega_daemon::{Home, StoreSwitch};
 
-use crate::{BdStore, Tool, is_store};
+use crate::provision::same_work;
+use crate::{BdRelease, BdStore, Tool, is_store};
 
 /// The directory of a Project's work store, below the state of the
 /// Project in the daemon's home.
 pub const STORE_DIR: &str = "beads";
+
+/// The directory of the Projects, below the state tree.
+const PROJECTS: &str = "projects";
 
 /// Where the work store of a Project lies.
 pub fn store_dir(home: &Home, project: &ProjectKey) -> PathBuf {
@@ -50,13 +57,20 @@ impl OpenStore {
 /// A store that was opened, or why it could not be.
 type Held = Result<OpenStore, String>;
 
+/// The stores the daemon has open, and the tool they are opened with. The
+/// Projects read them, and a change of the tool replaces both at once.
+#[derive(Debug)]
+struct OpenStores {
+    tool: RefCell<Tool>,
+    stores: RefCell<BTreeMap<ProjectKey, Held>>,
+}
+
 /// The Projects over real work stores, in front of the Projects `P` that
 /// hold everything else.
 #[derive(Debug)]
 pub struct BdProjects<P> {
     home: Home,
-    tool: Tool,
-    stores: BTreeMap<ProjectKey, Held>,
+    open: Rc<OpenStores>,
     rest: P,
 }
 
@@ -79,10 +93,27 @@ impl<P: Projects> BdProjects<P> {
         }
         Ok(Self {
             home: home.clone(),
-            tool,
-            stores,
+            open: Rc::new(OpenStores {
+                tool: RefCell::new(tool),
+                stores: RefCell::new(stores),
+            }),
             rest,
         })
+    }
+
+    /// The hand a change of the tool has on these stores: it opens every
+    /// one with the new version and has the Projects go on with it. Whoever
+    /// holds a store open keeps it: the handles stay, what is behind them
+    /// is another one.
+    pub fn reopening(&self, release: BdRelease, site: Site) -> StoreSwitch<Reopening> {
+        let opener = Reopening {
+            home: self.home.clone(),
+            open: Rc::clone(&self.open),
+            release,
+            site,
+            opened: Vec::new(),
+        };
+        StoreSwitch::new(self.home.state().join(PROJECTS), STORE_DIR, opener)
     }
 
     /// The Projects behind this one.
@@ -91,10 +122,95 @@ impl<P: Projects> BdProjects<P> {
     }
 }
 
+/// Brings a change of the tool that a daemon died in to its end. Goes
+/// before `BdProjects::start`; `in_use` is the version the stores will be
+/// opened with. What the Slayer has to hear goes to `tell`.
+pub fn recover_stores(
+    home: &Home,
+    in_use: Option<&ToolVersion>,
+    tell: &mut dyn FnMut(&str),
+) -> Result<(), String> {
+    let projects = home.state().join(PROJECTS);
+    recover(&projects, STORE_DIR, in_use, Rc::new(|| {}), tell)
+}
+
+/// Opens the stores of the Projects with another version of the tool. See
+/// `BdProjects::reopening`.
+#[derive(Debug)]
+pub struct Reopening {
+    home: Home,
+    open: Rc<OpenStores>,
+    release: BdRelease,
+    site: Site,
+    /// What was opened in its place and is not used yet.
+    opened: Vec<(ProjectKey, BdStore)>,
+}
+
+impl Reopening {
+    fn tool(&self, version: &ToolVersion) -> Result<Tool, String> {
+        let binary = self.site.binary(&self.release, version);
+        self.release.tool_at(binary).map_err(|e| e.to_string())
+    }
+}
+
+impl Opener for Reopening {
+    fn projects(&self) -> Result<Vec<ProjectKey>, String> {
+        on_disk(&self.home).map_err(|error| error.to_string())
+    }
+
+    fn before(&self) -> Result<ToolVersion, String> {
+        let before = self.site.before().map_err(|error| error.to_string())?;
+        before.ok_or_else(|| "there is no version before this one".to_owned())
+    }
+
+    fn try_out(
+        &mut self,
+        _: &ProjectKey,
+        version: &ToolVersion,
+        old: &Path,
+        new: &Path,
+    ) -> Result<(), String> {
+        let before = BdStore::open(&self.open.tool.borrow(), old).map_err(|e| e.to_string())?;
+        let after = BdStore::open(&self.tool(version)?, new)
+            .map_err(|error| format!("{version} does not open the store: {error}"))?;
+        same_work(&before, &after).map_err(|why| format!("opened with {version}, {why}"))
+    }
+
+    fn open(
+        &mut self,
+        project: &ProjectKey,
+        version: &ToolVersion,
+        dir: &Path,
+    ) -> Result<(), String> {
+        let store = BdStore::open(&self.tool(version)?, dir)
+            .map_err(|error| format!("{version} does not open the store: {error}"))?;
+        self.opened.push((project.clone(), store));
+        Ok(())
+    }
+
+    fn take(&mut self, version: &ToolVersion) {
+        if let Ok(tool) = self.tool(version) {
+            *self.open.tool.borrow_mut() = tool;
+        }
+        let stores = self.open.stores.borrow();
+        for (project, store) in self.opened.drain(..) {
+            // A Project that is not available for another reason stays so
+            // until the daemon starts again.
+            if let Some(Ok(handle)) = stores.get(&project) {
+                *handle.0.borrow_mut() = store;
+            }
+        }
+    }
+
+    fn drop_opened(&mut self) {
+        self.opened.clear();
+    }
+}
+
 /// The Projects that have a work store in the daemon's home. A directory
 /// whose name is no Project key, or that holds no store, is no Project.
 fn on_disk(home: &Home) -> io::Result<Vec<ProjectKey>> {
-    let path = home.state().join("projects");
+    let path = home.state().join(PROJECTS);
     let entries = match fs::read_dir(&path) {
         Ok(entries) => entries,
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
@@ -132,7 +248,7 @@ impl<P: Projects> Projects for BdProjects<P> {
     type Forge = P::Forge;
 
     fn add(&mut self, project: &ProjectKey) -> Result<Added, ProjectError> {
-        if matches!(self.stores.get(project), Some(Ok(_))) {
+        if matches!(self.open.stores.borrow().get(project), Some(Ok(_))) {
             // Told again: a crash between the two steps left it out.
             self.rest.add(project)?;
             return Ok(Added::Existed);
@@ -143,9 +259,11 @@ impl<P: Projects> Projects for BdProjects<P> {
             fs::create_dir_all(parent).map_err(|error| unavailable(project, error))?;
         }
         // Where a crash left a store half made, this makes it whole.
-        let store = BdStore::create(&self.tool, &dir, project)
+        let store = BdStore::create(&self.open.tool.borrow(), &dir, project)
             .map_err(|error| unavailable(project, error))?;
-        self.stores
+        self.open
+            .stores
+            .borrow_mut()
             .insert(project.clone(), Ok(OpenStore::new(store)));
         self.rest.add(project)?;
         Ok(if was_there {
@@ -156,14 +274,14 @@ impl<P: Projects> Projects for BdProjects<P> {
     }
 
     fn list(&self) -> Result<Vec<ProjectKey>, ProjectError> {
-        Ok(self.stores.keys().cloned().collect())
+        Ok(self.open.stores.borrow().keys().cloned().collect())
     }
 
     fn open(
         &self,
         project: &ProjectKey,
     ) -> Result<Parts<OpenStore, P::Mux, P::Ledger, P::Gate, P::Forge>, ProjectError> {
-        let store = match self.stores.get(project) {
+        let store = match self.open.stores.borrow().get(project) {
             None => {
                 return Err(ProjectError::Unknown {
                     project: project.clone(),

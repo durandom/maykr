@@ -7,8 +7,11 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::SystemTime;
 
+use vega_core::Timestamp;
 use vega_daemon::Home;
-use vegad::check::{Report, Status, check};
+use vega_daemon::backups::{Backups, Copies, Inline, Plan};
+use vega_daemon::{DirShipping, TARGET_MARK};
+use vegad::check::{Report, Status, check, check_at};
 use vegad::init::init;
 
 static NEXT: AtomicU32 = AtomicU32::new(0);
@@ -395,4 +398,121 @@ fn init_writes_the_shipped_files_once_and_never_over_what_is_there() {
     );
     // Nothing of the state tree is touched by it.
     assert!(!scratch.path("state").exists());
+}
+
+/// Copies an empty directory, or fails.
+struct Copying(bool);
+
+impl Copies for Copying {
+    fn projects(&self) -> Result<Vec<vega_core::ProjectKey>, String> {
+        Ok(Vec::new())
+    }
+
+    fn copy(&mut self, _: &vega_core::ProjectKey, to: &Path) -> Result<(), String> {
+        if !self.0 {
+            return Err("the copy does not restore".to_owned());
+        }
+        fs::create_dir_all(to).map_err(|error| error.to_string())
+    }
+}
+
+#[test]
+fn the_check_says_when_the_last_good_backup_was_made_and_shipped_and_what_is_wrong_with_it() {
+    let scratch = complete();
+    let home = scratch.home();
+    fs::create_dir_all(home.state().join("projects/widget/beads")).unwrap();
+    let mount = scratch.path("mount");
+    let config = format!("[backup]\nevery = 3600\nto = \"dir:{}\"\n", mount.display());
+    scratch.write("config/daemon.toml", &config);
+    let at = |seconds: u64| Timestamp::from_unix_millis(1_798_000_000_000 + seconds * 1000);
+    let line = |now: Timestamp| -> (Status, String) {
+        let report = check_at(&home, now);
+        let found = report.about("backup widget");
+        assert_eq!(found.len(), 1, "{report}");
+        (found[0].status, found[0].message.clone())
+    };
+
+    // Nobody mounted and marked the target yet, and nothing was made.
+    let report = check_at(&home, at(0));
+    let target = report.about("backups");
+    assert_eq!(target[0].status, Status::Wrong);
+    assert!(target[0].message.contains(TARGET_MARK), "{report}");
+    assert!(target[0].fix.contains("mount it"), "{report}");
+    assert_eq!(line(at(0)).0, Status::Note);
+    assert!(line(at(0)).1.contains("made never and shipped never"));
+
+    // Made, and shipped a minute later.
+    let keep = |well: bool, now: Timestamp| {
+        let plan = Plan {
+            every: std::time::Duration::from_secs(3600),
+            keep: 3,
+        };
+        let target = Inline::new(Box::new(DirShipping::new(&mount)));
+        let mut backups = Backups::new(home.state().join("backups"), plan, Box::new(Copying(well)))
+            .shipping(Box::new(target));
+        while backups.turn(now, &["widget".parse().unwrap()]).is_some() {}
+    };
+    keep(true, at(0));
+    let (status, message) = line(at(10));
+    assert_eq!(status, Status::Wrong, "it did not arrive: {message}");
+    assert!(message.contains("made 2026-12-23T04:26:40Z and shipped never"));
+    fs::create_dir_all(&mount).unwrap();
+    fs::write(mount.join(TARGET_MARK), "").unwrap();
+    keep(true, at(60));
+    let (status, message) = line(at(70));
+    assert_eq!(status, Status::Ok, "{message}");
+    assert!(
+        message.contains("made 2026-12-23T04:26:40Z and shipped 2026-12-23T04:27:40Z"),
+        "{message}"
+    );
+    let report = check_at(&home, at(70));
+    assert_eq!(problems(&report), Vec::<String>::new());
+
+    // The daemon does not run any more: two rounds were missed.
+    assert_eq!(line(at(7000)).0, Status::Ok);
+    assert_eq!(line(at(7300)).0, Status::Wrong);
+    // It runs, and no copy restores: the last good one is still named.
+    keep(false, at(7300));
+    let (status, message) = line(at(7301));
+    assert_eq!(status, Status::Wrong);
+    assert!(message.contains("made 2026-12-23T04:26:40Z"), "{message}");
+    assert!(message.contains("does not restore"), "{message}");
+
+    // Without a target that is said, and is no fault.
+    scratch.write("config/daemon.toml", "[backup]\nevery = 3600\n");
+    let report = check_at(&home, at(70));
+    let backups = report.about("backups");
+    assert_eq!(backups[0].status, Status::Note);
+    assert!(backups[0].message.contains("stay on this host"));
+}
+
+/// The daemon that starts looks at a change of the store tool the last one
+/// died in before it opens a store.
+#[test]
+fn a_daemon_that_starts_puts_the_stores_back_when_the_new_tool_was_not_taken_into_use() {
+    let scratch = complete();
+    let home = scratch.home();
+    let place = home.state().join("projects/widget");
+    for (dir, holds) in [("beads", "the new form"), ("beads.before", "as it was")] {
+        fs::create_dir_all(place.join(dir)).unwrap();
+        fs::write(place.join(dir).join("work"), holds).unwrap();
+    }
+    let mark = home.state().join("projects/.switch.json");
+    fs::write(&mark, r#"{"to":"9.9.9","projects":["widget"]}"#).unwrap();
+
+    let composed = vegad::compose::compose(&home).expect("a daemon");
+
+    let held = fs::read_to_string(place.join("beads/work")).unwrap();
+    assert_eq!(held, "as it was");
+    assert!(!place.join("beads.before").exists() && !mark.exists());
+    let said = |note: &&String| note.contains("9.9.9") && note.contains("did not come to its end");
+    assert_eq!(
+        composed.notes.iter().filter(said).count(),
+        1,
+        "{:?}",
+        composed.notes
+    );
+    // And it waits to be told to the Slayer.
+    let record = fs::read_to_string(home.state().join("backups/record.json")).unwrap();
+    assert!(record.contains("9.9.9"), "{record}");
 }

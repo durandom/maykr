@@ -16,14 +16,16 @@ use std::str::FromStr;
 use std::time::Duration;
 
 use vega_api::wire::{answer_line, answer_of, request_line};
-use vega_api::{Answer, Credentials, Envelope, Request, Response, Transport, TransportError};
+use vega_api::{
+    Answer, CLIENT_WAIT, Credentials, Envelope, Request, Response, Transport, TransportError,
+};
 
 /// The environment variable that says where the daemon listens:
 /// `unix:<path>` or `tcp:<host>:<port>`.
 pub const DAEMON_ENV: &str = vega_core::env::DAEMON;
 
-/// How long a client waits for the daemon, and the daemon for the next
-/// line of a client.
+/// How long the daemon waits for the next line of a client. How long a
+/// client waits for the daemon is another matter (`CLIENT_WAIT`).
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Where the daemon listens.
@@ -94,7 +96,7 @@ impl SocketTransport {
     pub fn new(endpoint: Endpoint) -> Self {
         Self {
             endpoint,
-            timeout: DEFAULT_TIMEOUT,
+            timeout: CLIENT_WAIT,
         }
     }
 
@@ -113,8 +115,11 @@ impl SocketTransport {
         Ok(stream)
     }
 
-    fn exchange(&self, line: &str) -> io::Result<String> {
-        let mut stream = self.connect()?;
+    pub const fn timeout(&self) -> Duration {
+        self.timeout
+    }
+
+    fn exchange(mut stream: Box<dyn Stream>, line: &str) -> io::Result<String> {
         stream.write_all(line.as_bytes())?;
         stream.write_all(b"\n")?;
         stream.flush()?;
@@ -130,9 +135,17 @@ impl Transport for SocketTransport {
     }
 
     fn ask(&mut self, envelope: &Envelope) -> Result<Answer, TransportError> {
-        let answer = self.exchange(&request_line(envelope));
-        let answer = answer.map_err(|error| TransportError::Unreachable {
+        let unreachable = |error: io::Error| TransportError::Unreachable {
             reason: format!("{}: {error}", self.endpoint),
+        };
+        let stream = self.connect().map_err(unreachable)?;
+        let answer = Self::exchange(stream, &request_line(envelope));
+        let answer = answer.map_err(|error| match error.kind() {
+            // Connected, and then silence: it is there and at work.
+            io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut => TransportError::NoAnswer {
+                waited: self.timeout,
+            },
+            _ => unreachable(error),
         })?;
         if answer.is_empty() {
             return Err(TransportError::Unreachable {

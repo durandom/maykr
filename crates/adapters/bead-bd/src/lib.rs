@@ -34,7 +34,7 @@ use vega_core::{
 
 use envelope::Envelope;
 use journal::{Held, KeptFact, KeptOwner, PER_RECORD, Projection, data_metadata};
-pub use projects::{BdProjects, OpenStore, STORE_DIR, store_dir};
+pub use projects::{BdProjects, OpenStore, Reopening, STORE_DIR, recover_stores, store_dir};
 pub use provision::{
     BdRelease, RELEASES, SMOKE_CASES, StoreBackups, TOOL_NAME, archive_name, read_version, smoke,
 };

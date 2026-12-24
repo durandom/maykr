@@ -39,6 +39,6 @@ pub use worktrees::{Cleared, LANDED_KEPT, UNCLAIMED_KEPT, UNLANDED_KEPT};
 mod tools;
 
 pub use tools::{
-    ManagedTool, MuxSessions, NoSuchTool, Running, Sessions, ToolCheck, ToolState, ToolStatus,
-    ToolUpgrade, Tools, Upgrade,
+    HeldWork, ManagedTool, MuxSessions, NoSuchTool, Running, Sessions, ToolCheck, ToolState,
+    ToolStatus, ToolUpgrade, Tools, Upgrade,
 };

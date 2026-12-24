@@ -18,8 +18,8 @@ use crate::mint::Minting;
 use crate::projects::{Added, ProjectError, Projects};
 use crate::request::{Request, Verb, Who};
 use crate::response::{
-    ApiError, BeadRow, BeadView, BriefView, BriefingView, ErrorCode, Home, InboxView, MailView,
-    PreviewView, Reply, Response, RulesView, SteeringView,
+    ApiError, BeadRow, BeadView, BriefView, BriefingView, ErrorCode, Home, InboxView, LoginView,
+    MailView, PreviewView, Reply, Response, RulesView, SteeringView,
 };
 
 /// The metadata entry of the tracker bead that holds the Briefing.
@@ -151,6 +151,40 @@ fn later(at: Timestamp, by: Duration) -> Timestamp {
     Timestamp::from_unix_millis(at.unix_millis().saturating_add(by))
 }
 
+/// What the Slayer has to hear of an upgrade that was begun and failed.
+/// `None`: it went well, or it was not begun and nothing was changed.
+fn went_wrong(upgrade: &ToolUpgradeView) -> Option<String> {
+    if !matches!(
+        upgrade.outcome.as_str(),
+        "check_failed" | "backup_failed" | "failed"
+    ) {
+        return None;
+    }
+    let cases = upgrade.failed.iter().map(|case| case.name.clone());
+    let why: Vec<String> = upgrade.reason.iter().cloned().chain(cases).collect();
+    Some(format!(
+        "The tool {} on {} was not upgraded ({}): {}. The version before stays in use, and the \
+         work with it.",
+        upgrade.name,
+        upgrade.arena,
+        upgrade.outcome,
+        why.join("; ")
+    ))
+}
+
+/// The longest name of a device that is kept, in characters.
+const DEVICE_MAX: usize = 64;
+
+/// What a device calls itself, as it is kept: one line of plain text.
+fn label(device: &str) -> String {
+    let plain: String = device.chars().filter(|c| !c.is_control()).collect();
+    let short: String = plain.trim().chars().take(DEVICE_MAX).collect();
+    if short.is_empty() {
+        return "a device without a name".to_owned();
+    }
+    short
+}
+
 fn count(n: usize) -> u32 {
     u32::try_from(n).unwrap_or(u32::MAX)
 }
@@ -247,11 +281,23 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
                 let challenge = self.tokens.challenge(until)?;
                 return Ok(Reply::Challenge { challenge, until });
             }
-            Verb::Login { challenge, proof } => return self.login(challenge, proof, now),
+            Verb::Login {
+                challenge,
+                proof,
+                device,
+            } => {
+                let device = device.as_deref().unwrap_or_default();
+                return self.login(challenge, proof, device, now);
+            }
             _ => {}
         }
         // Everything else: first who, then what.
         let caller = self.identify(credentials)?;
+        if let Caller::Slayer { token } = &caller {
+            // A note for the list of the logins. That it cannot be made
+            // refuses nobody.
+            let _ = self.tokens.used(token, now);
+        }
         match (verb.who(), &caller) {
             (Who::Slayer, Caller::Seat { grant, .. }) => {
                 let message = format!(
@@ -272,6 +318,15 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
                 self.tokens.kill(caller.token())?;
                 Ok(Reply::LoggedOut)
             }
+            Verb::LogoutEverywhere {} => Ok(Reply::LoggedOutEverywhere {
+                logins: self.tokens.end_logins()?,
+            }),
+            Verb::LoginList {} => {
+                let logins = self.tokens.logins(caller.token())?;
+                Ok(Reply::Logins {
+                    logins: logins.into_iter().map(LoginView::from).collect(),
+                })
+            }
             Verb::Home {} => self.home(&caller),
             Verb::ToolList {} => Ok(Reply::Tools {
                 tools: self.tools.list().into_iter().map(ToolView::new).collect(),
@@ -285,13 +340,17 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
             Verb::ToolUpgrade { name, arena } => {
                 let sessions = EverySession(&self.projects);
                 let done = self.tools.upgrade(name, arena.as_ref(), &sessions);
-                Ok(Reply::ToolUpgrades {
-                    upgrades: done
-                        .map_err(no_tool)?
-                        .into_iter()
-                        .map(ToolUpgradeView::new)
-                        .collect(),
-                })
+                let done = done.map_err(no_tool)?.into_iter();
+                let upgrades: Vec<_> = done.map(ToolUpgradeView::new).collect();
+                for upgrade in &upgrades {
+                    // An upgrade takes its time, and whoever asked may have
+                    // given up waiting: what went wrong is in the Inbox too.
+                    // The answer has it in any case.
+                    if let Some(text) = went_wrong(upgrade) {
+                        let _ = self.tell(None, &text, now);
+                    }
+                }
+                Ok(Reply::ToolUpgrades { upgrades })
             }
             Verb::ProjectList {} => Ok(Reply::Projects {
                 projects: self.projects.list()?,
@@ -330,7 +389,13 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
 
     /// The second step of the Slayer's proof. The challenge is good once,
     /// whatever comes of the proof.
-    fn login(&mut self, challenge: &str, proof: &str, now: Timestamp) -> Result<Reply, ApiError> {
+    fn login(
+        &mut self,
+        challenge: &str,
+        proof: &str,
+        device: &str,
+        now: Timestamp,
+    ) -> Result<Reply, ApiError> {
         if !self.tokens.redeem(challenge, now)? {
             let message = "the challenge is not one the daemon is waiting for: ask for a new one";
             return refuse(ErrorCode::BadProof, message);
@@ -343,7 +408,7 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
             let message = "the proof is not a signature of the challenge by an allowed signer";
             return refuse(ErrorCode::BadProof, message);
         }
-        let token = self.tokens.mint_slayer()?;
+        let token = self.tokens.mint_slayer(&label(device), now)?;
         Ok(Reply::Session { token })
     }
 
@@ -512,6 +577,36 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
         Ok(self.projects.list()?)
     }
 
+    /// Puts a notice of the daemon's own into the Slayer's Inbox: on the
+    /// tracker bead of this Project, or, when it is about none or that one
+    /// does not take it, of the first Project that does. The same text is
+    /// not put there twice while it lies there.
+    pub fn tell(
+        &mut self,
+        about: Option<&ProjectKey>,
+        text: &str,
+        now: Timestamp,
+    ) -> Result<(), ApiError> {
+        let mut places: Vec<ProjectKey> = about.cloned().into_iter().collect();
+        places.extend(self.projects.list()?);
+        let mut why = "there is no project with an Inbox".to_owned();
+        for project in places {
+            let told = (|| {
+                let mut shop = open(&self.projects, &mut self.tokens, &project)?;
+                let Some(tracker) = tracker(shop.engine.store())? else {
+                    let message = format!("the project {project} has no tracker bead");
+                    return refuse(ErrorCode::NotFound, message);
+                };
+                Ok(shop.engine.notify(&tracker, InboxKind::Notice, text, now)?)
+            })();
+            match told {
+                Ok(()) => return Ok(()),
+                Err(error) => why = error.message,
+            }
+        }
+        refuse(ErrorCode::Unavailable, why)
+    }
+
     /// The Project a request is about, as `handle` would find it: the one
     /// of the caller's seat, or the one the Slayer names or need not name.
     /// `None`: the request is about no one Project, or nobody is calling.
@@ -539,7 +634,7 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
         let mut mux = parts.mux;
         let ledger = parts.ledger.load().ok();
         let mut killed = 0;
-        for (token, grant) in live {
+        for grant in live {
             if grant.seat.project != *project {
                 continue;
             }
@@ -558,7 +653,7 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
                 }
                 SessionState::Unknown { .. } => false,
             };
-            if gone && self.tokens.kill(&token).is_ok() {
+            if gone && self.tokens.end_session(&grant.session).is_ok() {
                 killed += 1;
             }
         }
@@ -963,6 +1058,8 @@ fn in_project<P: Projects, T: Tokens>(
         Verb::Health {}
         | Verb::Challenge {}
         | Verb::Login { .. }
+        | Verb::LogoutEverywhere {}
+        | Verb::LoginList {}
         | Verb::Logout {}
         | Verb::Home {}
         | Verb::ProjectAdd { .. }

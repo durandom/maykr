@@ -7,6 +7,11 @@
 //!   asked whether one does. Unknown stops.
 //! - Before the tool that holds the work is changed, the work is copied,
 //!   and the copy is restored once to prove it.
+//! - The order for that tool: no Session runs, the version is fetched and
+//!   passes its check, the work is backed up, still no Session runs, all of
+//!   the work is opened with the new version and found the same, and as the
+//!   last step the version is taken into use. If any step fails, the
+//!   version before and the work as it was stay in use.
 //! - Where the daemon cannot install a tool, it says what a person must
 //!   do, and still tells which version is in use and whether it passes.
 //!
@@ -39,6 +44,27 @@ impl std::fmt::Debug for ManagedTool {
             .field("holds_work", &self.backup.is_some())
             .finish_non_exhaustive()
     }
+}
+
+/// The work a tool holds, as the daemon has it open with that tool. It is
+/// opened anew with every version that is taken into use, and it goes back
+/// with the tool when a step fails.
+pub trait HeldWork {
+    /// Whether there is any work yet.
+    fn any(&self) -> Result<bool, String>;
+
+    /// Opens all of the work with a version that is on disk and not in use
+    /// yet, finds it the same as before, and puts it in place. `None`: with
+    /// the version before the one in use. Until `settle` the work as it was
+    /// is kept beside it. When this fails, the work is as it was.
+    fn prepare(&mut self, version: Option<&ToolVersion>) -> Result<(), String>;
+
+    /// The version is in use: the daemon goes on with the work as it was
+    /// opened with it.
+    fn settle(&mut self);
+
+    /// The version was not taken into use: puts the work as it was back.
+    fn undo(&mut self) -> Result<(), String>;
 }
 
 /// A session that runs.
@@ -231,9 +257,21 @@ fn no_such(name: &ToolName, arena: Option<&ArenaName>) -> String {
 }
 
 /// Every tool the daemon manages.
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct Tools {
     tools: Vec<ManagedTool>,
+    /// The work that is opened with a tool, by the name of the tool.
+    held: Vec<(ToolName, Box<dyn HeldWork>)>,
+}
+
+impl std::fmt::Debug for Tools {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let held: Vec<&ToolName> = self.held.iter().map(|(name, _)| name).collect();
+        f.debug_struct("Tools")
+            .field("tools", &self.tools)
+            .field("held", &held)
+            .finish()
+    }
 }
 
 /// What `installed` gave, read for the manager: the version in use when
@@ -281,9 +319,46 @@ fn backed_up(backup: &mut dyn Backup) -> Result<String, Upgrade> {
 }
 
 fn failed(step: &'static str, error: &ToolError) -> Upgrade {
-    Upgrade::Failed {
-        step,
-        reason: error.to_string(),
+    not_done(step, error.to_string())
+}
+
+const fn not_done(step: &'static str, reason: String) -> Upgrade {
+    Upgrade::Failed { step, reason }
+}
+
+/// The work a tool holds, if it holds any.
+type Held<'a> = Option<&'a mut Box<dyn HeldWork>>;
+
+/// Opens the work with a version, takes the version into use with
+/// `switch`, and goes on with both; or goes on with neither. The switch is
+/// one step and the last one that can fail: before it the old version is
+/// in use, after it the new one is, and the work fits the one in use.
+fn switched<T>(
+    work: Held<'_>,
+    version: Option<&ToolVersion>,
+    step: &'static str,
+    switch: impl FnOnce() -> Result<T, ToolError>,
+) -> Result<T, Upgrade> {
+    let Some(work) = work else {
+        return switch().map_err(|error| failed(step, &error));
+    };
+    work.prepare(version)
+        .map_err(|reason| not_done("reopen", reason))?;
+    match switch() {
+        Ok(done) => {
+            work.settle();
+            Ok(done)
+        }
+        Err(error) => Err(match work.undo() {
+            Ok(()) => failed(step, &error),
+            Err(also) => not_done(
+                step,
+                format!(
+                    "{error}; and the work as it was could not be put back: {also}. The daemon \
+                     does that when it is started again"
+                ),
+            ),
+        }),
     }
 }
 
@@ -341,7 +416,7 @@ impl ManagedTool {
         checked
     }
 
-    fn upgrade(&mut self, sessions: &dyn Sessions) -> Upgrade {
+    fn upgrade(&mut self, sessions: &dyn Sessions, work: Held<'_>) -> Upgrade {
         let now = match in_use(&*self.tool) {
             Ok(now) => now,
             Err(error) => return failed("installed", &error),
@@ -384,9 +459,15 @@ impl ManagedTool {
         }
         // The rule: the work is copied, and the copy restored once,
         // before the tool that holds it is changed. Where no version was
-        // ever in use, there is no work yet.
+        // ever in use there is no work yet, unless it was made with a
+        // tool from elsewhere: then whoever holds it says so.
+        let any = match work.as_ref().map(|work| work.any()) {
+            None => false,
+            Some(Ok(any)) => any,
+            Some(Err(reason)) => return not_done("reopen", reason),
+        };
         let backup = match &mut self.backup {
-            Some(backup) if now.ever => match backed_up(&mut **backup) {
+            Some(backup) if now.ever || any => match backed_up(&mut **backup) {
                 Ok(name) => Some(name),
                 Err(outcome) => return outcome,
             },
@@ -396,17 +477,18 @@ impl ManagedTool {
         if let Some(stop) = stopped(sessions) {
             return stop;
         }
-        match self.tool.activate(&version) {
+        let tool = &mut self.tool;
+        match switched(work, Some(&version), "activate", || tool.activate(&version)) {
             Ok(()) => Upgrade::Upgraded {
                 from: now.version,
                 to: version,
                 backup,
             },
-            Err(error) => failed("activate", &error),
+            Err(outcome) => outcome,
         }
     }
 
-    fn rollback(&mut self, sessions: &dyn Sessions) -> Upgrade {
+    fn rollback(&mut self, sessions: &dyn Sessions, work: Held<'_>) -> Upgrade {
         let from = match self.tool.installed() {
             Ok(Some(version)) => version,
             Ok(None) => return failed("rollback", &ToolError::NoPrevious),
@@ -422,9 +504,10 @@ impl ManagedTool {
             },
             None => None,
         };
-        match self.tool.rollback() {
+        let tool = &mut self.tool;
+        match switched(work, None, "rollback", || tool.rollback()) {
             Ok(to) => Upgrade::RolledBack { from, to, backup },
-            Err(error) => failed("rollback", &error),
+            Err(outcome) => outcome,
         }
     }
 }
@@ -440,6 +523,20 @@ impl Tools {
     pub fn with(mut self, tool: ManagedTool) -> Self {
         self.tools.push(tool);
         self
+    }
+
+    /// The same manager, which opens this work anew with every version of
+    /// the tool of that name before it takes the version into use.
+    #[must_use]
+    pub fn holding(mut self, name: ToolName, work: Box<dyn HeldWork>) -> Self {
+        self.held.retain(|(held, _)| *held != name);
+        self.held.push((name, work));
+        self
+    }
+
+    fn work<'a>(held: &'a mut [(ToolName, Box<dyn HeldWork>)], name: &ToolName) -> Held<'a> {
+        let mut named = held.iter_mut().filter(|(held, _)| held == name);
+        named.next().map(|(_, work)| work)
     }
 
     /// The tools of a name, on one Arena or on all.
@@ -505,7 +602,7 @@ impl Tools {
         let done = found.into_iter().map(|tool| ToolUpgrade {
             name: tool.name.clone(),
             arena: tool.arena.clone(),
-            outcome: tool.upgrade(sessions),
+            outcome: tool.upgrade(sessions, Self::work(&mut self.held, name)),
         });
         Ok(done.collect())
     }
@@ -522,7 +619,7 @@ impl Tools {
         let done = found.into_iter().map(|tool| ToolUpgrade {
             name: tool.name.clone(),
             arena: tool.arena.clone(),
-            outcome: tool.rollback(sessions),
+            outcome: tool.rollback(sessions, Self::work(&mut self.held, name)),
         });
         Ok(done.collect())
     }

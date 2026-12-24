@@ -418,8 +418,9 @@ impl Stage {
         // The stand-in in place of the harness's program.
         let harness = stage.path("bin/harness");
         let script = format!(
-            "#!/bin/sh\nSTANDIN_LOG='{}' STANDIN_PLAY='{}' exec '{}' \"$@\"\n",
+            "#!/bin/sh\nSTANDIN_LOG='{}' STANDIN_TOKENS='{}' STANDIN_PLAY='{}' exec '{}' \"$@\"\n",
             stage.path("standin.log").display(),
+            stage.path("tokens-handed-out").display(),
             if play == Play::Ten { "ten" } else { "one" },
             built("examples/standin").display()
         );
@@ -473,7 +474,14 @@ impl Stage {
             Play::One => String::new(),
             Play::Ten => format!("listen = \"127.0.0.1:{port}\"\n"),
         };
-        let daemon = format!("{listen}rhythm = 1\nlog_calls = true\n");
+        // A directory that plays the mount of another host.
+        let mount = stage.path("backup-mount");
+        fs::create_dir_all(&mount).unwrap();
+        fs::write(mount.join(vega_daemon::TARGET_MARK), "").unwrap();
+        let daemon = format!(
+            "{listen}rhythm = 1\nlog_calls = true\n\n[backup]\nevery = 3600\nkeep = 3\nto = \"dir:{}\"\n",
+            mount.display()
+        );
         fs::write(stage.config.join("daemon.toml"), daemon).unwrap();
 
         let git = git_program();
@@ -556,6 +564,21 @@ impl Stage {
         assert_eq!(before, listing(&stage.root), "vegad check wrote something");
         stage.printed.push_str(&said);
         stage
+    }
+
+    /// What the running daemon has shipped of a Project, and what
+    /// `vegad check` says of its backups.
+    pub fn backup_of(&self, project: &str) -> (usize, String) {
+        let copies = fs::read_dir(self.path("backup-mount").join(project));
+        let copies = copies.into_iter().flatten().flatten();
+        let whole = copies.filter(|copy| !copy.file_name().to_string_lossy().starts_with('.'));
+        let check = run(&mut self.vegad(&["check"]));
+        let said = String::from_utf8_lossy(&check.stdout).into_owned();
+        let line = said
+            .lines()
+            .find(|line| line.contains(&format!("backup {project}")))
+            .unwrap_or_default();
+        (whole.count(), line.to_owned())
     }
 
     fn socket(&self) -> PathBuf {
@@ -792,22 +815,24 @@ impl Stage {
     }
 
     /// No token and no proof is in anything the rehearsal's programs
-    /// printed or logged.
+    /// printed or logged, nor in the daemon's own token store.
     pub fn no_secret_in_any_output(&self) {
-        let tokens = fs::read_to_string(self.state.join("tokens.json")).expect("the token store");
-        let tokens: Value = serde_json::from_str(&tokens).unwrap();
+        // What the sessions found in their environment, and the login the
+        // Slayer's CLI keeps.
+        let login = self.path("slayer-home/.config/vega2-cli/slayer-token");
         let mut secrets = Vec::new();
-        for list in ["live", "dead"] {
-            for entry in tokens[list].as_array().into_iter().flatten() {
-                let token = entry["token"].as_str().or(entry.as_str());
-                secrets.push(token.expect("a token").to_owned());
-            }
+        for file in [self.path("tokens-handed-out"), login] {
+            let text = fs::read_to_string(&file).unwrap_or_else(|e| panic!("{file:?}: {e}"));
+            secrets.extend(text.lines().map(str::to_owned));
         }
+        secrets.sort();
+        secrets.dedup();
         assert!(
-            secrets.len() >= 3,
-            "the store holds the tokens of the sessions: {}",
+            secrets.len() >= 3 && secrets.iter().all(|token| token.len() >= 64),
+            "the tokens of the sessions and of the login: {}",
             secrets.len()
         );
+        assert!(self.state.join("tokens.json").is_file());
         let key = fs::read_to_string(self.path("slayer-home/key")).unwrap();
         secrets.extend(
             key.lines()
@@ -819,6 +844,7 @@ impl Stage {
             self.path("vegad.log"),
             self.path("standin.log"),
             self.path("store-calls.log"),
+            self.state.join("tokens.json"),
         ];
         for (_, server) in &self.servers {
             logs.push(server.dir.join("server.log"));
