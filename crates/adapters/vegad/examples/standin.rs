@@ -1,0 +1,356 @@
+//! A stand-in for the model, for the dress rehearsal: a program the real
+//! launcher starts through the real mux in place of the harness's own.
+//!
+//! It plays its role by running the real `vega` and `git` it finds on its
+//! `PATH`, shims first, exactly as a model would type them: it fetches its
+//! brief, comments, commits in its worktree, pushes its branch, posts,
+//! asks, lands and reports. It reads the lines the daemon types into its
+//! terminal and follows the pointers in them. It knows nothing the
+//! environment of a Session does not give it, and it ignores the
+//! arguments the harness adapter planned for the real program.
+//!
+//! `STANDIN_LOG` names a file it appends what it did to, one line each;
+//! `STANDIN_PLAY` is `ten` for the part with two Arenas, where a Sentinel
+//! asks the coordinating role by post and waits for the answer.
+
+use std::io::{BufRead, Write};
+use std::process::{Command, Stdio};
+use std::sync::mpsc;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use serde_json::Value;
+
+/// How long a session that has done its work listens for a pointer.
+const LINGER: Duration = Duration::from_secs(4);
+
+/// How long a Sentinel waits for the answer to its post.
+const ANSWER: Duration = Duration::from_secs(90);
+
+/// How long a session tries again while the daemon cannot be reached.
+const AWAY: Duration = Duration::from_secs(60);
+
+const QUESTION: &str = "One Mission or two?";
+
+/// What the daemon types to a running session in place of a second one.
+const POINTER: &str = "Fetch its brief: ";
+
+struct Me {
+    role: String,
+    seat: String,
+    project: String,
+    log: Option<String>,
+    play_ten: bool,
+    typed: mpsc::Receiver<String>,
+}
+
+fn var(name: &str) -> String {
+    std::env::var(name).unwrap_or_default()
+}
+
+impl Me {
+    fn note(&self, what: &str) {
+        let Some(path) = &self.log else { return };
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis());
+        let line = format!("{now}\t{}\t{}\n", self.seat, what.replace('\n', " "));
+        let file = std::fs::OpenOptions::new()
+            .append(true)
+            .create(true)
+            .open(path);
+        if let Ok(mut file) = file {
+            let _ = file.write_all(line.as_bytes());
+        }
+    }
+
+    /// Runs a program of the session's `PATH` and gives its exit code and
+    /// what it printed. Every line on stderr is noted: the hints are there.
+    fn run(&self, program: &str, args: &[&str]) -> (i32, String) {
+        let out = Command::new(program)
+            .args(args)
+            .stdin(Stdio::null())
+            .output();
+        let Ok(out) = out else {
+            self.note(&format!("{program} {}: cannot be run", args.join(" ")));
+            return (127, String::new());
+        };
+        let code = out.status.code().unwrap_or(-1);
+        self.note(&format!("{program} {} -> {code}", args.join(" ")));
+        for line in String::from_utf8_lossy(&out.stderr).lines() {
+            self.note(&format!("stderr of {program}: {line}"));
+        }
+        (code, String::from_utf8_lossy(&out.stdout).into_owned())
+    }
+
+    /// One `vega` command, answered in JSON. `Null` when it was refused.
+    /// A daemon that cannot be reached is waited for, as the refusal
+    /// says: it may be on its way back.
+    fn vega(&self, args: &[&str]) -> Value {
+        let mut line = args.to_vec();
+        line.push("--json");
+        let asked = std::time::Instant::now();
+        loop {
+            let (code, out) = self.run("vega", &line);
+            if code == 0 {
+                return serde_json::from_str(&out).unwrap_or(Value::Null);
+            }
+            self.note(&format!("refused: {}", out.trim()));
+            let away = out.contains("\"unreachable\"");
+            if !away || asked.elapsed() > AWAY {
+                return Value::Null;
+            }
+            std::thread::sleep(Duration::from_millis(500));
+        }
+    }
+
+    fn git(&self, args: &[&str]) -> (i32, String) {
+        self.run("git", args)
+    }
+
+    /// Says what the program does, to the terminal it runs in, as the
+    /// hooks of a real harness do: a report of the Program Status
+    /// Protocol (OSC 7501). The daemon types to a program without an
+    /// input box only when the program says what it does.
+    fn status(&self, state: &str) {
+        let tty = std::fs::OpenOptions::new().write(true).open("/dev/tty");
+        match tty
+            .and_then(|mut tty| tty.write_all(format!("\x1b]7501;state={state}\x1b\\").as_bytes()))
+        {
+            Ok(()) => self.note(&format!("status {state}")),
+            Err(error) => self.note(&format!("status {state} not told: {error}")),
+        }
+    }
+
+    /// The next pointer the daemon types, if one comes in time.
+    fn pointer(&self, wait: Duration) -> Option<String> {
+        self.status("idle");
+        let found = self.typed_pointer(wait);
+        self.status("working");
+        found
+    }
+
+    fn typed_pointer(&self, wait: Duration) -> Option<String> {
+        let deadline = std::time::Instant::now() + wait;
+        loop {
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            let line = self.typed.recv_timeout(left).ok()?;
+            self.note(&format!("typed: {line}"));
+            if let Some((_, rest)) = line.split_once(POINTER) {
+                let ok = |sign: &char| sign.is_ascii_alphanumeric() || ":@/-._".contains(*sign);
+                let id: String = rest.chars().take_while(ok).collect();
+                return Some(id);
+            }
+        }
+    }
+
+    fn planner(&self, rule: &str, bead: &str) -> Option<Vec<String>> {
+        if rule == "r1" {
+            let ask = ["ask", bead, QUESTION, "--option", "One", "--option", "Two"];
+            let asked = self.vega(&[&ask[..], &["--recommend", "One"]].concat());
+            let decision = asked["decision"].as_str().unwrap_or_default().to_owned();
+            return Some(vec!["waiting".to_owned(), "--bead".to_owned(), decision]);
+        }
+        if rule == "r5" {
+            let decision = self.vega(&["show", bead]);
+            let idea = decision["parent"].as_str().unwrap_or_default().to_owned();
+            let add = |kind: &str, title: &str, parent: Option<&str>| {
+                let mut line = vec!["create", kind, title];
+                if let Some(parent) = parent {
+                    line.extend(["--parent", parent]);
+                }
+                self.vega(&line)["bead"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned()
+            };
+            let mission = add("epic", "Ship the widget", None);
+            let model = add("task", "Add the model", Some(&mission));
+            add("task", "Add the view", Some(&mission));
+            let wiring = add("task", "Wire the view to the model", Some(&mission));
+            self.vega(&["dep", "add", &wiring, &model]);
+            let plan = format!("The plan is the Mission {mission}.");
+            self.vega(&["notify", &idea, &plan, "--kind", "reply"]);
+        }
+        None
+    }
+
+    fn coordinator(&self, rule: &str, bead: &str, brief: &Value) {
+        if rule == "r3" {
+            let tasks = self.vega(&["list", "--parent", bead]);
+            for task in tasks["beads"].as_array().into_iter().flatten() {
+                let id = task["id"].as_str().unwrap_or_default();
+                let seat = format!("sentinel@{}/{id}", self.project);
+                self.vega(&["assign", id, &seat]);
+            }
+        }
+        // What waited for another bead is free now, and nobody has it.
+        if rule == "ready-unassigned" {
+            let seat = format!("sentinel@{}/{bead}", self.project);
+            self.vega(&["assign", bead, &seat]);
+        }
+        if rule == "landing" {
+            self.vega(&["land", bead]);
+        }
+        // A Sentinel that asks by post is answered by post.
+        for mail in brief["mail"].as_array().into_iter().flatten() {
+            let from = mail["from"]["seat"].as_str().or(mail["from"].as_str());
+            let from = from.unwrap_or_default();
+            if self.play_ten && from.starts_with("sentinel@") {
+                let about = mail["about"].as_str().unwrap_or(bead);
+                self.vega(&[
+                    "post",
+                    from,
+                    "Yes: build it as the bead says.",
+                    "--about",
+                    about,
+                ]);
+            }
+        }
+        let inbox = self.vega(&["inbox"]);
+        for mail in inbox["mail"].as_array().into_iter().flatten() {
+            self.vega(&["ack", &mail["id"].to_string()]);
+        }
+    }
+
+    fn builder(&self, bead: &str) -> Vec<String> {
+        let coordinator = format!("uac@{}", self.project);
+        if self.play_ten {
+            self.vega(&[
+                "post",
+                &coordinator,
+                "Shall I build it as the bead says?",
+                "--about",
+                bead,
+            ]);
+            match self.pointer(ANSWER) {
+                Some(summon) => {
+                    let answer = self.vega(&["brief", &summon]);
+                    let mails = answer["mail"].as_array().map_or(0, Vec::len);
+                    self.note(&format!("answered by post: {mails} mail"));
+                    let inbox = self.vega(&["inbox"]);
+                    for mail in inbox["mail"].as_array().into_iter().flatten() {
+                        self.vega(&["ack", &mail["id"].to_string()]);
+                    }
+                }
+                None => self.note("no answer came"),
+            }
+        }
+        self.vega(&["comment", bead, "Built as the bead says."]);
+        let file = format!("{bead}.txt");
+        let _ = std::fs::write(&file, format!("the work of {bead}\n"));
+        self.git(&["add", &file]);
+        let message = format!("Do {bead}");
+        let who = [
+            "-c",
+            "user.name=Stand-in Sentinel",
+            "-c",
+            "user.email=sentinel@example.invalid",
+        ];
+        self.git(&[&who[..], &["commit", "-m", &message]].concat());
+        self.git(&["push", "origin", "HEAD"]);
+        let (_, head) = self.git(&["rev-parse", "HEAD"]);
+        if !self.play_ten {
+            self.vega(&[
+                "post",
+                &coordinator,
+                &format!("{bead} is built."),
+                "--about",
+                bead,
+            ]);
+        }
+        vec![
+            "done".to_owned(),
+            "--head".to_owned(),
+            head.trim().to_owned(),
+        ]
+    }
+
+    /// Does what one brief asks for. Gives the report that ends the work
+    /// when the role has one of its own.
+    fn handle(&self, brief: &Value) -> Option<Vec<String>> {
+        let summon = brief["summon"].as_str().unwrap_or_default();
+        let bead = brief["bead"].as_str().unwrap_or_default();
+        let rule = summon.split(':').nth(1).unwrap_or_default();
+        self.note(&format!("brief {summon} rule={rule} bead={bead}"));
+        match self.role.as_str() {
+            "pm" => self.planner(rule, bead),
+            "uac" => {
+                self.coordinator(rule, bead, brief);
+                None
+            }
+            // Woken to do the bead, at its assignment or when what it
+            // waited for was closed: built. Woken once more after the
+            // work was handed in: the head is reported again. A plain
+            // "done" would close the bead under the head that waits for
+            // its landing.
+            "sentinel" => {
+                let (_, ahead) = self.git(&["rev-list", "--count", "origin/main..HEAD"]);
+                if ahead.trim() == "0" {
+                    return Some(self.builder(bead));
+                }
+                let (_, head) = self.git(&["rev-parse", "HEAD"]);
+                Some(vec![
+                    "done".to_owned(),
+                    "--head".to_owned(),
+                    head.trim().to_owned(),
+                ])
+            }
+            _ => None,
+        }
+    }
+}
+
+fn main() {
+    let seat = var("VEGA2_SEAT");
+    let project = seat.split('@').nth(1).unwrap_or_default();
+    let project = project.split('/').next().unwrap_or_default().to_owned();
+    let (lines, typed) = mpsc::channel();
+    std::thread::spawn(move || {
+        for line in std::io::stdin().lock().lines().map_while(Result::ok) {
+            if lines.send(line).is_err() {
+                return;
+            }
+        }
+    });
+    let me = Me {
+        role: var("VEGA2_ROLE"),
+        seat,
+        project,
+        log: std::env::var("STANDIN_LOG").ok(),
+        play_ten: var("STANDIN_PLAY") == "ten",
+        typed,
+    };
+    let dir = std::env::current_dir().unwrap_or_default();
+    let daemon = var("VEGA2_DAEMON");
+    let way = daemon.split(':').next().unwrap_or_default();
+    let pid = std::process::id();
+    me.note(&format!(
+        "started in {} daemon={way} pid={pid} home={}",
+        dir.display(),
+        var("HOME")
+    ));
+
+    me.status("working");
+    let first = me.vega(&["brief"]);
+    if first.is_null() {
+        me.note("no brief: the session ends");
+        return;
+    }
+    let mut report = me.handle(&first);
+    // A coordinating role stays a moment: what comes for its seat while
+    // it runs is typed to it as a pointer.
+    let lingers = me.role == "uac";
+    while lingers && let Some(summon) = me.pointer(LINGER) {
+        let brief = me.vega(&["brief", &summon]);
+        if !brief.is_null() {
+            report = me.handle(&brief).or(report);
+        }
+    }
+    let report = report.unwrap_or_else(|| vec!["done".to_owned()]);
+    let mut line = vec!["report"];
+    line.extend(report.iter().map(String::as_str));
+    // The report ends the session: the daemon stops the program, so this
+    // is the last line it is sure to write.
+    me.note(&format!("reports {}", report.join(" ")));
+    me.vega(&line);
+}

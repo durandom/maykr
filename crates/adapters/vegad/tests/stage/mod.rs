@@ -1,0 +1,923 @@
+//! The stage of the dress rehearsal: throwaway directories, the real
+//! programs, and what is measured.
+
+use std::fs;
+use std::io::Write;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStdin, Command, Output, Stdio};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::{Duration, Instant};
+
+use serde_json::Value;
+use vega_mux_rex::Server;
+
+const VEGAD: &str = env!("CARGO_BIN_EXE_vegad");
+
+/// The reason not to rehearse, when there is one.
+pub fn skipped() -> Option<String> {
+    if std::env::var("VEGA2_REHEARSAL").as_deref() != Ok("1") {
+        return Some(
+            "it runs only when asked: set VEGA2_REHEARSAL=1 (or run sh scripts/rehearsal.sh)"
+                .to_owned(),
+        );
+    }
+    if std::env::var("VEGA_TEST_REX").as_deref() == Ok("skip") {
+        return Some("VEGA_TEST_REX=skip: no mux server to rehearse with".to_owned());
+    }
+    None
+}
+
+pub fn text(value: &Value) -> String {
+    value
+        .as_str()
+        .unwrap_or_else(|| panic!("no text: {value}"))
+        .to_owned()
+}
+
+/// Which part is played.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Play {
+    One,
+    Ten,
+}
+
+fn run(command: &mut Command) -> Output {
+    let shown = format!("{command:?}");
+    command
+        .output()
+        .unwrap_or_else(|error| panic!("{shown} cannot be run: {error}"))
+}
+
+fn must(command: &mut Command) -> String {
+    let shown = format!("{:?}", command.get_program());
+    let out = run(command);
+    assert!(
+        out.status.success(),
+        "{shown} failed: {}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+/// A program of the build, beside `vegad`.
+fn built(name: &str) -> PathBuf {
+    let dir = Path::new(VEGAD).parent().expect("a directory of the build");
+    let path = dir.join(name);
+    assert!(
+        path.is_file(),
+        "{} is not built: run `cargo build --workspace --bins --examples` first (scripts/rehearsal.sh does)",
+        path.display()
+    );
+    path
+}
+
+/// A program by its name, found on the `PATH` of the test: as the tests
+/// of the mux adapter find theirs.
+fn on_path(name: &str) -> PathBuf {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    std::env::split_paths(&path)
+        .map(|dir| dir.join(name))
+        .find(|candidate| candidate.is_file())
+        .unwrap_or_else(|| panic!("{name} is not on the PATH"))
+}
+
+fn git_program() -> PathBuf {
+    std::env::var_os("VEGA_TEST_GIT").map_or_else(|| PathBuf::from("/usr/bin/git"), PathBuf::from)
+}
+
+fn alive(pid: u32) -> bool {
+    let mut probe = Command::new("/bin/kill");
+    probe.args(["-0", &pid.to_string()]).stderr(Stdio::null());
+    run(&mut probe).status.success()
+}
+
+/// Starts the mux server, waits until this process is gone, then ends the
+/// server: the keeper of the mux adapter's own tests, which also notes the
+/// number of the server's process.
+const KEEPER: &str = r#"
+dir=$1; listen=$2; shift 2
+rex server run --listen "$listen" --state-dir "$dir/state" \
+    --config "$dir/init.lua" "$@" >>"$dir/server.log" 2>&1 &
+server=$!
+echo "$server" >"$dir/server.pid"
+cat >/dev/null
+kill "$server" 2>/dev/null
+wait "$server" 2>/dev/null
+"#;
+
+/// A mux server of this test alone: its own socket, state, home and
+/// empty configuration.
+struct MuxServer {
+    dir: PathBuf,
+    socket: PathBuf,
+    keeper: Child,
+    hold: Option<ChildStdin>,
+}
+
+impl MuxServer {
+    fn start(dir: PathBuf) -> Self {
+        for sub in ["home", "state"] {
+            fs::create_dir_all(dir.join(sub)).unwrap();
+        }
+        fs::write(dir.join("init.lua"), "").unwrap();
+        let socket = dir.join("s.sock");
+        let listen = Server::socket(&socket).unwrap().address().unwrap();
+        let mut keeper = Command::new("sh");
+        keeper
+            .args(["-c", KEEPER, "keeper"])
+            .arg(&dir)
+            .arg(&listen)
+            .arg("--restore=false")
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+            .env("HOME", dir.join("home"))
+            .env("REX_AUTOSTART", "0")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        let mut keeper = keeper.spawn().expect("sh");
+        let hold = keeper.stdin.take();
+        let server = Self {
+            dir,
+            socket,
+            keeper,
+            hold,
+        };
+        let asked = Instant::now();
+        loop {
+            let mut status = Command::new("rex");
+            for (name, _) in std::env::vars_os() {
+                if name.as_encoded_bytes().starts_with(b"REX_") {
+                    status.env_remove(name);
+                }
+            }
+            status
+                .env("REX_AUTOSTART", "0")
+                .args(["-S", &listen, "--autostart=false", "--timeout", "10s"])
+                .args(["server", "status", "--json"])
+                .stdin(Stdio::null());
+            if run(&mut status).status.success() {
+                return server;
+            }
+            assert!(
+                asked.elapsed() < Duration::from_secs(20),
+                "the private mux server did not come up (set VEGA_TEST_REX=skip to leave the rehearsal out): {}",
+                fs::read_to_string(server.dir.join("server.log")).unwrap_or_default()
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    fn pid(&self) -> Option<u32> {
+        fs::read_to_string(self.dir.join("server.pid"))
+            .ok()?
+            .trim()
+            .parse()
+            .ok()
+    }
+
+    /// Ends the server and says whether its process is gone.
+    fn stop(&mut self) -> bool {
+        let pid = self.pid();
+        drop(self.hold.take());
+        let _ = self.keeper.wait();
+        pid.is_none_or(|pid| !alive(pid))
+    }
+}
+
+impl Drop for MuxServer {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+/// One line of what the stand-in sessions did.
+#[derive(Debug, Clone)]
+pub struct Line {
+    pub seat: String,
+    pub what: String,
+}
+
+/// The Slayer at a shell: `vega` with a login in a home of the test.
+#[derive(Debug, Clone)]
+pub struct Slayer {
+    vega: PathBuf,
+    home: PathBuf,
+    daemon: String,
+}
+
+impl Slayer {
+    fn command(&self, args: &[&str]) -> Command {
+        let mut command = Command::new(&self.vega);
+        command
+            .args(args)
+            .env_clear()
+            .env("HOME", &self.home)
+            .env("PATH", "/usr/bin:/bin")
+            .env("VEGA2_DAEMON", &self.daemon)
+            .env("VEGA2_PROJECT", "widget")
+            .stdin(Stdio::null());
+        command
+    }
+
+    /// One command; `None` when the daemon cannot be reached or refuses.
+    pub fn ask(&self, args: &[&str]) -> Option<Value> {
+        let mut line = args.to_vec();
+        line.push("--json");
+        let out = run(&mut self.command(&line));
+        if !out.status.success() {
+            return None;
+        }
+        serde_json::from_slice(&out.stdout).ok()
+    }
+
+    /// One command that must go well. A daemon that is being started
+    /// again is waited for.
+    pub fn ok(&self, args: &[&str]) -> Value {
+        let asked = Instant::now();
+        loop {
+            let mut line = args.to_vec();
+            line.push("--json");
+            let out = run(&mut self.command(&line));
+            if out.status.success() {
+                let text = String::from_utf8_lossy(&out.stdout);
+                return serde_json::from_str(&text).unwrap_or_else(|e| panic!("{e}: {text}"));
+            }
+            let said = format!(
+                "{}{}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            );
+            let away = said.contains("unreachable") || said.contains("cannot be reached");
+            assert!(
+                away && asked.elapsed() < Duration::from_secs(30),
+                "vega {}: {said}",
+                args.join(" ")
+            );
+            std::thread::sleep(Duration::from_millis(200));
+        }
+    }
+
+    /// Previews a steering action and applies what the preview showed.
+    pub fn steer(&self, how: &str, bead: &str) {
+        let preview = self.ok(&[how, bead]);
+        self.ok(&["apply", &text(&preview["token"])]);
+    }
+
+    /// The beads below one, in the order they were made.
+    pub fn below(&self, parent: &str) -> Vec<String> {
+        let list = self.ok(&["list", "--parent", parent]);
+        let beads = list["beads"].as_array().cloned().unwrap_or_default();
+        beads.iter().map(|bead| text(&bead["id"])).collect()
+    }
+}
+
+static NEXT: AtomicU32 = AtomicU32::new(0);
+
+pub struct Stage {
+    root: PathBuf,
+    config: PathBuf,
+    state: PathBuf,
+    remote: PathBuf,
+    servers: Vec<(String, MuxServer)>,
+    daemon: Option<Child>,
+    /// What `vegad check` and `vegad init` printed.
+    printed: String,
+    began: Instant,
+}
+
+impl Stage {
+    fn path(&self, name: &str) -> PathBuf {
+        self.root.join(name)
+    }
+
+    pub fn arena_work(&self, arena: &str) -> PathBuf {
+        self.root.join(format!("a-{arena}")).join("work")
+    }
+
+    /// The home of the mux server of an Arena.
+    pub fn server_home(&self, arena: &str) -> PathBuf {
+        self.root.join(format!("m-{arena}")).join("home")
+    }
+
+    fn vegad(&self, args: &[&str]) -> Command {
+        let mut command = Command::new(VEGAD);
+        command
+            .args(args)
+            .env_clear()
+            .env("HOME", self.path("daemon-home"))
+            .env("PATH", "/usr/bin:/bin")
+            .env("VEGA2_CONFIG_DIR", &self.config)
+            .env("VEGA2_STATE_DIR", &self.state)
+            .stdin(Stdio::null());
+        command
+    }
+
+    fn git(&self, dir: &Path, args: &[&str]) -> String {
+        let mut git = Command::new(git_program());
+        git.current_dir(dir)
+            .args([
+                "-c",
+                "user.name=The Slayer",
+                "-c",
+                "user.email=slayer@example.invalid",
+            ])
+            .args([
+                "-c",
+                "init.defaultBranch=main",
+                "-c",
+                "commit.gpgsign=false",
+            ])
+            .args(args)
+            .env_clear()
+            .env("HOME", self.path("git-home"))
+            .env("PATH", "/usr/bin:/bin")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .stdin(Stdio::null());
+        must(&mut git)
+    }
+
+    /// Builds the whole stage: the repository, the tools, the mux servers,
+    /// the configuration. Nothing of the daemon runs yet.
+    pub fn new(name: &str, play: Play) -> Self {
+        let root = std::env::temp_dir().join(format!(
+            "vr-{}-{}-{name}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        // Its links followed: a path is compared with what programs say.
+        fs::create_dir_all(&root).unwrap();
+        let root = fs::canonicalize(&root).unwrap();
+        let mut stage = Self {
+            config: root.join("config"),
+            state: root.join("state"),
+            remote: root.join("remote.git"),
+            root,
+            servers: Vec::new(),
+            daemon: None,
+            printed: String::new(),
+            began: Instant::now(),
+        };
+        for dir in [
+            "bin",
+            "git-home",
+            "daemon-home",
+            "slayer-home",
+            "seed",
+            "config/slayer",
+        ] {
+            fs::create_dir_all(stage.path(dir)).unwrap();
+        }
+
+        // The Slayer's key, made here and now.
+        let key = stage.path("slayer-home/key");
+        let mut keygen = Command::new("/usr/bin/ssh-keygen");
+        keygen
+            .args(["-q", "-t", "ed25519", "-N", "", "-C", "rehearsal", "-f"])
+            .arg(&key);
+        must(&mut keygen);
+        let public = fs::read_to_string(key.with_extension("pub")).unwrap();
+        fs::write(
+            stage.path("config/slayer/allowed_signers"),
+            format!("slayer {public}"),
+        )
+        .unwrap();
+
+        // The Project's repository: a bare remote with one commit.
+        let seed = stage.path("seed");
+        stage.git(&seed, &["init", "-q", "-b", "main"]);
+        fs::write(seed.join("README.md"), "the widget\n").unwrap();
+        stage.git(&seed, &["add", "README.md"]);
+        stage.git(&seed, &["commit", "-q", "-m", "Begin"]);
+        stage.git(
+            &stage.root,
+            &["init", "-q", "--bare", "-b", "main", "remote.git"],
+        );
+        let remote = stage.remote.display().to_string();
+        stage.git(&seed, &["push", "-q", &remote, "main"]);
+
+        // The work store's tool behind a wrapper that notes every call.
+        let tool = std::env::var_os("VEGA_TEST_BD").map(PathBuf::from);
+        let tool = tool.expect("VEGA_TEST_BD names the work store tool to rehearse with");
+        assert!(
+            tool.is_file(),
+            "VEGA_TEST_BD is {}, which is no file",
+            tool.display()
+        );
+        let wrapper = stage.path("bin/store-tool");
+        fs::copy(built("examples/storewrap"), &wrapper).unwrap();
+        let conf = format!(
+            "{}\n{}\n",
+            tool.display(),
+            stage.path("store-calls.log").display()
+        );
+        fs::write(stage.path("bin/store-tool.conf"), conf).unwrap();
+
+        // The stand-in in place of the harness's program.
+        let harness = stage.path("bin/harness");
+        let script = format!(
+            "#!/bin/sh\nSTANDIN_LOG='{}' STANDIN_PLAY='{}' exec '{}' \"$@\"\n",
+            stage.path("standin.log").display(),
+            if play == Play::Ten { "ten" } else { "one" },
+            built("examples/standin").display()
+        );
+        fs::write(&harness, script).unwrap();
+        fs::set_permissions(&harness, fs::Permissions::from_mode(0o755)).unwrap();
+
+        // The Arenas, each with a mux server of its own.
+        let arenas: &[(&str, &str)] = match play {
+            Play::One => &[("ganymede", "\"daemon\", \"build\"")],
+            Play::Ten => &[("ganymede", "\"daemon\""), ("triton", "\"build\"")],
+        };
+        let port = free_port();
+        let mut declared = String::new();
+        for (arena, can) in arenas {
+            let dir = stage.path(&format!("a-{arena}"));
+            fs::create_dir_all(dir.join("home")).unwrap();
+            // The state file of the harness, as a user who ran it has one.
+            fs::write(dir.join("home/.claude.json"), "{}\n").unwrap();
+            let server = MuxServer::start(stage.path(&format!("m-{arena}")));
+            declared.push_str(&format!(
+                "[[arena]]\nname = \"{arena}\"\ncapabilities = [{can}]\nhome = \"{}\"\nwork = \"{}\"\nmux = \"socket:{}\"\n",
+                dir.join("home").display(),
+                dir.join("work").display(),
+                server.socket.display()
+            ));
+            if *arena == "triton" {
+                declared.push_str(&format!("daemon = \"tcp:127.0.0.1:{port}\"\n"));
+            }
+            declared.push('\n');
+            stage.servers.push(((*arena).to_owned(), server));
+        }
+        fs::write(stage.config.join("arenas.toml"), declared).unwrap();
+        let listen = match play {
+            Play::One => String::new(),
+            Play::Ten => format!("listen = \"127.0.0.1:{port}\"\n"),
+        };
+        let daemon = format!("{listen}rhythm = 1\nlog_calls = true\n");
+        fs::write(stage.config.join("daemon.toml"), daemon).unwrap();
+
+        let git = git_program();
+        let mut programs = format!(
+            "store = \"{}\"\nmux = \"{}\"\ngit = \"{}\"\nvega = \"{}\"\nshim = \"{}\"\npath = [\"{}\", \"/usr/bin\", \"/bin\"]\n\n[harness]\nclaude = \"{}\"\n",
+            wrapper.display(),
+            on_path("rex").display(),
+            git.display(),
+            built("vega").display(),
+            built("vega-shim").display(),
+            git.parent().unwrap().display(),
+            harness.display()
+        );
+        match std::env::var_os("VEGA_TEST_WT").map(PathBuf::from) {
+            Some(wt) if wt.is_absolute() && wt.is_file() => {
+                programs.push_str(&format!("\n[worktrees]\nprogram = \"{}\"\n", wt.display()));
+                println!("rehearsal: the worktrees are made by {}", wt.display());
+            }
+            _ => println!(
+                "rehearsal: VEGA_TEST_WT names no worktree tool: the worktrees are plain git's, \
+                 made by the forge adapter"
+            ),
+        }
+        fs::write(stage.config.join("tools.toml"), programs).unwrap();
+
+        // The Project: the shipped roles, and what only the Slayer writes.
+        stage
+            .printed
+            .push_str(&must(&mut stage.vegad(&["init", "--project", "widget"])));
+        let project = stage.config.join("projects/widget");
+        fs::write(
+            project.join("limits.toml"),
+            "cap = 3\nreceipt_deadline = 60\nlease = 600\nmax_starts = 3\n",
+        )
+        .unwrap();
+        fs::write(
+            project.join("gate.toml"),
+            "command = [\"/bin/sh\", \"-c\", \"test -f README.md\"]\ntime_limit = 60\n",
+        )
+        .unwrap();
+        fs::write(
+            project.join("forge.toml"),
+            format!("remote = \"{remote}\"\nbase = \"main\"\n"),
+        )
+        .unwrap();
+
+        // The check reads all of it, finds nothing wrong and writes nothing.
+        let before = listing(&stage.root);
+        let check = run(&mut stage.vegad(&["check"]));
+        let said = String::from_utf8_lossy(&check.stdout).into_owned();
+        assert!(check.status.success(), "vegad check:\n{said}");
+        assert_eq!(before, listing(&stage.root), "vegad check wrote something");
+        stage.printed.push_str(&said);
+        stage
+    }
+
+    fn socket(&self) -> PathBuf {
+        self.state.join("vegad.sock")
+    }
+
+    /// Starts `vegad` and waits until it answers.
+    pub fn start_daemon(&mut self) {
+        assert!(self.daemon.is_none(), "the daemon runs already");
+        let log = fs::OpenOptions::new()
+            .append(true)
+            .create(true)
+            .open(self.path("vegad.log"));
+        let mut command = self.vegad(&[]);
+        command.stderr(log.unwrap()).stdout(Stdio::null());
+        self.daemon = Some(command.spawn().expect("vegad"));
+        let probe = self.slayer();
+        let asked = Instant::now();
+        while probe.ask(&["health"]).is_none() {
+            let gone = self.daemon.as_mut().unwrap().try_wait().unwrap();
+            assert!(
+                gone.is_none() && asked.elapsed() < Duration::from_secs(60),
+                "vegad did not come up:\n{}",
+                self.tail("vegad.log", 30)
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    /// `kill -9`: the daemon gets no chance to do anything.
+    pub fn kill_daemon(&mut self) {
+        let mut daemon = self.daemon.take().expect("a daemon to kill");
+        let pid = daemon.id();
+        daemon.kill().unwrap();
+        daemon.wait().unwrap();
+        assert!(!alive(pid));
+        let mut log = fs::OpenOptions::new()
+            .append(true)
+            .open(self.path("vegad.log"))
+            .unwrap();
+        writeln!(
+            log,
+            "0 rehearsal: vegad (process {pid}) was killed with kill -9"
+        )
+        .unwrap();
+    }
+
+    /// Tells the daemon to stop and checks that it went in order; then
+    /// ends the mux servers and checks that every process is gone.
+    pub fn stop_daemon(&mut self) {
+        let mut daemon = self.daemon.take().expect("a daemon to stop");
+        let pid = daemon.id();
+        must(Command::new("/bin/kill").args(["-TERM", &pid.to_string()]));
+        let status = daemon.wait().unwrap();
+        assert!(
+            status.success(),
+            "vegad ended with {status}:\n{}",
+            self.tail("vegad.log", 20)
+        );
+        assert!(!alive(pid));
+        assert!(!self.socket().exists(), "the socket stayed behind");
+        assert!(self.tail("vegad.log", 3).contains("vegad stops"));
+        for (arena, server) in &mut self.servers {
+            assert!(server.stop(), "the mux server of {arena} still runs");
+        }
+        // Every session the stand-in played has ended.
+        let pids: Vec<u32> = self
+            .standin()
+            .iter()
+            .filter_map(|line| {
+                line.what
+                    .split("pid=")
+                    .nth(1)?
+                    .split(' ')
+                    .next()?
+                    .parse()
+                    .ok()
+            })
+            .collect();
+        let asked = Instant::now();
+        while pids.iter().any(|pid| alive(*pid)) && asked.elapsed() < Duration::from_secs(10) {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let left: Vec<&u32> = pids.iter().filter(|pid| alive(**pid)).collect();
+        assert!(left.is_empty(), "sessions outlived the rehearsal: {left:?}");
+        println!(
+            "rehearsal: stopped and gone: vegad ({pid}), {} mux servers, {} stand-in sessions",
+            self.servers.len(),
+            pids.len()
+        );
+    }
+
+    fn slayer(&self) -> Slayer {
+        Slayer {
+            vega: built("vega"),
+            home: self.path("slayer-home"),
+            daemon: format!("unix:{}", self.socket().display()),
+        }
+    }
+
+    /// The Slayer proves who they are, in the two steps of the CLI, with
+    /// the key in the home of the test. The token stays in that home.
+    pub fn login(&self) -> Slayer {
+        let slayer = self.slayer();
+        let challenge = text(&slayer.ok(&["login"])["challenge"]);
+        let mut sign = Command::new("/usr/bin/ssh-keygen");
+        sign.args(["-Y", "sign", "-n", "vega2-login", "-f"])
+            .arg(self.path("slayer-home/key"))
+            .env_clear()
+            .env("HOME", self.path("slayer-home"))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        let mut sign = sign.spawn().unwrap();
+        sign.stdin
+            .take()
+            .unwrap()
+            .write_all(challenge.as_bytes())
+            .unwrap();
+        let signed = sign.wait_with_output().unwrap();
+        assert!(signed.status.success());
+        let proof = String::from_utf8(signed.stdout).unwrap();
+        slayer.ok(&["login", "--challenge", &challenge, "--proof", &proof]);
+        slayer
+    }
+
+    fn tail(&self, file: &str, lines: usize) -> String {
+        let text = fs::read_to_string(self.path(file)).unwrap_or_default();
+        let all: Vec<&str> = text.lines().collect();
+        all[all.len().saturating_sub(lines)..].join("\n")
+    }
+
+    /// Asks again and again until `done` gives something.
+    pub fn wait<T>(&self, what: &str, limit: Duration, mut done: impl FnMut() -> Option<T>) -> T {
+        let asked = Instant::now();
+        loop {
+            if let Some(found) = done() {
+                println!(
+                    "rehearsal: +{:>3} s  {what}",
+                    self.began.elapsed().as_secs()
+                );
+                return found;
+            }
+            assert!(
+                asked.elapsed() < limit,
+                "never came: {what}\n-- vegad.log\n{}\n-- standin.log\n{}",
+                self.tail("vegad.log", 60),
+                self.tail("standin.log", 60)
+            );
+            std::thread::sleep(Duration::from_millis(400));
+        }
+    }
+
+    /// What the stand-in sessions did, in order.
+    pub fn standin(&self) -> Vec<Line> {
+        let text = fs::read_to_string(self.path("standin.log")).unwrap_or_default();
+        let line = |line: &str| {
+            let mut parts = line.splitn(3, '\t');
+            let (_, seat, what) = (parts.next()?, parts.next()?, parts.next()?);
+            Some(Line {
+                seat: seat.to_owned(),
+                what: what.to_owned(),
+            })
+        };
+        text.lines().filter_map(line).collect()
+    }
+
+    /// How many sessions of a seat reported.
+    pub fn sessions_reported(&self, seat: &str) -> usize {
+        let reported = |line: &&Line| line.seat == seat && line.what.starts_with("reports ");
+        self.standin().iter().filter(reported).count()
+    }
+
+    /// The subjects of the commits on the remote's main line, newest first.
+    pub fn main_line(&self) -> Vec<String> {
+        let log = self.git(&self.remote, &["log", "--format=%s", "main"]);
+        log.lines().map(str::to_owned).collect()
+    }
+
+    /// How often the journal says that the head of a bead landed.
+    pub fn landings(&self, slayer: &Slayer, bead: &str) -> usize {
+        let (mut since, mut landed) = (0u64, 0);
+        loop {
+            let page = slayer.ok(&["changes", "--since", &since.to_string()]);
+            let changes = page["changes"].as_array().cloned().unwrap_or_default();
+            let Some(last) = changes.last() else {
+                return landed;
+            };
+            since = last["seq"].as_u64().expect("a number");
+            for change in &changes {
+                let what = change["what"].to_string();
+                if change["bead"] == bead
+                    && what.contains("landing_result")
+                    && what.contains("landed")
+                {
+                    landed += 1;
+                }
+            }
+        }
+    }
+
+    /// How many lines of the daemon's log hold this text.
+    pub fn logged(&self, text: &str) -> usize {
+        let log = fs::read_to_string(self.path("vegad.log")).unwrap_or_default();
+        log.lines().filter(|line| line.contains(text)).count()
+    }
+
+    /// How many requests of a verb the daemon answered.
+    pub fn calls(&self, verb: &str) -> usize {
+        let log = fs::read_to_string(self.path("vegad.log")).unwrap_or_default();
+        log.lines()
+            .filter(|line| line.contains(&format!("call verb={verb} ")))
+            .count()
+    }
+
+    /// No token and no proof is in anything the rehearsal's programs
+    /// printed or logged.
+    pub fn no_secret_in_any_output(&self) {
+        let tokens = fs::read_to_string(self.state.join("tokens.json")).expect("the token store");
+        let tokens: Value = serde_json::from_str(&tokens).unwrap();
+        let mut secrets = Vec::new();
+        for list in ["live", "dead"] {
+            for entry in tokens[list].as_array().into_iter().flatten() {
+                let token = entry["token"].as_str().or(entry.as_str());
+                secrets.push(token.expect("a token").to_owned());
+            }
+        }
+        assert!(
+            secrets.len() >= 3,
+            "the store holds the tokens of the sessions: {}",
+            secrets.len()
+        );
+        let key = fs::read_to_string(self.path("slayer-home/key")).unwrap();
+        secrets.extend(
+            key.lines()
+                .filter(|line| !line.starts_with("-----"))
+                .map(str::to_owned),
+        );
+        let mut outputs = vec![("vegad check and init".to_owned(), self.printed.clone())];
+        let mut logs = vec![
+            self.path("vegad.log"),
+            self.path("standin.log"),
+            self.path("store-calls.log"),
+        ];
+        for (_, server) in &self.servers {
+            logs.push(server.dir.join("server.log"));
+        }
+        for log in logs {
+            let text = fs::read_to_string(&log).unwrap_or_default();
+            outputs.push((log.display().to_string(), text));
+        }
+        for (name, text) in &outputs {
+            for secret in &secrets {
+                assert!(!text.contains(secret.as_str()), "a secret is in {name}");
+            }
+        }
+        println!(
+            "rehearsal: {} tokens and the Slayer's key looked for in {} outputs: in none",
+            secrets.len(),
+            outputs.len()
+        );
+    }
+
+    /// Prints what the Slayer asked for: is the store the bottleneck.
+    pub fn report(&self, title: &str) {
+        let calls = fs::read_to_string(self.path("store-calls.log")).unwrap_or_default();
+        // When each call began and ended, in microseconds, and its verb.
+        let noted: Vec<(u128, u128, &str)> = calls
+            .lines()
+            .filter_map(|line| {
+                let mut parts = line.split(' ');
+                let (began, ended) = (parts.next()?.parse().ok()?, parts.next()?.parse().ok()?);
+                Some((began, ended, parts.nth(1).unwrap_or("?")))
+            })
+            .collect();
+        let mut spans: Vec<(u128, u128)> = noted.iter().map(|(b, e, _)| (*b, *e)).collect();
+        spans.sort_unstable();
+        let mut took: Vec<u128> = spans.iter().map(|(began, ended)| ended - began).collect();
+        took.sort_unstable();
+        let median = took.get(took.len() / 2).copied().unwrap_or(0);
+        let worst = noted.iter().max_by_key(|(began, ended, _)| ended - began);
+        let (worst, worst_verb) = worst.map_or((0, "?"), |(b, e, verb)| (e - b, *verb));
+        // The making of a store happens once per Project: the worst of
+        // the calls a running factory makes is the worst of the others.
+        let daily = noted.iter().filter(|(_, _, verb)| *verb != "init");
+        let daily = daily
+            .map(|(began, ended, _)| ended - began)
+            .max()
+            .unwrap_or(0);
+        let peak = peak(&spans);
+
+        let log = fs::read_to_string(self.path("vegad.log")).unwrap_or_default();
+        let field = |line: &str, name: &str| -> Option<u64> {
+            let rest = line.split(&format!("{name}=")).nth(1)?;
+            rest.split(' ').next()?.parse().ok()
+        };
+        let answered: Vec<(u64, u64, &str)> = log
+            .lines()
+            .filter(|line| line.contains(" call verb="))
+            .filter_map(|line| {
+                let verb = line.split("verb=").nth(1)?.split(' ').next()?;
+                Some((field(line, "waited_ms")?, field(line, "took_ms")?, verb))
+            })
+            .collect();
+        let waited = answered.iter().max_by_key(|(waited, _, _)| *waited);
+        let slowest = answered.iter().max_by_key(|(_, took, _)| *took);
+        let beat = log
+            .lines()
+            .filter(|line| line.contains(" beat "))
+            .filter_map(|line| field(line, "took_ms"))
+            .max();
+        println!();
+        println!("== {title}");
+        println!(
+            "   wall clock                        {} s",
+            self.began.elapsed().as_secs()
+        );
+        println!("   store-tool calls                  {}", spans.len());
+        println!(
+            "   store-tool call, median           {:.1} ms",
+            median as f64 / 1000.0
+        );
+        println!(
+            "   store-tool call, worst            {:.1} ms ({worst_verb}); {:.1} ms without the making of a store",
+            worst as f64 / 1000.0,
+            daily as f64 / 1000.0
+        );
+        println!("   store-tool processes at once      {peak} at most");
+        println!("   API calls answered                {}", answered.len());
+        if let Some((ms, _, verb)) = waited {
+            println!("   longest an API call waited        {ms} ms ({verb})");
+        }
+        if let Some((_, ms, verb)) = slowest {
+            println!("   longest an API call took          {ms} ms ({verb})");
+        }
+        if let Some(ms) = beat {
+            println!("   longest beat that did something   {ms} ms");
+        }
+        println!();
+        assert!(!spans.is_empty(), "no call of the store tool was noted");
+        assert_eq!(peak, 1, "two calls of the store tool ran at once");
+    }
+}
+
+/// The most spans that lie over one another at any moment.
+pub fn peak(spans: &[(u128, u128)]) -> usize {
+    let mut edges: Vec<(u128, i32)> = Vec::new();
+    for (began, ended) in spans {
+        edges.push((*began, 1));
+        edges.push((*ended, -1));
+    }
+    // An end before a beginning at the same instant: they did not overlap.
+    edges.sort_unstable();
+    let (mut now, mut most) = (0i32, 0i32);
+    for (_, step) in edges {
+        now += step;
+        most = most.max(now);
+    }
+    usize::try_from(most).unwrap_or(0)
+}
+
+/// A port of the loopback that is free now.
+fn free_port() -> u16 {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.local_addr().unwrap().port()
+}
+
+/// Every file below a directory with its size and the time it was last
+/// changed: what a program that wrote something would have changed.
+fn listing(dir: &Path) -> Vec<(PathBuf, u64, std::time::SystemTime)> {
+    let mut found = Vec::new();
+    let mut open = vec![dir.to_owned()];
+    while let Some(dir) = open.pop() {
+        for entry in fs::read_dir(&dir).into_iter().flatten().flatten() {
+            let path = entry.path();
+            let Ok(meta) = fs::symlink_metadata(&path) else {
+                continue;
+            };
+            if meta.is_dir() {
+                open.push(path.clone());
+            }
+            // The mux servers write their own logs meanwhile.
+            if !path
+                .components()
+                .any(|part| part.as_os_str().to_string_lossy().starts_with("m-"))
+            {
+                found.push((path, meta.len(), meta.modified().unwrap()));
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
+impl Drop for Stage {
+    fn drop(&mut self) {
+        if let Some(mut daemon) = self.daemon.take() {
+            let _ = daemon.kill();
+            let _ = daemon.wait();
+        }
+        for (_, server) in &mut self.servers {
+            server.stop();
+        }
+        if std::env::var_os("VEGA2_REHEARSAL_KEEP").is_some() || std::thread::panicking() {
+            println!("rehearsal: the stage is kept in {}", self.root.display());
+        } else {
+            let _ = fs::remove_dir_all(&self.root);
+        }
+    }
+}
