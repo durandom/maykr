@@ -24,6 +24,7 @@ mod mail;
 mod pace;
 mod pump;
 mod scenario;
+mod seated;
 mod tick;
 mod work;
 mod worktrees;

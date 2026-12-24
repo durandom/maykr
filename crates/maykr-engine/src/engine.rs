@@ -565,6 +565,14 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
             Ok(found) => found,
             Err(reason) => return Ok(Step::Unknown { reason }),
         };
+        // The terminal of a seat taken by hand is closed, for certain: the
+        // seat is given back before a session is started for it.
+        if running.is_none() && state.seated.contains_key(seat) {
+            match self.vacate(state, seat, now) {
+                Ok(_) => self.ledger.save(state)?,
+                Err(error) => return Ok(unknown(error)),
+            }
+        }
         // A session that reported takes nothing more, and the seat gets no
         // second one beside it.
         let ended = state.ending.contains_key(seat);
@@ -834,7 +842,8 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
         Ok((arena, running.next()))
     }
 
-    /// How many sessions of the Project run, over all its Arenas.
+    /// How many sessions of the Project the daemon has running, over all
+    /// its Arenas. A session the Slayer opened by hand is not one of them.
     ///
     /// An Arena that can be asked is asked. One that cannot is counted from
     /// the ledger: every seat there that a summon was carried out for and
@@ -849,14 +858,21 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
         for arena in arenas {
             let here = match self.mux.list(arena) {
                 Ok(sessions) => {
+                    let by_hand = |session: &Session| {
+                        let mut taken = state.seated.values();
+                        taken.any(|taken| taken.id == session.id)
+                    };
                     let ours = |session: &&Session| {
-                        session.running && session.spec.seat.project == self.config.project
+                        session.running
+                            && session.spec.seat.project == self.config.project
+                            && !by_hand(session)
                     };
                     sessions.iter().filter(ours).count()
                 }
                 Err(_) => {
                     let there = |seat: &SeatAddress| {
                         self.role(seat).is_some_and(|role| role.arena == *arena)
+                            && !state.seated.contains_key(seat)
                     };
                     let carried_out = state.intents.iter().filter(|(id, intent)| {
                         intent.fired_at.is_some() && intent.refused.is_none() && there(id.seat())
