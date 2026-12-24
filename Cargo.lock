@@ -832,6 +832,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "maykr-old-store"
+version = "0.0.0"
+dependencies = [
+ "maykr-core",
+ "serde_json",
+ "time",
+]
+
+[[package]]
 name = "maykr-shims"
 version = "0.0.0"
 dependencies = [
