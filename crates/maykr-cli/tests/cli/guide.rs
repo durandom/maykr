@@ -9,7 +9,7 @@ use maykr_cli::args::For;
 use maykr_cli::commands::command;
 use maykr_cli::guide::GUIDES;
 use maykr_cli::toon::value;
-use maykr_cli::{Env, PROJECT_ENV, TOKEN_FILE_ENV};
+use maykr_cli::{Env, PROJECT_ENV, TOKEN_FILE_ENV, USAGE};
 use serde_json::{Value, json};
 
 use super::usage::{Never, maykr, problem, shown_in, wrong};
@@ -117,6 +117,36 @@ fn with_json_the_list_and_a_guide_are_one_line() {
         });
         assert_eq!(one_line(&["guide", guide.name, "--json"]), wanted);
     }
+}
+
+#[test]
+fn with_json_an_unknown_guide_is_refused_in_one_line_of_json() {
+    // Wherever the flag stands: who asked for JSON reads no other answer.
+    for line in [
+        ["guide", "frobnicate", "--json"],
+        ["--json", "guide", "frobnicate"],
+    ] {
+        let out = maykr(&line);
+        assert_eq!(out.code, USAGE, "{}", out.stdout);
+        assert_eq!(out.stdout.lines().count(), 1, "{}", out.stdout);
+        let said: Value = serde_json::from_str(&out.stdout).expect(&out.stdout);
+        assert_eq!(said["error"]["code"], "usage");
+        let message = said["error"]["message"].as_str().expect("a message");
+        for guide in GUIDES {
+            assert!(message.contains(guide.name), "{message}");
+        }
+        let help = json!(["Run `maykr guide` to see when to read each"]);
+        assert_eq!(said["help"], help);
+    }
+}
+
+#[test]
+fn the_help_marks_the_guides_for_a_session_and_the_slayer_alike() {
+    // The home view sends an agent to a guide, and that guide tells it to
+    // leave a command marked `slayer` alone until the Slayer asks for it.
+    assert_eq!(command(&["guide"]).expect("the command").who, For::Both);
+    let help = maykr(&["--help"]).stdout;
+    assert!(help.contains("\n  guide,both,"), "{help}");
 }
 
 #[test]
