@@ -10,6 +10,15 @@
 //! standard error, the daemon delivers by typing a pointer through the
 //! mux, and the mux says when the program has ended.
 //!
+//! Its status the program reports by itself (terminal-config, "See session
+//! status in your terminal"; from 2.1.295): it asks its terminal whether
+//! that keeps a status (OSC 7501) and then tells it, without a setting,
+//! that it is idle, works, is done, or waits, the trust question before
+//! any hook could run included. A hook could not do it: hooks run without
+//! a controlling terminal, so nothing they write to `/dev/tty` arrives
+//! (hooks, "Emit terminal notifications"), and the program passes on no
+//! such report for them. Both were seen in the real test.
+//!
 //! Read from https://code.claude.com/docs (cli-reference, settings,
 //! permission-modes, permissions, sessions), not from memory:
 //!
@@ -79,6 +88,12 @@ pub const PROFILE: &str = include_str!("../profile.toml");
 /// The name of the one file of a plan, in the session's directory.
 pub const SETTINGS: &str = "settings.json";
 
+/// The variable that, set to `1`, keeps the program from reporting its
+/// status to its terminal. It is read from the environment of the process
+/// before any settings file: a `0` there does not undo it, so the plan
+/// sets it, whatever the Arena gives every program.
+const SILENT: &str = "CLAUDE_CODE_DISABLE_TERMINAL_TITLE";
+
 /// The most bytes the first message may have. It is one argument of a
 /// program, and Linux gives one argument 128 KiB.
 pub const FIRST_MESSAGE_LIMIT: usize = 100_000;
@@ -136,7 +151,10 @@ impl HarnessConfig for ClaudeHarness {
                 text: host::text_of(&settings),
             }],
             args,
-            env: BTreeMap::from([("PATH".to_owned(), dirs.join(":"))]),
+            env: BTreeMap::from([
+                ("PATH".to_owned(), dirs.join(":")),
+                (SILENT.to_owned(), "0".to_owned()),
+            ]),
             instructions: ask.profile.instructions(),
             leaks,
         })

@@ -10,8 +10,9 @@
 //! What it shows that no fake can: that the installed program, started
 //! as the plan says in a terminal of the mux, stops at no question, acts
 //! on its first message, has the settings of the session's file in force
-//! (a variable of its `env` and the rule that lets it run `vega`), and
-//! writes its transcript where it always does.
+//! (a variable of its `env` and the rule that lets it run `vega`), tells
+//! the mux its status by itself, and writes its transcript where it always
+//! does.
 //!
 //! The mux is the real adapter on a server of this test alone: its own
 //! socket and state in a throwaway directory. The shared server of the
@@ -37,11 +38,12 @@ use std::process::{Child, ChildStdin, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value as Json, json};
-use support::{Scratch, object};
+use support::{Scratch, object, settings_of};
 use vega_core::harness::{Ask, Conversation, Plan};
 use vega_core::harness_config::{Host, Layers, Profile, Trusted};
 use vega_core::{
-    ArenaName, Harness, HarnessConfig, LaunchSpec, Mux, SessionState, Started, SummonId,
+    ArenaName, BlockedOn, Harness, HarnessConfig, LaunchSpec, Mux, ProgramStatus, SessionState,
+    Source, Started, SummonId,
 };
 use vega_harness_claude::trust::{is_trusted, state_file, trusts};
 use vega_harness_claude::{ClaudeHarness, PROFILE};
@@ -467,6 +469,17 @@ fn the_real_program_starts_without_a_question_and_acts_on_its_first_message() {
             break;
         }
     }
+    // The status the program has told its terminal by now: nothing told it
+    // to, and the session has no hook.
+    let mut status = mux.view(&arena, &summon).status;
+    for _ in 0..50 {
+        if status.source == Source::Tool && status.what != ProgramStatus::Working {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+        status = mux.view(&arena, &summon).status;
+    }
+    eprintln!("the status: {status:?}");
     let screen = server.screen(&namespace);
     let state = mux.state(&arena, &summon);
     eprintln!(
@@ -524,6 +537,14 @@ fn the_real_program_starts_without_a_question_and_acts_on_its_first_message() {
     let first = first.expect("a message")["message"]["content"].to_string();
     assert!(first.contains("This is a test of a start."), "{first}");
     assert!(first.contains("Run `vega brief` now"), "{first}");
+
+    // The daemon knows what the program does, from the program itself.
+    assert_eq!(settings_of(&plan.files)["hooks"], json!({}));
+    assert_eq!(status.source, Source::Tool, "{status:?}");
+    if screen.contains("Not logged in") {
+        let login = ProgramStatus::Blocked(BlockedOn::Login);
+        assert_eq!(status.what, login);
+    }
 
     // So far no model was needed. From here on it is.
     assert!(

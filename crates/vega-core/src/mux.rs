@@ -502,10 +502,11 @@ pub trait Mux {
 
     /// The command a program of a session, or a hook of it, runs to tell
     /// this mux its status: one line for a shell. With
-    /// `ProgramStatus::Unknown` it takes the report back. Whoever
-    /// configures a harness gives it these lines for the moments the
-    /// harness has hooks for. `None`: this mux takes no reports, and the
-    /// status of its sessions stays unknown.
+    /// `ProgramStatus::Unknown` it takes the report back. It is for a
+    /// program that does not report by itself; a harness that does needs
+    /// none of it, and two reporters would overwrite one another. The
+    /// adapter says where the line works. `None`: this mux takes no
+    /// reports, and the status of its sessions stays unknown.
     fn report_command(&self, status: ProgramStatus) -> Option<String> {
         let _ = status;
         None
