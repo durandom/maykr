@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use maykr_cli::args::For;
 use maykr_cli::commands::command;
 use maykr_cli::guide::GUIDES;
 use maykr_cli::toon::value;
@@ -114,6 +115,52 @@ fn with_json_the_list_and_a_guide_are_one_line() {
             "text": guide.text,
         });
         assert_eq!(one_line(&["guide", guide.name, "--json"]), wanted);
+    }
+}
+
+/// A guide in one line, wherever its lines end.
+fn read(name: &str) -> String {
+    let out = maykr(&["guide", name]);
+    assert_eq!(out.code, 0, "{}", out.stdout);
+    out.stdout.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+#[test]
+fn the_guide_without_a_seat_says_that_an_agent_never_steers() {
+    let text = read("no-seat");
+    // The rule goes by the marks of the help, not by a list: more commands
+    // of the Slayer will come.
+    let [agent, both, slayer] = [For::Agent, For::Both, For::Slayer].map(For::as_str);
+    let marks = format!("`maykr --help` marks each command `{agent}`, `{both}` or `{slayer}`");
+    let asked =
+        format!("One marked `{slayer}` you run only when the Slayer asks for it in this chat");
+    for must in [
+        // The daemon takes it for the Slayer, and it is not.
+        "`you: slayer`",
+        "You are not the Slayer",
+        &marks,
+        &asked,
+        "`(Slayer only)`",
+        "`maykr apply`, `maykr answer` and `maykr dismiss` you never run, even when asked",
+    ] {
+        assert!(text.contains(must), "{must:?} is not in {text}");
+    }
+    for never in ["apply", "answer", "dismiss"] {
+        assert_eq!(command(&[never]).expect(never).who, For::Slayer);
+    }
+}
+
+#[test]
+fn the_guide_to_onboard_leaves_the_go_to_the_slayer() {
+    let text = read("onboard");
+    for must in [
+        "only the Slayer applies a go",
+        "You never run `maykr apply`",
+        // One yes declares the Project. It is not a yes to the work.
+        "The yes of step 3 was for the Project, not for the go",
+        "`maykr guide no-seat`",
+    ] {
+        assert!(text.contains(must), "{must:?} is not in {text}");
     }
 }
 

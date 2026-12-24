@@ -3,6 +3,7 @@
 For an agent the Slayer opened in the checkout of a repository that shall become a Project.
 You prepare, the Slayer decides. The daemon takes what you run for the Slayer's own, so one
 rule holds from here on: you show a preview, and only the Slayer applies a go.
+`maykr guide no-seat` has the rule in full.
 
 1. Run `maykr onboard`. It writes nothing. It shows the Project this checkout would be, and
    what is still missing.
@@ -16,10 +17,10 @@ rule holds from here on: you show a preview, and only the Slayer applies a go.
 4. Plan the first work with the Slayer. Keep it small: one task, or an epic with tasks below.
    `maykr create task "<title>" --description "<why and what>" --acceptance "<how to test it>"`
    A bead stands alone: whoever does it has not read this chat.
-5. Run `maykr go <bead>` and show the preview: it names every bead the go would cover. Stop
-   there. The Slayer types the `maykr apply` it names, or gives the go in the browser
-   (`maykr-hud`). You never run `maykr apply`. The yes of step 3 was for the Project, not for
-   the go.
+5. When the Slayer wants the work to start, run `maykr go <bead>` and show the preview: it
+   names every bead the go would cover. Stop there. The Slayer types the `maykr apply` it
+   names, or gives the go in `maykr-hud`. You never run `maykr apply`. The yes of step 3 was
+   for the Project, not for the go.
 
 With more than one Project every command that is about beads needs `--project <key>`.
 

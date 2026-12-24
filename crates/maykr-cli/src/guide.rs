@@ -27,11 +27,18 @@ pub struct Guide {
 }
 
 /// Every guide, in the order they are listed.
-pub static GUIDES: &[Guide] = &[Guide {
-    name: "onboard",
-    when: "A repository shall become a Project",
-    text: include_str!("../guides/onboard.md"),
-}];
+pub static GUIDES: &[Guide] = &[
+    Guide {
+        name: "onboard",
+        when: "A repository shall become a Project",
+        text: include_str!("../guides/onboard.md"),
+    },
+    Guide {
+        name: "no-seat",
+        when: "You are an agent and `maykr` says `you: slayer`",
+        text: include_str!("../guides/no-seat.md"),
+    },
+];
 
 /// The names of the guides, in one line.
 pub fn names() -> String {
