@@ -786,9 +786,8 @@ fn a_daemon_takes_a_call_without_a_token_for_the_slayer_only_when_its_file_says_
     );
 }
 
-/// A key for the tool `catalog`, for the Sessions of the Arena here.
-const BOOKS: &str =
-    "[secrets.books]\nenv = \"BOOKS\"\nfor = [\"catalog\"]\narenas = [\"ganymede\"]\n";
+/// A key for the tool `catalog`, for the Slayer alone.
+const BOOKS: &str = "[secrets.books]\nenv = \"BOOKS\"\nfor = [\"catalog\"]\n";
 
 #[test]
 fn a_secret_without_a_value_is_a_note_that_says_how_to_set_it_and_no_value_is_opened() {
@@ -826,9 +825,13 @@ fn a_secret_without_a_value_is_a_note_that_says_how_to_set_it_and_no_value_is_op
 #[test]
 fn a_secret_for_an_arena_nobody_declared_is_wrong() {
     let scratch = complete();
+    let arenas = maykr_daemon::arenas::load(&scratch.home());
+    let here = arenas.unwrap().unwrap().list()[0].name.clone();
+    let file = format!("{BOOKS}arenas = [\"{here}\", \"nowhere\"]\n");
     let found = after(&scratch, |s| {
-        s.write("config/secrets.toml", &BOOKS.replace("ganymede", "nowhere"));
+        s.write("config/secrets.toml", &file);
     });
+    // The one that is there is not named.
     one(&found, "secret books", "the arena nowhere");
 }
 
@@ -839,7 +842,7 @@ fn a_secrets_file_that_is_refused_stops_the_daemon_and_is_not_repeated() {
     let found = after(&scratch, |s| {
         s.write("config/secrets.toml", &pasted);
     });
-    one(&found, "secrets.toml", "line 5");
+    one(&found, "secrets.toml", "line 4");
     let refused = maykrd::compose::compose(&scratch.home());
     let refused = refused.err().expect("no daemon");
     assert!(refused.contains("secrets.toml"), "{refused}");

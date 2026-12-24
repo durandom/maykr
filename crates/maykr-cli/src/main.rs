@@ -1,5 +1,6 @@
 //! The binary `maykr`: the arguments and the environment of the process go
-//! in, what `maykr_cli::run` gives comes out.
+//! in, what `maykr_cli::run` gives comes out. With `maykr secret run` the
+//! process becomes the command that is named there.
 
 use std::io::{Read, Write};
 use std::process::ExitCode;

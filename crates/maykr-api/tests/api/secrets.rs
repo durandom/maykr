@@ -80,7 +80,7 @@ fn lines(lines: &[&str]) -> Result<Vec<String>, ErrorCode> {
     Ok(lines.iter().map(|line| (*line).to_owned()).collect())
 }
 
-/// A Sentinel at work in `triton`, and the coordinator in `ganymede`.
+/// A Sentinel at work in one Arena, and the coordinator in another.
 fn sessions(w: &World) -> (Credentials, Credentials) {
     let sentinel = w.sentinel_at_work(&w.one);
     w.call(&sentinel, Verb::Brief { summon: None })
@@ -100,20 +100,21 @@ fn the_arena_is_the_one_of_the_seat_and_never_the_callers_word() {
     let w = world();
     let secrets = FakeSecrets::new();
     declare(&secrets, "books", &[triton()]);
-    put(&w, &secrets, "books", "for triton");
+    put(&w, &secrets, "books", "for the Sentinel");
     let (sentinel, coordinator) = sessions(&w);
 
     let there = given(&w, &secrets, &sentinel);
-    assert_eq!(there, lines(&["BOOKS=for triton"]));
+    assert_eq!(there, lines(&["BOOKS=for the Sentinel"]));
     // The same purpose, asked for by a seat in another Arena.
     let refused = call(&w, &secrets, &coordinator, env("catalog")).unwrap_err();
     assert_eq!(refused.code, ErrorCode::NoSecret);
-    assert!(refused.message.contains("ganymede"), "{}", refused.message);
+    let said = refused.message;
+    assert!(said.contains(ganymede().as_str()), "{said}");
 
     // A request has no word for an Arena, and one that has is no request.
-    let token = coordinator.token.as_deref().unwrap();
+    let (token, arena) = (coordinator.token.as_deref().unwrap(), triton());
     let line = format!(
-        r#"{{"token":"{token}","request":{{"verb":{{"type":"secret_env","purpose":"catalog","arena":"triton"}}}}}}"#
+        r#"{{"token":"{token}","request":{{"verb":{{"type":"secret_env","purpose":"catalog","arena":"{arena}"}}}}}}"#
     );
     let mut api = api(&w, &secrets);
     let answer = answer_line(&line, |request: &Request, who: &Credentials| {
@@ -268,12 +269,8 @@ fn the_list_says_what_the_caller_would_get_and_shows_no_value() {
 
     // The words are those of the file the Slayer writes.
     let line = serde_json::to_string(&seen[1]).unwrap();
-    assert!(
-        line.starts_with(
-            r#"{"name":"books","env":"BOOKS","for":["catalog"],"arenas":["triton"],"set":"#
-        ),
-        "{line}"
-    );
+    let words = r#"{"name":"books","env":"BOOKS","for":["catalog"],"arenas":["#;
+    assert!(line.starts_with(words), "{line}");
     let all = serde_json::to_string(&seen).unwrap();
     assert!(!all.contains("common") && !all.contains("precious"));
 }

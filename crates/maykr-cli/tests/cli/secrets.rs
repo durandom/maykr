@@ -32,8 +32,8 @@ fn set(w: &World, name: &str, piped: &str) -> Output {
     w.run_in(&env, &["secret", "set", name])
 }
 
-/// The Mission with a Sentinel at work in `triton` and three secrets for
-/// `catalog`: one for its Arena, one for another, one for the Slayer.
+/// The Mission with a Sentinel at work and three secrets for `catalog`:
+/// one for its Arena, one for another, one for the Slayer alone.
 fn at_work() -> (Mission, String) {
     let m = mission();
     let session = m.w.sentinel_at_work(&m.one);
@@ -340,14 +340,15 @@ fn the_list_shows_who_each_secret_is_for_and_what_the_caller_would_get() {
     declare(&m.w, "fresh", &[ganymede(), triton()]);
     m.w.secrets.make_unreadable(&parsed("books"));
     let set = "\"2026-12-23T04:26:41Z\"";
+    let (here, there) = (triton(), ganymede());
 
     let list = m.w.toon(&token, &["secret", "list"]);
 
     let wanted = format!(
         "secrets[4]{{name,env,for,arenas,set,state}}:\n  \
-         books,BOOKS,catalog,triton,{set},unreadable\n  \
-         fresh,FRESH,catalog,ganymede|triton,\"\",no_value\n  \
-         rare,RARE,catalog,ganymede,{set},not_for_arena\n  \
+         books,BOOKS,catalog,{here},{set},unreadable\n  \
+         fresh,FRESH,catalog,{there}|{here},\"\",no_value\n  \
+         rare,RARE,catalog,{there},{set},not_for_arena\n  \
          secluded,SECLUDED,catalog,the Slayer alone,{set},not_for_arena\n\
          help[2]:\n  \
          The Slayer sets a value: `<password manager> | maykr secret set <name>`\n  \

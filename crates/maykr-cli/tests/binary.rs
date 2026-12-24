@@ -567,12 +567,13 @@ mod secrets {
             let summon: SummonId = "1:r4-assign:sentinel@maykr/maykr-1".parse().unwrap();
             let session = tokens.mint_session(&seat, &summon).unwrap().token;
             let secrets = FakeSecrets::new();
-            for (name, arena) in [("books", "triton"), ("rare", "ganymede")] {
+            for (name, role) in [("books", "sentinel"), ("rare", "uac")] {
+                let arena = config().roles[&role.parse().unwrap()].arena.clone();
                 secrets.declare(Declared {
                     name: name.parse().unwrap(),
                     variable: name.to_ascii_uppercase().parse().unwrap(),
                     purposes: ["catalog".parse().unwrap()].into(),
-                    arenas: [arena.parse().unwrap()].into(),
+                    arenas: [arena].into(),
                 });
             }
             let settings = Settings {
