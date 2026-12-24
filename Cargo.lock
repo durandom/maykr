@@ -983,11 +983,16 @@ dependencies = [
  "serde_json",
  "thiserror",
  "vega-api",
+ "vega-bounded",
  "vega-core",
  "vega-daemon",
  "vega-engine",
  "vega-testkit",
 ]
+
+[[package]]
+name = "vega-bounded"
+version = "0.0.0"
 
 [[package]]
 name = "vega-cli"
@@ -1025,6 +1030,7 @@ dependencies = [
  "thiserror",
  "toml",
  "vega-api",
+ "vega-bounded",
  "vega-core",
  "vega-engine",
  "vega-testkit",
@@ -1044,6 +1050,7 @@ name = "vega-exec-ssh"
 version = "0.0.0"
 dependencies = [
  "thiserror",
+ "vega-bounded",
  "vega-core",
  "vega-testkit",
 ]
@@ -1053,6 +1060,7 @@ name = "vega-forge-git"
 version = "0.0.0"
 dependencies = [
  "thiserror",
+ "vega-bounded",
  "vega-core",
  "vega-daemon",
  "vega-git-lab",
@@ -1081,6 +1089,7 @@ name = "vega-gate-local"
 version = "0.0.0"
 dependencies = [
  "thiserror",
+ "vega-bounded",
  "vega-core",
  "vega-daemon",
  "vega-engine",
@@ -1117,6 +1126,7 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror",
+ "vega-bounded",
  "vega-core",
  "vega-daemon",
  "vega-engine",

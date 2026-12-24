@@ -13,6 +13,7 @@ members = [
     "crates/adapters/vegad",
     "crates/adapters/worktree-wt",
     "crates/vega-api",
+    "crates/vega-bounded",
     "crates/vega-cli",
     "crates/vega-core",
     "crates/vega-daemon",

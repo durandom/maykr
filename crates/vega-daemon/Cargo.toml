@@ -19,6 +19,7 @@ thiserror = "2"
 # Reads the limits and the role files of a Project, as the core reads its rules.
 toml = { version = "1", default-features = false, features = ["std", "serde", "parse"] }
 vega-api = { path = "../vega-api" }
+vega-bounded = { path = "../vega-bounded" }
 vega-core = { path = "../vega-core" }
 vega-engine = { path = "../vega-engine" }
 

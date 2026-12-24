@@ -4,11 +4,11 @@
 //! Every call is a process of its own. The engine runs inside it, so there
 //! is no server, no port and nothing that stays behind.
 
-use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::thread;
-use std::time::{Duration, Instant};
+use std::process::Command;
+use std::time::Duration;
+
+use vega_bounded::{Failure, Limit};
 
 use crate::StoreError;
 
@@ -162,62 +162,23 @@ impl Tool {
             ))
         })?;
 
-        let mut command = self.command(store, actor, args);
-        command
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        let mut child = command
-            .spawn()
-            .map_err(|error| failed(format!("{program} cannot be run: {error}")))?;
-
-        // A text may be larger than a pipe takes at once, and the tool need
-        // not read it: write it from a thread of its own.
-        let input = child.stdin.take().map(|mut pipe| {
-            let text = stdin.unwrap_or_default().to_owned();
-            thread::spawn(move || {
-                let _ = pipe.write_all(text.as_bytes());
-            })
-        });
-        let stdout = child.stdout.take().map(read_all);
-        let stderr = child.stderr.take().map(read_all);
-
+        // A limit of its own: a write that is cut short because the job took
+        // long elsewhere would only have to be looked at again.
+        let limit = Limit::Own(self.patience);
+        let input = stdin.unwrap_or_default().as_bytes().to_vec();
         let what = args.first().copied().unwrap_or_default();
-        let started = Instant::now();
-        let status = loop {
-            match child.try_wait() {
-                Ok(Some(status)) => break status,
-                Ok(None) if started.elapsed() < self.patience => {
-                    thread::sleep(Duration::from_millis(2));
-                }
-                Ok(None) => {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return Err(failed(format!(
-                        "{program} {what} gave no answer within {:?}",
-                        self.patience
-                    )));
-                }
-                Err(error) => {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return Err(failed(format!(
-                        "{program} {what} could not be waited for: {error}"
-                    )));
-                }
+        let mut command = self.command(store, actor, args);
+        let ran = vega_bounded::run(&mut command, Some(input), limit).map_err(|why| match why {
+            Failure::NotRun(error) => failed(format!("{program} cannot be run: {error}")),
+            Failure::GaveUp(after) => {
+                failed(format!("{program} {what} gave no answer within {after:?}"))
             }
-        };
-
-        if let Some(input) = input {
-            let _ = input.join();
-        }
-        let collect = |reader: Option<thread::JoinHandle<String>>| {
-            reader
-                .and_then(|reader| reader.join().ok())
-                .unwrap_or_default()
-        };
-        let (stdout, stderr) = (collect(stdout), collect(stderr));
-        if status.success() {
+            Failure::Lost(error) => {
+                failed(format!("{program} {what} could not be waited for: {error}"))
+            }
+        })?;
+        let (stdout, stderr) = (ran.stdout, ran.stderr);
+        if ran.code == Some(0) {
             return Ok(stdout);
         }
         // With `--json` the tool says why on either stream.
@@ -226,7 +187,7 @@ impl Tool {
         } else {
             first_line(&stderr)
         };
-        match status.code() {
+        match ran.code {
             Some(code) => Err(failed(format!(
                 "{program} {what} exited with {code}: {said}"
             ))),
@@ -254,14 +215,6 @@ pub(crate) fn absolute(what: &'static str, path: &Path) -> Result<(), StoreError
     Err(StoreError::NotAbsolute {
         what,
         path: path.to_owned(),
-    })
-}
-
-fn read_all(mut from: impl Read + Send + 'static) -> thread::JoinHandle<String> {
-    thread::spawn(move || {
-        let mut bytes = Vec::new();
-        let _ = from.read_to_end(&mut bytes);
-        String::from_utf8_lossy(&bytes).into_owned()
     })
 }
 

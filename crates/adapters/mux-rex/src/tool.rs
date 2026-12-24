@@ -2,11 +2,11 @@
 //! it takes from the daemon's environment, and how long it waits.
 
 use std::ffi::{OsStr, OsString};
-use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::thread;
-use std::time::{Duration, Instant};
+use std::process::Command;
+use std::time::Duration;
+
+use vega_bounded::{Failure, Limit};
 
 use crate::ConfigError;
 
@@ -198,64 +198,34 @@ impl Call {
     /// nobody knows then how far it got.
     pub fn run(&self) -> Result<String, Fault> {
         let mut command = Command::new(&self.program);
-        command
-            .args(&self.args)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
+        command.args(&self.args);
         for name in inherited_selectors(std::env::vars_os().map(|(name, _)| name)) {
             command.env_remove(name);
         }
         command.env("REX_AUTOSTART", "0");
 
         let program = self.program.display();
-        let mut child = command
-            .spawn()
-            .map_err(|error| Fault::Unreachable(format!("{program} cannot be run: {error}")))?;
-
-        // The arguments are far smaller than a pipe's buffer, so writing
-        // them cannot block on a tool that does not read.
-        if let Some(mut stdin) = child.stdin.take() {
-            let _ = stdin.write_all(self.input.as_bytes());
-        }
-        let stdout = child.stdout.take().map(read_all);
-        let stderr = child.stderr.take().map(read_all);
-
-        let limit = self.patience * 2 + Duration::from_secs(1);
-        let started = Instant::now();
-        let status = loop {
-            match child.try_wait() {
-                Ok(Some(status)) => break status,
-                Ok(None) if started.elapsed() < limit => thread::sleep(Duration::from_millis(5)),
-                Ok(None) => {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    // It may have reached the server and done its work.
-                    return Err(Fault::Failed(format!(
-                        "{program} gave no answer within {limit:?}"
-                    )));
-                }
-                Err(error) => {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return Err(Fault::Failed(format!(
-                        "{program} could not be waited for: {error}"
-                    )));
-                }
+        let limit = Limit::Own(self.patience * 2 + Duration::from_secs(1));
+        let input = self.input.clone().into_bytes();
+        // With what it started: for another host that is an `ssh`.
+        let ran = vega_bounded::run(&mut command, Some(input), limit).map_err(|why| match why {
+            Failure::NotRun(error) => {
+                Fault::Unreachable(format!("{program} cannot be run: {error}"))
             }
-        };
-
-        let collect = |reader: Option<thread::JoinHandle<String>>| {
-            reader
-                .and_then(|reader| reader.join().ok())
-                .unwrap_or_default()
-        };
-        let (stdout, stderr) = (collect(stdout), collect(stderr));
-        if status.success() {
+            // It may have reached the server and done its work.
+            Failure::GaveUp(after) => {
+                Fault::Failed(format!("{program} gave no answer within {after:?}"))
+            }
+            Failure::Lost(error) => {
+                Fault::Failed(format!("{program} could not be waited for: {error}"))
+            }
+        })?;
+        let (stdout, stderr) = (ran.stdout, ran.stderr);
+        if ran.code == Some(0) {
             return Ok(stdout);
         }
         let said = first_line(&stderr);
-        match status.code() {
+        match ran.code {
             Some(EXIT_UNREACHABLE) => Err(Fault::Unreachable(said)),
             Some(code) => Err(Fault::Failed(format!(
                 "{program} exited with {code}: {said}"
@@ -284,14 +254,6 @@ pub(crate) fn inherited_selectors(names: impl Iterator<Item = OsString>) -> Vec<
     names
         .filter(|name| name.as_encoded_bytes().starts_with(b"REX_"))
         .collect()
-}
-
-fn read_all(mut from: impl Read + Send + 'static) -> thread::JoinHandle<String> {
-    thread::spawn(move || {
-        let mut bytes = Vec::new();
-        let _ = from.read_to_end(&mut bytes);
-        String::from_utf8_lossy(&bytes).into_owned()
-    })
 }
 
 /// The first line that says something, without the tool's "Error: ".

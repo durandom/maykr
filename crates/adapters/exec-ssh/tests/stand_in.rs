@@ -154,3 +154,91 @@ fn a_host_that_says_nothing_is_given_up_on() {
     assert!(reason.contains("no answer within"), "{reason}");
     assert!(asked.elapsed() < Duration::from_secs(10));
 }
+
+/// It is starting children all the time: one signal misses the newest.
+const STARTS_CHILDREN: &str = "while :; do sleep 600 & sleep 0.01; done";
+
+/// As the ssh server does it: the command runs in a session of its own,
+/// and ending `ssh` ends nothing there. The number of its group is noted.
+const FAR: &str = r#"set -m
+env -i HOME="$dir/home" /bin/sh -c "$command" <&0 &
+echo $! > "$dir/group"
+wait $!"#;
+
+fn is_left(group: u32) -> bool {
+    vega_bounded::signal(group, "0")
+}
+
+/// Waits for a process group to be gone, for as long as a machine under
+/// load may need.
+fn is_gone(group: u32) -> bool {
+    let asked = Instant::now();
+    while is_left(group) {
+        if asked.elapsed() > Duration::from_secs(60) {
+            vega_bounded::end_group(group);
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    true
+}
+
+fn group_of(bench: &Bench) -> u32 {
+    let asked = Instant::now();
+    loop {
+        let text = fs::read_to_string(bench.dir.join("group")).unwrap_or_default();
+        if let Ok(group) = text.trim().parse() {
+            return group;
+        }
+        assert!(asked.elapsed() < Duration::from_secs(60), "no far group");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn a_command_that_is_given_up_on_is_ended_on_the_other_host_when_the_connection_ends() {
+    let mut bench = Bench::doing(FAR);
+    // The limit on the far side is minutes away: what ends the command is
+    // that the connection does. It starts a child of its own, too.
+    let head_limit = Duration::from_secs(600);
+    let exec = bench.exec.clone().with_patience(head_limit);
+    let running = {
+        let call = Call::sh(STARTS_CHILDREN, NONE);
+        std::thread::spawn(move || {
+            let _job = vega_bounded::Job::begin(Duration::from_secs(2));
+            exec.run(&triton(), &call)
+        })
+    };
+    let group = group_of(&bench);
+    assert!(is_left(group));
+    assert!(running.join().unwrap().is_err());
+    assert!(is_gone(group), "it still runs there");
+
+    // One that ends in time is left alone, and so is what it left behind
+    // on purpose.
+    fs::remove_file(bench.dir.join("group")).unwrap();
+    bench.exec = bench.exec.clone().with_patience(head_limit);
+    let call = Call::sh("sleep 600 </dev/null >/dev/null 2>&1 & echo started", NONE);
+    let ran = bench.exec.run(&triton(), &call).unwrap();
+    assert_eq!(ran.stdout, "started\n");
+    let group = group_of(&bench);
+    std::thread::sleep(Duration::from_secs(2));
+    assert!(is_left(group), "what it left behind was ended");
+    vega_bounded::end_group(group);
+}
+
+#[test]
+fn a_command_is_ended_on_the_other_host_when_its_time_is_up_and_the_connection_only_seems_to_live()
+{
+    // The far side sees no end of the connection: the stand-in for the
+    // server's process lives on, as after a cable was pulled.
+    let far = r#"set -m
+( env -i HOME="$dir/home" /bin/sh -c "$command" <&0 & echo $! > "$dir/group"; wait $! ) <&0 &
+wait $!"#;
+    let mut bench = Bench::doing(far);
+    bench.exec = bench.exec.clone().with_patience(Duration::from_secs(1));
+    let reason = bench.refused(&Call::sh("sleep 600 & sleep 600", NONE));
+    assert!(reason.contains("no answer within"), "{reason}");
+    let group = group_of(&bench);
+    assert!(is_gone(group), "it still runs there");
+}
