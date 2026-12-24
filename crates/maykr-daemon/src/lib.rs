@@ -75,7 +75,7 @@ mod ship_dir;
 mod utc;
 
 pub use backups::{Backups, BeforeAnUpgrade};
-pub use ship_dir::{DirShipping, MARK as TARGET_MARK};
+pub use ship_dir::{DirShipping, MARK as TARGET_MARK, copy_tree};
 pub use utc::utc;
 
 // The work stores change over to another version of their tool.

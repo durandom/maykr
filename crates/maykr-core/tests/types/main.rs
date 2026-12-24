@@ -9,6 +9,7 @@ mod harness;
 mod harness_config;
 mod ids;
 mod launch;
+mod old_bead;
 mod reaction;
 mod report;
 mod seat;

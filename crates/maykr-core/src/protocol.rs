@@ -21,3 +21,9 @@ pub const REPLY_TO: &str = "reply-to";
 /// lease does not run out while the entry is there. Only the seat that
 /// owns the bead, the daemon and the Slayer set or remove it.
 pub const WAITING_ON: &str = "waiting-on";
+
+/// The label and the metadata entry of a bead that was copied from an old
+/// store. The label is for finding such beads, and anyone may take it off.
+/// The entry is the mark: a later adoption knows the bead by it. Its text
+/// says for people what the bead was over there.
+pub const ADOPTED: &str = "adopted";

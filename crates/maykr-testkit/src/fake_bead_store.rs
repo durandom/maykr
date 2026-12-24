@@ -1,9 +1,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use maykr_core::protocol::ADOPTED;
 use maykr_core::{
-    Actor, Bead, BeadError, BeadFilter, BeadId, BeadState, BeadStore, BeadUpdate, Change,
-    ChangeKind, ChangeSeq, ClaimNumber, Comment, Fact, NewBead, Owner, SeatAddress, Timestamp,
-    field,
+    Actor, Adopted, Adoption, Bead, BeadError, BeadFilter, BeadId, BeadState, BeadStore,
+    BeadUpdate, Change, ChangeKind, ChangeSeq, ClaimNumber, Comment, Fact, NewBead, OldBead, Owner,
+    SeatAddress, Timestamp, field,
 };
 
 /// A work store in memory. It passes the contract in `bead_contract` and holds
@@ -102,9 +103,11 @@ impl BeadStore for FakeBeadStore {
         if let Some(parent) = &new.parent {
             self.index(parent)?;
         }
-        let id: BeadId = format!("bead-{}", self.beads.len() + 1)
-            .parse()
-            .expect("a bead id");
+        // An adopted bead may have any id, also the next one.
+        let id = (self.beads.len() + 1..)
+            .map(|n| format!("bead-{n}").parse().expect("a bead id"))
+            .find(|id| self.index(id).is_err())
+            .expect("an id no bead has");
         self.beads.push(Bead {
             id: id.clone(),
             kind: new.kind,
@@ -430,6 +433,57 @@ impl BeadStore for FakeBeadStore {
         self.index(id)?;
         self.record(id, actor, at, fact.into());
         Ok(())
+    }
+
+    fn adopt(&mut self, beads: &[OldBead], at: Timestamp) -> Result<Adopted, BeadError> {
+        let adoption = Adoption::of(&self.beads, beads)?;
+        let by = Actor::Daemon;
+        for old in &adoption.new {
+            let mut labels = old.labels.clone();
+            labels.insert(ADOPTED.to_owned());
+            let state = match old.closed {
+                true => BeadState::Closed,
+                false => BeadState::Open,
+            };
+            self.beads.push(Bead {
+                id: old.id.clone(),
+                kind: old.kind,
+                state,
+                title: old.title.clone(),
+                description: old.description.clone(),
+                acceptance: old.acceptance.clone(),
+                parent: old.parent.clone(),
+                labels: labels.clone(),
+                metadata: BTreeMap::from([(ADOPTED.to_owned(), old.was.clone())]),
+                dependencies: old.dependencies.clone(),
+                assigned: None,
+                owner: None,
+                comments: Vec::new(),
+            });
+            self.record(&old.id, &by, at, ChangeKind::Created { kind: old.kind });
+            let mark = ChangeKind::FieldSet {
+                field: field::metadata(ADOPTED),
+                before: None,
+                after: Some(old.was.clone()),
+            };
+            self.record(&old.id, &by, at, mark);
+            for label in labels {
+                self.record(&old.id, &by, at, ChangeKind::LabelAdded { label });
+            }
+            if old.closed {
+                self.record(&old.id, &by, at, ChangeKind::Closed);
+            }
+        }
+        for old in &adoption.new {
+            for on in &old.dependencies {
+                let on = on.clone();
+                self.record(&old.id, &by, at, ChangeKind::DependencyAdded { on });
+            }
+            for comment in &old.comments {
+                self.comment(&by, &old.id, None, &comment.text, comment.at)?;
+            }
+        }
+        Ok(adoption.made())
     }
 
     fn changes_since(&self, cursor: ChangeSeq) -> Result<Vec<Change>, BeadError> {

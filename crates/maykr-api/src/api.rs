@@ -1336,6 +1336,7 @@ impl From<BeadError> for ApiError {
             BeadError::Closed { .. } => ErrorCode::Closed,
             BeadError::OpenChildren { .. } => ErrorCode::OpenChildren,
             BeadError::DependencyCycle { .. } => ErrorCode::Cycle,
+            BeadError::SecondTracker { .. } => ErrorCode::BadRequest,
             BeadError::Refused(_) => ErrorCode::Refused,
             BeadError::Unavailable { .. } => ErrorCode::Unavailable,
         };

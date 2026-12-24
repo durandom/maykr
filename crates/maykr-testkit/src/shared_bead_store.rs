@@ -2,8 +2,8 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use maykr_core::{
-    Actor, Bead, BeadError, BeadFilter, BeadId, BeadStore, BeadUpdate, Change, ChangeSeq,
-    ClaimNumber, Fact, NewBead, SeatAddress, Timestamp,
+    Actor, Adopted, Bead, BeadError, BeadFilter, BeadId, BeadStore, BeadUpdate, Change, ChangeSeq,
+    ClaimNumber, Fact, NewBead, OldBead, SeatAddress, Timestamp,
 };
 
 use crate::{Crash, FakeBeadStore};
@@ -181,6 +181,10 @@ impl BeadStore for SharedBeadStore {
         at: Timestamp,
     ) -> Result<(), BeadError> {
         self.write(|store| store.record_fact(actor, id, fact, at))
+    }
+
+    fn adopt(&mut self, beads: &[OldBead], at: Timestamp) -> Result<Adopted, BeadError> {
+        self.write(|store| store.adopt(beads, at))
     }
 
     fn changes_since(&self, cursor: ChangeSeq) -> Result<Vec<Change>, BeadError> {

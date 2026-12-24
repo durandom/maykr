@@ -182,12 +182,14 @@ impl Tool {
         if ran.code == Some(0) {
             return Ok(stdout);
         }
-        // With `--json` the tool says why on either stream.
-        let said = if stderr.trim().is_empty() {
-            json_error(&stdout).unwrap_or_else(|| first_line(&stdout))
-        } else {
-            first_line(&stderr)
-        };
+        // With `--json` the tool says why on either stream, and an import
+        // says on the other how far it is.
+        let said = json_error(&stdout).unwrap_or_else(|| {
+            first_line(match stderr.trim() {
+                "" => &stdout,
+                _ => &stderr,
+            })
+        });
         match ran.code {
             Some(code) => Err(failed(format!(
                 "{program} {what} exited with {code}: {said}"

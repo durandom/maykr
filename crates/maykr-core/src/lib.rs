@@ -22,6 +22,7 @@ pub mod harness_config;
 mod id;
 mod ledger;
 mod mux;
+mod old_bead;
 pub mod protocol;
 mod reaction;
 mod report;
@@ -56,6 +57,7 @@ pub use mux::{
     MuxError, ProgramStatus, Run, Screen, Secret, Seen, Sent, Session, SessionChange, SessionState,
     SessionView, Source, Started, Told,
 };
+pub use old_bead::{Adopted, Adoption, Backlog, LeftOut, Link, OldBead, OldComment};
 pub use reaction::{InboxKind, Reaction, ReactionName};
 pub use report::{Report, WaitingOn};
 pub use seat::SeatAddress;

@@ -2,6 +2,7 @@
 //! comes from, go bound to content, preview and apply, explain, and the write
 //! guard that keeps every actor but the Slayer from steering.
 
+mod adopt;
 mod binding;
 mod effective;
 mod explain;
