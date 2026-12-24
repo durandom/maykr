@@ -165,6 +165,17 @@ fn a_refusal_starts_nothing_and_goes_to_stderr() {
     let wrong = unasked(&session(), &["secret", "run", "--four", "catalog"]);
     assert_eq!((wrong.code, wrong.stdout.as_str()), (USAGE, ""));
     assert!(wrong.stderr.contains("unknown flag --four"));
+    // It is that command behind the flags of maykr too, right or wrong.
+    for front in [
+        &["--project", "maykr"][..],
+        &["--project=maykr", "--json"],
+        &["--jsno"],
+    ] {
+        let line = [front, &["secret", "run", "--four", "catalog"]].concat();
+        let wrong = unasked(&session(), &line);
+        assert_eq!((wrong.code, wrong.stdout.as_str()), (USAGE, ""), "{line:?}");
+        assert!(wrong.stderr.contains("unknown flag --"), "{line:?}");
+    }
     struct Gone;
     impl Transport for Gone {
         fn call(&mut self, _: &Envelope) -> Result<Response, TransportError> {
@@ -191,6 +202,11 @@ fn every_other_command_line_is_what_it_is_without_a_command_to_start() {
         &["shew", "secret"],
         &["secret", "list"],
         &["secret", "run", "--help"],
+        // The two words are the command only where the command stands: as
+        // the text of another one they change nothing of its refusal.
+        &["comment", &one, "secret", "run"],
+        &["--json", "comment", &one, "secret", "run"],
+        &["show", "secret", "run"],
     ] {
         let plain = m.w.run(Some(&token), line);
         assert!(!plain.stdout.is_empty(), "{line:?}");

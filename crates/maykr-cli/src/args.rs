@@ -446,6 +446,22 @@ pub fn parse(
     Ok((globals, Invocation::Run(command, parsed)))
 }
 
+/// Whether a command line names this command, be the rest of it right or
+/// wrong: its words are the first behind the flags every command takes.
+pub fn names(args: &[String], path: &[&str]) -> bool {
+    let mut at = 0;
+    while let Some(arg) = args.get(at).filter(|arg| is_flag(arg)) {
+        at += 1;
+        // The value of a flag that stands apart from it is no word.
+        let takes_one = |name| GLOBAL.iter().any(|f| f.name == name && f.value.is_some());
+        if split(arg).is_some_and(|(name, value)| value.is_none() && takes_one(name)) {
+            at += 1;
+        }
+    }
+    let words = args.iter().skip(at).map(String::as_str);
+    words.take(path.len()).eq(path.iter().copied())
+}
+
 fn top_help() -> [String; 1] {
     ["valid flags before a command: --json, --project <key>, --help, --version".to_owned()]
 }

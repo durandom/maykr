@@ -22,6 +22,9 @@ use crate::{Env, OK, Output};
 /// The command that takes a value.
 pub(crate) const SET: [&str; 2] = ["secret", "set"];
 
+/// The command that starts another one.
+const RUN: [&str; 2] = ["secret", "run"];
+
 /// What is wrong where there is no value, or where one may stand on the
 /// command line.
 pub(crate) const FROM_A_PIPE: &str = "the value of a secret is a text and comes from a pipe, \
@@ -81,8 +84,7 @@ pub fn run(args: &[String], env: &Env, transport: &mut dyn Transport) -> Result<
     let Some((secrets, elsewhere)) = keeping.given else {
         // The stdout of `secret run` is the one of its command, and no
         // command wrote this.
-        let runs = args.windows(2).any(|pair| pair == ["secret", "run"]);
-        if runs && output.code != OK {
+        if args::names(args, &RUN) && output.code != OK {
             output.stderr.insert_str(0, &output.stdout);
             output.stdout.clear();
         }
