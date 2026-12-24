@@ -2825,7 +2825,7 @@ No human types into a session in any of them.
       Open: the mux tool on another host is not managed: a server that holds the
       sessions runs there, and an upgrade under it was not looked at. (An Arena that is away cost `vega tool list` one timeout per
       tool: closed in 10l.) Old versions of a tool are never removed there, as here. The release script was run for
-      this kind of host only; no archive for Linux exists yet. A sent archive goes in pieces of 1
+      this kind of host only; no archive for Linux existed (closed in 10n). A sent archive goes in pieces of 1
       MiB, a command each, on the daemon's one thread. Why a dropped Project is kept is only in the
       log. A session the mux lost without forgetting leaves its directory.
 
@@ -3012,7 +3012,22 @@ No human types into a session in any of them.
       `a_managed_key_changes_no_other_byte_of_the_settings_or_of_the_state`); the check of the result
       left out (`the_check_sees_every_change_that_is_not_ours`); a key that stands twice taken; the
       checksum not compared.
-
+- [x] 10n. **The archive for Linux, and a check that was red there.** triton runs Linux and
+      the daemon's host does not: nothing built what a Session there needs of vega itself.
+      *How.* The workflow has a second job, `archive`, on a runner for x64 and one for arm64: it
+      runs `scripts/release.sh`, unpacks the archive, starts `vega --version`, and keeps the archive
+      and the table for `tools.toml` with the run. Nothing is published.
+      *Found on the way.* The check on Linux was red for two merges (10l, 12a) and nobody looked:
+      after a push only its arrival was verified. Two tests of the ssh adapter gave the stand-in
+      for the far side a group of its own with `set -m` in `/bin/sh`, and the `sh` of Linux
+      refuses that without a terminal. The stand-in is now read by `bash`; the command for the far
+      side is still read by `/bin/sh`, so on Linux the watch script runs under the shell that would
+      read it there. The adapter's code was not changed.
+      Rule from now on: after a push to `main`, the result of the workflow is read before the work
+      is called done.
+      Open: a person fetches the archive from the run and copies it to the daemon's host; nothing
+      does that yet. "managed" is still chosen per tool. The browser is in no archive: it runs on
+      the Slayer's device, and is built there.
 
 - [ ] 11. **First install.** Daemon on ganymede, triton as second Arena, the central work
       store, vega 2.0 as the first Project.
@@ -3103,7 +3118,9 @@ Needed by step 11 unless noted. All are the Slayer's to grant or do.
 
 - [x] A remote for this repository (needed from step 1 for CI).
 - [x] No database server and no account: the work store is embedded in the daemon's home
-      (Slayer, 2026-12-23, after a test of the work store tool; orrery told).
+      (Slayer, 2026-12-23, after a test of the work store tool; orrery told. Confirmed
+      2026-12-24 after a server of its own was measured against it: the daemon is the only
+      caller and does one thing at a time.)
 - [ ] A backup target on a second host for the work store. A person mounts a directory of that
       host on the daemon's, makes the empty file `.vega2-backups` in it while it is mounted, and
       names it in `daemon.toml`: `[backup] to = "dir:<path>"`. `vegad check` says whether it is
