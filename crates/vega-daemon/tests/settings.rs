@@ -1,0 +1,273 @@
+//! What the Slayer sets for the daemon as a whole: its rhythm and its
+//! names, where its Arenas are, and the programs it runs.
+
+mod scratch;
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use scratch::Scratch;
+use vega_daemon::arenas::{self, ARENAS, Arenas, MuxServer};
+use vega_daemon::programs::{self, APPROVALS, PROGRAMS, Programs};
+use vega_daemon::{Author, DEFAULT_RHYTHM, DaemonConfig, FilesError, Home};
+
+fn home(scratch: &Scratch) -> Home {
+    let var = |name: &str| match name {
+        "VEGA2_CONFIG_DIR" => Some(scratch.path().join("config").display().to_string()),
+        "VEGA2_STATE_DIR" => Some(scratch.path().join("state").display().to_string()),
+        _ => None,
+    };
+    let home = Home::from_env(var).unwrap();
+    fs::create_dir_all(home.config()).unwrap();
+    home
+}
+
+fn write(path: &Path, text: &str) {
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, text).unwrap();
+}
+
+// daemon.toml
+
+#[test]
+fn the_daemon_beats_every_two_seconds_and_logs_no_call_unless_its_file_says_otherwise() {
+    let scratch = Scratch::new("settings");
+    let home = home(&scratch);
+    let config = DaemonConfig::read(&home).unwrap();
+    assert_eq!(config.rhythm, DEFAULT_RHYTHM);
+    assert_eq!(config.rhythm, Duration::from_secs(2));
+    assert!(!config.log_calls);
+    assert_eq!(config.namespace, None);
+    assert_eq!(config.author, Author::default());
+
+    let text = "rhythm = 7\nlog_calls = true\nnamespace = \"v2\"\n\n\
+                [author]\nname = \"the factory\"\nemail = \"factory@example.org\"\n";
+    write(&home.config().join("daemon.toml"), text);
+    let config = DaemonConfig::read(&home).unwrap();
+    assert_eq!(config.rhythm, Duration::from_secs(7));
+    assert!(config.log_calls);
+    assert_eq!(config.namespace.as_deref(), Some("v2"));
+    assert_eq!(config.author.name, "the factory");
+    assert_eq!(config.author.email, "factory@example.org");
+    assert_eq!(config.listen, None);
+}
+
+#[test]
+fn a_daemon_file_with_a_rhythm_of_zero_an_empty_name_or_an_unknown_key_is_refused() {
+    let scratch = Scratch::new("settings");
+    let home = home(&scratch);
+    for text in [
+        "rhythm = 0\n",
+        "namespace = \" \"\n",
+        "[author]\nname = \"\"\nemail = \"a@b\"\n",
+        "[author]\nname = \"vega\"\n",
+        "ryhthm = 2\n",
+    ] {
+        write(&home.config().join("daemon.toml"), text);
+        let refused = DaemonConfig::read(&home);
+        assert!(
+            matches!(refused, Err(FilesError::Invalid { .. })),
+            "{text}: {refused:?}"
+        );
+    }
+}
+
+// arenas.toml
+
+const TWO: &str = r#"
+[[arena]]
+name = "ganymede"
+capabilities = ["daemon"]
+home = "/home/agent"
+work = "/home/agent/work"
+mux = "socket:/run/mux/ganymede.sock"
+
+[[arena]]
+name = "triton"
+capabilities = ["build"]
+home = "/home/build"
+work = "/srv/work"
+mux = "ssh:build@triton"
+daemon = "tcp:100.64.0.5:7411"
+
+[[arena]]
+name = "rhea"
+mux = "ssh:rhea"
+
+[[arena]]
+name = "proteus"
+mux = "own"
+"#;
+
+#[test]
+fn an_arena_says_where_its_user_its_work_its_mux_and_the_daemon_are() {
+    let arenas = Arenas::parse(TWO).unwrap();
+    let ganymede = arenas.get(&"ganymede".parse().unwrap()).unwrap();
+    assert_eq!(ganymede.home.as_deref(), Some(Path::new("/home/agent")));
+    assert_eq!(
+        ganymede.work.as_deref(),
+        Some(Path::new("/home/agent/work"))
+    );
+    let socket = MuxServer::Socket(PathBuf::from("/run/mux/ganymede.sock"));
+    assert_eq!(ganymede.mux, Some(socket));
+    assert_eq!(ganymede.daemon, None);
+    let triton = arenas.get(&"triton".parse().unwrap()).unwrap();
+    let ssh = MuxServer::Ssh {
+        user: Some("build".to_owned()),
+        host: "triton".to_owned(),
+    };
+    assert_eq!(triton.mux, Some(ssh));
+    assert_eq!(triton.daemon.as_deref(), Some("tcp:100.64.0.5:7411"));
+    let rhea = arenas.get(&"rhea".parse().unwrap()).unwrap();
+    let ssh = MuxServer::Ssh {
+        user: None,
+        host: "rhea".to_owned(),
+    };
+    assert_eq!(rhea.mux, Some(ssh));
+    assert_eq!((rhea.home.clone(), rhea.work.clone()), (None, None));
+    let proteus = arenas.get(&"proteus".parse().unwrap()).unwrap();
+    assert_eq!(proteus.mux, Some(MuxServer::Own));
+    assert_eq!(arenas.get(&"io".parse().unwrap()), None);
+}
+
+#[test]
+fn an_arena_with_a_relative_path_or_a_place_that_is_none_is_refused() {
+    for line in [
+        "home = \"agent\"",
+        "work = \"work\"",
+        "mux = \"socket:relative.sock\"",
+        "mux = \"ssh:\"",
+        "mux = \"ssh:@triton\"",
+        "mux = \"ssh:build@\"",
+        "mux = \"theirs\"",
+        "mux = \"own:\"",
+        "daemon = \"100.64.0.5:7411\"",
+        "daemon = \"unix:relative.sock\"",
+    ] {
+        let text = format!("[[arena]]\nname = \"ganymede\"\n{line}\n");
+        assert!(Arenas::parse(&text).is_err(), "{line}");
+    }
+    let scratch = Scratch::new("settings");
+    let home = home(&scratch);
+    write(
+        &home.config().join(ARENAS),
+        "[[arena]]\nname = \"g\"\nhome = \"x\"\n",
+    );
+    assert!(matches!(
+        arenas::load(&home),
+        Err(FilesError::Invalid { .. })
+    ));
+}
+
+// tools.toml
+
+const PROGRAMS_TEXT: &str = r#"
+store = "/opt/v/store-tool"
+mux = "/opt/v/mux-tool"
+git = "/usr/bin/git"
+vega = "/opt/v/vega"
+shim = "/opt/v/vega-shim"
+path = ["/usr/bin", "/bin"]
+
+[harness]
+agent = "/opt/v/agent"
+
+[worktrees]
+program = "/opt/v/worktree-tool"
+hook_patience = 45
+"#;
+
+#[test]
+fn the_programs_file_names_every_program_by_its_absolute_path() {
+    let programs = Programs::parse(PROGRAMS_TEXT).unwrap();
+    assert_eq!(programs.store, Path::new("/opt/v/store-tool"));
+    assert_eq!(programs.mux, Path::new("/opt/v/mux-tool"));
+    assert_eq!(programs.git, Path::new("/usr/bin/git"));
+    assert_eq!(programs.vega, Path::new("/opt/v/vega"));
+    assert_eq!(programs.shim, Path::new("/opt/v/vega-shim"));
+    // The one program with a default: the system's own.
+    assert_eq!(programs.proof, Path::new("/usr/bin/ssh-keygen"));
+    assert_eq!(programs.path, [Path::new("/usr/bin"), Path::new("/bin")]);
+    assert_eq!(programs.harness["agent"], Path::new("/opt/v/agent"));
+    let worktrees = programs.worktrees.clone().unwrap();
+    assert_eq!(worktrees.program, Path::new("/opt/v/worktree-tool"));
+    assert_eq!(worktrees.hook_patience, Some(Duration::from_secs(45)));
+    // Whoever checks them gets all eight, each with what it is for.
+    let all = programs.all();
+    assert_eq!(all.len(), 8);
+    assert!(
+        all.iter()
+            .all(|(what, path)| !what.is_empty() && path.is_absolute())
+    );
+}
+
+#[test]
+fn a_programs_file_with_a_missing_a_relative_or_an_unknown_entry_is_refused() {
+    let without = |key: &str| -> String {
+        let keep = |line: &&str| !line.starts_with(&format!("{key} ="));
+        PROGRAMS_TEXT
+            .lines()
+            .filter(keep)
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    for key in ["store", "mux", "git", "vega", "shim", "path"] {
+        assert!(Programs::parse(&without(key)).is_err(), "without {key}");
+    }
+    for (from, to) in [
+        ("\"/opt/v/store-tool\"", "\"store-tool\""),
+        ("\"/usr/bin/git\"", "\"git\""),
+        ("\"/bin\"", "\"bin\""),
+        ("\"/opt/v/agent\"", "\"agent\""),
+        ("agent =", "Agent_1 ="),
+        ("\"/opt/v/worktree-tool\"", "\"wt\""),
+        ("hook_patience = 45", "hook_patience = 0"),
+        ("hook_patience = 45", "approve_all = true"),
+        ("[harness]", "proof = \"ssh-keygen\"\n[harness]"),
+    ] {
+        assert!(PROGRAMS_TEXT.contains(from));
+        let text = PROGRAMS_TEXT.replace(from, to);
+        assert!(Programs::parse(&text).is_err(), "{from} -> {to}");
+    }
+    // No worktree tool and no harness is a file as good as any.
+    let plain = PROGRAMS_TEXT.split("[harness]").next().unwrap();
+    let programs = Programs::parse(plain).unwrap();
+    assert_eq!(programs.worktrees, None);
+    assert!(programs.harness.is_empty());
+}
+
+#[test]
+fn a_refused_programs_file_is_not_repeated_in_the_refusal() {
+    let text = "store = \"/s\"\nmux = 7\nsecret-looking-thing = \"hunter2\"\n";
+    let refusal = Programs::parse(text).unwrap_err();
+    assert!(!refusal.contains("hunter2"), "{refusal}");
+}
+
+#[test]
+fn the_programs_and_the_approvals_are_read_from_the_home_or_are_not_there() {
+    let scratch = Scratch::new("settings");
+    let home = home(&scratch);
+    assert_eq!(programs::load(&home), Ok(None));
+    write(&home.config().join(PROGRAMS), PROGRAMS_TEXT);
+    assert!(programs::load(&home).unwrap().is_some());
+    write(&home.config().join(PROGRAMS), "store = 1\n");
+    assert!(matches!(
+        programs::load(&home),
+        Err(FilesError::Invalid { .. })
+    ));
+
+    let vega = "vega".parse().unwrap();
+    assert_eq!(programs::approvals(&home, &vega), Ok(Vec::new()));
+    let file = home.project_config(&vega).join(APPROVALS);
+    write(&file, "approved = [\"mise install\", \"npm ci\"]\n");
+    assert_eq!(
+        programs::approvals(&home, &vega).unwrap(),
+        ["mise install", "npm ci"]
+    );
+    write(&file, "approve = [\"everything\"]\n");
+    assert!(matches!(
+        programs::approvals(&home, &vega),
+        Err(FilesError::Invalid { .. })
+    ));
+}

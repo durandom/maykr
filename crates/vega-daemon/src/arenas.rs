@@ -6,6 +6,10 @@
 //!     [[arena]]
 //!     name = "ganymede"
 //!     capabilities = ["daemon"]
+//!     home = "/home/agent"              the user the sessions run as
+//!     work = "/home/agent/vega2-work"   clones and worktrees, per Project
+//!     mux = "own"                       or socket:<path>, ssh:[<user>@]<host>
+//!     daemon = "tcp:100.64.0.5:7411"    how a session there reaches the daemon
 //!
 //!     [[arena]]
 //!     name = "triton"
@@ -20,6 +24,7 @@
 
 use std::fs;
 use std::io::ErrorKind;
+use std::path::PathBuf;
 
 use serde::Deserialize;
 use vega_core::ArenaName;
@@ -37,6 +42,59 @@ pub struct Arena {
     /// What it can do, in the words the roles use for what they need.
     #[serde(default)]
     pub capabilities: Vec<String>,
+    /// The home directory of the user the sessions run as there: where
+    /// their harness keeps what it trusts.
+    pub home: Option<PathBuf>,
+    /// The directory the Arena keeps its clone of each Project and the
+    /// worktrees of the seats in.
+    pub work: Option<PathBuf>,
+    /// Where the server of the mux is: `own`, `socket:<absolute path>`,
+    /// or `ssh:[<user>@]<host>`.
+    pub mux: Option<MuxServer>,
+    /// How a session there reaches the daemon: `unix:<path>` or
+    /// `tcp:<host>:<port>`. Without it: the socket in the daemon's home,
+    /// which only an Arena on the daemon's own host can use.
+    pub daemon: Option<String>,
+}
+
+/// Where the server of an Arena's mux is.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "String")]
+pub enum MuxServer {
+    /// The server of the account the daemon runs as, on its own host.
+    Own,
+    /// A server behind a socket on the daemon's own host.
+    Socket(PathBuf),
+    /// The server of an account on another host.
+    Ssh { user: Option<String>, host: String },
+}
+
+impl TryFrom<String> for MuxServer {
+    type Error = String;
+
+    fn try_from(text: String) -> Result<Self, String> {
+        let no = || {
+            format!(
+                "{text:?} names no mux server: write own, socket:<absolute path> or ssh:[<user>@]<host>"
+            )
+        };
+        match text.split_once(':') {
+            None if text == "own" => Ok(Self::Own),
+            Some(("socket", path)) if path.starts_with('/') => Ok(Self::Socket(path.into())),
+            Some(("ssh", rest)) if !rest.is_empty() => {
+                let (user, host) = match rest.split_once('@') {
+                    Some((user, host)) => (Some(user.to_owned()), host),
+                    None => (None, rest),
+                };
+                if host.is_empty() || user.as_deref() == Some("") {
+                    return Err(no());
+                }
+                let host = host.to_owned();
+                Ok(Self::Ssh { user, host })
+            }
+            _ => Err(no()),
+        }
+    }
 }
 
 /// The Arenas, in the order they are declared.
@@ -61,12 +119,30 @@ impl Arenas {
             {
                 return Err(format!("the arena {} is declared twice", arena.name));
             }
+            for (what, path) in [("home", &arena.home), ("work", &arena.work)] {
+                if path.as_ref().is_some_and(|path| !path.is_absolute()) {
+                    return Err(format!(
+                        "the {what} of the arena {} is not an absolute path",
+                        arena.name
+                    ));
+                }
+            }
+            if let Some(daemon) = &arena.daemon {
+                daemon
+                    .parse::<crate::Endpoint>()
+                    .map_err(|error| format!("the daemon of the arena {}: {error}", arena.name))?;
+            }
         }
         Ok(Self(file.arena))
     }
 
     pub fn list(&self) -> &[Arena] {
         &self.0
+    }
+
+    /// The Arena of this name, when it is declared.
+    pub fn get(&self, name: &ArenaName) -> Option<&Arena> {
+        self.0.iter().find(|arena| arena.name == *name)
     }
 
     /// What of `needs` the Arena does not have.

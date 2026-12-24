@@ -26,7 +26,7 @@ pub mod tools;
 // Where the daemon listens, as its own configuration names it.
 pub mod listen;
 
-pub use listen::{DAEMON_FILE, DaemonConfig, ListenAddress, ListenError};
+pub use listen::{Author, DAEMON_FILE, DaemonConfig, ListenAddress, ListenError};
 
 // What the daemon keeps on its own disk: the ledger of a Project, and the
 // files only it reads.
@@ -49,3 +49,6 @@ pub use proof::SshProof;
 pub mod daemon;
 
 pub use daemon::{DEFAULT_RHYTHM, Daemon, Turn};
+
+pub mod programs;
+pub use programs::{Programs, WorktreeProgram};
