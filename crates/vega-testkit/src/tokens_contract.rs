@@ -47,6 +47,7 @@ cases![
     killing_what_never_was_a_token_leaves_it_unknown,
     a_slayer_token_lives_until_it_is_killed_and_is_no_session,
     sessions_lists_the_live_session_tokens_in_order,
+    a_session_that_is_ended_by_its_name_has_a_dead_token_and_no_other_has,
     a_challenge_is_good_once,
     a_challenge_past_its_time_is_not_good,
     a_challenge_nobody_issued_is_not_good,
@@ -177,9 +178,26 @@ fn sessions_lists_the_live_session_tokens_in_order(tokens: &mut dyn Tokens) {
     tokens.mint_slayer().unwrap();
     tokens.kill(&second.token).unwrap();
     let live = tokens.sessions().unwrap();
-    let listed: Vec<&str> = live.iter().map(|(token, _)| token.as_str()).collect();
-    assert_eq!(listed, [first.token.as_str(), third.token.as_str()]);
-    assert_eq!(live[1].1.summon, summon("9:r9:uac@vega"));
+    let listed: Vec<_> = live.iter().map(|grant| grant.session.clone()).collect();
+    assert_eq!(listed, [first.session, third.session]);
+    assert_eq!(live[1].summon, summon("9:r9:uac@vega"));
+}
+
+fn a_session_that_is_ended_by_its_name_has_a_dead_token_and_no_other_has(tokens: &mut dyn Tokens) {
+    let (seat, summon) = (seat("uac@vega"), summon("3:r3:uac@vega"));
+    let one = tokens.mint_session(&seat, &summon).unwrap();
+    let other = tokens.mint_session(&seat, &summon).unwrap();
+    let slayer = tokens.mint_slayer().unwrap();
+    tokens.end_session(&one.session).unwrap();
+    assert_eq!(tokens.lookup(&one.token), Ok(Lookup::Dead));
+    // Again, and one nobody knows: harmless.
+    tokens.end_session(&one.session).unwrap();
+    tokens.end_session(&"s-made-up".parse().unwrap()).unwrap();
+    assert!(matches!(tokens.lookup(&other.token), Ok(Lookup::Live(_))));
+    assert_eq!(tokens.lookup(&slayer), Ok(Lookup::Live(Grant::Slayer)));
+    let live = tokens.sessions().unwrap();
+    assert_eq!(live.len(), 1);
+    assert_eq!(live[0].session, other.session);
 }
 
 fn a_challenge_is_good_once(tokens: &mut dyn Tokens) {

@@ -533,7 +533,7 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
         let mut mux = parts.mux;
         let ledger = parts.ledger.load().ok();
         let mut killed = 0;
-        for (token, grant) in live {
+        for grant in live {
             if grant.seat.project != *project {
                 continue;
             }
@@ -552,7 +552,7 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
                 }
                 SessionState::Unknown { .. } => false,
             };
-            if gone && self.tokens.kill(&token).is_ok() {
+            if gone && self.tokens.end_session(&grant.session).is_ok() {
                 killed += 1;
             }
         }

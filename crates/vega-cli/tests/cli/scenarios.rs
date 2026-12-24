@@ -229,7 +229,7 @@ impl Stage {
         // seat, and nobody else's.
         let live = vega_api::Tokens::sessions(&self.w.tokens).expect("sessions");
         for (_, carrier) in &running {
-            let theirs = live.iter().filter(|(_, grant)| grant.summon == *carrier);
+            let theirs = live.iter().filter(|grant| grant.summon == *carrier);
             assert_eq!(theirs.count(), 1, "{carrier}");
         }
     }

@@ -18,7 +18,8 @@ pub mod wire;
 pub use answer::{Answer, Hint, MAX_HINTS};
 pub use api::{Api, BRIEFING, Beat, Beaten, Settings};
 pub use identity::{
-    Credentials, Grant, Lookup, Minted, ProofError, SessionGrant, SlayerProof, TokenError, Tokens,
+    Credentials, DEAD_KEPT, Grant, Lookup, Minted, ProofError, SessionGrant, SlayerProof,
+    TokenError, Tokens,
 };
 pub use mint::Minting;
 pub use projects::{Added, Parts, ProjectError, Projects};

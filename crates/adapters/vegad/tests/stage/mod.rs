@@ -418,8 +418,9 @@ impl Stage {
         // The stand-in in place of the harness's program.
         let harness = stage.path("bin/harness");
         let script = format!(
-            "#!/bin/sh\nSTANDIN_LOG='{}' STANDIN_PLAY='{}' exec '{}' \"$@\"\n",
+            "#!/bin/sh\nSTANDIN_LOG='{}' STANDIN_TOKENS='{}' STANDIN_PLAY='{}' exec '{}' \"$@\"\n",
             stage.path("standin.log").display(),
+            stage.path("tokens-handed-out").display(),
             if play == Play::Ten { "ten" } else { "one" },
             built("examples/standin").display()
         );
@@ -727,22 +728,24 @@ impl Stage {
     }
 
     /// No token and no proof is in anything the rehearsal's programs
-    /// printed or logged.
+    /// printed or logged, nor in the daemon's own token store.
     pub fn no_secret_in_any_output(&self) {
-        let tokens = fs::read_to_string(self.state.join("tokens.json")).expect("the token store");
-        let tokens: Value = serde_json::from_str(&tokens).unwrap();
+        // What the sessions found in their environment, and the login the
+        // Slayer's CLI keeps.
+        let login = self.path("slayer-home/.config/vega2-cli/slayer-token");
         let mut secrets = Vec::new();
-        for list in ["live", "dead"] {
-            for entry in tokens[list].as_array().into_iter().flatten() {
-                let token = entry["token"].as_str().or(entry.as_str());
-                secrets.push(token.expect("a token").to_owned());
-            }
+        for file in [self.path("tokens-handed-out"), login] {
+            let text = fs::read_to_string(&file).unwrap_or_else(|e| panic!("{file:?}: {e}"));
+            secrets.extend(text.lines().map(str::to_owned));
         }
+        secrets.sort();
+        secrets.dedup();
         assert!(
-            secrets.len() >= 3,
-            "the store holds the tokens of the sessions: {}",
+            secrets.len() >= 3 && secrets.iter().all(|token| token.len() >= 64),
+            "the tokens of the sessions and of the login: {}",
             secrets.len()
         );
+        assert!(self.state.join("tokens.json").is_file());
         let key = fs::read_to_string(self.path("slayer-home/key")).unwrap();
         secrets.extend(
             key.lines()
@@ -754,6 +757,7 @@ impl Stage {
             self.path("vegad.log"),
             self.path("standin.log"),
             self.path("store-calls.log"),
+            self.state.join("tokens.json"),
         ];
         for (_, server) in &self.servers {
             logs.push(server.dir.join("server.log"));

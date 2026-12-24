@@ -10,6 +10,8 @@
 //! arguments the harness adapter planned for the real program.
 //!
 //! `STANDIN_LOG` names a file it appends what it did to, one line each;
+//! `STANDIN_TOKENS` one it appends the token of its session to, for the
+//! rehearsal to look for in everything else;
 //! `STANDIN_PLAY` is `ten` for the part with two Arenas, where a Sentinel
 //! asks the coordinating role by post and waits for the answer.
 
@@ -48,6 +50,18 @@ fn var(name: &str) -> String {
 }
 
 impl Me {
+    /// Keeps the token of the session where the rehearsal finds it: the
+    /// daemon's own store does not tell it.
+    fn keep_token() {
+        let file = std::fs::OpenOptions::new()
+            .append(true)
+            .create(true)
+            .open(var("STANDIN_TOKENS"));
+        if let Ok(mut file) = file {
+            let _ = file.write_all(format!("{}\n", var("VEGA2_TOKEN")).as_bytes());
+        }
+    }
+
     fn note(&self, what: &str) {
         let Some(path) = &self.log else { return };
         let now = SystemTime::now()
@@ -330,6 +344,7 @@ fn main() {
         var("HOME")
     ));
 
+    Me::keep_token();
     me.status("working");
     let first = me.vega(&["brief"]);
     if first.is_null() {

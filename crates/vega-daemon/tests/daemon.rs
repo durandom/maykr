@@ -19,8 +19,8 @@ use std::time::Duration;
 
 use scratch::Scratch;
 use vega_api::{
-    Added, Answer, Api, ApiError, Credentials, ErrorCode, Hint, Parts, ProjectError, Projects,
-    Reply, Request, Response, Settings, Tokens, Verb,
+    Added, Answer, Api, ApiError, Credentials, ErrorCode, Hint, Lookup, Parts, ProjectError,
+    Projects, Reply, Request, Response, Settings, Tokens, Verb,
 };
 use vega_core::rule::{RuleSet, SeatScope};
 use vega_core::steering::{Action, Steering};
@@ -363,14 +363,13 @@ impl Stage {
         }
     }
 
-    /// The live token of the session that runs under a summon.
+    /// The live token of the session that runs under a summon: what its
+    /// launch handed it, for the store does not tell it again.
     fn token_of(&self, summon: &SummonId) -> Option<Credentials> {
-        let live = self.tokens.sessions().expect("the sessions");
-        let theirs = live
-            .into_iter()
-            .rev()
-            .find(|(_, grant)| grant.summon == *summon);
-        theirs.map(|(token, _)| Credentials::token(token))
+        let arena = &config().roles[&summon.seat().role].arena;
+        let token = self.factory.mux.launched(arena, summon)?.run.token?;
+        let live = self.tokens.lookup(token.expose()).expect("the tokens");
+        matches!(live, Lookup::Live(_)).then(|| Credentials::token(token.expose()))
     }
 
     fn ledger(&self, project: &ProjectKey) -> LedgerState {

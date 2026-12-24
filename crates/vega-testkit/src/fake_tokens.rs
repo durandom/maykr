@@ -1,9 +1,9 @@
 use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, VecDeque};
 use std::rc::Rc;
 
-use vega_api::{Grant, Lookup, Minted, SessionGrant, TokenError, Tokens};
-use vega_core::{SeatAddress, SummonId, Timestamp};
+use vega_api::{DEAD_KEPT, Grant, Lookup, Minted, SessionGrant, TokenError, Tokens};
+use vega_core::{SeatAddress, SessionId, SummonId, Timestamp};
 
 /// A token store in memory. It passes the contract in `tokens_contract`.
 ///
@@ -20,7 +20,8 @@ pub struct FakeTokens {
 struct Inner {
     minted: u64,
     live: Vec<(String, Grant)>,
-    dead: BTreeSet<String>,
+    /// The newest last.
+    dead: VecDeque<String>,
     challenges: BTreeMap<String, Timestamp>,
     unavailable: bool,
 }
@@ -33,6 +34,18 @@ impl Inner {
             });
         }
         Ok(())
+    }
+
+    /// Makes dead what `over` picks.
+    fn end(&mut self, over: impl Fn(&str, &Grant) -> bool) {
+        let (dead, live) = std::mem::take(&mut self.live)
+            .into_iter()
+            .partition(|(token, grant)| over(token, grant));
+        self.live = live;
+        self.dead.extend(dead.into_iter().map(|(token, _)| token));
+        while self.dead.len() > DEAD_KEPT {
+            self.dead.pop_front();
+        }
     }
 
     fn next(&mut self, what: &str) -> String {
@@ -104,7 +117,7 @@ impl Tokens for FakeTokens {
     fn lookup(&self, token: &str) -> Result<Lookup, TokenError> {
         let inner = self.inner.borrow();
         inner.ask()?;
-        if inner.dead.contains(token) {
+        if inner.dead.iter().any(|dead| dead == token) {
             return Ok(Lookup::Dead);
         }
         let live = inner.live.iter().find(|(held, _)| held == token);
@@ -114,22 +127,25 @@ impl Tokens for FakeTokens {
     fn kill(&mut self, token: &str) -> Result<(), TokenError> {
         let mut inner = self.inner.borrow_mut();
         inner.ask()?;
-        let before = inner.live.len();
-        inner.live.retain(|(held, _)| held != token);
-        if inner.live.len() != before {
-            inner.dead.insert(token.to_owned());
-        }
+        inner.end(|held, _| held == token);
         Ok(())
     }
 
-    fn sessions(&self) -> Result<Vec<(String, SessionGrant)>, TokenError> {
+    fn sessions(&self) -> Result<Vec<SessionGrant>, TokenError> {
         let inner = self.inner.borrow();
         inner.ask()?;
-        let sessions = inner.live.iter().filter_map(|(token, grant)| match grant {
-            Grant::Session(session) => Some((token.clone(), session.clone())),
+        let sessions = inner.live.iter().filter_map(|(_, grant)| match grant {
+            Grant::Session(session) => Some(session.clone()),
             Grant::Slayer => None,
         });
         Ok(sessions.collect())
+    }
+
+    fn end_session(&mut self, session: &SessionId) -> Result<(), TokenError> {
+        let mut inner = self.inner.borrow_mut();
+        inner.ask()?;
+        inner.end(|_, grant| matches!(grant, Grant::Session(held) if held.session == *session));
+        Ok(())
     }
 
     fn challenge(&mut self, until: Timestamp) -> Result<String, TokenError> {

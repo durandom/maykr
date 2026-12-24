@@ -6,10 +6,11 @@ mod scratch;
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
 
 use scratch::Scratch;
-use vega_api::{Grant, Lookup, Minted, SessionGrant, TokenError, Tokens};
-use vega_core::{SeatAddress, SummonId, Timestamp};
+use vega_api::{DEAD_KEPT, Grant, Lookup, Minted, SessionGrant, TokenError, Tokens};
+use vega_core::{SeatAddress, SessionId, SummonId, Timestamp};
 use vega_daemon::FileTokens;
 
 /// A store with the directory it lives in, which goes when the store does.
@@ -39,8 +40,12 @@ impl Tokens for Kept {
         self.tokens.kill(token)
     }
 
-    fn sessions(&self) -> Result<Vec<(String, SessionGrant)>, TokenError> {
+    fn sessions(&self) -> Result<Vec<SessionGrant>, TokenError> {
         self.tokens.sessions()
+    }
+
+    fn end_session(&mut self, session: &SessionId) -> Result<(), TokenError> {
+        self.tokens.end_session(session)
     }
 
     fn challenge(&mut self, until: Timestamp) -> Result<String, TokenError> {
@@ -183,4 +188,119 @@ fn a_token_is_long_and_made_of_plain_signs() {
             .chars()
             .all(|sign| sign.is_ascii_alphanumeric() || sign == '-')
     );
+}
+
+/// The bytes of every file below a directory.
+fn every_file(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+    let mut found = Vec::new();
+    for entry in fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            found.extend(every_file(&path));
+        } else {
+            let bytes = fs::read(&path).unwrap();
+            found.push((path, bytes));
+        }
+    }
+    found
+}
+
+#[test]
+fn no_file_of_the_store_holds_a_token_live_or_dead() {
+    let scratch = Scratch::new("tokens");
+    let path = scratch.path().join("state/tokens.json");
+    let mut tokens = FileTokens::new(&path);
+    // What the file would keep if a write were cut off beside it, too.
+    let mut issued = Vec::new();
+    let session = tokens.mint_session(&seat(), &summon()).unwrap();
+    let ended = tokens.mint_session(&seat(), &summon()).unwrap();
+    issued.extend([session.token, ended.token.clone()]);
+    issued.push(tokens.mint_slayer().unwrap());
+    let gone = tokens.mint_slayer().unwrap();
+    issued.push(gone.clone());
+    let mut held = every_file(scratch.path());
+    tokens.kill(&gone).unwrap();
+    tokens.end_session(&ended.session).unwrap();
+    held.extend(every_file(scratch.path()));
+
+    assert!(held.len() >= 2, "the files were looked at");
+    for (path, bytes) in held {
+        let text = String::from_utf8(bytes).unwrap().to_ascii_lowercase();
+        for token in &issued {
+            // Not whole, and not a half of it either.
+            for part in [&token[..32], &token[32..]] {
+                assert!(!text.contains(part), "{} holds a token", path.display());
+            }
+        }
+    }
+}
+
+#[test]
+fn what_the_file_holds_opens_nothing() {
+    let scratch = Scratch::new("tokens");
+    let path = scratch.path().join("tokens.json");
+    let mut tokens = FileTokens::new(&path);
+    let token = tokens.mint_slayer().unwrap();
+    tokens.mint_session(&seat(), &summon()).unwrap();
+    // Every text in the file, handed in as if it were a token.
+    let text = fs::read_to_string(&path).unwrap();
+    for part in text.split('"') {
+        assert_eq!(tokens.lookup(part), Ok(Lookup::Unknown), "{part:?}");
+    }
+    assert_eq!(tokens.lookup(&token), Ok(Lookup::Live(Grant::Slayer)));
+}
+
+#[test]
+fn every_token_has_a_salt_of_its_own() {
+    let scratch = Scratch::new("tokens");
+    let path = scratch.path().join("tokens.json");
+    let mut tokens = FileTokens::new(&path);
+    tokens.mint_slayer().unwrap();
+    tokens.mint_slayer().unwrap();
+    let held: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    let salts: Vec<&str> = held["live"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|one| one["mark"]["salt"].as_str().unwrap())
+        .collect();
+    assert_eq!(salts.len(), 2);
+    assert_ne!(salts[0], salts[1]);
+    assert!(salts[0].len() >= 32, "128 bits at least");
+}
+
+#[test]
+fn a_dead_token_is_forgotten_after_so_many_newer_ones_and_is_refused_all_the_same() {
+    let scratch = Scratch::new("tokens");
+    let path = scratch.path().join("tokens.json");
+    let mut tokens = FileTokens::new(&path).not_waiting_for_the_disk();
+    let mut issued = Vec::new();
+    for _ in 0..DEAD_KEPT + 3 {
+        let token = tokens.mint_slayer().unwrap();
+        tokens.kill(&token).unwrap();
+        issued.push(token);
+    }
+    let live = tokens.mint_slayer().unwrap();
+
+    let held: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(held["dead"].as_array().unwrap().len(), DEAD_KEPT);
+    // The oldest are forgotten, and not alive again.
+    for token in &issued[..3] {
+        assert_eq!(tokens.lookup(token), Ok(Lookup::Unknown));
+    }
+    assert_eq!(tokens.lookup(&issued[3]), Ok(Lookup::Dead));
+    assert_eq!(tokens.lookup(issued.last().unwrap()), Ok(Lookup::Dead));
+    assert_eq!(tokens.lookup(&live), Ok(Lookup::Live(Grant::Slayer)));
+}
+
+#[test]
+fn a_file_of_the_form_that_held_the_tokens_themselves_is_not_read() {
+    let scratch = Scratch::new("tokens");
+    let path = scratch.path().join("tokens.json");
+    fs::write(&path, r#"{"format":1,"live":[],"dead":[]}"#).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+    let error = FileTokens::new(&path).lookup("anything").unwrap_err();
+    assert!(error.to_string().contains("its form is 1"), "{error}");
 }

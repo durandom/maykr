@@ -357,7 +357,7 @@ fn every_write_of_a_session_carries_its_seat_and_its_session() {
     let session = w.sentinel_at_work(&w.one);
     let seat = sentinel(&w.one);
     let grants = w.tokens.sessions().unwrap();
-    let (_, grant) = grants.iter().find(|(_, g)| g.seat == seat).unwrap();
+    let grant = grants.iter().find(|g| g.seat == seat).unwrap();
     let before = w.last_change();
     // Every verb there is, whatever becomes of it. The report and the
     // logout come last: each ends the session.

@@ -47,6 +47,20 @@ fn a_store_that_is_taken_away_answers_nothing() {
     gone(tokens.mint_session(&seat(), &summon()).map(|_| ()));
     gone(tokens.kill(&minted.token));
     gone(tokens.sessions().map(|_| ()));
+    gone(tokens.end_session(&minted.session));
     tokens.make_available();
     assert!(matches!(tokens.lookup(&minted.token), Ok(Lookup::Live(_))));
+}
+
+#[test]
+fn it_forgets_a_dead_token_after_so_many_newer_ones() {
+    let mut tokens = FakeTokens::new();
+    let first = tokens.mint_slayer().unwrap();
+    tokens.kill(&first).unwrap();
+    for _ in 0..vega_api::DEAD_KEPT {
+        assert_eq!(tokens.lookup(&first), Ok(Lookup::Dead));
+        let next = tokens.mint_slayer().unwrap();
+        tokens.kill(&next).unwrap();
+    }
+    assert_eq!(tokens.lookup(&first), Ok(Lookup::Unknown));
 }

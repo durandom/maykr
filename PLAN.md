@@ -816,7 +816,7 @@ No human types into a session in any of them.
       yet: the rest behind the real stores is still the fake. A store keeps the tool it was
       opened with: after an upgrade of the work store's tool the daemon must open its stores
       anew. Step 11.
-      Open: dead tokens are kept for ever, to tell `dead_token` from `unknown_token`.
+      Closed in 10g: dead tokens were kept for ever, to tell `dead_token` from `unknown_token`.
       Decided: the daemon listens over TCP only on the one address its own file names
       (`<config>/daemon.toml`, `listen = "<address>:<port>"`); without the file, on the socket
       of its home alone. No variable of the environment and no default opens a port. The
@@ -2112,14 +2112,37 @@ No human types into a session in any of them.
       Open: a session's report is answered after its program was stopped, so the program
       never sees the answer of its own report.
       Open: nothing removes a worktree, a session directory or a daemon clone when a bead is
-      closed or a Project is dropped. Tokens lie in the clear in a file of mode 0600; dead
-      ones are kept for good. `tools.toml` and the managed tools are two sources for one path.
+      closed or a Project is dropped. `tools.toml` and the managed tools are two sources for
+      one path. (Tokens in the clear in their file, and dead ones kept for good: closed in 10g.)
       Open: the CLI gives up after 30 s while one store call may take 60 s: a request that
       waits behind a slow beat can fail at the client and still be done by the daemon.
       Open: an Arena on another host: worktrees, session files, trust and tools (see above).
       Open: the worktree tool was not rehearsed here (no binary given); the adapter's own
       tests are what covers it. The mint was not rehearsed (a local remote asks for no token).
       Manifest change needed: none.
+- [ ] 10g. **Backups, upgrades, tokens at rest, logins.** Five gaps closed before the first
+      install.
+      *Tokens at rest.* The token store (`FileTokens`, form 2) holds no token: of each it keeps
+      a mark, a random salt of its own and the HMAC-SHA256 of the token under it (`ring`, which
+      the forge token adapter brought in already). Marks are compared in constant time and
+      every mark is looked at. The facade `Tokens` (in `vega-api`, not in the core) gives no
+      token out again: `sessions` gives what the live ones are bound to, `end_session` ends one
+      by the name of its session. The newest 256 dead tokens are remembered (`DEAD_KEPT`); an
+      older one is `unknown_token` where it was `dead_token`, and refused either way.
+      Reused from vega 1.0: nothing. Its tokens lie in the clear in files of mode 0600; the one
+      constant-time comparison there (`plugins/browser/src/dev/share.rs`) guards a link of a
+      development server, with a hash without a salt.
+      Decided (please confirm): the bound for dead tokens is a number, not an age, because the
+      store reads no clock. A file of form 1 is refused, not taken over: nothing is installed.
+      Open: the challenges lie in the file as they are; one opens nothing without the Slayer's
+      signature, and it lives two minutes.
+      Mutations seen red: the token itself in the place of its hash, or as its own salt
+      (`no_file_of_the_store_holds_a_token_live_or_dead`, `what_the_file_holds_opens_nothing`);
+      one salt for all (`every_token_has_a_salt_of_its_own`); no purge, or the newest purged
+      (`a_dead_token_is_forgotten_after_so_many_newer_ones_and_is_refused_all_the_same`);
+      `end_session` ends every session
+      (`a_session_that_is_ended_by_its_name_has_a_dead_token_and_no_other_has`); a new session
+      leaves the older tokens of its seat alive (`tests/api/sessions.rs`).
 - [ ] 11. **First install.** Daemon on ganymede, triton as second Arena, the central work
       store, vega 2.0 as the first Project.
       Exit: scenarios 1 and 10 run live. From here the build tracks itself in beads.
