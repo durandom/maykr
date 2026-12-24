@@ -17,8 +17,8 @@ use maykr_daemon::programs::{self, PROGRAMS};
 use maykr_daemon::proof::ALLOWED_SIGNERS;
 use maykr_daemon::tools::{ArchiveTool, InstallerTool, LocalExec, PlacedTool, Site};
 use maykr_daemon::{
-    Backups, BeforeAnUpgrade, DAEMON_FILE, Daemon, DaemonConfig, DirShipping, FileTokens, Home,
-    Programs, SshProof, Watched, launch,
+    Backups, BeforeAnUpgrade, DAEMON_FILE, Daemon, DaemonConfig, DirShipping, FileSecrets,
+    FileTokens, Home, Programs, SECRETS, SshProof, Watched, launch,
 };
 use maykr_engine::{ManagedTool, Pace, Tools};
 use maykr_forge_token_github::{Allowlist, GithubAppTokens, HttpsTransport};
@@ -332,6 +332,13 @@ pub fn compose(home: &Home) -> Result<Composed, String> {
              for one needs"
         )),
     }
+    let secrets = FileSecrets::open(home).map_err(|error| error.to_string())?;
+    if secrets.declared().next().is_none() {
+        notes.push(format!(
+            "no secret is declared in {SECRETS}: `maykr secret run` gives no command a key"
+        ));
+    }
+    api = api.with_secrets(Box::new(secrets));
     let store_tool = maykr_bead_bd::TOOL_NAME
         .parse()
         .map_err(|_| "the work stores' tool has no name".to_owned())?;
