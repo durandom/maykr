@@ -47,3 +47,9 @@ mod fake_tool;
 pub mod tool_contract;
 
 pub use fake_tool::{FakeArenaExec, FakeBackup, FakeTool, FakeToolBench, StepLog, ran, ran_failed};
+
+// Where a copy of the work goes that must outlive the host.
+mod fake_shipping;
+pub mod shipping_contract;
+
+pub use fake_shipping::{FakeShipping, FakeShippingBench};

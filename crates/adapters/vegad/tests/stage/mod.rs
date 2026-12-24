@@ -457,7 +457,14 @@ impl Stage {
             Play::One => String::new(),
             Play::Ten => format!("listen = \"127.0.0.1:{port}\"\n"),
         };
-        let daemon = format!("{listen}rhythm = 1\nlog_calls = true\n");
+        // A directory that plays the mount of another host.
+        let mount = stage.path("backup-mount");
+        fs::create_dir_all(&mount).unwrap();
+        fs::write(mount.join(vega_daemon::TARGET_MARK), "").unwrap();
+        let daemon = format!(
+            "{listen}rhythm = 1\nlog_calls = true\n\n[backup]\nevery = 3600\nkeep = 3\nto = \"dir:{}\"\n",
+            mount.display()
+        );
         fs::write(stage.config.join("daemon.toml"), daemon).unwrap();
 
         let git = git_program();
@@ -512,6 +519,21 @@ impl Stage {
         assert_eq!(before, listing(&stage.root), "vegad check wrote something");
         stage.printed.push_str(&said);
         stage
+    }
+
+    /// What the running daemon has shipped of a Project, and what
+    /// `vegad check` says of its backups.
+    pub fn backup_of(&self, project: &str) -> (usize, String) {
+        let copies = fs::read_dir(self.path("backup-mount").join(project));
+        let copies = copies.into_iter().flatten().flatten();
+        let whole = copies.filter(|copy| !copy.file_name().to_string_lossy().starts_with('.'));
+        let check = run(&mut self.vegad(&["check"]));
+        let said = String::from_utf8_lossy(&check.stdout).into_owned();
+        let line = said
+            .lines()
+            .find(|line| line.contains(&format!("backup {project}")))
+            .unwrap_or_default();
+        (whole.count(), line.to_owned())
     }
 
     fn socket(&self) -> PathBuf {

@@ -1912,10 +1912,8 @@ No human types into a session in any of them.
       empty home.
       Open: the facade is used by nothing but the manager and its verbs. No composition root
       registers the three tools, so `vega tool list` on a real daemon shows none. Step 11.
-      Open: versions and backups pile up on disk; nothing prunes them. vega 1.0 kept three
-      generations or seven days.
-      Open: the copy of the work store to a second host, on a rhythm, is not built. The backup
-      before an upgrade lies in the daemon's state on the same host.
+      Open: versions pile up on disk; nothing prunes them. vega 1.0 kept three generations or
+      seven days. (Backups piled up too, and were copied to no second host: closed in 10g.)
       Open: the mux tool's script takes no version and has no checksum; what "stable" gives is
       what is installed, and the daemon learns the version afterwards. On a host with systemd
       the script also installs and restarts the server's service; what that does to the
@@ -2179,6 +2177,41 @@ No human types into a session in any of them.
       call may take 60 s (the build); silence counts as unreachable
       (`a_daemon_that_says_nothing_is_given_up_on`); the help names the command that was just
       sent (`a_daemon_that_does_not_answer_in_time_may_still_be_at_it_and_every_command_says_how_to_look`).
+      *Backups.* `vega_daemon::Backups` copies the work of every Project on a rhythm
+      (`[backup] every`, 6 h), one Project per job between two beats, and before the store tool
+      is changed all of them at once. A copy is written beside its place, restored into a
+      throwaway directory, compared bead by bead and change by change, and only then gets its
+      name, the time it was made: `<state>/backups/<project>/<time>`. The newest `keep` (28) stay,
+      here and at the target. Shipping is a new facade, `vega_core::Shipping`, with a contract,
+      a fake and one real adapter, `DirShipping`: a directory, which may be a mount. It runs on
+      a thread of its own, so a mount that hangs holds up nothing. A directory without the mark
+      `.vega2-backups` is not reached: an unmounted mount point looks like an empty directory,
+      and the backups would land on the disk they are to outlive. A copy that fails and a target
+      that is not reached come into the Slayer's Inbox once (`Api::tell`, on a tracker bead) and
+      are tried again on the rhythm; when it is well again the next failure is news. No failure
+      stops a beat. `vegad check` says per Project when the last good backup was made and when it
+      was shipped, and calls it wrong after two missed rounds. The rehearsal ships to a directory.
+      Restoring is `DirShipping::fetch` and `BdStore::restore`; no verb does it.
+      Reuse: vega 1.0 has no backup on a rhythm to take over; `docs/design/beads-central.md` there
+      asks for one with a restore that is proven and an alarm on its age, which is what this does.
+      From `generations.rs` comes the rule that what is in use or not known is never pruned: only
+      copies this daemon's record says it shipped are removed at the target.
+      Decided (please confirm): four copies a day, 28 kept, about a week. Before an upgrade of the
+      store tool a configured target must take the copy, or the tool is not changed
+      (`backup_failed`); without a target the copy on this host is enough.
+      Decided (please confirm): a copy holds the whole of the work in the clear, at the target too.
+      Files are 0600 and directories 0700; nothing is encrypted.
+      Open: no adapter over ssh. Open: a copy is made on the core's thread (requests wait for it;
+      a real store of size was not measured). Open: a record that is lost leaves the older copies
+      at the target for a person to remove. Open: `StoreBackups` as a `Backup` of its own (step
+      10b) is used by its tests alone now.
+      Mutations seen red (`vega-daemon/tests/backups.rs` unless named): a copy that does not
+      restore gets its name; a copy is written at its name (the crash test); nothing is pruned
+      here, or at the target; a failure is told every time; a failed copy is tried again at once;
+      a copy that did not arrive is not sent again; an upgrade goes on though the target did not
+      take the copy; any backup counts as proven; a directory without the mark is taken; a half
+      copy at the target has a name; the notice is not marked as told, the daemon never turns the
+      backups (`tests/daemon.rs`).
 - [ ] 11. **First install.** Daemon on ganymede, triton as second Arena, the central work
       store, vega 2.0 as the first Project.
       Exit: scenarios 1 and 10 run live. From here the build tracks itself in beads.
@@ -2196,7 +2229,10 @@ Needed by step 11 unless noted. All are the Slayer's to grant or do.
 - [x] A remote for this repository (needed from step 1 for CI).
 - [x] No database server and no account: the work store is embedded in the daemon's home
       (Slayer, 2026-12-23, after a test of the work store tool; orrery told).
-- [ ] A backup target on a second host for the work store.
+- [ ] A backup target on a second host for the work store. A person mounts a directory of that
+      host on the daemon's, makes the empty file `.vega2-backups` in it while it is mounted, and
+      names it in `daemon.toml`: `[backup] to = "dir:<path>"`. `vegad check` says whether it is
+      reached. Nothing was shipped to a second host yet.
 - [ ] ssh from the daemon's user on ganymede to the Arena user on triton (the mux tool reaches
       other hosts over ssh), and one tailnet port from triton to the daemon. Note: the mux tool
       starts a server for the Arena user on triton on first contact; that needs the Slayer's yes.

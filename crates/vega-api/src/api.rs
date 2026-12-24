@@ -546,6 +546,36 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
         Ok(self.projects.list()?)
     }
 
+    /// Puts a notice of the daemon's own into the Slayer's Inbox: on the
+    /// tracker bead of this Project, or, when it is about none or that one
+    /// does not take it, of the first Project that does. The same text is
+    /// not put there twice while it lies there.
+    pub fn tell(
+        &mut self,
+        about: Option<&ProjectKey>,
+        text: &str,
+        now: Timestamp,
+    ) -> Result<(), ApiError> {
+        let mut places: Vec<ProjectKey> = about.cloned().into_iter().collect();
+        places.extend(self.projects.list()?);
+        let mut why = "there is no project with an Inbox".to_owned();
+        for project in places {
+            let told = (|| {
+                let mut shop = open(&self.projects, &mut self.tokens, &project)?;
+                let Some(tracker) = tracker(shop.engine.store())? else {
+                    let message = format!("the project {project} has no tracker bead");
+                    return refuse(ErrorCode::NotFound, message);
+                };
+                Ok(shop.engine.notify(&tracker, InboxKind::Notice, text, now)?)
+            })();
+            match told {
+                Ok(()) => return Ok(()),
+                Err(error) => why = error.message,
+            }
+        }
+        refuse(ErrorCode::Unavailable, why)
+    }
+
     /// The Project a request is about, as `handle` would find it: the one
     /// of the caller's seat, or the one the Slayer names or need not name.
     /// `None`: the request is about no one Project, or nobody is calling.

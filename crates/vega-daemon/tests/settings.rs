@@ -40,6 +40,10 @@ fn the_daemon_beats_every_two_seconds_and_logs_no_call_unless_its_file_says_othe
     assert!(!config.log_calls);
     assert_eq!(config.namespace, None);
     assert_eq!(config.author, Author::default());
+    // Four copies a day, kept for a week, and nowhere to send them.
+    let plan = config.backup.plan;
+    assert_eq!((plan.every, plan.keep), (Duration::from_secs(21_600), 28));
+    assert_eq!(config.backup.to, None);
 
     let text = "rhythm = 7\nlog_calls = true\nnamespace = \"v2\"\n\n\
                 [author]\nname = \"the factory\"\nemail = \"factory@example.org\"\n";
@@ -51,6 +55,13 @@ fn the_daemon_beats_every_two_seconds_and_logs_no_call_unless_its_file_says_othe
     assert_eq!(config.author.name, "the factory");
     assert_eq!(config.author.email, "factory@example.org");
     assert_eq!(config.listen, None);
+
+    let text = "[backup]\nevery = 3600\nkeep = 5\nto = \"dir:/mnt/backups\"\n";
+    write(&home.config().join("daemon.toml"), text);
+    let backup = DaemonConfig::read(&home).unwrap().backup;
+    let plan = backup.plan;
+    assert_eq!((plan.every, plan.keep), (Duration::from_secs(3600), 5));
+    assert_eq!(backup.to.as_deref(), Some(Path::new("/mnt/backups")));
 }
 
 #[test]
@@ -63,6 +74,12 @@ fn a_daemon_file_with_a_rhythm_of_zero_an_empty_name_or_an_unknown_key_is_refuse
         "[author]\nname = \"\"\nemail = \"a@b\"\n",
         "[author]\nname = \"vega\"\n",
         "ryhthm = 2\n",
+        "[backup]\nevery = 0\n",
+        "[backup]\nkeep = 0\n",
+        "[backup]\nto = \"/mnt/backups\"\n",
+        "[backup]\nto = \"dir:backups\"\n",
+        "[backup]\nto = \"ssh:other:/backups\"\n",
+        "[backup]\noften = 1\n",
     ] {
         write(&home.config().join("daemon.toml"), text);
         let refused = DaemonConfig::read(&home);

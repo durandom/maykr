@@ -26,7 +26,7 @@ pub mod tools;
 // Where the daemon listens, as its own configuration names it.
 pub mod listen;
 
-pub use listen::{Author, DAEMON_FILE, DaemonConfig, ListenAddress, ListenError};
+pub use listen::{Author, BackupConfig, DAEMON_FILE, DaemonConfig, ListenAddress, ListenError};
 
 // What the daemon keeps on its own disk: the ledger of a Project, and the
 // files only it reads.
@@ -60,3 +60,12 @@ pub use no_store::NoStore;
 
 pub mod programs;
 pub use programs::{Programs, WorktreeProgram};
+
+// The copies of the work: made on a rhythm, kept, and shipped off the host.
+pub mod backups;
+mod ship_dir;
+mod utc;
+
+pub use backups::{Backups, BeforeAnUpgrade};
+pub use ship_dir::{DirShipping, MARK as TARGET_MARK};
+pub use utc::utc;

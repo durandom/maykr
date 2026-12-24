@@ -71,3 +71,8 @@ pub use tool::{
     Backup, BackupError, CheckCase, CheckReport, Installed, Tool, ToolError, ToolName, ToolVersion,
     Wanted,
 };
+
+// Where a copy of the work goes that must outlive the host.
+mod shipping;
+
+pub use shipping::{ShipError, Shipping, is_copy_name};

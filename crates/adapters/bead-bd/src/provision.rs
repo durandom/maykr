@@ -25,6 +25,7 @@ use vega_core::{
     Call, ChangeSeq, CheckReport, Fact, NewBead, ProjectKey, SeatAddress, Timestamp, ToolError,
     ToolVersion,
 };
+use vega_daemon::backups::Copies;
 use vega_daemon::tools::{Arch, ArchiveSource, Download, Os, Platform, Recipe, Site};
 
 use crate::{ACCEPTED_VERSIONS, BdStore, StoreError, Tool, is_store};
@@ -132,6 +133,7 @@ impl BdRelease {
             site,
             stores: stores.to_owned(),
             backups: backups.to_owned(),
+            unmanaged: None,
         }
     }
 
@@ -431,12 +433,19 @@ fn same_work(store: &BdStore, other: &BdStore) -> Step {
 /// A backup counts once it was restored into a throwaway directory and
 /// the store made there holds the same beads and the same journal as the
 /// store it was made of. Nothing may be written between the two steps.
+///
+/// The daemon uses it as `Copies`, one Project at a time, and has
+/// `vega_daemon::Backups` name, keep and ship what comes of it. As a
+/// `Backup` of its own it names its copies by number and keeps them all.
 #[derive(Debug)]
 pub struct StoreBackups {
     release: BdRelease,
     site: Site,
     stores: PathBuf,
     backups: PathBuf,
+    /// The tool the stores are opened with while no version is in use at
+    /// the site.
+    unmanaged: Option<Tool>,
 }
 
 fn not_made(reason: impl Into<String>) -> BackupError {
@@ -451,10 +460,21 @@ impl StoreBackups {
         self.backups.join(backup)
     }
 
+    /// The same, made with this tool while no version is in use at the
+    /// site: the one the daemon opens the stores with then.
+    #[must_use]
+    pub fn or_with(mut self, tool: Tool) -> Self {
+        self.unmanaged = Some(tool);
+        self
+    }
+
     fn tool(&self) -> Result<Tool, String> {
         match self.release.tool_in_use(&self.site) {
             Ok(Some(tool)) => Ok(tool),
-            Ok(None) => Err("no version of the tool is in use to make it with".to_owned()),
+            Ok(None) => self
+                .unmanaged
+                .clone()
+                .ok_or_else(|| "no version of the tool is in use to make it with".to_owned()),
             Err(error) => Err(error.to_string()),
         }
     }
@@ -491,6 +511,25 @@ impl StoreBackups {
             .flatten()
             .filter_map(|entry| entry.file_name().to_string_lossy().parse::<u32>().ok());
         format!("{:04}", numbers.max().unwrap_or(0) + 1)
+    }
+}
+
+impl Copies for StoreBackups {
+    fn projects(&self) -> Result<Vec<ProjectKey>, String> {
+        Self::projects(self)
+    }
+
+    fn copy(&mut self, project: &ProjectKey, to: &Path) -> Result<(), String> {
+        let tool = self.tool()?;
+        let store = BdStore::open(&tool, &self.store_dir(project)).map_err(said)?;
+        store.backup(to).map_err(said)?;
+        let scratch = self.release.throwaway("restore");
+        let restored = BdStore::restore(&tool, &scratch.join("beads"), project, to);
+        let done = restored
+            .map_err(said)
+            .and_then(|restored| same_work(&store, &restored));
+        let _ = std::fs::remove_dir_all(&scratch);
+        done
     }
 }
 

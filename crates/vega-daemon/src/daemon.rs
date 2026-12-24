@@ -12,11 +12,15 @@
 //! than the turn in hand, whichever Project that turn is for, and a
 //! Project that cannot be opened costs its own turn and no other's.
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 use std::time::Duration;
 
 use vega_api::{Answer, Api, Beaten, Credentials, Projects, Request, SlayerProof, Tokens, Verb};
 use vega_core::{ProjectKey, Timestamp};
+
+use crate::backups::{About, Backups};
 
 /// How long a Project waits for its next beat when nobody writes to it,
 /// unless the daemon's own file says otherwise.
@@ -31,7 +35,15 @@ pub struct Daemon<P, T, V> {
     beaten: BTreeMap<ProjectKey, Timestamp>,
     /// The Projects a request has written to since their last beat.
     stirred: BTreeSet<ProjectKey>,
+    /// The backups of the work, when they are kept.
+    backups: Option<Rc<RefCell<Backups>>>,
+    /// When the Slayer was last to be told of the backups and could not be.
+    not_told: Option<Timestamp>,
 }
+
+/// How long the daemon waits before it tries again to tell the Slayer
+/// something no Project took.
+const TELL_AGAIN: Duration = Duration::from_secs(60);
 
 /// What one turn did: the beat of one Project.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -52,7 +64,60 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Daemon<P, T, V> {
             rhythm,
             beaten: BTreeMap::new(),
             stirred: BTreeSet::new(),
+            backups: None,
+            not_told: None,
         }
+    }
+
+    /// The same daemon, keeping these backups. Whoever changes the tool
+    /// that holds the work has a hand on them too (`BeforeAnUpgrade`).
+    #[must_use]
+    pub fn with_backups(mut self, backups: Rc<RefCell<Backups>>) -> Self {
+        self.backups = Some(backups);
+        self
+    }
+
+    /// One job of the backups, if one is due (`Backups::turn`), and what
+    /// the Slayer has to hear of them into their Inbox. Gives a line for
+    /// the log, or `None` when nothing was done. Nothing that goes wrong
+    /// here stops the daemon or a beat.
+    pub fn keep(&mut self, now: Timestamp) -> Option<String> {
+        let backups = Rc::clone(self.backups.as_ref()?);
+        let mut backups = backups.borrow_mut();
+        // Projects that cannot be listed now are listed the next time.
+        let projects = self.api.projects().unwrap_or_default();
+        let done = backups.turn(now, &projects);
+        let waits = self.not_told.is_some_and(|at| {
+            let gone = now.unix_millis().checked_sub(at.unix_millis());
+            gone.is_some_and(|gone| u128::from(gone) < TELL_AGAIN.as_millis())
+        });
+        let untold = if waits { Vec::new() } else { backups.untold() };
+        let mut lines: Vec<String> = done.into_iter().collect();
+        for notice in untold {
+            let about = match &notice.about {
+                About::Project(project) => Some(project),
+                About::Target | About::News => None,
+            };
+            let told = self.api.tell(about, &notice.text, now);
+            match told.map_err(|error| error.message) {
+                Ok(()) => {
+                    self.not_told = None;
+                    lines.push(format!("the Slayer was told: {}", notice.text));
+                    // One that is not marked is told again, and the Inbox
+                    // does not take the same text twice.
+                    lines.extend(backups.told(&notice).err());
+                }
+                Err(reason) => {
+                    self.not_told = Some(now);
+                    lines.push(format!(
+                        "the Slayer cannot be told: {reason}: {}",
+                        notice.text
+                    ));
+                    break;
+                }
+            }
+        }
+        (!lines.is_empty()).then(|| lines.join("; "))
     }
 
     pub fn api(&self) -> &Api<P, T, V> {
@@ -74,6 +139,10 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Daemon<P, T, V> {
             verb if verb.writes() => self.api.project_about(request, credentials),
             _ => None,
         };
+        if let Some(backups) = &self.backups {
+            // An upgrade makes copies of its own: it gives them this time.
+            backups.borrow_mut().at(now);
+        }
         let answer = self.api.answer(request, credentials, now);
         self.stirred.extend(about);
         answer

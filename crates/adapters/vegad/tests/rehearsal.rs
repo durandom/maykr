@@ -107,6 +107,14 @@ fn scenario_1_from_an_idea_to_a_closed_mission_with_the_daemon_killed_on_the_way
         (slayer.ok(&["show", &mission])["state"] == "closed").then_some(())
     });
 
+    // The daemon backed the work up by itself, and shipped it.
+    let (copies, said) = stage.backup_of("widget");
+    assert!(copies >= 1, "no backup was shipped: {said}");
+    assert!(
+        said.contains("ok") && !said.contains("never"),
+        "vegad check says: {said}"
+    );
+
     // Every task landed, and landed once.
     let main = stage.main_line();
     for task in &tasks {

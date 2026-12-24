@@ -21,10 +21,12 @@ use vega_bead_bd::{
     ACCEPTED_VERSIONS, BdRelease, BdStore, SMOKE_CASES, StoreBackups, TOOL_NAME, archive_name,
 };
 use vega_core::{
-    ArenaName, Backup, Bead, BeadFilter, BeadStore, Tool as _, ToolError, ToolName, ToolVersion,
-    Wanted,
+    ArenaName, Backup, Bead, BeadFilter, BeadStore, ChangeSeq, Shipping, Tool as _, ToolError,
+    ToolName, ToolVersion, Wanted,
 };
+use vega_daemon::backups::{Backups, Inline, Plan};
 use vega_daemon::tools::{ArchiveTool, LocalExec, Recipe, Site};
+use vega_daemon::{DirShipping, TARGET_MARK};
 use vega_engine::{ManagedTool, Running, Sessions, Tools, Upgrade};
 
 use crate::support::{Scratch, program, project, skipped, task};
@@ -378,6 +380,64 @@ fn a_backup_is_refused_unless_it_restores_to_the_work_it_was_made_of() {
     for no_backup in ["0009", "", "../projects", "0001/vega"] {
         assert!(backups.verify(no_backup).is_err(), "{no_backup:?}");
     }
+}
+
+/// The whole way of a backup with a real store: made and proven on the
+/// daemon's rhythm, shipped to a directory, and the Project brought back
+/// from there after its store and every copy on this host are gone.
+#[test]
+fn a_store_that_is_lost_with_the_host_comes_back_from_the_target_as_it_was() {
+    if skipped().is_some() {
+        return;
+    }
+    let bench = Bench::new();
+    bench.with_real_in_use();
+    let mut store = bench.store(ACCEPTED_VERSIONS);
+    let slayer = vega_core::Actor::Slayer;
+    let one = task(&mut store, "Written before the backup");
+    let two = task(&mut store, "And a second one");
+    let t = crate::support::t;
+    store.add_label(&slayer, &two, "risky", t(1)).unwrap();
+    store.add_dependency(&slayer, &two, &one, t(2)).unwrap();
+    store.comment(&slayer, &one, None, "A word.", t(3)).unwrap();
+    store.close(&slayer, &one, t(4)).unwrap();
+    let beads = store.list(&BeadFilter::default()).unwrap();
+    let journal = store.changes_since(ChangeSeq(0)).unwrap();
+    assert!(beads.len() == 2 && journal.len() >= 6);
+    drop(store);
+
+    let mount = bench.scratch.path().join("mount");
+    fs::create_dir_all(&mount).unwrap();
+    fs::write(mount.join(TARGET_MARK), "").unwrap();
+    let release = bench.release(ACCEPTED_VERSIONS);
+    let kept = bench.state().join("backups");
+    let copies = bench.backups(&release);
+    let mut backups = Backups::new(&kept, Plan::default(), Box::new(copies))
+        .shipping(Box::new(Inline::new(Box::new(DirShipping::new(&mount)))));
+    let now = t(100);
+    while backups.turn(now, &[project()]).is_some() {}
+    assert_eq!(backups.untold(), []);
+    let shipped = backups.record().projects[&project()].shipped.clone();
+    let name = shipped.expect("it was shipped").name;
+
+    // The host is gone, with the store and what was kept beside it.
+    fs::remove_dir_all(bench.stores()).unwrap();
+    fs::remove_dir_all(&kept).unwrap();
+
+    let back = bench.scratch.path().join("back");
+    let target = DirShipping::new(&mount);
+    assert_eq!(
+        target.held(&project()).unwrap(),
+        std::slice::from_ref(&name)
+    );
+    target.fetch(&project(), &name, &back).unwrap();
+    let tool = release.tool_in_use(&bench.site).unwrap().unwrap();
+    let dir = bench.stores().join("vega/beads");
+    BdStore::restore(&tool, &dir, &project(), &back).unwrap();
+
+    let store = bench.store(ACCEPTED_VERSIONS);
+    assert_eq!(store.list(&BeadFilter::default()).unwrap(), beads);
+    assert_eq!(store.changes_since(ChangeSeq(0)).unwrap(), journal);
 }
 
 /// With `VEGA_TEST_BD_OLD` naming a real `bd` of an older version, one the
