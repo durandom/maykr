@@ -114,6 +114,8 @@ login.
   touches no file.
 - `maykr logout` in a taken terminal gives back the token of the seat. It neither uses nor
   removes the login of the device.
+- Only `maykr` asks which terminal it runs in. The HUD, started in a taken terminal, calls with
+  the Slayer's login as before: a person looks at it.
 - When the token cannot be kept, the CLI gives the seat back with that token, and says whether
   the daemon took it back.
 - `maykr seat take` prints the seat, the Arena, the terminal, the tracker, the text of the role
@@ -151,7 +153,9 @@ login.
 - The house text and the role file say that a report ends the Session. `seat take` prints four
   lines that say what differs. A guide for the role (port `guide`) could say it in one place.
 - Nothing removes the file of a terminal that was closed without `maykr seat leave`. Its token is
-  dead and its name is not used again, so the files only pile up.
+  dead, so the files only pile up. A server that starts again brings a terminal back under its
+  name: commands there are refused then, and the refusal names `maykr seat take` and
+  `maykr seat leave`.
 - An older `maykr` in a taken terminal does not know the file and calls as the Slayer.
 - `MAYKR_PROJECT` set to another Project in a taken terminal: every command of the seat is
   refused with `other_project`, as for every session.
