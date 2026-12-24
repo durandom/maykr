@@ -60,3 +60,9 @@ mod fake_shipping;
 pub mod shipping_contract;
 
 pub use fake_shipping::{FakeShipping, FakeShippingBench};
+
+// Terminals the daemon did not start: where the Slayer took a seat by hand.
+mod fake_terminals;
+pub mod terminals_contract;
+
+pub use fake_terminals::{FakeTerminals, FakeTerminalsBench};
