@@ -25,6 +25,7 @@ fn all(limit: Option<u32>) -> Verb {
         label: None,
         parent: None,
         assigned: None,
+        steering: false,
         limit,
     }
 }
@@ -133,6 +134,7 @@ fn list_filters_counts_and_cuts() {
         label: None,
         parent: Some(w.mission.clone()),
         assigned: None,
+        steering: false,
         limit: None,
     };
     let (total, beads) = list(&w, &slayer, tasks);
@@ -144,6 +146,7 @@ fn list_filters_counts_and_cuts() {
         label: None,
         parent: None,
         assigned: None,
+        steering: false,
         limit: None,
     };
     assert_eq!(list(&w, &slayer, none), (0, Vec::new()));
@@ -175,9 +178,12 @@ fn changes_gives_what_happened_after_a_number() {
     let Ok(Reply::Posted { mail }) = w.call(&slayer, comment) else {
         panic!("no comment");
     };
-    let limit = None;
-    let Ok(Reply::Changes { total, changes }) = w.call(&slayer, Verb::Changes { since, limit })
-    else {
+    let after = Verb::Changes {
+        since,
+        bead: None,
+        limit: None,
+    };
+    let Ok(Reply::Changes { total, changes, .. }) = w.call(&slayer, after) else {
         panic!("no changes");
     };
     assert_eq!(total, 1);
@@ -186,13 +192,100 @@ fn changes_gives_what_happened_after_a_number() {
     assert_eq!(changes[0].at, t(1));
     let all = Verb::Changes {
         since: ChangeSeq(0),
+        bead: None,
         limit: Some(2),
     };
-    let Ok(Reply::Changes { total, changes }) = w.call(&slayer, all) else {
+    let Ok(Reply::Changes { total, changes, .. }) = w.call(&slayer, all) else {
         panic!("no changes");
     };
     assert_eq!(total as usize, w.changes().len());
     assert_eq!(changes.len(), 2);
+}
+
+/// What a client that begins to follow asks first: where it stands now.
+#[test]
+fn changes_names_the_last_one_whatever_was_asked_for() {
+    let w = world();
+    let slayer = w.slayer();
+    let ask = |since, bead: Option<&BeadId>, limit| {
+        let bead = bead.cloned();
+        match w.call(&slayer, Verb::Changes { since, bead, limit }) {
+            Ok(Reply::Changes { last, changes, .. }) => (last, changes.len()),
+            other => panic!("no changes: {other:?}"),
+        }
+    };
+    let last = w.last_change();
+    assert_eq!(ask(ChangeSeq(0), None, Some(0)), (last, 0));
+    assert_eq!(ask(last, None, None), (last, 0));
+    assert_eq!(ask(ChangeSeq(0), Some(&w.tracker), Some(1)), (last, 1));
+    // A number that is still to come: the answer says there is less.
+    assert_eq!(ask(ChangeSeq(last.0 + 7), None, None), (last, 0));
+}
+
+#[test]
+fn changes_of_one_bead_are_its_history() {
+    let w = world();
+    let slayer = w.slayer();
+    let label = Verb::LabelAdd {
+        bead: w.one.clone(),
+        label: "parser".to_owned(),
+    };
+    w.call(&slayer, label).unwrap();
+    let of = |bead: &BeadId| Verb::Changes {
+        since: ChangeSeq(0),
+        bead: Some(bead.clone()),
+        limit: None,
+    };
+    let Ok(Reply::Changes { total, changes, .. }) = w.call(&slayer, of(&w.one)) else {
+        panic!("no changes");
+    };
+    let all = w.changes().into_iter();
+    let own: Vec<_> = all.filter(|change| change.bead == w.one).collect();
+    assert_eq!(changes, own);
+    assert_eq!(total as usize, own.len());
+    assert!(own.len() >= 2 && own.len() < w.changes().len());
+    // A bead nobody knows has no history: that is an error, not silence.
+    assert_eq!(
+        w.refused(&slayer, of(&parsed("nowhere-1"))),
+        ErrorCode::NotFound
+    );
+}
+
+#[test]
+fn list_says_what_steering_makes_of_every_bead_when_it_is_asked() {
+    let w = world();
+    let slayer = w.slayer();
+    let dep = Verb::DepAdd {
+        bead: w.two.clone(),
+        on: w.one.clone(),
+    };
+    w.call(&slayer, dep).unwrap();
+    w.steer(&slayer, Action::Hold, &w.one);
+    let (_, plain) = list(&w, &slayer, all(None));
+    assert!(plain.iter().all(|row| row.steering.is_none()));
+
+    let mut asked = all(None);
+    if let Verb::List { steering, .. } = &mut asked {
+        *steering = true;
+    }
+    let (_, beads) = list(&w, &slayer, asked);
+    assert_eq!(beads.len(), 4);
+    for row in &beads {
+        // Word for word what the bead alone is explained as.
+        let bead = row.id.clone();
+        let Ok(Reply::Steering(alone)) = w.call(&slayer, Verb::ExplainSteering { bead }) else {
+            panic!("no explanation");
+        };
+        assert_eq!(row.steering.as_ref(), Some(&*alone), "{}", row.id);
+    }
+    let of = |bead: &BeadId| {
+        let row = beads.iter().find(|row| row.id == *bead);
+        row.and_then(|row| row.steering.clone()).expect("a row")
+    };
+    assert!(of(&w.mission).would_run);
+    assert_eq!(of(&w.one).hold, Some(w.one.clone()));
+    assert_eq!(of(&w.two).blocked_by, std::slice::from_ref(&w.one));
+    assert!(!of(&w.tracker).go_in_effect);
 }
 
 #[test]

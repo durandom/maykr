@@ -239,7 +239,7 @@ impl Me {
         None
     }
 
-    fn coordinator(&self, rule: &str, bead: &str, brief: &Value) {
+    fn coordinator(&self, rule: &str, bead: &str) {
         if rule == "r3" {
             let tasks = self.vega(&["list", "--parent", bead]);
             for task in tasks["beads"].as_array().into_iter().flatten() {
@@ -253,28 +253,26 @@ impl Me {
             let seat = format!("sentinel@{}/{bead}", self.project);
             self.vega(&["assign", bead, &seat]);
         }
-        // A Sentinel that asks by post is answered by post.
-        for mail in brief["mail"].as_array().into_iter().flatten() {
+        // A Sentinel that asks by post is answered by post, and one that
+        // says its work is built is thanked: that wakes it once more, while
+        // its head waits to land. Asked of the inbox and not of the brief:
+        // mail that came after the brief is handled here, too, and what is
+        // handled is in no later brief.
+        let inbox = self.vega(&["inbox"]);
+        for mail in inbox["mail"].as_array().into_iter().flatten() {
             let from = mail["from"]["seat"].as_str().or(mail["from"].as_str());
             let from = from.unwrap_or_default();
-            // A Sentinel that says its work is built is thanked: that
-            // wakes it once more, while its head waits to land.
-            if !self.play_ten && from.starts_with("sentinel@") {
+            if from.starts_with("sentinel@") {
                 let about = mail["about"].as_str().unwrap_or(bead);
-                self.vega(&["post", from, "Thank you.", "--about", about]);
+                let answer = if self.play_ten {
+                    "Yes: build it as the bead says."
+                } else {
+                    "Thank you."
+                };
+                self.vega(&["post", from, answer, "--about", about]);
             }
-            if self.play_ten && from.starts_with("sentinel@") {
-                let about = mail["about"].as_str().unwrap_or(bead);
-                self.vega(&[
-                    "post",
-                    from,
-                    "Yes: build it as the bead says.",
-                    "--about",
-                    about,
-                ]);
-            }
+            self.vega(&["ack", &mail["id"].to_string()]);
         }
-        self.handle_mail();
         // After the mail: a landing closes the bead, and its Sentinel is
         // done then, whatever it was sent and has not read.
         if rule == "landing" {
@@ -379,7 +377,7 @@ impl Me {
         match self.role.as_str() {
             "pm" => self.planner(rule, bead),
             "uac" => {
-                self.coordinator(rule, bead, brief);
+                self.coordinator(rule, bead);
                 None
             }
             // Woken to do the bead, at its assignment or when what it

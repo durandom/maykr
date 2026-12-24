@@ -314,6 +314,7 @@ fn the_arguments_and_flags_of_a_command_become_the_fields_of_its_verb() {
                 label: None,
                 parent: None,
                 assigned: None,
+                steering: false,
                 limit: Some(100),
             },
         ),
@@ -341,7 +342,20 @@ fn the_arguments_and_flags_of_a_command_become_the_fields_of_its_verb() {
                 label: Some("parser".to_owned()),
                 parent: Some(parsed("vega-1")),
                 assigned: Some(parsed("sentinel@vega/vega-7")),
+                steering: false,
                 limit: Some(5),
+            },
+        ),
+        (
+            vec!["list", "--kind", "epic", "--fields", "steering"],
+            Verb::List {
+                kind: Some(BeadKind::Epic),
+                state: None,
+                label: None,
+                parent: None,
+                assigned: None,
+                steering: true,
+                limit: Some(100),
             },
         ),
         (vec!["ready"], Verb::Ready { limit: Some(100) }),
@@ -349,6 +363,7 @@ fn the_arguments_and_flags_of_a_command_become_the_fields_of_its_verb() {
             vec!["changes"],
             Verb::Changes {
                 since: ChangeSeq(0),
+                bead: None,
                 limit: Some(100),
             },
         ),
@@ -356,7 +371,16 @@ fn the_arguments_and_flags_of_a_command_become_the_fields_of_its_verb() {
             vec!["changes", "--since", "120", "--limit", "10"],
             Verb::Changes {
                 since: ChangeSeq(120),
+                bead: None,
                 limit: Some(10),
+            },
+        ),
+        (
+            vec!["changes", "--bead", "vega-7"],
+            Verb::Changes {
+                since: ChangeSeq(0),
+                bead: Some(parsed("vega-7")),
+                limit: Some(100),
             },
         ),
         (

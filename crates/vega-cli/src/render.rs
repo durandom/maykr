@@ -224,16 +224,19 @@ pub fn reply(reply: &Reply, ctx: &Ctx) -> String {
         }
         Reply::Bead(bead) => self::bead(&mut out, &mut hints, bead, ctx),
         Reply::Beads { total, beads } => self::beads(&mut out, &mut hints, *total, beads, ctx),
-        Reply::Changes { total, changes } => {
+        Reply::Changes { total, changes, .. } => {
+            let bead = ctx.parsed.opt("bead");
             if changes.is_empty() {
                 let since = ctx.parsed.opt("since").unwrap_or("0");
-                out.plain(0, "changes", format!("0 changes after {since}"));
+                let of = bead.map_or_else(String::new, |bead| format!(" of {bead}"));
+                out.plain(0, "changes", format!("0 changes{of} after {since}"));
             } else {
                 out.plain(0, "count", format!("{} of {total} total", changes.len()));
                 let rows: Vec<Vec<Cell>> = changes.iter().map(change_row).collect();
                 out.table(0, "changes", &["seq", "bead", "actor", "at", "what"], &rows);
                 if let Some(last) = changes.last().filter(|_| changes.len() < *total as usize) {
-                    let next = format!("changes --since {}", last.seq);
+                    let of = bead.map_or_else(String::new, |bead| format!(" --bead {bead}"));
+                    let next = format!("changes --since {}{of}", last.seq);
                     hints.push(ctx.run(&next, "for the next ones"));
                 }
                 hints.push(ctx.run("rule explain <seq>", "to see what the rules make of one"));
@@ -565,6 +568,19 @@ fn bead(out: &mut Toon, hints: &mut Vec<String>, bead: &BeadView, ctx: &Ctx) {
     }
 }
 
+/// What steering makes of a bead, in `STEERING_COLUMNS`.
+fn steering_cells(steering: Option<&SteeringView>) -> [Cell; 4] {
+    let Some(says) = steering else {
+        return [(); 4].map(|()| Cell::text("unknown"));
+    };
+    [
+        Cell::bare(says.would_run),
+        Cell::text(&says.go),
+        Cell::maybe(says.hold.as_ref()),
+        joined(&says.blocked_by),
+    ]
+}
+
 fn beads(out: &mut Toon, hints: &mut Vec<String>, total: u32, beads: &[BeadRow], ctx: &Ctx) {
     let ready = ctx.is(&["ready"]);
     if total == 0 {
@@ -576,9 +592,14 @@ fn beads(out: &mut Toon, hints: &mut Vec<String>, total: u32, beads: &[BeadRow],
         }
         return;
     }
-    let more = commands::fields(ctx.parsed).unwrap_or_default();
+    let more = commands::fields(ctx.parsed, commands::LIST_FIELDS).unwrap_or_default();
     let mut fields = vec!["id", "kind", "state", "title"];
-    fields.extend(&more);
+    for field in &more {
+        match *field {
+            commands::STEERING => fields.extend(commands::STEERING_COLUMNS),
+            one => fields.push(one),
+        }
+    }
     let rows: Vec<Vec<Cell>> = beads
         .iter()
         .map(|bead| {
@@ -589,6 +610,10 @@ fn beads(out: &mut Toon, hints: &mut Vec<String>, total: u32, beads: &[BeadRow],
                 Cell::text(&bead.title),
             ];
             for field in &more {
+                if *field == commands::STEERING {
+                    row.extend(steering_cells(bead.steering.as_ref()));
+                    continue;
+                }
                 row.push(match *field {
                     "parent" => Cell::maybe(bead.parent.as_ref()),
                     "labels" => joined(&bead.labels),

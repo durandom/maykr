@@ -371,6 +371,7 @@ mod between_two_hosts {
         };
         let changes = Verb::Changes {
             since: vega_core::ChangeSeq(0),
+            bead: None,
             limit: None,
         };
         let Response::Done(Reply::Changes { changes, .. }) =

@@ -249,8 +249,12 @@ pub enum Reply {
         beads: Vec<BeadRow>,
     },
     Changes {
-        /// How many changes there are after `since`, whatever the limit.
+        /// How many changes there are after `since`, whatever the limit:
+        /// of the bead asked about, when one was.
         total: u32,
+        /// The number of the last change of the Project, whatever was asked
+        /// for: where a client that has read everything now goes on.
+        last: ChangeSeq,
         changes: Vec<Change>,
     },
     Briefing(Box<BriefingView>),
@@ -488,6 +492,10 @@ pub struct BeadRow {
     pub assigned: Option<SeatAddress>,
     /// The seat that owns the bead.
     pub owner: Option<SeatAddress>,
+    /// What steering makes of the bead. Only where the list was asked for
+    /// with it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub steering: Option<SteeringView>,
 }
 
 impl From<&Bead> for BeadRow {
@@ -502,6 +510,7 @@ impl From<&Bead> for BeadRow {
             dependencies: bead.dependencies.iter().cloned().collect(),
             assigned: bead.assigned.clone(),
             owner: bead.owner.as_ref().map(|owner| owner.seat.clone()),
+            steering: None,
         }
     }
 }

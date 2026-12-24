@@ -737,6 +737,16 @@ impl Stage {
         }
     }
 
+    /// What a client program finds around it on the Slayer's device.
+    pub fn client_env(&self) -> vega_client::Env {
+        let slayer = self.slayer();
+        let home = slayer.home.display().to_string();
+        let login = vega_client::login::path(|name| (name == "HOME").then(|| home.clone()));
+        vega_client::Env::new("vega-hud")
+            .with("VEGA2_DAEMON", slayer.daemon)
+            .with_login_file(login.unwrap())
+    }
+
     /// The Slayer proves who they are, in the two steps of the CLI, with
     /// the key in the home of the test. The token stays in that home.
     pub fn login(&self) -> Slayer {

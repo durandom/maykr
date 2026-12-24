@@ -51,6 +51,16 @@ pub trait Transport {
     }
 }
 
+impl<T: Transport + ?Sized> Transport for Box<T> {
+    fn call(&mut self, envelope: &Envelope) -> Result<Response, TransportError> {
+        (**self).call(envelope)
+    }
+
+    fn ask(&mut self, envelope: &Envelope) -> Result<Answer, TransportError> {
+        (**self).ask(envelope)
+    }
+}
+
 /// The line a client sends. It holds no line break.
 pub fn request_line(envelope: &Envelope) -> String {
     // A value of these types always has a JSON form.

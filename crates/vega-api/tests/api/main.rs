@@ -340,11 +340,13 @@ fn every_verb(w: &World) -> Vec<Verb> {
             label: None,
             parent: None,
             assigned: None,
+            steering: false,
             limit: None,
         },
         Verb::Ready { limit: None },
         Verb::Changes {
             since: ChangeSeq(0),
+            bead: None,
             limit: None,
         },
         Verb::Briefing {},

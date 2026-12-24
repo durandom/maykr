@@ -17,6 +17,23 @@ pub const DEFAULT_LIMIT: u32 = 100;
 /// The fields a list can show beyond the ones it always shows.
 pub const MORE_FIELDS: &[&str] = &["parent", "labels", "dependencies", "assigned", "owner"];
 
+/// The fields `list` can show: what steering makes of each bead, too. It
+/// is asked for with the list, and it is four columns.
+pub const LIST_FIELDS: &[&str] = &[
+    "parent",
+    "labels",
+    "dependencies",
+    "assigned",
+    "owner",
+    STEERING,
+];
+
+/// The field that says what steering makes of a bead.
+pub const STEERING: &str = "steering";
+
+/// The columns `steering` stands for.
+pub const STEERING_COLUMNS: &[&str] = &["would_run", "go", "hold", "blocked_by"];
+
 const LIMIT: Flag = Flag::value("limit", "n", "The most to show (default 100)");
 const FIELDS: Flag = Flag::value(
     "fields",
@@ -33,15 +50,15 @@ fn limit(parsed: &Parsed) -> Result<Option<u32>, String> {
     Ok(Some(limit))
 }
 
-/// The fields asked for with `--fields`, checked.
-pub fn fields(parsed: &Parsed) -> Result<Vec<&'static str>, String> {
+/// The fields asked for with `--fields`, each one of `known`.
+pub fn fields(parsed: &Parsed, known: &[&'static str]) -> Result<Vec<&'static str>, String> {
     let Some(asked) = parsed.opt("fields") else {
         return Ok(Vec::new());
     };
     let mut fields = Vec::new();
     for name in asked.split(',').filter(|name| !name.is_empty()) {
-        let Some(known) = MORE_FIELDS.iter().find(|known| **known == name) else {
-            let known = MORE_FIELDS.join(", ");
+        let Some(known) = known.iter().find(|known| **known == name) else {
+            let known = known.join(", ");
             return Err(format!(
                 "unknown field {name:?} for --fields: one of {known}"
             ));
@@ -306,20 +323,25 @@ pub static COMMANDS: &[Command] = &[
             Flag::value("parent", "bead", "Only beads directly below this one"),
             Flag::value("assigned", "seat", "Only beads assigned to this seat"),
             LIMIT,
-            FIELDS,
+            Flag::value(
+                "fields",
+                "a,b",
+                "More columns: parent, labels, dependencies, assigned, owner, steering",
+            ),
         ],
         examples: &[
             "vega list --state open",
-            "vega list --parent vega-1 --fields owner,dependencies",
+            "vega list --parent vega-1 --fields owner,steering",
         ],
         build: |p| {
-            fields(p)?;
+            let fields = fields(p, LIST_FIELDS)?;
             Ok(Verb::List {
                 kind: p.typed_opt("kind")?,
                 state: p.typed_opt("state")?,
                 label: p.opt("label").map(str::to_owned),
                 parent: p.typed_opt("parent")?,
                 assigned: p.typed_opt("assigned")?,
+                steering: fields.contains(&STEERING),
                 limit: limit(p)?,
             })
         },
@@ -332,7 +354,7 @@ pub static COMMANDS: &[Command] = &[
         flags: &[LIMIT, FIELDS],
         examples: &["vega ready"],
         build: |p| {
-            fields(p)?;
+            fields(p, MORE_FIELDS)?;
             Ok(Verb::Ready { limit: limit(p)? })
         },
     },
@@ -343,9 +365,10 @@ pub static COMMANDS: &[Command] = &[
         args: &[],
         flags: &[
             Flag::value("since", "n", "Only changes after this number (default 0)"),
+            Flag::value("bead", "bead", "Only the changes of this bead: its history"),
             LIMIT,
         ],
-        examples: &["vega changes --since 120"],
+        examples: &["vega changes --since 120", "vega changes --bead vega-7"],
         build: |p| {
             let since = match p.opt("since") {
                 Some(text) => p.number(text, "--since")?,
@@ -353,6 +376,7 @@ pub static COMMANDS: &[Command] = &[
             };
             Ok(Verb::Changes {
                 since: ChangeSeq(since),
+                bead: p.typed_opt("bead")?,
                 limit: limit(p)?,
             })
         },

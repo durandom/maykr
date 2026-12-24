@@ -281,8 +281,8 @@ tasks. They are proposals until the Slayer steers them; then the UAC coordinates
   own token, never the Slayer's login, so an agent cannot steer by accident. This guards
   against sloppy agents, not hostile ones; a proof per action can be added behind the same
   facade later.
-- The beads browser writes only through the daemon and reads through it by default. If the
-  daemon is down it reads the work store directly, read-only, and says so.
+- The beads browser reads and writes only through the daemon. If the daemon is down it says so
+  and shows nothing: there is no way past the daemon (Slayer, 2026-12-24).
 - One daemon for the whole factory, on ganymede: only writer, only rule matcher, owner of
   the clock. Every CLI and HUD, including the beads browser, goes through its API.
 

@@ -1,0 +1,33 @@
+[package]
+name = "vega-hud"
+description = "The HUD: the Slayer's browser of the work in a terminal, a client of the daemon's API."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+name = "vega_hud"
+
+[[bin]]
+name = "vega-hud"
+path = "src/main.rs"
+
+[dependencies]
+# Draws the screen and, through crossterm, reads the keys. The feature
+# counts the lines of a wrapped text: how far it can be moved.
+ratatui = { version = "0.30.2", default-features = false, features = [
+    "crossterm",
+    "layout-cache",
+    "std",
+    "unstable-rendered-line-info",
+] }
+# The name of an answer nobody asked for.
+serde_json = "1"
+vega-api = { path = "../vega-api" }
+vega-client = { path = "../vega-client" }
+vega-core = { path = "../vega-core" }
+
+[dev-dependencies]
+vega-engine = { path = "../vega-engine" }
+vega-testkit = { path = "../vega-testkit" }

@@ -15,40 +15,19 @@ pub mod hints;
 pub mod render;
 pub mod toon;
 
-// The Slayer's login on this device.
-pub mod login;
-
-use std::collections::BTreeMap;
-
 use vega_api::{Envelope, Reply, Request, Response, Transport, TransportError, Verb};
 use vega_core::ProjectKey;
-use vega_daemon::{CONFIG_ENV, DAEMON_ENV, Endpoint, Home, STATE_ENV, SocketTransport};
+use vega_daemon::DAEMON_ENV;
+
+// Who is calling and the way to the daemon are the same for every client.
+pub use vega_client::{
+    Env, NoToken, PROJECT_ENV, TOKEN_ENV, TOKEN_FILE_ENV, VERSION, connect, login,
+};
 
 use args::{Command, GLOBAL, Invocation, Usage};
 use commands::COMMANDS;
 use render::Ctx;
 use toon::{Cell, Toon};
-
-/// What this build says it is. A release for another host is told apart by
-/// it, so `scripts/release.sh` gives every one a version of its own.
-pub const VERSION: &str = match option_env!("VEGA2_VERSION") {
-    Some(version) => version,
-    None => env!("CARGO_PKG_VERSION"),
-};
-
-/// The environment variable a session finds its token in: the daemon sets
-/// it at the start of the session. Where it is set, the CLI is run by a
-/// session. The Slayer's login is not kept here but in a file of the
-/// device (`login`).
-pub const TOKEN_ENV: &str = vega_core::env::TOKEN;
-
-/// The environment variable that names the file a session finds its token
-/// in: how the daemon hands it over. Where it is set, the CLI is run by a
-/// session, and the file is the only place its token is looked for.
-pub const TOKEN_FILE_ENV: &str = vega_core::env::TOKEN_FILE;
-
-/// The environment variable that names the Project meant.
-pub const PROJECT_ENV: &str = vega_core::env::PROJECT;
 
 pub const DESCRIPTION: &str =
     "The channel of every vega 2.0 session to the daemon, and the first HUD of the Slayer";
@@ -59,126 +38,6 @@ pub const OK: u8 = 0;
 pub const ERROR: u8 = 1;
 /// The command line was wrong. Nothing was asked of the daemon.
 pub const USAGE: u8 = 2;
-
-/// What the CLI reads of its surroundings.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Env {
-    /// The path of the executable, the home directory written as `~`.
-    pub bin: String,
-    vars: BTreeMap<String, String>,
-    /// Where the Slayer's login of this device is kept. `None`: nowhere.
-    login: Option<std::path::PathBuf>,
-    /// What this device calls itself in a login that names none.
-    device: Option<String>,
-}
-
-impl Env {
-    pub fn new(bin: impl Into<String>) -> Self {
-        Self {
-            bin: bin.into(),
-            vars: BTreeMap::new(),
-            login: None,
-            device: None,
-        }
-    }
-
-    /// The same environment, on a device of this name.
-    #[must_use]
-    pub fn on_device(mut self, name: impl Into<String>) -> Self {
-        self.device = Some(name.into());
-        self
-    }
-
-    /// The same environment, with the name this host gives itself. It is
-    /// asked for only when somebody logs in: it costs a process.
-    #[must_use]
-    pub fn on_this_host(self) -> Self {
-        let said = std::process::Command::new("uname").arg("-n").output();
-        let name = said.ok().filter(|said| said.status.success());
-        match name.and_then(|said| String::from_utf8(said.stdout).ok()) {
-            Some(name) if !name.trim().is_empty() => self.on_device(name.trim()),
-            _ => self,
-        }
-    }
-
-    /// The same environment, keeping the Slayer's login in this file.
-    #[must_use]
-    pub fn with_login_file(mut self, path: impl Into<std::path::PathBuf>) -> Self {
-        self.login = Some(path.into());
-        self
-    }
-
-    /// Whether a variable is set at all, be it to nothing.
-    pub fn is_set(&self, name: &str) -> bool {
-        self.vars.contains_key(name)
-    }
-
-    /// Whether the CLI is run by a session: the daemon gave it a token.
-    pub fn in_session(&self) -> bool {
-        self.is_set(TOKEN_ENV) || self.is_set(TOKEN_FILE_ENV)
-    }
-
-    /// The token of the session the CLI is run by. An error is a file that
-    /// cannot be used: then the session is nobody, and never the Slayer.
-    fn session_token(&self) -> Result<Option<String>, String> {
-        if !self.is_set(TOKEN_FILE_ENV) {
-            return Ok(self.var(TOKEN_ENV).map(str::to_owned));
-        }
-        let Some(file) = self.var(TOKEN_FILE_ENV) else {
-            return Ok(None);
-        };
-        match login::read(std::path::Path::new(file)) {
-            Ok(None) => Err(format!("{file} holds no token: this session is over")),
-            read => read,
-        }
-    }
-
-    pub fn with(mut self, name: &str, value: impl Into<String>) -> Self {
-        self.vars.insert(name.to_owned(), value.into());
-        self
-    }
-
-    /// The environment of this process: the variables the CLI knows, and
-    /// no others.
-    pub fn from_process() -> Self {
-        let names = [
-            TOKEN_ENV,
-            TOKEN_FILE_ENV,
-            PROJECT_ENV,
-            DAEMON_ENV,
-            CONFIG_ENV,
-            STATE_ENV,
-            "HOME",
-            "XDG_CONFIG_HOME",
-        ];
-        let vars = names.iter().filter_map(|name| {
-            let value = std::env::var(name).ok()?;
-            Some(((*name).to_owned(), value))
-        });
-        let vars: BTreeMap<String, String> = vars.collect();
-        let exe = std::env::current_exe().ok();
-        let mut bin = exe.map_or_else(|| "vega".to_owned(), |exe| exe.display().to_string());
-        if let Some(home) = vars.get("HOME").filter(|home| !home.is_empty())
-            && let Some(rest) = bin.strip_prefix(home.as_str())
-            && rest.starts_with('/')
-        {
-            bin = format!("~{rest}");
-        }
-        let login = login::path(|name| vars.get(name).cloned());
-        Self {
-            bin,
-            vars,
-            login,
-            device: None,
-        }
-    }
-
-    /// A variable that is set and not empty.
-    pub fn var(&self, name: &str) -> Option<&str> {
-        let value = self.vars.get(name)?;
-        (!value.is_empty()).then_some(value.as_str())
-    }
-}
 
 /// What one run of the CLI gave.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -346,7 +205,7 @@ fn answered(args: &[String], env: &Env, transport: &mut dyn Transport) -> Output
     if let Verb::Login { device, .. } = &mut verb
         && device.is_none()
     {
-        device.clone_from(&env.device);
+        *device = env.device().map(str::to_owned);
     }
     let named = globals.project.as_deref();
     let project = match named.or_else(|| env.var(PROJECT_ENV)) {
@@ -362,20 +221,17 @@ fn answered(args: &[String], env: &Env, transport: &mut dyn Transport) -> Output
     };
     // A session uses the token it was given, and only that one. Everybody
     // else is the Slayer, with the login of this device.
-    let kept = env.login.as_deref().filter(|_| !env.in_session());
+    let kept = env.login_file();
     let logout = matches!(verb, Verb::Logout {});
-    let token = match kept.map(login::read) {
-        None => match env.session_token() {
-            Ok(token) => token,
-            Err(reason) => {
-                let help = "A session whose token is gone has ended: stop working".to_owned();
-                return failure(json, "token_file", &reason, &[help], ERROR);
-            }
-        },
-        Some(Ok(token)) => token,
+    let token = match env.token() {
+        Ok(token) => token,
         // A logout removes a file that cannot be used, too.
-        Some(Err(_)) if logout => None,
-        Some(Err(reason)) => {
+        Err(NoToken::Login(_)) if logout => None,
+        Err(NoToken::Session(reason)) => {
+            let help = "A session whose token is gone has ended: stop working".to_owned();
+            return failure(json, "token_file", &reason, &[help], ERROR);
+        }
+        Err(NoToken::Login(reason)) => {
             let help = "Run `vega logout` to remove it, then log in again".to_owned();
             return failure(json, "login_file", &reason, &[help], ERROR);
         }
@@ -540,33 +396,3 @@ static HOME: Command = Command {
     examples: &["vega"],
     build: |_| Ok(Verb::Home {}),
 };
-
-/// A transport to nowhere: every call says why the daemon is not found.
-struct Nowhere {
-    reason: String,
-}
-
-impl Transport for Nowhere {
-    fn call(&mut self, _: &Envelope) -> Result<Response, TransportError> {
-        let reason = self.reason.clone();
-        Err(TransportError::Unreachable { reason })
-    }
-}
-
-/// The transport to the daemon the environment names: `VEGA2_DAEMON`, or
-/// the socket in the daemon's home on this host. Nothing is connected
-/// before the first call.
-pub fn connect(env: &Env) -> Box<dyn Transport> {
-    let endpoint = match env.var(DAEMON_ENV) {
-        Some(text) => text
-            .parse::<Endpoint>()
-            .map_err(|error| format!("{DAEMON_ENV}: {error}")),
-        None => Home::from_env(|name| env.var(name).map(str::to_owned))
-            .map(|home| Endpoint::Unix(home.socket()))
-            .map_err(|error| error.to_string()),
-    };
-    match endpoint {
-        Ok(endpoint) => Box::new(SocketTransport::new(endpoint)),
-        Err(reason) => Box::new(Nowhere { reason }),
-    }
-}
