@@ -281,8 +281,10 @@ fn everything_of_a_session_is_made_on_its_arena_and_removed_there() {
 #[test]
 fn every_session_is_given_a_browser_of_its_own_and_nothing_is_made_for_it() {
     let mut it = far();
-    let here: ArenaName = "ganymede".parse().unwrap();
-    for arena in [&here, &triton()] {
+    // The daemon's own host, and another one.
+    let arenas = arenas::load(&it.site.home).unwrap().unwrap();
+    assert_eq!(arenas.list().len(), 2);
+    for arena in arenas.list().iter().map(|arena| &arena.name) {
         let mut names = Vec::new();
         for seq in [1, 2] {
             let (id, spec) = summon(seq);
