@@ -33,7 +33,7 @@ impl Default for HttpsTransport {
 }
 
 /// Whether an address is one of this host alone, by its number.
-fn loopback(api: &str) -> bool {
+pub(crate) fn loopback(api: &str) -> bool {
     api.strip_prefix("http://127.0.0.1:")
         .is_some_and(|port| !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()))
 }
