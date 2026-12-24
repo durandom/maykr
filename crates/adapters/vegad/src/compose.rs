@@ -103,7 +103,12 @@ pub fn mint(home: &Home) -> Result<Option<GithubAppTokens<HttpsTransport>>, Stri
     };
     let allow = Allowlist::from_toml(&text)
         .map_err(|error| format!("{} is refused: {error}", path.display()))?;
-    Ok(Some(GithubAppTokens::new(allow, HttpsTransport::new())))
+    let transport = match allow.api() {
+        Some(stand_in) => HttpsTransport::to(stand_in)
+            .map_err(|error| format!("{} is refused: {error}", path.display()))?,
+        None => HttpsTransport::new(),
+    };
+    Ok(Some(GithubAppTokens::new(allow, transport)))
 }
 
 /// Where the copies of the work are kept on the daemon's own host.

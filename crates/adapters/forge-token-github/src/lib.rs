@@ -20,6 +20,10 @@
 //! key = "/etc/vega2/keys/owner-app.pem"
 //! ```
 //!
+//! For a rehearsal alone, `api = "http://127.0.0.1:<port>"` before the
+//! tables names a stand-in on the daemon's own host that is asked in the
+//! forge's place. No other address is taken: the JWT would go there.
+//!
 //! # Where the secrets are
 //!
 //! - The private key is a file on the daemon's host, named by its path in
@@ -112,12 +116,18 @@ pub enum ConfigError {
 
     #[error("project {project}: the key file is named by its whole path")]
     KeyNotAbsolute { project: ProjectKey },
+
+    #[error(
+        "api names a stand-in for a rehearsal, and only on this host: http://127.0.0.1:<port>. Leave it out to ask the forge"
+    )]
+    NotThisHost,
 }
 
 /// The file of the mint: one table a Project.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct File {
+    api: Option<String>,
     #[serde(default)]
     projects: BTreeMap<ProjectKey, Entry>,
 }
@@ -125,6 +135,8 @@ struct File {
 /// Which Project gets a token for which repository, and with which App.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Allowlist {
+    /// The stand-in of a rehearsal. `None`: the forge itself.
+    api: Option<String>,
     projects: BTreeMap<ProjectKey, Entry>,
 }
 
@@ -149,6 +161,10 @@ impl Allowlist {
             reason: error.message().to_owned(),
         })?;
         let mut list = Self::new();
+        if file.api.as_deref().is_some_and(|api| !https::loopback(api)) {
+            return Err(ConfigError::NotThisHost);
+        }
+        list.api = file.api;
         for (project, entry) in file.projects {
             list.allow(&project, entry)?;
         }
@@ -173,6 +189,12 @@ impl Allowlist {
         }
         self.projects.insert(project, entry);
         Ok(())
+    }
+
+    /// The stand-in on this host that is asked in the forge's place, in a
+    /// rehearsal.
+    pub fn api(&self) -> Option<&str> {
+        self.api.as_deref()
     }
 
     /// What the mint knows of a Project.
@@ -272,9 +294,11 @@ fn app_jwt(app: u64, pem: &Hidden, now: i64) -> Result<Hidden, &'static str> {
 }
 
 /// Whether a text can be a token of the forge: nothing in it could end a
-/// line or start another field where git reads it.
+/// line or start another field where git reads it. The forge writes two
+/// formats, `ghs_` with an opaque text and `ghs_<app id>_<JWT>` of about
+/// 520 characters, and asks that no more than its alphabet is relied on.
 pub fn valid_token(token: &str) -> bool {
-    let plain = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
+    let plain = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-');
     !token.is_empty() && token.len() <= 1024 && token.bytes().all(plain)
 }
 
@@ -452,6 +476,26 @@ mod tests {
         }
         assert!(valid_token(&"a".repeat(1024)));
         assert!(!valid_token(&"a".repeat(1025)));
+    }
+
+    #[test]
+    fn a_token_of_both_formats_the_forge_writes_is_one() {
+        // The forge's documentation (2026-05-26) names both: an opaque text
+        // without a dot, and `ghs_<app id>_<JWT>` of about 520 characters
+        // with two dots. The pattern it recommends is
+        // `ghs_[A-Za-z0-9\.\-_]{36,}`.
+        let opaque = format!("ghs_{}", "a1B2".repeat(9));
+        let jwt = format!(
+            "ghs_1234_{}.{}-_x.{}",
+            "e".repeat(36),
+            "p".repeat(100),
+            "s-_9".repeat(85)
+        );
+        assert_eq!(jwt.matches('.').count(), 2);
+        assert!(jwt.len() > 480, "{}", jwt.len());
+        for token in [opaque, jwt] {
+            assert!(valid_token(&token), "{}", token.len());
+        }
     }
 
     #[test]

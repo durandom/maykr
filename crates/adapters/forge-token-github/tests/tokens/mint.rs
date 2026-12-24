@@ -403,6 +403,27 @@ key = "/etc/vega2/keys/guild-app.pem"
 }
 
 #[test]
+fn a_rehearsal_names_a_port_of_this_host_and_nothing_else_is_asked_in_the_forges_place() {
+    assert_eq!(Allowlist::from_toml("").expect("an allowlist").api(), None);
+    let list = Allowlist::from_toml("api = \"http://127.0.0.1:4821\"\n");
+    let list = list.expect("an allowlist");
+    assert_eq!(list.api(), Some("http://127.0.0.1:4821"));
+    // The JWT of the App would go there.
+    for other in [
+        "https://forge.example",
+        "https://api.github.com",
+        "http://api.github.com",
+        "http://localhost:4821",
+        "http://127.0.0.1:4821/path",
+        "http://127.0.0.1:80@forge.example",
+        "",
+    ] {
+        let refused = Allowlist::from_toml(&format!("api = \"{other}\"\n"));
+        assert_eq!(refused, Err(ConfigError::NotThisHost), "{other}");
+    }
+}
+
+#[test]
 fn a_configuration_that_could_widen_a_token_is_no_allowlist() {
     let entry =
         |repo: &str, rest: &str| format!("[projects.vega]\nrepository = \"{repo}\"\n{rest}\n");

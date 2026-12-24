@@ -1159,7 +1159,10 @@ dependencies = [
 name = "vegad"
 version = "0.0.0"
 dependencies = [
+ "jsonwebtoken",
+ "rustls",
  "serde_json",
+ "time",
  "vega-api",
  "vega-bead-bd",
  "vega-core",

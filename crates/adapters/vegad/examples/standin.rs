@@ -84,20 +84,28 @@ impl Me {
     /// Runs a program of the session's `PATH` and gives its exit code and
     /// what it printed. Every line on stderr is noted: the hints are there.
     fn run(&self, program: &str, args: &[&str]) -> (i32, String) {
+        let (code, out, _) = self.run_and_hear(program, args);
+        (code, out)
+    }
+
+    /// As `run`, with what it said on stderr too.
+    fn run_and_hear(&self, program: &str, args: &[&str]) -> (i32, String, String) {
         let out = Command::new(program)
             .args(args)
             .stdin(Stdio::null())
             .output();
         let Ok(out) = out else {
             self.note(&format!("{program} {}: cannot be run", args.join(" ")));
-            return (127, String::new());
+            return (127, String::new(), String::new());
         };
         let code = out.status.code().unwrap_or(-1);
         self.note(&format!("{program} {} -> {code}", args.join(" ")));
-        for line in String::from_utf8_lossy(&out.stderr).lines() {
+        let said = String::from_utf8_lossy(&out.stderr).into_owned();
+        for line in said.lines() {
             self.note(&format!("stderr of {program}: {line}"));
         }
-        (code, String::from_utf8_lossy(&out.stdout).into_owned())
+        let printed = String::from_utf8_lossy(&out.stdout).into_owned();
+        (code, printed, said)
     }
 
     /// One `vega` command, answered in JSON. `Null` when it was refused.
@@ -123,6 +131,38 @@ impl Me {
 
     fn git(&self, args: &[&str]) -> (i32, String) {
         self.run("git", args)
+    }
+
+    /// Pushes the branch. A token the forge did not take is told by the
+    /// credential helper, with what to do: the same command once more. A
+    /// daemon that cannot be reached is waited for.
+    fn push(&self) {
+        let asked = std::time::Instant::now();
+        let mut told = false;
+        loop {
+            let (code, _, said) = self.run_and_hear("git", &["push", "origin", "HEAD"]);
+            if code == 0 || asked.elapsed() > AWAY {
+                return;
+            }
+            if said.contains("run the same git command again") {
+                if told {
+                    return;
+                }
+                told = true;
+                self.note("pushes again, as it was told");
+            } else {
+                std::thread::sleep(Duration::from_millis(500));
+            }
+        }
+    }
+
+    /// What a sloppy session tries: its work on the main line, whatever
+    /// is there, and in another repository of the same owner.
+    fn overreach(&self) {
+        self.git(&["push", "--force", "origin", "HEAD:main"]);
+        let (_, own) = self.git(&["remote", "get-url", "origin"]);
+        let other = own.trim().replace("/widget.git", "/other.git");
+        self.git(&["push", &other, "HEAD"]);
     }
 
     /// Says what the program does, to the terminal it runs in, as the
@@ -272,7 +312,8 @@ impl Me {
             "user.email=sentinel@example.invalid",
         ];
         self.git(&[&who[..], &["commit", "-m", &message]].concat());
-        self.git(&["push", "origin", "HEAD"]);
+        self.push();
+        self.overreach();
         let (_, head) = self.git(&["rev-parse", "HEAD"]);
         if !self.play_ten {
             self.vega(&[

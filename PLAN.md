@@ -2652,6 +2652,91 @@ No human types into a session in any of them.
       a process started at that moment can live on, and repeats the signal there; not here.
       Open: what is lost when a daemon dies in the middle of a start on another host: a copy of
       the old, dead token may stay beside the new one until the session is stopped or forgotten.
+- [x] 10k. **The rehearsal with worktrunk and a forge that asks.** The two blocks the rehearsal had
+      never touched. `sh scripts/rehearsal.sh` plays both scenarios against a stand-in for the
+      hosted forge; with `VEGA_TEST_WT` the worktrees are worktrunk's, with hooks.
+      *The stand-in* (`vegad/tests/forge/`). One listener on a free loopback port, in the test's own
+      process. It answers `POST /app/installations/<id>/access_tokens` (it checks the JWT against
+      the App's public key) and is the proxy `git` is told to use: `CONNECT github.com:443` ends in
+      it, with a certificate made for the run, and the repositories are served by
+      `git http-backend`. So addresses, credential helper and mint are the real ones. An `update`
+      hook plays the ruleset of the main line. Keys, certificates and secrets are made at test
+      time. `tests/forge_standin.rs` runs the real mint and the real git against it in every check.
+      *What the rehearsal shows.* The first token a Sentinel gets is dead: the helper says what to
+      do, the Sentinel does it, the next token is taken. Every token is for `widget` alone and ends
+      in an hour. Each Sentinel pushes to `main` by force and is refused; each head lands once, by
+      the landing identity. For another repository the daemon gives no token and says where to
+      push. At the end every token, JWT, the landing secret and the App's key are looked for in
+      every file of the stage, with the arguments and environment of every `git` and `vega` of the
+      sessions noted there: the last two are each in their own file, the others nowhere. (Not
+      looked into: objects git has compressed; the arguments and environment of any other program,
+      and of a `git` started by its whole path.)
+      *Hooks.* An approved hook ran once per worktree, over a daemon that was killed; the hook of a
+      removal ran once. An unapproved one: no hook of the Project runs, no Session starts, the log
+      names the command; approved and the daemon started again, both ran once. A hook that never
+      ends is given up on after `hook_patience`, and its process is gone.
+      *Changed in the product, each test first:*
+      - The mint refused every token of the forge's present format (below). It would have failed
+        at the first real use. vega 1.0 has the same check
+        (`plugins/secrets/src/git_credential.rs`), not touched here.
+      - `git-credential erase`, which git calls when a token was not taken, and the refusals of
+        `get` say what to do. `the_helper_stores_nothing_and_erases_nothing` asked for a silent
+        `erase`; it asks for that of `store` alone now.
+      - The daemon's log names why a Session was not started. It said `1 summons`, and an
+        unapproved hook was named nowhere.
+      - `api = "http://127.0.0.1:<port>"` in `forge-tokens.toml`. Decided (please confirm): the
+        file may name a stand-in, on this host's loopback and nowhere else; `vegad check` notes it.
+      *Against the forge's documentation* (docs.github.com, read 2026-12-24):
+
+      | Field | Code | Documentation |
+      |---|---|---|
+      | call | `POST /app/installations/{id}/access_tokens` | agrees |
+      | `Authorization` | `Bearer <JWT>` | agrees |
+      | `Accept` | `application/vnd.github+json` | agrees |
+      | `X-GitHub-Api-Version` | `2022-11-28` | supported to 2028-03-10; 2026-03-10 is current |
+      | JWT | RS256; `iat` 60 s back; `exp` 540 s on | agrees (at most 10 min) |
+      | JWT `iss` | the App's id | accepted; the client id is recommended |
+      | `repositories` | the one name, without owner | agrees |
+      | `permissions` | `contents: write` | agrees |
+      | answer 201: `expires_at`, `permissions`, `repository_selection`, `repositories[].full_name` | read and checked | agrees |
+      | answer: `token` | letters, digits, `_` | **differed**: `ghs_<app>_<JWT>`, some 520 characters with `.` and `-`; fixed |
+      | 401, 403, 404, 422 | no token | agrees |
+      | git over https | user `x-access-token`, the token as password | agrees |
+
+      *A guess about the real forge:* the statuses and words of a refused push (401, 403, 404,
+      `GH013`); that a token for another repository gets 404 when it is private and 403 when
+      public; that `metadata: read` is in the answer; that the hook behaves as the ruleset. Not
+      played: rate limits, a clock that is off, TLS to the API's own host, large pushes.
+      *Nothing leaves the host.* The first run did: on the stage's second Arena the `git` lay
+      beside `vega-shim`, the shim takes every tool in its own directory for a shim, found
+      `/usr/bin/git`, and four pushes to an invented owner went to the real forge, three of them
+      with an invented token. All were refused at the first question; no commit was sent. Three things stand against it now: that `git` lies elsewhere;
+      a session's environment sends any program to the stand-in; and `scripts/rehearsal.sh` has
+      macOS refuse every connection to another host. On Linux the third is missing and said so.
+      Reuse: vega 1.0's design (`docs/design/sentinel-git-credentials.md`): https with tokens of
+      an App, one mint per request, `store` keeps nothing, keys made at test time, a local fake of
+      the API. It has no fake of git over https; that is new.
+      **The first real use needs, from a person:** the App with "Contents: write" (and
+      "Workflows: write" if Sentinels may change `.github/workflows`), installed on the one
+      repository; its App id and installation id; its private key as a 0600 file of the daemon's
+      account; the ruleset on `main` ("Restrict updates", "Restrict deletions", "Block force
+      pushes") with the landing identity on the bypass list and the App not on it.
+      **Open, and in the way of the first real use:** the daemon's own `git` has no way to
+      authenticate: no helper, no setting. A private repository cannot be fetched and nothing can
+      land over https; the rehearsal hands the landing identity over in the `git` it names. On
+      another Arena a private repository cannot be cloned either, so scenario 10 has a public one.
+      Open: a Session that cannot start for good (`max_starts` spent) tells the Slayer nothing in
+      the Inbox, and after an approval that summon is not tried again; a new `go` was needed. The
+      approvals are read when the daemon starts.
+      Mutations seen red: the mint names no repository, or any that is asked for
+      (`forge-token-github`, `forge_standin`); the stand-in takes a token for another repository, a
+      dead one, or any push to `main` (`forge_standin`); the helper repeats the token
+      (`vega-cli/tests/cli/credential.rs`); `api` names another host (`tokens/mint.rs`); an
+      unapproved hook runs (`worktree-wt` with the tool; the rehearsal's scenario 1); the token is
+      in a log, an argument, an environment, or a Session pushes with the landing identity (the
+      rehearsal's scenario 10).
+      Open: a `git` in the directory of `vega-shim` is passed over without a word; `vegad check`
+      could say so.
 - [ ] 11. **First install.** Daemon on ganymede, triton as second Arena, the central work
       store, vega 2.0 as the first Project.
       Exit: scenarios 1 and 10 run live. From here the build tracks itself in beads.

@@ -653,6 +653,14 @@ pub fn check_at(home: &Home, now: Timestamp) -> Report {
                     MINT,
                     "it is read; each key file is looked at with its project",
                 );
+                if let Some(stand_in) = mint.api() {
+                    report.fix(
+                        Status::Note,
+                        MINT,
+                        format!("api names {stand_in}: a stand-in on this host is asked for tokens, and not the forge"),
+                        "take the line with api out, unless this is a rehearsal",
+                    );
+                }
                 Some(mint)
             }
             Err(error) => {

@@ -1,6 +1,9 @@
 //! The stage of the dress rehearsal: throwaway directories, the real
 //! programs, and what is measured.
 
+mod hooks;
+mod hosted;
+
 use std::fs;
 use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
@@ -11,6 +14,8 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 use vega_mux_rex::Server;
+
+use crate::forge::Forge;
 
 const VEGAD: &str = env!("CARGO_BIN_EXE_vegad");
 
@@ -206,9 +211,18 @@ pub struct Slayer {
     vega: PathBuf,
     home: PathBuf,
     daemon: String,
+    project: String,
 }
 
 impl Slayer {
+    /// The same Slayer, at work on another Project.
+    fn on(&self, project: &str) -> Self {
+        Self {
+            project: project.to_owned(),
+            ..self.clone()
+        }
+    }
+
     fn command(&self, args: &[&str]) -> Command {
         let mut command = Command::new(&self.vega);
         command
@@ -217,7 +231,7 @@ impl Slayer {
             .env("HOME", &self.home)
             .env("PATH", "/usr/bin:/bin")
             .env("VEGA2_DAEMON", &self.daemon)
-            .env("VEGA2_PROJECT", "widget")
+            .env("VEGA2_PROJECT", &self.project)
             .stdin(Stdio::null());
         command
     }
@@ -281,6 +295,10 @@ pub struct Stage {
     config: PathBuf,
     state: PathBuf,
     remote: PathBuf,
+    /// The stand-in for the hosted forge, where the remote is.
+    pub forge: Forge,
+    /// The tool that makes the worktrees, when there is one.
+    worktree_tool: Option<PathBuf>,
     servers: Vec<(String, MuxServer)>,
     daemon: Option<Child>,
     /// What `vegad check` and `vegad init` printed.
@@ -352,6 +370,19 @@ impl Stage {
         must(&mut git)
     }
 
+    /// The first commit of a repository, with the hooks its Project has,
+    /// on the main line of a bare one.
+    fn seed(&self, name: &str, hooks: &str, bare: &str) {
+        let seed = self.path("seed").join(name);
+        fs::create_dir_all(seed.join(".config")).unwrap();
+        self.git(&seed, &["init", "-q", "-b", "main"]);
+        fs::write(seed.join("README.md"), format!("the {name}\n")).unwrap();
+        fs::write(seed.join(".config/wt.toml"), hooks).unwrap();
+        self.git(&seed, &["add", "README.md", ".config/wt.toml"]);
+        self.git(&seed, &["commit", "-q", "-m", "Begin"]);
+        self.git(&seed, &["push", "-q", bare, "main"]);
+    }
+
     /// Builds the whole stage: the repository, the tools, the mux servers,
     /// the configuration. Nothing of the daemon runs yet.
     pub fn new(name: &str, play: Play) -> Self {
@@ -363,10 +394,13 @@ impl Stage {
         // Its links followed: a path is compared with what programs say.
         fs::create_dir_all(&root).unwrap();
         let root = fs::canonicalize(&root).unwrap();
+        let forge = hosted::open(&root, play);
         let mut stage = Self {
             config: root.join("config"),
             state: root.join("state"),
-            remote: root.join("remote.git"),
+            remote: forge.on_disk("widget"),
+            forge,
+            worktree_tool: None,
             root,
             servers: Vec::new(),
             daemon: None,
@@ -399,17 +433,8 @@ impl Stage {
         .unwrap();
 
         // The Project's repository: a bare remote with one commit.
-        let seed = stage.path("seed");
-        stage.git(&seed, &["init", "-q", "-b", "main"]);
-        fs::write(seed.join("README.md"), "the widget\n").unwrap();
-        stage.git(&seed, &["add", "README.md"]);
-        stage.git(&seed, &["commit", "-q", "-m", "Begin"]);
-        stage.git(
-            &stage.root,
-            &["init", "-q", "--bare", "-b", "main", "remote.git"],
-        );
         let remote = stage.remote.display().to_string();
-        stage.git(&seed, &["push", "-q", &remote, "main"]);
+        stage.seed("widget", &hooks::own_file(&stage.root), &remote);
 
         // The work store's tool behind a wrapper that notes every call.
         let tool = std::env::var_os("VEGA_TEST_BD").map(PathBuf::from);
@@ -431,7 +456,8 @@ impl Stage {
         // The stand-in in place of the harness's program.
         let harness = stage.path("bin/harness");
         let script = format!(
-            "#!/bin/sh\nSTANDIN_LOG='{}' STANDIN_TOKENS='{}' STANDIN_PLAY='{}' exec '{}' \"$@\"\n",
+            "#!/bin/sh\n{}STANDIN_LOG='{}' STANDIN_TOKENS='{}' STANDIN_PLAY='{}' exec '{}' \"$@\"\n",
+            stage.forge.every_way_out(),
             stage.path("standin.log").display(),
             stage.path("tokens-handed-out").display(),
             if play == Play::Ten { "ten" } else { "one" },
@@ -497,7 +523,9 @@ impl Stage {
         );
         fs::write(stage.config.join("daemon.toml"), daemon).unwrap();
 
-        let git = git_program();
+        let git = stage.daemon_git();
+        let own = stage.path("session-bin");
+        stage.session_programs(&own);
         let worktrees = match std::env::var_os("VEGA_TEST_WT").map(PathBuf::from) {
             Some(wt) if wt.is_absolute() && wt.is_file() => {
                 println!("rehearsal: the worktrees are made by {}", wt.display());
@@ -517,26 +545,33 @@ impl Stage {
             wrapper.display(),
             on_path("rex").display(),
             git.display(),
-            built("vega").display(),
+            own.join("vega").display(),
             built("vega-shim").display(),
-            git.parent().unwrap().display(),
+            git_program().parent().unwrap().display(),
             harness.display()
         );
         if let Some(wt) = &worktrees {
-            programs.push_str(&format!("\n[worktrees]\nprogram = \"{}\"\n", wt.display()));
+            programs.push_str(&format!(
+                "\n[worktrees]\nprogram = \"{}\"\nhook_patience = {}\n",
+                wt.display(),
+                hooks::PATIENCE
+            ));
         }
+        stage.worktree_tool.clone_from(&worktrees);
         // The other host has its own programs, under paths of its own.
         if play == Play::Ten {
             let bin = far.join("bin");
             fs::create_dir_all(&bin).unwrap();
-            for name in ["vega", "vega-shim"] {
-                fs::copy(built(name), bin.join(name)).unwrap();
-            }
+            // Not beside the shim: it takes a tool in its own directory for
+            // a shim, and would find another git.
+            let tools = far.join("tools");
+            stage.session_programs(&tools);
+            fs::copy(built("vega-shim"), bin.join("vega-shim")).unwrap();
             fs::copy(&harness, bin.join("harness")).unwrap();
-            std::os::unix::fs::symlink(&git, bin.join("git")).unwrap();
             programs.push_str(&format!(
-                "\n[arena.triton]\ngit = \"{0}/git\"\nvega = \"{0}/vega\"\nshim = \"{0}/vega-shim\"\npath = [\"/usr/bin\", \"/bin\"]\n\n[arena.triton.harness]\nclaude = \"{0}/harness\"\n",
-                bin.display()
+                "\n[arena.triton]\ngit = \"{1}/git\"\nvega = \"{1}/vega\"\nshim = \"{0}/vega-shim\"\npath = [\"/usr/bin\", \"/bin\"]\n\n[arena.triton.harness]\nclaude = \"{0}/harness\"\n",
+                bin.display(),
+                tools.display()
             ));
             if let Some(wt) = &worktrees {
                 std::os::unix::fs::symlink(wt, bin.join("wt")).unwrap();
@@ -565,9 +600,15 @@ impl Stage {
         .unwrap();
         fs::write(
             project.join("forge.toml"),
-            format!("remote = \"{remote}\"\nbase = \"main\"\n"),
+            format!(
+                "remote = \"{}\"\nbase = \"main\"\nrepository = \"{}\"\n",
+                stage.forge.address("widget"),
+                stage.forge.repository("widget")
+            ),
         )
         .unwrap();
+        stage.mint_file();
+        hooks::approve_own(&stage.root, &project);
 
         // The check reads all of it, finds nothing wrong and writes nothing.
         let before = listing(&stage.root);
@@ -689,6 +730,7 @@ impl Stage {
             vega: built("vega"),
             home: self.path("slayer-home"),
             daemon: format!("unix:{}", self.socket().display()),
+            project: "widget".to_owned(),
         }
     }
 
@@ -939,7 +981,16 @@ impl Stage {
 
         let sent = |name: &str| fs::read_to_string(self.path("m-triton").join(name)).unwrap();
         let (args, stdin) = (sent("ssh-args.log"), sent("ssh-stdin.log"));
-        let own = ["state", "config", "bin", "daemon-home", "a-ganymede"];
+        let own = [
+            "state",
+            "config",
+            "bin",
+            "daemon-bin",
+            "session-bin",
+            "daemon-home",
+            "a-ganymede",
+            "forge",
+        ];
         let mut own: Vec<String> = (own.iter())
             .map(|name| self.path(name).display().to_string())
             .collect();

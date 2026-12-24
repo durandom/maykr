@@ -194,6 +194,23 @@ fn the_check_writes_nothing_makes_nothing_and_shows_no_key() {
     assert!(!text.contains(MARK));
 }
 
+/// A mint that asks a stand-in in the forge's place must not go unseen.
+#[test]
+fn a_mint_that_asks_this_host_and_not_the_forge_is_said() {
+    let scratch = complete();
+    let said = |report: &Report| {
+        let mut notes = report.0.iter().filter(|f| f.status == Status::Note);
+        notes.any(|f| f.name == "forge-tokens.toml" && f.message.contains("not the forge"))
+    };
+    assert!(!said(&check(&scratch.home())));
+    let path = scratch.path("config/forge-tokens.toml");
+    let mint = fs::read_to_string(&path).unwrap();
+    fs::write(&path, format!("api = \"http://127.0.0.1:9\"\n{mint}")).unwrap();
+    let report = check(&scratch.home());
+    assert!(said(&report), "{report}");
+    assert_eq!(problems(&report), Vec::<String>::new(), "{report}");
+}
+
 /// What the check says after one thing was broken: the lines that say
 /// missing or wrong.
 fn after(scratch: &Scratch, breaks: impl FnOnce(&Scratch)) -> Vec<String> {

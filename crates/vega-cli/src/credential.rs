@@ -8,11 +8,13 @@
 //! It speaks the protocol of `gitcredentials`: the operation is the one
 //! argument, what is asked for comes on stdin as `key=value` lines, and
 //! the credential goes out on stdout. The secret is never an argument,
-//! never part of an address and never stored: `store` and `erase` do
-//! nothing. When no credential is to be had the helper says `quit=true`,
-//! so git asks no other helper and no person.
+//! never part of an address and never stored: `store` does nothing, and
+//! `erase`, which git calls when the forge did not take the token, only
+//! tells the session what to do. When no credential is to be had the helper
+//! says `quit=true`, so git asks no other helper and no person, and says
+//! what to do on stderr, which git passes on.
 
-use vega_api::{Envelope, Reply, Request, Response, Transport, Verb};
+use vega_api::{Envelope, ErrorCode, Reply, Request, Response, Transport, Verb};
 use vega_core::Repository;
 
 use crate::{ERROR, Env, OK, Output, USAGE};
@@ -25,12 +27,26 @@ pub const NOT_SHOWN: &str = "not shown";
 
 const USAGE_LINE: &str = "usage: vega git-credential <get|store|erase>";
 
+/// What a session does that gets no token, or one the forge does not take,
+/// for a reason it cannot mend.
+const TELL_THE_SLAYER: &str = "comment on your bead what was refused and end with \
+     `vega report waiting --slayer`";
+
 /// The helper gives nothing and tells git to stop asking.
 fn quit(why: &str) -> Output {
     Output {
         stdout: "quit=true\n".to_owned(),
         stderr: format!("vega {WORD}: {why}\n"),
         code: ERROR,
+    }
+}
+
+/// The helper has nothing to give and was not asked for anything.
+fn told(stderr: String) -> Output {
+    Output {
+        stdout: String::new(),
+        stderr,
+        code: OK,
     }
 }
 
@@ -72,12 +88,17 @@ pub fn run(operation: &[String], input: &str, env: &Env, transport: &mut dyn Tra
     match operation {
         "get" => {}
         // Nothing is kept: every push asks anew.
-        "store" | "erase" => {
-            return Output {
-                stdout: String::new(),
-                stderr: String::new(),
-                code: OK,
-            };
+        "store" => return told(String::new()),
+        "erase" => {
+            let whose = asked(input).map_or_else(
+                |_| "the remote".to_owned(),
+                |repository| repository.to_string(),
+            );
+            return told(format!(
+                "vega {WORD}: {whose} did not take the token it was given: the token has run \
+                 out, or the forge does not know it. None is kept: run the same git command \
+                 again and it gets a new one. If that one is refused too, {TELL_THE_SLAYER}\n"
+            ));
         }
         _ => {
             return Output {
@@ -116,7 +137,20 @@ pub fn run(operation: &[String], input: &str, env: &Env, transport: &mut dyn Tra
             }
         }
         Ok(Response::Done(_)) => quit("the daemon answered something else"),
-        Ok(Response::Refused(error)) => quit(&format!("{} ({})", error.message, error.code)),
+        Ok(Response::Refused(error)) => {
+            let next = match error.code {
+                ErrorCode::NoCredential => {
+                    ". A session writes to the repository of its project alone: push the \
+                     branch of your worktree to `origin`"
+                        .to_owned()
+                }
+                ErrorCode::Unavailable => {
+                    format!(". Try once more; if it stays so, {TELL_THE_SLAYER}")
+                }
+                _ => String::new(),
+            };
+            quit(&format!("{} ({}){next}", error.message, error.code))
+        }
         Err(error) => quit(&error.to_string()),
     }
 }
