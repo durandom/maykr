@@ -129,6 +129,15 @@ fn scenario_1_from_an_idea_to_a_closed_mission_with_the_daemon_killed_on_the_way
     let (model, wiring) = (&tasks[0], &tasks[2]);
     assert!(at(wiring) < at(model), "newest first: {main:#?}");
 
+    // A Sentinel that was thanked was woken again with its head still
+    // waiting to land, and reported a plain "done": the bead stayed open
+    // for the landing, which is what the count above shows.
+    let again = "woken again after the work was handed in";
+    assert!(
+        stage.standin().iter().any(|line| line.what == again),
+        "no Sentinel was woken by late mail before its landing"
+    );
+
     // The real code on the way: tokens and shims, the question of git's
     // shim before a commit and a push, hints, pointers.
     let log = stage.standin();

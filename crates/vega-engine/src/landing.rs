@@ -5,6 +5,8 @@
 //! crash: a gate run is known by its head and base, a landing by its bead
 //! and head, so neither is made twice.
 
+use std::collections::BTreeMap;
+
 use vega_core::{
     Actor, Bead, BeadError, BeadFilter, BeadId, BeadState, BeadStore, Change, ChangeKind,
     ChangeSeq, CommitId, Fact, FactIntent, Forge, ForgeError, Gate, GateRun, GateStatus,
@@ -84,9 +86,12 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
         };
         let land = Reaction::Land {
             bead: bead.clone(),
-            head: green.head,
+            head: green.head.clone(),
         };
         let mut state = self.ledger.load()?;
+        if state.replaced(bead, &green.head) {
+            return Err(EngineError::NoGreenVerdict { bead: bead.clone() });
+        }
         if !state.reactions.iter().any(|held| held.reaction == land) {
             let intent = ReactionIntent::new(green.seq, land.clone(), ASKED, now);
             state.reactions.push(intent);
@@ -285,8 +290,8 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
     /// and while one is saved no other begins.
     ///
     /// What came of it is put down as a fact in the same save that takes
-    /// the reaction from the ledger; a bead that landed is put down to be
-    /// closed with it.
+    /// the reaction from the ledger; a bead whose latest head landed is put
+    /// down to be closed with it.
     pub(crate) fn land_step(
         &mut self,
         state: &mut LedgerState,
@@ -324,6 +329,10 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
             // It was under way when the daemon died: the forge tells what
             // came of it, and lands nothing a second time.
             return self.land(state, at, (bead, head), &onto, now);
+        }
+        // A newer head was reported, and the daemon has not come to it yet.
+        if state.replaced(bead, head) {
+            return self.drop_reaction(state, at);
         }
         // The gate runs for it, or its verdict is not on the bead yet.
         let coming = state.facts.iter().any(|fact| fact.bead == *bead);
@@ -377,8 +386,13 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
             Err(ForgeError::Unavailable { .. }) => return Ok(Next::On),
         };
         state.reactions.remove(at);
-        if matches!(result, LandingResult::Landed { .. }) && !state.closing.contains(bead) {
-            state.closing.push(bead.clone());
+        // A newer head may have been reported while this landing was under
+        // way: then the bead waits for that one.
+        if matches!(result, LandingResult::Landed { .. }) && !state.replaced(bead, head) {
+            state.offered.remove(bead);
+            if !state.closing.contains(bead) {
+                state.closing.push(bead.clone());
+            }
         }
         state.facts.push(FactIntent {
             bead: bead.clone(),
@@ -414,6 +428,25 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
             }
         }
         Ok(())
+    }
+
+    /// Forgets the heads of beads that are closed or gone, whoever closed
+    /// them: nothing waits for their landing any more. Only a bead that is
+    /// not among the `owned` ones is asked about: a bead with an owner is
+    /// open.
+    pub(crate) fn forget_offers(
+        &mut self,
+        state: &mut LedgerState,
+        owned: &BTreeMap<BeadId, Timestamp>,
+    ) -> Result<(), LedgerError> {
+        let before = state.offered.len();
+        state
+            .offered
+            .retain(|bead, _| owned.contains_key(bead) || !matches!(self.way(bead), Way::Gone));
+        if state.offered.len() == before {
+            return Ok(());
+        }
+        self.ledger.save(state)
     }
 
     /// A bead closed: every bead that waited for it and now waits for no
@@ -454,7 +487,8 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
     /// beads of the summons its session received and the beads above them,
     /// where they are work with beads below and have no owner. In both
     /// cases every bead below must be closed, go must be in effect and no
-    /// hold: otherwise the bead stays open.
+    /// hold: otherwise the bead stays open. So does a bead that was
+    /// reported done with a head that has neither landed nor been given up.
     pub(crate) fn finished(
         &self,
         state: &LedgerState,
@@ -499,7 +533,8 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
         }
         let mut finished = Vec::new();
         for bead in candidates {
-            if bead.state == BeadState::Closed || !done_below(&bead.id) {
+            let waits = state.offered.contains_key(&bead.id);
+            if bead.state == BeadState::Closed || waits || !done_below(&bead.id) {
                 continue;
             }
             let steering = self.store.steering();

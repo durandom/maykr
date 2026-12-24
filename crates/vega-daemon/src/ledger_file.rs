@@ -121,6 +121,8 @@ struct File {
     hops: BTreeMap<BeadId, u32>,
     #[serde(default)]
     closing: Vec<BeadId>,
+    #[serde(default)]
+    offered: BTreeMap<BeadId, CommitId>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -240,6 +242,7 @@ impl File {
             mail_woken,
             hops,
             closing,
+            offered,
         } = state.clone();
         Self {
             format: FORMAT,
@@ -264,6 +267,7 @@ impl File {
             mail_woken,
             hops,
             closing,
+            offered,
         }
     }
 
@@ -296,6 +300,7 @@ impl File {
             mail_woken: self.mail_woken,
             hops: self.hops,
             closing: self.closing,
+            offered: self.offered,
         })
     }
 }

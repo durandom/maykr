@@ -2120,6 +2120,26 @@ No human types into a session in any of them.
       Open: the worktree tool was not rehearsed here (no binary given); the adapter's own
       tests are what covers it. The mint was not rehearsed (a local remote asks for no token).
       Manifest change needed: none.
+- [x] 10e. **Findings of the rehearsal.** What the rehearsal of step 10c showed to be wrong in
+      the engine and the API, each found again by a test first and then mended.
+      **1. A bead was closed before its work had landed.** The ledger now holds the head each
+      bead was last reported done with (`LedgerState::offered`), written in the save that takes
+      the report. As long as a bead is there, no report closes it: neither a plain `done` of its
+      owner nor one of the coordinating role. It leaves when that head landed, when the owner
+      reports `gave_up`, or when somebody closed the bead. A head reported over a close that
+      still waits takes the close back. An older head does not land once a newer one was
+      reported, and one that was already landing does not close the bead under the newer one.
+      A red verdict or a conflict ends nothing: a plain `done` after it leaves the bead open.
+      Reused from vega 1.0: the rule itself (`../vega/docs/design/orchestration.md`: a report
+      neither closes the bead nor lands; the close follows the landing). Not reused: there the
+      coordinating role closes by hand with a receipt; here the daemon does it from the ledger.
+      The stand-in no longer reports its head again: the coordinating role thanks a Sentinel
+      by post, which wakes it once more, and it reports a plain `done`. The rehearsal asserts
+      that this happened.
+      Decided (please confirm): giving up withdraws the head, not the evidence. A gate run in
+      hand goes on, and the coordinating role may still have a green head landed.
+      Open: the session that reports a plain `done` is not told that its bead stays open for a
+      head. When nobody goes on, the lease runs out and the rules say who is told.
 - [ ] 11. **First install.** Daemon on ganymede, triton as second Arena, the central work
       store, vega 2.0 as the first Project.
       Exit: scenarios 1 and 10 run live. From here the build tracks itself in beads.

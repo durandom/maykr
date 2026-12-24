@@ -195,6 +195,12 @@ impl Me {
         for mail in brief["mail"].as_array().into_iter().flatten() {
             let from = mail["from"]["seat"].as_str().or(mail["from"].as_str());
             let from = from.unwrap_or_default();
+            // A Sentinel that says its work is built is thanked: that
+            // wakes it once more, while its head waits to land.
+            if !self.play_ten && from.starts_with("sentinel@") {
+                let about = mail["about"].as_str().unwrap_or(bead);
+                self.vega(&["post", from, "Thank you.", "--about", about]);
+            }
             if self.play_ten && from.starts_with("sentinel@") {
                 let about = mail["about"].as_str().unwrap_or(bead);
                 self.vega(&[
@@ -206,6 +212,10 @@ impl Me {
                 ]);
             }
         }
+        self.handle_mail();
+    }
+
+    fn handle_mail(&self) {
         let inbox = self.vega(&["inbox"]);
         for mail in inbox["mail"].as_array().into_iter().flatten() {
             self.vega(&["ack", &mail["id"].to_string()]);
@@ -227,10 +237,7 @@ impl Me {
                     let answer = self.vega(&["brief", &summon]);
                     let mails = answer["mail"].as_array().map_or(0, Vec::len);
                     self.note(&format!("answered by post: {mails} mail"));
-                    let inbox = self.vega(&["inbox"]);
-                    for mail in inbox["mail"].as_array().into_iter().flatten() {
-                        self.vega(&["ack", &mail["id"].to_string()]);
-                    }
+                    self.handle_mail();
                 }
                 None => self.note("no answer came"),
             }
@@ -280,20 +287,17 @@ impl Me {
             }
             // Woken to do the bead, at its assignment or when what it
             // waited for was closed: built. Woken once more after the
-            // work was handed in: the head is reported again. A plain
-            // "done" would close the bead under the head that waits for
-            // its landing.
+            // work was handed in, by late mail: read, and a plain "done",
+            // as a model says it. The bead must stay open all the same
+            // until the head has landed.
             "sentinel" => {
                 let (_, ahead) = self.git(&["rev-list", "--count", "origin/main..HEAD"]);
                 if ahead.trim() == "0" {
                     return Some(self.builder(bead));
                 }
-                let (_, head) = self.git(&["rev-parse", "HEAD"]);
-                Some(vec![
-                    "done".to_owned(),
-                    "--head".to_owned(),
-                    head.trim().to_owned(),
-                ])
+                self.note("woken again after the work was handed in");
+                self.handle_mail();
+                None
             }
             _ => None,
         }

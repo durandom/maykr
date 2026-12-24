@@ -144,6 +144,7 @@ fn some_state() -> LedgerState {
     landing.base = Some(commit('a'));
     state.reactions.push(landing);
     state.closing.push(bead("vega-11"));
+    state.offered.insert(bead("vega-12"), commit('1'));
     state.expired.insert(bead("vega-1"), t(600));
     let seat: vega_core::SeatAddress = "uac@vega".parse().expect("a seat address");
     let handled = state.handled.entry(seat.clone()).or_default();

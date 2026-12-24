@@ -90,7 +90,9 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
     /// "Done" without a head has nothing to land. The daemon closes on it:
     /// the bead of the owner that reports, or, when the coordinating role
     /// reports, the unowned work its summons were about whose beads below
-    /// are all closed. See `finished`.
+    /// are all closed. See `finished`. A head the bead was reported done
+    /// with before still counts: it has landed or was given up before a
+    /// report without one closes the bead.
     ///
     /// A session the ledger knows no receipt of has nothing to report; that
     /// is also the answer to a report made twice.
@@ -116,6 +118,25 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
             };
             let update = BeadUpdate::new().set_metadata(WAITING_ON, waiting_on(on));
             self.store.update(&actor, bead, update, now)?;
+        }
+        // What the owner says about a head to land, in the same save as the
+        // report: from here on until it landed or was given up, no report
+        // closes the bead.
+        if let Some(bead) = seat
+            .bead
+            .as_ref()
+            .filter(|bead| home.as_ref() == Some(*bead))
+        {
+            match &report {
+                Report::Done { head: Some(head) } => {
+                    state.offered.insert(bead.clone(), head.clone());
+                    state.closing.retain(|closing| closing != bead);
+                }
+                Report::GaveUp { .. } => {
+                    state.offered.remove(bead);
+                }
+                Report::Done { head: None } | Report::Waiting { .. } => {}
+            }
         }
         // Done, and nothing to land: what the report finishes is closed.
         if report == (Report::Done { head: None }) {
@@ -413,6 +434,6 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
         if changed || state.expired.len() != before {
             self.ledger.save(state)?;
         }
-        Ok(())
+        self.forget_offers(state, &leases)
     }
 }

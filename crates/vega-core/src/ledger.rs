@@ -48,6 +48,10 @@ pub struct LedgerState {
     /// one that was reported done and has nothing to land. A bead is put
     /// here in the same save as what it follows from.
     pub closing: Vec<BeadId>,
+    /// The head each bead was last reported done with, while it has neither
+    /// landed nor been given up. The daemon does not close such a bead on a
+    /// report that names no head.
+    pub offered: BTreeMap<BeadId, CommitId>,
 }
 
 impl Default for LedgerState {
@@ -64,7 +68,16 @@ impl Default for LedgerState {
             mail_woken: BTreeMap::new(),
             hops: BTreeMap::new(),
             closing: Vec::new(),
+            offered: BTreeMap::new(),
         }
+    }
+}
+
+impl LedgerState {
+    /// Whether a bead was reported done with another head than this one
+    /// since: this one is not what is to land.
+    pub fn replaced(&self, bead: &BeadId, head: &CommitId) -> bool {
+        self.offered.get(bead).is_some_and(|latest| latest != head)
     }
 }
 

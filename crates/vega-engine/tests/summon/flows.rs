@@ -810,3 +810,68 @@ fn two_crashes_in_the_landing_flow_change_nothing_about_it() {
     }
     assert!(both >= 80, "only {both} runs died twice");
 }
+
+// Late mail between the report and the landing (found by the dress
+// rehearsal): the Sentinel is woken again and reports a plain "done", while
+// the head it reported before still waits to land.
+
+fn late_mail_flow() -> Vec<Step> {
+    const LATE: &str = "Thank you, that is all.";
+    let mut steps = landing_flow();
+    // Before the coordinating role is woken for the verdict and asks.
+    let rest = steps.split_off(3);
+    steps.push(step(
+        "late mail for the Sentinel arrives",
+        |w, engine, now| {
+            let to = sentinel(&w.one);
+            engine
+                .post(&agent(&uac()), &to, Some(&w.one), LATE, now)
+                .expect("post");
+            true
+        },
+    ));
+    steps.push(step("the Sentinel is woken again", |w, engine, now| {
+        !w.fetch(engine, &sentinel(&w.one), now).is_empty()
+    }));
+    steps.push(step(
+        "the Sentinel handles its mail, reports a plain done, and ends",
+        |w, engine, now| {
+            let seat = sentinel(&w.one);
+            ack_all(engine, &seat, now);
+            report_and_exit(w, engine, &seat, Report::Done { head: None }, now);
+            true
+        },
+    ));
+    steps.push(step("the bead is still open", |w, _, _| {
+        assert!(!w.is_closed(&w.one), "closed under a head that waits");
+        true
+    }));
+    steps.extend(rest);
+    steps
+}
+
+fn landed_in_spite_of_late_mail(ran: &Ran, what: &str) {
+    let w = &ran.w;
+    quiet_afterwards(ran, what);
+    assert_eq!(w.forge.landings().len(), 1, "{what}");
+    assert!(w.is_closed(&w.one), "{what}");
+    let state = w.ledger.state();
+    assert_eq!(state.closing, [], "{what}");
+    assert!(state.offered.is_empty(), "{what}");
+    assert!(state.intents.is_empty(), "{what}: {:?}", state.intents);
+}
+
+#[test]
+fn a_crash_after_any_side_effect_never_closes_a_bead_under_the_head_it_waits_for() {
+    for pace in PACES {
+        let ran = run(landing_world(), &late_mail_flow(), pace, &[]);
+        assert!(ran.effects >= 40, "{} side effects", ran.effects);
+        landed_in_spite_of_late_mail(&ran, "no crash");
+        for point in 1..=ran.effects {
+            let ran = run(landing_world(), &late_mail_flow(), pace, &[point]);
+            let what = format!("pace {pace}, crash after side effect {point}");
+            assert_eq!(ran.crashes, 1, "{what}");
+            landed_in_spite_of_late_mail(&ran, &what);
+        }
+    }
+}
