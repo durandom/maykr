@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use maykr_api::Trust;
-use maykr_daemon::arenas::{self, ARENAS, Arenas, MuxServer};
+use maykr_daemon::arenas::{self, ARENAS, Arenas, MuxServer, Reach};
 use maykr_daemon::programs::{self, APPROVALS, PROGRAMS, Programs};
 use maykr_daemon::{Author, DEFAULT_RHYTHM, DaemonConfig, FilesError, Home};
 use scratch::Scratch;
@@ -159,12 +159,14 @@ name = "triton"
 capabilities = ["build"]
 home = "/home/build"
 work = "/srv/work"
-mux = "ssh:build@triton"
+mux = "own"
+reach = "ssh:build@triton"
 daemon = "tcp:100.64.0.5:7411"
 
 [[arena]]
 name = "rhea"
-mux = "ssh:rhea"
+mux = "socket:/run/mux/rhea.sock"
+reach = "ssh:rhea"
 
 [[arena]]
 name = "proteus"
@@ -173,6 +175,10 @@ mux = "own"
 
 #[test]
 fn an_arena_says_where_its_user_its_work_its_mux_and_the_daemon_are() {
+    let ssh = |user: Option<&str>, host: &str| Reach::Ssh {
+        user: user.map(str::to_owned),
+        host: host.to_owned(),
+    };
     let arenas = Arenas::parse(TWO).unwrap();
     let ganymede = arenas.get(&"ganymede".parse().unwrap()).unwrap();
     assert_eq!(ganymede.home.as_deref(), Some(Path::new("/home/agent")));
@@ -183,19 +189,15 @@ fn an_arena_says_where_its_user_its_work_its_mux_and_the_daemon_are() {
     let socket = MuxServer::Socket(PathBuf::from("/run/mux/ganymede.sock"));
     assert_eq!(ganymede.mux, Some(socket));
     assert_eq!(ganymede.daemon, None);
+    // Which server of that host, and which host.
     let triton = arenas.get(&"triton".parse().unwrap()).unwrap();
-    let ssh = MuxServer::Ssh {
-        user: Some("build".to_owned()),
-        host: "triton".to_owned(),
-    };
-    assert_eq!(triton.mux, Some(ssh));
+    assert_eq!(triton.mux, Some(MuxServer::Own));
+    assert_eq!(triton.reach, Some(ssh(Some("build"), "triton")));
     assert_eq!(triton.daemon.as_deref(), Some("tcp:100.64.0.5:7411"));
     let rhea = arenas.get(&"rhea".parse().unwrap()).unwrap();
-    let ssh = MuxServer::Ssh {
-        user: None,
-        host: "rhea".to_owned(),
-    };
-    assert_eq!(rhea.mux, Some(ssh));
+    let socket = MuxServer::Socket(PathBuf::from("/run/mux/rhea.sock"));
+    assert_eq!(rhea.mux, Some(socket));
+    assert_eq!(rhea.reach, Some(ssh(None, "rhea")));
     assert_eq!((rhea.home.clone(), rhea.work.clone()), (None, None));
     let proteus = arenas.get(&"proteus".parse().unwrap()).unwrap();
     assert_eq!(proteus.mux, Some(MuxServer::Own));
@@ -208,9 +210,6 @@ fn an_arena_with_a_relative_path_or_a_place_that_is_none_is_refused() {
         "home = \"agent\"",
         "work = \"work\"",
         "mux = \"socket:relative.sock\"",
-        "mux = \"ssh:\"",
-        "mux = \"ssh:@triton\"",
-        "mux = \"ssh:build@\"",
         "mux = \"theirs\"",
         "mux = \"own:\"",
         "daemon = \"100.64.0.5:7411\"",
@@ -219,6 +218,10 @@ fn an_arena_with_a_relative_path_or_a_place_that_is_none_is_refused() {
         let text = format!("[[arena]]\nname = \"ganymede\"\n{line}\n");
         assert!(Arenas::parse(&text).is_err(), "{line}");
     }
+    // The mux says which server, and not on which host.
+    let old = "[[arena]]\nname = \"triton\"\nmux = \"ssh:build@triton\"\n";
+    let refused = Arenas::parse(old).unwrap_err();
+    assert!(refused.contains("reach"), "{refused}");
     let scratch = Scratch::new("settings");
     let home = home(&scratch);
     write(
@@ -344,11 +347,10 @@ fn the_programs_and_the_approvals_are_read_from_the_home_or_are_not_there() {
     ));
 }
 
-/// How a command is run in an Arena: what the file says, or as its mux is
-/// reached.
+/// How a command is run in an Arena, and its mux asked: what the file
+/// says. One that names a mux and no way is the daemon's own host.
 #[test]
-fn an_arena_says_how_a_command_is_run_there_and_its_mux_says_it_otherwise() {
-    use maykr_daemon::arenas::{Arenas, Reach};
+fn an_arena_says_how_it_is_reached_and_one_with_a_mux_alone_is_this_host() {
     let reached = |lines: &str| {
         let text = format!("[[arena]]\nname = \"triton\"\n{lines}");
         Arenas::parse(&text).map(|arenas| arenas.list()[0].reached())
@@ -358,19 +360,19 @@ fn an_arena_says_how_a_command_is_run_there_and_its_mux_says_it_otherwise() {
         host: "triton".to_owned(),
     };
     assert_eq!(reached(""), Ok(None));
-    assert_eq!(reached("mux = \"own\""), Ok(Some(Reach::Here)));
-    assert_eq!(reached("mux = \"ssh:agent@triton\""), Ok(Some(agent())));
-    let other = "mux = \"socket:/run/s\"\nreach = \"ssh:agent@triton\"";
-    assert_eq!(reached(other), Ok(Some(agent())));
+    assert_eq!(reached("reach = \"here\""), Ok(Some(Reach::Here)));
+    for mux in ["own", "socket:/run/s"] {
+        let mux = format!("mux = \"{mux}\"\n");
+        assert_eq!(reached(&mux), Ok(Some(Reach::Here)));
+        let there = format!("{mux}reach = \"ssh:agent@triton\"");
+        assert_eq!(reached(&there), Ok(Some(agent())));
+    }
     for wrong in ["", "ssh:", "ssh:@triton", "ssh:agent@", "there"] {
         assert!(
             reached(&format!("reach = \"{wrong}\"")).is_err(),
             "{wrong:?}"
         );
     }
-    // Files made here for a session that runs over there.
-    let split = reached("mux = \"ssh:triton\"\nreach = \"here\"").unwrap_err();
-    assert!(split.contains("would find nothing"), "{split}");
 }
 
 /// An Arena that is another host has nothing of the daemon's.
@@ -385,11 +387,16 @@ fn the_programs_of_another_host_are_never_guessed_from_this_one() {
     assert_eq!(programs.on(&triton, false), None);
     assert_eq!(programs.on(&triton, true).unwrap().git, Path::new("/g"));
 
-    let table = "[arena.triton]\ngit = \"/far/g\"\nmaykr = \"/far/v\"\nshim = \"/far/h\"\npath = []\n[arena.triton.harness]\nsome = \"/far/c\"\n";
+    let table = "[arena.triton]\nmux = \"/far/m\"\ngit = \"/far/g\"\nmaykr = \"/far/v\"\nshim = \"/far/h\"\npath = []\n[arena.triton.harness]\nsome = \"/far/c\"\n";
     let programs = Programs::parse(&format!("{own}{table}")).unwrap();
     let there = programs.on(&triton, false).unwrap();
     assert_eq!(there.git, Path::new("/far/g"));
-    assert_eq!((there.worktrees.is_none(), there.all().len()), (true, 4));
+    assert_eq!(there.mux.as_deref(), Some(Path::new("/far/m")));
+    assert_eq!((there.worktrees.is_none(), there.all().len()), (true, 5));
+    // Left out, it is not the daemon's own.
+    let without = Programs::parse(&format!("{own}{}", table.replace("mux = \"/far/m\"\n", "")));
+    let there = without.unwrap().on(&triton, false).unwrap();
+    assert_eq!((there.mux.clone(), there.all().len()), (None, 4));
     // Not the harness of the daemon's host, and not half a table.
     let refused = Programs::parse(&format!("{own}{}", table.replace("/far/g", "g")));
     assert!(refused.unwrap_err().contains("[arena.triton]"));
@@ -431,7 +438,7 @@ fn a_release_names_a_version_a_source_and_a_checksum_per_platform() {
 #[test]
 fn only_the_table_of_an_arena_may_leave_a_program_to_the_daemon() {
     let own = "store = \"/s\"\nmux = \"/m\"\ngit = \"/g\"\nmaykr = \"/v\"\nshim = \"/v-shim\"\npath = [\"/bin\"]\n";
-    let table = "[arena.triton]\ngit = \"/g\"\nmaykr = \"managed\"\nshim = \"managed\"\npath = [\"/bin\"]\nharness = { some = \"managed\" }\nworktrees = { program = \"managed\" }\n";
+    let table = "[arena.triton]\ngit = \"/g\"\nmaykr = \"managed\"\nshim = \"managed\"\nmux = \"/m\"\npath = [\"/bin\"]\nharness = { some = \"managed\" }\nworktrees = { program = \"managed\" }\n";
     let programs = Programs::parse(&format!("{own}{table}")).unwrap();
     let triton = "triton".parse().unwrap();
     let there = programs.on(&triton, false).unwrap();
@@ -449,11 +456,13 @@ fn only_the_table_of_an_arena_may_leave_a_program_to_the_daemon() {
     assert_eq!(settled.git, Path::new("/g"));
     assert!(there.settled(|_| None).is_err());
 
-    // The two programs of maykr come together, git is never placed, and the
-    // daemon's own programs are paths.
+    // The two programs of maykr come together, git and the mux's tool are
+    // never placed, and the daemon's own programs are paths.
     for (from, to) in [
         ("shim = \"managed\"", "shim = \"/v-shim\""),
         ("git = \"/g\"", "git = \"managed\""),
+        ("mux = \"/m\"", "mux = \"managed\""),
+        ("mux = \"/m\"", "mux = \"m\""),
     ] {
         let text = format!("{own}{}", table.replacen(from, to, 1));
         assert!(Programs::parse(&text).is_err(), "{to}");

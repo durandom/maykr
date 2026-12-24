@@ -9,7 +9,8 @@
 //!
 //! A program the configuration calls "managed" is placed; one it gives a
 //! path is a person's, and is checked where it is. git is always checked
-//! and never placed.
+//! and never placed. The mux's tool is not among them: `maykrd check` asks
+//! it for its version.
 
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -100,6 +101,14 @@ pub fn programs_on(arena: &Arena, programs: &Programs) -> Result<Option<ArenaPro
     let Some(there) = programs.on(&arena.name, here) else {
         return Ok(None);
     };
+    if here == there.mux.is_some() {
+        let why = if here {
+            "names a mux, and the arena is the daemon's own host: the mux at the top of the file is asked there"
+        } else {
+            "names no mux: the absolute path of the mux's tool on that host"
+        };
+        return Err(format!("[arena.{}] in {PROGRAMS} {why}", arena.name));
+    }
     let work = arena.work.as_ref().filter(|_| !here);
     let settled = there.settled(|which| {
         let (tool, file) = match which {

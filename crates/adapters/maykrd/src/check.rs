@@ -296,7 +296,7 @@ fn check_arenas(home: &Home, report: &mut Report) -> Option<Arenas> {
                 report,
                 Status::Missing,
                 "it names no mux".to_owned(),
-                "add mux = \"own\", \"socket:<path>\" or \"ssh:[<user>@]<host>\"",
+                "add mux = \"own\" or \"socket:<path>\": a server of its host",
             ),
             Some(place) => {
                 if let Err(error) = server(place) {

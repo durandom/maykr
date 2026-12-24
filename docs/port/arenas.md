@@ -88,3 +88,26 @@ Meant: the calls of this mux are commands on the Arena, so the daemon's count of
 that hangs twice (`away.rs`). It counts as a mux that did not answer: a call that fails after three
 seconds or more leaves the whole Arena alone for a minute. And it counts as a command that broke
 off: when the Arena is asked again, it is tidied. A test holds both.
+
+## 4. The words in the configuration
+
+Done: in `arenas.toml`, `mux` says which server of its host an Arena uses, `own` or
+`socket:<path>`, and `reach` says which host that is. In `tools.toml`, `[arena.<name>] mux` is the
+path of the mux's tool on that host. The daemon asks the mux of such an Arena by the way every
+command goes there, which is the one it keeps its count of absences on.
+
+Decided: the word `mux = "ssh:<host>"` is gone, and a file that has it is refused with what to
+write. No install has it. Kept, it would have said again what `reach` says. An Arena that names a
+mux and no way is the daemon's own host, as before.
+
+Decided: an Arena on another host must name the tool, always by a path. The daemon does not place
+it. Without the key no Project with a role there is opened: the daemon's log and `maykrd check`
+say which key is missing. The daemon starts all the same, for the other Projects.
+
+Decided: the table of an Arena on the daemon's own host must not name one. Its mux is asked with
+the `mux` at the top of the file, and a key that does nothing would mislead.
+
+Decided: `maykrd check` asks the tool there for its version, as it asks git and the harness.
+
+Open, as in PLAN step 10j: the daemon does not manage the mux's tool on another host, and
+`maykr tool list` does not name it there. A server that holds the sessions runs with it.

@@ -2,10 +2,11 @@
 //!
 //! It asks the Arena itself, by commands that only look: whether the user,
 //! the directories, the programs and the logins a session needs are there,
-//! and whether the forge can be read from there. Two programs are run
-//! there, git and the harness, to say their version. Nothing is written
-//! there and nothing is left running. A state file or a credential is asked whether it
-//! is there and what it is called, and nothing of it is shown.
+//! and whether the forge can be read from there. Three programs are run
+//! there, git, the harness and the mux's tool, to say their version.
+//! Nothing is written there and nothing is left running. A state file or a
+//! credential is asked whether it is there and what it is called, and
+//! nothing of it is shown.
 
 use std::path::Path;
 use std::rc::Rc;
@@ -20,6 +21,7 @@ use maykr_forge_git::Git;
 use maykr_forge_git::provision::GitRelease;
 use maykr_harness_claude::NAME as HARNESS;
 use maykr_harness_claude::provision::ClaudeRelease;
+use maykr_mux_rex::{RexRelease, TOOL_NAME as MUX};
 
 use crate::arena_tools::{MAYKR, programs_on};
 use crate::check::{Report, Status};
@@ -104,7 +106,7 @@ fn check_one(home: &Home, arena: &Arena, programs: &Programs, report: &mut Repor
             &name,
             format!("it is another host, and {PROGRAMS} does not name the programs there"),
             format!(
-                "add [arena.{}] with git, maykr, shim, path and harness, by their paths there or as {MANAGED:?}",
+                "add [arena.{}] with mux, git, maykr, shim, path and harness, by their paths there; for all but mux, git and path {MANAGED:?} will do",
                 arena.name
             ),
         );
@@ -113,7 +115,7 @@ fn check_one(home: &Home, arena: &Arena, programs: &Programs, report: &mut Repor
         Ok(Some(exec)) => exec,
         Ok(None) => return,
         Err(error) => {
-            report.fix(Status::Wrong, &name, error, "correct its reach, or its mux");
+            report.fix(Status::Wrong, &name, error, "correct its reach");
             return;
         }
     };
@@ -171,6 +173,7 @@ fn who_places(named: &ArenaPrograms) -> (Vec<&'static str>, Vec<&'static str>) {
     all.extend(harness.map(|program| (HARNESS, is_managed(program))));
     all.extend(worktrees.map(|program| (maykr_worktree_wt::TOOL_NAME, is_managed(program))));
     all.push((maykr_forge_git::provision::TOOL_NAME, false));
+    all.push((MUX, false));
     let (placed, checked): (Vec<_>, Vec<_>) = all.into_iter().partition(|(_, placed)| *placed);
     let names = |all: Vec<(&'static str, bool)>| all.into_iter().map(|(name, _)| name).collect();
     (names(placed), names(checked))
@@ -185,10 +188,12 @@ pub fn check_versions(
     name: &str,
     report: &mut Report,
 ) {
-    let harness = ClaudeRelease::new();
+    let (harness, mux) = (ClaudeRelease::new(), RexRelease::new());
     let git: (&str, &Path, &dyn Recipe) = ("git", &there.git, &GitRelease);
     let program = there.harness.get(HARNESS);
     let harness = program.map(|program| (HARNESS, program.as_path(), &harness as &dyn Recipe));
+    let program = there.mux.as_ref();
+    let mux = program.map(|program| (MUX, program.as_path(), &mux as &dyn Recipe));
     let files = |path: &Path| {
         let call = Call::sh(
             r#"test -f "$1" && test -x "$1""#,
@@ -196,7 +201,7 @@ pub fn check_versions(
         );
         exec.run(&arena.name, &call).is_ok_and(|ran| ran.ok())
     };
-    for (tool, program, recipe) in std::iter::once(git).chain(harness) {
+    for (tool, program, recipe) in std::iter::once(git).chain(harness).chain(mux) {
         if !files(program) {
             continue;
         }
