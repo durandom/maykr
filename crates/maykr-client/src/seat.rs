@@ -87,6 +87,29 @@ mod tests {
     }
 
     #[test]
+    fn a_seat_was_taken_where_something_is_at_its_place_or_nobody_can_say() {
+        let name = format!("maykr-client-seat-{}", std::process::id());
+        let dir = std::env::temp_dir().join(name);
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("seats")).expect("a directory");
+        let file = dir.join("seats/terminal:1");
+
+        // Nothing is there, or the directory of the seats is a file.
+        assert!(!is_taken(&file));
+        assert!(!is_taken(&dir.join("none/terminal:1")));
+        fs::write(dir.join("in-the-way"), "").expect("a file");
+        assert!(!is_taken(&dir.join("in-the-way/terminal:1")));
+        // Something is there, be it nothing a token can be read from.
+        fs::create_dir(&file).expect("a directory in its place");
+        assert!(is_taken(&file));
+        // The way there leads in a circle: it cannot be said. One was.
+        std::os::unix::fs::symlink("circle", dir.join("circle")).expect("a link");
+        assert!(is_taken(&dir.join("circle/terminal:1")));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn the_seats_are_kept_beside_the_login() {
         let config = |name: &str| (name == "XDG_CONFIG_HOME").then(|| "/home/me/.cfg".to_owned());
         let wanted = Path::new("/home/me/.cfg/maykr-cli/seats");

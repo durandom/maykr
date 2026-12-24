@@ -587,6 +587,23 @@ fn the_slayer_gives_a_seat_back_from_elsewhere_and_no_file_is_touched() {
 }
 
 #[test]
+fn a_leave_with_a_name_touches_no_file_in_that_terminal_either() {
+    let (w, _) = project();
+    let desk = Desk::of(&w);
+    let terminal = taken(&w, &desk);
+
+    // The seat of another: only the Slayer gives it back, and what is
+    // typed in this terminal is its seat's.
+    let out = w.run_in(&terminal, &["seat", "leave", "uac@other", "--json"]);
+
+    assert_eq!((out.code, code(&out).as_str()), (1, "not_slayer"));
+    // The refusal took nothing off the terminal: it is the seat's still.
+    assert!(kept(&desk).is_some());
+    assert_eq!(actor(&w, &terminal)["seat"], "uac@maykr");
+    assert_eq!(seated(&w.projects, "maykr"), ["uac@maykr"]);
+}
+
+#[test]
 fn a_file_of_a_seat_that_cannot_be_used_makes_nobody_the_slayer() {
     let (w, _) = project();
     let desk = Desk::of(&w);
