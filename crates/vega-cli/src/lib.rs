@@ -7,6 +7,7 @@
 //! to name an actor. All of it is the function `run`; the binary is a thin
 //! shell around it.
 
+pub mod again;
 pub mod args;
 pub mod commands;
 pub mod credential;
@@ -368,6 +369,7 @@ fn answered(args: &[String], env: &Env, transport: &mut dyn Transport) -> Output
     let head = head.finish();
 
     let answer = transport.call(&envelope);
+    let silent = matches!(answer, Err(TransportError::NoAnswer { .. }));
     // A logout takes the login off this device, whatever the daemon says.
     let forgotten = match kept {
         Some(path) if logout => login::remove(path),
@@ -396,6 +398,9 @@ fn answered(args: &[String], env: &Env, transport: &mut dyn Transport) -> Output
                         "Whether the request was carried out is not known. Check {DAEMON_ENV} and that the daemon runs, then look before you repeat a write"
                     ),
                 ),
+                TransportError::NoAnswer { .. } => {
+                    ("no_answer", ctx.no_answer(&envelope.request.verb))
+                }
                 TransportError::Garbled { .. } => (
                     "garbled",
                     format!("What answered is not the daemon of this version. Check {DAEMON_ENV}"),
@@ -403,9 +408,11 @@ fn answered(args: &[String], env: &Env, transport: &mut dyn Transport) -> Output
             };
             let mut help = vec![help];
             if let Some(gone) = gone {
-                help.push(format!(
-                    "{gone}; the daemon was not told, and the token lives on there"
-                ));
+                help.push(if silent {
+                    format!("{gone}; whether the token is dead is not known")
+                } else {
+                    format!("{gone}; the daemon was not told, and the token lives on there")
+                });
             }
             let mut out = failure(json, code, &error.to_string(), &help, ERROR);
             out.stdout.insert_str(0, &head);

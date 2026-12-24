@@ -1,6 +1,8 @@
 //! The wire: a request with its token as one line of JSON, the response as
 //! another, and the Transport facade that carries them.
 
+use std::time::Duration;
+
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -24,6 +26,11 @@ pub enum TransportError {
     /// Whether the request was carried out is not known.
     #[error("the daemon cannot be reached: {reason}")]
     Unreachable { reason: String },
+
+    /// The daemon took the request and did not answer in time. It may still
+    /// be doing it, or have it before it.
+    #[error("the daemon did not answer within {} s", .waited.as_secs())]
+    NoAnswer { waited: Duration },
 
     /// What came back is not a response.
     #[error("the answer of the daemon cannot be read: {reason}")]

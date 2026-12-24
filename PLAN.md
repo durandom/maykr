@@ -2114,8 +2114,7 @@ No human types into a session in any of them.
       Open: nothing removes a worktree, a session directory or a daemon clone when a bead is
       closed or a Project is dropped. `tools.toml` and the managed tools are two sources for
       one path. (Tokens in the clear in their file, and dead ones kept for good: closed in 10g.)
-      Open: the CLI gives up after 30 s while one store call may take 60 s: a request that
-      waits behind a slow beat can fail at the client and still be done by the daemon.
+      (The CLI gave up after 30 s while one store call may take 60 s: closed in 10g.)
       Open: an Arena on another host: worktrees, session files, trust and tools (see above).
       Open: the worktree tool was not rehearsed here (no binary given); the adapter's own
       tests are what covers it. The mint was not rehearsed (a local remote asks for no token).
@@ -2163,6 +2162,23 @@ No human types into a session in any of them.
       noted (`the_logins_say_which_device_since_when_and_last_used_and_show_no_secret`); the
       device forgets its login when the daemon did not answer
       (`a_logout_everywhere_the_daemon_did_not_hear_keeps_the_login_to_ask_again_with`).
+      *How long who waits.* The two bounds stand together in `vega-api/src/bounds.rs`, and the
+      build fails when they do not fit: one store call at most 45 s (it was 60; the slowest
+      measured took 4.2 s), a client 110 s: two store calls, its own and the one of the request
+      ahead, and 20 s besides. Silence after the connection was made is an error of its own
+      (`no_answer`, not `unreachable`): the message says that the daemon may still be doing
+      it, and names for every verb the command that shows what became of it, which only reads;
+      where the request itself only read, it says to ask again (`vega-cli/src/again.rs`). vega
+      1.0 has no such pair of bounds to reuse.
+      Decided (please confirm): 45 s and 110 s. A harness gives a command up after two minutes
+      by default; a client that waited longer would never be heard.
+      Open: a request that makes several slow store calls, or that waits behind a tool upgrade
+      or several other requests, can still outlast the client. That is what the message is for.
+      Mutations seen red: the client waits 30 s again
+      (`a_client_waits_for_a_slow_store_call_and_for_the_one_of_the_request_ahead`); a store
+      call may take 60 s (the build); silence counts as unreachable
+      (`a_daemon_that_says_nothing_is_given_up_on`); the help names the command that was just
+      sent (`a_daemon_that_does_not_answer_in_time_may_still_be_at_it_and_every_command_says_how_to_look`).
 - [ ] 11. **First install.** Daemon on ganymede, triton as second Arena, the central work
       store, vega 2.0 as the first Project.
       Exit: scenarios 1 and 10 run live. From here the build tracks itself in beads.

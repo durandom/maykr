@@ -18,7 +18,8 @@ pub const ACCEPTED_VERSIONS: &[&str] = &["1.4.2"];
 
 /// How long a call may take before it is killed. A call takes about half a
 /// second; calls of other processes on the same store queue behind one lock.
-const PATIENCE: Duration = Duration::from_secs(60);
+/// How long a client waits for the daemon is set against it.
+pub const PATIENCE: Duration = vega_api::STORE_CALL;
 
 /// The actor of the calls that write no bead: creating a store, its
 /// settings, its backup.
