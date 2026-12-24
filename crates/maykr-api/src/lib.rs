@@ -14,6 +14,7 @@ mod mint;
 mod projects;
 mod request;
 mod response;
+mod seating;
 pub mod wire;
 
 pub use answer::{Answer, Hint, MAX_HINTS};
@@ -33,6 +34,7 @@ pub use response::{
     ErrorCode, Home, InboxView, LoginView, LoneCommitView, MailView, OwnerView, PreviewView, Reply,
     Response, RuleView, RulesView, StaysOpen, SteeringView, WorktreeView,
 };
+pub use seating::Seating;
 pub use wire::{Envelope, InMemory, Transport, TransportError};
 
 // The tools the adapters drive.

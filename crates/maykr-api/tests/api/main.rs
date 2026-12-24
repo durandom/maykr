@@ -8,6 +8,7 @@ mod hints;
 mod identity;
 mod inbox;
 mod projects;
+mod seating;
 mod sessions;
 mod steering;
 mod tools;
