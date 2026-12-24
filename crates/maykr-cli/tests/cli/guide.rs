@@ -238,6 +238,23 @@ fn the_guide_to_onboard_leaves_the_go_to_the_slayer() {
 }
 
 #[test]
+fn the_guide_to_onboard_says_what_a_try_of_the_check_in_the_chat_does_not_show() {
+    let text = read("onboard");
+    for must in [
+        // What a check is given where the daemon runs it.
+        "in a clean tree, with its own PATH and no other variable of this shell",
+        // The line takes the variables away and no more. A check that passes
+        // by the PATH or by the files of the chat is red at the first gate.
+        "`env -i PATH=\"$PATH\" /bin/sh -c \"<command>\"`",
+        "it keeps your PATH and this tree",
+        "a file that is not committed",
+        "a program the daemon's PATH may not have",
+    ] {
+        assert!(text.contains(must), "{must:?} is not in {text}");
+    }
+}
+
+#[test]
 fn every_command_and_flag_a_guide_names_is_one_the_cli_has() {
     for guide in GUIDES {
         let shown = shown_in(guide.text);

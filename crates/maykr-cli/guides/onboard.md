@@ -10,7 +10,9 @@ rule holds from here on: you show a preview, and only the Slayer applies a go.
 2. Choose the check with the Slayer: the one command that must pass before work lands. Look at
    the files under `signs` and at what the repository's own CI runs, and propose one command.
    Never guess it. The daemon runs it by /bin/sh in a clean tree, with its own PATH and no
-   other variable of this shell. Try it that way, and say so when it needs more:
+   other variable of this shell. The line below only takes the variables away: it keeps your
+   PATH and this tree. Say so when the check needs a variable, a file that is not committed,
+   or a program the daemon's PATH may not have:
    `env -i PATH="$PATH" /bin/sh -c "<command>"`
 3. Run `maykr onboard --check "<command>"` and show the preview. On the Slayer's yes run the
    command line it gives, the one that ends with `--apply`. The daemon writes the
