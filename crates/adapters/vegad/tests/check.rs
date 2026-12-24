@@ -13,6 +13,7 @@ use vega_daemon::Home;
 use vega_daemon::backups::{Backups, Copies, Inline, Plan};
 use vega_daemon::{DirShipping, TARGET_MARK};
 use vegad::check::{Report, Status, check, check_at};
+use vegad::drift::drift;
 use vegad::init::init;
 
 static NEXT: AtomicU32 = AtomicU32::new(0);
@@ -597,4 +598,32 @@ fn a_daemon_that_starts_puts_the_stores_back_when_the_new_tool_was_not_taken_int
     // And it waits to be told to the Slayer.
     let record = fs::read_to_string(home.state().join("backups/record.json")).unwrap();
     assert!(record.contains("9.9.9"), "{record}");
+}
+
+#[test]
+fn drift_shows_what_the_users_files_hold_against_the_profile_and_writes_nothing() {
+    let scratch = complete();
+    let home = scratch.home();
+    // The harness was never set up for this user: said, not "no drift".
+    let found = drift(&home, None).unwrap();
+    assert!(!found.whole());
+    assert!(found.to_string().contains("not been set up"), "{found}");
+
+    scratch.write(
+        "arena/home/.claude/settings.json",
+        "{\"autoMemoryEnabled\": \"by hand\", \"apiKeyHelper\": \"MARK-1\", \"mine\": \"MARK-2\"}\n",
+    );
+    let before = listing(&scratch.0);
+    let found = drift(&home, Some(&"ganymede".parse().unwrap())).unwrap();
+    assert!(found.whole());
+    let text = found.to_string();
+    assert!(text.starts_with("drift["), "{text}");
+    assert!(text.contains(",mine,undeclared,"), "{text}");
+    assert!(!text.contains("MARK"), "{text}");
+    assert_eq!(listing(&scratch.0), before);
+
+    assert!(drift(&home, Some(&"triton".parse().unwrap())).is_err());
+    fs::remove_file(scratch.path("config/harness/claude.toml")).unwrap();
+    let none = drift(&home, None).unwrap_err();
+    assert!(none.contains("vegad init"), "{none}");
 }

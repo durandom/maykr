@@ -14,6 +14,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use serde_json::{Map, Value};
 use vega_core::harness_config::ConfigError;
+use vega_daemon::ArenaFiles;
 
 /// What the copy of a file is called that is kept before it is written.
 pub const BACKUP: &str = ".vega2-bak";
@@ -113,15 +114,45 @@ pub fn replace(file: &Path, text: &str, backup: bool) -> Result<(), ConfigError>
     })
 }
 
+/// Where the files of a host are read: on this one, or by commands on the
+/// Arena that is another.
+#[derive(Debug, Clone, Copy)]
+pub enum From<'a> {
+    Here,
+    There(&'a ArenaFiles),
+}
+
+impl From<'_> {
+    /// What a file holds. `None`: it is not there.
+    pub fn text(self, file: &Path) -> Result<Option<String>, ConfigError> {
+        let read = match self {
+            Self::Here => match fs::read_to_string(file) {
+                Ok(text) => Ok(Some(text)),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+                Err(error) => Err(error.to_string()),
+            },
+            Self::There(files) => files.read(file),
+        };
+        read.map_err(|error| unreadable(file, error))
+    }
+
+    pub fn object(self, file: &Path) -> Result<Option<Map<String, Value>>, ConfigError> {
+        let text = self.text(file)?;
+        text.map(|text| object_of(file, &text)).transpose()
+    }
+
+    pub fn is_dir(self, dir: &Path) -> Result<bool, ConfigError> {
+        match self {
+            Self::Here => Ok(dir.is_dir()),
+            Self::There(files) => files.is_dir(dir).map_err(|error| unreadable(dir, error)),
+        }
+    }
+}
+
 /// The JSON object a file holds. `None`: the file is not there. A file
 /// that holds anything else is not what the program writes.
 pub fn read_object(file: &Path) -> Result<Option<Map<String, Value>>, ConfigError> {
-    let text = match fs::read_to_string(file) {
-        Ok(text) => text,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(unreadable(file, error)),
-    };
-    object_of(file, &text).map(Some)
+    From::Here.object(file)
 }
 
 /// The JSON object in the text of a file.

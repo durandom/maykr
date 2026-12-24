@@ -56,6 +56,16 @@ fn layer(path: &Path) -> Result<Profile, FilesError> {
     })
 }
 
+/// The global layer of a harness: what is declared for every host. `None`:
+/// its file is not there.
+pub fn global(home: &Home, harness: &str) -> Result<Option<Profile>, FilesError> {
+    let path = global_file(home, harness);
+    if !path.exists() {
+        return Ok(None);
+    }
+    layer(&path).map(Some)
+}
+
 /// The three layers of the configuration of `harness` for the Sessions of
 /// one role of one Project.
 pub fn layers(

@@ -114,7 +114,7 @@ impl Report {
 }
 
 /// A text as one cell of a line: no comma and no line break ends it early.
-fn cell(text: &str) -> String {
+pub(crate) fn cell(text: &str) -> String {
     let plain = !text.contains([',', '"', '\n']) && !text.is_empty();
     if plain {
         return text.to_owned();
