@@ -79,7 +79,7 @@ that script.
 - "Only the Slayer steers" is not enforced for an agent without a seat. That is the trust model,
   open in 12e. This port does not close it.
 - With `--json` a reply has no next steps, so the pointer of the home view and the marks are
-  missing there. Only the preview of `maykr onboard` carries its next steps in JSON.
+  missing there. The preview of `maykr onboard` and the errors have theirs in JSON too.
 - The advice on a refusal (`reserved`, `stale`) names `maykr apply`, `maykr answer` and
   `maykr dismiss` without the mark.
 - A check that needs a variable, `HOME` for one, is red at the gate of a declared Project.
