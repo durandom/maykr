@@ -31,7 +31,7 @@ use vega_core::{
 };
 use vega_daemon::backups::{Backups, Copies, Inline, Plan};
 use vega_daemon::{Daemon, FileLedger, FileTokens, Turn};
-use vega_engine::{Config, DEFAULT_MAX_HOPS, RoleConfig, pointer};
+use vega_engine::{Config, DEFAULT_MAX_HOPS, Pumped, RoleConfig, Step, Ticked, pointer};
 use vega_testkit::{
     Crash, FakeForge, FakeGate, FakeMux, FakeProof, FakeShipping, FakeWorktrees, SharedBeadStore,
 };
@@ -536,6 +536,44 @@ fn a_quiet_beat_is_no_line_in_the_log() {
     stage.pass(RHYTHM);
     let turn = stage.turn().expect("a beat");
     assert_eq!(turn.line(), None);
+}
+
+/// A session that is not started says nothing itself: its program never
+/// ran. Why is in the log or nowhere.
+#[test]
+fn why_a_session_was_not_started_is_in_the_log() {
+    let summon: SummonId = parsed("7:r3:uac@vega");
+    let reason = "the arena ganymede: the Slayer has not approved 1 of the hook commands";
+    let not_started = Step::Unknown {
+        reason: reason.to_owned(),
+    };
+    let pumped = Pumped {
+        cursor: ChangeSeq(7),
+        summons: vec![(summon.clone(), not_started.clone())],
+        reactions: Vec::new(),
+        undeliverable: Vec::new(),
+        not_saved: None,
+    };
+    let ticked = Ticked {
+        summons: vec![(summon.clone(), not_started)],
+        stalled: Vec::new(),
+        crashed: Vec::new(),
+        expired: Vec::new(),
+        unreachable: Vec::new(),
+        not_saved: None,
+    };
+    let turn = Turn {
+        project: parsed("vega"),
+        beaten: Ok((pumped, ticked)),
+        tokens_killed: 0,
+    };
+
+    let line = turn.line().expect("a line for the log");
+
+    // Once, though the pump and the tick both tried, and on one line.
+    let said = format!("{summon}: {reason}");
+    assert_eq!(line.matches(&said).count(), 1, "{line}");
+    assert!(!line.contains('\n'), "{line}");
 }
 
 // The sessions of a small Mission, played against the daemon.

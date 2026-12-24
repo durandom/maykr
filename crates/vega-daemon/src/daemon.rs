@@ -19,6 +19,7 @@ use std::time::Duration;
 
 use vega_api::{Answer, Api, Beaten, Credentials, Projects, Request, SlayerProof, Tokens, Verb};
 use vega_core::{ProjectKey, Timestamp};
+use vega_engine::Step;
 
 use crate::backups::{About, Backups};
 
@@ -203,7 +204,8 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Daemon<P, T, V> {
 impl Turn {
     /// What of the turn is worth a line in the daemon's log: a Project
     /// that could not be beaten, a save that failed, an Arena that could
-    /// not be asked, and what was started or found. `None`: a quiet beat.
+    /// not be asked, what was started or found, and why a session was not
+    /// started. `None`: a quiet beat.
     /// No line holds a token or the text of a bead.
     pub fn line(&self) -> Option<String> {
         let (pumped, ticked) = match &self.beaten {
@@ -219,6 +221,15 @@ impl Turn {
         if !pumped.summons.is_empty() {
             said.push(format!("{} summons", pumped.summons.len()));
         }
+        // The pump and the tick may both have tried.
+        let mut why = BTreeSet::new();
+        for (summon, step) in pumped.summons.iter().chain(&ticked.summons) {
+            if let Step::Unknown { reason } = step {
+                let reason = reason.split_whitespace().collect::<Vec<_>>().join(" ");
+                why.insert(format!("{summon}: {reason}"));
+            }
+        }
+        said.extend(why);
         if !pumped.reactions.is_empty() {
             said.push(format!("{} reactions", pumped.reactions.len()));
         }
