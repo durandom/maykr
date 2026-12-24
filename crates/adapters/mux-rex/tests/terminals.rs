@@ -115,6 +115,18 @@ impl Bench {
         shown["text"].as_str().expect("a screen").to_owned()
     }
 
+    /// A person opens a terminal: nothing runs in it but its shell. Gives
+    /// what the server calls it.
+    fn shell(&mut self) -> String {
+        let label = format!("{}{}", self.label, next());
+        let made = self.server.script(OPEN, &json!({ "label": label }));
+        let session = made["session_id"].as_str().expect("a session");
+        let name = made["initial_windows"][0]["block_ids"][0].as_str();
+        let name = name.expect("a terminal").to_owned();
+        self.opened.insert(name.clone(), session.to_owned());
+        name
+    }
+
     /// The process in front of the terminal, and whether it is the shell
     /// the terminal was opened with.
     fn front(&self, name: &str) -> (u64, bool) {
@@ -139,12 +151,7 @@ impl TerminalsBench for Bench {
 
     fn open(&mut self) -> Opened {
         let n = next();
-        let label = format!("{}{n}", self.label);
-        let made = self.server.script(OPEN, &json!({ "label": label }));
-        let session = made["session_id"].as_str().expect("a session");
-        let name = made["initial_windows"][0]["block_ids"][0].as_str();
-        let name = name.expect("a terminal").to_owned();
-        self.opened.insert(name.clone(), session.to_owned());
+        let name = self.shell();
 
         // The person starts a harness in the shell. It says which process
         // it is, apart from what the server says of it.
@@ -271,6 +278,28 @@ fn a_terminal_a_restarted_server_brought_back_is_another_one() {
         bench.mux.find(&ganymede, &opened.name, &[opened.program]),
         Ok(None)
     );
+}
+
+#[test]
+fn the_name_a_program_finds_in_its_environment_is_the_one_its_terminal_is_found_by() {
+    if skipped().is_some() {
+        return;
+    }
+    let mut bench = Bench::on(server());
+    let name = bench.shell();
+    let said = bench.dir.join(format!("name-{}", next()));
+    let line = format!(
+        "printf %s \"${}\" >'{}'\n",
+        maykr_terminal::NAME_ENV,
+        said.display()
+    );
+    bench.write(&name, &line);
+    let mut found = String::new();
+    wait_until("the shell to say what its terminal is called", || {
+        found = std::fs::read_to_string(&said).unwrap_or_default();
+        !found.is_empty()
+    });
+    assert_eq!(found, name);
 }
 
 #[test]
