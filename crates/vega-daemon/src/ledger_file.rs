@@ -202,6 +202,8 @@ struct ReactionForm {
     #[serde(default)]
     deadline: Option<Timestamp>,
     #[serde(default)]
+    told: bool,
+    #[serde(default)]
     base: Option<CommitId>,
 }
 
@@ -410,6 +412,7 @@ impl ReactionForm {
             reason,
             intended_at,
             deadline,
+            told,
             base,
         } = reaction;
         Self {
@@ -418,6 +421,7 @@ impl ReactionForm {
             reason,
             intended_at,
             deadline,
+            told,
             base,
         }
     }
@@ -429,6 +433,7 @@ impl ReactionForm {
             reason: self.reason,
             intended_at: self.intended_at,
             deadline: self.deadline,
+            told: self.told,
             base: self.base,
         }
     }

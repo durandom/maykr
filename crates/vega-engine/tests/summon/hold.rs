@@ -5,9 +5,12 @@
 
 use vega_core::steering::Action;
 use vega_core::{
-    Actor, BeadStore, ChangeKind, ClaimNumber, Reaction, Report, SeatAddress, SessionEnd, WaitingOn,
+    Actor, BeadStore, BlockedOn, ChangeKind, ClaimNumber, DialogKind, ProgramStatus, Reaction,
+    Report, SeatAddress, SessionEnd, WaitingOn,
 };
 use vega_engine::{DEFAULT_HOLD_DEADLINE, HOLD_TEXT, NoWork, Pending, Step, WAITING_ON};
+use vega_testkit::Interference;
+use vega_testkit::mux_contract::Shown;
 
 use super::{HOLD_DEADLINE, LEASE, World, parsed, sentinel, summon, t, triton, uac, world};
 
@@ -220,6 +223,119 @@ fn a_stop_waits_while_the_arena_cannot_be_asked() {
     assert_eq!(w.mux.stopped(), []);
     w.engine().tick(t(back + HOLD_DEADLINE)).unwrap();
     assert_eq!(w.mux.stopped(), [(triton(), id)]);
+}
+
+// The hold text is typed under the rules a pointer is typed under.
+
+/// The Slayer held the second task while its Sentinel works, and the test
+/// made the session something before the daemon looks.
+fn held_while(set: impl Fn(&World, &vega_core::SummonId)) -> (World, vega_core::SummonId) {
+    let w = world();
+    let id = w.at_work(&w.two, "s-1");
+    set(&w, &id);
+    w.steer(Action::Hold, &w.two);
+    (w, id)
+}
+
+fn told(w: &World, id: &vega_core::SummonId) -> usize {
+    let sent = w.mux.sent(&triton(), id);
+    sent.iter().filter(|text| *text == HOLD_TEXT).count()
+}
+
+#[test]
+fn a_hold_is_typed_into_no_draft_no_dialog_and_no_blocked_or_unknown_session() {
+    let blocked = |w: &World, id: &_| {
+        let status = ProgramStatus::Blocked(BlockedOn::Permission);
+        w.mux.report(&triton(), id, status);
+    };
+    let dialog = |w: &World, id: &_| {
+        w.mux.report(&triton(), id, ProgramStatus::Unknown);
+        w.mux
+            .show(&triton(), id, Shown::Dialog(DialogKind::Unrecognized));
+    };
+    let draft = |w: &World, id: &_| w.mux.show(&triton(), id, Shown::Draft);
+    let unknown = |w: &World, id: &_| {
+        w.mux.report(&triton(), id, ProgramStatus::Unknown);
+        w.mux.show(&triton(), id, Shown::Output);
+    };
+    type Made<'a> = &'a dyn Fn(&World, &vega_core::SummonId);
+    let states: [Made; 4] = [&blocked, &dialog, &draft, &unknown];
+    for (nth, set) in states.into_iter().enumerate() {
+        let (w, id) = held_while(set);
+
+        w.engine().pump(t(11)).unwrap();
+        w.engine().tick(t(12)).unwrap();
+        assert_eq!(told(&w, &id), 0, "state {nth}");
+        assert!(w.session_of(&sentinel(&w.two)).is_some());
+
+        // Free again, it is told, once.
+        w.mux.report(&triton(), &id, ProgramStatus::Idle);
+        w.mux.show(&triton(), &id, Shown::EmptyInput);
+        for second in 20..25 {
+            w.engine().tick(t(second)).unwrap();
+        }
+        assert_eq!(told(&w, &id), 1, "state {nth}");
+    }
+}
+
+#[test]
+fn a_session_that_can_never_be_told_is_stopped_at_the_same_deadline() {
+    let (w, id) = held_while(|w, id| w.mux.show(&triton(), id, Shown::Draft));
+    w.engine().pump(t(11)).unwrap();
+    let reactions = w.engine().reactions().unwrap();
+    assert_eq!(reactions[0].deadline, Some(t(11 + HOLD_DEADLINE)));
+    assert!(!reactions[0].told);
+
+    // The time does not begin anew with every look.
+    for second in (12..11 + HOLD_DEADLINE).step_by(10) {
+        w.engine().tick(t(second)).unwrap();
+        assert_eq!(w.mux.stopped(), [], "at second {second}");
+    }
+    w.engine().tick(t(11 + HOLD_DEADLINE)).unwrap();
+
+    assert_eq!(w.mux.stopped(), [(triton(), id.clone())]);
+    assert_eq!(told(&w, &id), 0);
+    owner_kept(&w, &w.two);
+}
+
+#[test]
+fn a_session_whose_screen_cannot_be_read_is_not_typed_into_and_stopped_in_time() {
+    let (w, id) = held_while(|w, _| w.mux.hides_screens(&triton(), true));
+
+    w.engine().pump(t(11)).unwrap();
+    w.engine().tick(t(10 + HOLD_DEADLINE)).unwrap();
+    assert_eq!(w.mux.stopped(), []);
+    w.engine().tick(t(11 + HOLD_DEADLINE)).unwrap();
+
+    assert_eq!(told(&w, &id), 0);
+    assert_eq!(w.mux.stopped(), [(triton(), id)]);
+    owner_kept(&w, &w.two);
+}
+
+#[test]
+fn a_draft_that_appears_between_the_look_and_the_typing_is_left_alone() {
+    let draft = Interference::Shows(Shown::Draft);
+    let (w, id) = held_while(|w, id| w.mux.interfere(&triton(), id, draft));
+
+    w.engine().pump(t(11)).unwrap();
+    assert_eq!(told(&w, &id), 0);
+    assert!(!w.engine().reactions().unwrap()[0].told);
+
+    w.mux.show(&triton(), &id, Shown::EmptyInput);
+    w.engine().tick(t(12)).unwrap();
+    assert_eq!(told(&w, &id), 1);
+}
+
+#[test]
+fn a_hold_text_nobody_knows_the_fate_of_is_not_typed_at_every_tick() {
+    let (w, id) = held_while(|w, id| w.mux.interfere(&triton(), id, Interference::Garbles));
+
+    w.engine().pump(t(11)).unwrap();
+    for second in 12..20 {
+        w.engine().tick(t(second)).unwrap();
+    }
+
+    assert_eq!(told(&w, &id), 1);
 }
 
 // A hold on the Mission above.

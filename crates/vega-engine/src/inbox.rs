@@ -279,7 +279,7 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
 
     /// Carries out the reactions the ledger holds that the engine can carry
     /// out. A notice is put into the Inbox and taken from the ledger. A
-    /// stop is carried out in two steps, the second at its deadline. What
+    /// stop is carried out in steps, the last at its deadline. What
     /// the engine cannot carry out yet, the gate and the landing, stays
     /// where it is.
     pub(crate) fn work_off(
@@ -297,7 +297,7 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
                         Err(_) => Stop::Wait,
                     }
                 }
-                Reaction::StopSession { bead } => self.stop(state, &intent, bead, now),
+                Reaction::StopSession { bead } => self.stop(state, at, bead, now)?,
                 Reaction::RunGate { bead, head } => {
                     match self.gate_step(state, at, bead, head, now)? {
                         Next::Again => continue,
@@ -317,10 +317,6 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
                     state.reactions.remove(at);
                     self.ledger.save(state)?;
                     continue;
-                }
-                Stop::Told { until } => {
-                    state.reactions[at].deadline = Some(until);
-                    self.ledger.save(state)?;
                 }
                 Stop::Wait => {}
             }

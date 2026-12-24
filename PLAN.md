@@ -1052,7 +1052,7 @@ No human types into a session in any of them.
       connection, a tick makes one per pointer that is due.
       Open: ages are measured against the daemon's clock; an Arena whose clock is off gives
       wrong ages. Nothing decides on an age yet.
-      Open: the hold text is still typed without a look (`hold.rs`).
+      Open then, mended in 10e: the hold text was typed without a look (`hold.rs`).
       Open: rex keeps a terminal's environment across a restart (the stand-in came back with
       its variables). The token of a Session is among them; where rex stores it was not
       looked at.
@@ -2102,17 +2102,17 @@ No human types into a session in any of them.
       `tests/daemon.rs`. `no_two_jobs_are_ever_under_way_at_once` was never seen red: the
       daemon is owned by one thread and the stores cannot be sent to another, so no change
       of a line makes two jobs overlap.
-      Found on the way, not mended here: a Sentinel woken once more by late mail that reports
+      Found on the way, mended in 10e: a Sentinel woken once more by late mail that reports
       a plain `done` closes its bead under the head that waits for the gate or the landing
       (the engine closes on "done" without a head); the head never lands and `vega land` is
       refused as closed. The first rehearsal ran into it. The stand-in now reports its head
       again; a model may not.
       Open: no status hook is in the shipped harness profile, so a real session is typed to
       only through its empty input box; the stand-in reports its status itself.
-      Open: a session's report is answered after its program was stopped, so the program
-      never sees the answer of its own report.
-      Open: nothing removes a worktree, a session directory or a daemon clone when a bead is
-      closed or a Project is dropped. Tokens lie in the clear in a file of mode 0600; dead
+      Open then, mended in 10e: a session's report was answered after its program was stopped,
+      so the program never saw the answer of its own report.
+      Open: nothing removes a session directory when a bead is closed, or a daemon clone when a
+      Project is dropped (the worktrees: 10e). Tokens lie in the clear in a file of mode 0600; dead
       ones are kept for good. `tools.toml` and the managed tools are two sources for one path.
       Open: the CLI gives up after 30 s while one store call may take 60 s: a request that
       waits behind a slow beat can fail at the client and still be done by the daemon.
@@ -2189,6 +2189,44 @@ No human types into a session in any of them.
       Open: there is no verb for the Slayer to discard a worktree with unpublished work: he
       removes it by hand, and the daemon notices. Session directories and the clones of a
       dropped Project are still never removed. A worktree from before this change is not known.
+      **4. The hold text was typed without a look.** It is now typed under the rules of a
+      pointer, by the same function (`deliver::decide`): never into a blocked session, a dialog
+      or a draft, "unknown" is never taken for empty, and a box is looked at once more right
+      before the typing. What cannot be typed now is tried at every beat. It is typed once
+      (`ReactionIntent::told`); a call the mux cannot say the end of counts as typed.
+      Where a hold differs: its deadline runs from the first look, told or not, because a hold
+      always wins. So a session that can never be told is stopped `hold_deadline` and a beat
+      after the first look (plus the time its Arena cannot be asked) without having been asked
+      to checkpoint: what it had not committed stays in its worktree, and the bead stays its
+      owner's. The daemon's calls refuse it work from the moment of the hold. A daemon killed
+      between the typing and the save types it a second time.
+      Reused from vega 1.0: the delivery rules (`../vega/plugins/post/src/delivery.rs`), as they
+      came into `deliver.rs`. vega 1.0 typed no hold text; its brief told agents to look.
+      Decided (please confirm): the deadline runs although the text could not be typed.
+      Mutations by hand (each made, the test seen red, taken back), by finding:
+      1. A plain `done` looks at no head: `a_plain_done_after_a_head_leaves_the_bead_open...`
+      and three more of `closing.rs`. The head is not remembered, a waiting close is kept, giving
+      up or landing keeps the head, an older landing closes, a waiting landing is not dropped, an
+      older verdict lands, a closed bead is not forgotten: each red in its own test there. Lost
+      in the file: the ledger contract.
+      2. No grace, the report not noted, the beat stops nothing, a seat pointed to a summon while
+      it ends, forgotten when the Arena is off, a failed stop ignored: red in `ending.rs`. The
+      hold types into an ended session: `a_hold_types_nothing_into_a_program_whose_session_reported`.
+      The token lives on: five API tests. Lost in the file: the ledger contract.
+      3. Not noted before the start, an open bead or a running session ignored, an unreachable
+      Arena taken for empty, the wrong time kept, no second look, the note dropped first,
+      `discard` for `remove`, told at every refusal, tried at every beat: red in
+      `worktrees.rs`. The beat never clears: `sessions.rs` (API) and `daemon.rs`. The removal not
+      noted in the clone: `a_removal_git_died_in_is_finished_by_the_next_call`. The note ignored
+      or left, files left over: the Worktrees contract and `worktree-wt/tests/contract.rs`. A
+      refusal of the worktree tool taken for a cut: `hooks.rs`.
+      4. Typed without a look, the box not looked at again, the time begins only when told, or
+      anew at every look, or not for a screen nobody can read, told at every pass, a failed
+      call typed again, a changed screen taken for told: red in `hold.rs`. Lost in the file:
+      the ledger contract.
+      Survived at first and got a test: a landed head kept, a failed stop ignored, the Slayer
+      told at every refusal, the worktree tool's adapter ignoring a cut-off removal. One
+      showed a fault: a session listed and never readable had no deadline at all.
 - [ ] 11. **First install.** Daemon on ganymede, triton as second Arena, the central work
       store, vega 2.0 as the first Project.
       Exit: scenarios 1 and 10 run live. From here the build tracks itself in beads.

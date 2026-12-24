@@ -38,6 +38,8 @@ struct Inner {
     stopped: Vec<(ArenaName, SummonId)>,
     /// The Arenas that answer and stop nothing.
     stops_nothing: BTreeSet<ArenaName>,
+    /// The Arenas whose sessions are listed and cannot be looked at.
+    screens_hidden: BTreeSet<ArenaName>,
     /// Every change, in order: what a following reads from.
     changes: Vec<(ArenaName, SessionChange)>,
 }
@@ -257,6 +259,17 @@ impl FakeMux {
         }
     }
 
+    /// From now on, or no longer, the Arena lists its sessions and answers
+    /// no look at one of them.
+    pub fn hides_screens(&self, arena: &ArenaName, hidden: bool) {
+        let mut inner = self.inner.borrow_mut();
+        if hidden {
+            inner.screens_hidden.insert(arena.clone());
+        } else {
+            inner.screens_hidden.remove(arena);
+        }
+    }
+
     /// Brings the Arena back.
     pub fn make_reachable(&self, arena: &ArenaName) {
         self.inner.borrow_mut().unreachable.remove(arena);
@@ -408,6 +421,10 @@ impl Mux for FakeMux {
     fn view(&self, arena: &ArenaName, id: &SummonId) -> SessionView {
         let state = self.state(arena, id);
         let inner = self.inner.borrow();
+        if inner.screens_hidden.contains(arena) {
+            let reason = "the test hides the screens".to_owned();
+            return SessionView::unknown(SessionState::Unknown { reason });
+        }
         let session = inner.sessions.get(&key(arena, id));
         let Some(session) = session.filter(|_| state == SessionState::Running) else {
             return SessionView::unknown(state);

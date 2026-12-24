@@ -126,6 +126,7 @@ fn some_state() -> LedgerState {
     });
     if let Some(told) = state.reactions.first_mut() {
         told.deadline = Some(t(700));
+        told.told = true;
     }
     // A landing that is under way, on the base it was begun on.
     let commit = |digit: char| -> vega_core::CommitId {

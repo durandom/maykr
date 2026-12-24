@@ -128,9 +128,12 @@ pub struct ReactionIntent {
     pub reason: String,
     pub intended_at: Timestamp,
     /// Until when the daemon waits before it goes on with the reaction by
-    /// force: set when a session was told to stop, and at that time the
-    /// session is stopped. Unset as long as nothing was done.
+    /// force: set when the daemon first looked at a session that is to
+    /// stop, and at that time the session is stopped, whether it could be
+    /// told or not. Unset as long as nothing was done.
     pub deadline: Option<Timestamp>,
+    /// The session was told to stop. It is told once.
+    pub told: bool,
     /// The base the reaction is carried out on, once the daemon has asked
     /// for it: the base a gate run was started on, or the base a landing
     /// is under way on. It is saved before the run is started or the
@@ -153,6 +156,7 @@ impl ReactionIntent {
             reason: reason.into(),
             intended_at: at,
             deadline: None,
+            told: false,
             base: None,
         }
     }
