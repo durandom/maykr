@@ -264,13 +264,13 @@ mod forge_token {
     use super::{Scratch, stdout};
 
     /// The time of the host: git drops a credential whose time is up.
-    fn now() -> Timestamp {
+    pub(super) fn now() -> Timestamp {
         let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
         let millis = since.expect("a clock after 1970").as_millis();
         Timestamp::from_unix_millis(u64::try_from(millis).expect("a time that fits"))
     }
 
-    fn config() -> Config {
+    pub(super) fn config() -> Config {
         let role = RoleConfig {
             arena: "triton".parse().unwrap(),
             scope: SeatScope::Bead,
@@ -529,5 +529,190 @@ mod forge_token {
 
         assert!(!none.status.success());
         assert!(!stdout(&none).contains("password="), "{}", stdout(&none));
+    }
+}
+
+// The secrets: a pipe, the binary, the socket, the daemon, and the command
+// the process becomes.
+
+mod secrets {
+    use std::fs;
+    use std::io::Write;
+    use std::path::Path;
+    use std::process::{Child, Command, Output, Stdio};
+    use std::sync::mpsc;
+    use std::thread;
+
+    use maykr_api::{Api, Credentials, Projects, Request, Settings, Tokens, Trust};
+    use maykr_core::{Declared, SeatAddress, SummonId};
+    use maykr_daemon::{Endpoint, Listener};
+    use maykr_testkit::{FakeProjects, FakeProof, FakeSecrets, FakeTokens};
+
+    use super::forge_token::{config, now};
+    use super::{Scratch, stdout};
+
+    /// A daemon on a socket that trusts its host, with a session of a
+    /// Sentinel and two secrets for `catalog`: `books` in its Arena and
+    /// `rare` in another. Neither has a value. It answers `calls` clients
+    /// and then says what `books` holds. Gives the token of the session.
+    fn daemon(socket: &Path, calls: usize) -> (String, thread::JoinHandle<Option<String>>) {
+        let (tell, told) = mpsc::channel();
+        let socket = socket.to_owned();
+        let served = thread::spawn(move || {
+            // The fakes are built in the daemon's thread and never leave it.
+            let mut projects = FakeProjects::new(config());
+            let mut tokens = FakeTokens::new();
+            projects.add(&"maykr".parse().unwrap()).unwrap();
+            let seat: SeatAddress = "sentinel@maykr/maykr-1".parse().unwrap();
+            let summon: SummonId = "1:r4-assign:sentinel@maykr/maykr-1".parse().unwrap();
+            let session = tokens.mint_session(&seat, &summon).unwrap().token;
+            let secrets = FakeSecrets::new();
+            for (name, arena) in [("books", "triton"), ("rare", "ganymede")] {
+                secrets.declare(Declared {
+                    name: name.parse().unwrap(),
+                    variable: name.to_ascii_uppercase().parse().unwrap(),
+                    purposes: ["catalog".parse().unwrap()].into(),
+                    arenas: [arena.parse().unwrap()].into(),
+                });
+            }
+            let settings = Settings {
+                trust: Trust::None,
+                ..Settings::default()
+            };
+            let proof = FakeProof::new("the Slayer's key");
+            let api = Api::new(projects, tokens, proof, settings);
+            let mut api = api.with_secrets(Box::new(secrets.clone()));
+            let listener = Listener::bind(&Endpoint::Unix(socket)).unwrap();
+            tell.send(session).unwrap();
+            for _ in 0..calls {
+                let _ = listener.serve_next(|request: &Request, who: &Credentials| {
+                    api.handle(request, who, now())
+                });
+            }
+            secrets.value(&"books".parse().unwrap())
+        });
+        (told.recv().unwrap(), served)
+    }
+
+    /// The binary with the environment of a session, or of the Slayer's
+    /// shell on the daemon's host, which needs no token. What it is to
+    /// read is piped into it.
+    fn maykr(socket: &Path, token: Option<&str>, args: &[&str], piped: &str) -> (u32, Output) {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_maykr"));
+        command.args(args).env_clear();
+        command.env("MAYKR_DAEMON", format!("unix:{}", socket.display()));
+        command.env("PATH", "/usr/bin:/bin");
+        command.env("OTHER", "of the caller");
+        if let Some(token) = token {
+            command.env("MAYKR_TOKEN", token);
+        }
+        command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let mut child: Child = command.spawn().expect("the binary runs");
+        let mut stdin = child.stdin.take().unwrap();
+        // One that reads nothing has gone, and that is no fault here.
+        let _ = stdin.write_all(piped.as_bytes());
+        drop(stdin);
+        (child.id(), child.wait_with_output().unwrap())
+    }
+
+    fn stderr(output: &Output) -> String {
+        String::from_utf8_lossy(&output.stderr).into_owned()
+    }
+
+    const FOR: [&str; 5] = ["secret", "run", "--for", "catalog", "--"];
+
+    #[test]
+    fn a_value_goes_from_a_pipe_to_the_daemon_and_from_there_into_one_command() {
+        let scratch = Scratch::new("secrets");
+        let socket = scratch.0.join("d.sock");
+        let (session, served) = daemon(&socket, 2);
+
+        let (_, set) = maykr(&socket, None, &["secret", "set", "books"], "two words\n");
+        let script = "printf '%s|%s|%s|' \"$BOOKS\" \"$OTHER\" $$; cat; echo said >&2; exit 7";
+        let line = [&FOR[..], &["sh", "-c", script]].concat();
+        let (process, ran) = maykr(&socket, Some(&session), &line, "what is piped in");
+
+        assert!(set.status.success(), "{}", stdout(&set));
+        assert!(!stdout(&set).contains("two words"), "{}", stdout(&set));
+        assert_eq!(stderr(&set), "");
+        // The process is the command: its input, its output, its exit code
+        // and the number of the process are one.
+        assert_eq!(
+            stdout(&ran),
+            format!("two words|of the caller|{process}|what is piped in")
+        );
+        assert_eq!(
+            stderr(&ran),
+            "maykr secret run: not for this Arena, and left out: rare\nsaid\n"
+        );
+        assert_eq!(ran.status.code(), Some(7));
+        assert_eq!(served.join().unwrap().as_deref(), Some("two words"));
+    }
+
+    #[test]
+    fn a_refusal_starts_nothing_and_leaves_stdout_empty() {
+        let scratch = Scratch::new("secrets-refused");
+        let socket = scratch.0.join("d.sock");
+        let made = scratch.0.join("made");
+        let (session, served) = daemon(&socket, 1);
+        let refused = |code: &str| {
+            let line = [&FOR[..], &["touch", made.to_str().unwrap()]].concat();
+            let (_, refused) = maykr(&socket, Some(&session), &line, "");
+            assert_eq!(refused.status.code(), Some(1));
+            assert_eq!(stdout(&refused), "");
+            let said = stderr(&refused);
+            assert!(said.contains(&format!("\ncode: {code}\n")), "{said}");
+            assert!(!made.exists());
+        };
+        // The secret has no value.
+        refused("no_secret");
+        // The daemon is gone.
+        assert_eq!(served.join().unwrap(), None);
+        refused("unreachable");
+    }
+
+    #[test]
+    fn a_command_that_cannot_be_started_ends_as_it_does_in_a_shell() {
+        let scratch = Scratch::new("secrets-start");
+        let socket = scratch.0.join("d.sock");
+        let plain = scratch.0.join("plain");
+        fs::write(&plain, "no program\n").unwrap();
+        let (session, served) = daemon(&socket, 3);
+        let (_, set) = maykr(&socket, None, &["secret", "set", "books"], "v-1");
+        assert!(set.status.success(), "{}", stdout(&set));
+
+        for (program, code) in [("no-such-program", 127), (plain.to_str().unwrap(), 126)] {
+            let line = [&FOR[..], &[program]].concat();
+            let (_, ended) = maykr(&socket, Some(&session), &line, "");
+            assert_eq!(ended.status.code(), Some(code));
+            assert_eq!(stdout(&ended), "");
+            let said = stderr(&ended);
+            assert!(
+                said.contains(&format!("maykr secret run: {program}: ")),
+                "{said}"
+            );
+            assert!(!said.contains("v-1"), "{said}");
+        }
+        assert_eq!(served.join().unwrap().as_deref(), Some("v-1"));
+    }
+
+    #[test]
+    fn a_value_that_did_not_come_from_a_pipe_is_not_taken() {
+        let scratch = Scratch::new("secrets-pipe");
+        // Nothing is asked of a daemon.
+        let socket = scratch.0.join("none.sock");
+        for (line, piped) in [
+            (&["secret", "set", "books", "V-ON-THE-LINE"][..], "v-1"),
+            (&["secret", "set", "books"], ""),
+        ] {
+            let (_, refused) = maykr(&socket, None, line, piped);
+            assert_eq!(refused.status.code(), Some(2));
+            let said = stdout(&refused);
+            assert!(said.contains("comes from a pipe"), "{said}");
+            assert!(!said.contains("V-ON-THE-LINE"), "{said}");
+        }
     }
 }

@@ -5,14 +5,16 @@ use std::fmt::Display;
 
 use maykr_api::{
     ApiError, BeadRow, BeadView, BriefView, BriefingView, ErrorCode, Home, InboxView, MailView,
-    PreviewView, Reply, RuleView, RulesView, StaysOpen, SteeringView, Verb, WorktreeView,
+    PreviewView, Reply, RuleView, RulesView, SecretView, StaysOpen, SteeringView, Verb,
+    WorktreeView,
 };
 use maykr_core::rule::WhyNot;
-use maykr_core::{Actor, Change, InboxKind, Timestamp};
+use maykr_core::{Actor, Change, InboxKind, SecretState, Timestamp, VariableName};
 
 use crate::again::{After, after};
 use crate::args::{Command, Parsed};
 use crate::commands;
+use crate::credential::NOT_SHOWN;
 use crate::toon::{CLIP, Cell, Toon, clip, span, time};
 
 /// How much of a text a row of a table shows before it cuts.
@@ -273,6 +275,17 @@ pub fn reply(reply: &Reply, ctx: &Ctx) -> String {
                 "`git` gets the token by itself: in a session it asks `maykr git-credential`"
                     .to_owned(),
             );
+        }
+        Reply::Secrets { secrets } => self::secrets(&mut out, &mut hints, secrets),
+        Reply::SecretEnv { env, elsewhere } => {
+            let names: Vec<&VariableName> = env.keys().collect();
+            out.list(0, "variables", &names);
+            out.plain(0, "values", NOT_SHOWN);
+            out.list(0, "elsewhere", elsewhere);
+        }
+        Reply::SecretSet { name } => {
+            out.text(0, "secret", name).plain(0, "value", "set");
+            hints.push(ctx.run("secret list", "to see it"));
         }
         Reply::Preview(preview) => self::preview(&mut out, &mut hints, preview, ctx),
         Reply::Applied { action, bead } => {
@@ -854,11 +867,56 @@ pub fn advice(error: &ApiError, ctx: Option<&Ctx>) -> Vec<String> {
         ErrorCode::NoCredential => vec![
             "A session writes to the repository of its Project and to no other: check the address of the remote".to_owned(),
         ],
+        ErrorCode::NoSecret => vec![run(
+            "secret list",
+            "to see the secrets, who each is for and whether it has a value",
+        )],
         ErrorCode::Unavailable => {
             vec!["Nothing is known and nothing was assumed: try again in a moment".to_owned()]
         }
         _ => Vec::new(),
     }
+}
+
+// The keys of the tools a Session calls.
+
+fn secrets(out: &mut Toon, hints: &mut Vec<String>, secrets: &[SecretView]) {
+    if secrets.is_empty() {
+        out.plain(0, "secrets", "0 secrets, none is declared");
+        hints.push(
+            "The Slayer declares one in `secrets.toml` in the configuration of the daemon"
+                .to_owned(),
+        );
+        return;
+    }
+    let row = |secret: &SecretView| {
+        let purposes: Vec<_> = secret.purposes.iter().collect();
+        let arenas: Vec<_> = secret.arenas.iter().collect();
+        vec![
+            Cell::text(&secret.name),
+            Cell::text(&secret.env),
+            joined(&purposes),
+            if arenas.is_empty() {
+                Cell::text("the Slayer alone")
+            } else {
+                joined(&arenas)
+            },
+            Cell::maybe(secret.set.map(at)),
+            Cell::bare(secret.state.as_str()),
+        ]
+    };
+    let rows: Vec<Vec<Cell>> = secrets.iter().map(row).collect();
+    let fields = ["name", "env", "for", "arenas", "set", "state"];
+    out.table(0, "secrets", &fields, &rows);
+    if secrets.iter().any(|s| s.state == SecretState::NoValue) {
+        hints.push(
+            "The Slayer sets a value: `<password manager> | maykr secret set <name>`".to_owned(),
+        );
+    }
+    hints.push(
+        "Run `maykr secret run --for <for> -- <command>` to start a command with the secrets for it"
+            .to_owned(),
+    );
 }
 
 // The tools the adapters drive.

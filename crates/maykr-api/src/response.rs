@@ -11,13 +11,15 @@ use maykr_core::rule::{Explanation as RuleExplanation, MatchContext, Outcome};
 use maykr_core::steering::{Action, Effective, Explanation, Preview};
 use maykr_core::{
     Actor, Bead, BeadId, BeadKind, BeadState, Change, ChangeSeq, ClaimNumber, CommitId, InboxKind,
-    ProjectKey, Reaction, Repository, RuleId, SeatAddress, SessionId, SummonId, Timestamp,
+    ProjectKey, Reaction, Repository, RuleId, SeatAddress, SecretName, SessionId, SummonId,
+    Timestamp, VariableName,
 };
 use maykr_engine::{Brief, InboxItem, Mail};
 use serde::{Deserialize, Serialize};
 
 use crate::identity::Login;
 use crate::projects::Placed;
+use crate::secrets::{SecretValue, SecretView};
 
 /// What the API answers.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -159,6 +161,9 @@ codes! {
     /// The repository is not the one of the Project: no forge token is
     /// handed out for it.
     NoCredential => "no_credential",
+    /// No secret can be given: none is declared for the purpose or for the
+    /// Arena, or one that is due has no value.
+    NoSecret => "no_secret",
     /// Something behind the API could not be asked. Nothing is known:
     /// unknown stops. Try again.
     Unavailable => "unavailable",
@@ -279,6 +284,18 @@ pub enum Reply {
         username: String,
         secret: String,
         expires: Timestamp,
+    },
+    Secrets {
+        secrets: Vec<SecretView>,
+    },
+    /// The variables of one command.
+    SecretEnv {
+        env: BTreeMap<VariableName, SecretValue>,
+        /// The secrets for the same purpose that are for other Arenas only.
+        elsewhere: Vec<SecretName>,
+    },
+    SecretSet {
+        name: SecretName,
     },
     Preview(Box<PreviewView>),
     Applied {

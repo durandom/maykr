@@ -34,6 +34,8 @@ pub fn after(verb: &Verb) -> After {
         | Verb::Changes { .. }
         | Verb::Briefing {}
         | Verb::ForgeCredential { .. }
+        | Verb::SecretList {}
+        | Verb::SecretEnv { .. }
         | Verb::Preview { .. }
         | Verb::ExplainSteering { .. }
         | Verb::ExplainRule { .. }
@@ -72,6 +74,7 @@ pub fn after(verb: &Verb) -> After {
         | Verb::Reopen { bead }
         | Verb::Land { bead } => look(format!("show {bead}"), "the bead as it is now"),
         Verb::Dismiss { .. } => look("notify list", "what is still in the Inbox"),
+        Verb::SecretSet { .. } => look("secret list", "when its value was set"),
         Verb::Create { .. } => look("list", "the bead, if it was made"),
         Verb::Apply { .. } => look("changes", "the change, if it was made"),
         Verb::ProjectAdd { .. } | Verb::ProjectDeclare { .. } => {

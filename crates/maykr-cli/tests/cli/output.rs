@@ -691,7 +691,7 @@ impl Transport for Silent {
 #[test]
 fn a_daemon_that_does_not_answer_in_time_may_still_be_at_it_and_every_command_says_how_to_look() {
     let b = busy();
-    let env = Env::new(BIN).with(TOKEN_ENV, "a-token");
+    let env = super::piped().with(TOKEN_ENV, "a-token");
     for line in b.lines() {
         let mut silent = Silent(None);
         let out = maykr_cli::run(&line, &env, &mut silent);

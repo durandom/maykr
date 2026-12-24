@@ -8,6 +8,7 @@ mod hints;
 mod identity;
 mod inbox;
 mod projects;
+mod secrets;
 mod sessions;
 mod steering;
 mod tools;
@@ -19,7 +20,8 @@ use std::str::FromStr;
 use std::time::Duration;
 
 use maykr_api::{
-    Api, ApiError, Credentials, Declaration, ErrorCode, Reply, Request, Response, Settings, Verb,
+    Api, ApiError, Credentials, Declaration, ErrorCode, Reply, Request, Response, SecretValue,
+    Settings, Verb,
 };
 use maykr_core::rule::SeatScope;
 use maykr_core::steering::Action;
@@ -408,6 +410,14 @@ fn every_verb(w: &World) -> Vec<Verb> {
         Verb::Land { bead: bead() },
         Verb::ForgeCredential {
             repository: parsed("forge.example/slayer/maykr"),
+        },
+        Verb::SecretList {},
+        Verb::SecretEnv {
+            purpose: parsed("catalog"),
+        },
+        Verb::SecretSet {
+            name: parsed("catalog"),
+            value: SecretValue::new("a value of the test"),
         },
         Verb::Preview {
             action: Action::Hold,

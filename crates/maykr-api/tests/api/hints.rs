@@ -171,11 +171,15 @@ fn only_a_session_that_lives_gets_hints() {
         assert_eq!(hints(&w, who, Verb::Home {}), [], "{who:?}");
     }
     // Where nobody reads a hint, none is made: the steps before a login,
-    // and the question `git` asks for a credential.
+    // the question `git` asks for a credential, and what a command is
+    // started with.
     let credential = Verb::ForgeCredential {
         repository: "forge.example/slayer/maykr".parse().unwrap(),
     };
-    for verb in [Verb::Health {}, Verb::Challenge {}, credential] {
+    let secrets = Verb::SecretEnv {
+        purpose: "catalog".parse().unwrap(),
+    };
+    for verb in [Verb::Health {}, Verb::Challenge {}, credential, secrets] {
         assert_eq!(hints(&w, &session, verb.clone()), [], "{verb:?}");
     }
     // A Session that ends with its report is told nothing more, and its

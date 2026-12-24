@@ -35,5 +35,10 @@ pub use response::{
 };
 pub use wire::{Envelope, InMemory, Transport, TransportError};
 
+// The keys of the tools a Session calls.
+mod secrets;
+
+pub use secrets::{SecretValue, SecretView};
+
 // The tools the adapters drive.
 pub use response::{CheckCaseView, RunningView, ToolCheckView, ToolUpgradeView, ToolView};

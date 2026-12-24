@@ -11,6 +11,7 @@ mod login;
 mod onboard;
 mod output;
 mod scenarios;
+mod secrets;
 mod usage;
 
 use std::cell::Cell;
@@ -23,16 +24,24 @@ use maykr_cli::{Env, Output, TOKEN_ENV};
 use maykr_core::rule::SeatScope;
 use maykr_core::{
     Actor, ArenaName, BeadId, BeadState, BeadStore, Change, ChangeKind, ChangeSeq, LedgerState,
-    Mux, ParseError, ProjectKey, SeatAddress, SummonId, Timestamp,
+    Mux, ParseError, ProjectKey, SeatAddress, Secret, SummonId, Timestamp,
 };
 use maykr_engine::{Config, DEFAULT_MAX_HOPS, RoleConfig, Ticked};
-use maykr_testkit::{FakeForgeTokens, FakeProjects, FakeProof, FakeTokens, SharedBeadStore};
+use maykr_testkit::{
+    FakeForgeTokens, FakeProjects, FakeProof, FakeSecrets, FakeTokens, SharedBeadStore,
+};
 use serde_json::Value;
 
 const T0: Timestamp = Timestamp::from_unix_millis(1_798_000_000_000);
 
 /// Where the tests say the executable is.
 const BIN: &str = "~/.local/bin/maykr";
+
+/// An environment in which every command has what it needs: something is
+/// piped in, which `secret set` alone reads.
+fn piped() -> Env {
+    Env::new(BIN).with_piped(Secret::new("a value of the test"))
+}
 
 /// Parses a value the test takes for granted.
 fn parsed<T>(text: &str) -> T
@@ -86,6 +95,12 @@ fn text(value: &Value) -> &str {
     value.as_str().unwrap_or_else(|| panic!("no text: {value}"))
 }
 
+/// A command line that prints JSON. The flag stands in front: behind `--`
+/// it would be one of the command `secret run` starts.
+fn json<'a>(args: &[&'a str]) -> Vec<&'a str> {
+    [&["--json"], args].concat()
+}
+
 /// A daemon over the fakes, a clock the test moves, and a Slayer who has
 /// logged in. Everybody talks to the daemon through the CLI.
 struct World {
@@ -95,6 +110,8 @@ struct World {
     /// The mint of forge tokens on the daemon's host. It allows nothing
     /// until a test says so.
     mint: FakeForgeTokens,
+    /// The secrets of the daemon. None is declared until a test does it.
+    secrets: FakeSecrets,
     project: ProjectKey,
     /// Seconds after `T0`.
     clock: Cell<u64>,
@@ -120,6 +137,7 @@ fn nobody() -> World {
         tokens: FakeTokens::new(),
         proof: FakeProof::new("the Slayer's key"),
         mint: FakeForgeTokens::new(),
+        secrets: FakeSecrets::new(),
         project: parsed("maykr"),
         clock: Cell::new(0),
         slayer: String::new(),
@@ -176,6 +194,7 @@ impl World {
             settings,
         )
         .with_forge_tokens(Box::new(self.mint.clone()))
+        .with_secrets(Box::new(self.secrets.clone()))
     }
 
     /// One run of the CLI with an environment: the command line goes
@@ -191,19 +210,16 @@ impl World {
 
     /// One run of the CLI by whoever holds `token`.
     fn run(&self, token: Option<&str>, args: &[&str]) -> Output {
-        let env = Env::new(BIN);
         let env = match token {
-            Some(token) => env.with(TOKEN_ENV, token),
-            None => env,
+            Some(token) => piped().with(TOKEN_ENV, token),
+            None => piped(),
         };
         self.run_in(&env, args)
     }
 
     /// One run that must go well; gives the reply as JSON.
     fn ok(&self, token: &str, args: &[&str]) -> Value {
-        let mut line = args.to_vec();
-        line.push("--json");
-        let out = self.run(Some(token), &line);
+        let out = self.run(Some(token), &json(args));
         assert_eq!(out.code, 0, "maykr {}: {}", args.join(" "), out.stdout);
         serde_json::from_str(&out.stdout).unwrap_or_else(|e| panic!("{e}: {}", out.stdout))
     }
@@ -221,9 +237,7 @@ impl World {
     /// One run that must not go well; gives the exit code and the code of
     /// the error.
     fn fails(&self, token: Option<&str>, args: &[&str]) -> (u8, String) {
-        let mut line = args.to_vec();
-        line.push("--json");
-        let out = self.run(token, &line);
+        let out = self.run(token, &json(args));
         let error: Value =
             serde_json::from_str(&out.stdout).unwrap_or_else(|e| panic!("{e}: {}", out.stdout));
         let code = error["error"]["code"].as_str();
@@ -465,6 +479,8 @@ impl Busy {
             vec!["reopen", &two],
             vec!["land", &one],
             vec!["forge", "credential", "forge.example/slayer/maykr"],
+            vec!["secret", "list"],
+            vec!["secret", "run", "--for", "catalog", "--", "catalog", "sync"],
             vec!["steering", "explain", &one],
             vec!["rule", "explain", "3"],
             vec!["project", "list"],
@@ -481,6 +497,7 @@ impl Busy {
             vec!["answer", &self.decision, "--option", "left"],
             vec!["dismiss", &one],
             vec!["notify", "list"],
+            vec!["secret", "set", "catalog"],
             vec!["project", "add", "other"],
             vec![
                 "onboard",

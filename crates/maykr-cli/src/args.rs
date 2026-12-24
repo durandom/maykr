@@ -10,6 +10,8 @@ use std::str::FromStr;
 
 use maykr_api::Verb;
 
+use crate::secret;
+
 /// A flag of a command.
 #[derive(Debug, Clone, Copy)]
 pub struct Flag {
@@ -96,7 +98,8 @@ pub struct Command {
     pub who: For,
     pub does: &'static str,
     /// The arguments in order, and whether each is required. Required
-    /// ones come first.
+    /// ones come first. One whose name ends with `...` is a command line
+    /// of its own, behind `--`, and it is the only one.
     pub args: &'static [(&'static str, bool)],
     pub flags: &'static [Flag],
     pub examples: &'static [&'static str],
@@ -109,9 +112,21 @@ impl Command {
         self.path.join(" ")
     }
 
+    /// Whether what stands behind `--` is a command line of its own.
+    fn takes_a_command(&self) -> bool {
+        self.args.iter().any(|(name, _)| name.ends_with("..."))
+    }
+
     /// `maykr dep add <bead> <on> [--flag <value>]`.
     pub fn usage(&self) -> String {
         let mut usage = format!("maykr {}", self.name());
+        if self.takes_a_command() {
+            for flag in self.flags {
+                usage.push_str(&format!(" [{}]", flag.usage()));
+            }
+            usage.push_str(&format!(" -- <{}>", self.args[0].0));
+            return usage;
+        }
         for (name, required) in self.args {
             let arg = if *required {
                 format!(" <{name}>")
@@ -347,6 +362,13 @@ pub fn parse(
     let mut literal = false;
     while let Some(arg) = args.get(at) {
         at += 1;
+        if !literal && !is_flag(arg) && command.takes_a_command() {
+            // Its flags would be taken for flags of maykr.
+            let message = format!("unexpected argument {arg:?} for `{}`", command.name());
+            let dash = "Put -- before the command to start".to_owned();
+            let usage = format!("usage: {}", command.usage());
+            return Err(Usage::new(message, [usage, dash]));
+        }
         if literal || !is_flag(arg) {
             parsed.args.push(arg.clone());
             continue;
@@ -409,7 +431,13 @@ pub fn parse(
         let message = format!("`maykr {}` needs <{missing}>", command.name());
         return Err(Usage::of(command, message));
     }
-    if let Some(extra) = parsed.args.get(command.args.len()) {
+    if let Some(extra) = parsed.args.get(command.args.len())
+        && !command.takes_a_command()
+    {
+        if command.path == secret::SET {
+            // This may be the value.
+            return Err(Usage::of(command, secret::FROM_A_PIPE));
+        }
         let message = format!("unexpected argument {extra:?} for `{}`", command.name());
         let quote = "Quote a text of more than one word".to_owned();
         let usage = format!("usage: {}", command.usage());

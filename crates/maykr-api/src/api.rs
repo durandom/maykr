@@ -81,6 +81,8 @@ pub struct Api<P, T, V> {
     settings: Settings,
     /// The mint of forge tokens on this host, when it has one.
     forge_tokens: Option<Box<dyn ForgeTokens>>,
+    /// The secrets of this daemon, when it keeps any.
+    secrets: Option<Box<dyn maykr_core::Secrets>>,
     /// How long a beat goes on. Without it, until everything is done.
     pace: Option<maykr_engine::Pace>,
     /// Where the last beat of a Project stopped because its time was over.
@@ -259,6 +261,7 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
             proof,
             settings,
             forge_tokens: None,
+            secrets: None,
             pace: None,
             stopped: BTreeMap::new(),
             upgrading: None,
@@ -447,6 +450,9 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
                 let project = self.project_of(request, &caller)?;
                 self.forge_credential(&project, repository, now)
             }
+            Verb::SecretList {} => self.secret_list(&caller),
+            Verb::SecretEnv { purpose } => self.secret_env(&caller, purpose),
+            Verb::SecretSet { name, value } => self.secret_set(name, value, now),
             Verb::Inbox {}
                 if request.project.is_none() && matches!(caller, Caller::Slayer { .. }) =>
             {
@@ -1284,6 +1290,9 @@ fn in_project<P: Projects, T: Tokens>(
         | Verb::ProjectAdd { .. }
         | Verb::ProjectDeclare { .. }
         | Verb::ForgeCredential { .. }
+        | Verb::SecretList {}
+        | Verb::SecretEnv { .. }
+        | Verb::SecretSet { .. }
         | Verb::ProjectList {}
         | Verb::WorktreeShow { .. }
         | Verb::WorktreeDiscard { .. }
@@ -1552,3 +1561,6 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
 
 // The hints of a Session: what the daemon adds to its answers.
 mod hints;
+
+// The keys of the tools a Session calls.
+mod secrets;
