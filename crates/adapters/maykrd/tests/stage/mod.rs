@@ -811,6 +811,18 @@ impl Stage {
         assert_eq!(stranger.ask(&["inbox"]), None);
     }
 
+    /// While the daemon runs, `maykrd check` has the `maykr` of the second
+    /// Arena ask whether it answers at the address of the sessions there.
+    pub fn the_check_reaches_the_daemon_from_there(&self) {
+        let check = run(&mut self.maykrd(&["check"]));
+        let said = String::from_utf8_lossy(&check.stdout);
+        assert!(check.status.success(), "maykrd check:\n{said}");
+        assert!(
+            said.contains("the forge and the daemon from there"),
+            "{said}"
+        );
+    }
+
     /// Writes a program that runs a command as the Slayer of this stage:
     /// their login, the daemon, and nothing else of who calls it.
     pub fn slayers_shell(&self, path: &Path) {

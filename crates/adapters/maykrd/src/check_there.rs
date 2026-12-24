@@ -3,20 +3,23 @@
 //! It asks the Arena itself, by commands that only look: whether the user,
 //! the directories, the programs and the logins a session needs are there,
 //! and whether the forge can be read from there. Three programs are run
-//! there, git, the harness and the mux's tool, to say their version.
-//! Nothing is written there and nothing is left running. A state file or a
-//! credential is asked whether it is there and what it is called, and
-//! nothing of it is shown.
+//! there, git, the harness and the mux's tool, to say their version. The
+//! mux is asked for its sessions, and while a daemon runs here, maykr there
+//! asks whether it answers. Nothing is written there and nothing is left
+//! running. A state file or a credential is asked whether it is there and
+//! what it is called, and nothing of it is shown.
 
 use std::path::Path;
 use std::rc::Rc;
 
 use maykr_core::harness_config::Host;
-use maykr_core::{ArenaExec, Call, ProjectKey};
+use maykr_core::{ArenaExec, Call, Mux, ProjectKey};
 use maykr_daemon::arenas::{ARENAS, Arena, Arenas};
 use maykr_daemon::programs::{ArenaPrograms, MANAGED, PROGRAMS, is_managed};
 use maykr_daemon::tools::{Recipe, new_enough};
-use maykr_daemon::{ArenaFiles, Home, Programs, evidence, files};
+use maykr_daemon::{
+    ArenaFiles, DAEMON_ENV, DAEMON_FILE, DaemonConfig, Home, Programs, evidence, files,
+};
 use maykr_forge_git::Git;
 use maykr_forge_git::provision::GitRelease;
 use maykr_harness_claude::NAME as HARNESS;
@@ -24,9 +27,10 @@ use maykr_harness_claude::provision::ClaudeRelease;
 use maykr_mux_rex::{RexRelease, TOOL_NAME as MUX};
 
 use crate::arena_tools::{MAYKR, programs_on};
-use crate::check::{Report, Status};
+use crate::check::{Report, Status, daemon_runs};
+use crate::compose;
 use crate::rest::{FAR_GIT_SSH, place};
-use crate::ways::{is_here, way};
+use crate::ways::{Ways, is_here, way};
 
 /// `$1` is the home, `$2` the work directory, `$3` the state file of the
 /// harness, the rest the entries of the path. One word for everything that
@@ -70,12 +74,18 @@ pub fn check(home: &Home, arenas: &Arenas, programs: &Programs, report: &mut Rep
     for arena in arenas.list() {
         // An Arena with no mux and no reach is named already.
         if !is_here(arena) && arena.reached().is_some() {
-            check_one(home, arena, programs, report);
+            check_one(home, arenas, arena, programs, report);
         }
     }
 }
 
-fn check_one(home: &Home, arena: &Arena, programs: &Programs, report: &mut Report) {
+fn check_one(
+    home: &Home,
+    arenas: &Arenas,
+    arena: &Arena,
+    programs: &Programs,
+    report: &mut Report,
+) {
     let name = format!("arena {}", arena.name);
     let before = report.problems();
     match arena.daemon.as_deref() {
@@ -132,26 +142,43 @@ fn check_one(home: &Home, arena: &Arena, programs: &Programs, report: &mut Repor
     }
     let path = there.as_ref().map_or(&[][..], |there| &there.path);
     look(arena, &files, path, &name, report);
+    let runs = daemon_runs(home);
     if let Some(there) = &there {
         let own = programs.on(&arena.name, false);
         check_programs(arena, &files, there, own.as_ref(), &name, report);
         check_versions(arena, &*exec, there, &name, report);
+        check_mux(home, arenas, arena, programs, &exec, &name, report);
         check_git(home, arena, &exec, there, &name, report);
+        if runs {
+            check_daemon(arena, &*exec, there, &name, report);
+        }
     }
     if report.problems() == before {
+        let reached = if runs {
+            "the forge and the daemon"
+        } else {
+            "the forge"
+        };
         report.add(
             Status::Ok,
             &name,
-            "another host: its user, its directories, its programs and the forge from there",
+            format!(
+                "another host: its user, its directories, its programs, its mux, and {reached} from there"
+            ),
         );
     }
     let named = programs.on(&arena.name, false);
     let (placed, checked) = named.as_ref().map(who_places).unwrap_or_default();
+    let unasked = if runs {
+        ""
+    } else {
+        "; no daemon runs here, so whether it is reached from there was not asked"
+    };
     report.add(
         Status::Note,
         &name,
         format!(
-            "the daemon places there: {}; it checks only: {}; its mux server, and the way from there to the daemon, were not looked at",
+            "the daemon places there: {}; it checks only: {}{unasked}",
             listed(&placed),
             listed(&checked)
         ),
@@ -224,6 +251,69 @@ pub fn check_versions(
             report.fix(Status::Wrong, name, what, fix);
         }
     }
+}
+
+/// Whether the mux of the Arena answers, asked as the daemon asks it.
+fn check_mux(
+    home: &Home,
+    arenas: &Arenas,
+    arena: &Arena,
+    programs: &Programs,
+    exec: &Rc<dyn ArenaExec>,
+    name: &str,
+    report: &mut Report,
+) {
+    let tool = programs.on(&arena.name, false).and_then(|there| there.mux);
+    let works = |tool: &std::path::PathBuf| {
+        let tool = tool.display().to_string();
+        new_enough(&**exec, &arena.name, &RexRelease::new(), &tool).is_ok()
+    };
+    // An Arena that names no mux, and a tool that is none, are named
+    // already.
+    if arena.mux.is_none() || !tool.as_ref().is_some_and(works) {
+        return;
+    }
+    // A daemon file that cannot be read is a finding of its own.
+    let config = DaemonConfig::read(home).unwrap_or_default();
+    let ways = Ways::default().with(arena.name.clone(), Rc::clone(exec));
+    let asked = compose::mux(&config, arenas, programs, &ways);
+    let asked = asked.and_then(|mux| mux.list(&arena.name).map_err(|error| error.to_string()));
+    if let Err(error) = asked {
+        report.fix(
+            Status::Wrong,
+            name,
+            format!("its mux does not answer: {error}"),
+            "start the mux's server there, as that account and as a service that outlives a logout: the daemon starts none. When \"own\" does not find it, name its socket: mux = \"socket:<path>\"",
+        );
+    }
+}
+
+/// Whether a session there would find the daemon: the CLI it is given asks,
+/// at the address it is given. That needs no token.
+fn check_daemon(
+    arena: &Arena,
+    exec: &dyn ArenaExec,
+    there: &ArenaPrograms,
+    name: &str,
+    report: &mut Report,
+) {
+    // An Arena that does not say is named already.
+    let Some(daemon) = &arena.daemon else { return };
+    let maykr = there.maykr.display().to_string();
+    let call = Call::new(&maykr, &["health"]).env(DAEMON_ENV, daemon);
+    let why = match exec.run(&arena.name, &call) {
+        Ok(ran) if ran.ok() => return,
+        // A program that is not there is named already.
+        Ok(ran) if matches!(ran.code, Some(126 | 127)) => return,
+        Ok(ran) => ran.said(),
+        Err(error) => error.to_string(),
+    };
+    report.fix(
+        Status::Wrong,
+        name,
+        format!("the daemon does not answer from there at {daemon}: {why}"),
+        format!("correct daemon in {ARENAS} or listen in {DAEMON_FILE}, and start the daemon again; something between the two hosts may refuse the address"),
+    );
 }
 
 fn is_loopback(daemon: &str) -> bool {

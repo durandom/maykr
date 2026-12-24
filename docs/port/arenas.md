@@ -141,3 +141,19 @@ it when a real host shows the time, and before a second host carries daily work.
 
 Decided: the second Arena now leaves the stage when its clone is made, and not after a number of
 commands. Its mux is asked at every beat, so a number does not say how far a start has come.
+
+## 6. Two lines of `maykrd check`
+
+Done: for an Arena on another host the check now asks its mux for the sessions, the way the daemon
+does. And while a daemon runs over this home, the check has the `maykr` of that host ask for
+`maykr health`, at the address the sessions there are given. A wrong address costs three starts
+and fifteen minutes otherwise (`max_starts = 3`, `receipt_deadline = 300`). Scenario 10 runs both
+with the real programs.
+
+Decided: `health` needs no token, so the check sends none there. When no daemon runs, nothing is
+asked and the check says so.
+
+Open: a mux server that does not run there is told by this line of the check and by the daemon's
+log ("cannot ask"), and by nothing else. "Cannot be reached" comes at once, so it is no absence of
+the Arena: the Slayer gets no notice, and the work for that Arena waits. After a restart of that
+host this is the likely fault. A notice for it is a step of its own.

@@ -147,6 +147,11 @@ impl fmt::Display for Report {
     }
 }
 
+/// Whether a daemon answers at the socket of this home.
+pub(crate) fn daemon_runs(home: &Home) -> bool {
+    UnixStream::connect(home.socket()).is_ok()
+}
+
 fn is_program(path: &Path) -> Result<(), &'static str> {
     match fs::metadata(path) {
         Err(_) => Err("is not there"),
@@ -795,7 +800,7 @@ pub fn check_at(home: &Home, now: Timestamp) -> Report {
             );
         }
     }
-    if UnixStream::connect(home.socket()).is_ok() {
+    if daemon_runs(home) {
         report.add(
             Status::Note,
             "daemon",

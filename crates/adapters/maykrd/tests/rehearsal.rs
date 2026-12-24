@@ -282,6 +282,7 @@ fn scenario_10_two_arenas_on_one_host() {
     let slayer = stage.slayer();
     slayer.ok(&["project", "add", "widget"]);
     stage.a_stranger_on_the_network_is_nobody();
+    stage.the_check_reaches_the_daemon_from_there();
     let idle = stage.commands_of_a_beat();
 
     let mission = stage::text(&slayer.ok(&["create", "epic", "Ship the widget"])["bead"]);

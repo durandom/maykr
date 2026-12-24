@@ -8,6 +8,7 @@
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
+use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
@@ -66,7 +67,8 @@ impl Site {
     /// `there` turns the name of a file of triton into its path as the
     /// daemon knows it.
     fn new(there: impl Fn(&str) -> String) -> Self {
-        let lab = Lab::new("far-site");
+        // A short name: the path of a socket below it must not be too long.
+        let lab = Lab::new("far");
         let dir = |name: &str| lab.dir(name).display().to_string();
         let var = |name: &str| match name {
             "MAYKR_CONFIG_DIR" => Some(dir("daemon/config")),
@@ -866,6 +868,66 @@ fn what_is_missing_on_an_arena_gets_one_line_with_what_to_do() {
         let fix = found[0].split(" -> ").nth(1).unwrap_or_default();
         assert!(!fix.is_empty(), "{found:#?}");
     }
+}
+
+/// Nobody else would say so: a server that does not run is no absence of
+/// the Arena, and only the daemon's log tells of it.
+#[test]
+fn the_check_says_when_no_mux_server_answers_there() {
+    let site = checked();
+    let mux = site.lab.dir("far").join("bin/mux");
+    let nobody = "echo 'no server is running' >&2; exit 4\n";
+    program(
+        &mux,
+        &MUX_THERE.replace("cat >/dev/null\n", &format!("cat >/dev/null\n{nobody}")),
+    );
+    let found = about_triton(&check(&site.home));
+    assert_eq!(found.len(), 1, "{found:#?}");
+    for says in [
+        "its mux does not answer",
+        "no server is running",
+        "the daemon starts none",
+    ] {
+        assert!(found[0].contains(says), "{found:#?}");
+    }
+}
+
+/// The address a session there is given is tried from there, before one is
+/// started: a wrong one costs three starts. Only a daemon that runs can
+/// answer.
+#[test]
+fn the_check_asks_from_there_whether_the_daemon_answers() {
+    let site = checked();
+    let asked = site.lab.dir("far").join("asked");
+    let maykr = |code: u8| {
+        let script = format!(
+            "#!/bin/sh\necho \"$MAYKR_DAEMON $*\" >>'{}'\necho 'error: connection refused'\nexit {code}\n",
+            asked.display()
+        );
+        program(&site.lab.dir("far").join("bin/maykr"), &script);
+    };
+    maykr(1);
+    let report = check(&site.home);
+    assert_eq!(report.problems(), 0, "{report}");
+    assert!(!asked.exists(), "a daemon that does not run was asked");
+    let note = &report.about("arena triton")[1].message;
+    assert!(note.contains("no daemon runs"), "{note}");
+
+    fs::create_dir_all(site.home.state()).unwrap();
+    let _daemon = UnixListener::bind(site.home.socket()).unwrap();
+    let found = about_triton(&check(&site.home));
+    assert_eq!(found.len(), 1, "{found:#?}");
+    assert!(found[0].contains("tcp:100.64.0.5:7411"), "{found:#?}");
+    assert!(found[0].contains("connection refused"), "{found:#?}");
+    let what = fs::read_to_string(&asked).unwrap();
+    assert_eq!(what, "tcp:100.64.0.5:7411 health\n");
+
+    maykr(0);
+    let report = check(&site.home);
+    assert_eq!(report.problems(), 0, "{report}");
+    let lines = report.about("arena triton");
+    assert!(lines[0].message.contains("the daemon"), "{report}");
+    assert!(!lines[1].message.contains("no daemon runs"), "{report}");
 }
 
 #[test]
