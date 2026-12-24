@@ -17,9 +17,9 @@ use vega_core::{
 };
 use vega_daemon::launch::{CONVERSATION, Ground, Place, Placing, TOKEN as TOKEN_FILE, session_dir};
 use vega_daemon::tools::LocalExec;
-use vega_daemon::{ArenaFiles, Launching, RoleSetup, Setup};
+use vega_daemon::{ArenaFiles, Contacts, Launching, RoleSetup, Setup};
 use vega_testkit::arena_exec_contract::ArenaExecBench;
-use vega_testkit::{FakeHarness, FakeMux, FarArena};
+use vega_testkit::{Crash, FakeHarness, FakeMux, FarArena};
 
 const TOKEN: &str = "launch-token-not-a-secret";
 
@@ -197,6 +197,9 @@ fn a_program_is_looked_for_there_and_not_here() {
 struct Two {
     far: FarArena,
     here: PathBuf,
+    /// The way to triton's files, and who says whether it is there.
+    way: Rc<dyn ArenaExec>,
+    contacts: Contacts,
 }
 
 impl Placing for Two {
@@ -229,9 +232,13 @@ impl Placing for Two {
         })
     }
 
+    fn reach(&self, arena: &ArenaName) -> Result<(), String> {
+        self.contacts.reach(arena)
+    }
+
     fn ground(&self, arena: &ArenaName) -> Option<Ground> {
         (*arena == triton()).then(|| Ground {
-            files: files(&self.far),
+            files: ArenaFiles::new(Rc::clone(&self.way), triton()),
             sessions: self.far.path("work/sessions"),
         })
     }
@@ -249,6 +256,12 @@ struct Stage {
 fn stage() -> Stage {
     let scratch = Scratch::new("far");
     let far = far(&scratch);
+    let way = Rc::new(far.clone());
+    stage_by(scratch, far, way, Contacts::default())
+}
+
+/// The same, reaching triton's files by this way.
+fn stage_by(scratch: Scratch, far: FarArena, way: Rc<dyn ArenaExec>, contacts: Contacts) -> Stage {
     let daemon = scratch.path().join("daemon");
     let mux = FakeMux::new();
     let (here, there) = (FakeHarness::new(), FakeHarness::new());
@@ -275,6 +288,8 @@ fn stage() -> Stage {
         .placing(Box::new(Two {
             far: far.clone(),
             here: daemon,
+            way,
+            contacts,
         }))
         .harness_on(triton(), there.clone());
     Stage {
@@ -476,4 +491,148 @@ fn a_session_that_is_forgotten_leaves_nothing_there() {
     assert_eq!(stage.mux.state(&triton(), &new), SessionState::Absent);
     // The worktree is not the launcher's: the engine removes it.
     assert!(tree.is_dir());
+}
+
+/// The Arena, and the daemon that may die right after each command there.
+struct Counted(FarArena, Crash);
+
+impl ArenaExec for Counted {
+    fn run(&self, arena: &ArenaName, call: &Call) -> Result<Ran, ExecError> {
+        let ran = self.0.run(arena, call);
+        self.1.effect();
+        ran
+    }
+}
+
+/// The files of a session on triton that hold a token, by name.
+fn tokens_there(stage: &Stage, id: &SummonId) -> Vec<String> {
+    let dir = token_there(stage, id);
+    let entries = fs::read_dir(dir.parent().unwrap()).into_iter().flatten();
+    let names = entries.map(|entry| entry.unwrap().file_name().into_string().unwrap());
+    let mut names: Vec<String> = names.filter(|name| name.starts_with(TOKEN_FILE)).collect();
+    names.sort();
+    names
+}
+
+/// A session is started once more under its summon, and the daemon killed
+/// after the `n`-th command of that start. Gives the stage and whether the
+/// kill came.
+fn killed_in_a_second_start(n: u64) -> (Stage, bool) {
+    let scratch = Scratch::new("far");
+    let far = far(&scratch);
+    let crash = Crash::new();
+    let way = Rc::new(Counted(far.clone(), crash.clone()));
+    let mut stage = stage_by(scratch, far, way, Contacts::default());
+    let id = id(42);
+    stage.launching.start(&triton(), &id, &spec(&id)).unwrap();
+    stage.mux.end(&triton(), &id);
+    crash.after(n);
+    let again = Crash::catch(|| stage.launching.start(&triton(), &id, &spec(&id)));
+    crash.disarm();
+    (stage, again.is_err())
+}
+
+#[test]
+fn a_daemon_killed_in_a_start_there_leaves_no_second_token_once_the_next_one_looked() {
+    let mut beside = 0;
+    for n in 1.. {
+        let (stage, killed) = killed_in_a_second_start(n);
+        if !killed {
+            assert!(n > 5, "a start has {n} commands");
+            break;
+        }
+        let id = id(42);
+        // What a write leaves whose shell was killed in the middle.
+        let torn = token_there(&stage, &id).with_extension("new.4711");
+        fs::write(&torn, "half").unwrap();
+        beside += usize::from(
+            tokens_there(&stage, &id)
+                .iter()
+                .any(|name| name == "token.before"),
+        );
+
+        // The daemon that starts next, before anything else it does there.
+        let contacts = Contacts::default();
+        let work = stage.far.path("work").parent().unwrap().to_owned();
+        contacts.watch(&triton(), Rc::new(stage.far.clone()), Some(work));
+        let mut said = Vec::new();
+        while let Some(line) = contacts.turn() {
+            said.push(line);
+        }
+
+        assert_eq!(
+            tokens_there(&stage, &id),
+            ["token"],
+            "killed after command {n}"
+        );
+        assert!(said.concat().contains("that a start had left"), "{said:?}");
+        // Nothing else of the session went.
+        let dir = token_there(&stage, &id);
+        assert!(dir.with_file_name(CONVERSATION).is_file());
+    }
+    assert!(beside > 1, "no kill ever left a second token: {beside}");
+}
+
+/// An Arena that goes away for good after so many commands.
+struct Leaves(FarArena, std::cell::Cell<u32>);
+
+impl ArenaExec for Leaves {
+    fn run(&self, arena: &ArenaName, call: &Call) -> Result<Ran, ExecError> {
+        self.0.away(self.1.get() == 0);
+        self.1.set(self.1.get().saturating_sub(1));
+        self.0.run(arena, call)
+    }
+}
+
+#[test]
+fn a_start_on_an_arena_that_is_away_or_goes_away_in_it_was_certainly_none() {
+    let mut commands = Vec::new();
+    for left in 0..60 {
+        let scratch = Scratch::new("far");
+        let far = far(&scratch);
+        let contacts = Contacts::default();
+        let leaves = Rc::new(Leaves(far.clone(), std::cell::Cell::new(left)));
+        let way = contacts.watch(&triton(), leaves, None);
+        let mut stage = stage_by(scratch, far, way, contacts);
+        let id = id(42);
+        let started = stage.launching.start(&triton(), &id, &spec(&id));
+        if started == Ok(Started::New) {
+            commands.push(left);
+            break;
+        }
+        // It says so, and so the engine counts no start.
+        assert!(
+            matches!(started, Err(MuxError::Unreachable { .. })),
+            "away after {left} commands: {started:?}"
+        );
+        assert_eq!(stage.mux.state(&triton(), &id), SessionState::Absent);
+        // Nothing more is asked there, whatever is tried.
+        let before = stage.far.calls().len();
+        assert!(stage.launching.start(&triton(), &id, &spec(&id)).is_err());
+        assert_eq!(stage.far.calls().len(), before);
+    }
+    assert!(commands[0] > 5, "a start has {commands:?} commands");
+}
+
+/// Notes how much time each command was given.
+struct Timed(FarArena, std::cell::RefCell<Vec<std::time::Duration>>);
+
+impl ArenaExec for Timed {
+    fn run(&self, arena: &ArenaName, call: &Call) -> Result<Ran, ExecError> {
+        self.1.borrow_mut().extend(vega_bounded::Job::left());
+        self.0.run(arena, call)
+    }
+}
+
+#[test]
+fn a_command_that_only_moves_files_there_gets_little_time() {
+    let scratch = Scratch::new("far");
+    let far = far(&scratch);
+    let way = Rc::new(Timed(far.clone(), Default::default()));
+    let files = ArenaFiles::new(Rc::clone(&way) as Rc<dyn ArenaExec>, triton());
+    files.private_dir(&far.path("work")).unwrap();
+    files.write_private(&far.path("work/file"), "text").unwrap();
+    let given = way.1.take();
+    assert_eq!(given.len(), 2);
+    assert!(given.iter().all(|left| *left <= vega_api::FILE_CALL));
 }

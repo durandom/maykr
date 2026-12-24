@@ -9,6 +9,8 @@
 use std::path::Path;
 use std::rc::Rc;
 
+use vega_api::FILE_CALL;
+use vega_bounded::Job;
 use vega_core::{ArenaExec, ArenaName, Call, Ran};
 
 /// The files of one Arena, reached through its commands.
@@ -99,6 +101,8 @@ impl ArenaFiles {
     /// Runs a command and gives what came of it. An error is an Arena that
     /// was not reached.
     pub fn run(&self, call: &Call) -> Result<Ran, String> {
+        // None of them does more than move a few small files.
+        let _short = Job::begin(FILE_CALL);
         let ran = self.exec.run(&self.arena, call);
         ran.map_err(|error| error.to_string())
     }

@@ -22,7 +22,8 @@ use vega_daemon::arenas::{Arena, Arenas};
 use vega_daemon::launch::{self, Ground, Launching, Setup};
 use vega_daemon::programs::ArenaPrograms;
 use vega_daemon::{
-    DaemonConfig, FileLedger, Home, NoStore, Programs, ProjectFiles, evidence, files, programs,
+    DaemonConfig, FileLedger, Home, NoStore, Programs, ProjectFiles, Watched, evidence, files,
+    programs,
 };
 use vega_forge_git::{Config as ForgeConfig, Git, GitForge, Identity};
 use vega_gate_local::{Config as GateConfig, LocalGate};
@@ -34,7 +35,7 @@ use crate::seats::{ArenaClone, ArenaSeats, Seats, Trees, session_path};
 use crate::ways::{Ways, is_here};
 
 /// The mux of a Project: the real one, with the launcher in front.
-pub type TheMux = Launching<RexMux, ArenaHarness>;
+pub type TheMux = Launching<Watched<RexMux>, ArenaHarness>;
 
 /// How git reaches the remote from an Arena that is another host, when the
 /// remote is behind ssh: with nobody there to answer a question.
@@ -249,7 +250,10 @@ impl Shared {
         let forge = evidence::forge(&self.home, project).map_err(|error| error.to_string())?;
         let approved =
             programs::approvals(&self.home, project).map_err(|error| error.to_string())?;
-        let mut seats = Seats::default();
+        let mut seats = Seats {
+            contacts: self.ways.contacts(),
+            ..Seats::default()
+        };
         for role in files.config.roles.values() {
             if seats.arenas.contains_key(&role.arena) {
                 continue;
@@ -447,7 +451,7 @@ impl Projects for Rest {
         };
         let mux = (self.shared)
             .launching(
-                self.shared.mux.clone(),
+                Watched::new(self.shared.mux.clone(), self.shared.ways.contacts()),
                 &opened.files,
                 opened.seats.clone(),
                 &opened.sessions,

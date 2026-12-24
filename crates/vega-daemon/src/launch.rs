@@ -119,6 +119,13 @@ pub trait Placing {
         session_dir: &Path,
     ) -> Result<Place, String>;
 
+    /// Whether anything can be done on an Arena now. An error says that it
+    /// cannot be reached, for certain, and that nothing was done there.
+    fn reach(&self, arena: &ArenaName) -> Result<(), String> {
+        let _ = arena;
+        Ok(())
+    }
+
     /// Where the files of the sessions of an Arena lie that has a file
     /// system of its own. `None`: the Arena is the daemon's own host.
     fn ground(&self, arena: &ArenaName) -> Option<Ground> {
@@ -310,6 +317,28 @@ impl<M: Mux, H: Harness + HarnessConfig> Launching<M, H> {
         self.placing.as_ref()?.ground(arena)
     }
 
+    /// Whether the Arena can be reached, when whoever places the sessions
+    /// can tell.
+    fn reach(&self, arena: &ArenaName) -> Result<(), MuxError> {
+        let reached = (self.placing.as_ref()).map_or(Ok(()), |placing| placing.reach(arena));
+        reached.map_err(|reason| MuxError::Unreachable {
+            arena: arena.clone(),
+            reason,
+        })
+    }
+
+    /// What stopped a start before the mux was asked for it: the Arena,
+    /// when it cannot be reached, or the step that failed.
+    fn not_started(&self, arena: &ArenaName, reason: String) -> MuxError {
+        match self.reach(arena) {
+            Err(away) => away,
+            Ok(()) => MuxError::Failed {
+                arena: arena.clone(),
+                reason,
+            },
+        }
+    }
+
     /// The file with the token of a session, where that session runs.
     fn token_file(&self, arena: &ArenaName, id: &SummonId) -> TokenFile {
         let (sessions, there) = match self.ground(arena) {
@@ -462,22 +491,17 @@ impl<M: Mux, H: Harness + HarnessConfig> Mux for Launching<M, H> {
         id: &SummonId,
         spec: &LaunchSpec,
     ) -> Result<Started, MuxError> {
+        self.reach(arena)?;
         // A session that runs is left as it is, its files too.
         if self.inner.state(arena, id) == SessionState::Running {
             return Ok(Started::AlreadyExists);
         }
         let file = self.token_file(arena, id);
         let kept = file.keep();
-        let kept = kept.map_err(|reason| MuxError::Failed {
-            arena: arena.clone(),
-            reason,
-        })?;
+        let kept = kept.map_err(|reason| self.not_started(arena, reason))?;
         let prepared = self.prepare(arena, id, spec);
         let started = prepared
-            .map_err(|reason| MuxError::Failed {
-                arena: arena.clone(),
-                reason,
-            })
+            .map_err(|reason| self.not_started(arena, reason))
             .and_then(|spec| self.inner.start(arena, id, &spec));
         if started != Ok(Started::New) {
             // The new token is nobody's, and whoever minted it kills it. A

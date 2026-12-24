@@ -235,10 +235,12 @@ pub fn compose(home: &Home) -> Result<Composed, String> {
     };
     let seed =
         launch::random().map_err(|error| format!("the system gives no random number: {error}"))?;
+    let ways = Ways::of(&arenas, &programs)?;
+    let contacts = ways.contacts();
     let shared = Shared {
         home: home.clone(),
         mux: mux(&config, &arenas, &programs)?,
-        ways: Ways::of(&arenas, &programs)?,
+        ways,
         daemon: config.clone(),
         arenas: arenas.clone(),
         programs: programs.clone(),
@@ -309,7 +311,9 @@ pub fn compose(home: &Home) -> Result<Composed, String> {
         ));
     }
     Ok(Composed {
-        daemon: Daemon::new(api, config.rhythm).with_backups(backups),
+        daemon: Daemon::new(api, config.rhythm)
+            .with_backups(backups)
+            .with_contacts(contacts),
         config,
         notes,
     })

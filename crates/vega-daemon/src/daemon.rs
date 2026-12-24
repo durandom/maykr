@@ -23,6 +23,7 @@ use vega_api::{
 use vega_bounded::Job;
 use vega_core::{ProjectKey, Timestamp};
 
+use crate::away::Contacts;
 use crate::backups::{About, Backups};
 
 /// How long a Project waits for its next beat when nobody writes to it,
@@ -40,7 +41,9 @@ pub struct Daemon<P, T, V> {
     stirred: BTreeSet<ProjectKey>,
     /// The backups of the work, when they are kept.
     backups: Option<Rc<RefCell<Backups>>>,
-    /// When the Slayer was last to be told of the backups and could not be.
+    /// The Arenas on other hosts, as far as they are watched.
+    contacts: Option<Contacts>,
+    /// When the Slayer was last to be told something and could not be.
     not_told: Option<Timestamp>,
 }
 
@@ -70,6 +73,7 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Daemon<P, T, V> {
             beaten: BTreeMap::new(),
             stirred: BTreeSet::new(),
             backups: None,
+            contacts: None,
             not_told: None,
         }
     }
@@ -80,6 +84,46 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Daemon<P, T, V> {
     pub fn with_backups(mut self, backups: Rc<RefCell<Backups>>) -> Self {
         self.backups = Some(backups);
         self
+    }
+
+    /// The same daemon, looking after these Arenas on other hosts.
+    #[must_use]
+    pub fn with_contacts(mut self, contacts: Contacts) -> Self {
+        self.contacts = Some(contacts);
+        self
+    }
+
+    /// Whether the Slayer could not be told something a short time ago.
+    fn tells_later(&self, now: Timestamp) -> bool {
+        self.not_told.is_some_and(|at| {
+            let gone = now.unix_millis().checked_sub(at.unix_millis());
+            gone.is_some_and(|gone| u128::from(gone) < TELL_AGAIN.as_millis())
+        })
+    }
+
+    /// One look at the Arenas on other hosts, if one is due
+    /// (`Contacts::turn`), and what the Slayer has to hear of them. Gives a
+    /// line for the log.
+    pub fn look(&mut self, now: Timestamp) -> Option<String> {
+        let contacts = self.contacts.clone()?;
+        let _job = Job::begin(JOB);
+        let mut lines: Vec<String> = contacts.turn().into_iter().collect();
+        if !self.tells_later(now) {
+            for (arena, text) in contacts.untold() {
+                match self.api.tell(None, &text, now) {
+                    Ok(()) => {
+                        contacts.told(&arena);
+                        lines.push(format!("arena {arena}: the Slayer was told"));
+                    }
+                    Err(error) => {
+                        self.not_told = Some(now);
+                        let why = error.message;
+                        lines.push(format!("arena {arena}: the Slayer cannot be told: {why}"));
+                    }
+                }
+            }
+        }
+        (!lines.is_empty()).then(|| lines.join("; "))
     }
 
     /// One job of the backups, if one is due (`Backups::turn`), and what
@@ -93,11 +137,11 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Daemon<P, T, V> {
         // Projects that cannot be listed now are listed the next time.
         let projects = self.api.projects().unwrap_or_default();
         let done = backups.turn(now, &projects);
-        let waits = self.not_told.is_some_and(|at| {
-            let gone = now.unix_millis().checked_sub(at.unix_millis());
-            gone.is_some_and(|gone| u128::from(gone) < TELL_AGAIN.as_millis())
-        });
-        let untold = if waits { Vec::new() } else { backups.untold() };
+        let untold = if self.tells_later(now) {
+            Vec::new()
+        } else {
+            backups.untold()
+        };
         let mut lines: Vec<String> = done.into_iter().collect();
         for notice in untold {
             let about = match &notice.about {

@@ -66,7 +66,7 @@ pub enum Event {
     },
     /// A Project had its beat.
     Turned { turn: Box<Turn>, took: Duration },
-    /// The backups or an upgrade were looked after: what was done, or what
+    /// The backups, an upgrade or an Arena were looked after: what was done, or what
     /// went wrong.
     Kept { line: String, took: Duration },
 }
@@ -272,6 +272,13 @@ pub fn run<P: Projects, T: Tokens, V: SlayerProof>(
         // session or write into a store that is being copied.
         if core.upgrade.is_some() {
             core.upgrade(now, &mut log);
+            continue;
+        }
+        if !kept && let Some(line) = core.daemon.look(now) {
+            kept = true;
+            let took = began.elapsed();
+            core.jobs.done("a look at an arena".to_owned(), began);
+            log(&Event::Kept { line, took });
             continue;
         }
         // A backup is a job like a beat: what waits goes before the next.

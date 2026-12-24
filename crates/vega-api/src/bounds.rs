@@ -31,6 +31,10 @@ pub const STORE_CALL: Duration = Duration::from_secs(45);
 /// another host, of git, or a hook of a Project in a new worktree.
 pub const ONE_CALL: Duration = Duration::from_secs(45);
 
+/// How long one command may take that only looks after the files of a
+/// session on another host. Most of what a start does there is that.
+pub const FILE_CALL: Duration = Duration::from_secs(15);
+
 /// How long a beat goes on before it begins nothing more.
 pub const BEAT: Duration = Duration::from_secs(10);
 
@@ -69,5 +73,7 @@ const _: () = assert!(
         && CLIENT_WAIT.as_secs() < 120
         && CHANGES.as_secs() < BEAT.as_secs()
         && ASK.as_secs() < BEAT.as_secs()
+        && ASK.as_secs() < FILE_CALL.as_secs()
+        && FILE_CALL.as_secs() <= ONE_CALL.as_secs()
         && AWAY.as_secs() >= ONE_CALL.as_secs() + ENDED_THERE.as_secs()
 );

@@ -1144,3 +1144,58 @@ fn what_no_project_takes_is_told_when_one_does() {
             .any(|entry| entry.contains("Something happened."))
     );
 }
+
+/// A host nobody ever hears from.
+struct Gone;
+
+impl vega_core::ArenaExec for Gone {
+    fn run(
+        &self,
+        arena: &ArenaName,
+        _: &vega_core::Call,
+    ) -> Result<vega_core::Ran, vega_core::ExecError> {
+        Err(vega_core::ExecError::Unreachable {
+            arena: arena.clone(),
+            reason: "no answer".to_owned(),
+        })
+    }
+}
+
+#[test]
+fn an_arena_that_stays_away_reaches_the_inbox_once_and_as_soon_as_there_is_one() {
+    let stage = Stage::new();
+    let time = Rc::new(Cell::new(Duration::ZERO));
+    let clock = Rc::clone(&time);
+    let contacts = vega_daemon::Contacts::by_clock(Rc::new(move || clock.get()));
+    contacts.watch(&parsed("triton"), Rc::new(Gone), None);
+    let daemon = build(&stage.factory, &stage.tokens, &stage.proof).with_contacts(contacts);
+    *stage.daemon.borrow_mut() = daemon;
+    let look = || {
+        let line = stage.daemon.borrow_mut().look(stage.now());
+        line.unwrap_or_default()
+    };
+    let wait = || {
+        time.set(time.get() + vega_api::AWAY);
+        stage.pass(vega_api::AWAY);
+    };
+    assert!(look().contains("triton: it does not answer"));
+    assert_eq!(look(), "", "once is no news for the Slayer");
+    // There is no Project yet, and so no Inbox.
+    wait();
+    assert!(look().contains("the Slayer cannot be told"));
+    assert_eq!(look(), "", "not in a tight loop");
+    stage.add_project("vega");
+    for _ in 0..4 {
+        wait();
+        look();
+    }
+    let Reply::Inbox { items } = stage.ok(&stage.slayer, Verb::Inbox {}) else {
+        panic!("no inbox");
+    };
+    let told: Vec<String> = items
+        .iter()
+        .map(|item| serde_json::to_string(item).unwrap())
+        .filter(|text| text.contains("The arena triton does not answer"))
+        .collect();
+    assert_eq!(told.len(), 1, "{told:?}");
+}

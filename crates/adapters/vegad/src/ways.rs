@@ -1,12 +1,13 @@
 //! The ways to the Arenas that are not the daemon's own host.
 
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 use std::rc::Rc;
 
 use vega_api::ONE_CALL;
 use vega_core::{ArenaExec, ArenaName};
 use vega_daemon::arenas::{Arena, Arenas, Reach};
-use vega_daemon::{ArenaFiles, Programs};
+use vega_daemon::{ArenaFiles, Contacts, Programs};
 use vega_exec_ssh::SshExec;
 
 /// The variables of the daemon its `ssh` is given: who it is, and the
@@ -18,11 +19,14 @@ const _: () = assert!(vega_worktree_wt::DEFAULT_HOOK_PATIENCE.as_secs() <= ONE_C
 
 /// How a command is run in every Arena that is another host.
 #[derive(Clone, Default)]
-pub struct Ways(BTreeMap<ArenaName, Rc<dyn ArenaExec>>);
+pub struct Ways {
+    ways: BTreeMap<ArenaName, Rc<dyn ArenaExec>>,
+    contacts: Contacts,
+}
 
 impl std::fmt::Debug for Ways {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_set().entries(self.0.keys()).finish()
+        f.debug_set().entries(self.ways.keys()).finish()
     }
 }
 
@@ -52,14 +56,15 @@ pub fn way(arena: &Arena, programs: &Programs) -> Result<Option<Rc<dyn ArenaExec
 }
 
 impl Ways {
-    /// The ways the configuration names.
+    /// The ways the configuration names, each of them watched: an Arena
+    /// that does not answer costs one timeout, and not one per command.
     pub fn of(arenas: &Arenas, programs: &Programs) -> Result<Self, String> {
         let mut ways = Self::default();
         for arena in arenas.list() {
             let way = way(arena, programs);
             let way = way.map_err(|error| format!("the arena {}: {error}", arena.name))?;
             if let Some(exec) = way {
-                ways = ways.with(arena.name.clone(), exec);
+                ways = ways.watching(arena.name.clone(), exec, arena.work.clone());
             }
         }
         Ok(ways)
@@ -68,12 +73,37 @@ impl Ways {
     /// The same, with this way to an Arena.
     #[must_use]
     pub fn with(mut self, arena: ArenaName, exec: Rc<dyn ArenaExec>) -> Self {
-        self.0.insert(arena, exec);
+        self.ways.insert(arena, exec);
         self
     }
 
+    /// The same, with this way to an Arena, watched. `work` is where the
+    /// daemon keeps what it has there.
+    #[must_use]
+    pub fn watching(
+        self,
+        arena: ArenaName,
+        exec: Rc<dyn ArenaExec>,
+        work: Option<PathBuf>,
+    ) -> Self {
+        let exec = self.contacts.watch(&arena, exec, work);
+        self.with(arena, exec)
+    }
+
+    /// The same, watching by these contacts: before any way is added.
+    #[must_use]
+    pub fn by(mut self, contacts: Contacts) -> Self {
+        self.contacts = contacts;
+        self
+    }
+
+    /// What is known of the Arenas that are watched.
+    pub fn contacts(&self) -> Contacts {
+        self.contacts.clone()
+    }
+
     pub fn exec(&self, arena: &ArenaName) -> Option<Rc<dyn ArenaExec>> {
-        self.0.get(arena).cloned()
+        self.ways.get(arena).cloned()
     }
 
     /// The files of an Arena that is another host.
