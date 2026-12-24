@@ -679,6 +679,7 @@ dependencies = [
  "maykr-engine",
  "maykr-git-lab",
  "maykr-shims",
+ "maykr-terminal",
  "maykr-testkit",
  "serde_json",
 ]

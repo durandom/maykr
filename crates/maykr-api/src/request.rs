@@ -317,6 +317,45 @@ pub enum Verb {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         arena: Option<maykr_core::ArenaName>,
     },
+
+    /// Makes the session the Slayer opened by hand, in a terminal of his
+    /// own, the session of the coordinating role's seat of the Project.
+    /// From then on the daemon types its pointers into that terminal and
+    /// starts no session for the seat. The answer holds the token of the
+    /// session. Asked again from the same terminal, it gives a new token
+    /// and the one before is dead.
+    SeatTake {
+        /// Where the caller runs. It says where, not who: who is calling
+        /// is in the token, and only the Slayer takes a seat. `None`: the
+        /// caller found no terminal around it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        terminal: Option<TerminalClaim>,
+    },
+    /// Gives a seat back that was taken by hand. The token of its session
+    /// is dead afterwards, and nothing is stopped. A session leaves its
+    /// own seat and names none; the Slayer may name any, and without a
+    /// name it is the coordinating role's seat of the Project. A seat that
+    /// was not taken is left as it is, and the answer says so.
+    SeatLeave {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        seat: Option<SeatAddress>,
+    },
+}
+
+/// Where a command says it runs: a terminal of the mux, and below what.
+///
+/// The name alone proves nothing: a program that was started from a
+/// terminal keeps the name in its environment wherever it runs later. So
+/// the daemon takes the terminal only while one of the processes the
+/// caller runs under is the program in front of it, as the mux sees it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TerminalClaim {
+    /// What the mux calls the terminal, as the environment of the caller
+    /// has it.
+    pub name: String,
+    /// The processes the caller runs under, nearest first.
+    pub under: Vec<u32>,
 }
 
 impl Verb {
@@ -372,6 +411,8 @@ impl Verb {
         "tool_list",
         "tool_check",
         "tool_upgrade",
+        "seat_take",
+        "seat_leave",
     ];
 
     pub const fn name(&self) -> &'static str {
@@ -425,6 +466,8 @@ impl Verb {
             Self::ToolList {} => "tool_list",
             Self::ToolCheck { .. } => "tool_check",
             Self::ToolUpgrade { .. } => "tool_upgrade",
+            Self::SeatTake { .. } => "seat_take",
+            Self::SeatLeave { .. } => "seat_leave",
         }
     }
 
@@ -482,7 +525,9 @@ impl Verb {
             | Self::Assign { .. }
             | Self::Close { .. }
             | Self::Reopen { .. }
-            | Self::Land { .. } => true,
+            | Self::Land { .. }
+            | Self::SeatTake { .. }
+            | Self::SeatLeave { .. } => true,
         }
     }
 
@@ -510,7 +555,8 @@ impl Verb {
             | Self::WorktreeShow { .. }
             | Self::WorktreeDiscard { .. }
             | Self::ToolCheck { .. }
-            | Self::ToolUpgrade { .. } => Who::Slayer,
+            | Self::ToolUpgrade { .. }
+            | Self::SeatTake { .. } => Who::Slayer,
             Self::Logout {}
             | Self::Home {}
             | Self::Post { .. }
@@ -535,7 +581,8 @@ impl Verb {
             | Self::ExplainSteering { .. }
             | Self::ExplainRule { .. }
             | Self::ProjectList {}
-            | Self::ToolList {} => Who::Known,
+            | Self::ToolList {}
+            | Self::SeatLeave { .. } => Who::Known,
         }
     }
 }

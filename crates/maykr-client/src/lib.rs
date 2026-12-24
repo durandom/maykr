@@ -1,13 +1,15 @@
 //! What every client of the daemon shares: what it reads of its
 //! surroundings, whose token it calls with, and the way to the daemon.
 //!
-//! A client never says who it is. It hands in a token, and there are two:
-//! the one a session was given, and the Slayer's login on this device.
-//! Which of them goes with a call is decided here, for every client the
-//! same.
+//! A client never says who it is. It hands in a token, and there are
+//! three: the one a session was given, the one of a seat the Slayer took
+//! by hand in this terminal, and the Slayer's login on this device, looked
+//! for in that order. Which of them goes with a call is decided here, for
+//! every client the same.
 
 pub mod checkout;
 pub mod login;
+pub mod seat;
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -48,6 +50,26 @@ pub struct Env {
     device: Option<String>,
     /// The checkout the client runs in, when it was asked for and is one.
     checkout: Option<checkout::Checkout>,
+    /// The terminal of the mux the client runs in, when it was told one.
+    terminal: Option<String>,
+    /// The processes the client runs under, nearest first, when it was
+    /// told.
+    above: Vec<u32>,
+    /// Where the tokens of the seats taken by hand are kept. `None`:
+    /// nowhere.
+    seats: Option<std::path::PathBuf>,
+}
+
+/// Whose token a call goes with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Caller {
+    /// A session the daemon started: the token it was given.
+    Session,
+    /// The session in a seat the Slayer took by hand in this terminal:
+    /// the token this file holds.
+    Seat(std::path::PathBuf),
+    /// Everybody else is the Slayer, with the login of this device.
+    Slayer,
 }
 
 impl Env {
@@ -58,6 +80,64 @@ impl Env {
             login: None,
             device: None,
             checkout: None,
+            terminal: None,
+            above: Vec::new(),
+            seats: None,
+        }
+    }
+
+    /// The same environment, in this terminal of the mux. What the
+    /// environment of a process says is handed in here, and a name that
+    /// could not be the name of a file is none: see `seat`.
+    #[must_use]
+    pub fn in_terminal(mut self, name: impl Into<String>) -> Self {
+        let name = name.into();
+        self.terminal = seat::is_name(&name).then_some(name);
+        self
+    }
+
+    /// The same environment, run under these processes, nearest first.
+    /// They are listed only when a seat is taken: it costs a process.
+    #[must_use]
+    pub fn run_under(mut self, above: Vec<u32>) -> Self {
+        self.above = above;
+        self
+    }
+
+    /// The same environment, keeping the tokens of the seats taken by
+    /// hand in this directory.
+    #[must_use]
+    pub fn with_seats_dir(mut self, dir: impl Into<std::path::PathBuf>) -> Self {
+        self.seats = Some(dir.into());
+        self
+    }
+
+    /// The terminal of the mux the client runs in, when it was told one.
+    pub fn terminal(&self) -> Option<&str> {
+        self.terminal.as_deref()
+    }
+
+    /// The processes the client runs under, nearest first.
+    pub fn above(&self) -> &[u32] {
+        &self.above
+    }
+
+    /// Where the token of the seat taken in this terminal is kept. Never
+    /// for a session the daemon started: it does not come near the file.
+    pub fn seat_file(&self) -> Option<std::path::PathBuf> {
+        let file = self.seats.as_ref()?.join(self.terminal.as_ref()?);
+        (!self.in_session()).then_some(file)
+    }
+
+    /// Whose token a call goes with. In a terminal a seat was taken in,
+    /// no call is the Slayer's while the file of the seat is there.
+    pub fn caller(&self) -> Caller {
+        if self.in_session() {
+            return Caller::Session;
+        }
+        match self.seat_file() {
+            Some(file) if seat::is_taken(&file) => Caller::Seat(file),
+            _ => Caller::Slayer,
         }
     }
 
@@ -144,9 +224,21 @@ impl Env {
     }
 
     /// The token a call goes with. A session uses the one it was given, and
-    /// only that one. Everybody else is the Slayer, with the login of this
-    /// device. `None`: there is none, and the daemon will say so.
+    /// only that one. In a terminal a seat was taken in by hand it is the
+    /// token of that seat, and never the login, be the token dead or its
+    /// file of no use. Everybody else is the Slayer, with the login of
+    /// this device. `None`: there is none, and the daemon will say so.
     pub fn token(&self) -> Result<Option<String>, NoToken> {
+        match self.caller() {
+            Caller::Seat(file) => seat::read(&file).map(Some).map_err(NoToken::Seat),
+            Caller::Session | Caller::Slayer => self.login_token(),
+        }
+    }
+
+    /// The token of whoever takes a seat by hand: the login of this
+    /// device, in a terminal a seat was taken in too. A session the daemon
+    /// started has only its own.
+    pub fn login_token(&self) -> Result<Option<String>, NoToken> {
         match self.login_file() {
             Some(file) => login::read(file).map_err(NoToken::Login),
             None => self.session_token().map_err(NoToken::Session),
@@ -185,12 +277,16 @@ impl Env {
             bin = format!("~{rest}");
         }
         let login = login::path(|name| vars.get(name).cloned());
+        let seats = seat::dir(|name| vars.get(name).cloned());
         Self {
             bin,
             vars,
             login,
             device: None,
             checkout: None,
+            terminal: None,
+            above: Vec::new(),
+            seats,
         }
     }
 
@@ -206,13 +302,15 @@ impl Env {
 pub enum NoToken {
     /// The one a session was given.
     Session(String),
+    /// The one of the seat taken by hand in this terminal.
+    Seat(String),
     /// The Slayer's login on this device.
     Login(String),
 }
 
 impl fmt::Display for NoToken {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let (Self::Session(reason) | Self::Login(reason)) = self;
+        let (Self::Session(reason) | Self::Seat(reason) | Self::Login(reason)) = self;
         f.write_str(reason)
     }
 }

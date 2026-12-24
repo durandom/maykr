@@ -86,6 +86,21 @@ fn name_of(remote: &str) -> Option<&str> {
     (!name.is_empty()).then_some(name)
 }
 
+/// The name a Project of a repository is proposed under: the name of the
+/// repository first, for a worktree's directory is named after its
+/// branch. In lowercase.
+fn name_for(remote: Option<&str>, directory: Option<&str>) -> Option<String> {
+    let found = remote.and_then(name_of).or(directory);
+    found.map(str::to_ascii_lowercase)
+}
+
+/// The key of the Project a checkout belongs to, as far as the checkout
+/// says: what `maykr onboard` proposed for it.
+pub fn key_of(checkout: &Checkout) -> Option<ProjectKey> {
+    let name = name_for(checkout.remote.as_deref(), checkout.name.as_deref())?;
+    name.parse().ok()
+}
+
 /// A word as a POSIX shell reads it back unchanged.
 fn shell(word: &str) -> String {
     let plain = |c: char| c.is_ascii_alphanumeric() || "-_./:@=+,".contains(c);
@@ -107,12 +122,8 @@ impl Proposal {
         let (key, no_key) = match parsed.typed_opt::<ProjectKey>("key")? {
             Some(key) => (Some(key), None),
             None => {
-                // The repository's name first: a worktree's directory is
-                // named after its branch.
-                let found = remote
-                    .and_then(name_of)
-                    .or_else(|| from_checkout(|c| c.name.as_ref()).map(String::as_str));
-                match found.map(str::to_ascii_lowercase) {
+                let directory = from_checkout(|c| c.name.as_ref()).map(String::as_str);
+                match name_for(remote, directory) {
                     None => (None, None),
                     Some(name) => match name.parse() {
                         Ok(key) => (Some(key), None),

@@ -138,6 +138,23 @@ fn with_apply_the_daemon_writes_the_declaration_down_and_adds_the_project() {
 }
 
 #[test]
+fn the_last_thing_an_applied_onboard_says_is_how_to_take_the_seat_of_the_project() {
+    let w = empty();
+    let env = Env::new(BIN)
+        .with(TOKEN_ENV, &w.slayer)
+        .in_checkout(checkout());
+    let line = ["onboard", "--check", "mise run check", "--apply"];
+    let out = w.run_in(&env, &line);
+    assert_eq!(out.code, 0, "{}", out.stdout);
+    let last = "Run `maykr seat take --project widget` in a session you opened to coordinate the \
+                Project from it";
+    assert_eq!(out.stdout.lines().last().map(str::trim), Some(last));
+    // And when the Project was there already.
+    let out = w.run_in(&env, &line);
+    assert_eq!(out.stdout.lines().last().map(str::trim), Some(last));
+}
+
+#[test]
 fn what_the_slayer_names_wins_over_what_the_checkout_says() {
     let w = empty();
     let flags = [

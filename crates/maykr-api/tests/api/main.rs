@@ -9,6 +9,7 @@ mod identity;
 mod inbox;
 mod projects;
 mod seating;
+mod seats;
 mod sessions;
 mod steering;
 mod tools;
@@ -445,6 +446,13 @@ fn every_verb(w: &World) -> Vec<Verb> {
             name: parsed("mux"),
             arena: Some(triton()),
         },
+        Verb::SeatTake {
+            terminal: Some(maykr_api::TerminalClaim {
+                name: "terminal:1".to_owned(),
+                under: vec![4711],
+            }),
+        },
+        Verb::SeatLeave { seat: Some(uac()) },
     ];
     // Every verb there is, once: a new verb must be added here to compile
     // into the tests below.
