@@ -9,6 +9,8 @@ publish.workspace = true
 [dependencies]
 # The keyed hash the token store keeps of a token, compared in constant time.
 ring = "0.17"
+# An archive for another host goes over as text on standard input.
+base64 = "0.22"
 serde = { version = "1", features = ["derive"] }
 # The form of the ledger and of the token store on the disk.
 serde_json = "1"

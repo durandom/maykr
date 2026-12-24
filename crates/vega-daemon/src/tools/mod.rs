@@ -15,23 +15,38 @@
 //! here knows a tool by name: what a tool is, where it comes from and how
 //! it is checked is a recipe of its adapter.
 //!
-//! Three kinds of tool are built from the steps:
+//! Four kinds of tool are built from the steps:
 //!
 //! - `ArchiveTool`: an archive per platform and a file of checksums on a
+//!   release host;
+//! - `ReleaseTool`: an archive per platform whose checksum the Slayer wrote
+//!   into the configuration, in a directory of the daemon's host or on a
 //!   release host;
 //! - `InstallerTool`: the maker's own installer, run in the user's home;
 //!   what it left is then copied into a version's directory;
 //! - `PlacedTool`: a tool a person installs. It is found, checked and
 //!   recorded, never installed.
 //!
-//! The commands need what every host has: `sh`, `uname`, `tar`, `mv`,
-//! `curl`, and `sha256sum` or `shasum`.
+//! The commands need what every host has: `sh`, `uname`, `tar`, `awk`,
+//! `mv`, `curl`, `base64`, and `sha256sum` or `shasum`.
+//!
+//! # A path that stays
+//!
+//! Where sessions run a tool by a path the configuration names, that path
+//! must not change with the version. A `Site` with a stable path keeps a
+//! link beside the tools, `<tools>/use/<name>`, on the directory of the
+//! version in use. A switch moves the link first and the pointer behind it,
+//! each in one step. Killed in between, the link names a version that
+//! passed its check, `in_use` says that the two differ, and the next
+//! upgrade brings them together.
 
 mod archive;
 mod installer;
 mod local;
 mod placed;
+mod release;
 
+use std::fmt;
 use std::rc::Rc;
 
 use vega_core::{ArenaExec, ArenaName, Call, CheckReport, Ran, ToolError, ToolVersion};
@@ -39,7 +54,8 @@ use vega_core::{ArenaExec, ArenaName, Call, CheckReport, Ran, ToolError, ToolVer
 pub use archive::{ArchiveSource, ArchiveTool, Download, expected_sum, fetch_call};
 pub use installer::{InstallPlan, InstallerSource, InstallerTool};
 pub use local::LocalExec;
-pub use placed::{PlacedSource, PlacedTool};
+pub use placed::{AtPath, PlacedSource, PlacedTool};
+pub use release::{Origin, Release, ReleaseFile, ReleaseTool};
 
 /// The file that names the version in use.
 const ACTIVE: &str = "active";
@@ -69,7 +85,36 @@ pub struct Platform {
     pub arch: Arch,
 }
 
+/// The names of the platforms, as a configuration writes them.
+const PLATFORMS: [(&str, Platform); 4] = {
+    const fn on(os: Os, arch: Arch) -> Platform {
+        Platform { os, arch }
+    }
+    [
+        ("linux-x64", on(Os::Linux, Arch::X64)),
+        ("linux-arm64", on(Os::Linux, Arch::Arm64)),
+        ("macos-x64", on(Os::MacOs, Arch::X64)),
+        ("macos-arm64", on(Os::MacOs, Arch::Arm64)),
+    ]
+};
+
+impl fmt::Display for Platform {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let named = PLATFORMS.iter().find(|(_, platform)| platform == self);
+        f.write_str(named.map_or("unknown", |(name, _)| name))
+    }
+}
+
 impl Platform {
+    /// The platform of a name in a configuration.
+    pub fn from_name(name: &str) -> Result<Self, String> {
+        let named = PLATFORMS.iter().find(|(known, _)| *known == name);
+        named.map(|(_, platform)| *platform).ok_or_else(|| {
+            let known: Vec<&str> = PLATFORMS.iter().map(|(name, _)| *name).collect();
+            format!("{name:?} is no platform: it is one of {}", known.join(", "))
+        })
+    }
+
     /// Reads what `uname -s` and `uname -m` said. Anything vega was not
     /// built for is refused by name: a download for the wrong platform is
     /// never guessed.
@@ -88,10 +133,69 @@ impl Platform {
     }
 }
 
+/// The oldest version of a tool an adapter works with, and what is missing
+/// below it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Minimum {
+    /// Numbers with dots between them.
+    pub version: &'static str,
+    /// What the older ones lack, to stand behind "it is needed for".
+    pub needed_for: &'static str,
+}
+
+/// The leading numbers of a version: `2.39.5-apple` is 2, 39, 5.
+fn numbers(version: &str) -> Vec<u64> {
+    let end = version.find(|c: char| !c.is_ascii_digit() && c != '.');
+    let plain = &version[..end.unwrap_or(version.len())];
+    plain
+        .split('.')
+        .map_while(|part| part.parse().ok())
+        .collect()
+}
+
+impl Minimum {
+    /// Whether a version is not older. A version that starts with no
+    /// number is not known to be new enough, and does not pass.
+    pub fn met_by(&self, version: &str) -> Result<(), String> {
+        let (found, least) = (numbers(version), numbers(self.version));
+        if found.is_empty() {
+            return Err(format!(
+                "whether {version:?} is {} or newer cannot be told, and that is needed for {}",
+                self.version, self.needed_for
+            ));
+        }
+        let length = found.len().max(least.len());
+        let padded = |numbers: &[u64]| {
+            let mut numbers = numbers.to_vec();
+            numbers.resize(length, 0);
+            numbers
+        };
+        if padded(&found) >= padded(&least) {
+            return Ok(());
+        }
+        Err(format!(
+            "version {version} is too old: {} or newer is needed for {}",
+            self.version, self.needed_for
+        ))
+    }
+}
+
 /// How a recipe says what a tool is. The steps here know no tool by name.
 pub trait Recipe {
     /// The file of the tool inside the directory of a version.
     fn binary(&self) -> &str;
+
+    /// Every program that belongs to the tool, `binary` first. More than
+    /// one only for a tool that is placed from a `Release`.
+    fn files(&self) -> Vec<&str> {
+        vec![self.binary()]
+    }
+
+    /// The oldest version that does what vega needs of the tool. Below it
+    /// no check passes.
+    fn minimum(&self) -> Option<Minimum> {
+        None
+    }
 
     /// The command that asks a binary which version it is.
     fn version_call(&self, binary: &str) -> Call;
@@ -111,6 +215,8 @@ pub struct Site {
     exec: Rc<dyn ArenaExec>,
     arena: ArenaName,
     root: String,
+    /// The link on the directory of the version in use, when there is one.
+    stable: Option<String>,
 }
 
 impl std::fmt::Debug for Site {
@@ -118,6 +224,7 @@ impl std::fmt::Debug for Site {
         f.debug_struct("Site")
             .field("arena", &self.arena)
             .field("root", &self.root)
+            .field("stable", &self.stable)
             .finish_non_exhaustive()
     }
 }
@@ -139,35 +246,61 @@ mv "$1" "$2""#;
 
 const DISCARD: &str = r#"rm -rf "$1""#;
 
+/// Puts the link `$stable` on the directory `$1`, in one step: a new link
+/// is moved onto the old one. `mv` must not follow the old one into the
+/// directory it names; GNU and BSD say that with different letters.
+macro_rules! point {
+    () => {
+        r#"set -eu
+point() {
+    if [ -z "$stable" ]; then return 0; fi
+    mkdir -p "${stable%/*}"
+    rm -f "$stable.new"
+    ln -s "$1" "$stable.new"
+    mv -fT "$stable.new" "$stable" 2>/dev/null || mv -fh "$stable.new" "$stable"
+}
+"#
+    };
+}
+
 /// `$1` is the tool's directory, `$2` the version, `$3` is `dir` when the
-/// version must be a directory there. Each pointer is written beside its
-/// place and moved onto it, so a reader sees the old one or the new one.
-const ACTIVATE: &str = r#"set -eu
-root=$1; version=$2
+/// version must be a directory there, `$4` the stable path or nothing. Each
+/// pointer is written beside its place and moved onto it, so a reader sees
+/// the old one or the new one.
+const ACTIVATE: &str = concat!(
+    point!(),
+    r#"root=$1; version=$2; stable=${4-}
 if [ "$3" = dir ] && [ ! -d "$root/$version" ]; then exit 3; fi
 mkdir -p "$root"
 old=
 if [ -f "$root/active" ]; then old=$(cat "$root/active"); fi
+point "$root/$version"
 if [ "$old" = "$version" ]; then exit 0; fi
 if [ -n "$old" ]; then
     printf '%s\n' "$old" > "$root/before.new"
     mv "$root/before.new" "$root/before"
 fi
 printf '%s\n' "$version" > "$root/active.new"
-mv "$root/active.new" "$root/active""#;
+mv "$root/active.new" "$root/active""#
+);
 
 /// The two pointers change places. Prints the version in use afterwards.
-const ROLLBACK: &str = r#"set -eu
-root=$1
+const ROLLBACK: &str = concat!(
+    point!(),
+    r#"root=$1; stable=${2-}
 if [ ! -f "$root/before" ]; then exit 3; fi
 back=$(cat "$root/before")
 if [ ! -d "$root/$back" ]; then exit 4; fi
 now=$(cat "$root/active")
+point "$root/$back"
 printf '%s\n' "$back" > "$root/active.new"
 mv "$root/active.new" "$root/active"
 printf '%s\n' "$now" > "$root/before.new"
 mv "$root/before.new" "$root/before"
-printf '%s\n' "$back""#;
+printf '%s\n' "$back""#
+);
+
+const LINKED: &str = r#"if [ -L "$1" ]; then readlink "$1"; fi"#;
 
 const UNAME: &str = "uname -s; uname -m";
 
@@ -196,7 +329,22 @@ impl Site {
             exec,
             arena,
             root: root.to_owned(),
+            stable: None,
         })
+    }
+
+    /// The same place, with a link at `path` on the directory of the
+    /// version in use. The path lies outside the tool's own directory.
+    pub fn with_stable(mut self, path: &str) -> Result<Self, ToolError> {
+        let plain = path.starts_with('/') && !path.contains(['\n', '\0']) && !path.ends_with('/');
+        if !plain || path.starts_with(&format!("{}/", self.root)) || path == self.root {
+            return Err(failed(format!(
+                "{path:?} is no stable path for a tool: it must be an absolute path outside {}",
+                self.root
+            )));
+        }
+        self.stable = Some(path.to_owned());
+        Ok(self)
     }
 
     pub fn arena(&self) -> &ArenaName {
@@ -303,11 +451,15 @@ impl Site {
         }
     }
 
+    fn staging(&self, label: &str) -> String {
+        format!("{}/.staging-{label}", self.root)
+    }
+
     /// A new, empty directory beside the versions, for what is fetched
     /// and unpacked before it is a version. What an earlier try left
     /// under the same label is removed.
     pub fn stage(&self, label: &str) -> Result<String, ToolError> {
-        let staging = format!("{}/.staging-{label}", self.root);
+        let staging = self.staging(label);
         self.must("making a staging directory", &Call::sh(STAGE, &[&staging]))?;
         Ok(staging)
     }
@@ -325,9 +477,20 @@ impl Site {
         let _ = self.run(&Call::sh(DISCARD, &[staging]));
     }
 
+    /// The words for a script that ends with the stable path, when there is
+    /// one.
+    fn with_link<'a>(&'a self, words: &[&'a str]) -> Vec<&'a str> {
+        let mut words = words.to_vec();
+        words.extend(self.stable.as_deref());
+        words
+    }
+
     fn point_at(&self, version: &ToolVersion, must_be_dir: bool) -> Result<(), ToolError> {
         let dir = if must_be_dir { "dir" } else { "any" };
-        let call = Call::sh(ACTIVATE, &[self.root.as_str(), version.as_str(), dir]);
+        let call = Call::sh(
+            ACTIVATE,
+            &self.with_link(&[self.root.as_str(), version.as_str(), dir]),
+        );
         let ran = self.run(&call)?;
         match ran.code {
             Some(0) => Ok(()),
@@ -355,7 +518,7 @@ impl Site {
 
     /// The version in use and the one before change places.
     pub fn rollback(&self) -> Result<ToolVersion, ToolError> {
-        let ran = self.run(&Call::sh(ROLLBACK, &[&self.root]))?;
+        let ran = self.run(&Call::sh(ROLLBACK, &self.with_link(&[self.root.as_str()])))?;
         match ran.code {
             Some(0) => ran
                 .stdout
@@ -383,11 +546,7 @@ impl Site {
     /// What a binary says its version is: `None` when it cannot be run or
     /// says nothing a recipe can read.
     pub fn says(&self, recipe: &dyn Recipe, binary: &str) -> Result<Option<String>, ToolError> {
-        let ran = self.run(&recipe.version_call(binary))?;
-        if !ran.ok() {
-            return Ok(None);
-        }
-        Ok(recipe.read_version(&ran.stdout))
+        Ok(said(recipe, &self.run(&recipe.version_call(binary))?))
     }
 
     /// The binary of a version.
@@ -407,6 +566,17 @@ impl Site {
                 expected: version,
                 found: found.unwrap_or_else(|| "nothing".to_owned()),
             });
+        }
+        if let Some(stable) = &self.stable {
+            let call = Call::sh(LINKED, &[stable]);
+            let names = self.must("reading the stable path of the tool", &call)?;
+            let names = names.trim_end_matches('\n');
+            if names != self.dir(&version) {
+                return Err(ToolError::Drifted {
+                    expected: version,
+                    found: format!("the link {stable} on {names:?}"),
+                });
+            }
         }
         Ok(Some(version))
     }
@@ -443,6 +613,10 @@ impl Site {
         };
         let stop = says.is_err();
         report.case("the binary says its version", says);
+        if let Some(minimum) = recipe.minimum() {
+            let new_enough = minimum.met_by(version.as_str());
+            report.case("the version is new enough", new_enough);
+        }
         // A binary that is not the version is not asked to do anything.
         if !stop {
             report
@@ -451,6 +625,32 @@ impl Site {
         }
         Ok(report)
     }
+}
+
+fn said(recipe: &dyn Recipe, ran: &Ran) -> Option<String> {
+    if ran.ok() {
+        recipe.read_version(&ran.stdout)
+    } else {
+        None
+    }
+}
+
+/// Asks a program for its version and holds it against the oldest one its
+/// recipe works with: for whoever only looks. `Err` is what is wrong.
+pub fn new_enough(
+    exec: &dyn ArenaExec,
+    arena: &ArenaName,
+    recipe: &dyn Recipe,
+    program: &str,
+) -> Result<String, String> {
+    let ran = exec.run(arena, &recipe.version_call(program));
+    let ran = ran.map_err(|error| error.to_string())?;
+    let version = said(recipe, &ran)
+        .ok_or_else(|| "it does not say a version that can be read".to_owned())?;
+    if let Some(minimum) = recipe.minimum() {
+        minimum.met_by(&version)?;
+    }
+    Ok(version)
 }
 
 /// Whether a text is a sha256 in hex.
@@ -501,6 +701,34 @@ mod tests {
             assert!(
                 Platform::from_uname(system, machine).is_err(),
                 "{system:?} {machine:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_platform_has_one_name_in_a_configuration() {
+        for name in ["linux-x64", "linux-arm64", "macos-x64", "macos-arm64"] {
+            assert_eq!(Platform::from_name(name).unwrap().to_string(), name);
+        }
+        for name in ["linux", "darwin-arm64", "Linux-x64", ""] {
+            assert!(Platform::from_name(name).is_err(), "{name:?}");
+        }
+    }
+
+    #[test]
+    fn a_version_is_held_against_the_oldest_one_by_its_numbers() {
+        let least = Minimum {
+            version: "2.1.295",
+            needed_for: "its reports",
+        };
+        for good in ["2.1.295", "2.1.300", "2.2", "3.0.0", "2.1.295-beta", "10.0"] {
+            assert_eq!(least.met_by(good), Ok(()), "{good}");
+        }
+        for old in ["2.1.294", "2.1.30", "2.1", "2", "1.9.999", "beta", ""] {
+            let said = least.met_by(old).expect_err(old);
+            assert!(
+                said.contains("2.1.295") && said.contains("its reports"),
+                "{said}"
             );
         }
     }

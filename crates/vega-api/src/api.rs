@@ -338,7 +338,10 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
                 })
             }
             Verb::ToolUpgrade { name, arena } => {
-                let sessions = EverySession(&self.projects);
+                let sessions = EverySession {
+                    projects: &self.projects,
+                    also: self.tools.arenas(name, arena.as_ref()),
+                };
                 let done = self.tools.upgrade(name, arena.as_ref(), &sessions);
                 let done = done.map_err(no_tool)?.into_iter();
                 let upgrades: Vec<_> = done.map(ToolUpgradeView::new).collect();
@@ -1196,19 +1199,26 @@ fn no_tool(error: vega_engine::NoSuchTool) -> ApiError {
 /// The sessions that run, on every Arena of every Project: what stands
 /// against a change of a tool. Asked anew each time, so a session that
 /// started while a tool was being installed is seen before the switch.
-struct EverySession<'a, P>(&'a P);
+struct EverySession<'a, P> {
+    projects: &'a P,
+    /// The Arenas whose tool is to be changed. They are asked also when no
+    /// role runs there any more: a session from before may.
+    also: Vec<ArenaName>,
+}
 
 impl<P: Projects> Sessions for EverySession<'_, P> {
     fn running(&self) -> Result<Vec<Running>, String> {
         let mut running = Vec::new();
-        let projects = self.0.list().map_err(|error| error.to_string())?;
+        let projects = self.projects.list().map_err(|error| error.to_string())?;
         for project in &projects {
-            let parts = self.0.open(project).map_err(|error| error.to_string())?;
-            let arenas: BTreeSet<ArenaName> = parts
-                .config
-                .roles
-                .values()
+            let parts = self
+                .projects
+                .open(project)
+                .map_err(|error| error.to_string())?;
+            let roles = parts.config.roles.values();
+            let arenas: BTreeSet<ArenaName> = roles
                 .map(|role| role.arena.clone())
+                .chain(self.also.iter().cloned())
                 .collect();
             running.extend(MuxSessions::new(&parts.mux, arenas).running()?);
         }

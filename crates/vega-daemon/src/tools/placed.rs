@@ -12,7 +12,7 @@
 
 use vega_core::{Call, CheckReport, Installed, Tool, ToolError, ToolVersion, Wanted};
 
-use super::{Recipe, Site, failed};
+use super::{Minimum, Recipe, Site, failed};
 
 /// Where a person puts the tool.
 pub trait PlacedSource: Recipe {
@@ -23,6 +23,63 @@ pub trait PlacedSource: Recipe {
     /// What a person must do to get the tool there, or another version
     /// of it.
     fn human(&self, wanted: &Wanted) -> String;
+}
+
+/// A tool a person put at a path the configuration names, whatever kind
+/// of tool it would be if the daemon placed it.
+#[derive(Debug, Clone)]
+pub struct AtPath<R> {
+    recipe: R,
+    path: String,
+    /// What a person does to get it there, or a newer one.
+    human: String,
+}
+
+impl<R: Recipe> AtPath<R> {
+    pub fn new(recipe: R, path: &std::path::Path, human: &str) -> Self {
+        Self {
+            recipe,
+            path: path.display().to_string(),
+            human: human.to_owned(),
+        }
+    }
+}
+
+const PRINT_IF_PROGRAM: &str = r#"if [ -f "$1" ] && [ -x "$1" ]; then printf '%s\n' "$1"; fi"#;
+
+impl<R: Recipe> Recipe for AtPath<R> {
+    fn binary(&self) -> &str {
+        self.recipe.binary()
+    }
+
+    fn minimum(&self) -> Option<Minimum> {
+        self.recipe.minimum()
+    }
+
+    fn version_call(&self, binary: &str) -> Call {
+        self.recipe.version_call(binary)
+    }
+
+    fn read_version(&self, said: &str) -> Option<String> {
+        self.recipe.read_version(said)
+    }
+
+    fn check(&self, site: &Site, binary: &str, version: &ToolVersion) -> CheckReport {
+        self.recipe.check(site, binary, version)
+    }
+}
+
+impl<R: Recipe> PlacedSource for AtPath<R> {
+    fn locate(&self) -> Call {
+        Call::sh(PRINT_IF_PROGRAM, &[&self.path])
+    }
+
+    fn human(&self, _: &Wanted) -> String {
+        format!(
+            "at {} there is what a person puts there: {}",
+            self.path, self.human
+        )
+    }
 }
 
 /// A tool a person installs.

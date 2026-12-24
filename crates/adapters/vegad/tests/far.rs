@@ -14,14 +14,16 @@ use std::rc::Rc;
 use vega_api::Projects;
 use vega_core::steering::{Action, Guarded, Steering};
 use vega_core::{
-    Actor, ArenaExec, ArenaName, BeadId, BeadKind, BeadState, BeadStore, ChangeSeq, LaunchSpec,
-    LedgerState, Mux, NewBead, ProjectKey, SeatAddress, SessionId, SessionState, Started, SummonId,
-    Timestamp, WorktreeError,
+    Actor, ArenaExec, ArenaName, BeadId, BeadKind, BeadState, BeadStore, Call, ChangeSeq,
+    LaunchSpec, LedgerState, Mux, NewBead, ProjectKey, SeatAddress, SessionId, SessionState,
+    Started, SummonId, Timestamp, WorktreeError,
 };
 use vega_daemon::launch::{TOKEN as TOKEN_FILE, session_dir};
-use vega_daemon::tools::LocalExec;
+use vega_daemon::tools::{LocalExec, Site as ToolSite};
 use vega_daemon::{DaemonConfig, Home, arenas, files, programs};
-use vega_engine::{Cleared, Engine, LANDED_KEPT};
+use vega_engine::{
+    Cleared, Engine, LANDED_KEPT, ManagedTool, Running, Sessions, ToolState, Tools, Upgrade,
+};
 use vega_git_lab::Lab;
 use vega_harness_claude::ArenaHarness;
 use vega_testkit::{FakeForge, FakeGate, FakeLedger, FakeMux, FarArena, SharedBeadStore};
@@ -64,9 +66,14 @@ impl Site {
         };
         let home = Home::from_env(var).unwrap();
         let far = lab.dir("far");
-        for name in ["vega", "vega-shim", "harness"] {
-            program(&far.join("bin").join(name), "#!/bin/false\n");
-            program(&lab.dir("daemon/bin").join(name), "#!/bin/false\n");
+        let harness = "#!/bin/sh\n[ \"$*\" = --version ] && echo '2.1.295 (Claude Code)'\n";
+        for (name, text) in [
+            ("vega", "#!/bin/false\n"),
+            ("vega-shim", "#!/bin/false\n"),
+            ("harness", harness),
+        ] {
+            program(&far.join("bin").join(name), text);
+            program(&lab.dir("daemon/bin").join(name), text);
         }
         std::os::unix::fs::symlink(lab.program(), far.join("bin/git")).unwrap();
         write(&far.join("home/agent/.claude.json"), "{}");
@@ -296,6 +303,170 @@ fn work_that_is_nowhere_else_is_never_removed() {
         "{refused:?}"
     );
     assert!(tree.join("work.txt").is_file());
+}
+
+/// The archive a person built for triton: the two programs of vega as
+/// scripts, in the directory the Slayer fills, and the table that names it.
+fn release(site: &Site, version: &str) -> String {
+    let build = site.lab.dir(&format!("daemon/build-{version}"));
+    program(
+        &build.join("vega"),
+        &format!("#!/bin/sh\n[ \"$1\" = --version ] && echo {version}\n"),
+    );
+    program(
+        &build.join("vega-shim"),
+        "#!/bin/sh\necho 'one of bd, git' >&2\nexit 2\n",
+    );
+    let releases = site.lab.dir("daemon/releases");
+    fs::create_dir_all(&releases).unwrap();
+    let file = format!("vega-{version}.tar.gz");
+    let packed = std::process::Command::new("/usr/bin/tar")
+        .arg("-czf")
+        .arg(releases.join(&file))
+        .arg("-C")
+        .arg(&build)
+        .args(["vega", "vega-shim"])
+        .status()
+        .unwrap();
+    assert!(packed.success());
+    let here: ArenaName = "ganymede".parse().unwrap();
+    let place = |name: &str| site.lab.dir(name).display().to_string();
+    let own = LocalExec::new(here.clone(), place("daemon/arena/home"));
+    let own = ToolSite::new(Rc::new(own), here, &place("daemon/none")).unwrap();
+    let sum = own
+        .sha256(&place(&format!("daemon/releases/{file}")))
+        .unwrap();
+    let platform = own.platform().unwrap();
+    format!(
+        "\n[release.vega]\nversion = \"{version}\"\nfrom = \"{}\"\n[release.vega.files]\n{platform} = {{ file = \"{file}\", sha256 = \"{sum}\" }}\n",
+        releases.display()
+    )
+}
+
+struct Nobody;
+
+impl Sessions for Nobody {
+    fn running(&self) -> Result<Vec<Running>, String> {
+        Ok(Vec::new())
+    }
+}
+
+fn arena_tools(it: &Far) -> Tools {
+    let shared = it.site.shared(Rc::new(it.far.clone()));
+    let arena = shared.arenas.get(&triton()).unwrap();
+    let exec: Rc<dyn ArenaExec> = Rc::new(it.far.clone());
+    let all = vegad::arena_tools::tools(arena, &shared.programs, &exec).unwrap();
+    all.into_iter().fold(Tools::new(), |tools, (name, tool)| {
+        tools.with(ManagedTool {
+            name: name.parse().unwrap(),
+            arena: triton(),
+            tool,
+            backup: None,
+        })
+    })
+}
+
+#[test]
+fn a_managed_program_is_placed_there_and_a_session_then_runs_it_by_a_path_that_stays() {
+    let mut it = far();
+    let config = it.site.lab.dir("daemon/config/tools.toml");
+    let table = release(&it.site, "1.0.0");
+    for name in ["vega", "vega-shim"] {
+        let path = it.far.path("bin").join(name).display().to_string();
+        it.site.edit("tools.toml", &path, "managed");
+    }
+    let without = fs::read_to_string(&config).unwrap();
+    fs::write(&config, format!("{without}{table}")).unwrap();
+    let place = |it: &mut Far| {
+        let shared = it.site.shared(Rc::new(it.far.clone()));
+        let project = "widget".parse().unwrap();
+        let files = files::load(&it.site.home, &project).unwrap();
+        let seats = shared.seats(&project, &files).unwrap();
+        let sessions = place::sessions(&it.site.home, &project);
+        let launching = shared.launching(it.mux.clone(), &files, seats, &sessions);
+        it.launching = launching.unwrap();
+    };
+    place(&mut it);
+    let before = below(&it.site.lab.dir("daemon"));
+
+    // Not there yet: no session, and the answer says what to do.
+    let (id, spec) = summon(1);
+    let refused = format!("{:?}", it.launching.start(&triton(), &id, &spec));
+    assert!(
+        refused.contains("vega tool upgrade <name> --arena triton"),
+        "{refused}"
+    );
+
+    let mut tools = arena_tools(&it);
+    let listed: Vec<(String, ToolState)> = (tools.list().iter())
+        .map(|tool| (tool.name.to_string(), tool.state))
+        .collect();
+    let not = |name: &str| (name.to_owned(), ToolState::NotInUse);
+    assert_eq!(listed, [not("vega"), not("claude"), not("git")]);
+    let mut upgrade = |name: &str| {
+        let done = tools.upgrade(&name.parse().unwrap(), None, &Nobody);
+        done.unwrap().remove(0).outcome
+    };
+    let vega = upgrade("vega");
+    assert!(matches!(vega, Upgrade::Upgraded { .. }), "{vega:?}");
+    // A person's program is taken as it is, once it passed.
+    let git = upgrade("git");
+    assert!(matches!(git, Upgrade::Upgraded { .. }), "{git:?}");
+    // The harness there has no help that names what a session needs.
+    let harness = upgrade("claude");
+    assert!(
+        matches!(harness, Upgrade::CheckFailed { .. }),
+        "{harness:?}"
+    );
+
+    let started = it.launching.start(&triton(), &id, &spec);
+    assert_eq!(started, Ok(Started::New));
+    let used = it.far.path("work/.vega2/tools/use/vega");
+    let run = it.mux.launched(&triton(), &id).unwrap().run;
+    let path = run.env["PATH"].clone();
+    assert!(path.contains(used.to_str().unwrap()), "{path}");
+    let dir = session_dir(&it.far.path("work/widget/sessions"), &id);
+    let link = fs::read_link(it.far.real(&dir).join("shims/git")).unwrap();
+    assert!(link.ends_with("work/.vega2/tools/use/vega/vega-shim"));
+
+    // The next version: the path is the same, the program another.
+    let next = release(&it.site, "1.1.0");
+    fs::write(&config, format!("{without}{next}")).unwrap();
+    let mut tools = arena_tools(&it);
+    let done = tools.upgrade(&"vega".parse().unwrap(), None, &Nobody);
+    assert!(done.unwrap()[0].outcome.good());
+    let says = it.far.run(
+        &triton(),
+        &Call::new(used.join("vega").to_str().unwrap(), &["--version"]),
+    );
+    assert_eq!(says.unwrap().stdout, "1.1.0\n");
+    // On the daemon's disk is what the Slayer put there, and no more.
+    let own = |path: &PathBuf| !path.to_string_lossy().contains("1.1.0");
+    let after: Vec<PathBuf> = below(&it.site.lab.dir("daemon"))
+        .into_iter()
+        .filter(own)
+        .collect();
+    assert_eq!(after, before);
+    assert!(!it.far.leaked());
+}
+
+#[test]
+fn on_the_daemons_own_host_no_program_is_managed_by_this_word() {
+    let it = far();
+    let shared = it.site.shared(Rc::new(it.far.clone()));
+    let mut programs = shared.programs.clone();
+    let ganymede: ArenaName = "ganymede".parse().unwrap();
+    let mut table = programs.arenas[&triton()].clone();
+    table.vega = "managed".into();
+    programs.arenas.insert(ganymede.clone(), table);
+    let arena = shared.arenas.get(&ganymede).unwrap();
+
+    let refused = vegad::arena_tools::programs_on(arena, &programs).unwrap_err();
+
+    assert!(
+        refused.contains("own host") && refused.contains("[arena.ganymede]"),
+        "{refused}"
+    );
 }
 
 fn at(second: u64) -> Timestamp {

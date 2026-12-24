@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::rc::Rc;
+use std::time::Duration;
 
 use vega_core::{ArenaExec, ArenaName};
 use vega_daemon::arenas::{Arena, Arenas, Reach};
@@ -12,9 +13,20 @@ use vega_exec_ssh::SshExec;
 /// agent that holds its key. Nothing else of the daemon's environment.
 const OWN: &[&str] = &["HOME", "USER", "LOGNAME", "SSH_AUTH_SOCK"];
 
+/// How long one command of a tool's install may take: a download there is
+/// the longest. As on the daemon's own host.
+const INSTALLING: Duration = Duration::from_secs(900);
+
+/// The two ways to one Arena: they differ in their patience.
+#[derive(Clone)]
+struct Way {
+    commands: Rc<dyn ArenaExec>,
+    tools: Rc<dyn ArenaExec>,
+}
+
 /// How a command is run in every Arena that is another host.
 #[derive(Clone, Default)]
-pub struct Ways(BTreeMap<ArenaName, Rc<dyn ArenaExec>>);
+pub struct Ways(BTreeMap<ArenaName, Way>);
 
 impl std::fmt::Debug for Ways {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -30,6 +42,15 @@ pub fn is_here(arena: &Arena) -> bool {
 /// The way to one Arena; `None` when it is the daemon's own host or does
 /// not say how it is reached. Nothing is connected here.
 pub fn way(arena: &Arena, programs: &Programs) -> Result<Option<Rc<dyn ArenaExec>>, String> {
+    way_for(arena, programs, vega_exec_ssh::DEFAULT_PATIENCE)
+}
+
+/// The same, for commands that may take at least this long.
+fn way_for(
+    arena: &Arena,
+    programs: &Programs,
+    least: Duration,
+) -> Result<Option<Rc<dyn ArenaExec>>, String> {
     let Some(Reach::Ssh { user, host }) = arena.reached() else {
         return Ok(None);
     };
@@ -39,10 +60,7 @@ pub fn way(arena: &Arena, programs: &Programs) -> Result<Option<Rc<dyn ArenaExec
     // A hook of a Project may take its time; the way must not be shorter.
     let there = programs.on(&arena.name, false);
     let hooks = there.and_then(|programs| programs.worktrees?.hook_patience);
-    let patience = hooks
-        .unwrap_or_default()
-        .max(vega_exec_ssh::DEFAULT_PATIENCE);
-    let mut exec = exec.with_patience(patience);
+    let mut exec = exec.with_patience(hooks.unwrap_or_default().max(least));
     for name in OWN {
         if let Some(value) = std::env::var_os(name) {
             exec = exec.env(name, value);
@@ -56,24 +74,32 @@ impl Ways {
     pub fn of(arenas: &Arenas, programs: &Programs) -> Result<Self, String> {
         let mut ways = Self::default();
         for arena in arenas.list() {
-            let way = way(arena, programs);
-            let way = way.map_err(|error| format!("the arena {}: {error}", arena.name))?;
-            if let Some(exec) = way {
-                ways = ways.with(arena.name.clone(), exec);
+            let named = |error| format!("the arena {}: {error}", arena.name);
+            let commands = way(arena, programs).map_err(named)?;
+            let tools = way_for(arena, programs, INSTALLING).map_err(named)?;
+            if let (Some(commands), Some(tools)) = (commands, tools) {
+                ways.0.insert(arena.name.clone(), Way { commands, tools });
             }
         }
         Ok(ways)
     }
 
-    /// The same, with this way to an Arena.
+    /// The same, with this way to an Arena, for every command.
     #[must_use]
     pub fn with(mut self, arena: ArenaName, exec: Rc<dyn ArenaExec>) -> Self {
-        self.0.insert(arena, exec);
+        let tools = Rc::clone(&exec);
+        let commands = exec;
+        self.0.insert(arena, Way { commands, tools });
         self
     }
 
     pub fn exec(&self, arena: &ArenaName) -> Option<Rc<dyn ArenaExec>> {
-        self.0.get(arena).cloned()
+        self.0.get(arena).map(|way| Rc::clone(&way.commands))
+    }
+
+    /// The way the tools of the Arena are installed by.
+    pub fn tools(&self, arena: &ArenaName) -> Option<Rc<dyn ArenaExec>> {
+        self.0.get(arena).map(|way| Rc::clone(&way.tools))
     }
 
     /// The files of an Arena that is another host.

@@ -203,7 +203,7 @@ fn programs_there(files: &ArenaFiles, programs: &ArenaPrograms) -> Result<(), St
         .collect();
     let arena = files.arena();
     Err(format!(
-        "the arena {arena} lacks what a session needs: {}. Install it there, or name where it is under [arena.{arena}] in {PROGRAMS}",
+        "the arena {arena} lacks what a session needs: {}. What {PROGRAMS} calls managed the daemon places: vega tool upgrade <name> --arena {arena}. Install the rest there, or name where it is under [arena.{arena}]",
         named.join("; ")
     ))
 }

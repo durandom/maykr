@@ -9,10 +9,10 @@ publish.workspace = true
 [dependencies]
 thiserror = "2"
 vega-core = { path = "../../vega-core" }
+# Finding and checking git on an Arena, as every managed tool.
+vega-daemon = { path = "../../vega-daemon" }
 
 [dev-dependencies]
-# Runs the commands of the double that stands for another host.
-vega-daemon = { path = "../../vega-daemon" }
 # Throwaway repositories with a bare remote, clean of the host.
 vega-git-lab = { path = "../git-lab" }
 # The contracts of the Forge and Worktrees facades, which the fakes pass too.

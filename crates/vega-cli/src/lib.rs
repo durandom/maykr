@@ -29,7 +29,12 @@ use commands::COMMANDS;
 use render::Ctx;
 use toon::{Cell, Toon};
 
-pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+/// What this build says it is. A release for another host is told apart by
+/// it, so `scripts/release.sh` gives every one a version of its own.
+pub const VERSION: &str = match option_env!("VEGA2_VERSION") {
+    Some(version) => version,
+    None => env!("CARGO_PKG_VERSION"),
+};
 
 /// The environment variable a session finds its token in: the daemon sets
 /// it at the start of the session. Where it is set, the CLI is run by a

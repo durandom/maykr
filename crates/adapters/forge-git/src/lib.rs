@@ -22,6 +22,7 @@
 //! cut off is finished by whoever asks for that worktree next.
 
 mod git;
+pub mod provision;
 mod repo;
 
 use std::path::{Path, PathBuf};

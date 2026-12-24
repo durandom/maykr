@@ -2,7 +2,8 @@
 //! is missing or wrong, one line each with what to do.
 //!
 //! It opens nothing for writing, makes no directory, runs no program on
-//! this host but the one that reaches another, and listens nowhere. An
+//! this host but the one that reaches another and, for their versions
+//! alone, git and the harness, and listens nowhere. An
 //! Arena that is another host is asked by commands that only look
 //! (`check_there`). A key file is asked for its kind and its mode and is
 //! never read. No line repeats the text of a file.
@@ -15,10 +16,11 @@ use std::path::Path;
 
 use vega_core::harness_config::Host;
 use vega_core::{ProjectKey, Timestamp};
-use vega_daemon::arenas::{self, ARENAS, Arenas};
+use vega_daemon::arenas::{self, ARENAS, Arena, Arenas};
 use vega_daemon::backups::{Copy, Kept, Record};
 use vega_daemon::programs::{self, PROGRAMS};
 use vega_daemon::proof::{ALLOWED_SIGNERS, DEFAULT_IDENTITY};
+use vega_daemon::tools::LocalExec;
 use vega_daemon::{
     DAEMON_FILE, DaemonConfig, DirShipping, Home, Programs, TARGET_MARK, evidence, files, profiles,
     utc,
@@ -26,6 +28,7 @@ use vega_daemon::{
 use vega_forge_token_github::Allowlist;
 use vega_harness_claude::NAME as HARNESS;
 
+use crate::arena_tools::{RELEASED, programs_on};
 use crate::compose::{backups_dir, mint_file, server, tokens_file};
 use crate::run::clock;
 use crate::ways::is_here;
@@ -203,6 +206,55 @@ fn check_programs(home: &Home, report: &mut Report) -> Option<Programs> {
         );
     }
     Some(programs)
+}
+
+/// The versions of the programs the sessions of an Arena on this host use.
+fn check_versions_here(arena: &Arena, programs: &Programs, report: &mut Report) {
+    let name = format!("arena {}", arena.name);
+    let there = match programs_on(arena, programs) {
+        Ok(Some(there)) => there,
+        Ok(None) => return,
+        Err(error) => {
+            report.fix(Status::Wrong, &name, error, "correct the table");
+            return;
+        }
+    };
+    // A home that is not there is named already, and is not made here.
+    let Some(home) = arena.home.as_ref().filter(|home| home.is_dir()) else {
+        return;
+    };
+    let exec = LocalExec::new(arena.name.clone(), home);
+    check_there::check_versions(arena, &exec, &there, &name, report);
+}
+
+/// What the daemon would place on other hosts: whether anybody asks for
+/// it, and whether its archives are here and are the ones that were named.
+fn check_releases(programs: &Programs, report: &mut Report) {
+    for (tool, release) in &programs.releases {
+        let name = format!("release {tool}");
+        let before = report.problems();
+        if !RELEASED.contains(&tool.as_str()) {
+            let message =
+                format!("[release.{tool}] is about no tool that is placed from a release");
+            let fix = format!("it is one of {}; take the table out", RELEASED.join(", "));
+            report.fix(Status::Wrong, &name, message, fix);
+        }
+        for trouble in release.troubles() {
+            let fix = "put the archive there, and its own checksum into the file";
+            report.fix(Status::Wrong, &name, trouble, fix);
+        }
+        if report.problems() == before {
+            let platforms: Vec<String> = (release.files.iter())
+                .map(|(platform, _)| platform.to_string())
+                .collect();
+            let message = format!(
+                "version {} for {}",
+                release.version,
+                platforms.join(" and ")
+            );
+            report.add(Status::Ok, &name, message);
+        }
+    }
 }
 
 fn check_arenas(home: &Home, report: &mut Report) -> Option<Arenas> {
@@ -608,6 +660,10 @@ pub fn check_at(home: &Home, now: Timestamp) -> Report {
     let arenas = check_arenas(home, &mut report);
     let programs = check_programs(home, &mut report);
     if let (Some(arenas), Some(programs)) = (&arenas, &programs) {
+        for arena in arenas.list().iter().filter(|arena| is_here(arena)) {
+            check_versions_here(arena, programs, &mut report);
+        }
+        check_releases(programs, &mut report);
         check_there::check(home, arenas, programs, &mut report);
     }
 

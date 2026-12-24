@@ -30,6 +30,7 @@ use vega_harness_claude::{ArenaHarness, ClaudeHarness, NAME as HARNESS};
 use vega_mux_rex::RexMux;
 use vega_worktree_wt::{Config as TreeConfig, Wt, WtWorktrees};
 
+use crate::arena_tools::programs_on;
 use crate::seats::{ArenaClone, ArenaSeats, Seats, Trees, session_path};
 use crate::ways::{Ways, is_here};
 
@@ -184,7 +185,7 @@ impl Shared {
         if arena.mux.is_none() {
             return Err(missing("mux"));
         }
-        let programs = self.programs.on(name, is_here(arena)).ok_or_else(|| {
+        let programs = programs_on(arena, &self.programs)?.ok_or_else(|| {
             format!(
                 "the arena {name} is another host, and {} has no [arena.{name}] with the programs there",
                 programs::PROGRAMS

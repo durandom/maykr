@@ -27,7 +27,9 @@
 //! daemon does not check them a second time.
 
 use vega_core::{Call, CheckReport, ToolVersion, Wanted};
-use vega_daemon::tools::{InstallPlan, InstallerSource, Platform, Recipe, Site, fetch_call};
+use vega_daemon::tools::{
+    InstallPlan, InstallerSource, Minimum, Platform, Recipe, Site, fetch_call,
+};
 
 /// The name of the tool, as the daemon lists it.
 pub const TOOL_NAME: &str = "claude";
@@ -37,6 +39,14 @@ pub const INSTALL_SCRIPT: &str = "https://claude.ai/install.sh";
 
 /// Switches the background update off, and leaves the update command on.
 pub const NO_BACKGROUND_UPDATE: (&str, &str) = ("DISABLE_AUTOUPDATER", "1");
+
+/// The oldest version a session is started with: from this one on the
+/// program says by itself whether it works, waits or is done (PLAN.md,
+/// step 10f).
+pub const OLDEST: Minimum = Minimum {
+    version: "2.1.295",
+    needed_for: "the harness's own reports of its status",
+};
 
 /// The file of the tool in the directory of a version.
 const BINARY: &str = "claude";
@@ -132,6 +142,10 @@ impl Recipe for ClaudeRelease {
 
     fn read_version(&self, said: &str) -> Option<String> {
         read_version(said)
+    }
+
+    fn minimum(&self) -> Option<Minimum> {
+        Some(OLDEST)
     }
 
     /// One case beside the version: the help text names every option a

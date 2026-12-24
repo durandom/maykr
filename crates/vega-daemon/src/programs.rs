@@ -26,7 +26,19 @@
 //!     path = ["/usr/bin", "/bin"]
 //!     [arena.triton.harness]                 and [arena.triton.worktrees]
 //!     <name> = "/path/to/its/program"
+//!
+//!     [release.vega]                         what the daemon places on the
+//!     version = "0.1.0"                      Arenas that say "managed"
+//!     from = "/srv/vega2/releases"           a directory of this host, or https://
+//!     [release.vega.files]                   linux-x64, linux-arm64, macos-x64,
+//!     linux-x64 = { file = "vega.tar.gz", sha256 = "<64 hex digits>" }
 //! ```
+//!
+//! In the table of an Arena that is another host, `vega`, `shim`, the
+//! program of a harness and that of the worktree tool may be the word
+//! "managed" in place of a path: the daemon puts the program there and
+//! knows where. A path is a program a person placed: the daemon checks it
+//! and never changes it. `git` and `path` are always paths.
 //!
 //! An Arena that is another host has nothing of the daemon's: without a
 //! table of its own no session is placed there. An Arena on the daemon's
@@ -45,6 +57,7 @@ use std::time::Duration;
 use serde::Deserialize;
 use vega_core::ArenaName;
 
+use crate::tools::{Origin, Platform, Release, ReleaseFile, is_sha256};
 use crate::{FilesError, Home, profiles};
 
 /// The name of the file in the configuration tree.
@@ -53,6 +66,28 @@ pub const PROGRAMS: &str = "tools.toml";
 /// The name of the file of a Project that lists the commands of its
 /// worktree hooks the Slayer approved.
 pub const APPROVALS: &str = "worktrees.toml";
+
+/// What stands in the table of an Arena in place of a path when the daemon
+/// places the program itself.
+pub const MANAGED: &str = "managed";
+
+/// A program of an Arena the daemon can place.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Placed<'a> {
+    /// The CLI of the sessions.
+    Vega,
+    /// The program behind their shims.
+    Shim,
+    /// The harness of this name.
+    Harness(&'a str),
+    /// The worktree tool.
+    Worktrees,
+}
+
+/// Whether the daemon places this program.
+pub fn is_managed(program: &Path) -> bool {
+    program == Path::new(MANAGED)
+}
 
 /// What `tools.toml` says.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -72,6 +107,9 @@ pub struct Programs {
     pub ssh: PathBuf,
     /// The programs of the Arenas that have a table of their own.
     pub arenas: BTreeMap<ArenaName, ArenaPrograms>,
+    /// What the daemon places on Arenas that are another host, by the name
+    /// of the tool.
+    pub releases: BTreeMap<String, Release>,
 }
 
 /// The programs an Arena gives its sessions, by their paths there.
@@ -114,6 +152,23 @@ struct File {
     ssh: Option<PathBuf>,
     #[serde(default)]
     arena: BTreeMap<ArenaName, ArenaFile>,
+    #[serde(default)]
+    release: BTreeMap<String, ReleaseTable>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReleaseTable {
+    version: String,
+    from: String,
+    files: BTreeMap<String, FileTable>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FileTable {
+    file: String,
+    sha256: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -151,23 +206,82 @@ fn absolute(what: &str, path: &Path) -> Result<(), String> {
     ))
 }
 
-fn harnesses(harness: &BTreeMap<String, PathBuf>) -> Result<(), String> {
+/// A path on an Arena, or the word for "the daemon places it".
+fn absolute_or_managed(what: &str, path: &Path) -> Result<(), String> {
+    if is_managed(path) {
+        return Ok(());
+    }
+    absolute(what, path).map_err(|error| format!("{error}; or {MANAGED:?}: the daemon places it"))
+}
+
+impl ReleaseTable {
+    fn read(self) -> Result<Release, String> {
+        let version = self.version.parse();
+        let version = version.map_err(|error| format!("version: {error}"))?;
+        let from = if self.from.starts_with('/') {
+            Origin::Directory(self.from.into())
+        } else if self.from.starts_with("https://") {
+            Origin::Address(self.from.trim_end_matches('/').to_owned())
+        } else {
+            return Err(
+                "from is neither the absolute path of a directory on this host nor an https address"
+                    .to_owned(),
+            );
+        };
+        let mut files = Vec::new();
+        for (platform, file) in self.files {
+            let platform = Platform::from_name(&platform)?;
+            let allowed = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '+');
+            let plain = file.file.starts_with(|c: char| c.is_ascii_alphanumeric());
+            if !plain || !file.file.chars().all(allowed) {
+                return Err(format!(
+                    "the file for {platform} is {:?}, which is no plain name of a file",
+                    file.file
+                ));
+            }
+            if !is_sha256(&file.sha256) {
+                return Err(format!(
+                    "the sha256 for {platform} is not 64 hex digits: nothing is placed without one"
+                ));
+            }
+            let sha256 = file.sha256.to_ascii_lowercase();
+            let file = file.file;
+            files.push((platform, ReleaseFile { file, sha256 }));
+        }
+        if files.is_empty() {
+            return Err("files names no archive".to_owned());
+        }
+        Ok(Release {
+            version,
+            from,
+            files,
+        })
+    }
+}
+
+fn harnesses(
+    harness: &BTreeMap<String, PathBuf>,
+    may_be: fn(&str, &Path) -> Result<(), String>,
+) -> Result<(), String> {
     for (name, program) in harness {
         if !profiles::is_harness_name(name) {
             return Err(format!(
                 "{name:?} is no name of a harness: lowercase letters, digits and dashes"
             ));
         }
-        absolute(&format!("the program of the harness {name}"), program)?;
+        may_be(&format!("the program of the harness {name}"), program)?;
     }
     Ok(())
 }
 
-fn worktree_program(file: Option<WorktreeFile>) -> Result<Option<WorktreeProgram>, String> {
+fn worktree_program(
+    file: Option<WorktreeFile>,
+    may_be: fn(&str, &Path) -> Result<(), String>,
+) -> Result<Option<WorktreeProgram>, String> {
     let Some(worktrees) = file else {
         return Ok(None);
     };
-    absolute("the program of [worktrees]", &worktrees.program)?;
+    may_be("the program of [worktrees]", &worktrees.program)?;
     if worktrees.hook_patience == Some(0) {
         return Err("hook_patience is zero: no hook could ever run".to_owned());
     }
@@ -179,29 +293,54 @@ fn worktree_program(file: Option<WorktreeFile>) -> Result<Option<WorktreeProgram
 
 impl ArenaFile {
     fn read(self) -> Result<ArenaPrograms, String> {
-        for (what, path) in [
-            ("git", &self.git),
-            ("vega", &self.vega),
-            ("shim", &self.shim),
-        ] {
-            absolute(what, path)?;
+        absolute("git", &self.git)?;
+        absolute_or_managed("vega", &self.vega)?;
+        absolute_or_managed("shim", &self.shim)?;
+        // They are one release: the shims call the CLI.
+        if is_managed(&self.vega) != is_managed(&self.shim) {
+            return Err(format!(
+                "vega and shim are placed together: both are {MANAGED:?}, or both are paths"
+            ));
         }
         for dir in &self.path {
             absolute("an entry of path", dir)?;
         }
-        harnesses(&self.harness)?;
+        harnesses(&self.harness, absolute_or_managed)?;
         Ok(ArenaPrograms {
             git: self.git,
             vega: self.vega,
             shim: self.shim,
             path: self.path,
             harness: self.harness,
-            worktrees: worktree_program(self.worktrees)?,
+            worktrees: worktree_program(self.worktrees, absolute_or_managed)?,
         })
     }
 }
 
 impl ArenaPrograms {
+    /// The same, with the path of every program the daemon places as `at`
+    /// names it. `None` from `at`: it places no such program.
+    pub fn settled(mut self, at: impl Fn(Placed<'_>) -> Option<PathBuf>) -> Result<Self, String> {
+        let settle = |program: &mut PathBuf, which: Placed<'_>| {
+            if !is_managed(program) {
+                return Ok(());
+            }
+            let known = at(which).ok_or_else(|| {
+                format!("{which:?} is {MANAGED:?}, and the daemon places no such program there")
+            });
+            known.map(|path| *program = path)
+        };
+        settle(&mut self.vega, Placed::Vega)?;
+        settle(&mut self.shim, Placed::Shim)?;
+        for (name, program) in &mut self.harness {
+            settle(program, Placed::Harness(name))?;
+        }
+        if let Some(worktrees) = &mut self.worktrees {
+            settle(&mut worktrees.program, Placed::Worktrees)?;
+        }
+        Ok(self)
+    }
+
     /// Every program, with what it is for.
     pub fn all(&self) -> Vec<(String, &Path)> {
         let mut all = vec![
@@ -267,8 +406,8 @@ impl Programs {
         for dir in &file.path {
             absolute("an entry of path", dir)?;
         }
-        harnesses(&file.harness)?;
-        let worktrees = worktree_program(file.worktrees)?;
+        harnesses(&file.harness, absolute)?;
+        let worktrees = worktree_program(file.worktrees, absolute)?;
         let ssh = file.ssh.unwrap_or_else(|| DEFAULT_SSH.into());
         absolute("ssh", &ssh)?;
         let mut arenas = BTreeMap::new();
@@ -276,6 +415,12 @@ impl Programs {
             let read = table.read();
             let read = read.map_err(|error| format!("[arena.{name}]: {error}"))?;
             arenas.insert(name, read);
+        }
+        let mut releases = BTreeMap::new();
+        for (name, table) in file.release {
+            let read = table.read();
+            let read = read.map_err(|error| format!("[release.{name}]: {error}"))?;
+            releases.insert(name, read);
         }
         Ok(Self {
             store: file.store,
@@ -289,6 +434,7 @@ impl Programs {
             worktrees,
             ssh,
             arenas,
+            releases,
         })
     }
 
