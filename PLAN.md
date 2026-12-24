@@ -2579,6 +2579,79 @@ No human types into a session in any of them.
       the daemon keeps its old handle, a new Project gets the old tool (`bead-bd`, with the real
       tool); the start does not recover (`vegad/tests/check.rs`); a failed upgrade is not told
       (`vega-api/tests/api/tools.rs`).
+- [x] 10h. **Integration of 10d, 10e, 10f and 10g.** Four branches from one base, merged one after
+      the other, each merge with a full check and a rehearsal at `exit 0` for its very tree.
+      The blocks above stay as they were written; where this one says otherwise, it holds.
+      **Decided by the coordinator, and changing a branch:**
+      - The engine alone removes worktrees, by the rule of 10e, on every Arena. 10d removed the
+        worktree of a seat when the mux forgot its last listed session: on another host a
+        worktree could be gone seconds after a landing, or while its bead was open. 10d's
+        "the files go when the mux forgets the session" now holds for the session's directory
+        only. `Placing::clear` had nothing left to do and is gone.
+        `the_worktree_of_a_landed_seat_outlives_the_session_the_mux_forgets`,
+        `the_worktree_of_an_open_bead_outlives_the_session_the_mux_forgets`.
+      - The token of a Session is in one file, in the session's directory on the Session's Arena
+        (10f over 10d, which handed it to the mux). On another host it is written, kept over a
+        start that fails, and removed there by commands. It goes in on standard input; its path
+        alone is in the environment. A token that is there is copied aside there and not read
+        back. `the_token_there_goes_when_the_session_is_stopped_and_when_it_is_forgotten`,
+        `a_start_there_that_fails_leaves_the_token_that_was_there_and_no_other`.
+      **Conflicts git did not show:**
+      - 10e wrote, looked for and removed the note of a removal, and the files left over, on the
+        daemon's disk. All of it goes through `Git` to where the clone is (`Git::take_off`), and
+        `Projects::worktrees` gives the clone the sessions of the Arena are placed in
+        (`ArenaClone`). `the_worktree_of_a_landed_seat_is_removed_on_its_arena_after_its_time`;
+        red with the note looked for on this host.
+      - A `Call` showed the text for its standard input in its debug form, and a token goes in
+        there now. It shows how many bytes: `a_call_shows_how_much_goes_in_and_not_what`.
+      - The stand-in of the rehearsal kept its token from the variable; it reads the file.
+      **Conflicts git showed:** the text of this plan; imports and signatures in `forge-git`,
+      `bead-bd`, `vegad` (`rest.rs`, `check.rs`, `compose.rs`), `vega-daemon`, `vega-testkit`; in
+      `launch.rs` the files of a plan (10d: written here or there) and the token (10f: one more
+      of them). Both sides are kept in each.
+      **Tests that say something else now:**
+      - `everything_of_a_session_is_made_on_its_arena_and_removed_there` (vegad): the worktree is
+        there after the forget, the directory of the session is not; the token is in its one file
+        and in no other, and gone after the stop.
+      - `everything_of_a_session_on_another_arena_is_made_there_and_nothing_here` (daemon): the
+        mux gets no token; the file is there, 0600; the token is on the standard input of one
+        command, and in no argument and no environment.
+      - `a_session_that_is_forgotten_leaves_nothing_there` (daemon): the directory of that session
+        goes and no other's; the worktree stays. It counted the calls of `Placing::clear` before.
+      - `a_session_on_the_daemons_own_host_is_made_here_as_ever`: no command is run for the forget
+        either, in place of no call of `Placing::clear`.
+      - `work_that_is_nowhere_else_is_never_removed`: asks the engine's way too, which refuses.
+      - `no_secret_in_any_output` (rehearsal): what goes to the other host on standard input holds
+        one token for each session there and no other secret; it held none. New: nothing below
+        the directory of a mux server holds a secret.
+      **What fits as it is:**
+      - Order at the end of a session: the report is answered and the token dies; the first beat
+        5 s later stops the program and the file of the token goes; the directory goes when the
+        mux forgets the session, which it never does for one that runs; the worktree goes last,
+        by its own rule, never while the seat is ending. Nothing removes what a later step needs.
+        A program that ends by itself leaves its file, with a dead token, until it is forgotten.
+      - The daemon keeps a hash, the file holds the token. That a session gets through: the
+        rehearsal closes both Missions with sessions that have nothing but the file, scenario 10
+        with one on another host (`answered by post: 1 mail`, one landing), and finds those
+        tokens in no `tokens.json`. In every check, `tests/daemon.rs` plays a Mission with the
+        tokens of the launches against the hashed store, and `exit.rs` reads them from the file.
+      **Open: a far command may take longer than a client waits.** One command on another host is
+      given up after 120 s, or after the limit of the Project's hooks when that is longer; a
+      client gives up after 110 s, and the daemon does one thing at a time. A host that cannot be
+      connected to costs 10 s a command. One that connects and hangs costs a beat 120 s for one
+      launch, and up to 120 s more to take the token back; every further summon and stop for that
+      Arena in the same beat adds its own. A launch that is slow and does not hang has some
+      thirty commands, each with the whole limit. So there is no bound on a beat, and any request
+      of any Project behind it can end in `no_answer` while the daemon still does it. The 45 s of
+      a store call and the 5 s of grace contradict neither: the grace is a least time, and a slow
+      beat only makes it longer.
+      Open: a backup is one job on the same thread: open, copy, restore and compare, several store
+      calls of up to 45 s each, so a request can wait longer than its client there too. An upgrade
+      does this for every Project in one request and answers nobody meanwhile. Not measured.
+      Open: `run_bounded` (10d) ends a process group with one signal. 10f found for the gate that
+      a process started at that moment can live on, and repeats the signal there; not here.
+      Open: what is lost when a daemon dies in the middle of a start on another host: a copy of
+      the old, dead token may stay beside the new one until the session is stopped or forgotten.
 - [ ] 11. **First install.** Daemon on ganymede, triton as second Arena, the central work
       store, vega 2.0 as the first Project.
       Exit: scenarios 1 and 10 run live. From here the build tracks itself in beads.
