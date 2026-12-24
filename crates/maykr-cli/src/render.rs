@@ -347,6 +347,12 @@ pub fn reply(reply: &Reply, ctx: &Ctx) -> String {
     out.finish()
 }
 
+/// A next step that is the Slayer's to take. An agent that was started by
+/// hand reads it too, and nothing refuses it that step.
+fn slayer_only(step: &str) -> String {
+    format!("{step} (Slayer only)")
+}
+
 fn home(out: &mut Toon, hints: &mut Vec<String>, home: &Home, ctx: &Ctx) {
     out.text(0, "you", &home.actor);
     out.maybe(0, "summon", home.summon.as_ref());
@@ -371,6 +377,12 @@ fn home(out: &mut Toon, hints: &mut Vec<String>, home: &Home, ctx: &Ctx) {
         _ => {
             let waiting = home.inbox.unwrap_or(0);
             out.plain(0, "inbox", format!("{waiting} waiting"));
+            // First, whoever asks: nobody can tell such an agent from the
+            // Slayer, with a login or without one.
+            hints.push(
+                "Run `maykr guide no-seat` first if you are an agent: the daemon takes you for the Slayer"
+                    .to_owned(),
+            );
             if home.projects.is_empty() {
                 hints.push("Run `maykr onboard` in the checkout of a Project to add it".to_owned());
             } else {
@@ -497,13 +509,13 @@ fn inbox(out: &mut Toon, hints: &mut Vec<String>, items: &[InboxView], ctx: &Ctx
     }
     if decisions {
         let answer = "answer <bead> --option <option> --project <project>";
-        hints.push(format!("Run `maykr {answer}` to decide"));
+        hints.push(slayer_only(&format!("Run `maykr {answer}` to decide")));
     }
     if items.iter().any(|item| item.kind != InboxKind::Decision) {
         let dismiss = "dismiss <bead> --project <project>";
-        hints.push(format!(
+        hints.push(slayer_only(&format!(
             "Run `maykr {dismiss}` when a reply or notice is read"
-        ));
+        )));
     }
 }
 
@@ -711,7 +723,9 @@ fn worktree(out: &mut Toon, hints: &mut Vec<String>, held: &WorktreeView, ctx: &
     }
     out.text(0, "token", &held.token);
     let discard = format!("worktree discard {} {}", held.seat, held.token);
-    hints.push(ctx.run(&discard, "to remove it: all of the above is then lost"));
+    hints.push(slayer_only(
+        &ctx.run(&discard, "to remove it and lose all of the above"),
+    ));
 }
 
 fn preview(out: &mut Toon, hints: &mut Vec<String>, preview: &PreviewView, ctx: &Ctx) {
@@ -754,9 +768,8 @@ fn preview(out: &mut Toon, hints: &mut Vec<String>, preview: &PreviewView, ctx: 
     out.table(0, "affected", &fields, &rows);
     out.plain(0, "written", "nothing yet");
     let apply = format!("apply {}", preview.token);
-    hints.push(ctx.run(
-        &apply,
-        "to do it; it is refused when the beads changed since",
+    hints.push(slayer_only(
+        &ctx.run(&apply, "to do it, unless the beads changed since"),
     ));
 }
 
@@ -894,14 +907,14 @@ fn tools(out: &mut Toon, hints: &mut Vec<String>, tools: &[maykr_api::ToolView])
     }
     if let Some(tool) = tools.iter().find(|tool| tool.state != "up_to_date") {
         let name = &tool.name;
-        hints.push(format!(
-            "Run `maykr tool upgrade {name}` to install, check and take into use what is available (Slayer only)"
-        ));
+        hints.push(slayer_only(&format!(
+            "Run `maykr tool upgrade {name}` to install, check and take into use what is available"
+        )));
     }
     let name = &tools[0].name;
-    hints.push(format!(
-        "Run `maykr tool check {name}` to run the check of the version in use (Slayer only)"
-    ));
+    hints.push(slayer_only(&format!(
+        "Run `maykr tool check {name}` to run the check of the version in use"
+    )));
 }
 
 /// The cases that failed, per Arena.

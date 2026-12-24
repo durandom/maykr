@@ -120,6 +120,10 @@ fn help_all() -> String {
     out.help(&[
         "Run `maykr <command> --help` for one command".to_owned(),
         "Run `maykr` to see who you are to the daemon and what waits".to_owned(),
+        format!(
+            "Run `maykr guide <name>` for a way that takes several commands: {}",
+            guide::names()
+        ),
     ]);
     out.finish()
 }

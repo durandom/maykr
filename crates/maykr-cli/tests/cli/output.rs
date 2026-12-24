@@ -477,6 +477,28 @@ fn a_preview_shows_what_it_would_do_writes_nothing_and_names_the_apply() {
 }
 
 #[test]
+fn a_next_step_that_is_the_slayers_says_so_whoever_reads_it() {
+    // An agent without a seat reads it too, and nothing would refuse it.
+    let b = busy();
+    let w = &b.m.w;
+    let mission = b.m.mission.to_string();
+    for (line, step) in [
+        (vec!["go", &mission], "apply"),
+        (vec!["hold", &mission], "apply"),
+        (vec!["clear", "go", &mission], "apply"),
+        (vec!["clear", "hold", &mission], "apply"),
+        (vec!["inbox"], "answer"),
+        (vec!["inbox"], "dismiss"),
+        (vec!["notify", "list"], "dismiss"),
+    ] {
+        let out = w.toon(&w.slayer, &line);
+        let run = format!("Run `maykr {step} ");
+        let marked = |line: &str| line.contains(&run) && line.ends_with(" (Slayer only)");
+        assert!(out.lines().any(marked), "{step}: {out}");
+    }
+}
+
+#[test]
 fn may_work_says_no_with_exit_code_1_when_a_hold_is_in_effect() {
     let m = mission();
     let w = &m.w;
@@ -816,7 +838,8 @@ fn a_worktree_shows_what_would_be_lost_and_the_way_to_discard_it() {
         "Try the other way",
         "uncommitted[1]:",
         "?? note.txt",
-        "Run `maykr worktree discard sentinel@maykr/maykr-7 00c0ffee00c0ffee`",
+        "Run `maykr worktree discard sentinel@maykr/maykr-7 00c0ffee00c0ffee` to remove it and \
+         lose all of the above (Slayer only)\n",
     ] {
         assert!(out.contains(part), "{part} is not in {out}");
     }

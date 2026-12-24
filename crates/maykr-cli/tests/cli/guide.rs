@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use maykr_api::{Api, Credentials, InMemory, Request, Settings, Trust};
 use maykr_cli::args::For;
 use maykr_cli::commands::command;
 use maykr_cli::guide::GUIDES;
@@ -11,8 +12,8 @@ use maykr_cli::toon::value;
 use maykr_cli::{Env, PROJECT_ENV, TOKEN_FILE_ENV};
 use serde_json::{Value, json};
 
-use super::BIN;
 use super::usage::{Never, maykr, problem, shown_in, wrong};
+use super::{BIN, T0, empty, mission, project};
 
 /// The guides as they are written: the name of each file and its text.
 fn written() -> BTreeMap<String, String> {
@@ -116,6 +117,48 @@ fn with_json_the_list_and_a_guide_are_one_line() {
         });
         assert_eq!(one_line(&["guide", guide.name, "--json"]), wanted);
     }
+}
+
+#[test]
+fn the_help_of_the_program_names_every_guide() {
+    let names: Vec<&str> = GUIDES.iter().map(|guide| guide.name).collect();
+    let step = format!(
+        "\n  Run `maykr guide <name>` for a way that takes several commands: {}\n",
+        names.join(", ")
+    );
+    let help = maykr(&["--help"]).stdout;
+    assert!(help.contains(&step), "{help}");
+}
+
+#[test]
+fn the_home_view_sends_an_agent_the_daemon_takes_for_the_slayer_to_the_guide_first() {
+    let first = "Run `maykr guide no-seat` first if you are an agent: \
+                 the daemon takes you for the Slayer";
+    let leads = |home: &str| {
+        assert!(home.contains("\nyou: slayer\n"), "{home}");
+        let mut lines = home.lines().skip_while(|line| !line.starts_with("help["));
+        assert_eq!(lines.nth(1).map(str::trim), Some(first), "{home}");
+    };
+    // An agent started by hand uses the login of the device, as the Slayer
+    // does. Before the first Project, and with one.
+    let w = empty();
+    leads(&w.toon(&w.slayer, &[]));
+    let (w, _) = project();
+    leads(&w.toon(&w.slayer, &[]));
+    // Where nobody has to log in it needs no token at all.
+    let open = Settings {
+        trust: Trust::None,
+        ..Settings::default()
+    };
+    let (projects, tokens) = (w.projects.clone(), w.tokens.clone());
+    let mut api = Api::new(projects, tokens, w.proof.clone(), open);
+    let mut daemon = InMemory::new(|asked: &Request, who: &Credentials| api.answer(asked, who, T0));
+    leads(&maykr_cli::run(&[], &Env::new(BIN), &mut daemon).stdout);
+    // A Session has a seat, and a role file that says what it does.
+    let m = mission();
+    let session = m.w.sentinel_at_work(&m.one);
+    let home = m.w.toon(&session, &[]);
+    assert!(!home.contains("maykr guide"), "{home}");
 }
 
 /// A guide in one line, wherever its lines end.

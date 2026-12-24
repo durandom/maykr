@@ -216,6 +216,9 @@ impl Proposal {
         } else {
             help.push(format!("Then run `{}`", self.command()));
         }
+        help.push(
+            "Run `maykr guide onboard` for the whole way, from here to the first bead".to_owned(),
+        );
         help
     }
 
