@@ -55,6 +55,7 @@
 mod arena;
 pub mod config;
 mod host;
+mod json_text;
 pub mod provision;
 pub mod trust;
 

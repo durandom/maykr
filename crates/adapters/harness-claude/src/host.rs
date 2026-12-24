@@ -16,6 +16,8 @@ use serde_json::{Map, Value};
 use vega_core::harness_config::ConfigError;
 use vega_daemon::ArenaFiles;
 
+use crate::json_text::{Change, set, value_of};
+
 /// What the copy of a file is called that is kept before it is written.
 pub const BACKUP: &str = ".vega2-bak";
 
@@ -157,23 +159,32 @@ pub fn read_object(file: &Path) -> Result<Option<Map<String, Value>>, ConfigErro
 
 /// The JSON object in the text of a file.
 pub fn object_of(file: &Path, text: &str) -> Result<Map<String, Value>, ConfigError> {
-    // The reason has a line and a column, and nothing of the text: the
-    // file may hold a login.
-    let value: Value = serde_json::from_str(text).map_err(|error| {
-        let (line, column) = (error.line(), error.column());
-        unreadable(
-            file,
-            format!("it is not JSON (line {line}, column {column})"),
-        )
-    })?;
-    match value {
+    match value_of(text).map_err(|why| unreadable(file, why))? {
         Value::Object(object) => Ok(object),
         _ => Err(unreadable(file, "it does not hold a JSON object")),
     }
 }
 
-/// The text of a JSON object as the program writes its files: indented,
-/// with a new line at the end.
+/// The text of a file that is not owned whole, with the changes made and
+/// every other byte as it was. `wanted` is what it must hold then. A file
+/// that cannot be written into that way is an error, and stays.
+pub fn changed(
+    file: &Path,
+    text: &str,
+    changes: &[Change],
+    wanted: &Map<String, Value>,
+) -> Result<String, ConfigError> {
+    let unsafe_to = |why| unreadable(file, format!("it cannot be written into safely: {why}"));
+    let new = set(text, changes).map_err(unsafe_to)?;
+    if object_of(file, &new)? != *wanted {
+        return Err(unsafe_to("the result is not what was wanted".to_owned()));
+    }
+    Ok(new)
+}
+
+/// The text of a JSON object in a file that is written whole: indented,
+/// with a new line at the end. Never for a file that was there: it would
+/// not come back as it was (see `json_text`).
 pub fn text_of(object: &Map<String, Value>) -> String {
     let mut text = serde_json::to_string_pretty(object).expect("JSON of JSON");
     text.push('\n');

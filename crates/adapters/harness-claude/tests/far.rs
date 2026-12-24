@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use serde_json::{Value as Json, json};
-use support::{Scratch, harness, object};
+use support::{Scratch, harness, object, state_and_trusted};
 use vega_core::harness_config::{ConfigError, Differs, Host, Profile, Trusted};
 use vega_core::{ArenaExec, ArenaName, Call, ExecError, HarnessConfig, Ran};
 use vega_daemon::ArenaFiles;
@@ -108,6 +108,48 @@ fn a_directory_there_is_trusted_there_and_the_rest_of_the_state_stays() {
     // The state may hold a login: it stands in no argument.
     for call in stage.far.calls() {
         assert!(!format!("{:?}{:?}", call.args, call.env).contains(LOGIN));
+    }
+}
+
+#[test]
+fn trust_there_adds_its_entry_and_changes_no_other_byte() {
+    let stage = Stage::new();
+    let dir = stage.dir("work");
+    let (before, expected) = state_and_trusted(&dir);
+    for end in ["", "\n", "\r\n\n"] {
+        stage.write_state(&(before.clone() + end));
+
+        assert_eq!(stage.trust(&dir), Ok(Trusted::New));
+
+        let after = std::fs::read_to_string(stage.state_there()).unwrap();
+        assert_eq!(after, expected.clone() + end);
+    }
+}
+
+#[test]
+fn a_state_there_that_cannot_be_written_into_safely_is_left_and_the_answer_says_why() {
+    let stage = Stage::new();
+    let dir = stage.dir("work");
+    // What a command says arrives as text: a byte that is none would come
+    // back as another character. The second has as many bytes either way.
+    let cases: [(&[u8], &str); 4] = [
+        (b"{\"projects\": {}, \"projects\": {}}", "twice"),
+        (b"{\"a\": \"\xff\", \"projects\": {}}", "byte for byte"),
+        (
+            b"{\"a\": \"\xf0\x9f\xa6\", \"projects\": {}}",
+            "byte for byte",
+        ),
+        (b"{\"a\": \"\\ud83e\", \"projects\": {}}", "not JSON"),
+    ];
+    for (state, why) in cases {
+        std::fs::write(stage.state_there(), state).unwrap();
+
+        let refused = stage.trust(&dir).unwrap_err();
+
+        assert!(refused.to_string().contains(why), "{refused}");
+        assert!(matches!(refused, ConfigError::Unreadable { .. }));
+        assert_eq!(std::fs::read(stage.state_there()).unwrap(), state);
+        assert_eq!(stage.left(), 0);
     }
 }
 

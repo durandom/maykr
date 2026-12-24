@@ -23,7 +23,7 @@
 //!
 //! - `settings.json` and the state file are merged key by key: a managed
 //!   key is written, a fleeting key is written only where it is missing,
-//!   everything else stays as it is.
+//!   everything else stays as it is, byte for byte (`json_text`).
 //! - `CLAUDE.md` is owned whole, once a layer declares instructions.
 //! - A file that is not what the program writes is an error and stays
 //!   untouched; a file is written in one step, and what it held before
@@ -39,7 +39,8 @@ use vega_core::harness_config::{
     Applied, ConfigError, Differs, Drift, Host, Key, Leak, Profile, Setting, Value,
 };
 
-use crate::host::{From, Lock, replace, text_of, unreadable};
+use crate::host::{From, Lock, changed, object_of, replace, text_of, unreadable};
+use crate::json_text::Change;
 use crate::trust::state_file;
 
 /// The directory of the program in the home of its user.
@@ -300,6 +301,8 @@ fn shown(value: &Json) -> String {
 struct Merge {
     /// The file after the merge.
     object: Map<String, Json>,
+    /// What makes it of the file before.
+    changes: Vec<Change>,
     drift: Vec<(String, Differs)>,
     set: Vec<String>,
     defaulted: Vec<String>,
@@ -315,6 +318,7 @@ fn merge(
 ) -> Result<Merge, ConfigError> {
     let mut merge = Merge {
         object: found.clone(),
+        changes: Vec::new(),
         drift: Vec::new(),
         set: Vec::new(),
         defaulted: Vec::new(),
@@ -322,6 +326,10 @@ fn merge(
     let blocked = |key: &Key, inner: String| {
         let why = format!("{key} cannot be set: {inner} is there and is no table");
         unreadable(file, why)
+    };
+    let change = |key: &Key, value: &Json| Change {
+        path: key.names().to_vec(),
+        value: value.clone(),
     };
     for (key, setting) in profile.settings().filter(|(key, _)| mine(key)) {
         let there = at(&found, key);
@@ -340,11 +348,13 @@ fn merge(
                 };
                 merge.drift.push((key.to_string(), how));
                 merge.set.push(key.to_string());
+                merge.changes.push(change(key, &wanted));
                 put(&mut merge.object, key, wanted).map_err(|inner| blocked(key, inner))?;
             }
             Setting::Fleeting(default) if there.is_none() => {
                 merge.defaulted.push(key.to_string());
                 let default = to_json(default);
+                merge.changes.push(change(key, &default));
                 put(&mut merge.object, key, default).map_err(|inner| blocked(key, inner))?;
             }
             // A fleeting key that has a value is the user's, and a secret
@@ -436,9 +446,18 @@ fn declares_state(profile: &Profile) -> bool {
     profile.settings().any(|(key, _)| in_state_file(key))
 }
 
-fn read_state(from: From<'_>, file: &Path) -> Result<Map<String, Json>, ConfigError> {
+fn read_state(from: From<'_>, file: &Path) -> Result<String, ConfigError> {
     let why = "it is not there: the harness has not been run and logged in by this user";
-    from.object(file)?.ok_or_else(|| unreadable(file, why))
+    from.text(file)?.ok_or_else(|| unreadable(file, why))
+}
+
+/// The state file laid under the declared keys the program keeps there,
+/// and its text after that.
+fn merge_state(file: &Path, profile: &Profile) -> Result<(Merge, String), ConfigError> {
+    let text = read_state(From::Here, file)?;
+    let merged = merge(file, object_of(file, &text)?, profile, in_state_file)?;
+    let new = changed(file, &text, &merged.changes, &merged.object)?;
+    Ok((merged, new))
 }
 
 /// What of a host differs from the profile. Nothing is written, there or
@@ -474,7 +493,8 @@ pub(crate) fn drift(
         // The rest of the state file is the program's own bookkeeping:
         // only the declared keys are looked at.
         let file = state_file(host);
-        let merged = merge(&file, read_state(from, &file)?, profile, in_state_file)?;
+        let found = object_of(&file, &read_state(from, &file)?)?;
+        let merged = merge(&file, found, profile, in_state_file)?;
         for (key, how) in merged.drift {
             all.push(Drift {
                 file: file.clone(),
@@ -493,16 +513,23 @@ pub(crate) fn apply(profile: &Profile, host: &Host) -> Result<Applied, ConfigErr
     // Everything is read before anything is written: a file that cannot
     // be read stops the whole of it.
     let file = settings_file(host);
-    let found = from.object(&file)?.unwrap_or_default();
+    let text = from.text(&file)?;
+    let found = text.as_deref().map(|text| object_of(&file, text));
+    let found = found.transpose()?.unwrap_or_default();
     let settings = merge(&file, found, profile, |key| !in_state_file(key))?;
+    let new = match &text {
+        Some(text) => changed(&file, text, &settings.changes, &settings.object)?,
+        // A file that was not there has no other bytes.
+        None => text_of(&settings.object),
+    };
     let wanted = instructions(from, profile, host)?;
     let state = state_file(host);
     if declares_state(profile) {
-        merge(&state, read_state(from, &state)?, profile, in_state_file)?;
+        merge_state(&state, profile)?;
     }
 
     if !settings.set.is_empty() || !settings.defaulted.is_empty() {
-        replace(&file, &text_of(&settings.object), true)?;
+        replace(&file, &new, true)?;
         applied.written.push(file);
         applied.set.extend(settings.set);
         applied.defaulted.extend(settings.defaulted);
@@ -516,9 +543,9 @@ pub(crate) fn apply(profile: &Profile, host: &Host) -> Result<Applied, ConfigErr
         // The program rewrites its state file whenever it likes: merge
         // again under its lock, into what is there then.
         let _lock = Lock::take(&state)?;
-        let merged = merge(&state, read_state(from, &state)?, profile, in_state_file)?;
+        let (merged, new) = merge_state(&state, profile)?;
         if !merged.set.is_empty() || !merged.defaulted.is_empty() {
-            replace(&state, &text_of(&merged.object), true)?;
+            replace(&state, &new, true)?;
             applied.written.push(state);
             applied.set.extend(merged.set);
             applied.defaulted.extend(merged.defaulted);

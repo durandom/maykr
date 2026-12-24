@@ -210,3 +210,98 @@ impl ConfigBench for Bench {
         trusts(&object(&state_file(host)), dir)
     }
 }
+
+/// A state file as the program writes one: its keys in the order they
+/// came, numbers in every form, text beyond ASCII, escapes, objects in
+/// objects, two spaces of indentation and no new line at the end. `@` is
+/// where the entry of one more project goes.
+pub const STATE: &str = r#"{
+  "numStartups": 412,
+  "zeta": true,
+  "alpha": null,
+  "installMethod": "native",
+  "costs": [
+    0.9817547999999999,
+    134.77643979999993,
+    0.1,
+    -0,
+    -0.0,
+    1.0,
+    1e21,
+    1e+21,
+    1.5E-7,
+    5e-324,
+    1.7976931348623157e308,
+    9007199254740993,
+    18446744073709551615,
+    -9223372036854775808,
+    123456789012345678901234567890
+  ],
+  "tips": {},
+  "none": [],
+  "Grüße": "Zürich, 日本語, 🦀",
+  "escaped": "a\"b\\c\/d\u00e9\ud83e\udd80\n\t\u0007 { \"projects\": [",
+  "projects": {
+    "/z/last": {
+      "lastCost": 0.9817547999999999,
+      "allowedTools": [],
+      "hasTrustDialogAccepted": true,
+      "history": [
+        {
+          "display": "} , {",
+          "at": 1766570000123
+        }
+      ]
+    },
+    "/a/first": {
+      "lastCost": 134.77643979999993,
+      "b": {
+        "z": 1,
+        "a": 2
+      }
+    }@
+  },
+  "cachedGates": {
+    "z": 1,
+    "a": 0.30000000000000004
+  },
+  "oauthAccount": {
+    "displayName": "Nobody"
+  }
+}"#;
+
+/// `STATE` before and after `dir` is trusted.
+pub fn state_and_trusted(dir: &Path) -> (String, String) {
+    let name = dir.to_str().expect("a path in text");
+    let entry = format!(",\n    \"{name}\": {{\n      \"hasTrustDialogAccepted\": true\n    }}");
+    (STATE.replace('@', ""), STATE.replace('@', &entry))
+}
+
+/// What was put into `before`, in one piece, to make `after`. `None`: some
+/// byte of `before` is not there any more.
+pub fn inserted<'a>(before: &str, after: &'a str) -> Option<&'a str> {
+    let more = after.len().checked_sub(before.len())?;
+    let same = before
+        .bytes()
+        .zip(after.bytes())
+        .take_while(|(b, a)| b == a);
+    let mut at = same.count();
+    while !after.is_char_boundary(at) {
+        at -= 1;
+    }
+    let piece = after.get(at..at + more)?;
+    (before[at..] == after[at + more..]).then_some(piece)
+}
+
+/// Whether `after` is `before`, byte for byte, with the entry of one more
+/// project, which says that `dir` is trusted and nothing else. `before`
+/// has projects.
+pub fn one_project_more(before: &str, after: &str, dir: &Path) -> bool {
+    let entry = json!({ (dir.to_str().expect("a path in text")): {
+        "hasTrustDialogAccepted": true
+    }});
+    let piece = inserted(before, after).map(str::trim_start);
+    let piece = piece.and_then(|piece| piece.strip_prefix(','));
+    let object = piece.and_then(|piece| serde_json::from_str(&format!("{{{piece}}}")).ok());
+    object == Some(entry)
+}
