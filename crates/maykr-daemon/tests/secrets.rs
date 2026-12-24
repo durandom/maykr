@@ -302,6 +302,26 @@ fn a_lost_key_is_said_and_never_replaced_while_values_lie_there() {
     assert_eq!(given(&secrets, "CATALOG"), Ok(value));
 }
 
+/// A daemon that was killed while it wrote its first key, or its first
+/// value, left a file beside the place. Nothing is sealed yet, so that is
+/// no value a new key would lose.
+#[test]
+fn what_a_write_that_was_cut_short_left_behind_keeps_no_key_from_being_made() {
+    let at = At::new(&entry("catalog", "CATALOG"));
+    let mut secrets = at.open();
+    fs::create_dir_all(at.kept("")).unwrap();
+    fs::write(at.kept("key.new"), [0u8; 7]).unwrap();
+    fs::write(at.kept("catalog.sealed.new"), "{\"format\":1,").unwrap();
+
+    let value = set(&mut secrets, "catalog");
+
+    assert_eq!(given(&secrets, "CATALOG"), Ok(value));
+    assert_eq!(
+        files(at.home().state()),
+        [at.kept("catalog.sealed"), at.kept("key")]
+    );
+}
+
 #[test]
 fn half_a_value_never_takes_the_place_of_a_whole_one() {
     let at = At::new(&entry("catalog", "CATALOG"));
