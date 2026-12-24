@@ -172,6 +172,41 @@ fn a_secret_without_an_arena_is_for_the_slayer_and_for_no_session() {
     assert_eq!(ask(&sentinel), Err(ErrorCode::NoSecret));
 }
 
+/// Which Arena a session runs in is what the configuration of its Project
+/// says of its role. Where that says nothing, nothing is known of it, and
+/// it is taken for nobody else: not for the Slayer, who gets everything.
+#[test]
+fn a_session_whose_arena_cannot_be_told_is_given_nothing() {
+    let w = world();
+    let secrets = FakeSecrets::new();
+    declare(&secrets, "books", &[triton()]);
+    declare(&secrets, "mine", &[]);
+    put(&w, &secrets, "books", "common");
+    put(&w, &secrets, "mine", "for the Slayer");
+    let (sentinel, _) = sessions(&w);
+    let before = given(&w, &secrets, &sentinel);
+    assert_eq!(before, lines(&["BOOKS=common", "mine"]));
+
+    // The Slayer takes the role out of the configuration.
+    let gone = |config: &mut maykr_engine::Config| {
+        config.roles.remove(&parsed("sentinel"));
+    };
+    w.projects.configure(&w.project, gone);
+    for verb in [env("catalog"), Verb::SecretList {}] {
+        let refused = call(&w, &secrets, &sentinel, verb).unwrap_err();
+        assert_eq!(refused.code, ErrorCode::NoSeat, "{}", refused.message);
+    }
+    // The Project cannot be opened.
+    w.projects.make_unavailable(&w.project);
+    for verb in [env("catalog"), Verb::SecretList {}] {
+        let refused = call(&w, &secrets, &sentinel, verb).unwrap_err();
+        assert_eq!(refused.code, ErrorCode::Unavailable, "{}", refused.message);
+    }
+    // The Slayer needs no Project to be given a secret.
+    let all = lines(&["BOOKS=common", "MINE=for the Slayer"]);
+    assert_eq!(given(&w, &secrets, &w.slayer()), all);
+}
+
 #[test]
 fn nothing_is_given_while_a_secret_that_is_due_is_missing() {
     let w = world();
