@@ -263,10 +263,12 @@ fn the_slayer_steers_one_mission_from_the_browser() {
 /// Scenario 10, as far as one host allows: the coordinating role in one
 /// Arena, the Sentinel in a second one with its own mux server, and the
 /// daemon reached over TCP. The second Arena is declared as another host:
-/// it is reached by commands alone, through a stand-in for `ssh` that runs
-/// them in another home, with programs of its own under other paths.
+/// it is reached by commands alone, those of its mux too, through a
+/// stand-in for `ssh` that runs them in another home, with programs of its
+/// own under other paths. The daemon trusts its host, as at the first
+/// install: the Slayer does not log in, and over TCP nobody is the Slayer.
 /// Unproven here: the wire, a second user, a second system and its clock,
-/// the tailnet, and the mux's own way to another host.
+/// the private network, and an account's own mux server.
 #[test]
 fn scenario_10_two_arenas_on_one_host() {
     if let Some(why) = skipped() {
@@ -277,14 +279,28 @@ fn scenario_10_two_arenas_on_one_host() {
     // The first token a session gets is dead when it comes.
     stage.forge.next_token_is_dead();
     stage.start_daemon();
-    let slayer = stage.login();
+    let slayer = stage.slayer();
     slayer.ok(&["project", "add", "widget"]);
+    stage.a_stranger_on_the_network_is_nobody();
+    let idle = stage.commands_of_a_beat();
 
     let mission = stage::text(&slayer.ok(&["create", "epic", "Ship the widget"])["bead"]);
     let task = slayer.ok(&["create", "task", "Add the model", "--parent", &mission]);
     let task = stage::text(&task["bead"]);
     // 1. The coordinating role, on ganymede, assigns the task.
     slayer.steer("go", &mission);
+    let sentinel = format!("sentinel@widget/{task}");
+    stage.wait("the Sentinel's brief", Duration::from_secs(120), || {
+        let log = stage.standin();
+        let mut log = log.iter().filter(|line| line.seat == sentinel);
+        log.any(|line| line.what.starts_with("brief "))
+            .then_some(())
+    });
+    let in_work = stage.commands_of_a_beat();
+    println!(
+        "rehearsal: one beat sends to the second arena {idle} commands when nothing is in hand, \
+         and {in_work} with a session in work there"
+    );
     // 2.-8. The Sentinel starts on triton, asks by post, is answered by
     //    post, commits, pushes and reports; the gate checks on the
     //    daemon's clone; the head lands.
@@ -300,7 +316,6 @@ fn scenario_10_two_arenas_on_one_host() {
     assert_eq!(commits, 1, "{main:#?}");
     assert_eq!(stage.landings(&slayer, &task), 1);
     let log = stage.standin();
-    let sentinel = format!("sentinel@widget/{task}");
     let of = |seat: &str, what: &str| {
         log.iter()
             .filter(|line| line.seat == seat && line.what.contains(what))
@@ -368,7 +383,7 @@ fn an_arena_that_stops_answering_in_the_middle_holds_up_nobody() {
     }
     let mut stage = Stage::new("away", Play::Ten);
     stage.start_daemon();
-    let slayer = stage.login();
+    let slayer = stage.slayer();
     slayer.ok(&["project", "add", "widget"]);
     let minutes = |n: u64| Duration::from_secs(60 * n);
     let mission = |title: &str| {
@@ -384,7 +399,8 @@ fn an_arena_that_stops_answering_in_the_middle_holds_up_nobody() {
     };
 
     let (first, first_task) = mission("The first Mission");
-    stage.triton_leaves_after(9);
+    // The clone is made, and the worktree of the seat is next.
+    stage.triton_leaves_when(&stage.arena_work("triton").join("widget/clone"));
     slayer.steer("go", &first);
     // While the daemon finds out, everybody who asks is answered: `ok`
     // panics when a call is given up on.
@@ -400,13 +416,11 @@ fn an_arena_that_stops_answering_in_the_middle_holds_up_nobody() {
     // The work of the other Arena goes on: a second Mission is taken up by
     // the coordinating role there, which assigns its task.
     let (second, second_task) = mission("The second Mission");
-    let reported = stage.sessions_reported("uac@widget");
     slayer.steer("go", &second);
     stage.wait("the work on ganymede to go on", minutes(3), || {
-        (stage.sessions_reported("uac@widget") > reported).then_some(())
+        let assigned = slayer.ok(&["show", &second_task])["assigned"].to_string();
+        assigned.contains("sentinel@widget").then_some(())
     });
-    let assigned = slayer.ok(&["show", &second_task])["assigned"].to_string();
-    assert!(assigned.contains("sentinel@widget"), "{assigned}");
 
     // The Slayer hears of it, once.
     let notices = || {

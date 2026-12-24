@@ -15,6 +15,8 @@ use std::process::{Child, ChildStdin, Command, Output, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
+use maykr_core::Timestamp;
+use maykr_daemon::Home;
 use maykr_mux_rex::Server;
 use serde_json::Value;
 
@@ -299,6 +301,9 @@ impl Slayer {
 static NEXT: AtomicU32 = AtomicU32::new(0);
 
 pub struct Stage {
+    play: Play,
+    /// Where the daemon listens for another host, when it does.
+    port: u16,
     root: PathBuf,
     config: PathBuf,
     state: PathBuf,
@@ -408,7 +413,10 @@ impl Stage {
         fs::create_dir_all(root).unwrap();
         let root = fs::canonicalize(root).unwrap();
         let forge = hosted::open(&root, play);
+        let port = free_port();
         let mut stage = Self {
+            play,
+            port,
             config: root.join("config"),
             state: root.join("state"),
             remote: forge.on_disk("widget"),
@@ -485,8 +493,8 @@ impl Stage {
         let wire = stage.path("m-triton");
         let script = format!(
             "#!/bin/sh\nprintf '%s\\n' \"$@\" >>'{0}/ssh-args.log'\nfor command in \"$@\"; do :; done\n\
-             if [ -e '{0}/leave-after' ] && [ \"$(grep -c '^agent$' '{0}/ssh-args.log')\" -gt \"$(cat '{0}/leave-after')\" ]; then\n\
-             mv '{0}/leave-after' '{0}/away'\nfi\n\
+             if [ -e '{0}/leave-when' ] && [ -e \"$(cat '{0}/leave-when')\" ]; then\n\
+             mv '{0}/leave-when' '{0}/away'\nfi\n\
              if [ -e '{0}/away' ]; then echo hung >>'{0}/hung.log'; exec sleep 900; fi\n\
              tee -a '{0}/ssh-stdin.log' | env -i HOME='{1}/home' /bin/sh -c \"$command\"\n",
             wire.display(),
@@ -500,7 +508,6 @@ impl Stage {
             Play::One => &[("ganymede", "\"daemon\", \"build\"")],
             Play::Ten => &[("ganymede", "\"daemon\""), ("triton", "\"build\"")],
         };
-        let port = free_port();
         let mut declared = String::new();
         for (arena, can) in arenas {
             let dir = stage.path(&format!("a-{arena}"));
@@ -515,8 +522,7 @@ impl Stage {
                 server.socket.display()
             ));
             if *arena == "triton" {
-                // Its server is a socket here, since the mux's tool would
-                // use a real ssh. Every command goes the other way.
+                // Every command goes there, those of its mux too.
                 declared.push_str(&format!(
                     "reach = \"ssh:agent@triton.invalid\"\ndaemon = \"tcp:127.0.0.1:{port}\"\n"
                 ));
@@ -525,9 +531,11 @@ impl Stage {
             stage.servers.push(((*arena).to_owned(), server));
         }
         fs::write(stage.config.join("arenas.toml"), declared).unwrap();
+        // The first install: a daemon that trusts its host, and listens for
+        // the sessions of the other one.
         let listen = match play {
             Play::One => String::new(),
-            Play::Ten => format!("listen = \"127.0.0.1:{port}\"\n"),
+            Play::Ten => format!("trust = \"none\"\nlisten = \"127.0.0.1:{port}\"\n"),
         };
         // A directory that plays the mount of another host.
         let mount = stage.path("backup-mount");
@@ -584,8 +592,9 @@ impl Stage {
             stage.session_programs(&tools);
             fs::copy(built("maykr-shim"), bin.join("maykr-shim")).unwrap();
             fs::copy(&harness, bin.join("harness")).unwrap();
+            std::os::unix::fs::symlink(on_path("rex"), bin.join("rex")).unwrap();
             programs.push_str(&format!(
-                "\n[arena.triton]\ngit = \"{1}/git\"\nmaykr = \"{1}/maykr\"\nshim = \"{0}/maykr-shim\"\npath = [\"/usr/bin\", \"/bin\"]\n\n[arena.triton.harness]\nclaude = \"{0}/harness\"\n",
+                "\n[arena.triton]\nmux = \"{0}/rex\"\ngit = \"{1}/git\"\nmaykr = \"{1}/maykr\"\nshim = \"{0}/maykr-shim\"\npath = [\"/usr/bin\", \"/bin\"]\n\n[arena.triton.harness]\nclaude = \"{0}/harness\"\n",
                 bin.display(),
                 tools.display()
             ));
@@ -702,9 +711,8 @@ impl Stage {
         .unwrap();
     }
 
-    /// Tells the daemon to stop and checks that it went in order; then
-    /// ends the mux servers and checks that every process is gone.
-    pub fn stop_daemon(&mut self) {
+    /// Tells the daemon to stop and checks that it went in order.
+    fn halt_daemon(&mut self) -> u32 {
         let mut daemon = self.daemon.take().expect("a daemon to stop");
         let pid = daemon.id();
         must(Command::new("/bin/kill").args(["-TERM", &pid.to_string()]));
@@ -717,6 +725,38 @@ impl Stage {
         assert!(!alive(pid));
         assert!(!self.socket().exists(), "the socket stayed behind");
         assert!(self.tail("maykrd.log", 3).contains("maykrd stops"));
+        pid
+    }
+
+    /// How many commands one beat sends to the second Arena. The process
+    /// of the daemon rests meanwhile, so that nobody else asks for a beat,
+    /// and the daemon it would make is made here. It beats twice: the
+    /// first time takes up what waited, the second one is counted.
+    pub fn commands_of_a_beat(&mut self) -> usize {
+        self.halt_daemon();
+        let home = Home::from_env(|name| match name {
+            "MAYKR_CONFIG_DIR" => Some(self.config.display().to_string()),
+            "MAYKR_STATE_DIR" => Some(self.state.display().to_string()),
+            _ => None,
+        });
+        let mut daemon = maykrd::compose::compose(&home.unwrap()).unwrap().daemon;
+        let mut sent = Vec::new();
+        for rhythm in [0, 1000] {
+            let now = maykrd::run::clock().unix_millis() + rhythm;
+            let turn = daemon.turn(Timestamp::from_unix_millis(now));
+            let turn = turn.expect("a beat is due");
+            assert!(turn.beaten.is_ok(), "{:?}", turn.line());
+            sent.push(self.sent());
+        }
+        drop(daemon);
+        self.start_daemon();
+        sent[1] - sent[0]
+    }
+
+    /// Tells the daemon to stop; then ends the mux servers and checks that
+    /// every process is gone.
+    pub fn stop_daemon(&mut self) {
+        let pid = self.halt_daemon();
         for (arena, server) in &mut self.servers {
             assert!(server.stop(), "the mux server of {arena} still runs");
         }
@@ -747,13 +787,28 @@ impl Stage {
         );
     }
 
-    fn slayer(&self) -> Slayer {
+    /// The Slayer, who proved nothing: enough for the socket of a daemon
+    /// that trusts its host.
+    pub fn slayer(&self) -> Slayer {
         Slayer {
             maykr: built("maykr"),
             home: self.path("slayer-home"),
             daemon: format!("unix:{}", self.socket().display()),
             project: "widget".to_owned(),
         }
+    }
+
+    /// Who comes over the network without a token reaches the daemon and is
+    /// nobody there, though the same daemon trusts its host.
+    pub fn a_stranger_on_the_network_is_nobody(&self) {
+        let slayer = self.slayer();
+        assert!(slayer.ask(&["inbox"]).is_some());
+        let stranger = Slayer {
+            daemon: format!("tcp:127.0.0.1:{}", self.port),
+            ..slayer
+        };
+        assert!(stranger.ask(&["health"]).is_some());
+        assert_eq!(stranger.ask(&["inbox"]), None);
     }
 
     /// Writes a program that runs a command as the Slayer of this stage:
@@ -787,6 +842,7 @@ impl Stage {
     /// The Slayer proves who they are, in the two steps of the CLI, with
     /// the key in the home of the test. The token stays in that home.
     pub fn login(&self) -> Slayer {
+        assert_eq!(self.play, Play::One, "that daemon trusts its host");
         let slayer = self.slayer();
         let challenge = text(&slayer.ok(&["login"])["challenge"]);
         let mut sign = Command::new("/usr/bin/ssh-keygen");
@@ -928,8 +984,9 @@ impl Stage {
         // What the sessions found in the files they were named, and the login
         // the Slayer's CLI keeps.
         let login = self.path("slayer-home/.config/maykr-cli/slayer-token");
+        let login = (self.play == Play::One).then_some(login);
         let mut secrets = Vec::new();
-        for file in [self.path("tokens-handed-out"), login] {
+        for file in std::iter::once(self.path("tokens-handed-out")).chain(login) {
             let text = fs::read_to_string(&file).unwrap_or_else(|e| panic!("{file:?}: {e}"));
             secrets.extend(text.lines().map(str::to_owned));
         }
@@ -1053,17 +1110,25 @@ impl Stage {
             !args.contains(&work("triton")),
             "a call stood on the command line"
         );
-        let calls = args.lines().filter(|line| *line == "agent").count();
-        println!("rehearsal: {calls} commands went to the second arena");
+        println!(
+            "rehearsal: {} commands went to the second arena",
+            self.sent()
+        );
     }
 
-    /// The second Arena stops answering after so many commands more: from
-    /// then on every command there hangs, and nothing of it is done.
-    pub fn triton_leaves_after(&self, more: usize) {
-        let there = self.path("m-triton");
-        let args = fs::read_to_string(there.join("ssh-args.log")).unwrap_or_default();
-        let sent = args.lines().filter(|line| *line == "agent").count();
-        fs::write(there.join("leave-after"), (sent + more).to_string()).unwrap();
+    /// How many commands went to the second Arena.
+    fn sent(&self) -> usize {
+        let args = fs::read_to_string(self.path("m-triton/ssh-args.log")).unwrap_or_default();
+        args.lines().filter(|line| *line == "agent").count()
+    }
+
+    /// The second Arena stops answering once this is there: from then on
+    /// every command there hangs, and nothing of it is done. Its mux is
+    /// asked at every beat, so no number of commands says how far a start
+    /// has come.
+    pub fn triton_leaves_when(&self, there: &Path) {
+        let leave = self.path("m-triton/leave-when");
+        fs::write(leave, there.display().to_string()).unwrap();
     }
 
     /// How many commands hung there.

@@ -111,3 +111,33 @@ Decided: `maykrd check` asks the tool there for its version, as it asks git and 
 
 Open, as in PLAN step 10j: the daemon does not manage the mux's tool on another host, and
 `maykr tool list` does not name it there. A server that holds the sessions runs with it.
+
+## 5. The rehearsal with two Arenas
+
+Done: scenario 10 runs with `trust = "none"` and `listen`, as the first install will. Nobody logs
+in there: the Slayer comes by the socket. The scenario asks the same daemon over TCP without a
+token, with the real programs, and is nobody. The second Arena has a private mux server behind a
+socket, and every call of it goes through the stand-in for `ssh`, to the tool under a path of that
+Arena. The part in which the second Arena stops answering plays on the same stage. That a login
+works over TCP is held by the tests of the API alone now: no rehearsal does it any more.
+
+What one beat costs, counted by the rehearsal and printed by it. The daemon's process rests for
+the count, so that nobody else asks for a beat, and the daemon it would make beats in the test:
+
+- 2 commands to the second Arena when nothing is in hand. Both ask the mux for its sessions.
+- 5 commands with one session in work there. Four ask for the sessions: which Arenas answer, the
+  seat, its lease, and what has ended. One asks for the state of that one session, whose token
+  dies with it.
+
+Every command is one login over ssh and takes the mux's script along, 12 KB. Computed from that
+and not measured: with a beat every two seconds, a second Arena on which nothing happens costs
+86,400 logins and about 1 GB a day, and that for every Project with a role there. The core does
+one thing at a time, so the time of a login is time in which no call is answered. How long a login
+takes on a real host is not known.
+
+Open, the first lever: one list of the sessions per Arena and beat, kept in `Watched` until a verb
+changes something there. It can answer all five questions and needs no change in the engine. Build
+it when a real host shows the time, and before a second host carries daily work.
+
+Decided: the second Arena now leaves the stage when its clone is made, and not after a number of
+commands. Its mux is asked at every beat, so a number does not say how far a start has come.
