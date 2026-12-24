@@ -338,6 +338,31 @@ fn the_pipe_is_read_only_for_a_value_that_is_going_to_be_set() {
     }
 }
 
+/// The request did change something, if it was carried out, and the pipe
+/// it came from is spent.
+#[test]
+fn a_value_the_daemon_did_not_answer_for_is_looked_up_and_not_set_blindly_again() {
+    struct Silent;
+    impl Transport for Silent {
+        fn call(&mut self, _: &Envelope) -> Result<Response, TransportError> {
+            let waited = maykr_api::CLIENT_WAIT;
+            Err(TransportError::NoAnswer { waited })
+        }
+    }
+    let env = shell().with_piped(Secret::new("v-8"));
+    let line = owned(&["secret", "set", "books"]);
+
+    let out = secret::run(&line, &env, &mut Silent).expect_err("nothing to start");
+
+    assert_eq!(out.code, ERROR);
+    let said = out.stdout + &out.stderr;
+    assert!(said.contains("\ncode: no_answer\n"), "{said}");
+    let look = "Do not repeat it blindly. Run `maykr secret list` to see when its value was set";
+    assert!(said.contains(look), "{said}");
+    assert!(!said.contains("changes nothing"), "{said}");
+    assert!(!said.contains("v-8"), "{said}");
+}
+
 #[test]
 fn a_value_on_the_command_line_is_refused_and_not_repeated() {
     let env = shell().with_piped(Secret::new("v-7"));
