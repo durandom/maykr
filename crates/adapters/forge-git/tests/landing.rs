@@ -278,8 +278,19 @@ fn no_git_of_the_adapter_reads_what_the_host_configures() {
             "GIT_CONFIG_SYSTEM",
             "GIT_CONFIG_GLOBAL",
             "GIT_TERMINAL_PROMPT",
-            "LC_ALL"
+            "LC_ALL",
+            "GIT_COMMITTER_NAME",
+            "GIT_COMMITTER_EMAIL"
         ]
+    );
+    // git is told who writes, down to the reflog of a new worktree. Else
+    // it makes an address from the full name of the host, and waits for
+    // the resolver when that does not answer.
+    let writes = repo.done(&["var", "GIT_COMMITTER_IDENT"]).unwrap();
+    assert!(
+        writes.text().starts_with("vega <vega@localhost> "),
+        "{}",
+        writes.text()
     );
     let home = lab.home();
     let ran = repo.done(&["var", "GIT_CONFIG_GLOBAL"]);

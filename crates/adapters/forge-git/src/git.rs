@@ -114,7 +114,7 @@ impl Git {
             path.push(":");
         }
         path.push("/usr/bin:/bin");
-        let fixed: [(&str, OsString); 8] = [
+        let fixed: [(&str, OsString); 10] = [
             ("PATH", path),
             ("HOME", self.home.clone().into()),
             ("XDG_CONFIG_HOME", self.home.join("xdg").into()),
@@ -123,6 +123,12 @@ impl Git {
             ("GIT_CONFIG_GLOBAL", "/dev/null".into()),
             ("GIT_TERMINAL_PROMPT", "0".into()),
             ("LC_ALL", "C".into()),
+            // Who writes, for the reflog too. Without it git makes an
+            // address from the full name of the host, and asks the
+            // resolver for that: seconds for each command when it does
+            // not answer. A merge commit names its own.
+            ("GIT_COMMITTER_NAME", "vega".into()),
+            ("GIT_COMMITTER_EMAIL", "vega@localhost".into()),
         ];
         let fixed = fixed.into_iter().map(|(name, value)| (name.into(), value));
         fixed.chain(self.extra.iter().cloned()).collect()
