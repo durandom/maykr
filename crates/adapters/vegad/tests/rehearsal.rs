@@ -143,12 +143,22 @@ fn scenario_1_from_an_idea_to_a_closed_mission_with_the_daemon_killed_on_the_way
 
     // A Sentinel that was thanked was woken again with its head still
     // waiting to land, and reported a plain "done": the bead stayed open
-    // for the landing, which is what the count above shows.
+    // for the landing, which is what the count above shows. The engine
+    // promises no such order: the coordinating role of the play waits for
+    // it before it lands.
     let again = "woken again after the work was handed in";
     assert!(
         stage.standin().iter().any(|line| line.what == again),
         "no Sentinel was woken by late mail before its landing"
     );
+    let waited = |line: &&stage::Line| line.what.ends_with(" sessions ended before its landing");
+    for line in stage.standin().iter().filter(waited) {
+        assert!(
+            !line.what.contains(": 0 ") && !line.what.contains(": 1 "),
+            "{}",
+            line.what
+        );
+    }
 
     // The real code on the way: tokens and shims, the question of git's
     // shim before a commit and a push, hints, pointers.
