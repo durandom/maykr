@@ -279,6 +279,27 @@ fn everything_of_a_session_is_made_on_its_arena_and_removed_there() {
 }
 
 #[test]
+fn every_session_is_given_a_browser_of_its_own_and_nothing_is_made_for_it() {
+    let mut it = far();
+    let here: ArenaName = "ganymede".parse().unwrap();
+    for arena in [&here, &triton()] {
+        let mut names = Vec::new();
+        for seq in [1, 2] {
+            let (id, spec) = summon(seq);
+            it.launching.start(arena, &id, &spec).unwrap();
+            let env = it.mux.launched(arena, &id).unwrap().run.env;
+            for (name, value) in maykr_browser_ab::session_env(&id) {
+                assert_eq!(env.get(&name), Some(&value), "{name} on {arena}");
+            }
+            names.push(env[maykr_browser_ab::NAMESPACE_ENV].clone());
+        }
+        assert_ne!(names[0], names[1], "two sessions on {arena}");
+    }
+    let asked = format!("{:?}", it.far.calls());
+    assert!(!asked.contains("browser"), "{asked}");
+}
+
+#[test]
 fn work_that_is_nowhere_else_is_never_removed() {
     let mut it = far();
     let (id, spec) = summon(1);

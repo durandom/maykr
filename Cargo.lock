@@ -879,6 +879,7 @@ dependencies = [
  "maykr-api",
  "maykr-bead-bd",
  "maykr-bounded",
+ "maykr-browser-ab",
  "maykr-client",
  "maykr-core",
  "maykr-daemon",
