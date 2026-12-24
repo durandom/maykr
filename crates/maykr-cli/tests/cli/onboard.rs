@@ -14,7 +14,7 @@ use super::{BIN, World, empty, mission, nobody, parsed, text};
 fn checkout() -> Checkout {
     Checkout {
         name: Some("widget.fix-login".to_owned()),
-        remote: Some("git@github.com:Acme/Widget.git".to_owned()),
+        remote: Some("git@forge.example:Acme/Widget.git".to_owned()),
         base: Some("trunk".to_owned()),
         signs: vec!["scripts/check.sh".to_owned(), "Cargo.toml".to_owned()],
     }
@@ -50,9 +50,9 @@ fn in_a_checkout_onboard_shows_what_it_would_declare_and_asks_the_daemon_nothing
     assert_eq!(said["type"], "onboard_preview");
     // The key is the name of the repository, not of the directory.
     assert_eq!(said["project"], "widget");
-    assert_eq!(said["remote"], "git@github.com:Acme/Widget.git");
+    assert_eq!(said["remote"], "git@forge.example:Acme/Widget.git");
     assert_eq!(said["base"], "trunk");
-    assert_eq!(said["repository"], "github.com/Acme/Widget");
+    assert_eq!(said["repository"], "forge.example/Acme/Widget");
     assert_eq!(said["time_limit"], 1800);
     // The check is never guessed: the checkout only says where to look.
     assert_eq!(said["check"], Value::Null);
@@ -61,7 +61,7 @@ fn in_a_checkout_onboard_shows_what_it_would_declare_and_asks_the_daemon_nothing
     let help = help(&said);
     assert!(help[0].contains("with the Slayer"), "{help:?}");
     assert!(help[0].contains("scripts/check.sh, Cargo.toml"), "{help:?}");
-    let next = "Then run `maykr onboard --key widget --remote git@github.com:Acme/Widget.git \
+    let next = "Then run `maykr onboard --key widget --remote git@forge.example:Acme/Widget.git \
                 --base trunk --check \"<command>\" --apply`";
     assert_eq!(help[1], next);
     assert_eq!(w.projects.declared(&parsed("widget")), None);
@@ -92,7 +92,7 @@ fn with_the_check_named_the_preview_gives_the_command_line_that_declares_exactly
     assert_eq!(said["check"], "mise run it's-check");
     assert_eq!(said["missing"], json!([]));
     let line = "Show this to the Slayer. On their yes run `maykr onboard --key widget --remote \
-                git@github.com:Acme/Widget.git --base trunk --check 'mise run it'\\''s-check' \
+                git@forge.example:Acme/Widget.git --base trunk --check 'mise run it'\\''s-check' \
                 --time-limit 600 --apply`";
     assert_eq!(help(&said), [line]);
 }
@@ -110,9 +110,9 @@ fn with_apply_the_daemon_writes_the_declaration_down_and_adds_the_project() {
         (&json!("widget"), &json!(true))
     );
     let declared = Declaration {
-        remote: "git@github.com:Acme/Widget.git".to_owned(),
+        remote: "git@forge.example:Acme/Widget.git".to_owned(),
         base: Some("trunk".to_owned()),
-        repository: Some(parsed("github.com/Acme/Widget")),
+        repository: Some(parsed("forge.example/Acme/Widget")),
         // One command line, run by the shell.
         check: ["/bin/sh", "-c", "mise run check"]
             .map(str::to_owned)
