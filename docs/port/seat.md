@@ -112,6 +112,9 @@ login.
   taken.
 - `maykr seat leave` without a name removes the file whatever the daemon says. With a name it
   touches no file.
+- `maykr seat leave` with a file that cannot be used removes the file and asks the daemon nothing.
+  A call without the token is nobody's, or the Slayer's under `trust = "none"`, and never the
+  seat's. The seat stays taken until `maykr seat leave` is run again, as the Slayer then.
 - `maykr logout` in a taken terminal gives back the token of the seat. It neither uses nor
   removes the login of the device.
 - Only `maykr` asks which terminal it runs in. The HUD, started in a taken terminal, calls with

@@ -10,7 +10,10 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use maykr_api::{Envelope, Response, Transport, TransportError};
+use maykr_api::{
+    Api, Credentials, Envelope, InMemory, Request, Response, Settings, Transport, TransportError,
+    Trust,
+};
 use maykr_cli::{Env, Output, TOKEN_ENV, login};
 use maykr_client::checkout::Checkout;
 use maykr_core::ProjectKey;
@@ -614,12 +617,59 @@ fn a_file_of_a_seat_that_cannot_be_used_makes_nobody_the_slayer() {
         out.stdout
     );
 
-    // Leaving removes it all the same. The daemon is asked without a
-    // token, and says so.
+    // Leaving removes it all the same, and says why the seat could not
+    // be given back with it.
     let left = w.run_in(&terminal, &["seat", "leave", "--json"]);
-    assert_eq!((left.code, code(&left).as_str()), (1, "no_token"));
+    assert_eq!((left.code, code(&left).as_str()), (1, "seat_file"));
     assert!(!file.exists());
     assert_eq!(actor(&w, &terminal)["type"], "slayer");
+}
+
+/// One run of the CLI against a daemon that takes a call without a token
+/// for the Slayer's, as a factory does that trusts its host.
+fn run_trusting(w: &World, env: &Env, args: &[&str]) -> Output {
+    let settings = Settings {
+        trust: Trust::None,
+        ..Settings::default()
+    };
+    let (projects, tokens, proof) = (w.projects.clone(), w.tokens.clone(), w.proof.clone());
+    let mut api = Api::new(projects, tokens, proof, settings);
+    let now = w.now();
+    let mut transport =
+        InMemory::new(|request: &Request, who: &Credentials| api.answer(request, who, now));
+    let args: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
+    maykr_cli::run(&args, env, &mut transport)
+}
+
+#[test]
+fn leaving_with_a_file_that_cannot_be_used_asks_the_daemon_nothing() {
+    let (w, _) = project();
+    let desk = Desk::of(&w);
+    let terminal = taken(&w, &desk);
+    let file = desk.seat_file(NAME);
+    fs::write(&file, "").expect("an empty file");
+
+    // Without the token the call would be the Slayer's here, and would
+    // give back the seat of the Project, whichever terminal holds it.
+    let left = run_trusting(&w, &terminal, &["seat", "leave", "--json"]);
+
+    assert_eq!(
+        (left.code, code(&left).as_str()),
+        (1, "seat_file"),
+        "{}",
+        left.stdout
+    );
+    assert_eq!(seated(&w.projects, "maykr"), ["uac@maykr"]);
+    // The file is gone all the same, and the terminal is the Slayer's.
+    assert!(!file.exists());
+    let help = help(&left);
+    assert!(help.contains("removed from this terminal"), "{help}");
+    assert!(help.contains("the daemon was not asked"), "{help}");
+    assert!(help.contains("`maykr seat leave`"), "{help}");
+    // Asked again, as the Slayer now, the seat is given back.
+    let again = said(&run_trusting(&w, &terminal, &["seat", "leave", "--json"]));
+    assert_eq!(again["was_taken"], true, "{again}");
+    assert_eq!(seated(&w.projects, "maykr"), [""; 0]);
 }
 
 #[test]

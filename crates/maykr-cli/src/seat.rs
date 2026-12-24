@@ -43,6 +43,20 @@ pub fn project(env: &Env) -> Option<ProjectKey> {
     onboard::key_of(env.checkout()?)
 }
 
+/// What leaving says when the daemon did not say that the seat is given
+/// back: the file of the terminal is gone all the same.
+pub const REMOVED: &str = "The token of the seat was removed from this terminal all the same: its \
+                           commands are the Slayer's again";
+
+/// What leaving says in a terminal whose file could not be used: the
+/// daemon was asked nothing, for the call would not have been the seat's.
+pub fn left_unasked() -> String {
+    format!(
+        "{REMOVED}; the daemon was not asked, and the seat stays taken there: run `maykr seat \
+         leave` again to give it back"
+    )
+}
+
 /// The two ways on in a terminal whose seat cannot be used any more.
 pub fn ways_on(run: impl Fn(&str, &str) -> String) -> [String; 2] {
     [

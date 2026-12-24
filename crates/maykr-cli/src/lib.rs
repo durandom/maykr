@@ -255,15 +255,23 @@ fn answered(args: &[String], env: &Env, transport: &mut dyn Transport) -> Output
         Ok(token) => token,
         // A logout removes a file that cannot be used, too.
         Err(NoToken::Login(_)) if logout => None,
-        // And so does leaving a seat.
-        Err(NoToken::Seat(_)) if leaving.is_some() => None,
         Err(NoToken::Session(reason)) => {
             let help = "A session whose token is gone has ended: stop working".to_owned();
             return failure(json, "token_file", &reason, &[help], ERROR);
         }
         Err(NoToken::Seat(reason)) => {
             let run = |command: &str, why: &str| format!("Run `maykr {command}` {why}");
-            return failure(json, "seat_file", &reason, &seat::ways_on(run), ERROR);
+            let Some(file) = leaving else {
+                return failure(json, "seat_file", &reason, &seat::ways_on(run), ERROR);
+            };
+            // Leaving removes a file that cannot be used, too, and asks
+            // the daemon nothing: a call without the token is nobody's,
+            // or the Slayer's where the daemon trusts its host, and never
+            // the seat's.
+            return match login::remove(file) {
+                Ok(_) => failure(json, "seat_file", &reason, &[seat::left_unasked()], ERROR),
+                Err(still) => failure(json, "seat_file", &still, &[], ERROR),
+            };
         }
         Err(NoToken::Login(reason)) => {
             let help = "Run `maykr logout` to remove it, then log in again".to_owned();
@@ -307,11 +315,7 @@ fn answered(args: &[String], env: &Env, transport: &mut dyn Transport) -> Output
     // daemon says.
     let unseated = leaving.map(login::remove);
     let off = match &unseated {
-        Some(Ok(_)) => Some(
-            "The token of the seat was removed from this terminal all the same: its commands \
-             are the Slayer's again"
-                .to_owned(),
-        ),
+        Some(Ok(_)) => Some(seat::REMOVED.to_owned()),
         Some(Err(reason)) => Some(format!(
             "The token of the seat is still in this terminal: {reason}"
         )),
