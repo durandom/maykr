@@ -337,7 +337,6 @@ fn the_programs_and_the_approvals_are_read_from_the_home_or_are_not_there() {
 /// reached.
 #[test]
 fn an_arena_says_how_a_command_is_run_there_and_its_mux_says_it_otherwise() {
-    use maykr_api::Trust;
     use maykr_daemon::arenas::{Arenas, Reach};
     let reached = |lines: &str| {
         let text = format!("[[arena]]\nname = \"triton\"\n{lines}");
