@@ -144,6 +144,8 @@ it when a real host shows the time, and before a second host carries daily work.
 Decided: the second Arena now leaves the stage when its clone is made, and not after a number of
 commands. Its mux is asked at every beat, so a number does not say how far a start has come.
 
+The whole rehearsal and the demo passed on the final code, on one host.
+
 ## 6. Two lines of `maykrd check`
 
 Done: for an Arena on another host the check now asks its mux for the sessions, the way the daemon
