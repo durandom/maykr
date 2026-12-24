@@ -1,17 +1,20 @@
-//! A daemon set to trust its host: a call without a token is the Slayer,
-//! as it was in vega 1.0. A token is still what it stands for, and a bad
-//! one is still nobody.
+//! A daemon set to trust its host: a call without a token is the Slayer
+//! when it came by the socket in the daemon's home, as it was in vega 1.0.
+//! One that came over the network is nobody. A token is still what it
+//! stands for wherever it came from, and a bad one is still nobody.
 
-use maykr_api::{Api, ApiError, Credentials, ErrorCode, Reply, Request, Settings, Trust, Verb};
+use maykr_api::{
+    Api, ApiError, CameFrom, Credentials, ErrorCode, Reply, Request, Settings, Trust, Verb,
+};
 use maykr_core::steering::Action;
 use maykr_core::{Actor, Report};
 
-use super::{TestApi, World, t, world};
+use super::{TestApi, World, every_verb, t, world};
 
-/// The API of a daemon that asks for no login, over the fakes of the world.
-fn trusting(w: &World) -> TestApi {
+/// The API of a daemon set to this trust, over the fakes of the world.
+fn api(w: &World, trust: Trust) -> TestApi {
     let settings = Settings {
-        trust: Trust::None,
+        trust,
         ..Settings::default()
     };
     Api::new(
@@ -20,6 +23,19 @@ fn trusting(w: &World) -> TestApi {
         w.proof.clone(),
         settings,
     )
+}
+
+/// The API of a daemon that asks its own host for no login.
+fn trusting(w: &World) -> TestApi {
+    api(w, Trust::None)
+}
+
+/// Whoever comes by the socket in the daemon's home and holds no token.
+fn by_the_socket() -> Credentials {
+    Credentials {
+        from: CameFrom::Socket,
+        ..Credentials::none()
+    }
 }
 
 fn call(w: &World, who: &Credentials, verb: Verb) -> Result<Reply, ApiError> {
@@ -34,9 +50,9 @@ fn a_daemon_asks_for_the_login_unless_it_is_set_otherwise() {
 }
 
 #[test]
-fn without_a_token_the_caller_is_the_slayer_when_the_daemon_trusts_its_host() {
+fn without_a_token_a_call_by_the_socket_is_the_slayer_when_the_daemon_trusts_its_host() {
     let w = world();
-    let nobody = Credentials::none();
+    let nobody = by_the_socket();
 
     let home = call(&w, &nobody, Verb::Home {});
     let Ok(Reply::Home(home)) = home else {
@@ -91,7 +107,7 @@ fn a_daemon_that_trusts_its_host_still_takes_a_token_for_what_it_stands_for() {
 #[test]
 fn without_a_token_nobody_does_what_only_a_session_in_its_seat_may() {
     let w = world();
-    let refused = call(&w, &Credentials::none(), Verb::Brief { summon: None });
+    let refused = call(&w, &by_the_socket(), Verb::Brief { summon: None });
     assert_eq!(refused.unwrap_err().code, ErrorCode::NotASeat);
 }
 
@@ -99,7 +115,7 @@ fn without_a_token_nobody_does_what_only_a_session_in_its_seat_may() {
 fn a_logout_without_a_token_ends_no_login_of_a_device() {
     let w = world();
     let device = w.slayer();
-    let nobody = Credentials::none();
+    let nobody = by_the_socket();
 
     assert_eq!(call(&w, &nobody, Verb::Logout {}), Ok(Reply::LoggedOut));
     assert!(matches!(
@@ -114,4 +130,75 @@ fn a_logout_without_a_token_ends_no_login_of_a_device() {
     };
     assert!(!logins.is_empty());
     assert!(logins.iter().all(|login| !login.this), "{logins:?}");
+}
+
+/// The host of the daemon is trusted, and no other: who comes over the
+/// network says who it is with a token, as when the daemon asks everybody.
+#[test]
+fn without_a_token_a_call_over_the_network_is_nobody_whatever_the_trust() {
+    let w = world();
+    // What nobody said the way of came over the network.
+    let nobody = Credentials::none();
+    assert_eq!(nobody.from, CameFrom::Network);
+    assert_eq!(Credentials::token("some").from, CameFrom::Network);
+    let before = w.changes();
+    for trust in [Trust::Login, Trust::None] {
+        for verb in every_verb(&w) {
+            let open = matches!(verb.name(), "health" | "challenge" | "login");
+            let request = Request::new(verb.clone()).in_project(w.project.clone());
+            let mut api = api(&w, trust);
+            assert_eq!(api.project_about(&request, &nobody), None, "{verb:?}");
+            assert_eq!(api.begin_upgrade(&request, &nobody), None, "{verb:?}");
+            let answer = api.handle(&request, &nobody, t(1)).into_result();
+            let code = answer.map_err(|error| error.code);
+            let refused = code == Err(ErrorCode::NoToken);
+            assert_eq!(refused, !open, "{trust:?} {verb:?}: {code:?}");
+        }
+    }
+    assert_eq!(w.changes(), before, "nobody changed something");
+}
+
+/// What a session and the Slayer hold is the same wherever they are.
+#[test]
+fn a_session_on_another_host_is_its_seat_when_the_daemon_trusts_its_host() {
+    let w = world();
+    let session = w.sentinel_at_work(&w.one);
+    assert_eq!(session.from, CameFrom::Network);
+
+    assert!(call(&w, &session, Verb::Brief { summon: None }).is_ok());
+    let home = call(&w, &session, Verb::Home {});
+    let Ok(Reply::Home(home)) = home else {
+        panic!("no home: {home:?}");
+    };
+    assert!(matches!(home.actor, Actor::Seat { .. }), "{:?}", home.actor);
+    let bead = w.two.clone();
+    let action = Action::Hold;
+    let steered = call(&w, &session, Verb::Preview { action, bead });
+    assert_eq!(steered.unwrap_err().code, ErrorCode::NotSlayer);
+
+    // A session there that drops its token is nobody, and not the Slayer.
+    let dropped = Credentials {
+        token: None,
+        ..session
+    };
+    let refused = call(&w, &dropped, Verb::Home {});
+    assert_eq!(refused.unwrap_err().code, ErrorCode::NoToken);
+}
+
+#[test]
+fn from_another_host_the_slayer_logs_in_when_the_daemon_trusts_its_host() {
+    let w = world();
+    let mut api = trusting(&w);
+
+    let device = super::login(&mut api, &w.proof, t(1));
+
+    assert_eq!(device.from, CameFrom::Network);
+    let home = call(&w, &device, Verb::Home {});
+    let Ok(Reply::Home(home)) = home else {
+        panic!("no home: {home:?}");
+    };
+    assert_eq!(home.actor, Actor::Slayer);
+    let guess = Credentials::token("guess");
+    let refused = call(&w, &guess, Verb::Home {});
+    assert_eq!(refused.unwrap_err().code, ErrorCode::UnknownToken);
 }

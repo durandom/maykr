@@ -17,7 +17,8 @@ use std::time::Duration;
 
 use maykr_api::wire::{answer_line, answer_of, request_line};
 use maykr_api::{
-    Answer, CLIENT_WAIT, Credentials, Envelope, Request, Response, Transport, TransportError,
+    Answer, CLIENT_WAIT, CameFrom, Credentials, Envelope, Request, Response, Transport,
+    TransportError,
 };
 
 /// The environment variable that says where the daemon listens:
@@ -203,6 +204,15 @@ impl Listener {
         }
     }
 
+    /// Which way a call comes that this listener takes. Its kind says so,
+    /// and never the address of the client.
+    pub const fn came_from(&self) -> CameFrom {
+        match self {
+            Self::Unix(..) => CameFrom::Socket,
+            Self::Tcp(_) => CameFrom::Network,
+        }
+    }
+
     /// Waits for one client and answers every line it sends, until it
     /// closes or says nothing for the time of the timeout. `handle` is
     /// the API: it gives a response alone, or an answer with the hints for
@@ -219,12 +229,16 @@ impl Listener {
         stream.timeout(DEFAULT_TIMEOUT)?;
         let mut stream = BufReader::new(stream);
         let mut line = String::new();
+        let from = self.came_from();
         loop {
             line.clear();
             if stream.read_line(&mut line)? == 0 {
                 return Ok(());
             }
-            let answer = answer_line(line.trim_end(), &mut handle);
+            let answer = answer_line(line.trim_end(), |request: &Request, who: &Credentials| {
+                let token = who.token.clone();
+                handle(request, &Credentials { token, from })
+            });
             let out = stream.get_mut();
             out.write_all(answer.as_bytes())?;
             out.write_all(b"\n")?;

@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::SystemTime;
 
-use maykr_api::{Credentials, Declaration, ErrorCode, Reply, Request, Response, Verb};
+use maykr_api::{CameFrom, Credentials, Declaration, ErrorCode, Reply, Request, Response, Verb};
 use maykr_core::{ProjectKey, Timestamp};
 use maykr_daemon::backups::{Backups, Copies, Inline, Plan};
 use maykr_daemon::{DirShipping, TARGET_MARK};
@@ -715,6 +715,14 @@ fn a_declaration_writes_no_file_that_is_there_and_names_no_main_line_it_was_not_
     assert_eq!(evidence::forge(&home, &project).unwrap().base, "main");
 }
 
+/// Whoever comes by the socket in the daemon's home and holds no token.
+fn by_the_socket() -> Credentials {
+    Credentials {
+        from: CameFrom::Socket,
+        ..Credentials::none()
+    }
+}
+
 /// A declaration that comes in as a request is written into the home the
 /// daemon was made from, where the sessions' programs are found.
 #[test]
@@ -730,7 +738,7 @@ fn the_daemon_writes_a_declared_project_into_its_own_configuration() {
     });
     let now = Timestamp::from_unix_millis(1_798_000_000_000);
 
-    let answer = composed.daemon.answer(&request, &Credentials::none(), now);
+    let answer = composed.daemon.answer(&request, &by_the_socket(), now);
 
     // The stand-in for the work store makes none: the Project cannot be
     // added, the answer says why, and what was declared is taken back.
@@ -744,7 +752,7 @@ fn the_daemon_writes_a_declared_project_into_its_own_configuration() {
     // was written beside it found the sessions' programs, and is gone.
     let by_hand = "remote = \"https://forge.example/acme/by-hand.git\"\n";
     let forge = scratch.write("config/projects/gadget/forge.toml", by_hand);
-    let again = composed.daemon.answer(&request, &Credentials::none(), now);
+    let again = composed.daemon.answer(&request, &by_the_socket(), now);
     assert!(matches!(again.response, Response::Refused(_)), "{again:?}");
     assert_eq!(fs::read_to_string(forge).unwrap(), by_hand);
     assert_eq!(listing(&scratch.path("config/projects/gadget")).len(), 1);
@@ -754,36 +762,43 @@ fn the_daemon_writes_a_declared_project_into_its_own_configuration() {
 /// daemon is made with.
 #[test]
 fn a_daemon_takes_a_call_without_a_token_for_the_slayer_only_when_its_file_says_so() {
-    let ask = |scratch: &Scratch| {
+    let ask = |scratch: &Scratch, who: &Credentials| {
         let mut composed = maykrd::compose::compose(&scratch.home()).expect("a daemon");
         let request = Request::new(Verb::ProjectList {});
         let now = Timestamp::from_unix_millis(1_798_000_000_000);
-        let answer = composed.daemon.answer(&request, &Credentials::none(), now);
+        let answer = composed.daemon.answer(&request, who, now);
         (answer.response, composed.notes)
     };
-    let said = |note: &String| note.contains("trust = \"none\"");
-
-    let scratch = complete();
-    let (response, notes) = ask(&scratch);
-    let Response::Refused(error) = response else {
-        panic!("answered without a login: {response:?}");
+    let said = |note: &&String| note.contains("trust = \"none\"");
+    let refused = |response: Response| {
+        let Response::Refused(error) = response else {
+            panic!("answered without a login: {response:?}");
+        };
+        assert_eq!(error.code, ErrorCode::NoToken);
     };
-    assert_eq!(error.code, ErrorCode::NoToken);
-    assert!(!notes.iter().any(said), "{notes:?}");
 
     let scratch = complete();
-    scratch.write("config/daemon.toml", "trust = \"none\"\n");
-    let (response, notes) = ask(&scratch);
+    let (response, notes) = ask(&scratch, &by_the_socket());
+    refused(response);
+    assert!(!notes.iter().any(|note| said(&note)), "{notes:?}");
+
+    // An address to listen on may stand beside it: it opens nothing.
+    let scratch = complete();
+    let file = "trust = \"none\"\nlisten = \"127.0.0.1:7411\"\n";
+    scratch.write("config/daemon.toml", file);
+    let (response, notes) = ask(&scratch, &by_the_socket());
     assert!(
         matches!(response, Response::Done(Reply::Projects { .. })),
         "{response:?}"
     );
-    // Whoever starts the daemon is told.
-    assert_eq!(
-        notes.iter().filter(|note| said(note)).count(),
-        1,
-        "{notes:?}"
-    );
+    let over_the_network = Credentials::none();
+    refused(ask(&scratch, &over_the_network).0);
+    // Whoever starts the daemon is told both.
+    let told: Vec<&String> = notes.iter().filter(said).collect();
+    assert_eq!(told.len(), 1, "{notes:?}");
+    for what in ["by its socket", "over the network"] {
+        assert!(told[0].contains(what), "{told:?}");
+    }
 }
 
 #[test]

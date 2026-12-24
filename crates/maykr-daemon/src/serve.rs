@@ -23,7 +23,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use maykr_api::wire::{read_line, written};
-use maykr_api::{Projects, Response, SlayerProof, Tokens, Verb};
+use maykr_api::{CameFrom, Projects, Response, SlayerProof, Tokens, Verb};
 use maykr_core::Timestamp;
 
 use crate::{Daemon, Listener, Turn};
@@ -44,6 +44,8 @@ pub const LOOK_UP: Duration = Duration::from_millis(100);
 #[derive(Debug)]
 pub struct Call {
     pub line: String,
+    /// Which way it came: said by the listener that took it.
+    pub from: CameFrom,
     /// When the line was read from its socket.
     pub arrived: Instant,
     pub reply: mpsc::Sender<String>,
@@ -125,6 +127,7 @@ pub fn listen(listeners: Vec<Listener>, calls: &mpsc::Sender<Call>) {
     for listener in listeners {
         let calls = calls.clone();
         let clients = Arc::clone(&clients);
+        let from = listener.came_from();
         thread::spawn(move || {
             loop {
                 let Ok(client) = listener.accept() else {
@@ -144,6 +147,7 @@ pub fn listen(listeners: Vec<Listener>, calls: &mpsc::Sender<Call>) {
                         let (reply, answer) = mpsc::channel();
                         let call = Call {
                             line: line.to_owned(),
+                            from,
                             arrived: Instant::now(),
                             reply,
                         };
@@ -176,7 +180,8 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Core<'_, P, T, V> {
         let mut verb = None;
         let answer = match read_line(&call.line) {
             Err(refused) => Response::Refused(refused).into(),
-            Ok((request, credentials)) => {
+            Ok((request, mut credentials)) => {
+                credentials.from = call.from;
                 verb = Some(request.verb.name());
                 if matches!(request.verb, Verb::ToolUpgrade { .. })
                     && self.daemon.begin_upgrade(&request, &credentials)

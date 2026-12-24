@@ -140,6 +140,7 @@ impl Factory {
     ) -> Result<Reply, ApiError> {
         let who = Credentials {
             token: token.map(str::to_owned),
+            ..Credentials::none()
         };
         let mut request = Request::new(verb);
         request.project = project.map(parsed);

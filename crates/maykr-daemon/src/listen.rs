@@ -6,8 +6,9 @@
 //!     rhythm = 2                    seconds a Project rests between two beats
 //!     log_calls = true              a line per answered request in the log
 //!     namespace = "maykr"            first part of session and branch names
-//!     trust = "none"                who a call without a token is: nobody
-//!                                   ("login", the default) or the Slayer
+//!     trust = "none"                who a call by the socket without a token
+//!                                   is: nobody ("login", the default) or the
+//!                                   Slayer
 //!
 //!     [author]                      who the daemon's own commits are by
 //!     name = "maykr"
@@ -27,9 +28,12 @@
 //! by the listener itself: which networks reach the daemon is a decision,
 //! and a wildcard makes it for whoever plugs in the next cable.
 //!
-//! With `trust = "none"` whoever reaches the daemon without a token is
-//! the Slayer, as in vega 1.0. Such a daemon listens on its socket alone,
-//! which is its user's: the file may not name an address too.
+//! With `trust = "none"` whoever comes by the socket without a token is
+//! the Slayer, as in vega 1.0: the socket is its user's alone. Whoever
+//! comes over TCP without a token is nobody whatever `trust` says, on the
+//! loopback too. So such a daemon may listen on an address as well: a
+//! session on another host shows its token there, and the Slayer comes
+//! through ssh as the daemon's user, or logs in.
 
 use std::fmt;
 use std::fs;
@@ -217,8 +221,8 @@ pub struct DaemonConfig {
     /// the mux and of the branches of the seats. `None`: what each tool's
     /// adapter uses when told nothing.
     pub namespace: Option<String>,
-    /// Who a call without a token is. Unless the file says otherwise,
-    /// nobody: the Slayer logs in.
+    /// Who a call by the socket without a token is. Unless the file says
+    /// otherwise, nobody: the Slayer logs in.
     pub trust: Trust,
     pub author: Author,
     /// How often the work is copied, how many copies are kept, and where
@@ -290,13 +294,6 @@ impl DaemonConfig {
                 )));
             }
         };
-        if trust == Trust::None && listen.is_some() {
-            return Err(invalid(
-                "trust = \"none\" and an address to listen on: a daemon that asks for no \
-                 login answers its own host only. Take one of the two lines out"
-                    .to_owned(),
-            ));
-        }
         let default = Self::default();
         let backup = match file.backup {
             Some(backup) => backup.read().map_err(invalid)?,

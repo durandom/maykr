@@ -305,8 +305,8 @@ pub fn compose(home: &Home) -> Result<Composed, String> {
     }
     if config.trust == Trust::None {
         notes.push(format!(
-            "{DAEMON_FILE} says trust = \"none\": a call without a token is the Slayer, and \
-             nobody logs in"
+            "{DAEMON_FILE} says trust = \"none\": whoever comes by its socket without a token \
+             is the Slayer; whoever comes over the network without one is nobody"
         ));
     }
     let proof = SshProof::new(

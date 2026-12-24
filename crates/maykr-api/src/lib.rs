@@ -3,7 +3,8 @@
 //! A request, the credentials it came with and the time go in; a response
 //! comes out. The dispatcher holds no clock and names no backend. Who is
 //! calling is decided here and nowhere else: from the token, by the token
-//! store, never from anything the client says about itself. See
+//! store, and without a token from the way the daemon's listener says the
+//! call came; never from anything the client says about itself. See
 //! `MANIFEST.md`, "Identities".
 
 mod answer;
@@ -22,8 +23,8 @@ pub use bounds::{
     ASK, AWAY, BEAT, CHANGES, CLIENT_WAIT, ENDED_THERE, FILE_CALL, JOB, ONE_CALL, STORE_CALL,
 };
 pub use identity::{
-    Credentials, DEAD_KEPT, Grant, Login, Lookup, Minted, ProofError, SessionGrant, SlayerProof,
-    TokenError, Tokens, USED_STEP,
+    CameFrom, Credentials, DEAD_KEPT, Grant, Login, Lookup, Minted, ProofError, SessionGrant,
+    SlayerProof, TokenError, Tokens, USED_STEP,
 };
 pub use mint::Minting;
 pub use projects::{Added, Declaration, Parts, Placed, ProjectError, Projects, holds_credential};

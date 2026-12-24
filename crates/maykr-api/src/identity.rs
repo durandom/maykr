@@ -1,22 +1,40 @@
 //! Who is calling: the daemon alone decides. A client hands in a token and
-//! nothing else; what the token stands for is looked up here.
+//! nothing else; what the token stands for is looked up here. The daemon's
+//! own listener adds which way the call came.
 //!
 //! Two things can stand behind a token. A session token is minted when the
 //! daemon starts a session for a summon; it is bound to the seat, the
 //! session and the summon, and it is dead when the session ends. A Slayer
 //! session is issued after the Slayer proved who they are, and it is short.
-//! No token, a dead token and an unknown token stand for nobody.
+//! A dead token and an unknown token stand for nobody. So does no token,
+//! unless the daemon trusts its host and the call came by the socket in
+//! its home (`Trust::None`).
 
 use std::time::Duration;
 
 use maykr_core::{SeatAddress, SessionId, SummonId, Timestamp};
 use thiserror::Error;
 
-/// What a client hands in with a request. It names no actor: there is no
-/// field for one.
+/// Which way a call came to the daemon. The kind of the listener that took
+/// it says so, and never the caller or the address it calls from.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum CameFrom {
+    /// Over the network. TCP on the loopback address is that too: whatever
+    /// forwards to it may come from anywhere. And so is a call nobody said
+    /// the way of.
+    #[default]
+    Network,
+    /// By the socket in the daemon's home, which is its user's alone.
+    Socket,
+}
+
+/// What a client hands in with a request, and which way it came. It names
+/// no actor: there is no field for one.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Credentials {
     pub token: Option<String>,
+    /// Said by the daemon's listener: no line has a word for it.
+    pub from: CameFrom,
 }
 
 impl Credentials {
@@ -28,6 +46,7 @@ impl Credentials {
     pub fn token(token: impl Into<String>) -> Self {
         Self {
             token: Some(token.into()),
+            ..Self::default()
         }
     }
 }

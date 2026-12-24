@@ -110,18 +110,29 @@ fn the_daemon_asks_for_the_login_unless_its_file_says_it_trusts_its_host() {
     }
 }
 
+/// Only its socket opens the daemon to whoever has no token
+/// (`tests/listen.rs`), so an address beside it opens nothing.
 #[test]
-fn a_daemon_that_trusts_its_host_listens_on_no_address_and_a_trust_nobody_knows_is_refused() {
+fn a_daemon_that_trusts_its_host_may_listen_on_an_address() {
+    let scratch = Scratch::new("settings");
+    let home = home(&scratch);
+    let text = "trust = \"none\"\nlisten = \"127.0.0.1:7411\"\n";
+    write(&home.config().join("daemon.toml"), text);
+
+    let config = DaemonConfig::read(&home).unwrap();
+
+    assert_eq!(config.trust, Trust::None);
+    assert_eq!(config.listen, Some("127.0.0.1:7411".parse().unwrap()));
+}
+
+#[test]
+fn a_trust_nobody_knows_is_refused() {
     let scratch = Scratch::new("settings");
     let home = home(&scratch);
     for (text, why) in [
         ("trust = \"open\"\n", "\"login\" or \"none\""),
         ("trust = \"\"\n", "\"login\" or \"none\""),
         ("trust = false\n", "invalid type"),
-        (
-            "trust = \"none\"\nlisten = \"127.0.0.1:7411\"\n",
-            "its own host",
-        ),
     ] {
         write(&home.config().join("daemon.toml"), text);
         match DaemonConfig::read(&home) {
