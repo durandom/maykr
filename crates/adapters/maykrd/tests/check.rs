@@ -833,6 +833,11 @@ fn a_secret_for_an_arena_nobody_declared_is_wrong() {
     });
     // The one that is there is not named.
     one(&found, "secret books", "the arena nowhere");
+    // The file is in order, and what it declares is counted as it is said.
+    let report = check(&scratch.home());
+    let file = report.about("secrets.toml");
+    assert_eq!((file.len(), file[0].status), (1, Status::Ok));
+    assert_eq!(file[0].message, "1 secret is declared");
 }
 
 #[test]

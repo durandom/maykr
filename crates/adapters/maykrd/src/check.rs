@@ -529,10 +529,10 @@ fn check_secrets(home: &Home, arenas: Option<&Arenas>, report: &mut Report) {
             return;
         }
     };
-    let count = secrets.declared().count();
-    if count > 0 {
-        let message = format!("{count} secrets are declared");
-        report.add(Status::Ok, SECRETS, message);
+    match secrets.declared().count() {
+        0 => {}
+        1 => report.add(Status::Ok, SECRETS, "1 secret is declared"),
+        count => report.add(Status::Ok, SECRETS, format!("{count} secrets are declared")),
     }
     for secret in secrets.declared() {
         let name = format!("secret {}", secret.name);
