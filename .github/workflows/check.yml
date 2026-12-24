@@ -35,3 +35,31 @@ jobs:
           # The runner has no wt (worktrunk) either: the worktree adapter's
           # tests against the real tool are left out here.
           VEGA_TEST_WT: skip
+
+  # What a Session on an Arena that runs Linux needs of vega itself. Built
+  # here because the daemon's own host is not one of them. Nothing is
+  # published: the archive is kept with the run, for a person to fetch.
+  archive:
+    strategy:
+      matrix:
+        runner: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the toolchain pinned in rust-toolchain.toml
+        run: rustup toolchain install
+      - name: Build and pack
+        run: sh scripts/release.sh "$RUNNER_TEMP/archive" | tee "$RUNNER_TEMP/archive/tools.toml.txt"
+      - name: The programs start
+        run: |
+          set -eu
+          cd "$RUNNER_TEMP/archive"
+          mkdir unpacked
+          tar -xzf vega-*.tar.gz -C unpacked
+          ./unpacked/vega --version
+          ls -l unpacked
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vega-${{ matrix.runner }}
+          path: ${{ runner.temp }}/archive/*.tar.gz*
+          if-no-files-found: error
