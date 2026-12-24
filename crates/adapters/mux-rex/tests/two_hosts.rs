@@ -2,50 +2,46 @@
 //! this host and one on another, in both orders.
 //!
 //! Not run unless asked for: `MAYKR_TEST_REX_SSH` names the other host as
-//! `[user@]host[:port]`, an ssh login that needs no password and whose
-//! account has rex and a running rex server.
+//! `[<user>@]<host>:<path>`. The account takes a key without a question
+//! (from an agent when `SSH_AUTH_SOCK` names one), the key of the host is
+//! known, and the path is that of the rex there. A rex server of the
+//! account runs there already.
 //!
 //! ```text
-//! MAYKR_TEST_REX_SSH=builder@triton sh scripts/check.sh
+//! MAYKR_TEST_REX_SSH=builder@second.example:/home/builder/.local/bin/rex \
+//!     cargo test -p maykr-mux-rex --test two_hosts
 //! ```
 //!
 //! The Arena on this host is a rex server private to the test process. On
-//! the other host the tests use the account's own server: they start
-//! sessions that run a shell script (the stand-in of `support`, which
-//! writes to its terminal alone) in a namespace of their own (`t<pid>-<salt>-<n>`), destroy
-//! only what lies in it when a case is over, and neither stop nor restart
-//! nor configure the server.
+//! the other host the tests use the account's own server, asked over there
+//! as the daemon asks it: no other test shows that the rex there finds it.
+//! They start sessions that run a shell script (the stand-in of `support`,
+//! which writes to its terminal alone) in a namespace of their own
+//! (`t<pid>-<salt>-<n>`), destroy only what lies in it when a case is over,
+//! and neither stop nor restart nor configure the server.
 
 mod support;
 
+use std::path::Path;
+use std::rc::Rc;
 use std::sync::OnceLock;
-use std::time::Duration;
 
+use maykr_exec_ssh::SshExec;
 use maykr_mux_rex::Server;
-use support::{Bench, PrivateServer, Reached, skipped};
+use support::{Bench, PrivateServer, Reached, arena, skipped};
 
-/// Names the other host: `[user@]host[:port]`.
+/// Names the other host: `[<user>@]<host>:<absolute path of the rex there>`.
 const OTHER_HOST: &str = "MAYKR_TEST_REX_SSH";
 
-/// The server of the other host from what the variable says.
-fn other_host(named: &str) -> Server {
-    let (user, rest) = match named.split_once('@') {
-        Some((user, rest)) => (Some(user), rest),
-        None => (None, named),
+/// The account, the host and the rex there, from what the variable says.
+fn other_host(named: &str) -> Option<(Option<&str>, &str, &Path)> {
+    let (target, rex) = named.split_once(':')?;
+    let (user, host) = match target.split_once('@') {
+        Some((user, host)) => (Some(user), host),
+        None => (None, target),
     };
-    let (host, port) = match rest.split_once(':') {
-        Some((host, port)) => (host, Some(port)),
-        None => (rest, None),
-    };
-    let server = Server::ssh(user, host)
-        .unwrap_or_else(|error| panic!("{OTHER_HOST}={named:?} names no host: {error}"));
-    match port {
-        None => server,
-        Some(port) => server.port(
-            port.parse()
-                .unwrap_or_else(|_| panic!("{OTHER_HOST}={named:?}: the port is not a number")),
-        ),
-    }
+    let rex = Path::new(rex);
+    rex.is_absolute().then_some((user, host, rex))
 }
 
 /// Why the cases are not run, when they are not.
@@ -59,28 +55,32 @@ fn not_asked_for() -> Option<String> {
     }
 }
 
-/// This host's private server and the other host's server.
-fn servers() -> &'static (PrivateServer, Reached) {
-    static SERVERS: OnceLock<(PrivateServer, Reached)> = OnceLock::new();
-    SERVERS.get_or_init(|| {
-        let named = std::env::var(OTHER_HOST).expect("asked for");
-        (
-            PrivateServer::start("here", &["--max-sessions", "0"]),
-            Reached::new(other_host(&named)),
-        )
-    })
+/// The server private to this test process, on this host.
+fn here() -> &'static PrivateServer {
+    static SERVER: OnceLock<PrivateServer> = OnceLock::new();
+    SERVER.get_or_init(|| PrivateServer::start("here", &["--max-sessions", "0"]))
 }
 
-/// Another host answers slower than a socket.
-const PATIENCE: Duration = Duration::from_secs(4);
+/// The account's own server on the other host, as the one of the Arena
+/// `of`.
+fn there(of: &str) -> Reached {
+    let named = std::env::var(OTHER_HOST).expect("asked for");
+    let (user, host, rex) = other_host(&named)
+        .unwrap_or_else(|| panic!("{OTHER_HOST}={named:?} is not [<user>@]<host>:<path of rex>"));
+    let mut exec = SshExec::new(arena(of), user, host).expect("a host for ssh");
+    if let Some(agent) = std::env::var_os("SSH_AUTH_SOCK") {
+        exec = exec.env("SSH_AUTH_SOCK", agent);
+    }
+    let way = move || Rc::new(exec.clone()) as Rc<_>;
+    Reached::there(Server::own(), &arena(of), way, rex)
+}
 
 /// The Arena the cases mostly use is on this host, the other one there.
 mod here_first {
     use super::*;
 
     fn bench() -> Bench {
-        let (here, there) = servers();
-        Bench::stand_in(here, there, here.no_server()).with_patience(PATIENCE)
+        Bench::stand_in(here(), &there("triton"), here().no_server())
     }
 
     maykr_testkit::mux_contract!(|| Box::new(bench()), unless not_asked_for);
@@ -91,24 +91,25 @@ mod there_first {
     use super::*;
 
     fn bench() -> Bench {
-        let (here, there) = servers();
-        Bench::stand_in(there, here, here.no_server()).with_patience(PATIENCE)
+        Bench::stand_in(&there("ganymede"), here(), here().no_server())
     }
 
     maykr_testkit::mux_contract!(|| Box::new(bench()), unless not_asked_for);
 }
 
 #[test]
-fn the_other_host_is_read_from_user_host_and_port() {
-    let address = |named| other_host(named).address();
-
+fn the_other_host_is_read_from_user_host_and_the_path_of_its_tool() {
+    let rex = Path::new("/home/builder/.local/bin/rex");
     assert_eq!(
-        address("builder@triton").as_deref(),
-        Some("ssh://builder@triton")
+        other_host("builder@second.example:/home/builder/.local/bin/rex"),
+        Some((Some("builder"), "second.example", rex))
     );
-    assert_eq!(address("triton").as_deref(), Some("ssh://triton"));
     assert_eq!(
-        address("builder@triton:2222").as_deref(),
-        Some("ssh://builder@triton:2222")
+        other_host("second:/home/builder/.local/bin/rex"),
+        Some((None, "second", rex))
     );
+    // Nobody looks for the tool there.
+    for named in ["builder@second.example", "builder@second.example:rex"] {
+        assert_eq!(other_host(named), None);
+    }
 }

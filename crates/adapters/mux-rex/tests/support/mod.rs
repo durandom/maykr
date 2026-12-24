@@ -574,12 +574,6 @@ impl Bench {
         Self::new(&["sh", "-c", STAND_IN], ganymede, triton, gone)
     }
 
-    /// The same bench, letting rex wait this long for a server.
-    pub fn with_patience(mut self, patience: Duration) -> Self {
-        self.mux = self.mux.clone().with_patience(patience);
-        self
-    }
-
     /// What the label of every session of this bench under `id` starts
     /// with.
     pub fn prefix(&self, id: &SummonId) -> String {

@@ -153,11 +153,6 @@ pub enum ConfigError {
 
     #[error("the socket path {} is not text", path.display())]
     SocketNotText { path: PathBuf },
-
-    #[error(
-        "{word:?} is not an ssh {what}: letters, digits, dots, dashes and underscores, starting with a letter or a digit"
-    )]
-    BadSshWord { what: &'static str, word: String },
 }
 
 /// A mux that keeps maykr's sessions in rex.
@@ -866,7 +861,7 @@ mod tests {
 
     #[test]
     fn the_call_names_the_server_of_the_arena_it_is_about() {
-        let triton = Server::ssh(Some("builder"), "triton").unwrap();
+        let triton = Server::socket("/tmp/s.sock").unwrap();
         let mux = RexMux::new(&["cat"])
             .unwrap()
             .with_arena(arena("ganymede"), Server::own())
@@ -874,19 +869,19 @@ mod tests {
         let arguments = json!({ "op": "survey", "prefix": "maykr/" });
 
         let call = |name| mux.call(mux.at(&arena(name)).unwrap(), &arguments);
-        let (here, there) = (call("ganymede"), call("triton"));
+        let (own, other) = (call("ganymede"), call("triton"));
 
-        assert_eq!(here.program, Path::new("rex"));
-        assert_eq!(here.args[0], "--autostart=false");
+        assert_eq!(own.program, Path::new("rex"));
+        assert_eq!(own.args[0], "--autostart=false");
         assert_eq!(
-            there.args[..3],
-            ["-S", "ssh://builder@triton", "--autostart=false"]
+            other.args[..3],
+            ["-S", "unix:///tmp/s.sock", "--autostart=false"]
         );
         // Past the server, the two calls are the same.
-        assert_eq!(here.args[..], there.args[2..]);
-        assert_eq!(there.input, r#"{"op":"survey","prefix":"maykr/"}"#);
-        assert_eq!(there.args.last().map(String::as_str), Some("-"));
-        assert_eq!(there.patience, DEFAULT_PATIENCE);
+        assert_eq!(own.args[..], other.args[2..]);
+        assert_eq!(other.input, r#"{"op":"survey","prefix":"maykr/"}"#);
+        assert_eq!(other.args.last().map(String::as_str), Some("-"));
+        assert_eq!(other.patience, DEFAULT_PATIENCE);
     }
 
     #[test]

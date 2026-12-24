@@ -28,7 +28,8 @@ const RUNTIME_DIRS: &str = "/run/user";
 /// its arguments.
 ///
 /// Not known: whether that is all the tool needs to find the account's own
-/// server. No test asks such a server.
+/// server. Only `tests/two_hosts.rs` asks such a server, when it is told
+/// where one is.
 const AS_LOGGED_IN: &str = r#"own=$1/$(id -u)
 shift
 [ ! -d "$own" ] || export XDG_RUNTIME_DIR="$own"
@@ -42,21 +43,16 @@ pub struct Server(Place);
 enum Place {
     Own,
     Socket(PathBuf),
-    Ssh {
-        user: Option<String>,
-        host: String,
-        port: Option<u16>,
-    },
 }
 
 impl Server {
-    /// The server of the daemon's own account on the daemon's machine.
+    /// The server of the account the tool runs as.
     pub fn own() -> Self {
         Self(Place::Own)
     }
 
-    /// A server that listens on a socket of the daemon's machine. The path
-    /// must be absolute.
+    /// A server that listens on a socket of the host the tool runs on. The
+    /// path must be absolute.
     pub fn socket(path: impl Into<PathBuf>) -> Result<Self, ConfigError> {
         let path = path.into();
         if !path.is_absolute() {
@@ -66,29 +62,6 @@ impl Server {
             return Err(ConfigError::SocketNotText { path });
         }
         Ok(Self(Place::Socket(path)))
-    }
-
-    /// The personal server of the account `user` on the machine `host`,
-    /// reached with the daemon's own `ssh`. Without a user, `ssh` chooses.
-    pub fn ssh(user: Option<&str>, host: &str) -> Result<Self, ConfigError> {
-        if let Some(user) = user {
-            check_ssh_word("user", user)?;
-        }
-        check_ssh_word("host", host)?;
-        Ok(Self(Place::Ssh {
-            user: user.map(str::to_owned),
-            host: host.to_owned(),
-            port: None,
-        }))
-    }
-
-    /// The same server, on another port than the one `ssh` chooses. Does
-    /// nothing for a server that is not reached with `ssh`.
-    pub fn port(mut self, port: u16) -> Self {
-        if let Place::Ssh { port: at, .. } = &mut self.0 {
-            *at = Some(port);
-        }
-        self
     }
 
     /// The command that runs the tool with these arguments on the host of
@@ -101,13 +74,13 @@ impl Server {
                 words.extend_from_slice(args);
                 Asked::sh(AS_LOGGED_IN, &words)
             }
-            _ => Asked::new(program, args),
+            Place::Socket(_) => Asked::new(program, args),
         };
         asked.env("REX_AUTOSTART", "0")
     }
 
-    /// What `rex -S` is given to reach the server. Nothing for the daemon's
-    /// own server: `rex` finds that one by itself.
+    /// What `rex -S` is given to reach the server. Nothing for the server
+    /// of the account: `rex` finds that one by itself.
     pub fn address(&self) -> Option<String> {
         match &self.0 {
             Place::Own => None,
@@ -116,36 +89,8 @@ impl Server {
                 let path = path.to_str().unwrap_or_default();
                 Some(format!("unix://{}", percent_encoded(path)))
             }
-            Place::Ssh { user, host, port } => {
-                let mut address = "ssh://".to_owned();
-                if let Some(user) = user {
-                    address.push_str(user);
-                    address.push('@');
-                }
-                address.push_str(host);
-                if let Some(port) = port {
-                    address.push_str(&format!(":{port}"));
-                }
-                Some(address)
-            }
         }
     }
-}
-
-/// A user or host name is handed to `ssh` inside an address. It may hold
-/// letters, digits, dots, dashes and underscores, and starts with none of
-/// the marks, so it can be neither an option nor a second part of the
-/// address.
-fn check_ssh_word(what: &'static str, word: &str) -> Result<(), ConfigError> {
-    let allowed = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_');
-    let starts_plain = word.starts_with(|c: char| c.is_ascii_alphanumeric());
-    if !starts_plain || !word.chars().all(allowed) {
-        return Err(ConfigError::BadSshWord {
-            what,
-            word: word.to_owned(),
-        });
-    }
-    Ok(())
 }
 
 /// The path as it stands in an address: every byte that is not a letter, a
@@ -272,7 +217,6 @@ impl Call {
         let program = self.program.display();
         let limit = Limit::Own(self.limit());
         let input = self.input.clone().into_bytes();
-        // With what it started: for another host that is an `ssh`.
         let ran =
             maykr_bounded::run(&mut command, Some(input), limit).map_err(|why| match why {
                 Failure::NotRun(error) => {
@@ -381,64 +325,15 @@ mod tests {
     }
 
     #[test]
-    fn a_server_on_another_host_is_named_by_user_and_host_before_the_command() {
-        let triton = Server::ssh(Some("builder"), "triton").unwrap();
-
-        assert_eq!(triton.address().as_deref(), Some("ssh://builder@triton"));
-        let args = args(&triton);
-        assert_eq!(args[..2], ["-S", "ssh://builder@triton"]);
-        assert_eq!(args[2..], REST);
-    }
-
-    #[test]
-    fn a_server_on_another_host_may_leave_the_user_to_ssh_and_name_a_port() {
-        let plain = Server::ssh(None, "triton.tail1234.ts.net").unwrap();
-        assert_eq!(
-            plain.address().as_deref(),
-            Some("ssh://triton.tail1234.ts.net")
-        );
-
-        let port = Server::ssh(Some("builder"), "triton").unwrap().port(2222);
-        assert_eq!(port.address().as_deref(), Some("ssh://builder@triton:2222"));
-
-        // A port means nothing for a server that is not reached with ssh.
-        assert_eq!(Server::own().port(2222), Server::own());
-    }
-
-    #[test]
-    fn a_user_or_host_that_could_be_an_option_or_more_than_a_name_is_refused() {
-        for host in [
-            "",
-            "-oProxyCommand=x",
-            "triton/tmp/x.sock",
-            "tri ton",
-            "a@b",
-            "a:22",
-            ".triton",
-        ] {
-            let refused = Server::ssh(Some("builder"), host);
-            assert!(
-                matches!(refused, Err(ConfigError::BadSshWord { what: "host", .. })),
-                "{host:?}: {refused:?}"
-            );
-        }
-        for user in ["", "-l", "buil der", "a@b", "root:x"] {
-            let refused = Server::ssh(Some(user), "triton");
-            assert!(
-                matches!(refused, Err(ConfigError::BadSshWord { what: "user", .. })),
-                "{user:?}: {refused:?}"
-            );
-        }
-    }
-
-    #[test]
     fn a_server_on_a_socket_is_named_by_its_path_with_marks_escaped() {
         let plain = Server::socket("/tmp/maykr-1/s.sock").unwrap();
         assert_eq!(
             plain.address().as_deref(),
             Some("unix:///tmp/maykr-1/s.sock")
         );
-        assert_eq!(args(&plain)[..2], ["-S", "unix:///tmp/maykr-1/s.sock"]);
+        let args = args(&plain);
+        assert_eq!(args[..2], ["-S", "unix:///tmp/maykr-1/s.sock"]);
+        assert_eq!(args[2..], REST);
 
         let spaced = Server::socket("/Users/a b/Application Support/ü#?%/s.sock").unwrap();
         assert_eq!(

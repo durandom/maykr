@@ -2,7 +2,8 @@
 
 What the branch `p-arenas` builds, so that sessions can run on another host than the daemon's.
 Written for `PLAN.md` and `MANIFEST.md`, which this branch does not touch: the wording proposed
-for both stands at the end.
+for both stands at the end. Nothing here ran on a second host. The steps 8 and 11 of the plan stay
+unticked.
 
 ## 1. Which way a call came
 
@@ -81,8 +82,9 @@ in force for a server on this host, and a mux that does not follow has to say so
 Not known: how the tool finds the account's own server when a command comes over ssh. Its
 environment is nearly empty then. The rule built in is a guess: `XDG_RUNTIME_DIR` is set to
 `/run/user/<uid>` where that directory exists. A Mac as a second Arena has no such rule. No test
-can ask an account's own server. `mux = "socket:<path>"` needs no guess, and the contract runs on
-it. When `own` does not find the server on a real host, name the socket.
+of the check can ask an account's own server; section 7 has one that does, on a real host.
+`mux = "socket:<path>"` needs no guess, and the contract runs on it. When `own` does not find the
+server on a real host, name the socket.
 
 Meant: the calls of this mux are commands on the Arena, so the daemon's count of absences sees one
 that hangs twice (`away.rs`). It counts as a mux that did not answer: a call that fails after three
@@ -157,3 +159,143 @@ Open: a mux server that does not run there is told by this line of the check and
 log ("cannot ask"), and by nothing else. "Cannot be reached" comes at once, so it is no absence of
 the Arena: the Slayer gets no notice, and the work for that Arena waits. After a restart of that
 host this is the likely fault. A notice for it is a step of its own.
+
+## 7. The contract on a real second host, and what is gone
+
+Done: `mux-rex/tests/two_hosts.rs` goes to the other host by the ssh adapter, as the daemon does.
+`MAYKR_TEST_REX_SSH=[<user>@]<host>:<path>` names the account, the host and the tool there. The
+test asks the account's own server over there, so this run shows whether the guess of section 3
+holds. It was not run against a second host. Its code ran once, before the commit, with a stand-in
+for `ssh` and a private server in place of the account's own: all cases passed, in both orders.
+
+Done: what reached a server by the tool's own ssh is deleted: `Server::ssh`, its port, its rule for
+the words of a user and a host, and their tests. The ssh adapter has the same rule and a test.
+
+## 8. Not built
+
+- A bound for the sessions on one Arena. vega 1.0 has none in its code, only a rule in words. It
+  belongs to the port `capacity`, once two Projects share an Arena. Until then `cap` bounds a
+  Project, two sessions at once.
+- A list of the keys the account there can read. Keys lie in other places too, so an empty list
+  would prove nothing.
+- A notice when the mux's server there does not run (section 6), and one list of the sessions per
+  Arena and beat (section 5). Both are open.
+
+## 9. Before a real run
+
+What the Slayer has to know:
+
+- **There is no switch for the forge token.** The daemon that has `listen` and the mint's file
+  gives sessions on every Arena the short-lived token of their one repository. The code that hands
+  it out knows a Project and a repository, and no Arena. vega 1.0 did otherwise: that host got no
+  token, and the coordinator's host fetched the branch. maykr has no such fetch, so a Sentinel
+  without the token cannot publish. To set `listen` beside a mint is to grant it.
+- **The line between the hosts is not encrypted.** The tokens of the sessions and of the forge
+  cross it as they are. `listen` must name an address of a private network that encrypts.
+- A session on another Arena can call the daemon now. A session there that drops its token is
+  nobody. On the daemon's own host it still is the Slayer.
+
+What a person must provide on a second host:
+
+1. An account without sudo and without keys. ssh to it from the daemon's user, with a host key
+   that is known, and from a daemon that no terminal started.
+2. The mux's tool, and its server as a service of that account that outlives a logout (on Linux:
+   lingering). Its path goes into `[arena.<name>] mux` of `tools.toml`.
+3. git, a login of the harness, and an archive of maykr for that platform.
+4. An address of the daemon's host that is reached from there, for `listen` and for `daemon` in
+   `arenas.toml`. `reach` and `mux` say how the daemon gets there.
+
+Then, in this order:
+
+1. `MAYKR_TEST_SSH=<user>@<host> cargo test -p maykr-exec-ssh --test real`
+2. `MAYKR_TEST_REX_SSH=<user>@<host>:<path> cargo test -p maykr-mux-rex --test two_hosts`
+3. `maykrd check`, once more while the daemon runs.
+
+To be measured there: how long one login takes, and one launch. The whole scenario 10 sends about
+230 commands to the second Arena, in three minutes.
+
+## 10. Proposed wording
+
+### `MANIFEST.md`, Invariants, the first one
+
+In place of "with `none` it is the Slayer, as in vega 1.0, and the daemon answers its own host
+only":
+
+> with `none` it is the Slayer, as in vega 1.0, when it comes by the socket in the daemon's home,
+> and nobody when it comes over the network
+
+### `PLAN.md`, step 8
+
+In place of the command line under "Not done":
+
+> With `MAYKR_TEST_REX_SSH=<user>@<host>:<path of rex there> cargo test -p maykr-mux-rex --test
+> two_hosts` the contract runs in both orders
+
+In place of the first sentence of "Decided: an Arena is one rex server":
+
+> Decided: an Arena is one rex server: the own one of its account, or one on a socket of its host.
+> The server of an Arena on another host is asked over there: the daemon's ssh runs the rex of that
+> host, with the same script and the same input, the way every command of that Arena goes.
+
+In place of "one process and one connection, also over ssh":
+
+> one process and one connection. For an Arena on another host it is one command there, which is
+> one login
+
+In place of "Open: nothing was run against a second host" and the rest of that paragraph:
+
+> Open: nothing was run against a second host. Not known: whether the rex there finds the account's
+> own server when it is run over ssh. The rule built in is a guess: `XDG_RUNTIME_DIR` is
+> `/run/user/<uid>` where that directory exists. A socket needs no guess. No call starts a server.
+
+### `PLAN.md`, the configuration in `arenas.toml` (step 10c)
+
+In place of "`mux` (`own`, `socket:<path>`, `ssh:[<user>@]<host>`)":
+
+> `reach` (`ssh:[<user>@]<host>`, for another host), `mux` (`own` or `socket:<path>`: which server
+> of that host)
+
+### `PLAN.md`, step 10j, what a person must still provide
+
+In place of point 6:
+
+> 6. The mux tool there, its path in `[arena.<name>] mux`, and its server as a service of that user
+>    that outlives a logout. The daemon places neither and starts neither.
+
+Point 2 gets `reach`, beside `mux`.
+
+### `PLAN.md`, step 12e
+
+In place of "Decided: `trust = "none"` and `listen` together are refused" and the rest of that
+paragraph:
+
+> Decided (please confirm): `trust = "none"` opens the socket in the daemon's home and nothing
+> else. That socket is its user's (mode 0600): who reaches it is decided by the host. `listen` may
+> stand beside it. Over the network a call without a token is nobody, as under `login`, and the
+> token of a session is its seat. The kind of the listener says which way a call came, never the
+> address of the caller: TCP on the loopback is the network. A HUD on another host comes through
+> ssh as that user, or logs in.
+
+In place of "under `trust = "none"` nobody needs them":
+
+> under `trust = "none"` only who comes over the network needs them
+
+### `PLAN.md`, Prerequisites
+
+In place of "ssh from the daemon's user" and its note:
+
+> - [ ] ssh from the daemon's user to the user of the second Arena. Every command there goes this
+>       way, those of the mux too. One port of the daemon's host that is reached from there. The
+>       mux's server there runs as a service of that user: the daemon starts none.
+
+The grant for the forge tokens gets one sentence:
+
+> There is no switch: `listen` beside the mint's file grants it, on every Arena.
+
+### `PLAN.md`, a new block
+
+> **A second Arena.** Done, and rehearsed on one host: `docs/port/arenas.md`. Not run on a second
+> host, so the steps 8 and 11 stay unticked. One beat sends 2 commands to a second Arena when
+> nothing is in hand, and 5 with one session in work there; each is one login over ssh. Open: one
+> list of the sessions per Arena and beat, before a second host carries daily work. Open: a notice
+> when the mux's server there does not run.

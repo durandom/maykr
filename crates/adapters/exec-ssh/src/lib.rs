@@ -97,7 +97,8 @@ pub struct SshExec {
     patience: Duration,
 }
 
-/// The rule of the mux's adapter for the same two words.
+/// The word stands on the command line of `ssh`: it may be neither an
+/// option nor more than a name.
 fn check_word(what: &'static str, word: &str) -> Result<(), TargetError> {
     let allowed = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_');
     let plain = word.starts_with(|c: char| c.is_ascii_alphanumeric());

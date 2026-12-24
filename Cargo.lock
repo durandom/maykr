@@ -825,6 +825,7 @@ dependencies = [
  "maykr-core",
  "maykr-daemon",
  "maykr-engine",
+ "maykr-exec-ssh",
  "maykr-testkit",
  "serde",
  "serde_json",
