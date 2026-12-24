@@ -2839,7 +2839,6 @@ No human types into a session in any of them.
       rehearsal's scenario 10).
       Open: a `git` in the directory of `vega-shim` is passed over without a word; `vegad check`
       could say so.
-||||||| 53bbf2a
 
 - [ ] 11. **First install.** Daemon on ganymede, triton as second Arena, the central work
       store, vega 2.0 as the first Project.
