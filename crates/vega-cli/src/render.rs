@@ -5,7 +5,7 @@ use std::fmt::Display;
 
 use vega_api::{
     ApiError, BeadRow, BeadView, BriefView, BriefingView, ErrorCode, Home, InboxView, MailView,
-    PreviewView, Reply, RuleView, RulesView, SteeringView, Verb,
+    PreviewView, Reply, RuleView, RulesView, StaysOpen, SteeringView, Verb, WorktreeView,
 };
 use vega_core::rule::WhyNot;
 use vega_core::{Actor, Change, InboxKind, Timestamp};
@@ -163,9 +163,23 @@ pub fn reply(reply: &Reply, ctx: &Ctx) -> String {
         }
         Reply::Home(home) => self::home(&mut out, &mut hints, home, ctx),
         Reply::Brief(brief) => self::brief(&mut out, &mut hints, brief, ctx),
-        Reply::Reported { seat, recorded_on } => {
+        Reply::Reported {
+            seat,
+            recorded_on,
+            stays_open,
+        } => {
             out.plain(0, "report", "recorded").text(0, "seat", seat);
             out.maybe(0, "recorded_on", recorded_on.as_ref());
+            if let Some(StaysOpen { bead, head }) = stays_open {
+                out.text(0, "bead", format!("{bead} stays open"));
+                out.text(
+                    0,
+                    "why",
+                    format!(
+                        "its head {head} was reported done and has not landed; the bead closes when it lands"
+                    ),
+                );
+            }
             out.plain(0, "session", "ended, its token is dead");
         }
         Reply::Work { allowed, why } => {
@@ -287,6 +301,10 @@ pub fn reply(reply: &Reply, ctx: &Ctx) -> String {
             } else {
                 out.list(0, "projects", projects);
             }
+        }
+        Reply::Worktree(held) => worktree(&mut out, &mut hints, held, ctx),
+        Reply::WorktreeDiscarded { seat } => {
+            out.text(0, "discarded", format!("the worktree of {seat}"));
         }
         Reply::Tools { tools } => self::tools(&mut out, &mut hints, tools),
         Reply::ToolChecks { checks } => tool_checks(&mut out, &mut hints, checks, ctx),
@@ -616,6 +634,29 @@ fn briefing(out: &mut Toon, hints: &mut Vec<String>, card: &BriefingView, ctx: &
     if cut {
         hints.push(ctx.run("briefing --full", "for the complete card"));
     }
+}
+
+fn worktree(out: &mut Toon, hints: &mut Vec<String>, held: &WorktreeView, ctx: &Ctx) {
+    out.text(0, "worktree", &held.seat)
+        .text(0, "arena", &held.arena);
+    out.text(0, "path", &held.path).text(0, "head", &held.head);
+    let commits = held.commits.iter();
+    let commits: Vec<Vec<Cell>> = commits
+        .map(|commit| vec![Cell::text(&commit.id), Cell::text(&commit.subject)])
+        .collect();
+    if commits.is_empty() {
+        out.plain(0, "unpublished", "0 commits");
+    } else {
+        out.table(0, "unpublished", &["commit", "subject"], &commits);
+    }
+    if held.changes.is_empty() {
+        out.plain(0, "uncommitted", "0 files");
+    } else {
+        out.list(0, "uncommitted", &held.changes);
+    }
+    out.text(0, "token", &held.token);
+    let discard = format!("worktree discard {} {}", held.seat, held.token);
+    hints.push(ctx.run(&discard, "to remove it: all of the above is then lost"));
 }
 
 fn preview(out: &mut Toon, hints: &mut Vec<String>, preview: &PreviewView, ctx: &Ctx) {

@@ -112,6 +112,11 @@ codes! {
     Reserved => "reserved",
     /// The preview is stale: what it showed has changed.
     Stale => "stale",
+    /// The worktree is in use: its seat has a session or may get one, or
+    /// has its work still.
+    InUse => "in_use",
+    /// The seat has no worktree in its Arena.
+    NoWorktree => "no_worktree",
     /// The bead has another owner.
     Owned => "owned",
     /// The seat is not the owner of the bead.
@@ -194,6 +199,10 @@ pub enum Reply {
     Reported {
         seat: SeatAddress,
         recorded_on: Option<BeadId>,
+        /// The bead that stays open though "done" was reported, and the head
+        /// it waits for: reported done before, and not landed yet.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        stays_open: Option<StaysOpen>,
     },
     /// Whether the session may work, and when not, why not.
     Work {
@@ -282,6 +291,10 @@ pub enum Reply {
     Projects {
         projects: Vec<ProjectKey>,
     },
+    Worktree(Box<WorktreeView>),
+    WorktreeDiscarded {
+        seat: SeatAddress,
+    },
     /// Every tool the daemon manages, on every Arena.
     Tools {
         tools: Vec<ToolView>,
@@ -295,6 +308,34 @@ pub enum Reply {
     ToolUpgrades {
         upgrades: Vec<ToolUpgradeView>,
     },
+}
+
+/// A bead that is not closed on a report, because its head has not landed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StaysOpen {
+    pub bead: BeadId,
+    pub head: CommitId,
+}
+
+/// What a worktree holds and the remote does not have.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorktreeView {
+    pub seat: SeatAddress,
+    pub arena: vega_core::ArenaName,
+    pub path: String,
+    pub head: CommitId,
+    /// Oldest first.
+    pub commits: Vec<LoneCommitView>,
+    /// The files with a change that is not committed.
+    pub changes: Vec<String>,
+    /// Names this list, for whoever wants it discarded.
+    pub token: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LoneCommitView {
+    pub id: CommitId,
+    pub subject: String,
 }
 
 /// One login of the Slayer. No part of its token is in it.

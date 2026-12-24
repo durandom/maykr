@@ -271,6 +271,19 @@ pub enum Verb {
     },
     ProjectList {},
 
+    /// What the worktree of a seat holds and the remote does not have.
+    /// Changes nothing.
+    WorktreeShow {
+        seat: SeatAddress,
+    },
+    /// Removes the worktree of a seat with everything in it, also what is
+    /// nowhere else. The token is the text `WorktreeShow` gave: it names
+    /// what the Slayer saw. Never while the seat has work or a session.
+    WorktreeDiscard {
+        seat: SeatAddress,
+        token: String,
+    },
+
     /// The tools the daemon's adapters drive, on every Arena: the version
     /// in use and the one that could be installed. Nothing is run.
     ToolList {},
@@ -338,6 +351,8 @@ impl Verb {
         "explain_rule",
         "project_add",
         "project_list",
+        "worktree_show",
+        "worktree_discard",
         "tool_list",
         "tool_check",
         "tool_upgrade",
@@ -388,6 +403,8 @@ impl Verb {
             Self::ExplainRule { .. } => "explain_rule",
             Self::ProjectAdd { .. } => "project_add",
             Self::ProjectList {} => "project_list",
+            Self::WorktreeShow { .. } => "worktree_show",
+            Self::WorktreeDiscard { .. } => "worktree_discard",
             Self::ToolList {} => "tool_list",
             Self::ToolCheck { .. } => "tool_check",
             Self::ToolUpgrade { .. } => "tool_upgrade",
@@ -419,6 +436,7 @@ impl Verb {
             | Self::ExplainSteering { .. }
             | Self::ExplainRule { .. }
             | Self::ProjectList {}
+            | Self::WorktreeShow { .. }
             | Self::ToolList {}
             | Self::ToolCheck { .. }
             | Self::ToolUpgrade { .. } => false,
@@ -433,6 +451,7 @@ impl Verb {
             | Self::Dismiss { .. }
             | Self::Apply { .. }
             | Self::ProjectAdd { .. }
+            | Self::WorktreeDiscard { .. }
             | Self::Post { .. }
             | Self::Reply { .. }
             | Self::Create { .. }
@@ -469,6 +488,8 @@ impl Verb {
             | Self::Preview { .. }
             | Self::Apply { .. }
             | Self::ProjectAdd { .. }
+            | Self::WorktreeShow { .. }
+            | Self::WorktreeDiscard { .. }
             | Self::ToolCheck { .. }
             | Self::ToolUpgrade { .. } => Who::Slayer,
             Self::Logout {}

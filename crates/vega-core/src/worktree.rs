@@ -24,6 +24,52 @@ pub struct Worktree {
     pub head: CommitId,
 }
 
+/// A commit no branch of the remote has.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoneCommit {
+    pub id: CommitId,
+    /// The first line of its message.
+    pub subject: String,
+}
+
+/// What a worktree holds and the remote does not have: what is lost when it
+/// is discarded.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unpublished {
+    pub path: PathBuf,
+    /// The commit the worktree stands at.
+    pub head: CommitId,
+    /// Oldest first.
+    pub commits: Vec<LoneCommit>,
+    /// The files with a change that is not committed, as the clone's own
+    /// tool lists them: how each changed, and its path.
+    pub changes: Vec<String>,
+}
+
+impl Unpublished {
+    /// Whether nothing would be lost.
+    pub fn is_nothing(&self) -> bool {
+        self.commits.is_empty() && self.changes.is_empty()
+    }
+
+    /// A text that names this list for this seat: whoever hands it back saw
+    /// the list. It is another one as soon as a commit or a changed file
+    /// more or less is there.
+    pub fn token(&self, seat: &SeatAddress) -> String {
+        let mut digest = crate::steering::Digest::new();
+        digest.text(&seat.to_string());
+        digest.text(self.head.as_str());
+        for commit in &self.commits {
+            digest.text(commit.id.as_str());
+        }
+        digest.text("changes");
+        for change in &self.changes {
+            digest.text(change);
+        }
+        format!("{:016x}", digest.number())
+    }
+}
+
 /// Why the clone did not do what it was asked.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum WorktreeError {
@@ -73,6 +119,10 @@ pub trait Worktrees {
     /// Removes the worktree of a seat and its branch in the clone, whatever
     /// is in it. What was published stays on the remote. Safe to repeat.
     fn discard(&mut self, seat: &SeatAddress) -> Result<(), WorktreeError>;
+
+    /// What the worktree of a seat holds and the remote, as last synced,
+    /// does not have. Nothing is changed.
+    fn unpublished(&self, seat: &SeatAddress) -> Result<Unpublished, WorktreeError>;
 
     /// Brings the clone up to date with the remote: the base and every
     /// published branch as they are now. No worktree is changed by it.

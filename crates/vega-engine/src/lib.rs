@@ -33,7 +33,7 @@ pub use post::{MAIL_RULE, Mail};
 pub use session::{NoWork, REPORT_GRACE, Reported, WAITING_ON, WAITING_ON_SLAYER};
 pub use step::{NoSeat, Pending, Step, Undeliverable, Withdrawn};
 pub use tick::Ticked;
-pub use worktrees::{Cleared, LANDED_KEPT, UNCLAIMED_KEPT, UNLANDED_KEPT};
+pub use worktrees::{Cleared, DiscardError, LANDED_KEPT, UNCLAIMED_KEPT, UNLANDED_KEPT};
 
 // The tools the adapters drive.
 mod tools;

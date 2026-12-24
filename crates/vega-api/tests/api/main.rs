@@ -408,6 +408,13 @@ fn every_verb(w: &World) -> Vec<Verb> {
             project: parsed("other"),
         },
         Verb::ProjectList {},
+        Verb::WorktreeShow {
+            seat: sentinel(&w.one),
+        },
+        Verb::WorktreeDiscard {
+            seat: sentinel(&w.one),
+            token: "0000000000000000".to_owned(),
+        },
         Verb::ToolList {},
         Verb::ToolCheck {
             name: parsed("mux"),

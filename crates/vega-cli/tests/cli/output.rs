@@ -708,3 +708,71 @@ fn a_daemon_that_cannot_be_reached_is_an_error_that_says_what_is_not_known() {
     let error: Value = serde_json::from_str(&out.stdout).expect(&out.stdout);
     assert_eq!(error["error"]["code"], "unreachable");
 }
+
+/// A daemon that gives one answer to everything.
+struct Says(vega_api::Reply);
+
+impl Transport for Says {
+    fn call(&mut self, _: &Envelope) -> Result<Response, TransportError> {
+        Ok(Response::Done(self.0.clone()))
+    }
+}
+
+fn shown(reply: vega_api::Reply, line: &[&str]) -> String {
+    let args: Vec<String> = line.iter().map(|arg| (*arg).to_owned()).collect();
+    let env = Env::new(BIN).with(TOKEN_ENV, "a-token");
+    let out = vega_cli::run(&args, &env, &mut Says(reply));
+    assert_eq!(out.code, 0, "{}", out.stdout);
+    out.stdout
+}
+
+#[test]
+fn a_plain_done_says_that_the_bead_stays_open_and_why() {
+    let head: vega_core::CommitId = super::parsed(&"a".repeat(40));
+    let reply = vega_api::Reply::Reported {
+        seat: super::parsed("sentinel@vega/vega-7"),
+        recorded_on: Some(super::parsed("vega-7")),
+        stays_open: Some(vega_api::StaysOpen {
+            bead: super::parsed("vega-7"),
+            head: head.clone(),
+        }),
+    };
+    let out = shown(reply, &["report", "done"]);
+    assert!(out.contains("\nbead: vega-7 stays open\n"), "{out}");
+    let why = format!("its head {head} was reported done and has not landed");
+    assert!(out.contains(&why), "{out}");
+}
+
+#[test]
+fn a_worktree_shows_what_would_be_lost_and_the_way_to_discard_it() {
+    let head: vega_core::CommitId = super::parsed(&"a".repeat(40));
+    let mut held = vega_api::WorktreeView {
+        seat: super::parsed("sentinel@vega/vega-7"),
+        arena: super::parsed("triton"),
+        path: "/work/vega/worktrees/sentinel-vega-7".to_owned(),
+        head: head.clone(),
+        commits: vec![vega_api::LoneCommitView {
+            id: head.clone(),
+            subject: "Try the other way".to_owned(),
+        }],
+        changes: vec!["?? note.txt".to_owned()],
+        token: "00c0ffee00c0ffee".to_owned(),
+    };
+    let line = ["worktree", "show", "sentinel@vega/vega-7"];
+    let reply = |held: &vega_api::WorktreeView| vega_api::Reply::Worktree(Box::new(held.clone()));
+    let out = shown(reply(&held), &line);
+    for part in [
+        "unpublished[1]{commit,subject}:",
+        "Try the other way",
+        "uncommitted[1]:",
+        "?? note.txt",
+        "Run `vega worktree discard sentinel@vega/vega-7 00c0ffee00c0ffee`",
+    ] {
+        assert!(out.contains(part), "{part} is not in {out}");
+    }
+    held.commits.clear();
+    held.changes.clear();
+    let out = shown(reply(&held), &line);
+    assert!(out.contains("\nunpublished: 0 commits\n"), "{out}");
+    assert!(out.contains("\nuncommitted: 0 files\n"), "{out}");
+}

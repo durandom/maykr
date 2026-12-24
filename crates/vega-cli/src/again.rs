@@ -38,6 +38,7 @@ pub fn after(verb: &Verb) -> After {
         | Verb::ExplainSteering { .. }
         | Verb::ExplainRule { .. }
         | Verb::ProjectList {}
+        | Verb::WorktreeShow { .. }
         | Verb::ToolList {}
         | Verb::ToolCheck { .. }
         // Fetching a brief twice gives the same brief.
@@ -74,6 +75,10 @@ pub fn after(verb: &Verb) -> After {
         Verb::Create { .. } => look("list", "the bead, if it was made"),
         Verb::Apply { .. } => look("changes", "the change, if it was made"),
         Verb::ProjectAdd { .. } => look("project list", "the Project, if it was added"),
+        Verb::WorktreeDiscard { seat, .. } => look(
+            format!("worktree show {seat}"),
+            "the worktree; a refusal with the code no_worktree says it is gone",
+        ),
         Verb::ToolUpgrade { .. } => look("tool list", "the version in use"),
     }
 }

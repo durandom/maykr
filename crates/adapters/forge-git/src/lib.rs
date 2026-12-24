@@ -29,8 +29,8 @@ use std::path::{Path, PathBuf};
 
 use thiserror::Error;
 use vega_core::{
-    BeadId, CommitId, Forge, ForgeError, LandingResult, SeatAddress, Worktree, WorktreeError,
-    Worktrees,
+    BeadId, CommitId, Forge, ForgeError, LandingResult, LoneCommit, SeatAddress, Unpublished,
+    Worktree, WorktreeError, Worktrees,
 };
 
 pub use git::{DEFAULT_PATIENCE, Failure, Git, Ran, run_bounded};
@@ -568,6 +568,47 @@ impl Worktrees for GitForge {
     fn discard(&mut self, seat: &SeatAddress) -> Result<(), WorktreeError> {
         self.begin_removal(seat)?;
         self.finish_removal(seat)
+    }
+
+    fn unpublished(&self, seat: &SeatAddress) -> Result<Unpublished, WorktreeError> {
+        let (branch, path) = self.existing(seat)?;
+        let strange = |error: vega_core::ParseError| WorktreeError::Unavailable {
+            reason: format!("git listed what is no commit: {error}"),
+        };
+        let head = self.in_tree(&path, &["rev-parse", "--verify", "HEAD^{commit}"])?;
+        let head = head.text().parse().map_err(strange)?;
+        // The same two questions as `holds_unpublished`.
+        let local = format!("refs/heads/{branch}");
+        let remotes = format!("--remotes={REMOTE}");
+        let listed = self.in_tree(
+            &path,
+            &[
+                "log",
+                "--reverse",
+                "--topo-order",
+                "--format=%H %s",
+                "HEAD",
+                &local,
+                "--not",
+                &remotes,
+            ],
+        )?;
+        let commits = listed.stdout.lines().map(|line| {
+            let (id, subject) = line.split_once(' ').unwrap_or((line, ""));
+            let id = id.parse().map_err(strange)?;
+            let subject = subject.to_owned();
+            Ok(LoneCommit { id, subject })
+        });
+        let commits = commits.collect::<Result<_, WorktreeError>>()?;
+        let changed = ["status", "--porcelain", "--untracked-files=normal"];
+        let changed = self.in_tree(&path, &changed)?;
+        let changes = changed.stdout.lines().map(str::to_owned).collect();
+        Ok(Unpublished {
+            path,
+            head,
+            commits,
+            changes,
+        })
     }
 
     fn sync(&mut self) -> Result<(), WorktreeError> {

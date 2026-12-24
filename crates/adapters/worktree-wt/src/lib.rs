@@ -50,7 +50,7 @@ mod wt;
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
-use vega_core::{CommitId, SeatAddress, Worktree, WorktreeError, Worktrees};
+use vega_core::{CommitId, SeatAddress, Unpublished, Worktree, WorktreeError, Worktrees};
 use vega_forge_git::{GitForge, Start};
 
 pub use provision::{PLACES, TOOL_NAME, USED, WtRelease, WtTool, read_version};
@@ -351,6 +351,10 @@ impl Worktrees for WtWorktrees {
             return Err(error);
         }
         self.forge.finish_removal(seat)
+    }
+
+    fn unpublished(&self, seat: &SeatAddress) -> Result<Unpublished, WorktreeError> {
+        self.forge.unpublished(seat)
     }
 
     fn discard(&mut self, seat: &SeatAddress) -> Result<(), WorktreeError> {

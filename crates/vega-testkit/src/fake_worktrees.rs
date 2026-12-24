@@ -3,7 +3,9 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use vega_core::{CommitId, SeatAddress, Worktree, WorktreeError, Worktrees};
+use vega_core::{
+    CommitId, LoneCommit, SeatAddress, Unpublished, Worktree, WorktreeError, Worktrees,
+};
 
 use crate::Crash;
 use crate::worktrees_contract::WorktreesBench;
@@ -243,6 +245,34 @@ impl Worktrees for FakeWorktrees {
     fn discard(&mut self, seat: &SeatAddress) -> Result<(), WorktreeError> {
         self.take_away(seat);
         Ok(())
+    }
+
+    fn unpublished(&self, seat: &SeatAddress) -> Result<Unpublished, WorktreeError> {
+        let inner = self.inner.borrow();
+        let tree = inner.tree(seat)?;
+        let seen = std::iter::once(&inner.seen_main).chain(inner.seen_branches.values());
+        let seen: Vec<&CommitId> = seen.collect();
+        let mut commits = Vec::new();
+        let mut at = Some(&tree.head);
+        while let Some(here) = at.filter(|here| !seen.iter().any(|seen| inner.within(here, seen))) {
+            commits.push(LoneCommit {
+                id: here.clone(),
+                subject: format!("work {}", &here.as_str()[36..]),
+            });
+            at = inner.parents.get(here).and_then(Option::as_ref);
+        }
+        commits.reverse();
+        let changes = if tree.edited {
+            vec!["?? edited".to_owned()]
+        } else {
+            Vec::new()
+        };
+        Ok(Unpublished {
+            path: PathBuf::from(format!("/arena/worktrees/{seat}")),
+            head: tree.head.clone(),
+            commits,
+            changes,
+        })
     }
 
     fn sync(&mut self) -> Result<(), WorktreeError> {

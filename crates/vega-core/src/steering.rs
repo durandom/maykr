@@ -13,6 +13,7 @@ mod preview;
 pub use effective::{Effective, Go, Void};
 pub use explain::Explanation;
 pub use guard::{Guarded, Refusal, Write};
+pub(crate) use preview::Digest;
 pub use preview::{Action, Affected, Preview, PreviewToken, SteeringError};
 
 /// Every label and every metadata key that starts with this is steering.

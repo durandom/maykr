@@ -15,6 +15,7 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
+use thiserror::Error;
 use vega_core::{
     Actor, ArenaName, BeadError, BeadId, BeadState, BeadStore, ChangeKind, ChangeSeq, Forge, Gate,
     InboxKind, KeptWorktree, LandingResult, Ledger, LedgerError, LedgerState, Mux, Reaction,
@@ -58,7 +59,58 @@ pub enum Cleared {
     NotDue,
 }
 
+/// Why the worktree of a seat was not discarded. Nothing was changed.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum DiscardError {
+    /// A session works in it, or one may be started for the seat.
+    #[error("{seat} has a session or may get one: its worktree is in use")]
+    InUse { seat: SeatAddress },
+    /// The seat still has its work: an open bead, or, for a seat of the
+    /// Project, the Project.
+    #[error("{seat} still has its work: its worktree is not left over")]
+    Owned { seat: SeatAddress },
+    #[error("whether {seat} has a session cannot be known: its arena cannot be asked")]
+    Unknown { seat: SeatAddress },
+    /// What would be lost is not what was shown.
+    #[error("what the worktree of {seat} holds has changed since it was shown")]
+    Stale { seat: SeatAddress },
+    #[error(transparent)]
+    Worktree(#[from] WorktreeError),
+    #[error(transparent)]
+    Engine(#[from] EngineError),
+}
+
 impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
+    /// Discards the worktree of a seat with everything in it, published or
+    /// not: the one removal that loses work, so nothing but a word of the
+    /// Slayer leads here. `token` is `Unpublished::token` of the list the
+    /// Slayer saw; when the worktree holds anything else by now, it stays.
+    /// One that is in use stays too, whatever the token.
+    pub fn discard_worktree(
+        &mut self,
+        seat: &SeatAddress,
+        token: &str,
+        trees: &mut dyn Worktrees,
+    ) -> Result<(), DiscardError> {
+        let mut state = self.ledger.load().map_err(EngineError::from)?;
+        match self.at_use(&state, seat) {
+            Some(false) => {}
+            Some(true) => return Err(DiscardError::InUse { seat: seat.clone() }),
+            None => return Err(DiscardError::Unknown { seat: seat.clone() }),
+        }
+        if self.owns(seat).map_err(EngineError::from)? {
+            return Err(DiscardError::Owned { seat: seat.clone() });
+        }
+        if trees.unpublished(seat)?.token(seat) != token {
+            return Err(DiscardError::Stale { seat: seat.clone() });
+        }
+        trees.discard(seat)?;
+        if state.worktrees.remove(seat).is_some() {
+            self.ledger.save(&state).map_err(EngineError::from)?;
+        }
+        Ok(())
+    }
+
     /// Whether a seat has a session or may get one for what the ledger
     /// holds. `None`: its Arena cannot be asked.
     fn at_use(&self, state: &LedgerState, seat: &SeatAddress) -> Option<bool> {
@@ -183,7 +235,8 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
             };
             let told = format!(
                 "The worktree of {seat} is not removed: {why}. Nobody works in it any more. \
-                 It goes by itself once its work is published or taken out of it."
+                 It goes by itself once its work is published or taken out of it. \
+                 `vega worktree show {seat}` shows what is in it, and how to discard it."
             );
             let notice = ReactionIntent::new(state.cursor, notice, told, now);
             state.reactions.push(notice);
