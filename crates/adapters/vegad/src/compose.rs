@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use vega_api::{Api, Settings};
-use vega_bead_bd::{BdProjects, BdRelease, Tool};
+use vega_bead_bd::{BdProjects, BdRelease, Tool, recover_stores};
 use vega_core::{ArenaExec, ArenaName};
 use vega_daemon::arenas::{self, ARENAS, Arena, Arenas, MuxServer};
 use vega_daemon::backups::Courier;
@@ -128,11 +128,15 @@ fn store_site(home: &Home) -> Result<Site, String> {
     Site::new(Rc::new(exec), arena, &root.display().to_string()).map_err(|error| error.to_string())
 }
 
+fn store_release(home: &Home) -> BdRelease {
+    BdRelease::new(store_home(home), home.state().join("tool-checks"))
+}
+
 /// The backups of every work store: made with the tool the stores are
 /// opened with, kept in the state tree, and shipped to the target the
 /// configuration names.
 pub fn backups(home: &Home, config: &DaemonConfig, tool: Tool) -> Result<Backups, String> {
-    let release = BdRelease::new(store_home(home), home.state().join("tool-checks"));
+    let release = store_release(home);
     let dir = backups_dir(home);
     let copies = release
         .backups(store_site(home)?, &home.state().join("projects"), &dir)
@@ -175,8 +179,7 @@ pub fn tools(
         // The work store lives on the daemon's host alone: once.
         if !store_placed {
             store_placed = true;
-            let scratch = home.state().join("tool-checks");
-            let release = BdRelease::new(store_home(home), scratch);
+            let release = store_release(home);
             let backup = BeforeAnUpgrade::new(Rc::clone(backups));
             tools = tools.with(ManagedTool {
                 name: name(vega_bead_bd::TOOL_NAME)?,
@@ -244,12 +247,31 @@ pub fn compose(home: &Home) -> Result<Composed, String> {
         programs: programs.clone(),
         seed,
     };
-    let tool = Tool::new(&programs.store, store_home(home)).map_err(|error| error.to_string())?;
-    let backups = Rc::new(RefCell::new(backups(home, &config, tool.clone())?));
+    // The tool the stores are opened with: the version the daemon took
+    // into use, or, before it took any, the one the configuration names.
+    let named = Tool::new(&programs.store, store_home(home)).map_err(|error| error.to_string())?;
+    let (site, release) = (store_site(home)?, store_release(home));
+    let unknown = |error: vega_core::ToolError| {
+        format!("which version of the work stores' tool is in use cannot be told: {error}")
+    };
+    let in_use = site.in_use(&release).map_err(unknown)?;
+    let tool = release.tool_in_use(&site).map_err(unknown)?;
+    let tool = tool.unwrap_or_else(|| named.clone());
+    let backups = Rc::new(RefCell::new(backups(home, &config, named)?));
+    // A change of that tool the last daemon died in comes to its end
+    // before any store is opened.
+    let mut news = Vec::new();
+    recover_stores(home, in_use.as_ref(), &mut |text| {
+        news.push(text.to_owned())
+    })?;
+    for text in &news {
+        backups.borrow_mut().add_news(text.clone())?;
+    }
     let projects = BdProjects::start(home, tool, Rest::new(shared))
         .map_err(|error| format!("the projects of the home cannot be listed: {error}"))?;
+    let reopening = projects.reopening(release, site);
 
-    let mut notes = Vec::new();
+    let mut notes = news;
     for (project, reason) in projects.rest().failed() {
         notes.push(format!("the project {project} is not available: {reason}"));
     }
@@ -275,7 +297,11 @@ pub fn compose(home: &Home) -> Result<Composed, String> {
              for one needs"
         )),
     }
-    api = api.with_tools(tools(home, &arenas, &programs, &backups)?);
+    let store_tool = vega_bead_bd::TOOL_NAME
+        .parse()
+        .map_err(|_| "the work stores' tool has no name".to_owned())?;
+    let tools = tools(home, &arenas, &programs, &backups)?.holding(store_tool, Box::new(reopening));
+    api = api.with_tools(tools);
     if config.backup.to.is_none() {
         notes.push(format!(
             "no [backup] to in {DAEMON_FILE}: the backups stay on this host and are lost with it"

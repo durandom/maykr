@@ -37,6 +37,6 @@ pub use tick::Ticked;
 mod tools;
 
 pub use tools::{
-    ManagedTool, MuxSessions, NoSuchTool, Running, Sessions, ToolCheck, ToolState, ToolStatus,
-    ToolUpgrade, Tools, Upgrade,
+    HeldWork, ManagedTool, MuxSessions, NoSuchTool, Running, Sessions, ToolCheck, ToolState,
+    ToolStatus, ToolUpgrade, Tools, Upgrade,
 };

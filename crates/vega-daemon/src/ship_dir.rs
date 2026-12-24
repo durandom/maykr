@@ -89,7 +89,7 @@ pub(crate) fn make_dir(dir: &Path) -> io::Result<()> {
         .create(dir)
 }
 
-fn sync_dir(dir: &Path) -> io::Result<()> {
+pub(crate) fn sync_dir(dir: &Path) -> io::Result<()> {
     fs::File::open(dir)?.sync_all()
 }
 

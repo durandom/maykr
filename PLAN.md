@@ -815,7 +815,7 @@ No human types into a session in any of them.
       Open: nothing wires the files of the configuration tree (`files::load`) into a `Projects`
       yet: the rest behind the real stores is still the fake. A store keeps the tool it was
       opened with: after an upgrade of the work store's tool the daemon must open its stores
-      anew. Step 11.
+      anew. Step 11. (Closed in 10g.)
       Closed in 10g: dead tokens were kept for ever, to tell `dead_token` from `unknown_token`.
       Decided: the daemon listens over TCP only on the one address its own file names
       (`<config>/daemon.toml`, `listen = "<address>:<port>"`); without the file, on the socket
@@ -2117,7 +2117,7 @@ No human types into a session in any of them.
       Open: the worktree tool was not rehearsed here (no binary given); the adapter's own
       tests are what covers it. The mint was not rehearsed (a local remote asks for no token).
       Manifest change needed: none.
-- [ ] 10g. **Backups, upgrades, tokens at rest, logins.** Five gaps closed before the first
+- [x] 10g. **Backups, upgrades, tokens at rest, logins.** Five gaps closed before the first
       install.
       *Tokens at rest.* The token store (`FileTokens`, form 2) holds no token: of each it keeps
       a mark, a random salt of its own and the HMAC-SHA256 of the token under it (`ring`, which
@@ -2212,6 +2212,35 @@ No human types into a session in any of them.
       take the copy; any backup counts as proven; a directory without the mark is taken; a half
       copy at the target has a name; the notice is not marked as told, the daemon never turns the
       backups (`tests/daemon.rs`).
+      *Stores and the version of their tool.* The order, in `vega-engine/src/tools.rs`: no Session
+      runs; the version is fetched and passes its check; the work is backed up, proven and
+      shipped; still no Session runs; every store is opened with the new version and found the
+      same (`HeldWork::prepare`); the version is taken into use, one step and the last that can
+      fail; the daemon goes on with the stores it opened (`settle`). If a step fails the version
+      before and the stores as they were stay in use, the answer says at which step, and a
+      notice lies in the Inbox for whoever did not wait. The stores change over in
+      `vega_daemon::StoreSwitch`: the new version opens a copy first, so a form it cannot go back
+      from happens to the copy alone; then the copies take the place of the stores under a mark
+      (`.switch.json`). A daemon killed in it looks, when it starts and before it opens a store,
+      at the mark and at the version in use, and goes on or puts the stores back. The daemon now
+      opens its stores with the version it took into use, and with `store` of `tools.toml` only
+      while there is none. Going back is the same way; a store in a form the version before
+      cannot read makes it refuse, and the backup is the way then.
+      Reuse: vega 1.0's switch of a generation is one pointer that is moved last, the same idea;
+      it has no stores to change over with it.
+      Decided (please confirm): when the version in use cannot be told, or its binary is not what
+      was taken into use, the daemon does not start and says so. It would guess otherwise.
+      Decided (please confirm): the backup is made after the check of the new version, as in step
+      10b, not before the download: a version that fails its check costs no backup.
+      Open: during a change the disk holds every store twice, and the core answers nobody.
+      Mutations seen red: the version is in use before the work is opened, the work is not put
+      back, no backup of work from before the tool was managed (`vega-engine/tests/tools.rs`);
+      stores are moved without a mark, the mark goes too early, the stores do not go back, an old
+      mark is ended by the next change, the recovery does not look at the version in use, copies
+      are left beside the store (`vega-daemon/tests/store_switch.rs`); the work is not compared,
+      the daemon keeps its old handle, a new Project gets the old tool (`bead-bd`, with the real
+      tool); the start does not recover (`vegad/tests/check.rs`); a failed upgrade is not told
+      (`vega-api/tests/api/tools.rs`).
 - [ ] 11. **First install.** Daemon on ganymede, triton as second Arena, the central work
       store, vega 2.0 as the first Project.
       Exit: scenarios 1 and 10 run live. From here the build tracks itself in beads.

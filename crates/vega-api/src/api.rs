@@ -151,6 +151,27 @@ fn later(at: Timestamp, by: Duration) -> Timestamp {
     Timestamp::from_unix_millis(at.unix_millis().saturating_add(by))
 }
 
+/// What the Slayer has to hear of an upgrade that was begun and failed.
+/// `None`: it went well, or it was not begun and nothing was changed.
+fn went_wrong(upgrade: &ToolUpgradeView) -> Option<String> {
+    if !matches!(
+        upgrade.outcome.as_str(),
+        "check_failed" | "backup_failed" | "failed"
+    ) {
+        return None;
+    }
+    let cases = upgrade.failed.iter().map(|case| case.name.clone());
+    let why: Vec<String> = upgrade.reason.iter().cloned().chain(cases).collect();
+    Some(format!(
+        "The tool {} on {} was not upgraded ({}): {}. The version before stays in use, and the \
+         work with it.",
+        upgrade.name,
+        upgrade.arena,
+        upgrade.outcome,
+        why.join("; ")
+    ))
+}
+
 /// The longest name of a device that is kept, in characters.
 const DEVICE_MAX: usize = 64;
 
@@ -319,13 +340,17 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
             Verb::ToolUpgrade { name, arena } => {
                 let sessions = EverySession(&self.projects);
                 let done = self.tools.upgrade(name, arena.as_ref(), &sessions);
-                Ok(Reply::ToolUpgrades {
-                    upgrades: done
-                        .map_err(no_tool)?
-                        .into_iter()
-                        .map(ToolUpgradeView::new)
-                        .collect(),
-                })
+                let done = done.map_err(no_tool)?.into_iter();
+                let upgrades: Vec<_> = done.map(ToolUpgradeView::new).collect();
+                for upgrade in &upgrades {
+                    // An upgrade takes its time, and whoever asked may have
+                    // given up waiting: what went wrong is in the Inbox too.
+                    // The answer has it in any case.
+                    if let Some(text) = went_wrong(upgrade) {
+                        let _ = self.tell(None, &text, now);
+                    }
+                }
+                Ok(Reply::ToolUpgrades { upgrades })
             }
             Verb::ProjectList {} => Ok(Reply::Projects {
                 projects: self.projects.list()?,

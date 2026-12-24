@@ -17,8 +17,10 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::rc::Rc;
 
+use vega_api::Projects;
 use vega_bead_bd::{
-    ACCEPTED_VERSIONS, BdRelease, BdStore, SMOKE_CASES, StoreBackups, TOOL_NAME, archive_name,
+    ACCEPTED_VERSIONS, BdProjects, BdRelease, BdStore, SMOKE_CASES, StoreBackups, TOOL_NAME,
+    archive_name,
 };
 use vega_core::{
     ArenaName, Backup, Bead, BeadFilter, BeadStore, ChangeSeq, Shipping, Tool as _, ToolError,
@@ -26,8 +28,9 @@ use vega_core::{
 };
 use vega_daemon::backups::{Backups, Inline, Plan};
 use vega_daemon::tools::{ArchiveTool, LocalExec, Recipe, Site};
-use vega_daemon::{DirShipping, TARGET_MARK};
+use vega_daemon::{CONFIG_ENV, DirShipping, Home, STATE_ENV, TARGET_MARK};
 use vega_engine::{ManagedTool, Running, Sessions, Tools, Upgrade};
+use vega_testkit::FakeProjects;
 
 use crate::support::{Scratch, program, project, skipped, task};
 
@@ -59,17 +62,43 @@ impl Sessions for Quiet {
     }
 }
 
+/// What a stand-in cannot do.
+#[derive(Debug, Clone, Copy)]
+enum Broken {
+    /// It fails at this command.
+    Command(&'static str),
+    /// It opens no store that lies in a directory of this name inside the
+    /// Project: its check passes, for that is run on a store elsewhere.
+    Store(&'static str),
+    /// Where it should open the copy of the store it opens another one,
+    /// which is whole and holds nothing.
+    Elsewhere,
+}
+
 /// A script that says it is `bd` of another version and is the real
-/// binary in everything else. `broken` names a command it fails at.
-fn stand_in(says: &str, broken: Option<&str>) -> String {
+/// binary in everything else, but for what is `broken`. It writes each of
+/// its calls to `log`.
+fn stand_in(says: &str, broken: Option<Broken>, log: &Path) -> String {
     let real = text(&program());
-    let broken = broken.map_or_else(String::new, |command| {
+    let log = text(log);
+    let broken = broken.map_or_else(String::new, |broken| {
+        let command = match broken {
+            Broken::Elsewhere => {
+                return format!(
+                    "case \"$BEADS_DIR\" in */beads.next) BEADS_DIR='{log}.other/beads'; export BEADS_DIR;; esac\n"
+                );
+            }
+            Broken::Command(command) => command,
+            Broken::Store(name) => return format!(
+                "case \"$BEADS_DIR\" in */projects/vega/{name}) echo 'Error: this build cannot open it' >&2; exit 1;; esac\n"
+            ),
+        };
         format!(
             "if [ \"$1\" = {command} ]; then echo 'Error: {command} is broken in this build' >&2; exit 1; fi\n"
         )
     });
     format!(
-        "#!/bin/sh\nif [ \"$1\" = version ]; then echo 'bd version {says} (stand-in)'; exit 0; fi\n{broken}exec '{real}' \"$@\"\n"
+        "#!/bin/sh\nif [ \"$1\" = version ]; then echo 'bd version {says} (stand-in)'; exit 0; fi\necho \"$1 $BEADS_DIR\" >> '{log}'\n{broken}exec '{real}' \"$@\"\n"
     )
 }
 
@@ -173,12 +202,63 @@ impl Bench {
     }
 
     /// A stand-in, as the archive of the version it says it is.
-    fn publish_stand_in(&self, says: &str, broken: Option<&str>) {
+    fn publish_stand_in(&self, says: &str, broken: Option<Broken>) {
         let script = self.scratch.path().join(format!("build-{says}/bd"));
         fs::create_dir_all(script.parent().expect("a parent")).expect("a directory");
-        fs::write(&script, stand_in(says, broken)).expect("a script");
+        let log = self.calls_of(says);
+        fs::write(&script, stand_in(says, broken, &log)).expect("a script");
         fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).expect("mode");
         self.publish(says, &script);
+    }
+
+    /// Where a stand-in writes down its calls.
+    fn calls_of(&self, says: &str) -> PathBuf {
+        self.scratch.path().join(format!("calls-{says}"))
+    }
+
+    /// How many calls of a stand-in went to the store of the Project in
+    /// its place.
+    fn calls_to_the_store(&self, says: &str) -> usize {
+        let store = format!(" {}", text(&self.stores().join("vega/beads")));
+        let calls = fs::read_to_string(self.calls_of(says)).unwrap_or_default();
+        calls.lines().filter(|line| line.ends_with(&store)).count()
+    }
+
+    /// The daemon's home the stores lie in.
+    fn home(&self) -> Home {
+        Home::from_env(|name| match name {
+            CONFIG_ENV => Some(text(&self.scratch.path().join("config"))),
+            STATE_ENV => Some(text(&self.state())),
+            _ => None,
+        })
+        .expect("a home")
+    }
+
+    /// The Projects as a daemon that starts opens them, with the tool in
+    /// use.
+    fn projects(&self, accepted: &[&str]) -> BdProjects<FakeProjects> {
+        let tool = self.release(accepted).tool_in_use(&self.site);
+        let tool = tool.expect("the site answers").expect("a version in use");
+        BdProjects::start(&self.home(), tool, crate::projects::rest()).expect("the projects")
+    }
+
+    /// An upgrade in the running daemon that has these Projects open.
+    fn upgrade_with(&self, accepted: &[&str], projects: &BdProjects<FakeProjects>) -> Upgrade {
+        let switch = projects.reopening(self.release(accepted), self.site.clone());
+        let mut tools = self.manager(accepted).holding(name(), Box::new(switch));
+        let mut done = tools
+            .upgrade(&name(), None, &Quiet)
+            .expect("the tool is managed");
+        done.remove(0).outcome
+    }
+
+    /// What lies in the directory of the Project.
+    fn beside_the_store(&self) -> Vec<String> {
+        let entries = fs::read_dir(self.stores().join("vega")).expect("the project");
+        let names = entries.map(|entry| entry.unwrap().file_name().into_string().unwrap());
+        let mut names: Vec<String> = names.filter(|name| !name.contains("lock")).collect();
+        names.sort();
+        names
     }
 
     /// The store of the one Project, opened with the tool in use.
@@ -255,12 +335,18 @@ fn a_real_upgrade_keeps_the_version_before_and_a_backup_that_restores() {
         .unwrap();
     let before = store.list(&BeadFilter::default()).unwrap();
     assert_eq!(before.len(), 2);
+    let at_the_backup = before.clone();
     drop(store);
+
+    // The daemon has the store open, and hands out handles to it.
+    let running = bench.projects(ACCEPTED_VERSIONS);
+    let mut handle = running.open(&project()).unwrap().store;
+    let journal = handle.changes_since(ChangeSeq(0)).unwrap();
 
     // The next build of the adapter accepts a version after it.
     bench.publish_stand_in(NEXT, None);
     let next = [REAL, NEXT];
-    let upgraded = bench.upgrade(&next);
+    let upgraded = bench.upgrade_with(&next, &running);
 
     assert_eq!(
         upgraded,
@@ -279,8 +365,25 @@ fn a_real_upgrade_keeps_the_version_before_and_a_backup_that_restores() {
         fs::read(&old).unwrap().len() as u64,
         fs::metadata(program()).unwrap().len()
     );
-    // The work goes on with the version now in use.
+    // The work goes on with the version now in use: the store was opened
+    // with it, whole, and the handle from before writes with it. Nothing
+    // is left beside the store.
     assert_eq!(bench.beads(&next), before);
+    let opened = bench.calls_to_the_store(NEXT);
+    assert!(opened > 0, "the store was not opened with the new version");
+    assert_eq!(handle.list(&BeadFilter::default()).unwrap(), before);
+    assert_eq!(handle.changes_since(ChangeSeq(0)).unwrap(), journal);
+    let slayer = vega_core::Actor::Slayer;
+    let at = crate::support::t(2);
+    handle.add_label(&slayer, &one, "seen", at).unwrap();
+    let written = bench.calls_to_the_store(NEXT);
+    assert!(
+        written > opened,
+        "the daemon writes with the version before"
+    );
+    handle.remove_label(&slayer, &one, "seen", at).unwrap();
+    assert_eq!(bench.beside_the_store(), ["beads"]);
+    let before = bench.beads(&next);
 
     // The backup that was made before restores, with the version before,
     // into a place of its own, to the work as it was.
@@ -289,7 +392,10 @@ fn a_real_upgrade_keeps_the_version_before_and_a_backup_that_restores() {
     let tool = bench.release(ACCEPTED_VERSIONS).tool_at(&old).unwrap();
     let dir = bench.scratch.path().join("restored/beads");
     let restored = BdStore::restore(&tool, &dir, &project(), &copy).unwrap();
-    assert_eq!(restored.list(&BeadFilter::default()).unwrap(), before);
+    assert_eq!(
+        restored.list(&BeadFilter::default()).unwrap(),
+        at_the_backup
+    );
     assert_eq!(
         restored.show(&one).unwrap().title,
         "Written before the upgrade"
@@ -297,7 +403,9 @@ fn a_real_upgrade_keeps_the_version_before_and_a_backup_that_restores() {
 
     // And going back takes the version before into use again, after a
     // backup of its own.
-    let mut tools = bench.manager(&next);
+    let switch = running.reopening(release.clone(), bench.site.clone());
+    let mut tools = bench.manager(&next).holding(name(), Box::new(switch));
+    let calls = bench.calls_to_the_store(NEXT);
     let back = tools.rollback(&name(), None, &Quiet).unwrap().remove(0);
     assert_eq!(
         back.outcome,
@@ -308,6 +416,109 @@ fn a_real_upgrade_keeps_the_version_before_and_a_backup_that_restores() {
         }
     );
     assert_eq!(bench.beads(ACCEPTED_VERSIONS), before);
+    // The daemon went back with it. The backup before was still made, and
+    // the stores compared, with the version it left.
+    assert!(bench.calls_to_the_store(NEXT) > calls);
+    let calls = bench.calls_to_the_store(NEXT);
+    handle.add_label(&slayer, &one, "again", at).unwrap();
+    assert_eq!(bench.calls_to_the_store(NEXT), calls);
+    assert_eq!(bench.beside_the_store(), ["beads"]);
+}
+
+/// The version passes its check and does not open the store of the
+/// Project once it is in its place: the last thing that can go wrong
+/// before the version is taken into use.
+#[test]
+fn a_version_that_does_not_open_a_real_store_leaves_the_old_version_and_the_old_store_in_use() {
+    if skipped().is_some() {
+        return;
+    }
+    let bench = Bench::new();
+    bench.with_real_in_use();
+    let mut store = bench.store(ACCEPTED_VERSIONS);
+    let one = task(&mut store, "Written before the upgrade");
+    drop(store);
+    let running = bench.projects(ACCEPTED_VERSIONS);
+    let mut handle = running.open(&project()).unwrap().store;
+    let before = handle.list(&BeadFilter::default()).unwrap();
+    let journal = handle.changes_since(ChangeSeq(0)).unwrap();
+
+    bench.publish_stand_in(NEXT, Some(Broken::Store("beads")));
+    let next = [REAL, NEXT];
+    let refused = bench.upgrade_with(&next, &running);
+
+    let Upgrade::Failed {
+        step: "reopen",
+        reason,
+    } = &refused
+    else {
+        panic!("the store does not open: {refused:?}");
+    };
+    assert!(reason.contains("project vega"), "{reason}");
+    assert!(reason.contains("this build cannot open it"), "{reason}");
+    // The copy was opened with it; so it came as far as the real place.
+    assert!(bench.calls_to_the_store(NEXT) > 0);
+    let tool = ArchiveTool::new(bench.site.clone(), bench.release(&next));
+    assert_eq!(tool.installed(), Ok(Some(version(REAL))));
+    assert_eq!(bench.beside_the_store(), ["beads"]);
+    assert_eq!(handle.changes_since(ChangeSeq(0)).unwrap(), journal);
+    let slayer = vega_core::Actor::Slayer;
+    let at = crate::support::t(2);
+    handle.add_label(&slayer, &one, "seen", at).unwrap();
+    let after = bench.beads(ACCEPTED_VERSIONS);
+    assert_eq!(after.len(), before.len());
+    assert!(after[0].labels.iter().any(|label| label == "seen"));
+}
+
+/// A version that comes back well from opening a store, and shows other
+/// work than was in it, is found out on the copy: the store itself is
+/// never opened with it.
+#[test]
+fn a_version_that_shows_other_work_when_it_opens_a_store_is_not_taken_into_use() {
+    if skipped().is_some() {
+        return;
+    }
+    let bench = Bench::new();
+    bench.with_real_in_use();
+    task(&mut bench.store(ACCEPTED_VERSIONS), "Written before");
+    let running = bench.projects(ACCEPTED_VERSIONS);
+    let before = bench.beads(ACCEPTED_VERSIONS);
+    let release = bench.release(ACCEPTED_VERSIONS);
+    let tool = release.tool_in_use(&bench.site).unwrap().unwrap();
+    let other = bench
+        .scratch
+        .path()
+        .join(format!("calls-{NEXT}.other/beads"));
+    BdStore::create(&tool, &other, &project()).unwrap();
+    bench.publish_stand_in(NEXT, Some(Broken::Elsewhere));
+
+    let refused = bench.upgrade_with(&[REAL, NEXT], &running);
+
+    assert!(
+        matches!(&refused, Upgrade::Failed { step: "reopen", reason } if reason.contains("holds other beads")),
+        "{refused:?}"
+    );
+    assert_eq!(bench.calls_to_the_store(NEXT), 0);
+    assert_eq!(bench.beads(ACCEPTED_VERSIONS), before);
+    assert_eq!(bench.beside_the_store(), ["beads"]);
+}
+
+/// Before the first Project there is no store to open, and the store of
+/// the first one is made with the version that was taken into use since.
+#[test]
+fn a_project_that_is_added_after_an_upgrade_gets_its_store_from_the_new_version() {
+    if skipped().is_some() {
+        return;
+    }
+    let bench = Bench::new();
+    bench.with_real_in_use();
+    let mut running = bench.projects(ACCEPTED_VERSIONS);
+    bench.publish_stand_in(NEXT, None);
+    let done = bench.upgrade_with(&[REAL, NEXT], &running);
+    assert!(done.good(), "{done:?}");
+    assert_eq!(bench.calls_to_the_store(NEXT), 0);
+    running.add(&project()).unwrap();
+    assert!(bench.calls_to_the_store(NEXT) > 0);
 }
 
 #[test]
@@ -319,7 +530,7 @@ fn a_version_that_fails_at_a_verb_the_adapter_uses_is_not_taken_into_use() {
     bench.with_real_in_use();
 
     // The version after it cannot write a comment any more.
-    bench.publish_stand_in(NEXT, Some("comment"));
+    bench.publish_stand_in(NEXT, Some(Broken::Command("comment")));
     let next = [REAL, NEXT];
     let refused = bench.upgrade(&next);
 

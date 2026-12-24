@@ -409,16 +409,16 @@ fn backup(tool: &Tool, store: &BdStore, project: &ProjectKey, dir: &Path) -> Ste
 }
 
 /// Whether two stores hold the same beads and the same journal.
-fn same_work(store: &BdStore, other: &BdStore) -> Step {
+pub(crate) fn same_work(store: &BdStore, other: &BdStore) -> Step {
     let filter = BeadFilter::default();
     must(
         other.list(&filter).map_err(said)? == store.list(&filter).map_err(said)?,
-        "the restored store holds other beads",
+        "the store holds other beads",
     )?;
     let cursor = ChangeSeq(0);
     must(
         other.changes_since(cursor).map_err(said)? == store.changes_since(cursor).map_err(said)?,
-        "the restored store holds another journal",
+        "the store holds another journal",
     )
 }
 

@@ -26,7 +26,7 @@ fn key(text: &str) -> ProjectKey {
 }
 
 /// What everything but the work store is made of: the fakes.
-fn rest() -> FakeProjects {
+pub fn rest() -> FakeProjects {
     let uac = RoleConfig {
         arena: "ganymede".parse().expect("an arena"),
         scope: SeatScope::Project,

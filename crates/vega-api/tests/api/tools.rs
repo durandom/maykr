@@ -328,3 +328,31 @@ fn a_version_that_fails_its_check_is_reported_and_not_taken_into_use() {
     assert_eq!(shelf.mux_far.in_use(), Some(version("1.1.0")));
     assert_eq!(shelf.mux_near.in_use(), Some(version("1.2.0")));
 }
+
+#[test]
+fn an_upgrade_that_fails_is_in_the_inbox_too_for_whoever_did_not_wait() {
+    let w = world();
+    let slayer = w.slayer();
+    let shelf = Shelf::new();
+    shelf.backup.fail_to_restore();
+    let notices = || -> usize {
+        match w.call(&slayer, Verb::Inbox {}) {
+            Ok(Reply::Inbox { items }) => serde_json::to_string(&items)
+                .unwrap()
+                .matches("work-store on ganymede was not upgraded (backup_failed)")
+                .count(),
+            other => panic!("no inbox: {other:?}"),
+        }
+    };
+    assert_eq!(notices(), 0);
+    let Ok(Reply::ToolUpgrades { upgrades }) = shelf.call(&w, &slayer, upgrade("work-store"))
+    else {
+        panic!("the Slayer asks for an upgrade");
+    };
+    assert_eq!(upgrades[0].outcome, "backup_failed");
+    assert_eq!(notices(), 1);
+    // One that goes well says so in its answer alone.
+    let done = shelf.call(&w, &slayer, upgrade("mux"));
+    assert!(matches!(done, Ok(Reply::ToolUpgrades { .. })));
+    assert_eq!(notices(), 1);
+}

@@ -485,3 +485,34 @@ fn the_check_says_when_the_last_good_backup_was_made_and_shipped_and_what_is_wro
     assert_eq!(backups[0].status, Status::Note);
     assert!(backups[0].message.contains("stay on this host"));
 }
+
+/// The daemon that starts looks at a change of the store tool the last one
+/// died in before it opens a store.
+#[test]
+fn a_daemon_that_starts_puts_the_stores_back_when_the_new_tool_was_not_taken_into_use() {
+    let scratch = complete();
+    let home = scratch.home();
+    let place = home.state().join("projects/widget");
+    for (dir, holds) in [("beads", "the new form"), ("beads.before", "as it was")] {
+        fs::create_dir_all(place.join(dir)).unwrap();
+        fs::write(place.join(dir).join("work"), holds).unwrap();
+    }
+    let mark = home.state().join("projects/.switch.json");
+    fs::write(&mark, r#"{"to":"9.9.9","projects":["widget"]}"#).unwrap();
+
+    let composed = vegad::compose::compose(&home).expect("a daemon");
+
+    let held = fs::read_to_string(place.join("beads/work")).unwrap();
+    assert_eq!(held, "as it was");
+    assert!(!place.join("beads.before").exists() && !mark.exists());
+    let said = |note: &&String| note.contains("9.9.9") && note.contains("did not come to its end");
+    assert_eq!(
+        composed.notes.iter().filter(said).count(),
+        1,
+        "{:?}",
+        composed.notes
+    );
+    // And it waits to be told to the Slayer.
+    let record = fs::read_to_string(home.state().join("backups/record.json")).unwrap();
+    assert!(record.contains("9.9.9"), "{record}");
+}
