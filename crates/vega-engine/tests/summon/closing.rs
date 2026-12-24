@@ -208,7 +208,7 @@ fn offers(head: char) -> Report {
 
 /// Late mail wakes the Sentinel of a bead once more: its session starts at
 /// `at`, fetches the brief as `session` and reports a second later.
-fn woken_again(w: &World, bead: &BeadId, session: &str, report: Report, at: u64) {
+pub fn woken_again(w: &World, bead: &BeadId, session: &str, report: Report, at: u64) {
     let seat = sentinel(bead);
     w.store()
         .comment(&Actor::Slayer, bead, Some(&seat), "Thank you.", t(at))

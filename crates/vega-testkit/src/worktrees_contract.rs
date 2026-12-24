@@ -43,6 +43,11 @@ pub trait WorktreesBench {
 
     /// From now on the remote cannot be reached.
     fn cut_off(&mut self);
+
+    /// A removal of the worktree of a seat was begun, with everything in it
+    /// published, and the daemon was killed in the middle of it: some of
+    /// its files are gone.
+    fn half_remove(&mut self, seat: &SeatAddress);
 }
 
 /// Lists the cases once; see `bead_contract`.
@@ -96,6 +101,8 @@ cases![
     discard_removes_whatever_is_in_the_worktree,
     a_published_branch_is_where_a_new_worktree_of_the_seat_goes_on,
     a_remote_that_cannot_be_reached_stops_sync_and_publish_and_no_worktree,
+    a_removal_that_was_cut_off_is_finished_by_the_next_one,
+    a_worktree_asked_for_after_a_removal_was_cut_off_is_a_whole_one,
 ];
 
 /// Runs one case of the contract on a new bench. Panics when the clone
@@ -360,4 +367,40 @@ fn a_remote_that_cannot_be_reached_stops_sync_and_publish_and_no_worktree(
     let again = worktree(bench, &seat);
     assert_eq!((again.path, again.head), (made.path, commit));
     assert_eq!(worktree(bench, &other).head, made.head);
+}
+
+fn a_removal_that_was_cut_off_is_finished_by_the_next_one(bench: &mut dyn WorktreesBench) {
+    let seat = bench.seat();
+    worktree(bench, &seat);
+    let commit = bench.commit(&seat);
+    bench.worktrees().publish(&seat).expect("publish");
+    bench.half_remove(&seat);
+
+    // Its missing files are no work that is lost.
+    for _ in 0..2 {
+        assert_eq!(bench.worktrees().remove(&seat), Ok(()));
+    }
+
+    assert_eq!(bench.worktrees().ahead(&seat), Err(no_worktree(&seat)));
+    // Nothing of it stands in the way of a new one.
+    assert_eq!(worktree(bench, &seat).head, commit);
+    bench.edit(&seat);
+    assert_eq!(bench.worktrees().remove(&seat), Err(not_published(&seat)));
+}
+
+fn a_worktree_asked_for_after_a_removal_was_cut_off_is_a_whole_one(bench: &mut dyn WorktreesBench) {
+    let seat = bench.seat();
+    worktree(bench, &seat);
+    let commit = bench.commit(&seat);
+    bench.worktrees().publish(&seat).expect("publish");
+    bench.half_remove(&seat);
+
+    assert_eq!(worktree(bench, &seat).head, commit);
+
+    // Every file is there again: nothing in it counts as changed, and what
+    // is done in it now counts as work.
+    assert_eq!(ahead(bench, &seat), std::slice::from_ref(&commit));
+    let next = bench.commit(&seat);
+    assert_eq!(bench.worktrees().remove(&seat), Err(not_published(&seat)));
+    assert_eq!(ahead(bench, &seat), [commit, next]);
 }

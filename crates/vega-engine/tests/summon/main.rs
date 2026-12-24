@@ -25,6 +25,7 @@ mod pump;
 mod scenario;
 mod tick;
 mod work;
+mod worktrees;
 
 use std::collections::BTreeMap;
 use std::str::FromStr;

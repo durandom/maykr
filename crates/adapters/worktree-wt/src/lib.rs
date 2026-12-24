@@ -287,6 +287,7 @@ impl WtWorktrees {
 
 impl Worktrees for WtWorktrees {
     fn worktree(&mut self, seat: &SeatAddress) -> Result<Worktree, WorktreeError> {
+        self.forge.finish_removal(seat)?;
         let (branch, dir) = self.forge.place(seat)?;
         if !self.forge.has_worktree(&dir)? {
             if dir.exists() {
@@ -328,6 +329,7 @@ impl Worktrees for WtWorktrees {
     }
 
     fn remove(&mut self, seat: &SeatAddress) -> Result<(), WorktreeError> {
+        self.forge.finish_removal(seat)?;
         let (branch, dir) = self.forge.place(seat)?;
         if !self.forge.has_worktree(&dir)? {
             return Ok(());
@@ -335,10 +337,18 @@ impl Worktrees for WtWorktrees {
         if self.forge.holds_unpublished(&branch, &dir)? {
             return Err(WorktreeError::NotPublished { seat: seat.clone() });
         }
-        self.take_away(&dir, false)
+        self.forge.begin_removal(seat)?;
+        if let Err(error) = self.take_away(&dir, false) {
+            // `wt` answered that it did not remove it: a hook of the
+            // Project may have said no. That stands.
+            self.forge.call_off_removal(seat)?;
+            return Err(error);
+        }
+        self.forge.finish_removal(seat)
     }
 
     fn discard(&mut self, seat: &SeatAddress) -> Result<(), WorktreeError> {
+        self.forge.finish_removal(seat)?;
         let (_, dir) = self.forge.place(seat)?;
         if self.forge.has_worktree(&dir)? {
             self.take_away(&dir, true)?;

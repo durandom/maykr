@@ -12,7 +12,7 @@ use vega_api::{
 };
 use vega_bead_bd::{BdProjects, STORE_DIR, store_dir};
 use vega_core::rule::SeatScope;
-use vega_core::{BeadKind, BeadStore, ProjectKey, Timestamp};
+use vega_core::{ArenaName, BeadKind, BeadStore, ProjectKey, Timestamp};
 use vega_daemon::{CONFIG_ENV, Home, STATE_ENV};
 use vega_engine::{Config, DEFAULT_MAX_HOPS, RoleConfig};
 use vega_testkit::{FakeProjects, FakeProof, FakeTokens};
@@ -209,6 +209,12 @@ fn adding_reports_new_only_for_a_store_it_made() {
     assert_eq!(projects.add(&vega), Ok(Added::New));
     assert_eq!(projects.add(&vega), Ok(Added::Existed));
     assert_eq!(projects.list(), Ok(vec![vega.clone()]));
+    // The clones of the Arenas are those of what stands behind.
+    let arena: ArenaName = "triton".parse().unwrap();
+    let seat = "sentinel@vega/vega-1".parse().unwrap();
+    let mut trees = projects.worktrees(&vega, &arena).expect("the clone");
+    trees.worktree(&seat).unwrap();
+    assert_eq!(projects.rest().trees(&vega, &arena).there(), [seat]);
     drop(projects);
 
     // A second daemon over the same home finds it and adds nothing.

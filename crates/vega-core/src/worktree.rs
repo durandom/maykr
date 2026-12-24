@@ -65,7 +65,9 @@ pub trait Worktrees {
     /// work is lost by it: everything in it is committed, and every commit
     /// is on the remote as last synced. Otherwise nothing is removed and
     /// the answer is `NotPublished`. Safe to repeat: a seat without a
-    /// worktree has nothing to remove.
+    /// worktree has nothing to remove, and a removal that was cut off is
+    /// finished. A worktree that is asked for after one was cut off is a
+    /// whole one again.
     fn remove(&mut self, seat: &SeatAddress) -> Result<(), WorktreeError>;
 
     /// Removes the worktree of a seat and its branch in the clone, whatever

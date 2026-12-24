@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use vega_api::{Added, Parts, ProjectError, Projects};
 use vega_core::harness_config::Host;
 use vega_core::steering::Steering;
-use vega_core::{ArenaName, ProjectKey};
+use vega_core::{ArenaName, ProjectKey, Worktrees};
 use vega_daemon::arenas::{Arena, Arenas};
 use vega_daemon::launch::{self, Launching, Setup};
 use vega_daemon::{
@@ -388,6 +388,15 @@ impl Projects for Rest {
             rules: opened.files.rules.clone(),
             config: opened.files.config.clone(),
             steering: Steering::default(),
+        })
+    }
+
+    fn worktrees(&self, project: &ProjectKey, arena: &ArenaName) -> Option<Box<dyn Worktrees>> {
+        let opened = self.opened.get(project)?.as_ref().ok()?;
+        let seats = opened.seats.arenas.get(arena)?;
+        Some(match &seats.trees {
+            Trees::Git(forge) => forge.clone(),
+            Trees::Tool(tool) => tool.clone(),
         })
     }
 }

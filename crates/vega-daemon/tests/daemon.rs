@@ -27,10 +27,13 @@ use vega_core::steering::{Action, Steering};
 use vega_core::{
     ArenaName, BeadId, BeadKind, BeadState, BeadStore, ChangeKind, ChangeSeq, CommitId, Ledger,
     LedgerError, LedgerState, ParseError, ProjectKey, Report, SeatAddress, SummonId, Timestamp,
+    Worktrees,
 };
 use vega_daemon::{Daemon, FileLedger, FileTokens, Turn};
 use vega_engine::{Config, DEFAULT_MAX_HOPS, RoleConfig, pointer};
-use vega_testkit::{Crash, FakeForge, FakeGate, FakeMux, FakeProof, SharedBeadStore};
+use vega_testkit::{
+    Crash, FakeForge, FakeGate, FakeMux, FakeProof, FakeWorktrees, SharedBeadStore,
+};
 
 const T0: u64 = 1_798_000_000_000;
 const RHYTHM: Duration = Duration::from_secs(2);
@@ -90,6 +93,8 @@ struct Held {
     ledger: Counted,
     gate: FakeGate,
     forge: FakeForge,
+    /// The clone of the one Arena with seats of beads.
+    trees: FakeWorktrees,
     unavailable: bool,
 }
 
@@ -148,6 +153,7 @@ impl Projects for Factory {
             },
             gate: FakeGate::new().crashing(&self.crash),
             forge: FakeForge::new().crashing(&self.crash),
+            trees: FakeWorktrees::new().crashing(&self.crash),
             unavailable: false,
         };
         held.insert(project.clone(), new);
@@ -187,6 +193,11 @@ impl Projects for Factory {
             },
             steering: Steering::default(),
         })
+    }
+
+    fn worktrees(&self, project: &ProjectKey, _: &ArenaName) -> Option<Box<dyn Worktrees>> {
+        let held = self.held.borrow();
+        Some(Box::new(held.get(project)?.trees.clone()))
     }
 }
 
@@ -767,6 +778,51 @@ fn a_mission_lands_task_by_task_through_the_daemons_turns() {
     stage.play(&m);
     landed_once_and_closed(&stage, &m);
     assert_eq!(stage.kills.get(), 0);
+}
+
+#[test]
+fn the_worktrees_of_a_closed_mission_are_gone_a_day_later_wherever_the_daemon_dies() {
+    // Kills after the n-th side effect of the clearing; 0: none.
+    let clearing = |n: u64| {
+        let stage = Stage::new();
+        let m = mission(&stage);
+        stage.go(&m.project, &m.epic);
+        stage.play(&m);
+        let mut trees = stage.factory.of(&m.project).trees;
+        for task in &m.tasks {
+            let seat = parsed(&format!("sentinel@{}/{task}", m.project));
+            trees.worktree(&seat).expect("a worktree");
+        }
+        // Notes that nobody needs them, and keeps them for the day.
+        stage.pass(RHYTHM);
+        stage.turns();
+        let notes = stage.ledger(&m.project).worktrees;
+        let until = notes.values().map(|kept| kept.until.expect("a time"));
+        let first = until.min().expect("a note").unix_millis();
+        assert!(first > T0 + 24 * 3600 * 1000, "a day has not passed");
+        stage.clock.set(first - 1);
+        stage.turns();
+        assert_eq!(trees.there().len(), m.tasks.len());
+
+        let before = stage.crash.effects();
+        if n > 0 {
+            stage.crash.after(n);
+        }
+        for _ in 0..12 {
+            stage.pass(RHYTHM);
+            stage.turns();
+        }
+        stage.crash.disarm();
+        assert_eq!(trees.there(), [], "killed after {n}");
+        assert!(stage.ledger(&m.project).worktrees.is_empty());
+        assert_eq!(stage.kills.get(), u32::from(n > 0), "killed after {n}");
+        stage.crash.effects() - before
+    };
+    let effects = clearing(0);
+    assert!(effects >= 6, "{effects} side effects");
+    for n in 1..=effects {
+        clearing(n);
+    }
 }
 
 #[test]

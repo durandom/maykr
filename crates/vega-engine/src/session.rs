@@ -427,6 +427,11 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
         let Ok(owned) = self.store.list(&filter) else {
             return Ok(());
         };
+        let owners = owned.iter().filter_map(|bead| {
+            let owner = bead.owner.as_ref()?;
+            Some((bead.id.clone(), owner.seat.clone()))
+        });
+        let owners: BTreeMap<BeadId, SeatAddress> = owners.collect();
         let mut leases = BTreeMap::new();
         let mut changed = false;
         for bead in owned {
@@ -476,6 +481,7 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
         if changed || state.expired.len() != before {
             self.ledger.save(state)?;
         }
-        self.forget_offers(state, &leases)
+        self.forget_offers(state, &leases)?;
+        self.retire(state, &owners, now)
     }
 }

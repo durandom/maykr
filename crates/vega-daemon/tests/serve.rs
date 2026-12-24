@@ -18,7 +18,7 @@ use vega_api::{
     Transport, Verb,
 };
 use vega_core::rule::SeatScope;
-use vega_core::{Ledger, LedgerError, LedgerState, ProjectKey, Timestamp};
+use vega_core::{ArenaName, Ledger, LedgerError, LedgerState, ProjectKey, Timestamp, Worktrees};
 use vega_daemon::process::{LOCK, Lock, LockError};
 use vega_daemon::serve::{self, Call, Event, REQUESTS_PER_TURN};
 use vega_daemon::{Daemon, Endpoint, Listener, MAX_LINE, SocketTransport};
@@ -119,6 +119,10 @@ impl Projects for Slowed {
             config: parts.config,
             steering: parts.steering,
         })
+    }
+
+    fn worktrees(&self, project: &ProjectKey, arena: &ArenaName) -> Option<Box<dyn Worktrees>> {
+        self.inner.worktrees(project, arena)
     }
 }
 

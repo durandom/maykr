@@ -57,6 +57,20 @@ pub struct LedgerState {
     /// save as the end of the session, and leaves when no session runs for
     /// the seat any more. Until then the seat gets no other session.
     pub ending: BTreeMap<SeatAddress, Timestamp>,
+    /// The seats of beads that may have a worktree in their Arena. A seat is
+    /// put here in the same save as the start that makes one, and leaves
+    /// when the worktree was removed.
+    pub worktrees: BTreeMap<SeatAddress, KeptWorktree>,
+}
+
+/// What the daemon knows of a worktree it is to remove one day.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct KeptWorktree {
+    /// Until when it is kept for a person to look at. `None`: its seat may
+    /// still work in it.
+    pub until: Option<Timestamp>,
+    /// The Slayer was told that it cannot be removed.
+    pub told: bool,
 }
 
 impl Default for LedgerState {
@@ -75,6 +89,7 @@ impl Default for LedgerState {
             closing: Vec::new(),
             offered: BTreeMap::new(),
             ending: BTreeMap::new(),
+            worktrees: BTreeMap::new(),
         }
     }
 }

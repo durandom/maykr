@@ -21,9 +21,9 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use vega_core::{
-    BeadId, ChangeKind, ChangeSeq, CommitId, Fact, FactIntent, Intent, Ledger, LedgerError,
-    LedgerState, Pointer, Reaction, ReactionIntent, Receipt, Refused, RuleId, SeatAddress,
-    SessionId, Stall, Stalled, SummonId, Timestamp,
+    BeadId, ChangeKind, ChangeSeq, CommitId, Fact, FactIntent, Intent, KeptWorktree, Ledger,
+    LedgerError, LedgerState, Pointer, Reaction, ReactionIntent, Receipt, Refused, RuleId,
+    SeatAddress, SessionId, Stall, Stalled, SummonId, Timestamp,
 };
 
 use crate::private;
@@ -125,6 +125,16 @@ struct File {
     offered: BTreeMap<BeadId, CommitId>,
     #[serde(default)]
     ending: BTreeMap<SeatAddress, Timestamp>,
+    #[serde(default)]
+    worktrees: BTreeMap<SeatAddress, WorktreeForm>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct WorktreeForm {
+    #[serde(default)]
+    until: Option<Timestamp>,
+    #[serde(default)]
+    told: bool,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -246,6 +256,7 @@ impl File {
             closing,
             offered,
             ending,
+            worktrees,
         } = state.clone();
         Self {
             format: FORMAT,
@@ -272,6 +283,9 @@ impl File {
             closing,
             offered,
             ending,
+            worktrees: (worktrees.into_iter())
+                .map(|(seat, KeptWorktree { until, told })| (seat, WorktreeForm { until, told }))
+                .collect(),
         }
     }
 
@@ -306,6 +320,9 @@ impl File {
             closing: self.closing,
             offered: self.offered,
             ending: self.ending,
+            worktrees: (self.worktrees.into_iter())
+                .map(|(seat, WorktreeForm { until, told })| (seat, KeptWorktree { until, told }))
+                .collect(),
         })
     }
 }

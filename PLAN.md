@@ -2158,6 +2158,37 @@ No human types into a session in any of them.
       it). Not reused: closing by hand after the landing; here the program holds a place under
       the cap.
       Decided (please confirm): 5 s. A seat with more to do waits that long for its next session.
+      **3. Nothing ever removed a worktree.** The ledger notes the seat of a bead in the save
+      that counts the start of its session (`LedgerState::worktrees`), before there is a
+      worktree. As long as the seat has a session, a summon to come or an open bead of its own,
+      the worktree stays, whatever was reported: a seat that gave up still owns its bead and may
+      be woken. When that ends, the time it is kept for a look begins, by the last word on the
+      work: landed, 1 day (the work is on the main line; what is left is what git ignores, build
+      output and logs); claimed and not landed (given up, closed by the Slayer, handed to
+      another seat), 7 days (the one a person wants to see, with a weekend in between); never
+      claimed, 1 hour (nobody worked in it). A seat that is woken again starts over. Then
+      `Engine::clear_worktree`, called by the beat for one worktree at a time, looks once more
+      whether anybody needs it, syncs the clone and calls `Worktrees::remove`, never `discard`.
+      Work the remote does not have is never lost: such a worktree stays, the Slayer gets one
+      notice, and it is tried again once a day. An Arena or a clone that does not answer is
+      asked again.
+      Crash-safe: the note goes only after the removal answered. In the clone a removal is noted
+      before the first file goes (`<git dir>/vega-removing/`), and `remove`, `discard` and
+      `worktree` finish one that was cut off before anything else, so half a worktree is never
+      taken for unpublished work nor handed to a session. The contract has two new cases for it,
+      which the fake, plain git and the worktree tool pass.
+      `Projects::worktrees(project, arena)` is new in `vega-api` and gives the API the clone of
+      an Arena; it has no default, so nobody forgets it. An Arena the daemon has no hand on
+      answers `None`, and nothing is removed there.
+      Reused from vega 1.0 (`../vega/plugins/uac/src/land/prune.rs`): never with a session in
+      it, "cannot be asked" is never "nobody is there", only what is published, never forced, and
+      a refusal is reported. Not reused: removal at once by whoever lands (here the daemon does
+      it after a time).
+      Decided (please confirm): 1 day, 7 days, 1 hour, as constants; seats of the Project (pm,
+      uac) keep their worktree; the branch on the remote stays.
+      Open: there is no verb for the Slayer to discard a worktree with unpublished work: he
+      removes it by hand, and the daemon notices. Session directories and the clones of a
+      dropped Project are still never removed. A worktree from before this change is not known.
 - [ ] 11. **First install.** Daemon on ganymede, triton as second Arena, the central work
       store, vega 2.0 as the first Project.
       Exit: scenarios 1 and 10 run live. From here the build tracks itself in beads.

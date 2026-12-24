@@ -17,12 +17,15 @@
 //! adapter makes has no main checkout at all.
 //!
 //! The adapter keeps no state of its own: everything it knows is in the
-//! clone and on the remote, so a restarted daemon finds it all again.
+//! clone and on the remote, so a restarted daemon finds it all again. That
+//! includes the note that a worktree is being removed: a removal that was
+//! cut off is finished by whoever asks for that worktree next.
 
 mod git;
 mod repo;
 
 use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use thiserror::Error;
@@ -37,6 +40,10 @@ pub use repo::{Candidate, Identity, OLDEST_GIT, Put, REMOTE, Repo};
 /// The first part of the name of every seat's branch, unless the adapter
 /// is given another.
 pub const DEFAULT_NAMESPACE: &str = "vega";
+
+/// The directory in the clone's git directory that holds one empty file
+/// for every worktree whose removal was begun and is not finished.
+const REMOVING: &str = "vega-removing";
 
 /// What a `GitForge` is made from.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -368,6 +375,57 @@ impl GitForge {
         Ok(ran)
     }
 
+    /// The file that says that the removal of a worktree was begun. It lies
+    /// beside the clone's own files, not in the worktree: that goes first.
+    fn removal(&self, branch: &str) -> Result<PathBuf, WorktreeError> {
+        let args = ["rev-parse", "--path-format=absolute", "--git-common-dir"];
+        let ran = self.repo.done(&args).map_err(unavailable)?;
+        let name = branch.replace('/', "+");
+        Ok(Path::new(ran.text()).join(REMOVING).join(name))
+    }
+
+    /// Notes that the worktree of a seat is being removed. Whoever calls
+    /// this has made sure that nothing is lost by it: from here on it is
+    /// taken away whatever it looks like, by `finish_removal`.
+    pub fn begin_removal(&self, seat: &SeatAddress) -> Result<(), WorktreeError> {
+        let (branch, _) = self.place(seat)?;
+        let note = self.removal(&branch)?;
+        let made = note.parent().map_or(Ok(()), fs::create_dir_all);
+        made.and_then(|()| fs::write(&note, ""))
+            .map_err(|error| cannot("written", &note, &error))
+    }
+
+    /// Takes the note back: nothing was removed.
+    pub fn call_off_removal(&self, seat: &SeatAddress) -> Result<(), WorktreeError> {
+        let (branch, _) = self.place(seat)?;
+        let note = self.removal(&branch)?;
+        match fs::remove_file(&note) {
+            Err(error) if error.kind() != ErrorKind::NotFound => {
+                Err(cannot("removed", &note, &error))
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// Finishes the removal of the worktree of a seat that was begun and
+    /// cut off, wherever it stopped. Does nothing when none was begun.
+    pub fn finish_removal(&self, seat: &SeatAddress) -> Result<(), WorktreeError> {
+        let (branch, dir) = self.place(seat)?;
+        if !self.removal(&branch)?.exists() {
+            return Ok(());
+        }
+        self.take_away(&branch, &dir)?;
+        // Without its administrative file git no longer knows it, and
+        // leaves the rest of the files.
+        match fs::remove_dir_all(&dir) {
+            Err(error) if error.kind() != ErrorKind::NotFound => {
+                return Err(cannot("removed", &dir, &error));
+            }
+            _ => {}
+        }
+        self.call_off_removal(seat)
+    }
+
     fn take_away(&self, branch: &str, dir: &Path) -> Result<(), WorktreeError> {
         if self.has_worktree(dir)? {
             let dir = dir.as_os_str();
@@ -385,6 +443,12 @@ impl GitForge {
             deleted.map_err(unavailable)?;
         }
         Ok(())
+    }
+}
+
+fn cannot(what: &str, path: &Path, error: &std::io::Error) -> WorktreeError {
+    WorktreeError::Unavailable {
+        reason: format!("{path:?} cannot be {what}: {error}"),
     }
 }
 
@@ -457,6 +521,7 @@ impl Forge for GitForge {
 
 impl Worktrees for GitForge {
     fn worktree(&mut self, seat: &SeatAddress) -> Result<Worktree, WorktreeError> {
+        self.finish_removal(seat)?;
         let (branch, dir) = self.place(seat)?;
         if !self.has_worktree(&dir)? {
             if dir.exists() {
@@ -505,6 +570,7 @@ impl Worktrees for GitForge {
     }
 
     fn remove(&mut self, seat: &SeatAddress) -> Result<(), WorktreeError> {
+        self.finish_removal(seat)?;
         let (branch, dir) = self.place(seat)?;
         if !self.has_worktree(&dir)? {
             return Ok(());
@@ -512,12 +578,13 @@ impl Worktrees for GitForge {
         if self.holds_unpublished(&branch, &dir)? {
             return Err(WorktreeError::NotPublished { seat: seat.clone() });
         }
-        self.take_away(&branch, &dir)
+        self.begin_removal(seat)?;
+        self.finish_removal(seat)
     }
 
     fn discard(&mut self, seat: &SeatAddress) -> Result<(), WorktreeError> {
-        let (branch, dir) = self.place(seat)?;
-        self.take_away(&branch, &dir)
+        self.begin_removal(seat)?;
+        self.finish_removal(seat)
     }
 
     fn sync(&mut self) -> Result<(), WorktreeError> {

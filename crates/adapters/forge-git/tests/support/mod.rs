@@ -202,4 +202,12 @@ impl WorktreesBench for WorktreesLab {
     fn cut_off(&mut self) {
         self.lab.cut_off();
     }
+
+    fn half_remove(&mut self, seat: &SeatAddress) {
+        let path = self.path(seat);
+        self.forge.begin_removal(seat).expect("the note");
+        for file in ["a.txt", ".git"] {
+            std::fs::remove_file(path.join(file)).expect("a file");
+        }
+    }
 }

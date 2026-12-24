@@ -5,6 +5,7 @@ use vega_api::{Credentials, ErrorCode, Grant, Lookup, Reply, Tokens, Verb};
 use vega_core::steering::Action;
 use vega_core::{
     Actor, BeadStore, ChangeKind, ClaimNumber, Mux, Report, SessionEnd, SummonId, WaitingOn,
+    Worktrees,
 };
 use vega_engine::pointer;
 
@@ -622,4 +623,25 @@ fn a_session_is_not_stopped_while_the_ledger_cannot_be_read() {
     let beat = w.api().beat(t(2));
     assert_eq!(beat.tokens_killed, 0);
     assert!(w.running(&seat).is_some());
+}
+
+#[test]
+fn a_beat_removes_the_worktree_of_a_seat_whose_bead_is_closed_when_its_time_is_over() {
+    let w = world();
+    let seat = sentinel(&w.one);
+    let session = w.sentinel_at_work(&w.one);
+    brief(&w, &session);
+    let trees = w.projects.trees(&w.project, &triton());
+    trees.clone().worktree(&seat).unwrap();
+    w.call(&session, done()).unwrap();
+    w.beat(t(20));
+    w.beat(t(21));
+    assert_eq!(w.running(&seat), None);
+
+    let kept = vega_engine::UNLANDED_KEPT.as_secs();
+    w.beat(t(19 + kept));
+    assert_eq!(trees.there(), std::slice::from_ref(&seat));
+    w.beat(t(21 + kept));
+
+    assert_eq!(trees.there(), []);
 }

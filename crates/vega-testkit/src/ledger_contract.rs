@@ -151,6 +151,13 @@ fn some_state() -> LedgerState {
     handled.extend([ChangeSeq(7), ChangeSeq(30)]);
     state.mail_woken.insert(seat.clone(), ChangeSeq(31));
     state.ending.insert(seat, t(8));
+    for (bead, until, told) in [("vega-12", None, false), ("vega-13", Some(t(900)), true)] {
+        let seat: vega_core::SeatAddress = format!("sentinel@vega/{bead}")
+            .parse()
+            .expect("a seat address");
+        let kept = vega_core::KeptWorktree { until, told };
+        state.worktrees.insert(seat, kept);
+    }
     state.hops.insert(bead("vega-12"), 3);
     state
 }

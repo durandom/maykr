@@ -267,6 +267,9 @@ fn a_hook_of_a_removal_that_a_session_wrote_is_never_run() {
     assert!(reason.contains("not approved"), "{reason}");
     assert!(made.path.exists(), "the worktree was removed");
     assert!(!removed_mark(&lab, "sly") && !removed_mark(&lab, "bye"));
+    // Asked again it is refused again: it is no removal that was cut off.
+    assert_eq!(trees.remove(&first()), kept);
+    assert!(made.path.exists());
     // Whatever is in it goes, and the hook nobody approved with it.
     assert_eq!(trees.discard(&first()), Ok(()));
     assert!(!made.path.exists());

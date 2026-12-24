@@ -481,7 +481,8 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
         beat
     }
 
-    /// The beat of one Project: it pumps and ticks, and the token of every
+    /// The beat of one Project: it pumps and ticks, removes one worktree
+    /// nobody needs any more when there is one, and the token of every
     /// session of it that is certainly gone dies. Gives what was done and
     /// how many tokens died. A Project that cannot be opened says why and
     /// stands in the way of no other.
@@ -490,6 +491,17 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
             let mut shop = open(&self.projects, &mut self.tokens, project)?;
             let pumped = shop.engine.pump(now)?;
             let ticked = shop.engine.tick(now)?;
+            // One worktree per beat at most: a clone may be slow, and
+            // requests wait for the beat. What goes wrong with it is
+            // written down by the engine or tried again by the next beat.
+            let due = shop.engine.worktrees_due(now).unwrap_or_default();
+            let first = due.into_iter().find_map(|(arena, seat)| {
+                let trees = self.projects.worktrees(project, &arena)?;
+                Some((seat, trees))
+            });
+            if let Some((seat, mut trees)) = first {
+                let _ = shop.engine.clear_worktree(&seat, trees.as_mut(), now);
+            }
             Ok((pumped, ticked))
         })();
         (done, self.sweep(project))
