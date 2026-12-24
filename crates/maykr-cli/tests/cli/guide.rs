@@ -11,7 +11,7 @@ use maykr_cli::{Env, PROJECT_ENV, TOKEN_FILE_ENV};
 use serde_json::{Value, json};
 
 use super::BIN;
-use super::usage::{Never, maykr, wrong};
+use super::usage::{Never, maykr, problem, shown_in, wrong};
 
 /// The guides as they are written: the name of each file and its text.
 fn written() -> BTreeMap<String, String> {
@@ -115,4 +115,75 @@ fn with_json_the_list_and_a_guide_are_one_line() {
         });
         assert_eq!(one_line(&["guide", guide.name, "--json"]), wanted);
     }
+}
+
+#[test]
+fn every_command_and_flag_a_guide_names_is_one_the_cli_has() {
+    for guide in GUIDES {
+        let shown = shown_in(guide.text);
+        assert!(shown.len() > 4, "{} names {shown:?}", guide.name);
+        for line in shown {
+            assert_eq!(problem(&line), None, "{}", guide.name);
+            // Another guide it sends on to is one there is.
+            let other = line.strip_prefix("maykr guide ");
+            if let Some(other) = other.filter(|other| !other.is_empty()) {
+                assert_eq!(maykr(&["guide", other]).code, 0, "{}: {line}", guide.name);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_guide_is_no_longer_than_a_role_prompt_and_holds_no_date_that_goes_stale() {
+    for guide in GUIDES {
+        let (name, text) = (guide.name, guide.text);
+        // The limits of the role files maykr ships.
+        assert!(text.lines().count() <= 40, "{name}: too long to be read");
+        for line in text.lines() {
+            assert!(line.len() <= 100, "{name}: {line}");
+        }
+        assert_eq!(time_sensitive(text), None, "{name}");
+    }
+}
+
+/// Dates that will go stale: `August 2025`, `before 2026`, `as of 2026`.
+/// From the guides of vega 1.0 (`crates/vega-plugin/src/lib.rs`).
+fn time_sensitive(text: &str) -> Option<String> {
+    const MONTHS: [&str; 12] = [
+        "january",
+        "february",
+        "march",
+        "april",
+        "may",
+        "june",
+        "july",
+        "august",
+        "september",
+        "october",
+        "november",
+        "december",
+    ];
+    const MARKERS: [&str; 4] = ["before", "after", "until", "of"];
+    let words: Vec<String> = text
+        .split_whitespace()
+        .map(|w| {
+            w.trim_matches(|c: char| !c.is_alphanumeric())
+                .to_lowercase()
+        })
+        .collect();
+    words.windows(2).find_map(|pair| {
+        let year = pair[1].len() == 4
+            && pair[1].starts_with("20")
+            && pair[1].chars().all(|c| c.is_ascii_digit());
+        let lead = MONTHS.contains(&pair[0].as_str()) || MARKERS.contains(&pair[0].as_str());
+        (year && lead).then(|| format!("{} {}", pair[0], pair[1]))
+    })
+}
+
+#[test]
+fn a_date_that_goes_stale_is_found_and_one_that_does_not_is_let_be() {
+    let found = |text: &str| time_sensitive(text);
+    assert_eq!(found("Before 2026 use v1."), Some("before 2026".into()));
+    assert_eq!(found("Changed in August 2025."), Some("august 2025".into()));
+    assert_eq!(found("Escape with `\\n` or a 2026-10-08 stamp."), None);
 }

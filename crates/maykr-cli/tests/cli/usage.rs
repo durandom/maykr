@@ -2,6 +2,7 @@
 //! asked anything, with exit code 2 and what to write instead.
 
 use maykr_api::{Envelope, Response, Transport, TransportError};
+use maykr_cli::args::GLOBAL;
 use maykr_cli::commands::COMMANDS;
 use maykr_cli::{Env, Output, TOKEN_ENV, USAGE, VERSION};
 use serde_json::Value;
@@ -280,40 +281,134 @@ fn with_json_a_usage_error_is_json() {
     assert_eq!(out.stdout.lines().count(), 1);
 }
 
-/// The words of a command line a prompt shows between backticks.
-fn snippet_words(snippet: &str) -> Vec<&str> {
-    snippet.split_whitespace().skip(1).collect()
+/// The command lines of `maykr` a text shows, between backticks and in code
+/// blocks. `maykrd` and `maykr-hud` are other programs.
+pub(super) fn shown_in(text: &str) -> Vec<String> {
+    let (mut code, mut prose) = (Vec::new(), Vec::new());
+    let mut fenced = false;
+    for line in text.lines() {
+        if line.trim_start().starts_with("```") {
+            fenced = !fenced;
+        } else if fenced {
+            code.push(line);
+        } else {
+            // A line that is set in is a code block, or goes on with a list.
+            code.extend(line.strip_prefix("    ").filter(|line| !line.contains('`')));
+            prose.push(line);
+        }
+    }
+    let prose = prose.join(" ");
+    let even = prose.matches('`').count().is_multiple_of(2);
+    assert!(even && !fenced, "a backtick is not closed: {text}");
+    code.extend(prose.split('`').skip(1).step_by(2));
+
+    let mut shown = Vec::new();
+    for code in code {
+        let words: Vec<&str> = code.split_whitespace().collect();
+        // Every `maykr` begins a line of its own: `cd x && maykr list`.
+        let lines = words.split(|word| *word == "maykr").skip(1);
+        shown.extend(lines.map(|line| format!("maykr {}", line.join(" "))));
+    }
+    shown
+}
+
+/// The name of a flag, given as `--name` or as `--name=value`.
+fn flag_name(word: &str) -> Option<&str> {
+    word.strip_prefix("--")?.split('=').next()
+}
+
+/// What is wrong with a command line a text shows, if anything is: the CLI
+/// has no such command, or the command no such flag. A text may name a
+/// command without its arguments, so what is missing is not said.
+pub(super) fn problem(shown: &str) -> Option<String> {
+    // What every command takes may stand anywhere, its value behind it.
+    let mut words = Vec::new();
+    let mut given = shown.split_whitespace().skip(1);
+    while let Some(word) = given.next() {
+        let name = flag_name(word);
+        match GLOBAL.iter().find(|flag| Some(flag.name) == name) {
+            None => words.push(word),
+            Some(flag) if flag.value.is_some() && !word.contains('=') => drop(given.next()),
+            Some(_) => {}
+        }
+    }
+    // Nothing else: the home view, or the help of the program.
+    let first = words.first()?;
+    // The command is the longest path the first words spell.
+    let command = COMMANDS
+        .iter()
+        .filter(|command| words.starts_with(command.path))
+        .max_by_key(|command| command.path.len());
+    let Some(command) = command else {
+        // The first word of two, alone, means every command it begins.
+        let group = COMMANDS.iter().any(|command| command.path[0] == *first);
+        let known = group && words.len() == 1;
+        return (!known).then(|| format!("`{shown}` names no command"));
+    };
+    let mut flags = words.iter().filter_map(|word| flag_name(word));
+    let unknown = flags.find(|name| !command.flags.iter().any(|flag| flag.name == *name))?;
+    Some(format!("`{shown}`: {} has no --{unknown}", command.name()))
+}
+
+#[test]
+fn a_command_or_a_flag_the_cli_does_not_have_is_found_wherever_a_text_shows_it() {
+    let wrong = |text: &str| -> Vec<String> {
+        let shown = shown_in(text);
+        shown.iter().filter_map(|line| problem(line)).collect()
+    };
+    for (text, said) in [
+        ("Run `maykr frobnicate` now.", "names no command"),
+        ("Run `maykr label rename <bead>`.", "names no command"),
+        ("Run `maykr ready --state open`.", "ready has no --state"),
+        // Over the end of a line, and behind something else.
+        ("Run `maykr list\n--stat open`.", "list has no --stat"),
+        (
+            "`cd widget && maykr onboard --chek \"true\"`",
+            "onboard has no --chek",
+        ),
+        ("`maykr brief && maykr begin`", "names no command"),
+        // In a code block of either kind.
+        ("Run:\n\n```\nmaykr frobnicate\n```\n", "names no command"),
+        ("Run:\n\n    maykr show <bead> --all\n", "show has no --all"),
+        // Prose that is set in like code is read as prose too.
+        ("-   One.\n    Run `maykr frobnicate`.", "names no command"),
+    ] {
+        let wrong = wrong(text);
+        assert_eq!(wrong.len(), 1, "{text}: {wrong:?}");
+        assert!(wrong[0].contains(said), "{text}: {wrong:?}");
+    }
+    for (text, lines) in [
+        // The program, its home view, its help, and what every command takes.
+        (
+            "`maykr`, `maykr --help`, `maykr --json`, `maykr show <bead> --help`",
+            4,
+        ),
+        (
+            "`maykr --project <key> list --json`, `maykr list --project=<key> --state open`",
+            2,
+        ),
+        // Two words, one of two alone, and a Project of the same name.
+        (
+            "`maykr notify list`, `maykr report`, `maykr project add maykr`",
+            4,
+        ),
+        // Other programs, and what is no code.
+        (
+            "`maykrd check --frobnicate`, `maykr-hud`, `you: slayer`, maykr frobnicate",
+            0,
+        ),
+    ] {
+        assert_eq!(shown_in(text).len(), lines, "{text}: {:?}", shown_in(text));
+        assert_eq!(wrong(text), Vec::<String>::new(), "{text}");
+    }
 }
 
 #[test]
 fn every_command_and_flag_the_shipped_role_prompts_name_is_one_the_cli_has() {
     let mut seen = 0;
     for (role, text) in maykr_daemon::files::DEFAULT_ROLES {
-        for (at, _) in text.match_indices("`maykr ") {
-            let rest = &text[at + 1..];
-            let snippet = &rest[..rest.find('`').expect("a closing backtick")];
-            let words = snippet_words(snippet);
-            // The command is the longest path the first words spell.
-            let command = COMMANDS
-                .iter()
-                .filter(|command| words.starts_with(command.path))
-                .max_by_key(|command| command.path.len());
-            let Some(command) = command else {
-                // `maykr report done|waiting|gave-up` and the like: the
-                // first word must still lead somewhere.
-                let group = COMMANDS.iter().any(|command| command.path[0] == words[0]);
-                assert!(group, "{role}: `{snippet}` names no command");
-                continue;
-            };
-            for flag in words.iter().filter_map(|word| word.strip_prefix("--")) {
-                let name = flag.split('=').next().unwrap_or(flag);
-                let known = command.flags.iter().any(|flag| flag.name == name);
-                assert!(
-                    known,
-                    "{role}: `{snippet}`: {} has no --{name}",
-                    command.name()
-                );
-            }
+        for shown in shown_in(text) {
+            assert_eq!(problem(&shown), None, "{role}");
             seen += 1;
         }
     }
