@@ -2120,6 +2120,139 @@ No human types into a session in any of them.
       Open: the worktree tool was not rehearsed here (no binary given); the adapter's own
       tests are what covers it. The mint was not rehearsed (a local remote asks for no token).
       Manifest change needed: none.
+- [x] 10f. **Status, the mux's memory, a test under load.** Three gaps around the harness and the
+      mux, on branch `fix-harness`.
+      Exit: the status of a real session is known to the daemon with source "tool"; the token of
+      a session is in nothing the mux keeps; the gate test is green under the load that broke it.
+      **Status.** Found, and it turns the task round: the program reports its status by itself.
+      From 2.1.295 on it asks its terminal whether that keeps a status (OSC 7501) and then tells
+      it, without a setting (https://code.claude.com/docs/en/terminal-config, "See session status
+      in your terminal"). The mux tool keeps it, so the daemon's view has it with source "tool".
+      The step 10c line "no status hook is in the shipped harness profile, so a real session is
+      typed to only through its empty input box" is no gap. Seen with the real adapters, the
+      real program (2.1.357) and a private mux server (`VEGA2_TEST_CLAUDE=home`, 0 tokens):
+        started without a first message    idle after 0.26 s
+        a prompt or a `!` command runs     working
+        no login                           blocked on a login
+        a folder that is not trusted       blocked on a permission, dialog "trust"
+      Found: a hook could not report it. The program runs its hooks in a session of their own
+      without a controlling terminal, so the line of `Mux::report_command`, which writes to
+      `/dev/tty`, fails without a word; seen for `SessionStart`, `UserPromptSubmit` and
+      `StopFailure`. The one field in which a hook may hand the program an escape sequence
+      (`terminalSequence`) does not let OSC 7501 through.
+      Decided (please confirm): no hook is written; `hooks = {}` stays, and `Harness`, `Ask` and
+      the launcher carry no report lines. A detour (the hook writes to the terminal's device by
+      its path) was not built: a report replaces the one before it whole, so two reporters of
+      one record overwrite one another, and the program knows more than its hooks do (the trust
+      question comes before any hook runs; it counts background work as working).
+      `Mux::report_command` stays, for a harness that reports nothing by itself; its comments
+      say now where the line works.
+      Which moment a hook would mark, from the documentation, should one ever be needed:
+      idle `SessionStart` (not `compact`) and `Interrupt`; working `UserPromptSubmit` and
+      `PostToolBatch`; done `Stop`; permission `PermissionRequest`; question the `Notification`
+      types `elicitation_dialog` and `elicitation_url_dialog` (`AskUserQuestion` has only
+      `PreToolUse`, which must not come back); login `StopFailure` with `authentication_failed`,
+      `oauth_org_not_allowed` or `cloud_credential_error`; error every other `StopFailure`. No
+      hook at all: the trust question, the login window, the update window.
+      Done: the plan sets `CLAUDE_CODE_DISABLE_TERMINAL_TITLE=0` in the environment of the
+      program. With `1` there, which an Arena may give every program, it reports nothing and the
+      status is unknown (seen); a `0` in the settings file does not undo it (seen), so it is not
+      a key of the profile.
+      Done: the real test asserts that the status comes from the tool, that the session has no
+      hook, and, without a login, that the status is "blocked on a login". That every status a
+      program reports reaches the view with source "tool" is a case of the mux contract
+      (`a_view_gives_the_status_the_program_reports_and_who_says_so`), run on a private server
+      with a stand-in, and that the launcher passes the view through is a test of the launcher.
+      Open: done, a permission and a question of a tool call, and an error were not seen from the
+      real program: they need a model. The first `=1` run prints the status.
+      Open: a program older than 2.1.295 reports nothing; the check of a new version does not
+      ask for that. A login window or `/status` opened by hand was not seen to change the status.
+      Reused from vega 1.0: the finding of `docs/design/mux-decoupling.md` that the status is the
+      mux tool's own, from what the program reports. Not reused: the hooks of
+      `docs/design/config.md` that note a state per session in files (`vega mux hook state`,
+      `docs/design/vegad.md`, "Claude hook shadow state"): 1.0 only compared them with the
+      tool's status and never acted on them.
+      **The mux's memory.** Found on a private server: the mux tool saves what it restores its
+      terminals from in `<state dir>/servers/<id>/snapshot/snapshot.db` (a database, with
+      `-wal` and `-shm` beside it while the server runs). The files are the user's, mode 0600.
+      The environment of each terminal is in it, in
+      the clear, within three seconds of the start. It survives the end of the server. It is NOT
+      removed with the session: after the session was destroyed and the server had ended, the
+      text was still in the file. With `--restore=false` nothing is saved.
+      Decided (please confirm): so the mux is handed no token. The launcher takes it out of the
+      launch spec and writes it to `<session directory>/token` (mode 0600 in a directory of mode
+      0700, one more file of the plan); the environment has only the path, `VEGA2_TOKEN_FILE`.
+      `vega` and `vega git-credential` read the file; where the variable is set they look nowhere
+      else, not in `VEGA2_TOKEN` and never at the Slayer's login. A file that is missing or that
+      others can read is an error (`token_file`), and the daemon is not asked. The shims and
+      `activate.sh` take either variable as the mark of a Session.
+      Decided: the file goes when the session is stopped or forgotten; a session that runs keeps
+      it. When a start turns out to have started nothing, the token that was there is put back:
+      the minting mux kills the new one, and the session that runs needs its own.
+      Decided (please confirm): `VEGA2_TOKEN` still works for a client that is handed a token
+      directly, and `LaunchSpec::environment` still carries a token somebody leaves in the
+      launch spec. The launcher, the one way the daemon starts anything, leaves none.
+      In `vega-core` only the name `env::TOKEN_FILE` was added, and comments changed.
+      Open: the file lies on the daemon's own disk, like the settings file and the trust entry;
+      an Arena on another host needs it written, and removed, there. It is one more file of the
+      plan, so whatever carries those files carries it; the removal has to follow.
+      Open: anything else in the environment of a session is kept by the mux tool for good. No
+      secret may be put there, by a Project's configuration either.
+      Open: the session that ends by itself keeps its file until it is forgotten; its token is
+      dead by then.
+      Reused from vega 1.0: nothing; its sessions have no token.
+      **The test under load.** `a_run_that_was_cut_off_is_unknown_and_starting_it_runs_it_again`
+      failed in 4 of 400 runs at 40 side by side. The race: `LocalGate::stop` sent one signal to
+      the process group. macOS signals the processes it finds in the group when it looks; one
+      that a member is starting at that moment joins after the look and lives on. What was left
+      was the `sleep <limit>` of `run.sh`: a process of the group is there, so the run counted
+      as running for its whole time limit. The fault was in the code, not in the test: `stop`
+      promises that everything is killed.
+      Done: `stop` signals the group until no process of it is left (5 s at most, for one the
+      system cannot end). A new test stops a check that starts processes all the time and looks
+      for what is left. The old test is unchanged: 0 of 1200 runs failed.
+      Open: `run.sh` ends its own group with one signal, and it is in that group, so it cannot
+      signal twice: a check stopped at its time limit while it starts a process can leave that
+      one behind. The verdict is written before and is right. It needs a killer outside the
+      group.
+      **Found on the way: git asks the resolver who writes.** The adapters' `git` had no identity.
+      For the reflog of a new worktree it then makes an address from the full name of the host.
+      While this host could not resolve its own name, `git worktree add` took 15 s (three times
+      5 s) and 0.014 s with an identity; a test of the worktree adapter with a limit of 3 s was
+      red each time. Done: `Git::environment` names a committer (`vega <vega@localhost>`). A
+      merge commit names its own, as before.
+      Decided (please confirm): the name also reaches `wt` and the hooks of a Project it runs,
+      so a commit such a hook makes is by `vega`.
+      Mutations by hand (each made, the test seen red, taken back):
+      - the mux gets the token (kept in the launch spec, or copied into the environment):
+        `a_start_hands_the_mux_the_program_its_environment_its_directory_and_the_daemon`,
+        `the_server_keeps_the_environment_of_a_session_for_good_and_never_its_token` (private
+        server),
+        `a_session_is_started_as_the_terminal_program_with_its_role_as_the_first_message`.
+      - file readable by others:
+        `the_files_of_the_plan_lie_in_the_sessions_own_directory_for_its_owner_alone`, the
+        private-server test.
+      - file left at forget, or taken from a running session:
+        `the_token_of_a_session_goes_when_it_is_forgotten_and_not_while_it_runs`.
+      - file left at stop: `the_token_of_a_session_goes_when_it_is_stopped`.
+      - old token not put back:
+        `a_session_that_ran_after_all_keeps_the_token_it_was_started_with`,
+        `a_start_that_fails_leaves_no_token_behind`.
+      - CLI ignores the file, or a file does not mark a session:
+        `a_session_finds_its_token_in_the_file_it_is_named_and_nowhere_else`.
+      - the `vega` program does not read the variable:
+        `the_token_of_the_environment_goes_to_the_daemon_the_environment_names`.
+      - shims, or `activate.sh`, know only `VEGA2_TOKEN`: ten tests in `shims.rs`;
+        `the_shims_go_first_only_in_a_session_and_only_in_a_shell_of_commands`.
+      - the plan does not set the title variable:
+        `nothing_the_arena_has_set_keeps_the_program_from_reporting_its_status`.
+      - a reported status loses its source "tool":
+        `a_view_gives_the_status_the_program_reports_and_who_says_so`.
+      - `stop` signals the group once:
+        `a_stopped_run_leaves_no_process_behind_however_many_it_is_starting` (20 of 20 runs).
+      Manifest change needed: none for the hooks ("No harness hook is needed for delivery" and
+      "first what the mux tool reports about the program by itself" are what was found). One word
+      for the token, in the report of this step.
 - [ ] 11. **First install.** Daemon on ganymede, triton as second Arena, the central work
       store, vega 2.0 as the first Project.
       Exit: scenarios 1 and 10 run live. From here the build tracks itself in beads.
