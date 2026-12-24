@@ -2716,6 +2716,7 @@ No human types into a session in any of them.
       - How many requests wait is not bounded.
       - A first clone, a download or an install that needs more than 45 to 55 s fails, with its
         reason, each time it is tried. A large repository has to be cloned by hand first.
+        (Sent and fetched archives: done in pieces since 10l.)
       - What can stay behind on another host: a program that moved to a session of its own, for
         good; any other for about 2 s after the connection ended, and up to its limit and 2 s
         when the connection only seems to live.
@@ -2725,7 +2726,7 @@ No human types into a session in any of them.
       - Scenario 1 of the rehearsal wants a Sentinel to be woken by late mail before its head has
         landed (10e). Who is first is a race: it failed once in this step, when the session was
         started and the landing ended its token before its first `brief`. The stand-in should
-        hold the landing back until then.
+        hold the landing back until then. (Closed in 10l.)
 - [x] 10j. **Tools on every Arena.** The rule "the daemon installs and upgrades every tool, on
       every host" now holds on an Arena that is another host, and four small gaps are closed.
       Proved on the double with a file system of its own; no ssh was run and nothing was fetched.
@@ -2822,8 +2823,8 @@ No human types into a session in any of them.
       7. Then, once: `vega tool upgrade vega --arena <a>`, the same for `claude` (and `wt`), and
          `vegad check`.
       Open: the mux tool on another host is not managed: a server that holds the
-      sessions runs there, and an upgrade under it was not looked at. An Arena that is away costs `vega tool list` one timeout per
-      tool. Old versions of a tool are never removed there, as here. The release script was run for
+      sessions runs there, and an upgrade under it was not looked at. (An Arena that is away cost `vega tool list` one timeout per
+      tool: closed in 10l.) Old versions of a tool are never removed there, as here. The release script was run for
       this kind of host only; no archive for Linux exists yet. A sent archive goes in pieces of 1
       MiB, a command each, on the daemon's one thread. Why a dropped Project is kept is only in the
       log. A session the mux lost without forgetting leaves its directory.
@@ -2913,6 +2914,76 @@ No human types into a session in any of them.
       rehearsal's scenario 10).
       Open: a `git` in the directory of `vega-shim` is passed over without a word; `vegad check`
       could say so.
+- [x] 10l. **Integration of 10i, 10j and 10k.** Three branches from one base in one line: 10k and
+      10j were in it, 10i came last. What each decided still holds, except where it says so here.
+      **Conflicts git showed**, and what stands now:
+      - This file: every block and every box as it was, in order. A conflict marker that an
+        earlier merge had left behind 10k went.
+      - `compose.rs`, `ways.rs`: one way to an Arena, 10i's watched one, for sessions, worktrees,
+        tools and the removal of dropped Projects. 10j's second way for tools, with 900 s for one
+        command, is gone: a request would have waited for all of it.
+      - `run.rs`, `serve.rs`, `daemon.rs`: the core now has, in this order, a look at an Arena, a
+        backup, 10j's chore, a beat. Of the first three at most one runs before the next beat. The
+        chore is a job with the limit of a job
+        (`a_chore_is_done_in_jobs_with_requests_and_beats_in_between`).
+      - `api.rs`: 10i's upgrade in pieces asks for sessions on the Arena of the tool too, as 10j
+        decided (`Tools::concerned`).
+      **Conflicts git did not show:**
+      - *An install needs longer than a command or a job may take* (10i: 45 s and 55 s). A longer
+        limit of its own does not fit under the client's wait of 110 s, which a harness's two
+        minutes bound. So an install runs in pieces, each a job, with the requests answered in
+        between: `Tool::install_piece` in `vega-core`, with a default of one piece. A sent archive
+        is one piece per MiB. A fetched one is fetched by parts of 30 s, each going on where the
+        last one ended (`curl --continue-at`), at most 20 of them, because no Project has a beat
+        while a tool is changed; a part that brings nothing ends it. A maker's installer is one
+        piece per command. When a piece fails or the Arena goes away, what was staged goes, the
+        version before stays in use, the Slayer gets one notice, and nothing tries again: only
+        the Slayer's word begins an upgrade
+        (`an_arena_that_goes_away_while_an_archive_is_sent_keeps_its_version_and_is_asked_no_more`,
+        `a_download_that_*`, `every_command_of_the_makers_installer_is_a_piece_of_its_own`,
+        `an_install_in_pieces_is_one_install_and_nothing_is_closed_while_it_goes_on`). 10j's tests
+        of a daemon that dies before every command hold for the pieces unchanged.
+      - *An Arena that is away is one nobody knows about*: 10j's rule needed no new code, since the
+        sessions are asked through the watched mux. Now a test:
+        `an_arena_that_is_away_may_have_a_session_so_no_tool_is_changed`. `vega tool list` costs
+        one question for an Arena that is away, not one timeout per tool (open in 10j).
+      - *A clone is made beside its place (10i), and what a dropped Project left is removed by name
+        (10j)*: the daemon's own half clone, `repo.part`, was named by nobody and would have stayed
+        for good after a drop. It goes with the rest
+        (`a_removal_the_daemon_died_in_is_finished_by_the_next_one`). On an Arena the whole
+        directory goes, half clones included. In a Project that is not dropped the next opening
+        removes the half and begins anew, as 10i made it. The look for stale tokens touches only
+        `sessions/*/token.*` of a Project, nothing of the tools or of what is moved aside.
+      - *The third scene of the rehearsal (10i) knew no forge (10k)*: it now closes the stand-in,
+        looks for its secrets, and asks that each worktree was set up once although a start was
+        cut in the middle. All three scenes run in the sandbox, with worktrunk and without.
+      - *The hook limit*: 10k's rehearsal gives a hook 20 s, under 10i's 45 s. Nothing to change.
+      **The race of 10i's rehearsal** (a landing ended a session 1.7 s after late mail had started
+      it). Both guesses were half right.
+      - No design puts a landing behind the mail. It asks for go, no hold, an open bead and a green
+        verdict; the coordinating role says when; and the seat of a bead that closes is done, its
+        session included. The rehearsal asserted an order nobody promised. The stand-in's
+        coordinating role now deals with its mail first and holds the landing back until the
+        Sentinel has reported a second time. The assertion stays.
+      - Under it lay a real gap: mail not handled when its seat's bead closes was kept, read by
+        nobody and told to nobody. "Mail may come twice, never not at all" did not hold. Now the
+        closing gives the Slayer one notice, with the seat and the last sender, saved with the
+        cursor; mail that was handled, or that the Slayer was told of before, gives none.
+        Reproduced with the fake clock, in the order of the kept log:
+        `a_landing_waits_for_no_mail_and_the_slayer_hears_what_nobody_read`; and with a daemon that
+        dies at every point: `a_daemon_that_dies_at_any_point_of_that_tells_the_slayer_once`. It
+        costs one more reading of the beads per closing.
+      **Decided (please confirm):** the notice goes to the Slayer. Not chosen: a word to the
+      sender, as vega 1.0 did, which wakes a session for each; and a landing that waits for the
+      mail, which an Arena that is away or a Sentinel that never reads would hold up for good.
+      **Open:**
+      - A maker's installer that needs more than 45 s in its one command fails each time: the
+        harness on a slow line has to be installed there by a person. The remedy would be a command
+        that goes on there while the daemon asks after it; nothing here does that yet.
+      - The tools of the daemon's own host that come from a release host (the store's tool) are
+        still fetched, compared and unpacked in one job of 55 s, as 10i had it.
+      - A first clone of a large repository: as in 10i.
+      - No Project has a beat during an upgrade: a slow download can cost them ten minutes.
 - [ ] 11. **First install.** Daemon on ganymede, triton as second Arena, the central work
       store, vega 2.0 as the first Project.
       Exit: scenarios 1 and 10 run live. From here the build tracks itself in beads.
