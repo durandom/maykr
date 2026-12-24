@@ -2110,11 +2110,11 @@ No human types into a session in any of them.
       Open then, mended in 10e: a session's report was answered after its program was stopped,
       so the program never saw the answer of its own report.
       Open: nothing removes a session directory when a bead is closed, or a daemon clone when a
-      Project is dropped (the worktrees: 10e). `tools.toml` and the managed tools are two sources
+      Project is dropped (the worktrees: 10e; the rest: closed in 10j). `tools.toml` and the managed tools are two sources
       for one path. (Tokens in the clear in their file, and dead ones kept for good: closed in 10g.)
       (The CLI gave up after 30 s while one store call may take 60 s: closed in 10g.)
       Open: an Arena on another host: worktrees, session files, trust and tools (see above).
-      Built in 10d, but for the tools.
+      Built in 10d, and the tools in 10j.
       Open: the worktree tool was not rehearsed here (no binary given); the adapter's own
       tests are what covers it. The mint was not rehearsed (a local remote asks for no token).
       Manifest change needed: none.
@@ -2283,7 +2283,7 @@ No human types into a session in any of them.
       uac) keep their worktree; the branch on the remote stays.
       Open: there is no verb for the Slayer to discard a worktree with unpublished work: he
       removes it by hand, and the daemon notices. Session directories and the clones of a
-      dropped Project are still never removed. A worktree from before this change is not known.
+      dropped Project are still never removed. (All three: closed in 10j.) A worktree from before this change is not known.
       **4. The hold text was typed without a look.** It is now typed under the rules of a
       pointer, by the same function (`deliver::decide`): never into a blocked session, a dialog
       or a draft, "unknown" is never taken for empty, and a box is looked at once more right
@@ -2368,7 +2368,7 @@ No human types into a session in any of them.
       Open: done, a permission and a question of a tool call, and an error were not seen from the
       real program: they need a model. The first `=1` run prints the status.
       Open: a program older than 2.1.295 reports nothing; the check of a new version does not
-      ask for that. A login window or `/status` opened by hand was not seen to change the status.
+      ask for that (closed in 10j). A login window or `/status` opened by hand was not seen to change the status.
       Reused from vega 1.0: the finding of `docs/design/mux-decoupling.md` that the status is the
       mux tool's own, from what the program reports. Not reused: the hooks of
       `docs/design/config.md` that note a state per session in files (`vega mux hook state`,
@@ -2652,6 +2652,107 @@ No human types into a session in any of them.
       a process started at that moment can live on, and repeats the signal there; not here.
       Open: what is lost when a daemon dies in the middle of a start on another host: a copy of
       the old, dead token may stay beside the new one until the session is stopped or forgotten.
+- [x] 10j. **Tools on every Arena.** The rule "the daemon installs and upgrades every tool, on
+      every host" now holds on an Arena that is another host, and four small gaps are closed.
+      Proved on the double with a file system of its own; no ssh was run and nothing was fetched.
+      **1. Managed tools on another host.** In `tools.toml`, `[arena.<name>]` gives each program a
+      path (a person placed it; the daemon checks it and never changes it) or the word `"managed"`
+      (the daemon places it, by commands through `ArenaExec`).
+      - vega's CLI and shim program, one archive for both: `managed` places the release named in
+        `[release.vega]`. The harness: `managed` runs its makers' installer there. The worktree
+        tool: `managed` places `[release.wt]`. git: checked, never installed.
+      - Everything of it lies below `<work>/.vega2/tools` on that host: a directory per version,
+        the names of the version in use and of the one before. Sessions run
+        `<work>/.vega2/tools/use/<tool>/<program>`, a link that is moved in one step, so a path in
+        the environment of a session holds over an upgrade.
+      - The order is the engine's, unchanged: which version, sessions?, install beside, check,
+        sessions?, switch. `vega tool list|check|upgrade --arena <a>`. The Arena of the tool is now
+        asked for sessions also when no role names it any more. A running session on any Arena
+        stands against every upgrade, as before: stricter than asked.
+      - Where vega's binaries come from: the daemon cannot build for another host. `[release.*]`
+        names a version, a place (`from`: a directory of the daemon's host that the Slayer fills,
+        or an `https://` address the Arena fetches from) and per platform a file and its SHA-256. A
+        file from the directory is compared here before anything is made there, and again after it
+        arrived; a fetched one is compared there before it is unpacked. Only the named programs are
+        unpacked, and the version the binary says must be the one named. `scripts/release.sh
+        <dir>`, run on a host of the wanted kind, builds and packs the two programs, gives them a
+        version of their own (`VEGA2_VERSION`) and prints the table.
+      **2. A minimum version**, in the description of the tool (`Recipe::minimum`): the harness
+      2.1.295 (it reports its status from there on), git 2.38 (landing merges without a working
+      tree). Below it a version fails its check and is not taken into use; `vegad check` names the
+      version found, the one needed, what for, and what to do, on this host and on the others.
+      **3. The profile.** `vegad init` already put the shipped harness profile into the
+      configuration tree and never overwrote one. New: `vegad drift [--arena <a>]` shows where the
+      harness files of each host's user differ from the managed configuration. It only reads; no
+      value nobody declared is shown. Applying it stays an install step.
+      **4. Small answers.** (a) A plain `done` while a head reported before has not landed is
+      answered with "`<bead>` stays open", the head and why. (b) `vega worktree show <seat>` lists
+      the commits and files the remote does not have and gives a token; `vega worktree discard
+      <seat> <token>` removes exactly that. Slayer only; refused when the worktree changed since, a
+      session is there or may come, or the seat has its work still. (c) The rule for what is left
+      over:
+      - The directory of a session goes when the mux forgets the session, on every Arena, the
+        daemon's own host now included.
+      - A Project is dropped when its directory is gone from the configuration tree and the daemon
+        was started since. Seven days after the daemon first saw that, the session directories, the
+        daemon's clone and every Arena's clone with its worktrees go. Never while a session of it
+        runs, an Arena cannot be asked, or a clone or worktree holds a commit or a change that is
+        nowhere else: then all of it stays, and the log says which one. The work store, the ledger,
+        the gate's runs and the backups are never removed by a rule.
+      Reused from vega 1.0 (`../vega/vega/src/generations.rs`), as ideas: a directory per version,
+      a checksum before use, a link swapped by rename, the staged binary run before the switch, the
+      version before kept. Not reused: its way to other hosts (`scripts/install-cli.sh`, `vega
+      deploy`, `docs/design/triton-builder.md`) builds in a checkout on every host, which needs a
+      clone and a Rust toolchain there and gives each host a binary nobody compared. Its journal is
+      not needed: the names of the versions are the state.
+      Facades changed in `vega-core`: `Worktrees::unpublished` is new, because nobody else can say
+      what a discard loses; contract case `unpublished_lists_what_only_the_worktree_has`.
+      Existing tests changed: the harness stand-ins of three test files say a version from 2.1.295
+      on; `a_session_on_the_daemons_own_host_is_made_here_as_ever` now asks that a forgotten
+      session's directory is gone (it asked that it stays); the harness's far test expected drift
+      on another host to be refused, which now works.
+      Crash harness: the daemon dies before every command and before every line of the scripts that
+      move something, for an upgrade and for going back; a checked version is in use each time and
+      the next upgrade ends well
+      (`a_daemon_that_dies_at_any_point_of_*_leaves_a_checked_version_in_use`).
+      Mutations by hand (each made, the test seen red, taken back):
+      - the switch without a passed check:
+        `a_version_that_fails_its_check_there_is_not_taken_into_use_there`,
+        `a_version_below_the_minimum_does_not_pass`;
+      - sessions not asked before the install:
+        `nothing_is_placed_while_a_session_runs_there_or_nobody_knows`; not asked again before the
+        switch: `a_session_that_started_while_the_version_was_fetched_stops_the_switch`;
+      - the checksum compared nowhere: `a_wrong_checksum_places_nothing_and_sends_nothing`; not
+        compared there: `an_archive_that_arrives_changed_is_not_unpacked`;
+      - a file written on the daemon's disk:
+        `a_tool_is_placed_on_the_arena_and_nothing_of_it_on_the_daemons_disk`; the commands run on
+        the daemon's host:
+        `a_managed_program_is_placed_there_and_a_session_then_runs_it_by_a_path_that_stays`;
+      - a discard without the token: `nothing_is_discarded_that_was_not_shown`; a dropped Project
+        removed unasked: `a_dropped_project_loses_nothing_that_is_nowhere_else`.
+      Decided (please confirm): `managed` is a word per program and not the default; the checksum
+      stands in the Slayer's `tools.toml`, not beside the archive; seven days for a dropped
+      Project; a tool of an Arena is upgraded only on the Slayer's word, as on the daemon's host.
+      What a person must still provide for a second host:
+      1. ssh from the daemon's user to the user there, its host key known, and the Slayer's yes.
+      2. In `arenas.toml`: `home`, `work`, `mux`, `daemon` (the address a session there reaches).
+      3. git 2.38 or newer and the paths of git and of the other programs of a session's `PATH`; a
+         POSIX shell with `tar`, `base64` and `sha256sum` or `shasum`, and `curl` for what that
+         host fetches itself.
+      4. An archive of vega for its platform, built on a host of that kind (`sh scripts/release.sh
+         <dir>`), copied to the directory `from` names, and its checksum in `[release.vega]`. If
+         the worktree tool is used: the same for `[release.wt]`, or its path there.
+      5. For a managed harness: outbound HTTPS there. The makers' installer also leaves its own
+         copy in `~/.local/bin` of that user. The login of the harness, always.
+      6. The mux tool there: the daemon does not place it (see open).
+      7. Then, once: `vega tool upgrade vega --arena <a>`, the same for `claude` (and `wt`), and
+         `vegad check`.
+      Open: the mux tool on another host is not managed: a server that holds the
+      sessions runs there, and an upgrade under it was not looked at. An Arena that is away costs `vega tool list` one timeout per
+      tool. Old versions of a tool are never removed there, as here. The release script was run for
+      this kind of host only; no archive for Linux exists yet. A sent archive goes in pieces of 1
+      MiB, a command each, on the daemon's one thread. Why a dropped Project is kept is only in the
+      log. A session the mux lost without forgetting leaves its directory.
 - [ ] 11. **First install.** Daemon on ganymede, triton as second Arena, the central work
       store, vega 2.0 as the first Project.
       Exit: scenarios 1 and 10 run live. From here the build tracks itself in beads.

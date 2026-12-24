@@ -25,6 +25,7 @@ use vega_harness_claude::provision::ClaudeRelease;
 use vega_mux_rex::{RexMux, RexRelease, RexTool, Server};
 use vega_worktree_wt::WtRelease;
 
+use crate::dropped::Dropped;
 use crate::rest::{Rest, Shared};
 use crate::ways::{Ways, is_here};
 use crate::{MINT, arena_tools};
@@ -283,6 +284,12 @@ pub fn compose(home: &Home) -> Result<Composed, String> {
     }
     let projects = BdProjects::start(home, tool, Rest::new(shared))
         .map_err(|error| format!("the projects of the home cannot be listed: {error}"))?;
+    let dropped = Dropped::new(
+        home.clone(),
+        (arenas.clone(), programs.clone(), ways.clone()),
+        mux(&config, &arenas, &programs)?,
+        projects.rest().held(),
+    );
     let reopening = projects.reopening(release, site);
 
     let mut notes = news;
@@ -323,7 +330,9 @@ pub fn compose(home: &Home) -> Result<Composed, String> {
         ));
     }
     Ok(Composed {
-        daemon: Daemon::new(api, config.rhythm).with_backups(backups),
+        daemon: Daemon::new(api, config.rhythm)
+            .with_backups(backups)
+            .with_chore(Box::new(dropped)),
         config,
         notes,
     })

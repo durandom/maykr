@@ -59,6 +59,8 @@ pub enum Event {
         /// How long the core took to answer it.
         took: Duration,
     },
+    /// A piece of the chore was done: a line that says what.
+    Tidied { line: String, took: Duration },
     /// A Project had its beat.
     Turned { turn: Box<Turn>, took: Duration },
     /// The backups were looked after: what was done, or what went wrong.
@@ -162,6 +164,11 @@ pub fn run<P: Projects, T: Tokens, V: SlayerProof>(
         if let Some(line) = daemon.keep(now) {
             let took = began.elapsed();
             log(&Event::Kept { line, took });
+            continue;
+        }
+        if let Some(line) = daemon.tidy(now) {
+            let took = began.elapsed();
+            log(&Event::Tidied { line, took });
             continue;
         }
         if let Some(turn) = daemon.turn(now) {

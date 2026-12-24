@@ -22,6 +22,7 @@
 //! cut off is finished by whoever asks for that worktree next.
 
 mod git;
+mod lone;
 pub mod provision;
 mod repo;
 
@@ -34,6 +35,7 @@ use vega_core::{
 };
 
 pub use git::{DEFAULT_PATIENCE, Failure, Git, Ran, run_bounded};
+pub use lone::lone_work;
 pub use repo::{Candidate, Identity, OLDEST_GIT, Put, REMOTE, Repo};
 
 /// The first part of the name of every seat's branch, unless the adapter

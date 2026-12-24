@@ -23,6 +23,7 @@ pub mod check;
 mod check_there;
 pub mod compose;
 pub mod drift;
+pub mod dropped;
 pub mod init;
 pub mod rest;
 pub mod run;

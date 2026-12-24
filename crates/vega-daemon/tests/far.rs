@@ -418,10 +418,14 @@ fn a_session_on_the_daemons_own_host_is_made_here_as_ever() {
     let dir = session_dir(&sessions, &id);
     assert_eq!(mode_of(&dir.join(FakeHarness::FILE)), 0o600);
     assert!(stage.far.calls().is_empty(), "no command was run for it");
-    // Forgotten, its files stay as they always did.
+    // One that runs keeps its files, whoever wants it forgotten.
+    let _ = stage.launching.forget(&ganymede(), &id);
+    assert!(dir.is_dir());
+    // Forgotten, its directory is gone here as on every other Arena.
     stage.mux.end(&ganymede(), &id);
     stage.launching.forget(&ganymede(), &id).unwrap();
-    assert!(dir.is_dir());
+    assert!(!dir.exists());
+    assert!(sessions.is_dir());
     assert!(stage.far.calls().is_empty());
 }
 

@@ -220,6 +220,7 @@ fn requests_that_wait_are_answered_before_the_next_beat() {
             Event::Answered { verb, .. } => verb.unwrap_or("?"),
             Event::Turned { .. } => "beat",
             Event::Kept { .. } => "backup",
+            Event::Tidied { .. } => "chore",
         })
         .collect();
     assert_eq!(kinds, ["health", "health", "health", "beat", "beat"]);
@@ -310,6 +311,7 @@ fn a_request_waits_for_one_slow_beat_at_most_however_many_projects_are_slow() {
             Event::Answered { waited, took, .. } => requests.push((now - *took - *waited, now)),
             Event::Turned { took, .. } => beats.push((now - *took, *took)),
             Event::Kept { .. } => panic!("this daemon keeps no backups"),
+            Event::Tidied { .. } => panic!("this daemon has no chore"),
         }
     });
     assert_eq!(asker.join().unwrap(), 12);
