@@ -32,7 +32,7 @@ use vega_core::harness_config::Host;
 use vega_core::{ArenaName, ProjectKey, SummonId, Timestamp, env};
 use vega_daemon::arenas::ARENAS;
 use vega_daemon::files::{self, DEFAULT_ROLES};
-use vega_daemon::launch::{CONVERSATION, HOUSE, OPENING, random, session_dir};
+use vega_daemon::launch::{CONVERSATION, HOUSE, OPENING, TOKEN as TOKEN_FILE, random, session_dir};
 use vega_daemon::profiles;
 use vega_daemon::{
     CONFIG_ENV, Endpoint, Home, Launching, Listener, RoleSetup, STATE_ENV, Setup, SocketTransport,
@@ -109,6 +109,8 @@ struct Launched {
     id: SummonId,
     command: Vec<String>,
     env: BTreeMap<String, String>,
+    /// What the file its environment names holds.
+    token: String,
 }
 
 impl Launched {
@@ -188,7 +190,7 @@ impl Caller {
     /// program was started with.
     fn agent(&self, launched: &Launched, args: &[&str]) -> (u8, Value) {
         assert_eq!(launched.env[env::DAEMON], self.daemon);
-        self.vega(&launched.env[env::TOKEN], args)
+        self.vega(&launched.token, args)
     }
 
     /// What the agent is refused with, by its code.
@@ -355,6 +357,11 @@ fn with_daemon(scenario: impl FnOnce(&Caller, &str) + Send + 'static) {
                 arena: arena.clone(),
                 id: id.clone(),
                 command: spec.run.command.clone(),
+                // Read when the program starts: the file goes with it.
+                token: std::fs::read_to_string(&spec.run.env[env::TOKEN_FILE])
+                    .expect("the file of the token")
+                    .trim()
+                    .to_owned(),
                 env: spec.environment(),
             });
         }
@@ -450,7 +457,7 @@ fn a_session_that_ends_without_a_report_is_recorded_as_a_crash() {
         // The other way round: the session the daemon starts for the seat
         // next reports, and the end of its program is no crash.
         let second = caller.next_session(&seat);
-        assert_ne!(second.env[env::TOKEN], first.env[env::TOKEN]);
+        assert_ne!(second.token, first.token);
         assert_ne!(second.option("--session-id"), first.option("--session-id"));
         let (code, _) = caller.agent(&second, &["brief"]);
         assert_eq!(code, 0);
@@ -468,11 +475,13 @@ fn a_session_is_started_as_the_terminal_program_with_its_role_as_the_first_messa
     with_daemon(|caller, project| {
         let (_, seat) = task_assigned(caller, project);
         let launched = caller.next_session(&seat);
-        let token = &launched.env[env::TOKEN];
+        let token = &launched.token;
         let id = &launched.env[env::BRIEF];
 
-        // The token is in the environment, and in no argument and no file.
+        // The token is in the file the environment names: not in the
+        // environment itself, not in an argument and in no other file.
         assert!(token.len() > 8);
+        assert!(launched.env.values().all(|value| !value.contains(token)));
         let in_command = launched
             .command
             .iter()
@@ -508,11 +517,13 @@ fn a_session_is_started_as_the_terminal_program_with_its_role_as_the_first_messa
             .flatten()
         {
             let text = std::fs::read_to_string(entry.path()).expect("a text");
-            assert!(!text.contains(token.as_str()), "{:?}", entry.path());
+            // The token has a file of its own.
+            let holds = entry.file_name() == TOKEN_FILE;
+            assert_eq!(text.contains(token.as_str()), holds, "{:?}", entry.path());
             names.push(entry.file_name().to_string_lossy().into_owned());
         }
         names.sort();
-        assert_eq!(names, [CONVERSATION, SETTINGS]);
+        assert_eq!(names, [CONVERSATION, SETTINGS, TOKEN_FILE]);
         // The conversation it was started with is kept beside them.
         let conversation = std::fs::read_to_string(dir.join(CONVERSATION)).unwrap();
         assert_eq!(Some(conversation.trim()), launched.option("--session-id"));

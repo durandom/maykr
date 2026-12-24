@@ -17,7 +17,7 @@ use vega_core::{
     ArenaName, Harness, HarnessConfig, HarnessError, LaunchSpec, Mux, MuxError, RoleName, Secret,
     SessionState, Started, SummonId, env,
 };
-use vega_daemon::launch::{CONVERSATION, HOUSE, OPENING, session_dir};
+use vega_daemon::launch::{CONVERSATION, HOUSE, OPENING, TOKEN as TOKEN_FILE, session_dir};
 use vega_daemon::{Launching, RoleSetup, Setup};
 use vega_testkit::{FakeHarness, FakeMux};
 
@@ -124,10 +124,13 @@ fn a_start_hands_the_mux_the_program_its_environment_its_directory_and_the_daemo
     assert_eq!(run.dir.as_deref(), Some(Path::new("/work/vega")));
     assert_eq!(run.daemon.as_deref(), Some("unix:/run/vega2/daemon.sock"));
     assert_eq!(run.env["FAKE_AGENT_SEAT"], "sentinel@vega/vega-12");
-    // The token goes through as it came, and into the environment.
-    assert_eq!(run.token.as_ref().map(Secret::expose), Some(TOKEN));
+    // The mux is handed no token, only the path of the file that holds it.
+    assert_eq!(run.token, None);
     let environment = launched.environment();
-    assert_eq!(environment[env::TOKEN], TOKEN);
+    assert!(!format!("{environment:?}{run:?}").contains(TOKEN));
+    assert_eq!(environment.get(env::TOKEN), None);
+    let file = Path::new(&environment[env::TOKEN_FILE]);
+    assert_eq!(std::fs::read_to_string(file).unwrap().trim(), TOKEN);
     assert_eq!(environment[env::DAEMON], "unix:/run/vega2/daemon.sock");
     assert_eq!(environment[env::BRIEF], id.to_string());
 }
@@ -159,8 +162,10 @@ fn the_files_of_the_plan_lie_in_the_sessions_own_directory_for_its_owner_alone()
     let conversation = std::fs::read_to_string(dir.join(CONVERSATION)).unwrap();
     assert_eq!(conversation, format!("fake-{:032x}\n", 1));
     assert_eq!(mode_of(&dir.join(CONVERSATION)), 0o600);
-    // The token is in none of them.
-    for entry in std::fs::read_dir(&dir).unwrap().flatten() {
+    // The token has a file of its own, and is in none of the others.
+    assert_eq!(mode_of(&dir.join(TOKEN_FILE)), 0o600);
+    let entries = std::fs::read_dir(&dir).unwrap().flatten();
+    for entry in entries.filter(|entry| entry.file_name() != TOKEN_FILE) {
         let text = std::fs::read_to_string(entry.path()).unwrap();
         assert!(!text.contains(TOKEN), "{:?}", entry.path());
     }
@@ -402,6 +407,114 @@ fn what_the_mux_tells_of_a_session_reaches_the_daemon_through_the_launcher() {
     assert_eq!(mux.state(&triton(), &id), SessionState::Absent);
 }
 
+// The token of a session: a file, as long as the session is there.
+
+/// Where the launcher of a test keeps the token of the session.
+fn token_file(scratch: &Scratch) -> PathBuf {
+    let sessions = scratch.path().join("state/projects/vega/sessions");
+    session_dir(&sessions, &id()).join(TOKEN_FILE)
+}
+
+fn held(scratch: &Scratch) -> Option<String> {
+    let text = std::fs::read_to_string(token_file(scratch)).ok()?;
+    Some(text.trim().to_owned())
+}
+
+fn with_token(token: &str) -> LaunchSpec {
+    let mut spec = spec(&id());
+    spec.run.token = Some(Secret::new(token));
+    spec
+}
+
+#[test]
+fn the_token_of_a_session_goes_when_it_is_stopped() {
+    let scratch = Scratch::new("launch-token");
+    let (mut launching, _) = launching(&scratch);
+    launching.start(&triton(), &id(), &spec(&id())).unwrap();
+    assert_eq!(held(&scratch).as_deref(), Some(TOKEN));
+
+    launching.stop(&triton(), &id()).unwrap();
+
+    assert_eq!(held(&scratch), None);
+}
+
+#[test]
+fn the_token_of_a_session_goes_when_it_is_forgotten_and_not_while_it_runs() {
+    let scratch = Scratch::new("launch-token");
+    let (mut launching, mux) = launching(&scratch);
+    launching.start(&triton(), &id(), &spec(&id())).unwrap();
+
+    // A session that runs is not forgotten: it still calls the daemon.
+    launching.forget(&triton(), &id()).unwrap();
+    assert_eq!(mux.state(&triton(), &id()), SessionState::Running);
+    assert_eq!(held(&scratch).as_deref(), Some(TOKEN));
+
+    mux.end(&triton(), &id());
+    launching.forget(&triton(), &id()).unwrap();
+    assert_eq!(held(&scratch), None);
+}
+
+/// A mux that does not know that a session runs until it is to start it,
+/// as one whose Arena could not be asked for a moment.
+struct Forgetful(FakeMux);
+
+impl Mux for Forgetful {
+    fn start(
+        &mut self,
+        arena: &ArenaName,
+        id: &SummonId,
+        spec: &LaunchSpec,
+    ) -> Result<Started, MuxError> {
+        self.0.start(arena, id, spec)
+    }
+
+    fn list(&self, arena: &ArenaName) -> Result<Vec<vega_core::Session>, MuxError> {
+        self.0.list(arena)
+    }
+
+    fn state(&self, _: &ArenaName, _: &SummonId) -> SessionState {
+        SessionState::Unknown {
+            reason: "no answer in time".to_owned(),
+        }
+    }
+
+    fn send(&mut self, arena: &ArenaName, id: &SummonId, text: &str) -> Result<(), MuxError> {
+        self.0.send(arena, id, text)
+    }
+
+    fn stop(&mut self, arena: &ArenaName, id: &SummonId) -> Result<(), MuxError> {
+        self.0.stop(arena, id)
+    }
+}
+
+#[test]
+fn a_session_that_ran_after_all_keeps_the_token_it_was_started_with() {
+    let scratch = Scratch::new("launch-token");
+    let mux = Forgetful(FakeMux::new());
+    let mut launching = Launching::new(mux, FakeHarness::new(), setup(&scratch));
+    let first = launching.start(&triton(), &id(), &with_token("the-first"));
+    assert_eq!(first, Ok(Started::New));
+
+    // The minting mux kills the second token when nothing was started.
+    let second = launching.start(&triton(), &id(), &with_token("the-second"));
+
+    assert_eq!(second, Ok(Started::AlreadyExists));
+    assert_eq!(held(&scratch).as_deref(), Some("the-first"));
+    assert_eq!(mode_of(&token_file(&scratch)), 0o600);
+}
+
+#[test]
+fn a_start_that_fails_leaves_no_token_behind() {
+    let scratch = Scratch::new("launch-token");
+    let harness = FakeHarness::new();
+    harness.distrust(&host());
+    let mut launching = Launching::new(FakeMux::new(), harness, setup(&scratch));
+
+    assert!(launching.start(&triton(), &id(), &spec(&id())).is_err());
+
+    assert_eq!(held(&scratch), None);
+}
+
 // A place per session: its seat's worktree in its Arena.
 
 /// Gives every session a directory below the Arena's, and one variable.
@@ -479,7 +592,8 @@ fn a_session_with_a_place_of_its_own_works_and_is_trusted_there_with_what_the_pl
     let trusted = harness.trusted(&there);
     assert_eq!(trusted, [PathBuf::from("/arenas/triton/vega-12")]);
     assert_eq!(harness.trusted(&host()), Vec::<PathBuf>::new());
-    assert_eq!(run.token.as_ref().map(Secret::expose), Some(TOKEN));
+    let token = std::fs::read_to_string(&run.env[env::TOKEN_FILE]).unwrap();
+    assert_eq!(token.trim(), TOKEN);
 }
 
 #[test]

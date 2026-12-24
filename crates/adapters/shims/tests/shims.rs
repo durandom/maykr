@@ -13,8 +13,8 @@ use std::process::{Command, Output, Stdio};
 
 use vega_git_lab::{Scratch, clean_env, git_program};
 use vega_shims::{
-    ACTIVATE, ACTIVATE_SCRIPT, MARKER_ENV, REFUSED, SHIMS_ENV, Session, TOOLS, VEGA_ENV,
-    WORKTREE_ENV, materialise, session_env,
+    ACTIVATE, ACTIVATE_SCRIPT, MARKER_ENV, MARKER_FILE_ENV, REFUSED, SHIMS_ENV, Session, TOOLS,
+    VEGA_ENV, WORKTREE_ENV, materialise, session_env,
 };
 
 /// The shim program of this crate.
@@ -126,7 +126,7 @@ impl Host {
         let kept = self.kept();
         fs::create_dir_all(&kept).expect("mkdir");
         let text = format!(
-            "#!/bin/sh\nprintf '%s|%s\\n' \"$*\" \"${{VEGA2_TOKEN:-}}\" >> '{kept}/asked'\n\
+            "#!/bin/sh\nprintf '%s|%s\\n' \"$*\" \"${{VEGA2_TOKEN_FILE:-}}\" >> '{kept}/asked'\n\
              echo 'a hint of vega for nobody' >&2\ncat <<'SAID'\n{line}\nSAID\nexit {code}\n",
             kept = kept.display()
         );
@@ -161,7 +161,7 @@ impl Host {
         env.retain(|(name, _)| name != "PATH");
         env.push(("PATH".into(), self.path()));
         if session {
-            env.push((MARKER_ENV.into(), "a-session-token".into()));
+            env.push((MARKER_FILE_ENV.into(), "a-session-token".into()));
             env.push((WORKTREE_ENV.into(), self.worktree.clone().into()));
             env.push((VEGA_ENV.into(), self.vega().into()));
         }
@@ -341,6 +341,15 @@ fn outside_a_session_the_work_store_tool_is_the_one_of_the_host() {
     assert_eq!(err(&through), "a warning of bd\n");
     assert_eq!(through.status.code(), Some(7));
     assert!(host.mark().exists());
+    // The token in a file marks a Session as the token itself does.
+    let mut command = Command::new(host.shims.join("bd"));
+    command.arg("ready");
+    command
+        .env_clear()
+        .envs(host.env(false))
+        .env(MARKER_FILE_ENV, "/state/token");
+    let refused = command.output().unwrap().status.code();
+    assert_eq!(refused, Some(i32::from(REFUSED)));
     // An empty token is no token.
     let mut command = Command::new(host.shims.join("bd"));
     command.arg("ready");
@@ -883,7 +892,11 @@ fn the_environment_of_a_session_puts_the_shims_first_and_names_the_worktree() {
     );
     // The token of the Session is the launch's to set, and no secret and
     // no address of a remote is in what is set here.
-    assert!(env.iter().all(|(name, _)| name != MARKER_ENV));
+    let markers = [MARKER_ENV, MARKER_FILE_ENV];
+    assert!(
+        env.iter()
+            .all(|(name, _)| markers.iter().all(|marker| name != marker))
+    );
     let names: Vec<&str> = env.iter().map(|(name, _)| name.to_str().unwrap()).collect();
     assert_eq!(names.len(), 12, "{names:?}");
 }

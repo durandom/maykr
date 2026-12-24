@@ -42,9 +42,12 @@ pub struct Run {
     /// Variables for the program, beside the ones every session gets (see
     /// `LaunchSpec::environment`).
     pub env: BTreeMap<String, String>,
-    /// The token the session calls the daemon with. It reaches the program
-    /// through its environment and by no other way: not on a command line
-    /// and not in a label.
+    /// The token the session calls the daemon with. A mux that is handed
+    /// one gives it to the program through its environment and by no other
+    /// way: not on a command line and not in a label. The launcher of the
+    /// daemon hands a mux none, since a mux may keep the environment: it
+    /// puts the token into a file and its path into `env`
+    /// (`env::TOKEN_FILE`).
     pub token: Option<Secret>,
     /// Where the daemon listens, as the session's CLI reads it.
     pub daemon: Option<String>,

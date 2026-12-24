@@ -15,7 +15,7 @@
 use vega_api::{Envelope, Reply, Request, Response, Transport, Verb};
 use vega_core::Repository;
 
-use crate::{ERROR, Env, OK, Output, TOKEN_ENV, USAGE};
+use crate::{ERROR, Env, OK, Output, USAGE};
 
 /// The name the helper is called by: the first word after `vega`.
 pub const WORD: &str = "git-credential";
@@ -91,8 +91,12 @@ pub fn run(operation: &[String], input: &str, env: &Env, transport: &mut dyn Tra
         Ok(repository) => repository,
         Err(why) => return quit(&why),
     };
+    let token = match env.session_token() {
+        Ok(token) => token,
+        Err(why) => return quit(&why),
+    };
     let envelope = Envelope {
-        token: env.var(TOKEN_ENV).map(str::to_owned),
+        token,
         request: Request::new(Verb::ForgeCredential { repository }),
     };
     match transport.call(&envelope) {

@@ -10,9 +10,12 @@
 //! first message. Everything else is the mux's as it is: a pointer is
 //! typed into the Session through it, and it says when the program ended.
 //!
-//! The token is not touched here: whoever minted it put it into the
-//! launch spec, the mux behind hands it to the program in its
-//! environment, and it is written into no file.
+//! The token goes no further than this: whoever minted it put it into the
+//! launch spec, and here it is taken out and written into a file of the
+//! session's directory, for its owner alone. The program gets the path of
+//! the file in its environment. The mux behind never sees the token, so
+//! it cannot keep it, and the file goes when the session is stopped or
+//! forgotten.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -20,11 +23,11 @@ use std::io::{self, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
 
-use vega_core::harness::{Ask, Conversation, Plan};
+use vega_core::harness::{Ask, Conversation, Plan, PlanFile};
 use vega_core::harness_config::Host;
 use vega_core::{
     ArenaName, Following, Harness, HarnessConfig, LaunchSpec, Mux, MuxError, ProgramStatus,
-    RoleName, Screen, Seen, Sent, Session, SessionState, SessionView, Started, SummonId,
+    RoleName, Screen, Seen, Sent, Session, SessionState, SessionView, Started, SummonId, env,
 };
 
 use crate::files::RoleSetup;
@@ -55,6 +58,9 @@ pub const OPENING: &str = "Run `vega brief` now, alone on its line, and do what 
 /// The name of the file in a session's directory that holds the name of
 /// its conversation, for a later session that resumes it.
 pub const CONVERSATION: &str = "conversation";
+
+/// The name of the file in a session's directory that holds its token.
+pub const TOKEN: &str = "token";
 
 /// What the launches of one Project are made with.
 pub struct Setup {
@@ -221,7 +227,19 @@ impl<M: Mux, H: Harness + HarnessConfig> Launching<M, H> {
             work_dir: place.work_dir.clone(),
             salt: (self.setup.salt)(),
         };
-        let plan = self.harness.plan(&ask).map_err(|error| error.to_string())?;
+        let mut plan = self.harness.plan(&ask).map_err(|error| error.to_string())?;
+        let mut spec = spec.clone();
+        // Out of the launch spec and into a file: see the head of this file.
+        let mut token_file = None;
+        if let Some(token) = spec.run.token.take() {
+            let path = dir.join(TOKEN);
+            let Some(text) = path.to_str().filter(|_| path.is_absolute()) else {
+                return Err(format!("{} is no absolute path in text", path.display()));
+            };
+            token_file = Some(text.to_owned());
+            let text = format!("{}\n", token.expose());
+            plan.files.push(PlanFile { path, text });
+        }
         self.write(&dir, &plan)?;
         // A session in a directory its harness does not trust would sit
         // at a question nobody answers: it is not started.
@@ -233,14 +251,21 @@ impl<M: Mux, H: Harness + HarnessConfig> Launching<M, H> {
             ));
         }
 
-        let mut spec = spec.clone();
         spec.run.command = plan.command;
         spec.run.env = plan.env;
         spec.run.env.extend(place.env);
+        if let Some(path) = token_file {
+            spec.run.env.insert(env::TOKEN_FILE.to_owned(), path);
+        }
         spec.run.dir = Some(place.work_dir);
         let daemon = place.daemon.unwrap_or_else(|| self.setup.daemon.clone());
         spec.run.daemon = Some(daemon);
         Ok(spec)
+    }
+
+    /// The file with the token of a session.
+    fn token_file(&self, id: &SummonId) -> PathBuf {
+        session_dir(&self.setup.sessions, id).join(TOKEN)
     }
 
     /// Writes the files of a plan, each inside the session's directory and
@@ -291,12 +316,25 @@ impl<M: Mux, H: Harness + HarnessConfig> Mux for Launching<M, H> {
         if self.inner.state(arena, id) == SessionState::Running {
             return Ok(Started::AlreadyExists);
         }
+        let file = self.token_file(id);
+        let before = fs::read_to_string(&file).ok();
         let prepared = self.prepare(arena, id, spec);
-        let spec = prepared.map_err(|reason| MuxError::Failed {
-            arena: arena.clone(),
-            reason,
-        })?;
-        self.inner.start(arena, id, &spec)
+        let started = prepared
+            .map_err(|reason| MuxError::Failed {
+                arena: arena.clone(),
+                reason,
+            })
+            .and_then(|spec| self.inner.start(arena, id, &spec));
+        if started != Ok(Started::New) {
+            // The new token is nobody's, and whoever minted it kills it. A
+            // session that runs after all, though the mux could not say so
+            // before, reads the one it was started with.
+            let _ = match before {
+                Some(token) => write_private(&file, &token),
+                None => fs::remove_file(&file),
+            };
+        }
+        started
     }
 
     fn list(&self, arena: &ArenaName) -> Result<Vec<Session>, MuxError> {
@@ -312,7 +350,11 @@ impl<M: Mux, H: Harness + HarnessConfig> Mux for Launching<M, H> {
     }
 
     fn stop(&mut self, arena: &ArenaName, id: &SummonId) -> Result<(), MuxError> {
-        self.inner.stop(arena, id)
+        self.inner.stop(arena, id)?;
+        // Nobody calls with it any more. A file that cannot be removed now
+        // is removed when the session is forgotten.
+        let _ = fs::remove_file(self.token_file(id));
+        Ok(())
     }
 
     // What the mux tells of a session, and what it does to one that runs,
@@ -336,7 +378,18 @@ impl<M: Mux, H: Harness + HarnessConfig> Mux for Launching<M, H> {
     }
 
     fn forget(&mut self, arena: &ArenaName, id: &SummonId) -> Result<(), MuxError> {
-        self.inner.forget(arena, id)
+        self.inner.forget(arena, id)?;
+        // A session that runs is not forgotten, and needs its token.
+        if self.inner.state(arena, id) != SessionState::Absent {
+            return Ok(());
+        }
+        match fs::remove_file(self.token_file(id)) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(MuxError::Failed {
+                arena: arena.clone(),
+                reason: format!("the token of {id} cannot be removed: {error}"),
+            }),
+            _ => Ok(()),
+        }
     }
 
     fn report_command(&self, status: ProgramStatus) -> Option<String> {

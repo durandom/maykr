@@ -3,6 +3,7 @@
 //! nothing of the real home is read, and nothing is written anywhere.
 
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::thread;
@@ -72,7 +73,7 @@ fn the_token_of_the_environment_goes_to_the_daemon_the_environment_names() {
     let scratch = Scratch::new("named");
     let socket = scratch.0.join("d.sock");
     let endpoint = format!("unix:{}", socket.display());
-    let server = serve(&socket, 2);
+    let server = serve(&socket, 3);
     let vars = [
         ("VEGA2_DAEMON", endpoint.as_str()),
         ("VEGA2_TOKEN", "session-token-0042"),
@@ -80,6 +81,16 @@ fn the_token_of_the_environment_goes_to_the_daemon_the_environment_names() {
     let out = vega(&["health"], &vars);
     assert!(out.status.success(), "{}", stdout(&out));
     assert_eq!(stdout(&out), "daemon: ok\nversion: session-token-0042\n");
+    // A session is named the file its token is in.
+    let file = scratch.0.join("token");
+    fs::write(&file, "session-token-0043\n").unwrap();
+    fs::set_permissions(&file, PermissionsExt::from_mode(0o600)).unwrap();
+    let vars = [
+        ("VEGA2_DAEMON", endpoint.as_str()),
+        ("VEGA2_TOKEN_FILE", file.to_str().unwrap()),
+    ];
+    let out = vega(&["health"], &vars);
+    assert_eq!(stdout(&out), "daemon: ok\nversion: session-token-0043\n");
     // Without a token the daemon is sent none.
     let out = vega(
         &["health", "--json"],
@@ -140,7 +151,7 @@ fn the_login_of_the_device_is_sent_from_its_file_and_never_from_inside_a_session
     fs::create_dir_all(&dir).unwrap();
     let file = dir.join("slayer-token");
     fs::write(&file, "slayer-token-0007\n").unwrap();
-    fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
+    fs::set_permissions(&file, PermissionsExt::from_mode(0o600)).unwrap();
     let server = serve(&socket, 3);
     let home = home.to_str().unwrap();
 

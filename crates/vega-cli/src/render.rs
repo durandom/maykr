@@ -110,7 +110,7 @@ pub fn reply(reply: &Reply, ctx: &Ctx) -> String {
         Reply::Session { token } => {
             out.text(0, "token", token);
             hints.push(
-                "The login was not kept on this device: VEGA2_TOKEN is set here, or there is no home directory"
+                "The login was not kept on this device: VEGA2_TOKEN or VEGA2_TOKEN_FILE is set here, or there is no home directory"
                     .to_owned(),
             );
             hints.push(ctx.run("logout", "with this token to give it back"));
@@ -676,7 +676,7 @@ pub fn advice(error: &ApiError, ctx: Option<&Ctx>) -> Vec<String> {
     };
     match error.code {
         ErrorCode::NoToken => vec![
-            "A session finds its token in VEGA2_TOKEN, set by the daemon at its start".to_owned(),
+            "A session finds its token in the file VEGA2_TOKEN_FILE names, set by the daemon at its start".to_owned(),
             run("login", "to prove to be the Slayer; the login is kept on this device"),
         ],
         ErrorCode::UnknownToken | ErrorCode::DeadToken => vec![

@@ -4,7 +4,7 @@
 //! and nowhere else.
 
 use vega_api::{Api, Credentials, InMemory, Request};
-use vega_cli::{Env, Output, TOKEN_ENV, credential};
+use vega_cli::{Env, Output, TOKEN_ENV, TOKEN_FILE_ENV, credential};
 use vega_core::Repository;
 
 use super::{BIN, Mission, mission, parsed};
@@ -186,6 +186,10 @@ fn the_helper_stores_nothing_and_erases_nothing() {
         }
     }
     let env = Env::new(BIN).with(TOKEN_ENV, &session);
+    // A session whose file of the token is gone is refused here.
+    let gone = Env::new(BIN).with(TOKEN_FILE_ENV, "/no/such/token");
+    let out = credential::run(&["get".to_owned()], ASKED, &gone, &mut Never);
+    assert_eq!((out.code, out.stdout.as_str()), (1, "quit=true\n"));
 
     for operation in ["store", "erase"] {
         let out = credential::run(&[operation.to_owned()], &told, &env, &mut Never);

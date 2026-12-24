@@ -10,10 +10,10 @@
 //!   whether the Session may work, and is the real `git` for everything
 //!   else.
 //!
-//! Outside a Session a shim is not there: without `VEGA2_TOKEN` in the
-//! environment every call goes to the next tool of the name on PATH,
-//! unchanged. Where a shim passes a call through, the output and the exit
-//! code are the original's; what a shim says itself goes to stderr.
+//! Outside a Session a shim is not there: without `VEGA2_TOKEN_FILE` or
+//! `VEGA2_TOKEN` in the environment every call goes to the next tool of the
+//! name on PATH, unchanged. Where a shim passes a call through, the output
+//! and the exit code are the original's; what a shim says itself goes to stderr.
 //!
 //! All shims are one program (`vega-shim`), built on the shim core of
 //! vega 1.0 (`core`): it finds the original past every shim, hands the
@@ -44,9 +44,11 @@ use std::io;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
-/// The variable whose presence marks a vega 2.0 Session: the token the
-/// daemon hands a session at its start. Without it every shim is inert.
+/// The variables of which one marks a vega 2.0 Session: the token itself,
+/// and the file the daemon hands a session its token in. Without either
+/// every shim is inert.
 pub const MARKER_ENV: &str = "VEGA2_TOKEN";
+pub const MARKER_FILE_ENV: &str = "VEGA2_TOKEN_FILE";
 
 /// The variable that names the worktree of the Session's seat. The rails
 /// of `git` are about the clone this worktree belongs to.
@@ -76,6 +78,13 @@ pub const ACTIVATE_SCRIPT: &str = include_str!("activate.sh");
 /// A variable of the Session that is set and not empty.
 pub(crate) fn session_var(name: &str) -> Option<OsString> {
     std::env::var_os(name).filter(|value| !value.is_empty())
+}
+
+/// Whether this process runs in a Session.
+pub(crate) fn in_session() -> bool {
+    [MARKER_FILE_ENV, MARKER_ENV]
+        .iter()
+        .any(|name| session_var(name).is_some())
 }
 
 /// Puts the shims into a directory, which is made when it is not there:

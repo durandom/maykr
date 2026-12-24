@@ -36,6 +36,11 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// device (`login`).
 pub const TOKEN_ENV: &str = vega_core::env::TOKEN;
 
+/// The environment variable that names the file a session finds its token
+/// in: how the daemon hands it over. Where it is set, the CLI is run by a
+/// session, and the file is the only place its token is looked for.
+pub const TOKEN_FILE_ENV: &str = vega_core::env::TOKEN_FILE;
+
 /// The environment variable that names the Project meant.
 pub const PROJECT_ENV: &str = vega_core::env::PROJECT;
 
@@ -82,7 +87,22 @@ impl Env {
 
     /// Whether the CLI is run by a session: the daemon gave it a token.
     pub fn in_session(&self) -> bool {
-        self.is_set(TOKEN_ENV)
+        self.is_set(TOKEN_ENV) || self.is_set(TOKEN_FILE_ENV)
+    }
+
+    /// The token of the session the CLI is run by. An error is a file that
+    /// cannot be used: then the session is nobody, and never the Slayer.
+    fn session_token(&self) -> Result<Option<String>, String> {
+        if !self.is_set(TOKEN_FILE_ENV) {
+            return Ok(self.var(TOKEN_ENV).map(str::to_owned));
+        }
+        let Some(file) = self.var(TOKEN_FILE_ENV) else {
+            return Ok(None);
+        };
+        match login::read(std::path::Path::new(file)) {
+            Ok(None) => Err(format!("{file} holds no token: this session is over")),
+            read => read,
+        }
     }
 
     pub fn with(mut self, name: &str, value: impl Into<String>) -> Self {
@@ -95,6 +115,7 @@ impl Env {
     pub fn from_process() -> Self {
         let names = [
             TOKEN_ENV,
+            TOKEN_FILE_ENV,
             PROJECT_ENV,
             DAEMON_ENV,
             CONFIG_ENV,
@@ -190,7 +211,7 @@ fn help_all() -> String {
     out.table(0, "commands", &["command", "for", "does"], &rows);
     flags(&mut out, "flags", GLOBAL);
     out.text(0, "environment", format!(
-        "{TOKEN_ENV} (who is calling; the daemon decides what it stands for), {PROJECT_ENV}, {DAEMON_ENV} (unix:<path> or tcp:<host>:<port>)"
+        "{TOKEN_FILE_ENV} or {TOKEN_ENV} (who is calling; the daemon decides what it stands for), {PROJECT_ENV}, {DAEMON_ENV} (unix:<path> or tcp:<host>:<port>)"
     ));
     out.plain(
         0,
@@ -305,7 +326,13 @@ fn answered(args: &[String], env: &Env, transport: &mut dyn Transport) -> Output
     let kept = env.login.as_deref().filter(|_| !env.in_session());
     let logout = matches!(verb, Verb::Logout {});
     let token = match kept.map(login::read) {
-        None => env.var(TOKEN_ENV).map(str::to_owned),
+        None => match env.session_token() {
+            Ok(token) => token,
+            Err(reason) => {
+                let help = "A session whose token is gone has ended: stop working".to_owned();
+                return failure(json, "token_file", &reason, &[help], ERROR);
+            }
+        },
         Some(Ok(token)) => token,
         // A logout removes a file that cannot be used, too.
         Some(Err(_)) if logout => None,

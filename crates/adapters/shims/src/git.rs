@@ -29,7 +29,7 @@ use std::process::{Command, ExitCode, Stdio};
 
 use crate::ask::{self, Answer};
 use crate::core::{self, Entered};
-use crate::{MARKER_ENV, REFUSED, VEGA_ENV, WORKTREE_ENV, session_var};
+use crate::{REFUSED, VEGA_ENV, WORKTREE_ENV, in_session, session_var};
 
 const TOOL: &str = "git";
 
@@ -261,7 +261,7 @@ pub fn main() -> ExitCode {
         Err(code) => return code,
     };
     // Outside a Session the shim is not there.
-    if session_var(MARKER_ENV).is_some() {
+    if in_session() {
         let args: Vec<OsString> = env::args_os().skip(1).collect();
         // An error of the shim never stands in the way of work: a panic
         // lets the call through like everything else that is not known.
