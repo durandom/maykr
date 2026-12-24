@@ -75,6 +75,37 @@ pub struct Setup {
     pub salt: Box<dyn FnMut() -> u128>,
 }
 
+/// Where one session works: decided when it starts, for a daemon whose
+/// seats each have a directory of their own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Place {
+    /// The directory the session works in, in its Arena.
+    pub work_dir: PathBuf,
+    /// The user whose harness the session runs with in that Arena.
+    pub host: Host,
+    /// What the session gets in its environment beyond what its harness
+    /// planned. A variable both name is the place's.
+    pub env: BTreeMap<String, String>,
+    /// Where a session in that Arena reaches the daemon, when it is not
+    /// where the setup says.
+    pub daemon: Option<String>,
+}
+
+/// Gives a session its place before it starts: makes its directory, and
+/// whatever else has to be there. Called again for a start under the same
+/// summon: it finds what it made.
+pub trait Placing {
+    /// `session_dir` is the session's own directory in the state tree,
+    /// for what the place keeps per session. An error starts nothing.
+    fn place(
+        &mut self,
+        arena: &ArenaName,
+        id: &SummonId,
+        spec: &LaunchSpec,
+        session_dir: &Path,
+    ) -> Result<Place, String>;
+}
+
 /// A number from the system's source of random bytes. A system without
 /// one gives no number: nothing is started with a guessable one.
 pub fn random() -> io::Result<u128> {
@@ -89,6 +120,7 @@ pub struct Launching<M, H> {
     inner: M,
     harness: H,
     setup: Setup,
+    placing: Option<Box<dyn Placing>>,
 }
 
 /// The directory of the session of a summon: its id, with every sign a
@@ -132,7 +164,16 @@ impl<M: Mux, H: Harness + HarnessConfig> Launching<M, H> {
             inner,
             harness,
             setup,
+            placing: None,
         }
+    }
+
+    /// The same launcher, asking `placing` where each session works, in
+    /// place of the one directory and the one user of its setup.
+    #[must_use]
+    pub fn placing(mut self, placing: Box<dyn Placing>) -> Self {
+        self.placing = Some(placing);
+        self
     }
 
     /// The mux behind.
@@ -142,7 +183,12 @@ impl<M: Mux, H: Harness + HarnessConfig> Launching<M, H> {
 
     /// Plans the session, writes its files and has its directory trusted.
     /// Gives the launch spec the mux behind is to carry out.
-    fn prepare(&mut self, id: &SummonId, spec: &LaunchSpec) -> Result<LaunchSpec, String> {
+    fn prepare(
+        &mut self,
+        arena: &ArenaName,
+        id: &SummonId,
+        spec: &LaunchSpec,
+    ) -> Result<LaunchSpec, String> {
         let Some(role) = self.setup.roles.get(&spec.role) else {
             return Err(format!(
                 "the role file of {} names no prompt and no harness: nothing says how to run it",
@@ -150,6 +196,15 @@ impl<M: Mux, H: Harness + HarnessConfig> Launching<M, H> {
             ));
         };
         let dir = session_dir(&self.setup.sessions, id);
+        let place = match &mut self.placing {
+            Some(placing) => placing.place(arena, id, spec, &dir)?,
+            None => Place {
+                work_dir: self.setup.work_dir.clone(),
+                host: self.setup.host.clone(),
+                env: BTreeMap::new(),
+                daemon: None,
+            },
+        };
         let ask = Ask {
             role: spec.role.clone(),
             seat: spec.seat.clone(),
@@ -163,14 +218,14 @@ impl<M: Mux, H: Harness + HarnessConfig> Launching<M, H> {
             conversation: Conversation::Fresh,
             profile: role.profile.clone(),
             session_dir: dir.clone(),
-            work_dir: self.setup.work_dir.clone(),
+            work_dir: place.work_dir.clone(),
             salt: (self.setup.salt)(),
         };
         let plan = self.harness.plan(&ask).map_err(|error| error.to_string())?;
         self.write(&dir, &plan)?;
         // A session in a directory its harness does not trust would sit
         // at a question nobody answers: it is not started.
-        let (host, work_dir) = (&self.setup.host, &self.setup.work_dir);
+        let (host, work_dir) = (&place.host, &place.work_dir);
         if let Err(error) = self.harness.trust(host, work_dir) {
             return Err(format!(
                 "{} is not trusted by the harness, so no session is started there: {error}",
@@ -181,8 +236,10 @@ impl<M: Mux, H: Harness + HarnessConfig> Launching<M, H> {
         let mut spec = spec.clone();
         spec.run.command = plan.command;
         spec.run.env = plan.env;
-        spec.run.dir = Some(self.setup.work_dir.clone());
-        spec.run.daemon = Some(self.setup.daemon.clone());
+        spec.run.env.extend(place.env);
+        spec.run.dir = Some(place.work_dir);
+        let daemon = place.daemon.unwrap_or_else(|| self.setup.daemon.clone());
+        spec.run.daemon = Some(daemon);
         Ok(spec)
     }
 
@@ -234,7 +291,8 @@ impl<M: Mux, H: Harness + HarnessConfig> Mux for Launching<M, H> {
         if self.inner.state(arena, id) == SessionState::Running {
             return Ok(Started::AlreadyExists);
         }
-        let spec = self.prepare(id, spec).map_err(|reason| MuxError::Failed {
+        let prepared = self.prepare(arena, id, spec);
+        let spec = prepared.map_err(|reason| MuxError::Failed {
             arena: arena.clone(),
             reason,
         })?;

@@ -401,3 +401,130 @@ fn what_the_mux_tells_of_a_session_reaches_the_daemon_through_the_launcher() {
     launching.forget(&triton(), &id).unwrap();
     assert_eq!(mux.state(&triton(), &id), SessionState::Absent);
 }
+
+// A place per session: its seat's worktree in its Arena.
+
+/// Gives every session a directory below the Arena's, and one variable.
+struct PerSeat {
+    asked: std::rc::Rc<std::cell::RefCell<Vec<(ArenaName, SummonId, PathBuf)>>>,
+    refuse: bool,
+    /// One more variable, beside `PATH`.
+    more: Option<(&'static str, &'static str)>,
+}
+
+impl vega_daemon::launch::Placing for PerSeat {
+    fn place(
+        &mut self,
+        arena: &ArenaName,
+        id: &SummonId,
+        spec: &LaunchSpec,
+        session_dir: &Path,
+    ) -> Result<vega_daemon::launch::Place, String> {
+        let mut asked = self.asked.borrow_mut();
+        asked.push((arena.clone(), id.clone(), session_dir.to_owned()));
+        if self.refuse {
+            return Err("the repository cannot be reached".to_owned());
+        }
+        Ok(vega_daemon::launch::Place {
+            work_dir: PathBuf::from(format!("/arenas/{arena}/{}", spec.bead)),
+            host: Host {
+                home: PathBuf::from(format!("/home/{arena}")),
+            },
+            env: [("PATH", "/shims:/usr/bin")]
+                .into_iter()
+                .chain(self.more)
+                .map(|(name, value)| (name.to_owned(), value.to_owned()))
+                .collect(),
+            // The Arena of the test's sentinel reaches the daemon over
+            // the net; every other where the setup says.
+            daemon: (*arena == triton() && self.more.is_none())
+                .then(|| "tcp:100.64.0.5:7411".to_owned()),
+        })
+    }
+}
+
+#[test]
+fn a_session_with_a_place_of_its_own_works_and_is_trusted_there_with_what_the_place_adds() {
+    let scratch = Scratch::new("launch");
+    let mux = FakeMux::new();
+    let harness = FakeHarness::new();
+    let asked = std::rc::Rc::default();
+    let placing = PerSeat {
+        asked: std::rc::Rc::clone(&asked),
+        refuse: false,
+        more: None,
+    };
+    let mut launching =
+        Launching::new(mux.clone(), harness.clone(), setup(&scratch)).placing(Box::new(placing));
+    let id = id();
+
+    launching.start(&triton(), &id, &spec(&id)).unwrap();
+
+    let dir = session_dir(&scratch.path().join("state/projects/vega/sessions"), &id);
+    assert_eq!(*asked.borrow(), [(triton(), id.clone(), dir)]);
+    let run = mux.launched(&triton(), &id).expect("a session").run;
+    assert_eq!(
+        run.dir.as_deref(),
+        Some(Path::new("/arenas/triton/vega-12"))
+    );
+    // What the place adds lies beside what the harness planned.
+    assert_eq!(run.env["PATH"], "/shims:/usr/bin");
+    assert_eq!(run.env["FAKE_AGENT_SEAT"], "sentinel@vega/vega-12");
+    assert_eq!(run.daemon.as_deref(), Some("tcp:100.64.0.5:7411"));
+    // The harness of the Arena's user trusts that directory, and not the
+    // one of the setup.
+    let there = Host {
+        home: PathBuf::from("/home/triton"),
+    };
+    let trusted = harness.trusted(&there);
+    assert_eq!(trusted, [PathBuf::from("/arenas/triton/vega-12")]);
+    assert_eq!(harness.trusted(&host()), Vec::<PathBuf>::new());
+    assert_eq!(run.token.as_ref().map(Secret::expose), Some(TOKEN));
+}
+
+#[test]
+fn a_session_that_cannot_be_given_its_place_is_not_started() {
+    let scratch = Scratch::new("launch");
+    let mux = FakeMux::new();
+    let placing = PerSeat {
+        asked: std::rc::Rc::default(),
+        refuse: true,
+        more: None,
+    };
+    let mut launching =
+        Launching::new(mux.clone(), FakeHarness::new(), setup(&scratch)).placing(Box::new(placing));
+    let id = id();
+
+    let refused = launching.start(&triton(), &id, &spec(&id));
+
+    let Err(MuxError::Failed { reason, .. }) = &refused else {
+        panic!("{refused:?}");
+    };
+    assert!(
+        reason.contains("the repository cannot be reached"),
+        "{reason}"
+    );
+    assert_eq!(mux.state(&triton(), &id), SessionState::Absent);
+    // Nothing of the session was written either.
+    let dir = session_dir(&scratch.path().join("state/projects/vega/sessions"), &id);
+    assert!(!dir.exists());
+}
+
+#[test]
+fn a_variable_the_place_and_the_plan_both_name_is_the_places() {
+    let scratch = Scratch::new("launch");
+    let mux = FakeMux::new();
+    let placing = PerSeat {
+        asked: std::rc::Rc::default(),
+        refuse: false,
+        more: Some(("FAKE_AGENT_SEAT", "the place wins")),
+    };
+    let mut launching =
+        Launching::new(mux.clone(), FakeHarness::new(), setup(&scratch)).placing(Box::new(placing));
+    let id = id();
+    launching.start(&triton(), &id, &spec(&id)).unwrap();
+    let run = mux.launched(&triton(), &id).expect("a session").run;
+    assert_eq!(run.env["FAKE_AGENT_SEAT"], "the place wins");
+    // A place that names no way to the daemon leaves the setup's.
+    assert_eq!(run.daemon.as_deref(), Some("unix:/run/vega2/daemon.sock"));
+}
