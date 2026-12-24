@@ -21,7 +21,7 @@ use serde_json::{Value, json};
 
 use crate::envelope::Envelope;
 use crate::journal::{DATA, Projection};
-use crate::{BdStore, StoreError, beside_of, forget, unavailable};
+use crate::{BdStore, StoreError, beside_of, check_label, check_title, forget, unavailable};
 
 /// The import, with its rows on standard input.
 const IMPORT: &[&str] = &["import", "--json", "-"];
@@ -34,15 +34,17 @@ impl BdStore {
         if adoption.new.is_empty() {
             return Ok(adoption.made());
         }
+        let nothing = |reason: String| unavailable(format!("no old bead was written: {reason}"));
         let mut rows = String::new();
         for bead in &adoption.new {
-            rows.push_str(&row(bead, at).map_err(unavailable)?.to_string());
+            as_given(bead).map_err(|error| nothing(format!("{}: {error}", bead.id)))?;
+            rows.push_str(&row(bead, at).map_err(nothing)?.to_string());
             rows.push('\n');
         }
         let envelope = Envelope::new(&Actor::Daemon, at);
-        let actor = envelope.text().map_err(unavailable)?;
+        let actor = envelope.text().map_err(nothing)?;
         self.rehearse(&actor, &rows, &adoption.new)
-            .map_err(|error| unavailable(format!("no old bead was written: {error}")))?;
+            .map_err(|error| nothing(error.to_string()))?;
 
         let done = self.write(envelope, IMPORT, Some(&rows));
         // The journal says what is there, whatever the tool said.
@@ -51,14 +53,13 @@ impl BdStore {
         let came = all - missing(&read, &adoption.new).count();
         let cut_short = match done {
             Ok(_) if came == all => None,
-            Ok(_) => Some("the tool said that all of them did".to_owned()),
-            Err(BeadError::Unavailable { reason }) => Some(reason),
-            Err(error) => Some(error.to_string()),
+            Ok(_) => Some("the tool left the others out and did not say so".to_owned()),
+            Err(error) => Some(why(error)),
         };
-        if let Some(why) = cut_short {
+        if let Some(reason) = cut_short {
             return Err(unavailable(format!(
-                "{came} of {all} old beads came over, and then: {why}; the same adoption again \
-                 brings the rest"
+                "only {came} of {all} old beads came over: {reason}; the same adoption again brings \
+                 the rest"
             )));
         }
         let left_out = left_out(&read, &adoption.new);
@@ -98,6 +99,22 @@ impl BdStore {
                 "the tool did not take {id}, and said so nowhere"
             ))),
         }
+    }
+}
+
+/// Whether the tool keeps what an old bead says as it says it. An import
+/// asks less than the other calls do.
+fn as_given(bead: &OldBead) -> Result<(), String> {
+    check_title(&bead.title).map_err(why)?;
+    let mut labels = bead.labels.iter();
+    labels.try_for_each(|label| check_label(label).map_err(why))
+}
+
+/// What an error says, without the words every one of a store begins with.
+fn why(error: BeadError) -> String {
+    match error {
+        BeadError::Unavailable { reason } => reason,
+        error => error.to_string(),
     }
 }
 

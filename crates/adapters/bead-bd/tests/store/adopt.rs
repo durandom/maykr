@@ -169,7 +169,7 @@ fn a_broken_off_adoption_is_finished_by_the_next() {
 
     let said = reason(store.adopt(&backlog(), t(1)));
 
-    let far = "2 of 4 old beads came over, and then: ";
+    let far = "only 2 of 4 old beads came over: ";
     assert!(said.starts_with(far), "{said}");
     let why =
         "exited with 1: import failed: the power went; the same adoption again brings the rest";
@@ -237,6 +237,38 @@ fn an_adoption_leaves_nothing_beside_the_store() {
     let before = store.journal_head();
     store.adopt(&[old("shop-1"), old("shop-3")], t(4)).unwrap();
     assert_eq!(store.journal_head(), before);
+}
+
+/// An import keeps a label with a blank in front, and no later call can take
+/// it off again. So the adapter asks of an old bead what it asks of others.
+#[test]
+fn an_old_bead_the_tool_would_not_keep_as_given_is_named_and_none_comes_over() {
+    if skipped().is_some() {
+        return;
+    }
+    let mut store = new_store();
+    let untitled = OldBead {
+        title: "  ".to_owned(),
+        ..old("shop-2")
+    };
+    let labelled = |label: &str| OldBead {
+        labels: ["fine".to_owned(), label.to_owned()].into(),
+        ..old("shop-2")
+    };
+    let wrong = [
+        untitled,
+        labelled(""),
+        labelled(" lead"),
+        labelled("trail\t"),
+    ];
+    for bead in wrong {
+        let said = reason(store.adopt(&[old("shop-1"), bead], t(1)));
+        assert!(
+            said.starts_with("no old bead was written: shop-2: the tool keeps no "),
+            "{said}"
+        );
+    }
+    assert_eq!(all_changes(&*store), []);
 }
 
 /// The tool counts a ring over parents and dependencies as one, and the
