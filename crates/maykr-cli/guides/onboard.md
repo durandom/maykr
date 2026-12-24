@@ -8,9 +8,10 @@ rule holds from here on: you show a preview, and only the Slayer applies a go.
 1. Run `maykr onboard`. It writes nothing. It shows the Project this checkout would be, and
    what is still missing.
 2. Choose the check with the Slayer: the one command that must pass before work lands. Look at
-   the files under `signs` and at what the repository's own CI runs, propose one command and
-   run it here. It is run by /bin/sh in a clean tree, so it must need nothing that was set up
-   by hand. Never guess it.
+   the files under `signs` and at what the repository's own CI runs, and propose one command.
+   Never guess it. The daemon runs it by /bin/sh in a clean tree, with its own PATH and no
+   other variable of this shell. Try it that way, and say so when it needs more:
+   `env -i PATH="$PATH" /bin/sh -c "<command>"`
 3. Run `maykr onboard --check "<command>"` and show the preview. On the Slayer's yes run the
    command line it gives, the one that ends with `--apply`. The daemon writes the
    configuration and adds the Project. If it refuses, say why and stop.
