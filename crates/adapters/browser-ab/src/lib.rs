@@ -12,13 +12,13 @@
 //!
 //! Nothing is made on the Arena and nothing is started here, so nothing can
 //! fail here. Nothing is closed either when a Session ends: the background
-//! program outlives it and ends by itself (`IDLE`).
+//! program has no terminal, outlives it, and ends by itself (`IDLE`).
 //!
-//! The sockets lie at `<home>/.agent-browser/namespaces/<name>/run/`, and
-//! the path of a socket has room for 103 bytes. A name here is always
-//! sixteen of them. Below a home so deep that this is too much, the tool
-//! refuses to open a page and says how long the path would be: it neither
-//! cuts the name nor falls back to the browsers everybody shares.
+//! A socket lies at `namespaces/<name>/run/<session name>.sock` in the
+//! tool's directory, and its whole path has room for 103 bytes. A name here
+//! is always sixteen of them. Below a home so deep that this is too much,
+//! the tool refuses to open a page and says how long the path would be: it
+//! neither cuts the name nor falls back to the browsers everybody shares.
 //!
 //! What a namespace does not divide, and the Sessions of an Arena share: the
 //! tool's own store of logins (`agent-browser auth`), its configuration and
