@@ -22,12 +22,12 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use vega_core::{ArenaName, DialogKind, Mux, ProgramStatus, SessionState, SummonId};
-use vega_mux_rex::{RexMux, Server};
-use vega_testkit::mux_contract::{MuxBench, Shown};
+use maykr_core::{ArenaName, DialogKind, Mux, ProgramStatus, SessionState, SummonId};
+use maykr_mux_rex::{RexMux, Server};
+use maykr_testkit::mux_contract::{MuxBench, Shown};
 
 /// Set to `skip`, the tests that need a rex server are not run.
-pub const SWITCH: &str = "VEGA_TEST_REX";
+pub const SWITCH: &str = "MAYKR_TEST_REX";
 
 /// The reason not to run a test that needs a rex server, when there is one.
 pub fn skipped() -> Option<String> {
@@ -190,7 +190,11 @@ wait "$server" 2>/dev/null
 /// A new directory for a private server, under the system's temporary
 /// directory. `name` becomes part of its name.
 fn new_dir(name: &str) -> PathBuf {
-    std::env::temp_dir().join(format!("vega-mux-{}-{}-{name}", std::process::id(), next()))
+    std::env::temp_dir().join(format!(
+        "maykr-mux-{}-{}-{name}",
+        std::process::id(),
+        next()
+    ))
 }
 
 /// A directory for a server that is started more than once. It goes when

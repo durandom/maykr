@@ -1,11 +1,11 @@
 //! A clone on a lab with worktrees made by the real `wt`, and the bench of
 //! the Worktrees contract on it. Everything is in a temporary directory:
 //! the remote is a bare repository beside the clone, no `git` and no `wt`
-//! sees anything of the host (see `vega_git_lab`), and the settings and
+//! sees anything of the host (see `maykr_git_lab`), and the settings and
 //! approvals of worktrunk lie in the lab too. The worktrunk configuration
 //! of whoever runs the tests is neither read nor written.
 //!
-//! `VEGA_TEST_WT` names the `wt` to run by its whole path. Set to `skip`,
+//! `MAYKR_TEST_WT` names the `wt` to run by its whole path. Set to `skip`,
 //! the tests that need `wt` are not run. Without it, `wt` is looked for
 //! where a package manager puts it.
 
@@ -14,14 +14,14 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use vega_core::{CommitId, SeatAddress, Worktrees};
-use vega_forge_git::{Config as GitConfig, DEFAULT_NAMESPACE, Git, GitForge, Identity};
-use vega_git_lab::{Lab, MAIN};
-use vega_testkit::worktrees_contract::WorktreesBench;
-use vega_worktree_wt::{Config, PLACES, Wt, WtWorktrees};
+use maykr_core::{CommitId, SeatAddress, Worktrees};
+use maykr_forge_git::{Config as GitConfig, DEFAULT_NAMESPACE, Git, GitForge, Identity};
+use maykr_git_lab::{Lab, MAIN};
+use maykr_testkit::worktrees_contract::WorktreesBench;
+use maykr_worktree_wt::{Config, PLACES, Wt, WtWorktrees};
 
 /// Names the `wt` of the tests, or leaves them out.
-pub const SWITCH: &str = "VEGA_TEST_WT";
+pub const SWITCH: &str = "MAYKR_TEST_WT";
 
 /// The reason not to run a test that needs `wt`, when there is one.
 pub fn skipped() -> Option<String> {
@@ -29,7 +29,7 @@ pub fn skipped() -> Option<String> {
     (wanted == "skip").then(|| format!("{SWITCH}=skip"))
 }
 
-/// The `wt` the tests run: the one `VEGA_TEST_WT` names, else the first
+/// The `wt` the tests run: the one `MAYKR_TEST_WT` names, else the first
 /// where a package manager puts it.
 pub fn wt_program() -> PathBuf {
     let named = std::env::var(SWITCH).ok().filter(|path| !path.is_empty());
@@ -168,11 +168,11 @@ impl WorktreesBench for WtLab {
     }
 
     fn seat(&self) -> SeatAddress {
-        seat("sentinel@vega/vega-12")
+        seat("sentinel@maykr/maykr-12")
     }
 
     fn other_seat(&self) -> SeatAddress {
-        seat("sentinel@vega/vega-13")
+        seat("sentinel@maykr/maykr-13")
     }
 
     fn main_checkout(&self) -> Option<PathBuf> {

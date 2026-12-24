@@ -35,9 +35,9 @@ use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
+use maykr_bounded::{Failure, Limit};
+use maykr_core::{ArenaExec, ArenaName, Call, ExecError, Ran};
 use thiserror::Error;
-use vega_bounded::{Failure, Limit};
-use vega_core::{ArenaExec, ArenaName, Call, ExecError, Ran};
 
 /// Where `ssh` is unless the daemon's configuration says otherwise.
 pub const DEFAULT_PROGRAM: &str = "/usr/bin/ssh";
@@ -54,12 +54,12 @@ pub const DEFAULT_PATIENCE: Duration = Duration::from_secs(120);
 /// byte of the command's own input is lost.
 const FAR_SCRIPT: &str = concat!(
     r#"exec env -i HOME="$HOME" PATH=/usr/bin:/bin /bin/sh -c 'head=$(dd bs=1 count="$1" 2>/dev/null); "#,
-    r##"case $head in *"#vega2-call") eval "$head";; "##,
+    r##"case $head in *"#maykr-call") eval "$head";; "##,
     r#"*) echo "the call did not arrive whole" >&2; exit 97;; esac' sh"#
 );
 
 /// The last word of a call, so that half a call is never run.
-const END: &str = "#vega2-call";
+const END: &str = "#maykr-call";
 
 /// Why an Arena cannot be reached this way as it is configured.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
@@ -294,7 +294,7 @@ impl SshExec {
         let nth = NEXT.fetch_add(1, Ordering::Relaxed);
         let since = std::time::SystemTime::UNIX_EPOCH.elapsed();
         let since = since.map_or(0, |since| since.as_nanos());
-        let mark = format!("vega2-{}-{nth}-{since}", std::process::id());
+        let mark = format!("maykr-{}-{nth}-{since}", std::process::id());
         let head = head(call, &mark, self.patience)?;
 
         let program = self.program.display();
@@ -306,7 +306,7 @@ impl SshExec {
             .envs(self.env.iter().cloned());
         let mut input = head.into_bytes();
         input.extend_from_slice(call.stdin.as_deref().unwrap_or_default().as_bytes());
-        let ran = vega_bounded::run(&mut command, Some(input), Limit::InJob(self.patience));
+        let ran = maykr_bounded::run(&mut command, Some(input), Limit::InJob(self.patience));
         match ran {
             Ok(ran) => read_answer(&mark, &ran.stdout, &ran.stderr),
             Err(Failure::NotRun(error)) => Err(format!("{program} cannot be run: {error}")),

@@ -18,8 +18,8 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use maykr_core::{ArenaName, Changed, Following, MuxError, SessionChange, SummonId};
 use serde::Deserialize;
-use vega_core::{ArenaName, Changed, Following, MuxError, SessionChange, SummonId};
 
 use crate::tool::{self, Server};
 use crate::{RexMux, label};
@@ -119,7 +119,7 @@ pub(crate) fn hear(line: &str) -> Heard {
 }
 
 /// What the stream has told so far: which session of rex is which session
-/// of vega's, and which clients are scripts.
+/// of maykr's, and which clients are scripts.
 #[derive(Debug, Default)]
 pub(crate) struct Known {
     namespace: String,
@@ -353,7 +353,9 @@ mod tests {
     const SESSION: &str = "session:01a2";
 
     fn id() -> SummonId {
-        "42:r4-assign:sentinel@vega/vega-12".parse().expect("an id")
+        "42:r4-assign:sentinel@maykr/maykr-12"
+            .parse()
+            .expect("an id")
     }
 
     /// A terminal's event, wrapped twice, as `rex events --json` prints it.
@@ -376,8 +378,8 @@ mod tests {
     #[test]
     fn the_lines_of_the_stream_are_read_as_rex_writes_them() {
         // Lines seen on rex 1.0.1, shortened.
-        let created = r#"{"type":"session_created","payload":{"session":{"session_id":"session:01a2","label":"vega/42:r4-assign:sentinel@vega/vega-12 vega-12"}}}"#;
-        let label = "vega/42:r4-assign:sentinel@vega/vega-12 vega-12".to_owned();
+        let created = r#"{"type":"session_created","payload":{"session":{"session_id":"session:01a2","label":"maykr/42:r4-assign:sentinel@maykr/maykr-12 maykr-12"}}}"#;
+        let label = "maykr/42:r4-assign:sentinel@maykr/maykr-12 maykr-12".to_owned();
         assert_eq!(
             hear(created),
             Heard::Created {
@@ -436,8 +438,11 @@ mod tests {
     }
 
     fn known() -> Known {
-        let mut known = Known::new("vega");
-        known.learn(SESSION, "vega/42:r4-assign:sentinel@vega/vega-12 vega-12");
+        let mut known = Known::new("maykr");
+        known.learn(
+            SESSION,
+            "maykr/42:r4-assign:sentinel@maykr/maykr-12 maykr-12",
+        );
         known
     }
 
@@ -446,7 +451,7 @@ mod tests {
     }
 
     #[test]
-    fn an_event_is_a_hint_for_the_session_of_vegas_it_is_about() {
+    fn an_event_is_a_hint_for_the_session_of_maykrs_it_is_about() {
         let mut known = known();
         let status = Heard::Status { session: session() };
         assert_eq!(known.hint(status), change(Changed::Status));
@@ -458,7 +463,7 @@ mod tests {
         let status = Heard::Status { session: session() };
         assert_eq!(known.hint(status), None);
 
-        let label = "vega/42:r4-assign:sentinel@vega/vega-12 vega-12".to_owned();
+        let label = "maykr/42:r4-assign:sentinel@maykr/maykr-12 maykr-12".to_owned();
         let session = "session:new".to_owned();
         let created = Heard::Created { session, label };
         assert_eq!(known.hint(created), change(Changed::Started));
@@ -471,8 +476,8 @@ mod tests {
         let mut known = known();
         for label in [
             "by hand",
-            "other/42:r4-assign:sentinel@vega/vega-12 vega-12",
-            "vega/notes",
+            "other/42:r4-assign:sentinel@maykr/maykr-12 maykr-12",
+            "maykr/notes",
         ] {
             let session = "session:theirs".to_owned();
             let label = label.to_owned();

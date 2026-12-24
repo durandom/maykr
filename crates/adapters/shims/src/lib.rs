@@ -3,19 +3,19 @@
 //! A shim stands first on the PATH of a Session under the name of a known
 //! tool:
 //!
-//! - `bd` denies the direct work store tool and says which `vega` command
+//! - `bd` denies the direct work store tool and says which `maykr` command
 //!   to use in its place.
 //! - `git` refuses a commit in the main checkout of the clone the
 //!   Session's worktree belongs to, asks the daemon at `commit` and `push`
 //!   whether the Session may work, and is the real `git` for everything
 //!   else.
 //!
-//! Outside a Session a shim is not there: without `VEGA2_TOKEN_FILE` or
-//! `VEGA2_TOKEN` in the environment every call goes to the next tool of the
+//! Outside a Session a shim is not there: without `MAYKR_TOKEN_FILE` or
+//! `MAYKR_TOKEN` in the environment every call goes to the next tool of the
 //! name on PATH, unchanged. Where a shim passes a call through, the output
 //! and the exit code are the original's; what a shim says itself goes to stderr.
 //!
-//! All shims are one program (`vega-shim`), built on the shim core of
+//! All shims are one program (`maykr-shim`), built on the shim core of
 //! vega 1.0 (`core`): it finds the original past every shim, hands the
 //! call over by `exec`, and stops a call that comes back to it.
 //!
@@ -44,23 +44,23 @@ use std::io;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
-/// The variables of which one marks a vega 2.0 Session: the token itself,
+/// The variables of which one marks a maykr Session: the token itself,
 /// and the file the daemon hands a session its token in. Without either
 /// every shim is inert.
-pub const MARKER_ENV: &str = "VEGA2_TOKEN";
-pub const MARKER_FILE_ENV: &str = "VEGA2_TOKEN_FILE";
+pub const MARKER_ENV: &str = "MAYKR_TOKEN";
+pub const MARKER_FILE_ENV: &str = "MAYKR_TOKEN_FILE";
 
 /// The variable that names the worktree of the Session's seat. The rails
 /// of `git` are about the clone this worktree belongs to.
-pub const WORKTREE_ENV: &str = "VEGA2_WORKTREE";
+pub const WORKTREE_ENV: &str = "MAYKR_WORKTREE";
 
-/// The variable that names the `vega` of the Session by its whole path: a
-/// shim asks the daemon through it and through no `vega` of the PATH.
-pub const VEGA_ENV: &str = "VEGA2_VEGA";
+/// The variable that names the `maykr` of the Session by its whole path: a
+/// shim asks the daemon through it and through no `maykr` of the PATH.
+pub const MAYKR_ENV: &str = "MAYKR_BIN";
 
 /// The variable that names the directory of the shims: `activate.sh` puts
 /// it first on PATH again where a shell moved it.
-pub const SHIMS_ENV: &str = "VEGA2_SHIMS";
+pub const SHIMS_ENV: &str = "MAYKR_SHIMS";
 
 /// The exit code of a shim that refused a call: the tool was found and was
 /// not run.
@@ -131,9 +131,9 @@ pub struct Session {
     pub path: OsString,
     /// The worktree of the Session's seat.
     pub worktree: PathBuf,
-    /// The `vega` executable of the Session: its `git` asks it for a
+    /// The `maykr` executable of the Session: its `git` asks it for a
     /// credential, and the shims ask the daemon through it.
-    pub vega: PathBuf,
+    pub maykr: PathBuf,
 }
 
 /// A word as a POSIX shell reads it back unchanged.
@@ -160,11 +160,11 @@ fn part_of(bytes: &[u8]) -> &OsStr {
 
 /// The variables a launch adds to the environment of one Session.
 ///
-/// - `PATH` with the shims first, and `VEGA2_SHIMS`, which names them.
-/// - `VEGA2_WORKTREE`.
-/// - `VEGA2_VEGA`: the `vega` the shims ask the daemon through.
+/// - `PATH` with the shims first, and `MAYKR_SHIMS`, which names them.
+/// - `MAYKR_WORKTREE`.
+/// - `MAYKR_BIN`: the `maykr` the shims ask the daemon through.
 /// - The credential helper of `git`, by `GIT_CONFIG_COUNT` and its keys:
-///   every helper configured elsewhere is dropped, `vega git-credential`
+///   every helper configured elsewhere is dropped, `maykr git-credential`
 ///   is the one helper, and git names the repository when it asks. The
 ///   configuration lives in the environment of the Session alone: nothing
 ///   is written to a repository or to a home, and no secret is in it.
@@ -180,13 +180,13 @@ pub fn session_env(session: &Session) -> Vec<(OsString, OsString)> {
         path.push(&session.path);
     }
     let mut helper = OsString::from("!");
-    helper.push(quoted(session.vega.as_os_str()));
+    helper.push(quoted(session.maykr.as_os_str()));
     helper.push(" git-credential");
     let pairs: [(&str, OsString); 12] = [
         ("PATH", path),
         (SHIMS_ENV, session.shims.clone().into_os_string()),
         (WORKTREE_ENV, session.worktree.clone().into_os_string()),
-        (VEGA_ENV, session.vega.clone().into_os_string()),
+        (MAYKR_ENV, session.maykr.clone().into_os_string()),
         ("GIT_TERMINAL_PROMPT", "0".into()),
         ("GIT_CONFIG_COUNT", "3".into()),
         // An empty value drops every helper configured before this one.

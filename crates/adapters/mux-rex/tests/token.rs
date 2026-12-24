@@ -15,14 +15,14 @@ use std::collections::BTreeMap;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
-use support::{Bench, KeptDir, PrivateServer, arena, skipped, wait_until};
-use vega_core::harness::{Ask, Plan};
-use vega_core::harness_config::{Applied, ConfigError, Drift, Host, Profile, Rendered, Trusted};
-use vega_core::{
+use maykr_core::harness::{Ask, Plan};
+use maykr_core::harness_config::{Applied, ConfigError, Drift, Host, Profile, Rendered, Trusted};
+use maykr_core::{
     Harness, HarnessConfig, HarnessError, LaunchSpec, Mux, Secret, SessionState, Started, SummonId,
 };
-use vega_daemon::{Launching, RoleSetup, Setup};
-use vega_testkit::FakeHarness;
+use maykr_daemon::{Launching, RoleSetup, Setup};
+use maykr_testkit::FakeHarness;
+use support::{Bench, KeptDir, PrivateServer, arena, skipped, wait_until};
 
 /// No token of a daemon looks like it.
 const TOKEN: &str = "kept-nowhere-not-a-secret";
@@ -35,8 +35,8 @@ const MARK: &str = "a-mark-in-the-environment";
 struct Shows;
 
 const SHOWS: &str = r#"
-printf 'file=%s\n' "$(cat "$VEGA2_TOKEN_FILE")"
-printf 'variable=%s.\nshown\n' "$VEGA2_TOKEN"
+printf 'file=%s\n' "$(cat "$MAYKR_TOKEN_FILE")"
+printf 'variable=%s.\nshown\n' "$MAYKR_TOKEN"
 stty -echo; exec cat"#;
 
 impl Harness for Shows {
@@ -123,9 +123,9 @@ fn the_server_keeps_the_environment_of_a_session_for_good_and_never_its_token() 
         salt: Box::new(|| 7),
     };
     let mut launching = Launching::new(bench.mux.clone(), Shows, setup);
-    let (ganymede, id) = (arena("ganymede"), "42:r4-assign:sentinel@vega/vega-12");
+    let (ganymede, id) = (arena("ganymede"), "42:r4-assign:sentinel@maykr/maykr-12");
     let id: SummonId = id.parse().unwrap();
-    let mut spec = LaunchSpec::for_summon(&id, &"vega-12".parse().unwrap());
+    let mut spec = LaunchSpec::for_summon(&id, &"maykr-12".parse().unwrap());
     spec.run.token = Some(Secret::new(TOKEN));
 
     assert_eq!(launching.start(&ganymede, &id, &spec), Ok(Started::New));

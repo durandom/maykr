@@ -9,7 +9,7 @@
 //!
 //! A clone may lie on another Arena than the daemon's host (`Git::on`).
 //! Then every `git`, and every look at a directory, is a command run there
-//! through `vega_core::ArenaExec`, and every path is one of that Arena.
+//! through `maykr_core::ArenaExec`, and every path is one of that Arena.
 
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
@@ -17,8 +17,8 @@ use std::process::Command;
 use std::rc::Rc;
 use std::time::Duration;
 
-use vega_bounded::Limit;
-use vega_core::{ArenaExec, ArenaName, Call};
+use maykr_bounded::Limit;
+use maykr_core::{ArenaExec, ArenaName, Call};
 
 /// How long one `git` may take unless told otherwise.
 pub const DEFAULT_PATIENCE: Duration = Duration::from_secs(120);
@@ -181,8 +181,8 @@ impl Git {
             // address from the full name of the host, and asks the
             // resolver for that: seconds for each command when it does
             // not answer. A merge commit names its own.
-            ("GIT_COMMITTER_NAME", "vega".into()),
-            ("GIT_COMMITTER_EMAIL", "vega@localhost".into()),
+            ("GIT_COMMITTER_NAME", "maykr".into()),
+            ("GIT_COMMITTER_EMAIL", "maykr@localhost".into()),
         ];
         let fixed = fixed.into_iter().map(|(name, value)| (name.into(), value));
         fixed.chain(self.extra.iter().cloned()).collect()
@@ -365,21 +365,21 @@ impl There {
 /// exit code that says "no" is an answer, not a failure.
 pub fn run_bounded(command: &mut Command, patience: Duration, what: &str) -> Result<Ran, Failure> {
     let program = command.get_program().to_owned();
-    let ran = vega_bounded::run(command, None, Limit::InJob(patience));
+    let ran = maykr_bounded::run(command, None, Limit::InJob(patience));
     match ran {
         Ok(ran) => Ok(Ran {
             code: ran.code,
             stdout: ran.stdout,
             stderr: ran.stderr,
         }),
-        Err(vega_bounded::Failure::NotRun(error)) => {
+        Err(maykr_bounded::Failure::NotRun(error)) => {
             Err(Failure::new(format!("{program:?} cannot be run: {error}")))
         }
-        Err(vega_bounded::Failure::GaveUp(after)) => Err(Failure::new(format!(
+        Err(maykr_bounded::Failure::GaveUp(after)) => Err(Failure::new(format!(
             "{what} did not come back within {} seconds",
             after.as_secs_f32()
         ))),
-        Err(vega_bounded::Failure::Lost(error)) => Err(Failure::new(format!(
+        Err(maykr_bounded::Failure::Lost(error)) => Err(Failure::new(format!(
             "{what} cannot be waited for: {error}"
         ))),
     }

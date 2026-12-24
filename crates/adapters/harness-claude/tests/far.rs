@@ -7,15 +7,15 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+use maykr_core::harness_config::{ConfigError, Differs, Host, Profile, Trusted};
+use maykr_core::{ArenaExec, ArenaName, Call, ExecError, HarnessConfig, Ran};
+use maykr_daemon::ArenaFiles;
+use maykr_daemon::tools::LocalExec;
+use maykr_harness_claude::ArenaHarness;
+use maykr_harness_claude::trust::{state_file, trusts};
+use maykr_testkit::FarArena;
 use serde_json::{Value as Json, json};
 use support::{Scratch, harness, object, state_and_trusted};
-use vega_core::harness_config::{ConfigError, Differs, Host, Profile, Trusted};
-use vega_core::{ArenaExec, ArenaName, Call, ExecError, HarnessConfig, Ran};
-use vega_daemon::ArenaFiles;
-use vega_daemon::tools::LocalExec;
-use vega_harness_claude::ArenaHarness;
-use vega_harness_claude::trust::{state_file, trusts};
-use vega_testkit::FarArena;
 
 fn triton() -> ArenaName {
     "triton".parse().unwrap()
@@ -36,7 +36,7 @@ impl Stage {
         let scratch = Scratch::new("far");
         let root = scratch.dir("far");
         let exec = LocalExec::new(triton(), scratch.dir("far/home/agent"));
-        let prefix = format!("/vega2-far-h-{}", std::process::id());
+        let prefix = format!("/maykr-far-h-{}", std::process::id());
         let far = FarArena::new(Rc::new(exec), &root, &prefix).forbid(&scratch.dir("daemon"));
         let host = Host {
             home: far.path("home/agent"),
@@ -309,10 +309,10 @@ fn a_lock_the_program_holds_there_is_not_broken() {
 
 mod the_harness_of_this_host {
     use super::support::Bench;
-    use vega_core::harness_config::{Host, Key, Rendered, Value};
-    use vega_core::{HarnessConfig, harness_config::Trusted};
-    use vega_harness_claude::ArenaHarness;
-    use vega_testkit::harness_config_contract::{ConfigBench, Keys};
+    use maykr_core::harness_config::{Host, Key, Rendered, Value};
+    use maykr_core::{HarnessConfig, harness_config::Trusted};
+    use maykr_harness_claude::ArenaHarness;
+    use maykr_testkit::harness_config_contract::{ConfigBench, Keys};
 
     use std::path::{Path, PathBuf};
 
@@ -358,7 +358,7 @@ mod the_harness_of_this_host {
         }
     }
 
-    vega_testkit::harness_config_contract!(|| Box::new(Here(
+    maykr_testkit::harness_config_contract!(|| Box::new(Here(
         Bench::new(),
         ArenaHarness::here(super::harness())
     )));

@@ -8,7 +8,7 @@
 pub(crate) mod dialog;
 pub(crate) mod draft;
 
-use vega_core::{Dialog, DialogKind, InputBox, ProgramStatus};
+use maykr_core::{Dialog, DialogKind, InputBox, ProgramStatus};
 
 /// What a screen shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -68,7 +68,7 @@ pub(crate) fn read(lines: &[String], status: ProgramStatus) -> Reading {
 
 #[cfg(test)]
 mod tests {
-    use vega_core::BlockedOn;
+    use maykr_core::BlockedOn;
 
     use super::*;
 

@@ -2,7 +2,7 @@
 //! directory: the second half of the exit test of step 10b.
 //!
 //! The release host is a directory. The archive of 1.4.2 in it holds the
-//! real binary that `VEGA_TEST_BD` names; it is fetched, compared with its
+//! real binary that `MAYKR_TEST_BD` names; it is fetched, compared with its
 //! checksum and unpacked like one from the makers. There is no real
 //! version after 1.4.2 that the adapter accepts, so the version after it
 //! is a stand-in: a script that says another version and hands every
@@ -17,20 +17,20 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::rc::Rc;
 
-use vega_api::Projects;
-use vega_bead_bd::{
+use maykr_api::Projects;
+use maykr_bead_bd::{
     ACCEPTED_VERSIONS, BdProjects, BdRelease, BdStore, SMOKE_CASES, StoreBackups, TOOL_NAME,
     archive_name,
 };
-use vega_core::{
+use maykr_core::{
     ArenaName, Backup, Bead, BeadFilter, BeadStore, ChangeSeq, Shipping, Tool as _, ToolError,
     ToolName, ToolVersion, Wanted,
 };
-use vega_daemon::backups::{Backups, Inline, Plan};
-use vega_daemon::tools::{ArchiveTool, LocalExec, Recipe, Site};
-use vega_daemon::{CONFIG_ENV, DirShipping, Home, STATE_ENV, TARGET_MARK};
-use vega_engine::{ManagedTool, Running, Sessions, Tools, Upgrade};
-use vega_testkit::FakeProjects;
+use maykr_daemon::backups::{Backups, Inline, Plan};
+use maykr_daemon::tools::{ArchiveTool, LocalExec, Recipe, Site};
+use maykr_daemon::{CONFIG_ENV, DirShipping, Home, STATE_ENV, TARGET_MARK};
+use maykr_engine::{ManagedTool, Running, Sessions, Tools, Upgrade};
+use maykr_testkit::FakeProjects;
 
 use crate::support::{Scratch, program, project, skipped, task};
 
@@ -90,7 +90,7 @@ fn stand_in(says: &str, broken: Option<Broken>, log: &Path) -> String {
             }
             Broken::Command(command) => command,
             Broken::Store(name) => return format!(
-                "case \"$BEADS_DIR\" in */projects/vega/{name}) echo 'Error: this build cannot open it' >&2; exit 1;; esac\n"
+                "case \"$BEADS_DIR\" in */projects/maykr/{name}) echo 'Error: this build cannot open it' >&2; exit 1;; esac\n"
             ),
         };
         format!(
@@ -219,7 +219,7 @@ impl Bench {
     /// How many calls of a stand-in went to the store of the Project in
     /// its place.
     fn calls_to_the_store(&self, says: &str) -> usize {
-        let store = format!(" {}", text(&self.stores().join("vega/beads")));
+        let store = format!(" {}", text(&self.stores().join("maykr/beads")));
         let calls = fs::read_to_string(self.calls_of(says)).unwrap_or_default();
         calls.lines().filter(|line| line.ends_with(&store)).count()
     }
@@ -254,7 +254,7 @@ impl Bench {
 
     /// What lies in the directory of the Project.
     fn beside_the_store(&self) -> Vec<String> {
-        let entries = fs::read_dir(self.stores().join("vega")).expect("the project");
+        let entries = fs::read_dir(self.stores().join("maykr")).expect("the project");
         let names = entries.map(|entry| entry.unwrap().file_name().into_string().unwrap());
         let mut names: Vec<String> = names.filter(|name| !name.contains("lock")).collect();
         names.sort();
@@ -266,7 +266,7 @@ impl Bench {
         let release = self.release(accepted);
         let tool = release.tool_in_use(&self.site).expect("the site answers");
         let tool = tool.expect("a version in use");
-        let dir = self.stores().join("vega/beads");
+        let dir = self.stores().join("maykr/beads");
         if dir.exists() {
             // Opening is the cheaper of the two by seconds.
             return BdStore::open(&tool, &dir).expect("the store");
@@ -327,7 +327,7 @@ fn a_real_upgrade_keeps_the_version_before_and_a_backup_that_restores() {
     let two = task(&mut store, "And a second one");
     store
         .add_label(
-            &vega_core::Actor::Slayer,
+            &maykr_core::Actor::Slayer,
             &two,
             "risky",
             crate::support::t(1),
@@ -373,7 +373,7 @@ fn a_real_upgrade_keeps_the_version_before_and_a_backup_that_restores() {
     assert!(opened > 0, "the store was not opened with the new version");
     assert_eq!(handle.list(&BeadFilter::default()).unwrap(), before);
     assert_eq!(handle.changes_since(ChangeSeq(0)).unwrap(), journal);
-    let slayer = vega_core::Actor::Slayer;
+    let slayer = maykr_core::Actor::Slayer;
     let at = crate::support::t(2);
     handle.add_label(&slayer, &one, "seen", at).unwrap();
     let written = bench.calls_to_the_store(NEXT);
@@ -388,7 +388,7 @@ fn a_real_upgrade_keeps_the_version_before_and_a_backup_that_restores() {
     // The backup that was made before restores, with the version before,
     // into a place of its own, to the work as it was.
     let backups = bench.backups(&release);
-    let copy = backups.dir("0001").join("vega");
+    let copy = backups.dir("0001").join("maykr");
     let tool = bench.release(ACCEPTED_VERSIONS).tool_at(&old).unwrap();
     let dir = bench.scratch.path().join("restored/beads");
     let restored = BdStore::restore(&tool, &dir, &project(), &copy).unwrap();
@@ -454,7 +454,7 @@ fn a_version_that_does_not_open_a_real_store_leaves_the_old_version_and_the_old_
     else {
         panic!("the store does not open: {refused:?}");
     };
-    assert!(reason.contains("project vega"), "{reason}");
+    assert!(reason.contains("project maykr"), "{reason}");
     assert!(reason.contains("this build cannot open it"), "{reason}");
     // The copy was opened with it; so it came as far as the real place.
     assert!(bench.calls_to_the_store(NEXT) > 0);
@@ -462,7 +462,7 @@ fn a_version_that_does_not_open_a_real_store_leaves_the_old_version_and_the_old_
     assert_eq!(tool.installed(), Ok(Some(version(REAL))));
     assert_eq!(bench.beside_the_store(), ["beads"]);
     assert_eq!(handle.changes_since(ChangeSeq(0)).unwrap(), journal);
-    let slayer = vega_core::Actor::Slayer;
+    let slayer = maykr_core::Actor::Slayer;
     let at = crate::support::t(2);
     handle.add_label(&slayer, &one, "seen", at).unwrap();
     let after = bench.beads(ACCEPTED_VERSIONS);
@@ -588,7 +588,7 @@ fn a_backup_is_refused_unless_it_restores_to_the_work_it_was_made_of() {
     task(&mut store, "Written after the backup");
     assert!(backups.verify(&taken).is_err());
     // A name that is no backup, and one that leads elsewhere.
-    for no_backup in ["0009", "", "../projects", "0001/vega"] {
+    for no_backup in ["0009", "", "../projects", "0001/maykr"] {
         assert!(backups.verify(no_backup).is_err(), "{no_backup:?}");
     }
 }
@@ -604,7 +604,7 @@ fn a_store_that_is_lost_with_the_host_comes_back_from_the_target_as_it_was() {
     let bench = Bench::new();
     bench.with_real_in_use();
     let mut store = bench.store(ACCEPTED_VERSIONS);
-    let slayer = vega_core::Actor::Slayer;
+    let slayer = maykr_core::Actor::Slayer;
     let one = task(&mut store, "Written before the backup");
     let two = task(&mut store, "And a second one");
     let t = crate::support::t;
@@ -643,7 +643,7 @@ fn a_store_that_is_lost_with_the_host_comes_back_from_the_target_as_it_was() {
     );
     target.fetch(&project(), &name, &back).unwrap();
     let tool = release.tool_in_use(&bench.site).unwrap().unwrap();
-    let dir = bench.stores().join("vega/beads");
+    let dir = bench.stores().join("maykr/beads");
     BdStore::restore(&tool, &dir, &project(), &back).unwrap();
 
     let store = bench.store(ACCEPTED_VERSIONS);
@@ -651,11 +651,11 @@ fn a_store_that_is_lost_with_the_host_comes_back_from_the_target_as_it_was() {
     assert_eq!(store.changes_since(ChangeSeq(0)).unwrap(), journal);
 }
 
-/// With `VEGA_TEST_BD_OLD` naming a real `bd` of an older version, one the
+/// With `MAYKR_TEST_BD_OLD` naming a real `bd` of an older version, one the
 /// adapter does not accept.
 #[test]
 fn a_real_older_version_is_neither_installed_under_another_name_nor_passes_the_check() {
-    let Ok(old) = std::env::var("VEGA_TEST_BD_OLD") else {
+    let Ok(old) = std::env::var("MAYKR_TEST_BD_OLD") else {
         return;
     };
     if skipped().is_some() {

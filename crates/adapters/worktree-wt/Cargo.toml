@@ -1,5 +1,5 @@
 [package]
-name = "vega-worktree-wt"
+name = "maykr-worktree-wt"
 description = "The Worktrees facade on worktrunk: the worktree of a seat is made and removed with wt, so the Project's own worktree hooks run, once the Slayer approved them."
 version.workspace = true
 edition.workspace = true
@@ -9,16 +9,16 @@ publish.workspace = true
 [dependencies]
 # Reads what wt prints with --format=json.
 serde_json = "1"
-vega-core = { path = "../../vega-core" }
+maykr-core = { path = "../../maykr-core" }
 # Finding and checking the tool on an Arena, as every managed tool.
-vega-daemon = { path = "../../vega-daemon" }
+maykr-daemon = { path = "../../maykr-daemon" }
 # The clone, the branch of a seat and the way to the remote: plain git.
-vega-forge-git = { path = "../forge-git" }
+maykr-forge-git = { path = "../forge-git" }
 
 [dev-dependencies]
 # The manager of the tools: taking wt into use is tested through it.
-vega-engine = { path = "../../vega-engine" }
+maykr-engine = { path = "../../maykr-engine" }
 # Throwaway repositories with a bare remote, clean of the host.
-vega-git-lab = { path = "../git-lab" }
+maykr-git-lab = { path = "../git-lab" }
 # The contract of the Worktrees facade, which the plain git adapter passes too.
-vega-testkit = { path = "../../vega-testkit" }
+maykr-testkit = { path = "../../maykr-testkit" }

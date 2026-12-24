@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
-use vega_bounded::{Failure, Limit};
+use maykr_bounded::{Failure, Limit};
 
 use crate::StoreError;
 
@@ -19,11 +19,11 @@ pub const ACCEPTED_VERSIONS: &[&str] = &["1.4.2"];
 /// How long a call may take before it is killed. A call takes about half a
 /// second; calls of other processes on the same store queue behind one lock.
 /// How long a client waits for the daemon is set against it.
-pub const PATIENCE: Duration = vega_api::STORE_CALL;
+pub const PATIENCE: Duration = maykr_api::STORE_CALL;
 
 /// The actor of the calls that write no bead: creating a store, its
 /// settings, its backup.
-pub(crate) const HOUSEKEEPING: &str = "vegad";
+pub(crate) const HOUSEKEEPING: &str = "maykrd";
 
 /// The `bd` binary and the home it may write to.
 ///
@@ -168,15 +168,16 @@ impl Tool {
         let input = stdin.unwrap_or_default().as_bytes().to_vec();
         let what = args.first().copied().unwrap_or_default();
         let mut command = self.command(store, actor, args);
-        let ran = vega_bounded::run(&mut command, Some(input), limit).map_err(|why| match why {
-            Failure::NotRun(error) => failed(format!("{program} cannot be run: {error}")),
-            Failure::GaveUp(after) => {
-                failed(format!("{program} {what} gave no answer within {after:?}"))
-            }
-            Failure::Lost(error) => {
-                failed(format!("{program} {what} could not be waited for: {error}"))
-            }
-        })?;
+        let ran =
+            maykr_bounded::run(&mut command, Some(input), limit).map_err(|why| match why {
+                Failure::NotRun(error) => failed(format!("{program} cannot be run: {error}")),
+                Failure::GaveUp(after) => {
+                    failed(format!("{program} {what} gave no answer within {after:?}"))
+                }
+                Failure::Lost(error) => {
+                    failed(format!("{program} {what} could not be waited for: {error}"))
+                }
+            })?;
         let (stdout, stderr) = (ran.stdout, ran.stderr);
         if ran.code == Some(0) {
             return Ok(stdout);
@@ -247,17 +248,17 @@ mod tests {
     use super::*;
 
     fn tool() -> Tool {
-        Tool::new("/opt/vega2/tools/bd", "/var/lib/vega2/bd-home").unwrap()
+        Tool::new("/opt/maykr/tools/bd", "/var/lib/maykr/bd-home").unwrap()
     }
 
     #[test]
     fn a_tool_or_a_home_that_is_not_an_absolute_path_is_refused() {
         for (program, home, what) in [
-            ("bd", "/var/lib/vega2/bd-home", "the tool"),
-            ("", "/var/lib/vega2/bd-home", "the tool"),
-            ("./bd", "/var/lib/vega2/bd-home", "the tool"),
-            ("/opt/vega2/tools/bd", "bd-home", "the tool's home"),
-            ("/opt/vega2/tools/bd", "", "the tool's home"),
+            ("bd", "/var/lib/maykr/bd-home", "the tool"),
+            ("", "/var/lib/maykr/bd-home", "the tool"),
+            ("./bd", "/var/lib/maykr/bd-home", "the tool"),
+            ("/opt/maykr/tools/bd", "bd-home", "the tool's home"),
+            ("/opt/maykr/tools/bd", "", "the tool's home"),
         ] {
             let refused = Tool::new(program, home);
             assert!(
@@ -269,7 +270,7 @@ mod tests {
 
     #[test]
     fn a_call_is_given_an_environment_built_from_nothing() {
-        let store = Path::new("/var/lib/vega2/projects/vega/beads");
+        let store = Path::new("/var/lib/maykr/projects/maykr/beads");
         let variables = tool().variables(Some(store));
 
         assert_eq!(
@@ -291,14 +292,14 @@ mod tests {
             let found = variables.iter().find(|(held, _)| held == name);
             found.map(|(_, value)| value.to_string_lossy().into_owned())
         };
-        assert_eq!(value("HOME").as_deref(), Some("/var/lib/vega2/bd-home"));
+        assert_eq!(value("HOME").as_deref(), Some("/var/lib/maykr/bd-home"));
         assert_eq!(
             value("TMPDIR").as_deref(),
-            Some("/var/lib/vega2/bd-home/tmp")
+            Some("/var/lib/maykr/bd-home/tmp")
         );
         assert_eq!(
             value("BEADS_DIR").as_deref(),
-            Some("/var/lib/vega2/projects/vega/beads")
+            Some("/var/lib/maykr/projects/maykr/beads")
         );
         assert_eq!(value("BEADS_ACTOR").as_deref(), Some("somebody"));
         assert_eq!(value("BD_DISABLE_METRICS").as_deref(), Some("1"));
@@ -311,7 +312,7 @@ mod tests {
     #[test]
     fn nothing_of_the_daemons_own_environment_reaches_a_call() {
         assert!(std::env::var_os("PATH").is_some());
-        let home = std::env::temp_dir().join(format!("vega-bead-env-{}", std::process::id()));
+        let home = std::env::temp_dir().join(format!("maykr-bead-env-{}", std::process::id()));
         let tool = Tool::new("/usr/bin/env", &home).unwrap();
 
         let said = tool.run(None, "somebody", &[], None).unwrap();

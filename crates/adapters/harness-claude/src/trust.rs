@@ -1,6 +1,6 @@
 //! Folder trust: the program asks, in its window, whether the directory
 //! it is started in is trusted, and waits for the answer. A Session of
-//! vega's must not wait, so the daemon gives the answer before the start.
+//! maykr's must not wait, so the daemon gives the answer before the start.
 //!
 //! Read from https://code.claude.com/docs (settings, permissions,
 //! worktrees), not from memory:
@@ -27,10 +27,10 @@
 
 use std::path::{Path, PathBuf};
 
+use maykr_core::Call;
+use maykr_core::harness_config::{ConfigError, Host, Trusted};
+use maykr_daemon::ArenaFiles;
 use serde_json::{Map, Value, json};
-use vega_core::Call;
-use vega_core::harness_config::{ConfigError, Host, Trusted};
-use vega_daemon::ArenaFiles;
 
 use crate::host::{From, Lock, changed, object_of, read_object, replace, unreadable};
 use crate::json_text::Change;
@@ -256,7 +256,7 @@ const FOLLOW: &str = r#"if [ -d "$1" ]; then cd -- "$1" && pwd -P; else printf '
 /// for, five seconds, and one older than a minute was left behind.
 const PUT: &str = r#"set -eu
 umask 077
-file=$1; lock=$1.lock; new=$1.tmp.vega2.$$
+file=$1; lock=$1.lock; new=$1.tmp.maykr.$$
 trap 'rm -f "$new"' EXIT
 trap 'exit 1' HUP INT TERM
 rm -f "$new"

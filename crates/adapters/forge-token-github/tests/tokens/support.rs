@@ -12,16 +12,16 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode};
+use maykr_core::{ForgeTokens, ProjectKey, Repository, Timestamp};
+use maykr_forge_token_github::{
+    Allowlist, Ask, Entry, GithubAppTokens, Reply, Transport, Unreachable,
+};
+use maykr_testkit::forge_tokens_contract::ForgeTokensBench;
 use rsa::pkcs1::EncodeRsaPrivateKey;
 use rsa::pkcs8::{EncodePublicKey, LineEnding};
 use serde_json::{Value, json};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
-use vega_core::{ForgeTokens, ProjectKey, Repository, Timestamp};
-use vega_forge_token_github::{
-    Allowlist, Ask, Entry, GithubAppTokens, Reply, Transport, Unreachable,
-};
-use vega_testkit::forge_tokens_contract::ForgeTokensBench;
 
 /// The time of the tests, as the contract has it.
 pub const NOW: Timestamp = Timestamp::from_unix_millis(1_798_000_000_000);
@@ -61,7 +61,8 @@ impl Scratch {
     pub fn new(what: &str) -> Self {
         static NEXT: AtomicU32 = AtomicU32::new(0);
         let n = NEXT.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!("vega-mint-{what}-{}-{n}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("maykr-mint-{what}-{}-{n}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).expect("a scratch directory");
         Self(dir.canonicalize().expect("the scratch directory"))
@@ -310,7 +311,7 @@ pub struct Bench {
 }
 
 /// The Apps and installations of the bench.
-pub const VEGA: (u64, u64) = (1001, 111);
+pub const MAYKR: (u64, u64) = (1001, 111);
 pub const ORRERY: (u64, u64) = (1002, 222);
 
 impl Bench {
@@ -319,9 +320,9 @@ impl Bench {
         let [first, second] = pairs();
         let entries = [
             (
-                "vega",
-                "github.com/slayer/vega",
-                VEGA,
+                "maykr",
+                "github.com/slayer/maykr",
+                MAYKR,
                 keys.private_file("slayer.pem", &first.private),
             ),
             (
@@ -335,9 +336,9 @@ impl Bench {
     }
 
     /// The same with these key files in place of the real ones.
-    pub fn with_keys(keys: Scratch, vega: PathBuf, orrery: PathBuf) -> Self {
+    pub fn with_keys(keys: Scratch, maykr: PathBuf, orrery: PathBuf) -> Self {
         let entries = [
-            ("vega", "github.com/slayer/vega", VEGA, vega),
+            ("maykr", "github.com/slayer/maykr", MAYKR, maykr),
             ("orrery", "github.com/guild/orrery", ORRERY, orrery),
         ];
         Self::with(keys, entries)
@@ -349,18 +350,18 @@ impl Bench {
         // The installation of an owner covers more than the one
         // repository of the Project.
         forge.install(
-            VEGA.1,
-            VEGA.0,
+            MAYKR.1,
+            MAYKR.0,
             &first.public,
             "slayer",
-            &["vega", "dotfiles"],
+            &["maykr", "dotfiles"],
         );
         forge.install(
             ORRERY.1,
             ORRERY.0,
             &second.public,
             "guild",
-            &["orrery", "vega"],
+            &["orrery", "maykr"],
         );
         let mut allow = Allowlist::new();
         for (name, repo, (app, installation), key) in entries {
@@ -387,7 +388,7 @@ impl ForgeTokensBench for Bench {
     }
 
     fn project(&self) -> (ProjectKey, Repository) {
-        (project("vega"), repository("github.com/slayer/vega"))
+        (project("maykr"), repository("github.com/slayer/maykr"))
     }
 
     fn other_project(&self) -> (ProjectKey, Repository) {

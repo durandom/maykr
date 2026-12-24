@@ -1,5 +1,5 @@
 //! The label of a rex session: all the adapter knows about a session of
-//! vega's lives in it, so the adapter keeps no state of its own.
+//! maykr's lives in it, so the adapter keeps no state of its own.
 //!
 //! ```text
 //! <namespace>/<summon id> <bead>
@@ -10,7 +10,7 @@
 //! (`LaunchSpec::for_summon`), which is the one the daemon gives. No part
 //! holds a space, so the parts are split at spaces.
 
-use vega_core::{BeadId, LaunchSpec, Run, SummonId};
+use maykr_core::{BeadId, LaunchSpec, Run, SummonId};
 
 /// The most characters rex takes for a label.
 pub(crate) const LABEL_MAX: usize = 128;
@@ -97,17 +97,17 @@ mod tests {
         text.parse().expect("a bead id")
     }
 
-    const ID: &str = "42:r4-assign:sentinel@vega/vega-12";
+    const ID: &str = "42:r4-assign:sentinel@maykr/maykr-12";
 
     #[test]
     fn the_label_of_a_summons_own_launch_spec_is_its_id_and_its_bead() {
         let id = summon(ID);
-        let spec = LaunchSpec::for_summon(&id, &bead("vega-99"));
+        let spec = LaunchSpec::for_summon(&id, &bead("maykr-99"));
 
-        let label = label("vega", &id, &spec).unwrap();
+        let label = label("maykr", &id, &spec).unwrap();
 
-        assert_eq!(label, "vega/42:r4-assign:sentinel@vega/vega-12 vega-99");
-        assert_eq!(read("vega", &label), Some((id, spec)));
+        assert_eq!(label, "maykr/42:r4-assign:sentinel@maykr/maykr-12 maykr-99");
+        assert_eq!(read("maykr", &label), Some((id, spec)));
     }
 
     #[test]
@@ -115,74 +115,83 @@ mod tests {
         let id = summon(ID);
         let spec = LaunchSpec {
             role: "uac".parse().unwrap(),
-            seat: "uac@vega".parse().unwrap(),
-            bead: bead("vega-1"),
-            brief: summon("7:r1-mail:uac@vega"),
+            seat: "uac@maykr".parse().unwrap(),
+            bead: bead("maykr-1"),
+            brief: summon("7:r1-mail:uac@maykr"),
             run: Run::default(),
         };
 
-        let label = label("vega", &id, &spec).unwrap();
+        let label = label("maykr", &id, &spec).unwrap();
 
         assert_eq!(
             label,
-            "vega/42:r4-assign:sentinel@vega/vega-12 vega-1 uac uac@vega 7:r1-mail:uac@vega"
+            "maykr/42:r4-assign:sentinel@maykr/maykr-12 maykr-1 uac uac@maykr 7:r1-mail:uac@maykr"
         );
-        assert_eq!(read("vega", &label), Some((id, spec)));
+        assert_eq!(read("maykr", &label), Some((id, spec)));
     }
 
     #[test]
     fn a_label_says_nothing_of_how_the_program_is_run() {
         let id = summon(ID);
-        let mut spec = LaunchSpec::for_summon(&id, &bead("vega-99"));
-        spec.run.token = Some(vega_core::Secret::new("session-token-0042"));
+        let mut spec = LaunchSpec::for_summon(&id, &bead("maykr-99"));
+        spec.run.token = Some(maykr_core::Secret::new("session-token-0042"));
         spec.run.command = vec!["agent".to_owned(), "--go".to_owned()];
         spec.run.env.insert("NOTE".to_owned(), "x".to_owned());
 
-        let label = label("vega", &id, &spec).unwrap();
+        let label = label("maykr", &id, &spec).unwrap();
 
-        assert_eq!(label, "vega/42:r4-assign:sentinel@vega/vega-12 vega-99");
-        assert_eq!(read("vega", &label), Some((id, spec.who())));
+        assert_eq!(label, "maykr/42:r4-assign:sentinel@maykr/maykr-12 maykr-99");
+        assert_eq!(read("maykr", &label), Some((id, spec.who())));
     }
 
     #[test]
     fn every_label_of_an_id_starts_with_its_prefix_and_no_label_of_another_id_does() {
         let id = summon(ID);
-        let longer = summon("42:r4-assign:sentinel@vega/vega-123");
-        let prefix = id_prefix("vega", &id);
-        let spec = |id: &SummonId| LaunchSpec::for_summon(id, &bead("vega-12"));
+        let longer = summon("42:r4-assign:sentinel@maykr/maykr-123");
+        let prefix = id_prefix("maykr", &id);
+        let spec = |id: &SummonId| LaunchSpec::for_summon(id, &bead("maykr-12"));
 
-        assert!(label("vega", &id, &spec(&id)).unwrap().starts_with(&prefix));
         assert!(
-            !label("vega", &longer, &spec(&longer))
+            label("maykr", &id, &spec(&id))
                 .unwrap()
                 .starts_with(&prefix)
         );
-        assert!(prefix.starts_with(&namespace_prefix("vega")));
+        assert!(
+            !label("maykr", &longer, &spec(&longer))
+                .unwrap()
+                .starts_with(&prefix)
+        );
+        assert!(prefix.starts_with(&namespace_prefix("maykr")));
     }
 
     #[test]
     fn a_label_of_another_namespace_is_not_read() {
         let id = summon(ID);
-        let label = label("vega", &id, &LaunchSpec::for_summon(&id, &bead("vega-12"))).unwrap();
+        let label = label(
+            "maykr",
+            &id,
+            &LaunchSpec::for_summon(&id, &bead("maykr-12")),
+        )
+        .unwrap();
 
-        assert_eq!(read("vega-test", &label), None);
+        assert_eq!(read("maykr-test", &label), None);
         assert_eq!(read("veg", &label), None);
-        assert!(!label.starts_with(&namespace_prefix("vega-test")));
+        assert!(!label.starts_with(&namespace_prefix("maykr-test")));
     }
 
     #[test]
     fn a_label_nobody_wrote_this_way_is_not_read() {
         for label in [
             "work",
-            "vega/",
-            "vega/notes",
-            "vega/42:r4-assign:sentinel@vega/vega-12",
-            "vega/42:r4-assign:sentinel@vega/vega-12 ",
-            "vega/42:r4-assign:sentinel@vega/vega-12 vega-12 uac",
-            "vega/not-an-id vega-12",
-            "vega/42:r4-assign:sentinel@vega/vega-12 a b c d e",
+            "maykr/",
+            "maykr/notes",
+            "maykr/42:r4-assign:sentinel@maykr/maykr-12",
+            "maykr/42:r4-assign:sentinel@maykr/maykr-12 ",
+            "maykr/42:r4-assign:sentinel@maykr/maykr-12 maykr-12 uac",
+            "maykr/not-an-id maykr-12",
+            "maykr/42:r4-assign:sentinel@maykr/maykr-12 a b c d e",
         ] {
-            assert_eq!(read("vega", label), None, "{label:?}");
+            assert_eq!(read("maykr", label), None, "{label:?}");
         }
     }
 
@@ -192,31 +201,31 @@ mod tests {
         let long = bead(&"x".repeat(LABEL_MAX));
         let spec = LaunchSpec::for_summon(&id, &long);
 
-        let why = label("vega", &id, &spec).unwrap_err();
+        let why = label("maykr", &id, &spec).unwrap_err();
 
-        assert!(why.contains("168 characters"), "{why}");
+        assert!(why.contains("171 characters"), "{why}");
         assert!(why.contains("128"), "{why}");
     }
 
     #[test]
     fn a_label_of_exactly_the_most_characters_is_taken() {
         let id = summon(ID);
-        let fits = LABEL_MAX - id_prefix("vega", &id).chars().count();
+        let fits = LABEL_MAX - id_prefix("maykr", &id).chars().count();
         // Counted in characters, not bytes.
         let spec = LaunchSpec::for_summon(&id, &bead(&"ü".repeat(fits)));
 
-        let label = label("vega", &id, &spec).unwrap();
+        let label = label("maykr", &id, &spec).unwrap();
 
         assert_eq!(label.chars().count(), LABEL_MAX);
-        assert_eq!(read("vega", &label), Some((id, spec)));
+        assert_eq!(read("maykr", &label), Some((id, spec)));
     }
 
     #[test]
     fn a_namespace_is_lowercase_letters_digits_and_dashes() {
-        for good in ["vega", "vega-test", "t-4711-3", &"n".repeat(32)] {
+        for good in ["maykr", "maykr-test", "t-4711-3", &"n".repeat(32)] {
             assert_eq!(check_namespace(good), Ok(()), "{good:?}");
         }
-        for bad in ["", "Vega", "ve ga", "vega/x", "vega:x", &"n".repeat(33)] {
+        for bad in ["", "Maykr", "ve ga", "maykr/x", "maykr:x", &"n".repeat(33)] {
             assert!(check_namespace(bad).is_err(), "{bad:?}");
         }
     }

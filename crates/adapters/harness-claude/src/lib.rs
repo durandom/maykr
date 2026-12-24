@@ -1,7 +1,7 @@
-//! The Harness facade (`vega_core::Harness`) and the managed
-//! configuration (`vega_core::HarnessConfig`) over claude.
+//! The Harness facade (`maykr_core::Harness`) and the managed
+//! configuration (`maykr_core::HarnessConfig`) over claude.
 //!
-//! A Session of vega's is one `claude` process: the normal terminal
+//! A Session of maykr's is one `claude` process: the normal terminal
 //! program in a terminal of the mux, started with what the role is told
 //! and its first task as the first message. A person may attach to the
 //! terminal and type at any time; nothing else is a different start.
@@ -62,9 +62,9 @@ pub mod trust;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use vega_core::harness::{Ask, Conversation, ConversationId, Plan, PlanFile};
-use vega_core::harness_config::{Applied, ConfigError, Drift, Host, Profile, Rendered, Trusted};
-use vega_core::{Harness, HarnessConfig, HarnessError};
+use maykr_core::harness::{Ask, Conversation, ConversationId, Plan, PlanFile};
+use maykr_core::harness_config::{Applied, ConfigError, Drift, Host, Profile, Rendered, Trusted};
+use maykr_core::{Harness, HarnessConfig, HarnessError};
 
 pub use arena::ArenaHarness;
 pub use host::BACKUP;
@@ -75,7 +75,7 @@ pub struct ClaudeHarness {
     /// The `claude` program.
     pub program: PathBuf,
     /// The whole `PATH` of a session, in order. The directory of the
-    /// shims comes first and the directory of the `vega` CLI must be
+    /// shims comes first and the directory of the `maykr` CLI must be
     /// among them; no directory with shims of another system may be.
     pub path: Vec<PathBuf>,
 }
@@ -84,7 +84,7 @@ pub struct ClaudeHarness {
 /// the daemon name it.
 pub const NAME: &str = "claude";
 
-/// The global layer of its configuration that vega ships: a start for
+/// The global layer of its configuration that maykr ships: a start for
 /// `<config>/harness/claude.toml`, which only the Slayer changes.
 pub const PROFILE: &str = include_str!("../profile.toml");
 

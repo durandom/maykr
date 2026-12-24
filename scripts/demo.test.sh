@@ -1,7 +1,7 @@
 #!/bin/sh
 # The test of scripts/demo.sh: its set-up comes up, the example work is
 # there, and nothing is left behind, however it is left. It asks as the
-# Slayer does, with the real `vega`, which runs in the browser's place.
+# Slayer does, with the real `maykr`, which runs in the browser's place.
 # scripts/rehearsal.sh runs it, for it needs what the rehearsal needs.
 set -eu
 cd "$(dirname "$0")/.."
@@ -31,18 +31,18 @@ nothing_is_left() {
 
 # Without the store tool it says what is missing and starts nothing.
 code=0
-(unset VEGA_TEST_BD && demo -- true) >"$tmp/out" 2>&1 || code=$?
+(unset MAYKR_TEST_BD && demo -- true) >"$tmp/out" 2>&1 || code=$?
 [ "$code" = 2 ] || fail "without the store tool it ended with $code"
-grep -q VEGA_TEST_BD "$tmp/out" || fail "it does not name VEGA_TEST_BD"
+grep -q MAYKR_TEST_BD "$tmp/out" || fail "it does not name MAYKR_TEST_BD"
 [ -z "$(ls -A "$tmp/t")" ] || fail "it left something behind"
 
 # The example work is there, for every view. The code of the command that
 # ran in the browser's place is the code of the demo.
 cat >"$tmp/asks" <<END
-cat "\$VEGA_DEMO/pids" >'$tmp/pids'
-vega inbox --json >'$tmp/inbox' &&
-vega list --json --fields steering >'$tmp/list' &&
-vega briefing --json >'$tmp/briefing' || exit 1
+cat "\$MAYKR_DEMO/pids" >'$tmp/pids'
+maykr inbox --json >'$tmp/inbox' &&
+maykr list --json --fields steering >'$tmp/list' &&
+maykr briefing --json >'$tmp/briefing' || exit 1
 exit 7
 END
 code=0

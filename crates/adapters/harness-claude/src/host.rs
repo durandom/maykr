@@ -12,14 +12,14 @@ use std::path::{Path, PathBuf};
 use std::thread::sleep;
 use std::time::{Duration, Instant, SystemTime};
 
+use maykr_core::harness_config::ConfigError;
+use maykr_daemon::ArenaFiles;
 use serde_json::{Map, Value};
-use vega_core::harness_config::ConfigError;
-use vega_daemon::ArenaFiles;
 
 use crate::json_text::{Change, set, value_of};
 
 /// What the copy of a file is called that is kept before it is written.
-pub const BACKUP: &str = ".vega2-bak";
+pub const BACKUP: &str = ".maykr-bak";
 
 /// A lock older than this was left behind by a program that is gone: the
 /// stale time of the program's lock library.
@@ -101,13 +101,13 @@ fn write_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
 
 /// Puts `text` in place of the file in one step: whoever reads it sees
 /// the old text or the new one, never half of either. With `backup`, what
-/// the file held before stays beside it as `<file>.vega2-bak`.
+/// the file held before stays beside it as `<file>.maykr-bak`.
 pub fn replace(file: &Path, text: &str, backup: bool) -> Result<(), ConfigError> {
     if backup && file.exists() {
         let kept = with_suffix(file, BACKUP);
         fs::copy(file, &kept).map_err(|error| not_written(&kept, error))?;
     }
-    let new = with_suffix(file, &format!(".tmp.vega2.{}", std::process::id()));
+    let new = with_suffix(file, &format!(".tmp.maykr.{}", std::process::id()));
     let _ = fs::remove_file(&new);
     let put = write_new(&new, text.as_bytes()).and_then(|()| fs::rename(&new, file));
     put.map_err(|error| {

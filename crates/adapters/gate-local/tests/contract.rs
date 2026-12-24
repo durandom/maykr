@@ -3,4 +3,4 @@
 
 mod support;
 
-vega_testkit::gate_contract!(|| Box::new(support::GateLab::new()));
+maykr_testkit::gate_contract!(|| Box::new(support::GateLab::new()));

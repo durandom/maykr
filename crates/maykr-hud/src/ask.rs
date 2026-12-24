@@ -1,0 +1,162 @@
+//! What the browser asks, what it is told, and the facade between the two.
+//!
+//! The state of the browser (`Hud`) makes an `Ask` and takes a `Told`, and
+//! never waits. Who carries an ask to the daemon is a `Source`: the real one
+//! is `Daemon`, a test may put its own there.
+
+use std::fmt;
+
+use maykr_api::{BeadRow, BeadView, BriefingView, InboxView, PreviewView};
+use maykr_core::steering::Action;
+use maykr_core::{BeadId, Change, ChangeSeq, ProjectKey};
+
+/// One question or one write, about one Project at most.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Ask {
+    /// Which Projects there are.
+    Projects,
+    /// Everything the browser shows of the open Project.
+    Project(ProjectKey),
+    /// What waits for the Slayer in a Project that is not open.
+    Waiting(ProjectKey),
+    /// What happened in a Project after a change.
+    Since {
+        project: ProjectKey,
+        seen: ChangeSeq,
+    },
+    /// One bead in full, with its log when it is shown.
+    Bead {
+        project: ProjectKey,
+        bead: BeadId,
+        log: bool,
+    },
+    /// What a steering action would do.
+    Preview {
+        project: ProjectKey,
+        action: Action,
+        bead: BeadId,
+    },
+    Write {
+        project: ProjectKey,
+        write: Write,
+    },
+}
+
+/// What the browser writes. It has no other.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Write {
+    /// Does what a preview showed, named by its token.
+    Apply(String),
+    Comment {
+        bead: BeadId,
+        text: String,
+    },
+    LabelAdd {
+        bead: BeadId,
+        label: String,
+    },
+    LabelRemove {
+        bead: BeadId,
+        label: String,
+    },
+    /// One of the options of a decision, or a text.
+    Answer {
+        decision: BeadId,
+        option: Option<String>,
+        text: Option<String>,
+    },
+    Dismiss(BeadId),
+}
+
+/// The open Project as it was at the change `seen`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Snapshot {
+    /// The last change when the reading began. What happened meanwhile
+    /// comes after it, and so is heard of.
+    pub seen: ChangeSeq,
+    pub briefing: BriefingView,
+    /// Every bead, in the order they were created, each with what steering
+    /// makes of it.
+    pub beads: Vec<BeadRow>,
+    pub inbox: Vec<InboxView>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Detail {
+    pub bead: BeadView,
+    /// The changes of the bead, oldest first. `None`: not asked for.
+    pub log: Option<Vec<Change>>,
+}
+
+/// What came of an ask.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Told {
+    Projects(Result<Vec<ProjectKey>, Trouble>),
+    Project(ProjectKey, Result<Box<Snapshot>, Trouble>),
+    Waiting(ProjectKey, Result<(ChangeSeq, Vec<InboxView>), Trouble>),
+    /// The last change there is, and the latest of those not seen yet.
+    Since(
+        ProjectKey,
+        Result<(ChangeSeq, Option<Box<Change>>), Trouble>,
+    ),
+    Bead(ProjectKey, BeadId, Result<Box<Detail>, Trouble>),
+    /// Says what it was asked for: the Slayer may have turned to another
+    /// one meanwhile.
+    Preview {
+        project: ProjectKey,
+        action: Action,
+        bead: BeadId,
+        preview: Result<Box<PreviewView>, Trouble>,
+    },
+    Written(Result<(), Trouble>),
+}
+
+/// Why there is no answer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Trouble {
+    /// The daemon cannot be reached. Whether a write was done is not known.
+    Unreachable(String),
+    /// The daemon took the request and said nothing in time. Whether a
+    /// write was done is not known.
+    Silent(String),
+    /// What came back is no answer to what was asked.
+    Garbled(String),
+    /// The daemon does not take this device for the Slayer's.
+    NotLoggedIn(String),
+    /// The daemon answered, and the answer is no.
+    Refused {
+        code: maykr_api::ErrorCode,
+        message: String,
+    },
+}
+
+impl Trouble {
+    /// Whether nothing at all is known any more, of no Project.
+    pub const fn nothing_is_known(&self) -> bool {
+        !matches!(self, Self::Refused { .. })
+    }
+
+    /// Whether a write that ended like this may have been done.
+    pub const fn may_be_done(&self) -> bool {
+        matches!(
+            self,
+            Self::Unreachable(_) | Self::Silent(_) | Self::Garbled(_)
+        )
+    }
+}
+
+impl fmt::Display for Trouble {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Unreachable(why) | Self::Silent(why) | Self::Garbled(why) => f.write_str(why),
+            Self::NotLoggedIn(why) => write!(f, "not logged in on this device: {why}"),
+            Self::Refused { message, .. } => f.write_str(message),
+        }
+    }
+}
+
+/// The facade of the data layer: carries one ask to the daemon and says
+/// what came of it. It may take as long as the daemon does.
+pub trait Source {
+    fn answer(&mut self, ask: Ask) -> Told;
+}

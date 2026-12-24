@@ -15,10 +15,10 @@ use std::process::{Command, Output};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Mutex, MutexGuard};
 
-use vega_core::CommitId;
+use maykr_core::CommitId;
 
 /// Names another `git` than the system's for the tests, by absolute path.
-pub const GIT_ENV: &str = "VEGA_TEST_GIT";
+pub const GIT_ENV: &str = "MAYKR_TEST_GIT";
 
 static NEXT: AtomicU32 = AtomicU32::new(0);
 

@@ -3,8 +3,8 @@
 //! manager. It is found where the configuration says, asked for its
 //! version and held against the oldest one that works.
 
-use vega_core::{Call, CheckReport, ToolVersion};
-use vega_daemon::tools::{Minimum, Recipe, Site};
+use maykr_core::{Call, CheckReport, ToolVersion};
+use maykr_daemon::tools::{Minimum, Recipe, Site};
 
 /// The name of the tool, as the daemon lists it.
 pub const TOOL_NAME: &str = "git";

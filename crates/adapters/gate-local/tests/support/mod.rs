@@ -10,11 +10,11 @@ use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use vega_core::{CommitId, Gate, GateRun, GateStatus, Worktrees};
-use vega_forge_git::{Config as ForgeConfig, DEFAULT_NAMESPACE, Git, GitForge, Identity};
-use vega_gate_local::{Config, LocalGate};
-use vega_git_lab::{Lab, MAIN};
-use vega_testkit::gate_contract::GateBench;
+use maykr_core::{CommitId, Gate, GateRun, GateStatus, Worktrees};
+use maykr_forge_git::{Config as ForgeConfig, DEFAULT_NAMESPACE, Git, GitForge, Identity};
+use maykr_gate_local::{Config, LocalGate};
+use maykr_git_lab::{Lab, MAIN};
+use maykr_testkit::gate_contract::GateBench;
 
 /// How long a test waits for a run to come to its end.
 pub const PATIENCE: Duration = Duration::from_secs(60);
@@ -46,7 +46,7 @@ pub fn forge(lab: &Lab) -> GitForge {
 /// the clean environment of the lab's `git`, and `OUT`, a directory the
 /// check may write what it saw into.
 pub fn check_env(lab: &Lab) -> Vec<(OsString, OsString)> {
-    let mut env = vega_git_lab::clean_env(&lab.home());
+    let mut env = maykr_git_lab::clean_env(&lab.home());
     env.push(("OUT".into(), out(lab).into()));
     env.push(("RELEASE".into(), lab.dir("release").into()));
     env
@@ -122,8 +122,8 @@ pub fn evidence(gate: &LocalGate, run: &GateRun) -> String {
 /// The check of the bench: it waits until the test lets its run go, then
 /// passes unless the tree holds a file called `fail`.
 const WAITING_CHECK: &str = r#"
-while [ ! -e "$RELEASE/$VEGA2_GATE_HEAD.$VEGA2_GATE_BASE" ]; do sleep 0.05; done
-echo "checked $VEGA2_GATE_BEAD"
+while [ ! -e "$RELEASE/$MAYKR_GATE_HEAD.$MAYKR_GATE_BASE" ]; do sleep 0.05; done
+echo "checked $MAYKR_GATE_BEAD"
 [ ! -e fail ]
 "#;
 
@@ -143,8 +143,8 @@ impl GateLab {
     pub fn new() -> Self {
         let lab = Lab::new("gate");
         let base = lab.tip();
-        let passing = lab.branch("vega/sentinel/vega-12", &base, "ok.txt", "ok\n");
-        let failing = lab.branch("vega/sentinel/vega-13", &base, "fail", "broken\n");
+        let passing = lab.branch("maykr/sentinel/maykr-12", &base, "ok.txt", "ok\n");
+        let failing = lab.branch("maykr/sentinel/maykr-13", &base, "fail", "broken\n");
         let other_base = lab.advance();
         let forge = forge(&lab);
         let gate = gate(&lab, &forge, WAITING_CHECK);
@@ -172,11 +172,11 @@ impl GateBench for GateLab {
     }
 
     fn passing(&self) -> GateRun {
-        run("vega-12", &self.passing, &self.base)
+        run("maykr-12", &self.passing, &self.base)
     }
 
     fn failing(&self) -> GateRun {
-        run("vega-13", &self.failing, &self.base)
+        run("maykr-13", &self.failing, &self.base)
     }
 
     fn other_base(&self) -> CommitId {

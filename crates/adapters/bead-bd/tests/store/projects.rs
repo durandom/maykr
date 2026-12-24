@@ -6,16 +6,16 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::time::Duration;
 
-use vega_api::{
+use maykr_api::{
     Added, Api, Credentials, ErrorCode, ProjectError, Projects, Reply, Request, Response, Settings,
     Tokens, Verb,
 };
-use vega_bead_bd::{BdProjects, STORE_DIR, store_dir};
-use vega_core::rule::SeatScope;
-use vega_core::{ArenaName, BeadKind, BeadStore, ProjectKey, Timestamp};
-use vega_daemon::{CONFIG_ENV, Home, STATE_ENV};
-use vega_engine::{Config, DEFAULT_MAX_HOPS, RoleConfig};
-use vega_testkit::{FakeProjects, FakeProof, FakeTokens};
+use maykr_bead_bd::{BdProjects, STORE_DIR, store_dir};
+use maykr_core::rule::SeatScope;
+use maykr_core::{ArenaName, BeadKind, BeadStore, ProjectKey, Timestamp};
+use maykr_daemon::{CONFIG_ENV, Home, STATE_ENV};
+use maykr_engine::{Config, DEFAULT_MAX_HOPS, RoleConfig};
+use maykr_testkit::{FakeProjects, FakeProof, FakeTokens};
 
 use crate::support::{Scratch, skipped, tool};
 
@@ -33,7 +33,7 @@ pub fn rest() -> FakeProjects {
         claims: false,
     };
     FakeProjects::new(Config {
-        project: key("vega"),
+        project: key("maykr"),
         roles: BTreeMap::from([("uac".parse().expect("a role"), uac)]),
         cap: 3,
         receipt_deadline: Duration::from_secs(60),
@@ -74,7 +74,7 @@ fn a_project_that_is_added_gets_a_work_store_in_the_daemons_home_and_a_new_start
     }
     let scratch = Scratch::new("projects");
     let home = home(&scratch);
-    let vega = key("vega");
+    let maykr = key("maykr");
     let mut tokens = FakeTokens::new();
     let slayer = Credentials::token(tokens.mint_slayer("a device", T0).expect("a token"));
     let call = |api: &mut Api<_, _, _>, project: Option<&ProjectKey>, verb: Verb| {
@@ -98,7 +98,7 @@ fn a_project_that_is_added_gets_a_work_store_in_the_daemons_home_and_a_new_start
     assert!(!home.state().join("projects").exists());
 
     // The Slayer adds one, through the API.
-    let project = vega.clone();
+    let project = maykr.clone();
     let added = call(&mut first, None, Verb::ProjectAdd { project }).expect("added");
     let Reply::ProjectAdded {
         created: true,
@@ -109,15 +109,15 @@ fn a_project_that_is_added_gets_a_work_store_in_the_daemons_home_and_a_new_start
         panic!("not added: {added:?}");
     };
     // The store lies where the home says, and nowhere else.
-    let dir = store_dir(&home, &vega);
-    assert_eq!(dir, home.state().join("projects/vega").join(STORE_DIR));
+    let dir = store_dir(&home, &maykr);
+    assert_eq!(dir, home.state().join("projects/maykr").join(STORE_DIR));
     assert!(dir.join("metadata.json").is_file());
     assert!(
         !home.config().exists(),
         "the configuration tree was written to"
     );
     // Added again, it is the same Project with the same tracker.
-    let project = vega.clone();
+    let project = maykr.clone();
     let again = call(&mut first, None, Verb::ProjectAdd { project }).expect("added again");
     assert!(
         matches!(&again, Reply::ProjectAdded { created: false, tracker: same, .. } if *same == tracker),
@@ -131,7 +131,7 @@ fn a_project_that_is_added_gets_a_work_store_in_the_daemons_home_and_a_new_start
         acceptance: String::new(),
         parent: None,
     };
-    let Ok(Reply::Created { bead }) = call(&mut first, Some(&vega), create) else {
+    let Ok(Reply::Created { bead }) = call(&mut first, Some(&maykr), create) else {
         panic!("no bead");
     };
     drop(first);
@@ -146,10 +146,10 @@ fn a_project_that_is_added_gets_a_work_store_in_the_daemons_home_and_a_new_start
 
     // The daemon starts anew: what has a store is a Project again.
     let projects = BdProjects::start(&home, tool(), rest()).expect("the projects");
-    assert_eq!(projects.list(), Ok(vec![key("broken"), vega.clone()]));
+    assert_eq!(projects.list(), Ok(vec![key("broken"), maykr.clone()]));
     // What stands behind was told of the Project that can be opened.
-    assert_eq!(projects.rest().list(), Ok(vec![vega.clone()]));
-    let parts = projects.open(&vega).expect("the project");
+    assert_eq!(projects.rest().list(), Ok(vec![maykr.clone()]));
+    let parts = projects.open(&maykr).expect("the project");
     assert_eq!(
         parts.store.show(&bead).expect("the bead").title,
         "Add the workspace"
@@ -158,9 +158,9 @@ fn a_project_that_is_added_gets_a_work_store_in_the_daemons_home_and_a_new_start
         parts.store.show(&tracker).expect("the tracker").kind,
         BeadKind::Tracker
     );
-    assert_eq!(parts.config.project, vega);
+    assert_eq!(parts.config.project, maykr);
     // Two handles are one store.
-    let other = projects.open(&vega).expect("the project").store;
+    let other = projects.open(&maykr).expect("the project").store;
     assert_eq!(other.show(&bead), parts.store.show(&bead));
     // The one that cannot be read is named with its reason; no other is.
     let refused = projects.open(&key("broken")).expect_err("broken");
@@ -179,12 +179,12 @@ fn a_project_that_is_added_gets_a_work_store_in_the_daemons_home_and_a_new_start
     // Through the API of the new start: the same bead, the same tracker,
     // and the broken Project stops only what is asked of it.
     let mut second = daemon(&home, &tokens);
-    let shown = call(&mut second, Some(&vega), Verb::Show { bead: bead.clone() });
+    let shown = call(&mut second, Some(&maykr), Verb::Show { bead: bead.clone() });
     assert!(
         matches!(&shown, Ok(Reply::Bead(view)) if view.id == bead),
         "{shown:?}"
     );
-    let project = vega.clone();
+    let project = maykr.clone();
     let again = call(&mut second, None, Verb::ProjectAdd { project }).expect("added again");
     assert!(
         matches!(&again, Reply::ProjectAdded { created: false, tracker: same, .. } if *same == tracker),
@@ -203,22 +203,22 @@ fn adding_reports_new_only_for_a_store_it_made() {
     }
     let scratch = Scratch::new("projects-add");
     let home = home(&scratch);
-    let vega = key("vega");
+    let maykr = key("maykr");
 
     let mut projects = BdProjects::start(&home, tool(), rest()).expect("the projects");
-    assert_eq!(projects.add(&vega), Ok(Added::New));
-    assert_eq!(projects.add(&vega), Ok(Added::Existed));
-    assert_eq!(projects.list(), Ok(vec![vega.clone()]));
+    assert_eq!(projects.add(&maykr), Ok(Added::New));
+    assert_eq!(projects.add(&maykr), Ok(Added::Existed));
+    assert_eq!(projects.list(), Ok(vec![maykr.clone()]));
     // The clones of the Arenas are those of what stands behind.
     let arena: ArenaName = "triton".parse().unwrap();
-    let seat = "sentinel@vega/vega-1".parse().unwrap();
-    let mut trees = projects.worktrees(&vega, &arena).expect("the clone");
+    let seat = "sentinel@maykr/maykr-1".parse().unwrap();
+    let mut trees = projects.worktrees(&maykr, &arena).expect("the clone");
     trees.worktree(&seat).unwrap();
-    assert_eq!(projects.rest().trees(&vega, &arena).there(), [seat]);
+    assert_eq!(projects.rest().trees(&maykr, &arena).there(), [seat]);
     drop(projects);
 
     // A second daemon over the same home finds it and adds nothing.
     let mut projects = BdProjects::start(&home, tool(), rest()).expect("the projects");
-    assert_eq!(projects.add(&vega), Ok(Added::Existed));
-    assert_eq!(projects.rest().list(), Ok(vec![vega]));
+    assert_eq!(projects.add(&maykr), Ok(Added::Existed));
+    assert_eq!(projects.rest().list(), Ok(vec![maykr]));
 }

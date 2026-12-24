@@ -87,7 +87,7 @@ impl Transport for HttpsTransport {
             .set("Authorization", &format!("Bearer {}", ask.bearer))
             .set("Accept", "application/vnd.github+json")
             .set("X-GitHub-Api-Version", "2022-11-28")
-            .set("User-Agent", "vega-forge-token")
+            .set("User-Agent", "maykr-forge-token")
             .set("Content-Type", "application/json")
             .send_string(ask.body);
         let response = match sent {

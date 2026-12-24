@@ -1,4 +1,4 @@
-# What vega 1.0 has that vega 2.0 can reuse
+# What vega 1.0 has that maykr can reuse
 
 Written 2026-12-23 from a read of `../vega` at `0fc1f92d`. Nothing there was built or run.
 Verdicts: **copy** (fits a 2.0 contract nearly as is), **adapt** (logic right, wiring not),

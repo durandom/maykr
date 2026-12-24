@@ -1,0 +1,15 @@
+[package]
+name = "maykr-engine"
+description = "The daemon's core: reads changes, matches rules and summons seats. No IO, no threads, no clock."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+thiserror = "2"
+maykr-core = { path = "../maykr-core" }
+
+[dev-dependencies]
+# The in-memory fakes, for the tests only.
+maykr-testkit = { path = "../maykr-testkit" }

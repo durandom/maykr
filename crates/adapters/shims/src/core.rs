@@ -4,7 +4,7 @@
 //!
 //! This is the shim core of vega 1.0 (`crates/vega-shim`), with its tests.
 //! What it knew of the old multiplexer and of hints once per session is
-//! not here; the variables are 2.0's own (`VEGA2_`), so a shim of 1.0 on
+//! not here; the variables are 2.0's own (`MAYKR_`), so a shim of 1.0 on
 //! the same PATH is a tool like any other and neither stops the other.
 
 use std::env;
@@ -20,7 +20,7 @@ use std::process::{Command, ExitCode};
 const HOP_LIMIT: u8 = 8;
 
 /// The variable that counts the shims a call passed through.
-pub const HOPS_ENV: &str = "VEGA2_SHIM_HOPS";
+pub const HOPS_ENV: &str = "MAYKR_SHIM_HOPS";
 
 /// The exit code of a call that came back to the shim it left: the tool
 /// was found and could not be run.
@@ -32,7 +32,7 @@ pub const NOT_FOUND: u8 = 127;
 /// The variable that says which process is the shim of a tool.
 fn marker(tool: &str) -> String {
     format!(
-        "VEGA2_{}_SHIM_ACTIVE",
+        "MAYKR_{}_SHIM_ACTIVE",
         tool.to_ascii_uppercase().replace('-', "_")
     )
 }
@@ -152,7 +152,7 @@ fn in_self_dir(candidate: &Path, self_path: Option<&Path>) -> bool {
 /// Words every build of the shim holds, in what it says when it finds no
 /// original. A copy of the shim elsewhere, and a build of another day, is
 /// known by them.
-const SHIM_SIGNATURE: &str = "vega 2.0 shim: no original";
+const SHIM_SIGNATURE: &str = "maykr shim: no original";
 
 fn is_shim(candidate: &Path, self_path: Option<&Path>) -> bool {
     if in_self_dir(candidate, self_path) || is_self(candidate, self_path) {
@@ -318,7 +318,7 @@ mod tests {
         let first = entered("git", None, None).unwrap();
         assert_eq!(
             (first.marker.as_str(), first.hops),
-            ("VEGA2_GIT_SHIM_ACTIVE", 0)
+            ("MAYKR_GIT_SHIM_ACTIVE", 0)
         );
         let child = entered("git", Some(&os("1")), Some(&os("3"))).unwrap();
         assert_eq!(child.hops, 3);
@@ -332,7 +332,7 @@ mod tests {
             assert!(deep.contains("hop limit reached"), "{hops}: {deep}");
             assert!(deep.starts_with("work-store shim: "), "{deep}");
         }
-        assert_eq!(marker("work-store"), "VEGA2_WORK_STORE_SHIM_ACTIVE");
+        assert_eq!(marker("work-store"), "MAYKR_WORK_STORE_SHIM_ACTIVE");
     }
 
     #[test]
@@ -353,7 +353,7 @@ mod tests {
             })
             .collect();
         let me = std::process::id().to_string();
-        assert!(set.contains(&("VEGA2_GIT_SHIM_ACTIVE".to_owned(), me)));
+        assert!(set.contains(&("MAYKR_GIT_SHIM_ACTIVE".to_owned(), me)));
         assert!(set.contains(&(HOPS_ENV.to_owned(), "3".to_owned())));
     }
 }

@@ -1,0 +1,33 @@
+[package]
+name = "maykr-hud"
+description = "The HUD: the Slayer's browser of the work in a terminal, a client of the daemon's API."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+name = "maykr_hud"
+
+[[bin]]
+name = "maykr-hud"
+path = "src/main.rs"
+
+[dependencies]
+# Draws the screen and, through crossterm, reads the keys. The feature
+# counts the lines of a wrapped text: how far it can be moved.
+ratatui = { version = "0.30.2", default-features = false, features = [
+    "crossterm",
+    "layout-cache",
+    "std",
+    "unstable-rendered-line-info",
+] }
+# The name of an answer nobody asked for.
+serde_json = "1"
+maykr-api = { path = "../maykr-api" }
+maykr-client = { path = "../maykr-client" }
+maykr-core = { path = "../maykr-core" }
+
+[dev-dependencies]
+maykr-engine = { path = "../maykr-engine" }
+maykr-testkit = { path = "../maykr-testkit" }

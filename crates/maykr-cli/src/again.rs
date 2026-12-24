@@ -1,0 +1,84 @@
+//! What to do after a daemon did not answer in time: for every verb, how
+//! to find out what became of it by a command that is safe to ask again.
+
+use maykr_api::Verb;
+
+/// What became of a request nobody answered.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum After {
+    /// Asking changed nothing: the same command may be run again.
+    AskAgain,
+    /// This command shows whether it was done. It only reads.
+    Look { command: String, shows: String },
+}
+
+fn look(command: impl Into<String>, shows: &str) -> After {
+    After::Look {
+        command: command.into(),
+        shows: shows.to_owned(),
+    }
+}
+
+/// Every verb is named: a new one must say how its caller finds out.
+pub fn after(verb: &Verb) -> After {
+    match verb {
+        Verb::Health {}
+        | Verb::Challenge {}
+        | Verb::LoginList {}
+        | Verb::Home {}
+        | Verb::MayWork {}
+        | Verb::Inbox {}
+        | Verb::Show { .. }
+        | Verb::List { .. }
+        | Verb::Ready { .. }
+        | Verb::Changes { .. }
+        | Verb::Briefing {}
+        | Verb::ForgeCredential { .. }
+        | Verb::Preview { .. }
+        | Verb::ExplainSteering { .. }
+        | Verb::ExplainRule { .. }
+        | Verb::ProjectList {}
+        | Verb::WorktreeShow { .. }
+        | Verb::ToolList {}
+        | Verb::ToolCheck { .. }
+        // Fetching a brief twice gives the same brief.
+        | Verb::Brief { .. } => After::AskAgain,
+        Verb::Login { .. } => look(
+            "login",
+            "a new challenge: this one is used up, and a login nobody holds opens nothing",
+        ),
+        Verb::Logout {} | Verb::LogoutEverywhere {} => look(
+            "login list",
+            "the logins that live; a refusal with the code dead_token says this one has ended",
+        ),
+        Verb::Report { .. } | Verb::Release { .. } => look(
+            "may-work",
+            "whether this session still works; a refusal says it was done",
+        ),
+        Verb::Renew { .. } => look("may-work", "whether the bead is still yours"),
+        Verb::Ack { .. } => look("inbox", "the mail that is not handled"),
+        Verb::Post { .. } | Verb::Reply { .. } => look("changes", "the post, if it was sent"),
+        Verb::Ask { about: bead, .. }
+        | Verb::Notify { bead, .. }
+        | Verb::Answer { decision: bead, .. }
+        | Verb::Update { bead, .. }
+        | Verb::Comment { bead, .. }
+        | Verb::LabelAdd { bead, .. }
+        | Verb::LabelRemove { bead, .. }
+        | Verb::DepAdd { bead, .. }
+        | Verb::DepRemove { bead, .. }
+        | Verb::Assign { bead, .. }
+        | Verb::Close { bead }
+        | Verb::Reopen { bead }
+        | Verb::Land { bead } => look(format!("show {bead}"), "the bead as it is now"),
+        Verb::Dismiss { .. } => look("notify list", "what is still in the Inbox"),
+        Verb::Create { .. } => look("list", "the bead, if it was made"),
+        Verb::Apply { .. } => look("changes", "the change, if it was made"),
+        Verb::ProjectAdd { .. } => look("project list", "the Project, if it was added"),
+        Verb::WorktreeDiscard { seat, .. } => look(
+            format!("worktree show {seat}"),
+            "the worktree; a refusal with the code no_worktree says it is gone",
+        ),
+        Verb::ToolUpgrade { .. } => look("tool list", "the version in use"),
+    }
+}

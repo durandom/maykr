@@ -1,9 +1,9 @@
-# vega 2.0 scenario walk-through
+# maykr scenario walk-through
 
 Status: stress test of `MANIFEST.md` draft 2 (2026-12-23). Written 2026-12-23. Not a design.
 
 The manifest is the only specification used. Nothing was looked up in vega 1.0, `bd`, `rex` or
-any other repository. The Yegge comparison uses `vega/docs/research/beads-factories.md` only.
+any other repository. The Yegge comparison uses `maykr/docs/research/beads-factories.md` only.
 
 ## How to read this
 
@@ -19,7 +19,7 @@ any other repository. The Yegge comparison uses `vega/docs/research/beads-factor
 2. The loop has a hole between Session and Gate: nobody is named who starts the gate or lands.
 3. "An agent's change wakes no one unless addressed" is undefined at its two key words:
    "agent" and "addressed". Read strictly it deadlocks after the first session.
-4. "The daemon" is singular in the text and plural in the actor name `vegad@<arena>`. On two
+4. "The daemon" is singular in the text and plural in the actor name `maykrd@<arena>`. On two
    hosts with one database and no bus this decides the whole architecture.
 5. There is no clock anywhere. Leases, receipts, CI and holds all need one.
 
@@ -31,10 +31,10 @@ any other repository. The Yegge comparison uses `vega/docs/research/beads-factor
 | A2 | A bead has "state". No states are listed. | open, in progress, closed. "Ready" is derived: open and no open blocker. |
 | A3 | Steering is "labels and metadata". No label is named. | `steer:go`: the role in line may work on this bead. `steer:hold`: nobody may start, continue or land. Plus the answer on a decision bead. |
 | A4 | "Explicitly addressed" is not defined. | A change is addressed when it is a Post to a seat, or when it assigns a bead to a seat. A decision bead is addressed to the Slayer: it enters the Inbox and wakes no model. |
-| A5 | A Rule matches "this kind of actor". No kinds are listed. | Three kinds: human (`slayer`), system (`vegad@<arena>`), agent (`<role>@<mission>`). The no-wake invariant covers agents only. Facts the daemon records from evidence may wake per rule. |
+| A5 | A Rule matches "this kind of actor". No kinds are listed. | Three kinds: human (`slayer`), system (`maykrd@<arena>`), agent (`<role>@<mission>`). The no-wake invariant covers agents only. Facts the daemon records from evidence may wake per rule. |
 | A6 | Actor is `<role>@<mission>`. Every Sentinel in a Mission has the same name. | A Sentinel seat is `sentinel@<mission>/<bead>`. |
 | A7 | Nothing says who starts the Gate or who lands. | The daemon runs the gate when the owner reports a head. It lands when the verdict is green, go is set and hold is not. This is workflow in the core. |
-| A8 | "The daemon", singular. Actor `vegad@<arena>`, one per Arena. | One daemon matches rules and writes: `vegad@ganymede`, next to the database. See X3. |
+| A8 | "The daemon", singular. Actor `maykrd@<arena>`, one per Arena. | One daemon matches rules and writes: `maykrd@ganymede`, next to the database. See X3. |
 | A9 | Summon "delivers to its running session". No block has a verb for it. | Mux can send text into a session at a turn boundary. |
 | A10 | The daemon "subscribes to work store changes". Nothing else wakes it. | The daemon also has timers. What a timer finds is written to the bead as a system fact. |
 | A11 | Inbox is "a label on beads". Nobody is named who sets it. | Any role and the daemon may set `inbox`. Only the Slayer's answer or dismiss removes it. |
@@ -128,11 +128,11 @@ What the manifest needs to say:
 ### X3. "The daemon is the only writer": which daemon, on which host?
 
 The manifest contradicts itself. It says "the daemon" everywhere. It names the actor
-`vegad@<arena>`, which means one per Arena. On two hosts with one database and no bus:
+`maykrd@<arena>`, which means one per Arena. On two hosts with one database and no bus:
 
 | Option | How it works | Problem |
 | --- | --- | --- |
-| A. One daemon, next to the database | It matches rules and writes. `vega` on any Arena calls it over the tailnet. It drives the other Arena through Mux and Forge over ssh. | That host is a single point of failure. The database already is. Needs a network API with session tokens. |
+| A. One daemon, next to the database | It matches rules and writes. `maykr` on any Arena calls it over the tailnet. It drives the other Arena through Mux and Forge over ssh. | That host is a single point of failure. The database already is. Needs a network API with session tokens. |
 | B. One daemon per Arena, all write, all match | Each sees every change. | Every rule fires twice. Fixing it needs a summon record claimed in the store. The database password is on every Arena. |
 | C. One per Arena, each acts only on its own sessions | Local supervision. | Placement is not decided before a session exists, so nobody owns a new summon. Nobody notices a dead Arena. |
 
@@ -181,7 +181,7 @@ effect. The pieces the manifest lacks:
    saved together.
 4. Mux starts a session under the summon id. Starting the same id twice is a no-op. Mux can
    list sessions.
-5. The receipt is the session's first call to `vega`: it fetches its brief with the summon id.
+5. The receipt is the session's first call to `maykr`: it fetches its brief with the summon id.
    Fetching the brief and acknowledging are one step.
 6. After a restart the daemon lists intended summons without a receipt and asks Mux. Running:
    wait. Absent for certain: start again. Unreachable: stop and say why.
@@ -238,7 +238,7 @@ works in its own worktree".
 | 10 | The UAC assigns T1 and T3 to Sentinel seats. | `uac@m` | T1: `seat: sentinel@m/T1`. T3 likewise. Open, not yet owned. | Agent change, addressed (A4). R4 matches twice. Checks go, no hold, ready, not owned, limits. Summons two Sentinels. Creates worktrees through the Forge. |
 | 11 | The Sentinels start, claim, work, commit in their worktrees. | `sentinel@m/T1`, `sentinel@m/T3` | T1, T3: in progress, owner, lease, arena, branch, session. | Receipts. Who renews the lease is undefined. |
 | 12 | The Sentinel on T1 reports done with head h1. | `sentinel@m/T1` | T1: `head: h1`, done reported. Still in progress. | Agent change, not addressed. By the invariant: nobody. Assumed core reaction (A7): fetch the branch, run the gate for h1. |
-| 13 | Gate green. The daemon lands and closes T1. | `vegad@ganymede` | T1: `gate: pass@h1`, `landed: <sha>`, closed, claim released. T2 is now ready. | System facts. R9 matches. Summons `uac@m`: delivers to the running session, or starts one. |
+| 13 | Gate green. The daemon lands and closes T1. | `maykrd@ganymede` | T1: `gate: pass@h1`, `landed: <sha>`, closed, claim released. T2 is now ready. | System facts. R9 matches. Summons `uac@m`: delivers to the running session, or starts one. |
 | 14 | The UAC assigns T2. Steps 10 to 13 repeat. | `uac@m` | T2: as T1. | As above. |
 | 15 | The last task lands. The UAC closes E1 and sets the Briefing. | `uac@m` | E1: closed. Tracker bead: Briefing updated. | Agent changes: nobody. |
 
@@ -279,7 +279,7 @@ Two ways in. The Slayer files it (1a). A Sentinel finds it while working (1b).
 | 4 | The Slayer answers "fix now" and applies go on G1. | `slayer` | D2: answered, closed. G1: `steer:go`. | R5 summons `uac@m`. R3 summons `uac@m` too. Coalesced into one wake. |
 | 5 | The UAC assigns G1 to a Sentinel seat. | `uac@m` | G1: `seat: sentinel@m/G1`. | R4. Summons the Sentinel. |
 | 6 | The Sentinel fixes it and reports a head. | `sentinel@m/G1` | G1: in progress, owner, `head`. | Core: gate. |
-| 7 | Gate green. Landed. Closed. | `vegad@ganymede` | G1: gate pass, landed, closed. | R9. Summons `uac@m`. |
+| 7 | Gate green. Landed. Closed. | `maykrd@ganymede` | G1: gate pass, landed, closed. | R9. Summons `uac@m`. |
 | 8 | The Slayer learns the bug is fixed. | nobody defined | The Briefing, if the UAC updates it. | No notice path exists. |
 
 Gaps:
@@ -356,8 +356,8 @@ Gaps:
   clock). Hard means Mux stop. "Never kills on suspicion" does not forbid it: a hold is an
   order. The manifest must say which.
 - Principle 12 points at the answer: a harness hook checks for a hold before each tool call.
-  The Harness contract only says "hooks". If only `vega` calls are checked, a session that
-  does not call `vega` keeps running and spending.
+  The Harness contract only says "hooks". If only `maykr` calls are checked, a session that
+  does not call `maykr` keeps running and spending.
 - Race with landing. The hold arrives while the daemon lands T2. The steering check and the
   landing must be one step in the daemon. Not stated.
 - A hold on an epic: does it stop the Sentinels on its tasks? See X2.
@@ -379,7 +379,7 @@ Start: T2 in progress, `sentinel@m/T2` on triton, lease valid.
 | # | Step | Who acts | On the bead afterwards | What the daemon does |
 | --- | --- | --- | --- | --- |
 | 1 | The session process dies: crash, rate limit or full context. | nobody | Unchanged. No report. | No work store change. The daemon can only learn it from Mux. |
-| 2 | The daemon records the fact. | `vegad@ganymede` | T2: session ended, no report, reason if known. `attempt: 1`. | System fact. R7 matches. Summons the same seat on the same Arena in the same worktree. |
+| 2 | The daemon records the fact. | `maykrd@ganymede` | T2: session ended, no report, reason if known. `attempt: 1`. | System fact. R7 matches. Summons the same seat on the same Arena in the same worktree. |
 | 3 | A new session starts. Its brief says: you resume; read the log; check the worktree. | `sentinel@m/T2` | T2: new session id. Lease renewed by the same seat. | Receipt. |
 | 4 | It dies twice more. | nobody | T2: `attempt: 3`. | R7 limit reached. No summon. The daemon posts to `uac@m`. |
 
@@ -407,10 +407,10 @@ Gaps:
 | # | Step | Who acts | On the bead afterwards | What the daemon does |
 | --- | --- | --- | --- | --- |
 | 1 | The UAC assigns T1 to a Sentinel seat. | `uac@m` | T1: `seat`. | Change number 42. R4 matches. |
-| 2 | The daemon starts a session through Mux on triton. | `vegad@ganymede` | By the manifest: nothing yet. | Fire. |
+| 2 | The daemon starts a session through Mux on triton. | `maykrd@ganymede` | By the manifest: nothing yet. | Fire. |
 | 3 | The daemon dies. | nobody | Unchanged. | Nothing. |
-| 4 | The session comes up and calls `vega` for its receipt and claim. | `sentinel@m/T1` | No write: the only writer is down. | Nothing. The CLI fails. The session retries, gives up, or works without a claim. Undefined. |
-| 5 | The daemon restarts and reads from its cursor. | `vegad@ganymede` | Unchanged. | Cursor saved before firing: 42 is not replayed. If the session never came up, the wake is lost for good. Cursor saved after the receipt: 42 replays, R4 matches, a second session starts. |
+| 4 | The session comes up and calls `maykr` for its receipt and claim. | `sentinel@m/T1` | No write: the only writer is down. | Nothing. The CLI fails. The session retries, gives up, or works without a claim. Undefined. |
+| 5 | The daemon restarts and reads from its cursor. | `maykrd@ganymede` | Unchanged. | Cursor saved before firing: 42 is not replayed. If the session never came up, the wake is lost for good. Cursor saved after the receipt: 42 replays, R4 matches, a second session starts. |
 | 6 | The second session tries to claim. | second session | T1: claimed by the first, if it got through. | The claim refuses the second. It must exit. If the first never claimed, the second wins and two sessions exist for one bead. |
 
 Gaps:
@@ -429,12 +429,12 @@ Gaps:
 | # | Step | Who acts | On the bead afterwards | What the daemon does |
 | --- | --- | --- | --- | --- |
 | 1 | The database goes away. | nobody | Frozen. | Knows it is blind. Stops all new summons. |
-| 2 | A running Sentinel calls `vega` to comment or report done. | `sentinel@m/T2` | No write. | Cannot write. Returns an error with the reason. Or queues the write: undefined. |
+| 2 | A running Sentinel calls `maykr` to comment or report done. | `sentinel@m/T2` | No write. | Cannot write. Returns an error with the reason. Or queues the write: undefined. |
 | 3 | The Sentinel keeps coding in its worktree. | `sentinel@m/T2` | Unchanged. | Nothing. |
 | 4 | The Slayer tries to hold T2. | `slayer` | No write. | Steering cannot be applied. The brake is down with the store. |
 | 5 | Leases shorter than ten minutes run out. | nobody | Expired on paper. | Cannot read or renew. |
-| 6 | A gate run for T1 finishes. | `vegad@ganymede` | The verdict cannot be recorded. | Must not land without a record. The result is lost if the daemon restarts. |
-| 7 | The database returns. | `vegad@ganymede` | Leases renewed for sessions Mux still shows alive. | Resumes from the cursor. Treats leases that ran out while blind as unknown, not as dead. |
+| 6 | A gate run for T1 finishes. | `maykrd@ganymede` | The verdict cannot be recorded. | Must not land without a record. The result is lost if the daemon restarts. |
+| 7 | The database returns. | `maykrd@ganymede` | Leases renewed for sessions Mux still shows alive. | Resumes from the cursor. Treats leases that ran out while blind as unknown, not as dead. |
 | 8 | A session that gave up during the outage has ended without a report. | nobody | Session ended, no report. | Looks like a crash. R7. The new session finds the work complete and reports. One wasted wake. |
 
 Gaps:
@@ -445,7 +445,7 @@ Gaps:
   wait; do not work around it".
 - No emergency stop that does not need the store.
 - A recovery rule for leases: "ran out while blind" is unknown.
-- Where vega "says why". Not on a bead. The HUD needs daemon health that does not come from
+- Where maykr "says why". Not on a bead. The HUD needs daemon health that does not come from
   the store. No block for it.
 - The database is a single point of failure. Principle 1 says any host can be lost and the
   work continues. Backup and restore are not mentioned. After a restore, the cursor may point
@@ -459,14 +459,14 @@ Start: `sentinel@m/T2` on triton. The daemon is on ganymede (A8).
 | # | Step | Who acts | On the bead afterwards | What the daemon does |
 | --- | --- | --- | --- | --- |
 | 1 | triton drops off the network. | nobody | Unchanged. | Mux state over ssh fails. That is unknown, not dead. |
-| 2 | The lease on T2 runs out. | nobody | Lease expired. | With a clock: expired plus unreachable is unknown. R11: no summon. An Inbox notice by `vegad@ganymede`: wait, or declare lost. |
+| 2 | The lease on T2 runs out. | nobody | Lease expired. | With a clock: expired plus unreachable is unknown. R11: no summon. An Inbox notice by `maykrd@ganymede`: wait, or declare lost. |
 | 3a | triton returns. The session was alive the whole time. | `sentinel@m/T2` | Its calls during the cut had failed. | Sees the session, renews the lease, closes the notice. |
 | 3b | Or: the Slayer declares the worker lost. | `slayer` | T2: owner cleared, attempt raised, claim number raised. The steering word for this does not exist. | Human change. Summons the seat on ganymede. New worktree from the last fetched commit. If nothing was fetched: from main, and the triton work is gone. |
-| 4 | triton returns after 3b. The old session still runs. | old session | It calls `vega` with the old claim. | Must refuse: old claim number. Must not fetch its branch over the new one. Stops the old session. |
+| 4 | triton returns after 3b. The old session still runs. | old session | It calls `maykr` with the old claim. | Must refuse: old claim number. Must not fetch its branch over the new one. Stops the old session. |
 
 Gaps:
 
-- "The work continues" (principle 1) and "vega waits" (principle 4) say opposite things here.
+- "The work continues" (principle 1) and "maykr waits" (principle 4) say opposite things here.
   What survives is the record. Progress stops until the Slayer decides.
 - Declaring a worker lost is a human decision. It is steering. It is in no vocabulary.
 - A lease alone cannot fence. See X5, point 7.
@@ -487,7 +487,7 @@ Start: a Sentinel works on T2 in mode `cli`.
 | --- | --- | --- | --- | --- |
 | 1 | The Slayer watches the session. | `slayer`, read only | Unchanged. | Nothing. No change, no rule. |
 | 2 | The Slayer sets the mode to interactive. | `slayer` | T2: `mode: interactive`, since when, by slayer. Assumed: the manifest gives Mux the verb and does not mention the bead. | If recorded: a human change. Core: hold back deliveries to this session, keep the lease alive. No summon. |
-| 3 | The Slayer talks to the Sentinel in the window and redirects the approach. | `slayer` types, `sentinel@m/T2` acts | Only what the Sentinel writes through `vega`, as `sentinel@m/T2`. The Slayer's words are not on the bead. | Agent changes: nobody. |
+| 3 | The Slayer talks to the Sentinel in the window and redirects the approach. | `slayer` types, `sentinel@m/T2` acts | Only what the Sentinel writes through `maykr`, as `sentinel@m/T2`. The Slayer's words are not on the bead. | Agent changes: nobody. |
 | 4 | A post for the seat arrives meanwhile. | `uac@m` | M5: unread. | R4 matches. Delivery is held back (assumed). |
 | 5 | The Slayer hands back: sets the mode to `cli`. | `slayer` | T2: `mode: cli`. A hand-back note by the Sentinel. | Human change. Delivers "continue" and the pending M5. Whether this is a summon with a receipt is undefined. |
 
@@ -523,8 +523,8 @@ Start: `sentinel@a/TA` owns TA in Mission A. It needs a change in the repository
 | 4 | The Slayer answers and applies go on TB. | `slayer` | D: closed. TB: `steer:go`. | R5 and R3. Summons `uac@b` once. |
 | 5 | UAC B tells UAC A the bead id. UAC A records that TA waits for TB. | `uac@b`, then `uac@a` | M3 in A. TA: dependency on a bead in another store. | R4 for M3. The dependency is an agent change: nobody. |
 | 6 | The Sentinel on TA commits, reports, releases its claim. | `sentinel@a/TA` | TA: open, blocked, no owner, branch kept. | Nobody. |
-| 7 | In B: TB is built, gated, landed, closed. | `vegad@ganymede` | TB: closed. | R9 in B. Summons `uac@b`. Nothing changes in A. |
-| 8 | UAC B posts "landed" to `uac@a`. Or the daemon resolves the dependency. | `uac@b` or `vegad@ganymede` | TA: dependency met, ready. | R4. Summons `uac@a`, which assigns TA again. |
+| 7 | In B: TB is built, gated, landed, closed. | `maykrd@ganymede` | TB: closed. | R9 in B. Summons `uac@b`. Nothing changes in A. |
+| 8 | UAC B posts "landed" to `uac@a`. Or the daemon resolves the dependency. | `uac@b` or `maykrd@ganymede` | TA: dependency met, ready. | R4. Summons `uac@a`, which assigns TA again. |
 
 Gaps:
 
@@ -548,13 +548,13 @@ Gaps:
 | # | Step | Who acts | On the bead afterwards | What the daemon does |
 | --- | --- | --- | --- | --- |
 | 1 | The Sentinel reports done with head h1. | `sentinel@m/T1` | T1: `head: h1`, done reported. | Core (A7). The Forge fetches the branch from the Sentinel's Arena and checks its tip is h1. Runs the gate for h1. |
-| 2 | The gate is red. | `vegad@ganymede` | T1: gate fail for h1, link to the evidence, gate attempt 1. | System fact. R8. Summons the owner seat. The session has likely ended: resume in the same worktree. |
+| 2 | The gate is red. | `maykrd@ganymede` | T1: gate fail for h1, link to the evidence, gate attempt 1. | System fact. R8. Summons the owner seat. The session has likely ended: resume in the same worktree. |
 | 3 | The Sentinel fixes it and reports head h2. | `sentinel@m/T1` | T1: `head: h2`. | Runs the gate for h2. |
-| 4 | The gate is green. | `vegad@ganymede` | T1: gate pass for h2 on main at m1. | Core. Checks go, no hold, verdict is for the current head. Lands. |
-| 5 | Landing fails. Main moved to m2. Conflict. | `vegad@ganymede` | T1: landing conflict with m2. The verdict is stale. | System fact. R8. Summons the owner seat. |
+| 4 | The gate is green. | `maykrd@ganymede` | T1: gate pass for h2 on main at m1. | Core. Checks go, no hold, verdict is for the current head. Lands. |
+| 5 | Landing fails. Main moved to m2. Conflict. | `maykrd@ganymede` | T1: landing conflict with m2. The verdict is stale. | System fact. R8. Summons the owner seat. |
 | 6 | The Sentinel needs m2 in its worktree. | nobody defined | Unchanged. | The Forge must bring m2 to that Arena: the Sentinel has no forge identity. No verb for it. |
 | 7 | The Sentinel merges, resolves, reports head h3. | `sentinel@m/T1` | T1: `head: h3`. | Runs the gate for h3 on m2. |
-| 8 | Green. Landed. Closed. | `vegad@ganymede` | T1: gate pass for h3, landed commit, closed, claim released. | R9. Summons `uac@m`. Cleans up worktree, branch and session. |
+| 8 | Green. Landed. Closed. | `maykrd@ganymede` | T1: gate pass for h3, landed commit, closed, claim released. | R9. Summons `uac@m`. Cleans up worktree, branch and session. |
 
 Gaps:
 
@@ -619,20 +619,20 @@ The UAC session runs on ganymede. The Sentinel runs on triton. One central datab
 
 | # | Step | Who acts | On the bead afterwards | What the daemon does |
 | --- | --- | --- | --- | --- |
-| 1 | The UAC assigns T1 to a Sentinel seat. | `uac@m`, written by `vegad@ganymede` | T1: `seat: sentinel@m/T1`. | Which daemon sees it? With one daemon (A8): `vegad@ganymede`. R4 matches. Placement on triton. Who decides is undefined. |
-| 2 | The daemon records the summon, creates a worktree on triton, starts the session there through Mux over ssh. | `vegad@ganymede` | T1: summon id, `arena: triton`, branch, base commit. | Fire. Needs a clone of the repository on triton, kept fresh by the Forge. |
-| 3 | The session fetches its brief and claims T1. | `sentinel@m/T1` | T1: in progress, owner, lease, session. | `vega` on triton calls `vegad@ganymede` over the tailnet, with a token issued at start (assumed). Receipt. |
+| 1 | The UAC assigns T1 to a Sentinel seat. | `uac@m`, written by `maykrd@ganymede` | T1: `seat: sentinel@m/T1`. | Which daemon sees it? With one daemon (A8): `maykrd@ganymede`. R4 matches. Placement on triton. Who decides is undefined. |
+| 2 | The daemon records the summon, creates a worktree on triton, starts the session there through Mux over ssh. | `maykrd@ganymede` | T1: summon id, `arena: triton`, branch, base commit. | Fire. Needs a clone of the repository on triton, kept fresh by the Forge. |
+| 3 | The session fetches its brief and claims T1. | `sentinel@m/T1` | T1: in progress, owner, lease, session. | `maykr` on triton calls `maykrd@ganymede` over the tailnet, with a token issued at start (assumed). Receipt. |
 | 4 | The Sentinel posts a question to `uac@m`. | `sentinel@m/T1` | M1 in the central store. | R4. Delivers to the UAC session on ganymede. |
 | 5 | The UAC answers by post. | `uac@m` | M1: acknowledged. M2 to `sentinel@m/T1`. | R4. Delivers to the session on triton through Mux over ssh. |
 | 6 | The Sentinel commits and reports head h. | `sentinel@m/T1` | T1: `head: h`. | The Forge on ganymede fetches the branch from triton over ssh. Checks the tip is h. The commits now exist on two hosts. |
-| 7 | The gate runs on ganymede in a clean checkout of h (assumed). | `vegad@ganymede` | T1: gate pass for h on main at m. | Core. |
-| 8 | The daemon lands: pushes under the factory identity. | `vegad@ganymede` | T1: landed commit, closed. | R9. Summons `uac@m`. |
-| 9 | Cleanup on triton: worktree and session. | `vegad@ganymede` | T1: cleanup recorded. | Over ssh. If triton is off: pending. The retry needs a clock. |
+| 7 | The gate runs on ganymede in a clean checkout of h (assumed). | `maykrd@ganymede` | T1: gate pass for h on main at m. | Core. |
+| 8 | The daemon lands: pushes under the factory identity. | `maykrd@ganymede` | T1: landed commit, closed. | R9. Summons `uac@m`. |
+| 9 | Cleanup on triton: worktree and session. | `maykrd@ganymede` | T1: cleanup recorded. | Over ssh. If triton is off: pending. The retry needs a clock. |
 
 Gaps:
 
 - Which daemon. See X3.
-- How `vega` on triton reaches the writer: transport and proof of identity are undefined.
+- How `maykr` on triton reaches the writer: transport and proof of identity are undefined.
 - Who chooses triton. An Arena has "capabilities and a trust level". Nothing says who reads
   them, or what a trust level forbids.
 - Is the database password on triton? With a daemon on triton, yes.
@@ -724,7 +724,7 @@ Later: gate waiver (Slayer), declare lost (Slayer), rank across Missions (Slayer
 2. **The loop has no driver between Session and Gate.** Who starts the gate, who lands, who
    closes. A Rule can only summon, so this is either core workflow or a paid model pressing
    "next". (A7, X8)
-3. **Which daemon.** Singular in the text, per Arena in the actor name. How `vega` on an Arena
+3. **Which daemon.** Singular in the text, per Arena in the actor name. How `maykr` on an Arena
    reaches the writer. The API is not a block. (X3)
 4. **Summon has no mechanism.** No durable intent, no defined receipt, no Mux list, no start
    that is safe to repeat, no delivery into a running session, no check for unread mail at
@@ -754,7 +754,7 @@ Later: gate waiver (Slayer), declare lost (Slayer), rank across Missions (Slayer
   by the core, and at odds with principle 14.
 - "`match(change)` → summons." Hold, gate and landing are reactions that are not summons.
 - The interaction text "the UAC then coordinates their implementation" skips the Slayer's go.
-- Summon's first adapter is "the vega daemon", but the daemon is not a block and has no contract.
+- Summon's first adapter is "the maykr daemon", but the daemon is not a block and has no contract.
 
 ### Can wait
 
@@ -821,7 +821,7 @@ Role, one file per role:
 - Purpose and method: the text the model reads. High freedom.
 - Harness, model, default mode.
 - Arena needs: capabilities and trust.
-- Keycards: which `vega` verbs; which kinds it may create; which labels it may set; whom it may
+- Keycards: which `maykr` verbs; which kinds it may create; which labels it may set; whom it may
   post to; whether it may ask the Slayer; which secrets.
 - Workspace: none, read-only checkout, or its own worktree.
 - Claim: whether it claims its bead; lease length; who renews.
@@ -840,7 +840,7 @@ Goal: scenarios 1, 3, 4, 5a and 10 on ganymede and triton.
 Shape:
 
 - One daemon, on the host of the database. It is the only writer and the only rule matcher.
-- `vega` on both Arenas calls it over the tailnet with a token issued at session start. The
+- `maykr` on both Arenas calls it over the tailnet with a token issued at session start. The
   Slayer proves identity separately. No token never means Slayer.
 - The daemon reaches triton over ssh for Mux and Forge.
 - The daemon has a clock.

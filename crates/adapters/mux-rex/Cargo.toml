@@ -1,6 +1,6 @@
 [package]
-name = "vega-mux-rex"
-description = "The Mux facade over rex: a session of vega's is a labelled session of an Arena's rex server."
+name = "maykr-mux-rex"
+description = "The Mux facade over rex: a session of maykr's is a labelled session of an Arena's rex server."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -10,13 +10,13 @@ publish.workspace = true
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
-vega-bounded = { path = "../../vega-bounded" }
-vega-core = { path = "../../vega-core" }
+maykr-bounded = { path = "../../maykr-bounded" }
+maykr-core = { path = "../../maykr-core" }
 # The steps that put a tool on a host: fetch, run the installer, switch.
-vega-daemon = { path = "../../vega-daemon" }
+maykr-daemon = { path = "../../maykr-daemon" }
 
 [dev-dependencies]
 # The manager of the tools: installing the mux's tool is tested through it.
-vega-engine = { path = "../../vega-engine" }
+maykr-engine = { path = "../../maykr-engine" }
 # The contract of the Mux facade, which the in-memory fake passes too.
-vega-testkit = { path = "../../vega-testkit" }
+maykr-testkit = { path = "../../maykr-testkit" }

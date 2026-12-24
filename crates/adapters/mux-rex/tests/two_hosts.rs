@@ -1,12 +1,12 @@
 //! The rex adapter passes the contract of the Mux facade with one Arena on
 //! this host and one on another, in both orders.
 //!
-//! Not run unless asked for: `VEGA_TEST_REX_SSH` names the other host as
+//! Not run unless asked for: `MAYKR_TEST_REX_SSH` names the other host as
 //! `[user@]host[:port]`, an ssh login that needs no password and whose
 //! account has rex and a running rex server.
 //!
 //! ```text
-//! VEGA_TEST_REX_SSH=builder@triton sh scripts/check.sh
+//! MAYKR_TEST_REX_SSH=builder@triton sh scripts/check.sh
 //! ```
 //!
 //! The Arena on this host is a rex server private to the test process. On
@@ -21,11 +21,11 @@ mod support;
 use std::sync::OnceLock;
 use std::time::Duration;
 
+use maykr_mux_rex::Server;
 use support::{Bench, PrivateServer, Reached, skipped};
-use vega_mux_rex::Server;
 
 /// Names the other host: `[user@]host[:port]`.
-const OTHER_HOST: &str = "VEGA_TEST_REX_SSH";
+const OTHER_HOST: &str = "MAYKR_TEST_REX_SSH";
 
 /// The server of the other host from what the variable says.
 fn other_host(named: &str) -> Server {
@@ -83,7 +83,7 @@ mod here_first {
         Bench::stand_in(here, there, here.no_server()).with_patience(PATIENCE)
     }
 
-    vega_testkit::mux_contract!(|| Box::new(bench()), unless not_asked_for);
+    maykr_testkit::mux_contract!(|| Box::new(bench()), unless not_asked_for);
 }
 
 /// The Arena the cases mostly use is on the other host.
@@ -95,7 +95,7 @@ mod there_first {
         Bench::stand_in(there, here, here.no_server()).with_patience(PATIENCE)
     }
 
-    vega_testkit::mux_contract!(|| Box::new(bench()), unless not_asked_for);
+    maykr_testkit::mux_contract!(|| Box::new(bench()), unless not_asked_for);
 }
 
 #[test]

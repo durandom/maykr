@@ -1,8 +1,8 @@
-//! The shim for `bd` in a vega 2.0 Session.
+//! The shim for `bd` in a maykr Session.
 //!
 //! A Session does not write to the work store by itself: every read and
 //! every write goes through the daemon, which knows who is calling. In a
-//! Session this shim runs nothing and says which `vega` command to use.
+//! Session this shim runs nothing and says which `maykr` command to use.
 //!
 //! Outside a Session (no token, see `in_session`) it is not there: the call
 //! goes to the original `bd` unchanged, with its output and its exit code.
@@ -16,29 +16,29 @@ use crate::{REFUSED, in_session};
 
 const TOOL: &str = "bd";
 
-/// The `vega` command for what was asked of `bd`: the first word that is
+/// The `maykr` command for what was asked of `bd`: the first word that is
 /// no flag says what was meant.
 pub fn instead(args: &[OsString]) -> &'static str {
     let asked = args
         .iter()
         .find(|word| !word.as_encoded_bytes().starts_with(b"-"));
     match asked.and_then(|word| word.to_str()).unwrap_or_default() {
-        "ready" => "vega ready",
-        "show" => "vega show <bead>",
-        "list" | "search" | "blocked" => "vega list   (flags: vega list --help)",
-        "create" | "q" => "vega create <kind> \"<title>\" [--parent <bead>]",
+        "ready" => "maykr ready",
+        "show" => "maykr show <bead>",
+        "list" | "search" | "blocked" => "maykr list   (flags: maykr list --help)",
+        "create" | "q" => "maykr create <kind> \"<title>\" [--parent <bead>]",
         "update" => {
-            "vega update <bead> --set <key>=<value>, or vega comment <bead> \"<text>\" for a note"
+            "maykr update <bead> --set <key>=<value>, or maykr comment <bead> \"<text>\" for a note"
         }
-        "comment" | "comments" | "note" => "vega comment <bead> \"<text>\"",
-        "label" => "vega label add|remove <bead> <label>",
-        "dep" => "vega dep add|remove <bead> <on>",
-        "close" => "vega report done [--head <commit>]: the daemon closes a bead on evidence",
-        "reopen" => "vega reopen <bead>",
+        "comment" | "comments" | "note" => "maykr comment <bead> \"<text>\"",
+        "label" => "maykr label add|remove <bead> <label>",
+        "dep" => "maykr dep add|remove <bead> <on>",
+        "close" => "maykr report done [--head <commit>]: the daemon closes a bead on evidence",
+        "reopen" => "maykr reopen <bead>",
         "prime" | "onboard" | "quickstart" => {
-            "vega brief   (what you were started for), then vega --help"
+            "maykr brief   (what you were started for), then maykr --help"
         }
-        _ => "vega --help   (every command in one line)",
+        _ => "maykr --help   (every command in one line)",
     }
 }
 
@@ -53,7 +53,7 @@ pub fn main() -> ExitCode {
     }
     let args: Vec<OsString> = env::args_os().skip(1).collect();
     eprintln!(
-        "vega: refused: bd: the work store is reached through the daemon, which knows who is calling."
+        "maykr: refused: bd: the work store is reached through the daemon, which knows who is calling."
     );
     eprintln!("Nothing was run. Use in its place:");
     eprintln!("  {}", instead(&args));

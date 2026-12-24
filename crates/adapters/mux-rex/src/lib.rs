@@ -1,6 +1,6 @@
-//! The Mux facade (`vega_core::Mux`) over rex.
+//! The Mux facade (`maykr_core::Mux`) over rex.
 //!
-//! A session of vega's is a rex session on the server of its Arena. Its label
+//! A session of maykr's is a rex session on the server of its Arena. Its label
 //! names the summon it was started for and what it was started with, so the
 //! adapter keeps no state of its own: a restarted daemon, or a daemon on
 //! another machine, finds every session again by asking the server.
@@ -61,14 +61,14 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
 
+use maykr_core::SummonId;
+use maykr_core::{ArenaName, Ending, LaunchSpec, Mux, MuxError, Session, SessionState, Started};
+use maykr_core::{Attached, BlockedOn, Following, InputBox, ProgramStatus, Screen, Seen};
+use maykr_core::{Sent, SessionView, Told};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use thiserror::Error;
-use vega_core::SummonId;
-use vega_core::{ArenaName, Ending, LaunchSpec, Mux, MuxError, Session, SessionState, Started};
-use vega_core::{Attached, BlockedOn, Following, InputBox, ProgramStatus, Screen, Seen};
-use vega_core::{Sent, SessionView, Told};
 
 pub use provision::{
     APP, CHANNEL, COMES_UP, INSTALL_SCRIPT, RexRelease, RexTool, SMOKE_CASES, TOOL_NAME,
@@ -86,7 +86,7 @@ use tool::{Call, Fault};
 /// It takes away the token the server hands every terminal for asking to
 /// be brought back after a restart of the server. Without it a program
 /// cannot ask, and its hooks cannot either. The daemon starts the sessions
-/// of vega itself, counts every start and hands each a token of its own; a
+/// of maykr itself, counts every start and hands each a token of its own; a
 /// program the server brought back would run where this adapter says the
 /// session ended.
 ///
@@ -106,7 +106,7 @@ fn through_a_shell(dir: Option<&str>, program: &[String]) -> Vec<String> {
         "/bin/sh".to_owned(),
         "-c".to_owned(),
         script.to_owned(),
-        "vega".to_owned(),
+        "maykr".to_owned(),
     ];
     command.extend(dir.map(str::to_owned));
     command.extend(program.iter().cloned());
@@ -124,7 +124,7 @@ const IN_DIR: &str = r#"unset OSC7577_TOKEN; cd -- "$1" || exit 97; shift; exec 
 const SCRIPT: &str = include_str!("mux.lua");
 
 /// The namespace of a mux that is given none.
-pub const DEFAULT_NAMESPACE: &str = "vega";
+pub const DEFAULT_NAMESPACE: &str = "maykr";
 
 /// How long a mux that is told nothing else lets rex wait for a server.
 /// A call that does not come back is cut off after twice that plus a
@@ -153,7 +153,7 @@ pub enum ConfigError {
     BadSshWord { what: &'static str, word: String },
 }
 
-/// A mux that keeps vega's sessions in rex.
+/// A mux that keeps maykr's sessions in rex.
 ///
 /// It touches only sessions whose label lies in its namespace: what a person
 /// or another mux keeps on the same server is neither listed nor stopped.
@@ -192,7 +192,7 @@ impl RexMux {
         self
     }
 
-    /// The same mux with another namespace than `vega`: two muxes with two
+    /// The same mux with another namespace than `maykr`: two muxes with two
     /// namespaces share a server without seeing each other's sessions.
     pub fn with_namespace(mut self, namespace: &str) -> Result<Self, ConfigError> {
         label::check_namespace(namespace).map_err(ConfigError::BadNamespace)?;
@@ -346,7 +346,7 @@ impl Mux for RexMux {
         let mut sessions: BTreeMap<SummonId, Session> = BTreeMap::new();
         for found in found {
             let Some((id, spec)) = label::read(&self.namespace, &found.label) else {
-                // A session in vega's namespace that vega cannot read might
+                // A session in maykr's namespace that maykr cannot read might
                 // be one of its own that someone relabelled. Unknown stops.
                 return Err(MuxError::Failed {
                     arena: arena.clone(),
@@ -708,7 +708,7 @@ mod tests {
     use std::path::Path;
     use std::time::Instant;
 
-    use vega_core::BeadId;
+    use maykr_core::BeadId;
 
     use super::*;
 
@@ -717,7 +717,9 @@ mod tests {
     }
 
     fn id() -> SummonId {
-        "42:r4-assign:sentinel@vega/vega-12".parse().expect("an id")
+        "42:r4-assign:sentinel@maykr/maykr-12"
+            .parse()
+            .expect("an id")
     }
 
     fn spec(bead: &str) -> LaunchSpec {
@@ -742,7 +744,7 @@ mod tests {
     }
 
     fn every_verb_fails(mux: &mut RexMux, arena: &ArenaName, is: fn(&MuxError) -> bool) {
-        let (id, spec) = (id(), spec("vega-12"));
+        let (id, spec) = (id(), spec("maykr-12"));
         let start = mux.start(arena, &id, &spec).map(drop);
         let list = mux.list(arena).map(drop);
         let send = mux.send(arena, &id, "Anyone?");
@@ -816,7 +818,7 @@ mod tests {
             .unwrap()
             .with_arena(arena("ganymede"), Server::own())
             .with_arena(arena("triton"), triton);
-        let arguments = json!({ "op": "survey", "prefix": "vega/" });
+        let arguments = json!({ "op": "survey", "prefix": "maykr/" });
 
         let here = mux.call(&arena("ganymede"), &arguments).unwrap();
         let there = mux.call(&arena("triton"), &arguments).unwrap();
@@ -829,7 +831,7 @@ mod tests {
         );
         // Past the server, the two calls are the same.
         assert_eq!(here.args[..], there.args[2..]);
-        assert_eq!(there.input, r#"{"op":"survey","prefix":"vega/"}"#);
+        assert_eq!(there.input, r#"{"op":"survey","prefix":"maykr/"}"#);
         assert_eq!(there.args.last().map(String::as_str), Some("-"));
         assert_eq!(there.patience, DEFAULT_PATIENCE);
     }
@@ -967,7 +969,7 @@ mod tests {
         assert!(none.look.is_none());
 
         let all: ViewAnswer = serde_json::from_str(
-            r#"{"sessions":[{"label":"vega/a","state":"running"}],
+            r#"{"sessions":[{"label":"maykr/a","state":"running"}],
                 "look":{"records":{},"clients":[{"kind":"cli"}],"lines":["a",""]}}"#,
         )
         .unwrap();
@@ -977,7 +979,7 @@ mod tests {
         assert_eq!(look.lines, Some(vec!["a".to_owned(), String::new()]));
 
         let part: ViewAnswer = serde_json::from_str(
-            r#"{"sessions":[{"label":"vega/a","state":"running"}],
+            r#"{"sessions":[{"label":"maykr/a","state":"running"}],
                 "look":{"records_error":"no","clients_error":"no","lines_error":"too large"}}"#,
         )
         .unwrap();
@@ -993,10 +995,10 @@ mod tests {
 
         let some: Survey = serde_json::from_str(
             r#"{"sessions":[
-                {"label":"vega/a","session_id":"session:1","state":"running","block_id":"block:1"},
-                {"label":"vega/b","session_id":"session:2","state":"exited","exit_code":7},
-                {"label":"vega/c","session_id":"session:3","state":"stopped"},
-                {"label":"vega/d","session_id":"session:4","state":"lost"}
+                {"label":"maykr/a","session_id":"session:1","state":"running","block_id":"block:1"},
+                {"label":"maykr/b","session_id":"session:2","state":"exited","exit_code":7},
+                {"label":"maykr/c","session_id":"session:3","state":"stopped"},
+                {"label":"maykr/d","session_id":"session:4","state":"lost"}
             ]}"#,
         )
         .unwrap();

@@ -1,0 +1,1495 @@
+//! The dispatcher: a request, who hands it in, the time, and a response.
+
+use std::collections::BTreeMap;
+use std::time::Duration;
+
+use maykr_core::rule::RuleSet;
+use maykr_core::steering::{
+    Guarded, PreviewToken, SteeringError, is_reserved_label, is_reserved_metadata,
+};
+use maykr_core::{
+    Actor, Bead, BeadError, BeadFilter, BeadId, BeadKind, BeadState, BeadStore, BeadUpdate,
+    ChangeKind, ChangeSeq, ForgeTokenError, ForgeTokens, InboxKind, Ledger, LedgerState, Mux,
+    NewBead, ProjectKey, Repository, SeatAddress, SessionId, SessionState, Timestamp,
+    WorktreeError, field,
+};
+use maykr_engine::{BriefError, Config, DiscardError, Engine, EngineError, NoWork, Pumped, Ticked};
+
+use crate::identity::{Credentials, Grant, Lookup, SessionGrant, SlayerProof, TokenError, Tokens};
+use crate::mint::Minting;
+use crate::projects::{Added, ProjectError, Projects};
+use crate::request::{Request, Verb, Who};
+use crate::response::{
+    ApiError, BeadRow, BeadView, BriefView, BriefingView, ErrorCode, Home, InboxView, LoginView,
+    LoneCommitView, MailView, PreviewView, Reply, Response, RulesView, StaysOpen, SteeringView,
+    WorktreeView,
+};
+
+/// The metadata entry of the tracker bead that holds the Briefing.
+pub const BRIEFING: &str = "briefing";
+
+/// What the daemon configures about its API.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Settings {
+    /// What the health verb names as the version of the daemon.
+    pub version: String,
+    /// How long a challenge may wait for its signature.
+    pub challenge: Duration,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            version: env!("CARGO_PKG_VERSION").to_owned(),
+            challenge: Duration::from_secs(120),
+        }
+    }
+}
+
+/// The API of the daemon, over the Projects, the token store and the proof
+/// of the Slayer.
+///
+/// It reads no clock and keeps nothing in memory between two requests:
+/// built anew over the same three, it answers as before.
+#[derive(Debug)]
+pub struct Api<P, T, V> {
+    /// The tools the adapters drive. None, unless `with_tools` named them.
+    tools: maykr_engine::Tools,
+    projects: P,
+    tokens: T,
+    proof: V,
+    settings: Settings,
+    /// The mint of forge tokens on this host, when it has one.
+    forge_tokens: Option<Box<dyn ForgeTokens>>,
+    /// How long a beat goes on. Without it, until everything is done.
+    pace: Option<maykr_engine::Pace>,
+    /// Where the last beat of a Project stopped because its time was over.
+    /// Lost with the process, and nothing is lost with it.
+    stopped: BTreeMap<ProjectKey, Stopped>,
+    /// The upgrade of a tool that is under way, in pieces.
+    upgrading: Option<Upgrading>,
+}
+
+/// What a beat had no time for.
+#[derive(Debug, Default)]
+struct Stopped {
+    /// The pump or the tick was not through.
+    engine: bool,
+    /// Where the tick goes on.
+    tick: Option<maykr_engine::Cut>,
+    /// What is done beside the engine was not come to, or not through.
+    beside: bool,
+    /// The session the sweep goes on with.
+    sweep: Option<SessionId>,
+}
+
+impl Stopped {
+    const fn anything(&self) -> bool {
+        self.engine || self.beside
+    }
+}
+
+/// Who the daemon found behind a token.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Caller {
+    Slayer { token: String },
+    Seat { token: String, grant: SessionGrant },
+}
+
+impl Caller {
+    /// The actor of every write the caller makes. This is the one place an
+    /// actor comes from.
+    fn actor(&self) -> Actor {
+        match self {
+            Self::Slayer { .. } => Actor::Slayer,
+            Self::Seat { grant, .. } => Actor::Seat {
+                seat: grant.seat.clone(),
+                session: Some(grant.session.clone()),
+            },
+        }
+    }
+
+    fn token(&self) -> &str {
+        match self {
+            Self::Slayer { token, .. } | Self::Seat { token, .. } => token,
+        }
+    }
+}
+
+/// What one Project did at a tick of the daemon's clock: its pump and its
+/// tick, or why neither ran.
+pub type Beaten = Result<(Pumped, Ticked), ApiError>;
+
+/// What a tick of the daemon's clock did, per Project.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Beat {
+    pub projects: Vec<(ProjectKey, Beaten)>,
+    /// How many session tokens died because their session is gone.
+    pub tokens_killed: u32,
+}
+
+type EngineOf<'a, P, T> = Engine<
+    <P as Projects>::Store,
+    Minting<'a, <P as Projects>::Mux, T>,
+    <P as Projects>::Ledger,
+    <P as Projects>::Gate,
+    <P as Projects>::Forge,
+>;
+
+/// One Project, opened for one request.
+struct Shop<'a, P: Projects, T> {
+    project: ProjectKey,
+    engine: EngineOf<'a, P, T>,
+    rules: RuleSet,
+    config: Config,
+    /// The ledger as it was when the Project was opened.
+    ledger: Option<LedgerState>,
+}
+
+fn open<'a, P: Projects, T: Tokens>(
+    projects: &P,
+    tokens: &'a mut T,
+    project: &ProjectKey,
+) -> Result<Shop<'a, P, T>, ApiError> {
+    let parts = projects.open(project)?;
+    let ledger = parts.ledger.load().ok();
+    let (rules, config) = (parts.rules.clone(), parts.config.clone());
+    let engine = Engine::new(
+        Guarded::new(parts.store, parts.steering),
+        Minting::new(parts.mux, tokens),
+        parts.ledger,
+        (parts.gate, parts.forge),
+        parts.rules,
+        parts.config,
+    );
+    let engine = engine.map_err(|error| {
+        let message = format!("the configuration of project {project} is refused: {error}");
+        ApiError::new(ErrorCode::Unavailable, message)
+    })?;
+    Ok(Shop {
+        project: project.clone(),
+        engine,
+        rules,
+        config,
+        ledger,
+    })
+}
+
+fn later(at: Timestamp, by: Duration) -> Timestamp {
+    let by = u64::try_from(by.as_millis()).unwrap_or(u64::MAX);
+    Timestamp::from_unix_millis(at.unix_millis().saturating_add(by))
+}
+
+/// What the Slayer has to hear of an upgrade that was begun and failed.
+/// `None`: it went well, or it was not begun and nothing was changed.
+fn went_wrong(upgrade: &ToolUpgradeView) -> Option<String> {
+    if !matches!(
+        upgrade.outcome.as_str(),
+        "check_failed" | "backup_failed" | "failed"
+    ) {
+        return None;
+    }
+    let cases = upgrade.failed.iter().map(|case| case.name.clone());
+    let why: Vec<String> = upgrade.reason.iter().cloned().chain(cases).collect();
+    Some(format!(
+        "The tool {} on {} was not upgraded ({}): {}. The version before stays in use, and the \
+         work with it.",
+        upgrade.name,
+        upgrade.arena,
+        upgrade.outcome,
+        why.join("; ")
+    ))
+}
+
+/// The longest name of a device that is kept, in characters.
+const DEVICE_MAX: usize = 64;
+
+/// What a device calls itself, as it is kept: one line of plain text.
+fn label(device: &str) -> String {
+    let plain: String = device.chars().filter(|c| !c.is_control()).collect();
+    let short: String = plain.trim().chars().take(DEVICE_MAX).collect();
+    if short.is_empty() {
+        return "a device without a name".to_owned();
+    }
+    short
+}
+
+fn count(n: usize) -> u32 {
+    u32::try_from(n).unwrap_or(u32::MAX)
+}
+
+fn cut<V>(mut all: Vec<V>, limit: Option<u32>) -> (u32, Vec<V>) {
+    let total = count(all.len());
+    if let Some(limit) = limit {
+        all.truncate(limit as usize);
+    }
+    (total, all)
+}
+
+fn refuse<V>(code: ErrorCode, message: impl Into<String>) -> Result<V, ApiError> {
+    Err(ApiError::new(code, message))
+}
+
+impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
+    pub fn new(projects: P, tokens: T, proof: V, settings: Settings) -> Self {
+        Self {
+            tools: maykr_engine::Tools::new(),
+            projects,
+            tokens,
+            proof,
+            settings,
+            forge_tokens: None,
+            pace: None,
+            stopped: BTreeMap::new(),
+            upgrading: None,
+        }
+    }
+
+    /// The same API with a mint of forge tokens. Without one no session
+    /// gets a token for the forge.
+    #[must_use]
+    pub fn with_forge_tokens(mut self, mint: Box<dyn ForgeTokens>) -> Self {
+        self.forge_tokens = Some(mint);
+        self
+    }
+
+    /// Answers one request. `credentials` is what the client handed in and
+    /// `now` the time of the daemon's clock.
+    pub fn handle(
+        &mut self,
+        request: &Request,
+        credentials: &Credentials,
+        now: Timestamp,
+    ) -> Response {
+        match self.dispatch(request, credentials, now) {
+            Ok(reply) => Response::Done(reply),
+            Err(error) => Response::Refused(error),
+        }
+    }
+
+    /// Who is calling. No token, a token nobody issued and a dead token are
+    /// nobody: never the Slayer and never a seat.
+    fn identify(&self, credentials: &Credentials) -> Result<Caller, ApiError> {
+        let Some(token) = &credentials.token else {
+            return refuse(ErrorCode::NoToken, "the request came without a token");
+        };
+        let dead = || {
+            let message = "the token is dead: its session has ended";
+            refuse(ErrorCode::DeadToken, message)
+        };
+        match self.tokens.lookup(token)? {
+            Lookup::Unknown => refuse(
+                ErrorCode::UnknownToken,
+                "the daemon never issued this token",
+            ),
+            Lookup::Dead => dead(),
+            // The Slayer's login has no end of its own: it lasts until
+            // the token is given back.
+            Lookup::Live(Grant::Slayer) => Ok(Caller::Slayer {
+                token: token.clone(),
+            }),
+            Lookup::Live(Grant::Session(grant)) => Ok(Caller::Seat {
+                token: token.clone(),
+                grant,
+            }),
+        }
+    }
+
+    fn dispatch(
+        &mut self,
+        request: &Request,
+        credentials: &Credentials,
+        now: Timestamp,
+    ) -> Result<Reply, ApiError> {
+        let verb = &request.verb;
+        // The three verbs nobody needs to be anybody for.
+        match verb {
+            Verb::Health {} => {
+                let version = self.settings.version.clone();
+                return Ok(Reply::Health { version });
+            }
+            Verb::Challenge {} => {
+                let until = later(now, self.settings.challenge);
+                let challenge = self.tokens.challenge(until)?;
+                return Ok(Reply::Challenge { challenge, until });
+            }
+            Verb::Login {
+                challenge,
+                proof,
+                device,
+            } => {
+                let device = device.as_deref().unwrap_or_default();
+                return self.login(challenge, proof, device, now);
+            }
+            _ => {}
+        }
+        // Everything else: first who, then what.
+        let caller = self.identify(credentials)?;
+        if let Caller::Slayer { token } = &caller {
+            // A note for the list of the logins. That it cannot be made
+            // refuses nobody.
+            let _ = self.tokens.used(token, now);
+        }
+        match (verb.who(), &caller) {
+            (Who::Slayer, Caller::Seat { grant, .. }) => {
+                let message = format!(
+                    "only the Slayer may {}; {} may not",
+                    verb.name(),
+                    grant.seat
+                );
+                return refuse(ErrorCode::NotSlayer, message);
+            }
+            (Who::Seat, Caller::Slayer { .. }) => {
+                let message = format!("only a session in its seat may {}", verb.name());
+                return refuse(ErrorCode::NotASeat, message);
+            }
+            _ => {}
+        }
+        self.closed_to(verb)?;
+        match verb {
+            Verb::Logout {} => {
+                self.tokens.kill(caller.token())?;
+                Ok(Reply::LoggedOut)
+            }
+            Verb::LogoutEverywhere {} => Ok(Reply::LoggedOutEverywhere {
+                logins: self.tokens.end_logins()?,
+            }),
+            Verb::LoginList {} => {
+                let logins = self.tokens.logins(caller.token())?;
+                Ok(Reply::Logins {
+                    logins: logins.into_iter().map(LoginView::from).collect(),
+                })
+            }
+            Verb::Home {} => self.home(&caller),
+            Verb::ToolList {} => Ok(Reply::Tools {
+                tools: self.tools.list().into_iter().map(ToolView::new).collect(),
+            }),
+            Verb::ToolCheck { name, arena } => {
+                let checks = self.tools.check(name, arena.as_ref()).map_err(no_tool)?;
+                Ok(Reply::ToolChecks {
+                    checks: checks.into_iter().map(ToolCheckView::new).collect(),
+                })
+            }
+            Verb::ToolUpgrade { name, arena } => {
+                let begun = self.tools.begin(name, arena.as_ref());
+                self.upgrading = Some(begun.map_err(no_tool)?);
+                loop {
+                    if let Some(response) = self.upgrade_piece(now) {
+                        return response.into_result();
+                    }
+                }
+            }
+            Verb::ProjectList {} => Ok(Reply::Projects {
+                projects: self.projects.list()?,
+            }),
+            Verb::ProjectAdd { project } => self.project_add(project, &caller, now),
+            Verb::WorktreeShow { seat } => self.worktree(seat, None),
+            Verb::WorktreeDiscard { seat, token } => self.worktree(seat, Some(token)),
+            Verb::ForgeCredential { repository } => {
+                let project = self.project_of(request, &caller)?;
+                self.forge_credential(&project, repository, now)
+            }
+            Verb::Inbox {}
+                if request.project.is_none() && matches!(caller, Caller::Slayer { .. }) =>
+            {
+                let mut items = Vec::new();
+                for project in self.projects.list()? {
+                    let shop = open(&self.projects, &mut self.tokens, &project)?;
+                    let found = shop.engine.inbox_slayer()?;
+                    items.extend(found.into_iter().map(|item| InboxView::new(&project, item)));
+                }
+                Ok(Reply::Inbox { items })
+            }
+            _ => {
+                let project = self.project_of(request, &caller)?;
+                let mut shop = open(&self.projects, &mut self.tokens, &project)?;
+                let reply = in_project(&mut shop, verb, &caller, now)?;
+                drop(shop);
+                // The session ends with its report: its token is dead. Its
+                // program is stopped by a later beat, when this answer has
+                // reached it.
+                if let (Verb::Report { .. }, Caller::Seat { token, .. }) = (verb, &caller) {
+                    self.tokens.kill(token)?;
+                }
+                Ok(reply)
+            }
+        }
+    }
+
+    /// The second step of the Slayer's proof. The challenge is good once,
+    /// whatever comes of the proof.
+    fn login(
+        &mut self,
+        challenge: &str,
+        proof: &str,
+        device: &str,
+        now: Timestamp,
+    ) -> Result<Reply, ApiError> {
+        if !self.tokens.redeem(challenge, now)? {
+            let message = "the challenge is not one the daemon is waiting for: ask for a new one";
+            return refuse(ErrorCode::BadProof, message);
+        }
+        let proven = self
+            .proof
+            .verify(challenge, proof)
+            .map_err(|error| ApiError::new(ErrorCode::Unavailable, error.to_string()))?;
+        if !proven {
+            let message = "the proof is not a signature of the challenge by an allowed signer";
+            return refuse(ErrorCode::BadProof, message);
+        }
+        let token = self.tokens.mint_slayer(&label(device), now)?;
+        Ok(Reply::Session { token })
+    }
+
+    /// Mints a forge token for a repository of a Project. Which repository
+    /// a Project may write to is for the mint to say: the caller only
+    /// names what `git` asked it for. Nothing is kept and nothing is
+    /// written; every call mints anew.
+    fn forge_credential(
+        &mut self,
+        project: &ProjectKey,
+        repository: &Repository,
+        now: Timestamp,
+    ) -> Result<Reply, ApiError> {
+        let Some(mint) = &mut self.forge_tokens else {
+            let message = "this daemon mints no forge tokens";
+            return refuse(ErrorCode::Unavailable, message);
+        };
+        match mint.mint(project, repository, now) {
+            Ok(token) => Ok(Reply::ForgeCredential {
+                repository: repository.clone(),
+                username: token.username,
+                secret: token.secret,
+                expires: token.expires,
+            }),
+            Err(error @ ForgeTokenError::NotAllowed { .. }) => {
+                refuse(ErrorCode::NoCredential, error.to_string())
+            }
+            Err(error @ ForgeTokenError::Unavailable { .. }) => {
+                refuse(ErrorCode::Unavailable, error.to_string())
+            }
+        }
+    }
+
+    fn home(&mut self, caller: &Caller) -> Result<Reply, ApiError> {
+        let projects = self.projects.list()?;
+        let mut home = Home {
+            actor: caller.actor(),
+            summon: None,
+            projects: projects.clone(),
+            mail: None,
+            inbox: None,
+        };
+        match caller {
+            Caller::Seat { grant, .. } => {
+                home.summon = Some(grant.summon.clone());
+                home.projects = vec![grant.seat.project.clone()];
+                let shop = open(&self.projects, &mut self.tokens, &grant.seat.project)?;
+                home.mail = Some(count(shop.engine.inbox(&grant.seat)?.len()));
+            }
+            Caller::Slayer { .. } => {
+                let mut waiting = 0;
+                for project in &projects {
+                    let shop = open(&self.projects, &mut self.tokens, project)?;
+                    waiting += shop.engine.inbox_slayer()?.len();
+                }
+                home.inbox = Some(count(waiting));
+            }
+        }
+        Ok(Reply::Home(Box::new(home)))
+    }
+
+    fn project_add(
+        &mut self,
+        project: &ProjectKey,
+        caller: &Caller,
+        now: Timestamp,
+    ) -> Result<Reply, ApiError> {
+        let created = self.projects.add(project)? == Added::New;
+        let mut shop = open(&self.projects, &mut self.tokens, project)?;
+        // A Project has one tracker bead: mail without a subject and the
+        // Briefing live there. Added again after a crash, it is still one.
+        let tracker = match tracker(shop.engine.store())? {
+            Some(tracker) => tracker,
+            None => {
+                let new = NewBead::new(BeadKind::Tracker, project.as_str());
+                shop.engine.store_mut().create(&caller.actor(), new, now)?
+            }
+        };
+        Ok(Reply::ProjectAdded {
+            project: project.clone(),
+            created,
+            tracker,
+        })
+    }
+
+    /// The Project a request is about. A session is in the Project of its
+    /// seat and in no other; the Slayer names one, unless there is only one.
+    fn project_of(&self, request: &Request, caller: &Caller) -> Result<ProjectKey, ApiError> {
+        match caller {
+            Caller::Seat { grant, .. } => {
+                let own = &grant.seat.project;
+                match &request.project {
+                    Some(other) if other != own => {
+                        let message = format!("the seat {} is in project {own}", grant.seat);
+                        refuse(ErrorCode::OtherProject, message)
+                    }
+                    _ => Ok(own.clone()),
+                }
+            }
+            Caller::Slayer { .. } => {
+                let known = self.projects.list()?;
+                match &request.project {
+                    Some(project) if known.contains(project) => Ok(project.clone()),
+                    Some(project) => {
+                        let message = format!("there is no project {project}");
+                        refuse(ErrorCode::NoProject, message)
+                    }
+                    None => match &known[..] {
+                        [only] => Ok(only.clone()),
+                        [] => refuse(ErrorCode::NoProject, "there is no project yet"),
+                        many => {
+                            let names: Vec<&str> = many.iter().map(ProjectKey::as_str).collect();
+                            let message = format!("name the project: one of {}", names.join(", "));
+                            refuse(ErrorCode::ProjectRequired, message)
+                        }
+                    },
+                }
+            }
+        }
+    }
+
+    /// What the daemon does by itself, at every tick of its clock: every
+    /// Project pumps and ticks, and the token of every session that is
+    /// certainly gone dies.
+    pub fn beat(&mut self, now: Timestamp) -> Beat {
+        let mut beat = Beat {
+            projects: Vec::new(),
+            tokens_killed: 0,
+        };
+        for project in self.projects.list().unwrap_or_default() {
+            let (done, killed) = self.beat_project(&project, now);
+            beat.projects.push((project, done));
+            beat.tokens_killed += killed;
+        }
+        beat
+    }
+
+    /// The beat of one Project: it pumps and ticks, removes one worktree
+    /// nobody needs any more when there is one, and the token of every
+    /// session of it that is certainly gone dies. Gives what was done and
+    /// how many tokens died. A Project that cannot be opened says why and
+    /// stands in the way of no other.
+    ///
+    /// With a pace, a beat whose time is over begins nothing more and the
+    /// next one goes on where it stopped (`was_cut`). What had no time at
+    /// all goes first then.
+    pub fn beat_project(&mut self, project: &ProjectKey, now: Timestamp) -> (Beaten, u32) {
+        let last = self.stopped.remove(project).unwrap_or_default();
+        let mut stopped = Stopped::default();
+        let mut killed = 0;
+        if last.beside {
+            killed += self.beside(project, now, last.sweep.as_ref(), &mut stopped);
+        }
+        let done = (|| {
+            let mut shop = open(&self.projects, &mut self.tokens, project)?;
+            if let Some(pace) = &self.pace {
+                shop.engine = shop.engine.paced(pace.clone(), last.tick);
+            }
+            let pumped = shop.engine.pump(now)?;
+            let more = shop.engine.cut().is_some();
+            let ticked = shop.engine.tick(now)?;
+            stopped.tick = shop.engine.cut().cloned();
+            stopped.engine = more || stopped.tick.is_some();
+            Ok((pumped, ticked))
+        })();
+        if !last.beside {
+            if self.time_is_over() {
+                stopped.beside = true;
+            } else {
+                killed += self.beside(project, now, None, &mut stopped);
+            }
+        }
+        if stopped.anything() {
+            self.stopped.insert(project.clone(), stopped);
+        }
+        (done, killed)
+    }
+
+    /// The same API, whose beats end in time.
+    #[must_use]
+    pub fn paced(mut self, pace: maykr_engine::Pace) -> Self {
+        self.pace = Some(pace);
+        self
+    }
+
+    /// Whether the last beat of a Project stopped before it was through.
+    pub fn was_cut(&self, project: &ProjectKey) -> bool {
+        self.stopped.contains_key(project)
+    }
+
+    fn time_is_over(&self) -> bool {
+        (self.pace.as_ref()).is_some_and(|pace| (pace.elapsed)() >= pace.beat)
+    }
+
+    /// What a beat does beside the engine: one worktree goes, and what is
+    /// over ends.
+    fn beside(
+        &mut self,
+        project: &ProjectKey,
+        now: Timestamp,
+        from: Option<&SessionId>,
+        stopped: &mut Stopped,
+    ) -> u32 {
+        // One worktree per beat at most: a clone may be slow, and requests
+        // wait for the beat. What goes wrong with it is written down by the
+        // engine or tried again by the next beat.
+        if let Ok(mut shop) = open(&self.projects, &mut self.tokens, project) {
+            let due = shop.engine.worktrees_due(now).unwrap_or_default();
+            let first = due.into_iter().find_map(|(arena, seat)| {
+                let trees = self.projects.worktrees(project, &arena)?;
+                Some((seat, trees))
+            });
+            if let Some((seat, mut trees)) = first {
+                let _ = shop.engine.clear_worktree(&seat, trees.as_mut(), now);
+            }
+        }
+        let (killed, left) = self.sweep(project, from);
+        stopped.beside = left.is_some();
+        stopped.sweep = left;
+        killed
+    }
+
+    /// Shows what only the worktree of a seat holds, or, with the token of
+    /// that list, discards the worktree.
+    fn worktree(&mut self, seat: &SeatAddress, token: Option<&String>) -> Result<Reply, ApiError> {
+        let mut shop = open(&self.projects, &mut self.tokens, &seat.project)?;
+        let role = shop.config.roles.get(&seat.role);
+        let Some(arena) = role.map(|role| role.arena.clone()) else {
+            return refuse(ErrorCode::NoSeat, format!("there is no seat {seat}"));
+        };
+        let Some(mut trees) = self.projects.worktrees(&seat.project, &arena) else {
+            let message = format!("the daemon has no hand on the worktrees of the arena {arena}");
+            return refuse(ErrorCode::Unavailable, message);
+        };
+        if let Some(token) = token {
+            shop.engine.discard_worktree(seat, token, trees.as_mut())?;
+            return Ok(Reply::WorktreeDiscarded { seat: seat.clone() });
+        }
+        // What was published from elsewhere is not lost: the clone looks.
+        trees.sync().map_err(DiscardError::from)?;
+        let held = trees.unpublished(seat).map_err(DiscardError::from)?;
+        let token = held.token(seat);
+        let commits = held.commits.into_iter().map(|commit| LoneCommitView {
+            id: commit.id,
+            subject: commit.subject,
+        });
+        Ok(Reply::Worktree(Box::new(WorktreeView {
+            seat: seat.clone(),
+            arena,
+            path: held.path.display().to_string(),
+            head: held.head,
+            commits: commits.collect(),
+            changes: held.changes,
+            token,
+        })))
+    }
+
+    /// The Projects of the factory, in the order of their keys.
+    pub fn projects(&self) -> Result<Vec<ProjectKey>, ApiError> {
+        Ok(self.projects.list()?)
+    }
+
+    /// Puts a notice of the daemon's own into the Slayer's Inbox: on the
+    /// tracker bead of this Project, or, when it is about none or that one
+    /// does not take it, of the first Project that does. The same text is
+    /// not put there twice while it lies there.
+    pub fn tell(
+        &mut self,
+        about: Option<&ProjectKey>,
+        text: &str,
+        now: Timestamp,
+    ) -> Result<(), ApiError> {
+        let mut places: Vec<ProjectKey> = about.cloned().into_iter().collect();
+        places.extend(self.projects.list()?);
+        let mut why = "there is no project with an Inbox".to_owned();
+        for project in places {
+            let told = (|| {
+                let mut shop = open(&self.projects, &mut self.tokens, &project)?;
+                let Some(tracker) = tracker(shop.engine.store())? else {
+                    let message = format!("the project {project} has no tracker bead");
+                    return refuse(ErrorCode::NotFound, message);
+                };
+                Ok(shop.engine.notify(&tracker, InboxKind::Notice, text, now)?)
+            })();
+            match told {
+                Ok(()) => return Ok(()),
+                Err(error) => why = error.message,
+            }
+        }
+        refuse(ErrorCode::Unavailable, why)
+    }
+
+    /// The Project a request is about, as `handle` would find it: the one
+    /// of the caller's seat, or the one the Slayer names or need not name.
+    /// `None`: the request is about no one Project, or nobody is calling.
+    pub fn project_about(
+        &self,
+        request: &Request,
+        credentials: &Credentials,
+    ) -> Option<ProjectKey> {
+        let caller = self.identify(credentials).ok()?;
+        self.project_of(request, &caller).ok()
+    }
+
+    /// Ends what is over. The token of every session of the Project dies
+    /// that the mux says has ended or is absent. And a session that still
+    /// runs although the ledger no longer knows the summon it was started
+    /// under is stopped, and its token dies: its report was recorded, or
+    /// its bead was closed, and the daemon that did it died before it
+    /// could end the session, or could not reach the mux then. A session
+    /// nobody can ask about, and every session while the ledger cannot be
+    /// read, is left as it is: unknown stops.
+    ///
+    /// Begins with the session `from`, when it is still there. Gives how
+    /// many tokens died and the session it had no time for any more.
+    fn sweep(
+        &mut self,
+        project: &ProjectKey,
+        from: Option<&SessionId>,
+    ) -> (u32, Option<SessionId>) {
+        let (Ok(parts), Ok(live)) = (self.projects.open(project), self.tokens.sessions()) else {
+            return (0, None);
+        };
+        let first = live.iter().position(|grant| Some(&grant.session) == from);
+        let mut looked = false;
+        let mut mux = parts.mux;
+        let ledger = parts.ledger.load().ok();
+        let mut killed = 0;
+        for grant in live.into_iter().skip(first.unwrap_or(0)) {
+            if grant.seat.project != *project {
+                continue;
+            }
+            if looked && self.time_is_over() {
+                return (killed, Some(grant.session));
+            }
+            looked = true;
+            let Some(role) = parts.config.roles.get(&grant.seat.role) else {
+                continue;
+            };
+            let gone = match mux.state(&role.arena, &grant.summon) {
+                SessionState::Ended(_) | SessionState::Absent => true,
+                SessionState::Running => {
+                    let finished = ledger
+                        .as_ref()
+                        .is_some_and(|ledger| !ledger.intents.contains_key(&grant.summon));
+                    // A program that could not be stopped keeps its token:
+                    // the next beat tries again.
+                    finished && mux.stop(&role.arena, &grant.summon).is_ok()
+                }
+                SessionState::Unknown { .. } => false,
+            };
+            if gone && self.tokens.end_session(&grant.session).is_ok() {
+                killed += 1;
+            }
+        }
+        (killed, None)
+    }
+}
+
+/// The tracker bead of a Project: the first bead of that kind.
+fn tracker(store: &dyn BeadStore) -> Result<Option<BeadId>, BeadError> {
+    let filter = BeadFilter {
+        kind: Some(BeadKind::Tracker),
+        ..BeadFilter::default()
+    };
+    Ok(store.list(&filter)?.into_iter().next().map(|bead| bead.id))
+}
+
+fn steering_view<S: BeadStore>(
+    store: &Guarded<S>,
+    bead: &BeadId,
+) -> Result<SteeringView, BeadError> {
+    Ok(store.steering().explain(store, bead)?.into())
+}
+
+/// A write to one bead: says whether it changed anything.
+fn written<S: BeadStore>(
+    store: &mut Guarded<S>,
+    bead: &BeadId,
+    write: impl FnOnce(&mut Guarded<S>) -> Result<(), BeadError>,
+) -> Result<Reply, ApiError> {
+    let before = store.show(bead)?;
+    write(store)?;
+    let changed = store.show(bead)? != before;
+    Ok(Reply::Written {
+        bead: bead.clone(),
+        changed,
+    })
+}
+
+fn reserved_label(label: &str) -> Result<(), ApiError> {
+    if is_reserved_label(label) {
+        let message = format!("the label {label} is steering: it goes through preview and apply");
+        return refuse(ErrorCode::Reserved, message);
+    }
+    Ok(())
+}
+
+fn reserved_metadata(key: &str) -> Result<(), ApiError> {
+    if is_reserved_metadata(key) {
+        let message = format!(
+            "the metadata entry {key} is steering: it goes through preview and apply, \
+             or through an answer"
+        );
+        return refuse(ErrorCode::Reserved, message);
+    }
+    Ok(())
+}
+
+/// The verbs that are about one Project.
+#[allow(clippy::too_many_lines)]
+fn in_project<P: Projects, T: Tokens>(
+    shop: &mut Shop<'_, P, T>,
+    verb: &Verb,
+    caller: &Caller,
+    now: Timestamp,
+) -> Result<Reply, ApiError> {
+    let actor = caller.actor();
+    let engine = &mut shop.engine;
+    // `who()` was checked: a verb for a seat has a seat here.
+    let seat = || match caller {
+        Caller::Seat { grant, .. } => Ok(grant),
+        Caller::Slayer { .. } => refuse(ErrorCode::NotASeat, "only a session in its seat may"),
+    };
+    match verb {
+        Verb::Brief { summon } => {
+            let grant = seat()?;
+            let summon = summon.as_ref().unwrap_or(&grant.summon);
+            // A brief claims for the seat of its summon: nobody fetches the
+            // brief of another seat.
+            if summon.seat() != &grant.seat {
+                let message = format!("the summon {summon} is not one of the seat {}", grant.seat);
+                return refuse(ErrorCode::NoSummon, message);
+            }
+            let brief = engine.brief(summon, &grant.session, now)?;
+            let title = engine.store().show(&brief.bead)?.title;
+            let view = BriefView::new(brief, grant.session.clone(), title);
+            Ok(Reply::Brief(Box::new(view)))
+        }
+        Verb::Report { report } => {
+            let reported = engine.report(&seat()?.session, report.clone(), now)?;
+            Ok(Reply::Reported {
+                seat: reported.seat,
+                recorded_on: reported.recorded_on,
+                stays_open: (reported.not_landed).map(|(bead, head)| StaysOpen { bead, head }),
+            })
+        }
+        Verb::MayWork {} => {
+            let why = engine.may_work(&seat()?.session, now).err();
+            Ok(Reply::Work {
+                allowed: why.is_none(),
+                why: why.map(ApiError::from),
+            })
+        }
+        Verb::Renew { claim } => {
+            let bead = owned(engine.store(), &seat()?.seat)?;
+            let lease_until = later(now, shop.config.lease);
+            let store = engine.store_mut();
+            store.renew(&actor, &bead, *claim, lease_until, now)?;
+            Ok(Reply::Renewed {
+                bead,
+                claim: *claim,
+                lease_until,
+            })
+        }
+        Verb::Release { claim } => {
+            let bead = owned(engine.store(), &seat()?.seat)?;
+            engine.store_mut().release(&actor, &bead, *claim, now)?;
+            Ok(Reply::Released { bead })
+        }
+        Verb::Post { to, about, text } => {
+            let mail = engine.post(&actor, to, about.as_ref(), text, now)?;
+            Ok(Reply::Posted { mail })
+        }
+        Verb::Reply { mail, text } => {
+            let mail = engine.reply(&actor, *mail, text, now)?;
+            Ok(Reply::Posted { mail })
+        }
+        Verb::Inbox {} => match caller {
+            Caller::Seat { grant, .. } => {
+                let mail = engine.inbox(&grant.seat)?;
+                Ok(Reply::Mail {
+                    mail: mail.into_iter().map(MailView::from).collect(),
+                })
+            }
+            Caller::Slayer { .. } => {
+                let items = engine.inbox_slayer()?.into_iter();
+                Ok(Reply::Inbox {
+                    items: items
+                        .map(|item| InboxView::new(&shop.project, item))
+                        .collect(),
+                })
+            }
+        },
+        Verb::Ack { mail } => {
+            engine.ack(&seat()?.seat, *mail, now)?;
+            Ok(Reply::Acked { mail: *mail })
+        }
+        Verb::Ask {
+            about,
+            question,
+            options,
+            recommendation,
+        } => {
+            let grant = seat()?;
+            let asked = (question.as_str(), &options[..], recommendation.as_deref());
+            let session = Some(&grant.session);
+            let decision = engine.ask_in(&grant.seat, session, about, asked, now)?;
+            Ok(Reply::Asked { decision })
+        }
+        Verb::Notify { bead, kind, text } => {
+            if *kind == InboxKind::Decision {
+                let message = "a decision is asked for, with its options; it is not a note";
+                return refuse(ErrorCode::BadRequest, message);
+            }
+            // The daemon writes the note; the text says whose it is.
+            let text = format!("{}: {text}", seat()?.seat);
+            engine.notify(bead, *kind, &text, now)?;
+            Ok(Reply::Notified { bead: bead.clone() })
+        }
+        Verb::Answer {
+            decision,
+            option,
+            text,
+        } => {
+            engine.answer(decision, option.as_deref(), text.as_deref(), &actor, now)?;
+            Ok(Reply::Answered {
+                decision: decision.clone(),
+            })
+        }
+        Verb::Dismiss { bead } => {
+            engine.dismiss(bead, &actor, now)?;
+            Ok(Reply::Dismissed { bead: bead.clone() })
+        }
+        Verb::Show { bead } => {
+            let store = engine.store();
+            let held = store.show(bead)?;
+            let filter = BeadFilter {
+                parent: Some(bead.clone()),
+                ..BeadFilter::default()
+            };
+            let below = store.list(&filter)?;
+            let open = below.iter().filter(|b| b.state != BeadState::Closed);
+            let steering = steering_view(store, bead)?;
+            let view = BeadView::new(held, count(below.len()), count(open.count()), steering);
+            Ok(Reply::Bead(Box::new(view)))
+        }
+        Verb::List {
+            kind,
+            state,
+            label,
+            parent,
+            assigned,
+            steering,
+            limit,
+        } => {
+            let filter = BeadFilter {
+                kind: *kind,
+                label: label.clone(),
+                parent: parent.clone(),
+                state: *state,
+                assigned: assigned.clone(),
+            };
+            let store = engine.store();
+            let (total, beads) = cut(store.list(&filter)?, *limit);
+            let mut rows: Vec<BeadRow> = beads.iter().map(BeadRow::from).collect();
+            if *steering {
+                for row in &mut rows {
+                    row.steering = Some(steering_view(store, &row.id)?);
+                }
+            }
+            Ok(Reply::Beads { total, beads: rows })
+        }
+        Verb::Ready { limit } => {
+            let (total, beads) = cut(engine.store().ready()?, *limit);
+            Ok(Reply::Beads {
+                total,
+                beads: beads.iter().map(BeadRow::from).collect(),
+            })
+        }
+        Verb::Changes { since, bead, limit } => {
+            let store = engine.store();
+            let mut changes = store.changes_since(*since)?;
+            let last = match changes.last() {
+                Some(last) => last.seq,
+                // Nothing came after `since`; that need not be where the
+                // Project stands.
+                None => {
+                    let all = store.changes_since(ChangeSeq(0))?;
+                    all.last().map_or(ChangeSeq(0), |last| last.seq)
+                }
+            };
+            if let Some(bead) = bead {
+                store.show(bead)?;
+                changes.retain(|change| change.bead == *bead);
+            }
+            let (total, changes) = cut(changes, *limit);
+            Ok(Reply::Changes {
+                total,
+                last,
+                changes,
+            })
+        }
+        Verb::Briefing {} => {
+            let store = engine.store();
+            let mut view = BriefingView {
+                project: shop.project.clone(),
+                tracker: tracker(store)?,
+                text: None,
+                updated: None,
+                age_ms: None,
+            };
+            if let Some(id) = &view.tracker {
+                view.text = store.show(id)?.metadata.get(BRIEFING).cloned();
+                let name = field::metadata(BRIEFING);
+                let changes = store.changes_since(ChangeSeq(0))?;
+                let written = changes.iter().rev().find(|change| {
+                    change.bead == *id
+                        && matches!(&change.what, ChangeKind::FieldSet { field, .. } if *field == name)
+                });
+                view.updated = written.map(|change| change.at);
+                let age = |at: Timestamp| now.unix_millis().saturating_sub(at.unix_millis());
+                view.age_ms = view.updated.map(age);
+            }
+            Ok(Reply::Briefing(Box::new(view)))
+        }
+        Verb::Create {
+            kind,
+            title,
+            description,
+            acceptance,
+            parent,
+        } => {
+            let mut new = NewBead::new(*kind, title.clone())
+                .description(description.clone())
+                .acceptance(acceptance.clone());
+            new.parent = parent.clone();
+            let bead = engine.store_mut().create(&actor, new, now)?;
+            Ok(Reply::Created { bead })
+        }
+        Verb::Update {
+            bead,
+            title,
+            description,
+            acceptance,
+            set,
+            unset,
+        } => {
+            let mut update = BeadUpdate {
+                title: title.clone(),
+                description: description.clone(),
+                acceptance: acceptance.clone(),
+                ..BeadUpdate::default()
+            };
+            for (key, value) in set {
+                reserved_metadata(key)?;
+                update = update.set_metadata(key.clone(), value.clone());
+            }
+            for key in unset {
+                reserved_metadata(key)?;
+                update = update.remove_metadata(key.clone());
+            }
+            written(engine.store_mut(), bead, |store| {
+                store.update(&actor, bead, update, now)
+            })
+        }
+        Verb::Comment { bead, text } => {
+            let store = engine.store_mut();
+            store.comment(&actor, bead, None, text, now)?;
+            let comments = store.show(bead)?.comments;
+            let Some(last) = comments.last() else {
+                let message = format!("the comment on {bead} is not there after it was added");
+                return refuse(ErrorCode::Unavailable, message);
+            };
+            Ok(Reply::Posted { mail: last.seq })
+        }
+        Verb::LabelAdd { bead, label } => {
+            reserved_label(label)?;
+            written(engine.store_mut(), bead, |store| {
+                store.add_label(&actor, bead, label, now)
+            })
+        }
+        Verb::LabelRemove { bead, label } => {
+            reserved_label(label)?;
+            written(engine.store_mut(), bead, |store| {
+                store.remove_label(&actor, bead, label, now)
+            })
+        }
+        Verb::DepAdd { bead, on } => written(engine.store_mut(), bead, |store| {
+            store.add_dependency(&actor, bead, on, now)
+        }),
+        Verb::DepRemove { bead, on } => written(engine.store_mut(), bead, |store| {
+            store.remove_dependency(&actor, bead, on, now)
+        }),
+        Verb::Assign { bead, seat } => written(engine.store_mut(), bead, |store| {
+            store.assign(&actor, bead, seat, now)
+        }),
+        Verb::Close { bead } => {
+            let closed = engine.store().show(bead)?.state == BeadState::Closed;
+            if !closed {
+                engine.store_mut().close(&actor, bead, now)?;
+            }
+            Ok(Reply::Written {
+                bead: bead.clone(),
+                changed: !closed,
+            })
+        }
+        Verb::Reopen { bead } => {
+            let closed = engine.store().show(bead)?.state == BeadState::Closed;
+            if closed {
+                engine.store_mut().reopen(&actor, bead, now)?;
+            }
+            Ok(Reply::Written {
+                bead: bead.clone(),
+                changed: closed,
+            })
+        }
+        Verb::Land { bead } => {
+            // No work without a claim, and a landing is work handed in: a
+            // session that has fetched no brief, whose work has ended or
+            // that stands under a hold asks for none.
+            if let Caller::Seat { grant, .. } = caller {
+                engine
+                    .may_work(&grant.session, now)
+                    .map_err(ApiError::from)?;
+            }
+            match engine.request_landing(&actor, bead, now)? {
+                maykr_core::Reaction::Land { bead, head } => Ok(Reply::Landing { bead, head }),
+                other => {
+                    let message = format!("asked for a landing, got {}", other.name());
+                    refuse(ErrorCode::Unavailable, message)
+                }
+            }
+        }
+        Verb::Preview { action, bead } => {
+            let store = engine.store();
+            let preview = store.steering().preview(store, *action, bead)?;
+            let title = |id: &BeadId| store.show(id).map(|b: Bead| b.title).unwrap_or_default();
+            Ok(Reply::Preview(Box::new(PreviewView::new(&preview, title))))
+        }
+        Verb::Apply { token } => {
+            let Ok(token) = token.parse::<PreviewToken>() else {
+                let message = format!("{token:?} is not the token of a preview");
+                return refuse(ErrorCode::BadRequest, message);
+            };
+            let steering = engine.store().steering().clone();
+            steering.apply(engine.store_mut(), &token, &actor, now)?;
+            Ok(Reply::Applied {
+                action: token.action(),
+                bead: token.bead().clone(),
+            })
+        }
+        Verb::ExplainSteering { bead } => Ok(Reply::Steering(Box::new(steering_view(
+            engine.store(),
+            bead,
+        )?))),
+        Verb::ExplainRule { change } => {
+            let store = engine.store();
+            let before = ChangeSeq(change.0.saturating_sub(1));
+            let found = store.changes_since(before)?.into_iter().next();
+            let Some(found) = found.filter(|found| found.seq == *change) else {
+                let message = format!("there is no change {change}");
+                return refuse(ErrorCode::NoChange, message);
+            };
+            let bead = store.show(&found.bead)?;
+            let steering = store.steering();
+            let mut context = steering.match_context(store, shop.project.clone(), &bead.id)?;
+            let attempts = shop.ledger.as_ref().and_then(|l| l.attempts.get(&bead.id));
+            if let Some(attempts) = attempts {
+                context.attempts = attempts.clone();
+            }
+            let explanation = shop.rules.explain(&found, &bead, &context);
+            Ok(Reply::Rules(Box::new(RulesView::new(
+                found,
+                &context,
+                explanation,
+            ))))
+        }
+        Verb::Health {}
+        | Verb::Challenge {}
+        | Verb::Login { .. }
+        | Verb::LogoutEverywhere {}
+        | Verb::LoginList {}
+        | Verb::Logout {}
+        | Verb::Home {}
+        | Verb::ProjectAdd { .. }
+        | Verb::ForgeCredential { .. }
+        | Verb::ProjectList {}
+        | Verb::WorktreeShow { .. }
+        | Verb::WorktreeDiscard { .. }
+        | Verb::ToolList {}
+        | Verb::ToolCheck { .. }
+        | Verb::ToolUpgrade { .. } => {
+            let message = format!("{} is not about one project", verb.name());
+            refuse(ErrorCode::BadRequest, message)
+        }
+    }
+}
+
+/// The bead of a seat, which the seat must own to renew or release it.
+fn owned(store: &dyn BeadStore, seat: &maykr_core::SeatAddress) -> Result<BeadId, ApiError> {
+    let Some(bead) = &seat.bead else {
+        let message = format!("the seat {seat} has no bead of its own");
+        return refuse(ErrorCode::NotOwner, message);
+    };
+    let owner = store.show(bead)?.owner;
+    if owner.is_none_or(|owner| owner.seat != *seat) {
+        let message = format!("the seat {seat} does not own bead {bead}");
+        return refuse(ErrorCode::NotOwner, message);
+    }
+    Ok(bead.clone())
+}
+
+impl From<TokenError> for ApiError {
+    fn from(error: TokenError) -> Self {
+        Self::new(ErrorCode::Unavailable, error.to_string())
+    }
+}
+
+impl From<ProjectError> for ApiError {
+    fn from(error: ProjectError) -> Self {
+        let code = match &error {
+            ProjectError::Unknown { .. } => ErrorCode::NoProject,
+            ProjectError::Unavailable { .. } => ErrorCode::Unavailable,
+        };
+        Self::new(code, error.to_string())
+    }
+}
+
+impl From<BeadError> for ApiError {
+    fn from(error: BeadError) -> Self {
+        let code = match &error {
+            BeadError::NotFound { .. } => ErrorCode::NotFound,
+            BeadError::AlreadyOwned { .. } => ErrorCode::Owned,
+            BeadError::StaleClaim { .. } => ErrorCode::StaleClaim,
+            BeadError::NotOwned { .. } => ErrorCode::NotOwner,
+            BeadError::Closed { .. } => ErrorCode::Closed,
+            BeadError::OpenChildren { .. } => ErrorCode::OpenChildren,
+            BeadError::DependencyCycle { .. } => ErrorCode::Cycle,
+            BeadError::Refused(_) => ErrorCode::Refused,
+            BeadError::Unavailable { .. } => ErrorCode::Unavailable,
+        };
+        Self::new(code, error.to_string())
+    }
+}
+
+impl From<EngineError> for ApiError {
+    fn from(error: EngineError) -> Self {
+        let code = match &error {
+            EngineError::Store(store) => return store.clone().into(),
+            EngineError::Ledger(_) => ErrorCode::Unavailable,
+            EngineError::NoSession { .. } => ErrorCode::NoSession,
+            EngineError::NoSuchSeat { .. } => ErrorCode::NoSeat,
+            EngineError::NoTracker => ErrorCode::NoTracker,
+            EngineError::NoSuchMail { .. } | EngineError::NoAuthor { .. } => ErrorCode::NoMail,
+            EngineError::NotADecision { .. } => ErrorCode::NotADecision,
+            EngineError::NoAnswer { .. } | EngineError::NotANote => ErrorCode::BadRequest,
+            EngineError::NoSuchOption { .. } => ErrorCode::NoOption,
+            EngineError::Answered { .. } => ErrorCode::Answered,
+            EngineError::NotSlayer { .. } => ErrorCode::NotSlayer,
+            EngineError::NotCoordinator { .. } => ErrorCode::NotCoordinator,
+            EngineError::NoGreenVerdict { .. } => ErrorCode::NoGreenVerdict,
+        };
+        Self::new(code, error.to_string())
+    }
+}
+
+impl From<DiscardError> for ApiError {
+    fn from(error: DiscardError) -> Self {
+        let code = match &error {
+            DiscardError::InUse { .. } | DiscardError::Owned { .. } => ErrorCode::InUse,
+            DiscardError::Stale { .. } => ErrorCode::Stale,
+            DiscardError::Unknown { .. }
+            | DiscardError::Worktree(WorktreeError::Unavailable { .. }) => ErrorCode::Unavailable,
+            DiscardError::Worktree(WorktreeError::NoWorktree { .. }) => ErrorCode::NoWorktree,
+            DiscardError::Worktree(_) => ErrorCode::Refused,
+            DiscardError::Engine(engine) => return engine.clone().into(),
+        };
+        Self::new(code, error.to_string())
+    }
+}
+
+impl From<BriefError> for ApiError {
+    fn from(error: BriefError) -> Self {
+        let code = match &error {
+            BriefError::UnknownSummon { .. } => ErrorCode::NoSummon,
+            BriefError::OwnedByOther { .. } => ErrorCode::Owned,
+            BriefError::Closed { .. } => ErrorCode::Closed,
+            BriefError::Held { .. } => ErrorCode::Held,
+            BriefError::Store(store) => return store.clone().into(),
+            BriefError::Ledger(_) => ErrorCode::Unavailable,
+        };
+        Self::new(code, error.to_string())
+    }
+}
+
+impl From<SteeringError> for ApiError {
+    fn from(error: SteeringError) -> Self {
+        let code = match &error {
+            SteeringError::NotSlayer { .. } => ErrorCode::NotSlayer,
+            SteeringError::Stale => ErrorCode::Stale,
+            SteeringError::Store(store) => return store.clone().into(),
+        };
+        Self::new(code, error.to_string())
+    }
+}
+
+impl From<NoWork> for ApiError {
+    fn from(error: NoWork) -> Self {
+        let code = match &error {
+            NoWork::NoBrief { .. } => ErrorCode::NoSession,
+            NoWork::Closed { .. } => ErrorCode::Closed,
+            NoWork::NotOwner { .. } => ErrorCode::NotOwner,
+            NoWork::Held { .. } => ErrorCode::Held,
+            NoWork::Unknown { .. } => ErrorCode::Unavailable,
+        };
+        Self::new(code, error.to_string())
+    }
+}
+
+// The tools the adapters drive.
+
+use std::collections::BTreeSet;
+
+use maykr_core::ArenaName;
+use maykr_engine::{Closed, MuxSessions, Running, Sessions, Upgrading};
+
+use crate::response::{ToolCheckView, ToolUpgradeView, ToolView};
+
+fn no_tool(error: maykr_engine::NoSuchTool) -> ApiError {
+    ApiError::new(ErrorCode::NoTool, error.to_string())
+}
+
+/// The sessions that run, on every Arena of every Project: what stands
+/// against a change of a tool. Asked anew each time, so a session that
+/// started while a tool was being installed is seen before the switch.
+struct EverySession<'a, P> {
+    projects: &'a P,
+    /// The Arenas whose tool is to be changed. They are asked also when no
+    /// role runs there any more: a session from before may.
+    also: Vec<ArenaName>,
+}
+
+impl<P: Projects> Sessions for EverySession<'_, P> {
+    fn running(&self) -> Result<Vec<Running>, String> {
+        let mut running = Vec::new();
+        let projects = self.projects.list().map_err(|error| error.to_string())?;
+        for project in &projects {
+            let parts = self
+                .projects
+                .open(project)
+                .map_err(|error| error.to_string())?;
+            let roles = parts.config.roles.values();
+            let arenas: BTreeSet<ArenaName> = roles
+                .map(|role| role.arena.clone())
+                .chain(self.also.iter().cloned())
+                .collect();
+            running.extend(MuxSessions::new(&parts.mux, arenas).running()?);
+        }
+        // An Arena that two Projects share is asked twice.
+        let mut seen = Vec::new();
+        running.retain(|one: &Running| {
+            let new = !seen.contains(one);
+            if new {
+                seen.push(one.clone());
+            }
+            new
+        });
+        Ok(running)
+    }
+}
+
+impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
+    /// Begins an upgrade that is then done in pieces (`upgrade_piece`),
+    /// when that is what the request asks for and whoever asks may. `None`:
+    /// it is no such request, and `answer` has the answer to it, a refusal
+    /// too.
+    pub fn begin_upgrade(&mut self, request: &Request, credentials: &Credentials) -> Option<()> {
+        let Verb::ToolUpgrade { name, arena } = &request.verb else {
+            return None;
+        };
+        let caller = self.identify(credentials).ok()?;
+        if !matches!(caller, Caller::Slayer { .. }) || self.upgrading.is_some() {
+            return None;
+        }
+        self.upgrading = Some(self.tools.begin(name, arena.as_ref()).ok()?);
+        Some(())
+    }
+
+    /// The upgrade that is under way and what it does next, for the log.
+    pub fn upgrading(&self) -> Option<String> {
+        let upgrading = self.upgrading.as_ref()?;
+        Some(format!("{}: {}", upgrading.name(), upgrading.next()))
+    }
+
+    /// Does one piece of the upgrade that is under way. Gives what came of
+    /// it with the last one.
+    pub fn upgrade_piece(&mut self, now: Timestamp) -> Option<Response> {
+        let upgrading = self.upgrading.as_mut()?;
+        let sessions = EverySession {
+            projects: &self.projects,
+            also: self.tools.concerned(upgrading),
+        };
+        if !self.tools.go_on(upgrading, &sessions) {
+            return None;
+        }
+        let done = self.upgrading.take()?.into_done().into_iter();
+        let upgrades: Vec<_> = done.map(ToolUpgradeView::new).collect();
+        for upgrade in &upgrades {
+            // An upgrade takes its time, and whoever asked may have given
+            // up waiting: what went wrong is in the Inbox too. The answer
+            // has it in any case.
+            if let Some(text) = went_wrong(upgrade) {
+                let _ = self.tell(None, &text, now);
+            }
+        }
+        Some(Response::Done(Reply::ToolUpgrades { upgrades }))
+    }
+
+    /// Refuses what an upgrade that is under way stands against. Whoever
+    /// asks is told so at once, and does not wait for the end of it.
+    fn closed_to(&self, verb: &Verb) -> Result<(), ApiError> {
+        let Some(upgrading) = &self.upgrading else {
+            return Ok(());
+        };
+        let of_the_caller = matches!(
+            verb,
+            Verb::Logout {} | Verb::LogoutEverywhere {} | Verb::LoginList {}
+        );
+        let closed = match self.tools.closed(upgrading) {
+            Closed::Nothing => false,
+            Closed::Writes => verb.writes(),
+            Closed::Everything => !of_the_caller,
+        };
+        if closed || matches!(verb, Verb::ToolUpgrade { .. }) {
+            let message = format!(
+                "the tool {} is being upgraded, and the work is closed until that is done: ask \
+                 again in a minute",
+                upgrading.name()
+            );
+            return refuse(ErrorCode::Unavailable, message);
+        }
+        Ok(())
+    }
+
+    /// The same API, managing these tools.
+    #[must_use]
+    pub fn with_tools(mut self, tools: maykr_engine::Tools) -> Self {
+        self.tools = tools;
+        self
+    }
+}
+
+// The hints of a Session: what the daemon adds to its answers.
+mod hints;

@@ -3,7 +3,7 @@
 //! The worktree of a seat is made and removed with `wt`, so the Project's
 //! own worktree hooks (`.config/wt.toml` in the repository) run: what a
 //! person gets from `wt switch --create`, a session gets too. Everything
-//! else is the plain git adapter (`vega_forge_git::GitForge`): the clone,
+//! else is the plain git adapter (`maykr_forge_git::GitForge`): the clone,
 //! the branch and the directory of a seat, the sync, the publishing.
 //! Landing stays with the daemon's Forge; `wt merge` is not used.
 //!
@@ -49,15 +49,15 @@ mod wt;
 
 use std::path::{Path, PathBuf};
 
+use maykr_core::{CommitId, SeatAddress, Unpublished, Worktree, WorktreeError, Worktrees};
+use maykr_forge_git::{GitForge, Start};
 use serde_json::Value;
-use vega_core::{CommitId, SeatAddress, Unpublished, Worktree, WorktreeError, Worktrees};
-use vega_forge_git::{GitForge, Start};
 
 pub use provision::{PLACES, TOOL_NAME, USED, WtRelease, WtTool, read_version};
 pub use wt::{DEFAULT_HOOK_PATIENCE, Wt};
 
 /// The file in the git directory of a worktree that says its hooks ran.
-const READY: &str = "vega-worktree-ready";
+const READY: &str = "maykr-worktree-ready";
 
 /// What a `WtWorktrees` is made from, besides the clone.
 #[derive(Debug, Clone, PartialEq, Eq)]

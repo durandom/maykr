@@ -4,8 +4,8 @@
 use std::process::Command;
 use std::time::Duration;
 
-use vega_forge_git::run_bounded;
-use vega_git_lab::Scratch;
+use maykr_forge_git::run_bounded;
+use maykr_git_lab::Scratch;
 
 #[test]
 fn a_command_that_is_given_up_on_leaves_nothing_running() {

@@ -1,8 +1,8 @@
 //! Creating and opening the store of a Project, and what `bd` leaves on
 //! disk while it is used.
 
-use vega_bead_bd::{BdStore, StoreError, Tool};
-use vega_core::{Actor, BeadFilter, BeadStore, BeadUpdate, ProjectKey};
+use maykr_bead_bd::{BdStore, StoreError, Tool};
+use maykr_core::{Actor, BeadFilter, BeadStore, BeadUpdate, ProjectKey};
 
 use crate::support::{
     Scratch, around, new_store_dir, program, project, skipped, t, task, tool, tree,
@@ -17,14 +17,14 @@ fn create_makes_the_store_of_a_project_and_is_safe_to_repeat() {
     }
     let scratch = Scratch::new("create");
     let tool = Tool::new(program(), scratch.path().join("tool-home")).unwrap();
-    let dir = scratch.path().join("projects/vega/beads");
+    let dir = scratch.path().join("projects/maykr/beads");
 
     let mut store = BdStore::create(&tool, &dir, &project()).unwrap();
     assert_eq!(store.list(&BeadFilter::default()), Ok(vec![]));
     assert_eq!(store.journal_head(), Ok(0));
     let id = task(&mut store, "The first bead");
     // The id starts with the key of the Project.
-    assert!(id.as_str().starts_with("vega-"), "{id}");
+    assert!(id.as_str().starts_with("maykr-"), "{id}");
 
     // A second time there is nothing to create: the store is opened.
     let mut again = BdStore::create(&tool, &dir, &project()).unwrap();
@@ -54,7 +54,7 @@ fn create_makes_the_store_of_a_project_and_is_safe_to_repeat() {
     assert_eq!(top, ["backup", "projects", "tool-home"]);
     assert_eq!(
         tree(&scratch.path().join("projects"), 2),
-        ["vega", "vega/beads", "vega/beads.gate.lock"]
+        ["maykr", "maykr/beads", "maykr/beads.gate.lock"]
     );
     assert_eq!(tree(tool.home(), 1), [".dolt", "tmp"]);
 }
@@ -65,7 +65,7 @@ fn open_refuses_a_place_without_a_store_and_creates_nothing_there() {
         return;
     }
     let scratch = Scratch::new("open");
-    let missing = scratch.path().join("projects/vega/beads");
+    let missing = scratch.path().join("projects/maykr/beads");
     let empty = scratch.path().join("empty");
     std::fs::create_dir_all(&empty).unwrap();
 
@@ -84,7 +84,7 @@ fn a_store_directory_that_is_not_an_absolute_path_is_refused() {
     if skipped().is_some() {
         return;
     }
-    for dir in ["", "beads", "./projects/vega/beads"] {
+    for dir in ["", "beads", "./projects/maykr/beads"] {
         let dir = std::path::Path::new(dir);
         for refused in [
             BdStore::open(&tool(), dir),
@@ -110,7 +110,7 @@ fn create_refuses_the_store_of_another_project() {
 
     assert!(
         matches!(&refused, Err(StoreError::OtherProject { found, wanted, .. })
-            if found == "vega" && *wanted == other),
+            if found == "maykr" && *wanted == other),
         "{refused:?}"
     );
 }
@@ -130,7 +130,7 @@ fn the_engine_of_a_store_holds_one_database_and_a_second_one_is_refused() {
     drop(store);
 
     let engine = dir.join("embeddeddolt");
-    assert_eq!(tree(&engine, 1), [".lock", "vega"]);
+    assert_eq!(tree(&engine, 1), [".lock", "maykr"]);
     BdStore::open(&tool(), &dir).unwrap();
 
     std::fs::create_dir(engine.join("beads")).unwrap();
@@ -138,7 +138,7 @@ fn the_engine_of_a_store_holds_one_database_and_a_second_one_is_refused() {
     let Err(StoreError::Unreadable { reason, .. }) = &refused else {
         panic!("{refused:?}");
     };
-    assert!(reason.contains(r#"["beads", "vega"]"#), "{reason}");
+    assert!(reason.contains(r#"["beads", "maykr"]"#), "{reason}");
 }
 
 /// bd 1.4.2 names as a known problem that the embedded engine can stop

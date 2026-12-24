@@ -1,5 +1,5 @@
 [package]
-name = "vega-shims"
+name = "maykr-shims"
 description = "The shims of a Session: one program first on its PATH under the names of known tools. It denies the direct work store tool, refuses a commit in a main checkout and asks the daemon before a commit and a push. And the environment that hands git its credential helper."
 version.workspace = true
 edition.workspace = true
@@ -7,14 +7,14 @@ rust-version.workspace = true
 publish.workspace = true
 
 [[bin]]
-name = "vega-shim"
+name = "maykr-shim"
 path = "src/main.rs"
 
 [dependencies]
 # Finds the words of a shim in a program, as the shim core of vega 1.0 does.
 memchr = "2"
-# Reads the one line `vega may-work --json` prints.
+# Reads the one line `maykr may-work --json` prints.
 serde_json = "1"
 
 [dev-dependencies]
-vega-git-lab = { path = "../git-lab" }
+maykr-git-lab = { path = "../git-lab" }

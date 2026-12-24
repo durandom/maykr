@@ -20,13 +20,13 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use vega_core::{
+use maykr_core::{
     Actor, Backup, BackupError, Bead, BeadError, BeadFilter, BeadKind, BeadState, BeadStore,
     BeadUpdate, Call, Change, ChangeSeq, CheckReport, Fact, NewBead, ProjectKey, SeatAddress,
     Timestamp, ToolError, ToolVersion,
 };
-use vega_daemon::backups::Copies;
-use vega_daemon::tools::{Arch, ArchiveSource, Download, Os, Platform, Recipe, Site};
+use maykr_daemon::backups::Copies;
+use maykr_daemon::tools::{Arch, ArchiveSource, Download, Os, Platform, Recipe, Site};
 
 use crate::{ACCEPTED_VERSIONS, BdStore, StoreError, Tool, is_store};
 
@@ -286,7 +286,7 @@ fn agent() -> Actor {
     }
 }
 
-fn write(store: &mut BdStore) -> Step<(vega_core::BeadId, vega_core::BeadId)> {
+fn write(store: &mut BdStore) -> Step<(maykr_core::BeadId, maykr_core::BeadId)> {
     let slayer = Actor::Slayer;
     let new = NewBead::new(BeadKind::Epic, "Epic");
     let epic = store.create(&slayer, new, t(1)).map_err(said)?;
@@ -336,7 +336,7 @@ fn write(store: &mut BdStore) -> Step<(vega_core::BeadId, vega_core::BeadId)> {
     Ok((epic, task))
 }
 
-fn claim(store: &mut BdStore, task: &vega_core::BeadId) -> Step {
+fn claim(store: &mut BdStore, task: &maykr_core::BeadId) -> Step {
     let number = store
         .claim(&agent(), task, &seat(), t(600), t(12))
         .map_err(said)?;
@@ -361,7 +361,7 @@ fn claim(store: &mut BdStore, task: &vega_core::BeadId) -> Step {
     store.release(&agent(), task, next, t(18)).map_err(said)
 }
 
-fn close(store: &mut BdStore, epic: &vega_core::BeadId, task: &vega_core::BeadId) -> Step {
+fn close(store: &mut BdStore, epic: &maykr_core::BeadId, task: &maykr_core::BeadId) -> Step {
     let open = store.close(&Actor::Slayer, epic, t(19));
     must(
         matches!(open, Err(BeadError::OpenChildren { .. })),
@@ -451,7 +451,7 @@ pub(crate) fn same_work(store: &BdStore, other: &BdStore) -> Step {
 /// store it was made of. Nothing may be written between the two steps.
 ///
 /// The daemon uses it as `Copies`, one Project at a time, and has
-/// `vega_daemon::Backups` name, keep and ship what comes of it. As a
+/// `maykr_daemon::Backups` name, keep and ship what comes of it. As a
 /// `Backup` of its own it names its copies by number and keeps them all.
 #[derive(Debug)]
 pub struct StoreBackups {
@@ -679,8 +679,8 @@ mod tests {
 
     fn release() -> BdRelease {
         BdRelease::new(
-            "/var/lib/vega2/tools/.bd-home",
-            "/var/lib/vega2/tools/.scratch",
+            "/var/lib/maykr/tools/.bd-home",
+            "/var/lib/maykr/tools/.scratch",
         )
     }
 
@@ -742,8 +742,8 @@ mod tests {
 
     #[test]
     fn usage_metrics_are_off_in_the_call_that_asks_for_the_version_too() {
-        let call = release().version_call("/var/lib/vega2/tools/bd/1.4.2/bd");
-        assert_eq!(call.program, "/var/lib/vega2/tools/bd/1.4.2/bd");
+        let call = release().version_call("/var/lib/maykr/tools/bd/1.4.2/bd");
+        assert_eq!(call.program, "/var/lib/maykr/tools/bd/1.4.2/bd");
         assert_eq!(call.args, ["version"]);
         let metrics = call.env.get("BD_DISABLE_METRICS");
         assert_eq!(metrics.map(String::as_str), Some("1"));

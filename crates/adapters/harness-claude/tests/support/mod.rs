@@ -9,15 +9,15 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
+use maykr_core::harness::{Plan, PlanFile};
+use maykr_core::harness_config::{Host, Key, Rendered, Value};
+use maykr_core::{Harness, HarnessConfig};
+use maykr_harness_claude::config::{self, at, from_json, to_json};
+use maykr_harness_claude::trust::{state_file, trusts};
+use maykr_harness_claude::{ClaudeHarness, SETTINGS};
+use maykr_testkit::harness_config_contract::{ConfigBench, Keys};
+use maykr_testkit::harness_contract::HarnessBench;
 use serde_json::{Map, Value as Json, json};
-use vega_core::harness::{Plan, PlanFile};
-use vega_core::harness_config::{Host, Key, Rendered, Value};
-use vega_core::{Harness, HarnessConfig};
-use vega_harness_claude::config::{self, at, from_json, to_json};
-use vega_harness_claude::trust::{state_file, trusts};
-use vega_harness_claude::{ClaudeHarness, SETTINGS};
-use vega_testkit::harness_config_contract::{ConfigBench, Keys};
-use vega_testkit::harness_contract::HarnessBench;
 
 /// A throwaway directory, removed when the value is dropped.
 pub struct Scratch(pub PathBuf);
@@ -62,7 +62,7 @@ impl Drop for Scratch {
 pub fn harness() -> ClaudeHarness {
     ClaudeHarness {
         program: PathBuf::from("/opt/arena/bin/claude"),
-        path: vec![PathBuf::from("/opt/vega2/shims"), PathBuf::from("/usr/bin")],
+        path: vec![PathBuf::from("/opt/maykr/shims"), PathBuf::from("/usr/bin")],
     }
 }
 

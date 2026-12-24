@@ -8,7 +8,7 @@
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
-use vega_core::CommitId;
+use maykr_core::CommitId;
 
 use crate::git::{Failure, Git, Ran};
 

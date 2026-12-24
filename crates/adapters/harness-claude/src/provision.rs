@@ -26,8 +26,8 @@
 //! version; the script and the update command check them themselves, the
 //! daemon does not check them a second time.
 
-use vega_core::{Call, CheckReport, ToolVersion, Wanted};
-use vega_daemon::tools::{
+use maykr_core::{Call, CheckReport, ToolVersion, Wanted};
+use maykr_daemon::tools::{
     InstallPlan, InstallerSource, Minimum, Platform, Recipe, Site, fetch_call,
 };
 
@@ -220,13 +220,13 @@ impl InstallerSource for ClaudeRelease {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vega_daemon::tools::{Arch, Os};
+    use maykr_daemon::tools::{Arch, Os};
 
     const LINUX: Platform = Platform {
         os: Os::Linux,
         arch: Arch::Arm64,
     };
-    const STAGING: &str = "/home/builder/.local/share/vega2/tools/claude/.staging-installer";
+    const STAGING: &str = "/home/builder/.local/share/maykr/tools/claude/.staging-installer";
 
     fn update_is_off(call: &Call) -> bool {
         call.env.get("DISABLE_AUTOUPDATER").map(String::as_str) == Some("1")
@@ -278,7 +278,7 @@ mod tests {
 
     #[test]
     fn once_a_version_is_in_use_the_programs_own_update_command_is_run() {
-        let in_use = Some("/home/builder/.local/share/vega2/tools/claude/2.1.89/claude");
+        let in_use = Some("/home/builder/.local/share/maykr/tools/claude/2.1.89/claude");
         let release = ClaudeRelease::new();
 
         let newest = release.plan(&Wanted::Newest, LINUX, STAGING, in_use);

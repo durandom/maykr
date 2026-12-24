@@ -1,5 +1,5 @@
 [package]
-name = "vega-forge-git"
+name = "maykr-forge-git"
 description = "The Forge and Worktrees facades on plain git: an Arena's clone, a worktree per seat, and the landing on the remote's main line."
 version.workspace = true
 edition.workspace = true
@@ -8,13 +8,13 @@ publish.workspace = true
 
 [dependencies]
 thiserror = "2"
-vega-bounded = { path = "../../vega-bounded" }
-vega-core = { path = "../../vega-core" }
+maykr-bounded = { path = "../../maykr-bounded" }
+maykr-core = { path = "../../maykr-core" }
 # Finding and checking git on an Arena, as every managed tool.
-vega-daemon = { path = "../../vega-daemon" }
+maykr-daemon = { path = "../../maykr-daemon" }
 
 [dev-dependencies]
 # Throwaway repositories with a bare remote, clean of the host.
-vega-git-lab = { path = "../git-lab" }
+maykr-git-lab = { path = "../git-lab" }
 # The contracts of the Forge and Worktrees facades, which the fakes pass too.
-vega-testkit = { path = "../../vega-testkit" }
+maykr-testkit = { path = "../../maykr-testkit" }

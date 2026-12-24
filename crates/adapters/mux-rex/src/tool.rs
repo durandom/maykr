@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
-use vega_bounded::{Failure, Limit};
+use maykr_bounded::{Failure, Limit};
 
 use crate::ConfigError;
 
@@ -208,18 +208,19 @@ impl Call {
         let limit = Limit::Own(self.patience * 2 + Duration::from_secs(1));
         let input = self.input.clone().into_bytes();
         // With what it started: for another host that is an `ssh`.
-        let ran = vega_bounded::run(&mut command, Some(input), limit).map_err(|why| match why {
-            Failure::NotRun(error) => {
-                Fault::Unreachable(format!("{program} cannot be run: {error}"))
-            }
-            // It may have reached the server and done its work.
-            Failure::GaveUp(after) => {
-                Fault::Failed(format!("{program} gave no answer within {after:?}"))
-            }
-            Failure::Lost(error) => {
-                Fault::Failed(format!("{program} could not be waited for: {error}"))
-            }
-        })?;
+        let ran =
+            maykr_bounded::run(&mut command, Some(input), limit).map_err(|why| match why {
+                Failure::NotRun(error) => {
+                    Fault::Unreachable(format!("{program} cannot be run: {error}"))
+                }
+                // It may have reached the server and done its work.
+                Failure::GaveUp(after) => {
+                    Fault::Failed(format!("{program} gave no answer within {after:?}"))
+                }
+                Failure::Lost(error) => {
+                    Fault::Failed(format!("{program} could not be waited for: {error}"))
+                }
+            })?;
         let (stdout, stderr) = (ran.stdout, ran.stderr);
         if ran.code == Some(0) {
             return Ok(stdout);
@@ -365,12 +366,12 @@ mod tests {
 
     #[test]
     fn a_server_on_a_socket_is_named_by_its_path_with_marks_escaped() {
-        let plain = Server::socket("/tmp/vega-1/s.sock").unwrap();
+        let plain = Server::socket("/tmp/maykr-1/s.sock").unwrap();
         assert_eq!(
             plain.address().as_deref(),
-            Some("unix:///tmp/vega-1/s.sock")
+            Some("unix:///tmp/maykr-1/s.sock")
         );
-        assert_eq!(args(&plain)[..2], ["-S", "unix:///tmp/vega-1/s.sock"]);
+        assert_eq!(args(&plain)[..2], ["-S", "unix:///tmp/maykr-1/s.sock"]);
 
         let spaced = Server::socket("/Users/a b/Application Support/ü#?%/s.sock").unwrap();
         assert_eq!(

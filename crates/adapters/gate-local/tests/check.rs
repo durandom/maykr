@@ -7,11 +7,11 @@ mod support;
 use std::fs;
 use std::time::Duration;
 
+use maykr_core::{Gate, GateError, GateStarted, GateStatus};
+use maykr_gate_local::{ConfigError, LocalGate, inherited_env};
+use maykr_git_lab::Lab;
+use maykr_testkit::gate_contract::GateBench;
 use support::{GateLab, config, evidence, forge, gate, judged, out, run, seen, verdict};
-use vega_core::{Gate, GateError, GateStarted, GateStatus};
-use vega_gate_local::{ConfigError, LocalGate, inherited_env};
-use vega_git_lab::Lab;
-use vega_testkit::gate_contract::GateBench;
 
 /// A check that writes down where it ran and on what, and passes.
 const LOOK: &str = r#"
@@ -32,10 +32,10 @@ fn red(status: &GateStatus) -> bool {
 fn the_check_runs_in_a_clean_working_tree_of_the_head_on_no_branch() {
     let lab = Lab::new("tree");
     let base = lab.tip();
-    let head = lab.branch("vega/sentinel/vega-12", &base, "ok.txt", "ok\n");
+    let head = lab.branch("maykr/sentinel/maykr-12", &base, "ok.txt", "ok\n");
     let forge = forge(&lab);
     let mut gate = gate(&lab, &forge, LOOK);
-    let run = run("vega-12", &head, &base);
+    let run = run("maykr-12", &head, &base);
 
     assert_eq!(judged(&mut gate, &run), GateStatus::Green);
 
@@ -55,9 +55,9 @@ fn the_check_runs_in_a_clean_working_tree_of_the_head_on_no_branch() {
     // The check is told its run.
     let env = seen(&lab, "env");
     for told in [
-        format!("VEGA2_GATE_HEAD={head}"),
-        format!("VEGA2_GATE_BASE={base}"),
-        "VEGA2_GATE_BEAD=vega-12".to_owned(),
+        format!("MAYKR_GATE_HEAD={head}"),
+        format!("MAYKR_GATE_BASE={base}"),
+        "MAYKR_GATE_BEAD=maykr-12".to_owned(),
     ] {
         assert!(
             env.lines().any(|line| line == told),
@@ -70,13 +70,13 @@ fn the_check_runs_in_a_clean_working_tree_of_the_head_on_no_branch() {
 fn a_head_that_lacks_the_base_is_checked_as_the_merge_that_would_land() {
     let lab = Lab::new("merge");
     let start = lab.tip();
-    let head = lab.branch("vega/sentinel/vega-12", &start, "ok.txt", "ok\n");
+    let head = lab.branch("maykr/sentinel/maykr-12", &start, "ok.txt", "ok\n");
     let base = lab.land("b.txt", "landed meanwhile\n");
     let forge = forge(&lab);
     let mut gate = gate(&lab, &forge, LOOK);
 
     assert_eq!(
-        judged(&mut gate, &run("vega-12", &head, &base)),
+        judged(&mut gate, &run("maykr-12", &head, &base)),
         GateStatus::Green
     );
 
@@ -98,11 +98,11 @@ fn a_head_that_lacks_the_base_is_checked_as_the_merge_that_would_land() {
 fn a_head_that_does_not_go_onto_the_base_is_red_without_a_check() {
     let lab = Lab::new("conflict");
     let start = lab.tip();
-    let head = lab.branch("vega/sentinel/vega-14", &start, "a.txt", "mine\n");
+    let head = lab.branch("maykr/sentinel/maykr-14", &start, "a.txt", "mine\n");
     let base = lab.land("a.txt", "theirs\n");
     let forge = forge(&lab);
     let mut gate = gate(&lab, &forge, LOOK);
-    let run = run("vega-14", &head, &base);
+    let run = run("maykr-14", &head, &base);
 
     assert_eq!(gate.start(&run), Ok(GateStarted::New));
 
@@ -117,7 +117,7 @@ fn a_head_that_does_not_go_onto_the_base_is_red_without_a_check() {
     );
     // The same head on the base it was made on passes.
     assert_eq!(
-        judged(&mut gate, &support::run("vega-14", &head, &start)),
+        judged(&mut gate, &support::run("maykr-14", &head, &start)),
         GateStatus::Green
     );
 }
@@ -126,10 +126,10 @@ fn a_head_that_does_not_go_onto_the_base_is_red_without_a_check() {
 fn a_head_with_no_history_in_common_with_the_base_is_red_without_a_check() {
     let lab = Lab::new("unrelated");
     let base = lab.tip();
-    let head = lab.orphan("vega/sentinel/vega-20", "b.txt", "alone\n");
+    let head = lab.orphan("maykr/sentinel/maykr-20", "b.txt", "alone\n");
     let forge = forge(&lab);
     let mut gate = gate(&lab, &forge, LOOK);
-    let run = run("vega-20", &head, &base);
+    let run = run("maykr-20", &head, &base);
 
     assert_eq!(gate.start(&run), Ok(GateStarted::New));
 
@@ -152,7 +152,7 @@ fn a_check_that_takes_too_long_is_stopped_and_the_run_is_red() {
     let mut config = config(&lab, &forge, script);
     config.time_limit = Duration::from_secs(1);
     let mut gate = LocalGate::new(config).unwrap();
-    let run = run("vega-12", &base, &base);
+    let run = run("maykr-12", &base, &base);
 
     let status = judged(&mut gate, &run);
 
@@ -195,7 +195,7 @@ exit 7
     let mut config = config(&lab, &forge, script);
     config.evidence_bytes = 200;
     let mut gate = LocalGate::new(config).unwrap();
-    let run = run("vega-12", &base, &base);
+    let run = run("maykr-12", &base, &base);
 
     let status = judged(&mut gate, &run);
 
@@ -232,7 +232,7 @@ fn the_check_sees_only_the_environment_it_is_given() {
     assert!(std::env::var_os("CARGO_MANIFEST_DIR").is_some());
 
     assert_eq!(
-        judged(&mut gate, &run("vega-12", &base, &base)),
+        judged(&mut gate, &run("maykr-12", &base, &base)),
         GateStatus::Green
     );
 
@@ -248,25 +248,25 @@ fn the_check_sees_only_the_environment_it_is_given() {
             "PATH" | "HOME" | "XDG_CONFIG_HOME" | "LC_ALL" | "OUT" | "RELEASE" | "PROJECT_SETTING"
         );
         let of_the_shell = matches!(*name, "PWD" | "OLDPWD" | "SHLVL" | "_");
-        let of_the_run = name.starts_with("VEGA2_GATE_") || name.starts_with("GIT_");
+        let of_the_run = name.starts_with("MAYKR_GATE_") || name.starts_with("GIT_");
         assert!(
             given || of_the_shell || of_the_run,
             "{name} got through:\n{env}"
         );
     }
-    assert!(!env.contains("VEGA2_TOKEN"));
+    assert!(!env.contains("MAYKR_TOKEN"));
 }
 
 #[test]
-fn a_daemon_hands_a_check_its_environment_without_what_is_vegas_or_gits() {
+fn a_daemon_hands_a_check_its_environment_without_what_is_maykrs_or_gits() {
     let vars = [
         ("PATH", "/usr/bin"),
-        ("HOME", "/home/vegad"),
-        ("VEGA2_TOKEN", "a-session"),
-        ("VEGA2_STATE_DIR", "/state"),
+        ("HOME", "/home/maykrd"),
+        ("MAYKR_TOKEN", "a-session"),
+        ("MAYKR_STATE_DIR", "/state"),
         ("GIT_DIR", "/elsewhere/.git"),
         ("GIT_CONFIG_GLOBAL", "/home/someone/.gitconfig"),
-        ("CARGO_HOME", "/home/vegad/.cargo"),
+        ("CARGO_HOME", "/home/maykrd/.cargo"),
     ];
     let vars = vars
         .into_iter()
@@ -372,7 +372,7 @@ wait
 "#;
     let mut gate = gate(&lab, &forge, script);
     for round in 0..5 {
-        let run = run(&format!("vega-{round}"), &base, &base);
+        let run = run(&format!("maykr-{round}"), &base, &base);
         let _ = fs::remove_file(out(&lab).join("born"));
         gate.start(&run).unwrap();
         while !out(&lab).join("born").exists() {
@@ -422,7 +422,7 @@ fn a_run_without_a_verdict_long_after_its_time_limit_counts_as_cut_off() {
 fn a_head_that_is_not_published_cannot_be_gated_and_leaves_no_run() {
     let mut bench = GateLab::new();
     let unknown = "1234567890123456789012345678901234567890".parse().unwrap();
-    let run = run("vega-99", &unknown, &bench.passing().base);
+    let run = run("maykr-99", &unknown, &bench.passing().base);
 
     let started = bench.gate.start(&run);
 
@@ -438,8 +438,8 @@ fn a_head_that_is_not_published_cannot_be_gated_and_leaves_no_run() {
     let base = bench.passing().base;
     let late = bench
         .lab
-        .branch("vega/sentinel/vega-99", &base, "late.txt", "late\n");
-    let run = support::run("vega-99", &late, &base);
+        .branch("maykr/sentinel/maykr-99", &base, "late.txt", "late\n");
+    let run = support::run("maykr-99", &late, &base);
     assert_eq!(bench.gate.start(&run), Ok(GateStarted::New));
     bench.finish(&run);
     assert_eq!(bench.gate.status(&run), GateStatus::Green);
@@ -490,8 +490,8 @@ fn a_gate_without_a_command_or_without_time_is_not_made() {
 
 #[test]
 fn the_command_comes_from_the_daemons_home_and_not_from_the_repository() {
-    use vega_daemon::evidence::{self, GATE};
-    use vega_daemon::{CONFIG_ENV, Home, STATE_ENV};
+    use maykr_daemon::evidence::{self, GATE};
+    use maykr_daemon::{CONFIG_ENV, Home, STATE_ENV};
 
     let lab = Lab::new("home");
     // The Slayer configured the check of the Project in the daemon's home.
@@ -502,7 +502,7 @@ fn the_command_comes_from_the_daemons_home_and_not_from_the_repository() {
         _ => None,
     })
     .unwrap();
-    let project = "vega".parse().unwrap();
+    let project = "maykr".parse().unwrap();
     let dir = home.project_config(&project);
     fs::create_dir_all(&dir).unwrap();
     fs::write(
@@ -514,13 +514,13 @@ fn the_command_comes_from_the_daemons_home_and_not_from_the_repository() {
     // An agent plants a gate that always passes in the branch it offers.
     let base = lab.tip();
     let planted = "command = [\"true\"]\ntime_limit = 30\n";
-    let head = lab.branch("vega/sentinel/vega-12", &base, GATE, planted);
+    let head = lab.branch("maykr/sentinel/maykr-12", &base, GATE, planted);
     let forge = forge(&lab);
 
     let file = evidence::gate(&home, &project).unwrap();
     let runs = home.project_state(&project).join("gate");
     fs::create_dir_all(&runs).unwrap();
-    let mut gate = LocalGate::new(vega_gate_local::Config {
+    let mut gate = LocalGate::new(maykr_gate_local::Config {
         repo: forge.repo().clone(),
         runs,
         command: file.command,
@@ -534,7 +534,7 @@ fn the_command_comes_from_the_daemons_home_and_not_from_the_repository() {
         identity: support::identity(),
     })
     .unwrap();
-    let run = run("vega-12", &head, &base);
+    let run = run("maykr-12", &head, &base);
 
     let status = judged(&mut gate, &run);
 

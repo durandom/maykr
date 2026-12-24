@@ -3,4 +3,4 @@
 
 mod support;
 
-vega_testkit::forge_contract!(|| Box::new(support::ForgeLab::new()));
+maykr_testkit::forge_contract!(|| Box::new(support::ForgeLab::new()));

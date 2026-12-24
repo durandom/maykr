@@ -3,10 +3,10 @@
 
 mod support;
 
+use maykr_core::{WorktreeError, Worktrees};
+use maykr_forge_git::{ConfigError, GitForge, plain_word};
+use maykr_git_lab::Lab;
 use support::{config, forge, forge_with_main_checkout, seat};
-use vega_core::{WorktreeError, Worktrees};
-use vega_forge_git::{ConfigError, GitForge, plain_word};
-use vega_git_lab::Lab;
 
 #[test]
 fn a_clone_the_adapter_makes_has_no_main_checkout_and_knows_its_remote() {
@@ -26,20 +26,23 @@ fn a_clone_the_adapter_makes_has_no_main_checkout_and_knows_its_remote() {
         config.remote
     );
     // The remote was not asked yet: no worktree before the first sync.
-    let early = forge.worktree(&seat("sentinel@vega/vega-12"));
+    let early = forge.worktree(&seat("sentinel@maykr/maykr-12"));
     match early {
         Err(WorktreeError::Unavailable { reason }) => assert!(reason.contains("sync first")),
         other => panic!("nothing to start from, got: {other:?}"),
     }
     forge.sync().unwrap();
     assert_eq!(
-        forge.worktree(&seat("sentinel@vega/vega-12")).unwrap().head,
+        forge
+            .worktree(&seat("sentinel@maykr/maykr-12"))
+            .unwrap()
+            .head,
         lab.tip()
     );
     // Opened again, it is the same clone with the same worktree.
     let mut again = GitForge::open(config).unwrap();
-    let tree = again.worktree(&seat("sentinel@vega/vega-12")).unwrap();
-    assert_eq!(tree.branch, "vega/sentinel/vega-12");
+    let tree = again.worktree(&seat("sentinel@maykr/maykr-12")).unwrap();
+    assert_eq!(tree.branch, "maykr/sentinel/maykr-12");
 }
 
 #[test]
@@ -65,7 +68,11 @@ fn worktrees_inside_the_main_checkout_are_refused() {
     let lab = Lab::new("inside");
     let made = forge_with_main_checkout(&lab);
     let main = made.main_checkout().unwrap().to_owned();
-    for inside in [main.clone(), main.join("worktrees"), main.join(".git/vega")] {
+    for inside in [
+        main.clone(),
+        main.join("worktrees"),
+        main.join(".git/maykr"),
+    ] {
         let mut config = config(&lab, "clone");
         config.worktrees = inside;
 
@@ -82,7 +89,7 @@ fn worktrees_inside_the_main_checkout_are_refused() {
 fn what_cannot_be_configured_is_refused_before_anything_is_made() {
     let lab = Lab::new("config");
     let good = config(&lab, "clone");
-    let refused = |change: &dyn Fn(&mut vega_forge_git::Config)| {
+    let refused = |change: &dyn Fn(&mut maykr_forge_git::Config)| {
         let mut config = good.clone();
         change(&mut config);
         let refused = GitForge::open(config).expect_err("it is refused");
@@ -120,13 +127,13 @@ fn a_seat_of_the_project_and_a_seat_of_a_bead_get_branches_that_cannot_collide()
     let lab = Lab::new("seats");
     let mut forge = forge(&lab);
 
-    let project = forge.worktree(&seat("uac@vega")).unwrap();
-    let per_bead = forge.worktree(&seat("uac@vega/vega-12"));
-    let sentinel = forge.worktree(&seat("sentinel@vega/vega-12")).unwrap();
+    let project = forge.worktree(&seat("uac@maykr")).unwrap();
+    let per_bead = forge.worktree(&seat("uac@maykr/maykr-12"));
+    let sentinel = forge.worktree(&seat("sentinel@maykr/maykr-12")).unwrap();
 
-    assert_eq!(project.branch, "vega/uac");
-    assert_eq!(sentinel.branch, "vega/sentinel/vega-12");
-    // Git cannot hold `vega/uac` and `vega/uac/vega-12` at once, and says
+    assert_eq!(project.branch, "maykr/uac");
+    assert_eq!(sentinel.branch, "maykr/sentinel/maykr-12");
+    // Git cannot hold `maykr/uac` and `maykr/uac/maykr-12` at once, and says
     // so: the second seat is refused, the first stays.
     assert!(per_bead.is_err(), "{per_bead:?}");
     assert!(!project.path.starts_with(&sentinel.path) && !sentinel.path.starts_with(&project.path));
@@ -142,7 +149,7 @@ fn a_bead_whose_id_is_no_branch_name_gets_no_worktree_and_no_directory() {
     for bead in [
         "..", ".", ".hidden", "a..b", "x.lock", "x~1", "a:b", "-rf", "x.",
     ] {
-        let seat = seat(&format!("sentinel@vega/{bead}"));
+        let seat = seat(&format!("sentinel@maykr/{bead}"));
         for result in [
             forge.worktree(&seat).map(|_| ()),
             forge.remove(&seat),
@@ -165,12 +172,12 @@ fn a_bead_whose_id_is_no_branch_name_gets_no_worktree_and_no_directory() {
 fn every_plain_word_is_a_name_git_takes_for_a_branch() {
     let lab = Lab::new("words");
     let takes = |name: &str| {
-        let name = format!("vega/sentinel/{name}");
+        let name = format!("maykr/sentinel/{name}");
         let args = ["check-ref-format", "--branch", &name];
         lab.try_git(&lab.remote(), &args).status.success()
     };
     let plain = [
-        "vega-12",
+        "maykr-12",
         "vega-0h4c.106",
         "a",
         "A_b",
@@ -196,7 +203,7 @@ fn every_plain_word_is_a_name_git_takes_for_a_branch() {
 fn a_tracked_file_that_was_changed_counts_as_work_and_an_ignored_one_does_not() {
     let lab = Lab::new("dirty");
     let mut forge = forge(&lab);
-    let seat = seat("sentinel@vega/vega-12");
+    let seat = seat("sentinel@maykr/maykr-12");
     let tree = forge.worktree(&seat).unwrap();
     lab.commit_in(&tree.path, ".gitignore", "target/\n");
     forge.publish(&seat).unwrap();

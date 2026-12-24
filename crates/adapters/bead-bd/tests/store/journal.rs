@@ -4,8 +4,8 @@
 
 use std::os::unix::fs::PermissionsExt;
 
-use vega_bead_bd::{BdStore, StoreError, Tool};
-use vega_core::{
+use maykr_bead_bd::{BdStore, StoreError, Tool};
+use maykr_core::{
     Actor, BeadError, BeadFilter, BeadId, BeadKind, BeadState, BeadStore, BeadUpdate, ChangeKind,
     ChangeSeq, Fact, NewBead,
 };
@@ -24,12 +24,12 @@ fn life(store: &mut dyn BeadStore) -> BeadId {
     let new = NewBead::new(BeadKind::Task, "Task")
         .description("Text")
         .parent(epic.clone());
-    let id = store.create(&agent("pm@vega"), new, t(2)).unwrap();
+    let id = store.create(&agent("pm@maykr"), new, t(2)).unwrap();
     let other = task(store, "Other");
     let update = BeadUpdate::new()
         .title("Renamed")
         .set_metadata("head", "abc");
-    store.update(&agent("pm@vega"), &id, update, t(3)).unwrap();
+    store.update(&agent("pm@maykr"), &id, update, t(3)).unwrap();
     store
         .add_label(&Actor::Slayer, &id, "steer:go", t(4))
         .unwrap();
@@ -37,13 +37,13 @@ fn life(store: &mut dyn BeadStore) -> BeadId {
         .add_dependency(&Actor::Slayer, &id, &other, t(5))
         .unwrap();
     store
-        .assign(&agent("uac@vega"), &id, &seat(SENTINEL), t(6))
+        .assign(&agent("uac@maykr"), &id, &seat(SENTINEL), t(6))
         .unwrap();
     let number = store
         .claim(&sentinel, &id, &seat(SENTINEL), t(600), t(7))
         .unwrap();
     store
-        .comment(&sentinel, &id, Some(&seat("uac@vega")), "Started.", t(8))
+        .comment(&sentinel, &id, Some(&seat("uac@maykr")), "Started.", t(8))
         .unwrap();
     store.renew(&sentinel, &id, number, t(1200), t(9)).unwrap();
     store
@@ -78,7 +78,7 @@ fn a_daemon_that_is_started_anew_reads_every_bead_and_change_from_the_journal() 
     assert_eq!(bead.state, BeadState::InProgress);
     assert_eq!(bead.owner.unwrap().lease_until, t(1200));
     assert_eq!(bead.comments.len(), 1);
-    assert_eq!(bead.comments[0].to, Some(seat("uac@vega")));
+    assert_eq!(bead.comments[0].to, Some(seat("uac@maykr")));
 }
 
 /// The adapter reads the journal only when it is asked something. A daemon
@@ -196,7 +196,7 @@ fn a_second_reader_of_a_store_finds_what_the_first_wrote() {
     assert_eq!(bead.state, BeadState::Closed);
 }
 
-/// Every change carries its actor. A write that names none of vega's
+/// Every change carries its actor. A write that names none of maykr's
 /// cannot be told as a change: unknown stops.
 #[test]
 fn a_write_that_went_around_the_adapter_stops_the_reading_and_is_named() {
@@ -216,7 +216,7 @@ fn a_write_that_went_around_the_adapter_stops_the_reading_and_is_named() {
     let why = reason(store.changes_since(before));
     assert!(why.contains("record 2, update on"), "{why}");
     assert!(
-        why.contains(r#"was not written by vega: its actor is "mallory""#),
+        why.contains(r#"was not written by maykr: its actor is "mallory""#),
         "{why}"
     );
     // No verb writes on top of what it cannot read.
@@ -255,7 +255,7 @@ fn a_store_with_a_bead_the_journal_does_not_tell_of_is_not_opened() {
         panic!("{opened:?}");
     };
     assert!(
-        reason.contains("its journal tells of 0 beads and the store holds 1: vega-"),
+        reason.contains("its journal tells of 0 beads and the store holds 1: maykr-"),
         "{reason}"
     );
 }
@@ -280,7 +280,9 @@ fn the_adapter_and_the_tool_itself_agree_on_a_bead_and_on_what_is_ready() {
     let update = BeadUpdate::new().set_metadata("head", "abc");
     store.update(&slayer, &id, update, t(3)).unwrap();
     store.add_dependency(&slayer, &id, &free, t(4)).unwrap();
-    store.assign(&slayer, &id, &seat("uac@vega"), t(5)).unwrap();
+    store
+        .assign(&slayer, &id, &seat("uac@maykr"), t(5))
+        .unwrap();
     store
         .claim(&agent(SENTINEL), &id, &seat(SENTINEL), t(600), t(6))
         .unwrap();

@@ -19,19 +19,19 @@ use std::str::FromStr;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use vega_core::rule::{RuleSet, SeatScope};
-use vega_core::steering::{Action, Guarded, Steering};
-use vega_core::{
+use maykr_core::rule::{RuleSet, SeatScope};
+use maykr_core::steering::{Action, Guarded, Steering};
+use maykr_core::{
     Actor, ArenaName, BeadId, BeadKind, BeadState, BeadStore, ChangeKind, ChangeSeq, CommitId,
     Gate, LandingResult, LedgerState, Mux, NewBead, ParseError, Report, SeatAddress, SessionId,
     SummonId, Timestamp, Verdict, Worktrees,
 };
-use vega_engine::{
+use maykr_engine::{
     Brief, Config, DEFAULT_HOLD_DEADLINE, DEFAULT_MAX_HOPS, Engine, RoleConfig, pointer,
 };
-use vega_forge_git::GitForge;
-use vega_git_lab::{Lab, MAIN};
-use vega_testkit::{FakeGate, FakeLedger, FakeMux, SharedBeadStore};
+use maykr_forge_git::GitForge;
+use maykr_git_lab::{Lab, MAIN};
+use maykr_testkit::{FakeGate, FakeLedger, FakeMux, SharedBeadStore};
 
 const T0: Timestamp = Timestamp::from_unix_millis(1_798_000_000_000);
 
@@ -44,11 +44,11 @@ fn parsed<T: FromStr<Err = ParseError>>(text: &str) -> T {
 }
 
 fn uac() -> SeatAddress {
-    parsed("uac@vega")
+    parsed("uac@maykr")
 }
 
 fn sentinel(bead: &BeadId) -> SeatAddress {
-    parsed(&format!("sentinel@vega/{bead}"))
+    parsed(&format!("sentinel@maykr/{bead}"))
 }
 
 /// Three roles on two Arenas, as the Project of the engine's own tests.
@@ -59,7 +59,7 @@ fn config() -> Config {
         claims,
     };
     Config {
-        project: parsed("vega"),
+        project: parsed("maykr"),
         roles: BTreeMap::from([
             (parsed("pm"), role("ganymede", SeatScope::Project, false)),
             (parsed("uac"), role("ganymede", SeatScope::Project, false)),
@@ -111,7 +111,7 @@ impl<G: Gate> Stage<G> {
             new.parent = parent.cloned();
             store.create(&Actor::Slayer, new, T0).expect("create")
         };
-        add(BeadKind::Tracker, "vega", None);
+        add(BeadKind::Tracker, "maykr", None);
         let mission = add(BeadKind::Epic, "Ship the skeleton", None);
         let task = add(BeadKind::Task, "Add the workspace", Some(&mission));
         // The Slayer says go on the Mission and assigns the task.
@@ -173,7 +173,7 @@ impl<G: Gate> Stage<G> {
     fn session_of(&self, seat: &SeatAddress) -> Option<(SummonId, SessionId)> {
         let arena = &self.config.roles[&seat.role].arena;
         let sessions = self.mux.list(arena).ok()?;
-        let fills = |session: &vega_core::Session| session.running && session.spec.seat == *seat;
+        let fills = |session: &maykr_core::Session| session.running && session.spec.seat == *seat;
         let running = sessions.into_iter().find(fills)?;
         let started = self.mux.started();
         let nth = started.iter().rposition(|(_, id)| *id == running.id)?;
@@ -358,7 +358,7 @@ impl<G: Gate> Stage<G> {
 
     /// The branch of the task's seat.
     fn branch(&self) -> String {
-        format!("vega/sentinel/{}", self.task)
+        format!("maykr/sentinel/{}", self.task)
     }
 }
 
@@ -382,7 +382,7 @@ fn runs_end(runs: PathBuf) -> Box<dyn Fn()> {
 }
 
 /// A stage with the real local gate, which runs `check` with `sh`.
-fn with_the_local_gate(what: &str, check: &str, work: Work) -> Stage<vega_gate_local::LocalGate> {
+fn with_the_local_gate(what: &str, check: &str, work: Work) -> Stage<maykr_gate_local::LocalGate> {
     let lab = Lab::new(what);
     let forge = support::forge(&lab);
     let gate = support::gate(&lab, &forge, check);
@@ -392,7 +392,7 @@ fn with_the_local_gate(what: &str, check: &str, work: Work) -> Stage<vega_gate_l
 
 /// The check of a Project whose tree must not hold a file called `fail`.
 const NO_FAIL: &str = r#"
-echo "checking $VEGA2_GATE_HEAD"
+echo "checking $MAYKR_GATE_HEAD"
 if [ -e fail ]; then echo "fail is in the tree"; exit 1; fi
 "#;
 

@@ -1,0 +1,96 @@
+//! `maykrd`: the daemon of maykr.
+
+use std::process::ExitCode;
+
+use maykr_daemon::Home;
+use maykr_daemon::process::stop_on_signals;
+
+const HELP: &str = "\
+maykrd: the daemon of maykr
+
+  maykrd                      run the daemon over its home until it is told to stop
+  maykrd check                read the whole configuration and say what is missing or wrong;
+                             writes nothing, starts nothing; exit 1 if something is
+  maykrd init                 write the shipped harness configuration where none is
+  maykrd init --project <p>   also write the shipped role files of that project
+  maykrd drift [--arena <a>]  compare the harness files of every arena's user with what is
+                             declared for every host; writes nothing; exit 1 if one could
+                             not be looked at
+  maykrd --version
+  maykrd --help
+
+The home is ~/.config/maykr (configuration, the Slayer's) and ~/.local/state/maykr (state, the
+daemon's); MAYKR_CONFIG_DIR and MAYKR_STATE_DIR move them. One daemon runs over one home.
+It stops on SIGTERM, SIGINT or SIGHUP after the job it has in hand, and it finds everything
+again when it is started the next time, also after a kill.
+";
+
+fn home() -> Result<Home, String> {
+    Home::from_env(|name| std::env::var(name).ok()).map_err(|error| error.to_string())
+}
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let done = match args.as_slice() {
+        [] => home().and_then(|home| {
+            let stop = stop_on_signals().map_err(|error| error.to_string())?;
+            maykrd::run::run(&home, &stop, &mut std::io::stderr())
+        }),
+        ["check"] => home().map(|home| {
+            let report = maykrd::check::check(&home);
+            println!("{report}");
+            if report.problems() > 0 {
+                std::process::exit(1);
+            }
+        }),
+        ["init"] | ["init", "--project", _] => home().and_then(|home| {
+            let project = match args.get(2) {
+                Some(key) => Some(
+                    key.parse()
+                        .map_err(|_| format!("{key:?} is no project key"))?,
+                ),
+                None => None,
+            };
+            for line in maykrd::init::init(&home, project.as_ref())? {
+                println!("{line}");
+            }
+            println!("next: maykrd check");
+            Ok(())
+        }),
+        ["drift"] | ["drift", "--arena", _] => home().and_then(|home| {
+            let arena = match args.get(2) {
+                Some(name) => Some(
+                    name.parse()
+                        .map_err(|_| format!("{name:?} is no name of an arena"))?,
+                ),
+                None => None,
+            };
+            let drifts = maykrd::drift::drift(&home, arena.as_ref())?;
+            println!("{drifts}");
+            if !drifts.whole() {
+                std::process::exit(1);
+            }
+            Ok(())
+        }),
+        ["--version"] => {
+            println!("maykrd {}", env!("CARGO_PKG_VERSION"));
+            Ok(())
+        }
+        ["--help" | "-h" | "help"] => {
+            print!("{HELP}");
+            Ok(())
+        }
+        _ => {
+            eprint!("maykrd: unknown arguments\n\n{HELP}");
+            return ExitCode::from(2);
+        }
+    };
+    match done {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("maykrd: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}

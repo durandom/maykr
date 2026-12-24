@@ -1,7 +1,7 @@
 //! The Project's own worktree hooks, with the real `wt`: they run when the
 //! Slayer approved them and never otherwise, and nothing ever asks.
 //!
-//! `VEGA_TEST_WT=skip` leaves these tests out, for a machine without wt.
+//! `MAYKR_TEST_WT=skip` leaves these tests out, for a machine without wt.
 
 mod support;
 
@@ -9,9 +9,9 @@ use std::fs;
 use std::path::Path;
 use std::time::Duration;
 
+use maykr_core::{SeatAddress, WorktreeError, Worktrees};
+use maykr_git_lab::Lab;
 use support::{BYE, POST, PRE, seat, settings, skipped, worktrees, worktrees_with, wt};
-use vega_core::{SeatAddress, WorktreeError, Worktrees};
-use vega_git_lab::Lab;
 
 /// Says why a test is not run, when it is not.
 fn left_out(test: &str) -> bool {
@@ -25,11 +25,11 @@ fn left_out(test: &str) -> bool {
 }
 
 fn first() -> SeatAddress {
-    seat("sentinel@vega/vega-12")
+    seat("sentinel@maykr/maykr-12")
 }
 
 fn second() -> SeatAddress {
-    seat("sentinel@vega/vega-13")
+    seat("sentinel@maykr/maykr-13")
 }
 
 /// The configuration of a Project's hooks: one command a phase.
@@ -59,7 +59,7 @@ fn approvals(lab: &Lab) -> String {
     fs::read_to_string(file).unwrap_or_default()
 }
 
-fn refusal(result: Result<vega_core::Worktree, WorktreeError>) -> String {
+fn refusal(result: Result<maykr_core::Worktree, WorktreeError>) -> String {
     match result {
         Err(WorktreeError::Refused { reason }) => reason,
         other => panic!("not refused: {other:?}"),
@@ -127,7 +127,7 @@ fn hooks_nobody_approved_do_not_run_and_the_answer_names_them() {
         assert!(said.contains(phase) && said.contains(command), "{said}");
     }
     // Nothing ran, and nothing was put on record.
-    let dir = lab.dir("clone-worktrees").join("bead/sentinel/vega-12");
+    let dir = lab.dir("clone-worktrees").join("bead/sentinel/maykr-12");
     assert!(dir.join("a.txt").exists(), "the worktree was made");
     assert!(!dir.join("pre-start.mark").exists());
     assert!(!dir.join("post-start.mark").exists());
@@ -174,7 +174,7 @@ fn a_command_that_changed_is_not_run_until_it_is_approved_as_it_is() {
 
     assert!(said.contains("has not approved 1 of"), "{said}");
     assert!(said.contains(changed), "{said}");
-    let dir = lab.dir("clone-worktrees").join("bead/sentinel/vega-13");
+    let dir = lab.dir("clone-worktrees").join("bead/sentinel/maykr-13");
     assert!(!dir.join("changed.mark").exists());
     assert!(!dir.join("post-start.mark").exists());
     assert!(!approvals(&lab).contains(changed));
@@ -191,7 +191,7 @@ fn a_project_without_hooks_needs_no_approval_and_leaves_no_record() {
     let made = trees.worktree(&first()).expect("a worktree");
 
     assert!(made.path.join("a.txt").exists());
-    assert_eq!(made.branch, "vega/sentinel/vega-12");
+    assert_eq!(made.branch, "maykr/sentinel/maykr-12");
     assert_eq!(approvals(&lab), "");
     assert_eq!(trees.hooks(&made.path), Ok(Vec::new()));
 }
@@ -229,7 +229,7 @@ fn the_hooks_of_a_removal_run_when_they_are_approved() {
                 "rev-parse",
                 "--verify",
                 "-q",
-                "refs/heads/vega/sentinel/vega-12"
+                "refs/heads/maykr/sentinel/maykr-12"
             ]
         )
         .status
@@ -352,8 +352,8 @@ fn hooks_that_take_longer_than_their_limit_are_given_up_on() {
 #[test]
 fn every_wt_the_adapter_runs_has_no_input_and_no_settings_of_a_person() {
     // Without `wt`: what the adapter would run.
-    let git = vega_forge_git::Git::new("/usr/bin/git", "/state/home");
-    let wt = vega_worktree_wt::Wt::new("/opt/wt", &git, "/config/wt");
+    let git = maykr_forge_git::Git::new("/usr/bin/git", "/state/home");
+    let wt = maykr_worktree_wt::Wt::new("/opt/wt", &git, "/config/wt");
     let env = wt.environment();
     let has = |name: &str| env.iter().any(|(key, _)| key == name);
     assert!(has("HOME") && has("XDG_CONFIG_HOME") && has("GIT_CONFIG_GLOBAL"));

@@ -1,0 +1,30 @@
+[package]
+name = "maykr-cli"
+description = "The maykr CLI: the default channel of every session and the first HUD of the Slayer."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+name = "maykr_cli"
+
+[[bin]]
+name = "maykr"
+path = "src/main.rs"
+
+[dependencies]
+# The JSON form of a reply, for --json.
+serde_json = "1"
+maykr-api = { path = "../maykr-api" }
+maykr-client = { path = "../maykr-client" }
+maykr-core = { path = "../maykr-core" }
+maykr-daemon = { path = "../maykr-daemon" }
+
+[dev-dependencies]
+maykr-engine = { path = "../maykr-engine" }
+# The binary as the credential helper of a real `git`, in the environment
+# of a Session.
+maykr-git-lab = { path = "../adapters/git-lab" }
+maykr-shims = { path = "../adapters/shims" }
+maykr-testkit = { path = "../maykr-testkit" }

@@ -10,15 +10,15 @@ use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use support::{coordinator, seat};
-use vega_core::{
+use maykr_core::{
     ArenaExec, ArenaName, Call, CommitId, ExecError, Ran, SeatAddress, WorktreeError, Worktrees,
 };
-use vega_daemon::tools::LocalExec;
-use vega_forge_git::{Config, DEFAULT_NAMESPACE, Git, GitForge};
-use vega_git_lab::{Lab, MAIN};
-use vega_testkit::FarArena;
-use vega_testkit::worktrees_contract::WorktreesBench;
+use maykr_daemon::tools::LocalExec;
+use maykr_forge_git::{Config, DEFAULT_NAMESPACE, Git, GitForge};
+use maykr_git_lab::{Lab, MAIN};
+use maykr_testkit::FarArena;
+use maykr_testkit::worktrees_contract::WorktreesBench;
+use support::{coordinator, seat};
 
 fn triton() -> ArenaName {
     "triton".parse().expect("an arena name")
@@ -38,7 +38,7 @@ fn far(lab: &Lab) -> FarArena {
     std::fs::create_dir_all(root.join("bin")).unwrap();
     std::os::unix::fs::symlink(lab.program(), root.join("bin/git")).unwrap();
     let exec = LocalExec::new(triton(), root.join("home"));
-    let prefix = format!("/vega2-far-git-{}", std::process::id());
+    let prefix = format!("/maykr-far-git-{}", std::process::id());
     FarArena::new(Rc::new(exec), &root, &prefix)
         .forbid(&lab.home())
         .forbid(&lab.dir("daemon"))
@@ -91,11 +91,11 @@ impl WorktreesBench for FarLab {
     }
 
     fn seat(&self) -> SeatAddress {
-        seat("sentinel@vega/vega-12")
+        seat("sentinel@maykr/maykr-12")
     }
 
     fn other_seat(&self) -> SeatAddress {
-        seat("sentinel@vega/vega-13")
+        seat("sentinel@maykr/maykr-13")
     }
 
     fn main_checkout(&self) -> Option<PathBuf> {
@@ -131,12 +131,12 @@ impl WorktreesBench for FarLab {
     }
 }
 
-vega_testkit::worktrees_contract!(|| Box::new(FarLab::new()));
+maykr_testkit::worktrees_contract!(|| Box::new(FarLab::new()));
 
 #[test]
 fn a_directory_in_the_way_there_is_seen_there() {
     let mut lab = FarLab::new();
-    let first = seat("sentinel@vega/vega-12");
+    let first = seat("sentinel@maykr/maykr-12");
     let (_, dir) = lab.forge.place(&first).unwrap();
     std::fs::create_dir_all(lab.far.real(&dir)).unwrap();
     let refused = lab.forge.worktree(&first);
@@ -149,7 +149,7 @@ fn a_directory_in_the_way_there_is_seen_there() {
 #[test]
 fn an_arena_that_is_away_is_unavailable_and_never_a_no() {
     let mut lab = FarLab::new();
-    let first = seat("sentinel@vega/vega-12");
+    let first = seat("sentinel@maykr/maykr-12");
     lab.forge.worktree(&first).unwrap();
     lab.far.away(true);
     for result in [
@@ -204,7 +204,7 @@ impl ArenaExec for Losing {
 
 #[test]
 fn a_clone_and_a_worktree_that_were_cut_off_at_any_command_are_made_once_it_is_back() {
-    let seat = seat("sentinel@vega/vega-12");
+    let seat = seat("sentinel@maykr/maykr-12");
     for how in [Lost::Before, Lost::After] {
         for n in 1.. {
             let lab = Lab::new("far-lost");

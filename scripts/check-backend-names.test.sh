@@ -11,9 +11,9 @@ failed=0
 # clean_tree <name>: a core without any backend name. Sets $root.
 clean_tree() {
     root="$tmp/$1"
-    mkdir -p "$root/crates/vega-core/src"
-    printf '[package]\nname = "vega-core"\n' >"$root/crates/vega-core/Cargo.toml"
-    printf '//! Core types.\n' >"$root/crates/vega-core/src/lib.rs"
+    mkdir -p "$root/crates/maykr-core/src"
+    printf '[package]\nname = "maykr-core"\n' >"$root/crates/maykr-core/Cargo.toml"
+    printf '//! Core types.\n' >"$root/crates/maykr-core/src/lib.rs"
 }
 
 # expect <exit code> <label>: runs the check on $root. Sets $out.
@@ -44,40 +44,40 @@ clean_tree clean
 expect 0 "a clean core passes"
 
 clean_tree planted
-printf '//! Core types.\n\n// bd\n' >"$root/crates/vega-core/src/lib.rs"
+printf '//! Core types.\n\n// bd\n' >"$root/crates/maykr-core/src/lib.rs"
 expect 1 "bd in the core fails"
-expect_output "crates/vega-core/src/lib.rs:3:" "the failure names file and line"
+expect_output "crates/maykr-core/src/lib.rs:3:" "the failure names file and line"
 
 clean_tree adapter
 mkdir -p "$root/crates/adapters/x/src"
 printf '// bd\n' >"$root/crates/adapters/x/src/lib.rs"
-printf '[package]\nname = "vega-bd"\n' >"$root/crates/adapters/x/Cargo.toml"
+printf '[package]\nname = "maykr-bd"\n' >"$root/crates/adapters/x/Cargo.toml"
 expect 0 "bd inside crates/adapters/ passes"
 
 clean_tree contained
-printf '// regex bdd rexx sigh claudette donats\n' >"$root/crates/vega-core/src/lib.rs"
+printf '// regex bdd rexx sigh claudette donats\n' >"$root/crates/maykr-core/src/lib.rs"
 expect 0 "a word that only contains a name passes"
 
 clean_tree mixed_case
-printf '// see GitHub\n' >"$root/crates/vega-core/src/lib.rs"
+printf '// see GitHub\n' >"$root/crates/maykr-core/src/lib.rs"
 expect 1 "a name in another case fails"
 
 clean_tree identifier
-printf 'fn bd_show() {}\n' >"$root/crates/vega-core/src/lib.rs"
+printf 'fn bd_show() {}\n' >"$root/crates/maykr-core/src/lib.rs"
 expect 1 "a name as one part of a snake_case identifier fails"
 
 clean_tree manifest
-printf '[package]\nname = "vega-core"\n\n[dependencies]\nnats = "1"\n' >"$root/crates/vega-core/Cargo.toml"
+printf '[package]\nname = "maykr-core"\n\n[dependencies]\nnats = "1"\n' >"$root/crates/maykr-core/Cargo.toml"
 expect 1 "a name in a Cargo.toml fails"
-expect_output "crates/vega-core/Cargo.toml:5:" "the failure names the Cargo.toml line"
+expect_output "crates/maykr-core/Cargo.toml:5:" "the failure names the Cargo.toml line"
 
 clean_tree other_files
-printf 'bd dolt rex\n' >"$root/crates/vega-core/notes.md"
+printf 'bd dolt rex\n' >"$root/crates/maykr-core/notes.md"
 expect 0 "files other than .rs and Cargo.toml are not checked"
 
 for name in bd dolt rex gh github claude herdr nats; do
     clean_tree "name_$name"
-    printf '// uses %s here\n' "$name" >"$root/crates/vega-core/src/lib.rs"
+    printf '// uses %s here\n' "$name" >"$root/crates/maykr-core/src/lib.rs"
     expect 1 "$name in the core fails"
 done
 

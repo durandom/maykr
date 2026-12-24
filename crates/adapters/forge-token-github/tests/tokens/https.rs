@@ -7,7 +7,7 @@ use std::net::TcpListener;
 use std::thread;
 use std::time::Duration;
 
-use vega_forge_token_github::{Ask, HttpsTransport, Transport};
+use maykr_forge_token_github::{Ask, HttpsTransport, Transport};
 
 /// What the listener got: the request line, the headers in lowercase, and
 /// the body.
@@ -73,7 +73,7 @@ fn listener(status: u16, more: &str, body: &str) -> (String, thread::JoinHandle<
 }
 
 const JWT: &str = "header.claims.signature";
-const BODY: &str = r#"{"repositories":["vega"],"permissions":{"contents":"write"}}"#;
+const BODY: &str = r#"{"repositories":["maykr"],"permissions":{"contents":"write"}}"#;
 
 fn ask() -> Ask<'static> {
     Ask {
@@ -100,7 +100,7 @@ fn the_call_is_one_post_with_the_jwt_in_a_header_and_nowhere_else() {
     assert_eq!(got.header("authorization"), format!("Bearer {JWT}"));
     assert_eq!(got.header("accept"), "application/vnd.github+json");
     assert_eq!(got.header("x-github-api-version"), "2022-11-28");
-    assert_eq!(got.header("user-agent"), "vega-forge-token");
+    assert_eq!(got.header("user-agent"), "maykr-forge-token");
     assert_eq!(got.header("content-type"), "application/json");
     assert_eq!(got.body, BODY);
     // The JWT is in that one header.

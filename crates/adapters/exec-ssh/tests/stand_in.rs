@@ -9,9 +9,9 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
-use vega_core::{ArenaExec, ArenaName, Call, ExecError};
-use vega_exec_ssh::SshExec;
-use vega_testkit::arena_exec_contract::ArenaExecBench;
+use maykr_core::{ArenaExec, ArenaName, Call, ExecError};
+use maykr_exec_ssh::SshExec;
+use maykr_testkit::arena_exec_contract::ArenaExecBench;
 
 /// A throwaway directory with a stand-in in it.
 struct Bench {
@@ -77,7 +77,7 @@ impl ArenaExecBench for Bench {
     }
 }
 
-vega_testkit::arena_exec_contract!(|| Box::new(Bench::new()));
+maykr_testkit::arena_exec_contract!(|| Box::new(Bench::new()));
 
 const NONE: &[&str] = &[];
 
@@ -170,7 +170,7 @@ echo $! > "$dir/group"
 wait $!"#;
 
 fn is_left(group: u32) -> bool {
-    vega_bounded::signal(group, "0")
+    maykr_bounded::signal(group, "0")
 }
 
 /// Waits for a process group to be gone, for as long as a machine under
@@ -179,7 +179,7 @@ fn is_gone(group: u32) -> bool {
     let asked = Instant::now();
     while is_left(group) {
         if asked.elapsed() > Duration::from_secs(60) {
-            vega_bounded::end_group(group);
+            maykr_bounded::end_group(group);
             return false;
         }
         std::thread::sleep(Duration::from_millis(50));
@@ -209,7 +209,7 @@ fn a_command_that_is_given_up_on_is_ended_on_the_other_host_when_the_connection_
     let running = {
         let call = Call::sh(STARTS_CHILDREN, NONE);
         std::thread::spawn(move || {
-            let _job = vega_bounded::Job::begin(Duration::from_secs(2));
+            let _job = maykr_bounded::Job::begin(Duration::from_secs(2));
             exec.run(&triton(), &call)
         })
     };
@@ -228,7 +228,7 @@ fn a_command_that_is_given_up_on_is_ended_on_the_other_host_when_the_connection_
     let group = group_of(&bench);
     std::thread::sleep(Duration::from_secs(2));
     assert!(is_left(group), "what it left behind was ended");
-    vega_bounded::end_group(group);
+    maykr_bounded::end_group(group);
 }
 
 #[test]

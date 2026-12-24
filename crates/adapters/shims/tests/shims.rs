@@ -1,6 +1,6 @@
 //! The shims as a Session finds them: first on its PATH, run under the
 //! names of the tools, against the real `git` in throwaway repositories, a
-//! `bd` of the test and a `vega` of the test that answers for the daemon.
+//! `bd` of the test and a `maykr` of the test that answers for the daemon.
 //! The environment is emptied first: nothing of the host's git
 //! configuration, of its hooks or of its PATH takes part.
 
@@ -11,14 +11,14 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
-use vega_git_lab::{Scratch, clean_env, git_program};
-use vega_shims::{
-    ACTIVATE, ACTIVATE_SCRIPT, MARKER_ENV, MARKER_FILE_ENV, REFUSED, SHIMS_ENV, Session, TOOLS,
-    VEGA_ENV, WORKTREE_ENV, materialise, session_env,
+use maykr_git_lab::{Scratch, clean_env, git_program};
+use maykr_shims::{
+    ACTIVATE, ACTIVATE_SCRIPT, MARKER_ENV, MARKER_FILE_ENV, MAYKR_ENV, REFUSED, SHIMS_ENV, Session,
+    TOOLS, WORKTREE_ENV, materialise, session_env,
 };
 
 /// The shim program of this crate.
-const SHIM: &str = env!("CARGO_BIN_EXE_vega-shim");
+const SHIM: &str = env!("CARGO_BIN_EXE_maykr-shim");
 
 fn script(path: &Path, text: &str) {
     fs::create_dir_all(path.parent().expect("a parent")).expect("mkdir");
@@ -34,15 +34,15 @@ fn err(output: &Output) -> String {
     String::from_utf8_lossy(&output.stderr).into_owned()
 }
 
-/// What the `vega` of the test says for the daemon.
+/// What the `maykr` of the test says for the daemon.
 const MAY: &str = r#"{"type":"work","allowed":true,"why":null}"#;
 const NO_BRIEF: &str = r#"{"type":"work","allowed":false,"why":{"code":"no_session","message":"session s-1 has no brief to work on"}}"#;
-const HELD: &str = r#"{"type":"work","allowed":false,"why":{"code":"held","message":"a hold on vega-1 is in effect"}}"#;
+const HELD: &str = r#"{"type":"work","allowed":false,"why":{"code":"held","message":"a hold on maykr-1 is in effect"}}"#;
 const ENDED: &str = r#"{"error":{"code":"dead_token","message":"the token is dead: its session has ended"},"help":[]}"#;
-const UNREACHABLE: &str = r#"{"error":{"code":"unreachable","message":"the daemon cannot be reached: unix:/nowhere/d.sock: No such file or directory"},"help":["Check VEGA2_DAEMON"]}"#;
+const UNREACHABLE: &str = r#"{"error":{"code":"unreachable","message":"the daemon cannot be reached: unix:/nowhere/d.sock: No such file or directory"},"help":["Check MAYKR_DAEMON"]}"#;
 
 /// A host for the tests: the shims in a directory, a `bd` of the test in
-/// another, a `vega` of the test, and three working trees: the main
+/// another, a `maykr` of the test, and three working trees: the main
 /// checkout of a clone, a worktree of that clone for a seat, and a
 /// repository that has nothing to do with either. The clone has a remote
 /// to push to.
@@ -92,7 +92,14 @@ impl Host {
         let seat = host.worktree.to_str().expect("text").to_owned();
         host.real(
             &host.main,
-            &["worktree", "add", "-q", "-b", "vega/sentinel/vega-1", &seat],
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                "maykr/sentinel/maykr-1",
+                &seat,
+            ],
         );
         let remote = host.remote.to_str().expect("text").to_owned();
         host.real(host.scratch.path(), &["init", "-q", "--bare", &remote]);
@@ -109,31 +116,31 @@ impl Host {
         self.scratch.path().join("bd-ran")
     }
 
-    /// The `vega` of the test, at a path a shell would have to quote.
-    fn vega(&self) -> PathBuf {
-        self.scratch.path().join("it's here/vega")
+    /// The `maykr` of the test, at a path a shell would have to quote.
+    fn maykr(&self) -> PathBuf {
+        self.scratch.path().join("it's here/maykr")
     }
 
-    /// What the `vega` of the test keeps: what it was asked, and by whom.
+    /// What the `maykr` of the test keeps: what it was asked, and by whom.
     fn kept(&self) -> PathBuf {
-        self.scratch.path().join("vega-kept")
+        self.scratch.path().join("maykr-kept")
     }
 
-    /// From now on the `vega` of the test prints `line` and ends with
+    /// From now on the `maykr` of the test prints `line` and ends with
     /// `code`. It keeps what it was called with, and the token it was
     /// called by.
     fn says(&self, line: &str, code: u8) {
         let kept = self.kept();
         fs::create_dir_all(&kept).expect("mkdir");
         let text = format!(
-            "#!/bin/sh\nprintf '%s|%s\\n' \"$*\" \"${{VEGA2_TOKEN_FILE:-}}\" >> '{kept}/asked'\n\
-             echo 'a hint of vega for nobody' >&2\ncat <<'SAID'\n{line}\nSAID\nexit {code}\n",
+            "#!/bin/sh\nprintf '%s|%s\\n' \"$*\" \"${{MAYKR_TOKEN_FILE:-}}\" >> '{kept}/asked'\n\
+             echo 'a hint of maykr for nobody' >&2\ncat <<'SAID'\n{line}\nSAID\nexit {code}\n",
             kept = kept.display()
         );
-        script(&self.vega(), &text);
+        script(&self.maykr(), &text);
     }
 
-    /// What the `vega` of the test was asked since the last look, one
+    /// What the `maykr` of the test was asked since the last look, one
     /// line a call: `<arguments>|<token>`.
     fn asked(&self) -> Vec<String> {
         let file = self.kept().join("asked");
@@ -155,7 +162,7 @@ impl Host {
     }
 
     /// The clean environment with the shims on PATH. In a Session the
-    /// token, the worktree of the seat and its `vega` are in it too.
+    /// token, the worktree of the seat and its `maykr` are in it too.
     fn env(&self, session: bool) -> Vec<(OsString, OsString)> {
         let mut env = clean_env(&self.home());
         env.retain(|(name, _)| name != "PATH");
@@ -163,7 +170,7 @@ impl Host {
         if session {
             env.push((MARKER_FILE_ENV.into(), "a-session-token".into()));
             env.push((WORKTREE_ENV.into(), self.worktree.clone().into()));
-            env.push((VEGA_ENV.into(), self.vega().into()));
+            env.push((MAYKR_ENV.into(), self.maykr().into()));
         }
         env
     }
@@ -259,7 +266,7 @@ fn the_shims_are_links_to_the_shim_program_and_making_them_again_changes_nothing
     assert_eq!(names().len(), 3, "nothing is left beside them");
     // Where the shims go, and what they are, is said in full.
     assert!(materialise(Path::new("shims"), binary).is_err());
-    assert!(materialise(&dir, Path::new("vega-shim")).is_err());
+    assert!(materialise(&dir, Path::new("maykr-shim")).is_err());
 }
 
 #[test]
@@ -286,41 +293,44 @@ fn in_a_session_the_work_store_tool_is_denied_and_nothing_is_run() {
     assert_eq!(denied.status.code(), Some(i32::from(REFUSED)));
     assert_eq!(out(&denied), "");
     let said = err(&denied);
-    // A hint of vega begins as every other does: the house text names it.
-    assert!(said.starts_with("vega: refused: bd: "), "{said}");
+    // A hint of maykr begins as every other does: the house text names it.
+    assert!(said.starts_with("maykr: refused: bd: "), "{said}");
     assert!(said.contains("Nothing was run"), "{said}");
-    assert!(said.contains("\n  vega ready\n"), "{said}");
+    assert!(said.contains("\n  maykr ready\n"), "{said}");
     assert!(!host.mark().exists(), "the real tool ran");
     // The daemon is not asked: the answer is always the same.
     assert_eq!(host.asked(), [""; 0]);
 }
 
 #[test]
-fn the_denial_names_the_vega_command_for_what_was_asked() {
+fn the_denial_names_the_maykr_command_for_what_was_asked() {
     let host = Host::new("bd-hints");
     let cases: [(&[&str], &str); 12] = [
-        (&["show", "vega-7"], "vega show <bead>"),
-        (&["list", "--status", "open"], "vega list"),
+        (&["show", "maykr-7"], "maykr show <bead>"),
+        (&["list", "--status", "open"], "maykr list"),
         (
             &["create", "--title", "x"],
-            "vega create <kind> \"<title>\"",
+            "maykr create <kind> \"<title>\"",
         ),
-        (&["update", "vega-7", "--claim"], "vega update <bead>"),
+        (&["update", "maykr-7", "--claim"], "maykr update <bead>"),
         (
-            &["comment", "vega-7", "x"],
-            "vega comment <bead> \"<text>\"",
+            &["comment", "maykr-7", "x"],
+            "maykr comment <bead> \"<text>\"",
         ),
         (
-            &["label", "add", "vega-7", "x"],
-            "vega label add|remove <bead> <label>",
+            &["label", "add", "maykr-7", "x"],
+            "maykr label add|remove <bead> <label>",
         ),
-        (&["dep", "add", "a", "b"], "vega dep add|remove <bead> <on>"),
-        (&["close", "vega-7", "--reason", "x"], "vega report done"),
-        (&["prime"], "vega brief"),
+        (
+            &["dep", "add", "a", "b"],
+            "maykr dep add|remove <bead> <on>",
+        ),
+        (&["close", "maykr-7", "--reason", "x"], "maykr report done"),
+        (&["prime"], "maykr brief"),
         // A flag before the word, a word nobody knows, and no word at all.
-        (&["--json", "ready"], "vega ready"),
-        (&["dolt", "push"], "vega --help"),
-        (&[], "vega --help"),
+        (&["--json", "ready"], "maykr ready"),
+        (&["dolt", "push"], "maykr --help"),
+        (&[], "maykr --help"),
     ];
     for (args, instead) in cases {
         let denied = host.shim(true, &host.worktree, "bd", args);
@@ -443,8 +453,8 @@ fn the_guard_finds_the_main_checkout_however_the_call_names_it() {
         &["-c", "alias.ci=commit", "-C", main, "ci", "-m", "x"],
         &["-c", "alias.ci=commit -v", "-C", main, "ci", "-m", "x"],
         // Other commands that put commits on the branch that is out.
-        &["-C", main, "merge", "vega/sentinel/vega-1"],
-        &["-C", main, "cherry-pick", "vega/sentinel/vega-1"],
+        &["-C", main, "merge", "maykr/sentinel/maykr-1"],
+        &["-C", main, "cherry-pick", "maykr/sentinel/maykr-1"],
     ];
     for call in calls {
         let refused = host.shim(true, &host.worktree, "git", call);
@@ -488,7 +498,7 @@ fn in_a_session_that_may_work_a_seat_commits_in_its_own_worktree() {
     let made = host.shim(true, &host.worktree, "git", &["commit", "-q", "-m", "Work"]);
 
     assert_eq!(made.status.code(), Some(0), "{}", err(&made));
-    // The original ran untouched: the shim added nothing, and what `vega`
+    // The original ran untouched: the shim added nothing, and what `maykr`
     // says beside its answer reaches nobody.
     assert_eq!((out(&made).as_str(), err(&made).as_str()), ("", ""));
     assert_ne!(host.head(&host.worktree), before);
@@ -524,8 +534,8 @@ fn without_a_claim_a_commit_is_refused_with_the_reason_and_the_command_to_use() 
         assert_eq!(out(&refused), "", "{call:?}");
         assert_eq!(
             err(&refused),
-            "vega: refused: git commit: session s-1 has no brief to work on.\n\
-             Nothing was run. Work starts with the brief: it is the receipt of the summon.\n  vega brief\n",
+            "maykr: refused: git commit: session s-1 has no brief to work on.\n\
+             Nothing was run. Work starts with the brief: it is the receipt of the summon.\n  maykr brief\n",
             "{call:?}"
         );
         assert_eq!(host.head(&host.worktree), before, "{call:?}: a commit");
@@ -545,7 +555,7 @@ fn under_a_hold_nothing_is_published_and_after_it_the_push_is_the_real_one() {
         "push",
         "-q",
         "origin",
-        "HEAD:refs/heads/vega/sentinel/vega-1",
+        "HEAD:refs/heads/maykr/sentinel/maykr-1",
     ];
     host.says(HELD, 1);
 
@@ -556,12 +566,12 @@ fn under_a_hold_nothing_is_published_and_after_it_the_push_is_the_real_one() {
     let said = err(&refused);
     assert!(
         said.starts_with(
-            "vega: refused: git push: a hold on vega-1 is in effect.\nNothing was run. "
+            "maykr: refused: git push: a hold on maykr-1 is in effect.\nNothing was run. "
         ),
         "{said}"
     );
     assert!(
-        said.ends_with("\n  vega steering explain <bead>\n"),
+        said.ends_with("\n  maykr steering explain <bead>\n"),
         "{said}"
     );
     assert_eq!(host.published(), "", "the remote was written to");
@@ -586,13 +596,13 @@ fn under_a_hold_nothing_is_published_and_after_it_the_push_is_the_real_one() {
     let pushed = host.shim(true, &host.worktree, "git", &push);
     assert_eq!(pushed.status.code(), Some(0), "{}", err(&pushed));
     assert_eq!(err(&pushed), "");
-    assert_eq!(host.published(), "refs/heads/vega/sentinel/vega-1");
+    assert_eq!(host.published(), "refs/heads/maykr/sentinel/maykr-1");
     assert_eq!(host.asked(), ["may-work --json|a-session-token"]);
     // A push from the main checkout is the Session's clone too.
     host.says(HELD, 1);
     let refused = host.shim(true, &host.main, "git", &["push", "origin", "main"]);
     assert_eq!(refused.status.code(), Some(i32::from(REFUSED)));
-    assert_eq!(host.published(), "refs/heads/vega/sentinel/vega-1");
+    assert_eq!(host.published(), "refs/heads/maykr/sentinel/maykr-1");
 }
 
 #[test]
@@ -614,7 +624,7 @@ fn when_the_daemon_cannot_be_asked_the_call_goes_through_with_one_line() {
         let said = err(&made);
         assert_eq!(said.lines().count(), 1, "{nth}: {said}");
         assert!(
-            said.starts_with("vega: the daemon was not asked (")
+            said.starts_with("maykr: the daemon was not asked (")
                 && said.ends_with("); git runs unchecked\n"),
             "{nth}: {said}"
         );
@@ -631,29 +641,29 @@ fn when_the_daemon_cannot_be_asked_the_call_goes_through_with_one_line() {
         1,
     );
     assert!(commit(&host, &[], 1).contains("the work store is away"));
-    // What answers is no `vega` a shim can read, or ends without a word.
+    // What answers is no `maykr` a shim can read, or ends without a word.
     host.says("work: allowed", 0);
     commit(&host, &[], 2);
-    script(&host.vega(), "#!/bin/sh\nexit 3\n");
+    script(&host.maykr(), "#!/bin/sh\nexit 3\n");
     commit(&host, &[], 3);
-    // There is no `vega`, the Session names none, or names it by half.
-    fs::remove_file(host.vega()).unwrap();
+    // There is no `maykr`, the Session names none, or names it by half.
+    fs::remove_file(host.maykr()).unwrap();
     assert!(commit(&host, &[], 4).contains("cannot be run"));
-    assert!(commit(&host, &[(VEGA_ENV, "")], 5).contains("VEGA2_VEGA is not set"));
-    assert!(commit(&host, &[(VEGA_ENV, "vega")], 6).contains("not an absolute path"));
+    assert!(commit(&host, &[(MAYKR_ENV, "")], 5).contains("MAYKR_BIN is not set"));
+    assert!(commit(&host, &[(MAYKR_ENV, "maykr")], 6).contains("not an absolute path"));
 }
 
 #[test]
-fn a_vega_that_does_not_answer_is_waited_for_only_so_long() {
+fn a_maykr_that_does_not_answer_is_waited_for_only_so_long() {
+    use maykr_shims::ask::{Answer, ask};
     use std::time::{Duration, Instant};
-    use vega_shims::ask::{Answer, ask};
 
     let host = Host::new("git-slow");
-    script(&host.vega(), "#!/bin/sh\nexec /bin/sleep 20\n");
-    let entered = vega_shims::core::enter("git").expect("no shim is in the way");
+    script(&host.maykr(), "#!/bin/sh\nexec /bin/sleep 20\n");
+    let entered = maykr_shims::core::enter("git").expect("no shim is in the way");
     let asked = Instant::now();
 
-    let answer = ask(&host.vega(), &entered, Duration::from_millis(300));
+    let answer = ask(&host.maykr(), &entered, Duration::from_millis(300));
 
     assert!(asked.elapsed() < Duration::from_secs(10));
     let Answer::Unknown { reason } = answer else {
@@ -662,7 +672,7 @@ fn a_vega_that_does_not_answer_is_waited_for_only_so_long() {
     assert!(reason.contains("no answer within"), "{reason}");
     // And an answer in time is read.
     host.says(HELD, 1);
-    let answer = ask(&host.vega(), &entered, Duration::from_secs(20));
+    let answer = ask(&host.maykr(), &entered, Duration::from_secs(20));
     assert!(matches!(answer, Answer::No { code, .. } if code == "held"));
 }
 
@@ -767,7 +777,7 @@ fn outside_a_session_the_shim_is_not_there() {
         command
             .env_clear()
             .envs(host.env(false))
-            .env(VEGA_ENV, host.vega())
+            .env(MAYKR_ENV, host.maykr())
             .env(name, value);
         let made = command.current_dir(&host.main).output().unwrap();
         assert_eq!(made.status.code(), Some(0), "{name}: {}", err(&made));
@@ -803,10 +813,10 @@ fn the_shims_are_found_first_on_the_path_of_a_session() {
 
 // The environment of a Session.
 
-/// A stand-in for `vega` at a path a shell must quote: it keeps what it
+/// A stand-in for `maykr` at a path a shell must quote: it keeps what it
 /// was called with and what it was sent, and answers as the helper does.
 fn helper(host: &Host, answer: &str) -> PathBuf {
-    let path = host.vega();
+    let path = host.maykr();
     let kept = host.scratch.path().join("helper");
     fs::create_dir_all(&kept).unwrap();
     let text = format!(
@@ -820,7 +830,7 @@ fn helper(host: &Host, answer: &str) -> PathBuf {
 /// Runs `git credential <operation>` in the seat's worktree with the
 /// environment of a Session, and a helper of the host's own configured
 /// that must never be asked.
-fn credential(host: &Host, vega: &Path, operation: &str, input: &str) -> Output {
+fn credential(host: &Host, maykr: &Path, operation: &str, input: &str) -> Output {
     let other = host.tools.join("other-helper");
     let asked = host.scratch.path().join("other-helper-asked");
     script(
@@ -835,7 +845,7 @@ fn credential(host: &Host, vega: &Path, operation: &str, input: &str) -> Output 
         shims: host.shims.clone(),
         path: host.path(),
         worktree: host.worktree.clone(),
-        vega: vega.to_owned(),
+        maykr: maykr.to_owned(),
     };
     let mut command = Command::new("/bin/sh");
     command.args(["-c", "\"$@\"", "sh", "git", "credential", operation]);
@@ -859,15 +869,15 @@ fn credential(host: &Host, vega: &Path, operation: &str, input: &str) -> Output 
     child.wait_with_output().unwrap()
 }
 
-const ASKED: &str = "protocol=https\nhost=forge.example\npath=slayer/vega.git\n\n";
+const ASKED: &str = "protocol=https\nhost=forge.example\npath=slayer/maykr.git\n\n";
 
 #[test]
 fn the_environment_of_a_session_puts_the_shims_first_and_names_the_worktree() {
     let session = Session {
         shims: "/state/shims".into(),
         path: "/usr/local/bin:/usr/bin".into(),
-        worktree: "/state/worktrees/bead/sentinel/vega-1".into(),
-        vega: "/opt/vega/bin/vega".into(),
+        worktree: "/state/worktrees/bead/sentinel/maykr-1".into(),
+        maykr: "/opt/maykr/bin/maykr".into(),
     };
 
     let env = session_env(&session);
@@ -883,12 +893,15 @@ fn the_environment_of_a_session_puts_the_shims_first_and_names_the_worktree() {
     };
     assert_eq!(value("PATH"), "/state/shims:/usr/local/bin:/usr/bin");
     assert_eq!(value(SHIMS_ENV), "/state/shims");
-    assert_eq!(value(WORKTREE_ENV), "/state/worktrees/bead/sentinel/vega-1");
-    assert_eq!(value(VEGA_ENV), "/opt/vega/bin/vega");
+    assert_eq!(
+        value(WORKTREE_ENV),
+        "/state/worktrees/bead/sentinel/maykr-1"
+    );
+    assert_eq!(value(MAYKR_ENV), "/opt/maykr/bin/maykr");
     assert_eq!(value("GIT_TERMINAL_PROMPT"), "0");
     assert_eq!(
         value("GIT_CONFIG_VALUE_1"),
-        "!'/opt/vega/bin/vega' git-credential"
+        "!'/opt/maykr/bin/maykr' git-credential"
     );
     // The token of the Session is the launch's to set, and no secret and
     // no address of a remote is in what is set here.
@@ -902,18 +915,18 @@ fn the_environment_of_a_session_puts_the_shims_first_and_names_the_worktree() {
 }
 
 #[test]
-fn the_git_of_a_session_asks_vega_for_its_credential_and_nobody_else() {
+fn the_git_of_a_session_asks_maykr_for_its_credential_and_nobody_else() {
     let host = Host::new("credential");
-    let vega = helper(&host, "username=x-token\\npassword=from-the-daemon\\n");
+    let maykr = helper(&host, "username=x-token\\npassword=from-the-daemon\\n");
     let config = fs::read(host.main.join(".git/config")).unwrap();
 
-    let filled = credential(&host, &vega, "fill", ASKED);
+    let filled = credential(&host, &maykr, "fill", ASKED);
 
     assert!(filled.status.success(), "{}", err(&filled));
     let said = out(&filled);
     assert!(said.contains("username=x-token\n"), "{said}");
     assert!(said.contains("password=from-the-daemon\n"), "{said}");
-    // The helper was asked as `vega git-credential get`, and git named the
+    // The helper was asked as `maykr git-credential get`, and git named the
     // repository, as the helper needs it.
     let kept = host.scratch.path().join("helper");
     assert_eq!(
@@ -924,7 +937,7 @@ fn the_git_of_a_session_asks_vega_for_its_credential_and_nobody_else() {
     for line in [
         "protocol=https",
         "host=forge.example",
-        "path=slayer/vega.git",
+        "path=slayer/maykr.git",
     ] {
         assert!(
             sent.lines().any(|sent| sent == line),
@@ -936,7 +949,7 @@ fn the_git_of_a_session_asks_vega_for_its_credential_and_nobody_else() {
 
     // After a push that went well git tells its helpers to keep the
     // credential. Nothing keeps it.
-    let approved = credential(&host, &vega, "approve", &said);
+    let approved = credential(&host, &maykr, "approve", &said);
     assert!(approved.status.success(), "{}", err(&approved));
     assert!(!host.scratch.path().join("other-helper-asked").exists());
     assert_eq!(fs::read(host.main.join(".git/config")).unwrap(), config);
@@ -953,9 +966,9 @@ fn the_git_of_a_session_asks_vega_for_its_credential_and_nobody_else() {
 #[test]
 fn a_helper_that_has_nothing_ends_the_asking() {
     let host = Host::new("credential-none");
-    let vega = helper(&host, "quit=true\\n");
+    let maykr = helper(&host, "quit=true\\n");
 
-    let filled = credential(&host, &vega, "fill", ASKED);
+    let filled = credential(&host, &maykr, "fill", ASKED);
 
     // No other helper, no prompt, no credential: git gives up.
     assert!(!filled.status.success());

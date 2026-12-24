@@ -1,5 +1,5 @@
 //! Stores for the tests, each in a directory of its own below the system's
-//! temporary directory, driven by the `bd` binary that `VEGA_TEST_BD` names.
+//! temporary directory, driven by the `bd` binary that `MAYKR_TEST_BD` names.
 //!
 //! No test names a binary through the `PATH`, a store through the
 //! environment or a home other than its own: the `bd` and the stores of the
@@ -12,12 +12,12 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, SystemTime};
 
-use vega_bead_bd::{BdStore, Tool};
-use vega_core::ProjectKey;
+use maykr_bead_bd::{BdStore, Tool};
+use maykr_core::ProjectKey;
 
 /// Names the `bd` binary the tests run, by its absolute path. Set to
 /// `skip`, the tests that need one are not run.
-pub const SWITCH: &str = "VEGA_TEST_BD";
+pub const SWITCH: &str = "MAYKR_TEST_BD";
 
 /// Why the tests against `bd` are not run, if they are not.
 pub fn skipped() -> Option<String> {
@@ -50,11 +50,11 @@ fn root() -> &'static Path {
         };
         for entry in std::fs::read_dir(&temp).into_iter().flatten().flatten() {
             let name = entry.file_name();
-            if name.to_string_lossy().starts_with("vega-bead-bd-") && old(&entry.path()) {
+            if name.to_string_lossy().starts_with("maykr-bead-bd-") && old(&entry.path()) {
                 let _ = std::fs::remove_dir_all(entry.path());
             }
         }
-        let root = temp.join(format!("vega-bead-bd-{}", std::process::id()));
+        let root = temp.join(format!("maykr-bead-bd-{}", std::process::id()));
         std::fs::create_dir_all(&root).expect("a directory for the tests");
         // Without links in it: macOS keeps its temporary directory behind one.
         root.canonicalize().expect("the directory of the tests")
@@ -96,7 +96,7 @@ pub fn tool() -> Tool {
 }
 
 pub fn project() -> ProjectKey {
-    "vega".parse().expect("a project key")
+    "maykr".parse().expect("a project key")
 }
 
 /// A store that was created and never written to. Creating one takes
@@ -216,10 +216,10 @@ pub fn tree(dir: &Path, depth: usize) -> Vec<String> {
 
 // What the tests share to say things briefly.
 
-use vega_core::{Actor, BeadId, BeadKind, BeadStore, Change, ChangeKind, ChangeSeq, NewBead};
-use vega_core::{SeatAddress, Timestamp};
+use maykr_core::{Actor, BeadId, BeadKind, BeadStore, Change, ChangeKind, ChangeSeq, NewBead};
+use maykr_core::{SeatAddress, Timestamp};
 
-pub const SENTINEL: &str = "sentinel@vega/vega-12";
+pub const SENTINEL: &str = "sentinel@maykr/maykr-12";
 
 /// A time some seconds after a fixed start.
 pub const fn t(seconds: u64) -> Timestamp {
@@ -260,9 +260,9 @@ pub fn cursor(store: &dyn BeadStore) -> ChangeSeq {
 }
 
 /// What an error says when the store is "not available".
-pub fn reason<T: std::fmt::Debug>(result: Result<T, vega_core::BeadError>) -> String {
+pub fn reason<T: std::fmt::Debug>(result: Result<T, maykr_core::BeadError>) -> String {
     match result {
-        Err(vega_core::BeadError::Unavailable { reason }) => reason,
+        Err(maykr_core::BeadError::Unavailable { reason }) => reason,
         other => panic!("expected \"not available\", got {other:?}"),
     }
 }

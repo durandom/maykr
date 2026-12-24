@@ -1,17 +1,17 @@
 //! Clones on a lab for the tests, and the benches of the Forge and the
 //! Worktrees contract on them. Everything is in a temporary directory, the
 //! remote is a bare repository beside the clone, and no `git` sees
-//! anything of the host (see `vega_git_lab`).
+//! anything of the host (see `maykr_git_lab`).
 
 #![allow(dead_code)]
 
 use std::path::PathBuf;
 
-use vega_core::{BeadId, CommitId, Forge, SeatAddress, Worktrees};
-use vega_forge_git::{Config, DEFAULT_NAMESPACE, Git, GitForge, Identity};
-use vega_git_lab::{Lab, MAIN};
-use vega_testkit::forge_contract::ForgeBench;
-use vega_testkit::worktrees_contract::WorktreesBench;
+use maykr_core::{BeadId, CommitId, Forge, SeatAddress, Worktrees};
+use maykr_forge_git::{Config, DEFAULT_NAMESPACE, Git, GitForge, Identity};
+use maykr_git_lab::{Lab, MAIN};
+use maykr_testkit::forge_contract::ForgeBench;
+use maykr_testkit::worktrees_contract::WorktreesBench;
 
 /// The `git` of an adapter on a lab.
 pub fn git(lab: &Lab) -> Git {
@@ -83,11 +83,11 @@ impl ForgeLab {
         let lab = Lab::new("forge");
         // A head that changes the line the main line changes after it.
         let start = lab.tip();
-        let conflicting = lab.branch("vega/sentinel/vega-14", &start, "a.txt", "mine\n");
+        let conflicting = lab.branch("maykr/sentinel/maykr-14", &start, "a.txt", "mine\n");
         let base = lab.land("a.txt", "two\n");
-        let landing = lab.branch("vega/sentinel/vega-12", &base, "l.txt", "l\n");
-        let other = lab.branch("vega/sentinel/vega-13", &base, "o.txt", "o\n");
-        let refused = lab.branch("vega/sentinel/vega-15", &base, "r.txt", "r\n");
+        let landing = lab.branch("maykr/sentinel/maykr-12", &base, "l.txt", "l\n");
+        let other = lab.branch("maykr/sentinel/maykr-13", &base, "o.txt", "o\n");
+        let refused = lab.branch("maykr/sentinel/maykr-15", &base, "r.txt", "r\n");
         lab.refuse(&refused);
         let forge = forge(&lab);
         Self {
@@ -107,19 +107,19 @@ impl ForgeBench for ForgeLab {
     }
 
     fn landing(&self) -> (BeadId, CommitId) {
-        (bead("vega-12"), self.landing.clone())
+        (bead("maykr-12"), self.landing.clone())
     }
 
     fn other_landing(&self) -> (BeadId, CommitId) {
-        (bead("vega-13"), self.other.clone())
+        (bead("maykr-13"), self.other.clone())
     }
 
     fn conflicting(&self) -> (BeadId, CommitId) {
-        (bead("vega-14"), self.conflicting.clone())
+        (bead("maykr-14"), self.conflicting.clone())
     }
 
     fn refused(&self) -> (BeadId, CommitId) {
-        (bead("vega-15"), self.refused.clone())
+        (bead("maykr-15"), self.refused.clone())
     }
 
     fn advance(&mut self) -> CommitId {
@@ -172,11 +172,11 @@ impl WorktreesBench for WorktreesLab {
     }
 
     fn seat(&self) -> SeatAddress {
-        seat("sentinel@vega/vega-12")
+        seat("sentinel@maykr/maykr-12")
     }
 
     fn other_seat(&self) -> SeatAddress {
-        seat("sentinel@vega/vega-13")
+        seat("sentinel@maykr/maykr-13")
     }
 
     fn main_checkout(&self) -> Option<PathBuf> {

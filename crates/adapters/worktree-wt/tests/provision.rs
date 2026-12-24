@@ -4,7 +4,7 @@
 //!
 //! The stand-ins are scripts in a throwaway directory. The last two tests
 //! ask the `wt` of this machine for its version and its help, in a
-//! throwaway home and in no repository; `VEGA_TEST_WT=skip` leaves them out.
+//! throwaway home and in no repository; `MAYKR_TEST_WT=skip` leaves them out.
 
 mod support;
 
@@ -13,11 +13,11 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use vega_core::{ArenaName, Installed, Tool, ToolError, ToolName, ToolVersion, Wanted};
-use vega_daemon::tools::{LocalExec, Site};
-use vega_engine::{ManagedTool, Running, Sessions, Tools, Upgrade};
-use vega_git_lab::Scratch;
-use vega_worktree_wt::{TOOL_NAME, USED, WtRelease, WtTool};
+use maykr_core::{ArenaName, Installed, Tool, ToolError, ToolName, ToolVersion, Wanted};
+use maykr_daemon::tools::{LocalExec, Site};
+use maykr_engine::{ManagedTool, Running, Sessions, Tools, Upgrade};
+use maykr_git_lab::Scratch;
+use maykr_worktree_wt::{TOOL_NAME, USED, WtRelease, WtTool};
 
 fn version(text: &str) -> ToolVersion {
     text.parse().expect("a tool version")
@@ -62,7 +62,7 @@ impl Host {
     fn new(what: &str) -> Self {
         let scratch = Scratch::new(what);
         let exec = LocalExec::new(arena(), scratch.path().join("home"));
-        let root = text(&scratch.path().join("home/.local/share/vega2/tools/wt"));
+        let root = text(&scratch.path().join("home/.local/share/maykr/tools/wt"));
         let site = Site::new(Rc::new(exec), arena(), &root).expect("a site");
         Self { scratch, site }
     }

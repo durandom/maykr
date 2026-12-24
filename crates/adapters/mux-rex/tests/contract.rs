@@ -2,19 +2,19 @@
 //! that are private to this test process (see `support`), and fills what
 //! rex lacks.
 //!
-//! `VEGA_TEST_REX=skip` leaves these tests out, for a machine without rex.
+//! `MAYKR_TEST_REX=skip` leaves these tests out, for a machine without rex.
 
 mod support;
 
 use std::sync::OnceLock;
 use std::time::Duration;
 
+use maykr_core::SummonId;
+use maykr_core::{ArenaName, BeadId, Ending, LaunchSpec, Mux, MuxError, SessionState, Started};
+use maykr_core::{Attached, Changed, Dialog, InputBox, ProgramStatus, Sent, Source};
+use maykr_mux_rex::RexMux;
+use maykr_testkit::mux_contract::{MuxBench, Shown};
 use support::{Bench, PrivateServer, arena, skipped, wait_until};
-use vega_core::SummonId;
-use vega_core::{ArenaName, BeadId, Ending, LaunchSpec, Mux, MuxError, SessionState, Started};
-use vega_core::{Attached, Changed, Dialog, InputBox, ProgramStatus, Sent, Source};
-use vega_mux_rex::RexMux;
-use vega_testkit::mux_contract::{MuxBench, Shown};
 
 /// The two servers all tests of this process share. Each test has a
 /// namespace of its own on them. They take any number of sessions.
@@ -43,14 +43,16 @@ fn harness_bench() -> Bench {
     Bench::stand_in(ganymede, triton, ganymede.no_server())
 }
 
-vega_testkit::mux_contract!(|| Box::new(harness_bench()), unless skipped);
+maykr_testkit::mux_contract!(|| Box::new(harness_bench()), unless skipped);
 
 fn id() -> SummonId {
-    "42:r4-assign:sentinel@vega/vega-12".parse().expect("an id")
+    "42:r4-assign:sentinel@maykr/maykr-12"
+        .parse()
+        .expect("an id")
 }
 
 fn spec(id: &SummonId) -> LaunchSpec {
-    let bead: BeadId = "vega-12".parse().expect("a bead id");
+    let bead: BeadId = "maykr-12".parse().expect("a bead id");
     LaunchSpec::for_summon(id, &bead)
 }
 
@@ -150,7 +152,7 @@ fn a_session_that_a_restart_of_the_server_took_has_ended_though_a_shell_runs_in_
     let server = PrivateServer::start_again_in(&dir);
     let mut bench = Bench::new(&["cat"], &server, &server, server.no_server());
     let ganymede = arena("ganymede");
-    let ids: Vec<SummonId> = ["1:r:uac@vega", "2:r:uac@vega", "3:r:uac@vega"]
+    let ids: Vec<SummonId> = ["1:r:uac@maykr", "2:r:uac@maykr", "3:r:uac@maykr"]
         .iter()
         .map(|id| id.parse().unwrap())
         .collect();
@@ -226,13 +228,13 @@ return assert(rex.call("session.create", {
 "#;
 
 #[test]
-fn a_program_that_asks_to_be_brought_back_after_a_restart_is_not_in_a_session_of_vegas() {
+fn a_program_that_asks_to_be_brought_back_after_a_restart_is_not_in_a_session_of_maykrs() {
     if skipped().is_some() {
         return;
     }
     // rex brings a program back by itself when the program asked for it
     // and a rule trusts its command. The daemon starts its sessions
-    // itself and counts every start: the program of a session of vega's
+    // itself and counts every start: the program of a session of maykr's
     // is not handed the token it needs to ask.
     let dir = support::KeptDir::new("resume");
     let (asks, log) = (dir.path().join("asks.sh"), dir.path().join("starts.log"));
@@ -243,7 +245,7 @@ fn a_program_that_asks_to_be_brought_back_after_a_restart_is_not_in_a_session_of
     std::fs::set_permissions(&asks, executable).unwrap();
     let asks = asks.to_str().unwrap();
     let trusted = format!(
-        r#"rex.set("resume.trust.standin", {{ command = {{ "{asks}", {{ "own", "vegas" }} }} }})"#
+        r#"rex.set("resume.trust.standin", {{ command = {{ "{asks}", {{ "own", "maykrs" }} }} }})"#
     );
     let starts = |tag: &str| {
         let log = std::fs::read_to_string(&log).unwrap_or_default();
@@ -252,23 +254,23 @@ fn a_program_that_asks_to_be_brought_back_after_a_restart_is_not_in_a_session_of
     };
 
     let server = PrivateServer::start_again_with(&dir, &trusted);
-    let mut bench = Bench::new(&[asks, "vegas"], &server, &server, server.no_server());
+    let mut bench = Bench::new(&[asks, "maykrs"], &server, &server, server.no_server());
     let ganymede = arena("ganymede");
-    let id: SummonId = "1:r:uac@vega".parse().unwrap();
+    let id: SummonId = "1:r:uac@maykr".parse().unwrap();
     assert_eq!(
         bench.mux.start(&ganymede, &id, &spec(&id)),
         Ok(Started::New)
     );
-    // The same program in a session that is not vega's, to show that this
+    // The same program in a session that is not maykr's, to show that this
     // server does bring it back.
     let own = serde_json::json!({ "label": "elsewhere", "command": [asks, "own"] });
     server.script(A_SESSION_OF_SOMEONE_ELSE, &own);
     wait_until("both programs have started", || {
-        starts("own").len() == 1 && starts("vegas").len() == 1
+        starts("own").len() == 1 && starts("maykrs").len() == 1
     });
     // The one was handed a token and asked; the other was handed none.
     assert_eq!(starts("own"), ["own token=yes"]);
-    assert_eq!(starts("vegas"), ["vegas token="]);
+    assert_eq!(starts("maykrs"), ["maykrs token="]);
     assert_eq!(bench.mux.state(&ganymede, &id), SessionState::Running);
     // The server has taken the request of the one that asked.
     wait_until("the server knows who wants to come back", || {
@@ -285,7 +287,7 @@ fn a_program_that_asks_to_be_brought_back_after_a_restart_is_not_in_a_session_of
     // Both terminals were restored at once: had the other come back, it
     // would be there by now.
     std::thread::sleep(Duration::from_millis(1500));
-    assert_eq!(starts("vegas"), ["vegas token="]);
+    assert_eq!(starts("maykrs"), ["maykrs token="]);
     assert_eq!(starts("own").len(), 2);
     // The session ended with the old server, as every session does, and
     // the daemon is the one to start it again.
@@ -295,7 +297,7 @@ fn a_program_that_asks_to_be_brought_back_after_a_restart_is_not_in_a_session_of
         bench.mux.start(&ganymede, &id, &spec(&id)),
         Ok(Started::New)
     );
-    wait_until("the daemon's start has run", || starts("vegas").len() == 2);
+    wait_until("the daemon's start has run", || starts("maykrs").len() == 2);
     assert_eq!(server.labels().len(), 2, "{:?}", server.labels());
 }
 
@@ -342,7 +344,7 @@ fn a_terminal_someone_opened_in_the_session_is_not_the_session() {
     }
     let mut bench = bench(&["cat"]);
     let (ganymede, id) = started(&mut bench);
-    let other: SummonId = "43:r4-assign:sentinel@vega/vega-13".parse().unwrap();
+    let other: SummonId = "43:r4-assign:sentinel@maykr/maykr-13".parse().unwrap();
     bench.mux.start(&ganymede, &other, &spec(&other)).unwrap();
     let server = &servers().0;
     for id in [&id, &other] {
@@ -371,20 +373,24 @@ fn a_session_is_handed_its_launch_spec_and_shows_its_seat() {
     if skipped().is_some() {
         return;
     }
-    let show =
-        r#"echo "$VEGA2_ROLE|$VEGA2_SEAT|$VEGA2_BEAD|$VEGA2_BRIEF|${VEGA_SEAT:-none}"; exec cat"#;
+    let show = r#"echo "$MAYKR_ROLE|$MAYKR_SEAT|$MAYKR_BEAD"; echo "$MAYKR_BRIEF|${VEGA_SEAT:-none}"; exec cat"#;
     let mut bench = bench(&["sh", "-c", show]);
     let (_, id) = started(&mut bench);
     let server = &servers().0;
     let prefix = bench.prefix(&id);
 
-    // Under the names of vega 2.0, and under none of vega 1.0.
-    let handed = "sentinel|sentinel@vega/vega-12|vega-12|42:r4-assign:sentinel@vega/vega-12|none";
+    // Under the names of maykr, and under none of vega 1.0.
+    // In two lines: one line of all five is wider than the screen.
+    let handed = [
+        "sentinel|sentinel@maykr/maykr-12|maykr-12",
+        "42:r4-assign:sentinel@maykr/maykr-12|none",
+    ];
     wait_until("the program to show what it was handed", || {
-        server.screen(&prefix).contains(handed)
+        let screen = server.screen(&prefix);
+        handed.iter().all(|line| screen.contains(line))
     });
     // The label is the whole record: namespace, id and bead.
-    let label = format!("{prefix}vega-12");
+    let label = format!("{prefix}maykr-12");
     assert!(server.labels().contains(&label), "{:?}", server.labels());
 }
 
@@ -392,15 +398,15 @@ fn a_session_is_handed_its_launch_spec_and_shows_its_seat() {
 /// variable of the run, the daemon's address, the token and its own
 /// arguments, each on a line of its own.
 fn shown(id: &SummonId, dir: &std::path::Path) -> LaunchSpec {
-    let show = r#"printf '%s\n' "at=$(pwd -P)" "note=$NOTE" "daemon=$VEGA2_DAEMON" "token=$VEGA2_TOKEN" "seat=$VEGA2_SEAT" "0=$0" "1=$1" shown; exec cat"#;
+    let show = r#"printf '%s\n' "at=$(pwd -P)" "note=$NOTE" "daemon=$MAYKR_DAEMON" "token=$MAYKR_TOKEN" "seat=$MAYKR_SEAT" "0=$0" "1=$1" shown; exec cat"#;
     let mut spec = spec(id);
-    spec.run = vega_core::Run {
+    spec.run = maykr_core::Run {
         command: ["sh", "-c", show, "first word", "a 'b' \"c\" $d"]
             .map(str::to_owned)
             .to_vec(),
         dir: Some(dir.to_owned()),
         env: std::collections::BTreeMap::from([("NOTE".to_owned(), "a b; $c".to_owned())]),
-        token: Some(vega_core::Secret::new(TOKEN)),
+        token: Some(maykr_core::Secret::new(TOKEN)),
         daemon: Some("tcp:ganymede:7411".to_owned()),
     };
     spec
@@ -436,7 +442,7 @@ fn the_program_of_the_launch_spec_runs_in_its_directory_with_token_and_daemon_in
         "note=a b; $c",
         "daemon=tcp:ganymede:7411",
         &format!("token={TOKEN}"),
-        "seat=sentinel@vega/vega-12",
+        "seat=sentinel@maykr/maykr-12",
         "0=first word",
         "1=a 'b' \"c\" $d",
     ] {
@@ -461,7 +467,7 @@ fn a_directory_that_is_not_there_fails_the_start_and_leaves_no_session() {
     }
     let mut bench = bench(&["cat"]);
     let (ganymede, id) = (arena("ganymede"), id());
-    let spec = shown(&id, std::path::Path::new("/no/such/directory/for/vega"));
+    let spec = shown(&id, std::path::Path::new("/no/such/directory/for/maykr"));
 
     assert_eq!(bench.mux.start(&ganymede, &id, &spec), Ok(Started::New));
 
@@ -679,7 +685,7 @@ fn a_session_that_a_restart_of_the_server_took_shows_nothing_and_is_forgotten() 
     // session's, and nothing is typed into it.
     let view = bench.mux.view(&ganymede, &id);
     let gone = SessionState::Ended(Ending::Exited { code: None });
-    assert_eq!(view, vega_core::SessionView::unknown(gone));
+    assert_eq!(view, maykr_core::SessionView::unknown(gone));
     assert_eq!(
         bench.mux.screen(&ganymede, &id),
         Err(MuxError::NotRunning { id: id.clone() })
@@ -700,7 +706,7 @@ fn forgetting_an_ended_session_makes_room_on_a_server_that_is_full() {
     let small = PrivateServer::start("two sessions", &["--max-sessions", "2"]);
     let mut bench = Bench::new(&["cat"], &small, &small, small.no_server());
     let ganymede = arena("ganymede");
-    let ids: Vec<SummonId> = ["1:r:uac@vega", "2:r:uac@vega", "3:r:uac@vega"]
+    let ids: Vec<SummonId> = ["1:r:uac@maykr", "2:r:uac@maykr", "3:r:uac@maykr"]
         .iter()
         .map(|id| id.parse().unwrap())
         .collect();
@@ -761,7 +767,7 @@ fn a_following_ends_when_its_server_goes_away() {
     assert!(matches!(again, Err(MuxError::Unreachable { .. })));
 }
 
-// What is not vega's.
+// What is not maykr's.
 
 #[test]
 fn a_mux_sees_and_stops_only_the_sessions_of_its_namespace() {
@@ -824,7 +830,7 @@ fn a_server_that_refuses_a_session_fails_the_start_and_can_still_be_reached() {
         .with_patience(Duration::from_secs(5))
         .with_arena(arena("ganymede"), small.server());
     let (ganymede, first) = (arena("ganymede"), id());
-    let second: SummonId = "43:r4-assign:sentinel@vega/vega-13".parse().unwrap();
+    let second: SummonId = "43:r4-assign:sentinel@maykr/maykr-13".parse().unwrap();
     assert_eq!(
         mux.start(&ganymede, &first, &spec(&first)),
         Ok(Started::New)

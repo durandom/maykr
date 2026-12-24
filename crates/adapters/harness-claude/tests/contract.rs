@@ -4,20 +4,20 @@
 
 mod support;
 
+use maykr_core::Harness;
+use maykr_core::harness::{Ask, Conversation, ConversationId, May, Plan};
+use maykr_core::harness_config::{Profile, Setting, Value};
+use maykr_harness_claude::{ClaudeHarness, FIRST_MESSAGE_LIMIT, SETTINGS};
+use maykr_testkit::harness_contract::{OPENING, PROMPT, ask};
 use serde_json::json;
 use support::{Bench, harness, key, settings_of, text};
-use vega_core::Harness;
-use vega_core::harness::{Ask, Conversation, ConversationId, May, Plan};
-use vega_core::harness_config::{Profile, Setting, Value};
-use vega_harness_claude::{ClaudeHarness, FIRST_MESSAGE_LIMIT, SETTINGS};
-use vega_testkit::harness_contract::{OPENING, PROMPT, ask};
 
-vega_testkit::harness_contract!(|| Box::new(Bench::new()));
+maykr_testkit::harness_contract!(|| Box::new(Bench::new()));
 
 mod configuration {
     use super::Bench;
 
-    vega_testkit::harness_config_contract!(|| Box::new(Bench::new()));
+    maykr_testkit::harness_config_contract!(|| Box::new(Bench::new()));
 }
 
 /// The plan for the contract's Sentinel, after `change` to the question.
@@ -103,7 +103,7 @@ fn the_path_of_a_session_is_the_one_it_is_given_and_nothing_else() {
     let (_, plan) = planned(&harness(), |_| {});
 
     // The shims come first, so they are what a session finds.
-    assert_eq!(plan.env["PATH"], "/opt/vega2/shims:/usr/bin");
+    assert_eq!(plan.env["PATH"], "/opt/maykr/shims:/usr/bin");
     let names: Vec<&str> = plan.env.keys().map(String::as_str).collect();
     assert_eq!(names, ["CLAUDE_CODE_DISABLE_TERMINAL_TITLE", "PATH"]);
 
@@ -135,8 +135,8 @@ fn what_the_role_may_do_is_allowed_and_everything_else_is_denied_without_a_quest
     assert_eq!(permissions["denyInsteadOfPrompting"], json!(true));
     // The CLI is every role's.
     let allow = json!([
-        "Bash(vega)",
-        "Bash(vega *)",
+        "Bash(maykr)",
+        "Bash(maykr *)",
         "Read",
         "Glob",
         "Grep",
@@ -228,9 +228,9 @@ fn a_profile_that_declares_what_the_role_file_decides_is_refused() {
 
 #[test]
 fn a_plugin_is_a_directory_loaded_for_the_session_and_a_bare_skill_is_refused() {
-    let mut profile = Profile::parse("plugins = [\"/opt/vega2/plugins/beads\"]\n").unwrap();
+    let mut profile = Profile::parse("plugins = [\"/opt/maykr/plugins/beads\"]\n").unwrap();
     let (_, plan) = planned(&harness(), |ask| ask.profile = profile.clone());
-    assert!(has(&plan, &["--plugin-dir", "/opt/vega2/plugins/beads"]));
+    assert!(has(&plan, &["--plugin-dir", "/opt/maykr/plugins/beads"]));
 
     profile = Profile::parse("plugins = [\"plugins/beads\"]\n").unwrap();
     let said = refused(|ask| ask.profile = profile.clone());

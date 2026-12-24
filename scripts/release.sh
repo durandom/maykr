@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds what a Session on another Arena needs of vega itself, for the kind
+# Builds what a Session on another Arena needs of maykr itself, for the kind
 # of host this runs on, and packs it: the CLI and the program of the shims.
 # Prints the table for `tools.toml` on the daemon's host: `from` is the
 # directory there that the archives are copied to. Installs nothing.
@@ -30,12 +30,12 @@ case "$(uname -m)" in
 esac
 
 CARGO_TARGET_DIR="$root/target"
-VEGA2_VERSION="0.0.0+$(git rev-parse --short=12 HEAD)"
-export CARGO_TARGET_DIR VEGA2_VERSION
-cargo build --release --locked --bin vega --bin vega-shim
+MAYKR_VERSION="0.0.0+$(git rev-parse --short=12 HEAD)"
+export CARGO_TARGET_DIR MAYKR_VERSION
+cargo build --release --locked --bin maykr --bin maykr-shim
 
-file="vega-$VEGA2_VERSION-$system.tar.gz"
-tar -czf "$out/$file" -C "$CARGO_TARGET_DIR/release" vega vega-shim
+file="maykr-$MAYKR_VERSION-$system.tar.gz"
+tar -czf "$out/$file" -C "$CARGO_TARGET_DIR/release" maykr maykr-shim
 if command -v sha256sum >/dev/null 2>&1; then
     sum=$(sha256sum "$out/$file")
 else
@@ -44,9 +44,9 @@ fi
 
 cat <<EOF
 # $out/$file
-[release.vega]
-version = "$VEGA2_VERSION"
+[release.maykr]
+version = "$MAYKR_VERSION"
 from = "$out"
-[release.vega.files]
+[release.maykr.files]
 EOF
 printf '%s = { file = "%s", sha256 = "%s" }\n' "$system" "$file" "${sum%% *}"

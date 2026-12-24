@@ -12,11 +12,11 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use serde::{Deserialize, Serialize};
-use vega_core::{
+use maykr_core::{
     Bead, BeadId, BeadKind, BeadState, Change, ChangeKind, ChangeSeq, ClaimNumber, Comment, Owner,
     SeatAddress, Timestamp, field,
 };
+use serde::{Deserialize, Serialize};
 
 use crate::envelope::Envelope;
 
@@ -27,7 +27,7 @@ pub(crate) const PER_RECORD: u64 = 1000;
 
 /// The key of the metadata of an issue under which the adapter keeps what
 /// `bd` has no field for.
-pub(crate) const KEPT: &str = "vega";
+pub(crate) const KEPT: &str = "maykr";
 
 /// The key of the metadata of an issue under which the metadata of the bead
 /// lies, so no entry of a bead can meet one of the adapter's.
@@ -392,7 +392,7 @@ impl Projection {
             return Err(format!("{about}, names no actor"));
         };
         let envelope = Envelope::parse(by)
-            .ok_or_else(|| format!("{about}, was not written by vega: its actor is {by:?}"))?;
+            .ok_or_else(|| format!("{about}, was not written by maykr: its actor is {by:?}"))?;
         let id: BeadId = issue_id
             .parse()
             .map_err(|_| format!("{about}: that is no bead id"))?;
@@ -502,7 +502,7 @@ impl Projection {
 
 #[cfg(test)]
 mod tests {
-    use vega_core::Actor;
+    use maykr_core::Actor;
 
     use super::*;
 
@@ -560,34 +560,34 @@ mod tests {
     #[test]
     fn a_created_bead_is_one_change_and_lies_below_the_parent_the_next_record_names() {
         let child = issue(
-            "vega-g9i.1",
+            "maykr-g9i.1",
             "bug",
             "Child",
             r#""description":"Desc","acceptance_criteria":"Acc""#,
         );
         let below = format!(
-            r#"{child},"dep":{{"kind":"parent-child","target":"vega-g9i","metadata":"{{}}"}}"#
+            r#"{child},"dep":{{"kind":"parent-child","target":"maykr-g9i","metadata":"{{}}"}}"#
         );
         let read = read(&[
             record(
                 1,
                 "create",
-                "vega-g9i",
+                "maykr-g9i",
                 "at=1000 by=slayer",
-                &issue("vega-g9i", "epic", "Epic one", ""),
+                &issue("maykr-g9i", "epic", "Epic one", ""),
             ),
-            record(2, "create", "vega-g9i.1", "at=2000 by=uac@vega", &child),
-            record(3, "dep_add", "vega-g9i.1", "at=2000 by=uac@vega", &below),
+            record(2, "create", "maykr-g9i.1", "at=2000 by=uac@maykr", &child),
+            record(3, "dep_add", "maykr-g9i.1", "at=2000 by=uac@maykr", &below),
         ]);
 
         let changes = read.changes_since(ChangeSeq(0));
         assert_eq!(changes.len(), 2, "{changes:?}");
         assert_eq!(changes[1].seq, ChangeSeq(2000));
-        assert_eq!(changes[1].bead, id("vega-g9i.1"));
+        assert_eq!(changes[1].bead, id("maykr-g9i.1"));
         assert_eq!(
             changes[1].actor,
             Actor::Seat {
-                seat: seat("uac@vega"),
+                seat: seat("uac@maykr"),
                 session: None
             }
         );
@@ -599,28 +599,28 @@ mod tests {
             }
         );
 
-        let bead = &read.get(&id("vega-g9i.1")).unwrap().bead;
+        let bead = &read.get(&id("maykr-g9i.1")).unwrap().bead;
         assert_eq!(bead.title, "Child");
         assert_eq!(bead.description, "Desc");
         assert_eq!(bead.acceptance, "Acc");
-        assert_eq!(bead.parent, Some(id("vega-g9i")));
+        assert_eq!(bead.parent, Some(id("maykr-g9i")));
         assert!(bead.dependencies.is_empty());
         let order: Vec<&BeadId> = read.beads().map(|bead| &bead.id).collect();
-        assert_eq!(order, [&id("vega-g9i"), &id("vega-g9i.1")]);
+        assert_eq!(order, [&id("maykr-g9i"), &id("maykr-g9i.1")]);
         assert_eq!(read.head(), 3);
     }
 
     #[test]
     fn an_update_is_the_changes_between_the_issue_before_and_after() {
         let after = issue(
-            "vega-1",
+            "maykr-1",
             "task",
             "New",
-            r#""description":"Text","assignee":"sentinel@vega/vega-1","metadata":{"data":{"head":"abc","branch":"b"}},"labels":["risky","docs"]"#,
+            r#""description":"Text","assignee":"sentinel@maykr/maykr-1","metadata":{"data":{"head":"abc","branch":"b"}},"labels":["risky","docs"]"#,
         );
         let read = read(&[
-            created(1, "vega-1", "Old"),
-            record(2, "update", "vega-1", "at=2000 by=vegad", &after),
+            created(1, "maykr-1", "Old"),
+            record(2, "update", "maykr-1", "at=2000 by=maykrd", &after),
         ]);
 
         let field_set = |field: &str, before: Option<&str>, after: &str| ChangeKind::FieldSet {
@@ -643,7 +643,7 @@ mod tests {
                 (
                     2006,
                     ChangeKind::Assigned {
-                        seat: seat("sentinel@vega/vega-1")
+                        seat: seat("sentinel@maykr/maykr-1")
                     }
                 ),
             ]
@@ -654,7 +654,7 @@ mod tests {
     fn a_claim_a_renewal_a_release_and_a_close_are_read_from_what_the_issue_keeps() {
         let kept = |status: &str, kept: &str| {
             let issue = issue(
-                "vega-1",
+                "maykr-1",
                 "task",
                 "Task",
                 &format!(r#""metadata":{{{kept}}}"#),
@@ -663,57 +663,57 @@ mod tests {
         };
         let owner = |claim: u64, until: u64| {
             format!(
-                r#""vega":{{"claims":{claim},"owner":{{"claim":{claim},"lease_until":"{until}","seat":"sentinel@vega/vega-1"}}}}"#
+                r#""maykr":{{"claims":{claim},"owner":{{"claim":{claim},"lease_until":"{until}","seat":"sentinel@maykr/maykr-1"}}}}"#
             )
         };
-        let by = "at=5000 by=sentinel@vega/vega-1 session=s-7";
+        let by = "at=5000 by=sentinel@maykr/maykr-1 session=s-7";
         let read = read(&[
-            created(1, "vega-1", "Task"),
+            created(1, "maykr-1", "Task"),
             record(
                 2,
                 "update",
-                "vega-1",
+                "maykr-1",
                 by,
                 &kept("in_progress", &owner(1, 600)),
             ),
             record(
                 3,
                 "update",
-                "vega-1",
+                "maykr-1",
                 by,
                 &kept("in_progress", &owner(1, 900)),
             ),
             record(
                 4,
                 "update",
-                "vega-1",
+                "maykr-1",
                 by,
-                &kept("open", r#""vega":{"claims":1}"#),
+                &kept("open", r#""maykr":{"claims":1}"#),
             ),
             record(
                 5,
                 "update",
-                "vega-1",
+                "maykr-1",
                 by,
                 &kept("in_progress", &owner(2, 900)),
             ),
             record(
                 6,
                 "update",
-                "vega-1",
+                "maykr-1",
                 by,
-                &kept("closed", r#""vega":{"claims":2}"#),
+                &kept("closed", r#""maykr":{"claims":2}"#),
             ),
             record(
                 7,
                 "update",
-                "vega-1",
+                "maykr-1",
                 by,
-                &kept("open", r#""vega":{"claims":2}"#),
+                &kept("open", r#""maykr":{"claims":2}"#),
             ),
         ]);
 
-        let sentinel = seat("sentinel@vega/vega-1");
+        let sentinel = seat("sentinel@maykr/maykr-1");
         let claimed = |claim: u64| ChangeKind::Claimed {
             owner: sentinel.clone(),
             claim: ClaimNumber(claim),
@@ -737,7 +737,7 @@ mod tests {
                 (7000, ChangeKind::Reopened),
             ]
         );
-        let held = read.get(&id("vega-1")).unwrap();
+        let held = read.get(&id("maykr-1")).unwrap();
         assert_eq!(held.bead.state, BeadState::Open);
         assert_eq!(held.bead.owner, None);
         assert_eq!(held.kept.claims, 2);
@@ -756,13 +756,13 @@ mod tests {
     /// the write.
     #[test]
     fn a_record_without_an_actor_is_passed_over_and_takes_no_change_away() {
-        let closed = issue("vega-1", "task", "Task", "")
+        let closed = issue("maykr-1", "task", "Task", "")
             .replace(r#""status":"open""#, r#""status":"closed""#);
         let read = read(&[
-            created(1, "vega-1", "Task"),
-            record(2, "update", "vega-1", "", &closed),
-            record(3, "update", "vega-1", "at=3000 by=vegad", &closed),
-            record(4, "update", "vega-1", "", &closed),
+            created(1, "maykr-1", "Task"),
+            record(2, "update", "maykr-1", "", &closed),
+            record(3, "update", "maykr-1", "at=3000 by=maykrd", &closed),
+            record(4, "update", "maykr-1", "", &closed),
         ]);
 
         let changes = read.changes_since(ChangeSeq(1000));
@@ -775,42 +775,42 @@ mod tests {
 
     #[test]
     fn a_dependency_and_a_comment_are_read_from_what_the_record_carries() {
-        let one = issue("vega-1", "task", "One", "");
+        let one = issue("maykr-1", "task", "One", "");
         let waits =
-            format!(r#"{one},"dep":{{"kind":"blocks","target":"vega-2","metadata":"{{}}"}}"#);
+            format!(r#"{one},"dep":{{"kind":"blocks","target":"maykr-2","metadata":"{{}}"}}"#);
         let related =
-            format!(r#"{one},"dep":{{"kind":"related","target":"vega-2","metadata":"{{}}"}}"#);
+            format!(r#"{one},"dep":{{"kind":"related","target":"maykr-2","metadata":"{{}}"}}"#);
         let said = format!(
             r#"{one},"comment":{{"id":"a8000b89","author":"x","text":"Which base?","created_at":"2026-12-23T19:50:36Z","source":"structured"}}"#
         );
-        let by = "at=4000 by=sentinel@vega/vega-1 to=uac@vega";
+        let by = "at=4000 by=sentinel@maykr/maykr-1 to=uac@maykr";
         let read = read(&[
-            created(1, "vega-1", "One"),
-            created(2, "vega-2", "Two"),
-            record(3, "dep_add", "vega-1", "at=3000 by=slayer", &waits),
-            record(4, "dep_add", "vega-1", "at=3000 by=slayer", &waits),
-            record(5, "dep_add", "vega-1", "at=3000 by=slayer", &related),
-            record(6, "comment", "vega-1", by, &said),
-            record(7, "dep_remove", "vega-1", "at=5000 by=slayer", &waits),
+            created(1, "maykr-1", "One"),
+            created(2, "maykr-2", "Two"),
+            record(3, "dep_add", "maykr-1", "at=3000 by=slayer", &waits),
+            record(4, "dep_add", "maykr-1", "at=3000 by=slayer", &waits),
+            record(5, "dep_add", "maykr-1", "at=3000 by=slayer", &related),
+            record(6, "comment", "maykr-1", by, &said),
+            record(7, "dep_remove", "maykr-1", "at=5000 by=slayer", &waits),
         ]);
 
-        let to = Some(seat("uac@vega"));
+        let to = Some(seat("uac@maykr"));
         assert_eq!(
             done(&read)[2..],
             [
-                (3000, ChangeKind::DependencyAdded { on: id("vega-2") }),
+                (3000, ChangeKind::DependencyAdded { on: id("maykr-2") }),
                 (6000, ChangeKind::CommentAdded { to: to.clone() }),
-                (7000, ChangeKind::DependencyRemoved { on: id("vega-2") }),
+                (7000, ChangeKind::DependencyRemoved { on: id("maykr-2") }),
             ]
         );
-        let bead = &read.get(&id("vega-1")).unwrap().bead;
+        let bead = &read.get(&id("maykr-1")).unwrap().bead;
         assert!(bead.dependencies.is_empty());
         assert_eq!(
             bead.comments,
             [Comment {
                 seq: ChangeSeq(6000),
                 author: Actor::Seat {
-                    seat: seat("sentinel@vega/vega-1"),
+                    seat: seat("sentinel@maykr/maykr-1"),
                     session: None
                 },
                 at: at(4000),
@@ -824,15 +824,15 @@ mod tests {
     fn a_fact_is_a_change_each_time_its_number_rises() {
         let fact = |n: u64| {
             let kept = format!(
-                r#""metadata":{{"vega":{{"claims":0,"fact":{{"n":{n},"what":{{"type":"timer_fired"}}}}}}}}"#
+                r#""metadata":{{"maykr":{{"claims":0,"fact":{{"n":{n},"what":{{"type":"timer_fired"}}}}}}}}"#
             );
-            issue("vega-1", "task", "Task", &kept)
+            issue("maykr-1", "task", "Task", &kept)
         };
         let read = read(&[
-            created(1, "vega-1", "Task"),
-            record(2, "update", "vega-1", "at=2000 by=vegad", &fact(1)),
-            record(3, "update", "vega-1", "at=3000 by=vegad", &fact(2)),
-            record(4, "update", "vega-1", "at=4000 by=slayer", &fact(2)),
+            created(1, "maykr-1", "Task"),
+            record(2, "update", "maykr-1", "at=2000 by=maykrd", &fact(1)),
+            record(3, "update", "maykr-1", "at=3000 by=maykrd", &fact(2)),
+            record(4, "update", "maykr-1", "at=4000 by=slayer", &fact(2)),
         ]);
 
         assert_eq!(
@@ -846,41 +846,41 @@ mod tests {
 
     #[test]
     fn what_cannot_be_read_stops_the_reading_and_says_which_record() {
-        let one = issue("vega-1", "task", "One", "");
+        let one = issue("maykr-1", "task", "One", "");
         let cases = [
             (
-                record(2, "update", "vega-1", "mhild", &one),
-                "record 2, update on vega-1, was not written by vega: its actor is \"mhild\"",
+                record(2, "update", "maykr-1", "mhild", &one),
+                "record 2, update on maykr-1, was not written by maykr: its actor is \"mhild\"",
             ),
             (
-                record(3, "update", "vega-1", "at=1 by=slayer", &one),
+                record(3, "update", "maykr-1", "at=1 by=slayer", &one),
                 "record 1 is followed by record 3: the journal has a gap",
             ),
             (
-                record(2, "delete_all", "vega-1", "at=1 by=slayer", &one),
-                "record 2, delete_all on vega-1: the adapter does not know that operation",
+                record(2, "delete_all", "maykr-1", "at=1 by=slayer", &one),
+                "record 2, delete_all on maykr-1: the adapter does not know that operation",
             ),
             (
-                record(2, "update", "vega-9", "at=1 by=slayer", &one),
-                "record 2, update on vega-9: the journal never created that bead",
+                record(2, "update", "maykr-9", "at=1 by=slayer", &one),
+                "record 2, update on maykr-9: the journal never created that bead",
             ),
             (
                 record(
                     2,
                     "update",
-                    "vega-1",
+                    "maykr-1",
                     "at=1 by=slayer",
-                    &issue("vega-1", "feature", "One", ""),
+                    &issue("maykr-1", "feature", "One", ""),
                 ),
-                "record 2, update on vega-1: it is of the kind \"feature\"",
+                "record 2, update on maykr-1: it is of the kind \"feature\"",
             ),
             (
-                record(2, "comment", "vega-1", "", &one),
-                "record 2, comment on vega-1, names no actor",
+                record(2, "comment", "maykr-1", "", &one),
+                "record 2, comment on maykr-1, names no actor",
             ),
         ];
         for (line, why) in cases {
-            let mut read = read(&[created(1, "vega-1", "One")]);
+            let mut read = read(&[created(1, "maykr-1", "One")]);
             assert_eq!(read.read(&line), Err(why.to_owned()));
             // Nothing of the record was taken.
             assert_eq!(read.head(), 1);
@@ -890,11 +890,11 @@ mod tests {
 
     #[test]
     fn a_deleted_bead_is_gone_without_a_change() {
-        let mut read = read(&[created(1, "vega-1", "One"), created(2, "vega-2", "Two")]);
-        let gone = record(3, "delete", "vega-1", "at=1 by=slayer", r#""issue":null"#);
+        let mut read = read(&[created(1, "maykr-1", "One"), created(2, "maykr-2", "Two")]);
+        let gone = record(3, "delete", "maykr-1", "at=1 by=slayer", r#""issue":null"#);
         read.read(&gone).unwrap();
 
-        assert!(read.get(&id("vega-1")).is_none());
+        assert!(read.get(&id("maykr-1")).is_none());
         assert_eq!(read.beads().count(), 1);
         assert_eq!(read.changes_since(ChangeSeq(2000)), []);
     }
@@ -903,7 +903,7 @@ mod tests {
     fn what_the_adapter_keeps_is_written_as_metadata_of_its_own() {
         let kept = Kept {
             owner: Some(KeptOwner {
-                seat: seat("sentinel@vega/vega-1"),
+                seat: seat("sentinel@maykr/maykr-1"),
                 claim: 3,
                 lease_until: u64::MAX.to_string(),
             }),
@@ -912,7 +912,7 @@ mod tests {
         };
         assert_eq!(
             kept.metadata(),
-            r#"{"vega":{"claims":3,"owner":{"claim":3,"lease_until":"18446744073709551615","seat":"sentinel@vega/vega-1"}}}"#
+            r#"{"maykr":{"claims":3,"owner":{"claim":3,"lease_until":"18446744073709551615","seat":"sentinel@maykr/maykr-1"}}}"#
         );
         let data = BTreeMap::from([("head".to_owned(), "abc".to_owned())]);
         assert_eq!(data_metadata(&data), r#"{"data":{"head":"abc"}}"#);

@@ -2,7 +2,7 @@
 //! made there with the real `wt`: the same contract, on a Project with
 //! approved hooks, against a double with a file system of its own.
 //!
-//! `VEGA_TEST_WT=skip` leaves these tests out, for a machine without wt.
+//! `MAYKR_TEST_WT=skip` leaves these tests out, for a machine without wt.
 
 mod support;
 
@@ -10,14 +10,14 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
 
+use maykr_core::{ArenaName, CommitId, SeatAddress, Worktrees};
+use maykr_daemon::tools::LocalExec;
+use maykr_forge_git::{Config as GitConfig, DEFAULT_NAMESPACE, Git, GitForge, Identity};
+use maykr_git_lab::{Lab, MAIN};
+use maykr_testkit::FarArena;
+use maykr_testkit::worktrees_contract::WorktreesBench;
+use maykr_worktree_wt::{Config, Wt, WtWorktrees};
 use support::{BYE, POST, PRE, seat, skipped, wt_program};
-use vega_core::{ArenaName, CommitId, SeatAddress, Worktrees};
-use vega_daemon::tools::LocalExec;
-use vega_forge_git::{Config as GitConfig, DEFAULT_NAMESPACE, Git, GitForge, Identity};
-use vega_git_lab::{Lab, MAIN};
-use vega_testkit::FarArena;
-use vega_testkit::worktrees_contract::WorktreesBench;
-use vega_worktree_wt::{Config, Wt, WtWorktrees};
 
 struct FarLab {
     lab: Lab,
@@ -41,7 +41,7 @@ impl FarLab {
         std::os::unix::fs::symlink(lab.program(), root.join("bin/git")).unwrap();
         std::os::unix::fs::symlink(wt_program(), root.join("bin/wt")).unwrap();
         let exec = LocalExec::new(triton.clone(), root.join("home"));
-        let prefix = format!("/vega2-far-wt-{}", std::process::id());
+        let prefix = format!("/maykr-far-wt-{}", std::process::id());
         let far = FarArena::new(Rc::new(exec), &root, &prefix).forbid(&lab.home());
 
         let git = Git::new(far.path("bin/git"), far.path("work/git-home"));
@@ -89,11 +89,11 @@ impl WorktreesBench for FarLab {
     }
 
     fn seat(&self) -> SeatAddress {
-        seat("sentinel@vega/vega-12")
+        seat("sentinel@maykr/maykr-12")
     }
 
     fn other_seat(&self) -> SeatAddress {
-        seat("sentinel@vega/vega-13")
+        seat("sentinel@maykr/maykr-13")
     }
 
     fn main_checkout(&self) -> Option<PathBuf> {
@@ -129,7 +129,7 @@ impl WorktreesBench for FarLab {
     }
 }
 
-vega_testkit::worktrees_contract!(|| Box::new(FarLab::new()), unless skipped);
+maykr_testkit::worktrees_contract!(|| Box::new(FarLab::new()), unless skipped);
 
 #[test]
 fn the_projects_hooks_run_there_once() {
@@ -138,7 +138,7 @@ fn the_projects_hooks_run_there_once() {
         return;
     }
     let mut lab = FarLab::new();
-    let first = seat("sentinel@vega/vega-12");
+    let first = seat("sentinel@maykr/maykr-12");
     let real = lab.path(&first);
     for mark in ["pre-start.mark", "post-start.mark"] {
         assert!(real.join(mark).is_file(), "{mark}");

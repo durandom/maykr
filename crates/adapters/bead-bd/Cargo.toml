@@ -1,5 +1,5 @@
 [package]
-name = "vega-bead-bd"
+name = "maykr-bead-bd"
 description = "The Bead facade over bd with its embedded engine: one store directory per Project in the daemon's home."
 version.workspace = true
 edition.workspace = true
@@ -11,15 +11,15 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
 # The Projects facade, which this adapter fills with real work stores.
-vega-api = { path = "../../vega-api" }
-vega-bounded = { path = "../../vega-bounded" }
-vega-core = { path = "../../vega-core" }
+maykr-api = { path = "../../maykr-api" }
+maykr-bounded = { path = "../../maykr-bounded" }
+maykr-core = { path = "../../maykr-core" }
 # The steps that put a tool on a host: fetch, compare, unpack, switch.
-vega-daemon = { path = "../../vega-daemon" }
+maykr-daemon = { path = "../../maykr-daemon" }
 
 [dev-dependencies]
 # The contract of the Bead facade, which the in-memory fake passes too.
 # The manager of the tools: the upgrade of the work store's tool is tested
 # through it.
-vega-engine = { path = "../../vega-engine" }
-vega-testkit = { path = "../../vega-testkit" }
+maykr-engine = { path = "../../maykr-engine" }
+maykr-testkit = { path = "../../maykr-testkit" }

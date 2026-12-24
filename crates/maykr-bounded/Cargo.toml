@@ -1,0 +1,7 @@
+[package]
+name = "maykr-bounded"
+description = "Runs a program with a time limit, and ends it with everything it started when the limit is reached."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true

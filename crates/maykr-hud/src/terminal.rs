@@ -1,0 +1,128 @@
+//! The loop around the state: the terminal, the clock, and two threads
+//! that carry what is asked to the daemon.
+//!
+//! The daemon may take long to answer. Nothing here waits for it: the keys
+//! go on, and the head of the screen says how old it is. Reads and writes
+//! have a thread each, so a hold does not wait behind a slow read here.
+
+use std::io;
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::thread;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use maykr_core::Timestamp;
+use ratatui::DefaultTerminal;
+use ratatui::crossterm::event::{
+    self, DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
+    Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEventKind,
+};
+use ratatui::crossterm::execute;
+
+use crate::ask::{Ask, Source, Told};
+use crate::{Hud, draw};
+
+/// How long the loop waits for a key before it looks at the clock and at
+/// what was told.
+const LOOK: Duration = Duration::from_millis(100);
+
+fn now() -> Timestamp {
+    let since = SystemTime::now().duration_since(UNIX_EPOCH);
+    let millis = since.unwrap_or_default().as_millis();
+    Timestamp::from_unix_millis(u64::try_from(millis).unwrap_or(u64::MAX))
+}
+
+/// A thread that answers one ask after the other. It makes its own source:
+/// a transport need not go from one thread to another.
+fn carrier<S: Source>(
+    source: impl FnOnce() -> S + Send + 'static,
+    told: Sender<Told>,
+) -> Sender<Ask> {
+    let (asks, asked) = channel();
+    thread::spawn(move || {
+        let mut source = source();
+        for ask in asked {
+            if told.send(source.answer(ask)).is_err() {
+                return;
+            }
+        }
+    });
+    asks
+}
+
+/// Runs the browser on this process's terminal until the Slayer quits.
+/// `source` makes a way to the daemon; it is called once per thread.
+pub fn run<S: Source>(
+    project: Option<maykr_core::ProjectKey>,
+    source: impl Fn() -> S + Clone + Send + 'static,
+) -> io::Result<()> {
+    let (tell, told) = channel();
+    let reads = carrier(source.clone(), tell.clone());
+    let writes = carrier(source, tell);
+    let mut terminal = ratatui::try_init()?;
+    let ready = execute!(io::stdout(), EnableMouseCapture, EnableBracketedPaste);
+    let done = ready.and_then(|()| {
+        let hud = Hud::new(project, now());
+        turn(&mut terminal, hud, &reads, &writes, &told)
+    });
+    let left = execute!(io::stdout(), DisableBracketedPaste, DisableMouseCapture);
+    ratatui::try_restore()?;
+    done.and(left)
+}
+
+fn turn(
+    terminal: &mut DefaultTerminal,
+    mut hud: Hud,
+    reads: &Sender<Ask>,
+    writes: &Sender<Ask>,
+    told: &Receiver<Told>,
+) -> io::Result<()> {
+    let gone = |_| io::Error::other("a thread of the browser has ended");
+    while !hud.over() {
+        hud.tick(now());
+        for told in told.try_iter() {
+            hud.told(told);
+        }
+        if let Some(ask) = hud.write() {
+            writes.send(ask).map_err(gone)?;
+        }
+        if let Some(ask) = hud.read() {
+            reads.send(ask).map_err(gone)?;
+        }
+        let mut seen = None;
+        terminal.draw(|frame| seen = Some(draw(frame, &hud)))?;
+        if let Some(seen) = seen {
+            hud.seen(seen);
+        }
+        if event::poll(LOOK)? && !input(&mut hud, event::read()?) {
+            return Ok(());
+        }
+    }
+    Ok(())
+}
+
+/// Hands one event of the terminal to the state. `false`: leave at once.
+fn input(hud: &mut Hud, event: Event) -> bool {
+    match event {
+        Event::Key(KeyEvent {
+            code,
+            modifiers,
+            kind: KeyEventKind::Press,
+            ..
+        }) => {
+            if (modifiers - KeyModifiers::SHIFT).is_empty() {
+                hud.key(code);
+            }
+            // The way out of everything, a write that is on its way too.
+            return !(modifiers == KeyModifiers::CONTROL && code == KeyCode::Char('c'));
+        }
+        Event::Paste(text) => hud.paste(&text),
+        Event::Mouse(mouse) => match mouse.kind {
+            MouseEventKind::Down(MouseButton::Left) => hud.click(mouse.column, mouse.row),
+            MouseEventKind::ScrollUp => hud.wheel(mouse.column, mouse.row, false),
+            MouseEventKind::ScrollDown => hud.wheel(mouse.column, mouse.row, true),
+            _ => {}
+        },
+        _ => {}
+    }
+    true
+}

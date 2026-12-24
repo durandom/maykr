@@ -1,7 +1,7 @@
 //! How the adapter runs `wt`: which program, in which environment, and for
 //! how long.
 //!
-//! `wt` sees what the `git` of the adapter sees (`vega_forge_git::Git`):
+//! `wt` sees what the `git` of the adapter sees (`maykr_forge_git::Git`):
 //! nothing of the host's git configuration, no credential helper, no
 //! prompt. Its own settings, and with them the record of approved hook
 //! commands, lie in a directory the adapter is given: never in the home of
@@ -13,7 +13,7 @@ use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use vega_forge_git::{DEFAULT_PATIENCE, Git, Ran};
+use maykr_forge_git::{DEFAULT_PATIENCE, Git, Ran};
 
 /// How long the hooks of a Project may take unless told otherwise, all of
 /// one phase together. The call that asks for the worktree waits for them.
@@ -152,10 +152,10 @@ mod tests {
 
     #[test]
     fn the_complaint_of_wt_is_its_error_line() {
-        let dirty = "◎ Running pre-remove project:bye\n✗ Cannot remove worktree: vega/x has uncommitted changes\n  ?? a.txt\n";
+        let dirty = "◎ Running pre-remove project:bye\n✗ Cannot remove worktree: maykr/x has uncommitted changes\n  ?? a.txt\n";
         assert_eq!(
             complaint(&ran(2, dirty)),
-            "Cannot remove worktree: vega/x has uncommitted changes"
+            "Cannot remove worktree: maykr/x has uncommitted changes"
         );
         assert_eq!(complaint(&ran(1, "\n  something else\n")), "something else");
         assert_eq!(complaint(&ran(1, "")), "wt failed and said nothing");

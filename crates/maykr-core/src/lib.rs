@@ -1,0 +1,78 @@
+//! maykr's vocabulary: the types and facade traits the core speaks.
+//!
+//! No IO, no async and no backend names live here. Nothing in this crate reads
+//! a clock or rolls dice: the same input always gives the same output. Texts
+//! are checked once, where they enter, and are values of their own type from
+//! then on. See `MANIFEST.md`.
+
+#[macro_use]
+mod text;
+
+mod actor;
+mod bead;
+mod bead_store;
+mod change;
+pub mod env;
+mod error;
+mod forge;
+mod forge_token;
+mod gate;
+pub mod harness;
+pub mod harness_config;
+mod id;
+mod ledger;
+mod mux;
+pub mod protocol;
+mod reaction;
+mod report;
+pub mod rule;
+mod seat;
+pub mod steering;
+mod summon;
+mod worktree;
+
+pub use actor::{Actor, ActorKind};
+pub use bead::{BeadKind, BeadState};
+pub use bead_store::{
+    Bead, BeadError, BeadFilter, BeadStore, BeadUpdate, Comment, NewBead, Owner, field,
+};
+pub use change::{
+    Change, ChangeKind, ChangeName, ChangeSeq, ClaimNumber, EndName, Fact, LandingName,
+    LandingResult, SessionEnd, Timestamp, Verdict,
+};
+pub use error::ParseError;
+pub use forge::{Forge, ForgeError};
+pub use forge_token::{FORGE_TOKEN_MAX_LIFE, ForgeToken, ForgeTokenError, ForgeTokens, Repository};
+pub use gate::{Gate, GateError, GateRun, GateStarted, GateStatus};
+pub use harness::{Harness, HarnessError};
+pub use harness_config::{ConfigError, HarnessConfig};
+pub use id::{ArenaName, BeadId, CommitId, ProjectKey, RoleName, RuleId, SessionId};
+pub use ledger::{
+    FactIntent, Intent, KeptWorktree, Ledger, LedgerError, LedgerState, Pointer, ReactionIntent,
+    Receipt, Refused, Stall, Stalled,
+};
+pub use mux::{
+    Attached, BlockedOn, Changed, Dialog, DialogKind, Ending, Following, InputBox, LaunchSpec, Mux,
+    MuxError, ProgramStatus, Run, Screen, Secret, Seen, Sent, Session, SessionChange, SessionState,
+    SessionView, Source, Started, Told,
+};
+pub use reaction::{InboxKind, Reaction, ReactionName};
+pub use report::{Report, WaitingOn};
+pub use seat::SeatAddress;
+pub use summon::SummonId;
+pub use worktree::{LoneCommit, Unpublished, Worktree, WorktreeError, Worktrees};
+
+// The tools an adapter drives, and the commands that put them on a host.
+mod arena_exec;
+mod tool;
+
+pub use arena_exec::{ArenaExec, Call, ExecError, Ran};
+pub use tool::{
+    Backup, BackupError, CheckCase, CheckReport, Installed, Tool, ToolError, ToolName, ToolVersion,
+    Wanted,
+};
+
+// Where a copy of the work goes that must outlive the host.
+mod shipping;
+
+pub use shipping::{ShipError, Shipping, is_copy_name};

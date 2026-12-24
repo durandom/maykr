@@ -8,7 +8,7 @@
 //!   the test, so both ways run on whatever machine runs the tests.
 //! - The check itself runs against the `rex` of this machine, started as a
 //!   server of the test's own in a throwaway directory.
-//!   `VEGA_TEST_REX=skip` leaves that one out.
+//!   `MAYKR_TEST_REX=skip` leaves that one out.
 //!
 //! The real install script and the real app were never run or opened by
 //! these tests.
@@ -19,14 +19,14 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 
-use vega_core::{
+use maykr_core::{
     ArenaExec, ArenaName, Call, ExecError, Installed, Ran, Tool, ToolError, ToolName, ToolVersion,
     Wanted,
 };
-use vega_daemon::tools::{LocalExec, Site};
-use vega_engine::{ManagedTool, Running, Sessions, Tools, Upgrade};
-use vega_mux_rex::{COMES_UP, RexRelease, RexTool, SMOKE_CASES, TOOL_NAME, smoke};
-use vega_testkit::{FakeArenaExec, ran, ran_failed};
+use maykr_daemon::tools::{LocalExec, Site};
+use maykr_engine::{ManagedTool, Running, Sessions, Tools, Upgrade};
+use maykr_mux_rex::{COMES_UP, RexRelease, RexTool, SMOKE_CASES, TOOL_NAME, smoke};
+use maykr_testkit::{FakeArenaExec, ran, ran_failed};
 
 fn version(text: &str) -> ToolVersion {
     text.parse().expect("a tool version")
@@ -122,7 +122,7 @@ impl Host {
             system,
             machine,
         };
-        let root = text(&scratch.path().join("home/.local/share/vega2/tools/rex"));
+        let root = text(&scratch.path().join("home/.local/share/maykr/tools/rex"));
         let site = Site::new(Rc::new(exec), arena("triton"), &root).expect("a site");
         Self { scratch, site }
     }
@@ -358,7 +358,7 @@ fn linux_host(_: &ArenaName, call: &Call) -> Ran {
 fn on_another_arena_the_install_is_a_row_of_commands_for_that_arena() {
     let exec = FakeArenaExec::new();
     exec.answering(linux_host);
-    let root = "/home/builder/.local/share/vega2/tools/rex";
+    let root = "/home/builder/.local/share/maykr/tools/rex";
     let site = Site::new(Rc::new(exec.clone()), arena("triton"), root).unwrap();
     let mut tool = RexTool::new(site, RexRelease::new());
 
@@ -424,14 +424,14 @@ fn on_another_arena_the_install_is_a_row_of_commands_for_that_arena() {
 /// The `rex` of this machine by its path, unless the tests against it are
 /// switched off.
 fn real() -> Option<PathBuf> {
-    if std::env::var("VEGA_TEST_REX").as_deref() == Ok("skip") {
+    if std::env::var("MAYKR_TEST_REX").as_deref() == Ok("skip") {
         return None;
     }
     let path = std::env::var_os("PATH").unwrap_or_default();
     let found = std::env::split_paths(&path)
         .map(|dir| dir.join("rex"))
         .find(|candidate| candidate.is_file());
-    Some(found.expect("rex is on the PATH; set VEGA_TEST_REX=skip to leave these tests out"))
+    Some(found.expect("rex is on the PATH; set MAYKR_TEST_REX=skip to leave these tests out"))
 }
 
 #[test]

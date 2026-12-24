@@ -1,0 +1,59 @@
+//! The shared handle to the in-memory work store passes the contract of the
+//! Bead facade, and its clones are one store.
+
+use maykr_core::{Actor, BeadKind, BeadStore, ChangeSeq, NewBead, Timestamp};
+use maykr_testkit::{Crash, SharedBeadStore};
+
+maykr_testkit::bead_store_contract!(|| Box::new(SharedBeadStore::new()));
+
+const T0: Timestamp = Timestamp::from_unix_millis(1_798_000_000_000);
+
+fn task(store: &mut SharedBeadStore, title: &str) -> maykr_core::BeadId {
+    let new = NewBead::new(BeadKind::Task, title);
+    store.create(&Actor::Slayer, new, T0).expect("create")
+}
+
+#[test]
+fn the_store_outlives_the_handle_that_wrote_to_it() {
+    let kept = SharedBeadStore::new();
+    let mut given = kept.clone();
+    let id = task(&mut given, "Task");
+    drop(given);
+
+    assert_eq!(kept.show(&id).unwrap().title, "Task");
+    assert_eq!(kept.changes_since(ChangeSeq(0)).unwrap().len(), 1);
+}
+
+#[test]
+fn a_crash_after_a_write_leaves_the_write_in_the_store() {
+    let crash = Crash::new();
+    let mut store = SharedBeadStore::new().crashing(&crash);
+    let first = task(&mut store, "First");
+    crash.after(1);
+
+    let mut doomed = store.clone();
+    let crashed = Crash::catch(move || {
+        doomed
+            .add_label(&Actor::Slayer, &first, "docs", T0)
+            .unwrap();
+        // Never reached: the caller died after the label was written.
+        task(&mut doomed, "Second");
+    });
+
+    assert!(crashed.is_err());
+    let beads = store.list(&Default::default()).unwrap();
+    assert_eq!(beads.len(), 1);
+    assert!(beads[0].labels.contains("docs"));
+    assert_eq!(crash.effects(), 2, "the create and the label");
+    // It came once: the store works on.
+    task(&mut store, "Third");
+}
+
+#[test]
+fn a_refused_write_is_no_side_effect() {
+    let crash = Crash::new();
+    let mut store = SharedBeadStore::new().crashing(&crash);
+    let unknown = "no-such-bead".parse().unwrap();
+    assert!(store.close(&Actor::Slayer, &unknown, T0).is_err());
+    assert_eq!(crash.effects(), 0);
+}

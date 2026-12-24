@@ -1,13 +1,13 @@
 //! The adapter over a real connection. It runs only when asked:
-//! `VEGA_TEST_SSH=<user>@<host>` names an account that takes a key without
+//! `MAYKR_TEST_SSH=<user>@<host>` names an account that takes a key without
 //! a question and whose host key is known. The cases write nothing there.
 //! An agent is used when `SSH_AUTH_SOCK` names one.
 
-use vega_core::{ArenaExec, ArenaName};
-use vega_exec_ssh::SshExec;
-use vega_testkit::arena_exec_contract::ArenaExecBench;
+use maykr_core::{ArenaExec, ArenaName};
+use maykr_exec_ssh::SshExec;
+use maykr_testkit::arena_exec_contract::ArenaExecBench;
 
-const SWITCH: &str = "VEGA_TEST_SSH";
+const SWITCH: &str = "MAYKR_TEST_SSH";
 
 fn skipped() -> Option<String> {
     let unset = std::env::var(SWITCH).unwrap_or_default().is_empty();
@@ -39,4 +39,4 @@ impl ArenaExecBench for Real {
     }
 }
 
-vega_testkit::arena_exec_contract!(|| Box::new(Real::new()), unless skipped);
+maykr_testkit::arena_exec_contract!(|| Box::new(Real::new()), unless skipped);

@@ -1,12 +1,12 @@
 #!/bin/sh
 # A demo of the browser: a real daemon in a throwaway directory with one
-# Project full of example work, and `vega-hud` in front of it. It plays on
+# Project full of example work, and `maykr-hud` in front of it. It plays on
 # the stage of the rehearsal (scripts/rehearsal.sh): a mux server of its
 # own, a stand-in for the forge on the loopback, a stand-in program in place
-# of the model. Nothing is installed; nothing of this host's own vega is
+# of the model. Nothing is installed; nothing of this host's own maykr is
 # read or written. When the browser is left, all of it is gone.
 #
-#   VEGA_TEST_BD=/path/to/the/work/store/tool sh scripts/demo.sh
+#   MAYKR_TEST_BD=/path/to/the/work/store/tool sh scripts/demo.sh
 #
 # --keep          keeps the directory and says where it is
 # -- <command>    runs this in the browser's place, as the Slayer
@@ -19,28 +19,28 @@ while [ $# -gt 0 ]; do
     --keep) keep=1 ;;
     --) shift && break ;;
     *)
-        echo "usage: VEGA_TEST_BD=<work store tool> sh scripts/demo.sh [--keep] [-- <command>]" >&2
+        echo "usage: MAYKR_TEST_BD=<work store tool> sh scripts/demo.sh [--keep] [-- <command>]" >&2
         exit 2
         ;;
     esac
     shift
 done
-case ${VEGA_TEST_BD:-} in
+case ${MAYKR_TEST_BD:-} in
 /*) ;;
 *)
-    echo "demo: set VEGA_TEST_BD to the work store tool to play with (an absolute path)" >&2
+    echo "demo: set MAYKR_TEST_BD to the work store tool to play with (an absolute path)" >&2
     exit 2
     ;;
 esac
-if [ ! -x "$VEGA_TEST_BD" ]; then
-    echo "demo: VEGA_TEST_BD is $VEGA_TEST_BD, which is no program" >&2
+if [ ! -x "$MAYKR_TEST_BD" ]; then
+    echo "demo: MAYKR_TEST_BD is $MAYKR_TEST_BD, which is no program" >&2
     exit 2
 fi
 if ! command -v rex >/dev/null; then
     echo "demo: rex is not on the PATH: the demo starts a private server of it" >&2
     exit 2
 fi
-[ $# -gt 0 ] || set -- vega-hud
+[ $# -gt 0 ] || set -- maykr-hud
 
 export CARGO_TARGET_DIR="$PWD/target"
 cargo build --offline --quiet --workspace --bins --examples
@@ -76,8 +76,8 @@ trap 'exit 143' TERM
 trap 'exit 129' HUP
 
 echo "demo: setting up in $dir: about a minute; q leaves the browser"
-echo "demo: once it is up, in another terminal, as the Slayer: $dir/s/as-slayer vega inbox"
-VEGA2_REHEARSAL_KEEP=1 sh scripts/loopback-only.sh demo \
+echo "demo: once it is up, in another terminal, as the Slayer: $dir/s/as-slayer maykr inbox"
+MAYKR_REHEARSAL_KEEP=1 sh scripts/loopback-only.sh demo \
     "$CARGO_TARGET_DIR/debug/examples/demo" "$dir/s" >"$dir/log" 2>&1 &
 stage=$!
 until [ -e "$dir/s/ready" ]; do

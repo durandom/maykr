@@ -1,4 +1,4 @@
-# vega 2.0
+# maykr
 
 A software factory for one human. Read `MANIFEST.md` (what and why) and `PLAN.md` (what next)
 before any work. `docs/scenarios.md` is the stress test behind both.

@@ -1,11 +1,11 @@
 //! The one question a shim has for the daemon: may this Session work?
 //!
-//! The shim does not speak to the daemon itself. It runs the `vega` the
-//! Session was started with (`VEGA2_VEGA`, an absolute path: a `vega` of
-//! the PATH may be another program) as `vega may-work --json`, with the
+//! The shim does not speak to the daemon itself. It runs the `maykr` the
+//! Session was started with (`MAYKR_BIN`, an absolute path: a `maykr` of
+//! the PATH may be another program) as `maykr may-work --json`, with the
 //! token of its environment, and reads the one line it prints.
 //!
-//! Only a "no" of the daemon is a no. Whatever else happens (no `vega`,
+//! Only a "no" of the daemon is a no. Whatever else happens (no `maykr`,
 //! no daemon, an answer nobody can read, an answer that takes too long)
 //! is not known, and what is not known does not stand in the way of work:
 //! the daemon checks every report and every landing by itself.
@@ -47,9 +47,9 @@ fn unknown(reason: impl Into<String>) -> Answer {
     }
 }
 
-/// Reads the line `vega may-work --json` printed.
+/// Reads the line `maykr may-work --json` printed.
 pub fn read(line: &str) -> Answer {
-    let unreadable = || unknown("the answer of vega is not what a shim reads");
+    let unreadable = || unknown("the answer of maykr is not what a shim reads");
     let Ok(said) = serde_json::from_str::<Value>(line.trim()) else {
         return unreadable();
     };
@@ -77,18 +77,18 @@ pub fn read(line: &str) -> Answer {
     if ENDED.contains(&code.as_str()) {
         Answer::No { code, message }
     } else if message.is_empty() {
-        unknown(format!("vega said {code:?}"))
+        unknown(format!("maykr said {code:?}"))
     } else {
         unknown(message)
     }
 }
 
-/// Asks the daemon through `vega`, and waits no longer than `patience`.
-pub fn ask(vega: &Path, entered: &Entered, patience: Duration) -> Answer {
-    if !vega.is_absolute() {
-        return unknown(format!("{} is not an absolute path", vega.display()));
+/// Asks the daemon through `maykr`, and waits no longer than `patience`.
+pub fn ask(maykr: &Path, entered: &Entered, patience: Duration) -> Answer {
+    if !maykr.is_absolute() {
+        return unknown(format!("{} is not an absolute path", maykr.display()));
     }
-    let mut command = Command::new(vega);
+    let mut command = Command::new(maykr);
     command.args(["may-work", "--json"]);
     command
         .stdin(Stdio::null())
@@ -97,7 +97,7 @@ pub fn ask(vega: &Path, entered: &Entered, patience: Duration) -> Answer {
     entered.mark(&mut command);
     let mut child = match command.spawn() {
         Ok(child) => child,
-        Err(error) => return unknown(format!("{} cannot be run: {error}", vega.display())),
+        Err(error) => return unknown(format!("{} cannot be run: {error}", maykr.display())),
     };
     let asked = Instant::now();
     loop {
@@ -108,9 +108,9 @@ pub fn ask(vega: &Path, entered: &Entered, patience: Duration) -> Answer {
                 let _ = child.kill();
                 let _ = child.wait();
                 let waited = patience.as_secs_f32();
-                return unknown(format!("vega gave no answer within {waited} s"));
+                return unknown(format!("maykr gave no answer within {waited} s"));
             }
-            Err(error) => return unknown(format!("vega was lost: {error}")),
+            Err(error) => return unknown(format!("maykr was lost: {error}")),
         }
     }
     // The answer is one line: it was in the pipe before the program ended.
@@ -135,8 +135,8 @@ mod tests {
     #[test]
     fn a_yes_is_a_yes_and_a_no_carries_its_reason() {
         assert_eq!(read("{\"type\":\"work\",\"allowed\":true}\n"), Answer::Yes);
-        let held = r#"{"type":"work","allowed":false,"why":{"code":"held","message":"a hold by vega-1 is in effect"}}"#;
-        assert_eq!(read(held), no("held", "a hold by vega-1 is in effect"));
+        let held = r#"{"type":"work","allowed":false,"why":{"code":"held","message":"a hold by maykr-1 is in effect"}}"#;
+        assert_eq!(read(held), no("held", "a hold by maykr-1 is in effect"));
         let none = r#"{"type":"work","allowed":false,"why":{"code":"no_session","message":"session s1 has no brief to work on"}}"#;
         assert_eq!(
             read(none),
@@ -160,7 +160,7 @@ mod tests {
             r#"{"error":{"code":"garbled","message":"not an answer"},"help":[]}"#,
             // The daemon could not find out.
             r#"{"type":"work","allowed":false,"why":{"code":"unavailable","message":"the work store is away"}}"#,
-            // A `vega` of another day, and no `vega` at all.
+            // A `maykr` of another day, and no `maykr` at all.
             r#"{"error":{"code":"usage","message":"unknown command may-work"},"help":[]}"#,
             r#"{"type":"work"}"#,
             r#"{"type":"health","version":"1"}"#,

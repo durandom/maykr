@@ -1,4 +1,4 @@
-//! The mint of forge tokens on GitHub (`vega_core::ForgeTokens`).
+//! The mint of forge tokens on GitHub (`maykr_core::ForgeTokens`).
 //!
 //! A token is an installation token of a GitHub App: the daemon's host
 //! signs a short JWT with the App's private key, in memory, and asks the
@@ -13,11 +13,11 @@
 //! not the Project's gets no token, and the forge is not asked.
 //!
 //! ```toml
-//! [projects.vega]
+//! [projects.maykr]
 //! repository = "github.com/owner/name"
 //! app = 1234
 //! installation = 5678
-//! key = "/etc/vega2/keys/owner-app.pem"
+//! key = "/etc/maykr/keys/owner-app.pem"
 //! ```
 //!
 //! For a rehearsal alone, `api = "http://127.0.0.1:<port>"` before the
@@ -46,15 +46,15 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
+use maykr_core::{
+    FORGE_TOKEN_MAX_LIFE, ForgeToken, ForgeTokenError, ForgeTokens, ProjectKey, Repository,
+    Timestamp,
+};
 use serde::Deserialize;
 use serde_json::json;
 use thiserror::Error;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
-use vega_core::{
-    FORGE_TOKEN_MAX_LIFE, ForgeToken, ForgeTokenError, ForgeTokens, ProjectKey, Repository,
-    Timestamp,
-};
 
 pub use https::{API, HttpsTransport};
 

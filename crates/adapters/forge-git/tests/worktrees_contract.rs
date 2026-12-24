@@ -4,11 +4,11 @@
 mod support;
 
 mod a_clone_the_adapter_made {
-    vega_testkit::worktrees_contract!(|| Box::new(super::support::WorktreesLab::new()));
+    maykr_testkit::worktrees_contract!(|| Box::new(super::support::WorktreesLab::new()));
 }
 
 mod a_clone_with_a_main_checkout {
-    vega_testkit::worktrees_contract!(|| Box::new(
+    maykr_testkit::worktrees_contract!(|| Box::new(
         super::support::WorktreesLab::with_main_checkout()
     ));
 }

@@ -4,7 +4,7 @@
 //!
 //! Everything is real but the model and the mux. A daemon over the fakes
 //! listens on a socket in a throwaway directory, configured with the
-//! role files and the harness profile vega ships. The Slayer and the
+//! role files and the harness profile maykr ships. The Slayer and the
 //! agent call it through the CLI: CLI, API, engine. The session is
 //! started by the engine through the launching mux with this adapter's
 //! plan. No hook asks the daemon anything: the agent is the test, which
@@ -20,28 +20,30 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread;
 use std::time::Duration;
 
-use serde_json::Value;
-use support::{Scratch, object, settings_of};
-use vega_api::{
+use maykr_api::{
     Added, Api, Credentials, Parts, ProjectError, Projects, Reply, Request, Response, Settings,
     Tokens, Verb,
 };
-use vega_cli::Env;
-use vega_core::harness::PlanFile;
-use vega_core::harness_config::Host;
-use vega_core::{ArenaName, ProjectKey, SummonId, Timestamp, Worktrees, env};
-use vega_daemon::arenas::ARENAS;
-use vega_daemon::files::{self, DEFAULT_ROLES};
-use vega_daemon::launch::{CONVERSATION, HOUSE, OPENING, TOKEN as TOKEN_FILE, random, session_dir};
-use vega_daemon::profiles;
-use vega_daemon::{
+use maykr_cli::Env;
+use maykr_core::harness::PlanFile;
+use maykr_core::harness_config::Host;
+use maykr_core::{ArenaName, ProjectKey, SummonId, Timestamp, Worktrees, env};
+use maykr_daemon::arenas::ARENAS;
+use maykr_daemon::files::{self, DEFAULT_ROLES};
+use maykr_daemon::launch::{
+    CONVERSATION, HOUSE, OPENING, TOKEN as TOKEN_FILE, random, session_dir,
+};
+use maykr_daemon::profiles;
+use maykr_daemon::{
     CONFIG_ENV, Endpoint, Home, Launching, Listener, RoleSetup, STATE_ENV, Setup, SocketTransport,
 };
-use vega_harness_claude::trust::{state_file, trusts};
-use vega_harness_claude::{ClaudeHarness, NAME, PROFILE, SETTINGS};
-use vega_testkit::{
+use maykr_harness_claude::trust::{state_file, trusts};
+use maykr_harness_claude::{ClaudeHarness, NAME, PROFILE, SETTINGS};
+use maykr_testkit::{
     FakeForge, FakeGate, FakeLedger, FakeMux, FakeProjects, FakeProof, FakeTokens, SharedBeadStore,
 };
+use serde_json::Value;
+use support::{Scratch, object, settings_of};
 
 const T0: Timestamp = Timestamp::from_unix_millis(1_798_000_000_000);
 
@@ -53,7 +55,7 @@ const OVER: &str = "the-test-is-over";
 struct Factory {
     inner: FakeProjects,
     harness: ClaudeHarness,
-    roles: BTreeMap<vega_core::RoleName, RoleSetup>,
+    roles: BTreeMap<maykr_core::RoleName, RoleSetup>,
     sessions: PathBuf,
     work_dir: PathBuf,
     host: Host,
@@ -141,14 +143,14 @@ struct Caller {
 
 impl Caller {
     /// One run of the CLI over the socket, by whoever holds `token`.
-    fn vega(&self, token: &str, args: &[&str]) -> (u8, Value) {
+    fn maykr(&self, token: &str, args: &[&str]) -> (u8, Value) {
         let mut args: Vec<String> = args.iter().map(|&arg| arg.to_owned()).collect();
         args.push("--json".to_owned());
-        let env = Env::new("vega")
+        let env = Env::new("maykr")
             .with(env::TOKEN, token)
             .with(env::DAEMON, self.daemon.clone());
-        let mut transport = vega_cli::connect(&env);
-        let out = vega_cli::run(&args, &env, &mut *transport);
+        let mut transport = maykr_cli::connect(&env);
+        let out = maykr_cli::run(&args, &env, &mut *transport);
         let reply = serde_json::from_str(&out.stdout);
         (
             out.code,
@@ -158,8 +160,8 @@ impl Caller {
 
     /// One run of the Slayer that must go well.
     fn slayer(&self, args: &[&str]) -> Value {
-        let (code, reply) = self.vega(&self.slayer, args);
-        assert_eq!(code, 0, "vega {}: {reply}", args.join(" "));
+        let (code, reply) = self.maykr(&self.slayer, args);
+        assert_eq!(code, 0, "maykr {}: {reply}", args.join(" "));
         reply
     }
 
@@ -194,13 +196,13 @@ impl Caller {
     /// program was started with.
     fn agent(&self, launched: &Launched, args: &[&str]) -> (u8, Value) {
         assert_eq!(launched.env[env::DAEMON], self.daemon);
-        self.vega(&launched.token, args)
+        self.maykr(&launched.token, args)
     }
 
     /// What the agent is refused with, by its code.
     fn refused(&self, launched: &Launched, args: &[&str]) -> String {
         let (code, reply) = self.agent(launched, args);
-        assert_ne!(code, 0, "vega {}: {reply}", args.join(" "));
+        assert_ne!(code, 0, "maykr {}: {reply}", args.join(" "));
         let code = reply["error"]["code"].as_str();
         code.unwrap_or_else(|| panic!("{reply}")).to_owned()
     }
@@ -251,9 +253,9 @@ fn with_daemon(scenario: impl FnOnce(&Caller, &str) + Send + 'static) {
         _ => None,
     };
     let home = Home::from_env(var).expect("a home");
-    let project: ProjectKey = "vega".parse().expect("a project key");
+    let project: ProjectKey = "maykr".parse().expect("a project key");
 
-    // The configuration of the Project: the role files vega ships.
+    // The configuration of the Project: the role files maykr ships.
     let config = home.project_config(&project);
     std::fs::create_dir_all(config.join("roles")).expect("the configuration tree");
     let limits = "cap = 3\nreceipt_deadline = 60\nlease = 3600\nmax_starts = 3\n";
@@ -265,7 +267,7 @@ fn with_daemon(scenario: impl FnOnce(&Caller, &str) + Send + 'static) {
     let arenas = "[[arena]]\nname = \"ganymede\"\ncapabilities = [\"daemon\"]\n\n\
                   [[arena]]\nname = \"triton\"\ncapabilities = [\"build\"]\n";
     std::fs::write(home.config().join(ARENAS), arenas).expect("the arenas");
-    // The configuration of the harness: the global layer vega ships.
+    // The configuration of the harness: the global layer maykr ships.
     let file = profiles::global_file(&home, NAME);
     std::fs::create_dir_all(file.parent().expect("a directory")).expect("the profiles");
     std::fs::write(file, PROFILE).expect("a profile");
@@ -307,15 +309,15 @@ fn with_daemon(scenario: impl FnOnce(&Caller, &str) + Send + 'static) {
     };
     let playing = thread::spawn(move || {
         let played = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            scenario(&caller, "vega");
+            scenario(&caller, "maykr");
         }));
         // Tell the daemon that the test is over, however it went.
-        let over = vega_api::Envelope {
+        let over = maykr_api::Envelope {
             request: Request::new(Verb::Health {}),
             token: Some(OVER.to_owned()),
         };
         let mut transport = SocketTransport::new(caller.daemon.parse().expect("an endpoint"));
-        let _ = vega_api::Transport::call(&mut transport, &over);
+        let _ = maykr_api::Transport::call(&mut transport, &over);
         if let Err(panic) = played {
             std::panic::resume_unwind(panic);
         }
@@ -501,7 +503,7 @@ fn a_session_is_started_as_the_terminal_program_with_its_role_as_the_first_messa
         // prompt of the Sentinel, and the first task.
         let first = launched.command.last().expect("a first message");
         assert!(first.starts_with(HOUSE), "{first}");
-        assert!(first.contains("You are a Sentinel of vega"), "{first}");
+        assert!(first.contains("You are a Sentinel of maykr"), "{first}");
         assert!(first.ends_with(OPENING), "{first}");
         assert_eq!(launched.option("--permission-mode"), Some("dontAsk"));
         for gone in ["--print", "--append-system-prompt-file"] {

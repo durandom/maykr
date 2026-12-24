@@ -10,9 +10,9 @@ use std::path::Path;
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
-use vega_git_lab::{Scratch, clean_env, git_program};
+use maykr_git_lab::{Scratch, clean_env, git_program};
 
-const SHIM: &str = env!("CARGO_BIN_EXE_vega-shim");
+const SHIM: &str = env!("CARGO_BIN_EXE_maykr-shim");
 
 /// A hang, not a slow start: a host may look a new program over before
 /// its first run.
@@ -97,8 +97,8 @@ fn two_separate_shims_on_path_pass_through_to_real_git() {
     let mut command = shim(&a.join("git"), &scratch, &path);
     command
         .arg("--version")
-        .env("VEGA2_TOKEN", "a-session-token")
-        .env("VEGA2_WORKTREE", scratch.path());
+        .env("MAYKR_TOKEN", "a-session-token")
+        .env("MAYKR_WORKTREE", scratch.path());
     let out = bounded_output(&mut command, &scratch);
     assert_eq!(out.stdout, real.stdout, "{out:?}");
 
@@ -116,8 +116,8 @@ fn two_separate_shims_on_path_pass_through_to_real_git() {
 #[test]
 fn wrapper_loops_stop_at_the_marker_or_hop_limit() {
     for (tool, marker) in [
-        ("git", "VEGA2_GIT_SHIM_ACTIVE"),
-        ("bd", "VEGA2_BD_SHIM_ACTIVE"),
+        ("git", "MAYKR_GIT_SHIM_ACTIVE"),
+        ("bd", "MAYKR_BD_SHIM_ACTIVE"),
     ] {
         let scratch = Scratch::new("recursion-loop");
         // The shim under its name, and on PATH a wrapper of that name that
@@ -170,15 +170,15 @@ fn in_a_session_a_loop_of_wrappers_ends_too() {
     let wrappers = scratch.path().join("wrappers");
     fs::create_dir(&wrappers).unwrap();
     let wrapper = wrappers.join("git");
-    let body = "#!/bin/sh\nunset VEGA2_GIT_SHIM_ACTIVE\nexec \"$TEST_SHIM\" \"$@\"\n";
+    let body = "#!/bin/sh\nunset MAYKR_GIT_SHIM_ACTIVE\nexec \"$TEST_SHIM\" \"$@\"\n";
     fs::write(&wrapper, body).unwrap();
     fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).unwrap();
     let mut command = shim(&program, &scratch, wrappers.as_os_str());
     command
         .args(["commit", "-m", "x"])
         .env("TEST_SHIM", &program)
-        .env("VEGA2_TOKEN", "a-session-token")
-        .env("VEGA2_WORKTREE", scratch.path());
+        .env("MAYKR_TOKEN", "a-session-token")
+        .env("MAYKR_WORKTREE", scratch.path());
 
     let out = bounded_output(&mut command, &scratch);
 

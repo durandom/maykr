@@ -1,7 +1,7 @@
 //! A backup of a store, and a store made from it somewhere else.
 
-use vega_bead_bd::{BdStore, StoreError};
-use vega_core::{Actor, BeadFilter, BeadKind, BeadStore, BeadUpdate, Fact, NewBead};
+use maykr_bead_bd::{BdStore, StoreError};
+use maykr_core::{Actor, BeadFilter, BeadKind, BeadStore, BeadUpdate, Fact, NewBead};
 
 use crate::support::{
     SENTINEL, Scratch, agent, all_changes, new_store, project, seat, skipped, t, task, tool, tree,
@@ -33,7 +33,7 @@ fn a_backup_restores_into_a_new_directory_with_every_bead_and_the_whole_journal(
         .comment(
             &agent(SENTINEL),
             &id,
-            Some(&seat("uac@vega")),
+            Some(&seat("uac@maykr")),
             "Hello.",
             t(6),
         )

@@ -1,18 +1,18 @@
 //! One test against the real `claude` program. It is not part of the
-//! check: it runs only when `VEGA2_TEST_CLAUDE` says so, because it starts
+//! check: it runs only when `MAYKR_TEST_CLAUDE` says so, because it starts
 //! a model session and spends a little of the Arena user's subscription
 //! (one short first message, the smallest model, one tool call). Only the
 //! part that tries the trust writer runs in the check too, on a made-up
 //! state file.
 //!
 //! ```text
-//! VEGA2_TEST_CLAUDE=1 cargo test -p vega-harness-claude --test real -- --nocapture
+//! MAYKR_TEST_CLAUDE=1 cargo test -p maykr-harness-claude --test real -- --nocapture
 //! ```
 //!
 //! What it shows that no fake can: that the installed program, started
 //! as the plan says in a terminal of the mux, stops at no question, acts
 //! on its first message, has the settings of the session's file in force
-//! (a variable of its `env` and the rule that lets it run `vega`), tells
+//! (a variable of its `env` and the rule that lets it run `maykr`), tells
 //! the mux its status by itself, and writes its transcript where it always
 //! does.
 //!
@@ -29,7 +29,7 @@
 //! adapter writes is what lets it start; that works only where the
 //! program finds its login without the real home.
 //!
-//! `VEGA2_TEST_CLAUDE_BIN` names the program when it is not the `claude`
+//! `MAYKR_TEST_CLAUDE_BIN` names the program when it is not the `claude`
 //! on the `PATH`.
 
 mod support;
@@ -39,26 +39,26 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::time::{Duration, Instant};
 
-use serde_json::{Value as Json, json};
-use support::{STATE, Scratch, object, one_project_more, settings_of};
-use vega_core::harness::{Ask, Conversation, Plan};
-use vega_core::harness_config::{Host, Layers, Profile, Trusted};
-use vega_core::{
+use maykr_core::harness::{Ask, Conversation, Plan};
+use maykr_core::harness_config::{Host, Layers, Profile, Trusted};
+use maykr_core::{
     ArenaName, BlockedOn, Harness, HarnessConfig, LaunchSpec, Mux, ProgramStatus, SessionState,
     Source, Started, SummonId,
 };
-use vega_harness_claude::trust::{is_trusted, state_file};
-use vega_harness_claude::{ClaudeHarness, PROFILE};
-use vega_mux_rex::{RexMux, Server};
+use maykr_harness_claude::trust::{is_trusted, state_file};
+use maykr_harness_claude::{ClaudeHarness, PROFILE};
+use maykr_mux_rex::{RexMux, Server};
+use serde_json::{Value as Json, json};
+use support::{STATE, Scratch, object, one_project_more, settings_of};
 
 /// The variable that switches the test on: `1` or `home`.
-const SWITCH: &str = "VEGA2_TEST_CLAUDE";
+const SWITCH: &str = "MAYKR_TEST_CLAUDE";
 
 /// The variable that names the program.
-const PROGRAM: &str = "VEGA2_TEST_CLAUDE_BIN";
+const PROGRAM: &str = "MAYKR_TEST_CLAUDE_BIN";
 
 /// The variable of the session's settings the test looks for.
-const PROBE: &str = "VEGA2_REAL_TEST";
+const PROBE: &str = "MAYKR_REAL_TEST";
 
 /// Words of the questions the program asks at a start, as its windows
 /// show them: about the directory, the login, and the first setup.
@@ -352,7 +352,7 @@ fn the_real_program_starts_without_a_question_and_acts_on_its_first_message() {
         // or the test stops here. It never writes the real state file.
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
         let root = root.canonicalize().expect("the checkout");
-        let work = root.join(format!("target/vega2-real-test-{}", std::process::id()));
+        let work = root.join(format!("target/maykr-real-test-{}", std::process::id()));
         std::fs::create_dir_all(&work).expect("a work directory");
         let cleared = Removed(work.clone());
         let trusted = is_trusted(&state_file(&real), &work, &real.home);
@@ -368,14 +368,14 @@ fn the_real_program_starts_without_a_question_and_acts_on_its_first_message() {
     assert!(is_trusted(&state_file(&host), &work, &host.home).expect("a state file"));
 
     // A stand-in for the CLI: what the session is told to run first.
-    let vega = bin.join("vega");
+    let maykr = bin.join("maykr");
     let script = format!("#!/bin/sh\necho \"brief: probe=${PROBE}\"\n");
-    std::fs::write(&vega, script).expect("a script");
-    std::fs::set_permissions(&vega, std::fs::Permissions::from_mode(0o755)).expect("a program");
+    std::fs::write(&maykr, script).expect("a script");
+    std::fs::set_permissions(&maykr, std::fs::Permissions::from_mode(0o755)).expect("a program");
 
-    // The configuration: the global layer vega ships, and a role layer
+    // The configuration: the global layer maykr ships, and a role layer
     // with the one setting the test looks for.
-    let salt = vega_daemon::launch::random().expect("random bytes");
+    let salt = maykr_daemon::launch::random().expect("random bytes");
     let nonce = format!("probe-{:016x}", salt as u64);
     // And one that shows without the model: a line at the foot of the
     // window, which the program fills with what a command prints.
@@ -389,16 +389,16 @@ fn the_real_program_starts_without_a_question_and_acts_on_its_first_message() {
         project: Profile::default(),
         role: Profile::parse(&role).expect("a layer"),
     };
-    let summon: SummonId = "42:r4-assign:sentinel@vega/vega-12"
+    let summon: SummonId = "42:r4-assign:sentinel@maykr/maykr-12"
         .parse()
         .expect("a summon id");
     let ask = Ask {
         role: summon.seat().role.clone(),
         seat: summon.seat().clone(),
-        bead: "vega-12".parse().expect("a bead id"),
+        bead: "maykr-12".parse().expect("a bead id"),
         brief: summon.clone(),
         prompt: "This is a test of a start. Do exactly what you are asked, once.".to_owned(),
-        opening: "Run `vega brief` now, alone on its line. Then answer with the line it printed \
+        opening: "Run `maykr brief` now, alone on its line. Then answer with the line it printed \
                   and the word over."
             .to_owned(),
         // Nothing but the CLI: every other tool is denied without a
@@ -542,7 +542,7 @@ fn the_real_program_starts_without_a_question_and_acts_on_its_first_message() {
     let first = all.iter().find(|line| line["type"] == "user");
     let first = first.expect("a message")["message"]["content"].to_string();
     assert!(first.contains("This is a test of a start."), "{first}");
-    assert!(first.contains("Run `vega brief` now"), "{first}");
+    assert!(first.contains("Run `maykr brief` now"), "{first}");
 
     // The daemon knows what the program does, from the program itself.
     assert_eq!(settings_of(&plan.files)["hooks"], json!({}));

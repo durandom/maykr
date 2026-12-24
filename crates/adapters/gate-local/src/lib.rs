@@ -23,10 +23,10 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use maykr_bounded::{end_group, signal};
+use maykr_core::{Gate, GateError, GateRun, GateStarted, GateStatus};
+use maykr_forge_git::{Candidate, Identity, Repo};
 use thiserror::Error;
-use vega_bounded::{end_group, signal};
-use vega_core::{Gate, GateError, GateRun, GateStarted, GateStatus};
-use vega_forge_git::{Candidate, Identity, Repo};
 
 /// The script that runs one check to its verdict.
 const RUN_SCRIPT: &str = include_str!("run.sh");
@@ -39,9 +39,9 @@ const SHELL: &str = "/bin/sh";
 const GRACE: Duration = Duration::from_secs(30);
 
 /// The variables a check finds its run in.
-pub const BEAD_ENV: &str = "VEGA2_GATE_BEAD";
-pub const HEAD_ENV: &str = "VEGA2_GATE_HEAD";
-pub const BASE_ENV: &str = "VEGA2_GATE_BASE";
+pub const BEAD_ENV: &str = "MAYKR_GATE_BEAD";
+pub const HEAD_ENV: &str = "MAYKR_GATE_HEAD";
+pub const BASE_ENV: &str = "MAYKR_GATE_BASE";
 
 /// What a `LocalGate` is made from.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -350,14 +350,14 @@ impl Gate for LocalGate {
 }
 
 /// The environment a daemon hands a check: its own, without everything
-/// that is vega's or git's. No token of a session or of the Slayer and no
+/// that is maykr's or git's. No token of a session or of the Slayer and no
 /// setting of a `git` the daemon runs under reaches the check.
 pub fn inherited_env(
     vars: impl Iterator<Item = (OsString, OsString)>,
 ) -> Vec<(OsString, OsString)> {
     let kept = |name: &OsString| {
         let name = name.as_encoded_bytes();
-        !name.starts_with(b"VEGA2_") && !name.starts_with(b"GIT_")
+        !name.starts_with(b"MAYKR_") && !name.starts_with(b"GIT_")
     };
     vars.filter(|(name, _)| kept(name)).collect()
 }

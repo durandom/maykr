@@ -9,12 +9,12 @@ mod support;
 
 use std::path::{Path, PathBuf};
 
+use maykr_core::HarnessConfig;
+use maykr_core::harness_config::{ConfigError, Host, Profile, Setting, Trusted, Value};
+use maykr_harness_claude::config::settings_file;
+use maykr_harness_claude::trust::state_file;
 use serde_json::json;
 use support::{STATE, Scratch, harness, key, one_project_more, state_and_trusted, text};
-use vega_core::HarnessConfig;
-use vega_core::harness_config::{ConfigError, Host, Profile, Setting, Trusted, Value};
-use vega_harness_claude::config::settings_file;
-use vega_harness_claude::trust::state_file;
 
 struct Stage {
     _scratch: Scratch,

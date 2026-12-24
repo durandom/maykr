@@ -52,7 +52,7 @@ pub fn draft(screen: &str) -> Draft {
     }
 }
 
-/// Added for vega 2.0: which lines of the screen the input box takes, its
+/// Added for maykr: which lines of the screen the input box takes, its
 /// bounds included. Whoever types only into a box seen empty looks at
 /// these lines again right before it types.
 pub fn input_lines(screen: &str) -> Option<std::ops::Range<usize>> {
@@ -108,7 +108,7 @@ pub const CODEX_PLACEHOLDERS: &[&str] = &[
     "Use /skills to list available skills",
 ];
 
-/// A line of Codex's footer: `  GPT-6.1-Sol medium · vega · Ready` or
+/// A line of Codex's footer: `  GPT-6.1-Sol medium · maykr · Ready` or
 /// `  ? for shortcuts` (seen live).
 fn codex_status(line: &str) -> bool {
     line.starts_with("  ") && (line.contains(" · ") || line.trim_end().ends_with("for shortcuts"))
@@ -273,7 +273,7 @@ mod tests {
             line("half a sentence")
         );
         // Seen live: codex's box, empty (dim placeholder) and with a draft.
-        let status = "\n\n  \x1b[0m\x1b[38;5;6mGPT-6.1-Sol medium\x1b[0m · \x1b[0m\x1b[38;5;2mvega\x1b[0m · \x1b[0m\x1b[38;5;6mReady\x1b[0m";
+        let status = "\n\n  \x1b[0m\x1b[38;5;6mGPT-6.1-Sol medium\x1b[0m · \x1b[0m\x1b[38;5;2mmaykr\x1b[0m · \x1b[0m\x1b[38;5;6mReady\x1b[0m";
         let codex = format!(
             "\x1b[0m\x1b[1m› \x1b[0m\x1b[2mAsk Codex to do anything\x1b[0m{status}\n  \x1b[0m\x1b[1m? \x1b[0mfor shortcuts\n"
         );
@@ -306,7 +306,7 @@ mod tests {
     fn codex_plain_placeholders_are_empty_but_user_text_and_continuations_hold() {
         let screen = |input: &str| {
             format!(
-                "output\n› {input}\n\n  GPT-6.1-Sol medium · vega · Working\n  ← for agents · ? for shortcuts\n"
+                "output\n› {input}\n\n  GPT-6.1-Sol medium · maykr · Working\n  ← for agents · ? for shortcuts\n"
             )
         };
         for hint in CODEX_PLACEHOLDERS {
@@ -334,7 +334,7 @@ mod tests {
         let foot = "\x1b[0m\x1b[38;2;127;132;156m";
         format!(
             "Welcome to pi\n - pi-subagents\n{}\n\n{}\n{boxed}\n{}\n\
-             {foot}~/src/vega (main)\x1b[0m\n\
+             {foot}~/src/maykr (main)\x1b[0m\n\
              {foot}$0.000 (sub) 0.0%/500k (auto)   (xai) grok-4.7 • medium\x1b[0m\n\
              {foot}◆ \x1b[0m\x1b[38;2;166;173;200m1 checkpoint\x1b[0m",
             rule("249;226;175"),
@@ -375,8 +375,8 @@ mod tests {
             "╭──────╮\n│ > typing here │\n╰──────╯\n  esc to cancel",
             "user@host ~/src $ half a command",
             // A bare glyph is no known box: an empty or typed shell prompt.
-            "~/src/vega main\n❯ ",
-            "~/src/vega main\n❯ half a command",
+            "~/src/maykr main\n❯ ",
+            "~/src/maykr main\n❯ half a command",
             "› ",
             "",
         ] {

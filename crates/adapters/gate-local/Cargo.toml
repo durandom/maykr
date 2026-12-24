@@ -1,5 +1,5 @@
 [package]
-name = "vega-gate-local"
+name = "maykr-gate-local"
 description = "The Gate facade as a local check: the Project's command, run for a head on a base in a clean working tree, with a time limit and a bounded excerpt as evidence."
 version.workspace = true
 edition.workspace = true
@@ -8,16 +8,16 @@ publish.workspace = true
 
 [dependencies]
 thiserror = "2"
-vega-bounded = { path = "../../vega-bounded" }
-vega-core = { path = "../../vega-core" }
+maykr-bounded = { path = "../../maykr-bounded" }
+maykr-core = { path = "../../maykr-core" }
 # The clone the heads are in, and what a head on a base comes to: the gate
 # checks the tree a landing would put on the main line.
-vega-forge-git = { path = "../forge-git" }
+maykr-forge-git = { path = "../forge-git" }
 
 [dev-dependencies]
 # Reads the command of a Project from the daemon's home.
-vega-daemon = { path = "../../vega-daemon" }
+maykr-daemon = { path = "../../maykr-daemon" }
 # The exit test of the step: the engine over this gate and the git forge.
-vega-engine = { path = "../../vega-engine" }
-vega-git-lab = { path = "../git-lab" }
-vega-testkit = { path = "../../vega-testkit" }
+maykr-engine = { path = "../../maykr-engine" }
+maykr-git-lab = { path = "../git-lab" }
+maykr-testkit = { path = "../../maykr-testkit" }

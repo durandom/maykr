@@ -1,4 +1,4 @@
-//! The Bead facade (`vega_core::BeadStore`) over `bd` with its embedded
+//! The Bead facade (`maykr_core::BeadStore`) over `bd` with its embedded
 //! engine: one store directory per Project, in the daemon's home.
 //!
 //! - Every verb that writes is one call of `bd`, and so one transaction.
@@ -26,11 +26,11 @@ use std::cell::{Cell, Ref, RefCell};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use thiserror::Error;
-use vega_core::{
+use maykr_core::{
     Actor, Bead, BeadError, BeadFilter, BeadId, BeadState, BeadStore, BeadUpdate, Change,
     ChangeKind, ChangeSeq, ClaimNumber, Fact, NewBead, ProjectKey, SeatAddress, Timestamp,
 };
+use thiserror::Error;
 
 use envelope::Envelope;
 use journal::{Held, KeptFact, KeptOwner, PER_RECORD, Projection, data_metadata};

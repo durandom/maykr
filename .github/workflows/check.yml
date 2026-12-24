@@ -25,18 +25,18 @@ jobs:
             "https://github.com/gastownhall/beads/releases/download/v1.4.2/$asset"
           echo "14b7d8edd3c45a1799f45bdfdfcf1a57dd85a83ec05432d9bcc8f4eb434d676b  $asset" | sha256sum --check
           tar -xzf "$asset" bd
-          echo "VEGA_TEST_BD=$dir/bd" >> "$GITHUB_ENV"
+          echo "MAYKR_TEST_BD=$dir/bd" >> "$GITHUB_ENV"
       - name: Check
         run: sh scripts/check.sh
         env:
           # The runner has no rex: the Mux adapter's tests against a private
           # rex server are left out here. They run wherever rex is installed.
-          VEGA_TEST_REX: skip
+          MAYKR_TEST_REX: skip
           # The runner has no wt (worktrunk) either: the worktree adapter's
           # tests against the real tool are left out here.
-          VEGA_TEST_WT: skip
+          MAYKR_TEST_WT: skip
 
-  # What a Session on an Arena that runs Linux needs of vega itself. Built
+  # What a Session on an Arena that runs Linux needs of maykr itself. Built
   # here because the daemon's own host is not one of them. Nothing is
   # published: the archive is kept with the run, for a person to fetch.
   archive:
@@ -60,12 +60,12 @@ jobs:
           set -eu
           cd "$RUNNER_TEMP/archive"
           mkdir unpacked
-          tar -xzf vega-*.tar.gz -C unpacked
-          ./unpacked/vega --version
+          tar -xzf maykr-*.tar.gz -C unpacked
+          ./unpacked/maykr --version
           ls -l unpacked
       - uses: actions/upload-artifact@v4
         with:
-          name: vega-${{ matrix.runner }}
+          name: maykr-${{ matrix.runner }}
           path: |
             ${{ runner.temp }}/archive/*.tar.gz
             ${{ runner.temp }}/archive/tools.toml.txt

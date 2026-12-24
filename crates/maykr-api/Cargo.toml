@@ -1,0 +1,19 @@
+[package]
+name = "maykr-api"
+description = "The one way in: a request, who is calling, the time, and a response. No IO, no clock, no backend names."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+# The wire form of a request and a response: one line of JSON each.
+serde_json = "1"
+thiserror = "2"
+maykr-core = { path = "../maykr-core" }
+maykr-engine = { path = "../maykr-engine" }
+
+[dev-dependencies]
+# The in-memory fakes, for the tests only. The testkit depends on this crate.
+maykr-testkit = { path = "../maykr-testkit" }

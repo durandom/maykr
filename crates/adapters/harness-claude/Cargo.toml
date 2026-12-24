@@ -1,5 +1,5 @@
 [package]
-name = "vega-harness-claude"
+name = "maykr-harness-claude"
 description = "The Harness facade over claude: how a session is started as the normal terminal program, the configuration it reads, and the trust for the directory it works in."
 version.workspace = true
 edition.workspace = true
@@ -8,17 +8,17 @@ publish.workspace = true
 
 [dependencies]
 serde_json = "1"
-vega-core = { path = "../../vega-core" }
+maykr-core = { path = "../../maykr-core" }
 # The steps that put a tool on a host: fetch, run the installer, switch.
-vega-daemon = { path = "../../vega-daemon" }
+maykr-daemon = { path = "../../maykr-daemon" }
 
 [dev-dependencies]
-vega-api = { path = "../../vega-api" }
+maykr-api = { path = "../../maykr-api" }
 # The exit test calls the daemon the way a session does.
-vega-cli = { path = "../../vega-cli" }
-vega-engine = { path = "../../vega-engine" }
+maykr-cli = { path = "../../maykr-cli" }
+maykr-engine = { path = "../../maykr-engine" }
 # The real test starts the real program in a server of its own.
-vega-mux-rex = { path = "../mux-rex" }
+maykr-mux-rex = { path = "../mux-rex" }
 # The contracts of the Harness facade and of the managed configuration,
 # which the in-memory fake passes too.
-vega-testkit = { path = "../../vega-testkit" }
+maykr-testkit = { path = "../../maykr-testkit" }

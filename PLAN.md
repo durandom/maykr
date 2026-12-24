@@ -7,7 +7,7 @@ the rule and role file fields and the contract changes this plan builds on.
 ## Goal of the MVP
 
 On two Arenas (ganymede with the daemon, triton for Sentinels), against one central work
-store, with vega 2.0 itself as the first Project:
+store, with maykr itself as the first Project:
 
 - Scenario 1: an idea becomes a Mission, the Slayer says go, a UAC has Sentinels build it, it lands.
 - Scenario 3: a stuck Sentinel's question reaches the Slayer and the answer flows back.
@@ -56,13 +56,13 @@ No human types into a session in any of them.
       Decided: `CommitId` is a full commit id, 40 or 64 lowercase hex digits. A branch name or
       a short id is refused, so a head or a base always names one commit.
       Decided: the text of a `SummonId` is `<change number>:<rule>:<seat>`, for example
-      `42:r3:sentinel@vega/vega-12`. It parses back into its parts; a number written as `042`
+      `42:r3:sentinel@maykr/maykr-12`. It parses back into its parts; a number written as `042`
       or `+42` is refused.
       Decided: `Timestamp`, `ChangeSeq` and `ClaimNumber` are unsigned 64-bit numbers.
       Decided: in JSON, ids, seat addresses and fixed words are strings (`in_progress` for
       the state), and enums with data are objects with a `type` field in snake_case. Unknown
       fields are ignored.
-      Decided: an `Actor` prints as `slayer`, `vegad` or its seat address, and `vegad` is the
+      Decided: an `Actor` prints as `slayer`, `maykrd` or its seat address, and `maykrd` is the
       daemon's `type` in JSON. The printed form leaves the session out, so it does not parse
       back; JSON does.
       Decided: labels, field names and field values are plain strings for now (`before` and
@@ -73,15 +73,15 @@ No human types into a session in any of them.
       Decided: one `ParseError` for all text forms; `serde_json` is a dev-dependency only.
 - [x] 3. **Bead.** Contract tests, fake, then the `bd` adapter.
       Exit: both pass the same contract tests, including claim numbers and numbered changes.
-      Done, first half: the facade (`vega_core::BeadStore`), the fake
-      (`vega_testkit::FakeBeadStore`) and the contract suite (67 cases); the fake passes it.
-      Done, second half: the real adapter (`vega-bead-bd`, `crates/adapters/bead-bd`) on `bd`
+      Done, first half: the facade (`maykr_core::BeadStore`), the fake
+      (`maykr_testkit::FakeBeadStore`) and the contract suite (67 cases); the fake passes it.
+      Done, second half: the real adapter (`maykr-bead-bd`, `crates/adapters/bead-bd`) on `bd`
       1.4.2 with its embedded engine passes the same suite (72 cases by now), one store
       directory per case.
       Decided: the real adapter follows after step 6, because steps 4 to 6 need only the fake.
       Decided: facades are synchronous traits. They are object-safe, name no IO type and
       return typed errors. Writing verbs take `&mut self`, the time and the actor.
-      Decided: the contract suite is the macro `vega_testkit::bead_store_contract!`. It expands
+      Decided: the contract suite is the macro `maykr_testkit::bead_store_contract!`. It expands
       to one named test per case, each against a new, empty store.
       Decided: a writing verb returns only what the caller cannot know (the new id, the claim
       number). What it changed is read with changes-since, the one path for seeing changes.
@@ -124,7 +124,7 @@ No human types into a session in any of them.
       (session ended, gate verdict, landing result, lease expired, timer fired). It is
       `record_fact` now.
       Decided: `bead_store_contract!` takes a second argument, `unless <expression>`: a reason
-      not to run, as the Mux suite has it. The adapter's tests need `VEGA_TEST_BD`: the
+      not to run, as the Mux suite has it. The adapter's tests need `MAYKR_TEST_BD`: the
       absolute path of a `bd` 1.4.2 binary, or `skip`. Without it they fail and name it. CI
       downloads the release binary, checks its sha256 and runs them.
       Decided: the adapter is handed three absolute paths and refuses to work without them:
@@ -152,11 +152,11 @@ No human types into a session in any of them.
       Decided: the facade's actor, its time and a comment's addressee ride in the tool's actor
       field (`at=<ms> by=<actor> [session=<id>] [to=<seat>]`), which holds 255 bytes; a longer
       one is refused before the write. A journal record whose actor is not of that shape was
-      not written by vega: reading stops there and names the record ("not available"), and no
+      not written by maykr: reading stops there and names the record ("not available"), and no
       verb writes on top of it. The tool's own derived records, which carry no actor, are
       skipped.
       Decided: owner, claim number and end of the lease, a counter of claims and the fact
-      recorded last are kept in the issue's metadata under `vega`; the bead's own metadata
+      recorded last are kept in the issue's metadata under `maykr`; the bead's own metadata
       under `data`. So renewals and facts are journal records like any other. The tool's own
       claim and its lease are not used: nothing would expire it. The tool's status follows the
       facade's state (in progress exactly while owned).
@@ -208,13 +208,13 @@ No human types into a session in any of them.
       Mac, by what else runs there (97 tests, about 1200 calls of the tool). The time goes
       into the tool's writes: they flush the disk, and on macOS flushes do not run side by
       side. One store for several contract cases would save the opens only, under ten
-      seconds, and the cases read whole stores. `VEGA_TEST_BD=skip` leaves them out.
+      seconds, and the cases read whole stores. `MAYKR_TEST_BD=skip` leaves them out.
       Open: the CI step that fetches `bd` was written and never ran: nothing was pushed. How
       long the tests take there is not known.
 - [x] 4. **Rule.** Parse, validate, match a change to reactions, bounds, explain. The default
       rule set.
       Exit: every rule of the default set has a firing and a non-firing test.
-      Decided: the Rule block is plain code in `vega_core::rule`, without a facade trait or a
+      Decided: the Rule block is plain code in `maykr_core::rule`, without a facade trait or a
       fake: it reads a text and does no IO. Where the file lives and who reads it comes with
       the daemon. The `toml` crate (parsing and serde only) is a dependency of the core.
       Decided: `RuleSet::parse` reads and validates in one step and is the only way to make a
@@ -314,7 +314,7 @@ No human types into a session in any of them.
       Decided: the manifest's "Steering" section overrides X2 where they differ: a go is not
       stamped on the beads below. A child an agent adds below an approved Mission is allowed
       and covered; the exit test shows that, and that a hold above stops it.
-      Decided: Steering is plain code in `vega_core::steering`, without a facade trait or a
+      Decided: Steering is plain code in `maykr_core::steering`, without a facade trait or a
       fake. A `Steering` value holds what a Project configures, the narrowing label (default
       `risky`); every function is handed the store. Where the label is configured comes with
       the daemon.
@@ -374,7 +374,7 @@ No human types into a session in any of them.
       `parent` is a note; the exit test shows it changes neither `ready` nor go.
       Closed in step 7: one way of X2 had no test: "edit the Rule file in a branch and land
       it" does not pass the work store. Rules, roles and limits are now read from the
-      configuration tree of the daemon's home and from nowhere else (`vega-daemon`, `files`);
+      configuration tree of the daemon's home and from nowhere else (`maykr-daemon`, `files`);
       a test plants all three in a checkout and in the state tree and they change nothing.
       Closed in step 6: a planner could not set a dependency between beads it proposes
       before the go (Scenario 1, step 6: "T2 depends on T1").
@@ -429,7 +429,7 @@ No human types into a session in any of them.
       was made), the Slayer and a bead that exists; it takes effect on whatever lies below
       the bead at that moment. Applied again it writes nothing. Go, clear go and clear hold
       keep the check.
-      Decided: the Mux facade (`vega_core::Mux`) knows a session by the id of the Summon it
+      Decided: the Mux facade (`maykr_core::Mux`) knows a session by the id of the Summon it
       was started for, not by a `SessionId`: that is the id the manifest starts it under.
       The `SessionId` is what a session calls itself when it fetches its brief. Every verb
       names the Arena.
@@ -440,10 +440,10 @@ No human types into a session in any of them.
       session that does not run is refused; `stop` is safe to repeat.
       Decided: the launch spec is role, seat, bead and the brief pointer, which is the id of
       the summon. The mux hands it on unread.
-      Decided: the Mux contract (`vega_testkit::mux_contract!`, 13 cases) runs on a bench
+      Decided: the Mux contract (`maykr_testkit::mux_contract!`, 13 cases) runs on a bench
       (`MuxBench`) that names two Arenas that can be reached and one that cannot, and can
       make a session end: a mux only observes these.
-      Decided: the Ledger facade (`vega_core::Ledger`) has two verbs, `load` and `save`, over
+      Decided: the Ledger facade (`maykr_core::Ledger`) has two verbs, `load` and `save`, over
       one value: the cursor, the intents by summon id, and the attempts per bead and rule.
       A save replaces the whole value in one atomic step, so cursor and intents cannot be
       saved apart. No finer verb exists; step 6b adds fields, not verbs.
@@ -455,7 +455,7 @@ No human types into a session in any of them.
       fake work store and passes the Bead contract. `FakeLedger::fail_on_save(n)` fails one
       save. `Crash` counts the side effects of the fakes and kills the caller, by a panic
       that `Crash::catch` takes back, right after the n-th.
-      Decided: the engine is the crate `vega-engine`, generic over the three facades. It
+      Decided: the engine is the crate `maykr-engine`, generic over the three facades. It
       keeps nothing in memory between two calls: every entry point loads the ledger, so a
       new engine over the same store, mux and ledger is a restarted daemon.
       Decided: `pump` judges a change by the bead and by go, hold and readiness as they are
@@ -616,7 +616,7 @@ No human types into a session in any of them.
       Decided (6c): the write guard reserves the Inbox mark and what the protocol keeps on a
       bead: only the Slayer removes `inbox`; no agent writes `inbox.<n>`; `reply-to`, once
       set, is changed by the Slayer only; `waiting-on` is written by the seat that owns the
-      bead, the daemon or the Slayer. The names live in `vega_core::protocol`.
+      bead, the daemon or the Slayer. The names live in `maykr_core::protocol`.
       Decided (6c): the fact that a session ended names the seat. `r7-seat` starts a seat
       that owns no bead again when its session ended without a report (the fact is on the
       tracker bead), twice, then the Slayer gets a notice. A session that ends with a report
@@ -691,12 +691,12 @@ No human types into a session in any of them.
       Open: the planner and the coordinating role claim nothing, though Scenario 1 has both
       claim the bead they work on.
 - [x] 7. **API and CLI.** Transport, session tokens, proof of the Slayer's identity, the
-      `vega` verbs for agents and for the Slayer, AXI output.
+      `maykr` verbs for agents and for the Slayer, AXI output.
       Exit: every write in step 6's scenarios can be made through the CLI; no token is never
       the Slayer.
-      Decided: three crates. `vega-api` is the dispatcher `handle(request, credentials, now)`
-      and holds no clock and no IO; `vega-daemon` is the IO around it (the home, the files of
-      a Project, the socket); `vega-cli` is `run(args, env, transport)` and the binary `vega`.
+      Decided: three crates. `maykr-api` is the dispatcher `handle(request, credentials, now)`
+      and holds no clock and no IO; `maykr-daemon` is the IO around it (the home, the files of
+      a Project, the socket); `maykr-cli` is `run(args, env, transport)` and the binary `maykr`.
       Decided: a client hands in a token or nothing. The lookup of the token is the one place
       an actor comes from. Request, verb and envelope refuse fields they do not know, so a
       line that names an actor, a seat or a session of its own is a bad request.
@@ -721,29 +721,29 @@ No human types into a session in any of them.
       and once. Steering, answering and dismissing always need the Slayer's login.
       Decided (Slayer, 2026-12-23): the CLI keeps the token of the login in a file of the
       device, for the user alone, and not in a variable of the environment: `<XDG_CONFIG_HOME
-      or ~/.config>/vega2-cli/slayer-token`, mode 0600 in a directory of mode 0700, written
-      beside its place and moved onto it. `vega login` writes it and prints where, never the
-      token; `vega logout` tells the daemon and removes the file, and removes it also when the
+      or ~/.config>/maykr-cli/slayer-token`, mode 0600 in a directory of mode 0700, written
+      beside its place and moved onto it. `maykr login` writes it and prints where, never the
+      token; `maykr logout` tells the daemon and removes the file, and removes it also when the
       daemon cannot be told (it says so). A second login on a device gives the first one back.
       With `--json` such a login prints `{"type":"logged_in","kept_in":...}` and not the reply
       of the wire, which carries the token.
       Decided (Slayer, 2026-12-23): inside a Session the CLI uses only the Session's token. The
-      marker is that `VEGA2_TOKEN` is set, be it to nothing: then the file is not read, not
+      marker is that `MAYKR_TOKEN` is set, be it to nothing: then the file is not read, not
       written and not removed, whatever the daemon answers to the Session's token. A login made
       in such an environment prints its token and says that it was not kept.
-      Decided: the file is not in the daemon's configuration tree (`~/.config/vega2`), which is
+      Decided: the file is not in the daemon's configuration tree (`~/.config/maykr`), which is
       kept under version control, but in a directory of the CLI's own. A file that others can
       read, or that is no plain file, is refused with `login_file` instead of used.
       Decided: mutation-tested by hand, three ways: a Session whose token is set to nothing
       falls back to the file; a Session whose token the daemon refuses asks again with the
       file; the file is read whether or not a Session runs the CLI. One test caught all three
-      (`crates/vega-cli/tests/cli/login.rs`, the test about the Session); a test of the binary
+      (`crates/maykr-cli/tests/cli/login.rs`, the test about the Session); a test of the binary
       in a fake home holds the same.
       Open: a Slayer's token lives for ever when its device is lost or its file is deleted by
       hand: there is no list of logins and no "log out everywhere". The token store is still
       the fake; the real one must keep the logins over a restart of the daemon.
       Open: the marker guards against a sloppy agent, not a hostile one: a Session that unsets
-      `VEGA2_TOKEN` and runs as the Slayer's user reads the file. Sessions on the Slayer's own
+      `MAYKR_TOKEN` and runs as the Slayer's user reads the file. Sessions on the Slayer's own
       device are the case; on an Arena the Arena user has no such file.
       A HUD in the terminal uses the CLI's login file (step 12a, to confirm there).
       Decided (please confirm): the preview of a steering action is for the Slayer only, like
@@ -760,16 +760,16 @@ No human types into a session in any of them.
       bead. `briefing` reads it with its age; `update <tracker> --set briefing=...` writes it.
       Decided: `project add` creates the work store through the `Projects` facade and the
       tracker bead, and does nothing the second time. With one Project nobody names it; with
-      more the Slayer must (`--project`, `VEGA2_PROJECT`). A session never names one, and is
+      more the Slayer must (`--project`, `MAYKR_PROJECT`). A session never names one, and is
       refused another than its seat's.
-      Decided: the daemon's home is `~/.config/vega2` and `~/.local/state/vega2`, each with
-      `projects/<project>/` below; `VEGA2_CONFIG_DIR` and `VEGA2_STATE_DIR` move them. A path
+      Decided: the daemon's home is `~/.config/maykr` and `~/.local/state/maykr`, each with
+      `projects/<project>/` below; `MAYKR_CONFIG_DIR` and `MAYKR_STATE_DIR` move them. A path
       in or below a home of vega 1.0 is refused. A Project's configuration is `rules.toml`
       (without one, the default set), `limits.toml` and `roles/<role>.toml`.
-      Decided: everything the CLI reads from its environment starts with `VEGA2_`
-      (`VEGA2_TOKEN`, `VEGA2_PROJECT`, `VEGA2_DAEMON`): vega 1.0 runs on the same hosts.
+      Decided: everything the CLI reads from its environment starts with `MAYKR_`
+      (`MAYKR_TOKEN`, `MAYKR_PROJECT`, `MAYKR_DAEMON`): vega 1.0 runs on the same hosts.
       Decided (please confirm): the transport is one line of JSON each way, over a unix
-      socket on the daemon's host (mode 0600, `<state>/vegad.sock`) and over TCP between
+      socket on the daemon's host (mode 0600, `<state>/maykrd.sock`) and over TCP between
       hosts. It is not encrypted and knows nobody but by token: the tailnet is the wire.
       Decided: `go`, `hold`, `clear go` and `clear hold` print a preview with its token and
       write nothing; `apply <token>` does it. No flag does both in one call.
@@ -785,7 +785,7 @@ No human types into a session in any of them.
       sibling `ask_in` that takes the session, because the decision was the one write of a
       session that did not name it.
       Decided: the exit test replays scenarios 1 (at a cap of three and of one), 8, 4 and 10
-      through CLI, transport in memory and API (`crates/vega-cli/tests/cli/scenarios.rs`),
+      through CLI, transport in memory and API (`crates/maykr-cli/tests/cli/scenarios.rs`),
       with the numbers of the engine's own test: eleven sessions, the same rules in the same
       order. The Slayer and every script act by command line alone; every write of a seat
       carries a session, which only the token of its launch gives.
@@ -798,11 +798,11 @@ No human types into a session in any of them.
       Decided: no daemon binary yet. There is no real token store, proof or Project to wire,
       and nothing may be started; `Api::beat(now)` is what a clock will call. Step 11.
       Open: the token does not reach the session yet. It is minted before the start, but the
-      launch has no field for it; step 8 or 9 must hand it over as `VEGA2_TOKEN`. In the
+      launch has no field for it; step 8 or 9 must hand it over as `MAYKR_TOKEN`. In the
       tests `FakeTokens::token_of` stands for the launch.
       Open: two facades have only their fake: the token store (contract suite
       `tokens_contract!`; a real one must survive a restart of the daemon) and the proof of the
-      Slayer (the SSH signature check, and `vega login` signing by itself).
+      Slayer (the SSH signature check, and `maykr login` signing by itself).
       Decided: `Projects` has a real work store now (`BdProjects` in the work store's adapter).
       It stands in front of another `Projects` that holds everything else (mux, ledger, gate,
       forge, rules, configuration) and replaces only the store: `add` creates
@@ -810,7 +810,7 @@ No human types into a session in any of them.
       once and keeps it open, and `open` hands out a handle to the same store each time. A
       Project is there when its store is; what stands behind is told of each. A store that
       cannot be opened is listed and answers `unavailable` with the reason; the others go on.
-      Tested with the real tool behind `VEGA_TEST_BD`, in a home in a throwaway directory,
+      Tested with the real tool behind `MAYKR_TEST_BD`, in a home in a throwaway directory,
       through the API, over the fakes for the rest.
       Open: nothing wires the files of the configuration tree (`files::load`) into a `Projects`
       yet: the rest behind the real stores is still the fake. A store keeps the tool it was
@@ -830,22 +830,22 @@ No human types into a session in any of them.
       address only: a host with two networks to serve needs a second key.
       Open: the listener answers one client at a time; a client that says nothing holds the
       others up for at most thirty seconds.
-      Open: the binary is called `vega`, as vega 1.0's is. Nothing installs it; step 11 must
-      say how both live on one host.
+      Open: the binary was called `vega` then, as vega 1.0's is. Nothing installs it; step 11
+      must say how both live on one host. Settled in 12d: the program has its own name.
       Open: an agent can put the label `inbox` on a bead with `label add` (the guard only
       refuses taking it off), and a session can give its own token back with `logout`; it
       then counts as crashed.
       Open: the hints of a list carry `--project` on, but not its other filters. AXI 7 (a
-      session hook) is not built: vega's deviation applies, a skill stub comes with step 9.
+      session hook) is not built: maykr's deviation applies, a skill stub comes with step 9.
       Open: the scenarios run over the transport in memory. The socket has the contract
       suite and two tests with the API behind a TCP listener on loopback; no scenario runs
       over it, and nothing ran between two real hosts.
 - [ ] 8. **Mux.** Contract tests, fake, then the `rex` adapter, local and on a second host.
       Exit: start by id twice gives one session; list, state, send and stop work on both.
-      Done, on one host: the adapter (`vega-mux-rex`, `crates/adapters/mux-rex`) passes the Mux
+      Done, on one host: the adapter (`maykr-mux-rex`, `crates/adapters/mux-rex`) passes the Mux
       contract on rex 1.0.1 servers that are private to the test process.
       Not done: the run on a second host. It is written and was never run. With
-      `VEGA_TEST_REX_SSH=builder@triton sh scripts/check.sh` the contract runs in both orders,
+      `MAYKR_TEST_REX_SSH=builder@triton sh scripts/check.sh` the contract runs in both orders,
       this host first and the other host first (`tests/two_hosts.rs`); without the variable
       every case says it was not run. The step stays unticked until that run is green.
       Decided: the facade says how a session ended. `SessionState::Ended` carries an `Ending`:
@@ -859,16 +859,16 @@ No human types into a session in any of them.
       not "cannot be reached". `state` answers unknown for it.
       Decided: `mux_contract!` takes a second argument, `unless <expression>`: a reason not to
       run. It serves a machine without rex and the two-host run.
-      Decided: a session of vega's is one rex session on the server of its Arena, with one
+      Decided: a session of maykr's is one rex session on the server of its Arena, with one
       window and one terminal. The adapter keeps no state of its own. All it knows is in
       labels, so a restarted daemon finds its sessions by asking the server.
       Decided: the label of the session is `<namespace>/<summon id> <bead>`; the namespace is
-      `vega` unless the mux is given another. A launch spec that is not the summon's own is
+      `maykr` unless the mux is given another. A launch spec that is not the summon's own is
       written out behind it (`<role> <seat> <brief>`). rex takes 128 characters; a label that
       would be longer fails the start before anything is done. The window's label is the seat.
       Decided: the adapter lists, stops and replaces only sessions whose label lies in its
       namespace. A label in the namespace that it did not write fails `list` (unknown stops:
-      it may be a session of vega's that someone relabelled); `state` of one id still answers.
+      it may be a session of maykr's that someone relabelled); `state` of one id still answers.
       Decided: start looks for a session that runs under the id, and only when there is none
       removes what an earlier one left and creates the session, in one run of one script on
       one connection. rex's idempotency key is not used: it would also swallow the start that
@@ -888,8 +888,8 @@ No human types into a session in any of them.
       Decided: send pastes the text and then enters it with a carriage return: two requests
       on one connection. When the second fails the text sits there typed, and the error says
       so.
-      Decided: the launch spec reaches the program as the variables `VEGA_ROLE`, `VEGA_SEAT`,
-      `VEGA_BEAD` and `VEGA_BRIEF`. A mux has one command for all its sessions, given when it
+      Decided: the launch spec reaches the program as the variables `MAYKR_ROLE`, `MAYKR_SEAT`,
+      `MAYKR_BEAD` and `MAYKR_BRIEF`. A mux has one command for all its sessions, given when it
       is made.
       Decided: an Arena is one rex server: the daemon's own, a socket on the daemon's host, or
       `ssh://[user@]host[:port]`, which rex reaches with the daemon's own ssh. The server is
@@ -906,7 +906,7 @@ No human types into a session in any of them.
       private to the test process: own socket, state directory, home and empty config in a new
       temporary directory, named by address in every call, ended with the test process
       however that ends. The rex server of the account that runs the check is never asked.
-      `VEGA_TEST_REX=skip` leaves these tests out; without rex and without the variable they
+      `MAYKR_TEST_REX=skip` leaves these tests out; without rex and without the variable they
       fail and name it. The CI workflow sets it: its runner has no rex.
       Open: nothing was run against a second host. Not known: whether rex gives exit status 4
       for a refused ssh login or a host that does not answer, whether `--timeout` bounds the
@@ -971,7 +971,7 @@ No human types into a session in any of them.
       follow, `rex events --all --json`: session created and destroyed, client joined and
       left, status changed and removed, child exited. `follow` reads it and gives hints only:
       what changed is asked with `view`. The status hook is one line, given by
-      `vega_mux_rex::report_command(status)` and by `Mux::report_command`, for the agent that
+      `maykr_mux_rex::report_command(status)` and by `Mux::report_command`, for the agent that
       configures the harness; nothing was installed anywhere:
         { printf '\033]7501;state=working\033\\' >/dev/tty; } 2>/dev/null || :
       with `state=idle`, `state=done`, `state=error`, `state=blocked:kind=permission`,
@@ -985,10 +985,10 @@ No human types into a session in any of them.
       so live in the mux adapter for now. Not taken from `dialog.rs`: options and title (the
       daemon answers no dialog) and the `regex` crate (one pattern, written by hand, with a
       test). Not copied: `plugins/post/src/delivery.rs` itself. Its rules are in the engine
-      (`vega-engine/src/deliver.rs`, each test names the 1.0 test it stands for), but the
+      (`maykr-engine/src/deliver.rs`, each test names the 1.0 test it stands for), but the
       file is bound to the wall clock, NATS floors, pause files and bounces, and the engine
       keeps its state in the ledger and is handed the time.
-      Done: delivery (`vega-engine/src/deliver.rs`, `Engine::point`). A summon for a seat
+      Done: delivery (`maykr-engine/src/deliver.rs`, `Engine::point`). A summon for a seat
       whose Session runs is a pointer typed into that Session. The rules, first match wins:
       blocked: never. A dialog on the screen: never. A draft in the input box: never, whoever
       wrote it. An input box seen empty: typed with `send_if_unchanged`, so not when the box
@@ -1025,7 +1025,7 @@ No human types into a session in any of them.
       `OSC7577_TOKEN` away and then becomes the program; without the token neither the program
       nor a hook can ask to be brought back. Proven: on a restoring private server with a
       trust rule, the stand-in that asks comes back in a session of someone else and not in a
-      session of vega's. Why not use it: a program that came back runs in a terminal of an
+      session of maykr's. Why not use it: a program that came back runs in a terminal of an
       earlier instance, which reads as ended, so the daemon would start a second one; the
       daemon counts every start and hands each a new token; whether rex brings a program back
       hangs on rules in the server's `init.lua` and on a hook of `rex skill setup`, and rex
@@ -1039,7 +1039,7 @@ No human types into a session in any of them.
       Manifest change needed: the Mux contract names `list`, `state`, `send`, `stop`, `watch`
       and `set mode`; it now also has the view, the screen, the guarded typing, `forget` and
       `follow`. The intent states have `NotDelivered` and the step `Held`.
-      Open: `Launching` in `vega-daemon` wraps the mux and forwards none of the new verbs, and
+      Open: `Launching` in `maykr-daemon` wraps the mux and forwards none of the new verbs, and
       that crate is not this branch's. Until it does (six plain forwards; for a harness that
       asks at its turn boundary, `send_if_unchanged` answers as its `send` does), every view
       in a real daemon is unknown, so no pointer is typed and the Slayer gets the notice.
@@ -1076,13 +1076,13 @@ No human types into a session in any of them.
       https://code.claude.com/docs/en/hooks. Slayer and agent call through the CLI's code.
       Only the model and the mux are not real.
       Decided: one test runs the real program: `tests/real.rs`, only with
-      `VEGA2_TEST_CLAUDE=1` (`VEGA2_TEST_CLAUDE_BIN` names the program), never in the check.
+      `MAYKR_TEST_CLAUDE=1` (`MAYKR_TEST_CLAUDE_BIN` names the program), never in the check.
       It was run on 2026-12-23 against version 2.1.357, three times, about 0.002 USD each at
       list price (smallest model, one prompt, at most four turns), with the login of the
       account that ran it. Shown: the program takes the plan's command line, with every file
       source off it loads no MCP server, no plugin but its built-in ones and none of the
       account's skills, it asks the hook before the tool call, the "no" stops the call, the
-      model then ran `vega report waiting --slayer` as the refusal told it, and the hooks at
+      model then ran `maykr report waiting --slayer` as the refusal told it, and the hooks at
       the turn boundary and at the end reach the daemon. Each run leaves a transcript under
       `~/.claude/projects` of that account: the cost of the shared login, see below.
       Decided: mutations by hand. `may_work` always yes: 11 tests fail, the exit test among
@@ -1091,7 +1091,7 @@ No human types into a session in any of them.
       nobody: unit and exit test fail. The verb `ended` records nothing: only its API test
       fails; the exit test still passes, because the verb stops the session in the mux and
       the next beat records the crash. The property holds on both ways.
-      Decided: the Harness facade (`vega_core::Harness`) answers one question, `plan`: the
+      Decided: the Harness facade (`maykr_core::Harness`) answers one question, `plan`: the
       program and its arguments, its environment, the files it needs, and the name of its
       conversation, for a fresh start or a resumed one, in mode `cli` or `interactive`. It
       starts nothing: a mux carries the plan out. It is asked without the token, so no plan
@@ -1101,36 +1101,36 @@ No human types into a session in any of them.
       Decided: the launch spec has two parts. Who the session is (role, seat, bead, brief) is
       what a mux keeps and lists. How its program is run (command, directory, environment,
       token, daemon address) a mux carries out once and keeps nowhere; `list` gives none of
-      it back. The token reaches the program in `VEGA2_TOKEN` and by no other way. The mux
+      it back. The token reaches the program in `MAYKR_TOKEN` and by no other way. The mux
       adapter now hands its tool the arguments on standard input: a command line can be read
       by every user of the host. This closes the open point of step 7 (the token reaches the
       session) and two of step 8 (a command per start, a working directory).
-      Decided: the names of the variables are in the core (`vega_core::env`), all with the
-      prefix `VEGA2_`: `TOKEN`, `DAEMON`, `PROJECT`, `ROLE`, `SEAT`, `BEAD`, `BRIEF`.
+      Decided: the names of the variables are in the core (`maykr_core::env`), all with the
+      prefix `MAYKR_`: `TOKEN`, `DAEMON`, `PROJECT`, `ROLE`, `SEAT`, `BEAD`, `BRIEF`.
       Decided: the mux adapter starts a program that has a directory through
       `/bin/sh -c 'cd -- "$1" || exit 97; shift; exec "$@"'`. rex's own option for a
       directory falls back to another one without a word when the directory is not there,
       and a session must not work where it was not sent. Directory and program are arguments
       of that shell, not its text.
-      Decided: the hooks run a hook program of the adapter, `vega-claude-hook`, not
-      `vega may-work` itself. Two reasons, both from the documentation. A hook that exits 1
-      does not block a tool call (only exit 2 does), and `vega may-work` exits 1 for "no".
+      Decided: the hooks run a hook program of the adapter, `maykr-claude-hook`, not
+      `maykr may-work` itself. Two reasons, both from the documentation. A hook that exits 1
+      does not block a tool call (only exit 2 does), and `maykr may-work` exits 1 for "no".
       And the hook must see the tool call, to let the session's own calls of the CLI through.
       The hook program is the CLI under another dialect: it runs the CLI's own code
-      (`vega_cli::run`) over the CLI's own transport and reads its `--json` answer.
+      (`maykr_cli::run`) over the CLI's own transport and reads its `--json` answer.
       Decided (please confirm): the session's own call of the CLI runs without asking the
-      daemon: a shell command that is the word `vega`, its arguments, and no sign a shell
+      daemon: a shell command that is the word `maykr`, its arguments, and no sign a shell
       reads as a second command, a pipe, a redirection or a substitution
-      (`vega_core::harness::own_call`). The brief is the first call of a session and what
+      (`maykr_core::harness::own_call`). The brief is the first call of a session and what
       makes its claim, and under a hold the report must still get out. The daemon checks
-      every such call by its token. Everything else is asked about, also `./vega`, a full
-      path and `vega brief && make`.
+      every such call by its token. Everything else is asked about, also `./maykr`, a full
+      path and `maykr brief && make`.
       Decided: the check before a tool call fails closed. The hook has `onFailure: "block"`:
       a hook program that is missing, crashes or takes longer than 30 seconds blocks the
       call. A daemon that cannot be reached, a dead token and an answer nobody can read
       block it too. Every refusal says why and what to do next, per reason.
       Decided (please confirm): delivery at a turn boundary is asked, not typed. The hook at
-      the end of a turn runs `vega may-stop`; while a summon of the seat waits for its brief
+      the end of a turn runs `maykr may-stop`; while a summon of the seat waits for its brief
       the session is kept going and told which brief to fetch. Typing through the mux was
       the other way: in mode `cli` the program reads no input, so the text is lost; in mode
       `interactive` it lands in the line a person is typing. The launching mux therefore
@@ -1141,15 +1141,15 @@ No human types into a session in any of them.
       told once, at the end of its turn, to report. If it stops again, it stops, and the
       crash is recorded. In mode `interactive` this is not asked: a person ends turns all
       the time.
-      Decided: two verbs beside `may-work`, both for a session only. `vega may-stop
+      Decided: two verbs beside `may-work`, both for a session only. `maykr may-stop
       [--mode cli|interactive]` exits 1 while something stands against the end of the turn.
-      `vega ended --how <word>` is the word of the program that it is ending: without a
+      `maykr ended --how <word>` is the word of the program that it is ending: without a
       report before it the crash is recorded at once (the engine's existing fact), the token
       is dead, and the mux is told to stop the session, so the seat is started for its next
       summon and not pointed into a program that is going away. The beat stays the backstop
       for a program that dies without a word.
       Decided: chat is not a channel, said in three places. Every session's prompt starts
-      with the same paragraph (`vega_daemon::launch::HOUSE`): results leave through `vega`,
+      with the same paragraph (`maykr_daemon::launch::HOUSE`): results leave through `maykr`,
       nobody reads the chat, and if a person types here, answer them and put what was
       decided on the bead. The brief ends with it. The refusal at the turn boundary says it.
       Decided: isolation from what the Arena user has set up for themselves is one value of
@@ -1197,9 +1197,9 @@ No human types into a session in any of them.
       that a transcript lies on the disk of one Arena and not of another.
       Decided: role files. `roles/<role>.toml` gains `prompt`, `may`, `needs` and a
       `[harness]` table (`name`, `model`, `mode`). Prompt and harness come together or not at
-      all; a role with neither is known to the engine and cannot be started. vega ships
-      `pm`, `uac` and `sentinel` in `crates/vega-daemon/roles/`
-      (`vega_daemon::files::DEFAULT_ROLES`). Tests keep them honest: the daemon loads them,
+      all; a role with neither is known to the engine and cannot be started. maykr ships
+      `pm`, `uac` and `sentinel` in `crates/maykr-daemon/roles/`
+      (`maykr_daemon::files::DEFAULT_ROLES`). Tests keep them honest: the daemon loads them,
       each says how the work comes, how it goes back and what is never done, in at most 40
       lines, and every command and flag they name is one the CLI has.
       Decided (please confirm): the shipped role files name the harness (`name = "claude"`).
@@ -1209,7 +1209,7 @@ No human types into a session in any of them.
       to choose, and the Arena of a role is still the one its file names. Keycards, the
       workspace kind, the brief's contents and the limits of the role file in
       `docs/scenarios.md` are not in the file.
-      Decided: the launching mux (`vega_daemon::Launching`) stands between the minting mux
+      Decided: the launching mux (`maykr_daemon::Launching`) stands between the minting mux
       and the real one. It asks the harness, writes the plan's files (mode 0600, directory
       0700) into `<state>/projects/<project>/sessions/<summon id>/`, refuses a plan with a
       file anywhere else, and never touches the token. Nothing is written under `~/.claude`
@@ -1222,7 +1222,7 @@ No human types into a session in any of them.
       Open: with the project source off, the repository's own `CLAUDE.md` is not loaded.
       That is on purpose: the same switch keeps out `.claude/settings.json` of a branch,
       whose hooks an agent could write. The Sentinel's prompt says to read the file.
-      Open: under a hold nothing runs but `vega`. `docs/scenarios.md` scenario 4 wants the
+      Open: under a hold nothing runs but `maykr`. `docs/scenarios.md` scenario 4 wants the
       Sentinel to commit its work in progress first; that needs a verb of the Forge or an
       exception, step 10. The refusal tells the session to report `waiting --slayer`.
       Open: how the program ended (`--how`: `prompt_input_exit`, `logout`, `other`) is taken
@@ -1259,16 +1259,16 @@ No human types into a session in any of them.
       Decided: the exit test is still `crates/adapters/harness-claude/tests/exit.rs`, through
       CLI, API and engine over the fakes, with the shipped role files, the shipped profile
       and the adapter's plan; no hook and no stand-in program. Without its brief a Sentinel
-      is refused `vega report done` and `vega may-work` (the check of the shim before a
+      is refused `maykr report done` and `maykr may-work` (the check of the shim before a
       commit and a push), both with `no_session`, and the UAC, which the go woke, is refused
-      `vega land` the same way. With the brief the check passes, a hold stops it (`held`),
+      `maykr land` the same way. With the brief the check passes, a hold stops it (`held`),
       and after the report the token is dead. For the crash the test ends the program in the
       fake mux and nothing else: the next beat records the crash, kills the token and starts
       the seat again; a session that reported leaves no crash.
-      Decided (please confirm): a seat asks for a landing only while it may work. `vega land`
+      Decided (please confirm): a seat asks for a landing only while it may work. `maykr land`
       by a session now runs the engine's `may_work` first (no brief, work ended, hold: no
       landing). Before, a UAC session that had fetched no brief could ask. The Slayer's own
-      `vega land` is unchanged.
+      `maykr land` is unchanged.
       Decided: `may-stop` and `ended` are removed everywhere (API verbs, CLI commands, the
       engine's `may_stop` and `ended`, the replies `stop` and `ended`), and so is the hook
       program. `may-work` stays, for the shims. No end hook: the Mux reports a program's end
@@ -1281,7 +1281,7 @@ No human types into a session in any of them.
       does not end by itself as `--print` did; a seat whose mux still says "running" would be
       pointed to its next summon instead of being started for it, and would count against
       the cap. The role files say it: the report ends the Session.
-      Open: that stop comes while the program is still in the turn that ran `vega report`.
+      Open: that stop comes while the program is still in the turn that ran `maykr report`.
       Whether the transcript keeps its last lines was not tried. A mux that cannot be reached
       at that moment is not asked again: the program stays until somebody closes it.
       Open: a session that goes silent without a report and whose program stays open is no
@@ -1315,15 +1315,15 @@ No human types into a session in any of them.
       a question (`dontAsk`, and `permissions.denyInsteadOfPrompting` for a plan or a
       question of the model), since as a rule nobody sits at the window; with `asks = true`
       the person is asked (`default`). The shipped roles do not ask.
-      Decided: the house text every session starts with (`vega_daemon::launch::HOUSE`) now
+      Decided: the house text every session starts with (`maykr_daemon::launch::HOUSE`) now
       also says: some tools, `git` among them, answer with a hint on stderr, a line that
-      begins with `vega:`; do what it says. And: the daemon may type a short line here; run
-      the `vega` command it names. The sentence about refused tool calls is gone.
+      begins with `maykr:`; do what it says. And: the daemon may type a short line here; run
+      the `maykr` command it names. The sentence about refused tool calls is gone.
       Decided: the role files `pm`, `uac`, `sentinel` are rewritten as first messages for a
-      reader who knows nothing else: who you are, how the work comes (`vega brief`), how it
-      goes back (one report; a question through `vega ask`, never a question dialog and
+      reader who knows nothing else: who you are, how the work comes (`maykr brief`), how it
+      goes back (one report; a question through `maykr ask`, never a question dialog and
       never waiting in the window), what is never done. Tests keep them short (40 lines, 100
-      columns), keep every `vega` command they name real, and keep the old sentences out.
+      columns), keep every `maykr` command they name real, and keep the old sentences out.
       Reused from vega 1.0: from `.beads/PRIME.md` the rules for discovered work (a bead of
       its own, never a wider scope), for a bead that stands alone and has a testable
       acceptance, and that agents never steer; from the sentinel footer of
@@ -1336,7 +1336,7 @@ No human types into a session in any of them.
       Decided: a role says what it needs, and the daemon picks the Arena.
       `<config>/arenas.toml` lists the Arenas with their capabilities, in the order of
       preference; a role runs in the first one that has everything in its `needs`
-      (`vega_daemon::arenas`). The pick is made when the configuration is loaded, so the
+      (`maykr_daemon::arenas`). The pick is made when the configuration is loaded, so the
       engine still reads one Arena per role and is untouched. A role file may still say
       `arena = "<name>"`: the exception; the Arena must be declared and have what the role
       needs. A role no Arena fits refuses the configuration and says what is missing where.
@@ -1348,7 +1348,7 @@ No human types into a session in any of them.
       a field; a role that must not run there says so by a need the Arena lacks. The pick is
       per role, not per Session: load and reachability do not move a Session elsewhere.
       Decided: the managed configuration of a harness is a facade of its own,
-      `vega_core::harness_config`, with no backend name. A profile is a TOML file:
+      `maykr_core::harness_config`, with no backend name. A profile is a TOML file:
       `instructions`, `skills`, `plugins`, `secret = [keys]`, `[managed]`, `[fleeting]`. A
       key is the harness's own name with dots; it stands for everything below it. Managed:
       the daemon writes it, a change by hand is drift. Fleeting: the daemon sets a default
@@ -1364,12 +1364,12 @@ No human types into a session in any of them.
       Decided: the tree. `<config>/harness/<harness>.toml` is the global layer,
       `<config>/projects/<project>/harness/<harness>.toml` the Project's,
       `<config>/projects/<project>/harness/<harness>/<role>.toml` the Role's
-      (`vega_daemon::profiles`). A missing file declares nothing. The loader lays them over
+      (`maykr_daemon::profiles`). A missing file declares nothing. The loader lays them over
       one another into `RoleSetup.profile`; a file with a problem refuses the configuration
       and names the file, never a value.
-      Decided: the global layer vega ships lies in the adapter
-      (`crates/adapters/harness-claude/profile.toml`, `vega_harness_claude::PROFILE`), not in
-      `crates/vega-daemon`: the code that names the file would otherwise name the backend
+      Decided: the global layer maykr ships lies in the adapter
+      (`crates/adapters/harness-claude/profile.toml`, `maykr_harness_claude::PROFILE`), not in
+      `crates/maykr-daemon`: the code that names the file would otherwise name the backend
       outside `crates/adapters/`. It declares the logins as secret (`apiKeyHelper`,
       `env.ANTHROPIC_API_KEY`, `env.ANTHROPIC_AUTH_TOKEN`, `env.CLAUDE_CODE_OAUTH_TOKEN`),
       manages `env.DISABLE_AUTOUPDATER = "1"` and `hooks = {}` (a hook nobody declared is
@@ -1416,21 +1416,21 @@ No human types into a session in any of them.
       instructions, and left alone otherwise. `~/.claude.json` is merged only for the
       declared keys the program keeps there, under the program's own lock, and the rest of
       it is never looked at. Before a file is written its old text is kept beside it
-      (`<file>.vega2-bak`); the new text is a new file put in its place in one step. A file
+      (`<file>.maykr-bak`); the new text is a new file put in its place in one step. A file
       that is not what the program writes is an error and stays untouched; everything is
       read before anything is written. A home without `~/.claude` gets nothing made up.
       Tests: the contract on throwaway homes and `tests/takeover.rs`.
       Not reused from vega 1.0: `upsert_hook` and the seeded keys of `merge.rs` (2.0 declares
       no hook and has the fleeting kind for a default), and the per-tool registry of
       `plugins/config`: the profile is the registry.
-      Decided (please confirm): a file vega rewrites comes out with its keys sorted. The
+      Decided (please confirm): a file maykr rewrites comes out with its keys sorted. The
       program does not mind, a person reading a diff might. Keeping the order needs a
       feature of the JSON library that would change the order of every JSON the workspace
       prints. vega 1.0 kept the order.
       Decided: folder trust. The program keeps it in the state file of the user,
       `~/.claude.json`, as `projects["<path>"].hasTrustDialogAccepted`; no flag, variable or
       settings key answers the question for the terminal program, and trust for the home
-      directory is never kept. The writer (`vega_harness_claude::trust`) is adapted from
+      directory is never kept. The writer (`maykr_harness_claude::trust`) is adapted from
       vega 1.0 (`crates/vega-herdr/src/launch.rs`: `trust_claude_in`, `set_trust`, `Lock`,
       with its tests): under the program's lock directory `<file>.lock` it reads again,
       sets the one key, puts the new file in place in one step and reads it back. It keys
@@ -1472,9 +1472,9 @@ No human types into a session in any of them.
       yet), a changed account on resume, the consent for usage credits of a larger model
       (the model is the role file's choice), approval of server-managed settings and of an
       `--add-dir` directory (not used).
-      Decided: the real test, `tests/real.rs`, never in the check. `VEGA2_TEST_CLAUDE=1`
+      Decided: the real test, `tests/real.rs`, never in the check. `MAYKR_TEST_CLAUDE=1`
       uses the real home and writes nothing there itself: it runs only where the checkout is
-      trusted already. `VEGA2_TEST_CLAUDE=home` gives the program a home of the test's own
+      trusted already. `MAYKR_TEST_CLAUDE=home` gives the program a home of the test's own
       with a copy of the state file, in which the adapter's writer trusts a new directory.
       The mux is the real adapter on a server of the test alone.
       It was run on 2026-12-24 against 2.1.357, twice with `=home`, at no cost: the program
@@ -1533,7 +1533,7 @@ No human types into a session in any of them.
       configuration, no prompt, no hooks, a home in the daemon's own tree. A remote address
       with a credential in it is refused. A clone the adapter makes is bare, so it has no
       main checkout; a clone that has one is taken as it is, and worktrees are refused inside
-      it. Branch `vega/<role>/<bead>` or `vega/<role>`; worktree `bead/<role>/<bead>` or
+      it. Branch `maykr/<role>/<bead>` or `maykr/<role>`; worktree `bead/<role>/<bead>` or
       `seat/<role>` below the directory configured.
       Decided (please confirm): the gate checks what would land: the head when it has the
       base in it, else the merge of the two, in a working tree of its own on no branch. A
@@ -1553,22 +1553,22 @@ No human types into a session in any of them.
       Decided: the check of a Project is `gate.toml` in the daemon's configuration of the
       Project: `command` (program and arguments), `time_limit` in seconds, `evidence_bytes`
       (8192), `[env]`. `forge.toml` there has `remote`, `base` (main) and `repository`.
-      `vega_daemon::evidence` reads both. Nothing is read from the repository. A check gets
-      the environment it is given and `VEGA2_GATE_BEAD`, `_HEAD`, `_BASE`; a `VEGA2_` name in
+      `maykr_daemon::evidence` reads both. Nothing is read from the repository. A check gets
+      the environment it is given and `MAYKR_GATE_BEAD`, `_HEAD`, `_BASE`; a `MAYKR_` name in
       `[env]` is refused.
       Decided: forge tokens are a facade of their own, `ForgeTokens`: a token for one
       repository of one Project, at most an hour. Which repository a Project has is the
       mint's configuration, never the caller's word. A session asks with the new verb
       `forge_credential` (a seat only; the Project is the one of its seat), refused as
       `no_credential` for any other repository. Nothing is kept or written; every call mints.
-      Decided: git gets the token through `vega git-credential`, which speaks git's
+      Decided: git gets the token through `maykr git-credential`, which speaks git's
       credential helper protocol and asks the daemon with the session's token. Without a
       credential it says `quit=true`: git asks no other helper and no person. The helper is
       configured by the environment of the session alone (`GIT_CONFIG_COUNT` and its keys,
       with every other helper dropped and `credential.useHttpPath`), never in a repository or
       a home; the secret is on no command line and in no address. Tested with the real git
       and the real binary against a daemon on a socket.
-      Decided (please confirm): `vega forge credential <repository>` shows that a credential
+      Decided (please confirm): `maykr forge credential <repository>` shows that a credential
       is there and never the secret, with `--json` too. The secret leaves the CLI through
       the helper only.
       Decided (please confirm): every seat of a Project gets a token for the Project's
@@ -1578,15 +1578,15 @@ No human types into a session in any of them.
       of the Project's own hooks, and it sees neither a pull nor a merge that moves the
       branch forward nor `--no-verify`. The shim refuses commit, merge, cherry-pick, revert,
       rebase, am and pull (an alias for one of them too) in the main checkout of the clone
-      that `VEGA2_WORKTREE` belongs to, and in no other repository: a test suite that makes
+      that `MAYKR_WORKTREE` belongs to, and in no other repository: a test suite that makes
       repositories of its own is left alone. It is a rail, not a wall.
-      Decided: a shim is inert without `VEGA2_TOKEN`: the call goes to the next tool of the
+      Decided: a shim is inert without `MAYKR_TOKEN`: the call goes to the next tool of the
       name on PATH with its output and exit code. A refusal is exit code 126, nothing on
-      stdout, and the `vega` command to use on stderr. `materialise` writes the shims into a
-      directory; `session_env` gives PATH with that directory first, `VEGA2_WORKTREE` and the
+      stdout, and the `maykr` command to use on stderr. `materialise` writes the shims into a
+      directory; `session_env` gives PATH with that directory first, `MAYKR_WORKTREE` and the
       helper configuration. Nothing is installed and no real PATH or hook is touched.
       Decided: the tests with git run against throwaway repositories with a bare repository
-      as remote (`git-lab`), with `/usr/bin/git` or `VEGA_TEST_GIT` and an emptied
+      as remote (`git-lab`), with `/usr/bin/git` or `MAYKR_TEST_GIT` and an emptied
       environment. One such repository at a time per test program: many `git` at once are
       slow on macOS. The scripts were also run under `dash`.
       Decided: mutation-tested by hand, each put in, the tests run, taken out. Caught: a
@@ -1630,7 +1630,7 @@ No human types into a session in any of them.
       waits at most 60 seconds for a gate run.
       Manifest change needed: the Forge row names one contract. The code has it as `Forge`,
       `Worktrees` and `ForgeTokens`. `CI status for a head` is in the row and in no facade.
-      **Rework 2026-12-23** (after the Slayer's decisions of that day: the shims on vega
+      **Rework 2026-12-23** (after the Slayer's decisions of that day: the shims on maykr
       1.0's shim core and asking the daemon, hints with every answer, worktrees with
       worktrunk, the real mint).
       Shims. Reused from vega 1.0 (the map's section 1): `crates/vega-shim/src/lib.rs` is
@@ -1643,20 +1643,20 @@ No human types into a session in any of them.
       `pane_key`, `is_pane`, the once-a-session hint files and the call counter (they know the
       old multiplexer and a state directory 2.0 does not have), the override variable for the
       real tool, the legacy marker value, `shims/gh`, `shims/bd` (it routes 1.0 commands) and
-      the `wt-guard` hook. The shell scripts of step 10 are gone: one binary, `vega-shim`,
+      the `wt-guard` hook. The shell scripts of step 10 are gone: one binary, `maykr-shim`,
       linked under the name of each tool.
-      Decided: the markers are `VEGA2_<TOOL>_SHIM_ACTIVE` and `VEGA2_SHIM_HOPS`, and the
+      Decided: the markers are `MAYKR_<TOOL>_SHIM_ACTIVE` and `MAYKR_SHIM_HOPS`, and the
       signature in the binary is 2.0's own. A 1.0 shim on the same PATH is an ordinary tool
       to a 2.0 shim and the other way round; the hop limit ends a loop of the two.
       Decided: the `git` shim asks the daemon at `commit` and `push` and at nothing else, an
-      alias for one of them too, in the clone of `VEGA2_WORKTREE` only. A commit is where work
+      alias for one of them too, in the clone of `MAYKR_WORKTREE` only. A commit is where work
       comes into being, a push is where it leaves the Arena. Everything that reads, and
       everything that moves work that is already there (rebase, merge, stash, checkout,
       reset), is not asked: each question is a round trip to the daemon, and a Session that
       may not work is stopped by its harness, not by git. The shim runs
-      `"$VEGA2_VEGA" may-work --json` (the `vega` of the Session by its whole path, never one
+      `"$MAYKR_BIN" may-work --json` (the `maykr` of the Session by its whole path, never one
       from PATH) and waits 10 seconds. `allowed: false` refuses with the daemon's reason and
-      the command to use (`vega brief`, `vega steering explain <bead>`, `vega show <bead>`)
+      the command to use (`maykr brief`, `maykr steering explain <bead>`, `maykr show <bead>`)
       on stderr, exit 126, nothing on stdout. A token the daemon does not know refuses too.
       A daemon that cannot be reached, an answer nobody can read, and a panic of the shim
       itself let the call through with one line on stderr. The guard of the main checkout is
@@ -1665,7 +1665,7 @@ No human types into a session in any of them.
       command to name in its place, and a Session has no credential for the hosted forge
       besides the one-repository token.
       Decided (please confirm): `wt-guard` (the post-checkout hook of 1.0) is not copied.
-      Nothing of vega is written into a repository; a worktree made without the adapter has
+      Nothing of maykr is written into a repository; a worktree made without the adapter has
       no ready mark and is set up when the adapter is asked for it.
       Hints. Decided: an answer of the API is `Answer`: the response as it was, and beside it
       `hints` (left out when empty, so an answer without hints is the line it always was).
@@ -1725,7 +1725,7 @@ No human types into a session in any of them.
       (macOS and Linux), `pacman -S worktrunk` (Arch), `cargo install worktrunk` (any host
       with Rust), `conda install -c conda-forge worktrunk`, `winget install
       max-sixty.worktrunk` (Windows), as its documentation says.
-      Decided: the tests against the real `wt` are switched by `VEGA_TEST_WT` (the path of
+      Decided: the tests against the real `wt` are switched by `MAYKR_TEST_WT` (the path of
       the tool, or `skip`; CI sets `skip`). They run in throwaway repositories with an
       emptied environment and a settings directory of their own.
       Mint. Reused from vega 1.0 (the map's section 4): `plugins/secrets/src/git_credential.rs`
@@ -1755,7 +1755,7 @@ No human types into a session in any of them.
       the copy stays the copy.
       Decided: mutation-tested by hand, each put in, the tests run, taken out. Caught: the
       `git` shim letting a commit through without a claim (3 tests, one of them through the
-      `vega` binary), the shim refusing when the daemon cannot be asked (2), a hint line on
+      `maykr` binary), the shim refusing when the daemon cannot be asked (2), a hint line on
       stdout (24), the mint not naming the one repository (5, by the mint's own look at the
       answer; with that look taken out too, 3, the contract's case of the scope among them),
       the worktree adapter recording commands the Slayer did not approve (2).
@@ -1770,16 +1770,16 @@ No human types into a session in any of them.
       configuration: where the Slayer's list of approved commands, the settings directory
       and the mint's file lie is not decided. `forge.toml` names a Project's repository and
       the mint's file names it again; they must say the same.
-      Open (step 11): who sources `activate.sh` and sets `VEGA2_SHIMS` and `VEGA2_VEGA` is
+      Open (step 11): who sources `activate.sh` and sets `MAYKR_SHIMS` and `MAYKR_BIN` is
       the harness configuration's. The hooks of a Project run with the adapter's emptied
       environment (the git of the adapter and `/usr/bin:/bin` on PATH); what a real
       Project's hooks need on PATH must be given to the adapter.
       Open: the hints cost reads of the work store with every call of a Session (the bead,
       the claim, the inbox). Not measured against the real store.
-      Open: the shim drops what `vega may-work` writes to stderr, so a hint does not reach a
+      Open: the shim drops what `maykr may-work` writes to stderr, so a hint does not reach a
       Session through `git`. A push of a Session to the main line is not refused by the
       shim; the forge's ruleset is the wall.
-      Open: `cargo test -p vega-cli` alone does not build `vega-shim`; two tests of the
+      Open: `cargo test -p maykr-cli` alone does not build `maykr-shim`; two tests of the
       binary need the whole workspace built, as the check does it.
       Open: the Worktrees facade has no verb that lists worktrees, so the adapter has none.
       worktrunk writes `worktrunk.*` keys into the configuration of the clone and a `wt`
@@ -1817,7 +1817,7 @@ No human types into a session in any of them.
       `take` and `verify`, where verify means restored once into a throwaway place and
       compared. `ArenaExec`: run one command with an environment on an Arena and give its exit
       code and what it wrote; the real one over ssh is step 11.
-      Decided: the rules live in one manager in the engine (`vega_engine::Tools`), proven over
+      Decided: the rules live in one manager in the engine (`maykr_engine::Tools`), proven over
       the fakes. The order of an upgrade: what is in use, what could be had, do sessions run,
       install, check, copy the work and restore the copy once (only for the tool that holds the
       work, and only when a version is in use), do sessions run now, activate. A version that
@@ -1831,7 +1831,7 @@ No human types into a session in any of them.
       busy. The Slayer runs the command again when the factory is quiet.
       Decided: on a host a tool lives in `<tools>/<name>/<version>/`, with two small files
       beside the versions: `active` and `before`. For the daemon's own host `<tools>` is
-      `<state>/tools`. The steps (`vega_daemon::tools`) are commands through `ArenaExec`:
+      `<state>/tools`. The steps (`maykr_daemon::tools`) are commands through `ArenaExec`:
       `uname` for the platform, `curl` to fetch (https only, or a file for the tests; plain
       http is refused), `sha256sum` or `shasum` to compare, `tar` to unpack one named member,
       `mv` to switch. The command a step runs is built from nothing but the home and a fixed
@@ -1871,20 +1871,20 @@ No human types into a session in any of them.
       updates it with. Not covered: a login, a call of a model, hooks firing, and the option
       `--append-system-prompt-file`, which the help does not list.
       Decided: the API has `tool_list` (everybody who is known), `tool_check` and
-      `tool_upgrade` (the Slayer); the CLI has `vega tool list`, `vega tool check <name>
-      [--arena]` and `vega tool upgrade <name> [--arena]`. A check that does not pass and an
+      `tool_upgrade` (the Slayer); the CLI has `maykr tool list`, `maykr tool check <name>
+      [--arena]` and `maykr tool upgrade <name> [--arena]`. A check that does not pass and an
       upgrade after which the tool is not as it should be end with exit code 1, with the failed
       case or the reason in the output. A tool nobody manages is `no_tool`. The name of a tool
       is data the composition root gives; the core knows none.
       Decided (please confirm): `tool check` is for the Slayer only. It starts processes and,
       for the mux's tool, a server; an agent has `tool list`.
       Decided: the exit test has two halves. A fake tool whose check fails is not taken into
-      use: `crates/vega-engine/tests/tools.rs`
+      use: `crates/maykr-engine/tests/tools.rs`
       (`a_version_whose_check_fails_is_not_taken_into_use`), and again through API and CLI. A
       real upgrade in a temp home keeps the old version and a restorable backup:
       `crates/adapters/bead-bd/tests/store/upgrade.rs`
       (`a_real_upgrade_keeps_the_version_before_and_a_backup_that_restores`), behind
-      `VEGA_TEST_BD`. There the real 1.4.2 is fetched from a mirror in a directory (`file://`),
+      `MAYKR_TEST_BD`. There the real 1.4.2 is fetched from a mirror in a directory (`file://`),
       with a checksum file, installed, checked and used to write a store. The upgrade goes to a
       stand-in "1.4.3": a script around the same real binary that says the other version,
       because the adapter accepts only 1.4.2 and no second real version exists that it accepts.
@@ -1895,7 +1895,7 @@ No human types into a session in any of them.
       the check. Tried by hand: the real 1.3.4, told to be accepted, passes all six cases.
       Published under the name of 1.4.2 it is refused at install, because the binary says
       1.3.4; under its own name it fails the first case, "works with no other version" (opt-in
-      test, `VEGA_TEST_BD_OLD`). `Tool::accepting` and `BdRelease::accepting` widen the list
+      test, `MAYKR_TEST_BD_OLD`). `Tool::accepting` and `BdRelease::accepting` widen the list
       for tests only.
       Decided: the three rules were mutation-tested by hand in the manager. Activate despite a
       failing check: caught (four tests). Skip the backup before a work store upgrade: caught
@@ -1911,7 +1911,7 @@ No human types into a session in any of them.
       with a server of its own, and the harness's check against the installed binary in an
       empty home.
       Open: the facade is used by nothing but the manager and its verbs. No composition root
-      registers the three tools, so `vega tool list` on a real daemon shows none. Step 11.
+      registers the three tools, so `maykr tool list` on a real daemon shows none. Step 11.
       Open: versions pile up on disk; nothing prunes them. vega 1.0 kept three generations or
       seven days. (Backups piled up too, and were copied to no second host: closed in 10g.)
       Open: the mux tool's script takes no version and has no checksum; what "stable" gives is
@@ -1939,12 +1939,12 @@ No human types into a session in any of them.
       "Does it pass the contract tests" is, for a real tool, a small check built into the
       adapter (named above per tool), not the adapter's whole contract suite, which needs a
       test harness the daemon does not carry.
-- [x] 10c. **The daemon program and the rehearsal.** The process around the engine: `vegad`,
-      its configuration, `vegad check`, and a dress rehearsal with the real tools and a
+- [x] 10c. **The daemon program and the rehearsal.** The process around the engine: `maykrd`,
+      its configuration, `maykrd check`, and a dress rehearsal with the real tools and a
       stand-in for the model. Nothing is installed: step 11 does that.
-      Exit: scenario 1 with three tasks and scenario 10 on one host run through a real `vegad`
-      and the real `vega`, with `vegad` killed once on the way and nothing landed twice.
-      Built, generic over the facades (`vega-daemon`, tested against the fakes): `Daemon` gives
+      Exit: scenario 1 with three tasks and scenario 10 on one host run through a real `maykrd`
+      and the real `maykr`, with `maykrd` killed once on the way and nothing landed twice.
+      Built, generic over the facades (`maykr-daemon`, tested against the fakes): `Daemon` gives
       one Project its beat per turn (`Api::beat_project`: pump, tick, sweep) and answers every
       request through `Api::answer`, so the hints reach the sessions; a Project a request
       wrote to has its beat next. `serve` is the process loop, `process` the lock and the
@@ -1954,7 +1954,7 @@ No human types into a session in any of them.
       format is unavailable, never empty. `SshProof` checks the Slayer's signature with
       `ssh-keygen -Y verify` against `<config>/slayer/allowed_signers`. `Launching::placing`
       gives every session its own place (directory, user, variables, the way to the daemon).
-      Built, the composition root (`crates/adapters/vegad`, the one crate that names every
+      Built, the composition root (`crates/adapters/maykrd`, the one crate that names every
       tool, which is why it lies with the adapters and the backend-name check needs no
       exception): `compose` makes the real adapters from the configuration, `rest` holds what
       a Project has besides its work (file ledger, launcher and mux, local gate and git forge
@@ -1981,7 +1981,7 @@ No human types into a session in any of them.
       Decided: the daemon polls. `Mux::follow` stays unused: a beat every `rhythm` seconds
       (default 2, 1 in the rehearsal) and at once after a write is enough for the scenarios,
       and a hint from the mux would save at most one rhythm.
-      Decided: one daemon over one home. The lock is `<state>/vegad.lock`, taken with the
+      Decided: one daemon over one home. The lock is `<state>/maykrd.lock`, taken with the
       standard library before anything of the home is touched; the system frees it when the
       process ends, however it ends, so a kill leaves nothing to clear. The file holds the
       process id for a person to read; the lock decides, never the number. With the lock held
@@ -1989,7 +1989,7 @@ No human types into a session in any of them.
       Decided: `SIGTERM`, `SIGINT` and `SIGHUP` set a flag; the core finishes the job in hand,
       removes the socket and exits 0. No signal reads the configuration anew: the
       configuration is read when the daemon starts and when a Project is added, and a change
-      takes effect with the next start. `vegad check` is what to run before that.
+      takes effect with the next start. `maykrd check` is what to run before that.
       Decided (please confirm): the configuration, all in the config tree, none of it a
       secret. `daemon.toml`: `listen`, `rhythm`, `log_calls`, `namespace` (first part of
       session and branch names; default the adapters' own), `[author]` (who the
@@ -1997,21 +1997,21 @@ No human types into a session in any of them.
       run as), `work` (clones and worktrees: `<work>/<project>/clone` and `/worktrees`), `mux`
       (`own`, `socket:<path>`, `ssh:[<user>@]<host>`), `daemon` (how a session there reaches
       the daemon; default the socket). `tools.toml`: the absolute path of every program
-      (`store`, `mux`, `git`, `vega`, `shim`, `proof`), `path` (a session's PATH behind its
+      (`store`, `mux`, `git`, `maykr`, `shim`, `proof`), `path` (a session's PATH behind its
       shims), `[harness] <name> = <program>`, `[worktrees] program, hook_patience`.
       `projects/<p>/worktrees.toml`: `approved`, the hook commands the Slayer approved.
       `forge-tokens.toml`: the mint's allowlist with the App id, the installation id and the
       path of the key file (the adapter's format; without the file no session gets a token).
       `slayer/allowed_signers`: one line, `slayer <public ssh key>`.
-      Decided: `vegad check` reads all of it and prints one line per finding with what to do
+      Decided: `maykrd check` reads all of it and prints one line per finding with what to do
       (`checks[N]{status,name,message,fix}` and a summary; exit 1 when something is missing or
       wrong). It opens nothing for writing, makes no directory, runs no program, listens
       nowhere, and asks a key file only for its kind and mode. It says when `forge.toml` and
       the mint's file name different repositories.
-      Decided (please confirm): the daemon never writes into the config tree. `vegad init
+      Decided (please confirm): the daemon never writes into the config tree. `maykrd init
       [--project <p>]` is the one command that does, run by the Slayer: it writes the shipped
       harness profile to `<config>/harness/<name>.toml`, and the shipped role files of a
-      Project, each only where no file is. So `vega project add <p>` needs the Project's
+      Project, each only where no file is. So `maykr project add <p>` needs the Project's
       configuration first; without it the store is made and the answer says what is missing.
       Decided (please confirm): the managed tools are registered for every Arena on the
       daemon's own host (the work store tool once). The daemon runs the programs `tools.toml`
@@ -2020,28 +2020,28 @@ No human types into a session in any of them.
       Changed outside the daemon crate: `Api::sweep` now also stops a session that still runs
       although the ledger no longer knows its summon, and kills its token. Found by the crash
       harness: a daemon killed between the report and the end of the session left the program
-      running with a live token for good. No facade of `vega-core` was changed; the ledger
+      running with a live token for good. No facade of `maykr-core` was changed; the ledger
       file mirrors the core's types instead of deriving on them.
       Reused from vega 1.0: the lock (`../vega/plugins/post/src/service.rs`: `File::try_lock`
       on a file in the state directory, the process id written into it, freed by the system);
-      the shape of the doctor's answer (`../vega/plugins/lanista/src/main.rs`) for `vegad
+      the shape of the doctor's answer (`../vega/plugins/lanista/src/main.rs`) for `maykrd
       check`; "the daemon needs starting, not supervising": no
       restart loop, no child supervisor, state in files; the atomic write (new file, fsync,
       rename). Not reused: the socket probe with the inode check (the lock makes the socket
       safe to replace); 1.0 catches no signal, here a signal ends the job in hand first; 1.0
       has no measure of a store call, the rehearsal measures from outside with a wrapper.
-      The rehearsal (`sh scripts/rehearsal.sh`, or `VEGA2_REHEARSAL=1` with `VEGA_TEST_BD`;
-      skipped with a line otherwise; `VEGA_TEST_REX=skip` leaves it out): a real `vegad`, the
-      real `vega` and `vega-shim`, the real work store tool behind a wrapper that notes every
+      The rehearsal (`sh scripts/rehearsal.sh`, or `MAYKR_REHEARSAL=1` with `MAYKR_TEST_BD`;
+      skipped with a line otherwise; `MAYKR_TEST_REX=skip` leaves it out): a real `maykrd`, the
+      real `maykr` and `maykr-shim`, the real work store tool behind a wrapper that notes every
       call, a private mux server per Arena started as the mux adapter's tests start theirs,
       real git against a local bare repository, the local gate, and a stand-in program in
       place of the harness's (`examples/standin.rs`), started through the real launcher and
-      mux. The stand-in plays pm, uac and sentinel with the real `vega` and `git` of its PATH:
+      mux. The stand-in plays pm, uac and sentinel with the real `maykr` and `git` of its PATH:
       brief, ask, create, assign, comment, commit and push through the shim, post, land,
       report; it reports its status to its terminal (OSC 7501) and follows the pointers the
-      daemon types to it. The Slayer's steps are `vega` calls with a login made by a key
+      daemon types to it. The Slayer's steps are `maykr` calls with a login made by a key
       generated in the temp home. Scenario 1: idea, question, answer, plan (three tasks, one
-      waits for another), go, `kill -9` of `vegad` when the first Sentinel has started, start
+      waits for another), go, `kill -9` of `maykrd` when the first Sentinel has started, start
       again, the Mission closes; each task's commit is on the main line once and the journal
       has one landing per task. A second Project without configuration is refused, reported
       at every start, and stops nothing. Scenario 10: uac in one Arena, the Sentinel in a
@@ -2082,10 +2082,10 @@ No human types into a session in any of them.
       `a_save_moves_the_new_file_into_place_and_leaves_none_beside_it` was added and is red
       with it. The rehearsal's own count "on the main line once" was never seen red:
       no mutation was found that lands twice without failing earlier.
-      No secret in any output. `vegad check` shows the text of the key file: red in
+      No secret in any output. `maykrd check` shows the text of the key file: red in
       `the_check_writes_nothing_makes_nothing_and_shows_no_key`. The daemon writes every
       request line (with its token) to its log: red only in the rehearsal ("a secret is in
-      .../vegad.log"); no test of the plain check sees the log of a running daemon. The
+      .../maykrd.log"); no test of the plain check sees the log of a running daemon. The
       files are written with mode 0644: red in `the_file_is_for_the_daemon_alone`.
       One store call at a time. Two beats in a row before the requests that wait: red in
       `a_request_waits_for_one_slow_beat_at_most_however_many_projects_are_slow`. No cap on
@@ -2102,7 +2102,7 @@ No human types into a session in any of them.
       of a line makes two jobs overlap.
       Found on the way, mended in 10e: a Sentinel woken once more by late mail that reports
       a plain `done` closes its bead under the head that waits for the gate or the landing
-      (the engine closes on "done" without a head); the head never lands and `vega land` is
+      (the engine closes on "done" without a head); the head never lands and `maykr land` is
       refused as closed. The first rehearsal ran into it. The stand-in now reports its head
       again; a model may not.
       Open: no status hook is in the shipped harness profile, so a real session is typed to
@@ -2119,7 +2119,7 @@ No human types into a session in any of them.
       tests are what covers it. The mint was not rehearsed (a local remote asks for no token).
       Manifest change needed: none.
 - [x] 10d. **Arenas on another host.** What a session needs is made on its Arena, by commands.
-      Built: `ArenaFiles` (`vega-daemon`): private directory, file, link, removal and a look
+      Built: `ArenaFiles` (`maykr-daemon`): private directory, file, link, removal and a look
       for programs, each a command through `ArenaExec`. A text goes in on standard input, its
       bytes are counted there, and it is moved into place in one step with mode 0600.
       `Placing::ground` tells the launcher that an Arena has files of its own; then the
@@ -2135,11 +2135,11 @@ No human types into a session in any of them.
       of the command from a failure of ssh; a call that arrived in part is not run.
       Configuration: `reach` in `arenas.toml` (without it: as the mux is reached), `ssh` and
       `[arena.<name>]` in `tools.toml` with the programs by their paths there.
-      `vegad check` asks every such Arena, by commands that only look: the account and its
+      `maykrd check` asks every such Arena, by commands that only look: the account and its
       home, the work directory, each program, the version of git, the path entries, the state
       file and a sign of a login of the harness, and whether git there reads each Project's
       remote. One line each with what to do; an Arena that is away gets one line.
-      No facade in `vega-core` was changed. For an Arena on the daemon's host no command is
+      No facade in `maykr-core` was changed. For an Arena on the daemon's host no command is
       run and nothing changes, but that a clone whose sync failed is opened anew.
       Proven by: a contract suite for `ArenaExec` (new; none existed), run on the local way,
       on the ssh adapter with a stand-in for `ssh`, and on `FarArena`, a double with a file
@@ -2148,20 +2148,20 @@ No human types into a session in any of them.
       contract runs on it with plain git and with the worktree tool.
       Scenario 10 of the rehearsal declares triton as another host, reached through a stand-in
       for `ssh` with another home and programs of its own. 33 commands went there, for one
-      `vegad check` and one launch with a new clone.
+      `maykrd check` and one launch with a new clone.
       Not proven: the wire (no ssh was run), a second user, a second system and its clock, the
       tailnet, the mux's own way to another host. In the rehearsal the far paths are real
       paths of this host, since the mux starts programs in them: a daemon that wrote them
       directly is caught by the tests with `FarArena`, not by the rehearsal.
-      The real test: `VEGA_TEST_SSH=<user>@<host> cargo test -p vega-exec-ssh --test real`.
+      The real test: `MAYKR_TEST_SSH=<user>@<host> cargo test -p maykr-exec-ssh --test real`.
       From vega 1.0: the ssh options of `plugins/secrets/src/git_credential.rs` and the request
-      over standard input; `GIT_SSH_COMMAND` with batch mode from `vega mux spawn`; the lock and
-      the reading back of `docs/design/launch-trust.md`. Not reused: `vega-mux prepare` on the
-      target host, which needs vega installed there in a matching version.
+      over standard input; `GIT_SSH_COMMAND` with batch mode from `maykr mux spawn`; the lock and
+      the reading back of `docs/design/launch-trust.md`. Not reused: `maykr-mux prepare` on the
+      target host, which needs maykr installed there in a matching version.
       Mutations by hand (each made, the test seen red, taken back):
       Nothing on the daemon's disk. Files written here, the ground dropped, shims made here,
       trust written here, git run here, the daemon's own programs used: red in
-      `everything_of_a_session_is_made_on_its_arena_and_removed_there` (vegad) or
+      `everything_of_a_session_is_made_on_its_arena_and_removed_there` (maykrd) or
       `everything_of_a_session_on_another_arena_is_made_there_and_nothing_here` (daemon). A
       directory looked for here: `a_directory_in_the_way_there_is_seen_there`.
       The token. A text as an argument:
@@ -2188,7 +2188,7 @@ No human types into a session in any of them.
       without `[arena.<name>]` and without `daemon` no Project with a role there opens.
       Decided (please confirm): an Arena that is away stops its own sessions only; the Project
       opens, and the clone there is opened by the first launch.
-      Decided (please confirm): the daemon keeps `<work>/.vega2` and
+      Decided (please confirm): the daemon keeps `<work>/.maykr` and
       `<work>/<project>/{clone,worktrees,sessions}` on the Arena.
       Decided (please confirm): the files go when the mux forgets the session, which is when
       more than eight ended ones are kept. On the daemon's own host they stay, as before.
@@ -2268,11 +2268,11 @@ No human types into a session in any of them.
       notice, and it is tried again once a day. An Arena or a clone that does not answer is
       asked again.
       Crash-safe: the note goes only after the removal answered. In the clone a removal is noted
-      before the first file goes (`<git dir>/vega-removing/`), and `remove`, `discard` and
+      before the first file goes (`<git dir>/maykr-removing/`), and `remove`, `discard` and
       `worktree` finish one that was cut off before anything else, so half a worktree is never
       taken for unpublished work nor handed to a session. The contract has two new cases for it,
       which the fake, plain git and the worktree tool pass.
-      `Projects::worktrees(project, arena)` is new in `vega-api` and gives the API the clone of
+      `Projects::worktrees(project, arena)` is new in `maykr-api` and gives the API the clone of
       an Arena; it has no default, so nobody forgets it. An Arena the daemon has no hand on
       answers `None`, and nothing is removed there.
       Reused from vega 1.0 (`../vega/plugins/uac/src/land/prune.rs`): never with a session in
@@ -2332,7 +2332,7 @@ No human types into a session in any of them.
       in your terminal"). The mux tool keeps it, so the daemon's view has it with source "tool".
       The step 10c line "no status hook is in the shipped harness profile, so a real session is
       typed to only through its empty input box" is no gap. Seen with the real adapters, the
-      real program (2.1.357) and a private mux server (`VEGA2_TEST_CLAUDE=home`, 0 tokens):
+      real program (2.1.357) and a private mux server (`MAYKR_TEST_CLAUDE=home`, 0 tokens):
         started without a first message    idle after 0.26 s
         a prompt or a `!` command runs     working
         no login                           blocked on a login
@@ -2371,7 +2371,7 @@ No human types into a session in any of them.
       ask for that (closed in 10j). A login window or `/status` opened by hand was not seen to change the status.
       Reused from vega 1.0: the finding of `docs/design/mux-decoupling.md` that the status is the
       mux tool's own, from what the program reports. Not reused: the hooks of
-      `docs/design/config.md` that note a state per session in files (`vega mux hook state`,
+      `docs/design/config.md` that note a state per session in files (`maykr mux hook state`,
       `docs/design/vegad.md`, "Claude hook shadow state"): 1.0 only compared them with the
       tool's status and never acted on them.
       **The mux's memory.** Found on a private server: the mux tool saves what it restores its
@@ -2383,18 +2383,18 @@ No human types into a session in any of them.
       text was still in the file. With `--restore=false` nothing is saved.
       Decided (please confirm): so the mux is handed no token. The launcher takes it out of the
       launch spec and writes it to `<session directory>/token` (mode 0600 in a directory of mode
-      0700, one more file of the plan); the environment has only the path, `VEGA2_TOKEN_FILE`.
-      `vega` and `vega git-credential` read the file; where the variable is set they look nowhere
-      else, not in `VEGA2_TOKEN` and never at the Slayer's login. A file that is missing or that
+      0700, one more file of the plan); the environment has only the path, `MAYKR_TOKEN_FILE`.
+      `maykr` and `maykr git-credential` read the file; where the variable is set they look nowhere
+      else, not in `MAYKR_TOKEN` and never at the Slayer's login. A file that is missing or that
       others can read is an error (`token_file`), and the daemon is not asked. The shims and
       `activate.sh` take either variable as the mark of a Session.
       Decided: the file goes when the session is stopped or forgotten; a session that runs keeps
       it. When a start turns out to have started nothing, the token that was there is put back:
       the minting mux kills the new one, and the session that runs needs its own.
-      Decided (please confirm): `VEGA2_TOKEN` still works for a client that is handed a token
+      Decided (please confirm): `MAYKR_TOKEN` still works for a client that is handed a token
       directly, and `LaunchSpec::environment` still carries a token somebody leaves in the
       launch spec. The launcher, the one way the daemon starts anything, leaves none.
-      In `vega-core` only the name `env::TOKEN_FILE` was added, and comments changed.
+      In `maykr-core` only the name `env::TOKEN_FILE` was added, and comments changed.
       Open: the file lies on the daemon's own disk, like the settings file and the trust entry;
       an Arena on another host needs it written, and removed, there. It is one more file of the
       plan, so whatever carries those files carries it; the removal has to follow.
@@ -2421,10 +2421,10 @@ No human types into a session in any of them.
       For the reflog of a new worktree it then makes an address from the full name of the host.
       While this host could not resolve its own name, `git worktree add` took 15 s (three times
       5 s) and 0.014 s with an identity; a test of the worktree adapter with a limit of 3 s was
-      red each time. Done: `Git::environment` names a committer (`vega <vega@localhost>`). A
+      red each time. Done: `Git::environment` names a committer (`maykr <maykr@localhost>`). A
       merge commit names its own, as before.
       Decided (please confirm): the name also reaches `wt` and the hooks of a Project it runs,
-      so a commit such a hook makes is by `vega`.
+      so a commit such a hook makes is by `maykr`.
       Mutations by hand (each made, the test seen red, taken back):
       - the mux gets the token (kept in the launch spec, or copied into the environment):
         `a_start_hands_the_mux_the_program_its_environment_its_directory_and_the_daemon`,
@@ -2442,9 +2442,9 @@ No human types into a session in any of them.
         `a_start_that_fails_leaves_no_token_behind`.
       - CLI ignores the file, or a file does not mark a session:
         `a_session_finds_its_token_in_the_file_it_is_named_and_nowhere_else`.
-      - the `vega` program does not read the variable:
+      - the `maykr` program does not read the variable:
         `the_token_of_the_environment_goes_to_the_daemon_the_environment_names`.
-      - shims, or `activate.sh`, know only `VEGA2_TOKEN`: ten tests in `shims.rs`;
+      - shims, or `activate.sh`, know only `MAYKR_TOKEN`: ten tests in `shims.rs`;
         `the_shims_go_first_only_in_a_session_and_only_in_a_shell_of_commands`.
       - the plan does not set the title variable:
         `nothing_the_arena_has_set_keeps_the_program_from_reporting_its_status`.
@@ -2460,7 +2460,7 @@ No human types into a session in any of them.
       *Tokens at rest.* The token store (`FileTokens`, form 2) holds no token: of each it keeps
       a mark, a random salt of its own and the HMAC-SHA256 of the token under it (`ring`, which
       the forge token adapter brought in already). Marks are compared in constant time and
-      every mark is looked at. The facade `Tokens` (in `vega-api`, not in the core) gives no
+      every mark is looked at. The facade `Tokens` (in `maykr-api`, not in the core) gives no
       token out again: `sessions` gives what the live ones are bound to, `end_session` ends one
       by the name of its session. The newest 256 dead tokens are remembered (`DEAD_KEPT`); an
       older one is `unknown_token` where it was `dead_token`, and refused either way.
@@ -2478,17 +2478,17 @@ No human types into a session in any of them.
       `end_session` ends every session
       (`a_session_that_is_ended_by_its_name_has_a_dead_token_and_no_other_has`); a new session
       leaves the older tokens of its seat alive (`tests/api/sessions.rs`).
-      *Logins.* `logout_everywhere` (`vega logout --everywhere`) ends every login of the Slayer
+      *Logins.* `logout_everywhere` (`maykr logout --everywhere`) ends every login of the Slayer
       on every device in one write, the caller's own too, and lets go of every challenge that
       waits, so nothing begun before becomes a login afterwards. `login_list`
-      (`vega login list`) gives the device's name, since when and when last used, and marks the
+      (`maykr login list`) gives the device's name, since when and when last used, and marks the
       login that asks. Both are the Slayer's alone; the sessions' tokens are not touched. A login
       carries the name of its device (`--device`, else what `uname -n` says); it is the client's
-      word, cut to one line of 64 characters, and decides nothing. Nothing like it is in vega
+      word, cut to one line of 64 characters, and decides nothing. Nothing like it is in maykr
       1.0: there is no login to end there.
       Decided (please confirm): "last used" is noted to about a minute (`USED_STEP`), so that
       not every request is a write to the disk; every call of the Slayer counts as a use, the
-      list too. `vega logout --everywhere` removes the login of this device only after the
+      list too. `maykr logout --everywhere` removes the login of this device only after the
       daemon said that all have ended: it is what the Slayer asks again with.
       Open: no single login on another device can be ended; everywhere is the way.
       Mutations seen red: the sessions end too, or the waiting challenges stay (the Tokens
@@ -2498,13 +2498,13 @@ No human types into a session in any of them.
       noted (`the_logins_say_which_device_since_when_and_last_used_and_show_no_secret`); the
       device forgets its login when the daemon did not answer
       (`a_logout_everywhere_the_daemon_did_not_hear_keeps_the_login_to_ask_again_with`).
-      *How long who waits.* The two bounds stand together in `vega-api/src/bounds.rs`, and the
+      *How long who waits.* The two bounds stand together in `maykr-api/src/bounds.rs`, and the
       build fails when they do not fit: one store call at most 45 s (it was 60; the slowest
       measured took 4.2 s), a client 110 s: two store calls, its own and the one of the request
       ahead, and 20 s besides. Silence after the connection was made is an error of its own
       (`no_answer`, not `unreachable`): the message says that the daemon may still be doing
       it, and names for every verb the command that shows what became of it, which only reads;
-      where the request itself only read, it says to ask again (`vega-cli/src/again.rs`). vega
+      where the request itself only read, it says to ask again (`maykr-cli/src/again.rs`). maykr
       1.0 has no such pair of bounds to reuse.
       Decided (please confirm): 45 s and 110 s. A harness gives a command up after two minutes
       by default; a client that waited longer would never be heard.
@@ -2515,19 +2515,19 @@ No human types into a session in any of them.
       call may take 60 s (the build); silence counts as unreachable
       (`a_daemon_that_says_nothing_is_given_up_on`); the help names the command that was just
       sent (`a_daemon_that_does_not_answer_in_time_may_still_be_at_it_and_every_command_says_how_to_look`).
-      *Backups.* `vega_daemon::Backups` copies the work of every Project on a rhythm
+      *Backups.* `maykr_daemon::Backups` copies the work of every Project on a rhythm
       (`[backup] every`, 6 h), one Project per job between two beats, and before the store tool
       is changed all of them at once. A copy is written beside its place, restored into a
       throwaway directory, compared bead by bead and change by change, and only then gets its
       name, the time it was made: `<state>/backups/<project>/<time>`. The newest `keep` (28) stay,
-      here and at the target. Shipping is a new facade, `vega_core::Shipping`, with a contract,
+      here and at the target. Shipping is a new facade, `maykr_core::Shipping`, with a contract,
       a fake and one real adapter, `DirShipping`: a directory, which may be a mount. It runs on
       a thread of its own, so a mount that hangs holds up nothing. A directory without the mark
-      `.vega2-backups` is not reached: an unmounted mount point looks like an empty directory,
+      `.maykr-backups` is not reached: an unmounted mount point looks like an empty directory,
       and the backups would land on the disk they are to outlive. A copy that fails and a target
       that is not reached come into the Slayer's Inbox once (`Api::tell`, on a tracker bead) and
       are tried again on the rhythm; when it is well again the next failure is news. No failure
-      stops a beat. `vegad check` says per Project when the last good backup was made and when it
+      stops a beat. `maykrd check` says per Project when the last good backup was made and when it
       was shipped, and calls it wrong after two missed rounds. The rehearsal ships to a directory.
       Restoring is `DirShipping::fetch` and `BdStore::restore`; no verb does it.
       Reuse: vega 1.0 has no backup on a rhythm to take over; `docs/design/beads-central.md` there
@@ -2543,21 +2543,21 @@ No human types into a session in any of them.
       a real store of size was not measured). Open: a record that is lost leaves the older copies
       at the target for a person to remove. Open: `StoreBackups` as a `Backup` of its own (step
       10b) is used by its tests alone now.
-      Mutations seen red (`vega-daemon/tests/backups.rs` unless named): a copy that does not
+      Mutations seen red (`maykr-daemon/tests/backups.rs` unless named): a copy that does not
       restore gets its name; a copy is written at its name (the crash test); nothing is pruned
       here, or at the target; a failure is told every time; a failed copy is tried again at once;
       a copy that did not arrive is not sent again; an upgrade goes on though the target did not
       take the copy; any backup counts as proven; a directory without the mark is taken; a half
       copy at the target has a name; the notice is not marked as told, the daemon never turns the
       backups (`tests/daemon.rs`).
-      *Stores and the version of their tool.* The order, in `vega-engine/src/tools.rs`: no Session
+      *Stores and the version of their tool.* The order, in `maykr-engine/src/tools.rs`: no Session
       runs; the version is fetched and passes its check; the work is backed up, proven and
       shipped; still no Session runs; every store is opened with the new version and found the
       same (`HeldWork::prepare`); the version is taken into use, one step and the last that can
       fail; the daemon goes on with the stores it opened (`settle`). If a step fails the version
       before and the stores as they were stay in use, the answer says at which step, and a
       notice lies in the Inbox for whoever did not wait. The stores change over in
-      `vega_daemon::StoreSwitch`: the new version opens a copy first, so a form it cannot go back
+      `maykr_daemon::StoreSwitch`: the new version opens a copy first, so a form it cannot go back
       from happens to the copy alone; then the copies take the place of the stores under a mark
       (`.switch.json`). A daemon killed in it looks, when it starts and before it opens a store,
       at the mark and at the version in use, and goes on or puts the stores back. The daemon now
@@ -2572,13 +2572,13 @@ No human types into a session in any of them.
       10b, not before the download: a version that fails its check costs no backup.
       Open: during a change the disk holds every store twice, and the core answers nobody.
       Mutations seen red: the version is in use before the work is opened, the work is not put
-      back, no backup of work from before the tool was managed (`vega-engine/tests/tools.rs`);
+      back, no backup of work from before the tool was managed (`maykr-engine/tests/tools.rs`);
       stores are moved without a mark, the mark goes too early, the stores do not go back, an old
       mark is ended by the next change, the recovery does not look at the version in use, copies
-      are left beside the store (`vega-daemon/tests/store_switch.rs`); the work is not compared,
+      are left beside the store (`maykr-daemon/tests/store_switch.rs`); the work is not compared,
       the daemon keeps its old handle, a new Project gets the old tool (`bead-bd`, with the real
-      tool); the start does not recover (`vegad/tests/check.rs`); a failed upgrade is not told
-      (`vega-api/tests/api/tools.rs`).
+      tool); the start does not recover (`maykrd/tests/check.rs`); a failed upgrade is not told
+      (`maykr-api/tests/api/tools.rs`).
 - [x] 10h. **Integration of 10d, 10e, 10f and 10g.** Four branches from one base, merged one after
       the other, each merge with a full check and a rehearsal at `exit 0` for its very tree.
       The blocks above stay as they were written; where this one says otherwise, it holds.
@@ -2606,11 +2606,11 @@ No human types into a session in any of them.
         there now. It shows how many bytes: `a_call_shows_how_much_goes_in_and_not_what`.
       - The stand-in of the rehearsal kept its token from the variable; it reads the file.
       **Conflicts git showed:** the text of this plan; imports and signatures in `forge-git`,
-      `bead-bd`, `vegad` (`rest.rs`, `check.rs`, `compose.rs`), `vega-daemon`, `vega-testkit`; in
+      `bead-bd`, `maykrd` (`rest.rs`, `check.rs`, `compose.rs`), `maykr-daemon`, `maykr-testkit`; in
       `launch.rs` the files of a plan (10d: written here or there) and the token (10f: one more
       of them). Both sides are kept in each.
       **Tests that say something else now:**
-      - `everything_of_a_session_is_made_on_its_arena_and_removed_there` (vegad): the worktree is
+      - `everything_of_a_session_is_made_on_its_arena_and_removed_there` (maykrd): the worktree is
         there after the forget, the directory of the session is not; the token is in its one file
         and in no other, and gone after the stop.
       - `everything_of_a_session_on_another_arena_is_made_there_and_nothing_here` (daemon): the
@@ -2655,7 +2655,7 @@ No human types into a session in any of them.
 - [x] 10i. **Bounds.** The daemon is never blocked for long, whatever a program or an Arena does.
       The process model stays: one core thread, one job at a time. A request waits for the job in
       hand and the requests ahead of it, so the bound of a job is the bound of a wait. The numbers
-      stand together in `vega-api/src/bounds.rs` and are compared when it is compiled.
+      stand together in `maykr-api/src/bounds.rs` and are compared when it is compiled.
       | who waits for what | bound | measured |
       |---|---|---|
       | any job: a beat, a request, a piece | programs 55 s together (`JOB`), one 45 s | healthy, longest wait 4.0 s in scenario 10 and 5.6 s in scenario 1, both a store being made |
@@ -2665,16 +2665,16 @@ No human types into a session in any of them.
       | an upgrade | one piece: one step of one Project; writes are refused at once meanwhile | not measured |
       | the client | 110 s: a job, a store call of its own, 10 s | never reached |
       **Built:**
-      - `vega-bounded`, one crate that runs a program with a limit, for all that had one of their
+      - `maykr-bounded`, one crate that runs a program with a limit, for all that had one of their
         own: git, the local exec, the store's tool, the mux's tool, ssh, the gate. Given up on
         means gone: the group is killed until it is empty. The limit of a job is held there too,
         so thirty commands of one start share 55 s.
       - Over ssh a second shell beside the command watches it on the other host and ends its group
         when the connection is gone (looks once a second) or the time is up, for a connection
         that only seems to live.
-      - The beat has a pace (`vega-engine/src/pace.rs`): between two pieces it looks at the time,
+      - The beat has a pace (`maykr-engine/src/pace.rs`): between two pieces it looks at the time,
         stops, and the next one goes on at that place, so that nothing starves.
-      - `Contacts` (`vega-daemon/src/away.rs`): an Arena not heard from for 10 s is asked first,
+      - `Contacts` (`maykr-daemon/src/away.rs`): an Arena not heard from for 10 s is asked first,
         for 5 s at most. One that does not answer is away for 60 s: nothing is asked there, no
         start is counted, everybody is told at once. It is asked again by the loop; the Slayer is
         told once per absence, after the second miss.
@@ -2708,7 +2708,7 @@ No human types into a session in any of them.
       - A hook of a Project may take 45 s at most (90 before); a longer `hook_patience` is refused.
       - While the store's tool is upgraded, writes are refused with `unavailable` from the copy on,
         everything about the work while its stores move, and no Project has a beat.
-      - `Backup::take_piece` is new in the facade of tools (`vega-core`), with a default: without
+      - `Backup::take_piece` is new in the facade of tools (`maykr-core`), with a default: without
         it an upgrade copies every Project in one job.
       **Open:**
       - Store calls are not cut by the job: a request that makes several slow ones, each under
@@ -2733,36 +2733,36 @@ No human types into a session in any of them.
       **1. Managed tools on another host.** In `tools.toml`, `[arena.<name>]` gives each program a
       path (a person placed it; the daemon checks it and never changes it) or the word `"managed"`
       (the daemon places it, by commands through `ArenaExec`).
-      - vega's CLI and shim program, one archive for both: `managed` places the release named in
-        `[release.vega]`. The harness: `managed` runs its makers' installer there. The worktree
+      - maykr's CLI and shim program, one archive for both: `managed` places the release named in
+        `[release.maykr]`. The harness: `managed` runs its makers' installer there. The worktree
         tool: `managed` places `[release.wt]`. git: checked, never installed.
-      - Everything of it lies below `<work>/.vega2/tools` on that host: a directory per version,
+      - Everything of it lies below `<work>/.maykr/tools` on that host: a directory per version,
         the names of the version in use and of the one before. Sessions run
-        `<work>/.vega2/tools/use/<tool>/<program>`, a link that is moved in one step, so a path in
+        `<work>/.maykr/tools/use/<tool>/<program>`, a link that is moved in one step, so a path in
         the environment of a session holds over an upgrade.
       - The order is the engine's, unchanged: which version, sessions?, install beside, check,
-        sessions?, switch. `vega tool list|check|upgrade --arena <a>`. The Arena of the tool is now
+        sessions?, switch. `maykr tool list|check|upgrade --arena <a>`. The Arena of the tool is now
         asked for sessions also when no role names it any more. A running session on any Arena
         stands against every upgrade, as before: stricter than asked.
-      - Where vega's binaries come from: the daemon cannot build for another host. `[release.*]`
+      - Where maykr's binaries come from: the daemon cannot build for another host. `[release.*]`
         names a version, a place (`from`: a directory of the daemon's host that the Slayer fills,
         or an `https://` address the Arena fetches from) and per platform a file and its SHA-256. A
         file from the directory is compared here before anything is made there, and again after it
         arrived; a fetched one is compared there before it is unpacked. Only the named programs are
         unpacked, and the version the binary says must be the one named. `scripts/release.sh
         <dir>`, run on a host of the wanted kind, builds and packs the two programs, gives them a
-        version of their own (`VEGA2_VERSION`) and prints the table.
+        version of their own (`MAYKR_VERSION`) and prints the table.
       **2. A minimum version**, in the description of the tool (`Recipe::minimum`): the harness
       2.1.295 (it reports its status from there on), git 2.38 (landing merges without a working
-      tree). Below it a version fails its check and is not taken into use; `vegad check` names the
+      tree). Below it a version fails its check and is not taken into use; `maykrd check` names the
       version found, the one needed, what for, and what to do, on this host and on the others.
-      **3. The profile.** `vegad init` already put the shipped harness profile into the
-      configuration tree and never overwrote one. New: `vegad drift [--arena <a>]` shows where the
+      **3. The profile.** `maykrd init` already put the shipped harness profile into the
+      configuration tree and never overwrote one. New: `maykrd drift [--arena <a>]` shows where the
       harness files of each host's user differ from the managed configuration. It only reads; no
       value nobody declared is shown. Applying it stays an install step.
       **4. Small answers.** (a) A plain `done` while a head reported before has not landed is
-      answered with "`<bead>` stays open", the head and why. (b) `vega worktree show <seat>` lists
-      the commits and files the remote does not have and gives a token; `vega worktree discard
+      answered with "`<bead>` stays open", the head and why. (b) `maykr worktree show <seat>` lists
+      the commits and files the remote does not have and gives a token; `maykr worktree discard
       <seat> <token>` removes exactly that. Slayer only; refused when the worktree changed since, a
       session is there or may come, or the seat has its work still. (c) The rule for what is left
       over:
@@ -2776,11 +2776,11 @@ No human types into a session in any of them.
         the gate's runs and the backups are never removed by a rule.
       Reused from vega 1.0 (`../vega/vega/src/generations.rs`), as ideas: a directory per version,
       a checksum before use, a link swapped by rename, the staged binary run before the switch, the
-      version before kept. Not reused: its way to other hosts (`scripts/install-cli.sh`, `vega
+      version before kept. Not reused: its way to other hosts (`scripts/install-cli.sh`, `maykr
       deploy`, `docs/design/triton-builder.md`) builds in a checkout on every host, which needs a
       clone and a Rust toolchain there and gives each host a binary nobody compared. Its journal is
       not needed: the names of the versions are the state.
-      Facades changed in `vega-core`: `Worktrees::unpublished` is new, because nobody else can say
+      Facades changed in `maykr-core`: `Worktrees::unpublished` is new, because nobody else can say
       what a discard loses; contract case `unpublished_lists_what_only_the_worktree_has`.
       Existing tests changed: the harness stand-ins of three test files say a version from 2.1.295
       on; `a_session_on_the_daemons_own_host_is_made_here_as_ever` now asks that a forgotten
@@ -2814,16 +2814,16 @@ No human types into a session in any of them.
       3. git 2.38 or newer and the paths of git and of the other programs of a session's `PATH`; a
          POSIX shell with `tar`, `base64` and `sha256sum` or `shasum`, and `curl` for what that
          host fetches itself.
-      4. An archive of vega for its platform, built on a host of that kind (`sh scripts/release.sh
-         <dir>`), copied to the directory `from` names, and its checksum in `[release.vega]`. If
+      4. An archive of maykr for its platform, built on a host of that kind (`sh scripts/release.sh
+         <dir>`), copied to the directory `from` names, and its checksum in `[release.maykr]`. If
          the worktree tool is used: the same for `[release.wt]`, or its path there.
       5. For a managed harness: outbound HTTPS there. The makers' installer also leaves its own
          copy in `~/.local/bin` of that user. The login of the harness, always.
       6. The mux tool there: the daemon does not place it (see open).
-      7. Then, once: `vega tool upgrade vega --arena <a>`, the same for `claude` (and `wt`), and
-         `vegad check`.
+      7. Then, once: `maykr tool upgrade maykr --arena <a>`, the same for `claude` (and `wt`), and
+         `maykrd check`.
       Open: the mux tool on another host is not managed: a server that holds the
-      sessions runs there, and an upgrade under it was not looked at. (An Arena that is away cost `vega tool list` one timeout per
+      sessions runs there, and an upgrade under it was not looked at. (An Arena that is away cost `maykr tool list` one timeout per
       tool: closed in 10l.) Old versions of a tool are never removed there, as here. The release script was run for
       this kind of host only; no archive for Linux existed (closed in 10n). A sent archive goes in pieces of 1
       MiB, a command each, on the daemon's one thread. Why a dropped Project is kept is only in the
@@ -2831,8 +2831,8 @@ No human types into a session in any of them.
 
 - [x] 10k. **The rehearsal with worktrunk and a forge that asks.** The two blocks the rehearsal had
       never touched. `sh scripts/rehearsal.sh` plays both scenarios against a stand-in for the
-      hosted forge; with `VEGA_TEST_WT` the worktrees are worktrunk's, with hooks.
-      *The stand-in* (`vegad/tests/forge/`). One listener on a free loopback port, in the test's own
+      hosted forge; with `MAYKR_TEST_WT` the worktrees are worktrunk's, with hooks.
+      *The stand-in* (`maykrd/tests/forge/`). One listener on a free loopback port, in the test's own
       process. It answers `POST /app/installations/<id>/access_tokens` (it checks the JWT against
       the App's public key) and is the proxy `git` is told to use: `CONNECT github.com:443` ends in
       it, with a certificate made for the run, and the repositories are served by
@@ -2844,7 +2844,7 @@ No human types into a session in any of them.
       in an hour. Each Sentinel pushes to `main` by force and is refused; each head lands once, by
       the landing identity. For another repository the daemon gives no token and says where to
       push. At the end every token, JWT, the landing secret and the App's key are looked for in
-      every file of the stage, with the arguments and environment of every `git` and `vega` of the
+      every file of the stage, with the arguments and environment of every `git` and `maykr` of the
       sessions noted there: the last two are each in their own file, the others nowhere. (Not
       looked into: objects git has compressed; the arguments and environment of any other program,
       and of a `git` started by its whole path.)
@@ -2862,7 +2862,7 @@ No human types into a session in any of them.
       - The daemon's log names why a Session was not started. It said `1 summons`, and an
         unapproved hook was named nowhere.
       - `api = "http://127.0.0.1:<port>"` in `forge-tokens.toml`. Decided (please confirm): the
-        file may name a stand-in, on this host's loopback and nowhere else; `vegad check` notes it.
+        file may name a stand-in, on this host's loopback and nowhere else; `maykrd check` notes it.
       *Against the forge's documentation* (docs.github.com, read 2026-12-24):
 
       | Field | Code | Documentation |
@@ -2885,7 +2885,7 @@ No human types into a session in any of them.
       public; that `metadata: read` is in the answer; that the hook behaves as the ruleset. Not
       played: rate limits, a clock that is off, TLS to the API's own host, large pushes.
       *Nothing leaves the host.* The first run did: on the stage's second Arena the `git` lay
-      beside `vega-shim`, the shim takes every tool in its own directory for a shim, found
+      beside `maykr-shim`, the shim takes every tool in its own directory for a shim, found
       `/usr/bin/git`, and four pushes to an invented owner went to the real forge, three of them
       with an invented token. All were refused at the first question; no commit was sent. Three things stand against it now: that `git` lies elsewhere;
       a session's environment sends any program to the stand-in; and `scripts/rehearsal.sh` has
@@ -2908,11 +2908,11 @@ No human types into a session in any of them.
       Mutations seen red: the mint names no repository, or any that is asked for
       (`forge-token-github`, `forge_standin`); the stand-in takes a token for another repository, a
       dead one, or any push to `main` (`forge_standin`); the helper repeats the token
-      (`vega-cli/tests/cli/credential.rs`); `api` names another host (`tokens/mint.rs`); an
+      (`maykr-cli/tests/cli/credential.rs`); `api` names another host (`tokens/mint.rs`); an
       unapproved hook runs (`worktree-wt` with the tool; the rehearsal's scenario 1); the token is
       in a log, an argument, an environment, or a Session pushes with the landing identity (the
       rehearsal's scenario 10).
-      Open: a `git` in the directory of `vega-shim` is passed over without a word; `vegad check`
+      Open: a `git` in the directory of `maykr-shim` is passed over without a word; `maykrd check`
       could say so.
 - [x] 10l. **Integration of 10i, 10j and 10k.** Three branches from one base in one line: 10k and
       10j were in it, 10i came last. What each decided still holds, except where it says so here.
@@ -2932,7 +2932,7 @@ No human types into a session in any of them.
       - *An install needs longer than a command or a job may take* (10i: 45 s and 55 s). A longer
         limit of its own does not fit under the client's wait of 110 s, which a harness's two
         minutes bound. So an install runs in pieces, each a job, with the requests answered in
-        between: `Tool::install_piece` in `vega-core`, with a default of one piece. A sent archive
+        between: `Tool::install_piece` in `maykr-core`, with a default of one piece. A sent archive
         is one piece per MiB. A fetched one is fetched by parts of 30 s, each going on where the
         last one ended (`curl --continue-at`), at most 20 of them, because no Project has a beat
         while a tool is changed; a part that brings nothing ends it. A maker's installer is one
@@ -2945,7 +2945,7 @@ No human types into a session in any of them.
         of a daemon that dies before every command hold for the pieces unchanged.
       - *An Arena that is away is one nobody knows about*: 10j's rule needed no new code, since the
         sessions are asked through the watched mux. Now a test:
-        `an_arena_that_is_away_may_have_a_session_so_no_tool_is_changed`. `vega tool list` costs
+        `an_arena_that_is_away_may_have_a_session_so_no_tool_is_changed`. `maykr tool list` costs
         one question for an Arena that is away, not one timeout per tool (open in 10j).
       - *A clone is made beside its place (10i), and what a dropped Project left is removed by name
         (10j)*: the daemon's own half clone, `repo.part`, was named by nobody and would have stayed
@@ -3013,9 +3013,9 @@ No human types into a session in any of them.
       left out (`the_check_sees_every_change_that_is_not_ours`); a key that stands twice taken; the
       checksum not compared.
 - [x] 10n. **The archive for Linux, and a check that was red there.** triton runs Linux and
-      the daemon's host does not: nothing built what a Session there needs of vega itself.
+      the daemon's host does not: nothing built what a Session there needs of maykr itself.
       *How.* The workflow has a second job, `archive`, on a runner for x64 and one for arm64: it
-      runs `scripts/release.sh`, unpacks the archive, starts `vega --version`, and keeps the archive
+      runs `scripts/release.sh`, unpacks the archive, starts `maykr --version`, and keeps the archive
       and the table for `tools.toml` with the run. Nothing is published.
       *Found on the way.* The check on Linux was red for two merges (10l, 12a) and nobody looked:
       after a push only its arrival was verified. Two tests of the ssh adapter gave the stand-in
@@ -3030,12 +3030,12 @@ No human types into a session in any of them.
       the Slayer's device, and is built there.
 
 - [ ] 11. **First install.** Daemon on ganymede, triton as second Arena, the central work
-      store, vega 2.0 as the first Project.
+      store, maykr as the first Project.
       Exit: scenarios 1 and 10 run live. From here the build tracks itself in beads.
 - [ ] 12. **HUD.** Briefing and Inbox in the CLI, then the btui fork on the API.
       Exit: the Slayer steers one Mission from the browser alone.
-- [x] 12a. **The browser.** Step 12 before step 11 (Slayer, 2026-12-24). `crates/vega-hud`, the
-      binary `vega-hud`: a client of the daemon's API and of nothing else. Projects, the beads as a
+- [x] 12a. **The browser.** Step 12 before step 11 (Slayer, 2026-12-24). `crates/maykr-hud`, the
+      binary `maykr-hud`: a client of the daemon's API and of nothing else. Projects, the beads as a
       tree with detail and log, the work with steering, the Inbox over all Projects, the Briefing.
       The box of step 12 stays open: it needs the install.
       *What the API lacked.* No verb was missing. Two were extended, in three places:
@@ -3045,8 +3045,8 @@ No human types into a session in any of them.
       - `list --fields steering`: what steering makes of each bead of a list, in one question. The
         browser would have asked once per bead.
       *How it is made.*
-      - `vega-client`, a new crate: the environment, the login of the device and the way to the
-        daemon went there from `vega-cli`. Which token goes with a call is decided once for both.
+      - `maykr-client`, a new crate: the environment, the login of the device and the way to the
+        daemon went there from `maykr-cli`. Which token goes with a call is decided once for both.
       - `Source` is the facade of the data layer: an `Ask` goes in, a `Told` comes out. `Hud` is the
         state: keys, clicks, the time and what was told go in, the next ask comes out. It never
         waits and reads no clock. `ui` draws it. Only `terminal.rs` has threads: one for reads, one
@@ -3067,7 +3067,7 @@ No human types into a session in any of them.
       the engine, the API in memory: Briefing, preview, go, the UAC woken, its question answered in
       the Inbox. And one more scene of the rehearsal,
       `the_slayer_steers_one_mission_from_the_browser`: the same state and data layer over the
-      socket of the real `vegad`, from the go on an idea to the closed Mission.
+      socket of the real `maykrd`, from the go on an idea to the closed Mission.
       *Found while testing:* a preview that came late was shown as the one asked for after it, and
       its `y` would have applied the first (`a_late_preview_is_not_taken_for_another_one`); a new
       line above the selection moved the keys to another bead
@@ -3080,13 +3080,13 @@ No human types into a session in any of them.
       The tree, the groups of the work, the asks and the data layer were drafted before their tests.
       So 17 mutations were made in state, data layer and drawing. Four stayed green; with three
       new tests and one made sharper all were red.
-      *From beads-tui:* `crates/vega-hud/README.md` says which parts, `NOTICE.md` has the license.
+      *From beads-tui:* `crates/maykr-hud/README.md` says which parts, `NOTICE.md` has the license.
       Colours, panes, the way of a write and of a preview were adapted; the state and the data layer
       are new, because the old ones follow the store tool and its output.
       **Decided (please confirm):**
-      - The name `vega-hud`, a binary of its own and not a verb of `vega`: `vega` is what agents
+      - The name `maykr-hud`, a binary of its own and not a verb of `maykr`: `maykr` is what agents
         call, and it stays free of a terminal library.
-      - The browser uses the login file of the CLI: one `vega login` per device is enough.
+      - The browser uses the login file of the CLI: one `maykr login` per device is enough.
       - It does not start inside a session. Every key in it is the Slayer's.
       - Keys. `p`, `w`, `v`, `g`, `h` and `y` mean what they mean in our fork of btui. Changed: its
         `c` cleared steering in the Work view; here `c` is a comment everywhere, `G` takes the go
@@ -3096,23 +3096,23 @@ No human types into a session in any of them.
         update notice (the daemon upgrades tools), sorting and the store tool's own filters, the
         comparison of two revisions, "why is it ready" as a view of its own (the bead says what it
         waits for).
-      - Not in the browser, though `vega` has it: creating a bead, changing a title or a
+      - Not in the browser, though `maykr` has it: creating a bead, changing a title or a
         description, closing, dependencies, assigning. The brief asked for comments and labels.
-      - A new dependency, `ratatui` 0.30.2 with `crossterm` 0.29.0, for `vega-hud` and for the test
-        of `vegad` that drives it.
+      - A new dependency, `ratatui` 0.30.2 with `crossterm` 0.29.0, for `maykr-hud` and for the test
+        of `maykrd` that drives it.
       **Open:**
       - It was not used by a person yet. In a pseudo-terminal it was started without a daemon and
         left by `q` and by Ctrl-C; against a real daemon only its state and data layer ran.
-      - The install: `scripts/release.sh` packs `vega` and `vega-shim` only.
+      - The install: `scripts/release.sh` packs `maykr` and `maykr-shim` only.
       - The daemon answers one request after the other. A hold does not wait for the browser's own
         reads, but it waits for whatever the daemon is doing.
       - A Project with many beads is read whole after each change in it. That was not measured.
       - No view of the daemon's health, the Arenas or the sessions.
 - [x] 12b. **A demo of the browser**, to try by hand before the install: `sh scripts/demo.sh`, with
-      the store tool in `VEGA_TEST_BD`. A real `vegad` and `vega-hud` on the stage of the rehearsal,
+      the store tool in `MAYKR_TEST_BD`. A real `maykrd` and `maykr-hud` on the stage of the rehearsal,
       in a throwaway directory, with example work in every view. A go starts real sessions with the
       stand-in program.
-      - *One stage.* `examples/demo.rs` of `vegad` includes the rehearsal's own stage and forge, so
+      - *One stage.* `examples/demo.rs` of `maykrd` includes the rehearsal's own stage and forge, so
         the set-up is written once. `scripts/loopback-only.sh` is the network block of both.
       - *Example work.* The planner's question, its reply and the Mission come from stand-in
         sessions, the notice from the daemon (a bead closed with unread mail). The Briefing is
@@ -3121,7 +3121,7 @@ No human types into a session in any of them.
         program of it at first: the daemon was killed in the middle of a call of the store tool, and
         once the directory stayed behind.
       *Proof:* `scripts/demo.test.sh`, run by `scripts/rehearsal.sh` and not by the check: the work
-      is there, asked through `vega`; no process and no directory is left after a normal end, a
+      is there, asked through `maykr`; no process and no directory is left after a normal end, a
       Ctrl-C in the set-up and `--keep`.
       **Open:**
       - The set-up takes about a minute.
@@ -3131,6 +3131,36 @@ No human types into a session in any of them.
 After the MVP: interactive mode, planner and researcher roles, CI in the gate, a second
 Project, spend metering, Arena fail-over, role memory, Keycard as a block.
 
+- [x] 12d. **The name is maykr.** Until 2026-12-24 this program was called vega 2.0, its commands
+      `vega`, `vegad`, `vega-hud` and `vega-shim`, its homes `~/.config/vega2` and
+      `~/.local/state/vega2`, its variables `VEGA2_…`. vega 1.0 owns the name `vega` on every
+      host (commands, homes, variables, the status line of the harness), so a first install
+      needed either a suffix that is hard to take away later or the end of 1.0 on that host on
+      the same day. The Slayer chose a name of its own instead (2026-12-24): maykr. In the game
+      the Maykrs are the makers, and VEGA is their Father.
+      Done: one pass over the whole tree. Commands `maykr`, `maykrd`, `maykr-hud`,
+      `maykr-shim`; crates `maykr-…`; homes `~/.config/maykr`, `~/.local/state/maykr`, the
+      login of a device in `~/.config/maykr-cli`; variables `MAYKR_…` (the path of the CLI a
+      session is handed is `MAYKR_BIN`); the namespace of a login proof `maykr-login`; the
+      marker of a backup place `.maykr-backups`; the key of the first Project in every example
+      `maykr`. Kept: every word that means vega 1.0, the paths of its repository, and the
+      three homes of 1.0 that the daemon refuses (`.config/vega`, `.local/state/vega`,
+      `.local/share/vega`).
+      Fourteen tests hung on the name and were changed with it, none of them for a change in
+      the program: eight expected `other` or `orrery` before the first Project in a sorted
+      list (the expectation was turned, or the second Project got a name that still sorts
+      first); three counted the letters of the name (a label of 171 characters, the seven
+      letters before a command in a prompt, the first letter of a refused key); one read a
+      line from a terminal that is now wider than its 80 columns and prints two lines instead;
+      and two name a variable of vega 1.0 on purpose (`VEGA_SEAT`, `VEGA_ACTOR`), which the
+      pass had renamed too.
+      The repository is renamed with it, on the forge and on disk: `durandom/maykr` (the Slayer,
+      2026-12-24). The forge answers the old address with the new one.
+      Earlier blocks of this file now say maykr where they were written with the old name;
+      where a sentence was about the clash of names it was reworded.
+      Follows: the prerequisite "vega 1.0 stopped before the install" is gone, and so is the
+      plan to cut 1.0 in a hurry. Both run beside each other until maykr has what 1.0's users
+      need.
 ## Prerequisites
 
 Needed by step 11 unless noted. All are the Slayer's to grant or do.
@@ -3141,8 +3171,8 @@ Needed by step 11 unless noted. All are the Slayer's to grant or do.
       2026-12-24 after a server of its own was measured against it: the daemon is the only
       caller and does one thing at a time.)
 - [ ] A backup target on a second host for the work store. A person mounts a directory of that
-      host on the daemon's, makes the empty file `.vega2-backups` in it while it is mounted, and
-      names it in `daemon.toml`: `[backup] to = "dir:<path>"`. `vegad check` says whether it is
+      host on the daemon's, makes the empty file `.maykr-backups` in it while it is mounted, and
+      names it in `daemon.toml`: `[backup] to = "dir:<path>"`. `maykrd check` says whether it is
       reached. Nothing was shipped to a second host yet.
 - [ ] ssh from the daemon's user on ganymede to the Arena user on triton (the mux tool reaches
       other hosts over ssh), and one tailnet port from triton to the daemon. Note: the mux tool
@@ -3153,7 +3183,8 @@ Needed by step 11 unless noted. All are the Slayer's to grant or do.
 - [ ] The Slayer's grant for short-lived forge tokens in sessions on triton.
 - [ ] The GitHub App installed on this repository; its key available to the daemon on ganymede.
 - [ ] A ruleset on the main branch that refuses pushes by the App.
-- [ ] vega 1.0 stopped on ganymede and triton before 2.0 is installed there.
+- [x] No longer needed since 12d: vega 1.0 keeps running on ganymede and triton beside maykr;
+      they share no name, path or variable.
 
 ## Open questions
 

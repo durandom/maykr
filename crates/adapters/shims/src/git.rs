@@ -1,4 +1,4 @@
-//! The shim for `git` in a vega 2.0 Session.
+//! The shim for `git` in a maykr Session.
 //!
 //! Two rails, and nothing else:
 //!
@@ -6,7 +6,7 @@
 //!   and never in the main checkout of the clone that worktree belongs to:
 //!   the commands that put a commit there are refused.
 //! - No work without a claim. At `commit` and at `push` the shim asks the
-//!   daemon whether the Session may work (`vega may-work`). A "no" (no
+//!   daemon whether the Session may work (`maykr may-work`). A "no" (no
 //!   brief, a hold, a bead that is closed or another seat's, a Session
 //!   that has ended) refuses the call with the reason and the command to
 //!   use in its place.
@@ -29,7 +29,7 @@ use std::process::{Command, ExitCode, Stdio};
 
 use crate::ask::{self, Answer};
 use crate::core::{self, Entered};
-use crate::{REFUSED, VEGA_ENV, WORKTREE_ENV, in_session, session_var};
+use crate::{MAYKR_ENV, REFUSED, WORKTREE_ENV, in_session, session_var};
 
 const TOOL: &str = "git";
 
@@ -167,23 +167,23 @@ fn refusal(command: &str, code: &str, message: &str) -> String {
     let (next, instead) = match code {
         "no_session" => (
             "Work starts with the brief: it is the receipt of the summon.",
-            "vega brief",
+            "maykr brief",
         ),
         "held" => (
             "Stop and end the turn: the daemon wakes the seat when the hold is gone. Where it comes from:",
-            "vega steering explain <bead>",
+            "maykr steering explain <bead>",
         ),
         "closed" | "not_owner" => (
             "The bead is not this seat's work any more: stop and end the turn. What became of it:",
-            "vega show <bead>",
+            "maykr show <bead>",
         ),
         _ => (
             "Stop working. Who the daemon takes you for, and what waits:",
-            "vega",
+            "maykr",
         ),
     };
     let reason = if message.is_empty() { code } else { message };
-    format!("vega: refused: git {command}: {reason}.\nNothing was run. {next}\n  {instead}\n")
+    format!("maykr: refused: git {command}: {reason}.\nNothing was run. {next}\n  {instead}\n")
 }
 
 fn decide(args: &[OsString], entered: &Entered) -> Decision {
@@ -236,7 +236,7 @@ fn decide(args: &[OsString], entered: &Entered) -> Decision {
     if guarded && there.is_main_checkout() {
         let main = there.common.strip_suffix("/.git").unwrap_or(&there.common);
         return Decision::Refuse(format!(
-            "vega: refused: git {command} in the main checkout ({main}).\n\
+            "maykr: refused: git {command} in the main checkout ({main}).\n\
              Nothing was run. A seat commits in its own worktree and nowhere else:\n  cd {}\n",
             Path::new(&worktree).display()
         ));
@@ -244,10 +244,10 @@ fn decide(args: &[OsString], entered: &Entered) -> Decision {
     if !asked {
         return Decision::Run;
     }
-    let Some(vega) = session_var(VEGA_ENV) else {
-        return Decision::Open(format!("{VEGA_ENV} is not set"));
+    let Some(maykr) = session_var(MAYKR_ENV) else {
+        return Decision::Open(format!("{MAYKR_ENV} is not set"));
     };
-    match ask::ask(Path::new(&vega), entered, ask::PATIENCE) {
+    match ask::ask(Path::new(&maykr), entered, ask::PATIENCE) {
         Answer::Yes => Decision::Run,
         Answer::No { code, message } => Decision::Refuse(refusal(&command, &code, &message)),
         Answer::Unknown { reason } => Decision::Open(reason),
@@ -273,7 +273,7 @@ pub fn main() -> ExitCode {
         match decision {
             Decision::Run => {}
             Decision::Open(reason) => {
-                eprintln!("vega: the daemon was not asked ({reason}); git runs unchecked");
+                eprintln!("maykr: the daemon was not asked ({reason}); git runs unchecked");
             }
             Decision::Refuse(told) => {
                 eprint!("{told}");
@@ -338,20 +338,20 @@ mod tests {
         let none = refusal("commit", "no_session", "session s1 has no brief to work on");
         assert_eq!(
             none,
-            "vega: refused: git commit: session s1 has no brief to work on.\n\
-             Nothing was run. Work starts with the brief: it is the receipt of the summon.\n  vega brief\n"
+            "maykr: refused: git commit: session s1 has no brief to work on.\n\
+             Nothing was run. Work starts with the brief: it is the receipt of the summon.\n  maykr brief\n"
         );
         let held = refusal("push", "held", "a hold is in effect");
-        assert!(held.starts_with("vega: refused: git push: a hold is in effect.\n"));
+        assert!(held.starts_with("maykr: refused: git push: a hold is in effect.\n"));
         assert!(
-            held.ends_with("\n  vega steering explain <bead>\n"),
+            held.ends_with("\n  maykr steering explain <bead>\n"),
             "{held}"
         );
         for code in ["closed", "not_owner"] {
-            assert!(refusal("commit", code, "x").ends_with("\n  vega show <bead>\n"));
+            assert!(refusal("commit", code, "x").ends_with("\n  maykr show <bead>\n"));
         }
         let ended = refusal("commit", "dead_token", "");
-        assert!(ended.starts_with("vega: refused: git commit: dead_token.\n"));
-        assert!(ended.ends_with("\n  vega\n"), "{ended}");
+        assert!(ended.starts_with("maykr: refused: git commit: dead_token.\n"));
+        assert!(ended.ends_with("\n  maykr\n"), "{ended}");
     }
 }

@@ -27,17 +27,17 @@
 //! - `CLAUDE.md` is owned whole, once a layer declares instructions.
 //! - A file that is not what the program writes is an error and stays
 //!   untouched; a file is written in one step, and what it held before
-//!   stays beside it as `<file>.vega2-bak`.
+//!   stays beside it as `<file>.maykr-bak`.
 //! - A host whose `~/.claude` is not there has no harness to configure:
 //!   nothing is made up.
 
 use std::path::{Path, PathBuf};
 
-use serde_json::{Map, Value as Json, json};
-use vega_core::harness::{Ask, CLI, May};
-use vega_core::harness_config::{
+use maykr_core::harness::{Ask, CLI, May};
+use maykr_core::harness_config::{
     Applied, ConfigError, Differs, Drift, Host, Key, Leak, Profile, Setting, Value,
 };
+use serde_json::{Map, Value as Json, json};
 
 use crate::host::{From, Lock, changed, object_of, replace, text_of, unreadable};
 use crate::json_text::Change;
@@ -166,8 +166,8 @@ pub fn from_json(json: &Json) -> Option<Value> {
     })
 }
 
-fn toml_table() -> vega_core::harness_config::Table {
-    vega_core::harness_config::Table::new()
+fn toml_table() -> maykr_core::harness_config::Table {
+    maykr_core::harness_config::Table::new()
 }
 
 /// What a JSON object holds under a key.

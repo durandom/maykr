@@ -7,13 +7,13 @@ mod support;
 
 use std::fs;
 
+use maykr_core::{Forge, ForgeError, LandingResult};
+use maykr_forge_git::{Candidate, Put};
+use maykr_git_lab::Lab;
+use maykr_testkit::forge_contract::ForgeBench;
 use support::{ForgeLab, bead, coordinator, forge, forge_with_main_checkout};
-use vega_core::{Forge, ForgeError, LandingResult};
-use vega_forge_git::{Candidate, Put};
-use vega_git_lab::Lab;
-use vega_testkit::forge_contract::ForgeBench;
 
-fn landed(result: Result<LandingResult, ForgeError>) -> vega_core::CommitId {
+fn landed(result: Result<LandingResult, ForgeError>) -> maykr_core::CommitId {
     match result {
         Ok(LandingResult::Landed { commit }) => commit,
         other => panic!("it lands, got: {other:?}"),
@@ -142,9 +142,9 @@ fn a_head_with_no_history_in_common_with_the_base_does_not_land() {
     let mut bench = ForgeLab::new();
     let head = bench
         .lab
-        .orphan("vega/sentinel/vega-20", "b.txt", "alone\n");
+        .orphan("maykr/sentinel/maykr-20", "b.txt", "alone\n");
     let onto = bench.forge.base().unwrap();
-    let bead = "vega-20".parse().unwrap();
+    let bead = "maykr-20".parse().unwrap();
 
     let result = bench.forge.land(&bead, &head, &onto);
 
@@ -207,7 +207,7 @@ fn a_head_that_was_never_published_does_not_land_and_the_reason_says_so() {
     let onto = bench.forge.base().unwrap();
     let unknown = "1234567890123456789012345678901234567890".parse().unwrap();
 
-    let result = bench.forge.land(&bead("vega-99"), &unknown, &onto);
+    let result = bench.forge.land(&bead("maykr-99"), &unknown, &onto);
 
     match result {
         Err(ForgeError::Unavailable { reason }) => {
@@ -232,10 +232,10 @@ fn a_landing_touches_no_main_checkout() {
     };
     let before = state(&lab);
     let onto = lab.tip();
-    let head = lab.branch("vega/sentinel/vega-12", &onto, "l.txt", "l\n");
+    let head = lab.branch("maykr/sentinel/maykr-12", &onto, "l.txt", "l\n");
     let moved = lab.advance();
 
-    let commit = landed(forge.land(&bead("vega-12"), &head, &moved));
+    let commit = landed(forge.land(&bead("maykr-12"), &head, &moved));
 
     assert_eq!(lab.tip(), commit);
     assert_eq!(state(&lab), before, "the main checkout is as it was");
@@ -288,7 +288,7 @@ fn no_git_of_the_adapter_reads_what_the_host_configures() {
     // the resolver when that does not answer.
     let writes = repo.done(&["var", "GIT_COMMITTER_IDENT"]).unwrap();
     assert!(
-        writes.text().starts_with("vega <vega@localhost> "),
+        writes.text().starts_with("maykr <maykr@localhost> "),
         "{}",
         writes.text()
     );
@@ -303,8 +303,8 @@ fn no_git_of_the_adapter_reads_what_the_host_configures() {
 
 #[test]
 fn no_hook_of_the_clone_runs_for_what_the_adapter_does() {
+    use maykr_core::Worktrees;
     use std::os::unix::fs::PermissionsExt;
-    use vega_core::Worktrees;
 
     let lab = Lab::new("hooks");
     let mut forge = forge_with_main_checkout(&lab);
@@ -317,7 +317,7 @@ fn no_hook_of_the_clone_runs_for_what_the_adapter_does() {
         fs::write(&path, script).unwrap();
         fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
     }
-    let seat = support::seat("sentinel@vega/vega-12");
+    let seat = support::seat("sentinel@maykr/maykr-12");
 
     let tree = forge.worktree(&seat).unwrap();
     lab.commit_in(&tree.path, "w.txt", "w\n");
@@ -326,7 +326,7 @@ fn no_hook_of_the_clone_runs_for_what_the_adapter_does() {
     fs::remove_file(&marker).unwrap();
     let head = forge.publish(&seat).unwrap();
     let onto = forge.base().unwrap();
-    forge.land(&bead("vega-12"), &head, &onto).unwrap();
+    forge.land(&bead("maykr-12"), &head, &onto).unwrap();
     forge.discard(&seat).unwrap();
 
     assert!(!marker.exists(), "{:?}", fs::read_to_string(&marker));

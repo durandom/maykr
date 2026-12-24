@@ -1,0 +1,205 @@
+//! The stand-in for the forge, on its own: the real mint and the real `git`
+//! against it. What the dress rehearsal shows with sessions rests on this.
+//! Nothing leaves the host (see `forge`). It runs with every check; on a
+//! machine without `openssl` or git's server program it says so and is
+//! left out.
+
+mod forge;
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use forge::{Forge, Issued, LANDING, Update};
+use maykr_core::{ForgeToken, ForgeTokens, Timestamp};
+use maykr_forge_token_github::{Allowlist, GithubAppTokens, HttpsTransport};
+
+fn git_program() -> PathBuf {
+    std::env::var_os("MAYKR_TEST_GIT").map_or_else(|| "/usr/bin/git".into(), PathBuf::from)
+}
+
+/// The stand-in with two repositories, `widget` and `other`, and a clone
+/// of the first with a commit that is not on its main line.
+struct Bench {
+    dir: PathBuf,
+    forge: Forge,
+}
+
+impl Bench {
+    fn new(private: bool) -> Option<Self> {
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        if let Some(why) = forge::lacking(&git_program()) {
+            println!("the stand-in for the forge is left out: {why}");
+            return None;
+        }
+        let name = format!(
+            "v2-forge-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        );
+        let dir = std::env::temp_dir().join(name);
+        fs::create_dir_all(dir.join("home")).unwrap();
+        let dir = dir.canonicalize().unwrap();
+        let forge = Forge::start(&dir.join("forge"), &git_program(), private);
+        let bench = Self { dir, forge };
+        let work = bench.dir.join("work");
+        fs::create_dir_all(&work).unwrap();
+        bench.git(&work, &["init", "-q", "-b", "main"]);
+        bench.git(&work, &["commit", "-q", "--allow-empty", "-m", "Begin"]);
+        for name in ["widget", "other"] {
+            let there = bench.forge.make(name).display().to_string();
+            bench.git(&work, &["push", "-q", &there, "main"]);
+        }
+        bench.git(&work, &["commit", "-q", "--allow-empty", "-m", "Work"]);
+        Some(bench)
+    }
+
+    fn command(&self, dir: &Path, args: &[&str]) -> Command {
+        let mut git = Command::new(git_program());
+        for word in self.forge.git_config() {
+            git.args(["-c", &word]);
+        }
+        git.args(["-c", "user.name=T", "-c", "user.email=t@example.invalid"])
+            .args(args)
+            .current_dir(dir)
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("HOME", self.dir.join("home"))
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .env("LC_ALL", "C")
+            .stdin(Stdio::null());
+        git
+    }
+
+    fn git(&self, dir: &Path, args: &[&str]) {
+        let out = self.command(dir, args).output().unwrap();
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "git {args:?}: {said}");
+    }
+
+    /// A push of the work with this credential store and no other.
+    fn push(&self, store: Option<&Path>, repository: &str, to: &str) -> (bool, String) {
+        let mut args = vec!["-c".to_owned(), "credential.helper=".to_owned()];
+        if let Some(store) = store {
+            let helper = format!("credential.helper=store --file='{}'", store.display());
+            args.extend(["-c".to_owned(), helper]);
+        }
+        let to = format!("HEAD:refs/heads/{to}");
+        args.extend(["push".to_owned(), self.forge.address(repository), to]);
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        let out: Output = self
+            .command(&self.dir.join("work"), &args)
+            .output()
+            .unwrap();
+        (
+            out.status.success(),
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+        )
+    }
+
+    /// A token of the real mint for the Project `widget`.
+    fn mint(&self) -> ForgeToken {
+        let text = format!(
+            "api = \"{}\"\n{}",
+            self.forge.api(),
+            self.forge.mint_table("widget", "widget")
+        );
+        let allow = Allowlist::from_toml(&text).unwrap();
+        let transport = HttpsTransport::to(allow.api().unwrap()).unwrap();
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+        let now = Timestamp::from_unix_millis(u64::try_from(now.as_millis()).unwrap());
+        let own = self.forge.repository("widget").parse().unwrap();
+        GithubAppTokens::new(allow, transport)
+            .mint(&"widget".parse().unwrap(), &own, now)
+            .expect("a token")
+    }
+
+    /// A credential store with a token. git takes a refused one out of it,
+    /// so every push gets its own.
+    fn store(&self, token: &ForgeToken) -> PathBuf {
+        let file = self.dir.join("store");
+        let line = format!("https://{}:{}@github.com\n", token.username, token.secret);
+        fs::write(&file, line).unwrap();
+        file
+    }
+}
+
+impl Drop for Bench {
+    fn drop(&mut self) {
+        self.forge.stop();
+        let gone = self.forge.is_gone();
+        let _ = fs::remove_dir_all(&self.dir);
+        assert!(gone || std::thread::panicking(), "the port is still taken");
+    }
+}
+
+fn update(by: &str, repository: &str, branch: &str, taken: bool) -> Update {
+    Update {
+        by: by.to_owned(),
+        repository: repository.to_owned(),
+        branch: branch.to_owned(),
+        taken,
+    }
+}
+
+#[test]
+fn a_push_needs_a_token_and_the_main_line_takes_the_landing_identity_alone() {
+    let Some(bench) = Bench::new(true) else {
+        return;
+    };
+    let (taken, said) = bench.push(None, "widget", "work");
+    assert!(!taken, "{said}");
+    assert_eq!(bench.forge.updates(), []);
+
+    let token = bench.mint();
+    let (taken, said) = bench.push(Some(&bench.store(&token)), "widget", "work");
+    assert!(taken, "{said}");
+    let (taken, said) = bench.push(Some(&bench.store(&token)), "widget", "main");
+    assert!(!taken && said.contains("GH013"), "{said}");
+    let landing = bench.forge.landing_file();
+    let (taken, said) = bench.push(Some(&landing), "widget", "main");
+    assert!(taken, "{said}");
+    assert_eq!(
+        bench.forge.updates(),
+        [
+            update("token-0", "widget", "work", true),
+            update("token-0", "widget", "main", false),
+            update(LANDING, "widget", "main", true),
+        ]
+    );
+    assert_eq!(bench.forge.strays(), Vec::<String>::new());
+}
+
+#[test]
+fn a_token_of_the_mint_works_on_its_one_repository_and_until_its_end() {
+    for private in [true, false] {
+        let Some(bench) = Bench::new(private) else {
+            return;
+        };
+        let token = bench.mint();
+        let [Issued { repositories, .. }] = &bench.forge.issued()[..] else {
+            panic!("one token");
+        };
+        assert_eq!(*repositories, ["widget"]);
+        // The App may write to the other repository too; the token may not.
+        let (taken, said) = bench.push(Some(&bench.store(&token)), "other", "work");
+        assert!(!taken, "{said}");
+        let why = if private {
+            "Repository not found"
+        } else {
+            "denied"
+        };
+        assert!(said.contains(why), "{said}");
+
+        bench.forge.next_token_is_dead();
+        let dead = bench.mint();
+        let (taken, said) = bench.push(Some(&bench.store(&dead)), "widget", "work");
+        assert!(!taken && said.contains("Authentication failed"), "{said}");
+        assert_eq!(bench.forge.updates(), []);
+        let (taken, said) = bench.push(Some(&bench.store(&bench.mint())), "widget", "work");
+        assert!(taken, "{said}");
+    }
+}

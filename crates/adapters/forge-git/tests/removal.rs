@@ -8,12 +8,12 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 
+use maykr_core::{WorktreeError, Worktrees};
+use maykr_forge_git::{Git, GitForge};
+use maykr_git_lab::Lab;
 use support::{config, forge, seat};
-use vega_core::{WorktreeError, Worktrees};
-use vega_forge_git::{Git, GitForge};
-use vega_git_lab::Lab;
 
-const BRANCH: &str = "refs/heads/vega/sentinel/vega-12";
+const BRANCH: &str = "refs/heads/maykr/sentinel/maykr-12";
 
 /// A lab with the published worktree of a seat, and a clone whose `git`
 /// dies in the middle of `worktree remove`: a file is gone, the rest is
@@ -21,7 +21,7 @@ const BRANCH: &str = "refs/heads/vega/sentinel/vega-12";
 fn dying(name: &str) -> (Lab, GitForge, PathBuf) {
     let lab = Lab::new(name);
     let mut whole = forge(&lab);
-    let seat = seat("sentinel@vega/vega-12");
+    let seat = seat("sentinel@maykr/maykr-12");
     let tree = whole.worktree(&seat).unwrap();
     lab.commit_in(&tree.path, "work.txt", "work\n");
     whole.publish(&seat).unwrap();
@@ -44,7 +44,7 @@ fn dying(name: &str) -> (Lab, GitForge, PathBuf) {
 #[test]
 fn a_removal_git_died_in_is_finished_by_the_next_call() {
     let (lab, mut dying, path) = dying("dying");
-    let seat = seat("sentinel@vega/vega-12");
+    let seat = seat("sentinel@maykr/maykr-12");
     let died = dying.remove(&seat);
     assert!(
         matches!(died, Err(WorktreeError::Unavailable { .. })),
@@ -64,7 +64,7 @@ fn a_removal_git_died_in_is_finished_by_the_next_call() {
 fn a_removal_cut_off_after_the_worktree_went_takes_the_branch_as_well() {
     let lab = Lab::new("branch-left");
     let mut forge = forge(&lab);
-    let seat = seat("sentinel@vega/vega-12");
+    let seat = seat("sentinel@maykr/maykr-12");
     let tree = forge.worktree(&seat).unwrap();
     forge.begin_removal(&seat).unwrap();
     let path = tree.path.to_str().unwrap();
@@ -83,7 +83,7 @@ fn a_removal_cut_off_after_the_worktree_went_takes_the_branch_as_well() {
 fn a_directory_of_somebody_else_is_no_removal_that_was_cut_off() {
     let lab = Lab::new("not-ours");
     let mut forge = forge(&lab);
-    let seat = seat("sentinel@vega/vega-12");
+    let seat = seat("sentinel@maykr/maykr-12");
     let path = forge.worktree(&seat).unwrap().path;
     forge.remove(&seat).unwrap();
     // The removal is over: what lies there later is not the adapter's.

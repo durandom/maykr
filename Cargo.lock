@@ -638,6 +638,261 @@ dependencies = [
 ]
 
 [[package]]
+name = "maykr-api"
+version = "0.0.0"
+dependencies = [
+ "maykr-core",
+ "maykr-engine",
+ "maykr-testkit",
+ "serde",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
+name = "maykr-bead-bd"
+version = "0.0.0"
+dependencies = [
+ "maykr-api",
+ "maykr-bounded",
+ "maykr-core",
+ "maykr-daemon",
+ "maykr-engine",
+ "maykr-testkit",
+ "serde",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
+name = "maykr-bounded"
+version = "0.0.0"
+
+[[package]]
+name = "maykr-cli"
+version = "0.0.0"
+dependencies = [
+ "maykr-api",
+ "maykr-client",
+ "maykr-core",
+ "maykr-daemon",
+ "maykr-engine",
+ "maykr-git-lab",
+ "maykr-shims",
+ "maykr-testkit",
+ "serde_json",
+]
+
+[[package]]
+name = "maykr-client"
+version = "0.0.0"
+dependencies = [
+ "maykr-api",
+ "maykr-core",
+ "maykr-daemon",
+]
+
+[[package]]
+name = "maykr-core"
+version = "0.0.0"
+dependencies = [
+ "maykr-testkit",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "toml",
+]
+
+[[package]]
+name = "maykr-daemon"
+version = "0.0.0"
+dependencies = [
+ "base64",
+ "maykr-api",
+ "maykr-bounded",
+ "maykr-core",
+ "maykr-engine",
+ "maykr-testkit",
+ "ring",
+ "serde",
+ "serde_json",
+ "signal-hook",
+ "thiserror",
+ "toml",
+]
+
+[[package]]
+name = "maykr-engine"
+version = "0.0.0"
+dependencies = [
+ "maykr-core",
+ "maykr-testkit",
+ "thiserror",
+]
+
+[[package]]
+name = "maykr-exec-ssh"
+version = "0.0.0"
+dependencies = [
+ "maykr-bounded",
+ "maykr-core",
+ "maykr-testkit",
+ "thiserror",
+]
+
+[[package]]
+name = "maykr-forge-git"
+version = "0.0.0"
+dependencies = [
+ "maykr-bounded",
+ "maykr-core",
+ "maykr-daemon",
+ "maykr-git-lab",
+ "maykr-testkit",
+ "thiserror",
+]
+
+[[package]]
+name = "maykr-forge-token-github"
+version = "0.0.0"
+dependencies = [
+ "jsonwebtoken",
+ "maykr-core",
+ "maykr-testkit",
+ "rand",
+ "rsa",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "time",
+ "toml",
+ "ureq",
+]
+
+[[package]]
+name = "maykr-gate-local"
+version = "0.0.0"
+dependencies = [
+ "maykr-bounded",
+ "maykr-core",
+ "maykr-daemon",
+ "maykr-engine",
+ "maykr-forge-git",
+ "maykr-git-lab",
+ "maykr-testkit",
+ "thiserror",
+]
+
+[[package]]
+name = "maykr-git-lab"
+version = "0.0.0"
+dependencies = [
+ "maykr-core",
+]
+
+[[package]]
+name = "maykr-harness-claude"
+version = "0.0.0"
+dependencies = [
+ "maykr-api",
+ "maykr-cli",
+ "maykr-core",
+ "maykr-daemon",
+ "maykr-engine",
+ "maykr-mux-rex",
+ "maykr-testkit",
+ "serde_json",
+]
+
+[[package]]
+name = "maykr-hud"
+version = "0.0.0"
+dependencies = [
+ "maykr-api",
+ "maykr-client",
+ "maykr-core",
+ "maykr-engine",
+ "maykr-testkit",
+ "ratatui",
+ "serde_json",
+]
+
+[[package]]
+name = "maykr-mux-rex"
+version = "0.0.0"
+dependencies = [
+ "maykr-bounded",
+ "maykr-core",
+ "maykr-daemon",
+ "maykr-engine",
+ "maykr-testkit",
+ "serde",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
+name = "maykr-shims"
+version = "0.0.0"
+dependencies = [
+ "maykr-git-lab",
+ "memchr",
+ "serde_json",
+]
+
+[[package]]
+name = "maykr-testkit"
+version = "0.0.0"
+dependencies = [
+ "maykr-api",
+ "maykr-core",
+ "maykr-engine",
+ "toml",
+]
+
+[[package]]
+name = "maykr-worktree-wt"
+version = "0.0.0"
+dependencies = [
+ "maykr-core",
+ "maykr-daemon",
+ "maykr-engine",
+ "maykr-forge-git",
+ "maykr-git-lab",
+ "maykr-testkit",
+ "serde_json",
+]
+
+[[package]]
+name = "maykrd"
+version = "0.0.0"
+dependencies = [
+ "jsonwebtoken",
+ "maykr-api",
+ "maykr-bead-bd",
+ "maykr-bounded",
+ "maykr-client",
+ "maykr-core",
+ "maykr-daemon",
+ "maykr-engine",
+ "maykr-exec-ssh",
+ "maykr-forge-git",
+ "maykr-forge-token-github",
+ "maykr-gate-local",
+ "maykr-git-lab",
+ "maykr-harness-claude",
+ "maykr-hud",
+ "maykr-mux-rex",
+ "maykr-shims",
+ "maykr-testkit",
+ "maykr-worktree-wt",
+ "ratatui",
+ "rustls",
+ "serde_json",
+ "time",
+]
+
+[[package]]
 name = "memchr"
 version = "2.8.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1508,261 +1763,6 @@ name = "utf_types"
 version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3a3b425286980a367278453f3b6d28cdcb134b574e5a35824a6ff5eebad50bb6"
-
-[[package]]
-name = "vega-api"
-version = "0.0.0"
-dependencies = [
- "serde",
- "serde_json",
- "thiserror",
- "vega-core",
- "vega-engine",
- "vega-testkit",
-]
-
-[[package]]
-name = "vega-bead-bd"
-version = "0.0.0"
-dependencies = [
- "serde",
- "serde_json",
- "thiserror",
- "vega-api",
- "vega-bounded",
- "vega-core",
- "vega-daemon",
- "vega-engine",
- "vega-testkit",
-]
-
-[[package]]
-name = "vega-bounded"
-version = "0.0.0"
-
-[[package]]
-name = "vega-cli"
-version = "0.0.0"
-dependencies = [
- "serde_json",
- "vega-api",
- "vega-client",
- "vega-core",
- "vega-daemon",
- "vega-engine",
- "vega-git-lab",
- "vega-shims",
- "vega-testkit",
-]
-
-[[package]]
-name = "vega-client"
-version = "0.0.0"
-dependencies = [
- "vega-api",
- "vega-core",
- "vega-daemon",
-]
-
-[[package]]
-name = "vega-core"
-version = "0.0.0"
-dependencies = [
- "serde",
- "serde_json",
- "thiserror",
- "toml",
- "vega-testkit",
-]
-
-[[package]]
-name = "vega-daemon"
-version = "0.0.0"
-dependencies = [
- "base64",
- "ring",
- "serde",
- "serde_json",
- "signal-hook",
- "thiserror",
- "toml",
- "vega-api",
- "vega-bounded",
- "vega-core",
- "vega-engine",
- "vega-testkit",
-]
-
-[[package]]
-name = "vega-engine"
-version = "0.0.0"
-dependencies = [
- "thiserror",
- "vega-core",
- "vega-testkit",
-]
-
-[[package]]
-name = "vega-exec-ssh"
-version = "0.0.0"
-dependencies = [
- "thiserror",
- "vega-bounded",
- "vega-core",
- "vega-testkit",
-]
-
-[[package]]
-name = "vega-forge-git"
-version = "0.0.0"
-dependencies = [
- "thiserror",
- "vega-bounded",
- "vega-core",
- "vega-daemon",
- "vega-git-lab",
- "vega-testkit",
-]
-
-[[package]]
-name = "vega-forge-token-github"
-version = "0.0.0"
-dependencies = [
- "jsonwebtoken",
- "rand",
- "rsa",
- "serde",
- "serde_json",
- "thiserror",
- "time",
- "toml",
- "ureq",
- "vega-core",
- "vega-testkit",
-]
-
-[[package]]
-name = "vega-gate-local"
-version = "0.0.0"
-dependencies = [
- "thiserror",
- "vega-bounded",
- "vega-core",
- "vega-daemon",
- "vega-engine",
- "vega-forge-git",
- "vega-git-lab",
- "vega-testkit",
-]
-
-[[package]]
-name = "vega-git-lab"
-version = "0.0.0"
-dependencies = [
- "vega-core",
-]
-
-[[package]]
-name = "vega-harness-claude"
-version = "0.0.0"
-dependencies = [
- "serde_json",
- "vega-api",
- "vega-cli",
- "vega-core",
- "vega-daemon",
- "vega-engine",
- "vega-mux-rex",
- "vega-testkit",
-]
-
-[[package]]
-name = "vega-hud"
-version = "0.0.0"
-dependencies = [
- "ratatui",
- "serde_json",
- "vega-api",
- "vega-client",
- "vega-core",
- "vega-engine",
- "vega-testkit",
-]
-
-[[package]]
-name = "vega-mux-rex"
-version = "0.0.0"
-dependencies = [
- "serde",
- "serde_json",
- "thiserror",
- "vega-bounded",
- "vega-core",
- "vega-daemon",
- "vega-engine",
- "vega-testkit",
-]
-
-[[package]]
-name = "vega-shims"
-version = "0.0.0"
-dependencies = [
- "memchr",
- "serde_json",
- "vega-git-lab",
-]
-
-[[package]]
-name = "vega-testkit"
-version = "0.0.0"
-dependencies = [
- "toml",
- "vega-api",
- "vega-core",
- "vega-engine",
-]
-
-[[package]]
-name = "vega-worktree-wt"
-version = "0.0.0"
-dependencies = [
- "serde_json",
- "vega-core",
- "vega-daemon",
- "vega-engine",
- "vega-forge-git",
- "vega-git-lab",
- "vega-testkit",
-]
-
-[[package]]
-name = "vegad"
-version = "0.0.0"
-dependencies = [
- "jsonwebtoken",
- "ratatui",
- "rustls",
- "serde_json",
- "time",
- "vega-api",
- "vega-bead-bd",
- "vega-bounded",
- "vega-client",
- "vega-core",
- "vega-daemon",
- "vega-engine",
- "vega-exec-ssh",
- "vega-forge-git",
- "vega-forge-token-github",
- "vega-gate-local",
- "vega-git-lab",
- "vega-harness-claude",
- "vega-hud",
- "vega-mux-rex",
- "vega-shims",
- "vega-testkit",
- "vega-worktree-wt",
-]
 
 [[package]]
 name = "version_check"

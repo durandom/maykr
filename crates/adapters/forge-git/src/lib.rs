@@ -28,11 +28,11 @@ mod repo;
 
 use std::path::{Path, PathBuf};
 
-use thiserror::Error;
-use vega_core::{
+use maykr_core::{
     BeadId, CommitId, Forge, ForgeError, LandingResult, LoneCommit, SeatAddress, Unpublished,
     Worktree, WorktreeError, Worktrees,
 };
+use thiserror::Error;
 
 pub use git::{DEFAULT_PATIENCE, Failure, Git, Ran, run_bounded};
 pub use lone::lone_work;
@@ -40,11 +40,11 @@ pub use repo::{Candidate, Identity, OLDEST_GIT, Put, REMOTE, Repo};
 
 /// The first part of the name of every seat's branch, unless the adapter
 /// is given another.
-pub const DEFAULT_NAMESPACE: &str = "vega";
+pub const DEFAULT_NAMESPACE: &str = "maykr";
 
 /// The directory in the clone's git directory that holds one empty file
 /// for every worktree whose removal was begun and is not finished.
-const REMOVING: &str = "vega-removing";
+const REMOVING: &str = "maykr-removing";
 
 /// What a `GitForge` is made from.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -582,7 +582,7 @@ impl Worktrees for GitForge {
 
     fn unpublished(&self, seat: &SeatAddress) -> Result<Unpublished, WorktreeError> {
         let (branch, path) = self.existing(seat)?;
-        let strange = |error: vega_core::ParseError| WorktreeError::Unavailable {
+        let strange = |error: maykr_core::ParseError| WorktreeError::Unavailable {
             reason: format!("git listed what is no commit: {error}"),
         };
         let head = self.in_tree(&path, &["rev-parse", "--verify", "HEAD^{commit}"])?;

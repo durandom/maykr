@@ -7,7 +7,7 @@
 //! version. The real script and the real update command were never run
 //! by these tests.
 //!
-//! `VEGA_TEST_HARNESS=<absolute path>` names a real program to run the
+//! `MAYKR_TEST_HARNESS=<absolute path>` names a real program to run the
 //! check against (`--version` and `--help`, in a throwaway home). Without
 //! it that one test is left out.
 
@@ -16,11 +16,11 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use vega_core::{ArenaName, Tool, ToolName, ToolVersion};
-use vega_daemon::tools::{InstallerTool, LocalExec, Site};
-use vega_engine::{ManagedTool, Running, Sessions, Tools, Upgrade};
-use vega_harness_claude::provision::{ClaudeRelease, NAMED_IN_HELP, TOOL_NAME};
-use vega_testkit::FarArena;
+use maykr_core::{ArenaName, Tool, ToolName, ToolVersion};
+use maykr_daemon::tools::{InstallerTool, LocalExec, Site};
+use maykr_engine::{ManagedTool, Running, Sessions, Tools, Upgrade};
+use maykr_harness_claude::provision::{ClaudeRelease, NAMED_IN_HELP, TOOL_NAME};
+use maykr_testkit::FarArena;
 
 fn version(text: &str) -> ToolVersion {
     text.parse().expect("a tool version")
@@ -112,7 +112,7 @@ impl Host {
     fn new(what: &str) -> Self {
         let scratch = Scratch::new(what);
         let exec = LocalExec::new(arena(), scratch.path().join("home"));
-        let root = text(&scratch.path().join("home/.local/share/vega2/tools/claude"));
+        let root = text(&scratch.path().join("home/.local/share/maykr/tools/claude"));
         let site = Site::new(Rc::new(exec), arena(), &root).expect("a site");
         Self { scratch, site }
     }
@@ -285,14 +285,14 @@ fn on_another_host_the_same_install_leaves_nothing_on_the_daemons_disk() {
     host.publish("2.1.300", NAMED_IN_HELP, "2.1.301");
     host.publish("2.1.301", NAMED_IN_HELP, "2.1.301");
     host.release("2.1.300");
-    let prefix = format!("/vega2-far-h-{}", std::process::id());
+    let prefix = format!("/maykr-far-h-{}", std::process::id());
     let exec = LocalExec::new(arena(), host.home());
     let far = FarArena::new(Rc::new(exec), host.scratch.path(), &prefix);
-    let stable = far.path("home/work/.vega2/tools/use/claude");
+    let stable = far.path("home/work/.maykr/tools/use/claude");
     let site = Site::new(
         Rc::new(far.clone()),
         arena(),
-        &text(&far.path("home/work/.vega2/tools/claude")),
+        &text(&far.path("home/work/.maykr/tools/claude")),
     )
     .and_then(|site| site.with_stable(&text(&stable)))
     .expect("a site");
@@ -338,10 +338,13 @@ fn a_version_that_does_not_report_its_status_is_not_taken_into_use() {
 
 #[test]
 fn the_check_passes_on_a_real_program_when_one_is_named() {
-    let Ok(real) = std::env::var("VEGA_TEST_HARNESS") else {
+    let Ok(real) = std::env::var("MAYKR_TEST_HARNESS") else {
         return;
     };
-    assert!(Path::new(&real).is_absolute(), "VEGA_TEST_HARNESS={real:?}");
+    assert!(
+        Path::new(&real).is_absolute(),
+        "MAYKR_TEST_HARNESS={real:?}"
+    );
     let host = Host::new("real");
     let release = ClaudeRelease::new();
 

@@ -5,8 +5,8 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use vega_bead_bd::{ACCEPTED_VERSIONS, BdStore, StoreError, Tool};
-use vega_core::ProjectKey;
+use maykr_bead_bd::{ACCEPTED_VERSIONS, BdStore, StoreError, Tool};
+use maykr_core::ProjectKey;
 
 fn fixture(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -20,7 +20,7 @@ struct Scratch(PathBuf);
 impl Scratch {
     fn new(name: &str) -> Self {
         let dir =
-            std::env::temp_dir().join(format!("vega-bead-stand-in-{}-{name}", std::process::id()));
+            std::env::temp_dir().join(format!("maykr-bead-stand-in-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("a scratch directory");
         Self(dir)
@@ -29,8 +29,8 @@ impl Scratch {
     /// What looks like a store to the adapter before it asks the tool.
     fn store(&self) -> PathBuf {
         let dir = self.0.join("beads");
-        std::fs::create_dir_all(dir.join("embeddeddolt/vega")).unwrap();
-        std::fs::write(dir.join("metadata.json"), r#"{"dolt_database":"vega"}"#).unwrap();
+        std::fs::create_dir_all(dir.join("embeddeddolt/maykr")).unwrap();
+        std::fs::write(dir.join("metadata.json"), r#"{"dolt_database":"maykr"}"#).unwrap();
         dir
     }
 
@@ -46,7 +46,7 @@ impl Drop for Scratch {
 }
 
 fn project() -> ProjectKey {
-    "vega".parse().expect("a project key")
+    "maykr".parse().expect("a project key")
 }
 
 #[test]

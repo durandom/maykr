@@ -17,15 +17,15 @@ use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use vega_api::{Added, Parts, ProjectError, Projects};
-use vega_core::{
+use maykr_api::{Added, Parts, ProjectError, Projects};
+use maykr_core::{
     Actor, ArenaName, Bead, BeadError, BeadFilter, BeadId, BeadStore, BeadUpdate, Change,
     ChangeSeq, ClaimNumber, Fact, NewBead, ProjectKey, SeatAddress, Timestamp, ToolVersion,
     Worktrees,
 };
-use vega_daemon::store_switch::{Opener, recover};
-use vega_daemon::tools::Site;
-use vega_daemon::{Home, StoreSwitch};
+use maykr_daemon::store_switch::{Opener, recover};
+use maykr_daemon::tools::Site;
+use maykr_daemon::{Home, StoreSwitch};
 
 use crate::provision::same_work;
 use crate::{BdRelease, BdStore, Tool, is_store};

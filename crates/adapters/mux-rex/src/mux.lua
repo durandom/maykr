@@ -13,7 +13,7 @@
 --   seen       send: where the input box stood and what its lines held
 --              (from_bottom, lines); the text is typed only if they still do
 --
--- A session of vega's is a session whose label starts with the prefix. Its
+-- A session of maykr's is a session whose label starts with the prefix. Its
 -- program runs in the one terminal the adapter made. That terminal's label
 -- is the namespace and the id of the server instance that started it; a
 -- terminal someone added by hand does not count. The session is

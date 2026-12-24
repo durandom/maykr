@@ -1,7 +1,7 @@
 //! Where the facade and `bd` see a value differently: what the adapter
 //! does about it, and what it leaves as `bd` has it.
 
-use vega_core::{
+use maykr_core::{
     Actor, BeadError, BeadKind, BeadState, BeadStore, BeadUpdate, ChangeKind, NewBead,
 };
 
@@ -85,7 +85,7 @@ fn texts_and_metadata_come_back_as_they_were_given() {
     let update = BeadUpdate::new()
         .set_metadata("k with space = and \"quote\"", "v\n2")
         .set_metadata("", "the empty key")
-        .set_metadata("vega", "not the adapter's")
+        .set_metadata("maykr", "not the adapter's")
         .set_metadata("options", "one\ntwo\n")
         .set_metadata("empty", "");
     store.update(&Actor::Daemon, &id, update, t(2)).unwrap();
@@ -101,7 +101,7 @@ fn texts_and_metadata_come_back_as_they_were_given() {
     assert_eq!(bead.metadata.len(), 5);
     assert_eq!(bead.metadata["k with space = and \"quote\""], "v\n2");
     assert_eq!(bead.metadata[""], "the empty key");
-    assert_eq!(bead.metadata["vega"], "not the adapter's");
+    assert_eq!(bead.metadata["maykr"], "not the adapter's");
     assert_eq!(bead.metadata["options"], "one\ntwo\n");
     assert_eq!(bead.metadata["empty"], "");
     assert_eq!(bead.comments[0].text, comment);
@@ -110,7 +110,7 @@ fn texts_and_metadata_come_back_as_they_were_given() {
     let update = BeadUpdate::new()
         .description("")
         .acceptance("")
-        .remove_metadata("vega");
+        .remove_metadata("maykr");
     store.update(&Actor::Daemon, &id, update, t(4)).unwrap();
     let bead = store.show(&id).unwrap();
     assert_eq!(
@@ -212,8 +212,8 @@ fn assignment_and_ownership_do_not_touch_each_other() {
     }
     let mut store = new_store();
     let id = task(&mut *store, "Task");
-    let uac = agent("uac@vega");
-    let other = "sentinel@vega/vega-13";
+    let uac = agent("uac@maykr");
+    let other = "sentinel@maykr/maykr-13";
 
     // Assigned to one seat, claimed by another.
     store.assign(&uac, &id, &seat(SENTINEL), t(1)).unwrap();
@@ -227,12 +227,12 @@ fn assignment_and_ownership_do_not_touch_each_other() {
     // Handed on while it is owned: the owner stays.
     let before = cursor(&*store);
     store
-        .assign(&uac, &id, &seat("planner@vega"), t(3))
+        .assign(&uac, &id, &seat("planner@maykr"), t(3))
         .unwrap();
     assert_eq!(
         done_after(&*store, before),
         [ChangeKind::Assigned {
-            seat: seat("planner@vega")
+            seat: seat("planner@maykr")
         }]
     );
     let bead = store.show(&id).unwrap();
@@ -244,7 +244,7 @@ fn assignment_and_ownership_do_not_touch_each_other() {
     store.close(&Actor::Daemon, &id, t(5)).unwrap();
     store.reopen(&Actor::Slayer, &id, t(6)).unwrap();
     let bead = store.show(&id).unwrap();
-    assert_eq!(bead.assigned, Some(seat("planner@vega")));
+    assert_eq!(bead.assigned, Some(seat("planner@maykr")));
     assert_eq!((bead.state, bead.owner), (BeadState::Open, None));
 }
 

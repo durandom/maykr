@@ -22,11 +22,11 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use vega_core::{
+use maykr_core::{
     ArenaName, Call, CheckReport, Installed, LaunchSpec, Mux, SessionState, Started, SummonId,
     Tool, ToolError, ToolVersion, Wanted,
 };
-use vega_daemon::tools::{
+use maykr_daemon::tools::{
     InstallPlan, InstallerSource, InstallerTool, Os, PlacedSource, PlacedTool, Platform, Recipe,
     Site, fetch_call,
 };
@@ -392,7 +392,7 @@ pub fn smoke(binary: &Path, scratch: &Path, comes_up: Duration) -> CheckReport {
             return report;
         }
     };
-    let said = |error: vega_core::MuxError| error.to_string();
+    let said = |error: maykr_core::MuxError| error.to_string();
     let twice = (|| {
         let first = mux.start(&arena, &id, &spec).map_err(said)?;
         must(first == Started::New, "the first start found a session")?;
@@ -470,7 +470,7 @@ fn up(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vega_daemon::tools::Arch;
+    use maykr_daemon::tools::Arch;
 
     const LINUX: Platform = Platform {
         os: Os::Linux,
@@ -483,7 +483,7 @@ mod tests {
 
     #[test]
     fn on_linux_the_makers_script_is_fetched_over_https_and_run_for_the_user_alone() {
-        let staging = "/home/builder/.local/share/vega2/tools/rex/.staging-installer";
+        let staging = "/home/builder/.local/share/maykr/tools/rex/.staging-installer";
         let plan = RexRelease::new().plan(&Wanted::Newest, LINUX, staging, None);
 
         let Ok(InstallPlan::Run(calls)) = plan else {

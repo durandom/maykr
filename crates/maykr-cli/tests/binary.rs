@@ -1,0 +1,533 @@
+//! The binary `maykr`, run as a process against a listener of this test on
+//! a socket in a throwaway directory. Its environment is emptied first:
+//! nothing of the real home is read, and nothing is written anywhere.
+
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+use std::thread;
+
+use maykr_daemon::{Endpoint, Listener};
+use maykr_testkit::transport_contract::echo;
+
+/// A throwaway directory, removed when the value is dropped.
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new(what: &str) -> Self {
+        let name = format!("v2-cli-{what}-{}", std::process::id());
+        let path = std::env::temp_dir().join(name);
+        let _ = fs::remove_dir_all(&path);
+        fs::create_dir_all(&path).expect("a scratch directory");
+        Self(path)
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Runs the binary with nothing in its environment but `vars`.
+fn maykr(args: &[&str], vars: &[(&str, &str)]) -> Output {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_maykr"));
+    command.args(args).env_clear();
+    for (name, value) in vars {
+        command.env(name, value);
+    }
+    command.output().expect("the binary runs")
+}
+
+fn stdout(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+/// A listener on a socket that answers `calls` clients with the echo of
+/// the transport contract: health says back the token it was sent.
+fn serve(socket: &Path, calls: usize) -> thread::JoinHandle<()> {
+    let listener = Listener::bind(&Endpoint::Unix(socket.to_owned())).expect("bind");
+    thread::spawn(move || {
+        for _ in 0..calls {
+            listener.serve_next(echo).expect("serve");
+        }
+    })
+}
+
+#[test]
+fn the_version_is_answered_without_a_daemon_and_without_an_environment() {
+    for flag in ["-v", "-V", "--version"] {
+        let out = maykr(&[flag], &[]);
+        assert!(out.status.success());
+        assert_eq!(stdout(&out), format!("{}\n", maykr_cli::VERSION));
+    }
+    // Help needs neither.
+    let out = maykr(&["--help"], &[]);
+    assert!(out.status.success());
+    assert!(stdout(&out).starts_with("usage: maykr <command>"));
+}
+
+#[test]
+fn the_token_of_the_environment_goes_to_the_daemon_the_environment_names() {
+    let scratch = Scratch::new("named");
+    let socket = scratch.0.join("d.sock");
+    let endpoint = format!("unix:{}", socket.display());
+    let server = serve(&socket, 3);
+    let vars = [
+        ("MAYKR_DAEMON", endpoint.as_str()),
+        ("MAYKR_TOKEN", "session-token-0042"),
+    ];
+    let out = maykr(&["health"], &vars);
+    assert!(out.status.success(), "{}", stdout(&out));
+    assert_eq!(stdout(&out), "daemon: ok\nversion: session-token-0042\n");
+    // A session is named the file its token is in.
+    let file = scratch.0.join("token");
+    fs::write(&file, "session-token-0043\n").unwrap();
+    fs::set_permissions(&file, PermissionsExt::from_mode(0o600)).unwrap();
+    let vars = [
+        ("MAYKR_DAEMON", endpoint.as_str()),
+        ("MAYKR_TOKEN_FILE", file.to_str().unwrap()),
+    ];
+    let out = maykr(&["health"], &vars);
+    assert_eq!(stdout(&out), "daemon: ok\nversion: session-token-0043\n");
+    // Without a token the daemon is sent none.
+    let out = maykr(
+        &["health", "--json"],
+        &[("MAYKR_DAEMON", endpoint.as_str())],
+    );
+    assert_eq!(
+        stdout(&out),
+        "{\"type\":\"health\",\"version\":\"nobody\"}\n"
+    );
+    server.join().unwrap();
+}
+
+#[test]
+fn the_hints_of_the_daemon_go_to_stderr_and_stdout_is_what_it_was() {
+    let scratch = Scratch::new("hints");
+    let socket = scratch.0.join("d.sock");
+    let endpoint = format!("unix:{}", socket.display());
+    let server = serve(&socket, 2);
+    let vars = [
+        ("MAYKR_DAEMON", endpoint.as_str()),
+        ("MAYKR_TOKEN", "session-token-0042"),
+    ];
+
+    // The echo of the contract adds two hints to its answer to may-work.
+    let out = maykr(&["may-work"], &vars);
+
+    assert!(out.status.success(), "{}", stdout(&out));
+    assert_eq!(stdout(&out), "work: allowed\n");
+    let said = String::from_utf8_lossy(&out.stderr).into_owned();
+    let lines: Vec<&str> = said.lines().collect();
+    assert_eq!(lines.len(), 2, "{said}");
+    // One line each, whatever the reason of the daemon holds.
+    assert_eq!(
+        lines[0],
+        "hint: stop working and end the turn: a hold on \"maykr-1\" is in effect; the daemon wakes the seat when the hold is gone"
+    );
+    assert_eq!(lines[1], "hint: 2 mails wait: run `maykr inbox`");
+    // With --json too: one line of JSON on stdout, the hints beside it.
+    let out = maykr(&["may-work", "--json"], &vars);
+    assert_eq!(
+        stdout(&out),
+        "{\"type\":\"work\",\"allowed\":true,\"why\":null}\n"
+    );
+    assert_eq!(String::from_utf8_lossy(&out.stderr), said);
+    server.join().unwrap();
+}
+
+#[test]
+fn the_login_of_the_device_is_sent_from_its_file_and_never_from_inside_a_session() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let scratch = Scratch::new("login");
+    let socket = scratch.0.join("d.sock");
+    let endpoint = format!("unix:{}", socket.display());
+    let home = scratch.0.join("home");
+    // The file a login leaves in the user's configuration directory.
+    let dir = home.join(".config/maykr-cli");
+    fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("slayer-token");
+    fs::write(&file, "slayer-token-0007\n").unwrap();
+    fs::set_permissions(&file, PermissionsExt::from_mode(0o600)).unwrap();
+    let server = serve(&socket, 3);
+    let home = home.to_str().unwrap();
+
+    // The Slayer's shell: no token in the environment, the file is used.
+    let shell = [("MAYKR_DAEMON", endpoint.as_str()), ("HOME", home)];
+    let out = maykr(&["health"], &shell);
+    assert_eq!(stdout(&out), "daemon: ok\nversion: slayer-token-0007\n");
+
+    // A session of the same user, with the same home: its own token.
+    let session = [
+        ("MAYKR_DAEMON", endpoint.as_str()),
+        ("HOME", home),
+        ("MAYKR_TOKEN", "session-token-0042"),
+    ];
+    let out = maykr(&["health"], &session);
+    assert_eq!(stdout(&out), "daemon: ok\nversion: session-token-0042\n");
+
+    // A session whose token is set to nothing is nobody, not the Slayer.
+    let emptied = [
+        ("MAYKR_DAEMON", endpoint.as_str()),
+        ("HOME", home),
+        ("MAYKR_TOKEN", ""),
+    ];
+    let out = maykr(&["health"], &emptied);
+    assert_eq!(stdout(&out), "daemon: ok\nversion: nobody\n");
+    server.join().unwrap();
+    assert_eq!(fs::read_to_string(&file).unwrap(), "slayer-token-0007\n");
+}
+
+#[test]
+fn without_a_named_daemon_the_socket_of_the_daemons_home_is_asked() {
+    let scratch = Scratch::new("home");
+    let state = scratch.0.join("state");
+    fs::create_dir_all(&state).unwrap();
+    let server = serve(&state.join("maykrd.sock"), 1);
+    let config = scratch.0.join("config");
+    let vars = [
+        ("MAYKR_STATE_DIR", state.to_str().unwrap()),
+        ("MAYKR_CONFIG_DIR", config.to_str().unwrap()),
+    ];
+    let out = maykr(&["health"], &vars);
+    assert_eq!(stdout(&out), "daemon: ok\nversion: nobody\n");
+    server.join().unwrap();
+    // The CLI made nothing: no configuration tree, no file beside the socket.
+    assert!(!config.exists());
+}
+
+#[test]
+fn a_daemon_that_is_not_there_is_exit_code_1_and_a_wrong_command_line_2() {
+    let scratch = Scratch::new("gone");
+    let endpoint = format!("unix:{}", scratch.0.join("none.sock").display());
+    let out = maykr(&["health"], &[("MAYKR_DAEMON", endpoint.as_str())]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(
+        stdout(&out).contains("\ncode: unreachable\n"),
+        "{}",
+        stdout(&out)
+    );
+    assert_eq!(out.stderr, b"");
+    // An endpoint that is none, and no home at all.
+    let out = maykr(&["health"], &[("MAYKR_DAEMON", "ganymede")]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(stdout(&out).contains("MAYKR_DAEMON"), "{}", stdout(&out));
+    let out = maykr(&["health"], &[]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(
+        stdout(&out).contains("\ncode: unreachable\n"),
+        "{}",
+        stdout(&out)
+    );
+    // A home of vega 1.0 is never asked.
+    let old = scratch.0.join(".local/state/vega");
+    let vars = [
+        ("HOME", scratch.0.to_str().unwrap()),
+        ("MAYKR_STATE_DIR", old.to_str().unwrap()),
+    ];
+    let out = maykr(&["health"], &vars);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(stdout(&out).contains("vega 1.0"), "{}", stdout(&out));
+
+    let out = maykr(&["list", "--stat", "open"], &[]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(
+        stdout(&out).contains("unknown flag --stat"),
+        "{}",
+        stdout(&out)
+    );
+}
+
+// The hand-over of a forge token: git, the binary, the socket, the daemon.
+
+mod forge_token {
+    use std::collections::BTreeMap;
+    use std::io::Write;
+    use std::path::{Path, PathBuf};
+    use std::process::{Command, Output, Stdio};
+    use std::sync::mpsc;
+    use std::thread;
+    use std::time::Duration;
+
+    use maykr_api::{Api, Credentials, Projects, Request, Settings, Tokens};
+    use maykr_core::rule::SeatScope;
+    use maykr_core::{ProjectKey, Repository, SeatAddress, SummonId, Timestamp};
+    use maykr_daemon::{Endpoint, Listener};
+    use maykr_engine::{Config, DEFAULT_HOLD_DEADLINE, DEFAULT_MAX_HOPS, RoleConfig};
+    use maykr_git_lab::{clean_env, git_program};
+    use maykr_shims::{Session, materialise, session_env};
+    use maykr_testkit::{FakeForgeTokens, FakeProjects, FakeProof, FakeTokens};
+
+    use super::{Scratch, stdout};
+
+    /// The time of the host: git drops a credential whose time is up.
+    fn now() -> Timestamp {
+        let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+        let millis = since.expect("a clock after 1970").as_millis();
+        Timestamp::from_unix_millis(u64::try_from(millis).expect("a time that fits"))
+    }
+
+    fn config() -> Config {
+        let role = RoleConfig {
+            arena: "triton".parse().unwrap(),
+            scope: SeatScope::Bead,
+            claims: true,
+        };
+        let coordinator = RoleConfig {
+            arena: "ganymede".parse().unwrap(),
+            scope: SeatScope::Project,
+            claims: false,
+        };
+        Config {
+            project: "maykr".parse().unwrap(),
+            roles: BTreeMap::from([
+                ("pm".parse().unwrap(), coordinator.clone()),
+                ("uac".parse().unwrap(), coordinator),
+                ("sentinel".parse().unwrap(), role),
+            ]),
+            cap: 3,
+            receipt_deadline: Duration::from_secs(60),
+            lease: Duration::from_secs(3600),
+            max_starts: 3,
+            max_hops: DEFAULT_MAX_HOPS,
+            hold_deadline: DEFAULT_HOLD_DEADLINE,
+        }
+    }
+
+    /// What the mint of the daemon gave out: secrets and repositories.
+    type Minted = Vec<(String, Repository)>;
+
+    /// A daemon on a socket with a session of a Sentinel and a mint that
+    /// knows the repository of the Project. It answers `calls` clients and
+    /// then says what its mint gave out. Gives the token of the session.
+    fn daemon(socket: &Path, calls: usize) -> (String, mpsc::Receiver<Minted>) {
+        let (tell, told) = mpsc::channel();
+        let (report, reported) = mpsc::channel();
+        let socket = socket.to_owned();
+        thread::spawn(move || {
+            // The fakes are built in the daemon's thread and never leave it.
+            let mut projects = FakeProjects::new(config());
+            let mut tokens = FakeTokens::new();
+            let project: ProjectKey = "maykr".parse().unwrap();
+            projects.add(&project).unwrap();
+            let seat: SeatAddress = "sentinel@maykr/maykr-1".parse().unwrap();
+            let summon: SummonId = "1:r4-assign:sentinel@maykr/maykr-1".parse().unwrap();
+            let session = tokens.mint_session(&seat, &summon).unwrap().token;
+            let mint = FakeForgeTokens::new();
+            mint.allow(&project, &"forge.example/slayer/maykr".parse().unwrap());
+            let proof = FakeProof::new("the Slayer's key");
+            let api = Api::new(projects, tokens, proof, Settings::default());
+            let mut api = api.with_forge_tokens(Box::new(mint.clone()));
+            let listener = Listener::bind(&Endpoint::Unix(socket)).unwrap();
+            tell.send(session).unwrap();
+            for _ in 0..calls {
+                let _ = listener.serve_next(|request: &Request, who: &Credentials| {
+                    api.handle(request, who, now())
+                });
+            }
+            let minted = mint.minted().into_iter();
+            let minted = minted.map(|(secret, repository, _)| (secret, repository));
+            report.send(minted.collect()).unwrap();
+        });
+        (told.recv().unwrap(), reported)
+    }
+
+    /// The shim program. It is built beside `maykr` when the workspace is
+    /// built, which is what the one check does.
+    fn shim_program() -> PathBuf {
+        let shim = Path::new(env!("CARGO_BIN_EXE_maykr")).with_file_name("maykr-shim");
+        assert!(
+            shim.is_file(),
+            "{} is not there: build the whole workspace (`sh scripts/check.sh`)",
+            shim.display()
+        );
+        shim
+    }
+
+    /// A shell command in the environment of a Session whose `maykr` is the
+    /// binary of this crate and whose shims are the shim program: `git` is
+    /// the shim, as an agent finds it.
+    fn in_session(scratch: &Scratch, socket: &Path, token: &str, worktree: &Path) -> Command {
+        let home = scratch.0.join("home");
+        std::fs::create_dir_all(&home).unwrap();
+        let shims = scratch.0.join("shims");
+        materialise(&shims, &shim_program()).unwrap();
+        let git = git_program();
+        let session = Session {
+            shims,
+            path: format!("{}:/usr/bin:/bin", git.parent().unwrap().display()).into(),
+            worktree: worktree.to_owned(),
+            maykr: env!("CARGO_BIN_EXE_maykr").into(),
+        };
+        let mut command = Command::new("/bin/sh");
+        command.env_clear().envs(clean_env(&home));
+        command.env("MAYKR_TOKEN", token);
+        command.env("MAYKR_DAEMON", format!("unix:{}", socket.display()));
+        command.envs(session_env(&session));
+        command.current_dir(worktree);
+        command
+    }
+
+    /// `git credential fill` in the environment of a Session.
+    fn fill(scratch: &Scratch, socket: &Path, token: &str, path: &str) -> Output {
+        let mut command = in_session(scratch, socket, token, &scratch.0);
+        command.args(["-c", "git credential fill"]);
+        command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let mut child = command.spawn().expect("git runs");
+        let asked = format!("protocol=https\nhost=forge.example\npath={path}\n\n");
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(asked.as_bytes())
+            .unwrap();
+        child.wait_with_output().unwrap()
+    }
+
+    #[test]
+    fn the_git_of_a_session_gets_its_token_from_the_daemon_and_only_for_its_repository() {
+        let scratch = Scratch::new("forge-token");
+        let socket = scratch.0.join("d.sock");
+        let (session, minted) = daemon(&socket, 2);
+
+        let own = fill(&scratch, &socket, &session, "slayer/maykr.git");
+        let other = fill(&scratch, &socket, &session, "slayer/other.git");
+
+        let minted = minted.recv().unwrap();
+        // One token was minted, for the repository of the Project, and git
+        // has it as the password of an https remote.
+        let [(secret, repository)] = &minted[..] else {
+            panic!("one token, got {}", minted.len());
+        };
+        assert_eq!(repository.to_string(), "forge.example/slayer/maykr");
+        assert!(
+            own.status.success(),
+            "{}",
+            String::from_utf8_lossy(&own.stderr)
+        );
+        let said = stdout(&own);
+        assert!(said.contains(&format!("password={secret}\n")), "{said}");
+        assert!(said.contains("password_expiry_utc="), "{said}");
+        // For another repository git gets nothing and gives up.
+        assert!(!other.status.success());
+        assert!(!stdout(&other).contains("password="), "{}", stdout(&other));
+        let why = String::from_utf8_lossy(&other.stderr);
+        assert!(
+            why.contains("is not the repository of project maykr"),
+            "{why}"
+        );
+        // Nothing was written: no credential store, no configuration.
+        let home = scratch.0.join("home");
+        assert_eq!(std::fs::read_dir(home).unwrap().count(), 0);
+    }
+
+    /// A clone with a commit and a worktree of a seat in it, with a
+    /// change staged there. Gives the worktree.
+    fn seat_worktree(scratch: &Scratch) -> PathBuf {
+        let home = scratch.0.join("home");
+        std::fs::create_dir_all(&home).unwrap();
+        let main = scratch.0.join("main");
+        let seat = scratch.0.join("seat");
+        std::fs::create_dir_all(&main).unwrap();
+        let git = |cwd: &Path, args: &[&str]| {
+            let mut command = Command::new(git_program());
+            command.args(args).env_clear().envs(clean_env(&home));
+            let output = command.current_dir(cwd).output().expect("git runs");
+            assert!(
+                output.status.success(),
+                "git {args:?}: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            String::from_utf8_lossy(&output.stdout).trim().to_owned()
+        };
+        git(&main, &["init", "-q", "-b", "main"]);
+        std::fs::write(main.join("a.txt"), "one\n").unwrap();
+        git(&main, &["add", "a.txt"]);
+        git(&main, &["commit", "-q", "-m", "Begin"]);
+        let there = seat.to_str().unwrap();
+        git(
+            &main,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                "maykr/sentinel/maykr-1",
+                there,
+            ],
+        );
+        std::fs::write(seat.join("a.txt"), "the work of the seat\n").unwrap();
+        git(&seat, &["add", "a.txt"]);
+        seat
+    }
+
+    fn commits(scratch: &Scratch, seat: &Path) -> String {
+        let home = scratch.0.join("home");
+        let mut command = Command::new(git_program());
+        command.args(["rev-list", "--count", "HEAD"]);
+        command.env_clear().envs(clean_env(&home));
+        let output = command.current_dir(seat).output().expect("git runs");
+        String::from_utf8_lossy(&output.stdout).trim().to_owned()
+    }
+
+    #[test]
+    fn the_git_of_a_session_without_a_brief_does_not_commit() {
+        // The shim, the binary and the daemon together: the line the shim
+        // reads is the line this CLI prints.
+        let scratch = Scratch::new("shim-no-brief");
+        let socket = scratch.0.join("d.sock");
+        let seat = seat_worktree(&scratch);
+        let (session, _minted) = daemon(&socket, 1);
+
+        let mut command = in_session(&scratch, &socket, &session, &seat);
+        command.args(["-c", "git commit -q -m Work"]);
+        let refused = command.stdin(Stdio::null()).output().unwrap();
+
+        assert_eq!(refused.status.code(), Some(126));
+        assert_eq!(stdout(&refused), "");
+        let said = String::from_utf8_lossy(&refused.stderr).into_owned();
+        assert!(said.starts_with("maykr: refused: git commit: "), "{said}");
+        assert!(said.contains("has no brief to work on"), "{said}");
+        assert!(said.ends_with("\n  maykr brief\n"), "{said}");
+        assert_eq!(commits(&scratch, &seat), "1");
+    }
+
+    #[test]
+    fn without_a_daemon_the_git_of_a_session_commits_and_says_so_in_one_line() {
+        let scratch = Scratch::new("shim-no-daemon");
+        let socket = scratch.0.join("none.sock");
+        let seat = seat_worktree(&scratch);
+
+        let mut command = in_session(&scratch, &socket, "a-token", &seat);
+        command.args(["-c", "git commit -q -m Work"]);
+        let made = command.stdin(Stdio::null()).output().unwrap();
+
+        let said = String::from_utf8_lossy(&made.stderr).into_owned();
+        assert_eq!(made.status.code(), Some(0), "{said}");
+        assert_eq!(stdout(&made), "");
+        assert_eq!(said.lines().count(), 1, "{said}");
+        assert!(
+            said.starts_with("maykr: the daemon was not asked ("),
+            "{said}"
+        );
+        assert!(said.ends_with("; git runs unchecked\n"), "{said}");
+        assert_eq!(commits(&scratch, &seat), "2");
+    }
+
+    #[test]
+    fn without_a_daemon_git_gets_nothing() {
+        let scratch = Scratch::new("forge-token-gone");
+        let socket = scratch.0.join("none.sock");
+
+        let none = fill(&scratch, &socket, "a-token", "slayer/maykr.git");
+
+        assert!(!none.status.success());
+        assert!(!stdout(&none).contains("password="), "{}", stdout(&none));
+    }
+}

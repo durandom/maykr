@@ -1,5 +1,5 @@
 [package]
-name = "vega-forge-token-github"
+name = "maykr-forge-token-github"
 description = "The mint of forge tokens on GitHub: an installation token of a GitHub App, for exactly one repository, to write its contents."
 version.workspace = true
 edition.workspace = true
@@ -17,7 +17,7 @@ time = { version = "0.3", features = ["parsing"] }
 toml = { version = "1", default-features = false, features = ["std", "serde", "parse"] }
 # The one call to the forge. TLS only; no proxy, no redirect.
 ureq = { version = "2", default-features = false, features = ["tls"] }
-vega-core = { path = "../../vega-core" }
+maykr-core = { path = "../../maykr-core" }
 
 [dev-dependencies]
 # A key for the tests is made when they run. None is ever in the repository.
@@ -25,7 +25,7 @@ rand = "0.8"
 rsa = "0.9"
 time = { version = "0.3", features = ["formatting"] }
 # The contract of the mint, which the in-memory fake passes too.
-vega-testkit = { path = "../../vega-testkit" }
+maykr-testkit = { path = "../../maykr-testkit" }
 
 [[test]]
 name = "tokens"

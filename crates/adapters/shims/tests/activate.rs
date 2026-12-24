@@ -5,10 +5,10 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use vega_git_lab::Scratch;
-use vega_shims::{ACTIVATE, materialise};
+use maykr_git_lab::Scratch;
+use maykr_shims::{ACTIVATE, materialise};
 
-const SHIMS: &str = "/state/vega/shims";
+const SHIMS: &str = "/state/maykr/shims";
 
 fn shells() -> Vec<PathBuf> {
     let names = ["sh", "dash", "bash", "zsh"];
@@ -44,11 +44,11 @@ fn path_after(
 fn the_shims_go_first_only_in_a_session_and_only_in_a_shell_of_commands() {
     let scratch = Scratch::new("activate");
     let dir = scratch.path().join("shims");
-    materialise(&dir, Path::new(env!("CARGO_BIN_EXE_vega-shim"))).unwrap();
+    materialise(&dir, Path::new(env!("CARGO_BIN_EXE_maykr-shim"))).unwrap();
     let script = dir.join(ACTIVATE);
     let plain = "/usr/bin:/bin";
     let first = format!("{SHIMS}:/usr/bin:/bin");
-    let session = [("VEGA2_TOKEN", "a-session-token"), ("VEGA2_SHIMS", SHIMS)];
+    let session = [("MAYKR_TOKEN", "a-session-token"), ("MAYKR_SHIMS", SHIMS)];
     let shells = shells();
     assert!(!shells.is_empty());
     for shell in &shells {
@@ -58,7 +58,7 @@ fn the_shims_go_first_only_in_a_session_and_only_in_a_shell_of_commands() {
         assert_eq!(after(plain, &session), first, "{name}");
         assert_eq!(after(&first, &session), first, "{name}");
         // The token in a file marks a Session as the token itself does.
-        let filed = [("VEGA2_TOKEN_FILE", "/state/token"), ("VEGA2_SHIMS", SHIMS)];
+        let filed = [("MAYKR_TOKEN_FILE", "/state/token"), ("MAYKR_SHIMS", SHIMS)];
         assert_eq!(after(plain, &filed), first, "{name}");
         // Present but not first, after a shell reordered the PATH: first again.
         let moved = format!("/usr/bin:{SHIMS}:/bin");
@@ -69,11 +69,11 @@ fn the_shims_go_first_only_in_a_session_and_only_in_a_shell_of_commands() {
         );
         // No Session, an empty token, no shims named, shims named by half.
         assert_eq!(after(plain, &[]), plain, "{name}");
-        assert_eq!(after(plain, &[("VEGA2_SHIMS", SHIMS)]), plain, "{name}");
-        let empty = [("VEGA2_TOKEN", ""), ("VEGA2_SHIMS", SHIMS)];
+        assert_eq!(after(plain, &[("MAYKR_SHIMS", SHIMS)]), plain, "{name}");
+        let empty = [("MAYKR_TOKEN", ""), ("MAYKR_SHIMS", SHIMS)];
         assert_eq!(after(plain, &empty), plain, "{name}");
-        assert_eq!(after(plain, &[("VEGA2_TOKEN", "t")]), plain, "{name}");
-        let half = [("VEGA2_TOKEN", "t"), ("VEGA2_SHIMS", "shims")];
+        assert_eq!(after(plain, &[("MAYKR_TOKEN", "t")]), plain, "{name}");
+        let half = [("MAYKR_TOKEN", "t"), ("MAYKR_SHIMS", "shims")];
         assert_eq!(after(plain, &half), plain, "{name}");
     }
     // An interactive shell stays as it is, even with the token of a Session.

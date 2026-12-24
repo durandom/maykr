@@ -5,7 +5,7 @@
 use std::path::Path;
 use std::process::ExitCode;
 
-use vega_shims::{TOOLS, bd, git};
+use maykr_shims::{TOOLS, bd, git};
 
 fn main() -> ExitCode {
     let called = std::env::args_os().next().unwrap_or_default();
@@ -17,7 +17,7 @@ fn main() -> ExitCode {
         Some("bd") => bd::main(),
         _ => {
             eprintln!(
-                "vega-shim stands in for a tool by the name it is called with: one of {}",
+                "maykr-shim stands in for a tool by the name it is called with: one of {}",
                 TOOLS.join(", ")
             );
             ExitCode::from(2)

@@ -5,13 +5,13 @@
 
 mod support;
 
+use maykr_core::HarnessConfig;
+use maykr_core::harness_config::{ConfigError, Differs, Kind, Profile, Setting, Value};
+use maykr_harness_claude::config::{instructions_file, settings_file};
+use maykr_harness_claude::trust::state_file;
+use maykr_harness_claude::{BACKUP, NAME, PROFILE};
 use serde_json::json;
 use support::{Scratch, harness, key, object, text};
-use vega_core::HarnessConfig;
-use vega_core::harness_config::{ConfigError, Differs, Kind, Profile, Setting, Value};
-use vega_harness_claude::config::{instructions_file, settings_file};
-use vega_harness_claude::trust::state_file;
-use vega_harness_claude::{BACKUP, NAME, PROFILE};
 
 fn profile(file: &str) -> Profile {
     Profile::parse(file).expect("a profile")
@@ -118,7 +118,7 @@ fn the_settings_of_a_host_that_has_none_are_made_and_a_host_without_the_harness_
     assert!(!backup(&settings_file(&host)).exists());
 
     // Where the harness was never set up, nothing is made up.
-    let nobody = vega_core::harness_config::Host {
+    let nobody = maykr_core::harness_config::Host {
         home: scratch.dir("nobody"),
     };
     for refused in [
@@ -237,7 +237,7 @@ fn a_state_file_that_is_missing_stops_before_anything_is_written() {
 }
 
 #[test]
-fn vega_ships_a_global_layer_that_parses_and_shows_every_kind() {
+fn maykr_ships_a_global_layer_that_parses_and_shows_every_kind() {
     let shipped = profile(PROFILE);
     let kinds: Vec<Kind> = shipped
         .settings()
@@ -256,7 +256,7 @@ fn vega_ships_a_global_layer_that_parses_and_shows_every_kind() {
     // The logins are named, so that none is ever written or shown.
     assert_eq!(shipped.get(&key("apiKeyHelper")), Some(&Setting::Secret));
     // It is the file of the harness the shipped role files name.
-    for (role, file) in vega_daemon::files::DEFAULT_ROLES {
+    for (role, file) in maykr_daemon::files::DEFAULT_ROLES {
         assert!(
             file.contains(&format!("[harness]\nname = \"{NAME}\"")),
             "{role}"

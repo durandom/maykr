@@ -1,4 +1,4 @@
-//! What rex says about a session by itself, in vega's words: the status its
+//! What rex says about a session by itself, in maykr's words: the status its
 //! program reports, and who looks at it.
 //!
 //! A program reports its status to the terminal it runs in with the Program
@@ -9,8 +9,8 @@
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use maykr_core::{Attached, BlockedOn, ProgramStatus, Told};
 use serde::Deserialize;
-use vega_core::{Attached, BlockedOn, ProgramStatus, Told};
 
 /// One record of a terminal's `program_status`.
 #[derive(Debug, Clone, Deserialize)]

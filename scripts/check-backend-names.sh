@@ -43,6 +43,6 @@ done
 
 if [ "$found" -ne 0 ]; then
     echo "check-backend-names: a backend name ($names) stands outside crates/adapters/." >&2
-    echo "Use vega's own word for the block, or move the code into its adapter crate." >&2
+    echo "Use maykr's own word for the block, or move the code into its adapter crate." >&2
     exit 1
 fi

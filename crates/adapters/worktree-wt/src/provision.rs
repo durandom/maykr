@@ -11,7 +11,7 @@
 //! - **Windows:** `winget install max-sixty.worktrunk`.
 //!
 //! Its releases are archives per platform, too; an install by the daemon
-//! from those (as `vega_daemon::tools::ArchiveTool` does it, with the
+//! from those (as `maykr_daemon::tools::ArchiveTool` does it, with the
 //! published checksum) is not built: the names of the archives and of
 //! their checksum file were not looked up without a network.
 //!
@@ -19,8 +19,8 @@
 //! runs, and looks for the flags the adapter passes. It touches no
 //! repository and reads no configuration.
 
-use vega_core::{Call, CheckReport, ToolVersion, Wanted};
-use vega_daemon::tools::{PlacedSource, PlacedTool, Recipe, Site};
+use maykr_core::{Call, CheckReport, ToolVersion, Wanted};
+use maykr_daemon::tools::{PlacedSource, PlacedTool, Recipe, Site};
 
 /// The name of the tool, as the daemon lists it.
 pub const TOOL_NAME: &str = "wt";
