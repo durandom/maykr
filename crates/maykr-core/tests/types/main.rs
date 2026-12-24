@@ -12,6 +12,7 @@ mod launch;
 mod reaction;
 mod report;
 mod seat;
+mod secrets;
 mod steering;
 mod summon;
 mod tool;

@@ -76,3 +76,11 @@ pub use tool::{
 mod shipping;
 
 pub use shipping::{ShipError, Shipping, is_copy_name};
+
+// The keys of the tools a Session calls.
+mod secrets;
+
+pub use secrets::{
+    Asker, Declared, Given, Purpose, SecretEntry, SecretName, SecretState, Secrets, SecretsError,
+    VariableName, secrets_for,
+};

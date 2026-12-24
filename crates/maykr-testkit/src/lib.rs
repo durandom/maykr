@@ -60,3 +60,9 @@ mod fake_shipping;
 pub mod shipping_contract;
 
 pub use fake_shipping::{FakeShipping, FakeShippingBench};
+
+// The keys of the tools a Session calls.
+mod fake_secrets;
+pub mod secrets_contract;
+
+pub use fake_secrets::{FakeSecrets, FakeSecretsBench};
