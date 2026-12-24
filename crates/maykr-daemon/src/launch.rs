@@ -61,6 +61,13 @@ work. The Slayer is the one human it works for.
 - `maykr --help` lists every command; every answer of `maykr` ends with what to do next.
 ";
 
+/// What a session of a role is told before its first instruction: what
+/// every session is told, then what the role file says. A session the
+/// Slayer opened by hand reads the same, when it takes the seat.
+pub fn told(role: &RoleSetup) -> String {
+    format!("{HOUSE}\n{}", role.prompt)
+}
+
 /// The first thing every session is told to do.
 pub const OPENING: &str = "Run `maykr brief` now, alone on its line, and do what it says.";
 
@@ -261,7 +268,7 @@ impl<M: Mux, H: Harness + HarnessConfig> Launching<M, H> {
             seat: spec.seat.clone(),
             bead: spec.bead.clone(),
             brief: spec.brief.clone(),
-            prompt: format!("{HOUSE}\n{}", role.prompt),
+            prompt: told(role),
             opening: OPENING.to_owned(),
             may: role.may.clone(),
             asks: role.asks,

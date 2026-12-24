@@ -18,7 +18,7 @@ use maykr_core::{
     LaunchSpec, LedgerState, Mux, NewBead, ProjectKey, SeatAddress, SessionId, SessionState,
     Started, SummonId, Timestamp, WorktreeError,
 };
-use maykr_daemon::launch::{TOKEN as TOKEN_FILE, session_dir};
+use maykr_daemon::launch::{TOKEN as TOKEN_FILE, session_dir, told};
 use maykr_daemon::tools::{LocalExec, Site as ToolSite};
 use maykr_daemon::{Chore, DaemonConfig, Home, arenas, files, programs};
 use maykr_engine::{
@@ -304,6 +304,25 @@ fn work_that_is_nowhere_else_is_never_removed() {
         "{refused:?}"
     );
     assert!(tree.join("work.txt").is_file());
+}
+
+/// A seat the Slayer takes by hand is handed what the daemon's own session
+/// of the role would be told. Its terminal is looked for with the mux of
+/// the daemon, on the server of the role's Arena.
+#[test]
+fn a_seat_taken_by_hand_is_told_what_a_session_of_the_coordinating_role_is_told() {
+    let it = far();
+    let project: ProjectKey = "widget".parse().unwrap();
+    let mut rest = Rest::new(it.site.shared(Rc::new(it.far.clone())));
+    // A Project that is not open has no seat to take.
+    assert!(rest.by_hand(&project).is_none());
+    rest.add(&project).unwrap();
+
+    let by_hand = rest.by_hand(&project).expect("a hand on terminals");
+
+    let files = files::load(&it.site.home, &project).unwrap();
+    let uac = &files.setups[files.rules.coordinator()];
+    assert_eq!(by_hand.prompt, told(uac));
 }
 
 /// The archive a person built for triton: the two programs of maykr as

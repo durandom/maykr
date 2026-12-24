@@ -14,7 +14,7 @@ use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use maykr_api::{Added, Declaration, Parts, Placed, ProjectError, Projects};
+use maykr_api::{Added, ByHand, Declaration, Parts, Placed, ProjectError, Projects};
 use maykr_core::harness_config::Host;
 use maykr_core::steering::Steering;
 use maykr_core::{ArenaName, Mux, ProjectKey, Worktrees};
@@ -492,6 +492,18 @@ impl Projects for Rest {
             rules: opened.files.rules.clone(),
             config: opened.files.config.clone(),
             steering: Steering::default(),
+        })
+    }
+
+    fn by_hand(&self, project: &ProjectKey) -> Option<ByHand> {
+        let opened = self.opened.get(project)?.as_ref().ok()?;
+        // A terminal the Slayer opened is looked for on the server of the
+        // Arena, with the mux as it is: nothing is launched into it. A
+        // role without a file is told nothing.
+        let role = opened.files.setups.get(opened.files.rules.coordinator());
+        Some(ByHand {
+            terminals: Box::new(self.shared.mux.clone()),
+            prompt: role.map(launch::told).unwrap_or_default(),
         })
     }
 

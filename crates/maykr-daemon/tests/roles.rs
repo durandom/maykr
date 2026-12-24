@@ -10,7 +10,7 @@ use maykr_core::harness::May;
 use maykr_core::rule::SeatScope;
 use maykr_daemon::arenas::ARENAS;
 use maykr_daemon::files::{self, DEFAULT_ROLES, FilesError};
-use maykr_daemon::launch::HOUSE;
+use maykr_daemon::launch::{HOUSE, told};
 use maykr_daemon::{CONFIG_ENV, Home, STATE_ENV};
 use scratch::Scratch;
 
@@ -301,6 +301,23 @@ fn maykr_ships_a_role_file_for_pm_uac_and_sentinel_that_the_daemon_loads() {
         let may = &files.setups[&role(coordinating)].may;
         assert!(!may.contains(&May::Write) && !may.contains(&May::Shell));
     }
+}
+
+#[test]
+fn a_role_is_told_what_every_session_is_told_and_then_what_its_file_says() {
+    let scratch = Scratch::new("roles");
+    let home = with_roles(&scratch, DEFAULT_ROLES);
+    write(&home.config().join(ARENAS), TWO_ARENAS);
+    let files = files::load(&home, &project()).unwrap();
+    let uac = &files.setups[files.rules.coordinator()];
+
+    let text = told(uac);
+
+    assert_eq!(text, format!("{HOUSE}\n{}", uac.prompt));
+    assert!(
+        text.contains("You are the UAC of a maykr Project"),
+        "{text}"
+    );
 }
 
 #[test]
