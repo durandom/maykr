@@ -50,3 +50,41 @@ by its id. The head of the ssh adapter says so.
 
 Decided: an Arena is tidied after a command that never began as after one that broke off. The
 commands before it, of the same start, may have left something.
+
+## 3. The mux of an Arena is asked on that Arena
+
+Done: `RexMux::with_arena_over(arena, server, exec, program)`. Whoever runs commands on the Arena
+runs the mux's tool there, with the script and the input it gets on the daemon's host. The launch
+spec, with the token, goes in on standard input. The whole contract of the mux passes with every
+server asked this way (`mux-rex/tests/there.rs`): the tool and the sockets have names there that
+are not there on this host, so a call that ran here would find nothing.
+
+Decided (please confirm): the mux is asked on its Arena, and not from the daemon's host by the
+tool's own ssh, as PLAN step 8 had it. That way was never run. It is not known which exit status
+the tool gives there, whether its `--timeout` bounds the connection, and whether it starts a server
+there. This way has none of these questions, uses the one login every other command uses, and each
+host keeps its own version of the tool. It is not what vega 1.0 did: 1.0's adapter for this mux
+acts on its own host and refuses the rest (`docs/design/mux-decoupling.md` there).
+
+Decided (please confirm): the service of that host starts the mux's server there, never the daemon.
+`--autostart=false` and `REX_AUTOSTART=0` go with every call. No server means "cannot be reached".
+
+Decided: a call of the mux there has nine seconds, the way included, as here. One that was cut off
+has "failed", and its start is not given back. Only a command that never began gives a start back.
+The exit codes 126 and 127 mean "cannot be reached" too: the tool cannot be run there.
+
+Decided: `follow` refuses for such an Arena, before anything is run. The words for its server name
+another server on the daemon's host. Nothing calls `follow` today, the daemon asks at every beat.
+The bench of the contract says of which Arenas its mux tells changes; both cases that follow stay
+in force for a server on this host, and a mux that does not follow has to say so.
+
+Not known: how the tool finds the account's own server when a command comes over ssh. Its
+environment is nearly empty then. The rule built in is a guess: `XDG_RUNTIME_DIR` is set to
+`/run/user/<uid>` where that directory exists. A Mac as a second Arena has no such rule. No test
+can ask an account's own server. `mux = "socket:<path>"` needs no guess, and the contract runs on
+it. When `own` does not find the server on a real host, name the socket.
+
+Meant: the calls of this mux are commands on the Arena, so the daemon's count of absences sees one
+that hangs twice (`away.rs`). It counts as a mux that did not answer: a call that fails after three
+seconds or more leaves the whole Arena alone for a minute. And it counts as a command that broke
+off: when the Arena is asked again, it is tidied. A test holds both.

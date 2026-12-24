@@ -53,6 +53,12 @@ pub trait MuxBench {
     /// Whether the program of the session was handed `text` as a line of
     /// its input.
     fn received(&mut self, arena: &ArenaName, id: &SummonId, text: &str) -> bool;
+
+    /// Whether the mux follows what changes in this Arena. It may leave
+    /// that to whoever asks, and then has to say so.
+    fn follows(&self, _arena: &ArenaName) -> bool {
+        true
+    }
 }
 
 /// A screen a bench can make the program of a session draw.
@@ -726,8 +732,21 @@ fn awaited(following: &mut dyn maykr_core::Following, id: &SummonId, what: Chang
     panic!("no change {what:?} of {id} came within ten seconds");
 }
 
+/// A mux that does not follow an Arena says so. It never follows another
+/// one in its place: that would tell of the wrong sessions.
+fn is_not_followed(bench: &mut dyn MuxBench, not_followed: &ArenaName) {
+    match in_time(|| bench.mux().follow(not_followed)) {
+        Err(MuxError::Failed { arena, .. }) => assert_eq!(arena, *not_followed),
+        Err(other) => panic!("{not_followed} is not followed, got: {other}"),
+        Ok(_) => panic!("{not_followed} is not followed, and something was"),
+    }
+}
+
 fn following_tells_of_a_start_a_status_an_end_and_a_forgetting(bench: &mut dyn MuxBench) {
     let arena = bench.arena();
+    if !bench.follows(&arena) {
+        return is_not_followed(bench, &arena);
+    }
     let id = summon(42, SENTINEL);
     let before = summon(7, UAC);
     started(bench, &arena, &before);
@@ -779,6 +798,9 @@ fn an_arena_that_cannot_be_reached_is_neither_viewed_nor_followed(bench: &mut dy
     unreachable(in_time(|| bench.mux().forget(&gone, &id)), &gone);
     let typed = in_time(|| bench.mux().send_if_unchanged(&gone, &id, "Anyone?", &seen));
     unreachable(typed, &gone);
+    if !bench.follows(&gone) {
+        return is_not_followed(bench, &gone);
+    }
     match in_time(|| bench.mux().follow(&gone)) {
         Err(MuxError::Unreachable { arena, .. }) => assert_eq!(arena, gone),
         Err(other) => panic!("{gone} cannot be reached, got: {other}"),

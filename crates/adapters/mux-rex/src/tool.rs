@@ -1,17 +1,38 @@
 //! How the adapter runs the `rex` command line: which server it names, what
-//! it takes from the daemon's environment, and how long it waits.
+//! it takes from the daemon's environment, and how long it waits. It runs
+//! it on the daemon's host, or has it run on the host of the Arena.
 
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
-use maykr_bounded::{Failure, Limit};
+use maykr_bounded::{Failure, Job, Limit};
+use maykr_core::{ArenaExec, ArenaName, Call as Asked, ExecError};
 
 use crate::ConfigError;
 
 /// The exit status with which `rex` says "the server could not be reached".
 const EXIT_UNREACHABLE: i32 = 4;
+
+/// The exit codes with which the shell of another host says that a program
+/// cannot be run, and that it is not there.
+const EXIT_NOT_RUN: [i32; 2] = [126, 127];
+
+/// Where Linux keeps a directory for each account that is logged in, under
+/// the number of the account.
+const RUNTIME_DIRS: &str = "/run/user";
+
+/// Tells the tool what a login of the account is told, and a command that
+/// comes over `ssh` is not. `$1` is `RUNTIME_DIRS`, the rest the tool and
+/// its arguments.
+///
+/// Not known: whether that is all the tool needs to find the account's own
+/// server. No test asks such a server.
+const AS_LOGGED_IN: &str = r#"own=$1/$(id -u)
+shift
+[ ! -d "$own" ] || export XDG_RUNTIME_DIR="$own"
+exec "$@""#;
 
 /// Where the rex server of an Arena is.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -68,6 +89,21 @@ impl Server {
             *at = Some(port);
         }
         self
+    }
+
+    /// The command that runs the tool with these arguments on the host of
+    /// the server. As on this host they name a socket (`address`), and no
+    /// server of the account's own: the tool has to find that one.
+    pub fn command(&self, program: &str, args: &[String]) -> Asked {
+        let asked = match &self.0 {
+            Place::Own => {
+                let mut words = vec![RUNTIME_DIRS.to_owned(), program.to_owned()];
+                words.extend_from_slice(args);
+                Asked::sh(AS_LOGGED_IN, &words)
+            }
+            _ => Asked::new(program, args),
+        };
+        asked.env("REX_AUTOSTART", "0")
     }
 
     /// What `rex -S` is given to reach the server. Nothing for the daemon's
@@ -189,13 +225,42 @@ impl Call {
         }
     }
 
-    /// Runs the call with its arguments on standard input and gives what
-    /// it wrote to standard output.
-    ///
-    /// `rex` bounds its own waiting by `patience`, and says so when it
-    /// cannot reach the server. Should it not come back all the same, it is
-    /// killed after twice that plus a second, and the call has failed:
-    /// nobody knows then how far it got.
+    /// How long the call may take. `rex` bounds its own waiting by
+    /// `patience`, and says so when it cannot reach the server. Should it
+    /// not come back all the same, it is killed after twice that plus a
+    /// second, and the call has failed: nobody knows then how far it got.
+    fn limit(&self) -> Duration {
+        self.patience * 2 + Duration::from_secs(1)
+    }
+
+    /// Has the call run on the host of `arena`, where `server` is, and
+    /// gives what it wrote to standard output. It takes no longer than a
+    /// call on this host: the way there is part of that time.
+    pub fn run_there(
+        &self,
+        server: &Server,
+        exec: &dyn ArenaExec,
+        arena: &ArenaName,
+    ) -> Result<String, Fault> {
+        let program = self.program.display().to_string();
+        let asked = server.command(&program, &self.args).stdin(&self.input);
+        let ran = {
+            let _limit = Job::begin(self.limit());
+            exec.run(arena, &asked)
+        };
+        match ran {
+            Ok(ran) if ran.code.is_some_and(|code| EXIT_NOT_RUN.contains(&code)) => {
+                Err(Fault::Unreachable(first_line(&ran.stderr)))
+            }
+            Ok(ran) => read(&program, ran.code, ran.stdout, &ran.stderr),
+            Err(ExecError::Unreachable { reason, .. }) => Err(Fault::Unreachable(reason)),
+            // It may have reached the server and done its work.
+            Err(ExecError::BrokeOff { reason, .. }) => Err(Fault::Failed(reason)),
+        }
+    }
+
+    /// Runs the call on this host with its arguments on standard input and
+    /// gives what it wrote to standard output.
     pub fn run(&self) -> Result<String, Fault> {
         let mut command = Command::new(&self.program);
         command.args(&self.args);
@@ -205,7 +270,7 @@ impl Call {
         command.env("REX_AUTOSTART", "0");
 
         let program = self.program.display();
-        let limit = Limit::Own(self.patience * 2 + Duration::from_secs(1));
+        let limit = Limit::Own(self.limit());
         let input = self.input.clone().into_bytes();
         // With what it started: for another host that is an `ssh`.
         let ran =
@@ -221,20 +286,22 @@ impl Call {
                     Fault::Failed(format!("{program} could not be waited for: {error}"))
                 }
             })?;
-        let (stdout, stderr) = (ran.stdout, ran.stderr);
-        if ran.code == Some(0) {
-            return Ok(stdout);
-        }
-        let said = first_line(&stderr);
-        match ran.code {
-            Some(EXIT_UNREACHABLE) => Err(Fault::Unreachable(said)),
-            Some(code) => Err(Fault::Failed(format!(
-                "{program} exited with {code}: {said}"
-            ))),
-            None => Err(Fault::Failed(format!(
-                "{program} was ended by a signal: {said}"
-            ))),
-        }
+        read(&program.to_string(), ran.code, ran.stdout, &ran.stderr)
+    }
+}
+
+/// Reads what the tool left: its output, or why there is none.
+fn read(program: &str, code: Option<i32>, stdout: String, stderr: &str) -> Result<String, Fault> {
+    let said = first_line(stderr);
+    match code {
+        Some(0) => Ok(stdout),
+        Some(EXIT_UNREACHABLE) => Err(Fault::Unreachable(said)),
+        Some(code) => Err(Fault::Failed(format!(
+            "{program} exited with {code}: {said}"
+        ))),
+        None => Err(Fault::Failed(format!(
+            "{program} was ended by a signal: {said}"
+        ))),
     }
 }
 
@@ -386,6 +453,42 @@ mod tests {
             Server::socket("s.sock"),
             Err(ConfigError::SocketNotAbsolute { .. })
         ));
+    }
+
+    #[test]
+    fn on_its_own_host_the_tool_gets_the_same_arguments() {
+        let socket = Server::socket("/there/s.sock").unwrap();
+        let wanted = Asked::new("/there/rex", &args(&socket)).env("REX_AUTOSTART", "0");
+        assert_eq!(socket.command("/there/rex", &args(&socket)), wanted);
+
+        // A shell goes before it for the server that has no address.
+        let own = Server::own().command("/there/rex", &REST.map(str::to_owned));
+        assert_eq!(own.program, "/bin/sh");
+        assert_eq!(own.args[3..5], ["/run/user", "/there/rex"]);
+        assert_eq!(own.args[5..], REST);
+        assert_eq!(own.env, wanted.env);
+    }
+
+    #[test]
+    fn the_tool_is_told_of_the_directory_of_its_account_where_there_is_one() {
+        let dirs = std::env::temp_dir().join(format!("maykr-runtime-{}", std::process::id()));
+        let told = || {
+            let mut shell = Command::new("/bin/sh");
+            shell.args(["-c", AS_LOGGED_IN, "sh"]).arg(&dirs);
+            shell.args(["/bin/sh", "-c", r#"echo "${XDG_RUNTIME_DIR-none} $1""#]);
+            shell.args(["sh", "an argument"]);
+            shell.env_clear().env("PATH", "/usr/bin:/bin");
+            let said = shell.output().expect("a shell").stdout;
+            String::from_utf8(said).expect("text")
+        };
+        assert_eq!(told(), "none an argument\n");
+
+        let id = Command::new("id").arg("-u").output().expect("id").stdout;
+        let own = dirs.join(String::from_utf8(id).expect("a number").trim());
+        std::fs::create_dir_all(&own).expect("a directory");
+        let there = told();
+        std::fs::remove_dir_all(&dirs).expect("cleared away");
+        assert_eq!(there, format!("{} an argument\n", own.display()));
     }
 
     #[test]
