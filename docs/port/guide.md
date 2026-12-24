@@ -46,9 +46,10 @@ that script.
 - Two next steps are worded anew, so that the mark stands at their end: the apply ("unless the
   beads changed since") and the discard ("and lose all of the above"). The apply stays the last
   line of its preview.
-- The guide `onboard` says that the check gets the daemon's `PATH` and no other variable, and
-  gives a line to try it that way. In the shell of the chat such a check passes for the wrong
-  reason.
+- The guide `onboard` says what the gate gives a check: a clean tree, the daemon's `PATH` and no
+  other variable. Its line for a trial only empties the environment, and the guide says so. The
+  trial keeps the `PATH` and the tree of the chat, so a check can pass it and be red at the
+  first gate. The guide names what to tell the Slayer then.
 - Reused from vega 1.0: `time_sensitive`, with its three cases, and the shape: a list that says
   when to read what, and one text at a time. The texts are new: those of 1.0 name its commands.
 
@@ -84,6 +85,8 @@ that script.
   `maykr dismiss` without the mark.
 - A check that needs a variable, `HOME` for one, is red at the gate of a declared Project.
   `gate.toml` takes more under `[env]`, but `maykr onboard` has no flag for it.
+- So is a check whose program is not on the `path` of the daemon's `tools.toml`: that list is
+  the whole `PATH` of the gate. No command shows it, so an agent cannot try a check on it.
 - The session that onboards becoming the UAC (12f) is not touched. The guide tells it to leave
   the work to the daemon.
 
@@ -112,3 +115,20 @@ Mutations by hand, each made, the test seen red, taken back:
 - A command without a line in `busy().lines()`, and a second one that makes no request.
 
 None survived.
+
+## Second pair of eyes
+
+A second session read the branch against the cut and broke it again on purpose: 46 breaks, one
+at a time, each taken back. 29 were in the code, 3 in the script and what it reads, 8 in the
+texts of the guides, 6 in the reader of the texts. 44 went red. Two passed every test:
+
+- An unknown guide was answered in TOON to a caller who asked for JSON.
+- The command `guide` was marked `slayer` in the help. An agent that follows `no-seat` leaves
+  such a command alone until the Slayer asks, so it would read no guide by itself.
+
+Both have a test now, each seen red with its break. One text was mended: the trial of the check
+in `onboard` (see Decided). Nothing of the cut was missing, and nothing it dropped was built.
+
+Seen and left as it is, since the cut names the steps that get the mark: other next steps name
+a command of the Slayer without it, `maykr logout --everywhere` for one. The rule of `no-seat`
+covers them by the marks of the help.
