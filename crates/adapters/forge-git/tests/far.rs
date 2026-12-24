@@ -6,11 +6,14 @@
 
 mod support;
 
+use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use support::{coordinator, seat};
-use vega_core::{ArenaName, CommitId, SeatAddress, WorktreeError, Worktrees};
+use vega_core::{
+    ArenaExec, ArenaName, Call, CommitId, ExecError, Ran, SeatAddress, WorktreeError, Worktrees,
+};
 use vega_daemon::tools::LocalExec;
 use vega_forge_git::{Config, DEFAULT_NAMESPACE, Git, GitForge};
 use vega_git_lab::{Lab, MAIN};
@@ -164,4 +167,73 @@ fn an_arena_that_is_away_is_unavailable_and_never_a_no() {
     lab.far.away(false);
     let git = lab.forge.repo().git().clone();
     assert!(git.run(Path::new("/no/such/dir"), &["version"]).is_err());
+}
+
+/// How an Arena is lost at one command.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Lost {
+    /// It was never run.
+    Before,
+    /// It was run, and nobody heard of it.
+    After,
+}
+
+/// An Arena that is lost at its `n`-th command, and at every one after.
+struct Losing {
+    far: FarArena,
+    left: Cell<u32>,
+    how: Lost,
+}
+
+impl ArenaExec for Losing {
+    fn run(&self, arena: &ArenaName, call: &Call) -> Result<Ran, ExecError> {
+        let left = self.left.get();
+        self.left.set(left.saturating_sub(1));
+        if left > 1 {
+            return self.far.run(arena, call);
+        }
+        if left == 1 && self.how == Lost::After {
+            self.far.run(arena, call)?;
+        }
+        Err(ExecError::Unreachable {
+            arena: arena.clone(),
+            reason: "the arena was lost".to_owned(),
+        })
+    }
+}
+
+#[test]
+fn a_clone_and_a_worktree_that_were_cut_off_at_any_command_are_made_once_it_is_back() {
+    let seat = seat("sentinel@vega/vega-12");
+    for how in [Lost::Before, Lost::After] {
+        for n in 1.. {
+            let lab = Lab::new("far-lost");
+            let far = far(&lab);
+            let losing = Losing {
+                far: far.clone(),
+                left: Cell::new(n),
+                how,
+            };
+            let mut cut = config(&lab, &far);
+            let git = Git::new(far.path("bin/git"), far.path("work/git-home"));
+            cut.git = git.on(Rc::new(losing), triton());
+            let first = GitForge::open(cut).map_err(|error| error.to_string());
+            let first = first.and_then(|mut forge| {
+                forge.sync().map_err(|error| error.to_string())?;
+                forge.worktree(&seat).map_err(|error| error.to_string())
+            });
+
+            // It is back: everything is made, whatever was there.
+            let mut forge = GitForge::open(config(&lab, &far))
+                .unwrap_or_else(|error| panic!("{how:?} command {n}: {error}"));
+            forge.sync().unwrap();
+            let tree = forge.worktree(&seat);
+            let tree = tree.unwrap_or_else(|error| panic!("{how:?} command {n}: {error}"));
+            assert_eq!(tree.head, lab.tip(), "{how:?} command {n}");
+            if first.is_ok() {
+                assert!(n > 8, "only {n} commands");
+                break;
+            }
+        }
+    }
 }

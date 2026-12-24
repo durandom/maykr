@@ -289,6 +289,27 @@ impl Git {
         Ok(())
     }
 
+    /// Gives a directory its place in one step. One that is there already
+    /// stays.
+    pub(crate) fn settle_dir(&self, from: &Path, to: &Path) -> Result<(), Failure> {
+        let failed = |why: &dyn std::fmt::Display| {
+            Failure::new(format!("{} cannot be put in place: {why}", to.display()))
+        };
+        let Some(there) = &self.there else {
+            if to.exists() {
+                return self.take_off(from);
+            }
+            return std::fs::rename(from, to).map_err(|error| failed(&error));
+        };
+        let words = [text(from.as_os_str())?, text(to.as_os_str())?];
+        let script = r#"if [ -e "$2" ]; then rm -rf -- "$1"; else mv -- "$1" "$2"; fi"#;
+        let ran = there.run(&Call::sh(script, &words))?;
+        if !ran.ok() {
+            return Err(failed(&ran.complaint()));
+        }
+        Ok(())
+    }
+
     /// Removes a file, or a directory with everything in it. What is not
     /// there is removed already.
     pub fn take_off(&self, path: &Path) -> Result<(), Failure> {

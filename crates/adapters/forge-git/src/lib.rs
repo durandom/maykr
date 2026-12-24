@@ -215,8 +215,15 @@ impl GitForge {
         if !git.is_there(&clone)? {
             let parent = clone.parent().unwrap_or(Path::new("/"));
             git.real_dir(parent)?;
+            // Made beside its place and moved there whole: whoever is cut
+            // off in between, as by an arena that stops answering, leaves
+            // no clone that knows no remote.
+            let mut part = clone.clone().into_os_string();
+            part.push(".part");
+            let part = PathBuf::from(part);
+            git.take_off(&part)?;
             let made = Repo::new(git.clone(), parent.to_owned(), base.clone());
-            let path = clone.as_os_str();
+            let path = part.as_os_str();
             let args = [
                 "init".as_ref(),
                 "--quiet".as_ref(),
@@ -226,8 +233,9 @@ impl GitForge {
                 path,
             ];
             made.done(&args)?;
-            let made = Repo::new(git.clone(), clone.clone(), base.clone());
+            let made = Repo::new(git.clone(), part.clone(), base.clone());
             made.done(&["remote", "add", REMOTE, &remote])?;
+            git.settle_dir(&part, &clone)?;
         }
         let repo = Repo::new(git, clone.clone(), base);
         let found = repo.done(&["remote", "get-url", REMOTE])?.text().to_owned();
