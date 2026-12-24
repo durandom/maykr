@@ -7,7 +7,7 @@ use maykr_cli::args::For;
 use maykr_cli::commands::COMMANDS;
 use maykr_cli::{Env, TOKEN_ENV, USAGE};
 
-use super::{BIN, Busy, busy, command_of};
+use super::{BIN, Busy, asking, busy, command_of};
 
 /// What the daemon held before a run: every change, and every live token.
 fn held(b: &Busy) -> (usize, usize) {
@@ -15,12 +15,12 @@ fn held(b: &Busy) -> (usize, usize) {
     (b.m.w.changes().len(), sessions.len())
 }
 
-/// Runs every command with a token, each in a world of its own, and
-/// expects the code `code` and nothing written. The commands that need
-/// nobody are let through.
+/// Runs every command that asks the daemon with a token, each in a world of
+/// its own, and expects the code `code` and nothing written. The commands
+/// that need nobody are let through.
 fn nobody_with(token: impl Fn(&Busy) -> Option<String>, code: &str) {
     let lines = busy().lines();
-    assert_eq!(lines.len(), COMMANDS.len());
+    assert_eq!(lines.len(), asking().count());
     for (nth, _) in lines.iter().enumerate() {
         let b = busy();
         let token = token(&b);

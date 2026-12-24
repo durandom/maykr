@@ -66,6 +66,10 @@ fn the_version_is_answered_without_a_daemon_and_without_an_environment() {
     let out = maykr(&["--help"], &[]);
     assert!(out.status.success());
     assert!(stdout(&out).starts_with("usage: maykr <command>"));
+    // Nor does a guide.
+    let out = maykr(&["guide", "onboard"], &[]);
+    assert!(out.status.success(), "{}", stdout(&out));
+    assert!(stdout(&out).starts_with("# "), "{}", stdout(&out));
 }
 
 #[test]

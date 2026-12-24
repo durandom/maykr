@@ -11,6 +11,7 @@ pub mod again;
 pub mod args;
 pub mod commands;
 pub mod credential;
+pub mod guide;
 pub mod hints;
 pub mod onboard;
 pub mod render;
@@ -197,6 +198,13 @@ fn answered(args: &[String], env: &Env, transport: &mut dyn Transport) -> Output
     // The request, checked before the daemon is asked anything.
     let mut verb = match command {
         None => Verb::Home {},
+        // A guide is text of the program, as the help is.
+        Some(command) if command.path == [guide::WORD] => {
+            return match guide::show(parsed.args.first().map(String::as_str), json) {
+                Ok(stdout) => Output::ok(stdout),
+                Err(wrong) => usage(json, &wrong),
+            };
+        }
         // A Project is proposed from the checkout the command is run in.
         Some(command) if command.path == [onboard::WORD] => {
             match onboard::plan(&parsed, env.checkout(), json) {

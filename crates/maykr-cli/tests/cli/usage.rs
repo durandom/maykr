@@ -7,7 +7,7 @@ use maykr_cli::{Env, Output, TOKEN_ENV, USAGE, VERSION};
 use serde_json::Value;
 
 /// A daemon that must not be asked.
-struct Never;
+pub(super) struct Never;
 
 impl Transport for Never {
     fn call(&mut self, envelope: &Envelope) -> Result<Response, TransportError> {
@@ -16,14 +16,14 @@ impl Transport for Never {
 }
 
 /// One run that asks the daemon nothing.
-fn maykr(args: &[&str]) -> Output {
+pub(super) fn maykr(args: &[&str]) -> Output {
     let args: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
     let env = Env::new(super::BIN).with(TOKEN_ENV, "a-token");
     maykr_cli::run(&args, &env, &mut Never)
 }
 
 /// One run that must end as a usage error; gives what it printed.
-fn wrong(args: &[&str]) -> String {
+pub(super) fn wrong(args: &[&str]) -> String {
     let out = maykr(args);
     assert_eq!(out.code, USAGE, "maykr {}: {}", args.join(" "), out.stdout);
     assert!(out.stdout.starts_with("error: "), "{}", out.stdout);

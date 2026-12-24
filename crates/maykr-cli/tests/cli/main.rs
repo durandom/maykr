@@ -5,6 +5,7 @@
 
 mod commands;
 mod credential;
+mod guide;
 mod hints;
 mod identity;
 mod login;
@@ -417,9 +418,9 @@ fn busy() -> Busy {
 }
 
 impl Busy {
-    /// One command line for every command of the CLI, each one that would
-    /// do something in this world if it were let through. The first word
-    /// or two are the command.
+    /// One command line for every command that asks the daemon (`asking`),
+    /// each one that would do something in this world if it were let
+    /// through. The first word or two are the command.
     fn lines(&self) -> Vec<Vec<String>> {
         let one = self.m.one.to_string();
         let two = self.m.two.to_string();
@@ -500,6 +501,14 @@ impl Busy {
         let owned = |line: Vec<&str>| line.into_iter().map(str::to_owned).collect();
         lines.into_iter().map(owned).collect()
     }
+}
+
+/// The commands that ask the daemon something: all but the guides, which
+/// are text of the program.
+fn asking() -> impl Iterator<Item = &'static maykr_cli::args::Command> {
+    let guide = [maykr_cli::guide::WORD];
+    let commands = maykr_cli::commands::COMMANDS.iter();
+    commands.filter(move |command| command.path != guide)
 }
 
 /// The command a line of `Busy::lines` runs.
