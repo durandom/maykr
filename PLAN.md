@@ -745,7 +745,7 @@ No human types into a session in any of them.
       Open: the marker guards against a sloppy agent, not a hostile one: a Session that unsets
       `VEGA2_TOKEN` and runs as the Slayer's user reads the file. Sessions on the Slayer's own
       device are the case; on an Arena the Arena user has no such file.
-      Open: a HUD (step 12) has no file of the CLI's: where it keeps its login is not decided.
+      A HUD in the terminal uses the CLI's login file (step 12a, to confirm there).
       Decided (please confirm): the preview of a steering action is for the Slayer only, like
       the apply. It names the sessions a hold would stop; an agent has `steering explain`.
       Decided: a label or a metadata entry of the reserved namespace is refused by `label`
@@ -3017,9 +3017,82 @@ No human types into a session in any of them.
 - [ ] 11. **First install.** Daemon on ganymede, triton as second Arena, the central work
       store, vega 2.0 as the first Project.
       Exit: scenarios 1 and 10 run live. From here the build tracks itself in beads.
-- [ ] 12. **HUD.** Briefing and Inbox in the CLI, then the btui fork on the API, with the
-      direct read-only fallback.
+- [ ] 12. **HUD.** Briefing and Inbox in the CLI, then the btui fork on the API.
       Exit: the Slayer steers one Mission from the browser alone.
+- [x] 12a. **The browser.** Step 12 before step 11 (Slayer, 2026-12-24). `crates/vega-hud`, the
+      binary `vega-hud`: a client of the daemon's API and of nothing else. Projects, the beads as a
+      tree with detail and log, the work with steering, the Inbox over all Projects, the Briefing.
+      The box of step 12 stays open: it needs the install.
+      *What the API lacked.* No verb was missing. Two were extended, in three places:
+      - `changes --bead <id>`: the history of one bead.
+      - `changes` names the last change of the Project, whatever was asked for: where a client that
+        follows begins, and whether it is behind.
+      - `list --fields steering`: what steering makes of each bead of a list, in one question. The
+        browser would have asked once per bead.
+      *How it is made.*
+      - `vega-client`, a new crate: the environment, the login of the device and the way to the
+        daemon went there from `vega-cli`. Which token goes with a call is decided once for both.
+      - `Source` is the facade of the data layer: an `Ask` goes in, a `Told` comes out. `Hud` is the
+        state: keys, clicks, the time and what was told go in, the next ask comes out. It never
+        waits and reads no clock. `ui` draws it. Only `terminal.rs` has threads: one for reads, one
+        for previews and writes, so a hold does not wait behind a slow read of the browser.
+      - It follows by one small `changes` every 2 s for the open Project and every 15 s for the
+        others, and reads a Project anew only when something happened in it
+        (`a_quiet_project_costs_one_small_question_at_a_time`).
+      *The daemon is not there.* What was read is forgotten, in the state and not only on the screen
+      (`what_was_read_before_the_daemon_went_is_not_shown_when_it_is_back`); the screen says what is
+      wrong and what to do; a text being written stays. An answer that is late for 10 s is said in
+      red. The read-only way past the daemon is gone from step 12 and from the manifest, as the
+      Slayer decided.
+      *Writes.* Each is shown whole, `y` sends it, once. When the answer is lost the browser says
+      that nobody knows whether it was done, and does not offer it again. A preview must be read to
+      its end; one that is stale is shown anew and wants a `y` of its own.
+      *Proof of the exit condition:*
+      `the_slayer_steers_one_mission_from_the_browser_alone`: the state and the data layer against
+      the engine, the API in memory: Briefing, preview, go, the UAC woken, its question answered in
+      the Inbox. And one more scene of the rehearsal,
+      `the_slayer_steers_one_mission_from_the_browser`: the same state and data layer over the
+      socket of the real `vegad`, from the go on an idea to the closed Mission.
+      *Found while testing:* a preview that came late was shown as the one asked for after it, and
+      its `y` would have applied the first (`a_late_preview_is_not_taken_for_another_one`); a new
+      line above the selection moved the keys to another bead
+      (`what_is_shown_as_selected_stays_selected`); a session's token in the login file was reported
+      as a daemon of another version (`a_token_that_is_not_the_slayers_is_no_login`).
+      *In the rehearsal, not in the browser:* scenario 1 failed once. The stand-in's coordinating role
+      thanked for the mail in its brief, but acknowledged whatever was in its inbox: a Sentinel's
+      "is built" that came between the two was never answered, and the landing waited 120 s for a
+      session nobody woke. It answers what it acknowledges now.
+      The tree, the groups of the work, the asks and the data layer were drafted before their tests.
+      So 17 mutations were made in state, data layer and drawing. Four stayed green; with three
+      new tests and one made sharper all were red.
+      *From beads-tui:* `crates/vega-hud/README.md` says which parts, `NOTICE.md` has the license.
+      Colours, panes, the way of a write and of a preview were adapted; the state and the data layer
+      are new, because the old ones follow the store tool and its output.
+      **Decided (please confirm):**
+      - The name `vega-hud`, a binary of its own and not a verb of `vega`: `vega` is what agents
+        call, and it stays free of a terminal library.
+      - The browser uses the login file of the CLI: one `vega login` per device is enough.
+      - It does not start inside a session. Every key in it is the Slayer's.
+      - Keys. `p`, `w`, `v`, `g`, `h` and `y` mean what they mean in our fork of btui. Changed: its
+        `c` cleared steering in the Work view; here `c` is a comment everywhere, `G` takes the go
+        back and `H` takes the hold off. Its `d` answered a decision; here `a` answers and `d`
+        dismisses. New: `b` beads, `i` Inbox, `l` log, `+` and `-` for a label.
+      - Left out of btui: starting a session (the daemon does that), the choice of an agent, the
+        update notice (the daemon upgrades tools), sorting and the store tool's own filters, the
+        comparison of two revisions, "why is it ready" as a view of its own (the bead says what it
+        waits for).
+      - Not in the browser, though `vega` has it: creating a bead, changing a title or a
+        description, closing, dependencies, assigning. The brief asked for comments and labels.
+      - A new dependency, `ratatui` 0.30.2 with `crossterm` 0.29.0, for `vega-hud` and for the test
+        of `vegad` that drives it.
+      **Open:**
+      - It was not used by a person yet. In a pseudo-terminal it was started without a daemon and
+        left by `q` and by Ctrl-C; against a real daemon only its state and data layer ran.
+      - The install: `scripts/release.sh` packs `vega` and `vega-shim` only.
+      - The daemon answers one request after the other. A hold does not wait for the browser's own
+        reads, but it waits for whatever the daemon is doing.
+      - A Project with many beads is read whole after each change in it. That was not measured.
+      - No view of the daemon's health, the Arenas or the sessions.
 
 After the MVP: interactive mode, planner and researcher roles, CI in the gate, a second
 Project, spend metering, Arena fail-over, role memory, Keycard as a block.

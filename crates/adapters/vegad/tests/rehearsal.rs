@@ -11,11 +11,15 @@
 //! makes the worktrees with that tool; without it they are plain git's.
 //! `VEGA2_REHEARSAL_KEEP=1` keeps the directory for a look afterwards.
 
+mod browser;
 mod forge;
 mod stage;
 
 use std::time::Duration;
 
+use ratatui::crossterm::event::KeyCode;
+
+use browser::Browser;
 use stage::{Play, Stage, skipped};
 
 /// The measure of "how many store-tool processes at once" counts what it
@@ -192,6 +196,67 @@ fn scenario_1_from_an_idea_to_a_closed_mission_with_the_daemon_killed_on_the_way
     stage.stop_daemon();
     stage.close_the_forge();
     stage.no_secret_of_the_forge_is_anywhere();
+}
+
+/// The Slayer steers one Mission from the browser alone (`PLAN.md`, step
+/// 12): its state and data layer, over the socket of the real daemon and
+/// with the login of the device. Only the idea and the Project are made at
+/// the shell: the browser makes none.
+#[test]
+fn the_slayer_steers_one_mission_from_the_browser() {
+    if let Some(why) = skipped() {
+        println!("rehearsal skipped: {why}");
+        return;
+    }
+    let mut stage = Stage::new("hud", Play::One);
+    stage.start_daemon();
+    let slayer = stage.login();
+    slayer.ok(&["project", "add", "widget"]);
+    let idea = slayer.ok(&["create", "idea", "A widget for the briefing"]);
+    let idea = stage::text(&idea["bead"]);
+
+    // 1. The one Project is open, and the idea gets its go.
+    let mut browser = Browser::open(stage.client_env());
+    let screen = browser.wait(&stage, "A widget for the briefing", Duration::from_secs(30));
+    assert!(screen.contains("No Briefing is written yet"), "{screen}");
+    browser.select(&idea);
+    browser.go();
+
+    // 2. The planner's question arrives, and is answered there.
+    let minutes = |n: u64| Duration::from_secs(n * 60);
+    browser.press('i');
+    browser.wait(&stage, "decision", minutes(2));
+    let choice = browser.press('a');
+    assert!(choice.contains("One"), "{choice}");
+    browser.key(KeyCode::Home);
+    let review = browser.key(KeyCode::Enter);
+    assert!(review.contains("Answer: One"), "{review}");
+    let done = browser.press('y');
+    assert!(done.contains("is answered"), "{done}");
+
+    // 3. The plan arrives, and its Mission gets its go.
+    let told = "The plan is the Mission ";
+    let screen = browser.wait(&stage, told, minutes(2));
+    let mission = &screen[screen.find(told).unwrap() + told.len()..];
+    let mission = mission.split(['.', ' ']).next().unwrap().to_owned();
+    browser.select(&mission);
+    browser.go();
+
+    // 4. The Mission closes while the browser shows it.
+    browser.key(KeyCode::Enter);
+    browser.wait(&stage, "✓ closed · epic", minutes(7));
+    let tasks = slayer.below(&mission);
+    assert_eq!(tasks.len(), 3);
+    for task in &tasks {
+        assert_eq!(slayer.ok(&["show", task])["state"], "closed", "{task}");
+        assert_eq!(stage.landings(&slayer, task), 1, "one landing of {task}");
+    }
+
+    // 5. The daemon goes: nothing of all this is shown any more.
+    stage.stop_daemon();
+    let screen = browser.wait(&stage, "The daemon cannot be reached", minutes(1));
+    assert!(!screen.contains(&mission), "{screen}");
+    stage.close_the_forge();
 }
 
 /// Scenario 10, as far as one host allows: the coordinating role in one

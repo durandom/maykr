@@ -36,6 +36,10 @@ jsonwebtoken = "9"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 time = { version = "0.3", features = ["formatting"] }
 serde_json = "1"
+# The Slayer's browser, with a screen in memory.
+ratatui = { version = "0.30.2", default-features = false }
+vega-client = { path = "../../vega-client" }
+vega-hud = { path = "../../vega-hud" }
 vega-git-lab = { path = "../git-lab" }
 # The Arena with a file system of its own, and a mux in memory.
 vega-testkit = { path = "../../vega-testkit" }

@@ -19,6 +19,7 @@ members = [
     "crates/vega-core",
     "crates/vega-daemon",
     "crates/vega-engine",
+    "crates/vega-hud",
     "crates/vega-testkit",
 ]
 
