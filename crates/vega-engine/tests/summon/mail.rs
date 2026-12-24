@@ -1,13 +1,15 @@
 //! Post: an addressed comment on the bead it concerns. The addressee is
 //! woken, and only the addressee; its inbox holds what it has not handled;
-//! a session that ends with mail not handled leads to one more wake.
+//! a session that ends with mail not handled leads to one more wake, and a
+//! bead that closes over such mail to a word to the Slayer.
 
 use vega_core::{
     Actor, BeadStore, ChangeKind, ChangeSeq, InboxKind, Reaction, Report, SeatAddress, SessionId,
 };
-use vega_engine::{EngineError, MAIL_RULE, Mail, NoSeat, Step, pointer};
+use vega_engine::{EngineError, InboxItem, MAIL_RULE, Mail, NoSeat, Step, pointer};
+use vega_testkit::Crash;
 
-use super::{World, ganymede, parsed, sentinel, summon, t, triton, uac, world};
+use super::{World, commit, ganymede, parsed, sentinel, summon, t, triton, uac, world};
 
 fn agent(seat: &SeatAddress) -> Actor {
     Actor::Seat {
@@ -435,4 +437,141 @@ fn a_seat_that_a_wake_is_on_its_way_to_gets_no_second_one_for_its_mail() {
         [&pending]
     );
     assert!(w.ledger.state().mail_woken.is_empty());
+}
+
+// A bead that closes under mail nobody read.
+
+/// What the Slayer is told of mail to the seat of a bead that closed.
+fn told_unread(w: &World) -> Vec<String> {
+    let items = w.engine().inbox_slayer().unwrap();
+    let texts = items.into_iter().filter_map(|item| match item {
+        InboxItem::Note { text, .. } => Some(text),
+        InboxItem::Decision { .. } => None,
+    });
+    texts.filter(|text| text.contains("not handled")).collect()
+}
+
+/// The head of a Sentinel waits for its landing. Late mail wakes the
+/// Sentinel once more, and before its session has read a word the
+/// coordinating role lands: the order the rehearsal saw once. Gives the
+/// mail and the summon of that session.
+fn landed_under_a_session_just_woken(w: &World) -> (ChangeSeq, vega_core::SummonId) {
+    let seat = sentinel(&w.one);
+    w.judged(&w.one, "s-1", &commit('1'));
+    let late = (w.engine())
+        .post(&agent(&uac()), &seat, Some(&w.one), "Rename it.", t(6))
+        .unwrap();
+    let woken = summon(late, "r4-comment", &seat);
+    let pumped = w.engine().pump(t(7)).unwrap();
+    assert!(pumped.summons.contains(&(woken.clone(), Step::Started)));
+    (w.engine())
+        .request_landing(&agent(&uac()), &w.one, t(8))
+        .unwrap();
+    assert!(w.is_closed(&w.one));
+    (late, woken)
+}
+
+#[test]
+fn a_landing_waits_for_no_mail_and_the_slayer_hears_what_nobody_read() {
+    let w = world();
+    let (late, woken) = landed_under_a_session_just_woken(&w);
+
+    w.engine().pump(t(9)).unwrap();
+
+    // The seat of a closed bead is done: its session gets no brief.
+    assert!(!w.ledger.state().intents.contains_key(&woken));
+    let brief = w.engine().brief(&woken, &s("s-2"), t(9));
+    assert!(brief.is_err(), "{brief:?}");
+    // The mail is kept, and somebody knows that nobody will read it.
+    let inbox = w.engine().inbox(&sentinel(&w.one)).unwrap();
+    assert_eq!(inbox.iter().map(|m| m.id).collect::<Vec<_>>(), [late]);
+    let told = told_unread(&w);
+    assert_eq!(told.len(), 1, "{told:?}");
+    let seat = sentinel(&w.one).to_string();
+    assert!(
+        told[0].contains(&seat) && told[0].contains("uac@vega"),
+        "{told:?}"
+    );
+    // Once, whatever comes after.
+    w.mux.end(&triton(), &woken);
+    for later in [10, 1000, 5000] {
+        w.engine().pump(t(later)).unwrap();
+        w.engine().tick(t(later)).unwrap();
+    }
+    assert_eq!(told_unread(&w), told);
+}
+
+#[test]
+fn a_daemon_that_dies_at_any_point_of_that_tells_the_slayer_once() {
+    for after in 1.. {
+        let w = world();
+        landed_under_a_session_just_woken(&w);
+        w.crash.after(after);
+        let died = Crash::catch(|| w.engine().pump(t(9))).is_err();
+        w.crash.disarm();
+        w.engine().pump(t(10)).unwrap();
+        w.engine().tick(t(11)).unwrap();
+        assert_eq!(told_unread(&w).len(), 1, "killed after effect {after}");
+        if !died {
+            assert!(after > 2, "the pump has {after} effects");
+            break;
+        }
+    }
+}
+
+#[test]
+fn mail_that_was_handled_or_told_of_before_the_bead_closed_is_no_news() {
+    // Handled in time.
+    let w = world();
+    let (late, _) = landed_under_a_session_just_woken(&w);
+    w.engine().ack(&sentinel(&w.one), late, t(8)).unwrap();
+    w.engine().pump(t(9)).unwrap();
+    assert_eq!(told_unread(&w), [] as [&str; 0]);
+
+    // Read twice and left: the Slayer has heard of it when the head lands.
+    let w = world();
+    let seat = sentinel(&w.one);
+    w.judged(&w.one, "s-1", &commit('1'));
+    let from = agent(&uac());
+    let late = (w.engine())
+        .post(&from, &seat, Some(&w.one), "Thank you.", t(6))
+        .unwrap();
+    w.engine().pump(t(7)).unwrap();
+    let woken = [summon(late, "r4-comment", &seat), mail_summon(late, &seat)];
+    for (at, id) in (8..).step_by(3).zip(&woken) {
+        let session = s(&format!("s-{at}"));
+        w.engine().tick(t(at)).unwrap();
+        w.engine().brief(id, &session, t(at)).unwrap();
+        w.engine().report(&session, done(), t(at + 1)).unwrap();
+        w.mux.end(&triton(), id);
+    }
+    w.engine().tick(t(20)).unwrap();
+    let before = w.engine().inbox_slayer().unwrap().len();
+    w.engine().request_landing(&from, &w.one, t(21)).unwrap();
+    w.engine().pump(t(22)).unwrap();
+    assert!(w.is_closed(&w.one));
+    assert_eq!(told_unread(&w), [] as [&str; 0]);
+    assert_eq!(w.engine().inbox_slayer().unwrap().len(), before);
+}
+
+#[test]
+fn mail_on_another_bead_counts_and_a_bead_without_mail_closes_quietly() {
+    let w = world();
+    w.tracker();
+    w.catch_up();
+    w.at_work(&w.one, "s-1");
+    w.at_work(&w.two, "s-2");
+    // Without a subject it lies on the tracker bead.
+    (w.engine())
+        .post(&agent(&uac()), &sentinel(&w.two), None, "Stop.", t(3))
+        .unwrap();
+    for bead in [&w.one, &w.two] {
+        w.store().close(&Actor::Slayer, bead, t(4)).unwrap();
+    }
+
+    w.engine().pump(t(5)).unwrap();
+
+    let told = told_unread(&w);
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(told[0].contains(&sentinel(&w.two).to_string()), "{told:?}");
 }

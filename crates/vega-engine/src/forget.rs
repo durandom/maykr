@@ -16,6 +16,7 @@ use std::collections::BTreeSet;
 use vega_core::{ArenaName, BeadStore, Forge, Gate, Ledger, Mux, Session};
 
 use crate::Engine;
+use crate::pace::Stage;
 
 /// How many ended sessions of a Project are kept in an Arena for a look.
 pub const ENDED_KEPT: usize = 8;
@@ -41,6 +42,9 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
             ended.sort_by_key(|session| session.id.seq());
             let too_many = ended.len().saturating_sub(ENDED_KEPT);
             for old in ended.into_iter().take(too_many) {
+                if self.enough(Stage::Tidy, String::new) {
+                    return;
+                }
                 let _ = self.mux.forget(&arena, &old.id);
             }
         }

@@ -7,6 +7,8 @@
 //! the version before stays on disk whatever the next run of the
 //! installer does to its own place.
 
+use std::collections::VecDeque;
+
 use vega_core::{Call, CheckReport, Installed, Tool, ToolError, ToolVersion, Wanted};
 
 use super::{Platform, Recipe, Site, failed};
@@ -54,18 +56,34 @@ chmod 0755 "$2/$3""#;
 pub struct InstallerTool<S> {
     site: Site,
     source: S,
+    /// The install that is under way.
+    running: Option<Installing>,
+}
+
+/// An install between two of its pieces.
+#[derive(Debug)]
+struct Installing {
+    wanted: Wanted,
+    staging: String,
+    /// The commands that are left.
+    calls: VecDeque<Call>,
 }
 
 impl<S: InstallerSource> InstallerTool<S> {
     pub fn new(site: Site, source: S) -> Self {
-        Self { site, source }
+        Self {
+            site,
+            source,
+            running: None,
+        }
     }
 
     pub fn site(&self) -> &Site {
         &self.site
     }
 
-    fn run_installer(&self, wanted: &Wanted, staging: &str) -> Result<Installed, ToolError> {
+    /// What must be run to install.
+    fn plan(&self, wanted: &Wanted, staging: &str) -> Result<InstallPlan, ToolError> {
         let platform = self.site.platform()?;
         // The binary in use, when it is what was taken into use.
         let in_use = match self.site.in_use(&self.source) {
@@ -73,18 +91,13 @@ impl<S: InstallerSource> InstallerTool<S> {
             Ok(None) | Err(ToolError::Drifted { .. }) => None,
             Err(error) => return Err(error),
         };
-        let plan = self
-            .source
+        self.source
             .plan(wanted, platform, staging, in_use.as_deref())
-            .map_err(failed)?;
-        let calls = match plan {
-            InstallPlan::Run(calls) => calls,
-            InstallPlan::NotPossible { human } => return Ok(Installed::NotPossible { human }),
-        };
-        for call in &calls {
-            self.site.must("the installer", call)?;
-        }
+            .map_err(failed)
+    }
 
+    /// Copies what the installer left to its place.
+    fn take(&self, wanted: &Wanted, staging: &str) -> Result<Installed, ToolError> {
         let landed = self.source.landed(&self.site.home()?);
         let out = format!("{staging}/out");
         let take = Call::sh(TAKE, &[landed.as_str(), out.as_str(), self.source.binary()]);
@@ -127,15 +140,54 @@ impl<S: InstallerSource> Tool for InstallerTool<S> {
     }
 
     fn install(&mut self, wanted: &Wanted) -> Result<Installed, ToolError> {
+        self.running = None;
+        loop {
+            if let Some(done) = self.install_piece(wanted)? {
+                return Ok(done);
+            }
+        }
+    }
+
+    /// The first piece makes ready, every one after it is one command of
+    /// the installer, and the last one takes what that left.
+    fn install_piece(&mut self, wanted: &Wanted) -> Result<Option<Installed>, ToolError> {
+        let under_way = self.running.take().filter(|r| r.wanted == *wanted);
+        if let Some(mut running) = under_way {
+            let done = match running.calls.pop_front() {
+                Some(call) => self.site.must("the installer", &call).map(|_| None),
+                None => self.take(wanted, &running.staging).map(Some),
+            };
+            if done == Ok(None) {
+                self.running = Some(running);
+            } else {
+                self.site.discard(&running.staging);
+            }
+            return done;
+        }
         if let Wanted::Version(version) = wanted
             && self.site.has(version)?
         {
-            return Ok(Installed::AlreadyThere(version.clone()));
+            return Ok(Some(Installed::AlreadyThere(version.clone())));
         }
         let staging = self.site.stage("installer")?;
-        let done = self.run_installer(wanted, &staging);
-        self.site.discard(&staging);
-        done
+        match self.plan(wanted, &staging) {
+            Ok(InstallPlan::Run(calls)) => {
+                self.running = Some(Installing {
+                    wanted: wanted.clone(),
+                    staging,
+                    calls: calls.into(),
+                });
+                Ok(None)
+            }
+            Ok(InstallPlan::NotPossible { human }) => {
+                self.site.discard(&staging);
+                Ok(Some(Installed::NotPossible { human }))
+            }
+            Err(error) => {
+                self.site.discard(&staging);
+                Err(error)
+            }
+        }
     }
 
     fn check(&self, version: &ToolVersion) -> Result<CheckReport, ToolError> {

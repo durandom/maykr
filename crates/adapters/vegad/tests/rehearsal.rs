@@ -143,12 +143,22 @@ fn scenario_1_from_an_idea_to_a_closed_mission_with_the_daemon_killed_on_the_way
 
     // A Sentinel that was thanked was woken again with its head still
     // waiting to land, and reported a plain "done": the bead stayed open
-    // for the landing, which is what the count above shows.
+    // for the landing, which is what the count above shows. The engine
+    // promises no such order: the coordinating role of the play waits for
+    // it before it lands.
     let again = "woken again after the work was handed in";
     assert!(
         stage.standin().iter().any(|line| line.what == again),
         "no Sentinel was woken by late mail before its landing"
     );
+    let waited = |line: &&stage::Line| line.what.ends_with(" sessions ended before its landing");
+    for line in stage.standin().iter().filter(waited) {
+        assert!(
+            !line.what.contains(": 0 ") && !line.what.contains(": 1 "),
+            "{}",
+            line.what
+        );
+    }
 
     // The real code on the way: tokens and shims, the question of git's
     // shim before a commit and a push, hints, pointers.
@@ -276,6 +286,103 @@ fn scenario_10_two_arenas_on_one_host() {
     stage.report(
         "Scenario 10 (two Arenas on one host: two mux servers, two clones, TCP to the daemon)",
     );
+    stage.stop_daemon();
+    stage.close_the_forge();
+    stage.no_secret_of_the_forge_is_anywhere();
+}
+
+/// The second Arena stops answering in the middle of the first start on
+/// it, and comes back minutes later. Its way hangs, as that of a host that
+/// is gone does: no command comes back until it is given up on.
+#[test]
+fn an_arena_that_stops_answering_in_the_middle_holds_up_nobody() {
+    if let Some(why) = skipped() {
+        println!("rehearsal skipped: {why}");
+        return;
+    }
+    let mut stage = Stage::new("away", Play::Ten);
+    stage.start_daemon();
+    let slayer = stage.login();
+    slayer.ok(&["project", "add", "widget"]);
+    let minutes = |n: u64| Duration::from_secs(60 * n);
+    let mission = |title: &str| {
+        let mission = stage::text(&slayer.ok(&["create", "epic", title])["bead"]);
+        let task = slayer.ok(&["create", "task", "Its one task", "--parent", &mission]);
+        (mission, stage::text(&task["bead"]))
+    };
+    let started = |task: &str| {
+        let seat = format!("sentinel@widget/{task}");
+        let log = stage.standin();
+        let mut started = log.iter().filter(|line| line.seat == seat);
+        started.any(|line| line.what.starts_with("started in "))
+    };
+
+    let (first, first_task) = mission("The first Mission");
+    stage.triton_leaves_after(9);
+    slayer.steer("go", &first);
+    // While the daemon finds out, everybody who asks is answered: `ok`
+    // panics when a call is given up on.
+    stage.wait("triton to be known as away", minutes(5), || {
+        slayer.ok(&["show", &first_task]);
+        (stage.logged("arena triton: it does not answer") > 0).then_some(())
+    });
+    // The command it was lost in, and one question. Not one per command.
+    let hung = stage.hung();
+    assert!((1..=2).contains(&hung), "{hung} commands hung");
+    assert!(!started(&first_task));
+
+    // The work of the other Arena goes on: a second Mission is taken up by
+    // the coordinating role there, which assigns its task.
+    let (second, second_task) = mission("The second Mission");
+    let reported = stage.sessions_reported("uac@widget");
+    slayer.steer("go", &second);
+    stage.wait("the work on ganymede to go on", minutes(3), || {
+        (stage.sessions_reported("uac@widget") > reported).then_some(())
+    });
+    let assigned = slayer.ok(&["show", &second_task])["assigned"].to_string();
+    assert!(assigned.contains("sentinel@widget"), "{assigned}");
+
+    // The Slayer hears of it, once.
+    let notices = || {
+        let inbox = slayer.ok(&["inbox"]).to_string();
+        inbox.matches("The arena triton does not answer").count()
+    };
+    stage.wait("the Slayer to be told", minutes(4), || {
+        (notices() > 0).then_some(())
+    });
+    assert!(stage.triton_is_away() && !started(&first_task) && !started(&second_task));
+    println!("rehearsal: {} commands hung until then", stage.hung());
+    assert!(stage.hung() <= 6, "{} commands hung", stage.hung());
+
+    // It is back, and everything that waited for it is done.
+    stage.triton_returns();
+    stage.wait("both Missions to be closed", minutes(8), || {
+        let closed = |mission| slayer.ok(&["show", mission])["state"] == "closed";
+        (closed(&first) && closed(&second)).then_some(())
+    });
+    assert!(stage.logged("it answers again") >= 1);
+    assert_eq!(notices(), 1, "told more than once");
+    for task in [&first_task, &second_task] {
+        let subject = format!("Do {task}");
+        let main = stage.main_line();
+        let commits = main.iter().filter(|line| **line == subject).count();
+        assert_eq!(commits, 1, "{main:#?}");
+        assert_eq!(stage.landings(&slayer, task), 1);
+        let seat = format!("sentinel@widget/{task}");
+        let log = stage.standin();
+        let starts = log
+            .iter()
+            .filter(|line| line.seat == seat && line.what.starts_with("started in "));
+        assert_eq!(starts.count(), 1, "one session for {task}");
+    }
+    // No start left a second token beside the one of its session.
+    let tokens = stage.tokens_on_triton();
+    assert!(tokens.iter().all(|name| name == "token"), "{tokens:?}");
+    stage.every_report_was_answered(0);
+    // Nor did it run a hook a second time in the worktree it had begun.
+    stage.every_worktree_was_set_up_once();
+    stage.no_secret_in_any_output();
+    stage.report("An Arena stops answering in the middle of a start and comes back");
     stage.stop_daemon();
     stage.close_the_forge();
     stage.no_secret_of_the_forge_is_anywhere();

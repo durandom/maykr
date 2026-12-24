@@ -2,9 +2,12 @@
 //! may see them, only the Slayer checks or changes one, and a running
 //! session of any Project stands against a change.
 
+use std::cell::Cell;
+use std::rc::Rc;
+
 use vega_api::{Api, ErrorCode, Reply, Settings, Verb};
 use vega_core::{ArenaName, Mux, Tool, ToolName, ToolVersion, Wanted};
-use vega_engine::{ManagedTool, Tools};
+use vega_engine::{HeldWork, ManagedTool, Tools};
 use vega_testkit::{FakeBackup, FakeTool};
 
 use super::{TestApi, World, ganymede, parsed, triton, world};
@@ -247,6 +250,103 @@ fn an_upgrade_is_done_when_no_session_runs_and_says_what_it_did() {
         ("up_to_date", true)
     );
     assert_eq!(shelf.backup.taken(), 1);
+}
+
+/// What the work store is held by: opened again in three pieces, between
+/// two versions after the first.
+struct Held(Rc<Cell<u32>>);
+
+impl HeldWork for Held {
+    fn any(&self) -> Result<bool, String> {
+        Ok(true)
+    }
+    fn prepare(&mut self, _: Option<&ToolVersion>) -> Result<(), String> {
+        unreachable!("it is done in pieces")
+    }
+    fn prepare_piece(&mut self, _: Option<&ToolVersion>) -> Result<bool, String> {
+        self.0.set(self.0.get() + 1);
+        Ok(self.0.get() == 3)
+    }
+    fn in_between(&self) -> bool {
+        self.0.get() > 0
+    }
+    fn settle(&mut self) {
+        self.0.set(0);
+    }
+    fn undo(&mut self) -> Result<(), String> {
+        self.0.set(0);
+        Ok(())
+    }
+}
+
+#[test]
+fn an_upgrade_in_pieces_answers_between_them_and_closes_the_work_while_it_is_copied() {
+    let w = world();
+    let shelf = Shelf::new();
+    shelf.backup.in_pieces(2);
+    let slayer = w.slayer();
+    let held = Rc::new(Cell::new(0));
+    let holding = Box::new(Held(Rc::clone(&held)));
+    let tools = shelf.tools().holding(name("work-store"), holding);
+    let mut api = shelf.api(&w).with_tools(tools);
+    let now = super::t(1);
+    let ask = |api: &mut TestApi, who: &vega_api::Credentials, verb: Verb| {
+        let answer = api.handle(&vega_api::Request::new(verb), who, now);
+        answer.into_result().map_err(|error| error.code)
+    };
+    let write = || Verb::Comment {
+        bead: w.one.clone(),
+        text: "written meanwhile".to_owned(),
+    };
+    let session = w.sentinel_at_work(&w.one);
+    let wanted = vega_api::Request::new(upgrade("work-store"));
+    // Nobody but the Slayer begins one; `handle` has the refusal.
+    assert_eq!(api.begin_upgrade(&wanted, &session), None);
+    let nothing = vega_api::Request::new(Verb::Health {});
+    assert_eq!(api.begin_upgrade(&nothing, &slayer), None);
+    w.exit(&super::sentinel(&w.one));
+
+    assert_eq!(api.begin_upgrade(&wanted, &slayer), Some(()));
+    let (mut steps, mut writes, mut reads) = (Vec::new(), Vec::new(), Vec::new());
+    let done = loop {
+        let step = api.upgrading().expect("an upgrade is under way");
+        steps.push(step.trim_start_matches("work-store: ").to_owned());
+        reads.push(
+            ask(
+                &mut api,
+                &slayer,
+                Verb::Show {
+                    bead: w.one.clone(),
+                },
+            )
+            .is_ok(),
+        );
+        writes.push(ask(&mut api, &slayer, write()).is_ok());
+        // What needs none of the work is always answered.
+        assert!(ask(&mut api, &slayer, Verb::Health {}).is_ok());
+        assert!(ask(&mut api, &slayer, Verb::LoginList {}).is_ok());
+        // One at a time.
+        let second = ask(&mut api, &slayer, upgrade("mux"));
+        assert_eq!(second, Err(ErrorCode::Unavailable));
+        if let Some(done) = api.upgrade_piece(now) {
+            break done;
+        }
+    };
+    assert_eq!(
+        steps,
+        [
+            "begin", "install", "check", "backup", "backup", "backup", "reopen", "reopen", "reopen"
+        ]
+    );
+    let (t, f) = (true, false);
+    assert_eq!(writes, [t, t, t, f, f, f, f, f, f]);
+    assert_eq!(reads, [t, t, t, t, t, t, t, f, f]);
+    let Ok(Reply::ToolUpgrades { upgrades }) = done.into_result() else {
+        panic!("it says what it did");
+    };
+    assert_eq!(upgrades[0].outcome, "upgraded");
+    assert_eq!(api.upgrading(), None);
+    assert!(ask(&mut api, &slayer, write()).is_ok());
 }
 
 #[test]

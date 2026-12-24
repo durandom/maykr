@@ -59,6 +59,10 @@ struct Inner {
     /// What lies where the version in use should be, when it is not it.
     drifted: Option<String>,
     unavailable: bool,
+    /// How many pieces an install is done in before the last one.
+    pieces: u32,
+    /// How many of them were done of the one in hand.
+    done: u32,
 }
 
 impl Inner {
@@ -134,6 +138,11 @@ impl FakeTool {
         self.inner.borrow_mut().drifted = Some(found.to_owned());
     }
 
+    /// An install is done in one piece and so many before it.
+    pub fn in_pieces(&self, before: u32) {
+        self.inner.borrow_mut().pieces = before;
+    }
+
     /// Cuts the tool off: nothing can be asked and nothing is done.
     pub fn make_unavailable(&self) {
         self.inner.borrow_mut().unavailable = true;
@@ -174,6 +183,22 @@ impl Tool for FakeTool {
             .offered
             .clone()
             .map_or(Wanted::Newest, Wanted::Version))
+    }
+
+    fn install_piece(&mut self, wanted: &Wanted) -> Result<Option<Installed>, ToolError> {
+        {
+            let mut inner = self.inner.borrow_mut();
+            if inner.unavailable {
+                inner.done = 0;
+            }
+            inner.ask()?;
+            if inner.done < inner.pieces {
+                inner.done += 1;
+                return Ok(None);
+            }
+            inner.done = 0;
+        }
+        self.install(wanted).map(Some)
     }
 
     fn install(&mut self, wanted: &Wanted) -> Result<Installed, ToolError> {
@@ -323,11 +348,20 @@ struct BackupInner {
     verified: Vec<String>,
     cannot_copy: bool,
     cannot_restore: bool,
+    /// How many pieces a copy is made in before the last one.
+    pieces: u32,
+    /// How many of them were done of the one in hand.
+    done: u32,
 }
 
 impl FakeBackup {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// A copy is made in one piece and so many before it.
+    pub fn in_pieces(&self, before: u32) {
+        self.inner.borrow_mut().pieces = before;
     }
 
     /// The same backup, writing its steps to a shared log.
@@ -358,6 +392,18 @@ impl FakeBackup {
 }
 
 impl Backup for FakeBackup {
+    fn take_piece(&mut self) -> Result<Option<String>, BackupError> {
+        {
+            let mut inner = self.inner.borrow_mut();
+            if inner.done < inner.pieces {
+                inner.done += 1;
+                return Ok(None);
+            }
+            inner.done = 0;
+        }
+        self.take().map(Some)
+    }
+
     fn take(&mut self) -> Result<String, BackupError> {
         let mut inner = self.inner.borrow_mut();
         if inner.cannot_copy {

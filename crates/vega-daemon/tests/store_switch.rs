@@ -341,6 +341,32 @@ fn every_store_goes_over_to_the_new_version_and_the_daemon_goes_on_with_it() {
 }
 
 #[test]
+fn a_change_is_done_one_store_at_a_time_and_says_when_nothing_may_be_read() {
+    let b = Bench::new();
+    let mut switch = b.switch();
+    let new = version(NEW);
+    // Both stores tried out, one per piece; then all are moved; then each
+    // is opened in its place.
+    let mut seen = Vec::new();
+    loop {
+        let last = switch.prepare_piece(Some(&new)).unwrap();
+        seen.push(switch.in_between());
+        if last {
+            break;
+        }
+    }
+    assert_eq!(seen, [false, false, true, true, true]);
+    b.tool
+        .clone()
+        .install(&Wanted::Version(new.clone()))
+        .unwrap();
+    b.tool.clone().activate(&new).unwrap();
+    switch.settle();
+    assert!(!switch.in_between());
+    b.fits(Some(NEW), "piece by piece");
+}
+
+#[test]
 fn when_one_store_does_not_go_over_none_does_and_the_old_version_stays_in_use() {
     for spoil in [Spoil::Work("vega"), Spoil::Place("vega")] {
         let b = Bench::new();

@@ -47,6 +47,10 @@ struct Work {
     held: Rc<RefCell<BTreeMap<ProjectKey, String>>>,
     broken: Rc<RefCell<BTreeSet<ProjectKey>>>,
     copied: Rc<Cell<u32>>,
+    /// A copy is made in two pieces more: written, looked at, looked at.
+    in_pieces: Rc<Cell<bool>>,
+    /// What the copy in hand holds, and how many looks it still needs.
+    looks: Option<(PathBuf, u32)>,
     /// A half written copy is a side effect the daemon may die after.
     crash: Crash,
 }
@@ -94,6 +98,24 @@ impl Copies for Work {
         }
         fs::write(to.join("work"), &self.held.borrow()[project]).unwrap();
         Ok(())
+    }
+
+    fn copy_piece(&mut self, project: &ProjectKey, to: &Path) -> Result<bool, String> {
+        match self.looks.take() {
+            Some((at, left)) if at == to => {
+                if self.broken.borrow().contains(project) {
+                    return Err("the copy does not restore".to_owned());
+                }
+                self.looks = (left > 1).then(|| (at, left - 1));
+                self.crash.effect();
+                Ok(left == 1)
+            }
+            _ => {
+                self.copy(project, to)?;
+                self.looks = self.in_pieces.get().then(|| (to.to_owned(), 2));
+                Ok(self.looks.is_none())
+            }
+        }
     }
 }
 
@@ -417,6 +439,113 @@ fn a_target_that_hangs_holds_up_nobody_and_is_reported_after_a_while_once() {
     panic!("the copies never arrived: {:?}", backups.record());
 }
 
+// In pieces.
+
+#[test]
+fn a_copy_is_made_one_piece_per_turn_and_has_a_name_only_after_the_last() {
+    let b = Bench::new(&["orrery", "vega"]);
+    b.work.in_pieces.set(true);
+    let mut backups = b.at_home();
+    let at = |ms| after(Duration::from_millis(ms));
+    let keys = b.work.keys();
+    let first = backups.turn(at(0), &keys).unwrap();
+    assert!(first.contains("orrery: a backup is being made"), "{first}");
+    // The work goes on meanwhile, and the other Project waits its turn.
+    b.work.write("orrery", "newer");
+    assert!(b.names("orrery").iter().all(|name| name.starts_with('.')));
+    let second = backups.turn(at(1), &keys).unwrap();
+    assert!(second.contains("orrery"), "{second}");
+    assert_eq!(b.work.copied.get(), 1);
+    let third = backups.turn(at(2), &keys).unwrap();
+    assert!(third.contains("was made and restored once"), "{third}");
+    let made = b.names("orrery");
+    assert_eq!(made, ["20261223T042640000Z"], "named by when it began");
+    let held = fs::read_to_string(b.dir().join("orrery").join(&made[0]).join("work"));
+    assert_eq!(
+        held.unwrap(),
+        "begun",
+        "the work as it was at the first piece"
+    );
+    // Then the other one, in as many pieces, and nothing more.
+    assert_eq!(b.settle(&mut backups, at(3)), 3);
+    assert_eq!(b.work.copied.get(), 2);
+}
+
+#[test]
+fn a_copy_that_fails_in_a_later_piece_is_no_backup_and_leaves_nothing() {
+    let b = Bench::new(&["vega"]);
+    b.work.in_pieces.set(true);
+    let mut backups = b.at_home();
+    backups.turn(after(Duration::ZERO), &b.work.keys());
+    b.work.spoil("vega");
+    b.settle(&mut backups, after(Duration::ZERO));
+    assert_eq!(b.names("vega"), Vec::<String>::new());
+    assert_eq!(backups.untold().len(), 1);
+    b.work.mend();
+    b.settle(&mut backups, after(EVERY));
+    assert_eq!(b.names("vega").len(), 1);
+}
+
+#[test]
+fn before_an_upgrade_the_copies_are_made_in_pieces_too_and_a_half_made_one_is_not_used() {
+    let b = Bench::new(&["orrery", "vega"]);
+    b.work.in_pieces.set(true);
+    let backups = Rc::new(RefCell::new(b.backups()));
+    // One on the rhythm is half made when the upgrade comes.
+    let keys = b.work.keys();
+    backups.borrow_mut().turn(after(Duration::ZERO), &keys);
+    b.work.write("orrery", "newer");
+    let mut before = BeforeAnUpgrade::new(Rc::clone(&backups));
+    let mut pieces = 1;
+    let name = loop {
+        backups
+            .borrow_mut()
+            .at(after(Duration::from_millis(pieces)));
+        match before.take_piece().unwrap() {
+            Some(name) => break name,
+            None => pieces += 1,
+        }
+        assert!(pieces < 50, "it never ends");
+    };
+    // Three for each copy and one for each that arrives.
+    assert_eq!(pieces, 8);
+    assert_eq!(before.verify(&name), Ok(()));
+    let there = b.at_target("orrery");
+    assert_eq!(there.len(), 1, "{there:?}");
+    assert_eq!(b.fetched("orrery", &there[0]), "newer");
+    assert_eq!(b.names("orrery"), there, "nothing half made is left");
+}
+
+/// A target that never says it is done.
+struct Silent;
+
+impl Carry for Silent {
+    fn target(&self) -> String {
+        "nowhere".to_owned()
+    }
+    fn start(&mut self, _: Job) {}
+    fn done(&mut self, _: Duration) -> Option<Done> {
+        None
+    }
+}
+
+#[test]
+fn an_upgrade_looks_after_the_copy_on_its_way_piece_by_piece_and_not_for_ever() {
+    let b = Bench::new(&["vega"]);
+    let mut backups = b.at_home().shipping(Box::new(Silent));
+    backups.at(after(Duration::ZERO));
+    let mut pieces = 0;
+    let refused = loop {
+        match backups.make_all_piece() {
+            Ok(None) => pieces += 1,
+            Ok(Some(name)) => panic!("{name} never arrived"),
+            Err(reason) => break reason,
+        }
+    };
+    assert!(refused.contains("did not answer within"), "{refused}");
+    assert!(pieces > 100, "it waited for the target in {pieces} pieces");
+}
+
 // Before an upgrade.
 
 #[test]
@@ -482,8 +611,9 @@ impl Carry for Counted {
 /// `n`-th side effect and started again, and one round after that. Gives
 /// the bench, whether the kill came, and how many side effects the four
 /// rounds had.
-fn rounds(n: Option<u64>) -> (Bench, bool, u64) {
+fn rounds(n: Option<u64>, in_pieces: bool) -> (Bench, bool, u64) {
     let b = Bench::new(&["orrery", "vega"]);
+    b.work.in_pieces.set(in_pieces);
     let crash = b.work.crash.clone();
     let build = || {
         let counted = crash.clone();
@@ -521,10 +651,19 @@ fn rounds(n: Option<u64>) -> (Bench, bool, u64) {
 
 #[test]
 fn a_daemon_killed_after_any_step_takes_no_half_copy_for_a_backup_and_goes_on() {
-    let (_, killed, effects) = rounds(None);
+    killed_after_any_step(false);
+}
+
+#[test]
+fn a_daemon_killed_between_two_pieces_of_a_copy_begins_it_anew() {
+    killed_after_any_step(true);
+}
+
+fn killed_after_any_step(in_pieces: bool) {
+    let (_, killed, effects) = rounds(None, in_pieces);
     assert!(!killed && effects > 20, "{effects} side effects");
     for n in 1..=effects {
-        let (b, killed, _) = rounds(Some(n));
+        let (b, killed, _) = rounds(Some(n), in_pieces);
         assert!(killed, "the kill after step {n} never came");
         let record = Record::read(&b.dir()).unwrap();
         for name in ["orrery", "vega"] {

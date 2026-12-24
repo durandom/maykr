@@ -9,7 +9,8 @@ use vega_core::{
     ToolName, ToolVersion, Wanted,
 };
 use vega_engine::{
-    HeldWork, ManagedTool, MuxSessions, NoSuchTool, Running, Sessions, ToolState, Tools, Upgrade,
+    Closed, HeldWork, ManagedTool, MuxSessions, NoSuchTool, Running, Sessions, ToolState, Tools,
+    Upgrade,
 };
 use vega_testkit::{FakeBackup, FakeMux, FakeTool, StepLog};
 
@@ -200,6 +201,62 @@ fn an_upgrade_keeps_the_version_before_on_disk_to_go_back_to() {
     );
     assert_eq!(w.tool.in_use(), Some(version("1.1")));
     assert_eq!(w.tool.on_disk(), [version("1.1"), version("1.2")]);
+}
+
+#[test]
+fn an_install_in_pieces_is_one_install_and_nothing_is_closed_while_it_goes_on() {
+    let mut w = work_store().using("1.1");
+    w.tool.offer(&version("1.2"));
+    w.tool.in_pieces(2);
+    let mut upgrading = w.tools.begin(&name("work-store"), None).unwrap();
+    let mut pieces = Vec::new();
+
+    loop {
+        pieces.push(upgrading.next());
+        let over = w.tools.go_on(&mut upgrading, &Quiet);
+        if upgrading.next() == "install" {
+            assert_eq!(w.tools.closed(&upgrading), Closed::Nothing);
+            assert_eq!(w.steps(), Vec::<String>::new());
+        }
+        if over {
+            break;
+        }
+    }
+
+    assert_eq!(
+        pieces[..5],
+        ["begin", "install", "install", "install", "check"]
+    );
+    let installs = w.steps().iter().filter(|s| *s == "install 1.2").count();
+    assert_eq!(installs, 1);
+    assert_eq!(w.tool.in_use(), Some(version("1.2")));
+}
+
+#[test]
+fn an_install_that_breaks_off_between_two_pieces_changes_nothing_and_is_over() {
+    let mut w = world().using("1.1");
+    w.tool.offer(&version("1.2"));
+    w.tool.in_pieces(2);
+    let mut upgrading = w.tools.begin(&name("mux"), None).unwrap();
+    assert!(!w.tools.go_on(&mut upgrading, &Quiet));
+    assert!(!w.tools.go_on(&mut upgrading, &Quiet));
+    w.tool.make_unavailable();
+
+    assert!(w.tools.go_on(&mut upgrading, &Quiet), "it is over");
+
+    let outcome = upgrading.into_done().remove(0).outcome;
+    assert!(
+        matches!(
+            outcome,
+            Upgrade::Failed {
+                step: "install",
+                ..
+            }
+        ),
+        "{outcome:?}"
+    );
+    assert_eq!(w.tool.in_use(), Some(version("1.1")));
+    assert_eq!(w.steps(), Vec::<String>::new());
 }
 
 #[test]

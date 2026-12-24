@@ -31,6 +31,10 @@ const LINGER: Duration = Duration::from_secs(4);
 /// How long a Sentinel waits for the answer to its post.
 const ANSWER: Duration = Duration::from_secs(90);
 
+/// How long the coordinating role holds a landing back for a Sentinel to
+/// read its thanks. Less than a lease, and more than a busy host needs.
+const THANKED: Duration = Duration::from_secs(120);
+
 /// How long a session tries again while the daemon cannot be reached.
 const AWAY: Duration = Duration::from_secs(60);
 
@@ -249,9 +253,6 @@ impl Me {
             let seat = format!("sentinel@{}/{bead}", self.project);
             self.vega(&["assign", bead, &seat]);
         }
-        if rule == "landing" {
-            self.vega(&["land", bead]);
-        }
         // A Sentinel that asks by post is answered by post.
         for mail in brief["mail"].as_array().into_iter().flatten() {
             let from = mail["from"]["seat"].as_str().or(mail["from"].as_str());
@@ -274,6 +275,40 @@ impl Me {
             }
         }
         self.handle_mail();
+        // After the mail: a landing closes the bead, and its Sentinel is
+        // done then, whatever it was sent and has not read.
+        if rule == "landing" {
+            if !self.play_ten {
+                self.wait_for_the_thanked(bead);
+            }
+            self.vega(&["land", bead]);
+        }
+    }
+
+    /// Waits until the Sentinel of a bead, thanked for its work, was woken
+    /// by that and has reported a second time. No design puts the landing
+    /// behind the mail: who wants it read first waits, as here. It lands
+    /// after some time in any case, and the rehearsal then says what it
+    /// missed.
+    fn wait_for_the_thanked(&self, bead: &str) {
+        let asked = std::time::Instant::now();
+        let (mut since, mut ended) = (0, 0);
+        while ended < 2 && asked.elapsed() < THANKED {
+            let page = self.vega(&["changes", "--since", &format!("{since}")]);
+            let changes = page["changes"].as_array().cloned().unwrap_or_default();
+            for change in &changes {
+                since = change["seq"].as_u64().unwrap_or(since);
+                let what = change["what"].to_string();
+                let done = what.contains("session_ended") && what.contains("done");
+                ended += u32::from(change["bead"] == bead && done);
+            }
+            if changes.is_empty() {
+                std::thread::sleep(Duration::from_secs(1));
+            }
+        }
+        self.note(&format!(
+            "{bead}: {ended} sessions ended before its landing"
+        ));
     }
 
     fn handle_mail(&self) {

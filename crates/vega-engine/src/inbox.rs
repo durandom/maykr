@@ -5,12 +5,13 @@
 use vega_core::steering::ANSWER;
 use vega_core::{
     Actor, BeadError, BeadFilter, BeadId, BeadKind, BeadState, BeadStore, BeadUpdate, Forge, Gate,
-    InboxKind, Ledger, LedgerError, LedgerState, Mux, NewBead, Reaction, SeatAddress, SessionId,
-    Timestamp,
+    InboxKind, Ledger, LedgerError, LedgerState, Mux, NewBead, Reaction, ReactionIntent,
+    SeatAddress, SessionId, Timestamp,
 };
 
 use crate::hold::Stop;
 use crate::landing::Next;
+use crate::pace::Stage;
 use crate::{Engine, EngineError};
 
 pub use vega_core::protocol::{INBOX, INBOX_ENTRY, REPLY_TO};
@@ -287,8 +288,14 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
         state: &mut LedgerState,
         now: Timestamp,
     ) -> Result<(), LedgerError> {
-        let mut at = 0;
+        let name = |held: &ReactionIntent| format!("{} {:?}", held.change.0, held.reaction);
+        let all: Vec<String> = state.reactions.iter().map(name).collect();
+        let count = all.len();
+        let mut at = count - self.left(Stage::Reactions, all, Clone::clone).len();
         while let Some(intent) = state.reactions.get(at).cloned() {
+            if self.enough(Stage::Reactions, || name(&intent)) {
+                break;
+            }
             let stop = match &intent.reaction {
                 Reaction::NotifySlayer { bead, kind } => {
                     match self.put_note(bead, *kind, &intent.reason, now) {

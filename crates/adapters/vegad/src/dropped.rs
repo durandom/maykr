@@ -238,7 +238,9 @@ impl<M: Mux> Dropped<M> {
         }
         // Everything was looked at: now it goes, the daemon's own last.
         let state = self.home.project_state(project);
-        for name in ["sessions", "no-seats", "repo"] {
+        // A clone gets its name when it is whole: the half of one that a kill
+        // left lies beside it.
+        for name in ["sessions", "no-seats", "repo.part", "repo"] {
             all.push(Goes {
                 git: self.own_git(),
                 dir: state.join(name),

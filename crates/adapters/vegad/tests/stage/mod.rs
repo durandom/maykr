@@ -472,6 +472,9 @@ impl Stage {
         let wire = stage.path("m-triton");
         let script = format!(
             "#!/bin/sh\nprintf '%s\\n' \"$@\" >>'{0}/ssh-args.log'\nfor command in \"$@\"; do :; done\n\
+             if [ -e '{0}/leave-after' ] && [ \"$(grep -c '^agent$' '{0}/ssh-args.log')\" -gt \"$(cat '{0}/leave-after')\" ]; then\n\
+             mv '{0}/leave-after' '{0}/away'\nfi\n\
+             if [ -e '{0}/away' ]; then echo hung >>'{0}/hung.log'; exec sleep 900; fi\n\
              tee -a '{0}/ssh-stdin.log' | env -i HOME='{1}/home' /bin/sh -c \"$command\"\n",
             wire.display(),
             far.display()
@@ -1007,6 +1010,37 @@ impl Stage {
         println!("rehearsal: {calls} commands went to the second arena");
     }
 
+    /// The second Arena stops answering after so many commands more: from
+    /// then on every command there hangs, and nothing of it is done.
+    pub fn triton_leaves_after(&self, more: usize) {
+        let there = self.path("m-triton");
+        let args = fs::read_to_string(there.join("ssh-args.log")).unwrap_or_default();
+        let sent = args.lines().filter(|line| *line == "agent").count();
+        fs::write(there.join("leave-after"), (sent + more).to_string()).unwrap();
+    }
+
+    /// How many commands hung there.
+    pub fn hung(&self) -> usize {
+        let hung = fs::read_to_string(self.path("m-triton/hung.log")).unwrap_or_default();
+        hung.lines().count()
+    }
+
+    pub fn triton_is_away(&self) -> bool {
+        self.path("m-triton/away").exists()
+    }
+
+    pub fn triton_returns(&self) {
+        fs::remove_file(self.path("m-triton/away")).unwrap();
+    }
+
+    /// The files below the second Arena's work directory whose name says
+    /// that they hold a token.
+    pub fn tokens_on_triton(&self) -> Vec<String> {
+        let files = below(&self.arena_work("triton")).into_iter();
+        let names = files.filter_map(|path| Some(path.file_name()?.to_str()?.to_owned()));
+        names.filter(|name| name.starts_with("token")).collect()
+    }
+
     /// Prints what the Slayer asked for: is the store the bottleneck.
     pub fn report(&self, title: &str) {
         let calls = fs::read_to_string(self.path("store-calls.log")).unwrap_or_default();
@@ -1040,16 +1074,23 @@ impl Stage {
             let rest = line.split(&format!("{name}=")).nth(1)?;
             rest.split(' ').next()?.parse().ok()
         };
-        let answered: Vec<(u64, u64, &str)> = log
+        let answered: Vec<(u64, u64, &str, &str)> = log
             .lines()
             .filter(|line| line.contains(" call verb="))
             .filter_map(|line| {
                 let verb = line.split("verb=").nth(1)?.split(' ').next()?;
-                Some((field(line, "waited_ms")?, field(line, "took_ms")?, verb))
+                let behind = line.split("behind=\"").nth(1);
+                let behind = behind.and_then(|rest| rest.split('"').next());
+                Some((
+                    field(line, "waited_ms")?,
+                    field(line, "took_ms")?,
+                    verb,
+                    behind.unwrap_or("nothing"),
+                ))
             })
             .collect();
-        let waited = answered.iter().max_by_key(|(waited, _, _)| *waited);
-        let slowest = answered.iter().max_by_key(|(_, took, _)| *took);
+        let waited = answered.iter().max_by_key(|(waited, ..)| *waited);
+        let slowest = answered.iter().max_by_key(|(_, took, ..)| *took);
         let beat = log
             .lines()
             .filter(|line| line.contains(" beat "))
@@ -1073,10 +1114,23 @@ impl Stage {
         );
         println!("   store-tool processes at once      {peak} at most");
         println!("   API calls answered                {}", answered.len());
-        if let Some((ms, _, verb)) = waited {
-            println!("   longest an API call waited        {ms} ms ({verb})");
+        if let Some((ms, _, verb, behind)) = waited {
+            println!("   longest an API call waited        {ms} ms ({verb}, behind: {behind})");
         }
-        if let Some((_, ms, verb)) = slowest {
+        // The longest wait behind each kind of job.
+        let mut kinds: std::collections::BTreeMap<&str, u64> = std::collections::BTreeMap::new();
+        for (ms, _, _, behind) in &answered {
+            let longest = kinds.entry(behind).or_default();
+            *longest = (*longest).max(*ms);
+        }
+        for (behind, ms) in kinds.iter().filter(|(_, ms)| **ms >= 500) {
+            println!("     behind {behind:<27} {ms} ms");
+        }
+        let kept = log.lines().filter(|line| line.contains(" backup "));
+        if let Some(ms) = kept.filter_map(|line| field(line, "took_ms")).max() {
+            println!("   longest piece of a backup         {ms} ms");
+        }
+        if let Some((_, ms, verb, _)) = slowest {
             println!("   longest an API call took          {ms} ms ({verb})");
         }
         if let Some(ms) = beat {

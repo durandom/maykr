@@ -14,6 +14,7 @@ use vega_core::{
     SessionId, Timestamp, Verdict,
 };
 
+use crate::pace::Stage;
 use crate::{Engine, EngineError};
 
 /// Why the gate runs again for a head that had its verdict.
@@ -415,6 +416,9 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
     ) -> Result<(), LedgerError> {
         let mut at = 0;
         while let Some(bead) = state.closing.get(at).cloned() {
+            if self.enough(Stage::Reactions, String::new) {
+                break;
+            }
             if state.facts.iter().any(|fact| fact.bead == bead) {
                 at += 1;
                 continue;

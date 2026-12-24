@@ -6,8 +6,8 @@
 //! <state>/backups/record.json           what was made and shipped, and when
 //! ```
 //!
-//! - A copy is made of one Project at a time, a job of its own between the
-//!   beats. It is written beside its place, restored once and compared by
+//! - A copy is made of one Project at a time, in pieces that are jobs of
+//!   their own between the beats. It is written beside its place, restored once and compared by
 //!   whoever makes it (`Copies`), and only then moved to its name: what
 //!   has a name here is a backup.
 //! - A copy is named by the time it was made (`20261224T101500123Z`), so a
@@ -26,7 +26,7 @@
 //! shipped from here.
 
 use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
 use std::fs;
 use std::io::ErrorKind;
@@ -55,6 +55,10 @@ pub const ON_ITS_WAY: Duration = Duration::from_secs(600);
 /// How long an upgrade waits for one copy to reach the target.
 pub const BEFORE_AN_UPGRADE: Duration = Duration::from_secs(120);
 
+/// How long one piece of an upgrade waits for a copy to arrive before the
+/// requests get their turn.
+const LOOK: Duration = Duration::from_millis(100);
+
 /// How often a copy of each Project is made, and how many are kept.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Plan {
@@ -82,6 +86,15 @@ pub trait Copies {
     /// restores the copy into a throwaway place and compares it with the
     /// work. Only a copy that restores to the same work is well made.
     fn copy(&mut self, project: &ProjectKey, to: &Path) -> Result<(), String>;
+
+    /// The same in pieces, for a daemon others wait for: does one and says
+    /// whether it was the last. The copy holds the work as it was at the
+    /// first piece, whatever is written to it afterwards. After an error,
+    /// or for another place, the next call begins anew. Where nothing says
+    /// otherwise there is one piece.
+    fn copy_piece(&mut self, project: &ProjectKey, to: &Path) -> Result<bool, String> {
+        self.copy(project, to).map(|()| true)
+    }
 }
 
 // The record.
@@ -318,6 +331,22 @@ struct OnItsWay {
     late: bool,
 }
 
+/// A copy that is being made, in pieces.
+#[derive(Debug)]
+struct Making {
+    project: ProjectKey,
+    name: String,
+}
+
+/// The copies before an upgrade, as far as they are.
+#[derive(Debug)]
+struct BeforeIt {
+    left: VecDeque<ProjectKey>,
+    names: Vec<String>,
+    /// How long the copy on its way was waited for.
+    waited: Duration,
+}
+
 /// What the Slayer has to be told.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Notice {
@@ -347,6 +376,8 @@ pub struct Backups {
     to_disk: bool,
     record: Record,
     on_its_way: Option<OnItsWay>,
+    making: Option<Making>,
+    before_it: Option<BeforeIt>,
     /// The copy of each Project that last failed to arrive, and when. A
     /// daemon that is started again tries at once.
     not_arrived: BTreeMap<ProjectKey, Copy>,
@@ -408,6 +439,8 @@ impl Backups {
             to_disk: true,
             record,
             on_its_way: None,
+            making: None,
+            before_it: None,
             not_arrived: BTreeMap::new(),
             now: Timestamp::from_unix_millis(0),
         }
@@ -475,7 +508,7 @@ impl Backups {
     }
 
     /// One job at most: looks after the copy that is on its way, or sends
-    /// one, or makes the copy that is due longest. Gives a line for the
+    /// one, or does one piece of the copy that is due longest. Gives a line for the
     /// log, or `None` when there was nothing to do.
     pub fn turn(&mut self, now: Timestamp, projects: &[ProjectKey]) -> Option<String> {
         self.now = now;
@@ -491,6 +524,10 @@ impl Backups {
             let project = project.clone();
             return Some(self.send(&project));
         }
+        if let Some(making) = &self.making {
+            let project = making.project.clone();
+            return Some(self.line_of(&project));
+        }
         let due = projects
             .iter()
             .filter_map(|project| {
@@ -504,16 +541,35 @@ impl Backups {
             })
             .min()?;
         let project = due.1.clone();
-        Some(match self.make(&project) {
-            Ok(name) => format!("project {project}: the backup {name} was made and restored once"),
-            Err(reason) => format!("project {project}: no backup: {reason}"),
-        })
+        Some(self.line_of(&project))
     }
 
-    /// Makes one copy of a Project's work and lets go of the oldest ones.
-    fn make(&mut self, project: &ProjectKey) -> Result<String, String> {
+    /// Does one piece of a copy and says so.
+    fn line_of(&mut self, project: &ProjectKey) -> String {
+        match self.make_piece(project) {
+            None => format!("project {project}: a backup is being made"),
+            Some(Ok(name)) => {
+                format!("project {project}: the backup {name} was made and restored once")
+            }
+            Some(Err(reason)) => format!("project {project}: no backup: {reason}"),
+        }
+    }
+
+    /// Does one piece of a copy of a Project's work; with the last one the
+    /// oldest copies go. `None`: there is more to do.
+    fn make_piece(&mut self, project: &ProjectKey) -> Option<Result<String, String>> {
+        let made = self.copy_piece(project).transpose()?;
+        self.making = None;
+        Some(self.made(project, made))
+    }
+
+    /// Records what came of a copy.
+    fn made(
+        &mut self,
+        project: &ProjectKey,
+        made: Result<String, String>,
+    ) -> Result<String, String> {
         let now = self.now;
-        let made = self.make_copy(project);
         let kept = self.record.projects.entry(project.clone()).or_default();
         kept.tried = Some(now);
         match made {
@@ -548,16 +604,54 @@ impl Backups {
         }
     }
 
-    fn make_copy(&mut self, project: &ProjectKey) -> Result<String, String> {
+    /// Begins a copy, or goes on with the one in hand. Gives its name when
+    /// it has its place.
+    fn copy_piece(&mut self, project: &ProjectKey) -> Result<Option<String>, String> {
         let home = self.home(project);
         let failed =
             |error: std::io::Error| format!("{} cannot be written: {error}", home.display());
-        make_dir(&home).map_err(failed)?;
-        // What a daemon that died left half made.
-        for entry in fs::read_dir(&home).map_err(failed)?.flatten() {
+        let name = match self.making.take() {
+            Some(making) if making.project == *project => making.name,
+            _ => self.begin_copy(&home).map_err(failed)?,
+        };
+        let part = home.join(format!(".{name}.part"));
+        let made = self.copies.copy_piece(project, &part).and_then(|done| {
+            if !done {
+                return Ok(false);
+            }
+            (self.step)();
+            if self.to_disk {
+                sync_tree(&part).map_err(failed)?;
+            }
+            fs::rename(&part, home.join(&name)).map_err(failed)?;
+            Ok(true)
+        });
+        match made {
+            Ok(true) => {
+                (self.step)();
+                Ok(Some(name))
+            }
+            Ok(false) => {
+                let project = project.clone();
+                self.making = Some(Making { project, name });
+                Ok(None)
+            }
+            Err(reason) => {
+                let _ = clear(&part);
+                Err(reason)
+            }
+        }
+    }
+
+    /// The place of a new copy, and its name.
+    fn begin_copy(&self, home: &Path) -> std::io::Result<String> {
+        make_dir(home)?;
+        // What a daemon that died left half made, or an upgrade that did
+        // not wait for the copy in hand.
+        for entry in fs::read_dir(home)?.flatten() {
             let name = entry.file_name().to_string_lossy().into_owned();
             if name.starts_with('.') && (name.ends_with(".part") || name.ends_with(".gone")) {
-                clear(&entry.path()).map_err(failed)?;
+                clear(&entry.path())?;
             }
         }
         // Two copies in one thousandth of a second, or a clock that was
@@ -566,21 +660,7 @@ impl Backups {
         while home.join(name_at(Timestamp::from_unix_millis(at))).exists() {
             at += 1;
         }
-        let name = name_at(Timestamp::from_unix_millis(at));
-        let part = home.join(format!(".{name}.part"));
-        let made = self.copies.copy(project, &part).and_then(|()| {
-            (self.step)();
-            if self.to_disk {
-                sync_tree(&part).map_err(failed)?;
-            }
-            fs::rename(&part, home.join(&name)).map_err(failed)
-        });
-        if made.is_err() {
-            let _ = clear(&part);
-        }
-        made?;
-        (self.step)();
-        Ok(name)
+        Ok(name_at(Timestamp::from_unix_millis(at)))
     }
 
     /// Removes the oldest copies of a Project beyond the number kept. The
@@ -742,39 +822,79 @@ impl Backups {
     /// Project that cannot be copied, or a target that does not take a
     /// copy, is no backup.
     pub fn make_all(&mut self) -> Result<String, String> {
-        let projects = self.copies.projects()?;
-        if self.on_its_way.is_some() {
-            match self.arrived(BEFORE_AN_UPGRADE) {
-                Some(done) => {
-                    self.settle(done);
-                }
-                None => return Err("the target still has an earlier copy in hand".to_owned()),
+        self.before_it = None;
+        loop {
+            if let Some(name) = self.make_all_piece()? {
+                return Ok(name);
             }
         }
-        let mut names = Vec::new();
-        for project in &projects {
-            let name = self
-                .make(project)
-                .map_err(|reason| format!("project {project}: {reason}"))?;
-            if self.carrier.is_some() {
-                self.send(project);
-                let Some(done) = self.arrived(BEFORE_AN_UPGRADE) else {
-                    let reason =
-                        format!("it did not answer within {} s", BEFORE_AN_UPGRADE.as_secs());
-                    return Err(self.held_up(project, &reason));
-                };
-                let failed = done.shipped.is_err();
-                let line = self.settle(done);
-                if failed {
-                    return Err(line);
+    }
+
+    /// The same in pieces: does one, and gives the backup with the last.
+    /// After an error the next call begins anew.
+    pub fn make_all_piece(&mut self) -> Result<Option<String>, String> {
+        let mut at = match self.before_it.take() {
+            Some(at) => at,
+            None => {
+                // A copy on the rhythm that is half made holds older work.
+                self.making = None;
+                BeforeIt {
+                    left: self.copies.projects()?.into(),
+                    names: Vec::new(),
+                    waited: Duration::ZERO,
                 }
             }
-            names.push(format!("{project}/{name}"));
+        };
+        let more = self.towards_all(&mut at)?;
+        if more {
+            self.before_it = Some(at);
+            return Ok(None);
         }
         let shipped = self
             .target()
             .map_or_else(String::new, |target| format!(", shipped to {target}"));
-        Ok(format!("{}{shipped}", names.join(" ")))
+        Ok(Some(format!("{}{shipped}", at.names.join(" "))))
+    }
+
+    /// One piece of `make_all`. Gives whether there is more to do.
+    fn towards_all(&mut self, at: &mut BeforeIt) -> Result<bool, String> {
+        if let Some(sent) = &self.on_its_way {
+            let project = sent.project.clone();
+            // One of an earlier round, or one of these.
+            let ours = at.names.last() == Some(&format!("{project}/{}", sent.name));
+            let Some(done) = self.arrived(LOOK) else {
+                at.waited += LOOK;
+                if at.waited < BEFORE_AN_UPGRADE {
+                    return Ok(true);
+                }
+                if !ours {
+                    return Err("the target still has an earlier copy in hand".to_owned());
+                }
+                let reason = format!("it did not answer within {} s", BEFORE_AN_UPGRADE.as_secs());
+                return Err(self.held_up(&project, &reason));
+            };
+            at.waited = Duration::ZERO;
+            let failed = done.shipped.is_err();
+            let line = self.settle(done);
+            if failed && ours {
+                return Err(line);
+            }
+            return Ok(!at.left.is_empty());
+        }
+        let Some(project) = at.left.front().cloned() else {
+            return Ok(false);
+        };
+        let Some(made) = self.make_piece(&project) else {
+            return Ok(true);
+        };
+        let name = made.map_err(|reason| format!("project {project}: {reason}"))?;
+        at.left.pop_front();
+        at.names.push(format!("{project}/{name}"));
+        if self.carrier.is_some() {
+            self.send(&project);
+            return Ok(true);
+        }
+        Ok(!at.left.is_empty())
     }
 
     // What the Slayer hears.
@@ -858,6 +978,13 @@ impl Backup for BeforeAnUpgrade {
         let name = made.map_err(|reason| BackupError::Failed { reason })?;
         self.last = Some(name.clone());
         Ok(name)
+    }
+
+    fn take_piece(&mut self) -> Result<Option<String>, BackupError> {
+        self.last = None;
+        let made = self.backups.borrow_mut().make_all_piece();
+        self.last = made.map_err(|reason| BackupError::Failed { reason })?;
+        Ok(self.last.clone())
     }
 
     /// Every copy was restored and compared when it was made, and nothing

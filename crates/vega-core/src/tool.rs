@@ -177,6 +177,15 @@ pub trait Tool {
     /// Nothing is taken into use. Safe to repeat.
     fn install(&mut self, wanted: &Wanted) -> Result<Installed, ToolError>;
 
+    /// The same in pieces, for a daemon others wait for: does one piece of
+    /// it and gives what `install` gives with the last one, `None` while
+    /// there is more to do. After an error, or for another version, the
+    /// next call begins anew. Where nothing says otherwise there is one
+    /// piece.
+    fn install_piece(&mut self, wanted: &Wanted) -> Result<Option<Installed>, ToolError> {
+        self.install(wanted).map(Some)
+    }
+
     /// Runs the tool's acceptance check on a version that is on disk. It
     /// works in a throwaway place and takes nothing into use.
     fn check(&self, version: &ToolVersion) -> Result<CheckReport, ToolError>;
@@ -213,6 +222,15 @@ pub enum BackupError {
 pub trait Backup {
     /// Copies the work as it is now and gives the name of the copy.
     fn take(&mut self) -> Result<String, BackupError>;
+
+    /// The same in pieces, for a daemon others wait for: does one piece of
+    /// it and gives the name of the copy with the last one, `None` while
+    /// there is more to do. After an error the next call begins anew. The
+    /// caller sees to it that the work is not written to from the first
+    /// piece on. Where nothing says otherwise there is one piece.
+    fn take_piece(&mut self) -> Result<Option<String>, BackupError> {
+        self.take().map(Some)
+    }
 
     /// Restores the copy into a throwaway place and compares it with the
     /// work. Only a copy that restores to the same work is a backup.

@@ -30,6 +30,17 @@
 //! The commands need what every host has: `sh`, `uname`, `tar`, `awk`,
 //! `mv`, `curl`, `base64`, and `sha256sum` or `shasum`.
 //!
+//! # In pieces
+//!
+//! Whoever asks the daemon something waits for the command in hand, so no
+//! command here may take longer than any other (`vega_api::ONE_CALL`), and
+//! no job longer than `vega_api::JOB`. An install does not fit into that. It
+//! is done in pieces (`Tool::install_piece`), each a job of its own: an
+//! archive is sent in parts, a download goes on where it was, and of a
+//! maker's installer every command is a piece. That installer itself is one
+//! command and cannot be cut: one that takes longer has failed, and the
+//! version before stays in use.
+//!
 //! # A path that stays
 //!
 //! Where sessions run a tool by a path the configuration names, that path
@@ -374,7 +385,10 @@ impl Site {
     /// Runs a command that must end well, and gives what it wrote. `what`
     /// says in plain words what the step is, for the error.
     pub fn must(&self, what: &str, call: &Call) -> Result<String, ToolError> {
-        let ran = self.run(call)?;
+        Self::ended_well(what, self.run(call)?)
+    }
+
+    fn ended_well(what: &str, ran: Ran) -> Result<String, ToolError> {
         if ran.ok() {
             return Ok(ran.stdout);
         }

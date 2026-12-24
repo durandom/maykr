@@ -17,6 +17,7 @@ use vega_core::{
 use crate::brief::hold;
 use crate::deliver::{Due, How, NotTyped, decide, due, waited_out, works};
 use crate::hold::HOLD_REASON;
+use crate::pace::{Pacing, Stage};
 use crate::step::{NoSeat, Pending, Step, Undeliverable, Withdrawn};
 use crate::{Config, ConfigError, RoleConfig};
 
@@ -30,6 +31,7 @@ pub struct Engine<S, M, L, G, F> {
     pub(crate) forge: F,
     pub(crate) rules: RuleSet,
     pub(crate) config: Config,
+    pub(crate) pacing: Pacing,
 }
 
 /// Why an entry point did nothing at all. The ledger is as it was.
@@ -137,6 +139,7 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
             forge,
             rules,
             config,
+            pacing: Pacing::default(),
         })
     }
 
@@ -165,7 +168,12 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
     /// the summons the other reactions are carried out: a notice goes into
     /// the Inbox, a session on a held bead is told to checkpoint and stop.
     /// What is left over, the tick takes up.
+    ///
+    /// When its time is over (`paced`), the changes that are left stay
+    /// behind the cursor for the next pump, and what is not started yet for
+    /// the tick.
     pub fn pump(&mut self, now: Timestamp) -> Result<Pumped, EngineError> {
+        self.pace_changes();
         let mut state = self.ledger.load()?;
         let changes = self.store.changes_since(state.cursor)?;
         let mut pumped = Pumped {
@@ -181,6 +189,9 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
 
         let mut new = Vec::new();
         for change in &changes {
+            if self.enough(Stage::Endings, String::new) {
+                break;
+            }
             let mut bead = self.store.show(&change.bead)?;
             // The Slayer or the coordinating role hands an owned bead to
             // another seat: the ownership ends here, before the rules are
@@ -220,6 +231,7 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
             // The seat of a bead that closed has nothing left to be woken
             // for: its summons are finished, started or not.
             if change.what == ChangeKind::Closed && bead.state == BeadState::Closed {
+                self.tell_of_unread(&mut state, change, now)?;
                 let of_bead = |id: &SummonId| id.seat().bead.as_ref() == Some(&bead.id);
                 state.intents.retain(|id, _| !of_bead(id));
                 // And what waited for it may wait no longer.
@@ -247,6 +259,9 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
             // Settled before, or finished by a later change of this pump.
             if state.intents.get(&id).is_none_or(Intent::is_settled) {
                 continue;
+            }
+            if self.enough(Stage::Summons, String::new) {
+                break;
             }
             match self.fire(&mut state, &id, now) {
                 Ok(step) => pumped.summons.push((id, step)),
@@ -605,6 +620,15 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
         Ok(match self.mux.start(&arena, id, &spec) {
             Ok(Started::New) => Step::Started,
             Ok(Started::AlreadyExists) => Step::Running,
+            // Nothing was done there, for certain: that was no start. An
+            // Arena that is away uses none up, however long it is away.
+            Err(error @ MuxError::Unreachable { .. }) => {
+                self.mark(state, id, |held| {
+                    held.starts = starts;
+                    held.fired_at = intent.fired_at;
+                })?;
+                unknown(error)
+            }
             Err(error) => unknown(error),
         })
     }

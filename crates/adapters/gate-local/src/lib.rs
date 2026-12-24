@@ -21,10 +21,10 @@ use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::thread;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use thiserror::Error;
+use vega_bounded::{end_group, signal};
 use vega_core::{Gate, GateError, GateRun, GateStarted, GateStatus};
 use vega_forge_git::{Candidate, Identity, Repo};
 
@@ -106,38 +106,9 @@ fn now_seconds() -> u64 {
     since.map_or(0, |since| since.as_secs())
 }
 
-/// Sends a signal to a process group. Says whether a process was there to
-/// take it.
-fn signal(group: &str, signal: &str) -> bool {
-    if group.is_empty() || !group.chars().all(|c| c.is_ascii_digit()) {
-        return false;
-    }
-    let asked = Command::new(SHELL)
-        .args(["-c", "kill -s \"$2\" -- \"-$1\" 2>/dev/null", "sh"])
-        .args([group, signal])
-        .stdin(Stdio::null())
-        .status();
-    asked.is_ok_and(|status| status.success())
-}
-
-/// Whether a process of a process group is there.
-fn alive(group: &str) -> bool {
-    signal(group, "0")
-}
-
-/// How long the processes of a killed group may take to be gone. One the
-/// system cannot end at all must not hold up the caller for good.
-const DYING: Duration = Duration::from_secs(5);
-
-/// Kills a process group until nothing of it is left. One signal is not
-/// enough: macOS sends it to the processes that are in the group when it
-/// looks, and a process that one of them is starting at that moment joins
-/// the group after the look and lives on.
-fn end_group(group: &str) {
-    let begun = Instant::now();
-    while signal(group, "KILL") && begun.elapsed() < DYING {
-        thread::sleep(Duration::from_millis(5));
-    }
+/// The process group a run wrote down; none when it did not get that far.
+fn group_of(text: &str) -> Option<u32> {
+    text.trim().parse().ok()
 }
 
 impl LocalGate {
@@ -200,7 +171,7 @@ impl LocalGate {
         let started: u64 = read("started").trim().parse().unwrap_or(0);
         let limit = self.config.time_limit + GRACE;
         let overdue = now_seconds() > started.saturating_add(limit.as_secs());
-        if !overdue && alive(read("group").trim()) {
+        if !overdue && group_of(&read("group")).is_some_and(|group| signal(group, "0")) {
             return Found::Running;
         }
         // The script ends right after it wrote the verdict: one that ended
@@ -217,7 +188,9 @@ impl LocalGate {
     /// process of the run is left.
     pub fn stop(&self, run: &GateRun) {
         let group = fs::read_to_string(self.dir(run).join("group")).unwrap_or_default();
-        end_group(group.trim());
+        if let Some(group) = group_of(&group) {
+            end_group(group);
+        }
     }
 
     /// Removes the working trees of the runs that are over. Their verdicts

@@ -533,6 +533,47 @@ fn what_the_installer_left_is_copied_so_the_next_run_cannot_take_it_away() {
 }
 
 #[test]
+fn every_command_of_the_makers_installer_is_a_piece_of_its_own() {
+    let mut bench = installer_bench();
+    let wanted = Wanted::Version(bench.good());
+    let mut pieces = 0;
+
+    let done = loop {
+        pieces += 1;
+        if let Some(done) = bench.tool.install_piece(&wanted).expect("a piece") {
+            break done;
+        }
+        assert!(!bench.host.listing().contains(&GOOD.to_owned()));
+    };
+
+    assert_eq!(done, Installed::New(bench.good()));
+    // Making ready, fetching the installer, running it, taking what it left.
+    assert_eq!(pieces, 4);
+    assert_eq!(bench.host.listing(), [GOOD]);
+    let again = bench.tool.install_piece(&wanted);
+    assert_eq!(again, Ok(Some(Installed::AlreadyThere(bench.good()))));
+}
+
+#[test]
+fn an_installer_that_breaks_off_leaves_nothing_and_the_next_try_begins_anew() {
+    let mut bench = installer_bench();
+    let wanted = Wanted::Version(bench.good());
+    assert_eq!(bench.tool.install_piece(&wanted), Ok(None));
+    assert_eq!(bench.tool.install_piece(&wanted), Ok(None));
+    fs::write(bench.host.releases().join("install.sh"), "exit 7\n").expect("the installer");
+    let staged = bench.host.root().join(".staging-installer/install.sh");
+    fs::write(staged, "exit 7\n").expect("the installer");
+
+    let broke = bench.tool.install_piece(&wanted);
+
+    assert!(broke.is_err(), "{broke:?}");
+    assert_eq!(bench.host.listing(), [] as [&str; 0]);
+    bench.host.installer();
+    let done = bench.tool.install(&wanted);
+    assert_eq!(done, Ok(Installed::New(bench.good())));
+}
+
+#[test]
 fn an_installer_that_left_another_version_than_asked_for_has_failed() {
     let host = Host::new("inst");
     host.installer();

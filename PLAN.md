@@ -2635,7 +2635,7 @@ No human types into a session in any of them.
         with one on another host (`answered by post: 1 mail`, one landing), and finds those
         tokens in no `tokens.json`. In every check, `tests/daemon.rs` plays a Mission with the
         tokens of the launches against the hashed store, and `exit.rs` reads them from the file.
-      **Open: a far command may take longer than a client waits.** One command on another host is
+      **Open (closed by 10i): a far command may take longer than a client waits.** One command on another host is
       given up after 120 s, or after the limit of the Project's hooks when that is longer; a
       client gives up after 110 s, and the daemon does one thing at a time. A host that cannot be
       connected to costs 10 s a command. One that connects and hangs costs a beat 120 s for one
@@ -2645,13 +2645,88 @@ No human types into a session in any of them.
       of any Project behind it can end in `no_answer` while the daemon still does it. The 45 s of
       a store call and the 5 s of grace contradict neither: the grace is a least time, and a slow
       beat only makes it longer.
-      Open: a backup is one job on the same thread: open, copy, restore and compare, several store
+      Open (closed by 10i): a backup is one job on the same thread: open, copy, restore and compare, several store
       calls of up to 45 s each, so a request can wait longer than its client there too. An upgrade
       does this for every Project in one request and answers nobody meanwhile. Not measured.
-      Open: `run_bounded` (10d) ends a process group with one signal. 10f found for the gate that
+      Open (closed by 10i): `run_bounded` (10d) ends a process group with one signal. 10f found for the gate that
       a process started at that moment can live on, and repeats the signal there; not here.
-      Open: what is lost when a daemon dies in the middle of a start on another host: a copy of
+      Open (closed by 10i): what is lost when a daemon dies in the middle of a start on another host: a copy of
       the old, dead token may stay beside the new one until the session is stopped or forgotten.
+- [x] 10i. **Bounds.** The daemon is never blocked for long, whatever a program or an Arena does.
+      The process model stays: one core thread, one job at a time. A request waits for the job in
+      hand and the requests ahead of it, so the bound of a job is the bound of a wait. The numbers
+      stand together in `vega-api/src/bounds.rs` and are compared when it is compiled.
+      | who waits for what | bound | measured |
+      |---|---|---|
+      | any job: a beat, a request, a piece | programs 55 s together (`JOB`), one 45 s | healthy, longest wait 4.0 s in scenario 10 and 5.6 s in scenario 1, both a store being made |
+      | a beat, healthy | begins nothing after 10 s, and the piece in hand | 1.0 s and 1.9 s; 8.1 s on a host under load |
+      | one Arena away | one job of up to 55 s when it is lost in the middle of a command, then one question of 5 s a minute | 51.0 s once (the third scene), then 5 s each time it was asked |
+      | a backup | one piece: one store call, 45 s | 3.6 s, and 8.8 s under load: the store being made |
+      | an upgrade | one piece: one step of one Project; writes are refused at once meanwhile | not measured |
+      | the client | 110 s: a job, a store call of its own, 10 s | never reached |
+      **Built:**
+      - `vega-bounded`, one crate that runs a program with a limit, for all that had one of their
+        own: git, the local exec, the store's tool, the mux's tool, ssh, the gate. Given up on
+        means gone: the group is killed until it is empty. The limit of a job is held there too,
+        so thirty commands of one start share 55 s.
+      - Over ssh a second shell beside the command watches it on the other host and ends its group
+        when the connection is gone (looks once a second) or the time is up, for a connection
+        that only seems to live.
+      - The beat has a pace (`vega-engine/src/pace.rs`): between two pieces it looks at the time,
+        stops, and the next one goes on at that place, so that nothing starves.
+      - `Contacts` (`vega-daemon/src/away.rs`): an Arena not heard from for 10 s is asked first,
+        for 5 s at most. One that does not answer is away for 60 s: nothing is asked there, no
+        start is counted, everybody is told at once. It is asked again by the loop; the Slayer is
+        told once per absence, after the second miss.
+      - A backup of a Project is four jobs, and an upgrade one step of one Project per turn. An
+        upgrade stays all or nothing (10g); one that was begun is finished before the daemon stops.
+      - The log says behind which job a request waited (`behind="…" for_ms=…`).
+      - The token a killed start left beside the new one, or half written, goes when the Arena is
+        heard from: at the start of the daemon, after an absence, after a command that broke off.
+      **The 6.5 s** were the first backup of a new Project. It is due right after `project add`
+      and was one job: copy, make a throwaway store, restore, compare (8.1 s in the baseline of
+      this step, and the `create` behind it waited 8.1 s). 10g brought the backups; before there
+      was nothing to wait for. Now the longest piece is making the throwaway store, one call of
+      the store's tool of 4 to 5 s that `project add` needs as well. It cannot be split; it can
+      only be asked for less often.
+      **Found by the third scene of the rehearsal:** a clone was made in its place and given its
+      remote after that. An Arena lost in between left a clone that knows no remote, and every
+      start there was refused from then on, until three starts were spent. It is made beside its
+      place now and moved there whole
+      (`a_clone_and_a_worktree_that_were_cut_off_at_any_command_are_made_once_it_is_back`).
+      **Reuse.** From 1.0 `output_within` (`vega-herdr`): a group of its own, drained pipes, an
+      output that is held open counts as no answer; not its single kill. From `plugins/post`
+      (`outage.rs`): leave a peer alone while it is away, ask on a rhythm, one note per outage;
+      not the async code, nor the growing pause: a host is asked once a minute from the start.
+      **Tests that say something else now:** two asked whether a group was empty that never was a
+      group, and passed with the process group, or the limit on the other host, taken away. They
+      ask for the program by its own number.
+      **Decided (please confirm):**
+      - The numbers above. They are constants, no settings.
+      - The Slayer hears of an Arena at the second miss, so about a minute late, and a host that
+        restarts makes no noise.
+      - A hook of a Project may take 45 s at most (90 before); a longer `hook_patience` is refused.
+      - While the store's tool is upgraded, writes are refused with `unavailable` from the copy on,
+        everything about the work while its stores move, and no Project has a beat.
+      - `Backup::take_piece` is new in the facade of tools (`vega-core`), with a default: without
+        it an upgrade copies every Project in one job.
+      **Open:**
+      - Store calls are not cut by the job: a request that makes several slow ones, each under
+        45 s, can take longer than its client waits. None was seen near that.
+      - How many requests wait is not bounded.
+      - A first clone, a download or an install that needs more than 45 to 55 s fails, with its
+        reason, each time it is tried. A large repository has to be cloned by hand first.
+        (Sent and fetched archives: done in pieces since 10l.)
+      - What can stay behind on another host: a program that moved to a session of its own, for
+        good; any other for about 2 s after the connection ended, and up to its limit and 2 s
+        when the connection only seems to live.
+      - A mux that hangs on the daemon's own host costs its own limit per call; the beat's pace
+        is what cuts that.
+      - A running session on an Arena that is away is not looked after until it is back.
+      - Scenario 1 of the rehearsal wants a Sentinel to be woken by late mail before its head has
+        landed (10e). Who is first is a race: it failed once in this step, when the session was
+        started and the landing ended its token before its first `brief`. The stand-in should
+        hold the landing back until then. (Closed in 10l.)
 - [x] 10j. **Tools on every Arena.** The rule "the daemon installs and upgrades every tool, on
       every host" now holds on an Arena that is another host, and four small gaps are closed.
       Proved on the double with a file system of its own; no ssh was run and nothing was fetched.
@@ -2748,8 +2823,8 @@ No human types into a session in any of them.
       7. Then, once: `vega tool upgrade vega --arena <a>`, the same for `claude` (and `wt`), and
          `vegad check`.
       Open: the mux tool on another host is not managed: a server that holds the
-      sessions runs there, and an upgrade under it was not looked at. An Arena that is away costs `vega tool list` one timeout per
-      tool. Old versions of a tool are never removed there, as here. The release script was run for
+      sessions runs there, and an upgrade under it was not looked at. (An Arena that is away cost `vega tool list` one timeout per
+      tool: closed in 10l.) Old versions of a tool are never removed there, as here. The release script was run for
       this kind of host only; no archive for Linux exists yet. A sent archive goes in pieces of 1
       MiB, a command each, on the daemon's one thread. Why a dropped Project is kept is only in the
       log. A session the mux lost without forgetting leaves its directory.
@@ -2839,6 +2914,76 @@ No human types into a session in any of them.
       rehearsal's scenario 10).
       Open: a `git` in the directory of `vega-shim` is passed over without a word; `vegad check`
       could say so.
+- [x] 10l. **Integration of 10i, 10j and 10k.** Three branches from one base in one line: 10k and
+      10j were in it, 10i came last. What each decided still holds, except where it says so here.
+      **Conflicts git showed**, and what stands now:
+      - This file: every block and every box as it was, in order. A conflict marker that an
+        earlier merge had left behind 10k went.
+      - `compose.rs`, `ways.rs`: one way to an Arena, 10i's watched one, for sessions, worktrees,
+        tools and the removal of dropped Projects. 10j's second way for tools, with 900 s for one
+        command, is gone: a request would have waited for all of it.
+      - `run.rs`, `serve.rs`, `daemon.rs`: the core now has, in this order, a look at an Arena, a
+        backup, 10j's chore, a beat. Of the first three at most one runs before the next beat. The
+        chore is a job with the limit of a job
+        (`a_chore_is_done_in_jobs_with_requests_and_beats_in_between`).
+      - `api.rs`: 10i's upgrade in pieces asks for sessions on the Arena of the tool too, as 10j
+        decided (`Tools::concerned`).
+      **Conflicts git did not show:**
+      - *An install needs longer than a command or a job may take* (10i: 45 s and 55 s). A longer
+        limit of its own does not fit under the client's wait of 110 s, which a harness's two
+        minutes bound. So an install runs in pieces, each a job, with the requests answered in
+        between: `Tool::install_piece` in `vega-core`, with a default of one piece. A sent archive
+        is one piece per MiB. A fetched one is fetched by parts of 30 s, each going on where the
+        last one ended (`curl --continue-at`), at most 20 of them, because no Project has a beat
+        while a tool is changed; a part that brings nothing ends it. A maker's installer is one
+        piece per command. When a piece fails or the Arena goes away, what was staged goes, the
+        version before stays in use, the Slayer gets one notice, and nothing tries again: only
+        the Slayer's word begins an upgrade
+        (`an_arena_that_goes_away_while_an_archive_is_sent_keeps_its_version_and_is_asked_no_more`,
+        `a_download_that_*`, `every_command_of_the_makers_installer_is_a_piece_of_its_own`,
+        `an_install_in_pieces_is_one_install_and_nothing_is_closed_while_it_goes_on`). 10j's tests
+        of a daemon that dies before every command hold for the pieces unchanged.
+      - *An Arena that is away is one nobody knows about*: 10j's rule needed no new code, since the
+        sessions are asked through the watched mux. Now a test:
+        `an_arena_that_is_away_may_have_a_session_so_no_tool_is_changed`. `vega tool list` costs
+        one question for an Arena that is away, not one timeout per tool (open in 10j).
+      - *A clone is made beside its place (10i), and what a dropped Project left is removed by name
+        (10j)*: the daemon's own half clone, `repo.part`, was named by nobody and would have stayed
+        for good after a drop. It goes with the rest
+        (`a_removal_the_daemon_died_in_is_finished_by_the_next_one`). On an Arena the whole
+        directory goes, half clones included. In a Project that is not dropped the next opening
+        removes the half and begins anew, as 10i made it. The look for stale tokens touches only
+        `sessions/*/token.*` of a Project, nothing of the tools or of what is moved aside.
+      - *The third scene of the rehearsal (10i) knew no forge (10k)*: it now closes the stand-in,
+        looks for its secrets, and asks that each worktree was set up once although a start was
+        cut in the middle. All three scenes run in the sandbox, with worktrunk and without.
+      - *The hook limit*: 10k's rehearsal gives a hook 20 s, under 10i's 45 s. Nothing to change.
+      **The race of 10i's rehearsal** (a landing ended a session 1.7 s after late mail had started
+      it). Both guesses were half right.
+      - No design puts a landing behind the mail. It asks for go, no hold, an open bead and a green
+        verdict; the coordinating role says when; and the seat of a bead that closes is done, its
+        session included. The rehearsal asserted an order nobody promised. The stand-in's
+        coordinating role now deals with its mail first and holds the landing back until the
+        Sentinel has reported a second time. The assertion stays.
+      - Under it lay a real gap: mail not handled when its seat's bead closes was kept, read by
+        nobody and told to nobody. "Mail may come twice, never not at all" did not hold. Now the
+        closing gives the Slayer one notice, with the seat and the last sender, saved with the
+        cursor; mail that was handled, or that the Slayer was told of before, gives none.
+        Reproduced with the fake clock, in the order of the kept log:
+        `a_landing_waits_for_no_mail_and_the_slayer_hears_what_nobody_read`; and with a daemon that
+        dies at every point: `a_daemon_that_dies_at_any_point_of_that_tells_the_slayer_once`. It
+        costs one more reading of the beads per closing.
+      **Decided (please confirm):** the notice goes to the Slayer. Not chosen: a word to the
+      sender, as vega 1.0 did, which wakes a session for each; and a landing that waits for the
+      mail, which an Arena that is away or a Sentinel that never reads would hold up for good.
+      **Open:**
+      - A maker's installer that needs more than 45 s in its one command fails each time: the
+        harness on a slow line has to be installed there by a person. The remedy would be a command
+        that goes on there while the daemon asks after it; nothing here does that yet.
+      - The tools of the daemon's own host that come from a release host (the store's tool) are
+        still fetched, compared and unpacked in one job of 55 s, as 10i had it.
+      - A first clone of a large repository: as in 10i.
+      - No Project has a beat during an upgrade: a slow download can cost them ten minutes.
 - [x] 10m. **The trust writer changes nothing else.** It read the harness's state file as JSON and
       printed all of it anew: on a copy of a real one, five numbers lost digits and every key moved.
       The file is a program's and a person's. The rule: a writer adds its entry, and every other

@@ -11,16 +11,19 @@
 //! nothing but carry a line to the core and the answer back. So a client
 //! that says nothing holds up nobody, and a request waits only for the
 //! one job the core has in hand and for the requests that came before it.
-//! Requests that wait are answered before the next beat begins.
+//! Requests that wait are answered before the next beat begins. How long a
+//! job may take is said in `vega_api::bounds`; what takes longer as a
+//! whole, a backup or an upgrade, is done in pieces, each a job.
 
+use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use vega_api::wire::answer_line;
-use vega_api::{Credentials, Projects, Request, SlayerProof, Tokens};
+use vega_api::wire::{read_line, written};
+use vega_api::{Projects, Response, SlayerProof, Tokens, Verb};
 use vega_core::Timestamp;
 
 use crate::{Daemon, Listener, Turn};
@@ -58,13 +61,60 @@ pub enum Event {
         waited: Duration,
         /// How long the core took to answer it.
         took: Duration,
+        /// The longest of the jobs it waited for, when it waited for one.
+        behind: Option<Behind>,
     },
     /// A piece of the chore was done: a line that says what.
     Tidied { line: String, took: Duration },
     /// A Project had its beat.
     Turned { turn: Box<Turn>, took: Duration },
-    /// The backups were looked after: what was done, or what went wrong.
+    /// The backups, an upgrade or an Arena were looked after: what was done, or what
+    /// went wrong.
     Kept { line: String, took: Duration },
+}
+
+/// A job a request waited for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Behind {
+    pub job: String,
+    pub took: Duration,
+}
+
+/// The jobs of late, to say what a request waited for.
+#[derive(Debug, Default)]
+struct Jobs(VecDeque<(Instant, String, Duration)>);
+
+impl Jobs {
+    /// A job that began then is done now.
+    fn done(&mut self, job: String, began: Instant) {
+        // More than one round of the loop: what waits longer than that has
+        // waited for requests.
+        if self.0.len() > REQUESTS_PER_TURN * 2 {
+            self.0.pop_front();
+        }
+        self.0.push_back((began, job, began.elapsed()));
+    }
+
+    /// The longest job that was not over when a request arrived.
+    fn since(&self, arrived: Instant) -> Option<Behind> {
+        let mut over = self.0.iter();
+        let waited_for = over
+            .by_ref()
+            .filter(|(began, _, took)| *began + *took > arrived);
+        let longest = waited_for.max_by_key(|(_, _, took)| *took)?;
+        Some(Behind {
+            job: longest.1.clone(),
+            took: longest.2,
+        })
+    }
+}
+
+/// Whoever asked for the upgrade that is in hand: answered at its end.
+struct Asked {
+    reply: mpsc::Sender<String>,
+    waited: Duration,
+    began: Instant,
+    behind: Option<Behind>,
 }
 
 /// Reads the sockets: every client of every listener gets a thread that
@@ -109,29 +159,73 @@ pub fn listen(listeners: Vec<Listener>, calls: &mpsc::Sender<Call>) {
     }
 }
 
-/// Answers one call and says what it was.
-fn answer<P: Projects, T: Tokens, V: SlayerProof>(
-    daemon: &mut Daemon<P, T, V>,
-    call: Call,
-    now: Timestamp,
-) -> Event {
-    let began = Instant::now();
-    let mut verb = None;
-    let line = answer_line(
-        &call.line,
-        |request: &Request, credentials: &Credentials| {
-            verb = Some(request.verb.name());
-            daemon.answer(request, credentials, now)
-        },
-    );
-    // A client that went away gets no answer; what it asked for is done.
-    let _ = call.reply.send(line);
-    Event::Answered {
-        verb,
-        waited: began.saturating_duration_since(call.arrived),
-        took: began.elapsed(),
+/// The core with what it has in hand between two jobs.
+struct Core<'a, P, T, V> {
+    daemon: &'a mut Daemon<P, T, V>,
+    jobs: Jobs,
+    upgrade: Option<Asked>,
+}
+
+impl<P: Projects, T: Tokens, V: SlayerProof> Core<'_, P, T, V> {
+    /// Answers one call and says what it was. An upgrade is only begun
+    /// here: its pieces are jobs of their own.
+    fn answer(&mut self, call: Call, now: Timestamp) -> Option<Event> {
+        let began = Instant::now();
+        let waited = began.saturating_duration_since(call.arrived);
+        let behind = self.jobs.since(call.arrived);
+        let mut verb = None;
+        let answer = match read_line(&call.line) {
+            Err(refused) => Response::Refused(refused).into(),
+            Ok((request, credentials)) => {
+                verb = Some(request.verb.name());
+                if matches!(request.verb, Verb::ToolUpgrade { .. })
+                    && self.daemon.begin_upgrade(&request, &credentials)
+                {
+                    self.upgrade = Some(Asked {
+                        reply: call.reply,
+                        waited,
+                        began,
+                        behind,
+                    });
+                    return None;
+                }
+                self.daemon.answer(&request, &credentials, now)
+            }
+        };
+        // A client that went away gets no answer; what it asked for is done.
+        let _ = call.reply.send(written(&answer));
+        self.jobs
+            .done(format!("call {}", verb.unwrap_or("none")), began);
+        Some(Event::Answered {
+            verb,
+            waited,
+            took: began.elapsed(),
+            behind,
+        })
+    }
+
+    /// Does one piece of the upgrade in hand.
+    fn upgrade(&mut self, now: Timestamp, log: &mut impl FnMut(&Event)) {
+        let began = Instant::now();
+        let (line, answer) = self.daemon.upgrade(now);
+        let took = began.elapsed();
+        self.jobs.done(line.clone(), began);
+        log(&Event::Kept { line, took });
+        let Some(answer) = answer else { return };
+        if let Some(asked) = self.upgrade.take() {
+            let _ = asked.reply.send(written(&answer));
+            log(&Event::Answered {
+                verb: Some(UPGRADE),
+                waited: asked.waited,
+                took: asked.began.elapsed(),
+                behind: asked.behind,
+            });
+        }
     }
 }
+
+/// The name of the verb that is done in pieces.
+const UPGRADE: &str = "tool_upgrade";
 
 /// The core: answers the requests that wait, then gives one Project its
 /// beat, and sleeps when neither is due, until `stop` is set or nobody
@@ -147,40 +241,82 @@ pub fn run<P: Projects, T: Tokens, V: SlayerProof>(
     stop: &AtomicBool,
     mut log: impl FnMut(&Event),
 ) {
+    let mut core = Core {
+        daemon,
+        jobs: Jobs::default(),
+        upgrade: None,
+    };
+    let answer = |core: &mut Core<'_, P, T, V>, call, log: &mut dyn FnMut(&Event)| {
+        if let Some(event) = core.answer(call, clock()) {
+            log(&event);
+        }
+    };
+    // Whether the last job was none of a request or a Project: a beat goes
+    // next, so that a backup in many pieces holds up no Project.
+    let mut kept = false;
     while !stop.load(Ordering::SeqCst) {
         // Every request that waits goes before the next beat.
         for _ in 0..REQUESTS_PER_TURN {
             let Ok(call) = calls.try_recv() else {
                 break;
             };
-            log(&answer(daemon, call, clock()));
+            answer(&mut core, call, &mut log);
             if stop.load(Ordering::SeqCst) {
-                return;
+                break;
             }
+        }
+        if stop.load(Ordering::SeqCst) {
+            break;
         }
         let began = Instant::now();
         let now = clock();
-        // A backup is a job like a beat: what waits goes before the next.
-        if let Some(line) = daemon.keep(now) {
+        // While a tool changes nothing else is begun: no beat may start a
+        // session or write into a store that is being copied.
+        if core.upgrade.is_some() {
+            core.upgrade(now, &mut log);
+            continue;
+        }
+        if !kept && let Some(line) = core.daemon.look(now) {
+            kept = true;
             let took = began.elapsed();
+            core.jobs.done("a look at an arena".to_owned(), began);
             log(&Event::Kept { line, took });
             continue;
         }
-        if let Some(line) = daemon.tidy(now) {
+        // A backup is a job like a beat: what waits goes before the next.
+        if !kept && let Some(line) = core.daemon.keep(now) {
+            kept = true;
             let took = began.elapsed();
+            core.jobs.done("backup".to_owned(), began);
+            log(&Event::Kept { line, took });
+            continue;
+        }
+        if !kept && let Some(line) = core.daemon.tidy(now) {
+            kept = true;
+            let took = began.elapsed();
+            core.jobs.done("tidying".to_owned(), began);
             log(&Event::Tidied { line, took });
             continue;
         }
-        if let Some(turn) = daemon.turn(now) {
+        if let Some(turn) = core.daemon.turn(now) {
+            kept = false;
             let took = began.elapsed();
+            core.jobs.done(format!("beat {}", turn.project), began);
             let turn = Box::new(turn);
             log(&Event::Turned { turn, took });
             continue;
         }
-        match calls.recv_timeout(daemon.rest(now).min(LOOK_UP)) {
-            Ok(call) => log(&answer(daemon, call, clock())),
-            Err(RecvTimeoutError::Timeout) => {}
-            Err(RecvTimeoutError::Disconnected) => return,
+        if std::mem::take(&mut kept) {
+            continue;
         }
+        match calls.recv_timeout(core.daemon.rest(now).min(LOOK_UP)) {
+            Ok(call) => answer(&mut core, call, &mut log),
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => break,
+        }
+    }
+    // An upgrade that was begun is brought to its end, as every job is.
+    while core.upgrade.is_some() {
+        core.upgrade(clock(), &mut log);
     }
 }

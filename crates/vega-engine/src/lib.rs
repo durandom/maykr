@@ -16,6 +16,7 @@ mod forget;
 mod hold;
 mod inbox;
 mod landing;
+mod pace;
 mod post;
 mod session;
 mod step;
@@ -29,6 +30,7 @@ pub use engine::{Engine, EngineError, Pumped, pointer};
 pub use forget::ENDED_KEPT;
 pub use hold::HOLD_TEXT;
 pub use inbox::{INBOX, INBOX_ENTRY, InboxItem, OPTIONS, RECOMMENDATION, REPLY_TO};
+pub use pace::{Cut, Pace};
 pub use post::{MAIL_RULE, Mail};
 pub use session::{NoWork, REPORT_GRACE, Reported, WAITING_ON, WAITING_ON_SLAYER};
 pub use step::{NoSeat, Pending, Step, Undeliverable, Withdrawn};
@@ -39,6 +41,6 @@ pub use worktrees::{Cleared, DiscardError, LANDED_KEPT, UNCLAIMED_KEPT, UNLANDED
 mod tools;
 
 pub use tools::{
-    HeldWork, ManagedTool, MuxSessions, NoSuchTool, Running, Sessions, ToolCheck, ToolState,
-    ToolStatus, ToolUpgrade, Tools, Upgrade,
+    Closed, HeldWork, ManagedTool, MuxSessions, NoSuchTool, Running, Sessions, ToolCheck,
+    ToolState, ToolStatus, ToolUpgrade, Tools, Upgrade, Upgrading,
 };

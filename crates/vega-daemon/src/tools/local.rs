@@ -1,12 +1,11 @@
 //! "Run this command on that Arena" for the one Arena that is this host:
 //! the command is a process of the daemon's own user.
 
-use std::io::{Read, Write};
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
-use std::thread;
-use std::time::{Duration, Instant};
+use std::process::Command;
+use std::time::Duration;
 
+use vega_bounded::{Failure, Limit};
 use vega_core::{ArenaExec, ArenaName, Call, ExecError, Ran};
 
 /// Where the commands of the steps are found: the system's own
@@ -47,14 +46,6 @@ impl LocalExec {
     }
 }
 
-fn read_all(mut from: impl Read + Send + 'static) -> thread::JoinHandle<String> {
-    thread::spawn(move || {
-        let mut bytes = Vec::new();
-        let _ = from.read_to_end(&mut bytes);
-        String::from_utf8_lossy(&bytes).into_owned()
-    })
-}
-
 impl ArenaExec for LocalExec {
     fn run(&self, arena: &ArenaName, call: &Call) -> Result<Ran, ExecError> {
         let unreachable = |reason: String| ExecError::Unreachable {
@@ -85,79 +76,36 @@ impl ArenaExec for LocalExec {
             .env_clear()
             .env("HOME", &self.home)
             .env("PATH", PATH)
-            .envs(&call.env)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        let mut child = match command.spawn() {
-            Ok(child) => child,
+            .envs(&call.env);
+        let input = call.stdin.clone().unwrap_or_default().into_bytes();
+        let ran = vega_bounded::run(&mut command, Some(input), Limit::InJob(self.patience));
+        let program = &call.program;
+        match ran {
+            Ok(ran) => Ok(Ran {
+                code: ran.code,
+                stdout: ran.stdout,
+                stderr: ran.stderr,
+            }),
             // As a shell on the Arena would say it: the Arena was reached,
             // and the program is not one that can be run there.
-            Err(error) => {
+            Err(Failure::NotRun(error)) => {
                 let code = match error.kind() {
                     std::io::ErrorKind::NotFound => 127,
                     std::io::ErrorKind::PermissionDenied => 126,
-                    _ => {
-                        let program = &call.program;
-                        return Err(unreachable(format!("{program} cannot be run: {error}")));
-                    }
+                    _ => return Err(unreachable(format!("{program} cannot be run: {error}"))),
                 };
-                return Ok(Ran {
+                Ok(Ran {
                     code: Some(code),
                     stdout: String::new(),
-                    stderr: format!("{} cannot be run: {error}", call.program),
-                });
+                    stderr: format!("{program} cannot be run: {error}"),
+                })
             }
-        };
-
-        // The text may be larger than a pipe takes at once, and the
-        // program need not read it: write it from a thread of its own.
-        let input = child.stdin.take().map(|mut pipe| {
-            let text = call.stdin.clone().unwrap_or_default();
-            thread::spawn(move || {
-                let _ = pipe.write_all(text.as_bytes());
-            })
-        });
-        let stdout = child.stdout.take().map(read_all);
-        let stderr = child.stderr.take().map(read_all);
-
-        let started = Instant::now();
-        let status = loop {
-            match child.try_wait() {
-                Ok(Some(status)) => break status,
-                Ok(None) if started.elapsed() < self.patience => {
-                    thread::sleep(Duration::from_millis(2));
-                }
-                Ok(None) => {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return Err(unreachable(format!(
-                        "{} gave no answer within {:?}",
-                        call.program, self.patience
-                    )));
-                }
-                Err(error) => {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return Err(unreachable(format!(
-                        "{} could not be waited for: {error}",
-                        call.program
-                    )));
-                }
-            }
-        };
-        if let Some(input) = input {
-            let _ = input.join();
+            Err(Failure::GaveUp(after)) => Err(unreachable(format!(
+                "{program} gave no answer within {after:?}"
+            ))),
+            Err(Failure::Lost(error)) => Err(unreachable(format!(
+                "{program} could not be waited for: {error}"
+            ))),
         }
-        let collect = |reader: Option<thread::JoinHandle<String>>| {
-            reader
-                .and_then(|reader| reader.join().ok())
-                .unwrap_or_default()
-        };
-        Ok(Ran {
-            code: status.code(),
-            stdout: collect(stdout),
-            stderr: collect(stderr),
-        })
     }
 }
