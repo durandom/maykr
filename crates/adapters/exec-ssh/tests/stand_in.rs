@@ -53,10 +53,19 @@ impl Bench {
         Self { dir, exec }
     }
 
+    /// The command never began: why.
     fn refused(&self, call: &Call) -> String {
         match self.exec.run(&triton(), call) {
             Err(ExecError::Unreachable { reason, .. }) => reason,
-            other => panic!("it answered: {other:?}"),
+            other => panic!("it may have begun: {other:?}"),
+        }
+    }
+
+    /// Nobody knows how far the command got: why.
+    fn broke_off(&self, call: &Call) -> String {
+        match self.exec.run(&triton(), call) {
+            Err(ExecError::BrokeOff { reason, .. }) => reason,
+            other => panic!("it did not break off: {other:?}"),
         }
     }
 }
@@ -145,8 +154,36 @@ fn a_connection_that_ends_before_the_command_is_no_answer() {
     // The command ran, and its end was never told.
     let cut = r#"env -i HOME="$dir/home" /bin/sh -c "$command" | sed '$d'; exit 255"#;
     let bench = Bench::doing(cut);
-    let reason = bench.refused(&Call::sh("echo done", NONE));
+    let reason = bench.broke_off(&Call::sh("echo done", NONE));
     assert!(reason.contains("not known"), "{reason}");
+}
+
+/// What `ssh` does when nobody answers: it waits as long as it is told,
+/// says so and ends.
+const NOBODY_THERE: &str = r#"for option in "$@"; do
+case $option in ConnectTimeout=*) sleep "${option#*=}";; esac
+done
+echo 'ssh: connect to host triton.example port 22: Operation timed out' >&2
+exit 255"#;
+
+/// A command for a host that is not there never began, and that is said
+/// while there is still time to say it: a call of the mux has nine
+/// seconds, and one that is cut off before is one nobody knows of.
+#[test]
+fn a_host_that_does_not_answer_never_began() {
+    let bench = Bench::doing(NOBODY_THERE);
+    let _call_of_the_mux = maykr_bounded::Job::begin(Duration::from_secs(9));
+    let reason = bench.refused(&Call::sh("touch ran", NONE));
+    assert!(reason.contains("timed out"), "{reason}");
+}
+
+#[test]
+fn an_ssh_that_cannot_be_run_began_nothing() {
+    let mut bench = Bench::new();
+    let missing = bench.dir.join("no-such-ssh");
+    bench.exec = bench.exec.clone().with_program(missing).unwrap();
+    let reason = bench.refused(&Call::sh("true", NONE));
+    assert!(reason.contains("cannot be run"), "{reason}");
 }
 
 #[test]
@@ -154,7 +191,7 @@ fn a_host_that_says_nothing_is_given_up_on() {
     let mut bench = Bench::doing("exec sleep 30");
     bench.exec = bench.exec.clone().with_patience(Duration::from_millis(300));
     let asked = Instant::now();
-    let reason = bench.refused(&Call::sh("true", NONE));
+    let reason = bench.broke_off(&Call::sh("true", NONE));
     assert!(reason.contains("no answer within"), "{reason}");
     assert!(asked.elapsed() < Duration::from_secs(10));
 }
@@ -241,7 +278,7 @@ fn a_command_is_ended_on_the_other_host_when_its_time_is_up_and_the_connection_o
 wait $!"#;
     let mut bench = Bench::doing(far);
     bench.exec = bench.exec.clone().with_patience(Duration::from_secs(1));
-    let reason = bench.refused(&Call::sh("sleep 600 & sleep 600", NONE));
+    let reason = bench.broke_off(&Call::sh("sleep 600 & sleep 600", NONE));
     assert!(reason.contains("no answer within"), "{reason}");
     let group = group_of(&bench);
     assert!(is_gone(group), "it still runs there");

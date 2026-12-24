@@ -845,6 +845,7 @@ name = "maykr-testkit"
 version = "0.0.0"
 dependencies = [
  "maykr-api",
+ "maykr-bounded",
  "maykr-core",
  "maykr-engine",
  "toml",

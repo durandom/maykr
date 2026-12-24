@@ -192,13 +192,12 @@ impl ArenaExec for Losing {
         if left > 1 {
             return self.far.run(arena, call);
         }
+        let (arena, reason) = (arena.clone(), "the arena was lost".to_owned());
         if left == 1 && self.how == Lost::After {
-            self.far.run(arena, call)?;
+            self.far.run(&arena, call)?;
+            return Err(ExecError::BrokeOff { arena, reason });
         }
-        Err(ExecError::Unreachable {
-            arena: arena.clone(),
-            reason: "the arena was lost".to_owned(),
-        })
+        Err(ExecError::Unreachable { arena, reason })
     }
 }
 

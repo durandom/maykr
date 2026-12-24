@@ -809,15 +809,6 @@ struct Mortal {
     seen: RefCell<usize>,
 }
 
-impl Mortal {
-    fn dead(arena: &ArenaName) -> ExecError {
-        ExecError::Unreachable {
-            arena: arena.clone(),
-            reason: "the daemon died".to_owned(),
-        }
-    }
-}
-
 impl ArenaExec for Mortal {
     fn run(&self, arena: &ArenaName, call: &Call) -> Result<Ran, ExecError> {
         let now = *self.seen.borrow();
@@ -832,7 +823,11 @@ impl ArenaExec for Mortal {
             call.args[1] = lines.join("\n");
             let _ = self.far.run(arena, &call);
         }
-        Err(Self::dead(arena))
+        // Nobody is left to hear it.
+        Err(ExecError::BrokeOff {
+            arena: arena.clone(),
+            reason: "the daemon died".to_owned(),
+        })
     }
 }
 

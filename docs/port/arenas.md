@@ -29,3 +29,24 @@ What follows for people:
 - From another host the Slayer comes through ssh as the daemon's user, or logs in.
 - A session on another host that drops its token is nobody.
 - A session on the daemon's host that drops its token still is the Slayer, as in step 12e.
+
+## 2. A command that broke off, and one that never began
+
+Before this, every command that gave no answer was `ExecError::Unreachable`. The engine gives a
+start back only when nothing was done for certain, so the mux cannot be asked by such commands.
+
+Done: `ExecError::BrokeOff` stands beside `Unreachable`. A command that was given up on, or whose
+connection ended before it did, broke off. `Unreachable` now says that the command never began:
+nobody answered, `ssh` cannot be run, or no time was left. The contract of `ArenaExec` has a case
+for it, which the daemon's own host, the ssh adapter and the double with its own files pass.
+
+Decided: `ssh` gives up connecting after five seconds, not ten. A call of the mux ends after nine:
+with ten, a host that is not there would be a command that may have begun. vega 1.0 waits five too
+(`plugins/secrets/src/git_credential.rs`). It holds for every command on an Arena.
+
+Decided: a mark that is lost with the connection, in the moment after the command began there, is
+told as "never began". The start that is then given back is safe to do twice: a session is started
+by its id. The head of the ssh adapter says so.
+
+Decided: an Arena is tidied after a command that never began as after one that broke off. The
+commands before it, of the same start, may have left something.
