@@ -6,6 +6,8 @@
 //!     rhythm = 2                    seconds a Project rests between two beats
 //!     log_calls = true              a line per answered request in the log
 //!     namespace = "maykr"            first part of session and branch names
+//!     trust = "none"                who a call without a token is: nobody
+//!                                   ("login", the default) or the Slayer
 //!
 //!     [author]                      who the daemon's own commits are by
 //!     name = "maykr"
@@ -24,6 +26,10 @@
 //! that means "every interface of this host" is refused, in the file and
 //! by the listener itself: which networks reach the daemon is a decision,
 //! and a wildcard makes it for whoever plugs in the next cable.
+//!
+//! With `trust = "none"` whoever reaches the daemon without a token is
+//! the Slayer, as in vega 1.0. Such a daemon listens on its socket alone,
+//! which is its user's: the file may not name an address too.
 
 use std::fmt;
 use std::fs;
@@ -33,6 +39,7 @@ use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::time::Duration;
 
+use maykr_api::Trust;
 use serde::Deserialize;
 use thiserror::Error;
 
@@ -122,6 +129,7 @@ struct File {
     rhythm: Option<u64>,
     log_calls: Option<bool>,
     namespace: Option<String>,
+    trust: Option<String>,
     author: Option<Author>,
     backup: Option<BackupFile>,
 }
@@ -209,6 +217,9 @@ pub struct DaemonConfig {
     /// the mux and of the branches of the seats. `None`: what each tool's
     /// adapter uses when told nothing.
     pub namespace: Option<String>,
+    /// Who a call without a token is. Unless the file says otherwise,
+    /// nobody: the Slayer logs in.
+    pub trust: Trust,
     pub author: Author,
     /// How often the work is copied, how many copies are kept, and where
     /// they go.
@@ -222,6 +233,7 @@ impl Default for DaemonConfig {
             rhythm: crate::DEFAULT_RHYTHM,
             log_calls: false,
             namespace: None,
+            trust: Trust::default(),
             author: Author::default(),
             backup: BackupConfig::default(),
         }
@@ -269,6 +281,22 @@ impl DaemonConfig {
         {
             return Err(invalid("the namespace is empty".to_owned()));
         }
+        let trust = match file.trust.as_deref() {
+            None | Some("login") => Trust::Login,
+            Some("none") => Trust::None,
+            Some(other) => {
+                return Err(invalid(format!(
+                    "trust is {other:?}: write \"login\" or \"none\""
+                )));
+            }
+        };
+        if trust == Trust::None && listen.is_some() {
+            return Err(invalid(
+                "trust = \"none\" and an address to listen on: a daemon that asks for no \
+                 login answers its own host only. Take one of the two lines out"
+                    .to_owned(),
+            ));
+        }
         let default = Self::default();
         let backup = match file.backup {
             Some(backup) => backup.read().map_err(invalid)?,
@@ -280,6 +308,7 @@ impl DaemonConfig {
             rhythm: file.rhythm.map_or(default.rhythm, Duration::from_secs),
             log_calls: file.log_calls.unwrap_or(default.log_calls),
             namespace: file.namespace,
+            trust,
             author,
         })
     }

@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::SystemTime;
 
+use maykr_api::{Credentials, ErrorCode, Reply, Request, Response, Verb};
 use maykr_core::Timestamp;
 use maykr_daemon::Home;
 use maykr_daemon::backups::{Backups, Copies, Inline, Plan};
@@ -619,6 +620,42 @@ fn a_daemon_that_starts_puts_the_stores_back_when_the_new_tool_was_not_taken_int
     // And it waits to be told to the Slayer.
     let record = fs::read_to_string(home.state().join("backups/record.json")).unwrap();
     assert!(record.contains("9.9.9"), "{record}");
+}
+
+/// What the daemon's own file says of the login reaches the API the
+/// daemon is made with.
+#[test]
+fn a_daemon_takes_a_call_without_a_token_for_the_slayer_only_when_its_file_says_so() {
+    let ask = |scratch: &Scratch| {
+        let mut composed = maykrd::compose::compose(&scratch.home()).expect("a daemon");
+        let request = Request::new(Verb::ProjectList {});
+        let now = Timestamp::from_unix_millis(1_798_000_000_000);
+        let answer = composed.daemon.answer(&request, &Credentials::none(), now);
+        (answer.response, composed.notes)
+    };
+    let said = |note: &String| note.contains("trust = \"none\"");
+
+    let scratch = complete();
+    let (response, notes) = ask(&scratch);
+    let Response::Refused(error) = response else {
+        panic!("answered without a login: {response:?}");
+    };
+    assert_eq!(error.code, ErrorCode::NoToken);
+    assert!(!notes.iter().any(said), "{notes:?}");
+
+    let scratch = complete();
+    scratch.write("config/daemon.toml", "trust = \"none\"\n");
+    let (response, notes) = ask(&scratch);
+    assert!(
+        matches!(response, Response::Done(Reply::Projects { .. })),
+        "{response:?}"
+    );
+    // Whoever starts the daemon is told.
+    assert_eq!(
+        notes.iter().filter(|note| said(note)).count(),
+        1,
+        "{notes:?}"
+    );
 }
 
 #[test]

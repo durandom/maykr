@@ -11,6 +11,7 @@ mod projects;
 mod sessions;
 mod steering;
 mod tools;
+mod trust;
 mod wire;
 
 use std::collections::BTreeMap;

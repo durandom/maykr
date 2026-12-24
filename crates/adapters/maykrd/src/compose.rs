@@ -7,7 +7,7 @@ use std::io::ErrorKind;
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use maykr_api::{Api, BEAT, CHANGES, Settings};
+use maykr_api::{Api, BEAT, CHANGES, Settings, Trust};
 use maykr_bead_bd::{BdProjects, BdRelease, Tool, recover_stores};
 use maykr_bounded::Job;
 use maykr_core::{ArenaExec, ArenaName};
@@ -303,6 +303,12 @@ pub fn compose(home: &Home) -> Result<Composed, String> {
     for (project, reason) in projects.rest().failed() {
         notes.push(format!("the project {project} is not available: {reason}"));
     }
+    if config.trust == Trust::None {
+        notes.push(format!(
+            "{DAEMON_FILE} says trust = \"none\": a call without a token is the Slayer, and \
+             nobody logs in"
+        ));
+    }
     let proof = SshProof::new(
         home.config().join(ALLOWED_SIGNERS),
         home.state().join("proof"),
@@ -310,6 +316,7 @@ pub fn compose(home: &Home) -> Result<Composed, String> {
     .with_program(&programs.proof);
     let settings = Settings {
         version: env!("CARGO_PKG_VERSION").to_owned(),
+        trust: config.trust,
         ..Settings::default()
     };
     let mut api = Api::new(

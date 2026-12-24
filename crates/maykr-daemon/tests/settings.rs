@@ -7,6 +7,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use maykr_api::Trust;
 use maykr_daemon::arenas::{self, ARENAS, Arenas, MuxServer};
 use maykr_daemon::programs::{self, APPROVALS, PROGRAMS, Programs};
 use maykr_daemon::{Author, DEFAULT_RHYTHM, DaemonConfig, FilesError, Home};
@@ -87,6 +88,48 @@ fn a_daemon_file_with_a_rhythm_of_zero_an_empty_name_or_an_unknown_key_is_refuse
             matches!(refused, Err(FilesError::Invalid { .. })),
             "{text}: {refused:?}"
         );
+    }
+}
+
+#[test]
+fn the_daemon_asks_for_the_login_unless_its_file_says_it_trusts_its_host() {
+    let scratch = Scratch::new("settings");
+    let home = home(&scratch);
+    assert_eq!(DaemonConfig::read(&home).unwrap().trust, Trust::Login);
+    for (text, trust) in [
+        ("trust = \"login\"\n", Trust::Login),
+        ("trust = \"none\"\n", Trust::None),
+        // Who logs in may come from another host.
+        (
+            "trust = \"login\"\nlisten = \"127.0.0.1:7411\"\n",
+            Trust::Login,
+        ),
+    ] {
+        write(&home.config().join("daemon.toml"), text);
+        assert_eq!(DaemonConfig::read(&home).unwrap().trust, trust, "{text}");
+    }
+}
+
+#[test]
+fn a_daemon_that_trusts_its_host_listens_on_no_address_and_a_trust_nobody_knows_is_refused() {
+    let scratch = Scratch::new("settings");
+    let home = home(&scratch);
+    for (text, why) in [
+        ("trust = \"open\"\n", "\"login\" or \"none\""),
+        ("trust = \"\"\n", "\"login\" or \"none\""),
+        ("trust = false\n", "invalid type"),
+        (
+            "trust = \"none\"\nlisten = \"127.0.0.1:7411\"\n",
+            "its own host",
+        ),
+    ] {
+        write(&home.config().join("daemon.toml"), text);
+        match DaemonConfig::read(&home) {
+            Err(FilesError::Invalid { reason, .. }) => {
+                assert!(reason.contains(why), "{text}: {reason}");
+            }
+            other => panic!("{text}: {other:?}"),
+        }
     }
 }
 
@@ -294,6 +337,7 @@ fn the_programs_and_the_approvals_are_read_from_the_home_or_are_not_there() {
 /// reached.
 #[test]
 fn an_arena_says_how_a_command_is_run_there_and_its_mux_says_it_otherwise() {
+    use maykr_api::Trust;
     use maykr_daemon::arenas::{Arenas, Reach};
     let reached = |lines: &str| {
         let text = format!("[[arena]]\nname = \"triton\"\n{lines}");

@@ -69,7 +69,11 @@ Bead ── Steering ── Rule ── Reaction ── Session ── report �
 ## Invariants (core, not configurable)
 
 - Only the Slayer steers. The steering namespace is reserved; the daemon rejects any other
-  actor. "No token" never means "Slayer"; the Slayer proves identity separately.
+  actor. A Session is always handed its own token and is its seat, never the Slayer. Who a
+  call without a token is, is a setting of the daemon (`trust`): with `login` it is nobody,
+  and the Slayer proves identity separately; with `none` it is the Slayer, as in vega 1.0,
+  and the daemon answers its own host only. The trust model is open again (Slayer,
+  2026-12-24): until it is settled the factory runs with `none`.
 - Hold always wins: no start, no continuing, no landing, for the bead and everything below it.
 - One owner per bead at a time. A claim carries a lease and a number that rises with each new
   owner; an old owner can neither write nor land.
@@ -276,9 +280,10 @@ tasks. They are proposals until the Slayer steers them; then the UAC coordinates
 - Worktrees are made with worktrunk (`wt`), the Slayer's own worktree tool, as the first
   adapter of the worktree facade; the Project's own worktree hooks run. Landing stays with
   the daemon. worktrunk is one more tool the daemon manages on every Arena.
-- The Slayer logs in once per device (one signature with their own key) and stays logged in
-  on that device until they log out. Inside a Session the `maykr` CLI uses only the Session's
-  own token, never the Slayer's login, so an agent cannot steer by accident. This guards
+- Under `trust = "login"` the Slayer logs in once per device (one signature with their own
+  key) and stays logged in on that device until they log out. Inside a Session the `maykr`
+  CLI uses only the Session's own token, never the Slayer's login, so an agent cannot steer
+  by accident. This guards
   against sloppy agents, not hostile ones; a proof per action can be added behind the same
   facade later.
 - The beads browser reads and writes only through the daemon. If the daemon is down it says so

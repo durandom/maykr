@@ -35,6 +35,25 @@ pub struct Settings {
     pub version: String,
     /// How long a challenge may wait for its signature.
     pub challenge: Duration,
+    /// Who a call without a token is.
+    pub trust: Trust,
+}
+
+/// Who a call without a token is.
+///
+/// A token is what it stands for under both: a session is its seat, a
+/// login is the Slayer, and a dead or an unknown token is nobody.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Trust {
+    /// Nobody. The Slayer is whoever logged in with the Slayer's key.
+    #[default]
+    Login,
+    /// The Slayer, as it was in vega 1.0: whoever reaches the daemon and
+    /// was given no token of a session is taken for the Slayer. That
+    /// keeps an agent from steering by accident, since its session hands
+    /// it a token, and keeps nobody out who means to get in: such a
+    /// daemon answers its own host only.
+    None,
 }
 
 impl Default for Settings {
@@ -42,6 +61,7 @@ impl Default for Settings {
         Self {
             version: env!("CARGO_PKG_VERSION").to_owned(),
             challenge: Duration::from_secs(120),
+            trust: Trust::default(),
         }
     }
 }
@@ -267,11 +287,21 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
         }
     }
 
-    /// Who is calling. No token, a token nobody issued and a dead token are
-    /// nobody: never the Slayer and never a seat.
+    /// Who is calling. A token nobody issued and a dead token are nobody:
+    /// never the Slayer and never a seat. So is no token, unless the
+    /// daemon is set to trust its host (`Trust::None`): then it is the
+    /// Slayer.
     fn identify(&self, credentials: &Credentials) -> Result<Caller, ApiError> {
         let Some(token) = &credentials.token else {
-            return refuse(ErrorCode::NoToken, "the request came without a token");
+            return match self.settings.trust {
+                Trust::Login => refuse(ErrorCode::NoToken, "the request came without a token"),
+                // No login stands behind this Slayer: the empty text is
+                // no token of any store, so a note that it was used and a
+                // logout with it change nothing.
+                Trust::None => Ok(Caller::Slayer {
+                    token: String::new(),
+                }),
+            };
         };
         let dead = || {
             let message = "the token is dead: its session has ended";

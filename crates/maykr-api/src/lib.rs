@@ -17,7 +17,7 @@ mod response;
 pub mod wire;
 
 pub use answer::{Answer, Hint, MAX_HINTS};
-pub use api::{Api, BRIEFING, Beat, Beaten, Settings};
+pub use api::{Api, BRIEFING, Beat, Beaten, Settings, Trust};
 pub use bounds::{
     ASK, AWAY, BEAT, CHANGES, CLIENT_WAIT, ENDED_THERE, FILE_CALL, JOB, ONE_CALL, STORE_CALL,
 };

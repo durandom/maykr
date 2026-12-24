@@ -3161,6 +3161,25 @@ Project, spend metering, Arena fail-over, role memory, Keycard as a block.
       Follows: the prerequisite "vega 1.0 stopped before the install" is gone, and so is the
       plan to cut 1.0 in a hurry. Both run beside each other until maykr has what 1.0's users
       need.
+- [x] 12e. **No login for now.** The Slayer, 2026-12-24, before the first use: the trust model
+      needs another look, and until then maykr has none, as vega 1.0 had none.
+      Done: `daemon.toml` takes `trust`. `"login"` is the default and is what was built: no
+      token is nobody, and the Slayer logs in with their key. `"none"`: a call without a
+      token is the Slayer. A token still is what it stands for: a session is its seat, and a
+      dead or an unknown token is nobody. So a session, which is always handed a token, still
+      does not steer by accident; an agent that takes its token away is the Slayer, as any
+      agent was in 1.0. Rules in the prompt hold that, and nothing else.
+      Decided: `trust = "none"` and `listen` together are refused. Such a daemon answers the
+      socket in its home alone, which is its user's (mode 0600): who reaches it is decided by
+      the host. A HUD on another host comes through ssh as that user.
+      Decided: nothing of the login was taken out. `maykr login`, the token store and the
+      proof stay and are tested; under `trust = "none"` nobody needs them. A logout without a
+      token ends no login.
+      Decided: the daemon that starts with `trust = "none"` says so in one note.
+      Open: the trust model as a whole (who is the Slayer, what a token may do, proof per
+      action, more than one human). The one-step login (`b8-login`) waits for that.
+      Open: `maykrd check` still asks for `slayer/allowed_signers` and the proof program
+      under `trust = "none"`.
 ## Prerequisites
 
 Needed by step 11 unless noted. All are the Slayer's to grant or do.
