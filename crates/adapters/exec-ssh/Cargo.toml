@@ -1,0 +1,15 @@
+[package]
+name = "vega-exec-ssh"
+description = "The ArenaExec facade over ssh: one command on an Arena that is another host, as the Arena's user, with nobody there to answer a question."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+thiserror = "2"
+vega-core = { path = "../../vega-core" }
+
+[dev-dependencies]
+# The contract of the ArenaExec facade, which this host's way passes too.
+vega-testkit = { path = "../../vega-testkit" }

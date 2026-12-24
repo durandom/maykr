@@ -60,3 +60,7 @@ pub use no_store::NoStore;
 
 pub mod programs;
 pub use programs::{Programs, WorktreeProgram};
+
+// The files of a Session on an Arena that is not this host.
+pub mod arena_files;
+pub use arena_files::ArenaFiles;

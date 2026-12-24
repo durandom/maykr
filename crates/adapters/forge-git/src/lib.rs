@@ -1,7 +1,7 @@
 //! The Forge and Worktrees facades on plain git.
 //!
 //! A `GitForge` is one clone of a Project's repository on one host: the
-//! Arena's own. Git is the sync: the clone talks to the remote and to
+//! Arena's own, which may be another one than the daemon's (`Git::on`). Git is the sync: the clone talks to the remote and to
 //! nothing else. It holds two things.
 //!
 //! The main line (`Forge`): its base is the tip of the remote's main
@@ -22,7 +22,6 @@
 mod git;
 mod repo;
 
-use std::fs;
 use std::path::{Path, PathBuf};
 
 use thiserror::Error;
@@ -145,16 +144,20 @@ fn holds_credential(remote: &str) -> bool {
         .is_some_and(|(user, _)| user.contains(':'))
 }
 
-fn git_version(git: &Git, cwd: &Path) -> Result<(), ConfigError> {
-    let ran = git.run(cwd, &["version"])?;
-    let found = ran.text().to_owned();
-    let numbers = found.split_whitespace().nth(2).unwrap_or_default();
+/// Whether what `git version` said is a version the adapter works with.
+pub fn is_new_enough(said: &str) -> bool {
+    let numbers = said.split_whitespace().nth(2).unwrap_or_default();
     let mut parts = numbers.split('.').map(|part| part.parse::<u32>().ok());
     let version = (parts.next().flatten(), parts.next().flatten());
-    match version {
-        (Some(major), Some(minor)) if (major, minor) >= OLDEST_GIT => Ok(()),
-        _ => Err(ConfigError::GitTooOld { found }),
+    matches!(version, (Some(major), Some(minor)) if (major, minor) >= OLDEST_GIT)
+}
+
+fn git_version(git: &Git, cwd: &Path) -> Result<(), ConfigError> {
+    let found = git.run(cwd, &["version"])?.text().to_owned();
+    if is_new_enough(&found) {
+        return Ok(());
     }
+    Err(ConfigError::GitTooOld { found })
 }
 
 impl GitForge {
@@ -199,21 +202,13 @@ impl GitForge {
         if holds_credential(&remote) {
             return Err(ConfigError::CredentialInRemote);
         }
-        let failed = |what: &str, error: std::io::Error| ConfigError::Failed {
-            reason: format!("{what}: {error}"),
-        };
-        fs::create_dir_all(&worktrees)
-            .map_err(|error| failed("the directory of the worktrees cannot be made", error))?;
         // Git names paths without the links in them.
-        let worktrees = worktrees
-            .canonicalize()
-            .map_err(|error| failed("the directory of the worktrees cannot be read", error))?;
+        let worktrees = git.real_dir(&worktrees)?;
         git_version(&git, &worktrees)?;
 
-        if !clone.exists() {
+        if !git.is_there(&clone)? {
             let parent = clone.parent().unwrap_or(Path::new("/"));
-            fs::create_dir_all(parent)
-                .map_err(|error| failed("the place of the clone cannot be made", error))?;
+            git.real_dir(parent)?;
             let made = Repo::new(git.clone(), parent.to_owned(), base.clone());
             let path = clone.as_os_str();
             let args = [
@@ -459,7 +454,7 @@ impl Worktrees for GitForge {
     fn worktree(&mut self, seat: &SeatAddress) -> Result<Worktree, WorktreeError> {
         let (branch, dir) = self.place(seat)?;
         if !self.has_worktree(&dir)? {
-            if dir.exists() {
+            if self.repo.git().is_there(&dir).map_err(unavailable)? {
                 return Err(WorktreeError::Refused {
                     reason: format!("{dir:?} is there and is no worktree of the clone"),
                 });

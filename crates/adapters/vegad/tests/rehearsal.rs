@@ -157,8 +157,12 @@ fn scenario_1_from_an_idea_to_a_closed_mission_with_the_daemon_killed_on_the_way
 }
 
 /// Scenario 10, as far as one host allows: the coordinating role in one
-/// Arena, the Sentinel in a second one with its own mux server, its own
-/// clone and worktrees, and the daemon reached over TCP.
+/// Arena, the Sentinel in a second one with its own mux server, and the
+/// daemon reached over TCP. The second Arena is declared as another host:
+/// it is reached by commands alone, through a stand-in for `ssh` that runs
+/// them in another home, with programs of its own under other paths.
+/// Unproven here: the wire, a second user, a second system and its clock,
+/// the tailnet, and the mux's own way to another host.
 #[test]
 fn scenario_10_two_arenas_on_one_host() {
     if let Some(why) = skipped() {
@@ -231,6 +235,7 @@ fn scenario_10_two_arenas_on_one_host() {
             &format!("home={}", stage.server_home("ganymede").display())
         ) >= 1
     );
+    stage.second_arena_is_apart();
     stage.no_secret_in_any_output();
 
     stage.report(

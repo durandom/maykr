@@ -1,17 +1,26 @@
 //! The place of one session: the worktree of its seat in its Arena, the
 //! shims in front of its tools, and the user whose harness it runs with.
+//!
+//! An Arena that is another host has a ground of its own. Everything of a
+//! session is made there by commands, and its clone is opened when the
+//! first session needs it: an Arena that is away stops its own sessions
+//! and nothing else of the Project.
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fs;
 use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use vega_core::harness_config::Host;
-use vega_core::{ArenaName, LaunchSpec, SummonId, Worktrees};
-use vega_daemon::launch::{Place, Placing};
+use vega_core::{ArenaName, LaunchSpec, SeatAddress, SummonId, Worktree, WorktreeError, Worktrees};
+use vega_daemon::ArenaFiles;
+use vega_daemon::launch::{Ground, Place, Placing};
+use vega_daemon::programs::{ArenaPrograms, PROGRAMS};
 use vega_forge_git::GitForge;
-use vega_shims::{Session, materialise, session_env};
+use vega_shims::{ACTIVATE, ACTIVATE_SCRIPT, Session, TOOLS, materialise, session_env};
 use vega_worktree_wt::WtWorktrees;
 
 /// The name of the directory of the shims in a session's own directory.
@@ -35,33 +44,142 @@ impl Trees {
     }
 }
 
+/// The clone of an Arena: opened, or opened when it is first needed. Every
+/// handle to it shares what was opened.
+#[derive(Clone)]
+pub struct ArenaClone {
+    open: Rc<dyn Fn() -> Result<Trees, String>>,
+    held: Rc<RefCell<Option<Trees>>>,
+}
+
+impl std::fmt::Debug for ArenaClone {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("ArenaClone").field(&self.held).finish()
+    }
+}
+
+impl ArenaClone {
+    /// A clone that `open` opens when it is first needed.
+    pub fn later(open: impl Fn() -> Result<Trees, String> + 'static) -> Self {
+        Self {
+            open: Rc::new(open),
+            held: Rc::default(),
+        }
+    }
+
+    /// Opens it now.
+    pub fn open(&self) -> Result<(), String> {
+        self.with(|_| Ok(()))
+    }
+
+    fn with<T>(
+        &self,
+        act: impl FnOnce(&mut dyn Worktrees) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let mut held = self.held.borrow_mut();
+        let trees = match held.take() {
+            Some(trees) => trees,
+            None => (self.open)()?,
+        };
+        act(held.insert(trees).worktrees())
+    }
+
+    /// The worktree of a seat, from the newest main line.
+    fn worktree(&self, seat: &SeatAddress) -> Result<Worktree, String> {
+        let synced = self.with(|trees| trees.sync().map_err(|error| error.to_string()));
+        if synced.is_err() {
+            // Whatever is wrong with it, the next session looks anew.
+            self.held.borrow_mut().take();
+        }
+        synced?;
+        self.with(|trees| trees.worktree(seat).map_err(|error| error.to_string()))
+    }
+
+    /// Takes the worktree of a seat away, unless there is work in it that
+    /// is nowhere else or it is not the clone's to take.
+    fn remove(&self, seat: &SeatAddress) -> Result<(), String> {
+        self.with(|trees| match trees.remove(seat) {
+            Err(error @ WorktreeError::Unavailable { .. }) => Err(error.to_string()),
+            _ => Ok(()),
+        })
+    }
+}
+
 /// What an Arena gives the sessions of one Project.
 #[derive(Debug, Clone)]
 pub struct ArenaSeats {
-    pub trees: Trees,
+    pub clone: ArenaClone,
     /// The user the sessions run as there.
     pub host: Host,
     /// How a session there reaches the daemon.
     pub daemon: String,
+    /// The programs there.
+    pub programs: ArenaPrograms,
+    /// Where the files of its sessions lie, when it is another host.
+    pub ground: Option<Ground>,
 }
 
 /// The places of the sessions of one Project, per Arena.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct Seats {
     pub arenas: BTreeMap<ArenaName, ArenaSeats>,
-    /// The program behind the shims.
-    pub shim: PathBuf,
-    /// The CLI of the sessions.
-    pub vega: PathBuf,
-    /// A session's `PATH` behind its shims: the directory of the CLI
-    /// first.
-    pub path: Vec<PathBuf>,
+}
+
+/// The session's `PATH` behind its shims: the directory of its CLI, then
+/// what the programs file lists.
+pub fn session_path(programs: &ArenaPrograms) -> Vec<PathBuf> {
+    let mut path: Vec<PathBuf> = Vec::new();
+    let dirs =
+        (programs.vega.parent().into_iter()).chain(programs.path.iter().map(PathBuf::as_path));
+    for dir in dirs {
+        if !path.iter().any(|held| held == dir) {
+            path.push(dir.to_owned());
+        }
+    }
+    path
 }
 
 fn text(what: &str, value: OsString) -> Result<String, String> {
     value
         .into_string()
         .map_err(|_| format!("{what} is not text, and the mux carries only text"))
+}
+
+fn shims_here(shims: &Path, shim: &Path) -> Result<(), String> {
+    let made = fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(shims)
+        .and_then(|()| materialise(shims, shim));
+    made.map_err(|error| format!("the shims of the session cannot be made: {error}"))
+}
+
+fn shims_there(files: &ArenaFiles, shims: &Path, shim: &Path) -> Result<(), String> {
+    files.private_dir(shims)?;
+    for tool in TOOLS {
+        files.link(shim, &shims.join(tool))?;
+    }
+    files.write_private(&shims.join(ACTIVATE), ACTIVATE_SCRIPT)
+}
+
+/// Asks the Arena for every program a session needs, before anything is
+/// made for it.
+fn programs_there(files: &ArenaFiles, programs: &ArenaPrograms) -> Result<(), String> {
+    let all = programs.all();
+    let paths: Vec<&Path> = all.iter().map(|(_, path)| *path).collect();
+    let lacking = files.lacking(&paths)?;
+    if lacking.is_empty() {
+        return Ok(());
+    }
+    let named = all.iter().filter(|(_, path)| lacking.contains(path));
+    let named: Vec<String> = named
+        .map(|(what, path)| format!("{what} is no program at {}", path.display()))
+        .collect();
+    let arena = files.arena();
+    Err(format!(
+        "the arena {arena} lacks what a session needs: {}. Install it there, or name where it is under [arena.{arena}] in {PROGRAMS}",
+        named.join("; ")
+    ))
 }
 
 impl Placing for Seats {
@@ -72,34 +190,30 @@ impl Placing for Seats {
         spec: &LaunchSpec,
         session_dir: &Path,
     ) -> Result<Place, String> {
-        let Some(seats) = self.arenas.get_mut(arena) else {
+        let Some(seats) = self.arenas.get(arena) else {
             return Err(format!(
                 "the arena {arena} has no place for a session: it needs a home, a work \
                  directory and a mux in the arenas file"
             ));
         };
-        // The newest main line first: a worktree starts from it.
-        let trees = seats.trees.worktrees();
-        trees.sync().map_err(|error| error.to_string())?;
-        let tree = trees
-            .worktree(&spec.seat)
-            .map_err(|error| error.to_string())?;
-
+        let programs = &seats.programs;
+        if let Some(ground) = &seats.ground {
+            programs_there(&ground.files, programs)?;
+        }
+        let tree = seats.clone.worktree(&spec.seat)?;
         let shims = session_dir.join(SHIMS);
-        let made = fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(&shims)
-            .and_then(|()| materialise(&shims, &self.shim));
-        made.map_err(|error| format!("the shims of the session cannot be made: {error}"))?;
+        match &seats.ground {
+            Some(ground) => shims_there(&ground.files, &shims, &programs.shim)?,
+            None => shims_here(&shims, &programs.shim)?,
+        }
 
-        let path = std::env::join_paths(&self.path)
+        let path = std::env::join_paths(session_path(programs))
             .map_err(|error| format!("the PATH of the session cannot be put together: {error}"))?;
         let session = Session {
             shims,
             path,
             worktree: tree.path.clone(),
-            vega: self.vega.clone(),
+            vega: programs.vega.clone(),
         };
         let mut env = BTreeMap::new();
         for (name, value) in session_env(&session) {
@@ -113,5 +227,21 @@ impl Placing for Seats {
             env,
             daemon: Some(seats.daemon.clone()),
         })
+    }
+
+    fn ground(&self, arena: &ArenaName) -> Option<Ground> {
+        self.arenas.get(arena)?.ground.clone()
+    }
+
+    fn clear(
+        &mut self,
+        arena: &ArenaName,
+        id: &SummonId,
+        seat_is_free: bool,
+    ) -> Result<(), String> {
+        match self.arenas.get(arena) {
+            Some(seats) if seat_is_free => seats.clone.remove(id.seat()),
+            _ => Ok(()),
+        }
     }
 }

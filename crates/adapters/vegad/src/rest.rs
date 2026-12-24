@@ -12,26 +12,33 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use vega_api::{Added, Parts, ProjectError, Projects};
 use vega_core::harness_config::Host;
 use vega_core::steering::Steering;
-use vega_core::{ArenaName, ProjectKey};
+use vega_core::{ArenaName, Mux, ProjectKey};
 use vega_daemon::arenas::{Arena, Arenas};
-use vega_daemon::launch::{self, Launching, Setup};
+use vega_daemon::launch::{self, Ground, Launching, Setup};
+use vega_daemon::programs::ArenaPrograms;
 use vega_daemon::{
     DaemonConfig, FileLedger, Home, NoStore, Programs, ProjectFiles, evidence, files, programs,
 };
 use vega_forge_git::{Config as ForgeConfig, Git, GitForge, Identity};
 use vega_gate_local::{Config as GateConfig, LocalGate};
-use vega_harness_claude::{ClaudeHarness, NAME as HARNESS};
+use vega_harness_claude::{ArenaHarness, ClaudeHarness, NAME as HARNESS};
 use vega_mux_rex::RexMux;
 use vega_worktree_wt::{Config as TreeConfig, Wt, WtWorktrees};
 
-use crate::seats::{ArenaSeats, Seats, Trees};
+use crate::seats::{ArenaClone, ArenaSeats, Seats, Trees, session_path};
+use crate::ways::{Ways, is_here};
 
 /// The mux of a Project: the real one, with the launcher in front.
-pub type TheMux = Launching<RexMux, ClaudeHarness>;
+pub type TheMux = Launching<RexMux, ArenaHarness>;
+
+/// How git reaches the remote from an Arena that is another host, when the
+/// remote is behind ssh: with nobody there to answer a question.
+pub(crate) const FAR_GIT_SSH: &str = "ssh -o BatchMode=yes";
 
 /// What every Project is opened with: the daemon's own configuration.
 #[derive(Debug, Clone)]
@@ -41,6 +48,8 @@ pub struct Shared {
     pub arenas: Arenas,
     pub programs: Programs,
     pub mux: RexMux,
+    /// How a command is run in the Arenas that are another host.
+    pub ways: Ways,
     /// A number from the system, drawn when the daemon started.
     pub seed: u128,
 }
@@ -66,6 +75,11 @@ pub struct Rest {
 /// The directories of a Project in the state tree, beside its work store.
 pub mod place {
     use super::{Home, PathBuf, ProjectKey};
+
+    /// Below the work directory of an Arena that is another host: what the
+    /// daemon keeps there for every Project. No Project has a dot in its
+    /// name.
+    pub const THERE: &str = ".vega2";
 
     /// The ledger of the Project.
     pub fn ledger(home: &Home, project: &ProjectKey) -> PathBuf {
@@ -118,23 +132,6 @@ fn private_dir(path: &Path) -> Result<(), String> {
     made.map_err(|error| format!("{} cannot be made: {error}", path.display()))
 }
 
-/// The session's `PATH` behind its shims: the directory of its CLI, then
-/// what the programs file lists.
-pub fn session_path(programs: &Programs) -> Vec<PathBuf> {
-    let mut path: Vec<PathBuf> = Vec::new();
-    let dirs = programs
-        .vega
-        .parent()
-        .into_iter()
-        .chain(programs.path.iter().map(PathBuf::as_path));
-    for dir in dirs {
-        if !path.iter().any(|held| held == dir) {
-            path.push(dir.to_owned());
-        }
-    }
-    path
-}
-
 impl Shared {
     fn identity(&self) -> Identity {
         Identity {
@@ -148,23 +145,23 @@ impl Shared {
     }
 
     /// A clone of the Project's repository with the worktrees beside it.
-    fn forge(
+    fn forge_config(
         &self,
+        git: Git,
         file: &evidence::ForgeFile,
         clone: PathBuf,
         worktrees: PathBuf,
-    ) -> Result<GitForge, String> {
+    ) -> ForgeConfig {
         let namespace = self.daemon.namespace.clone();
-        let config = ForgeConfig {
-            git: self.git(),
+        ForgeConfig {
+            git,
             clone,
             worktrees,
             remote: file.remote.clone(),
             base: file.base.clone(),
             namespace: namespace.unwrap_or_else(|| vega_forge_git::DEFAULT_NAMESPACE.to_owned()),
             identity: self.identity(),
-        };
-        GitForge::open(config).map_err(|error| error.to_string())
+        }
     }
 
     /// What one Arena gives the sessions of the Project.
@@ -187,29 +184,144 @@ impl Shared {
         if arena.mux.is_none() {
             return Err(missing("mux"));
         }
+        let programs = self.programs.on(name, is_here(arena)).ok_or_else(|| {
+            format!(
+                "the arena {name} is another host, and {} has no [arena.{name}] with the programs there",
+                programs::PROGRAMS
+            )
+        })?;
+        let daemon = match &arena.daemon {
+            Some(daemon) => daemon.clone(),
+            None if is_here(arena) => format!("unix:{}", self.home.socket().display()),
+            None => return Err(missing("daemon, and it is another host")),
+        };
         let dir = work.join(project.as_str());
-        let forge = self.forge(file, dir.join("clone"), dir.join("worktrees"))?;
-        let trees = match &self.programs.worktrees {
-            None => Trees::Git(Box::new(forge)),
-            Some(tool) => {
-                let settings = place::tree_settings(&self.home);
-                let mut wt = Wt::new(&tool.program, &self.git(), settings);
-                if let Some(patience) = tool.hook_patience {
-                    wt = wt.hook_patience(patience);
-                }
-                let approved = approved.to_vec();
-                Trees::Tool(Box::new(WtWorktrees::new(
-                    forge,
-                    TreeConfig { wt, approved },
-                )))
+        let exec = self.ways.exec(name);
+        let (git, settings) = match &exec {
+            None => (
+                Git::new(&programs.git, place::git_home(&self.home)),
+                place::tree_settings(&self.home),
+            ),
+            Some(exec) => {
+                let own = work.join(place::THERE);
+                let git = Git::new(&programs.git, own.join("git-home"))
+                    .env("GIT_SSH_COMMAND", FAR_GIT_SSH)
+                    .on(Rc::clone(exec), name.clone());
+                (git, own.join("worktree-settings"))
             }
         };
-        let own = format!("unix:{}", self.home.socket().display());
+        let config = self.forge_config(git.clone(), file, dir.join("clone"), dir.join("worktrees"));
+        let (tool, approved) = (programs.worktrees.clone(), approved.to_vec());
+        let clone = ArenaClone::later(move || {
+            let forge = GitForge::open(config.clone()).map_err(|error| error.to_string())?;
+            let Some(tool) = &tool else {
+                return Ok(Trees::Git(Box::new(forge)));
+            };
+            let mut wt = Wt::new(&tool.program, &git, &settings);
+            if let Some(patience) = tool.hook_patience {
+                wt = wt.hook_patience(patience);
+            }
+            let approved = approved.clone();
+            let trees = WtWorktrees::new(forge, TreeConfig { wt, approved });
+            Ok(Trees::Tool(Box::new(trees)))
+        });
+        let ground = self.ways.files(name).map(|files| Ground {
+            files,
+            sessions: dir.join("sessions"),
+        });
+        // On the daemon's own host a clone that cannot be made is known at
+        // once; another host may only be away for now.
+        if ground.is_none() {
+            clone.open()?;
+        }
         Ok(ArenaSeats {
-            trees,
+            clone,
             host: Host { home },
-            daemon: arena.daemon.clone().unwrap_or(own),
+            daemon,
+            programs,
+            ground,
         })
+    }
+
+    /// The places of a Project's sessions: every Arena one of its roles
+    /// runs in gets its clone.
+    pub fn seats(&self, project: &ProjectKey, files: &ProjectFiles) -> Result<Seats, String> {
+        let forge = evidence::forge(&self.home, project).map_err(|error| error.to_string())?;
+        let approved =
+            programs::approvals(&self.home, project).map_err(|error| error.to_string())?;
+        let mut seats = Seats::default();
+        for role in files.config.roles.values() {
+            if seats.arenas.contains_key(&role.arena) {
+                continue;
+            }
+            let Some(arena) = self.arenas.get(&role.arena) else {
+                return Err(format!("the arena {} is not declared", role.arena));
+            };
+            let arena_seats = self.arena_seats(project, arena, &forge, &approved)?;
+            // Said when the Project is opened, and not at a launch.
+            self.harness(&role.arena, &arena_seats.programs)?;
+            seats.arenas.insert(role.arena.clone(), arena_seats);
+        }
+        Ok(seats)
+    }
+
+    /// The harness as an Arena has it.
+    fn harness(&self, arena: &ArenaName, programs: &ArenaPrograms) -> Result<ArenaHarness, String> {
+        let Some(program) = programs.harness.get(HARNESS) else {
+            return Err(format!(
+                "{} names no program for the harness {HARNESS} on the arena {arena}",
+                programs::PROGRAMS
+            ));
+        };
+        let harness = ClaudeHarness {
+            program: program.clone(),
+            path: session_path(programs),
+        };
+        Ok(match self.ways.files(arena) {
+            Some(files) => ArenaHarness::on(harness, files),
+            None => ArenaHarness::here(harness),
+        })
+    }
+
+    /// The launcher of a Project in front of a mux.
+    pub fn launching<M: Mux>(
+        &self,
+        mux: M,
+        files: &ProjectFiles,
+        seats: Seats,
+        sessions: &Path,
+    ) -> Result<Launching<M, ArenaHarness>, String> {
+        // The one directory and the one user of the setup are never used:
+        // every session is given its place. Nor is the harness: every
+        // Arena has its own.
+        let setup = Setup {
+            roles: files.setups.clone(),
+            sessions: sessions.to_owned(),
+            work_dir: sessions.to_owned(),
+            host: Host {
+                home: sessions.to_owned(),
+            },
+            daemon: format!("unix:{}", self.home.socket().display()),
+            salt: salt(self.seed),
+        };
+        let mut harnesses = Vec::new();
+        for (arena, seats) in &seats.arenas {
+            harnesses.push((arena.clone(), self.harness(arena, &seats.programs)?));
+        }
+        let spare = ArenaHarness::here(ClaudeHarness {
+            program: self
+                .programs
+                .harness
+                .get(HARNESS)
+                .cloned()
+                .unwrap_or_default(),
+            path: Vec::new(),
+        });
+        let mut launching = Launching::new(mux, spare, setup);
+        for (arena, harness) in harnesses {
+            launching = launching.harness_on(arena, harness);
+        }
+        Ok(launching.placing(Box::new(seats)))
     }
 
     fn open(&self, project: &ProjectKey) -> Result<Opened, String> {
@@ -225,17 +337,18 @@ impl Shared {
         }
         let forge_file = evidence::forge(home, project).map_err(|error| error.to_string())?;
         let gate_file = evidence::gate(home, project).map_err(|error| error.to_string())?;
-        let approved = programs::approvals(home, project).map_err(|error| error.to_string())?;
 
         // The daemon's own clone: what is checked and what lands. No seat
         // works in it; its worktree directory stays empty.
         let state = home.project_state(project);
         private_dir(&state)?;
-        let forge = self.forge(
+        let forge = GitForge::open(self.forge_config(
+            self.git(),
             &forge_file,
             place::clone(home, project),
             state.join("no-seats"),
-        )?;
+        ))
+        .map_err(|error| error.to_string())?;
         let runs = place::gate(home, project);
         private_dir(&runs)?;
         let gate = LocalGate::new(GateConfig {
@@ -253,18 +366,7 @@ impl Shared {
         })
         .map_err(|error| error.to_string())?;
 
-        // Every Arena a role of the Project runs in gets its clone.
-        let mut arenas: BTreeMap<ArenaName, ArenaSeats> = BTreeMap::new();
-        for role in files.config.roles.values() {
-            if arenas.contains_key(&role.arena) {
-                continue;
-            }
-            let Some(arena) = self.arenas.get(&role.arena) else {
-                return Err(format!("the arena {} is not declared", role.arena));
-            };
-            let seats = self.arena_seats(project, arena, &forge_file, &approved)?;
-            arenas.insert(role.arena.clone(), seats);
-        }
+        let seats = self.seats(project, &files)?;
         let sessions = place::sessions(home, project);
         private_dir(&sessions)?;
         Ok(Opened {
@@ -272,26 +374,8 @@ impl Shared {
             ledger: FileLedger::new(place::ledger(home, project)),
             gate,
             forge,
-            seats: Seats {
-                arenas,
-                shim: self.programs.shim.clone(),
-                vega: self.programs.vega.clone(),
-                path: session_path(&self.programs),
-            },
+            seats,
             sessions,
-        })
-    }
-
-    fn harness(&self) -> Result<ClaudeHarness, String> {
-        let Some(program) = self.programs.harness.get(HARNESS) else {
-            return Err(format!(
-                "{} names no program for the harness {HARNESS}",
-                programs::PROGRAMS
-            ));
-        };
-        Ok(ClaudeHarness {
-            program: program.clone(),
-            path: session_path(&self.programs),
         })
     }
 }
@@ -361,24 +445,14 @@ impl Projects for Rest {
             Some(Err(reason)) => return Err(unavailable(project, reason)),
             Some(Ok(opened)) => opened,
         };
-        let harness = self
-            .shared
-            .harness()
+        let mux = (self.shared)
+            .launching(
+                self.shared.mux.clone(),
+                &opened.files,
+                opened.seats.clone(),
+                &opened.sessions,
+            )
             .map_err(|reason| unavailable(project, &reason))?;
-        // The one directory and the one user of the setup are never used:
-        // every session is given its place.
-        let setup = Setup {
-            roles: opened.files.setups.clone(),
-            sessions: opened.sessions.clone(),
-            work_dir: opened.sessions.clone(),
-            host: Host {
-                home: opened.sessions.clone(),
-            },
-            daemon: format!("unix:{}", self.shared.home.socket().display()),
-            salt: salt(self.shared.seed),
-        };
-        let mux = Launching::new(self.shared.mux.clone(), harness, setup)
-            .placing(Box::new(opened.seats.clone()));
         Ok(Parts {
             store: NoStore,
             mux,

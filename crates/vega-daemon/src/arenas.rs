@@ -14,7 +14,17 @@
 //!     [[arena]]
 //!     name = "triton"
 //!     capabilities = ["build"]
+//!     home = "/home/agent"
+//!     work = "/home/agent/vega2-work"
+//!     mux = "ssh:agent@triton"
+//!     reach = "ssh:agent@triton"        how commands are run there
+//!     daemon = "tcp:100.64.0.5:7411"
 //! ```
+//!
+//! `reach` says how the daemon runs a command in an Arena: `here`, on its
+//! own host, or `ssh:[<user>@]<host>`. Without it the mux says: a mux
+//! behind another host is reached the same way as its commands. Every path
+//! of an Arena that is another host is a path of that host.
 //!
 //! What an Arena can do decides which Session may run there, not its
 //! name: a role says what it needs, and runs in the first Arena declared
@@ -51,10 +61,68 @@ pub struct Arena {
     /// Where the server of the mux is: `own`, `socket:<absolute path>`,
     /// or `ssh:[<user>@]<host>`.
     pub mux: Option<MuxServer>,
+    /// How commands are run there: `here` or `ssh:[<user>@]<host>`.
+    /// Without it: as the mux is reached. See `Arena::reached`.
+    pub reach: Option<Reach>,
     /// How a session there reaches the daemon: `unix:<path>` or
     /// `tcp:<host>:<port>`. Without it: the socket in the daemon's home,
     /// which only an Arena on the daemon's own host can use.
     pub daemon: Option<String>,
+}
+
+/// How a command is run in an Arena.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "String")]
+pub enum Reach {
+    /// The Arena is the daemon's own host.
+    Here,
+    /// As an account on another host.
+    Ssh { user: Option<String>, host: String },
+}
+
+impl TryFrom<String> for Reach {
+    type Error = String;
+
+    fn try_from(text: String) -> Result<Self, String> {
+        if text == "here" {
+            return Ok(Self::Here);
+        }
+        let target = text.strip_prefix("ssh:").and_then(target);
+        match target {
+            Some((user, host)) => Ok(Self::Ssh { user, host }),
+            None => Err(format!(
+                "{text:?} says no way to run a command: write here or ssh:[<user>@]<host>"
+            )),
+        }
+    }
+}
+
+/// Reads `[<user>@]<host>`. What the two words may hold is the adapter's
+/// to say.
+fn target(text: &str) -> Option<(Option<String>, String)> {
+    let (user, host) = match text.split_once('@') {
+        Some((user, host)) => (Some(user.to_owned()), host),
+        None => (None, text),
+    };
+    let empty = host.is_empty() || user.as_deref() == Some("");
+    (!empty).then(|| (user, host.to_owned()))
+}
+
+impl Arena {
+    /// How a command is run there: what the file says, or as its mux is
+    /// reached. `None`: the file says neither.
+    pub fn reached(&self) -> Option<Reach> {
+        if let Some(reach) = &self.reach {
+            return Some(reach.clone());
+        }
+        Some(match self.mux.as_ref()? {
+            MuxServer::Own | MuxServer::Socket(_) => Reach::Here,
+            MuxServer::Ssh { user, host } => Reach::Ssh {
+                user: user.clone(),
+                host: host.clone(),
+            },
+        })
+    }
 }
 
 /// Where the server of an Arena's mux is.
@@ -81,15 +149,8 @@ impl TryFrom<String> for MuxServer {
         match text.split_once(':') {
             None if text == "own" => Ok(Self::Own),
             Some(("socket", path)) if path.starts_with('/') => Ok(Self::Socket(path.into())),
-            Some(("ssh", rest)) if !rest.is_empty() => {
-                let (user, host) = match rest.split_once('@') {
-                    Some((user, host)) => (Some(user.to_owned()), host),
-                    None => (None, rest),
-                };
-                if host.is_empty() || user.as_deref() == Some("") {
-                    return Err(no());
-                }
-                let host = host.to_owned();
+            Some(("ssh", rest)) => {
+                let (user, host) = target(rest).ok_or_else(no)?;
                 Ok(Self::Ssh { user, host })
             }
             _ => Err(no()),
@@ -126,6 +187,14 @@ impl Arenas {
                         arena.name
                     ));
                 }
+            }
+            // Files made here for a session that runs over there: refused.
+            let away = matches!(arena.mux, Some(MuxServer::Ssh { .. }));
+            if away && arena.reach == Some(Reach::Here) {
+                return Err(format!(
+                    "the arena {} has its mux on another host and is reached here: its sessions would find nothing of theirs",
+                    arena.name
+                ));
             }
             if let Some(daemon) = &arena.daemon {
                 daemon

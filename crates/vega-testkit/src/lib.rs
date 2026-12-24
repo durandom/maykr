@@ -47,3 +47,10 @@ mod fake_tool;
 pub mod tool_contract;
 
 pub use fake_tool::{FakeArenaExec, FakeBackup, FakeTool, FakeToolBench, StepLog, ran, ran_failed};
+
+// An Arena that is not the daemon's host, and what every way to run a
+// command on one must do.
+pub mod arena_exec_contract;
+mod far_arena;
+
+pub use far_arena::FarArena;

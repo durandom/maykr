@@ -9,7 +9,7 @@ use std::rc::Rc;
 use vega_api::{Api, Settings};
 use vega_bead_bd::{BdProjects, BdRelease, Tool};
 use vega_core::ArenaExec;
-use vega_daemon::arenas::{self, ARENAS, Arena, Arenas, MuxServer};
+use vega_daemon::arenas::{self, ARENAS, Arenas, MuxServer};
 use vega_daemon::programs::{self, PROGRAMS};
 use vega_daemon::proof::ALLOWED_SIGNERS;
 use vega_daemon::tools::{ArchiveTool, InstallerTool, LocalExec, PlacedTool, Site};
@@ -22,6 +22,7 @@ use vega_worktree_wt::WtRelease;
 
 use crate::MINT;
 use crate::rest::{Rest, Shared};
+use crate::ways::{Ways, is_here};
 
 /// The Projects of the daemon: real work stores in front of the rest.
 pub type TheProjects = BdProjects<Rest>;
@@ -50,12 +51,6 @@ pub struct Composed {
     pub config: DaemonConfig,
     /// What whoever starts the daemon should know: one line each.
     pub notes: Vec<String>,
-}
-
-/// Whether the Arena is on the daemon's own host: its mux is not reached
-/// through another machine.
-pub fn is_here(arena: &Arena) -> bool {
-    matches!(arena.mux, Some(MuxServer::Own | MuxServer::Socket(_)))
 }
 
 /// Where the server of an Arena's mux is, in the words of its adapter.
@@ -107,7 +102,7 @@ pub fn mint(home: &Home) -> Result<Option<GithubAppTokens<HttpsTransport>>, Stri
 }
 
 /// The tools the daemon manages, on every Arena of its own host. An Arena
-/// on another host has none yet: nothing here runs a command there.
+/// on another host has none yet: its tools are placed by hand.
 pub fn tools(home: &Home, arenas: &Arenas, programs: &Programs) -> Result<Tools, String> {
     let mut tools = Tools::new();
     let failed = |error: vega_core::ToolError| error.to_string();
@@ -194,6 +189,7 @@ pub fn compose(home: &Home) -> Result<Composed, String> {
     let shared = Shared {
         home: home.clone(),
         mux: mux(&config, &arenas, &programs)?,
+        ways: Ways::of(&arenas, &programs)?,
         daemon: config.clone(),
         arenas: arenas.clone(),
         programs: programs.clone(),

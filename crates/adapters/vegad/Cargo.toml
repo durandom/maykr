@@ -19,6 +19,7 @@ vega-bead-bd = { path = "../bead-bd" }
 vega-core = { path = "../../vega-core" }
 vega-daemon = { path = "../../vega-daemon" }
 vega-engine = { path = "../../vega-engine" }
+vega-exec-ssh = { path = "../exec-ssh" }
 vega-forge-git = { path = "../forge-git" }
 vega-forge-token-github = { path = "../forge-token-github" }
 vega-gate-local = { path = "../gate-local" }
@@ -29,3 +30,6 @@ vega-worktree-wt = { path = "../worktree-wt" }
 
 [dev-dependencies]
 serde_json = "1"
+vega-git-lab = { path = "../git-lab" }
+# The Arena with a file system of its own, and a mux in memory.
+vega-testkit = { path = "../../vega-testkit" }

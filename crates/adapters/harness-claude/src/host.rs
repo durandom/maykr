@@ -121,9 +121,14 @@ pub fn read_object(file: &Path) -> Result<Option<Map<String, Value>>, ConfigErro
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(unreadable(file, error)),
     };
+    object_of(file, &text).map(Some)
+}
+
+/// The JSON object in the text of a file.
+pub fn object_of(file: &Path, text: &str) -> Result<Map<String, Value>, ConfigError> {
     // The reason has a line and a column, and nothing of the text: the
     // file may hold a login.
-    let value: Value = serde_json::from_str(&text).map_err(|error| {
+    let value: Value = serde_json::from_str(text).map_err(|error| {
         let (line, column) = (error.line(), error.column());
         unreadable(
             file,
@@ -131,7 +136,7 @@ pub fn read_object(file: &Path) -> Result<Option<Map<String, Value>>, ConfigErro
         )
     })?;
     match value {
-        Value::Object(object) => Ok(Some(object)),
+        Value::Object(object) => Ok(object),
         _ => Err(unreadable(file, "it does not hold a JSON object")),
     }
 }

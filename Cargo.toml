@@ -2,6 +2,7 @@
 resolver = "3"
 members = [
     "crates/adapters/bead-bd",
+    "crates/adapters/exec-ssh",
     "crates/adapters/forge-git",
     "crates/adapters/forge-token-github",
     "crates/adapters/gate-local",

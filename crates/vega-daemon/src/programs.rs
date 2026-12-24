@@ -10,6 +10,7 @@
 //!     shim  = "/opt/vega2/bin/vega-shim"     the program behind their shims
 //!     proof = "/usr/bin/ssh-keygen"          checks the Slayer's signature
 //!     path  = ["/usr/bin", "/bin"]           a session's PATH behind its shims
+//!     ssh   = "/usr/bin/ssh"                 runs the commands on another host
 //!
 //!     [harness]
 //!     <name> = "/path/to/its/program"        one line per harness a role names
@@ -17,7 +18,19 @@
 //!     [worktrees]                            without it: plain git worktrees
 //!     program = "/opt/vega2/bin/worktree-tool"
 //!     hook_patience = 90                     seconds a Project's hook may take
+//!
+//!     [arena.triton]                         the programs on an Arena that is
+//!     git  = "/usr/bin/git"                  another host, by their paths there
+//!     vega = "/opt/vega2/bin/vega"
+//!     shim = "/opt/vega2/bin/vega-shim"
+//!     path = ["/usr/bin", "/bin"]
+//!     [arena.triton.harness]                 and [arena.triton.worktrees]
+//!     <name> = "/path/to/its/program"
 //! ```
+//!
+//! An Arena that is another host has nothing of the daemon's: without a
+//! table of its own no session is placed there. An Arena on the daemon's
+//! host needs none, and is given one only to differ from the rest.
 //!
 //! Every path is absolute: the daemon looks nothing up on a `PATH`, its
 //! own or anybody's. Nothing here is a secret, and nothing here is run by
@@ -30,6 +43,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde::Deserialize;
+use vega_core::ArenaName;
 
 use crate::{FilesError, Home, profiles};
 
@@ -54,7 +68,26 @@ pub struct Programs {
     /// The program of each harness, by the name the role files use.
     pub harness: BTreeMap<String, PathBuf>,
     pub worktrees: Option<WorktreeProgram>,
+    /// The program that runs commands on another host.
+    pub ssh: PathBuf,
+    /// The programs of the Arenas that have a table of their own.
+    pub arenas: BTreeMap<ArenaName, ArenaPrograms>,
 }
+
+/// The programs an Arena gives its sessions, by their paths there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ArenaPrograms {
+    pub git: PathBuf,
+    pub vega: PathBuf,
+    pub shim: PathBuf,
+    pub path: Vec<PathBuf>,
+    pub harness: BTreeMap<String, PathBuf>,
+    pub worktrees: Option<WorktreeProgram>,
+}
+
+/// Where the program that reaches another host is unless the file says
+/// otherwise.
+pub const DEFAULT_SSH: &str = "/usr/bin/ssh";
 
 /// The tool that makes the worktrees of the seats, when there is one.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -74,6 +107,21 @@ struct File {
     vega: PathBuf,
     shim: PathBuf,
     proof: Option<PathBuf>,
+    path: Vec<PathBuf>,
+    #[serde(default)]
+    harness: BTreeMap<String, PathBuf>,
+    worktrees: Option<WorktreeFile>,
+    ssh: Option<PathBuf>,
+    #[serde(default)]
+    arena: BTreeMap<ArenaName, ArenaFile>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ArenaFile {
+    git: PathBuf,
+    vega: PathBuf,
+    shim: PathBuf,
     path: Vec<PathBuf>,
     #[serde(default)]
     harness: BTreeMap<String, PathBuf>,
@@ -103,7 +151,101 @@ fn absolute(what: &str, path: &Path) -> Result<(), String> {
     ))
 }
 
+fn harnesses(harness: &BTreeMap<String, PathBuf>) -> Result<(), String> {
+    for (name, program) in harness {
+        if !profiles::is_harness_name(name) {
+            return Err(format!(
+                "{name:?} is no name of a harness: lowercase letters, digits and dashes"
+            ));
+        }
+        absolute(&format!("the program of the harness {name}"), program)?;
+    }
+    Ok(())
+}
+
+fn worktree_program(file: Option<WorktreeFile>) -> Result<Option<WorktreeProgram>, String> {
+    let Some(worktrees) = file else {
+        return Ok(None);
+    };
+    absolute("the program of [worktrees]", &worktrees.program)?;
+    if worktrees.hook_patience == Some(0) {
+        return Err("hook_patience is zero: no hook could ever run".to_owned());
+    }
+    Ok(Some(WorktreeProgram {
+        program: worktrees.program,
+        hook_patience: worktrees.hook_patience.map(Duration::from_secs),
+    }))
+}
+
+impl ArenaFile {
+    fn read(self) -> Result<ArenaPrograms, String> {
+        for (what, path) in [
+            ("git", &self.git),
+            ("vega", &self.vega),
+            ("shim", &self.shim),
+        ] {
+            absolute(what, path)?;
+        }
+        for dir in &self.path {
+            absolute("an entry of path", dir)?;
+        }
+        harnesses(&self.harness)?;
+        Ok(ArenaPrograms {
+            git: self.git,
+            vega: self.vega,
+            shim: self.shim,
+            path: self.path,
+            harness: self.harness,
+            worktrees: worktree_program(self.worktrees)?,
+        })
+    }
+}
+
+impl ArenaPrograms {
+    /// Every program, with what it is for.
+    pub fn all(&self) -> Vec<(String, &Path)> {
+        let mut all = vec![
+            ("git".to_owned(), self.git.as_path()),
+            (
+                "the CLI of the sessions (vega)".to_owned(),
+                self.vega.as_path(),
+            ),
+            (
+                "the program behind the shims (shim)".to_owned(),
+                self.shim.as_path(),
+            ),
+        ];
+        for (name, program) in &self.harness {
+            all.push((format!("the harness {name}"), program.as_path()));
+        }
+        if let Some(worktrees) = &self.worktrees {
+            all.push((
+                "the worktree tool ([worktrees] program)".to_owned(),
+                worktrees.program.as_path(),
+            ));
+        }
+        all
+    }
+}
+
 impl Programs {
+    /// The programs of an Arena: those of its own table, or, on the
+    /// daemon's own host, those of the daemon. `None`: the Arena is
+    /// another host, and nobody said what is there.
+    pub fn on(&self, arena: &ArenaName, is_here: bool) -> Option<ArenaPrograms> {
+        if let Some(own) = self.arenas.get(arena) {
+            return Some(own.clone());
+        }
+        is_here.then(|| ArenaPrograms {
+            git: self.git.clone(),
+            vega: self.vega.clone(),
+            shim: self.shim.clone(),
+            path: self.path.clone(),
+            harness: self.harness.clone(),
+            worktrees: self.worktrees.clone(),
+        })
+    }
+
     /// Reads the text of the file.
     pub fn parse(text: &str) -> Result<Self, String> {
         // The message of the reader without the text of the file.
@@ -125,27 +267,16 @@ impl Programs {
         for dir in &file.path {
             absolute("an entry of path", dir)?;
         }
-        for (name, program) in &file.harness {
-            if !profiles::is_harness_name(name) {
-                return Err(format!(
-                    "{name:?} is no name of a harness: lowercase letters, digits and dashes"
-                ));
-            }
-            absolute(&format!("the program of the harness {name}"), program)?;
+        harnesses(&file.harness)?;
+        let worktrees = worktree_program(file.worktrees)?;
+        let ssh = file.ssh.unwrap_or_else(|| DEFAULT_SSH.into());
+        absolute("ssh", &ssh)?;
+        let mut arenas = BTreeMap::new();
+        for (name, table) in file.arena {
+            let read = table.read();
+            let read = read.map_err(|error| format!("[arena.{name}]: {error}"))?;
+            arenas.insert(name, read);
         }
-        let worktrees = match file.worktrees {
-            Some(worktrees) => {
-                absolute("the program of [worktrees]", &worktrees.program)?;
-                if worktrees.hook_patience == Some(0) {
-                    return Err("hook_patience is zero: no hook could ever run".to_owned());
-                }
-                Some(WorktreeProgram {
-                    program: worktrees.program,
-                    hook_patience: worktrees.hook_patience.map(Duration::from_secs),
-                })
-            }
-            None => None,
-        };
         Ok(Self {
             store: file.store,
             mux: file.mux,
@@ -156,6 +287,8 @@ impl Programs {
             path: file.path,
             harness: file.harness,
             worktrees,
+            ssh,
+            arenas,
         })
     }
 

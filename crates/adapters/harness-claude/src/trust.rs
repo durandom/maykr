@@ -26,9 +26,11 @@
 use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value, json};
+use vega_core::Call;
 use vega_core::harness_config::{ConfigError, Host, Trusted};
+use vega_daemon::ArenaFiles;
 
-use crate::host::{Lock, read_object, replace, text_of, unreadable};
+use crate::host::{Lock, object_of, read_object, replace, text_of, unreadable};
 
 /// The state file of the program, in the home of its user.
 pub const STATE: &str = ".claude.json";
@@ -55,6 +57,12 @@ fn toplevel(dir: &Path) -> &Path {
 fn main_checkout(top: &Path) -> Option<PathBuf> {
     // A directory cannot be read as a text: a main checkout gives none.
     let text = std::fs::read_to_string(top.join(".git")).ok()?;
+    main_root(top, &text).map(|main| real(&main))
+}
+
+/// The root of the main checkout, as the text of a worktree's `.git`
+/// names it.
+fn main_root(top: &Path, text: &str) -> Option<PathBuf> {
     let named = text.lines().find_map(|line| line.strip_prefix("gitdir:"))?;
     let gitdir = top.join(named.trim());
     let worktrees = gitdir.parent()?;
@@ -62,7 +70,7 @@ fn main_checkout(top: &Path) -> Option<PathBuf> {
     if worktrees.file_name()? != "worktrees" || common.file_name()? != ".git" {
         return None;
     }
-    common.parent().map(real)
+    common.parent().map(Path::to_owned)
 }
 
 /// Whether the state says the path is trusted. The program looks the
@@ -91,14 +99,39 @@ fn refused(reason: String) -> ConfigError {
     ConfigError::Refused { reason }
 }
 
-/// The paths to write so that the program started in `dir` does not ask,
+/// A directory a session works in, as its host sees it. Every path has
+/// its links followed.
+struct Spot {
+    dir: PathBuf,
+    /// The top of the working tree it lies in.
+    top: PathBuf,
+    /// The main checkout, when `top` is a worktree of a normal clone.
+    main: Option<PathBuf>,
+    home: PathBuf,
+}
+
+impl Spot {
+    /// The spot on this host.
+    fn here(dir: &Path, home: &Path) -> Self {
+        let dir = real(dir);
+        let top = toplevel(&dir).to_owned();
+        Self {
+            main: main_checkout(&top),
+            home: real(home),
+            dir,
+            top,
+        }
+    }
+}
+
+/// The paths to write so that the program started at `spot` does not ask,
 /// given what the state trusts already.
-fn wanted(state: &Map<String, Value>, dir: &Path, home: &Path) -> Result<Vec<String>, ConfigError> {
+fn wanted(state: &Map<String, Value>, spot: &Spot) -> Result<Vec<String>, ConfigError> {
+    let (dir, top, home) = (&*spot.dir, &*spot.top, &*spot.home);
     let text = |path: &Path| match path.to_str() {
         Some(text) => Ok(text.to_owned()),
         None => Err(refused(format!("{} is not text", path.display()))),
     };
-    let top = toplevel(dir);
     if dir == home || top == home {
         let why = "the harness keeps no trust for a home directory: a session works below it";
         return Err(refused(format!("{}: {why}", dir.display())));
@@ -111,8 +144,8 @@ fn wanted(state: &Map<String, Value>, dir: &Path, home: &Path) -> Result<Vec<Str
     if !trusted? {
         wanted.push(text(top)?);
     }
-    if let Some(main) = main_checkout(top).filter(|main| main != home) {
-        let main = text(&main)?;
+    if let Some(main) = spot.main.as_deref().filter(|main| *main != home) {
+        let main = text(main)?;
         if !trusts(state, &main) {
             wanted.push(main);
         }
@@ -120,11 +153,26 @@ fn wanted(state: &Map<String, Value>, dir: &Path, home: &Path) -> Result<Vec<Str
     Ok(wanted)
 }
 
+/// Marks every path trusted in the state read from `file`.
+fn set_all(
+    file: &Path,
+    state: &mut Map<String, Value>,
+    paths: &[String],
+) -> Result<(), ConfigError> {
+    if paths.iter().all(|path| set_trust(state, path)) {
+        return Ok(());
+    }
+    let why = "its projects are not shaped as the harness writes them";
+    Err(unreadable(file, why))
+}
+
 fn read(file: &Path) -> Result<Map<String, Value>, ConfigError> {
-    read_object(file)?.ok_or_else(|| {
-        let why = "it is not there: the harness has not been run and logged in by this user";
-        unreadable(file, why)
-    })
+    read_object(file)?.ok_or_else(|| never_ran(file))
+}
+
+fn never_ran(file: &Path) -> ConfigError {
+    let why = "it is not there: the harness has not been run and logged in by this user";
+    unreadable(file, why)
 }
 
 /// Whether the program of the user of `home` would start in `dir`
@@ -136,7 +184,7 @@ pub fn is_trusted(file: &Path, dir: &Path, home: &Path) -> Result<bool, ConfigEr
             dir.display()
         )));
     }
-    Ok(wanted(&read(file)?, &real(dir), &real(home))?.is_empty())
+    Ok(wanted(&read(file)?, &Spot::here(dir, home))?.is_empty())
 }
 
 /// Makes the program of the user of `home` trust `dir`. Nothing is
@@ -145,19 +193,14 @@ pub fn trust(file: &Path, dir: &Path, home: &Path) -> Result<Trusted, ConfigErro
     if is_trusted(file, dir, home)? {
         return Ok(Trusted::Already);
     }
-    let (dir, home) = (real(dir), real(home));
+    let spot = Spot::here(dir, home);
     let written = {
         // The program rewrites this file whenever it likes: look again
         // under its lock, and write what was read there.
         let _lock = Lock::take(file)?;
         let mut state = read(file)?;
-        let paths = wanted(&state, &dir, &home)?;
-        for path in &paths {
-            if !set_trust(&mut state, path) {
-                let why = "its projects are not shaped as the harness writes them";
-                return Err(unreadable(file, why));
-            }
-        }
+        let paths = wanted(&state, &spot)?;
+        set_all(file, &mut state, &paths)?;
         if !paths.is_empty() {
             replace(file, &text_of(&state), false)?;
         }
@@ -169,6 +212,133 @@ pub fn trust(file: &Path, dir: &Path, home: &Path) -> Result<Trusted, ConfigErro
         return Err(crate::host::not_written(file, why));
     }
     Ok(Trusted::New)
+}
+
+/// Says where a directory lies and gives the state file: `$1` is the
+/// home, `$2` the directory, `$3` the state file. One line each: the home
+/// and the directory with their links followed, the top of the working
+/// tree, what its `.git` points to, the checksum of the state file; then
+/// the state file. The checksum is taken first: a file that is changed
+/// while it is read is noticed when it is replaced.
+const LOOK: &str = r#"set -eu
+follow() { if [ -d "$1" ]; then (cd -- "$1" && pwd -P); else printf '%s\n' "$1"; fi; }
+[ -f "$3" ] || exit 3
+follow "$1"
+dir=$(follow "$2")
+printf '%s\n' "$dir"
+top=$dir
+while [ ! -e "$top/.git" ] && [ "$top" != / ]; do top=$(dirname -- "$top"); done
+[ -e "$top/.git" ] || top=$dir
+printf '%s\n' "$top"
+if [ -f "$top/.git" ]; then sed -n '/^gitdir:/{p;q;}' "$top/.git" | tr -d '\n'; fi
+echo
+cksum < "$3"
+cat "$3""#;
+
+/// Follows the links of the directory `$1`.
+const FOLLOW: &str = r#"if [ -d "$1" ]; then cd -- "$1" && pwd -P; else printf '%s\n' "$1"; fi"#;
+
+/// Puts the text on the standard input in place of the state file `$1` in
+/// one step, under the program's own lock, when the file still has the
+/// checksum `$2`. `$3` is how many bytes the text has. A lock is waited
+/// for, five seconds, and one older than a minute was left behind.
+const PUT: &str = r#"set -eu
+umask 077
+file=$1; lock=$1.lock; new=$1.tmp.vega2.$$
+trap 'rm -f "$new"' EXIT
+trap 'exit 1' HUP INT TERM
+rm -f "$new"
+cat > "$new"
+if [ "$(wc -c < "$new" | tr -d ' ')" != "$3" ]; then echo "the text did not arrive whole" >&2; exit 1; fi
+tries=0
+until mkdir "$lock" 2>/dev/null; do
+    if [ -n "$(find "$lock" -prune -mmin +1 2>/dev/null)" ] && rmdir "$lock" 2>/dev/null; then continue; fi
+    tries=$((tries + 1))
+    if [ "$tries" -gt 5 ]; then echo "another program holds its lock" >&2; exit 1; fi
+    sleep 1
+done
+trap 'rm -f "$new"; rmdir "$lock"' EXIT
+[ "$(cksum < "$file")" = "$2" ] || exit 5
+mv -f "$new" "$file""#;
+
+/// How often a file that changes under the daemon's hands is tried again.
+const TRIES: usize = 3;
+
+/// As `trust`, for the user of `home` on an Arena that is not this host.
+/// Every look and every change is a command run there; the state, which
+/// may hold a login, travels on standard input and output and stands in no
+/// argument and in no error.
+pub fn trust_on(
+    files: &ArenaFiles,
+    file: &Path,
+    dir: &Path,
+    home: &Path,
+) -> Result<Trusted, ConfigError> {
+    let text = |path: &Path| match path.to_str() {
+        Some(text) if path.is_absolute() => Ok(text.to_owned()),
+        _ => Err(refused(format!(
+            "{} is not an absolute path in text",
+            path.display()
+        ))),
+    };
+    let (file_text, dir, home) = (text(file)?, text(dir)?, text(home)?);
+    let failed = |error: String| crate::host::not_written(file, error);
+    let look = || -> Result<(Spot, String, Map<String, Value>), ConfigError> {
+        let call = Call::sh(LOOK, &[&home, &dir, &file_text]);
+        let ran = files.run(&call).map_err(|error| unreadable(file, error))?;
+        match ran.code {
+            Some(0) => {}
+            Some(3) => return Err(never_ran(file)),
+            _ => return Err(unreadable(file, ran.said())),
+        }
+        let mut parts = ran.stdout.splitn(6, '\n');
+        let mut line = || parts.next().unwrap_or_default().to_owned();
+        let (home, dir, top) = (line().into(), line().into(), PathBuf::from(line()));
+        let (git, sum, state) = (line(), line(), line());
+        let main = match main_root(&top, &git) {
+            None => None,
+            Some(main) => {
+                let said = files.must("following a link", &Call::sh(FOLLOW, &[text(&main)?]));
+                let said = said.map_err(|error| unreadable(file, error))?;
+                Some(PathBuf::from(said.trim_end_matches('\n')))
+            }
+        };
+        let state = object_of(file, &state)?;
+        let spot = Spot {
+            dir,
+            top,
+            main,
+            home,
+        };
+        Ok((spot, sum, state))
+    };
+
+    for tried in 0..TRIES {
+        let (spot, sum, mut state) = look()?;
+        let paths = wanted(&state, &spot)?;
+        if paths.is_empty() {
+            // Seen on a fresh read: after a change of ours, or before any.
+            return Ok(if tried == 0 {
+                Trusted::Already
+            } else {
+                Trusted::New
+            });
+        }
+        set_all(file, &mut state, &paths)?;
+        let new = text_of(&state);
+        let call = Call::sh(PUT, &[&file_text, &sum, &new.len().to_string()]);
+        let ran = files.run(&call.stdin(&new)).map_err(failed)?;
+        if !matches!(ran.code, Some(0 | 5)) {
+            return Err(failed(ran.said()));
+        }
+    }
+    let (spot, _, state) = look()?;
+    if wanted(&state, &spot)?.is_empty() {
+        return Ok(Trusted::New);
+    }
+    Err(failed(
+        "another program keeps writing the file, and the trust was lost each time".to_owned(),
+    ))
 }
 
 #[cfg(test)]

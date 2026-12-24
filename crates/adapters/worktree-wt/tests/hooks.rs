@@ -7,7 +7,7 @@ mod support;
 
 use std::fs;
 use std::path::Path;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use support::{BYE, POST, PRE, seat, settings, skipped, worktrees, worktrees_with, wt};
 use vega_core::{SeatAddress, WorktreeError, Worktrees};
@@ -311,12 +311,17 @@ fn hooks_that_take_longer_than_their_limit_are_given_up_on() {
     }
     let lab = Lab::new("wt-slow");
     lab.land(".gitignore", "*.mark\n");
-    let slow = "sleep 3 && echo late > late.mark";
+    // It ends when it is let go, or by itself after some twenty seconds.
+    let go = lab.dir("go.flag");
+    let slow = format!(
+        "n=0; until test -f {} || test $n -ge 200; do n=$((n+1)); sleep 0.1; done; echo late > late.mark",
+        go.display()
+    );
+    let slow = slow.as_str();
     lab.land(".config/wt.toml", &hooks(&[("post-start", "warm", slow)]));
     let impatient = wt(&lab).hook_patience(Duration::from_millis(300));
     let mut trees = worktrees_with(&lab, &[slow], impatient);
 
-    let started = Instant::now();
     let failed = trees.worktree(&first());
 
     let Err(WorktreeError::Unavailable { reason }) = &failed else {
@@ -327,10 +332,14 @@ fn hooks_that_take_longer_than_their_limit_are_given_up_on() {
         "{reason}"
     );
     assert!(reason.contains("did not come back"), "{reason}");
-    assert!(
-        started.elapsed() < Duration::from_secs(3),
-        "it was waited for"
-    );
+    // No clock says so: the call runs a dozen other programs too. A hook
+    // that was waited for has left its file, and one that still runs
+    // leaves it as soon as it is let go.
+    let (_, dir) = trees.forge().place(&first()).unwrap();
+    assert!(!dir.join("late.mark").exists(), "it was waited for");
+    fs::write(&go, "").unwrap();
+    std::thread::sleep(Duration::from_secs(2));
+    assert!(!dir.join("late.mark").exists(), "it still ran");
     // With the time it needs it is run again, to its end.
     let mut patient = worktrees(&lab, &[]);
     let made = patient.worktree(&first()).expect("a worktree");
