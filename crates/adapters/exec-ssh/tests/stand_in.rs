@@ -32,6 +32,10 @@ impl Bench {
         Self::doing(RUN)
     }
 
+    /// The stand-in itself is read by `bash`: two of the tests give the
+    /// command a group of its own, as the ssh server does, and the `sh` of
+    /// some hosts refuses that without a terminal. The command for the
+    /// other host is still read by `/bin/sh`.
     fn doing(what: &str) -> Self {
         static NEXT: AtomicU32 = AtomicU32::new(0);
         let nth = NEXT.fetch_add(1, Ordering::Relaxed);
@@ -39,7 +43,7 @@ impl Bench {
         fs::create_dir_all(dir.join("home")).unwrap();
         let program = dir.join("ssh");
         let script = format!(
-            "#!/bin/sh\ndir='{}'\nprintf '%s\\n' \"$@\" >> \"$dir/args\"\nfor command in \"$@\"; do :; done\n{what}\n",
+            "#!/bin/bash\ndir='{}'\nprintf '%s\\n' \"$@\" >> \"$dir/args\"\nfor command in \"$@\"; do :; done\n{what}\n",
             dir.display()
         );
         fs::write(&program, script).unwrap();
