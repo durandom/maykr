@@ -48,7 +48,7 @@ pub use proof::SshProof;
 // The daemon itself: one turn at a time, and the process around the turns.
 pub mod daemon;
 
-pub use daemon::{DEFAULT_RHYTHM, Daemon, Turn};
+pub use daemon::{Chore, DEFAULT_RHYTHM, Daemon, Turn};
 
 pub mod serve;
 

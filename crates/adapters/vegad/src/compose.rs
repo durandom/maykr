@@ -25,9 +25,10 @@ use vega_harness_claude::provision::ClaudeRelease;
 use vega_mux_rex::{RexMux, RexRelease, RexTool, Server};
 use vega_worktree_wt::WtRelease;
 
-use crate::MINT;
+use crate::dropped::Dropped;
 use crate::rest::{Rest, Shared};
 use crate::ways::{Ways, is_here};
+use crate::{MINT, arena_tools};
 
 /// The Projects of the daemon: real work stores in front of the rest.
 pub type TheProjects = BdProjects<Rest>;
@@ -151,13 +152,15 @@ pub fn backups(home: &Home, config: &DaemonConfig, tool: Tool) -> Result<Backups
     })
 }
 
-/// The tools the daemon manages, on every Arena of its own host. An Arena
-/// on another host has none yet: its tools are placed by hand. The work is
-/// backed up by `backups` before the tool that holds it changes.
+/// The tools the daemon manages, on every Arena: those of its own host
+/// below the state tree, those of another host over there
+/// (`arena_tools`). The work is backed up by `backups` before the tool
+/// that holds it changes.
 pub fn tools(
     home: &Home,
     arenas: &Arenas,
     programs: &Programs,
+    ways: &Ways,
     backups: &Rc<RefCell<Backups>>,
 ) -> Result<Tools, String> {
     let mut tools = Tools::new();
@@ -214,6 +217,21 @@ pub fn tools(
             });
         }
     }
+    for arena in arenas.list().iter().filter(|arena| !is_here(arena)) {
+        let Some(exec) = ways.tools(&arena.name) else {
+            continue;
+        };
+        for (name, tool) in arena_tools::tools(arena, programs, &exec)? {
+            tools = tools.with(ManagedTool {
+                name: name
+                    .parse()
+                    .map_err(|_| format!("{name:?} is no name of a tool"))?,
+                arena: arena.name.clone(),
+                tool,
+                backup: None,
+            });
+        }
+    }
     Ok(tools)
 }
 
@@ -237,12 +255,13 @@ pub fn compose(home: &Home) -> Result<Composed, String> {
             home.config().join(PROGRAMS).display()
         ));
     };
+    let ways = Ways::of(&arenas, &programs)?;
     let seed =
         launch::random().map_err(|error| format!("the system gives no random number: {error}"))?;
     let shared = Shared {
         home: home.clone(),
         mux: mux(&config, &arenas, &programs)?,
-        ways: Ways::of(&arenas, &programs)?,
+        ways: ways.clone(),
         daemon: config.clone(),
         arenas: arenas.clone(),
         programs: programs.clone(),
@@ -270,6 +289,12 @@ pub fn compose(home: &Home) -> Result<Composed, String> {
     }
     let projects = BdProjects::start(home, tool, Rest::new(shared))
         .map_err(|error| format!("the projects of the home cannot be listed: {error}"))?;
+    let dropped = Dropped::new(
+        home.clone(),
+        (arenas.clone(), programs.clone(), ways.clone()),
+        mux(&config, &arenas, &programs)?,
+        projects.rest().held(),
+    );
     let reopening = projects.reopening(release, site);
 
     let mut notes = news;
@@ -301,7 +326,8 @@ pub fn compose(home: &Home) -> Result<Composed, String> {
     let store_tool = vega_bead_bd::TOOL_NAME
         .parse()
         .map_err(|_| "the work stores' tool has no name".to_owned())?;
-    let tools = tools(home, &arenas, &programs, &backups)?.holding(store_tool, Box::new(reopening));
+    let tools =
+        tools(home, &arenas, &programs, &ways, &backups)?.holding(store_tool, Box::new(reopening));
     api = api.with_tools(tools);
     if config.backup.to.is_none() {
         notes.push(format!(
@@ -309,7 +335,9 @@ pub fn compose(home: &Home) -> Result<Composed, String> {
         ));
     }
     Ok(Composed {
-        daemon: Daemon::new(api, config.rhythm).with_backups(backups),
+        daemon: Daemon::new(api, config.rhythm)
+            .with_backups(backups)
+            .with_chore(Box::new(dropped)),
         config,
         notes,
     })

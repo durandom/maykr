@@ -27,6 +27,13 @@ use crate::backups::{About, Backups};
 /// unless the daemon's own file says otherwise.
 pub const DEFAULT_RHYTHM: Duration = Duration::from_secs(2);
 
+/// Work of the house: it looks for itself whether something is due.
+pub trait Chore: std::fmt::Debug {
+    /// Does at most one piece of it, and gives a line for the log when
+    /// there is something to say.
+    fn turn(&mut self, now: Timestamp) -> Option<String>;
+}
+
 /// See the head of this file.
 #[derive(Debug)]
 pub struct Daemon<P, T, V> {
@@ -40,6 +47,7 @@ pub struct Daemon<P, T, V> {
     backups: Option<Rc<RefCell<Backups>>>,
     /// When the Slayer was last to be told of the backups and could not be.
     not_told: Option<Timestamp>,
+    chore: Option<Box<dyn Chore>>,
 }
 
 /// How long the daemon waits before it tries again to tell the Slayer
@@ -67,6 +75,7 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Daemon<P, T, V> {
             stirred: BTreeSet::new(),
             backups: None,
             not_told: None,
+            chore: None,
         }
     }
 
@@ -76,6 +85,18 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Daemon<P, T, V> {
     pub fn with_backups(mut self, backups: Rc<RefCell<Backups>>) -> Self {
         self.backups = Some(backups);
         self
+    }
+
+    /// The same daemon, doing this chore between two beats.
+    #[must_use]
+    pub fn with_chore(mut self, chore: Box<dyn Chore>) -> Self {
+        self.chore = Some(chore);
+        self
+    }
+
+    /// One piece of the chore, if one is due.
+    pub fn tidy(&mut self, now: Timestamp) -> Option<String> {
+        self.chore.as_mut()?.turn(now)
     }
 
     /// One job of the backups, if one is due (`Backups::turn`), and what

@@ -5,7 +5,7 @@
 use vega_core::{
     Actor, BeadId, BeadStore, CommitId, InboxKind, Report, SeatAddress, WorktreeError, Worktrees,
 };
-use vega_engine::{Cleared, InboxItem, LANDED_KEPT, UNCLAIMED_KEPT, UNLANDED_KEPT};
+use vega_engine::{Cleared, DiscardError, InboxItem, LANDED_KEPT, UNCLAIMED_KEPT, UNLANDED_KEPT};
 use vega_testkit::{Crash, FakeWorktrees};
 
 use super::{World, commit, parsed, sentinel, summon, t, triton, uac, world};
@@ -324,4 +324,94 @@ fn a_kill_at_any_point_leaves_no_worktree_that_a_later_beat_does_not_remove() {
     for point in 1..=effects {
         assert_eq!(through(Some(point)).1, 1, "after {point}");
     }
+}
+
+impl Arena {
+    /// What the Slayer is shown of a worktree, by its token.
+    fn shown(&self, seat: &SeatAddress) -> String {
+        let held = self.trees.unpublished(seat).expect("a worktree");
+        held.token(seat)
+    }
+
+    fn discard(&self, seat: &SeatAddress, token: &str) -> Result<(), DiscardError> {
+        let mut trees = self.trees.clone();
+        self.w.engine().discard_worktree(seat, token, &mut trees)
+    }
+}
+
+#[test]
+fn unpublished_work_goes_by_a_word_of_the_slayer_who_saw_what_is_lost() {
+    let a = arena();
+    let seat = a.landed();
+    let lost = a.trees.commit(&seat);
+    a.trees.edit(&seat);
+    a.beat(10);
+    a.beat(10 + LANDED);
+    let held = a.trees.unpublished(&seat).unwrap();
+    assert_eq!(held.commits.len(), 1);
+    assert_eq!((&held.commits[0].id, held.changes.len()), (&lost, 1));
+
+    assert_eq!(a.discard(&seat, &held.token(&seat)), Ok(()));
+
+    assert!(!a.there(&seat));
+    assert!(a.w.ledger.state().worktrees.is_empty());
+    assert_eq!(a.beat(10 + 9 * LANDED), None);
+    let gone = a.discard(&seat, &held.token(&seat));
+    let seat = seat.clone();
+    let none = WorktreeError::NoWorktree { seat };
+    assert_eq!(gone, Err(DiscardError::Worktree(none)));
+}
+
+#[test]
+fn nothing_is_discarded_that_was_not_shown() {
+    let a = arena();
+    let seat = a.landed();
+    a.trees.commit(&seat);
+    a.beat(10);
+    let shown = a.shown(&seat);
+    let stale = Err(DiscardError::Stale { seat: seat.clone() });
+    assert_eq!(a.discard(&seat, "0000000000000000"), stale);
+    assert_eq!(a.discard(&seat, ""), stale);
+
+    // One commit more than the Slayer saw.
+    a.trees.commit(&seat);
+    assert_eq!(a.discard(&seat, &shown), stale);
+    let shown = a.shown(&seat);
+    a.trees.edit(&seat);
+    assert_eq!(a.discard(&seat, &shown), stale);
+    assert!(a.there(&seat));
+}
+
+#[test]
+fn a_worktree_somebody_may_need_is_discarded_by_no_word() {
+    // Its session runs.
+    let a = arena();
+    let seat = sentinel(&a.w.one);
+    a.trees.clone().worktree(&seat).unwrap();
+    a.w.at_work(&a.w.one, "s-1");
+    let in_use = Err(DiscardError::InUse { seat: seat.clone() });
+    assert_eq!(a.discard(&seat, &a.shown(&seat)), in_use);
+
+    // It ended, and the seat owns its bead, which is open.
+    a.works(&a.w.one);
+    let a = arena();
+    a.works(&a.w.one);
+    a.w.judged(&a.w.one, "s-1", &commit('1'));
+    a.beat(20);
+    let owned = Err(DiscardError::Owned { seat: seat.clone() });
+    assert_eq!(a.discard(&seat, &a.shown(&seat)), owned);
+    // The seat of the Project has its work for as long as there is one.
+    let a = arena();
+    a.trees.clone().worktree(&uac()).unwrap();
+    let owned = Err(DiscardError::Owned { seat: uac() });
+    assert_eq!(a.discard(&uac(), &a.shown(&uac())), owned);
+
+    // Nobody can say whether a session runs in it.
+    let a = arena();
+    let seat = a.landed();
+    a.beat(10);
+    a.w.mux.make_unreachable(&triton());
+    let unknown = Err(DiscardError::Unknown { seat: seat.clone() });
+    assert_eq!(a.discard(&seat, &a.shown(&seat)), unknown);
+    assert!(a.there(&seat));
 }

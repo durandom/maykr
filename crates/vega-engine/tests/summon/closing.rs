@@ -241,6 +241,39 @@ fn a_plain_done_after_a_head_leaves_the_bead_open_until_that_head_has_landed() {
 }
 
 #[test]
+fn a_plain_done_says_which_bead_stays_open_for_a_head_that_has_not_landed() {
+    let w = world();
+    let seat = sentinel(&w.one);
+    let again = |session: &str, report: Report, at: u64| {
+        w.store()
+            .comment(&Actor::Slayer, &w.one, Some(&seat), "Once more.", t(at))
+            .unwrap();
+        let id = summon(w.last_change(), "r4-comment", &seat);
+        let mut engine = w.engine();
+        engine.pump(t(at)).unwrap();
+        engine.brief(&id, &parsed(session), t(at)).unwrap();
+        let reported = engine.report(&parsed(session), report, t(at + 1)).unwrap();
+        w.exit(&seat);
+        reported.not_landed
+    };
+    w.judged(&w.one, "s-1", &commit('1'));
+
+    let told = again("s-2", done(), 10);
+    assert_eq!(told, Some((w.one.clone(), commit('1'))));
+    assert!(!w.is_closed(&w.one));
+
+    // A new head is no plain done: nothing is odd about its bead.
+    assert_eq!(again("s-3", offers('2'), 20), None);
+    // Nor is there a head to wait for after giving up.
+    let gave_up = Report::GaveUp {
+        reason: "It cannot be done.".to_owned(),
+    };
+    assert_eq!(again("s-4", gave_up, 30), None);
+    assert_eq!(again("s-5", done(), 40), None);
+    assert!(w.is_closed(&w.one));
+}
+
+#[test]
 fn a_plain_done_after_a_red_verdict_does_not_close_the_bead_either() {
     let w = world();
     w.gate.fail(&commit('1'), super::EVIDENCE);

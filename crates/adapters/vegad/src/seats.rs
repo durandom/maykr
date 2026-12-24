@@ -16,7 +16,8 @@ use std::rc::Rc;
 
 use vega_core::harness_config::Host;
 use vega_core::{
-    ArenaName, CommitId, LaunchSpec, SeatAddress, SummonId, Worktree, WorktreeError, Worktrees,
+    ArenaName, CommitId, LaunchSpec, SeatAddress, SummonId, Unpublished, Worktree, WorktreeError,
+    Worktrees,
 };
 use vega_daemon::ArenaFiles;
 use vega_daemon::launch::{Ground, Place, Placing};
@@ -107,6 +108,10 @@ impl Worktrees for ArenaClone {
 
     fn discard(&mut self, seat: &SeatAddress) -> Result<(), WorktreeError> {
         self.with(|trees| trees.discard(seat))
+    }
+
+    fn unpublished(&self, seat: &SeatAddress) -> Result<Unpublished, WorktreeError> {
+        self.with(|trees| trees.unpublished(seat))
     }
 
     fn sync(&mut self) -> Result<(), WorktreeError> {
@@ -203,7 +208,7 @@ fn programs_there(files: &ArenaFiles, programs: &ArenaPrograms) -> Result<(), St
         .collect();
     let arena = files.arena();
     Err(format!(
-        "the arena {arena} lacks what a session needs: {}. Install it there, or name where it is under [arena.{arena}] in {PROGRAMS}",
+        "the arena {arena} lacks what a session needs: {}. What {PROGRAMS} calls managed the daemon places: vega tool upgrade <name> --arena {arena}. Install the rest there, or name where it is under [arena.{arena}]",
         named.join("; ")
     ))
 }

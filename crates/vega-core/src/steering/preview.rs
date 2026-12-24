@@ -342,11 +342,15 @@ impl Writes {
 /// A digest that gives the same number for the same input in every process
 /// and every build (FNV-1a, 64 bits). It tells previews apart; it is no
 /// defence against someone who looks for a collision.
-struct Digest(u64);
+pub(crate) struct Digest(u64);
 
 impl Digest {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self(0xcbf2_9ce4_8422_2325)
+    }
+
+    pub(crate) fn number(&self) -> u64 {
+        self.0
     }
 
     fn bytes(&mut self, bytes: &[u8]) {
@@ -357,7 +361,7 @@ impl Digest {
     }
 
     /// The length goes in first, so two texts never read as one.
-    fn text(&mut self, text: &str) {
+    pub(crate) fn text(&mut self, text: &str) {
         self.bytes(&(text.len() as u64).to_le_bytes());
         self.bytes(text.as_bytes());
     }

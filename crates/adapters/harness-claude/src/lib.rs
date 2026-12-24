@@ -163,7 +163,7 @@ impl HarnessConfig for ClaudeHarness {
     }
 
     fn drift(&self, profile: &Profile, host: &Host) -> Result<Vec<Drift>, ConfigError> {
-        config::drift(profile, host)
+        config::drift(host::From::Here, profile, host)
     }
 
     fn apply(&self, profile: &Profile, host: &Host) -> Result<Applied, ConfigError> {

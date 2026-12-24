@@ -66,6 +66,12 @@ if [ -f "$1" ]; then
     echo copied
 fi"#;
 
+/// Says with its exit code when there is no such file.
+const READ: &str = r#"if [ ! -e "$1" ]; then exit 3; fi
+cat "$1""#;
+
+const IS_DIR: &str = r#"test -d "$1""#;
+
 const REMOVE_FILES: &str = r#"rm -f "$@""#;
 
 /// Prints what is no program anybody may run, one line each: its place in
@@ -156,6 +162,21 @@ impl ArenaFiles {
         let what = format!("copying {}", path.display());
         let said = self.must(&what, &Call::sh(COPY, &[text(path)?, text(to)?]))?;
         Ok(!said.is_empty())
+    }
+
+    /// What a file holds. `None`: it is not there.
+    pub fn read(&self, path: &Path) -> Result<Option<String>, String> {
+        let ran = self.run(&Call::sh(READ, &[text(path)?]))?;
+        match ran.code {
+            Some(0) => Ok(Some(ran.stdout)),
+            Some(3) => Ok(None),
+            _ => Err(ran.said()),
+        }
+    }
+
+    /// Whether a directory is there.
+    pub fn is_dir(&self, path: &Path) -> Result<bool, String> {
+        Ok(self.run(&Call::sh(IS_DIR, &[text(path)?]))?.ok())
     }
 
     /// Moves a file onto another, in one step.

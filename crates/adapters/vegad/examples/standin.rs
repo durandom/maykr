@@ -9,6 +9,9 @@
 //! environment of a Session does not give it, and it ignores the
 //! arguments the harness adapter planned for the real program.
 //!
+//! Asked for its version it says one the daemon works with, and does
+//! nothing else: `vegad check` asks.
+//!
 //! `STANDIN_LOG` names a file it appends what it did to, one line each;
 //! `STANDIN_TOKENS` one it appends the token of its session to, for the
 //! rehearsal to look for in everything else;
@@ -364,6 +367,10 @@ impl Me {
 }
 
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--version") {
+        println!("2.1.295 (Claude Code)");
+        return;
+    }
     let seat = var("VEGA2_SEAT");
     let project = seat.split('@').nth(1).unwrap_or_default();
     let project = project.split('/').next().unwrap_or_default().to_owned();

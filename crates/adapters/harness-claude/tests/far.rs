@@ -9,7 +9,7 @@ use std::rc::Rc;
 
 use serde_json::{Value as Json, json};
 use support::{Scratch, harness, object};
-use vega_core::harness_config::{ConfigError, Host, Profile, Trusted};
+use vega_core::harness_config::{ConfigError, Differs, Host, Profile, Trusted};
 use vega_core::{ArenaExec, ArenaName, Call, ExecError, HarnessConfig, Ran};
 use vega_daemon::ArenaFiles;
 use vega_daemon::tools::LocalExec;
@@ -161,12 +161,61 @@ fn an_arena_that_is_away_is_no_trust() {
     stage.far.away(true);
     let refused = stage.trust(&dir).unwrap_err().to_string();
     assert!(refused.contains("off the network"), "{refused}");
-    // Its configuration is not looked at either, and that is said.
+    // Its configuration cannot be looked at either, and that is said.
     let drift = stage.harness.drift(&Profile::default(), &stage.host);
     assert!(
-        matches!(drift, Err(ConfigError::Refused { .. })),
-        "{drift:?}"
+        drift.is_err_and(|error| error.to_string().contains("off the network")),
+        "it was away"
     );
+}
+
+#[test]
+fn what_differs_on_the_arena_is_told_and_nothing_is_written_there() {
+    let stage = Stage::new();
+    let profile = Profile::parse(
+        "instructions = \"Be brief.\"\nsecret = [\"apiKeyHelper\"]\n[managed]\n\"model\" = \"opus\"\n\"tui\" = \"default\"\n\"copyOnSelect\" = true\n[fleeting]\n\"theme\" = \"dark\"\n",
+    )
+    .unwrap();
+    let there = |name: &str| stage.far.real(&stage.host.home.join(name));
+
+    // Never set up: that is no "nothing differs".
+    std::fs::remove_dir_all(there(".claude")).ok();
+    let refused = stage.harness.drift(&profile, &stage.host).unwrap_err();
+    assert!(refused.to_string().contains("not been set up"), "{refused}");
+
+    std::fs::create_dir_all(there(".claude")).unwrap();
+    let settings = "{\"model\": \"haiku\", \"apiKeyHelper\": \"SECRET\", \"other\": \"SECRET\"}";
+    std::fs::write(there(".claude/settings.json"), settings).unwrap();
+    stage.write_state("{\"copyOnSelect\": true, \"oauthAccount\": \"SECRET\"}");
+    let calls = stage.far.calls().len();
+
+    let drift = stage.harness.drift(&profile, &stage.host).unwrap();
+
+    let told: Vec<(&str, &Differs)> = (drift.iter())
+        .map(|drift| (drift.key.as_str(), &drift.how))
+        .collect();
+    let changed = Differs::Changed {
+        wanted: "\"opus\"".to_owned(),
+        found: "\"haiku\"".to_owned(),
+    };
+    assert_eq!(
+        told,
+        [
+            ("model", &changed),
+            ("tui", &Differs::Missing),
+            ("other", &Differs::Undeclared),
+            ("instructions", &Differs::Missing),
+        ]
+    );
+    assert!(!format!("{drift:?}").contains("SECRET"));
+    let settings_now = std::fs::read_to_string(there(".claude/settings.json")).unwrap();
+    assert_eq!(settings_now, settings);
+    assert!(!there(".claude/CLAUDE.md").exists());
+    let asked = &stage.far.calls()[calls..];
+    assert!(asked.iter().all(|call| call.stdin.is_none()));
+    // Written it is not.
+    let refused = stage.harness.apply(&profile, &stage.host);
+    assert!(matches!(refused, Err(ConfigError::Refused { .. })));
 }
 
 /// The program there writes its state just before the daemon does, so

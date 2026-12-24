@@ -7,8 +7,8 @@ use std::time::Duration;
 use thiserror::Error;
 use vega_core::{
     Actor, BeadError, BeadFilter, BeadId, BeadKind, BeadState, BeadStore, BeadUpdate, ChangeKind,
-    Fact, FactIntent, Forge, Gate, Ledger, LedgerError, LedgerState, Mux, Report, SeatAddress,
-    SessionEnd, SessionId, Timestamp, WaitingOn,
+    CommitId, Fact, FactIntent, Forge, Gate, Ledger, LedgerError, LedgerState, Mux, Report,
+    SeatAddress, SessionEnd, SessionId, Timestamp, WaitingOn,
 };
 
 use crate::brief::hold;
@@ -34,6 +34,10 @@ pub struct Reported {
     /// owns it, else the tracker bead of the Project. `None` when the
     /// Project has no tracker bead: then no fact is recorded.
     pub recorded_on: Option<BeadId>,
+    /// "Done" without a head was reported, and the bead stays open: this
+    /// head was reported done before and has not landed. It closes when
+    /// that head lands. `None`: nothing of the kind.
+    pub not_landed: Option<(BeadId, CommitId)>,
 }
 
 /// Why a session may not work. No work without a claim.
@@ -147,6 +151,13 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
                 Report::Done { head: None } | Report::Waiting { .. } => {}
             }
         }
+        let mut not_landed = None;
+        if let (Report::Done { head: None }, Some(bead)) = (&report, &seat.bead)
+            && home.as_ref() == Some(bead)
+        {
+            let head = state.offered.get(bead);
+            not_landed = head.map(|head| (bead.clone(), head.clone()));
+        }
         // Done, and nothing to land: what the report finishes is closed.
         if report == (Report::Done { head: None }) {
             for bead in self.finished(&state, &seat, session)? {
@@ -168,6 +179,7 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
         Ok(Reported {
             seat,
             recorded_on: home,
+            not_landed,
         })
     }
 

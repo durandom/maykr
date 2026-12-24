@@ -60,7 +60,7 @@ pub use reaction::{InboxKind, Reaction, ReactionName};
 pub use report::{Report, WaitingOn};
 pub use seat::SeatAddress;
 pub use summon::SummonId;
-pub use worktree::{Worktree, WorktreeError, Worktrees};
+pub use worktree::{LoneCommit, Unpublished, Worktree, WorktreeError, Worktrees};
 
 // The tools an adapter drives, and the commands that put them on a host.
 mod arena_exec;

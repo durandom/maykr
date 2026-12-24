@@ -30,6 +30,8 @@ use vega_harness_claude::{ArenaHarness, ClaudeHarness, NAME as HARNESS};
 use vega_mux_rex::RexMux;
 use vega_worktree_wt::{Config as TreeConfig, Wt, WtWorktrees};
 
+use crate::arena_tools::programs_on;
+use crate::dropped::Held;
 use crate::seats::{ArenaClone, ArenaSeats, Seats, Trees, session_path};
 use crate::ways::{Ways, is_here};
 
@@ -70,6 +72,7 @@ struct Opened {
 pub struct Rest {
     shared: Shared,
     opened: BTreeMap<ProjectKey, Result<Opened, String>>,
+    held: Held,
 }
 
 /// The directories of a Project in the state tree, beside its work store.
@@ -184,7 +187,7 @@ impl Shared {
         if arena.mux.is_none() {
             return Err(missing("mux"));
         }
-        let programs = self.programs.on(name, is_here(arena)).ok_or_else(|| {
+        let programs = programs_on(arena, &self.programs)?.ok_or_else(|| {
             format!(
                 "the arena {name} is another host, and {} has no [arena.{name}] with the programs there",
                 programs::PROGRAMS
@@ -387,7 +390,13 @@ impl Rest {
         Self {
             shared,
             opened: BTreeMap::new(),
+            held: Held::default(),
         }
+    }
+
+    /// The Projects that are open, now and later.
+    pub fn held(&self) -> Held {
+        Rc::clone(&self.held)
     }
 
     /// Every Project that could not be opened, with the reason.
@@ -421,7 +430,10 @@ impl Projects for Rest {
         // Not opened yet, or not opened the last time: tried anew.
         let opened = self.shared.open(project);
         let answer = match &opened {
-            Ok(_) => Ok(Added::New),
+            Ok(_) => {
+                self.held.borrow_mut().insert(project.clone());
+                Ok(Added::New)
+            }
             Err(reason) => Err(unavailable(project, reason)),
         };
         self.opened.insert(project.clone(), opened);

@@ -2,8 +2,9 @@
 //!
 //! It asks the Arena itself, by commands that only look: whether the user,
 //! the directories, the programs and the logins a session needs are there,
-//! and whether the forge can be read from there. Nothing is written there
-//! and nothing is started. A state file or a credential is asked whether it
+//! and whether the forge can be read from there. Two programs are run
+//! there, git and the harness, to say their version. Nothing is written
+//! there and nothing is left running. A state file or a credential is asked whether it
 //! is there and what it is called, and nothing of it is shown.
 
 use std::path::Path;
@@ -12,11 +13,15 @@ use std::rc::Rc;
 use vega_core::harness_config::Host;
 use vega_core::{ArenaExec, Call, ProjectKey};
 use vega_daemon::arenas::{ARENAS, Arena, Arenas};
-use vega_daemon::programs::{ArenaPrograms, PROGRAMS};
+use vega_daemon::programs::{ArenaPrograms, MANAGED, PROGRAMS, is_managed};
+use vega_daemon::tools::{Recipe, new_enough};
 use vega_daemon::{ArenaFiles, Home, Programs, evidence, files};
-use vega_forge_git::{Git, is_new_enough};
+use vega_forge_git::Git;
+use vega_forge_git::provision::GitRelease;
 use vega_harness_claude::NAME as HARNESS;
+use vega_harness_claude::provision::ClaudeRelease;
 
+use crate::arena_tools::{VEGA, programs_on};
 use crate::check::{Report, Status};
 use crate::rest::{FAR_GIT_SSH, place};
 use crate::ways::{is_here, way};
@@ -86,14 +91,20 @@ fn check_one(home: &Home, arena: &Arena, programs: &Programs, report: &mut Repor
         ),
         Some(_) => {}
     }
-    let there = programs.on(&arena.name, false);
+    let there = match programs_on(arena, programs) {
+        Ok(there) => there,
+        Err(error) => {
+            report.fix(Status::Wrong, &name, error, "correct the table");
+            return;
+        }
+    };
     if there.is_none() {
         report.fix(
             Status::Missing,
             &name,
             format!("it is another host, and {PROGRAMS} does not name the programs there"),
             format!(
-                "add [arena.{}] with git, vega, shim, path and harness, by their paths there",
+                "add [arena.{}] with git, vega, shim, path and harness, by their paths there or as {MANAGED:?}",
                 arena.name
             ),
         );
@@ -120,7 +131,9 @@ fn check_one(home: &Home, arena: &Arena, programs: &Programs, report: &mut Repor
     let path = there.as_ref().map_or(&[][..], |there| &there.path);
     look(arena, &files, path, &name, report);
     if let Some(there) = &there {
-        check_programs(arena, &files, there, &name, report);
+        let own = programs.on(&arena.name, false);
+        check_programs(arena, &files, there, own.as_ref(), &name, report);
+        check_versions(arena, &*exec, there, &name, report);
         check_git(home, arena, &exec, there, &name, report);
     }
     if report.problems() == before {
@@ -130,11 +143,82 @@ fn check_one(home: &Home, arena: &Arena, programs: &Programs, report: &mut Repor
             "another host: its user, its directories, its programs and the forge from there",
         );
     }
+    let named = programs.on(&arena.name, false);
+    let (placed, checked) = named.as_ref().map(who_places).unwrap_or_default();
     report.add(
         Status::Note,
         &name,
-        "its tools are not managed by the daemon; its mux server, and the way from there to the daemon, were not looked at",
+        format!(
+            "the daemon places there: {}; it checks only: {}; its mux server, and the way from there to the daemon, were not looked at",
+            listed(&placed),
+            listed(&checked)
+        ),
     );
+}
+
+fn listed(names: &[&str]) -> String {
+    if names.is_empty() {
+        return "nothing".to_owned();
+    }
+    names.join(" and ")
+}
+
+/// The tools the daemon places on the Arena, and those it only checks.
+fn who_places(named: &ArenaPrograms) -> (Vec<&'static str>, Vec<&'static str>) {
+    let harness = named.harness.get(HARNESS);
+    let worktrees = named.worktrees.as_ref().map(|tool| &tool.program);
+    let mut all = vec![(VEGA, is_managed(&named.vega))];
+    all.extend(harness.map(|program| (HARNESS, is_managed(program))));
+    all.extend(worktrees.map(|program| (vega_worktree_wt::TOOL_NAME, is_managed(program))));
+    all.push((vega_forge_git::provision::TOOL_NAME, false));
+    let (placed, checked): (Vec<_>, Vec<_>) = all.into_iter().partition(|(_, placed)| *placed);
+    let names = |all: Vec<(&'static str, bool)>| all.into_iter().map(|(name, _)| name).collect();
+    (names(placed), names(checked))
+}
+
+/// Asks the programs that have an oldest version for theirs, on whichever
+/// host. One that is not there is named already.
+pub fn check_versions(
+    arena: &Arena,
+    exec: &dyn ArenaExec,
+    there: &ArenaPrograms,
+    name: &str,
+    report: &mut Report,
+) {
+    let harness = ClaudeRelease::new();
+    let git: (&str, &Path, &dyn Recipe) = ("git", &there.git, &GitRelease);
+    let program = there.harness.get(HARNESS);
+    let harness = program.map(|program| (HARNESS, program.as_path(), &harness as &dyn Recipe));
+    let files = |path: &Path| {
+        let call = Call::sh(
+            r#"test -f "$1" && test -x "$1""#,
+            &[path.display().to_string()],
+        );
+        exec.run(&arena.name, &call).is_ok_and(|ran| ran.ok())
+    };
+    for (tool, program, recipe) in std::iter::once(git).chain(harness) {
+        if !files(program) {
+            continue;
+        }
+        let path = program.display().to_string();
+        if let Err(why) = new_enough(exec, &arena.name, recipe, &path) {
+            let old = " is too old:";
+            let what = if why.contains(old) {
+                let why = why.replacen(old, ";", 1);
+                format!("the {tool} there is too old, {path}: {why}")
+            } else {
+                format!("the {tool} there, {path}: {why}")
+            };
+            let mut fix = format!("install a newer {tool}, or name another one in {PROGRAMS}");
+            if tool == HARNESS {
+                let arena = &arena.name;
+                fix.push_str(&format!(
+                    "; where the daemon places it: vega tool upgrade {tool} --arena {arena}"
+                ));
+            }
+            report.fix(Status::Wrong, name, what, fix);
+        }
+    }
 }
 
 fn is_loopback(daemon: &str) -> bool {
@@ -217,23 +301,40 @@ fn check_programs(
     arena: &Arena,
     files: &ArenaFiles,
     there: &ArenaPrograms,
+    named: Option<&ArenaPrograms>,
     name: &str,
     report: &mut Report,
 ) {
+    // The same programs in the same order, as the file names them.
+    let named: Vec<bool> = named.map_or_else(Vec::new, |named| {
+        let all = named.all();
+        all.iter().map(|(_, path)| is_managed(path)).collect()
+    });
     let all = there.all();
     let paths: Vec<&Path> = all.iter().map(|(_, path)| *path).collect();
     match files.lacking(&paths) {
         Err(error) => report.fix(Status::Wrong, name, error, "run the check again"),
         Ok(lacking) => {
-            for (what, path) in all.iter().filter(|(_, path)| lacking.contains(path)) {
+            for (at, (what, path)) in all.iter().enumerate() {
+                if !lacking.contains(path) {
+                    continue;
+                }
+                let placed = named.get(at).copied().unwrap_or_default();
                 report.fix(
                     Status::Missing,
                     name,
                     format!("{what}: {} is no program there", path.display()),
-                    format!(
-                        "install it there, or name where it is under [arena.{}] in {PROGRAMS}",
-                        arena.name
-                    ),
+                    if placed {
+                        format!(
+                            "the daemon places it: vega tool upgrade <name> --arena {}; vega tool list names them",
+                            arena.name
+                        )
+                    } else {
+                        format!(
+                            "install it there, or name where it is under [arena.{}] in {PROGRAMS}",
+                            arena.name
+                        )
+                    },
                 );
             }
         }
@@ -251,8 +352,8 @@ fn check_programs(
     }
 }
 
-/// Whether git there is new enough, and reads the forge of every Project
-/// with a role in the Arena.
+/// Whether git there reads the forge of every Project with a role in the
+/// Arena.
 fn check_git(
     home: &Home,
     arena: &Arena,
@@ -266,20 +367,9 @@ fn check_git(
         .env("GIT_SSH_COMMAND", FAR_GIT_SSH)
         .on(Rc::clone(exec), arena.name.clone());
     let root = Path::new("/");
-    match git.run(root, &["version"]) {
-        // A program that is not there is named already.
-        Ok(ran) if !ran.ok() => return,
-        Err(_) => return,
-        Ok(ran) if !is_new_enough(ran.text()) => report.fix(
-            Status::Wrong,
-            name,
-            format!("the git there is too old: {}", ran.text()),
-            format!(
-                "install a newer one there and name it under [arena.{}]",
-                arena.name
-            ),
-        ),
-        Ok(_) => {}
+    // A program that is not there is named already.
+    if !git.run(root, &["version"]).is_ok_and(|ran| ran.ok()) {
+        return;
     }
     for project in files::projects(home).unwrap_or_default() {
         if !runs_there(home, &project, arena) {

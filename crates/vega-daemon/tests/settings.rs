@@ -341,3 +341,68 @@ fn the_programs_of_another_host_are_never_guessed_from_this_one() {
     let half = Programs::parse(&format!("{own}[arena.triton]\ngit = \"/far/g\"\n"));
     assert!(half.is_err());
 }
+
+const RELEASE: &str = "\n[release.vega]\nversion = \"0.1.0\"\nfrom = \"/srv/releases\"\n[release.vega.files]\nlinux-x64 = { file = \"vega.tar.gz\", sha256 = \"SUM\" }\n";
+
+#[test]
+fn a_release_names_a_version_a_source_and_a_checksum_per_platform() {
+    let own = "store = \"/s\"\nmux = \"/m\"\ngit = \"/g\"\nvega = \"/v\"\nshim = \"/v-shim\"\npath = [\"/bin\"]\n";
+    let text = format!("{own}{}", RELEASE.replace("SUM", &"A".repeat(64)));
+    let programs = Programs::parse(&text).unwrap();
+    let release = &programs.releases["vega"];
+    assert_eq!(release.version.as_str(), "0.1.0");
+    assert_eq!(release.files[0].0.to_string(), "linux-x64");
+    assert_eq!(release.files[0].1.sha256, "a".repeat(64));
+
+    for (from, to) in [
+        ("version = \"0.1.0\"", ""),
+        ("0.1.0", "../0.1.0"),
+        ("/srv/releases", "releases"),
+        ("/srv/releases", "http://releases.example"),
+        ("linux-x64", "plan9-x64"),
+        ("vega.tar.gz", "../vega.tar.gz"),
+        ("vega.tar.gz", "-x"),
+        (&"A".repeat(64), "none"),
+        ("[release.vega.files]", "sums = 1\n[release.vega.files]"),
+    ] {
+        assert!(text.contains(from), "{from}");
+        assert!(
+            Programs::parse(&text.replacen(from, to, 1)).is_err(),
+            "{from} -> {to}"
+        );
+    }
+}
+
+#[test]
+fn only_the_table_of_an_arena_may_leave_a_program_to_the_daemon() {
+    let own = "store = \"/s\"\nmux = \"/m\"\ngit = \"/g\"\nvega = \"/v\"\nshim = \"/v-shim\"\npath = [\"/bin\"]\n";
+    let table = "[arena.triton]\ngit = \"/g\"\nvega = \"managed\"\nshim = \"managed\"\npath = [\"/bin\"]\nharness = { some = \"managed\" }\nworktrees = { program = \"managed\" }\n";
+    let programs = Programs::parse(&format!("{own}{table}")).unwrap();
+    let triton = "triton".parse().unwrap();
+    let there = programs.on(&triton, false).unwrap();
+    let settled = there
+        .clone()
+        .settled(|which| Some(PathBuf::from(format!("/t/{which:?}").replace(' ', ""))));
+    let settled = settled.unwrap();
+    assert_eq!(settled.vega, Path::new("/t/Vega"));
+    assert_eq!(settled.shim, Path::new("/t/Shim"));
+    assert_eq!(settled.harness["some"], Path::new("/t/Harness(\"some\")"));
+    assert_eq!(
+        settled.worktrees.unwrap().program,
+        Path::new("/t/Worktrees")
+    );
+    assert_eq!(settled.git, Path::new("/g"));
+    assert!(there.settled(|_| None).is_err());
+
+    // The two programs of vega come together, git is never placed, and the
+    // daemon's own programs are paths.
+    for (from, to) in [
+        ("shim = \"managed\"", "shim = \"/v-shim\""),
+        ("git = \"/g\"", "git = \"managed\""),
+    ] {
+        let text = format!("{own}{}", table.replacen(from, to, 1));
+        assert!(Programs::parse(&text).is_err(), "{to}");
+    }
+    let text = format!("{}{table}", own.replace("\"/v\"", "\"managed\""));
+    assert!(Programs::parse(&text).is_err());
+}

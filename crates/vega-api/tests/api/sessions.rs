@@ -166,7 +166,8 @@ fn the_report_ends_the_session_and_its_token_is_dead() {
         reported,
         Ok(Reply::Reported {
             seat: seat.clone(),
-            recorded_on: Some(w.one.clone())
+            recorded_on: Some(w.one.clone()),
+            stays_open: None,
         })
     );
     let fact = w.changes().pop().unwrap();
@@ -650,4 +651,85 @@ fn a_beat_removes_the_worktree_of_a_seat_whose_bead_is_closed_when_its_time_is_o
     w.beat(t(21 + kept));
 
     assert_eq!(trees.there(), []);
+}
+
+#[test]
+fn a_plain_done_is_told_that_the_bead_waits_for_the_head_before() {
+    let w = world();
+    let head: vega_core::CommitId = super::parsed(&"a".repeat(40));
+    let session = w.sentinel_at_work(&w.one);
+    brief(&w, &session);
+    // The head was reported done by an earlier session of the seat.
+    let ledger = w.projects.ledger(&w.project);
+    let mut state = ledger.state();
+    state.offered.insert(w.one.clone(), head.clone());
+    ledger.set(state);
+
+    let reported = w.call(&session, done());
+
+    let Ok(Reply::Reported { stays_open, .. }) = reported else {
+        panic!("no report: {reported:?}");
+    };
+    let bead = w.one.clone();
+    assert_eq!(stays_open, Some(vega_api::StaysOpen { bead, head }));
+    assert!(w.store().show(&w.one).unwrap().state != vega_core::BeadState::Closed);
+}
+
+#[test]
+fn the_slayer_sees_what_a_worktree_holds_and_discards_exactly_that() {
+    use vega_core::Worktrees;
+    let w = world();
+    let slayer = w.slayer();
+    let seat = sentinel(&w.one);
+    let arena = w.projects.config(&w.project).roles[&seat.role]
+        .arena
+        .clone();
+    let mut trees = w.projects.trees(&w.project, &arena);
+    let show = || Verb::WorktreeShow { seat: seat.clone() };
+    assert_eq!(w.refused(&slayer, show()), ErrorCode::NoWorktree);
+    trees.worktree(&seat).unwrap();
+    let lost = trees.commit(&seat);
+
+    let held = w.call(&slayer, show());
+
+    let Ok(Reply::Worktree(held)) = held else {
+        panic!("nothing shown: {held:?}");
+    };
+    assert_eq!(
+        (&held.seat, &held.arena, &held.head),
+        (&seat, &arena, &lost)
+    );
+    assert_eq!((held.commits.len(), held.changes.len()), (1, 0));
+    assert_eq!(held.commits[0].id, lost);
+    assert!(trees.there().contains(&seat), "showing removes nothing");
+
+    let discard = |token: &str| Verb::WorktreeDiscard {
+        seat: seat.clone(),
+        token: token.to_owned(),
+    };
+    trees.edit(&seat);
+    assert_eq!(w.refused(&slayer, discard(&held.token)), ErrorCode::Stale);
+    let Ok(Reply::Worktree(held)) = w.call(&slayer, show()) else {
+        panic!("nothing shown");
+    };
+    assert_eq!(held.changes.len(), 1);
+    // The seat is at work: not by any token.
+    let session = w.sentinel_at_work(&w.one);
+    assert_eq!(w.refused(&slayer, discard(&held.token)), ErrorCode::InUse);
+    assert_eq!(
+        w.refused(&session, discard(&held.token)),
+        ErrorCode::NotSlayer
+    );
+    w.exit(&seat);
+    let bead = w.one.clone();
+    let closed = w.call(&slayer, Verb::Close { bead });
+    closed.unwrap();
+    for second in 2..200 {
+        w.beat(super::t(second));
+    }
+
+    let gone = w.call(&slayer, discard(&held.token));
+
+    assert_eq!(gone, Ok(Reply::WorktreeDiscarded { seat: seat.clone() }));
+    assert!(!trees.there().contains(&seat));
 }

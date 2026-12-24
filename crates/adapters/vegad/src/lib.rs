@@ -11,14 +11,19 @@
 //! - [`rest`]: the Projects behind the work stores.
 //! - [`seats`]: the place of a session, its worktree and its shims.
 //! - [`ways`]: how a command is run in an Arena that is another host.
+//! - [`arena_tools`]: the tools of such an Arena, placed and checked.
 //! - [`check`]: `vegad check`, which reads everything and starts nothing.
+//! - [`drift`]: `vegad drift`, which compares and writes nothing.
 //! - [`init`]: `vegad init`, which puts the shipped defaults where the
 //!   Slayer's configuration has none.
 //! - [`run`]: the process.
 
+pub mod arena_tools;
 pub mod check;
 mod check_there;
 pub mod compose;
+pub mod drift;
+pub mod dropped;
 pub mod init;
 pub mod rest;
 pub mod run;

@@ -7,7 +7,8 @@ use vega_core::harness_config::{Applied, ConfigError, Drift, Host, Profile, Rend
 use vega_core::{Harness, HarnessConfig, HarnessError};
 use vega_daemon::ArenaFiles;
 
-use crate::{ClaudeHarness, trust};
+use crate::host::From;
+use crate::{ClaudeHarness, config, trust};
 
 /// The harness as one Arena has it. Its program and the `PATH` of its
 /// sessions are paths of that Arena. A plan is made without a look at any
@@ -37,14 +38,14 @@ impl ArenaHarness {
         }
     }
 
-    /// The whole configuration of a user on another host is not looked at
-    /// yet: said, and never answered as "nothing differs".
+    /// The configuration of a user on another host is looked at and not
+    /// written yet: said, and never answered as "done".
     fn only_here(&self) -> Result<&ClaudeHarness, ConfigError> {
         match &self.files {
             None => Ok(&self.harness),
             Some(files) => Err(ConfigError::Refused {
                 reason: format!(
-                    "the configuration of a user on the arena {}, which is another host, is not managed yet",
+                    "the configuration of a user on the arena {}, which is another host, is not written yet",
                     files.arena()
                 ),
             }),
@@ -64,7 +65,10 @@ impl HarnessConfig for ArenaHarness {
     }
 
     fn drift(&self, profile: &Profile, host: &Host) -> Result<Vec<Drift>, ConfigError> {
-        self.only_here()?.drift(profile, host)
+        match &self.files {
+            None => self.harness.drift(profile, host),
+            Some(files) => config::drift(From::There(files), profile, host),
+        }
     }
 
     fn apply(&self, profile: &Profile, host: &Host) -> Result<Applied, ConfigError> {

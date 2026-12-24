@@ -249,6 +249,8 @@ fn a_session_is_refused_every_verb_of_the_slayer() {
         "preview",
         "apply",
         "project_add",
+        "worktree_show",
+        "worktree_discard",
         "tool_check",
         "tool_upgrade",
     ];

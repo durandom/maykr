@@ -98,6 +98,7 @@ cases![
     a_seat_without_a_worktree_has_nothing_to_publish,
     remove_takes_the_worktree_away_and_is_safe_to_repeat,
     a_worktree_with_work_that_is_not_published_is_not_removed,
+    unpublished_lists_what_only_the_worktree_has,
     discard_removes_whatever_is_in_the_worktree,
     a_published_branch_is_where_a_new_worktree_of_the_seat_goes_on,
     a_remote_that_cannot_be_reached_stops_sync_and_publish_and_no_worktree,
@@ -305,6 +306,43 @@ fn a_worktree_with_work_that_is_not_published_is_not_removed(bench: &mut dyn Wor
     bench.worktrees().publish(&seat).expect("publish");
     assert_eq!(bench.worktrees().remove(&seat), Ok(()));
     assert_eq!(bench.worktrees().publish(&seat), Err(no_worktree(&seat)));
+}
+
+fn unpublished_lists_what_only_the_worktree_has(bench: &mut dyn WorktreesBench) {
+    let seat = bench.seat();
+    assert_eq!(
+        bench.worktrees().unpublished(&seat),
+        Err(no_worktree(&seat))
+    );
+    let tree = worktree(bench, &seat);
+    let look = |bench: &mut dyn WorktreesBench| {
+        let found = bench.worktrees().unpublished(&seat);
+        found.expect("the clone can be asked")
+    };
+    let nothing = look(bench);
+    assert!(nothing.is_nothing(), "{nothing:?}");
+    assert_eq!((&nothing.path, &nothing.head), (&tree.path, &tree.head));
+
+    // What was published is not lost, what came after it is.
+    bench.commit(&seat);
+    bench.worktrees().publish(&seat).expect("publish");
+    assert!(look(bench).is_nothing());
+    let (first, second) = (bench.commit(&seat), bench.commit(&seat));
+    let two = look(bench);
+    let ids: Vec<&CommitId> = two.commits.iter().map(|commit| &commit.id).collect();
+    assert_eq!(ids, [&first, &second]);
+    assert!(two.commits.iter().all(|commit| !commit.subject.is_empty()));
+    assert!(two.changes.is_empty());
+
+    bench.edit(&seat);
+    let all = look(bench);
+    assert_eq!((all.commits.len(), all.changes.len()), (2, 1));
+    assert_eq!(all.head, second);
+    // Another list is another token, and so is the same list of another
+    // seat.
+    assert_ne!(all.token(&seat), two.token(&seat));
+    assert_ne!(all.token(&seat), all.token(&bench.other_seat()));
+    assert_eq!(all.token(&seat), look(bench).token(&seat));
 }
 
 fn discard_removes_whatever_is_in_the_worktree(bench: &mut dyn WorktreesBench) {

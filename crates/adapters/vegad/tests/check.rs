@@ -1,5 +1,6 @@
 //! `vegad check` and `vegad init` over throwaway homes: what is missing or
-//! wrong is said, nothing is written, nothing is run, no secret is shown.
+//! wrong is said, nothing is written, no secret is shown, and nothing is
+//! run but git and the harness, to say their versions.
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -12,6 +13,7 @@ use vega_daemon::Home;
 use vega_daemon::backups::{Backups, Copies, Inline, Plan};
 use vega_daemon::{DirShipping, TARGET_MARK};
 use vegad::check::{Report, Status, check, check_at};
+use vegad::drift::drift;
 use vegad::init::init;
 
 static NEXT: AtomicU32 = AtomicU32::new(0);
@@ -48,9 +50,15 @@ impl Scratch {
     }
 
     /// A file that is a program to whoever only looks at it. Nothing in
-    /// these tests runs it: it would fail.
+    /// these tests runs it: it would fail. git and the harness are asked
+    /// for their version, and for nothing else.
     fn program(&self, name: &str) -> PathBuf {
-        let path = self.write(&format!("bin/{name}"), "#!/bin/false\n");
+        let text = match name {
+            "git" => says("version", "git version 2.38.0"),
+            "harness" => says("--version", "2.1.295 (Claude Code)"),
+            _ => "#!/bin/false\n".to_owned(),
+        };
+        let path = self.write(&format!("bin/{name}"), &text);
         fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
         path
     }
@@ -60,6 +68,11 @@ impl Drop for Scratch {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
     }
+}
+
+/// A program that answers one question and fails at every other.
+fn says(asked: &str, answer: &str) -> String {
+    format!("#!/bin/sh\n[ \"$*\" = {asked} ] || exit 1\necho '{answer}'\n")
 }
 
 const MARK: &str = "THIS-IS-THE-PRIVATE-KEY-OF-THE-TEST";
@@ -381,6 +394,76 @@ fn every_thing_that_is_wrong_gets_one_line_with_what_to_do() {
 }
 
 #[test]
+fn a_program_below_the_oldest_version_that_works_is_said_with_what_to_do() {
+    let cases = [
+        (
+            "harness",
+            "--version",
+            "2.1.294 (Claude Code)",
+            "2.1.295 or newer",
+        ),
+        (
+            "harness",
+            "--version",
+            "something else",
+            "does not say a version",
+        ),
+        ("git", "version", "git version 2.37.9", "2.38 or newer"),
+    ];
+    for (program, asked, answer, expected) in cases {
+        let scratch = complete();
+        let found = after(&scratch, |s| {
+            fs::write(s.path(&format!("bin/{program}")), says(asked, answer)).unwrap();
+        });
+        one(&found, "arena ganymede", expected);
+        assert!(found[0].contains("install a newer"), "{found:?}");
+    }
+}
+
+#[test]
+fn what_would_be_placed_elsewhere_is_looked_at_before_anybody_needs_it() {
+    let with = |table: &str| {
+        let scratch = complete();
+        scratch.write("releases/vega.tar.gz", "an archive");
+        let from = scratch.path("releases").display().to_string();
+        let tools = scratch.path("config/tools.toml");
+        let text = fs::read_to_string(&tools).unwrap();
+        fs::write(tools, format!("{text}\n{}", table.replace("FROM", &from))).unwrap();
+        check(&scratch.home())
+    };
+    let table = |name: &str, file: &str, sum: &str| {
+        format!(
+            "[release.{name}]\nversion = \"1.0.0\"\nfrom = \"FROM\"\n[release.{name}.files]\nlinux-x64 = {{ file = \"{file}\", sha256 = \"{sum}\" }}\n"
+        )
+    };
+    // sha256 of "an archive".
+    let right = "9e691d5adacf0e102f203100842ffaba4e2a7dfe3dbd536827d3c0db8c7e88f1";
+    let report = with(&table("vega", "vega.tar.gz", right));
+    assert_eq!(problems(&report), Vec::<String>::new());
+    assert!(
+        report.about("release vega")[0]
+            .message
+            .contains("linux-x64")
+    );
+    let wrong = "0".repeat(64);
+    one(
+        &problems(&with(&table("vega", "vega.tar.gz", &wrong))),
+        "release vega",
+        "checksum",
+    );
+    one(
+        &problems(&with(&table("vega", "other.tar.gz", right))),
+        "release vega",
+        "cannot be read",
+    );
+    one(
+        &problems(&with(&table("rocket", "vega.tar.gz", right))),
+        "release rocket",
+        "no tool",
+    );
+}
+
+#[test]
 fn init_writes_the_shipped_files_once_and_never_over_what_is_there() {
     let scratch = Scratch::new();
     let home = scratch.home();
@@ -532,4 +615,32 @@ fn a_daemon_that_starts_puts_the_stores_back_when_the_new_tool_was_not_taken_int
     // And it waits to be told to the Slayer.
     let record = fs::read_to_string(home.state().join("backups/record.json")).unwrap();
     assert!(record.contains("9.9.9"), "{record}");
+}
+
+#[test]
+fn drift_shows_what_the_users_files_hold_against_the_profile_and_writes_nothing() {
+    let scratch = complete();
+    let home = scratch.home();
+    // The harness was never set up for this user: said, not "no drift".
+    let found = drift(&home, None).unwrap();
+    assert!(!found.whole());
+    assert!(found.to_string().contains("not been set up"), "{found}");
+
+    scratch.write(
+        "arena/home/.claude/settings.json",
+        "{\"autoMemoryEnabled\": \"by hand\", \"apiKeyHelper\": \"MARK-1\", \"mine\": \"MARK-2\"}\n",
+    );
+    let before = listing(&scratch.0);
+    let found = drift(&home, Some(&"ganymede".parse().unwrap())).unwrap();
+    assert!(found.whole());
+    let text = found.to_string();
+    assert!(text.starts_with("drift["), "{text}");
+    assert!(text.contains(",mine,undeclared,"), "{text}");
+    assert!(!text.contains("MARK"), "{text}");
+    assert_eq!(listing(&scratch.0), before);
+
+    assert!(drift(&home, Some(&"triton".parse().unwrap())).is_err());
+    fs::remove_file(scratch.path("config/harness/claude.toml")).unwrap();
+    let none = drift(&home, None).unwrap_err();
+    assert!(none.contains("vegad init"), "{none}");
 }

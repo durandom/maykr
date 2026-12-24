@@ -558,6 +558,14 @@ impl Tools {
         Ok(found)
     }
 
+    /// The Arenas a tool is on, or the one that is meant.
+    pub fn arenas(&self, name: &ToolName, only: Option<&ArenaName>) -> Vec<ArenaName> {
+        let meant =
+            |tool: &&ManagedTool| tool.name == *name && only.is_none_or(|only| tool.arena == *only);
+        let found = self.tools.iter().filter(meant);
+        found.map(|tool| tool.arena.clone()).collect()
+    }
+
     /// What is known about every tool, in the order they were added.
     /// Nothing is installed and nothing is checked.
     pub fn list(&self) -> Vec<ToolStatus> {

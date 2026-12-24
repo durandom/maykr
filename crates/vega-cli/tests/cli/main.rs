@@ -481,6 +481,8 @@ impl Busy {
             vec!["dismiss", &one],
             vec!["notify", "list"],
             vec!["project", "add", "other"],
+            vec!["worktree", "show", &seat_two],
+            vec!["worktree", "discard", &seat_two, "0000000000000000"],
             vec!["tool", "check", "mux"],
             vec!["tool", "upgrade", "mux"],
         ];

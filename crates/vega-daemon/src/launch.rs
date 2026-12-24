@@ -19,9 +19,10 @@
 //!
 //! An Arena on another host has a ground of its own (`Placing::ground`):
 //! the files of its sessions, the one of the token too, are written there,
-//! by commands, and nothing of them on the daemon's disk. When the mux
-//! forgets such a session, its directory is removed there first. The
-//! worktree of its seat stays: when that goes is the engine's to decide,
+//! by commands, and nothing of them on the daemon's disk.
+//!
+//! When the mux forgets a session, its directory is removed first,
+//! wherever it lies. The worktree of its seat stays: when that goes is the engine's to decide,
 //! on every Arena.
 
 use std::collections::BTreeMap;
@@ -322,18 +323,26 @@ impl<M: Mux, H: Harness + HarnessConfig> Launching<M, H> {
         }
     }
 
-    /// Removes the directory of a session on an Arena with a ground of its
-    /// own, its token with it. One that runs keeps it.
+    /// Removes the directory of a session, its token with it, on the disk
+    /// it lies on. One that runs keeps it.
     fn clear(&self, arena: &ArenaName, id: &SummonId) -> Result<(), MuxError> {
-        let Some(ground) = self.ground(arena) else {
-            return Ok(());
-        };
         let listed = self.inner.list(arena)?;
         let running = |session: &Session| session.id == *id && session.running;
         if listed.iter().any(running) {
             return Ok(());
         }
-        let cleared = (ground.files).remove_dir(&session_dir(&ground.sessions, id));
+        let cleared = match self.ground(arena) {
+            Some(ground) => (ground.files).remove_dir(&session_dir(&ground.sessions, id)),
+            None => {
+                let dir = session_dir(&self.setup.sessions, id);
+                match fs::remove_dir_all(&dir) {
+                    Err(error) if error.kind() != io::ErrorKind::NotFound => {
+                        Err(format!("{} cannot be removed: {error}", dir.display()))
+                    }
+                    _ => Ok(()),
+                }
+            }
+        };
         cleared.map_err(|reason| MuxError::Failed {
             arena: arena.clone(),
             reason,

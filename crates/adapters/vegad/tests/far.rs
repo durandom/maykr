@@ -14,19 +14,22 @@ use std::rc::Rc;
 use vega_api::Projects;
 use vega_core::steering::{Action, Guarded, Steering};
 use vega_core::{
-    Actor, ArenaExec, ArenaName, BeadId, BeadKind, BeadState, BeadStore, ChangeSeq, LaunchSpec,
-    LedgerState, Mux, NewBead, ProjectKey, SeatAddress, SessionId, SessionState, Started, SummonId,
-    Timestamp, WorktreeError,
+    Actor, ArenaExec, ArenaName, BeadId, BeadKind, BeadState, BeadStore, Call, ChangeSeq,
+    LaunchSpec, LedgerState, Mux, NewBead, ProjectKey, SeatAddress, SessionId, SessionState,
+    Started, SummonId, Timestamp, WorktreeError,
 };
 use vega_daemon::launch::{TOKEN as TOKEN_FILE, session_dir};
-use vega_daemon::tools::LocalExec;
-use vega_daemon::{DaemonConfig, Home, arenas, files, programs};
-use vega_engine::{Cleared, Engine, LANDED_KEPT};
+use vega_daemon::tools::{LocalExec, Site as ToolSite};
+use vega_daemon::{Chore, DaemonConfig, Home, arenas, files, programs};
+use vega_engine::{
+    Cleared, Engine, LANDED_KEPT, ManagedTool, Running, Sessions, ToolState, Tools, Upgrade,
+};
 use vega_git_lab::Lab;
 use vega_harness_claude::ArenaHarness;
 use vega_testkit::{FakeForge, FakeGate, FakeLedger, FakeMux, FarArena, SharedBeadStore};
 use vegad::check::{Report, Status, check};
 use vegad::compose;
+use vegad::dropped::{DROPPED_KEPT, Dropped, Held, NOTE};
 use vegad::init::init;
 use vegad::rest::{Rest, Shared, place};
 use vegad::ways::Ways;
@@ -64,9 +67,14 @@ impl Site {
         };
         let home = Home::from_env(var).unwrap();
         let far = lab.dir("far");
-        for name in ["vega", "vega-shim", "harness"] {
-            program(&far.join("bin").join(name), "#!/bin/false\n");
-            program(&lab.dir("daemon/bin").join(name), "#!/bin/false\n");
+        let harness = "#!/bin/sh\n[ \"$*\" = --version ] && echo '2.1.295 (Claude Code)'\n";
+        for (name, text) in [
+            ("vega", "#!/bin/false\n"),
+            ("vega-shim", "#!/bin/false\n"),
+            ("harness", harness),
+        ] {
+            program(&far.join("bin").join(name), text);
+            program(&lab.dir("daemon/bin").join(name), text);
         }
         std::os::unix::fs::symlink(lab.program(), far.join("bin/git")).unwrap();
         write(&far.join("home/agent/.claude.json"), "{}");
@@ -296,6 +304,170 @@ fn work_that_is_nowhere_else_is_never_removed() {
         "{refused:?}"
     );
     assert!(tree.join("work.txt").is_file());
+}
+
+/// The archive a person built for triton: the two programs of vega as
+/// scripts, in the directory the Slayer fills, and the table that names it.
+fn release(site: &Site, version: &str) -> String {
+    let build = site.lab.dir(&format!("daemon/build-{version}"));
+    program(
+        &build.join("vega"),
+        &format!("#!/bin/sh\n[ \"$1\" = --version ] && echo {version}\n"),
+    );
+    program(
+        &build.join("vega-shim"),
+        "#!/bin/sh\necho 'one of bd, git' >&2\nexit 2\n",
+    );
+    let releases = site.lab.dir("daemon/releases");
+    fs::create_dir_all(&releases).unwrap();
+    let file = format!("vega-{version}.tar.gz");
+    let packed = std::process::Command::new("/usr/bin/tar")
+        .arg("-czf")
+        .arg(releases.join(&file))
+        .arg("-C")
+        .arg(&build)
+        .args(["vega", "vega-shim"])
+        .status()
+        .unwrap();
+    assert!(packed.success());
+    let here: ArenaName = "ganymede".parse().unwrap();
+    let place = |name: &str| site.lab.dir(name).display().to_string();
+    let own = LocalExec::new(here.clone(), place("daemon/arena/home"));
+    let own = ToolSite::new(Rc::new(own), here, &place("daemon/none")).unwrap();
+    let sum = own
+        .sha256(&place(&format!("daemon/releases/{file}")))
+        .unwrap();
+    let platform = own.platform().unwrap();
+    format!(
+        "\n[release.vega]\nversion = \"{version}\"\nfrom = \"{}\"\n[release.vega.files]\n{platform} = {{ file = \"{file}\", sha256 = \"{sum}\" }}\n",
+        releases.display()
+    )
+}
+
+struct Nobody;
+
+impl Sessions for Nobody {
+    fn running(&self) -> Result<Vec<Running>, String> {
+        Ok(Vec::new())
+    }
+}
+
+fn arena_tools(it: &Far) -> Tools {
+    let shared = it.site.shared(Rc::new(it.far.clone()));
+    let arena = shared.arenas.get(&triton()).unwrap();
+    let exec: Rc<dyn ArenaExec> = Rc::new(it.far.clone());
+    let all = vegad::arena_tools::tools(arena, &shared.programs, &exec).unwrap();
+    all.into_iter().fold(Tools::new(), |tools, (name, tool)| {
+        tools.with(ManagedTool {
+            name: name.parse().unwrap(),
+            arena: triton(),
+            tool,
+            backup: None,
+        })
+    })
+}
+
+#[test]
+fn a_managed_program_is_placed_there_and_a_session_then_runs_it_by_a_path_that_stays() {
+    let mut it = far();
+    let config = it.site.lab.dir("daemon/config/tools.toml");
+    let table = release(&it.site, "1.0.0");
+    for name in ["vega", "vega-shim"] {
+        let path = it.far.path("bin").join(name).display().to_string();
+        it.site.edit("tools.toml", &path, "managed");
+    }
+    let without = fs::read_to_string(&config).unwrap();
+    fs::write(&config, format!("{without}{table}")).unwrap();
+    let place = |it: &mut Far| {
+        let shared = it.site.shared(Rc::new(it.far.clone()));
+        let project = "widget".parse().unwrap();
+        let files = files::load(&it.site.home, &project).unwrap();
+        let seats = shared.seats(&project, &files).unwrap();
+        let sessions = place::sessions(&it.site.home, &project);
+        let launching = shared.launching(it.mux.clone(), &files, seats, &sessions);
+        it.launching = launching.unwrap();
+    };
+    place(&mut it);
+    let before = below(&it.site.lab.dir("daemon"));
+
+    // Not there yet: no session, and the answer says what to do.
+    let (id, spec) = summon(1);
+    let refused = format!("{:?}", it.launching.start(&triton(), &id, &spec));
+    assert!(
+        refused.contains("vega tool upgrade <name> --arena triton"),
+        "{refused}"
+    );
+
+    let mut tools = arena_tools(&it);
+    let listed: Vec<(String, ToolState)> = (tools.list().iter())
+        .map(|tool| (tool.name.to_string(), tool.state))
+        .collect();
+    let not = |name: &str| (name.to_owned(), ToolState::NotInUse);
+    assert_eq!(listed, [not("vega"), not("claude"), not("git")]);
+    let mut upgrade = |name: &str| {
+        let done = tools.upgrade(&name.parse().unwrap(), None, &Nobody);
+        done.unwrap().remove(0).outcome
+    };
+    let vega = upgrade("vega");
+    assert!(matches!(vega, Upgrade::Upgraded { .. }), "{vega:?}");
+    // A person's program is taken as it is, once it passed.
+    let git = upgrade("git");
+    assert!(matches!(git, Upgrade::Upgraded { .. }), "{git:?}");
+    // The harness there has no help that names what a session needs.
+    let harness = upgrade("claude");
+    assert!(
+        matches!(harness, Upgrade::CheckFailed { .. }),
+        "{harness:?}"
+    );
+
+    let started = it.launching.start(&triton(), &id, &spec);
+    assert_eq!(started, Ok(Started::New));
+    let used = it.far.path("work/.vega2/tools/use/vega");
+    let run = it.mux.launched(&triton(), &id).unwrap().run;
+    let path = run.env["PATH"].clone();
+    assert!(path.contains(used.to_str().unwrap()), "{path}");
+    let dir = session_dir(&it.far.path("work/widget/sessions"), &id);
+    let link = fs::read_link(it.far.real(&dir).join("shims/git")).unwrap();
+    assert!(link.ends_with("work/.vega2/tools/use/vega/vega-shim"));
+
+    // The next version: the path is the same, the program another.
+    let next = release(&it.site, "1.1.0");
+    fs::write(&config, format!("{without}{next}")).unwrap();
+    let mut tools = arena_tools(&it);
+    let done = tools.upgrade(&"vega".parse().unwrap(), None, &Nobody);
+    assert!(done.unwrap()[0].outcome.good());
+    let says = it.far.run(
+        &triton(),
+        &Call::new(used.join("vega").to_str().unwrap(), &["--version"]),
+    );
+    assert_eq!(says.unwrap().stdout, "1.1.0\n");
+    // On the daemon's disk is what the Slayer put there, and no more.
+    let own = |path: &PathBuf| !path.to_string_lossy().contains("1.1.0");
+    let after: Vec<PathBuf> = below(&it.site.lab.dir("daemon"))
+        .into_iter()
+        .filter(own)
+        .collect();
+    assert_eq!(after, before);
+    assert!(!it.far.leaked());
+}
+
+#[test]
+fn on_the_daemons_own_host_no_program_is_managed_by_this_word() {
+    let it = far();
+    let shared = it.site.shared(Rc::new(it.far.clone()));
+    let mut programs = shared.programs.clone();
+    let ganymede: ArenaName = "ganymede".parse().unwrap();
+    let mut table = programs.arenas[&triton()].clone();
+    table.vega = "managed".into();
+    programs.arenas.insert(ganymede.clone(), table);
+    let arena = shared.arenas.get(&ganymede).unwrap();
+
+    let refused = vegad::arena_tools::programs_on(arena, &programs).unwrap_err();
+
+    assert!(
+        refused.contains("own host") && refused.contains("[arena.ganymede]"),
+        "{refused}"
+    );
 }
 
 fn at(second: u64) -> Timestamp {
@@ -672,4 +844,250 @@ fn the_worktree_of_an_open_bead_outlives_the_session_the_mux_forgets() {
         real.is_dir(),
         "gone while its bead is open and its seat's own"
     );
+}
+
+/// A Project that worked on triton and was taken out of the configuration.
+struct Left {
+    it: Far,
+    id: SummonId,
+    tree: PathBuf,
+    state: PathBuf,
+    held: Held,
+}
+
+const WEEK: u64 = DROPPED_KEPT.as_secs();
+
+impl Left {
+    fn new() -> Self {
+        let mut it = far();
+        let (id, spec) = summon(1);
+        it.launching.start(&triton(), &id, &spec).unwrap();
+        let tree = it.mux.launched(&triton(), &id).unwrap().run.dir.unwrap();
+        let tree = it.far.real(&tree);
+        // The daemon's own part, as an open Project has it.
+        let project: ProjectKey = "widget".parse().unwrap();
+        let mut rest = Rest::new(it.site.shared(Rc::new(it.far.clone())));
+        rest.add(&project).unwrap();
+        let state = it.site.home.project_state(&project);
+        for kept in ["store/work", "ledger.json", "gate/run"] {
+            write(&state.join(kept), "the record of the work");
+        }
+        write(&state.join("sessions/1/plan"), "a file of a session");
+        Self {
+            it,
+            id,
+            tree,
+            state,
+            held: Held::default(),
+        }
+    }
+
+    fn drop_it(&self) {
+        let config = self.it.site.lab.dir("daemon/config");
+        fs::rename(config.join("projects/widget"), config.join("widget.away")).unwrap();
+    }
+
+    fn put_back(&self) {
+        let config = self.it.site.lab.dir("daemon/config");
+        fs::rename(config.join("widget.away"), config.join("projects/widget")).unwrap();
+    }
+
+    /// The chore of a daemon that has just started.
+    fn chore(&self) -> Dropped<FakeMux> {
+        let shared = self.it.site.shared(Rc::new(self.it.far.clone()));
+        Dropped::new(
+            shared.home,
+            (shared.arenas, shared.programs, shared.ways),
+            self.it.mux.clone(),
+            Rc::clone(&self.held),
+        )
+    }
+
+    /// Whether everything is there: on the Arena, and here.
+    fn whole(&self) -> bool {
+        let there = self.it.site.lab.dir("far/work/widget");
+        let all = [
+            self.tree.join(".git"),
+            there.join("clone/HEAD"),
+            there.join("sessions"),
+            self.state.join("repo/HEAD"),
+            self.state.join("sessions/1/plan"),
+        ];
+        all.iter().all(|path| path.exists())
+    }
+
+    fn gone(&self) -> bool {
+        let there = self.it.site.lab.dir("far/work");
+        let all = [
+            there.join("widget"),
+            there.join(".vega2/dropped/widget"),
+            self.state.join("repo"),
+            self.state.join("sessions"),
+            self.state.join(".removing"),
+        ];
+        all.iter().all(|path| !path.exists())
+    }
+
+    fn record_is_kept(&self) -> bool {
+        let kept = ["store/work", "ledger.json", "gate/run"];
+        kept.iter().all(|path| self.state.join(path).is_file())
+    }
+}
+
+#[test]
+fn what_a_dropped_project_left_goes_after_a_week_and_its_record_stays() {
+    let left = Left::new();
+    left.it.mux.end(&triton(), &left.id);
+    let mut chore = left.chore();
+    // It is not dropped: no time makes it so.
+    assert_eq!(chore.turn(at(0)), None);
+    assert_eq!(chore.turn(at(9 * WEEK)), None);
+    assert!(!left.state.join(NOTE).exists());
+
+    left.drop_it();
+    let from = 10 * WEEK;
+    assert_eq!(chore.turn(at(from)), None);
+    // Another daemon knows since when.
+    let mut chore = left.chore();
+    assert_eq!(chore.turn(at(from + WEEK - 1)), None);
+    assert!(left.whole());
+    let said = chore.turn(at(from + WEEK + 3600)).expect("a line");
+
+    assert!(said.contains("widget is dropped"), "{said}");
+    assert!(said.contains("are removed"), "{said}");
+    assert!(left.gone());
+    assert!(left.record_is_kept());
+    assert!(!left.it.far.leaked());
+    // Once: nobody asks the Arena again.
+    let calls = left.it.far.calls().len();
+    assert_eq!(left.chore().turn(at(from + 3 * WEEK)), None);
+    assert_eq!(left.it.far.calls().len(), calls);
+}
+
+#[test]
+fn a_dropped_project_loses_nothing_that_is_nowhere_else() {
+    type Do = fn(&Left);
+    let cases: [(&str, Do, Do, &str); 5] = [
+        (
+            "a commit nobody published",
+            |left| {
+                let lab = &left.it.site.lab;
+                lab.commit_in(&left.tree, "work.txt", "not pushed\n");
+            },
+            |left| {
+                let lab = &left.it.site.lab;
+                lab.git(&left.tree, &["push", "origin", "HEAD:refs/heads/kept"]);
+                lab.git(&left.tree, &["fetch", "origin"]);
+            },
+            "not published",
+        ),
+        (
+            "a change nobody committed",
+            |left| write(&left.tree.join("note.txt"), "a thought\n"),
+            |left| fs::remove_file(left.tree.join("note.txt")).unwrap(),
+            "not committed",
+        ),
+        (
+            "an arena that is away",
+            |left| left.it.far.away(true),
+            |left| left.it.far.away(false),
+            "cannot be asked",
+        ),
+        (
+            "a mux that does not answer",
+            |left| left.it.mux.make_unreachable(&triton()),
+            |left| left.it.mux.make_reachable(&triton()),
+            "cannot be asked",
+        ),
+        (
+            "worktrees without their clone",
+            |left| {
+                let there = left.it.site.lab.dir("far/work/widget");
+                fs::rename(there.join("clone"), there.join("elsewhere")).unwrap();
+            },
+            |left| {
+                let there = left.it.site.lab.dir("far/work/widget");
+                fs::rename(there.join("elsewhere"), there.join("clone")).unwrap();
+            },
+            "not their clone",
+        ),
+    ];
+    for (what, make, settle, why) in cases {
+        let left = Left::new();
+        left.it.mux.end(&triton(), &left.id);
+        left.drop_it();
+        left.chore().turn(at(0));
+        make(&left);
+        let mut chore = left.chore();
+
+        let said = chore.turn(at(WEEK)).expect(what);
+
+        assert!(
+            said.contains("is kept") && said.contains(why),
+            "{what}: {said}"
+        );
+        assert!(left.tree.join(".git").exists(), "{what}");
+        assert!(left.state.join("repo/HEAD").exists(), "{what}");
+        // The same is not said again at every look.
+        assert_eq!(chore.turn(at(WEEK + 3600)), None, "{what}");
+        settle(&left);
+        assert!(left.whole(), "{what}");
+        let said = chore.turn(at(WEEK + 7200)).expect(what);
+        assert!(said.contains("are removed"), "{what}: {said}");
+        assert!(left.gone() && left.record_is_kept(), "{what}");
+    }
+}
+
+#[test]
+fn a_project_somebody_may_need_is_not_taken_for_dropped() {
+    // Its session runs on.
+    let left = Left::new();
+    left.drop_it();
+    left.chore().turn(at(0));
+    let said = left.chore().turn(at(WEEK)).unwrap();
+    assert!(said.contains("a session of it runs"), "{said}");
+    left.it.mux.end(&triton(), &left.id);
+
+    // This daemon has it open: it was dropped while the daemon ran.
+    let project: ProjectKey = "widget".parse().unwrap();
+    left.held.borrow_mut().insert(project.clone());
+    assert_eq!(left.chore().turn(at(WEEK)), None);
+    left.held.borrow_mut().clear();
+
+    // The configuration tree cannot be read as a whole.
+    let config = left.it.site.lab.dir("daemon/config");
+    fs::rename(config.join("projects"), config.join("elsewhere")).unwrap();
+    assert_eq!(left.chore().turn(at(WEEK)), None);
+    fs::rename(config.join("elsewhere"), config.join("projects")).unwrap();
+
+    // It comes back, and is dropped again: the time begins anew.
+    left.put_back();
+    assert_eq!(left.chore().turn(at(WEEK)), None);
+    left.drop_it();
+    assert_eq!(left.chore().turn(at(WEEK + 1)), None);
+    assert_eq!(left.chore().turn(at(WEEK + 2)), None);
+    // A clock that was set back starts it anew too.
+    assert_eq!(left.chore().turn(at(1)), None);
+    assert_eq!(left.chore().turn(at(WEEK)), None);
+    assert!(left.whole());
+    assert!(left.chore().turn(at(WEEK + 1)).is_some());
+    assert!(left.gone());
+}
+
+#[test]
+fn a_removal_the_daemon_died_in_is_finished_by_the_next_one() {
+    let left = Left::new();
+    left.it.mux.end(&triton(), &left.id);
+    left.drop_it();
+    left.chore().turn(at(0));
+    // It was moved aside whole, half of it was removed, and no more.
+    let work = left.it.site.lab.dir("far/work");
+    fs::create_dir_all(work.join(".vega2/dropped")).unwrap();
+    fs::rename(work.join("widget"), work.join(".vega2/dropped/widget")).unwrap();
+    fs::remove_file(work.join(".vega2/dropped/widget/clone/HEAD")).unwrap();
+
+    let said = left.chore().turn(at(WEEK)).unwrap();
+
+    assert!(said.contains("are removed"), "{said}");
+    assert!(left.gone() && left.record_is_kept());
 }

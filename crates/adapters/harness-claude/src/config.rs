@@ -39,7 +39,7 @@ use vega_core::harness_config::{
     Applied, ConfigError, Differs, Drift, Host, Key, Leak, Profile, Setting, Value,
 };
 
-use crate::host::{Lock, read_object, replace, text_of, unreadable};
+use crate::host::{From, Lock, replace, text_of, unreadable};
 use crate::trust::state_file;
 
 /// The directory of the program in the home of its user.
@@ -394,9 +394,9 @@ fn undeclared(
 }
 
 /// The host has a harness: its directory is there.
-fn set_up(host: &Host) -> Result<(), ConfigError> {
+fn set_up(from: From<'_>, host: &Host) -> Result<(), ConfigError> {
     let dir = host.home.join(DIR);
-    if dir.is_dir() {
+    if from.is_dir(&dir)? {
         return Ok(());
     }
     let why = "it is not there: the harness has not been set up for this user";
@@ -405,18 +405,18 @@ fn set_up(host: &Host) -> Result<(), ConfigError> {
 
 /// How the instructions of the host stand against the declared ones.
 /// `None`: as declared, or none are declared and the file is the user's.
-fn instructions(profile: &Profile, host: &Host) -> Result<Option<(String, Differs)>, ConfigError> {
+fn instructions(
+    from: From<'_>,
+    profile: &Profile,
+    host: &Host,
+) -> Result<Option<(String, Differs)>, ConfigError> {
     let wanted = profile.instructions();
     if wanted.is_empty() {
         return Ok(None);
     }
     let file = instructions_file(host);
-    let found = match std::fs::read_to_string(&file) {
-        Ok(found) => found,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(Some((wanted, Differs::Missing)));
-        }
-        Err(error) => return Err(unreadable(&file, error)),
+    let Some(found) = from.text(&file)? else {
+        return Ok(Some((wanted, Differs::Missing)));
     };
     if found == wanted {
         return Ok(None);
@@ -436,16 +436,22 @@ fn declares_state(profile: &Profile) -> bool {
     profile.settings().any(|(key, _)| in_state_file(key))
 }
 
-fn read_state(file: &Path) -> Result<Map<String, Json>, ConfigError> {
+fn read_state(from: From<'_>, file: &Path) -> Result<Map<String, Json>, ConfigError> {
     let why = "it is not there: the harness has not been run and logged in by this user";
-    read_object(file)?.ok_or_else(|| unreadable(file, why))
+    from.object(file)?.ok_or_else(|| unreadable(file, why))
 }
 
-pub(crate) fn drift(profile: &Profile, host: &Host) -> Result<Vec<Drift>, ConfigError> {
-    set_up(host)?;
+/// What of a host differs from the profile. Nothing is written, there or
+/// here.
+pub(crate) fn drift(
+    from: From<'_>,
+    profile: &Profile,
+    host: &Host,
+) -> Result<Vec<Drift>, ConfigError> {
+    set_up(from, host)?;
     let mut all = Vec::new();
     let file = settings_file(host);
-    let found = read_object(&file)?.unwrap_or_default();
+    let found = from.object(&file)?.unwrap_or_default();
     let mut strays = Vec::new();
     undeclared(&found, profile, &[], &mut strays);
     let merged = merge(&file, found, profile, |key| !in_state_file(key))?;
@@ -457,7 +463,7 @@ pub(crate) fn drift(profile: &Profile, host: &Host) -> Result<Vec<Drift>, Config
             how,
         });
     }
-    if let Some((_, how)) = instructions(profile, host)? {
+    if let Some((_, how)) = instructions(from, profile, host)? {
         all.push(Drift {
             file: instructions_file(host),
             key: "instructions".to_owned(),
@@ -468,7 +474,7 @@ pub(crate) fn drift(profile: &Profile, host: &Host) -> Result<Vec<Drift>, Config
         // The rest of the state file is the program's own bookkeeping:
         // only the declared keys are looked at.
         let file = state_file(host);
-        let merged = merge(&file, read_state(&file)?, profile, in_state_file)?;
+        let merged = merge(&file, read_state(from, &file)?, profile, in_state_file)?;
         for (key, how) in merged.drift {
             all.push(Drift {
                 file: file.clone(),
@@ -481,17 +487,18 @@ pub(crate) fn drift(profile: &Profile, host: &Host) -> Result<Vec<Drift>, Config
 }
 
 pub(crate) fn apply(profile: &Profile, host: &Host) -> Result<Applied, ConfigError> {
-    set_up(host)?;
+    let from = From::Here;
+    set_up(from, host)?;
     let mut applied = Applied::default();
     // Everything is read before anything is written: a file that cannot
     // be read stops the whole of it.
     let file = settings_file(host);
-    let found = read_object(&file)?.unwrap_or_default();
+    let found = from.object(&file)?.unwrap_or_default();
     let settings = merge(&file, found, profile, |key| !in_state_file(key))?;
-    let wanted = instructions(profile, host)?;
+    let wanted = instructions(from, profile, host)?;
     let state = state_file(host);
     if declares_state(profile) {
-        merge(&state, read_state(&state)?, profile, in_state_file)?;
+        merge(&state, read_state(from, &state)?, profile, in_state_file)?;
     }
 
     if !settings.set.is_empty() || !settings.defaulted.is_empty() {
@@ -509,7 +516,7 @@ pub(crate) fn apply(profile: &Profile, host: &Host) -> Result<Applied, ConfigErr
         // The program rewrites its state file whenever it likes: merge
         // again under its lock, into what is there then.
         let _lock = Lock::take(&state)?;
-        let merged = merge(&state, read_state(&state)?, profile, in_state_file)?;
+        let merged = merge(&state, read_state(from, &state)?, profile, in_state_file)?;
         if !merged.set.is_empty() || !merged.defaulted.is_empty() {
             replace(&state, &text_of(&merged.object), true)?;
             applied.written.push(state);

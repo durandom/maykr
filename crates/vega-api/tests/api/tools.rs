@@ -356,3 +356,29 @@ fn an_upgrade_that_fails_is_in_the_inbox_too_for_whoever_did_not_wait() {
     assert!(matches!(done, Ok(Reply::ToolUpgrades { .. })));
     assert_eq!(notices(), 1);
 }
+
+#[test]
+fn a_session_on_an_arena_no_role_names_any_more_still_stands_against_its_tools() {
+    let w = world();
+    let shelf = Shelf::new();
+    let slayer = w.slayer();
+    w.sentinel_at_work(&w.one);
+    // The Slayer moves every role to the daemon's own host. The session
+    // from before goes on on triton.
+    w.projects.configure(&w.project, |config| {
+        for role in config.roles.values_mut() {
+            role.arena = ganymede();
+        }
+    });
+    let verb = Verb::ToolUpgrade {
+        name: name("mux"),
+        arena: Some(triton()),
+    };
+
+    let Ok(Reply::ToolUpgrades { upgrades }) = shelf.call(&w, &slayer, verb) else {
+        panic!("an answer, not a refusal");
+    };
+
+    assert_eq!(upgrades[0].outcome, "sessions_running");
+    assert_eq!(shelf.mux_far.in_use(), Some(version("1.1.0")));
+}

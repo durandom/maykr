@@ -9,9 +9,9 @@ use vega_core::steering::{
 use vega_core::{
     Actor, Bead, BeadError, BeadFilter, BeadId, BeadKind, BeadState, BeadStore, BeadUpdate,
     ChangeKind, ChangeSeq, ForgeTokenError, ForgeTokens, InboxKind, Ledger, LedgerState, Mux,
-    NewBead, ProjectKey, Repository, SessionState, Timestamp, field,
+    NewBead, ProjectKey, Repository, SeatAddress, SessionState, Timestamp, WorktreeError, field,
 };
-use vega_engine::{BriefError, Config, Engine, EngineError, NoWork, Pumped, Ticked};
+use vega_engine::{BriefError, Config, DiscardError, Engine, EngineError, NoWork, Pumped, Ticked};
 
 use crate::identity::{Credentials, Grant, Lookup, SessionGrant, SlayerProof, TokenError, Tokens};
 use crate::mint::Minting;
@@ -19,7 +19,8 @@ use crate::projects::{Added, ProjectError, Projects};
 use crate::request::{Request, Verb, Who};
 use crate::response::{
     ApiError, BeadRow, BeadView, BriefView, BriefingView, ErrorCode, Home, InboxView, LoginView,
-    MailView, PreviewView, Reply, Response, RulesView, SteeringView,
+    LoneCommitView, MailView, PreviewView, Reply, Response, RulesView, StaysOpen, SteeringView,
+    WorktreeView,
 };
 
 /// The metadata entry of the tracker bead that holds the Briefing.
@@ -338,7 +339,10 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
                 })
             }
             Verb::ToolUpgrade { name, arena } => {
-                let sessions = EverySession(&self.projects);
+                let sessions = EverySession {
+                    projects: &self.projects,
+                    also: self.tools.arenas(name, arena.as_ref()),
+                };
                 let done = self.tools.upgrade(name, arena.as_ref(), &sessions);
                 let done = done.map_err(no_tool)?.into_iter();
                 let upgrades: Vec<_> = done.map(ToolUpgradeView::new).collect();
@@ -356,6 +360,8 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
                 projects: self.projects.list()?,
             }),
             Verb::ProjectAdd { project } => self.project_add(project, &caller, now),
+            Verb::WorktreeShow { seat } => self.worktree(seat, None),
+            Verb::WorktreeDiscard { seat, token } => self.worktree(seat, Some(token)),
             Verb::ForgeCredential { repository } => {
                 let project = self.project_of(request, &caller)?;
                 self.forge_credential(&project, repository, now)
@@ -572,6 +578,41 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
         (done, self.sweep(project))
     }
 
+    /// Shows what only the worktree of a seat holds, or, with the token of
+    /// that list, discards the worktree.
+    fn worktree(&mut self, seat: &SeatAddress, token: Option<&String>) -> Result<Reply, ApiError> {
+        let mut shop = open(&self.projects, &mut self.tokens, &seat.project)?;
+        let role = shop.config.roles.get(&seat.role);
+        let Some(arena) = role.map(|role| role.arena.clone()) else {
+            return refuse(ErrorCode::NoSeat, format!("there is no seat {seat}"));
+        };
+        let Some(mut trees) = self.projects.worktrees(&seat.project, &arena) else {
+            let message = format!("the daemon has no hand on the worktrees of the arena {arena}");
+            return refuse(ErrorCode::Unavailable, message);
+        };
+        if let Some(token) = token {
+            shop.engine.discard_worktree(seat, token, trees.as_mut())?;
+            return Ok(Reply::WorktreeDiscarded { seat: seat.clone() });
+        }
+        // What was published from elsewhere is not lost: the clone looks.
+        trees.sync().map_err(DiscardError::from)?;
+        let held = trees.unpublished(seat).map_err(DiscardError::from)?;
+        let token = held.token(seat);
+        let commits = held.commits.into_iter().map(|commit| LoneCommitView {
+            id: commit.id,
+            subject: commit.subject,
+        });
+        Ok(Reply::Worktree(Box::new(WorktreeView {
+            seat: seat.clone(),
+            arena,
+            path: held.path.display().to_string(),
+            head: held.head,
+            commits: commits.collect(),
+            changes: held.changes,
+            token,
+        })))
+    }
+
     /// The Projects of the factory, in the order of their keys.
     pub fn projects(&self) -> Result<Vec<ProjectKey>, ApiError> {
         Ok(self.projects.list()?)
@@ -746,6 +787,7 @@ fn in_project<P: Projects, T: Tokens>(
             Ok(Reply::Reported {
                 seat: reported.seat,
                 recorded_on: reported.recorded_on,
+                stays_open: (reported.not_landed).map(|(bead, head)| StaysOpen { bead, head }),
             })
         }
         Verb::MayWork {} => {
@@ -1065,6 +1107,8 @@ fn in_project<P: Projects, T: Tokens>(
         | Verb::ProjectAdd { .. }
         | Verb::ForgeCredential { .. }
         | Verb::ProjectList {}
+        | Verb::WorktreeShow { .. }
+        | Verb::WorktreeDiscard { .. }
         | Verb::ToolList {}
         | Verb::ToolCheck { .. }
         | Verb::ToolUpgrade { .. } => {
@@ -1142,6 +1186,21 @@ impl From<EngineError> for ApiError {
     }
 }
 
+impl From<DiscardError> for ApiError {
+    fn from(error: DiscardError) -> Self {
+        let code = match &error {
+            DiscardError::InUse { .. } | DiscardError::Owned { .. } => ErrorCode::InUse,
+            DiscardError::Stale { .. } => ErrorCode::Stale,
+            DiscardError::Unknown { .. }
+            | DiscardError::Worktree(WorktreeError::Unavailable { .. }) => ErrorCode::Unavailable,
+            DiscardError::Worktree(WorktreeError::NoWorktree { .. }) => ErrorCode::NoWorktree,
+            DiscardError::Worktree(_) => ErrorCode::Refused,
+            DiscardError::Engine(engine) => return engine.clone().into(),
+        };
+        Self::new(code, error.to_string())
+    }
+}
+
 impl From<BriefError> for ApiError {
     fn from(error: BriefError) -> Self {
         let code = match &error {
@@ -1196,19 +1255,26 @@ fn no_tool(error: vega_engine::NoSuchTool) -> ApiError {
 /// The sessions that run, on every Arena of every Project: what stands
 /// against a change of a tool. Asked anew each time, so a session that
 /// started while a tool was being installed is seen before the switch.
-struct EverySession<'a, P>(&'a P);
+struct EverySession<'a, P> {
+    projects: &'a P,
+    /// The Arenas whose tool is to be changed. They are asked also when no
+    /// role runs there any more: a session from before may.
+    also: Vec<ArenaName>,
+}
 
 impl<P: Projects> Sessions for EverySession<'_, P> {
     fn running(&self) -> Result<Vec<Running>, String> {
         let mut running = Vec::new();
-        let projects = self.0.list().map_err(|error| error.to_string())?;
+        let projects = self.projects.list().map_err(|error| error.to_string())?;
         for project in &projects {
-            let parts = self.0.open(project).map_err(|error| error.to_string())?;
-            let arenas: BTreeSet<ArenaName> = parts
-                .config
-                .roles
-                .values()
+            let parts = self
+                .projects
+                .open(project)
+                .map_err(|error| error.to_string())?;
+            let roles = parts.config.roles.values();
+            let arenas: BTreeSet<ArenaName> = roles
                 .map(|role| role.arena.clone())
+                .chain(self.also.iter().cloned())
                 .collect();
             running.extend(MuxSessions::new(&parts.mux, arenas).running()?);
         }

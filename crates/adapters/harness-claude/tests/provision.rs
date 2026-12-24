@@ -20,6 +20,7 @@ use vega_core::{ArenaName, Tool, ToolName, ToolVersion};
 use vega_daemon::tools::{InstallerTool, LocalExec, Site};
 use vega_engine::{ManagedTool, Running, Sessions, Tools, Upgrade};
 use vega_harness_claude::provision::{ClaudeRelease, NAMED_IN_HELP, TOOL_NAME};
+use vega_testkit::FarArena;
 
 fn version(text: &str) -> ToolVersion {
     text.parse().expect("a tool version")
@@ -184,9 +185,9 @@ ln -sf "$HOME/.local/share/claude/versions/{installs}" "$HOME/.local/bin/claude"
 #[test]
 fn the_script_installs_for_the_user_and_the_update_command_brings_the_next_version() {
     let host = Host::new("install");
-    host.publish("2.1.100", NAMED_IN_HELP, "2.1.101");
-    host.publish("2.1.101", NAMED_IN_HELP, "2.1.101");
-    let release = host.release("2.1.100");
+    host.publish("2.1.300", NAMED_IN_HELP, "2.1.301");
+    host.publish("2.1.301", NAMED_IN_HELP, "2.1.301");
+    let release = host.release("2.1.300");
 
     let first = host.upgrade(&release);
 
@@ -194,7 +195,7 @@ fn the_script_installs_for_the_user_and_the_update_command_brings_the_next_versi
         first,
         Upgrade::Upgraded {
             from: None,
-            to: version("2.1.100"),
+            to: version("2.1.300"),
             backup: None,
         }
     );
@@ -204,8 +205,8 @@ fn the_script_installs_for_the_user_and_the_update_command_brings_the_next_versi
     assert_eq!(calls, "args: update:1\n");
     // What a session is started with is a file of its own, not the link
     // the next update moves.
-    assert_eq!(host.on_disk(), ["2.1.100", "active"]);
-    let copy = PathBuf::from(host.site.binary(&release, &version("2.1.100")));
+    assert_eq!(host.on_disk(), ["2.1.300", "active"]);
+    let copy = PathBuf::from(host.site.binary(&release, &version("2.1.300")));
     assert!(copy.symlink_metadata().unwrap().file_type().is_file());
     assert!(host.home().join(".local/bin/claude").is_symlink());
 
@@ -216,8 +217,8 @@ fn the_script_installs_for_the_user_and_the_update_command_brings_the_next_versi
     assert_eq!(
         second,
         Upgrade::Upgraded {
-            from: Some(version("2.1.100")),
-            to: version("2.1.101"),
+            from: Some(version("2.1.300")),
+            to: version("2.1.301"),
             backup: None,
         }
     );
@@ -229,27 +230,27 @@ fn the_script_installs_for_the_user_and_the_update_command_brings_the_next_versi
     let env = fs::read_to_string(host.home().join("update-env")).unwrap();
     assert_eq!(env, "1 unset\n");
     // The version before stays on disk, and is still that version.
-    assert_eq!(host.on_disk(), ["2.1.100", "2.1.101", "active", "before"]);
+    assert_eq!(host.on_disk(), ["2.1.300", "2.1.301", "active", "before"]);
     assert_eq!(
         host.site.says(&release, &text(&copy)),
-        Ok(Some("2.1.100".to_owned()))
+        Ok(Some("2.1.300".to_owned()))
     );
     let mut tool = InstallerTool::new(host.site.clone(), release);
-    assert_eq!(tool.rollback(), Ok(version("2.1.100")));
+    assert_eq!(tool.rollback(), Ok(version("2.1.300")));
 }
 
 #[test]
 fn a_version_that_lost_an_option_a_session_is_started_with_is_not_taken_into_use() {
     let host = Host::new("lost");
-    host.publish("2.1.100", NAMED_IN_HELP, "2.1.101");
+    host.publish("2.1.300", NAMED_IN_HELP, "2.1.301");
     // The next version has no `--strict-mcp-config` any more.
     let fewer: Vec<&str> = NAMED_IN_HELP
         .iter()
         .copied()
         .filter(|name| *name != "--strict-mcp-config")
         .collect();
-    host.publish("2.1.101", &fewer, "2.1.101");
-    let release = host.release("2.1.100");
+    host.publish("2.1.301", &fewer, "2.1.301");
+    let release = host.release("2.1.300");
     assert!(host.upgrade(&release).good());
 
     let refused = host.upgrade(&release);
@@ -262,20 +263,77 @@ fn a_version_that_lost_an_option_a_session_is_started_with_is_not_taken_into_use
     else {
         panic!("the check fails: {refused:?}");
     };
-    assert_eq!(*failed_version, version("2.1.101"));
-    assert_eq!(*in_use, Some(version("2.1.100")));
+    assert_eq!(*failed_version, version("2.1.301"));
+    assert_eq!(*in_use, Some(version("2.1.300")));
     let why = failed[0].failure.as_deref().unwrap_or_default();
     assert_eq!(why, "the help text does not name --strict-mcp-config");
     // On disk, not in use: a session still starts with the version before,
     // although the launcher in the user's home already is the new one.
-    assert_eq!(host.on_disk(), ["2.1.100", "2.1.101", "active"]);
+    assert_eq!(host.on_disk(), ["2.1.300", "2.1.301", "active"]);
     let tool = InstallerTool::new(host.site.clone(), release.clone());
-    assert_eq!(tool.installed(), Ok(Some(version("2.1.100"))));
+    assert_eq!(tool.installed(), Ok(Some(version("2.1.300"))));
     let launcher = text(&host.home().join(".local/bin/claude"));
     assert_eq!(
         host.site.says(&release, &launcher),
-        Ok(Some("2.1.101".to_owned()))
+        Ok(Some("2.1.301".to_owned()))
     );
+}
+
+#[test]
+fn on_another_host_the_same_install_leaves_nothing_on_the_daemons_disk() {
+    let host = Host::new("far");
+    host.publish("2.1.300", NAMED_IN_HELP, "2.1.301");
+    host.publish("2.1.301", NAMED_IN_HELP, "2.1.301");
+    host.release("2.1.300");
+    let prefix = format!("/vega2-far-h-{}", std::process::id());
+    let exec = LocalExec::new(arena(), host.home());
+    let far = FarArena::new(Rc::new(exec), host.scratch.path(), &prefix);
+    let stable = far.path("home/work/.vega2/tools/use/claude");
+    let site = Site::new(
+        Rc::new(far.clone()),
+        arena(),
+        &text(&far.path("home/work/.vega2/tools/claude")),
+    )
+    .and_then(|site| site.with_stable(&text(&stable)))
+    .expect("a site");
+    let mirror = format!("file://{}", text(&far.path("mirror/install.sh")));
+    let release = ClaudeRelease::new().from_mirror(&mirror);
+
+    for wanted in ["2.1.300", "2.1.301"] {
+        let mut tools = Tools::new().with(ManagedTool {
+            name: name(),
+            arena: arena(),
+            tool: Box::new(InstallerTool::new(site.clone(), release.clone())),
+            backup: None,
+        });
+        let done = tools.upgrade(&name(), None, &Quiet).unwrap().remove(0);
+        assert!(
+            matches!(&done.outcome, Upgrade::Upgraded { to, .. } if *to == version(wanted)),
+            "{done:?}"
+        );
+        // The path sessions run it by is the same for both.
+        let runs = site.says(&release, &text(&stable.join("claude")));
+        assert_eq!(runs, Ok(Some(wanted.to_owned())));
+    }
+    assert!(!far.leaked());
+}
+
+#[test]
+fn a_version_that_does_not_report_its_status_is_not_taken_into_use() {
+    let host = Host::new("old");
+    host.publish("2.1.294", NAMED_IN_HELP, "2.1.295");
+    host.publish("2.1.295", NAMED_IN_HELP, "2.1.295");
+
+    let refused = host.upgrade(&host.release("2.1.294"));
+    let Upgrade::CheckFailed { failed, in_use, .. } = &refused else {
+        panic!("it is too old: {refused:?}");
+    };
+    assert_eq!((failed.len(), in_use), (1, &None));
+    let why = failed[0].failure.as_deref().unwrap_or_default();
+    assert!(why.contains("2.1.295 or newer"), "{why}");
+
+    // The oldest one that does is.
+    assert!(host.upgrade(&host.release("2.1.295")).good());
 }
 
 #[test]
@@ -295,7 +353,7 @@ fn the_check_passes_on_a_real_program_when_one_is_named() {
         .unwrap();
 
     assert!(report.passed(), "{:?}", report.failures());
-    assert_eq!(report.cases.len(), 2);
+    assert_eq!(report.cases.len(), 3);
     // It was asked two things, and wrote nothing into the home it was given.
     let left = fs::read_dir(host.home()).map_or(0, Iterator::count);
     assert_eq!(left, 0, "it wrote into its home");

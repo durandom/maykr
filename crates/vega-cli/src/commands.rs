@@ -778,6 +778,29 @@ pub static COMMANDS: &[Command] = &[
         },
     },
     Command {
+        path: &["worktree", "show"],
+        who: For::Slayer,
+        does: "Show what the worktree of a seat holds and the remote does not have: what a discard would lose",
+        args: &[("seat", true)],
+        flags: &[],
+        examples: &["vega worktree show sentinel@vega/vega-7"],
+        build: |p| Ok(Verb::WorktreeShow { seat: p.typed(0)? }),
+    },
+    Command {
+        path: &["worktree", "discard"],
+        who: For::Slayer,
+        does: "Remove the worktree of a seat with everything in it, by the token `vega worktree show` gave; refused while the seat works, and when what it holds has changed",
+        args: &[("seat", true), ("token", true)],
+        flags: &[],
+        examples: &["vega worktree discard sentinel@vega/vega-7 00c0ffee00c0ffee"],
+        build: |p| {
+            Ok(Verb::WorktreeDiscard {
+                seat: p.typed(0)?,
+                token: p.arg(1).to_owned(),
+            })
+        },
+    },
+    Command {
         path: &["tool", "check"],
         who: For::Slayer,
         does: "Run the acceptance check of the version of a tool in use; exit 1 when it does not pass",

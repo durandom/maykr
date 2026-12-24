@@ -13,6 +13,9 @@ vegad: the daemon of vega 2.0
                              writes nothing, starts nothing; exit 1 if something is
   vegad init                 write the shipped harness configuration where none is
   vegad init --project <p>   also write the shipped role files of that project
+  vegad drift [--arena <a>]  compare the harness files of every arena's user with what is
+                             declared for every host; writes nothing; exit 1 if one could
+                             not be looked at
   vegad --version
   vegad --help
 
@@ -53,6 +56,21 @@ fn main() -> ExitCode {
                 println!("{line}");
             }
             println!("next: vegad check");
+            Ok(())
+        }),
+        ["drift"] | ["drift", "--arena", _] => home().and_then(|home| {
+            let arena = match args.get(2) {
+                Some(name) => Some(
+                    name.parse()
+                        .map_err(|_| format!("{name:?} is no name of an arena"))?,
+                ),
+                None => None,
+            };
+            let drifts = vegad::drift::drift(&home, arena.as_ref())?;
+            println!("{drifts}");
+            if !drifts.whole() {
+                std::process::exit(1);
+            }
             Ok(())
         }),
         ["--version"] => {
