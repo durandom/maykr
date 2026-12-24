@@ -246,10 +246,10 @@ fn answered(args: &[String], env: &Env, transport: &mut dyn Transport) -> Output
         (Verb::SeatLeave { seat: None }, Caller::Seat(file)) => Some(file.as_path()),
         _ => None,
     };
-    // The login is neither used nor removed where the caller is a seat.
-    // Only taking a seat is the Slayer's wherever it is typed.
-    let kept = env.login_file().filter(|_| take || !by_hand);
+    // The login is neither kept nor removed where the caller is a seat.
+    let kept = env.login_file().filter(|_| !by_hand);
     let logout = matches!(verb, Verb::Logout {});
+    // Only taking a seat is the Slayer's wherever it is typed.
     let token = if take { env.login_token() } else { env.token() };
     let token = match token {
         Ok(token) => token,
