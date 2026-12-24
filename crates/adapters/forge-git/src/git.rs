@@ -6,13 +6,20 @@
 //! no prompt, no `GIT_DIR` of a hook the daemon might run under. What a
 //! `git` of the adapter sees is made here, plus what whoever builds the
 //! adapter adds by name.
+//!
+//! A clone may lie on another Arena than the daemon's host (`Git::on`).
+//! Then every `git`, and every look at a directory, is a command run there
+//! through `vega_core::ArenaExec`, and every path is one of that Arena.
 
 use std::ffi::{OsStr, OsString};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::rc::Rc;
 use std::thread;
 use std::time::{Duration, Instant};
+
+use vega_core::{ArenaExec, ArenaName, Call};
 
 /// How long one `git` may take unless told otherwise.
 pub const DEFAULT_PATIENCE: Duration = Duration::from_secs(120);
@@ -24,7 +31,45 @@ pub struct Git {
     home: PathBuf,
     extra: Vec<(OsString, OsString)>,
     patience: Duration,
+    /// The Arena it runs on, when that is not this host.
+    there: Option<There>,
 }
+
+/// An Arena that is not this host.
+#[derive(Clone)]
+struct There {
+    exec: Rc<dyn ArenaExec>,
+    arena: ArenaName,
+}
+
+impl std::fmt::Debug for There {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "There({})", self.arena)
+    }
+}
+
+impl PartialEq for There {
+    fn eq(&self, other: &Self) -> bool {
+        self.arena == other.arena && Rc::ptr_eq(&self.exec, &other.exec)
+    }
+}
+
+impl Eq for There {}
+
+/// `$1` is the directory, the rest the program and its arguments.
+const IN_DIR: &str = r#"cd -- "$1" || exit 97
+shift
+exec "$@""#;
+
+/// The exit code of `IN_DIR` for a directory that cannot be entered.
+const NO_DIR: i32 = 97;
+
+/// Makes a directory and prints it with its links followed.
+const REAL_DIR: &str = r#"set -eu
+umask 077
+mkdir -p "$1"
+cd -- "$1"
+pwd -P"#;
 
 /// What a `git` that ran to its end left.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -85,7 +130,17 @@ impl Git {
             home: home.into(),
             extra: Vec::new(),
             patience: DEFAULT_PATIENCE,
+            there: None,
         }
+    }
+
+    /// The same `git` on an Arena that is not this host. The program, the
+    /// home and every directory are paths of that Arena. How long one
+    /// command may take is then the limit of `exec`.
+    #[must_use]
+    pub fn on(mut self, exec: Rc<dyn ArenaExec>, arena: ArenaName) -> Self {
+        self.there = Some(There { exec, arena });
+        self
     }
 
     /// One more variable for every `git`: what the remote needs to be
@@ -128,17 +183,6 @@ impl Git {
         fixed.chain(self.extra.iter().cloned()).collect()
     }
 
-    /// A `git` command in a directory, in the adapter's environment and
-    /// with no hook of the repository it acts on.
-    pub fn command(&self, cwd: &Path) -> Command {
-        let mut command = Command::new(&self.program);
-        command.env_clear().envs(self.environment());
-        command.current_dir(cwd);
-        // No hook runs for anything the adapter does, whoever put it there.
-        command.args(["-c", "core.hooksPath=/dev/null"]);
-        command
-    }
-
     /// Runs `git` in a directory to its end, or kills it when it takes too
     /// long. An exit code that says "no" is an answer, not a failure.
     pub fn run<S: AsRef<OsStr>>(&self, cwd: &Path, args: &[S]) -> Result<Ran, Failure> {
@@ -152,9 +196,114 @@ impl Git {
         args: &[S],
         env: &[(&str, &str)],
     ) -> Result<Ran, Failure> {
-        let mut command = self.command(cwd);
-        command.args(args).envs(env.iter().copied());
-        run_bounded(&mut command, self.patience, "git")
+        // No hook runs for anything the adapter does, whoever put it there.
+        let mut all: Vec<&OsStr> = vec!["-c".as_ref(), "core.hooksPath=/dev/null".as_ref()];
+        all.extend(args.iter().map(AsRef::as_ref));
+        let mut environment = self.environment();
+        let more = env.iter().map(|(name, value)| (name.into(), value.into()));
+        environment.extend(more);
+        self.run_program(&self.program, cwd, &all, &environment, self.patience)
+    }
+
+    /// Runs another program where this `git` runs, in a directory and with
+    /// this environment and no other. On another Arena `patience` is the
+    /// limit of the way there.
+    pub fn run_program(
+        &self,
+        program: &Path,
+        cwd: &Path,
+        args: &[&OsStr],
+        env: &[(OsString, OsString)],
+        patience: Duration,
+    ) -> Result<Ran, Failure> {
+        let what = program.file_name().unwrap_or(program.as_os_str());
+        let what = what.to_string_lossy();
+        let Some(there) = &self.there else {
+            let mut command = Command::new(program);
+            command.env_clear().envs(env.iter().cloned());
+            command.current_dir(cwd).args(args);
+            return run_bounded(&mut command, patience, &what);
+        };
+        let mut words = vec![text(cwd.as_os_str())?, text(program.as_os_str())?];
+        for arg in args {
+            words.push(text(arg)?);
+        }
+        let mut call = Call::sh(IN_DIR, &words);
+        for (name, value) in env {
+            call = call.env(text(name)?, text(value)?);
+        }
+        let ran = there.run(&call)?;
+        if ran.code == Some(NO_DIR) {
+            return Err(Failure::new(ran.complaint()));
+        }
+        Ok(ran)
+    }
+
+    /// Whether something is at a path, where this `git` runs.
+    pub fn is_there(&self, path: &Path) -> Result<bool, Failure> {
+        let Some(there) = &self.there else {
+            return Ok(path.exists());
+        };
+        let ran = there.run(&Call::sh(r#"test -e "$1""#, &[text(path.as_os_str())?]))?;
+        match ran.code {
+            Some(0) => Ok(true),
+            Some(1) => Ok(false),
+            _ => Err(Failure::new(ran.complaint())),
+        }
+    }
+
+    /// Makes a directory, when it is not there, and gives its path without
+    /// the links in it, as git names it.
+    pub fn real_dir(&self, path: &Path) -> Result<PathBuf, Failure> {
+        let failed = |why: &dyn std::fmt::Display| {
+            Failure::new(format!("{} cannot be made: {why}", path.display()))
+        };
+        let Some(there) = &self.there else {
+            std::fs::create_dir_all(path).map_err(|error| failed(&error))?;
+            return path.canonicalize().map_err(|error| failed(&error));
+        };
+        let ran = there.run(&Call::sh(REAL_DIR, &[text(path.as_os_str())?]))?;
+        match ran.stdout.strip_suffix('\n') {
+            Some(real) if ran.ok() && real.starts_with('/') => Ok(real.into()),
+            _ => Err(failed(&ran.complaint())),
+        }
+    }
+
+    /// Makes an empty file.
+    pub fn mark(&self, path: &Path) -> Result<(), Failure> {
+        let failed = |why: &dyn std::fmt::Display| {
+            Failure::new(format!("{} cannot be written: {why}", path.display()))
+        };
+        let Some(there) = &self.there else {
+            return std::fs::write(path, "").map_err(|error| failed(&error));
+        };
+        let ran = there.run(&Call::sh(r#": > "$1""#, &[text(path.as_os_str())?]))?;
+        if !ran.ok() {
+            return Err(failed(&ran.complaint()));
+        }
+        Ok(())
+    }
+}
+
+/// A command for another Arena is text.
+fn text(word: &OsStr) -> Result<&str, Failure> {
+    let word = word.to_str();
+    word.ok_or_else(|| {
+        Failure::new(format!(
+            "{word:?} is not text, and an arena takes only text"
+        ))
+    })
+}
+
+impl There {
+    fn run(&self, call: &Call) -> Result<Ran, Failure> {
+        let ran = self.exec.run(&self.arena, call);
+        let ran = ran.map_err(|error| Failure::new(error.to_string()))?;
+        Ok(Ran {
+            code: ran.code,
+            stdout: ran.stdout,
+            stderr: ran.stderr,
+        })
     }
 }
 

@@ -47,7 +47,6 @@
 mod provision;
 mod wt;
 
-use std::fs;
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
@@ -183,6 +182,12 @@ impl WtWorktrees {
         Ok(PathBuf::from(ran.text()).join(READY))
     }
 
+    /// Whether something is at a path, where the clone is.
+    fn is_there(&self, path: &Path) -> Result<bool, WorktreeError> {
+        let there = self.forge.repo().git().is_there(path);
+        there.map_err(|failure| unavailable(failure.reason))
+    }
+
     /// Runs the hooks of a new worktree, when the Slayer approved every
     /// command of the Project that waits for an approval.
     fn set_up(&self, seat: &SeatAddress, dir: &Path) -> Result<(), WorktreeError> {
@@ -252,8 +257,9 @@ impl WtWorktrees {
             }
         }
         let marker = self.marker(dir)?;
-        fs::write(&marker, "")
-            .map_err(|error| unavailable(format!("{marker:?} cannot be written: {error}")))
+        let git = self.forge.repo().git();
+        git.mark(&marker)
+            .map_err(|failure| unavailable(failure.reason))
     }
 
     /// Removes a worktree and its branch with `wt`. `force` takes what is
@@ -289,7 +295,7 @@ impl Worktrees for WtWorktrees {
     fn worktree(&mut self, seat: &SeatAddress) -> Result<Worktree, WorktreeError> {
         let (branch, dir) = self.forge.place(seat)?;
         if !self.forge.has_worktree(&dir)? {
-            if dir.exists() {
+            if self.is_there(&dir)? {
                 return Err(refused(format!(
                     "{dir:?} is there and is no worktree of the clone"
                 )));
@@ -320,7 +326,7 @@ impl Worktrees for WtWorktrees {
                 )));
             }
         }
-        if !self.marker(&dir)?.exists() {
+        if !self.is_there(&self.marker(&dir)?)? {
             self.set_up(seat, &dir)?;
         }
         // The head, as the plain git adapter reads it.

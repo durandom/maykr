@@ -5,14 +5,15 @@
 //! nothing of the host's git configuration, no credential helper, no
 //! prompt. Its own settings, and with them the record of approved hook
 //! commands, lie in a directory the adapter is given: never in the home of
-//! a person. Its input is closed, so it can ask nobody anything.
+//! a person. Its input is closed, so it can ask nobody anything. It runs
+//! where that `git` runs: on another Arena the program and the settings
+//! are paths there.
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::time::Duration;
 
-use vega_forge_git::{DEFAULT_PATIENCE, Git, Ran, run_bounded};
+use vega_forge_git::{DEFAULT_PATIENCE, Git, Ran};
 
 /// How long the hooks of a Project may take unless told otherwise, all of
 /// one phase together. The call that asks for the worktree waits for them.
@@ -79,33 +80,39 @@ impl Wt {
         env
     }
 
-    fn command(&self, cwd: &Path, args: &[&str]) -> Command {
-        let mut command = Command::new(&self.program);
-        command.env_clear().envs(self.environment());
-        command.current_dir(cwd).arg("-C").arg(cwd).args(args);
-        // Nobody is there to answer a question.
-        command.stdin(Stdio::null());
-        command
+    fn call(
+        &self,
+        cwd: &Path,
+        args: &[&str],
+        more: &[(&str, &str)],
+        patience: Duration,
+    ) -> Result<Ran, String> {
+        let mut all: Vec<&OsStr> = vec!["-C".as_ref(), cwd.as_os_str()];
+        all.extend(args.iter().map(AsRef::<OsStr>::as_ref));
+        let mut env = self.environment();
+        env.extend(more.iter().map(|(name, value)| (name.into(), value.into())));
+        // Nobody is there to answer a question: no input is handed on.
+        let ran = (self.git).run_program(&self.program, cwd, &all, &env, patience);
+        ran.map_err(|failure| failure.reason)
     }
 
     /// Runs `wt` in a directory to its end. An exit code that says "no" is
     /// an answer, not a failure.
     pub fn run(&self, cwd: &Path, args: &[&str]) -> Result<Ran, String> {
-        let mut command = self.command(cwd, args);
         // What the adapter does itself runs no hook of git, as its `git`
         // runs none.
-        command
-            .env("GIT_CONFIG_COUNT", "1")
-            .env("GIT_CONFIG_KEY_0", "core.hooksPath")
-            .env("GIT_CONFIG_VALUE_0", "/dev/null");
-        run_bounded(&mut command, self.patience, "wt").map_err(|failure| failure.reason)
+        let no_hooks = [
+            ("GIT_CONFIG_COUNT", "1"),
+            ("GIT_CONFIG_KEY_0", "core.hooksPath"),
+            ("GIT_CONFIG_VALUE_0", "/dev/null"),
+        ];
+        self.call(cwd, args, &no_hooks, self.patience)
     }
 
     /// As `run`, for a call that runs hooks of the Project: they get the
     /// time of hooks.
     pub fn run_hooks(&self, cwd: &Path, args: &[&str]) -> Result<Ran, String> {
-        let mut command = self.command(cwd, args);
-        run_bounded(&mut command, self.hook_patience, "wt").map_err(|failure| failure.reason)
+        self.call(cwd, args, &[], self.hook_patience)
     }
 }
 

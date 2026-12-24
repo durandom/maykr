@@ -2117,8 +2117,99 @@ No human types into a session in any of them.
       Open: the CLI gives up after 30 s while one store call may take 60 s: a request that
       waits behind a slow beat can fail at the client and still be done by the daemon.
       Open: an Arena on another host: worktrees, session files, trust and tools (see above).
+      Built in 10d, but for the tools.
       Open: the worktree tool was not rehearsed here (no binary given); the adapter's own
       tests are what covers it. The mint was not rehearsed (a local remote asks for no token).
+      Manifest change needed: none.
+- [x] 10d. **Arenas on another host.** What a session needs is made on its Arena, by commands.
+      Built: `ArenaFiles` (`vega-daemon`): private directory, file, link, removal and a look
+      for programs, each a command through `ArenaExec`. A text goes in on standard input, its
+      bytes are counted there, and it is moved into place in one step with mode 0600.
+      `Placing::ground` tells the launcher that an Arena has files of its own; then the
+      session's files, its shims, the trust entry, the clone and the worktree are made there.
+      `Git::on` runs git, and with it the forge's and the worktree tool's work, on an Arena.
+      `ArenaHarness` reads and writes the trust entry there under the harness's own lock, and
+      writes nothing when the file changed since it was read. When the mux forgets an ended
+      session, its directory is removed there, and the worktree when no other session of the
+      seat is listed. A worktree with work that is nowhere else stays.
+      `exec-ssh`: `ArenaExec` over ssh. Batch mode, a known host key or no connection, 10 s to
+      connect, 120 s a call. The whole call goes over standard input; the command line of ssh
+      is the same for every call but for one number. Marks around the output tell the exit code
+      of the command from a failure of ssh; a call that arrived in part is not run.
+      Configuration: `reach` in `arenas.toml` (without it: as the mux is reached), `ssh` and
+      `[arena.<name>]` in `tools.toml` with the programs by their paths there.
+      `vegad check` asks every such Arena, by commands that only look: the account and its
+      home, the work directory, each program, the version of git, the path entries, the state
+      file and a sign of a login of the harness, and whether git there reads each Project's
+      remote. One line each with what to do; an Arena that is away gets one line.
+      No facade in `vega-core` was changed. For an Arena on the daemon's host no command is
+      run and nothing changes, but that a clone whose sync failed is opened anew.
+      Proven by: a contract suite for `ArenaExec` (new; none existed), run on the local way,
+      on the ssh adapter with a stand-in for `ssh`, and on `FarArena`, a double with a file
+      system of its own: the daemon knows the Arena by paths that are not there on this host,
+      and a command that names a path of the daemon's host fails the test. The worktrees
+      contract runs on it with plain git and with the worktree tool.
+      Scenario 10 of the rehearsal declares triton as another host, reached through a stand-in
+      for `ssh` with another home and programs of its own. 33 commands went there, for one
+      `vegad check` and one launch with a new clone.
+      Not proven: the wire (no ssh was run), a second user, a second system and its clock, the
+      tailnet, the mux's own way to another host. In the rehearsal the far paths are real
+      paths of this host, since the mux starts programs in them: a daemon that wrote them
+      directly is caught by the tests with `FarArena`, not by the rehearsal.
+      The real test: `VEGA_TEST_SSH=<user>@<host> cargo test -p vega-exec-ssh --test real`.
+      From vega 1.0: the ssh options of `plugins/secrets/src/git_credential.rs` and the request
+      over standard input; `GIT_SSH_COMMAND` with batch mode from `vega mux spawn`; the lock and
+      the reading back of `docs/design/launch-trust.md`. Not reused: `vega-mux prepare` on the
+      target host, which needs vega installed there in a matching version.
+      Mutations by hand (each made, the test seen red, taken back):
+      Nothing on the daemon's disk. Files written here, the ground dropped, shims made here,
+      trust written here, git run here, the daemon's own programs used: red in
+      `everything_of_a_session_is_made_on_its_arena_and_removed_there` (vegad) or
+      `everything_of_a_session_on_another_arena_is_made_there_and_nothing_here` (daemon). A
+      directory looked for here: `a_directory_in_the_way_there_is_seen_there`.
+      The token. A text as an argument:
+      `a_file_is_written_there_whole_for_its_owner_alone_and_its_text_is_no_argument`. The token
+      as an argument: the two of "everything" above. The call on the command line of ssh, or
+      repeated in an error: `nothing_of_a_call_stands_on_the_command_line_of_ssh`. A variable
+      set by `env`: survived at first;
+      `a_variable_is_set_by_the_shell_and_handed_to_no_program` was added and is red with it.
+      Owner-only. Files 0644 or directories 0755: the test of the file above. The state file
+      0644: `a_directory_there_is_trusted_there_and_the_rest_of_the_state_stays`.
+      Whole or not at all. Bytes not counted: `half_a_text_never_takes_the_place_of_a_file`.
+      Half a call run: `half_a_call_is_never_run`. No end mark taken as success:
+      `a_connection_that_ends_before_the_command_is_no_answer`. The state file replaced though
+      it changed: `what_the_program_writes_in_between_is_never_lost`.
+      Removal. Nothing removed: `a_session_that_is_forgotten_leaves_nothing_there`. Work
+      discarded: `work_that_is_nowhere_else_is_never_removed`.
+      Decided (please confirm): an Arena on another host inherits no path of the daemon's host;
+      without `[arena.<name>]` and without `daemon` no Project with a role there opens.
+      Decided (please confirm): an Arena that is away stops its own sessions only; the Project
+      opens, and the clone there is opened by the first launch.
+      Decided (please confirm): the daemon keeps `<work>/.vega2` and
+      `<work>/<project>/{clone,worktrees,sessions}` on the Arena.
+      Decided (please confirm): the files go when the mux forgets the session, which is when
+      more than eight ended ones are kept. On the daemon's own host they stay, as before.
+      Decided (please confirm): no sign of a harness login is a note and not a fault, since the
+      login may be kept where the check does not look.
+      Open: the tools of an Arena on another host are placed by hand; `compose::tools` registers
+      only those of the daemon's host.
+      Open: git there reads the remote with what the account has: a public remote or a key of
+      its own. The daemon's git has no credential helper, there or here.
+      Open: every command is a connection of its own, and the daemon does one thing at a time:
+      a slow Arena slows every Project. Not measured. One shared connection would help.
+      Open: a command that is given up on may run on there.
+      Open: the harness's whole profile is not compared with a user on another host.
+      Open: a role's evidence and the gate's logs are paths of the daemon's host.
+      The gate on the Sentinel's Arena, not built. Today the gate runs what an agent wrote as
+      the daemon's account, which can read the token store and the mint's keys. It would take:
+      a second account there, since a gate under the Sentinel's own account could be forged by
+      the Sentinel; a clone of that account, with head and base fetched; the runner of
+      `LocalGate` (process group, time limit, run directory) started detached through
+      `ArenaExec` as a script or a small program there; the verdict and the bounded evidence
+      read back through `ArenaExec`; "not reached" as "not known yet" and never as a pass or a
+      fail; time limits measured by the clock there; the cap on runs counted per Arena; and
+      which Arena checks a Project, in `gate.toml`. The landing stays with the daemon. A
+      second account on the daemon's own host closes most of the hole for less work.
       Manifest change needed: none.
 - [ ] 11. **First install.** Daemon on ganymede, triton as second Arena, the central work
       store, vega 2.0 as the first Project.

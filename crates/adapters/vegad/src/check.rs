@@ -1,8 +1,10 @@
 //! `vegad check`: reads the whole configuration of a home and says what
 //! is missing or wrong, one line each with what to do.
 //!
-//! It opens nothing for writing, makes no directory, runs no program and
-//! listens nowhere. A key file is asked for its kind and its mode and is
+//! It opens nothing for writing, makes no directory, runs no program on
+//! this host but the one that reaches another, and listens nowhere. An
+//! Arena that is another host is asked by commands that only look
+//! (`check_there`). A key file is asked for its kind and its mode and is
 //! never read. No line repeats the text of a file.
 
 use std::fmt;
@@ -20,8 +22,9 @@ use vega_daemon::{DaemonConfig, Home, Programs, evidence, files, profiles};
 use vega_forge_token_github::Allowlist;
 use vega_harness_claude::NAME as HARNESS;
 
-use crate::MINT;
-use crate::compose::{is_here, mint_file, server, tokens_file};
+use crate::compose::{mint_file, server, tokens_file};
+use crate::ways::is_here;
+use crate::{MINT, check_there};
 
 /// How one thing stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -63,11 +66,16 @@ pub struct Finding {
 pub struct Report(pub Vec<Finding>);
 
 impl Report {
-    fn add(&mut self, status: Status, name: impl fmt::Display, message: impl fmt::Display) {
+    pub(crate) fn add(
+        &mut self,
+        status: Status,
+        name: impl fmt::Display,
+        message: impl fmt::Display,
+    ) {
         self.fix(status, name, message, "");
     }
 
-    fn fix(
+    pub(crate) fn fix(
         &mut self,
         status: Status,
         name: impl fmt::Display,
@@ -284,17 +292,8 @@ fn check_arenas(home: &Home, report: &mut Report) -> Option<Arenas> {
             ),
             Some(_) => {}
         }
-        if !is_here(arena) && arena.mux.is_some() {
-            bad += 1;
-            report.fix(
-                Status::Note,
-                &name,
-                "it is on another host: its sessions get no worktree and no managed tool yet, \
-                 and nothing of it was looked at",
-                "",
-            );
-        }
-        if bad == 0 {
+        // An Arena that is another host is looked at on its own.
+        if bad == 0 && is_here(arena) {
             report.add(
                 Status::Ok,
                 &name,
@@ -518,6 +517,9 @@ pub fn check(home: &Home) -> Report {
     }
     let arenas = check_arenas(home, &mut report);
     let programs = check_programs(home, &mut report);
+    if let (Some(arenas), Some(programs)) = (&arenas, &programs) {
+        check_there::check(home, arenas, programs, &mut report);
+    }
 
     // Who the Slayer is.
     let signers = home.config().join(ALLOWED_SIGNERS);

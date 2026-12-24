@@ -1039,11 +1039,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "vega-exec-ssh"
+version = "0.0.0"
+dependencies = [
+ "thiserror",
+ "vega-core",
+ "vega-testkit",
+]
+
+[[package]]
 name = "vega-forge-git"
 version = "0.0.0"
 dependencies = [
  "thiserror",
  "vega-core",
+ "vega-daemon",
  "vega-git-lab",
  "vega-testkit",
 ]
@@ -1154,12 +1164,15 @@ dependencies = [
  "vega-core",
  "vega-daemon",
  "vega-engine",
+ "vega-exec-ssh",
  "vega-forge-git",
  "vega-forge-token-github",
  "vega-gate-local",
+ "vega-git-lab",
  "vega-harness-claude",
  "vega-mux-rex",
  "vega-shims",
+ "vega-testkit",
  "vega-worktree-wt",
 ]
 

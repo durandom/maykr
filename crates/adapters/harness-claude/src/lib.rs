@@ -43,6 +43,7 @@
 //! What stops a start with a question, and how each is avoided, is listed
 //! in `PLAN.md` under step 9, "Rework 2026-12-23".
 
+mod arena;
 pub mod config;
 mod host;
 pub mod provision;
@@ -55,6 +56,7 @@ use vega_core::harness::{Ask, Conversation, ConversationId, Plan, PlanFile};
 use vega_core::harness_config::{Applied, ConfigError, Drift, Host, Profile, Rendered, Trusted};
 use vega_core::{Harness, HarnessConfig, HarnessError};
 
+pub use arena::ArenaHarness;
 pub use host::BACKUP;
 
 /// The harness. Every path is one in the Arena.

@@ -13,6 +13,11 @@
 //! The token is not touched here: whoever minted it put it into the
 //! launch spec, the mux behind hands it to the program in its
 //! environment, and it is written into no file.
+//!
+//! An Arena on another host has a ground of its own (`Placing::ground`):
+//! the files of its sessions are written there, by commands, and nothing
+//! of them on the daemon's disk. When the mux forgets such a session, what
+//! was made for it is removed there first.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -27,6 +32,7 @@ use vega_core::{
     RoleName, Screen, Seen, Sent, Session, SessionState, SessionView, Started, SummonId,
 };
 
+use crate::ArenaFiles;
 use crate::files::RoleSetup;
 
 /// What every session is told, whatever its role, before the prompt of
@@ -104,6 +110,37 @@ pub trait Placing {
         spec: &LaunchSpec,
         session_dir: &Path,
     ) -> Result<Place, String>;
+
+    /// Where the files of the sessions of an Arena lie that has a file
+    /// system of its own. `None`: the Arena is the daemon's own host.
+    fn ground(&self, arena: &ArenaName) -> Option<Ground> {
+        let _ = arena;
+        None
+    }
+
+    /// Removes what `place` made for a session that is over, on an Arena
+    /// with a ground of its own. The session's directory is removed by the
+    /// launcher. `seat_is_free` says that the mux lists no other session
+    /// of the seat: only then does nobody need its worktree. Work that is
+    /// nowhere else is never removed. Safe to repeat.
+    fn clear(
+        &mut self,
+        arena: &ArenaName,
+        id: &SummonId,
+        seat_is_free: bool,
+    ) -> Result<(), String> {
+        let _ = (arena, id, seat_is_free);
+        Ok(())
+    }
+}
+
+/// The ground of an Arena that is not the daemon's own host.
+#[derive(Debug, Clone)]
+pub struct Ground {
+    /// The way to its files.
+    pub files: ArenaFiles,
+    /// The directory there below which every session has its own.
+    pub sessions: PathBuf,
 }
 
 /// A number from the system's source of random bytes. A system without
@@ -119,6 +156,9 @@ pub fn random() -> io::Result<u128> {
 pub struct Launching<M, H> {
     inner: M,
     harness: H,
+    /// The harness of an Arena that has another than `harness`: its
+    /// program lies elsewhere there, and so does what it trusts.
+    harnesses: BTreeMap<ArenaName, H>,
     setup: Setup,
     placing: Option<Box<dyn Placing>>,
 }
@@ -163,6 +203,7 @@ impl<M: Mux, H: Harness + HarnessConfig> Launching<M, H> {
         Self {
             inner,
             harness,
+            harnesses: BTreeMap::new(),
             setup,
             placing: None,
         }
@@ -173,6 +214,13 @@ impl<M: Mux, H: Harness + HarnessConfig> Launching<M, H> {
     #[must_use]
     pub fn placing(mut self, placing: Box<dyn Placing>) -> Self {
         self.placing = Some(placing);
+        self
+    }
+
+    /// The same launcher, with a harness of its own for one Arena.
+    #[must_use]
+    pub fn harness_on(mut self, arena: ArenaName, harness: H) -> Self {
+        self.harnesses.insert(arena, harness);
         self
     }
 
@@ -195,7 +243,9 @@ impl<M: Mux, H: Harness + HarnessConfig> Launching<M, H> {
                 spec.role
             ));
         };
-        let dir = session_dir(&self.setup.sessions, id);
+        let ground = (self.placing.as_ref()).and_then(|placing| placing.ground(arena));
+        let sessions = ground.as_ref().map(|ground| &ground.sessions);
+        let dir = session_dir(sessions.unwrap_or(&self.setup.sessions), id);
         let place = match &mut self.placing {
             Some(placing) => placing.place(arena, id, spec, &dir)?,
             None => Place {
@@ -221,12 +271,17 @@ impl<M: Mux, H: Harness + HarnessConfig> Launching<M, H> {
             work_dir: place.work_dir.clone(),
             salt: (self.setup.salt)(),
         };
-        let plan = self.harness.plan(&ask).map_err(|error| error.to_string())?;
-        self.write(&dir, &plan)?;
+        let harness = self.harnesses.get(arena).unwrap_or(&self.harness);
+        let plan = harness.plan(&ask).map_err(|error| error.to_string())?;
+        let texts = texts(&dir, &plan)?;
+        match &ground {
+            Some(ground) => write_there(&ground.files, &dir, &texts)?,
+            None => write_here(&dir, &texts)?,
+        }
         // A session in a directory its harness does not trust would sit
         // at a question nobody answers: it is not started.
         let (host, work_dir) = (&place.host, &place.work_dir);
-        if let Err(error) = self.harness.trust(host, work_dir) {
+        if let Err(error) = harness.trust(host, work_dir) {
             return Err(format!(
                 "{} is not trusted by the harness, so no session is started there: {error}",
                 work_dir.display()
@@ -243,41 +298,80 @@ impl<M: Mux, H: Harness + HarnessConfig> Launching<M, H> {
         Ok(spec)
     }
 
-    /// Writes the files of a plan, each inside the session's directory and
-    /// nowhere else, and the name of the conversation beside them.
-    fn write(&self, dir: &Path, plan: &Plan) -> Result<(), String> {
-        for file in &plan.files {
-            let inside = file.path.starts_with(dir)
-                && !file
-                    .path
-                    .components()
-                    .any(|part| part == Component::ParentDir);
-            if !inside {
-                return Err(format!(
-                    "the harness planned a file outside the session's directory: {}",
-                    file.path.display()
-                ));
-            }
-        }
-        let failed = |path: &Path, error: io::Error| {
-            format!("{} cannot be written: {error}", path.display())
+    /// Removes what was made for a session on an Arena with a ground of
+    /// its own. One that runs keeps everything.
+    fn clear(&mut self, arena: &ArenaName, id: &SummonId) -> Result<(), MuxError> {
+        let Some(placing) = &mut self.placing else {
+            return Ok(());
         };
-        // A directory left by an earlier start under the same summon may
-        // have been opened up: close it again.
-        if dir.is_dir() {
-            let private = fs::Permissions::from_mode(0o700);
-            fs::set_permissions(dir, private).map_err(|error| failed(dir, error))?;
+        let Some(ground) = placing.ground(arena) else {
+            return Ok(());
+        };
+        let listed = self.inner.list(arena)?;
+        let running = |session: &Session| session.id == *id && session.running;
+        if listed.iter().any(running) {
+            return Ok(());
         }
-        for file in &plan.files {
-            write_private(&file.path, &file.text).map_err(|error| failed(&file.path, error))?;
-        }
-        if let Some(conversation) = &plan.conversation {
-            let path = dir.join(CONVERSATION);
-            let text = format!("{}\n", conversation.0);
-            write_private(&path, &text).map_err(|error| failed(&path, error))?;
-        }
-        Ok(())
+        let other = |session: &Session| session.id != *id && session.spec.seat == *id.seat();
+        let seat_is_free = !listed.iter().any(other);
+        let cleared = placing
+            .clear(arena, id, seat_is_free)
+            .and_then(|()| (ground.files).remove_dir(&session_dir(&ground.sessions, id)));
+        cleared.map_err(|reason| MuxError::Failed {
+            arena: arena.clone(),
+            reason,
+        })
     }
+}
+
+/// The files of a session, each with its text: those of the plan, which
+/// must lie inside the session's directory and nowhere else, and the name
+/// of the conversation beside them.
+fn texts(dir: &Path, plan: &Plan) -> Result<Vec<(PathBuf, String)>, String> {
+    let mut texts = Vec::new();
+    for file in &plan.files {
+        let mut parts = file.path.components();
+        let inside = file.path.starts_with(dir) && !parts.any(|part| part == Component::ParentDir);
+        if !inside {
+            return Err(format!(
+                "the harness planned a file outside the session's directory: {}",
+                file.path.display()
+            ));
+        }
+        texts.push((file.path.clone(), file.text.clone()));
+    }
+    if let Some(conversation) = &plan.conversation {
+        texts.push((dir.join(CONVERSATION), format!("{}\n", conversation.0)));
+    }
+    Ok(texts)
+}
+
+/// Writes the files of a session on the daemon's own disk.
+fn write_here(dir: &Path, texts: &[(PathBuf, String)]) -> Result<(), String> {
+    let failed =
+        |path: &Path, error: io::Error| format!("{} cannot be written: {error}", path.display());
+    // A directory left by an earlier start under the same summon may
+    // have been opened up: close it again.
+    if dir.is_dir() {
+        let private = fs::Permissions::from_mode(0o700);
+        fs::set_permissions(dir, private).map_err(|error| failed(dir, error))?;
+    }
+    for (path, text) in texts {
+        write_private(path, text).map_err(|error| failed(path, error))?;
+    }
+    Ok(())
+}
+
+/// Writes the files of a session on its Arena, which is another host.
+fn write_there(files: &ArenaFiles, dir: &Path, texts: &[(PathBuf, String)]) -> Result<(), String> {
+    files.private_dir(dir)?;
+    for (path, text) in texts {
+        if let Some(parent) = path.parent().filter(|parent| *parent != dir) {
+            files.private_dir(parent)?;
+        }
+        files.write_private(path, text)?;
+    }
+    Ok(())
 }
 
 impl<M: Mux, H: Harness + HarnessConfig> Mux for Launching<M, H> {
@@ -336,6 +430,7 @@ impl<M: Mux, H: Harness + HarnessConfig> Mux for Launching<M, H> {
     }
 
     fn forget(&mut self, arena: &ArenaName, id: &SummonId) -> Result<(), MuxError> {
+        self.clear(arena, id)?;
         self.inner.forget(arena, id)
     }
 

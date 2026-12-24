@@ -271,3 +271,56 @@ fn the_programs_and_the_approvals_are_read_from_the_home_or_are_not_there() {
         Err(FilesError::Invalid { .. })
     ));
 }
+
+/// How a command is run in an Arena: what the file says, or as its mux is
+/// reached.
+#[test]
+fn an_arena_says_how_a_command_is_run_there_and_its_mux_says_it_otherwise() {
+    use vega_daemon::arenas::{Arenas, Reach};
+    let reached = |lines: &str| {
+        let text = format!("[[arena]]\nname = \"triton\"\n{lines}");
+        Arenas::parse(&text).map(|arenas| arenas.list()[0].reached())
+    };
+    let agent = || Reach::Ssh {
+        user: Some("agent".to_owned()),
+        host: "triton".to_owned(),
+    };
+    assert_eq!(reached(""), Ok(None));
+    assert_eq!(reached("mux = \"own\""), Ok(Some(Reach::Here)));
+    assert_eq!(reached("mux = \"ssh:agent@triton\""), Ok(Some(agent())));
+    let other = "mux = \"socket:/run/s\"\nreach = \"ssh:agent@triton\"";
+    assert_eq!(reached(other), Ok(Some(agent())));
+    for wrong in ["", "ssh:", "ssh:@triton", "ssh:agent@", "there"] {
+        assert!(
+            reached(&format!("reach = \"{wrong}\"")).is_err(),
+            "{wrong:?}"
+        );
+    }
+    // Files made here for a session that runs over there.
+    let split = reached("mux = \"ssh:triton\"\nreach = \"here\"").unwrap_err();
+    assert!(split.contains("would find nothing"), "{split}");
+}
+
+/// An Arena that is another host has nothing of the daemon's.
+#[test]
+fn the_programs_of_another_host_are_never_guessed_from_this_one() {
+    use std::path::Path;
+    use vega_daemon::Programs;
+    let own = "store = \"/s\"\nmux = \"/m\"\ngit = \"/g\"\nvega = \"/v\"\nshim = \"/h\"\npath = [\"/bin\"]\n";
+    let triton = "triton".parse().unwrap();
+    let programs = Programs::parse(own).unwrap();
+    assert_eq!(programs.ssh, Path::new("/usr/bin/ssh"));
+    assert_eq!(programs.on(&triton, false), None);
+    assert_eq!(programs.on(&triton, true).unwrap().git, Path::new("/g"));
+
+    let table = "[arena.triton]\ngit = \"/far/g\"\nvega = \"/far/v\"\nshim = \"/far/h\"\npath = []\n[arena.triton.harness]\nsome = \"/far/c\"\n";
+    let programs = Programs::parse(&format!("{own}{table}")).unwrap();
+    let there = programs.on(&triton, false).unwrap();
+    assert_eq!(there.git, Path::new("/far/g"));
+    assert_eq!((there.worktrees.is_none(), there.all().len()), (true, 4));
+    // Not the harness of the daemon's host, and not half a table.
+    let refused = Programs::parse(&format!("{own}{}", table.replace("/far/g", "g")));
+    assert!(refused.unwrap_err().contains("[arena.triton]"));
+    let half = Programs::parse(&format!("{own}[arena.triton]\ngit = \"/far/g\"\n"));
+    assert!(half.is_err());
+}

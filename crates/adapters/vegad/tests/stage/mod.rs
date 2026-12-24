@@ -426,6 +426,19 @@ impl Stage {
         fs::write(&harness, script).unwrap();
         fs::set_permissions(&harness, fs::Permissions::from_mode(0o755)).unwrap();
 
+        // What stands for the way to another host.
+        let far = stage.path("a-triton");
+        let ssh = stage.path("bin/ssh");
+        let wire = stage.path("m-triton");
+        let script = format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" >>'{0}/ssh-args.log'\nfor command in \"$@\"; do :; done\n\
+             tee -a '{0}/ssh-stdin.log' | env -i HOME='{1}/home' /bin/sh -c \"$command\"\n",
+            wire.display(),
+            far.display()
+        );
+        fs::write(&ssh, script).unwrap();
+        fs::set_permissions(&ssh, fs::Permissions::from_mode(0o755)).unwrap();
+
         // The Arenas, each with a mux server of its own.
         let arenas: &[(&str, &str)] = match play {
             Play::One => &[("ganymede", "\"daemon\", \"build\"")],
@@ -446,7 +459,11 @@ impl Stage {
                 server.socket.display()
             ));
             if *arena == "triton" {
-                declared.push_str(&format!("daemon = \"tcp:127.0.0.1:{port}\"\n"));
+                // Its server is a socket here, since the mux's tool would
+                // use a real ssh. Every command goes the other way.
+                declared.push_str(&format!(
+                    "reach = \"ssh:agent@triton.invalid\"\ndaemon = \"tcp:127.0.0.1:{port}\"\n"
+                ));
             }
             declared.push('\n');
             stage.servers.push(((*arena).to_owned(), server));
@@ -460,8 +477,22 @@ impl Stage {
         fs::write(stage.config.join("daemon.toml"), daemon).unwrap();
 
         let git = git_program();
+        let worktrees = match std::env::var_os("VEGA_TEST_WT").map(PathBuf::from) {
+            Some(wt) if wt.is_absolute() && wt.is_file() => {
+                println!("rehearsal: the worktrees are made by {}", wt.display());
+                Some(wt)
+            }
+            _ => {
+                println!(
+                    "rehearsal: VEGA_TEST_WT names no worktree tool: the worktrees are plain git's, \
+                     made by the forge adapter"
+                );
+                None
+            }
+        };
         let mut programs = format!(
-            "store = \"{}\"\nmux = \"{}\"\ngit = \"{}\"\nvega = \"{}\"\nshim = \"{}\"\npath = [\"{}\", \"/usr/bin\", \"/bin\"]\n\n[harness]\nclaude = \"{}\"\n",
+            "ssh = \"{}\"\nstore = \"{}\"\nmux = \"{}\"\ngit = \"{}\"\nvega = \"{}\"\nshim = \"{}\"\npath = [\"{}\", \"/usr/bin\", \"/bin\"]\n\n[harness]\nclaude = \"{}\"\n",
+            ssh.display(),
             wrapper.display(),
             on_path("rex").display(),
             git.display(),
@@ -470,15 +501,29 @@ impl Stage {
             git.parent().unwrap().display(),
             harness.display()
         );
-        match std::env::var_os("VEGA_TEST_WT").map(PathBuf::from) {
-            Some(wt) if wt.is_absolute() && wt.is_file() => {
-                programs.push_str(&format!("\n[worktrees]\nprogram = \"{}\"\n", wt.display()));
-                println!("rehearsal: the worktrees are made by {}", wt.display());
+        if let Some(wt) = &worktrees {
+            programs.push_str(&format!("\n[worktrees]\nprogram = \"{}\"\n", wt.display()));
+        }
+        // The other host has its own programs, under paths of its own.
+        if play == Play::Ten {
+            let bin = far.join("bin");
+            fs::create_dir_all(&bin).unwrap();
+            for name in ["vega", "vega-shim"] {
+                fs::copy(built(name), bin.join(name)).unwrap();
             }
-            _ => println!(
-                "rehearsal: VEGA_TEST_WT names no worktree tool: the worktrees are plain git's, \
-                 made by the forge adapter"
-            ),
+            fs::copy(&harness, bin.join("harness")).unwrap();
+            std::os::unix::fs::symlink(&git, bin.join("git")).unwrap();
+            programs.push_str(&format!(
+                "\n[arena.triton]\ngit = \"{0}/git\"\nvega = \"{0}/vega\"\nshim = \"{0}/vega-shim\"\npath = [\"/usr/bin\", \"/bin\"]\n\n[arena.triton.harness]\nclaude = \"{0}/harness\"\n",
+                bin.display()
+            ));
+            if let Some(wt) = &worktrees {
+                std::os::unix::fs::symlink(wt, bin.join("wt")).unwrap();
+                programs.push_str(&format!(
+                    "\n[arena.triton.worktrees]\nprogram = \"{}/wt\"\n",
+                    bin.display()
+                ));
+            }
         }
         fs::write(stage.config.join("tools.toml"), programs).unwrap();
 
@@ -757,6 +802,10 @@ impl Stage {
         ];
         for (_, server) in &self.servers {
             logs.push(server.dir.join("server.log"));
+            // What went to the other host, where there was one.
+            for log in ["ssh-args.log", "ssh-stdin.log"] {
+                logs.extend(Some(server.dir.join(log)).filter(|log| log.is_file()));
+            }
         }
         for log in logs {
             let text = fs::read_to_string(&log).unwrap_or_default();
@@ -772,6 +821,52 @@ impl Stage {
             secrets.len(),
             outputs.len()
         );
+    }
+
+    /// The second Arena was reached as another host: what was made for its
+    /// sessions is there, nothing of it is in the daemon's own tree, and
+    /// nothing that was sent there names a path of the daemon's host.
+    pub fn second_arena_is_apart(&self) {
+        let names = |dir: PathBuf| -> Vec<String> {
+            let entries = fs::read_dir(&dir).into_iter().flatten().flatten();
+            entries
+                .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                .collect()
+        };
+        let there = names(self.arena_work("triton").join("widget/sessions"));
+        let here = names(self.state.join("projects/widget/sessions"));
+        let sentinels = |names: &[String]| names.iter().filter(|n| n.contains("sentinel")).count();
+        assert!(sentinels(&there) >= 1, "{there:?}");
+        assert_eq!(sentinels(&here), 0, "{here:?}");
+        assert!(!here.is_empty(), "those of the other role are here");
+        let state = |arena: &str| {
+            let file = self
+                .root
+                .join(format!("a-{arena}"))
+                .join("home/.claude.json");
+            fs::read_to_string(file).unwrap()
+        };
+        let work = |arena: &str| self.arena_work(arena).display().to_string();
+        assert!(state("triton").contains(&work("triton")));
+        assert!(!state("ganymede").contains(&work("triton")));
+
+        let sent = |name: &str| fs::read_to_string(self.path("m-triton").join(name)).unwrap();
+        let (args, stdin) = (sent("ssh-args.log"), sent("ssh-stdin.log"));
+        let own = ["state", "config", "bin", "daemon-home", "a-ganymede"];
+        let mut own: Vec<String> = (own.iter())
+            .map(|name| self.path(name).display().to_string())
+            .collect();
+        own.push(Path::new(VEGAD).parent().unwrap().display().to_string());
+        for path in own {
+            assert!(!args.contains(&path), "{path} was sent there");
+            assert!(!stdin.contains(&path), "{path} was sent there");
+        }
+        assert!(
+            !args.contains(&work("triton")),
+            "a call stood on the command line"
+        );
+        let calls = args.lines().filter(|line| *line == "agent").count();
+        println!("rehearsal: {calls} commands went to the second arena");
     }
 
     /// Prints what the Slayer asked for: is the store the bottleneck.
