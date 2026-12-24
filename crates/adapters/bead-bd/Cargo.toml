@@ -12,6 +12,7 @@ serde_json = "1"
 thiserror = "2"
 # The Projects facade, which this adapter fills with real work stores.
 vega-api = { path = "../../vega-api" }
+vega-bounded = { path = "../../vega-bounded" }
 vega-core = { path = "../../vega-core" }
 # The steps that put a tool on a host: fetch, compare, unpack, switch.
 vega-daemon = { path = "../../vega-daemon" }

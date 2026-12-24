@@ -923,6 +923,7 @@ impl Left {
             there.join(".vega2/dropped/widget"),
             self.state.join("repo"),
             self.state.join("sessions"),
+            self.state.join("repo.part"),
             self.state.join(".removing"),
         ];
         all.iter().all(|path| !path.exists())
@@ -1080,6 +1081,8 @@ fn a_removal_the_daemon_died_in_is_finished_by_the_next_one() {
     left.it.mux.end(&triton(), &left.id);
     left.drop_it();
     left.chore().turn(at(0));
+    // An earlier one died while it made its clone, before it had a name.
+    write(&left.state.join("repo.part/HEAD"), "half a clone");
     // It was moved aside whole, half of it was removed, and no more.
     let work = left.it.site.lab.dir("far/work");
     fs::create_dir_all(work.join(".vega2/dropped")).unwrap();

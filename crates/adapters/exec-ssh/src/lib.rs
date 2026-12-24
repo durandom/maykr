@@ -30,14 +30,13 @@
 //! `RemoteCommand` of a configuration file, and no banner in the output.
 
 use std::ffi::OsString;
-use std::io::{Read, Write};
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use thiserror::Error;
+use vega_bounded::{Failure, Limit};
 use vega_core::{ArenaExec, ArenaName, Call, ExecError, Ran};
 
 /// Where `ssh` is unless the daemon's configuration says otherwise.
@@ -107,8 +106,50 @@ fn is_name(name: &str) -> bool {
     first && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
-/// The call as the script on the Arena reads it.
-fn head(call: &Call, mark: &str) -> Result<String, String> {
+/// What ends a command that was given up on, on the Arena itself. Ending
+/// the `ssh` here ends nothing there: the ssh server closes the pipes and
+/// leaves the process alone.
+///
+/// Beside the command a loop looks once a second. When the shell of the
+/// command is gone, so is the loop. When the ssh server's process above it
+/// is gone, the connection is, and when the time is up nobody waits any
+/// longer, whatever became of the connection: then it kills every other
+/// process of its group, which the ssh server made for this one call, and
+/// looks again until none is left: a process that is being started is in
+/// no list yet.
+///
+/// `ps` may be missing or say nothing: then only the time counts, and the
+/// group is killed once, with the loop in it.
+const WATCH: &str = r#"(
+left=SECONDS_LEFT
+while [ "$left" -gt 0 ] && sleep 1; do
+left=$((left - 1))
+kill -0 "$$" 2>/dev/null || exit 0
+above=$(ps -o ppid= -p "$$" 2>/dev/null)
+[ -z "$above" ] || [ "$above" -eq "$PPID" ] || break
+done
+kill -0 "$$" 2>/dev/null || exit 0
+me=$(exec sh -c 'echo "$PPID"')
+group=$(ps -o pgid= -p "$$" 2>/dev/null)
+[ -n "$group" ] || kill -s KILL 0
+group=$((group))
+rounds=0
+found=1
+while [ "$found" = 1 ] && [ "$rounds" -lt 200 ]; do
+rounds=$((rounds + 1))
+found=0
+set -- $(ps -A -o pid= -o pgid=)
+while [ "$#" -gt 1 ]; do
+[ "$2" != "$group" ] || [ "$1" = "$me" ] || { kill -s KILL "$1" 2>/dev/null && found=1; }
+shift 2
+done
+done
+) </dev/null >/dev/null 2>&1 &
+"#;
+
+/// The call as the script on the Arena reads it. The command is ended
+/// there when it takes longer than `limit`.
+fn head(call: &Call, mark: &str, limit: Duration) -> Result<String, String> {
     let words = std::iter::once(&call.program).chain(&call.args);
     if words
         .chain(call.env.values())
@@ -119,8 +160,13 @@ fn head(call: &Call, mark: &str) -> Result<String, String> {
     if let Some(name) = call.env.keys().find(|name| !is_name(name)) {
         return Err(format!("{name:?} is no name of a variable"));
     }
-    let mut head =
-        format!("cd \"$HOME\" || exit 97\nprintf '%s\\n' {mark}\nprintf '%s\\n' {mark} >&2\n(\n");
+    // A second more than is waited here: a command that ends in time is
+    // never ended there.
+    let seconds = limit.as_secs().saturating_add(2);
+    let watch = WATCH.replace("SECONDS_LEFT", &seconds.to_string());
+    let mut head = format!(
+        "cd \"$HOME\" || exit 97\n{watch}printf '%s\\n' {mark}\nprintf '%s\\n' {mark} >&2\n(\n"
+    );
     for (name, value) in &call.env {
         head.push_str(&format!("export {name}={}\n", quoted(value)));
     }
@@ -170,14 +216,6 @@ fn read_answer(mark: &str, stdout: &str, stderr: &str) -> Result<Ran, String> {
     })
 }
 
-fn read_all(mut from: impl Read + Send + 'static) -> thread::JoinHandle<String> {
-    thread::spawn(move || {
-        let mut bytes = Vec::new();
-        let _ = from.read_to_end(&mut bytes);
-        String::from_utf8_lossy(&bytes).into_owned()
-    })
-}
-
 impl SshExec {
     /// Commands for `arena` run on `host` as `user`; without a user, `ssh`
     /// chooses. Nothing is connected here.
@@ -215,7 +253,9 @@ impl SshExec {
     }
 
     /// The same, with another limit for one call. A command that is given
-    /// up on may run on there.
+    /// up on is ended there too: within about two seconds when the
+    /// connection is seen to end, and else two seconds after the limit.
+    /// What moved to a session of its own there is out of reach.
     #[must_use]
     pub fn with_patience(mut self, patience: Duration) -> Self {
         self.patience = patience;
@@ -255,57 +295,26 @@ impl SshExec {
         let since = std::time::SystemTime::UNIX_EPOCH.elapsed();
         let since = since.map_or(0, |since| since.as_nanos());
         let mark = format!("vega2-{}-{nth}-{since}", std::process::id());
-        let head = head(call, &mark)?;
+        let head = head(call, &mark, self.patience)?;
 
         let program = self.program.display();
-        let mut child = Command::new(&self.program)
+        let mut command = Command::new(&self.program);
+        command
             .args(self.args(head.len()))
             .env_clear()
             .env("PATH", "/usr/bin:/bin")
-            .envs(self.env.iter().cloned())
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|error| format!("{program} cannot be run: {error}"))?;
-        // From a thread of its own: the text may be larger than a pipe
-        // takes at once, and the command need not read it.
-        if let Some(mut pipe) = child.stdin.take() {
-            let text = call.stdin.clone().unwrap_or_default();
-            thread::spawn(move || {
-                let _ = pipe.write_all(head.as_bytes());
-                let _ = pipe.write_all(text.as_bytes());
-            });
+            .envs(self.env.iter().cloned());
+        let mut input = head.into_bytes();
+        input.extend_from_slice(call.stdin.as_deref().unwrap_or_default().as_bytes());
+        let ran = vega_bounded::run(&mut command, Some(input), Limit::InJob(self.patience));
+        match ran {
+            Ok(ran) => read_answer(&mark, &ran.stdout, &ran.stderr),
+            Err(Failure::NotRun(error)) => Err(format!("{program} cannot be run: {error}")),
+            Err(Failure::GaveUp(after)) => Err(format!(
+                "no answer within {after:?}, and how far the command got is not known"
+            )),
+            Err(Failure::Lost(error)) => Err(format!("{program} could not be waited for: {error}")),
         }
-        let stdout = child.stdout.take().map(read_all);
-        let stderr = child.stderr.take().map(read_all);
-        let started = Instant::now();
-        loop {
-            match child.try_wait() {
-                Ok(Some(_)) => break,
-                Ok(None) if started.elapsed() < self.patience => {
-                    thread::sleep(Duration::from_millis(2));
-                }
-                Ok(None) => {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return Err(format!(
-                        "no answer within {:?}, and how far the command got is not known",
-                        self.patience
-                    ));
-                }
-                Err(error) => {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return Err(format!("{program} could not be waited for: {error}"));
-                }
-            }
-        }
-        let collect = |reader: Option<thread::JoinHandle<String>>| {
-            let read = reader.and_then(|reader| reader.join().ok());
-            read.unwrap_or_default()
-        };
-        read_answer(&mark, &collect(stdout), &collect(stderr))
     }
 }
 
@@ -371,9 +380,9 @@ mod tests {
     #[test]
     fn a_call_no_shell_can_carry_is_refused_before_anything_runs() {
         let none: &[&str] = &[];
-        assert!(head(&Call::new("echo", &["a\0b"]), "m").is_err());
+        assert!(head(&Call::new("echo", &["a\0b"]), "m", DEFAULT_PATIENCE).is_err());
         let bad = Call::new("echo", none).env("A=1; rm", "x");
-        assert!(head(&bad, "m").is_err());
+        assert!(head(&bad, "m", DEFAULT_PATIENCE).is_err());
     }
 
     /// The shell sets a variable itself. A program that is given it, such
@@ -381,8 +390,8 @@ mod tests {
     #[test]
     fn a_variable_is_set_by_the_shell_and_handed_to_no_program() {
         let call = Call::new("/bin/cat", &["-u"]).env("SECRET", "it's one");
-        let head = head(&call, "m").unwrap();
-        let holds = |line: &&str| line.contains("SECRET") || line.contains("one");
+        let head = head(&call, "m", DEFAULT_PATIENCE).unwrap();
+        let holds = |line: &&str| line.contains("SECRET") || line.contains("s one");
         let lines: Vec<&str> = head.lines().filter(holds).collect();
         assert_eq!(lines, [r"export SECRET='it'\''s one'"]);
     }

@@ -21,9 +21,9 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use vega_core::{
-    Actor, Backup, BackupError, BeadError, BeadFilter, BeadKind, BeadState, BeadStore, BeadUpdate,
-    Call, ChangeSeq, CheckReport, Fact, NewBead, ProjectKey, SeatAddress, Timestamp, ToolError,
-    ToolVersion,
+    Actor, Backup, BackupError, Bead, BeadError, BeadFilter, BeadKind, BeadState, BeadStore,
+    BeadUpdate, Call, Change, ChangeSeq, CheckReport, Fact, NewBead, ProjectKey, SeatAddress,
+    Timestamp, ToolError, ToolVersion,
 };
 use vega_daemon::backups::Copies;
 use vega_daemon::tools::{Arch, ArchiveSource, Download, Os, Platform, Recipe, Site};
@@ -134,6 +134,7 @@ impl BdRelease {
             stores: stores.to_owned(),
             backups: backups.to_owned(),
             unmanaged: None,
+            copying: None,
         }
     }
 
@@ -408,18 +409,33 @@ fn backup(tool: &Tool, store: &BdStore, project: &ProjectKey, dir: &Path) -> Ste
     same_work(store, &restored.map_err(said)?)
 }
 
-/// Whether two stores hold the same beads and the same journal.
-pub(crate) fn same_work(store: &BdStore, other: &BdStore) -> Step {
-    let filter = BeadFilter::default();
+/// The beads and the journal of a store at one moment.
+#[derive(Debug)]
+struct Work {
+    beads: Vec<Bead>,
+    journal: Vec<Change>,
+}
+
+fn work_of(store: &BdStore) -> Step<Work> {
+    Ok(Work {
+        beads: store.list(&BeadFilter::default()).map_err(said)?,
+        journal: store.changes_since(ChangeSeq(0)).map_err(said)?,
+    })
+}
+
+/// Whether a store holds this work and nothing else.
+fn holds(store: &BdStore, work: &Work) -> Step {
+    let held = work_of(store)?;
+    must(held.beads == work.beads, "the store holds other beads")?;
     must(
-        other.list(&filter).map_err(said)? == store.list(&filter).map_err(said)?,
-        "the store holds other beads",
-    )?;
-    let cursor = ChangeSeq(0);
-    must(
-        other.changes_since(cursor).map_err(said)? == store.changes_since(cursor).map_err(said)?,
+        held.journal == work.journal,
         "the store holds another journal",
     )
+}
+
+/// Whether two stores hold the same beads and the same journal.
+pub(crate) fn same_work(store: &BdStore, other: &BdStore) -> Step {
+    holds(other, &work_of(store)?)
 }
 
 // The backup before a change of the tool.
@@ -446,6 +462,29 @@ pub struct StoreBackups {
     /// The tool the stores are opened with while no version is in use at
     /// the site.
     unmanaged: Option<Tool>,
+    /// The copy that is being made, between two pieces of it.
+    copying: Option<Copying>,
+}
+
+/// A copy that was made and is not proven yet.
+#[derive(Debug)]
+struct Copying {
+    project: ProjectKey,
+    to: PathBuf,
+    /// What the store held when the copy was made.
+    work: Work,
+    /// The directory of the throwaway store.
+    scratch: PathBuf,
+    /// The tool the copy was made with.
+    tool: Tool,
+    next: Next,
+}
+
+#[derive(Debug, Clone, Copy)]
+enum Next {
+    MakeRoom,
+    Fill,
+    Compare,
 }
 
 fn not_made(reason: impl Into<String>) -> BackupError {
@@ -500,6 +539,13 @@ impl StoreBackups {
         Ok(found)
     }
 
+    /// Lets go of a copy nobody goes on with.
+    fn let_go(&mut self) {
+        if let Some(copying) = self.copying.take() {
+            let _ = std::fs::remove_dir_all(&copying.scratch);
+        }
+    }
+
     fn store_dir(&self, project: &ProjectKey) -> PathBuf {
         self.stores.join(project.as_str()).join("beads")
     }
@@ -520,16 +566,56 @@ impl Copies for StoreBackups {
     }
 
     fn copy(&mut self, project: &ProjectKey, to: &Path) -> Result<(), String> {
-        let tool = self.tool()?;
-        let store = BdStore::open(&tool, &self.store_dir(project)).map_err(said)?;
-        store.backup(to).map_err(said)?;
-        let scratch = self.release.throwaway("restore");
-        let restored = BdStore::restore(&tool, &scratch.join("beads"), project, to);
-        let done = restored
-            .map_err(said)
-            .and_then(|restored| same_work(&store, &restored));
-        let _ = std::fs::remove_dir_all(&scratch);
-        done
+        self.let_go();
+        while !self.copy_piece(project, to)? {}
+        Ok(())
+    }
+
+    /// Four pieces: the copy, the throwaway store it is restored into (that
+    /// one call of the tool takes longer than all others together), the
+    /// restore, and the look whether it holds the work. That is the work
+    /// as it was when the copy was made: it is read in the same piece.
+    fn copy_piece(&mut self, project: &ProjectKey, to: &Path) -> Result<bool, String> {
+        let going = self.copying.take();
+        let Some(mut copying) = going.filter(|it| it.project == *project && it.to == to) else {
+            self.let_go();
+            let tool = self.tool()?;
+            let store = BdStore::open(&tool, &self.store_dir(project)).map_err(said)?;
+            store.backup(to).map_err(said)?;
+            self.copying = Some(Copying {
+                project: project.clone(),
+                to: to.to_owned(),
+                work: work_of(&store)?,
+                scratch: self.release.throwaway("restore"),
+                tool,
+                next: Next::MakeRoom,
+            });
+            return Ok(false);
+        };
+        let dir = copying.scratch.join("beads");
+        let tool = &copying.tool;
+        let done = match copying.next {
+            Next::MakeRoom => {
+                copying.next = Next::Fill;
+                BdStore::make_room(tool, &dir, project, to).map_err(said)
+            }
+            Next::Fill => {
+                copying.next = Next::Compare;
+                BdStore::fill(tool, &dir, project, to).map_err(said)
+            }
+            Next::Compare => {
+                let restored = BdStore::open(tool, &dir).map_err(said);
+                let same = restored.and_then(|restored| holds(&restored, &copying.work));
+                let _ = std::fs::remove_dir_all(&copying.scratch);
+                return same.map(|()| true);
+            }
+        };
+        if done.is_err() {
+            let _ = std::fs::remove_dir_all(&copying.scratch);
+        } else {
+            self.copying = Some(copying);
+        }
+        done.map(|()| false)
     }
 }
 

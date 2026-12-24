@@ -13,6 +13,7 @@ use vega_core::{
 
 use crate::brief::hold;
 use crate::engine::later;
+use crate::pace::Stage;
 use crate::{Engine, EngineError, Ticked};
 
 pub use vega_core::protocol::WAITING_ON;
@@ -269,7 +270,10 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
         now: Timestamp,
     ) -> Result<(), LedgerError> {
         let seats: Vec<SeatAddress> = state.ending.keys().cloned().collect();
-        for seat in seats {
+        for seat in self.left(Stage::Endings, seats, ToString::to_string) {
+            if self.enough(Stage::Endings, || seat.to_string()) {
+                break;
+            }
             self.make_way(state, &seat, now)?;
         }
         Ok(())
@@ -349,6 +353,9 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
     /// are.
     pub(crate) fn settle(&mut self, state: &mut LedgerState) -> Result<(), LedgerError> {
         while let Some(intent) = state.facts.first().cloned() {
+            if self.enough(Stage::Endings, String::new) {
+                break;
+            }
             let what = ChangeKind::from(intent.fact.clone());
             let Ok(changes) = self.store.changes_since(intent.after) else {
                 return Ok(());
@@ -394,7 +401,11 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
             }
         }
         let mut changed = false;
-        for seat in in_work.union(&refused) {
+        let seats: Vec<SeatAddress> = in_work.union(&refused).cloned().collect();
+        for seat in &self.left(Stage::Sessions, seats, ToString::to_string) {
+            if self.enough(Stage::Sessions, || seat.to_string()) {
+                break;
+            }
             let Ok((_, None)) = self.session_of(seat) else {
                 continue;
             };
@@ -444,13 +455,23 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
             Some((bead.id.clone(), owner.seat.clone()))
         });
         let owners: BTreeMap<BeadId, SeatAddress> = owners.collect();
-        let mut leases = BTreeMap::new();
+        let lease =
+            |bead: &vega_core::Bead| Some((bead.id.clone(), bead.owner.as_ref()?.lease_until));
+        let mut leases: BTreeMap<BeadId, Timestamp> = owned.iter().filter_map(lease).collect();
         let mut changed = false;
+        // The last tick had come as far as the worktrees.
+        let owned = if self.was_cut_in(Stage::Trees) {
+            Vec::new()
+        } else {
+            self.left(Stage::Leases, owned, |bead| bead.id.to_string())
+        };
         for bead in owned {
+            if self.enough(Stage::Leases, || bead.id.to_string()) {
+                break;
+            }
             let Some(owner) = bead.owner else {
                 continue;
             };
-            leases.insert(bead.id.clone(), owner.lease_until);
             if owner.seat.project != self.config.project {
                 continue;
             }

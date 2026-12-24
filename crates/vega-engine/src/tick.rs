@@ -9,6 +9,7 @@ use vega_core::{
 };
 
 use crate::engine::later;
+use crate::pace::Stage;
 use crate::{Engine, EngineError, Step};
 
 /// What a tick found and did.
@@ -56,6 +57,9 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
     /// No session runs, for certain: one is started again under the same
     /// id, and counted. The Arena cannot be asked: nothing is done, and the
     /// answer says why.
+    ///
+    /// When its time is over (`paced`), it stops between two pieces of this
+    /// and says where (`cut`): the next tick goes on there.
     pub fn tick(&mut self, now: Timestamp) -> Result<Ticked, EngineError> {
         let mut state = self.ledger.load()?;
         let mut ticked = Ticked {
@@ -66,12 +70,41 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
             unreachable: self.unreachable(),
             not_saved: None,
         };
-        if let Err(error) = self.upkeep(&mut state, now, &mut ticked) {
-            ticked.not_saved = Some(error);
-            return Ok(ticked);
+        for stage in self.pace_tick() {
+            if self.over(stage, String::new) {
+                break;
+            }
+            let done = match stage {
+                Stage::Endings => self
+                    .settle(&mut state)
+                    .and_then(|()| self.endings(&mut state, now)),
+                Stage::Sessions => self.sessions(&mut state, now, &mut ticked),
+                // `leases` goes on with the worktrees.
+                Stage::Leases | Stage::Trees => self.leases(&mut state, now, &mut ticked),
+                Stage::Reactions => self.carry_on(&mut state, now),
+                // Before anything is started: a session that ended takes a
+                // place.
+                Stage::Tidy => {
+                    self.tidy();
+                    Ok(())
+                }
+                Stage::Summons => self.summons(&mut state, now, &mut ticked),
+            };
+            if let Err(error) = done {
+                ticked.not_saved = Some(error);
+                break;
+            }
         }
-        // Before anything is started: a session that ended takes a place.
-        self.tidy();
+        Ok(ticked)
+    }
+
+    /// Reconciles every open summon.
+    fn summons(
+        &mut self,
+        state: &mut LedgerState,
+        now: Timestamp,
+        ticked: &mut Ticked,
+    ) -> Result<(), LedgerError> {
         let open = state
             .intents
             .iter()
@@ -81,39 +114,20 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
             let stalled = state.intents.get(id).and_then(|i| i.stalled.as_ref());
             stalled.map(|stalled| stalled.why)
         };
-        for id in open {
-            let before = stall(&state, &id);
-            let step = match self.reconcile(&mut state, &id, now) {
-                Ok(step) => step,
-                Err(error) => {
-                    ticked.not_saved = Some(error);
-                    break;
-                }
-            };
-            if let Some(found) = stall(&state, &id)
+        for id in self.left(Stage::Summons, open, ToString::to_string) {
+            if self.enough(Stage::Summons, || id.to_string()) {
+                break;
+            }
+            let before = stall(state, &id);
+            let step = self.reconcile(state, &id, now)?;
+            if let Some(found) = stall(state, &id)
                 && before != Some(found)
             {
                 ticked.stalled.push((id.clone(), found));
             }
             ticked.summons.push((id, step));
         }
-        Ok(ticked)
-    }
-
-    /// What the daemon looks after besides the open summons: the facts it
-    /// has put down, the sessions in work, the leases and the reactions
-    /// that are not carried out yet.
-    fn upkeep(
-        &mut self,
-        state: &mut LedgerState,
-        now: Timestamp,
-        ticked: &mut Ticked,
-    ) -> Result<(), LedgerError> {
-        self.settle(state)?;
-        self.endings(state, now)?;
-        self.sessions(state, now, ticked)?;
-        self.leases(state, now, ticked)?;
-        self.carry_on(state, now)
+        Ok(())
     }
 
     /// The Arenas of the Project that cannot be asked now, by name.

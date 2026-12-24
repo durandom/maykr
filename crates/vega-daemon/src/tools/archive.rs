@@ -44,15 +44,7 @@ const CAT: &str = r#"cat "$1""#;
 /// mirror on the host's own disk: what the tests use, and what a host
 /// without a way out would use.
 pub fn fetch_call(url: &str, to: &str) -> Result<Call, String> {
-    let protocol = match url.split_once("://") {
-        Some(("https", _)) => "=https",
-        Some(("file", path)) if path.starts_with('/') => "=file",
-        _ => {
-            return Err(format!(
-                "{url:?} is not fetched: a download comes over https, or from a file: mirror on the host"
-            ));
-        }
-    };
+    let protocol = protocol_of(url)?;
     Ok(Call::new(
         "curl",
         &[
@@ -72,6 +64,84 @@ pub fn fetch_call(url: &str, to: &str) -> Result<Call, String> {
             url,
         ],
     ))
+}
+
+fn protocol_of(url: &str) -> Result<&'static str, String> {
+    match url.split_once("://") {
+        Some(("https", _)) => Ok("=https"),
+        Some(("file", path)) if path.starts_with('/') => Ok("=file"),
+        _ => Err(format!(
+            "{url:?} is not fetched: a download comes over https, or from a file: mirror on the host"
+        )),
+    }
+}
+
+/// How long one part of a download may take, in seconds: within the limit
+/// of one command, with time to say what came of it.
+const PART_TIME: u64 = 30;
+
+const _: () = assert!(PART_TIME + 5 <= vega_api::ONE_CALL.as_secs());
+
+/// How many parts a download may have. No Project has a beat while a tool
+/// is changed, so this is what a slow release host can cost them.
+const PARTS: u32 = 20;
+
+/// The exit code that says: more came, and there is more to come. None of
+/// `curl`'s own.
+const MORE: i32 = 120;
+
+/// Goes on with a download where it was. One that ran out of time and got
+/// further may go on; one that got no further has failed.
+const FETCH_PART: &str = r#"set -u
+size() { if [ -f "$1" ]; then echo $(($(wc -c < "$1"))); else echo 0; fi; }
+had=$(size "$1")
+curl --fail --silent --show-error --location --proto "$3" --proto-redir "$3" \
+    --continue-at - --max-time "$4" --output "$1" -- "$2"
+code=$?
+if [ "$code" -eq 28 ]; then
+    if [ "$(size "$1")" -gt "$had" ]; then exit 120; fi
+    echo "nothing more came in $4 seconds" >&2
+fi
+exit "$code""#;
+
+/// A download in parts, each a command of its own, for a daemon others
+/// wait for.
+#[derive(Debug)]
+pub(super) struct Fetch {
+    url: String,
+    protocol: &'static str,
+    to: String,
+    parts: u32,
+}
+
+impl Fetch {
+    pub(super) fn new(url: String, to: String) -> Result<Self, String> {
+        Ok(Self {
+            protocol: protocol_of(&url)?,
+            url,
+            to,
+            parts: 0,
+        })
+    }
+
+    /// Fetches one part and says whether it was the last.
+    pub(super) fn go_on(&mut self, site: &Site) -> Result<bool, ToolError> {
+        let what = format!("fetching {}", self.url);
+        if self.parts == PARTS {
+            return Err(failed(format!(
+                "{what} takes longer than {} minutes: it is given up on",
+                u64::from(PARTS) * PART_TIME / 60
+            )));
+        }
+        self.parts += 1;
+        let time = PART_TIME.to_string();
+        let words = [self.to.as_str(), &self.url, self.protocol, &time];
+        let ran = site.run(&Call::sh(FETCH_PART, &words))?;
+        if ran.code == Some(MORE) {
+            return Ok(false);
+        }
+        Site::ended_well(&what, ran).map(|_| true)
+    }
 }
 
 /// The sha256 a file of checksums names for a file: the line `<64 hex

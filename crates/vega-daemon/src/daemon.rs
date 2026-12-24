@@ -17,10 +17,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 use std::time::Duration;
 
-use vega_api::{Answer, Api, Beaten, Credentials, Projects, Request, SlayerProof, Tokens, Verb};
+use vega_api::{
+    Answer, Api, Beaten, Credentials, JOB, Projects, Request, SlayerProof, Tokens, Verb,
+};
+use vega_bounded::Job;
 use vega_core::{ProjectKey, Timestamp};
 use vega_engine::Step;
 
+use crate::away::Contacts;
 use crate::backups::{About, Backups};
 
 /// How long a Project waits for its next beat when nobody writes to it,
@@ -45,7 +49,9 @@ pub struct Daemon<P, T, V> {
     stirred: BTreeSet<ProjectKey>,
     /// The backups of the work, when they are kept.
     backups: Option<Rc<RefCell<Backups>>>,
-    /// When the Slayer was last to be told of the backups and could not be.
+    /// The Arenas on other hosts, as far as they are watched.
+    contacts: Option<Contacts>,
+    /// When the Slayer was last to be told something and could not be.
     not_told: Option<Timestamp>,
     chore: Option<Box<dyn Chore>>,
 }
@@ -62,6 +68,8 @@ pub struct Turn {
     pub beaten: Beaten,
     /// How many session tokens died because their session is gone.
     pub tokens_killed: u32,
+    /// Its time was over before it was through: the next one goes on.
+    pub cut: bool,
 }
 
 impl<P: Projects, T: Tokens, V: SlayerProof> Daemon<P, T, V> {
@@ -74,6 +82,7 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Daemon<P, T, V> {
             beaten: BTreeMap::new(),
             stirred: BTreeSet::new(),
             backups: None,
+            contacts: None,
             not_told: None,
             chore: None,
         }
@@ -96,7 +105,49 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Daemon<P, T, V> {
 
     /// One piece of the chore, if one is due.
     pub fn tidy(&mut self, now: Timestamp) -> Option<String> {
-        self.chore.as_mut()?.turn(now)
+        let chore = self.chore.as_mut()?;
+        let _job = Job::begin(JOB);
+        chore.turn(now)
+    }
+
+    /// The same daemon, looking after these Arenas on other hosts.
+    #[must_use]
+    pub fn with_contacts(mut self, contacts: Contacts) -> Self {
+        self.contacts = Some(contacts);
+        self
+    }
+
+    /// Whether the Slayer could not be told something a short time ago.
+    fn tells_later(&self, now: Timestamp) -> bool {
+        self.not_told.is_some_and(|at| {
+            let gone = now.unix_millis().checked_sub(at.unix_millis());
+            gone.is_some_and(|gone| u128::from(gone) < TELL_AGAIN.as_millis())
+        })
+    }
+
+    /// One look at the Arenas on other hosts, if one is due
+    /// (`Contacts::turn`), and what the Slayer has to hear of them. Gives a
+    /// line for the log.
+    pub fn look(&mut self, now: Timestamp) -> Option<String> {
+        let contacts = self.contacts.clone()?;
+        let _job = Job::begin(JOB);
+        let mut lines: Vec<String> = contacts.turn().into_iter().collect();
+        if !self.tells_later(now) {
+            for (arena, text) in contacts.untold() {
+                match self.api.tell(None, &text, now) {
+                    Ok(()) => {
+                        contacts.told(&arena);
+                        lines.push(format!("arena {arena}: the Slayer was told"));
+                    }
+                    Err(error) => {
+                        self.not_told = Some(now);
+                        let why = error.message;
+                        lines.push(format!("arena {arena}: the Slayer cannot be told: {why}"));
+                    }
+                }
+            }
+        }
+        (!lines.is_empty()).then(|| lines.join("; "))
     }
 
     /// One job of the backups, if one is due (`Backups::turn`), and what
@@ -104,16 +155,17 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Daemon<P, T, V> {
     /// the log, or `None` when nothing was done. Nothing that goes wrong
     /// here stops the daemon or a beat.
     pub fn keep(&mut self, now: Timestamp) -> Option<String> {
+        let _job = Job::begin(JOB);
         let backups = Rc::clone(self.backups.as_ref()?);
         let mut backups = backups.borrow_mut();
         // Projects that cannot be listed now are listed the next time.
         let projects = self.api.projects().unwrap_or_default();
         let done = backups.turn(now, &projects);
-        let waits = self.not_told.is_some_and(|at| {
-            let gone = now.unix_millis().checked_sub(at.unix_millis());
-            gone.is_some_and(|gone| u128::from(gone) < TELL_AGAIN.as_millis())
-        });
-        let untold = if waits { Vec::new() } else { backups.untold() };
+        let untold = if self.tells_later(now) {
+            Vec::new()
+        } else {
+            backups.untold()
+        };
         let mut lines: Vec<String> = done.into_iter().collect();
         for notice in untold {
             let about = match &notice.about {
@@ -142,6 +194,25 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Daemon<P, T, V> {
         (!lines.is_empty()).then(|| lines.join("; "))
     }
 
+    /// Begins the upgrade a request asks for, when it is one and whoever
+    /// asks may: done in pieces then (`upgrade`). `false`: `answer` has the
+    /// answer.
+    pub fn begin_upgrade(&mut self, request: &Request, credentials: &Credentials) -> bool {
+        self.api.begin_upgrade(request, credentials).is_some()
+    }
+
+    /// One piece of the upgrade that was begun. Gives a line for the log,
+    /// and the answer to whoever asked for it with the last piece.
+    pub fn upgrade(&mut self, now: Timestamp) -> (String, Option<Answer>) {
+        let _job = Job::begin(JOB);
+        if let Some(backups) = &self.backups {
+            backups.borrow_mut().at(now);
+        }
+        let step = self.api.upgrading().unwrap_or_default();
+        let done = self.api.upgrade_piece(now).map(Answer::from);
+        (format!("upgrade {step}"), done)
+    }
+
     pub fn api(&self) -> &Api<P, T, V> {
         &self.api
     }
@@ -154,6 +225,7 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Daemon<P, T, V> {
         credentials: &Credentials,
         now: Timestamp,
     ) -> Answer {
+        let _job = Job::begin(JOB);
         // Asked before the request is carried out: a report ends the
         // session, and its token says nothing afterwards.
         let about = match &request.verb {
@@ -200,11 +272,17 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Daemon<P, T, V> {
         // rhythm like every other, and is not tried in a tight loop.
         self.stirred.remove(&project);
         self.beaten.insert(project.clone(), now);
+        let _job = Job::begin(JOB);
         let (beaten, tokens_killed) = self.api.beat_project(&project, now);
+        // The next one goes on with the rhythm. It counts from when this one
+        // began, so after a beat that long it is due already, behind the
+        // Projects that wait longer.
+        let cut = self.api.was_cut(&project);
         Some(Turn {
             project,
             beaten,
             tokens_killed,
+            cut,
         })
     }
 
@@ -276,6 +354,9 @@ impl Turn {
         }
         if let Some(error) = pumped.not_saved.as_ref().or(ticked.not_saved.as_ref()) {
             said.push(format!("not saved: {error}"));
+        }
+        if self.cut {
+            said.push("its time was over, the next beat goes on".to_owned());
         }
         if self.tokens_killed > 0 {
             said.push(format!("{} session tokens ended", self.tokens_killed));

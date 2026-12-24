@@ -64,19 +64,28 @@ pub fn answer_line<A: Into<Answer>>(
     line: &str,
     handle: impl FnOnce(&Request, &Credentials) -> A,
 ) -> String {
-    let answer: Answer = match serde_json::from_str::<Envelope>(line) {
-        Ok(envelope) => {
-            let credentials = Credentials {
-                token: envelope.token,
-            };
-            handle(&envelope.request, &credentials).into()
-        }
-        Err(error) => {
-            let message = format!("the request cannot be read: {error}");
-            Response::Refused(ApiError::new(ErrorCode::BadRequest, message)).into()
-        }
+    match read_line(line) {
+        Ok((request, credentials)) => written(&handle(&request, &credentials).into()),
+        Err(refused) => written(&Response::Refused(refused).into()),
+    }
+}
+
+/// The request of a line and what came with it, or the refusal of a line
+/// that is not a request. For a daemon that answers later (`written`).
+pub fn read_line(line: &str) -> Result<(Request, Credentials), ApiError> {
+    let envelope: Envelope = serde_json::from_str(line).map_err(|error| {
+        let message = format!("the request cannot be read: {error}");
+        ApiError::new(ErrorCode::BadRequest, message)
+    })?;
+    let credentials = Credentials {
+        token: envelope.token,
     };
-    serde_json::to_string(&answer).unwrap_or_default()
+    Ok((envelope.request, credentials))
+}
+
+/// The line an answer goes over the wire as.
+pub fn written(answer: &Answer) -> String {
+    serde_json::to_string(answer).unwrap_or_default()
 }
 
 /// Reads the line the daemon answered with: the response and its hints.

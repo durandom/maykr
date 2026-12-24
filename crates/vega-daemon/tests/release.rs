@@ -504,6 +504,173 @@ fn a_release_host_is_asked_by_the_arena_and_its_archive_is_compared_there() {
     assert_eq!(done, Ok(Installed::New(version(GOOD))));
 }
 
+// In pieces: whoever asks the daemon something waits for one of them.
+
+/// Runs an upgrade piece by piece, and tells `each` after every one what
+/// the piece was. Gives what came of it.
+fn in_pieces(tools: &mut Tools, mut each: impl FnMut(&'static str)) -> Upgrade {
+    let mut upgrading = tools.begin(&name(), None).unwrap();
+    loop {
+        let piece = upgrading.next();
+        let over = tools.go_on(&mut upgrading, &nobody());
+        each(piece);
+        if over {
+            return upgrading.into_done().remove(0).outcome;
+        }
+    }
+}
+
+#[test]
+fn an_archive_goes_over_in_pieces_and_the_version_before_stays_in_use_meanwhile() {
+    let hosts = Hosts::new("piece");
+    hosts.upgrade(GOOD, &nobody());
+    let mut tools = hosts.tools_over(Rc::new(hosts.far.clone()), OTHER);
+    let mut seen = hosts.far.calls().len();
+    let mut sends = 0;
+
+    let outcome = in_pieces(&mut tools, |piece| {
+        let calls = hosts.far.calls();
+        let sent = calls[seen..].iter().filter(|call| call.stdin.is_some());
+        let sent = sent.count();
+        assert!(sent <= 1, "{sent} parts of the archive in one piece");
+        if sent == 1 {
+            // Nothing slow stands beside it.
+            assert_eq!((piece, calls.len() - seen), ("install", 1));
+        }
+        sends += sent;
+        if piece == "install" {
+            assert_eq!(hosts.runs().as_deref(), Some("tool 1.1.0"));
+        }
+        seen = hosts.far.calls().len();
+    });
+
+    assert!(sends > 1, "the archive is larger than one piece");
+    assert!(outcome.good(), "{outcome:?}");
+    assert_eq!(hosts.runs().as_deref(), Some("tool 1.2.0"));
+}
+
+#[test]
+fn an_arena_that_goes_away_while_an_archive_is_sent_keeps_its_version_and_is_asked_no_more() {
+    let hosts = Hosts::new("gone");
+    hosts.upgrade(GOOD, &nobody());
+    let mut tools = hosts.tools_over(Rc::new(hosts.far.clone()), OTHER);
+    let (before, mut installs) = (hosts.far.calls().len(), 0);
+
+    let outcome = in_pieces(&mut tools, |piece| {
+        installs += usize::from(piece == "install");
+        let calls = hosts.far.calls();
+        if calls[before..].iter().any(|call| call.stdin.is_some()) {
+            hosts.far.away(true);
+        }
+    });
+
+    assert!(
+        matches!(
+            outcome,
+            Upgrade::Failed {
+                step: "install",
+                ..
+            }
+        ),
+        "{outcome:?}"
+    );
+    // The one that made ready, the one that sent, and the one that found
+    // nobody: no try after that.
+    assert_eq!(installs, 3);
+    hosts.far.away(false);
+    assert_eq!(hosts.runs().as_deref(), Some("tool 1.1.0"));
+    // What lies there of the first try is no part of the next.
+    assert!(hosts.upgrade(OTHER, &nobody()).good());
+    assert_eq!(hosts.there(), [GOOD, OTHER, "active", "before"]);
+}
+
+/// An Arena whose `curl` gets so many bytes in the time it is given.
+struct Slow {
+    far: FarArena,
+    bin: String,
+}
+
+impl Slow {
+    fn new(hosts: &Hosts, bytes: usize) -> Rc<Self> {
+        let bin = hosts.scratch.path().join("there/bin");
+        fs::create_dir_all(&bin).unwrap();
+        // It knows of its arguments what a transfer that goes on needs.
+        let script = format!(
+            "#!/bin/sh\nset -eu\nto= on= time=\nwhile [ \"$1\" != -- ]; do\n\
+             case $1 in --output) to=$2;; --continue-at) on=$2;; --max-time) time=$2;; esac\nshift\ndone\n\
+             [ \"$on\" = - ] && [ -n \"$time\" ] && [ \"$time\" -le 40 ]\n\
+             from=${{2#file://}}; have=0\nif [ -f \"$to\" ]; then have=$(($(wc -c <\"$to\"))); fi\n\
+             touch \"$to\"\nif [ {bytes} -gt 0 ]; then tail -c +$((have + 1)) \"$from\" | head -c {bytes} >>\"$to\"; fi\n\
+             [ $(($(wc -c <\"$to\"))) -eq $(($(wc -c <\"$from\"))) ] || exit 28\n"
+        );
+        fs::write(bin.join("curl"), script).unwrap();
+        fs::set_permissions(bin.join("curl"), fs::Permissions::from_mode(0o755)).unwrap();
+        Rc::new(Self {
+            far: hosts.far.clone(),
+            bin: text(&hosts.far.path("bin")),
+        })
+    }
+}
+
+impl ArenaExec for Slow {
+    fn run(&self, arena: &ArenaName, call: &Call) -> Result<Ran, ExecError> {
+        let mut call = call.clone();
+        let path = format!("{}:/usr/bin:/bin", self.bin);
+        call.env.insert("PATH".to_owned(), path);
+        self.far.run(arena, &call)
+    }
+}
+
+/// The release of a version, on a mirror on the Arena's own disk.
+fn mirrored(hosts: &Hosts, version: &str) -> Release {
+    let mirror = hosts.scratch.path().join("there/mirror");
+    fs::create_dir_all(&mirror).unwrap();
+    fs::copy(hosts.archive(version), mirror.join(file_of(version))).unwrap();
+    let mut release = hosts.releases[version].clone();
+    release.from = Origin::Address(format!("file://{}", text(&hosts.far.path("mirror"))));
+    release
+}
+
+#[test]
+fn a_download_that_needs_longer_than_one_piece_goes_on_where_it_was() {
+    let hosts = Hosts::new("slow");
+    let release = mirrored(&hosts, GOOD);
+    let size = fs::metadata(hosts.archive(GOOD)).unwrap().len();
+    let slow = Slow::new(&hosts, 500_000);
+    let mut tool = hosts.tool_over(slow, Some(release));
+    let wanted = Wanted::Version(version(GOOD));
+    let mut pieces = 0;
+
+    let done = loop {
+        pieces += 1;
+        if let Some(done) = tool.install_piece(&wanted).unwrap() {
+            break done;
+        }
+    };
+
+    assert_eq!(done, Installed::New(version(GOOD)));
+    // Making ready, the parts, and what is done with the whole.
+    assert_eq!(pieces, 1 + size.div_ceil(500_000) + 1);
+    assert_eq!(hosts.there(), [GOOD]);
+}
+
+#[test]
+fn a_download_that_does_not_move_or_never_ends_is_given_up_on_and_leaves_nothing() {
+    for (bytes, why) in [(0, "nothing more came"), (1000, "it is given up on")] {
+        let hosts = Hosts::new("stuck");
+        let release = mirrored(&hosts, GOOD);
+        let mut tool = hosts.tool_over(Slow::new(&hosts, bytes), Some(release));
+
+        let refused = tool.install(&Wanted::Version(version(GOOD)));
+
+        assert!(
+            matches!(&refused, Err(ToolError::Failed { reason }) if reason.contains(why)),
+            "{refused:?}"
+        );
+        assert_eq!(hosts.there(), [] as [&str; 0]);
+    }
+}
+
 // What a person has to do.
 
 #[test]

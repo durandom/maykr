@@ -12,14 +12,12 @@
 //! through `vega_core::ArenaExec`, and every path is one of that Arena.
 
 use std::ffi::{OsStr, OsString};
-use std::io::Read;
-use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::Command;
 use std::rc::Rc;
-use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
+use vega_bounded::Limit;
 use vega_core::{ArenaExec, ArenaName, Call};
 
 /// How long one `git` may take unless told otherwise.
@@ -291,6 +289,27 @@ impl Git {
         Ok(())
     }
 
+    /// Gives a directory its place in one step. One that is there already
+    /// stays.
+    pub(crate) fn settle_dir(&self, from: &Path, to: &Path) -> Result<(), Failure> {
+        let failed = |why: &dyn std::fmt::Display| {
+            Failure::new(format!("{} cannot be put in place: {why}", to.display()))
+        };
+        let Some(there) = &self.there else {
+            if to.exists() {
+                return self.take_off(from);
+            }
+            return std::fs::rename(from, to).map_err(|error| failed(&error));
+        };
+        let words = [text(from.as_os_str())?, text(to.as_os_str())?];
+        let script = r#"if [ -e "$2" ]; then rm -rf -- "$1"; else mv -- "$1" "$2"; fi"#;
+        let ran = there.run(&Call::sh(script, &words))?;
+        if !ran.ok() {
+            return Err(failed(&ran.complaint()));
+        }
+        Ok(())
+    }
+
     /// Removes a file, or a directory with everything in it. What is not
     /// there is removed already.
     pub fn take_off(&self, path: &Path) -> Result<(), Failure> {
@@ -340,74 +359,28 @@ impl There {
     }
 }
 
-/// Runs a command to its end with nobody at its input, or kills it, with
-/// everything it started, when it takes longer than `patience`. `what` names the program in a reason.
-/// An exit code that says "no" is an answer, not a failure.
+/// Runs a command to its end with nobody at its input, or ends it, with
+/// everything it started, when it takes longer than `patience` or than what
+/// is left of the daemon's job. `what` names the program in a reason. An
+/// exit code that says "no" is an answer, not a failure.
 pub fn run_bounded(command: &mut Command, patience: Duration, what: &str) -> Result<Ran, Failure> {
-    command
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        // A group of its own, so that what it starts can be ended with it.
-        .process_group(0);
     let program = command.get_program().to_owned();
-    let mut child = command
-        .spawn()
-        .map_err(|error| Failure::new(format!("{program:?} cannot be run: {error}")))?;
-    let stdout = child.stdout.take().map(read_all);
-    let stderr = child.stderr.take().map(read_all);
-    let deadline = Instant::now() + patience;
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) if Instant::now() >= deadline => {
-                give_up(&mut child);
-                let seconds = patience.as_secs_f32();
-                return Err(Failure::new(format!(
-                    "{what} did not come back within {seconds} seconds"
-                )));
-            }
-            Ok(None) => thread::sleep(Duration::from_millis(2)),
-            Err(error) => {
-                give_up(&mut child);
-                return Err(Failure::new(format!(
-                    "{what} cannot be waited for: {error}"
-                )));
-            }
+    let ran = vega_bounded::run(command, None, Limit::InJob(patience));
+    match ran {
+        Ok(ran) => Ok(Ran {
+            code: ran.code,
+            stdout: ran.stdout,
+            stderr: ran.stderr,
+        }),
+        Err(vega_bounded::Failure::NotRun(error)) => {
+            Err(Failure::new(format!("{program:?} cannot be run: {error}")))
         }
-    };
-    let read = |reader: Option<thread::JoinHandle<String>>| {
-        reader
-            .and_then(|reader| reader.join().ok())
-            .unwrap_or_default()
-    };
-    Ok(Ran {
-        code: status.code(),
-        stdout: read(stdout),
-        stderr: read(stderr),
-    })
-}
-
-/// Kills a command that leads a process group, and the whole group: what
-/// it started would run on otherwise, such as a hook of a Project in a
-/// worktree the next try works in.
-fn give_up(child: &mut Child) {
-    let script = r#"kill -s KILL -- "-$1""#;
-    let _ = Command::new("/bin/sh")
-        .args(["-c", script, "sh", &child.id().to_string()])
-        .env_clear()
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
-    let _ = child.kill();
-    let _ = child.wait();
-}
-
-fn read_all(mut from: impl Read + Send + 'static) -> thread::JoinHandle<String> {
-    thread::spawn(move || {
-        let mut bytes = Vec::new();
-        let _ = from.read_to_end(&mut bytes);
-        String::from_utf8_lossy(&bytes).into_owned()
-    })
+        Err(vega_bounded::Failure::GaveUp(after)) => Err(Failure::new(format!(
+            "{what} did not come back within {} seconds",
+            after.as_secs_f32()
+        ))),
+        Err(vega_bounded::Failure::Lost(error)) => Err(Failure::new(format!(
+            "{what} cannot be waited for: {error}"
+        ))),
+    }
 }

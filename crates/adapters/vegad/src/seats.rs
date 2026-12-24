@@ -19,9 +19,9 @@ use vega_core::{
     ArenaName, CommitId, LaunchSpec, SeatAddress, SummonId, Unpublished, Worktree, WorktreeError,
     Worktrees,
 };
-use vega_daemon::ArenaFiles;
 use vega_daemon::launch::{Ground, Place, Placing};
 use vega_daemon::programs::{ArenaPrograms, PROGRAMS};
+use vega_daemon::{ArenaFiles, Contacts};
 use vega_forge_git::GitForge;
 use vega_shims::{ACTIVATE, ACTIVATE_SCRIPT, Session, TOOLS, materialise, session_env};
 use vega_worktree_wt::WtWorktrees;
@@ -154,6 +154,8 @@ pub struct ArenaSeats {
 #[derive(Debug, Clone, Default)]
 pub struct Seats {
     pub arenas: BTreeMap<ArenaName, ArenaSeats>,
+    /// Which of the Arenas on other hosts answer.
+    pub contacts: Contacts,
 }
 
 /// The session's `PATH` behind its shims: the directory of its CLI, then
@@ -258,6 +260,10 @@ impl Placing for Seats {
             env,
             daemon: Some(seats.daemon.clone()),
         })
+    }
+
+    fn reach(&self, arena: &ArenaName) -> Result<(), String> {
+        self.contacts.reach(arena)
     }
 
     fn ground(&self, arena: &ArenaName) -> Option<Ground> {

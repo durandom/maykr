@@ -65,6 +65,10 @@ pub use programs::{Programs, WorktreeProgram};
 pub mod arena_files;
 pub use arena_files::ArenaFiles;
 
+// Which Arenas on other hosts answer, and what one that does not costs.
+pub mod away;
+pub use away::{Contacts, Watched};
+
 // The copies of the work: made on a rhythm, kept, and shipped off the host.
 pub mod backups;
 mod ship_dir;

@@ -16,6 +16,10 @@
 //! 3. The version is taken into use: one step, and not one of this file.
 //! 4. The mark goes, and then the stores as they were.
 //!
+//! Steps 1 and 2 are done in pieces, one store at a time, and requests are
+//! answered in between: nothing may be written into a store from the first
+//! piece on, and none may be read once they are moved (`in_between`).
+//!
 //! So while the mark lies there, which version is in use says how it
 //! ended. A daemon that starts looks at both before it opens a store
 //! (`recover`): the new version in use means step 4 is left to do; the old
@@ -164,12 +168,25 @@ impl Places {
     }
 }
 
+/// How far a change over is, between two pieces of it.
+struct Going {
+    version: ToolVersion,
+    projects: Vec<ProjectKey>,
+    /// So many copies were tried out.
+    tried: usize,
+    /// The mark lies there, and the copies are in the places of the stores.
+    moved: bool,
+    /// So many stores were opened in their place.
+    opened: usize,
+}
+
 /// See the head of this file.
 pub struct StoreSwitch<O> {
     places: Places,
     opener: O,
     /// The version the stores were opened with and that is not in use yet.
     waits: Option<ToolVersion>,
+    going: Option<Going>,
 }
 
 impl<O> StoreSwitch<O> {
@@ -183,6 +200,7 @@ impl<O> StoreSwitch<O> {
             },
             opener,
             waits: None,
+            going: None,
         }
     }
 
@@ -195,12 +213,41 @@ impl<O> StoreSwitch<O> {
 }
 
 impl<O: Opener> StoreSwitch<O> {
-    fn change_over(&mut self, version: &ToolVersion) -> Result<(), String> {
-        let projects = self.opener.projects()?;
+    /// Begins a change over. Nothing is moved yet.
+    fn set_out(&self, version: Option<&ToolVersion>) -> Result<Going, String> {
+        let version = match version {
+            Some(version) => version.clone(),
+            None => self.opener.before()?,
+        };
+        // Which of the two stores of an earlier change is the right one is
+        // for `recover` to say: nothing is touched here.
+        if self.places.mark().exists() {
+            return Err(
+                "an earlier change of the stores was not brought to its end: start the daemon \
+                 again, it does that first"
+                    .to_owned(),
+            );
+        }
+        Ok(Going {
+            version,
+            projects: self.opener.projects()?,
+            tried: 0,
+            moved: false,
+            opened: 0,
+        })
+    }
+
+    /// One piece of a change over: one store is copied and tried out, or
+    /// all are moved, or one is opened in its place. Gives whether it was
+    /// the last.
+    fn change_over(&mut self, going: &mut Going) -> Result<bool, String> {
+        let projects = &going.projects;
         let on = |project: &ProjectKey, reason: String| format!("project {project}: {reason}");
         let failed = |error: io::Error| format!("the stores cannot be moved: {error}");
-        self.places.tidy(&projects).map_err(failed)?;
-        for project in &projects {
+        if going.tried == 0 {
+            self.places.tidy(projects).map_err(failed)?;
+        }
+        if let Some(project) = projects.get(going.tried) {
             let (old, new) = (
                 self.places.store(project),
                 self.places.beside(project, "next"),
@@ -209,33 +256,40 @@ impl<O: Opener> StoreSwitch<O> {
                 .map_err(|error| on(project, format!("the store cannot be copied: {error}")))?;
             (self.places.step)();
             self.opener
-                .try_out(project, version, &old, &new)
+                .try_out(project, &going.version, &old, &new)
                 .map_err(|reason| on(project, reason))?;
+            going.tried += 1;
+            return Ok(false);
         }
-        let mark = Mark {
-            to: version.to_string(),
-            projects: projects.clone(),
-        };
-        let mark = serde_json::to_vec(&mark).map_err(|error| error.to_string())?;
-        private::replace(&self.places.mark(), &mark, true).map_err(failed)?;
-        (self.places.step)();
-        for project in &projects {
-            let store = self.places.store(project);
-            let moved = self
-                .places
-                .rename(&store, &self.places.beside(project, "before"))
-                .and_then(|()| {
-                    let next = self.places.beside(project, "next");
-                    self.places.rename(&next, &store)
-                });
-            moved.map_err(failed)?;
+        if !going.moved {
+            let mark = Mark {
+                to: going.version.to_string(),
+                projects: projects.clone(),
+            };
+            let mark = serde_json::to_vec(&mark).map_err(|error| error.to_string())?;
+            private::replace(&self.places.mark(), &mark, true).map_err(failed)?;
+            going.moved = true;
+            (self.places.step)();
+            for project in projects {
+                let store = self.places.store(project);
+                let moved = self
+                    .places
+                    .rename(&store, &self.places.beside(project, "before"))
+                    .and_then(|()| {
+                        let next = self.places.beside(project, "next");
+                        self.places.rename(&next, &store)
+                    });
+                moved.map_err(failed)?;
+            }
+            return Ok(projects.is_empty());
         }
-        for project in &projects {
+        if let Some(project) = projects.get(going.opened) {
             self.opener
-                .open(project, version, &self.places.store(project))
+                .open(project, &going.version, &self.places.store(project))
                 .map_err(|reason| on(project, reason))?;
+            going.opened += 1;
         }
-        Ok(())
+        Ok(going.opened >= projects.len())
     }
 
     fn go_back(&mut self) -> Result<(), String> {
@@ -256,20 +310,18 @@ impl<O: Opener> HeldWork for StoreSwitch<O> {
     }
 
     fn prepare(&mut self, version: Option<&ToolVersion>) -> Result<(), String> {
-        let version = match version {
-            Some(version) => version.clone(),
-            None => self.opener.before()?,
+        self.going = None;
+        while !self.prepare_piece(version)? {}
+        Ok(())
+    }
+
+    fn prepare_piece(&mut self, version: Option<&ToolVersion>) -> Result<bool, String> {
+        let mut going = match self.going.take() {
+            Some(going) => going,
+            None => self.set_out(version)?,
         };
-        // Which of the two stores of an earlier change is the right one is
-        // for `recover` to say: nothing is touched here.
-        if self.places.mark().exists() {
-            return Err(
-                "an earlier change of the stores was not brought to its end: start the daemon \
-                 again, it does that first"
-                    .to_owned(),
-            );
-        }
-        self.change_over(&version)
+        let last = self
+            .change_over(&mut going)
             .map_err(|reason| match self.go_back() {
                 Ok(()) => reason,
                 Err(also) => format!(
@@ -277,8 +329,16 @@ impl<O: Opener> HeldWork for StoreSwitch<O> {
                      daemon does that when it is started again"
                 ),
             })?;
-        self.waits = Some(version);
-        Ok(())
+        if last {
+            self.waits = Some(going.version);
+        } else {
+            self.going = Some(going);
+        }
+        Ok(last)
+    }
+
+    fn in_between(&self) -> bool {
+        self.waits.is_some() || self.going.as_ref().is_some_and(|going| going.moved)
     }
 
     fn settle(&mut self) {

@@ -261,6 +261,10 @@ impl Tool for RexTool {
         self.by_platform_mut()?.install(wanted)
     }
 
+    fn install_piece(&mut self, wanted: &Wanted) -> Result<Option<Installed>, ToolError> {
+        self.by_platform_mut()?.install_piece(wanted)
+    }
+
     fn check(&self, version: &ToolVersion) -> Result<CheckReport, ToolError> {
         self.by_platform()?.check(version)
     }

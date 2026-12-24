@@ -8,6 +8,7 @@ publish.workspace = true
 
 [dependencies]
 thiserror = "2"
+vega-bounded = { path = "../../vega-bounded" }
 vega-core = { path = "../../vega-core" }
 # The clone the heads are in, and what a head on a base comes to: the gate
 # checks the tree a landing would put on the main line.
