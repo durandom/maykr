@@ -3,6 +3,7 @@
 -- hands in on standard input, never on the command line:
 --
 --   op         survey | start | send | stop | view | forget | labels
+--              find | look | type, for a terminal the adapter did not make
 --   namespace  the namespace of the mux
 --   prefix     what the labels of the sessions in question start with
 --   label      start: the label of the new session
@@ -12,6 +13,12 @@
 --   text       send: what to hand to the session
 --   seen       send: where the input box stood and what its lines held
 --              (from_bottom, lines); the text is typed only if they still do
+--   name       find, look, type: what the server calls the terminal
+--   under      find: process ids, one of which must be in front of it
+--   instance   look, type: the instance of the server it was found on
+--   program    look, type: the program that was in front of it then (pid,
+--              name)
+--   screen     look: read its screen too
 --
 -- A session of maykr's is a session whose label starts with the prefix. Its
 -- program runs in the one terminal the adapter made. That terminal's label
@@ -165,6 +172,129 @@ local function unchanged(shown, seen)
   return true
 end
 
+-- Hands a text to the program of a terminal and enters it.
+local function enter(s, text)
+  local _, e1 = rex.call("block.event", {
+    session_id = s.session_id,
+    block_id = s.block_id,
+    event = { type = "paste", payload = { text = text } },
+  })
+  if e1 ~= nil then fail("paste", e1) end
+  local _, e2 = rex.call("block.method", {
+    session_id = s.session_id,
+    block_id = s.block_id,
+    method = "write",
+    args = { data = "\r" },
+  })
+  if e2 ~= nil then fail("the text is typed and not entered", e2) end
+end
+
+-- What a running program says and its terminal shows. Each part is asked
+-- for by itself: what cannot be told is left out and says why, and the
+-- rest still stands.
+local function looked_at(s)
+  local look = {}
+  local status, e1 = terminal(s, "program_status")
+  if status ~= nil then look.records = status.records or {} else look.records_error = tostring(e1) end
+  local clients, e2 = rex.call("session.list_clients", { session_id = s.session_id })
+  if clients ~= nil then
+    look.clients = {}
+    for _, c in ipairs(clients.clients or {}) do
+      table.insert(look.clients, { kind = (c.info or {}).kind, since = c.connected_at })
+    end
+  else
+    look.clients_error = tostring(e2)
+  end
+  local shown, e3 = screen(s)
+  if shown ~= nil then look.lines = shown else look.lines_error = tostring(e3) end
+  return look
+end
+
+-- A terminal the adapter did not make, by the name the server gives it:
+-- the one a person opened. It is found by its full name and by nothing
+-- else: a label can be given to any terminal. The answer names the
+-- instance of the server; `at` and `process` are left out when there is no
+-- such terminal, or its program is over.
+local function opened(name)
+  local status, err = rex.call("server.status")
+  if status == nil then fail("server.status", err) end
+  local found = { instance = status.instance_id }
+  local resolved, e1 = rex.call("target.resolve", { kinds = { "block" }, queries = { name } })
+  if resolved == nil then fail("target.resolve", e1) end
+  local result = (resolved.results or {})[1]
+  if result == nil or result.status ~= "resolved" then return found end
+  local target = result.target or {}
+  if target.kind ~= "block" or target.block_id ~= name then return found end
+  local at = { session_id = target.session_id, block_id = name }
+  local _, e2 = rex.call("session.attach", { session_id = at.session_id })
+  if e2 ~= nil then
+    if gone(e2) then return found end
+    fail("session.attach", e2)
+  end
+  local blocks, e3 = rex.call("session.list_blocks", { session_id = at.session_id })
+  if blocks == nil then
+    if gone(e3) then return found end
+    fail("session.list_blocks", e3)
+  end
+  local is_terminal = false
+  for _, b in ipairs(blocks.blocks or {}) do
+    if b.block_id == name and b.flavor == SHELL then is_terminal = true end
+  end
+  if not is_terminal then return found end
+  local p, e4 = terminal(at, "process")
+  if p == nil then
+    if gone(e4) then return found end
+    fail("process", e4)
+  end
+  -- A terminal whose program is over reads nothing any more.
+  if p.last_exit ~= nil then return found end
+  found.at = at
+  found.process = p
+  return found
+end
+
+-- Whether the program in front of a terminal is the one it was found with.
+local function in_front(found, program)
+  local front = found.process.foreground
+  return front ~= nil and front.pid == program.pid and front.name == program.name
+end
+
+if a.op == "find" then
+  local found = opened(a.name)
+  local answer = { instance = found.instance }
+  if found.at == nil then return answer end
+  local front = found.process.foreground
+  if front == nil then return answer end
+  for _, pid in ipairs(a.under or {}) do
+    if pid == front.pid then
+      answer.program = { pid = front.pid, name = front.name }
+    end
+  end
+  return answer
+end
+
+if a.op == "look" then
+  local found = opened(a.name)
+  -- The same name on another instance of the server is another terminal.
+  if found.at == nil or found.instance ~= a.instance then return { there = false } end
+  local answer = { there = true, in_front = in_front(found, a.program) }
+  if answer.in_front and a.screen then answer.look = looked_at(found.at) end
+  return answer
+end
+
+if a.op == "type" then
+  local found = opened(a.name)
+  if found.at == nil or found.instance ~= a.instance then return { there = false } end
+  -- Another program in front reads what is typed: the shell below, once
+  -- the one that was found has left.
+  if not in_front(found, a.program) then return { there = true, changed = true } end
+  local shown, err = screen(found.at)
+  if shown == nil then fail("the screen cannot be read, so nothing is typed", err) end
+  if not unchanged(shown, a.seen) then return { there = true, changed = true } end
+  enter(found.at, a.text)
+  return { there = true, changed = false }
+end
+
 if a.op == "survey" then
   return { sessions = survey(a.prefix) }
 end
@@ -192,22 +322,7 @@ if a.op == "view" then
   local found = survey(a.prefix)
   local live = running(found)[1]
   if live == nil then return { sessions = found } end
-  -- Each part is asked for by itself: what cannot be told is left out and
-  -- says why, and the rest still stands.
-  local look = {}
-  local status, e1 = terminal(live, "program_status")
-  if status ~= nil then look.records = status.records or {} else look.records_error = tostring(e1) end
-  local clients, e2 = rex.call("session.list_clients", { session_id = live.session_id })
-  if clients ~= nil then
-    look.clients = {}
-    for _, c in ipairs(clients.clients or {}) do
-      table.insert(look.clients, { kind = (c.info or {}).kind, since = c.connected_at })
-    end
-  else
-    look.clients_error = tostring(e2)
-  end
-  local shown, e3 = screen(live)
-  if shown ~= nil then look.lines = shown else look.lines_error = tostring(e3) end
+  local look = looked_at(live)
   return { sessions = found, look = look }
 end
 
@@ -255,19 +370,7 @@ if a.op == "send" then
       if shown == nil then fail("the screen cannot be read, so nothing is typed", err) end
       if not unchanged(shown, a.seen) then return { sent = true, changed = true } end
     end
-    local _, e1 = rex.call("block.event", {
-      session_id = s.session_id,
-      block_id = s.block_id,
-      event = { type = "paste", payload = { text = a.text } },
-    })
-    if e1 ~= nil then fail("paste", e1) end
-    local _, e2 = rex.call("block.method", {
-      session_id = s.session_id,
-      block_id = s.block_id,
-      method = "write",
-      args = { data = "\r" },
-    })
-    if e2 ~= nil then fail("the text is typed and not entered", e2) end
+    enter(s, a.text)
   end
   return { sent = #live > 0 }
 end
