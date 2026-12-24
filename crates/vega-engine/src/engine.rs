@@ -231,6 +231,7 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
             // The seat of a bead that closed has nothing left to be woken
             // for: its summons are finished, started or not.
             if change.what == ChangeKind::Closed && bead.state == BeadState::Closed {
+                self.tell_of_unread(&mut state, change, now)?;
                 let of_bead = |id: &SummonId| id.seat().bead.as_ref() == Some(&bead.id);
                 state.intents.retain(|id, _| !of_bead(id));
                 // And what waited for it may wait no longer.

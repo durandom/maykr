@@ -3,9 +3,12 @@
 //! tracker bead of the Project. The inbox of a seat is a view over those
 //! comments, and what the seat has handled is marked in the ledger.
 
+use std::collections::BTreeMap;
+
 use vega_core::{
-    Actor, BeadError, BeadFilter, BeadId, BeadStore, ChangeSeq, Forge, Gate, InboxKind, Intent,
-    Ledger, LedgerState, Mux, Reaction, ReactionIntent, RuleId, SeatAddress, SummonId, Timestamp,
+    Actor, BeadError, BeadFilter, BeadId, BeadStore, Change, ChangeSeq, Comment, Forge, Gate,
+    InboxKind, Intent, Ledger, LedgerState, Mux, Reaction, ReactionIntent, RuleId, SeatAddress,
+    SummonId, Timestamp,
 };
 
 use crate::{Engine, EngineError};
@@ -168,6 +171,58 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
             mail.retain(|mail| !handled.contains(&mail.id));
         }
         Ok(mail)
+    }
+
+    /// The bead of a seat closed: nobody is woken for the mail of that seat
+    /// any more. A closing waits for no mail, a landing neither, so there
+    /// may be mail nobody has handled, also under a session that was just
+    /// woken for it and has read nothing yet. The mail is kept, and the
+    /// Slayer is told once; what the seat was given up on for is told
+    /// already.
+    pub(crate) fn tell_of_unread(
+        &self,
+        state: &mut LedgerState,
+        closed: &Change,
+        now: Timestamp,
+    ) -> Result<(), BeadError> {
+        let of_bead = |seat: &SeatAddress| seat.bead.as_ref() == Some(&closed.bead);
+        let mut seats: BTreeMap<SeatAddress, (usize, &Comment)> = BTreeMap::new();
+        let beads = self.store.list(&BeadFilter::default())?;
+        for comment in beads.iter().flat_map(|bead| &bead.comments) {
+            let Some(to) = comment.to.as_ref().filter(|to| of_bead(to)) else {
+                continue;
+            };
+            let handled = state.handled.get(to);
+            if handled.is_some_and(|handled| handled.contains(&comment.seq)) {
+                continue;
+            }
+            let (count, newest) = seats.entry(to.clone()).or_insert((0, comment));
+            *count += 1;
+            if comment.seq > newest.seq {
+                *newest = comment;
+            }
+        }
+        for (seat, (count, newest)) in seats {
+            let given_up = state.mail_woken.get(&seat) == Some(&newest.seq)
+                && !state.intents.keys().any(|id| *id.seat() == seat);
+            if given_up {
+                continue;
+            }
+            let notice = Reaction::NotifySlayer {
+                bead: closed.bead.clone(),
+                kind: InboxKind::Notice,
+            };
+            let why = format!(
+                "{} closed with mail to {seat} that was not handled: {count}, the last from {}. \
+                 It is kept, and nobody is woken for it any more.",
+                closed.bead, newest.author
+            );
+            let intent = ReactionIntent::new(closed.seq, notice, why, now);
+            if !state.reactions.contains(&intent) {
+                state.reactions.push(intent);
+            }
+        }
+        Ok(())
     }
 
     /// Puts a summon into the state for a seat whose session has ended
