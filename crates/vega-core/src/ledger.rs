@@ -52,6 +52,11 @@ pub struct LedgerState {
     /// landed nor been given up. The daemon does not close such a bead on a
     /// report that names no head.
     pub offered: BTreeMap<BeadId, CommitId>,
+    /// The seats whose session has reported and whose program is still to
+    /// be stopped, with the time of the report. It is put here in the same
+    /// save as the end of the session, and leaves when no session runs for
+    /// the seat any more. Until then the seat gets no other session.
+    pub ending: BTreeMap<SeatAddress, Timestamp>,
 }
 
 impl Default for LedgerState {
@@ -69,6 +74,7 @@ impl Default for LedgerState {
             hops: BTreeMap::new(),
             closing: Vec::new(),
             offered: BTreeMap::new(),
+            ending: BTreeMap::new(),
         }
     }
 }

@@ -111,7 +111,13 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
     /// The session of the owner is told once to checkpoint and stop. When
     /// it still runs at the deadline, the mux stops it. The owner keeps the
     /// bead either way. A hold that was cleared meanwhile stops nothing.
-    pub(crate) fn stop(&mut self, intent: &ReactionIntent, bead: &BeadId, now: Timestamp) -> Stop {
+    pub(crate) fn stop(
+        &mut self,
+        state: &LedgerState,
+        intent: &ReactionIntent,
+        bead: &BeadId,
+        now: Timestamp,
+    ) -> Stop {
         let held = match self.store.show(bead) {
             Ok(held) => held,
             Err(BeadError::NotFound { .. }) => return Stop::Done,
@@ -127,6 +133,10 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
         }
         if self.role(&owner.seat).is_none() {
             // Not a seat of this Project's daemon: it has no session here.
+            return Stop::Done;
+        }
+        if state.ending.contains_key(&owner.seat) {
+            // It has reported: it works no more and is stopped anyway.
             return Stop::Done;
         }
         let (arena, session) = match self.session_of(&owner.seat) {

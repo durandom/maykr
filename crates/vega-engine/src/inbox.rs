@@ -297,7 +297,7 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
                         Err(_) => Stop::Wait,
                     }
                 }
-                Reaction::StopSession { bead } => self.stop(&intent, bead, now),
+                Reaction::StopSession { bead } => self.stop(state, &intent, bead, now),
                 Reaction::RunGate { bead, head } => {
                     match self.gate_step(state, at, bead, head, now)? {
                         Next::Again => continue,

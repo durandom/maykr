@@ -159,6 +159,7 @@ fn scenario_1_from_an_idea_to_a_closed_mission_with_the_daemon_killed_on_the_way
         said("typed: ") > 0 && said("Fetch its brief: ") > 0,
         "a pointer was typed to a session"
     );
+    stage.every_report_was_answered(1);
     stage.no_secret_in_any_output();
 
     stage.report("Scenario 1 (three tasks, one waits for another; vegad killed once with kill -9)");
@@ -240,6 +241,7 @@ fn scenario_10_two_arenas_on_one_host() {
             &format!("home={}", stage.server_home("ganymede").display())
         ) >= 1
     );
+    stage.every_report_was_answered(0);
     stage.no_secret_in_any_output();
 
     stage.report(

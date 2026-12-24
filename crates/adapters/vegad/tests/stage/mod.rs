@@ -684,6 +684,26 @@ impl Stage {
         self.standin().iter().filter(reported).count()
     }
 
+    /// Checks that every session saw the answer to its report, but at most
+    /// `cut_off` that a daemon killed in the middle could not answer, and
+    /// that the daemon stopped every program after that.
+    pub fn every_report_was_answered(&self, cut_off: usize) {
+        let count = |what: &str| {
+            let log = self.standin();
+            log.iter().filter(|l| l.what.starts_with(what)).count()
+        };
+        let (reports, seen) = self.wait(
+            "the answers to the reports",
+            Duration::from_secs(10),
+            || {
+                let (reports, seen) = (count("reports "), count("saw the answer to its report"));
+                (seen + cut_off >= reports).then_some((reports, seen))
+            },
+        );
+        println!("rehearsal: {seen} of {reports} sessions saw the answer to their report");
+        assert_eq!(count("was not stopped after its report"), 0);
+    }
+
     /// The subjects of the commits on the remote's main line, newest first.
     pub fn main_line(&self) -> Vec<String> {
         let log = self.git(&self.remote, &["log", "--format=%s", "main"]);

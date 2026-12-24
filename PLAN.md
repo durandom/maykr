@@ -2140,6 +2140,24 @@ No human types into a session in any of them.
       hand goes on, and the coordinating role may still have a green head landed.
       Open: the session that reports a plain `done` is not told that its bead stays open for a
       head. When nobody goes on, the lease runs out and the rules say who is told.
+      **2. The program of a session was stopped before it saw the answer to its report.** The
+      report is taken, recorded and answered, and the token dies, as before; the program is
+      stopped by a later beat. The save that takes the report notes the seat with the time
+      (`LedgerState::ending`). The first beat 5 s after that (`REPORT_GRACE`) stops the program,
+      and the note goes when the mux says for certain that no session runs for the seat. Until
+      then the seat is neither pointed to a summon nor given a second session
+      (`Pending::Ending`): what comes for it starts a session in the beat that stops the old
+      one, or in the next. A time is needed because the beat after a write comes at once, before
+      the program can have read its answer. So a program outlives its report by at most 5 s and
+      one beat, plus the time its Arena cannot be asked; it can do nothing in it, its token is
+      dead. No report is lost: a kill after every side effect of a flow in which the program
+      does not end by itself leaves the report on the bead once, one stop, and one new session.
+      A daemon killed between the report and its answer cannot answer it; the caller that asks
+      again is told that its session is over.
+      Reused from vega 1.0: the order (the pane is closed after the report was taken, never by
+      it). Not reused: closing by hand after the landing; here the program holds a place under
+      the cap.
+      Decided (please confirm): 5 s. A seat with more to do waits that long for its next session.
 - [ ] 11. **First install.** Daemon on ganymede, triton as second Arena, the central work
       store, vega 2.0 as the first Project.
       Exit: scenarios 1 and 10 run live. From here the build tracks itself in beads.

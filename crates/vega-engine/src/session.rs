@@ -2,12 +2,13 @@
 //! keeps the bead, and the daemon keeps the lease while the session runs.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::time::Duration;
 
 use thiserror::Error;
 use vega_core::{
     Actor, BeadError, BeadFilter, BeadId, BeadKind, BeadState, BeadStore, BeadUpdate, ChangeKind,
     Fact, FactIntent, Forge, Gate, Ledger, LedgerError, LedgerState, Mux, Report, SeatAddress,
-    SessionEnd, SessionId, SummonId, Timestamp, WaitingOn,
+    SessionEnd, SessionId, Timestamp, WaitingOn,
 };
 
 use crate::brief::hold;
@@ -18,6 +19,11 @@ pub use vega_core::protocol::WAITING_ON;
 
 /// What `waiting-on` says when the owner waits on the Slayer.
 pub const WAITING_ON_SLAYER: &str = "slayer";
+
+/// How long the program of a session stays after its report. The report is
+/// answered at once and the token is dead from then on, so the program can
+/// do nothing more; the time is for the answer to get to it and be shown.
+pub const REPORT_GRACE: Duration = Duration::from_secs(5);
 
 /// What became of a report.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -94,6 +100,9 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
     /// with before still counts: it has landed or was given up before a
     /// report without one closes the bead.
     ///
+    /// The program of the session is not stopped here: whoever reports is to
+    /// see the answer. The first tick after `REPORT_GRACE` stops it.
+    ///
     /// A session the ledger knows no receipt of has nothing to report; that
     /// is also the answer to a report made twice.
     pub fn report(
@@ -148,6 +157,7 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
         }
         let end = SessionEnd::Reported { report };
         self.end_session(&mut state, &seat, None, end, home.clone(), now);
+        state.ending.insert(seat.clone(), now);
         self.ledger.save(&state)?;
         // The report is taken. Should the fact not get onto the bead now,
         // or a bead not get closed, it is in the ledger and the next tick
@@ -205,20 +215,52 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
         Ok(())
     }
 
-    /// Stops the program of a session whose work is over: it has reported.
-    /// `summon` is the one the session was started under, the name the mux
-    /// knows it by.
+    /// Whether nothing of a session that reported is left at a seat, so
+    /// the seat can have another one. Stops the program of the session when
+    /// its time is over.
     ///
     /// The program is the harness's terminal program and does not end by
-    /// itself. A seat whose mux still says "running" would be pointed to
-    /// its next summon instead of being started for it, and would count
-    /// against the cap. A mux that cannot be reached now is not asked
-    /// again: the session stays until somebody closes it.
-    pub fn stop_session(&mut self, seat: &SeatAddress, summon: &SummonId) {
-        if let Some(role) = self.role(seat) {
-            let arena = role.arena.clone();
-            let _ = self.mux.stop(&arena, summon);
+    /// itself. It is given `REPORT_GRACE` after its report, so the answer
+    /// to the report reaches it. Until it is gone, for certain, the seat is
+    /// neither pointed to a summon nor given a second session. A mux that
+    /// cannot be reached now, or does not stop it, is asked again at the
+    /// next pass.
+    pub(crate) fn make_way(
+        &mut self,
+        state: &mut LedgerState,
+        seat: &SeatAddress,
+        now: Timestamp,
+    ) -> Result<bool, LedgerError> {
+        let Some(reported) = state.ending.get(seat).copied() else {
+            return Ok(true);
+        };
+        let gone = match self.session_of(seat) {
+            Err(_) => false,
+            Ok((_, None)) => true,
+            Ok((arena, Some(session))) => {
+                now >= later(reported, REPORT_GRACE)
+                    && self.mux.stop(&arena, &session.id).is_ok()
+                    && matches!(self.session_of(seat), Ok((_, None)))
+            }
+        };
+        if gone {
+            state.ending.remove(seat);
+            self.ledger.save(state)?;
         }
+        Ok(gone)
+    }
+
+    /// Ends the programs of the sessions that reported.
+    pub(crate) fn endings(
+        &mut self,
+        state: &mut LedgerState,
+        now: Timestamp,
+    ) -> Result<(), LedgerError> {
+        let seats: Vec<SeatAddress> = state.ending.keys().cloned().collect();
+        for seat in seats {
+            self.make_way(state, &seat, now)?;
+        }
+        Ok(())
     }
 
     /// The tracker bead of the Project: the first bead of that kind.

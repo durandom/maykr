@@ -39,7 +39,8 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
     /// with what the mux says, for every intent that has neither a receipt
     /// nor a refusal.
     ///
-    /// First the facts that are put down are recorded. Then every seat with
+    /// First the facts that are put down are recorded, and the programs of
+    /// sessions that reported a while ago are stopped. Then every seat with
     /// a session in work is asked about: a session that is gone without a
     /// report has crashed, and the fact goes on its bead. Then the leases:
     /// renewed while the session of the owner runs, recorded as run out
@@ -109,6 +110,7 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
         ticked: &mut Ticked,
     ) -> Result<(), LedgerError> {
         self.settle(state)?;
+        self.endings(state, now)?;
         self.sessions(state, now, ticked)?;
         self.leases(state, now, ticked)?;
         self.carry_on(state, now)

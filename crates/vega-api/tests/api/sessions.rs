@@ -518,13 +518,21 @@ fn the_program_of_a_session_that_reported_is_stopped_through_the_mux() {
 
     w.call(&session, done()).unwrap();
 
+    // The answer is on its way to the program: the beat that is due right
+    // after the report leaves it alone, and it can do nothing more.
+    w.beat(t(1));
+    assert_eq!(w.running(&seat), Some(id.clone()));
+    assert_eq!(w.projects.mux().stopped(), []);
+    let token = session.token.clone().unwrap();
+    assert_eq!(w.tokens.lookup(&token), Ok(Lookup::Dead));
     // The terminal program does not end by itself, and a seat whose mux
     // still says "running" would be pointed to its next summon instead of
-    // being started for it.
+    // being started for it: a later beat stops it.
+    w.beat(t(1 + vega_engine::REPORT_GRACE.as_secs()));
     assert_eq!(w.running(&seat), None);
     assert_eq!(w.projects.mux().stopped(), [(triton(), id)]);
     // That end is the daemon's doing and no crash.
-    w.beat(t(10));
+    w.beat(t(20));
     assert_eq!(crashes(&w), 0);
 }
 

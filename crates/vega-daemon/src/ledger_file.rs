@@ -123,6 +123,8 @@ struct File {
     closing: Vec<BeadId>,
     #[serde(default)]
     offered: BTreeMap<BeadId, CommitId>,
+    #[serde(default)]
+    ending: BTreeMap<SeatAddress, Timestamp>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -243,6 +245,7 @@ impl File {
             hops,
             closing,
             offered,
+            ending,
         } = state.clone();
         Self {
             format: FORMAT,
@@ -268,6 +271,7 @@ impl File {
             hops,
             closing,
             offered,
+            ending,
         }
     }
 
@@ -301,6 +305,7 @@ impl File {
             hops: self.hops,
             closing: self.closing,
             offered: self.offered,
+            ending: self.ending,
         })
     }
 }

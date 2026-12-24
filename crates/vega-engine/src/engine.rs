@@ -549,6 +549,13 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
             Ok(found) => found,
             Err(reason) => return Ok(Step::Unknown { reason }),
         };
+        // A session that reported takes nothing more, and the seat gets no
+        // second one beside it.
+        let ended = state.ending.contains_key(seat);
+        if !self.make_way(state, seat, now)? {
+            return Ok(Step::Pending(Pending::Ending));
+        }
+        let running = running.filter(|_| !ended);
 
         if let Some(session) = running {
             if session.id != *id {

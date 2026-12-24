@@ -8,6 +8,7 @@ mod config;
 mod crash;
 mod delivery;
 mod end_to_end;
+mod ending;
 mod flows;
 mod forget;
 mod gate;

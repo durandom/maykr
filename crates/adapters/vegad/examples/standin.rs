@@ -29,6 +29,9 @@ const ANSWER: Duration = Duration::from_secs(90);
 /// How long a session tries again while the daemon cannot be reached.
 const AWAY: Duration = Duration::from_secs(60);
 
+/// How long a session that reported stays for the daemon to stop it.
+const STAYS: Duration = Duration::from_secs(60);
+
 const QUESTION: &str = "One Mission or two?";
 
 /// What the daemon types to a running session in place of a second one.
@@ -353,8 +356,13 @@ fn main() {
     let report = report.unwrap_or_else(|| vec!["done".to_owned()]);
     let mut line = vec!["report"];
     line.extend(report.iter().map(String::as_str));
-    // The report ends the session: the daemon stops the program, so this
-    // is the last line it is sure to write.
     me.note(&format!("reports {}", report.join(" ")));
-    me.vega(&line);
+    let answer = me.vega(&line);
+    if !answer.is_null() {
+        me.note("saw the answer to its report");
+    }
+    // The program of a harness does not end by itself: the daemon stops
+    // it. Should it not, the stand-in says so.
+    std::thread::sleep(STAYS);
+    me.note("was not stopped after its report");
 }
