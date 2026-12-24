@@ -991,6 +991,7 @@ fn in_project<P: Projects, T: Tokens>(
             label,
             parent,
             assigned,
+            steering,
             limit,
         } => {
             let filter = BeadFilter {
@@ -1000,11 +1001,15 @@ fn in_project<P: Projects, T: Tokens>(
                 state: *state,
                 assigned: assigned.clone(),
             };
-            let (total, beads) = cut(engine.store().list(&filter)?, *limit);
-            Ok(Reply::Beads {
-                total,
-                beads: beads.iter().map(BeadRow::from).collect(),
-            })
+            let store = engine.store();
+            let (total, beads) = cut(store.list(&filter)?, *limit);
+            let mut rows: Vec<BeadRow> = beads.iter().map(BeadRow::from).collect();
+            if *steering {
+                for row in &mut rows {
+                    row.steering = Some(steering_view(store, &row.id)?);
+                }
+            }
+            Ok(Reply::Beads { total, beads: rows })
         }
         Verb::Ready { limit } => {
             let (total, beads) = cut(engine.store().ready()?, *limit);
@@ -1013,9 +1018,28 @@ fn in_project<P: Projects, T: Tokens>(
                 beads: beads.iter().map(BeadRow::from).collect(),
             })
         }
-        Verb::Changes { since, limit } => {
-            let (total, changes) = cut(engine.store().changes_since(*since)?, *limit);
-            Ok(Reply::Changes { total, changes })
+        Verb::Changes { since, bead, limit } => {
+            let store = engine.store();
+            let mut changes = store.changes_since(*since)?;
+            let last = match changes.last() {
+                Some(last) => last.seq,
+                // Nothing came after `since`; that need not be where the
+                // Project stands.
+                None => {
+                    let all = store.changes_since(ChangeSeq(0))?;
+                    all.last().map_or(ChangeSeq(0), |last| last.seq)
+                }
+            };
+            if let Some(bead) = bead {
+                store.show(bead)?;
+                changes.retain(|change| change.bead == *bead);
+            }
+            let (total, changes) = cut(changes, *limit);
+            Ok(Reply::Changes {
+                total,
+                last,
+                changes,
+            })
         }
         Verb::Briefing {} => {
             let store = engine.store();

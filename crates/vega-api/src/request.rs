@@ -162,6 +162,10 @@ pub enum Verb {
         parent: Option<BeadId>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         assigned: Option<SeatAddress>,
+        /// Say of every bead what steering makes of it, as
+        /// `ExplainSteering` does for one.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        steering: bool,
         /// The most beads to give. The total is given whatever this says.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         limit: Option<u32>,
@@ -174,6 +178,9 @@ pub enum Verb {
     /// The changes with a number greater than `since`.
     Changes {
         since: ChangeSeq,
+        /// Only the changes of this bead: its history.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        bead: Option<BeadId>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         limit: Option<u32>,
     },

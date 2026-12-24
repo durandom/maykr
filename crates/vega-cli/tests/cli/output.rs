@@ -161,6 +161,49 @@ fn a_list_has_its_count_four_fields_and_more_on_request() {
     )));
 }
 
+/// Go and hold stand side by side, with the bead each comes from.
+#[test]
+fn a_list_shows_what_steering_makes_of_each_bead_when_asked() {
+    let m = mission();
+    let w = &m.w;
+    let (epic, one, two) = (&m.mission, &m.one, &m.two);
+    w.steer(&["hold"], one);
+    w.slayer(&["dep", "add", &two.to_string(), &one.to_string()]);
+    let args = ["list", "--parent", &epic.to_string()];
+    let args = [&args[..], &["--fields", "steering"]].concat();
+    let list = w.toon(&w.slayer, &args);
+    let head = "beads[2]{id,kind,state,title,would_run,go,hold,blocked_by}:";
+    assert!(list.contains(head), "{list}");
+    let held = format!("{one},task,open,Add the workspace,false,go from {epic},{one},\"\"\n");
+    assert!(list.contains(&held), "{list}");
+    let waits = format!("{two},task,open,Add the check,false,go from {epic},\"\",{one}\n");
+    assert!(list.contains(&waits), "{list}");
+    // `ready` has no such column, and says so.
+    let ready = w.fails(Some(&w.slayer), &["ready", "--fields", "steering"]);
+    assert_eq!(ready, (2, "usage".to_owned()));
+}
+
+#[test]
+fn the_changes_of_one_bead_are_its_history() {
+    let m = mission();
+    let w = &m.w;
+    let one = m.one.to_string();
+    let shown = w.toon(&w.slayer, &["changes", "--bead", &one]);
+    let own = w.changes().into_iter().filter(|c| c.bead == m.one).count();
+    let head = format!("count: {own} of {own} total\n");
+    assert!(shown.starts_with(&head), "{shown}");
+    // The way to the next ones stays with the bead.
+    w.slayer(&["label", "add", &one, "parser"]);
+    let first = w.toon(&w.slayer, &["changes", "--bead", &one, "--limit", "1"]);
+    assert!(
+        first.contains(&format!(" --bead {one}` for the next ones")),
+        "{first}"
+    );
+    let last = w.last_change().to_string();
+    let none = w.toon(&w.slayer, &["changes", "--bead", &one, "--since", &last]);
+    assert_eq!(none, format!("changes: 0 changes of {one} after {last}\n"));
+}
+
 #[test]
 fn nothing_found_is_said_in_words() {
     let m = mission();
