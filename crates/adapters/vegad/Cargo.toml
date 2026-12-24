@@ -29,6 +29,11 @@ vega-shims = { path = "../shims" }
 vega-worktree-wt = { path = "../worktree-wt" }
 
 [dev-dependencies]
+# The stand-in for the forge: it checks the JWT of the App and serves its
+# repositories over TLS. The versions are those the mint brings along.
+jsonwebtoken = "9"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+time = { version = "0.3", features = ["formatting"] }
 serde_json = "1"
 vega-git-lab = { path = "../git-lab" }
 # The Arena with a file system of its own, and a mux in memory.
