@@ -2839,6 +2839,35 @@ No human types into a session in any of them.
       rehearsal's scenario 10).
       Open: a `git` in the directory of `vega-shim` is passed over without a word; `vegad check`
       could say so.
+- [x] 10m. **The trust writer changes nothing else.** It read the harness's state file as JSON and
+      printed all of it anew: on a copy of a real one, five numbers lost digits and every key moved.
+      The file is a program's and a person's. The rule: a writer adds its entry, and every other
+      byte stays.
+      *How.* `harness-claude/src/json_text.rs`: the text is parsed only to find the place, the entry
+      is put there in the layout of the file, and before anything is written the result is parsed
+      again and compared with what was read, numbers and strings as their text. Lock, fresh read,
+      checksum, replace in one step, read-back and owner-only mode are as before.
+      *Left untouched, and the answer says why:* a key on the way that stands twice in one object;
+      something else where an object belongs; what is not JSON in UTF-8, among it half a character
+      (`"\ud83e"`), which the program can write. Such a file gets no trust until a person looks.
+      On another Arena the text is also compared with the checksum taken there: a command's output
+      arrives with bytes that are no text replaced, and that would have been written back.
+      *The other writers.* `apply` merged `settings.json` and the state file and printed both anew:
+      the same fault, fixed the same way. Whole files are fine where the daemon owns them: `CLAUDE.md`
+      once a layer declares instructions, a `settings.json` that was not there, the settings file of
+      a Session. `drift` writes nothing, but read numbers one off in the last digit and so could
+      report a number that is as declared, for good; it reads the nearest number now.
+      *vega 1.0.* `set_trust` (`crates/vega-herdr/src/launch.rs`) was the origin of this writer, and
+      `plugins/config/src/merge.rs` keeps the order of the keys by a feature of `serde_json`. Not
+      reused: the feature holds for the whole workspace, and it keeps neither digits nor layout.
+      `tests/real.rs` compares byte for byte now, and that part runs in every check on a made-up
+      file. It was not run on a real file since.
+      Mutations seen red: the document printed anew, keys sorted, a digit lost
+      (`trust_adds_its_entry_and_changes_no_other_byte`, the same for another Arena, and
+      `a_managed_key_changes_no_other_byte_of_the_settings_or_of_the_state`); the check of the result
+      left out (`the_check_sees_every_change_that_is_not_ours`); a key that stands twice taken; the
+      checksum not compared.
+
 ||||||| 53bbf2a
 
 - [ ] 11. **First install.** Daemon on ganymede, triton as second Arena, the central work

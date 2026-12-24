@@ -18,7 +18,9 @@
 //! (`crates/vega-herdr/src/launch.rs`, `trust_claude_in` and `set_trust`):
 //! under the program's own lock, on a fresh read, it sets that one key,
 //! puts the new file in place of the old one in one step and reads it
-//! back. vega 1.0 saw the program (2.1.296) walk from the directory up to
+//! back. Not adapted: vega 1.0 printed the whole file anew, and here the
+//! entry is put into the text and no other byte changes (`json_text`).
+//! vega 1.0 saw the program (2.1.296) walk from the directory up to
 //! the top of the working tree and no further, which in a worktree is the
 //! worktree and not the main checkout. So both are written: the top of
 //! the working tree, and for a worktree the root of its main checkout.
@@ -30,7 +32,8 @@ use vega_core::Call;
 use vega_core::harness_config::{ConfigError, Host, Trusted};
 use vega_daemon::ArenaFiles;
 
-use crate::host::{Lock, object_of, read_object, replace, text_of, unreadable};
+use crate::host::{From, Lock, changed, object_of, read_object, replace, unreadable};
+use crate::json_text::Change;
 
 /// The state file of the program, in the home of its user.
 pub const STATE: &str = ".claude.json";
@@ -153,17 +156,26 @@ fn wanted(state: &Map<String, Value>, spot: &Spot) -> Result<Vec<String>, Config
     Ok(wanted)
 }
 
-/// Marks every path trusted in the state read from `file`.
-fn set_all(
+/// The text of the state file with every path marked trusted. `state` is
+/// what the text holds.
+fn with_trust(
     file: &Path,
-    state: &mut Map<String, Value>,
+    text: &str,
+    mut state: Map<String, Value>,
     paths: &[String],
-) -> Result<(), ConfigError> {
-    if paths.iter().all(|path| set_trust(state, path)) {
-        return Ok(());
+) -> Result<String, ConfigError> {
+    if !paths.iter().all(|path| set_trust(&mut state, path)) {
+        let why = "its projects are not shaped as the harness writes them";
+        return Err(unreadable(file, why));
     }
-    let why = "its projects are not shaped as the harness writes them";
-    Err(unreadable(file, why))
+    let change = |path: &String| Change {
+        path: ["projects", path, "hasTrustDialogAccepted"]
+            .map(str::to_owned)
+            .to_vec(),
+        value: json!(true),
+    };
+    let changes: Vec<Change> = paths.iter().map(change).collect();
+    changed(file, text, &changes, &state)
 }
 
 fn read(file: &Path) -> Result<Map<String, Value>, ConfigError> {
@@ -198,11 +210,11 @@ pub fn trust(file: &Path, dir: &Path, home: &Path) -> Result<Trusted, ConfigErro
         // The program rewrites this file whenever it likes: look again
         // under its lock, and write what was read there.
         let _lock = Lock::take(file)?;
-        let mut state = read(file)?;
+        let text = From::Here.text(file)?.ok_or_else(|| never_ran(file))?;
+        let state = object_of(file, &text)?;
         let paths = wanted(&state, &spot)?;
-        set_all(file, &mut state, &paths)?;
         if !paths.is_empty() {
-            replace(file, &text_of(&state), false)?;
+            replace(file, &with_trust(file, &text, state, &paths)?, false)?;
         }
         paths
     };
@@ -261,6 +273,23 @@ trap 'rm -f "$new"; rmdir "$lock"' EXIT
 [ "$(cksum < "$file")" = "$2" ] || exit 5
 mv -f "$new" "$file""#;
 
+/// The checksum as `cksum` prints it (POSIX): of what arrived here, to
+/// compare it with what the file holds there.
+fn cksum(bytes: &[u8]) -> String {
+    let mut length = bytes.len();
+    let mut tail = Vec::new();
+    while length > 0 {
+        tail.push(length.to_le_bytes()[0]);
+        length >>= 8;
+    }
+    let crc = bytes.iter().chain(&tail).fold(0_u32, |crc, byte| {
+        (0..8).fold(crc ^ (u32::from(*byte) << 24), |crc, _| {
+            (crc << 1) ^ if crc >> 31 == 1 { 0x04c1_1db7 } else { 0 }
+        })
+    });
+    format!("{} {}", !crc, bytes.len())
+}
+
 /// How often a file that changes under the daemon's hands is tried again.
 const TRIES: usize = 3;
 
@@ -283,7 +312,7 @@ pub fn trust_on(
     };
     let (file_text, dir, home) = (text(file)?, text(dir)?, text(home)?);
     let failed = |error: String| crate::host::not_written(file, error);
-    let look = || -> Result<(Spot, String, Map<String, Value>), ConfigError> {
+    let look = || -> Result<(Spot, String, String), ConfigError> {
         let call = Call::sh(LOOK, &[&home, &dir, &file_text]);
         let ran = files.run(&call).map_err(|error| unreadable(file, error))?;
         match ran.code {
@@ -303,7 +332,6 @@ pub fn trust_on(
                 Some(PathBuf::from(said.trim_end_matches('\n')))
             }
         };
-        let state = object_of(file, &state)?;
         let spot = Spot {
             dir,
             top,
@@ -313,8 +341,10 @@ pub fn trust_on(
         Ok((spot, sum, state))
     };
 
+    let mut whole = true;
     for tried in 0..TRIES {
-        let (spot, sum, mut state) = look()?;
+        let (spot, sum, text) = look()?;
+        let state = object_of(file, &text)?;
         let paths = wanted(&state, &spot)?;
         if paths.is_empty() {
             // Seen on a fresh read: after a change of ours, or before any.
@@ -324,17 +354,27 @@ pub fn trust_on(
                 Trusted::New
             });
         }
-        set_all(file, &mut state, &paths)?;
-        let new = text_of(&state);
+        // A byte that is no text comes here as another character, and a
+        // file may change while it is read: such a text is not sent back.
+        whole = cksum(text.as_bytes()) == sum;
+        if !whole {
+            continue;
+        }
+        let new = with_trust(file, &text, state, &paths)?;
         let call = Call::sh(PUT, &[&file_text, &sum, &new.len().to_string()]);
         let ran = files.run(&call.stdin(&new)).map_err(failed)?;
         if !matches!(ran.code, Some(0 | 5)) {
             return Err(failed(ran.said()));
         }
     }
-    let (spot, _, state) = look()?;
-    if wanted(&state, &spot)?.is_empty() {
+    let (spot, _, text) = look()?;
+    if wanted(&object_of(file, &text)?, &spot)?.is_empty() {
         return Ok(Trusted::New);
+    }
+    if !whole {
+        let why = "what arrives of it is not byte for byte what it holds: it is not all text in \
+                   UTF-8, or another program keeps writing it";
+        return Err(unreadable(file, why));
     }
     Err(failed(
         "another program keeps writing the file, and the trust was lost each time".to_owned(),
@@ -487,6 +527,21 @@ mod tests {
             );
         }
         assert_eq!(fs::read_to_string(scratch.file()).unwrap(), "{}");
+    }
+
+    // The values `cksum` prints on this host and the check value of POSIX.
+    #[test]
+    fn the_checksum_is_the_one_the_arena_prints() {
+        assert_eq!(cksum(b""), "4294967295 0");
+        assert_eq!(cksum(b"123456789"), "930766865 9");
+        // Longer than one byte of a length can say.
+        let scratch = Scratch::new(&"x".repeat(70_000));
+        let printed = std::process::Command::new("cksum")
+            .stdin(fs::File::open(scratch.file()).unwrap())
+            .output()
+            .unwrap();
+        let printed = String::from_utf8(printed.stdout).unwrap();
+        assert_eq!(printed.trim(), cksum("x".repeat(70_000).as_bytes()));
     }
 
     // From vega 1.0, `claude_walk_stops_at_the_git_toplevel`.

@@ -1,7 +1,9 @@
 //! One test against the real `claude` program. It is not part of the
 //! check: it runs only when `VEGA2_TEST_CLAUDE` says so, because it starts
 //! a model session and spends a little of the Arena user's subscription
-//! (one short first message, the smallest model, one tool call).
+//! (one short first message, the smallest model, one tool call). Only the
+//! part that tries the trust writer runs in the check too, on a made-up
+//! state file.
 //!
 //! ```text
 //! VEGA2_TEST_CLAUDE=1 cargo test -p vega-harness-claude --test real -- --nocapture
@@ -38,14 +40,14 @@ use std::process::{Child, ChildStdin, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value as Json, json};
-use support::{Scratch, object, settings_of};
+use support::{STATE, Scratch, object, one_project_more, settings_of};
 use vega_core::harness::{Ask, Conversation, Plan};
 use vega_core::harness_config::{Host, Layers, Profile, Trusted};
 use vega_core::{
     ArenaName, BlockedOn, Harness, HarnessConfig, LaunchSpec, Mux, ProgramStatus, SessionState,
     Source, Started, SummonId,
 };
-use vega_harness_claude::trust::{is_trusted, state_file, trusts};
+use vega_harness_claude::trust::{is_trusted, state_file};
 use vega_harness_claude::{ClaudeHarness, PROFILE};
 use vega_mux_rex::{RexMux, Server};
 
@@ -260,7 +262,7 @@ fn transcript(home: &Path, conversation: &str) -> Option<PathBuf> {
 }
 
 /// The trust writer, on a copy of a state file: one entry more, and
-/// everything else as it was.
+/// every other byte as it was.
 fn try_the_writer_on_a_copy(harness: &ClaudeHarness, real: &Host, scratch: &Scratch) -> Host {
     let copy = Host {
         home: scratch.dir("home"),
@@ -269,33 +271,37 @@ fn try_the_writer_on_a_copy(harness: &ClaudeHarness, real: &Host, scratch: &Scra
     let file = state_file(&copy);
     std::fs::copy(state_file(real), &file).expect("a copy of the state file");
     std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).expect("private");
-    let before = object(&file);
+    let before = std::fs::read_to_string(&file).expect("the state in text");
     let dir = scratch.dir("work");
 
     assert_eq!(harness.trust(&copy, &dir), Ok(Trusted::New));
 
-    let mut after = object(&file);
-    let key = dir.to_str().expect("text");
-    assert!(trusts(&after, key));
-    let projects = after["projects"].as_object_mut().expect("projects");
-    assert_eq!(
-        projects.remove(key),
-        Some(json!({ "hasTrustDialogAccepted": true }))
-    );
+    let after = std::fs::read_to_string(&file).expect("the state in text");
+    // Neither text is shown: the file is private.
     assert!(
-        after == before,
+        one_project_more(&before, &after, &dir),
         "the writer changed more than one entry of the state"
     );
     assert_eq!(harness.trust(&copy, &dir), Ok(Trusted::Already));
     eprintln!(
         "the trust writer: one entry added to a copy of the state file ({} keys, {} projects), \
-         the rest unchanged",
-        before.len(),
-        before["projects"]
+         every other byte unchanged",
+        object(&file).len(),
+        (object(&file)["projects"])
             .as_object()
-            .map_or(0, serde_json::Map::len)
+            .map_or(0, |projects| projects.len() - 1)
     );
     copy
+}
+
+/// The part of the test that needs no program, on a made-up state file:
+/// so what it says of the writer is tried in every check.
+#[test]
+fn the_writer_is_compared_byte_for_byte() {
+    let scratch = Scratch::new("copy");
+    let real = scratch.host("made-up");
+    std::fs::write(state_file(&real), STATE.replace('@', "")).expect("a state file");
+    try_the_writer_on_a_copy(&support::harness(), &real, &scratch);
 }
 
 #[test]
