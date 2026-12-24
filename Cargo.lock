@@ -1145,6 +1145,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "vegad"
+version = "0.0.0"
+dependencies = [
+ "serde_json",
+ "vega-api",
+ "vega-bead-bd",
+ "vega-core",
+ "vega-daemon",
+ "vega-engine",
+ "vega-forge-git",
+ "vega-forge-token-github",
+ "vega-gate-local",
+ "vega-harness-claude",
+ "vega-mux-rex",
+ "vega-shims",
+ "vega-worktree-wt",
+]
+
+[[package]]
 name = "version_check"
 version = "0.9.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
