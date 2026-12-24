@@ -2181,6 +2181,12 @@ No human types into a session in any of them.
       it changed: `what_the_program_writes_in_between_is_never_lost`.
       Removal. Nothing removed: `a_session_that_is_forgotten_leaves_nothing_there`. Work
       discarded: `work_that_is_nowhere_else_is_never_removed`.
+      Mended on the way: a hook that took longer than its limit ran on after `wt` was killed,
+      in the worktree the next try works in. `run_bounded` now ends the whole process group:
+      `a_command_that_is_given_up_on_leaves_nothing_running`. The test
+      `hooks_that_take_longer_than_their_limit_are_given_up_on` was red now and then, since its
+      clock also measured the twelve programs that run before the hook (6.5 to 9.3 s under
+      load, of which the hook 0.3 to 0.4 s). It now looks at what the hook left and at no clock.
       Decided (please confirm): an Arena on another host inherits no path of the daemon's host;
       without `[arena.<name>]` and without `daemon` no Project with a role there opens.
       Decided (please confirm): an Arena that is away stops its own sessions only; the Project
@@ -2197,7 +2203,8 @@ No human types into a session in any of them.
       its own. The daemon's git has no credential helper, there or here.
       Open: every command is a connection of its own, and the daemon does one thing at a time:
       a slow Arena slows every Project. Not measured. One shared connection would help.
-      Open: a command that is given up on may run on there.
+      Open: a command that is given up on may run on there. The same holds for `LocalExec`,
+      which kills the program and not what it started.
       Open: the harness's whole profile is not compared with a user on another host.
       Open: a role's evidence and the gate's logs are paths of the daemon's host.
       The gate on the Sentinel's Arena, not built. Today the gate runs what an agent wrote as

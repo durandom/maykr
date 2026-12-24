@@ -13,8 +13,9 @@
 
 use std::ffi::{OsStr, OsString};
 use std::io::Read;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::rc::Rc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -307,14 +308,16 @@ impl There {
     }
 }
 
-/// Runs a command to its end with nobody at its input, or kills it when
-/// it takes longer than `patience`. `what` names the program in a reason.
+/// Runs a command to its end with nobody at its input, or kills it, with
+/// everything it started, when it takes longer than `patience`. `what` names the program in a reason.
 /// An exit code that says "no" is an answer, not a failure.
 pub fn run_bounded(command: &mut Command, patience: Duration, what: &str) -> Result<Ran, Failure> {
     command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+        .stderr(Stdio::piped())
+        // A group of its own, so that what it starts can be ended with it.
+        .process_group(0);
     let program = command.get_program().to_owned();
     let mut child = command
         .spawn()
@@ -326,8 +329,7 @@ pub fn run_bounded(command: &mut Command, patience: Duration, what: &str) -> Res
         match child.try_wait() {
             Ok(Some(status)) => break status,
             Ok(None) if Instant::now() >= deadline => {
-                let _ = child.kill();
-                let _ = child.wait();
+                give_up(&mut child);
                 let seconds = patience.as_secs_f32();
                 return Err(Failure::new(format!(
                     "{what} did not come back within {seconds} seconds"
@@ -335,7 +337,7 @@ pub fn run_bounded(command: &mut Command, patience: Duration, what: &str) -> Res
             }
             Ok(None) => thread::sleep(Duration::from_millis(2)),
             Err(error) => {
-                let _ = child.kill();
+                give_up(&mut child);
                 return Err(Failure::new(format!(
                     "{what} cannot be waited for: {error}"
                 )));
@@ -352,6 +354,22 @@ pub fn run_bounded(command: &mut Command, patience: Duration, what: &str) -> Res
         stdout: read(stdout),
         stderr: read(stderr),
     })
+}
+
+/// Kills a command that leads a process group, and the whole group: what
+/// it started would run on otherwise, such as a hook of a Project in a
+/// worktree the next try works in.
+fn give_up(child: &mut Child) {
+    let script = r#"kill -s KILL -- "-$1""#;
+    let _ = Command::new("/bin/sh")
+        .args(["-c", script, "sh", &child.id().to_string()])
+        .env_clear()
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+    let _ = child.kill();
+    let _ = child.wait();
 }
 
 fn read_all(mut from: impl Read + Send + 'static) -> thread::JoinHandle<String> {
