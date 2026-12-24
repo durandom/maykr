@@ -10,6 +10,9 @@ publish.workspace = true
 serde = { version = "1", features = ["derive"] }
 # The form of the ledger and of the token store on the disk.
 serde_json = "1"
+# Sets a flag when the process is told to end; the daemon looks at it
+# between two jobs.
+signal-hook = { version = "0.3", default-features = false }
 thiserror = "2"
 # Reads the limits and the role files of a Project, as the core reads its rules.
 toml = { version = "1", default-features = false, features = ["std", "serde", "parse"] }

@@ -17,7 +17,7 @@ pub mod socket;
 pub use files::{FilesError, ProjectFiles, RoleSetup};
 pub use home::{CONFIG_ENV, Home, HomeError, STATE_ENV};
 pub use launch::{Launching, Setup};
-pub use socket::{DAEMON_ENV, Endpoint, Listener, SocketTransport};
+pub use socket::{Client, DAEMON_ENV, Endpoint, Listener, MAX_LINE, SocketTransport};
 
 // Where the tools the adapters drive live on a host, and the steps that
 // put them there.
@@ -49,6 +49,14 @@ pub use proof::SshProof;
 pub mod daemon;
 
 pub use daemon::{DEFAULT_RHYTHM, Daemon, Turn};
+
+pub mod serve;
+
+pub mod process;
+pub use process::{Lock, LockError};
+
+mod no_store;
+pub use no_store::NoStore;
 
 pub mod programs;
 pub use programs::{Programs, WorktreeProgram};
