@@ -562,3 +562,56 @@ fn a_seat_without_its_brief_asks_for_no_landing() {
     brief(&w, &session);
     assert_ne!(w.refused(&session, land()), ErrorCode::NoSession);
 }
+
+// A daemon that was killed between the report and the end of the session.
+
+#[test]
+fn a_session_whose_summon_the_ledger_has_finished_is_stopped_at_the_next_beat() {
+    let w = world();
+    let seat = sentinel(&w.one);
+    let session = w.sentinel_at_work(&w.one);
+    let token = session.token.clone().unwrap();
+    let summon = w.running(&seat).expect("it runs");
+    // What a daemon leaves that died right after it had recorded the
+    // report: the summon is finished in the ledger, the program still
+    // runs and its token still opens the door.
+    let ledger = w.projects.ledger(&w.project);
+    let mut state = ledger.state();
+    assert!(state.intents.remove(&summon).is_some());
+    ledger.set(state);
+    assert_eq!(w.running(&seat), Some(summon.clone()));
+
+    let beat = w.api().beat(t(2));
+    assert_eq!(beat.tokens_killed, 1);
+    assert_eq!(w.running(&seat), None, "its program was stopped");
+    assert!(w.projects.mux().stopped().contains(&(triton(), summon)));
+    assert_eq!(w.tokens.lookup(&token), Ok(Lookup::Dead));
+}
+
+#[test]
+fn a_session_at_work_keeps_its_program_and_its_token_through_the_beats() {
+    let w = world();
+    let seat = sentinel(&w.one);
+    let session = w.sentinel_at_work(&w.one);
+    let token = session.token.clone().unwrap();
+    for second in 2..6 {
+        let beat = w.api().beat(t(second));
+        assert_eq!(beat.tokens_killed, 0);
+    }
+    assert!(w.running(&seat).is_some());
+    assert!(matches!(w.tokens.lookup(&token), Ok(Lookup::Live(_))));
+    assert_eq!(w.projects.mux().stopped(), []);
+}
+
+#[test]
+fn a_session_is_not_stopped_while_the_ledger_cannot_be_read() {
+    let w = world();
+    let seat = sentinel(&w.one);
+    w.sentinel_at_work(&w.one);
+    // Unknown stops: nobody is taken for finished on a ledger that says
+    // nothing.
+    w.projects.ledger(&w.project).fail_on_load();
+    let beat = w.api().beat(t(2));
+    assert_eq!(beat.tokens_killed, 0);
+    assert!(w.running(&seat).is_some());
+}

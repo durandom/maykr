@@ -2,7 +2,7 @@
 //! says which is meant.
 
 use vega_api::{Credentials, ErrorCode, Reply, Request, Response, Verb};
-use vega_core::{Actor, BeadFilter, BeadKind, BeadStore, ProjectKey};
+use vega_core::{Actor, BeadFilter, BeadId, BeadKind, BeadStore, ChangeSeq, ProjectKey};
 
 use super::{api_over, empty, login, parsed, t, world};
 
@@ -119,4 +119,99 @@ fn a_project_that_cannot_be_opened_stops_the_request_and_no_other() {
         .map(|(project, done)| (project.as_str(), done.is_ok()))
         .collect();
     assert_eq!(done, [("other", false), ("vega", true)]);
+}
+
+// The beat of one Project, and which Project a request is about: what the
+// daemon's loop asks to give every Project its turn.
+
+#[test]
+fn the_beat_of_one_project_leaves_the_others_alone() {
+    let w = world();
+    let slayer = w.slayer();
+    let other: ProjectKey = parsed("orrery");
+    let add = Verb::ProjectAdd {
+        project: other.clone(),
+    };
+    w.call(&slayer, add).expect("a second project");
+    let before = w.projects.ledger(&other).state();
+    let behind = w.projects.ledger(&other).state().cursor;
+
+    let (done, _) = w.api().beat_project(&w.project, t(2));
+    done.expect("the beat of vega");
+    // The other Project was not pumped: its cursor stands where it stood,
+    // behind the change that made its tracker bead.
+    assert_eq!(w.projects.ledger(&other).state(), before);
+    let last = w
+        .projects
+        .store(&other)
+        .changes_since(ChangeSeq(0))
+        .unwrap();
+    assert!(behind < last.last().expect("the tracker was made").seq);
+
+    let (done, _) = w.api().beat_project(&other, t(2));
+    done.expect("the beat of the other");
+    assert_ne!(w.projects.ledger(&other).state().cursor, behind);
+}
+
+#[test]
+fn a_project_that_cannot_be_opened_says_so_at_its_beat_and_stops_no_other() {
+    let w = world();
+    let slayer = w.slayer();
+    let other: ProjectKey = parsed("orrery");
+    let add = Verb::ProjectAdd {
+        project: other.clone(),
+    };
+    w.call(&slayer, add).expect("a second project");
+    w.projects.make_unavailable(&other);
+
+    let (done, killed) = w.api().beat_project(&other, t(2));
+    assert_eq!(done.unwrap_err().code, ErrorCode::Unavailable);
+    assert_eq!(killed, 0);
+    let (done, _) = w.api().beat_project(&w.project, t(2));
+    done.expect("the beat of the Project that is there");
+    assert_eq!(w.api().projects().unwrap(), [other, w.project.clone()]);
+}
+
+#[test]
+fn the_project_of_a_request_is_the_one_handle_would_find() {
+    let w = world();
+    let slayer = w.slayer();
+    let list = Request::new(Verb::Ready { limit: None });
+    // One Project: the Slayer need not name it.
+    assert_eq!(
+        w.api().project_about(&list, &slayer),
+        Some(w.project.clone())
+    );
+    // Nobody is in no Project.
+    assert_eq!(w.api().project_about(&list, &Credentials::none()), None);
+    let made_up = Credentials::token("made-up");
+    assert_eq!(w.api().project_about(&list, &made_up), None);
+
+    let other: ProjectKey = parsed("orrery");
+    let add = Verb::ProjectAdd {
+        project: other.clone(),
+    };
+    w.call(&slayer, add).expect("a second project");
+    // Two Projects: only a request that names one is about one.
+    assert_eq!(w.api().project_about(&list, &slayer), None);
+    let named = list.clone().in_project(other.clone());
+    assert_eq!(w.api().project_about(&named, &slayer), Some(other));
+}
+
+#[test]
+fn a_verb_that_only_reads_does_not_count_as_a_write() {
+    let bead: BeadId = parsed("vega-1");
+    assert!(!Verb::Show { bead: bead.clone() }.writes());
+    assert!(!Verb::Inbox {}.writes());
+    assert!(!Verb::MayWork {}.writes());
+    assert!(!Verb::Health {}.writes());
+    assert!(Verb::Close { bead: bead.clone() }.writes());
+    assert!(Verb::Brief { summon: None }.writes());
+    assert!(
+        Verb::Comment {
+            bead,
+            text: "seen".to_owned()
+        }
+        .writes()
+    );
 }

@@ -24,6 +24,8 @@ struct Inner {
     saved: u64,
     /// How many saves from now the one that fails is: 1 is the next.
     fail_in: Option<u64>,
+    /// No load goes through.
+    unreadable: bool,
 }
 
 impl FakeLedger {
@@ -46,6 +48,11 @@ impl FakeLedger {
         self.inner.borrow_mut().fail_in = Some(n);
     }
 
+    /// From now on the ledger cannot be read.
+    pub fn fail_on_load(&self) {
+        self.inner.borrow_mut().unreadable = true;
+    }
+
     /// How many saves went through so far.
     pub fn saved(&self) -> u64 {
         self.inner.borrow().saved
@@ -65,6 +72,11 @@ impl FakeLedger {
 
 impl Ledger for FakeLedger {
     fn load(&self) -> Result<LedgerState, LedgerError> {
+        if self.inner.borrow().unreadable {
+            return Err(LedgerError::Unavailable {
+                reason: "the test made the ledger unreadable".to_owned(),
+            });
+        }
         Ok(self.state())
     }
 

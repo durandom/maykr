@@ -480,25 +480,58 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
             tokens_killed: 0,
         };
         for project in self.projects.list().unwrap_or_default() {
-            let done = (|| {
-                let mut shop = open(&self.projects, &mut self.tokens, &project)?;
-                let pumped = shop.engine.pump(now)?;
-                let ticked = shop.engine.tick(now)?;
-                Ok((pumped, ticked))
-            })();
-            beat.projects.push((project.clone(), done));
-            beat.tokens_killed += self.sweep(&project);
+            let (done, killed) = self.beat_project(&project, now);
+            beat.projects.push((project, done));
+            beat.tokens_killed += killed;
         }
         beat
     }
 
-    /// Kills the token of every session of the Project that the mux says
-    /// has ended or is absent. A session nobody can ask about keeps its
-    /// token: unknown stops.
+    /// The beat of one Project: it pumps and ticks, and the token of every
+    /// session of it that is certainly gone dies. Gives what was done and
+    /// how many tokens died. A Project that cannot be opened says why and
+    /// stands in the way of no other.
+    pub fn beat_project(&mut self, project: &ProjectKey, now: Timestamp) -> (Beaten, u32) {
+        let done = (|| {
+            let mut shop = open(&self.projects, &mut self.tokens, project)?;
+            let pumped = shop.engine.pump(now)?;
+            let ticked = shop.engine.tick(now)?;
+            Ok((pumped, ticked))
+        })();
+        (done, self.sweep(project))
+    }
+
+    /// The Projects of the factory, in the order of their keys.
+    pub fn projects(&self) -> Result<Vec<ProjectKey>, ApiError> {
+        Ok(self.projects.list()?)
+    }
+
+    /// The Project a request is about, as `handle` would find it: the one
+    /// of the caller's seat, or the one the Slayer names or need not name.
+    /// `None`: the request is about no one Project, or nobody is calling.
+    pub fn project_about(
+        &self,
+        request: &Request,
+        credentials: &Credentials,
+    ) -> Option<ProjectKey> {
+        let caller = self.identify(credentials).ok()?;
+        self.project_of(request, &caller).ok()
+    }
+
+    /// Ends what is over. The token of every session of the Project dies
+    /// that the mux says has ended or is absent. And a session that still
+    /// runs although the ledger no longer knows the summon it was started
+    /// under is stopped, and its token dies: its report was recorded, or
+    /// its bead was closed, and the daemon that did it died before it
+    /// could end the session, or could not reach the mux then. A session
+    /// nobody can ask about, and every session while the ledger cannot be
+    /// read, is left as it is: unknown stops.
     fn sweep(&mut self, project: &ProjectKey) -> u32 {
         let (Ok(parts), Ok(live)) = (self.projects.open(project), self.tokens.sessions()) else {
             return 0;
         };
+        let mut mux = parts.mux;
+        let ledger = parts.ledger.load().ok();
         let mut killed = 0;
         for (token, grant) in live {
             if grant.seat.project != *project {
@@ -507,10 +540,18 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
             let Some(role) = parts.config.roles.get(&grant.seat.role) else {
                 continue;
             };
-            let gone = matches!(
-                parts.mux.state(&role.arena, &grant.summon),
-                SessionState::Ended(_) | SessionState::Absent
-            );
+            let gone = match mux.state(&role.arena, &grant.summon) {
+                SessionState::Ended(_) | SessionState::Absent => true,
+                SessionState::Running => {
+                    let finished = ledger
+                        .as_ref()
+                        .is_some_and(|ledger| !ledger.intents.contains_key(&grant.summon));
+                    // A program that could not be stopped keeps its token:
+                    // the next beat tries again.
+                    finished && mux.stop(&role.arena, &grant.summon).is_ok()
+                }
+                SessionState::Unknown { .. } => false,
+            };
             if gone && self.tokens.kill(&token).is_ok() {
                 killed += 1;
             }
