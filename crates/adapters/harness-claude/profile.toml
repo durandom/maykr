@@ -21,8 +21,9 @@ secret = [
 # and none while a Session runs.
 "env.DISABLE_AUTOUPDATER" = "1"
 # The hooks are the daemon's to declare. It needs none: agents are steered
-# by shims, the daemon delivers through the mux, and the mux reports the
-# end of a program. A hook nobody declared here is drift.
+# by shims, the daemon delivers through the mux, the mux reports the end of
+# a program, and the program reports its status to the mux by itself. A hook
+# nobody declared here is drift.
 hooks = {}
 
 # Fleeting: the daemon sets this default once and leaves the key alone.

@@ -4,15 +4,15 @@
 //! every write goes through the daemon, which knows who is calling. In a
 //! Session this shim runs nothing and says which `vega` command to use.
 //!
-//! Outside a Session (no `VEGA2_TOKEN`) it is not there: the call goes to
-//! the original `bd` unchanged, with its output and its exit code.
+//! Outside a Session (no token, see `in_session`) it is not there: the call
+//! goes to the original `bd` unchanged, with its output and its exit code.
 
 use std::env;
 use std::ffi::OsString;
 use std::process::ExitCode;
 
 use crate::core;
-use crate::{MARKER_ENV, REFUSED, session_var};
+use crate::{REFUSED, in_session};
 
 const TOOL: &str = "bd";
 
@@ -48,7 +48,7 @@ pub fn main() -> ExitCode {
         Ok(entered) => entered,
         Err(code) => return code,
     };
-    if session_var(MARKER_ENV).is_none() {
+    if !in_session() {
         return core::exec_real(TOOL, &entered);
     }
     let args: Vec<OsString> = env::args_os().skip(1).collect();

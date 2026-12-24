@@ -104,13 +104,25 @@ fn the_path_of_a_session_is_the_one_it_is_given_and_nothing_else() {
 
     // The shims come first, so they are what a session finds.
     assert_eq!(plan.env["PATH"], "/opt/vega2/shims:/usr/bin");
-    assert_eq!(plan.env.len(), 1, "{:?}", plan.env);
+    let names: Vec<&str> = plan.env.keys().map(String::as_str).collect();
+    assert_eq!(names, ["CLAUDE_CODE_DISABLE_TERMINAL_TITLE", "PATH"]);
 
     let mut relative = harness();
     relative.path.push("bin".into());
     let mut bench = Bench::new();
     let refused = relative.plan(&ask(&mut bench)).unwrap_err();
     assert!(refused.to_string().contains("absolute"), "{refused}");
+}
+
+#[test]
+fn nothing_the_arena_has_set_keeps_the_program_from_reporting_its_status() {
+    // With `1` in its environment the program reports nothing to its
+    // terminal, and the daemon would know no status. The variable of the
+    // plan replaces the Arena's. A layer cannot do it either: in a
+    // settings file the variable comes too late to matter.
+    let (_, plan) = planned(&harness(), |_| {});
+
+    assert_eq!(plan.env["CLAUDE_CODE_DISABLE_TERMINAL_TITLE"], "0");
 }
 
 #[test]

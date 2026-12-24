@@ -343,6 +343,53 @@ fn a_run_that_was_cut_off_is_unknown_and_starting_it_runs_it_again() {
     assert_eq!(bench.gate.status(&passing), GateStatus::Green);
 }
 
+/// The processes of a process group.
+fn members(group: &str) -> Vec<String> {
+    let listed = std::process::Command::new("/bin/ps")
+        .args(["-A", "-o", "pgid=,pid=,comm="])
+        .output()
+        .expect("ps");
+    String::from_utf8_lossy(&listed.stdout)
+        .lines()
+        .filter(|line| line.split_whitespace().next() == Some(group))
+        .map(str::to_owned)
+        .collect()
+}
+
+#[test]
+fn a_stopped_run_leaves_no_process_behind_however_many_it_is_starting() {
+    // A signal to a group reaches the processes that are in it at that
+    // moment. This check starts new ones all the time, so there is always
+    // one that is just being born.
+    let lab = Lab::new("births");
+    let base = lab.tip();
+    let forge = forge(&lab);
+    let script = r#"
+births() { i=0; while [ "$i" -lt 60 ]; do sleep 60 & i=$((i + 1)); done; wait; }
+for lane in 1 2 3 4 5 6; do births & done
+: > "$OUT/born"
+wait
+"#;
+    let mut gate = gate(&lab, &forge, script);
+    for round in 0..5 {
+        let run = run(&format!("vega-{round}"), &base, &base);
+        let _ = fs::remove_file(out(&lab).join("born"));
+        gate.start(&run).unwrap();
+        while !out(&lab).join("born").exists() {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let group = gate.evidence(&run).with_file_name("group");
+        let group = fs::read_to_string(group).unwrap().trim().to_owned();
+
+        gate.stop(&run);
+
+        let left = members(&group);
+        assert!(left.is_empty(), "round {round}, still there: {left:?}");
+        let status = gate.status(&run);
+        assert!(matches!(status, GateStatus::Unknown { .. }), "{status:?}");
+    }
+}
+
 #[test]
 fn a_run_without_a_verdict_long_after_its_time_limit_counts_as_cut_off() {
     let bench = GateLab::new();

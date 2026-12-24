@@ -542,7 +542,9 @@ impl Mux for RexMux {
 /// terminal itself, `/dev/tty`: what a hook writes to its standard output
 /// is read by its harness and never reaches the terminal. Without a
 /// terminal there is nobody to tell, and the command does nothing; it
-/// never fails, so it cannot fail the hook that runs it.
+/// never fails, so it cannot fail the hook that runs it. That is so for a
+/// harness that runs its hooks in a session of their own, without a
+/// controlling terminal: there this line reports nothing.
 ///
 /// rex keeps the report until the next one. It drops `working` and
 /// `blocked` by itself when the program is over.

@@ -61,7 +61,8 @@ impl Me {
             .create(true)
             .open(var("STANDIN_TOKENS"));
         if let Ok(mut file) = file {
-            let _ = file.write_all(format!("{}\n", var("VEGA2_TOKEN")).as_bytes());
+            let token = std::fs::read_to_string(var("VEGA2_TOKEN_FILE")).unwrap_or_default();
+            let _ = file.write_all(format!("{}\n", token.trim()).as_bytes());
         }
     }
 

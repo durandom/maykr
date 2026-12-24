@@ -57,6 +57,17 @@ mv -f "$new" "$2""#;
 
 const REMOVE: &str = r#"rm -rf "$1""#;
 
+/// `$1` is the file, `$2` where its copy goes. Says so when there was one.
+const COPY: &str = r#"set -eu
+umask 077
+rm -f "$2"
+if [ -f "$1" ]; then
+    cp -p "$1" "$2"
+    echo copied
+fi"#;
+
+const REMOVE_FILES: &str = r#"rm -f "$@""#;
+
 /// Prints what is no program anybody may run, one line each: its place in
 /// the list, from 1.
 const PROGRAMS: &str = r#"at=0
@@ -136,6 +147,31 @@ impl ArenaFiles {
     pub fn remove_dir(&self, dir: &Path) -> Result<(), String> {
         let what = format!("removing {}", dir.display());
         self.must(&what, &Call::sh(REMOVE, &[text(dir)?]))?;
+        Ok(())
+    }
+
+    /// Copies a file with its mode, and says whether there was one. What it
+    /// holds stays on the Arena. A copy from before is gone either way.
+    pub fn copy_private(&self, path: &Path, to: &Path) -> Result<bool, String> {
+        let what = format!("copying {}", path.display());
+        let said = self.must(&what, &Call::sh(COPY, &[text(path)?, text(to)?]))?;
+        Ok(!said.is_empty())
+    }
+
+    /// Moves a file onto another, in one step.
+    pub fn rename(&self, from: &Path, to: &Path) -> Result<(), String> {
+        let what = format!("moving {}", from.display());
+        self.must(&what, &Call::new("mv", &["-f", text(from)?, text(to)?]))?;
+        Ok(())
+    }
+
+    /// Removes files. Those that are not there are fine.
+    pub fn remove_files(&self, paths: &[&Path]) -> Result<(), String> {
+        let mut words = Vec::new();
+        for path in paths {
+            words.push(text(path)?);
+        }
+        self.must("removing files", &Call::sh(REMOVE_FILES, &words))?;
         Ok(())
     }
 

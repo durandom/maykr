@@ -13,9 +13,9 @@ use scratch::Scratch;
 use vega_core::harness_config::Host;
 use vega_core::{
     ArenaExec, ArenaName, Call, ExecError, LaunchSpec, Mux, MuxError, Ran, Secret, SessionState,
-    Started, SummonId,
+    Started, SummonId, env,
 };
-use vega_daemon::launch::{CONVERSATION, Ground, Place, Placing, session_dir};
+use vega_daemon::launch::{CONVERSATION, Ground, Place, Placing, TOKEN as TOKEN_FILE, session_dir};
 use vega_daemon::tools::LocalExec;
 use vega_daemon::{ArenaFiles, Launching, RoleSetup, Setup};
 use vega_testkit::arena_exec_contract::ArenaExecBench;
@@ -298,7 +298,7 @@ fn everything_of_a_session_on_another_arena_is_made_there_and_nothing_here() {
     let dir = session_dir(&stage.far.path("work/sessions"), &id);
     let there = stage.far.real(&dir);
     assert_eq!(mode_of(&there), 0o700);
-    for file in [FakeHarness::FILE, CONVERSATION] {
+    for file in [FakeHarness::FILE, CONVERSATION, TOKEN_FILE] {
         assert_eq!(mode_of(&there.join(file)), 0o600, "{file}");
     }
     // The daemon's own disk has nothing of it: not a file, not a directory.
@@ -311,13 +311,100 @@ fn everything_of_a_session_on_another_arena_is_made_there_and_nothing_here() {
     };
     assert_eq!(stage.there.trusted(&home), [stage.far.path("work/tree")]);
     assert!(stage.here.trusted(&home).is_empty());
-    // The token went to the mux, and to no command, no file and no log.
+    // The token is in its one file there. The mux got the path of it, and
+    // neither the mux nor the arguments or the environment of a command,
+    // nor what a log would show of one, has the token.
     let run = stage.mux.launched(&triton(), &id).unwrap().run;
-    assert_eq!(run.token.as_ref().map(Secret::expose), Some(TOKEN));
+    assert_eq!(run.token, None);
+    assert!(!format!("{run:?}").contains(TOKEN));
+    let file = dir.join(TOKEN_FILE);
+    assert_eq!(run.env[env::TOKEN_FILE], file.to_str().unwrap());
+    let held = |path: PathBuf| fs::read_to_string(path).is_ok_and(|text| text.contains(TOKEN));
+    let entries = fs::read_dir(&there).unwrap().flatten();
+    let holding: Vec<_> = entries.filter(|entry| held(entry.path())).collect();
+    assert_eq!(holding.len(), 1);
+    assert_eq!(holding[0].path(), there.join(TOKEN_FILE));
     assert_eq!(run.dir, Some(stage.far.path("work/tree")));
     let calls = stage.far.calls();
     assert!(!calls.is_empty());
     assert!(!format!("{calls:?}").contains(TOKEN));
+    for call in &calls {
+        assert!(!format!("{}{:?}{:?}", call.program, call.args, call.env).contains(TOKEN));
+    }
+    let with_it = |call: &&Call| call.stdin.as_ref().is_some_and(|text| text.contains(TOKEN));
+    assert_eq!(calls.iter().filter(with_it).count(), 1);
+}
+
+/// The file of a session's token on triton, where it really is.
+fn token_there(stage: &Stage, id: &SummonId) -> PathBuf {
+    let dir = session_dir(&stage.far.path("work/sessions"), id);
+    stage.far.real(&dir.join(TOKEN_FILE))
+}
+
+#[test]
+fn the_token_there_goes_when_the_session_is_stopped_and_when_it_is_forgotten() {
+    let mut stage = stage();
+    let (first, second) = (id(42), id(43));
+    let (stopped, ended) = (token_there(&stage, &first), token_there(&stage, &second));
+    for id in [&first, &second] {
+        stage.launching.start(&triton(), id, &spec(id)).unwrap();
+    }
+    assert!(stopped.is_file() && ended.is_file());
+    // One that runs is not forgotten, and still calls the daemon.
+    stage.launching.forget(&triton(), &second).unwrap();
+    assert!(ended.is_file());
+
+    stage.launching.stop(&triton(), &first).unwrap();
+    assert!(!stopped.exists() && ended.is_file());
+    stage.mux.end(&triton(), &second);
+    stage.launching.forget(&triton(), &second).unwrap();
+    assert!(!ended.exists());
+
+    let own = stage.scratch.path().join("daemon");
+    assert_eq!(fs::read_dir(own).unwrap().count(), 0);
+    assert!(!stage.far.leaked());
+}
+
+#[test]
+fn a_start_there_that_fails_leaves_the_token_that_was_there_and_no_other() {
+    let mut stage = stage();
+    let id = id(42);
+    let file = token_there(&stage, &id);
+    let home = Host {
+        home: stage.far.path("home/agent"),
+    };
+    let with = |token: &str| {
+        let mut spec = spec(&id);
+        spec.run.token = Some(Secret::new(token));
+        spec
+    };
+    let beside = |file: &Path| {
+        let names = fs::read_dir(file.parent().unwrap()).unwrap().flatten();
+        let names = names.map(|entry| entry.file_name().to_string_lossy().into_owned());
+        names.filter(|name| name.starts_with(TOKEN_FILE)).count()
+    };
+    stage
+        .launching
+        .start(&triton(), &id, &with("the-first"))
+        .unwrap();
+    stage.mux.end(&triton(), &id);
+    stage.there.distrust(&home);
+
+    let failed = stage.launching.start(&triton(), &id, &with("the-second"));
+
+    assert!(failed.is_err());
+    assert_eq!(fs::read_to_string(&file).unwrap().trim(), "the-first");
+    assert_eq!((mode_of(&file), beside(&file)), (0o600, 1));
+    // No token came back from the Arena to be put there again.
+    let sent = stage.far.calls();
+    let sent = sent.iter().filter_map(|call| call.stdin.as_deref());
+    assert_eq!(sent.filter(|text| text.contains("the-first")).count(), 1);
+
+    // One that never had any is left without.
+    let other = SummonId::clone(&self::id(43));
+    let failed = stage.launching.start(&triton(), &other, &spec(&other));
+    assert!(failed.is_err());
+    assert!(!token_there(&stage, &other).exists());
 }
 
 #[test]

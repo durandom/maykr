@@ -42,9 +42,12 @@ pub struct Run {
     /// Variables for the program, beside the ones every session gets (see
     /// `LaunchSpec::environment`).
     pub env: BTreeMap<String, String>,
-    /// The token the session calls the daemon with. It reaches the program
-    /// through its environment and by no other way: not on a command line
-    /// and not in a label.
+    /// The token the session calls the daemon with. A mux that is handed
+    /// one gives it to the program through its environment and by no other
+    /// way: not on a command line and not in a label. The launcher of the
+    /// daemon hands a mux none, since a mux may keep the environment: it
+    /// puts the token into a file and its path into `env`
+    /// (`env::TOKEN_FILE`).
     pub token: Option<Secret>,
     /// Where the daemon listens, as the session's CLI reads it.
     pub daemon: Option<String>,
@@ -502,10 +505,11 @@ pub trait Mux {
 
     /// The command a program of a session, or a hook of it, runs to tell
     /// this mux its status: one line for a shell. With
-    /// `ProgramStatus::Unknown` it takes the report back. Whoever
-    /// configures a harness gives it these lines for the moments the
-    /// harness has hooks for. `None`: this mux takes no reports, and the
-    /// status of its sessions stays unknown.
+    /// `ProgramStatus::Unknown` it takes the report back. It is for a
+    /// program that does not report by itself; a harness that does needs
+    /// none of it, and two reporters would overwrite one another. The
+    /// adapter says where the line works. `None`: this mux takes no
+    /// reports, and the status of its sessions stays unknown.
     fn report_command(&self, status: ProgramStatus) -> Option<String> {
         let _ = status;
         None

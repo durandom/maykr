@@ -15,7 +15,9 @@ use crate::ArenaName;
 const SHELL: &str = "/bin/sh";
 
 /// One command: a program and its arguments, started as they are.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+/// What it shows of itself is without the text for its standard input: a
+/// secret goes in there, and nowhere else.
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct Call {
     pub program: String,
     pub args: Vec<String>,
@@ -24,6 +26,18 @@ pub struct Call {
     pub env: BTreeMap<String, String>,
     /// What the program reads on its standard input. `None`: nothing.
     pub stdin: Option<String>,
+}
+
+impl std::fmt::Debug for Call {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let stdin = self.stdin.as_ref();
+        f.debug_struct("Call")
+            .field("program", &self.program)
+            .field("args", &self.args)
+            .field("env", &self.env)
+            .field("stdin", &stdin.map(|text| format!("{} bytes", text.len())))
+            .finish()
+    }
 }
 
 impl Call {
@@ -109,4 +123,17 @@ pub trait ArenaExec {
     /// Runs one command on the Arena, as the Arena's user, and waits for
     /// it to end.
     fn run(&self, arena: &ArenaName, call: &Call) -> Result<Ran, ExecError>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Call;
+
+    #[test]
+    fn a_call_shows_how_much_goes_in_and_not_what() {
+        let call = Call::sh("cat > \"$1\"", &["/work/token"]).stdin("a-secret");
+        let shown = format!("{call:?}");
+        assert!(!shown.contains("a-secret"), "{shown}");
+        assert!(shown.contains("/work/token") && shown.contains("8 bytes"));
+    }
 }

@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use serde_json::Value;
 use vega_api::{Envelope, Response, Transport, TransportError};
-use vega_cli::{Env, Output, TOKEN_ENV, login};
+use vega_cli::{Env, Output, TOKEN_ENV, TOKEN_FILE_ENV, login};
 
 use super::{BIN, World, busy, mission, text};
 
@@ -174,6 +174,37 @@ fn a_second_login_on_a_device_gives_the_first_one_back() {
     log_in(&m.w, &other.shell());
     m.w.run_in(&shell, &["logout"]);
     assert_eq!(m.w.run_in(&other.shell(), &["list"]).code, 0);
+}
+
+#[test]
+fn a_session_finds_its_token_in_the_file_it_is_named_and_nowhere_else() {
+    let b = busy();
+    let w = &b.m.w;
+    let device = Device::new();
+    log_in(w, &device.shell());
+    let file = device.0.join("token");
+    let write = |mode: u32| {
+        fs::write(&file, format!("{}\n", b.session)).unwrap();
+        fs::set_permissions(&file, fs::Permissions::from_mode(mode)).unwrap();
+    };
+    write(0o600);
+    let named = file.to_str().expect("a path in text");
+    let session = device.shell().with(TOKEN_FILE_ENV, named);
+    let actor = |env: &Env| json(&w.run_in(env, &["--json"]))["actor"]["type"].clone();
+
+    assert_eq!(actor(&session), "seat");
+    // A token the Arena happens to have set is not the session's.
+    let both = session.clone().with(TOKEN_ENV, "session-token-9999");
+    assert_eq!(actor(&both), "seat");
+
+    // A file others can read, none, or none named: the session is nobody,
+    // and never the Slayer who is logged in on this device.
+    write(0o644);
+    assert_eq!(code(&w.run_in(&session, &["list", "--json"])), "token_file");
+    fs::remove_file(&file).unwrap();
+    assert_eq!(code(&w.run_in(&session, &["list", "--json"])), "token_file");
+    let unnamed = device.shell().with(TOKEN_FILE_ENV, "");
+    assert_eq!(code(&w.run_in(&unnamed, &["list", "--json"])), "no_token");
 }
 
 #[test]

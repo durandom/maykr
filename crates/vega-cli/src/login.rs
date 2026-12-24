@@ -6,9 +6,9 @@
 //! ```
 //!
 //! The file is the Slayer's and nobody else's. A session never comes near
-//! it: where `VEGA2_TOKEN` is set, the CLI is run by a session, uses the
-//! token it was given and does not read, write or remove this file, not
-//! even when the daemon refuses the session's token.
+//! it: where `VEGA2_TOKEN_FILE` or `VEGA2_TOKEN` is set, the CLI is run by
+//! a session, uses the token it was given and does not read, write or
+//! remove this file, not even when the daemon refuses the session's token.
 //!
 //! The directory is not the daemon's (`~/.config/vega2`): that one is kept
 //! under version control, and a token must never be.

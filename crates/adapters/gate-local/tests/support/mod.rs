@@ -202,7 +202,9 @@ impl Drop for GateLab {
     }
 }
 
-/// Ends every run under a directory that is still under way.
+/// Ends every run under a directory that is still under way: a group is
+/// signalled until nothing of it is left, since one signal misses a process
+/// that is just being started.
 pub fn stop_all(gate: &LocalGate, runs: &Path) {
     let _ = gate;
     let Ok(entries) = fs::read_dir(runs) else {
@@ -216,7 +218,8 @@ pub fn stop_all(gate: &LocalGate, runs: &Path) {
         let _ = std::process::Command::new("/bin/sh")
             .args([
                 "-c",
-                "kill -s KILL -- \"-$1\" 2>/dev/null",
+                "i=0; while kill -s KILL -- \"-$1\" 2>/dev/null && [ $i -lt 100 ]; \
+                 do sleep 0.05; i=$((i + 1)); done",
                 "sh",
                 group.trim(),
             ])

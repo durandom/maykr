@@ -57,6 +57,9 @@ fn the_shims_go_first_only_in_a_session_and_only_in_a_shell_of_commands() {
         // In a Session: first, and sourced again nothing changes.
         assert_eq!(after(plain, &session), first, "{name}");
         assert_eq!(after(&first, &session), first, "{name}");
+        // The token in a file marks a Session as the token itself does.
+        let filed = [("VEGA2_TOKEN_FILE", "/state/token"), ("VEGA2_SHIMS", SHIMS)];
+        assert_eq!(after(plain, &filed), first, "{name}");
         // Present but not first, after a shell reordered the PATH: first again.
         let moved = format!("/usr/bin:{SHIMS}:/bin");
         assert_eq!(

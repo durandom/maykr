@@ -288,6 +288,19 @@ pub struct Stage {
     began: Instant,
 }
 
+/// Every plain file below a directory.
+fn below(dir: &Path) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+        match entry.file_type() {
+            Ok(kind) if kind.is_dir() => files.extend(below(&entry.path())),
+            Ok(kind) if kind.is_file() => files.push(entry.path()),
+            _ => {}
+        }
+    }
+    files
+}
+
 impl Stage {
     fn path(&self, name: &str) -> PathBuf {
         self.root.join(name)
@@ -815,10 +828,13 @@ impl Stage {
     }
 
     /// No token and no proof is in anything the rehearsal's programs
-    /// printed or logged, nor in the daemon's own token store.
+    /// printed or logged, nor in the daemon's own token store, nor in what
+    /// a mux server keeps. The one way a token takes to another host is the
+    /// standard input of the command that writes its file there: there it
+    /// is once for each session of that host, and no other secret is.
     pub fn no_secret_in_any_output(&self) {
-        // What the sessions found in their environment, and the login the
-        // Slayer's CLI keeps.
+        // What the sessions found in the files they were named, and the login
+        // the Slayer's CLI keeps.
         let login = self.path("slayer-home/.config/vega2-cli/slayer-token");
         let mut secrets = Vec::new();
         for file in [self.path("tokens-handed-out"), login] {
@@ -849,8 +865,33 @@ impl Stage {
         for (_, server) in &self.servers {
             logs.push(server.dir.join("server.log"));
             // What went to the other host, where there was one.
-            for log in ["ssh-args.log", "ssh-stdin.log"] {
-                logs.extend(Some(server.dir.join(log)).filter(|log| log.is_file()));
+            let args = server.dir.join("ssh-args.log");
+            logs.extend(Some(args).filter(|log| log.is_file()));
+        }
+        let handed = fs::read_to_string(self.path("tokens-handed-out")).unwrap();
+        let wire = fs::read_to_string(self.path("m-triton").join("ssh-stdin.log"));
+        let wire = wire.unwrap_or_default();
+        let sessions = fs::read_dir(self.root.join("a-triton/work/widget/sessions"));
+        let sessions = sessions.into_iter().flatten().count();
+        let mut sent = 0;
+        for secret in &secrets {
+            let times = wire.matches(secret.as_str()).count();
+            assert!(times <= 1, "a secret went to the other host {times} times");
+            assert!(times == 0 || handed.contains(secret.as_str()));
+            sent += times;
+        }
+        assert_eq!(sent, sessions, "one token for each session there");
+        for (_, server) in &self.servers {
+            let files = below(&server.dir);
+            assert!(!files.is_empty());
+            for file in files.iter().filter(|file| !file.ends_with("ssh-stdin.log")) {
+                let bytes = fs::read(file).unwrap_or_default();
+                for secret in &secrets {
+                    let found = bytes
+                        .windows(secret.len())
+                        .any(|at| at == secret.as_bytes());
+                    assert!(!found, "a secret is in {}", file.display());
+                }
             }
         }
         for log in logs {

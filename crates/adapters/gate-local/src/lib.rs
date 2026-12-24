@@ -21,7 +21,8 @@ use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::thread;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use thiserror::Error;
 use vega_core::{Gate, GateError, GateRun, GateStarted, GateStatus};
@@ -105,16 +106,38 @@ fn now_seconds() -> u64 {
     since.map_or(0, |since| since.as_secs())
 }
 
-/// Whether a process of a process group is there.
-fn alive(group: &str) -> bool {
+/// Sends a signal to a process group. Says whether a process was there to
+/// take it.
+fn signal(group: &str, signal: &str) -> bool {
     if group.is_empty() || !group.chars().all(|c| c.is_ascii_digit()) {
         return false;
     }
     let asked = Command::new(SHELL)
-        .args(["-c", "kill -s 0 -- \"-$1\" 2>/dev/null", "sh", group])
+        .args(["-c", "kill -s \"$2\" -- \"-$1\" 2>/dev/null", "sh"])
+        .args([group, signal])
         .stdin(Stdio::null())
         .status();
     asked.is_ok_and(|status| status.success())
+}
+
+/// Whether a process of a process group is there.
+fn alive(group: &str) -> bool {
+    signal(group, "0")
+}
+
+/// How long the processes of a killed group may take to be gone. One the
+/// system cannot end at all must not hold up the caller for good.
+const DYING: Duration = Duration::from_secs(5);
+
+/// Kills a process group until nothing of it is left. One signal is not
+/// enough: macOS sends it to the processes that are in the group when it
+/// looks, and a process that one of them is starting at that moment joins
+/// the group after the look and lives on.
+fn end_group(group: &str) {
+    let begun = Instant::now();
+    while signal(group, "KILL") && begun.elapsed() < DYING {
+        thread::sleep(Duration::from_millis(5));
+    }
 }
 
 impl LocalGate {
@@ -190,17 +213,11 @@ impl LocalGate {
 
     /// Stops a run that is under way, as a machine that goes down would:
     /// everything it started is killed and no verdict is written. The run
-    /// counts as cut off and can be started again.
+    /// counts as cut off and can be started again. When this returns, no
+    /// process of the run is left.
     pub fn stop(&self, run: &GateRun) {
         let group = fs::read_to_string(self.dir(run).join("group")).unwrap_or_default();
-        let group = group.trim();
-        if group.is_empty() || !group.chars().all(|c| c.is_ascii_digit()) {
-            return;
-        }
-        let _ = Command::new(SHELL)
-            .args(["-c", "kill -s KILL -- \"-$1\" 2>/dev/null", "sh", group])
-            .stdin(Stdio::null())
-            .status();
+        end_group(group.trim());
     }
 
     /// Removes the working trees of the runs that are over. Their verdicts

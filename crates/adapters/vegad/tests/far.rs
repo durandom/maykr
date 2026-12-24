@@ -18,7 +18,7 @@ use vega_core::{
     LedgerState, Mux, NewBead, ProjectKey, SeatAddress, SessionId, SessionState, Started, SummonId,
     Timestamp, WorktreeError,
 };
-use vega_daemon::launch::session_dir;
+use vega_daemon::launch::{TOKEN as TOKEN_FILE, session_dir};
 use vega_daemon::tools::LocalExec;
 use vega_daemon::{DaemonConfig, Home, arenas, files, programs};
 use vega_engine::{Cleared, Engine, LANDED_KEPT};
@@ -248,8 +248,18 @@ fn everything_of_a_session_is_made_on_its_arena_and_removed_there() {
         let found = text
             .windows(TOKEN.len())
             .any(|part| part == TOKEN.as_bytes());
-        assert!(!found, "the token is in {path:?}");
+        let its_own = path == there(&dir.join(TOKEN_FILE));
+        assert_eq!(found, its_own, "the token and {path:?}");
     }
+    assert_eq!(
+        run.env[vega_core::env::TOKEN_FILE],
+        dir.join(TOKEN_FILE).to_str().unwrap()
+    );
+    assert!(run.token.is_none() && !given.contains(TOKEN));
+
+    // Stopped, the token is gone at once and the rest is there for a look.
+    it.launching.stop(&triton(), &id).unwrap();
+    assert!(!there(&dir).join(TOKEN_FILE).exists() && there(&dir).is_dir());
 
     // Over and forgotten: its directory is gone. The worktree is the
     // engine's to remove, by its own rule.
