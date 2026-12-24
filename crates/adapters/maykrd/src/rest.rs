@@ -449,8 +449,16 @@ impl Projects for Rest {
         project: &ProjectKey,
         declaration: &Declaration,
     ) -> Result<Vec<Placed>, ProjectError> {
-        let path = &self.shared.programs.path;
-        crate::init::declare(&self.shared.home, project, declaration, path)
+        // The check runs on the daemon's host, as the daemon's user.
+        let here = self
+            .shared
+            .arenas
+            .list()
+            .iter()
+            .find(|arena| is_here(arena));
+        let user_home = here.and_then(|arena| arena.home.as_deref());
+        let env = crate::init::check_env(&self.shared.programs.path, user_home);
+        crate::init::declare(&self.shared.home, project, declaration, &env)
             .map_err(|reason| unavailable(project, &reason))
     }
 
