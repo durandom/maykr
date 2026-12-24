@@ -27,3 +27,25 @@ pub mod tools;
 pub mod listen;
 
 pub use listen::{DAEMON_FILE, DaemonConfig, ListenAddress, ListenError};
+
+// What the daemon keeps on its own disk: the ledger of a Project, and the
+// files only it reads.
+mod ledger_file;
+mod private;
+
+pub use ledger_file::FileLedger;
+
+// What the daemon issued and has not taken back.
+mod tokens_file;
+
+pub use tokens_file::FileTokens;
+
+// The proof of the Slayer, checked against the configuration tree.
+pub mod proof;
+
+pub use proof::SshProof;
+
+// The daemon itself: one turn at a time, and the process around the turns.
+pub mod daemon;
+
+pub use daemon::{DEFAULT_RHYTHM, Daemon, Turn};

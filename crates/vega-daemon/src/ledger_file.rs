@@ -1,0 +1,408 @@
+//! The ledger of a Project as one file in the daemon's state tree.
+//!
+//! ```text
+//! <state>/projects/<project>/ledger.json     mode 0600
+//! ```
+//!
+//! A save writes the whole state beside the file and moves it into place:
+//! one step, so the cursor and the intents that follow from it are on the
+//! disk together or not at all, and a daemon that was killed in the middle
+//! of a save finds the state before it. A file that cannot be read is not
+//! an empty ledger: with a cursor of 0 every change would be read again.
+//!
+//! The form of the file is this module's own, apart from the types of the
+//! core: a field the core adds must be given a place here before the
+//! workspace builds, and a ledger written before that still loads.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+use vega_core::{
+    BeadId, ChangeKind, ChangeSeq, CommitId, Fact, FactIntent, Intent, Ledger, LedgerError,
+    LedgerState, Pointer, Reaction, ReactionIntent, Receipt, Refused, RuleId, SeatAddress,
+    SessionId, Stall, Stalled, SummonId, Timestamp,
+};
+
+use crate::private;
+
+/// The form this code writes. A file with another number is not read.
+const FORMAT: u32 = 1;
+
+/// See the head of this file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileLedger {
+    path: PathBuf,
+    /// Whether a write waits until the disk holds it.
+    to_disk: bool,
+}
+
+impl FileLedger {
+    /// The ledger in this file. Nothing is opened or made before the
+    /// first save.
+    pub fn new(path: impl Into<PathBuf>) -> Self {
+        Self {
+            path: path.into(),
+            to_disk: true,
+        }
+    }
+
+    /// The same ledger, whose writes do not wait for the disk. What it holds
+    /// outlives the daemon, killed at any point, and not the machine: for
+    /// the tests, which kill the one and never the other.
+    #[must_use]
+    pub fn not_waiting_for_the_disk(mut self) -> Self {
+        self.to_disk = false;
+        self
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// Where a save writes before it moves the new state into place.
+    pub fn beside(path: &Path) -> PathBuf {
+        private::beside(path)
+    }
+
+    fn unavailable(&self, what: &str, why: impl std::fmt::Display) -> LedgerError {
+        LedgerError::Unavailable {
+            reason: format!("{} cannot be {what}: {why}", self.path.display()),
+        }
+    }
+}
+
+impl Ledger for FileLedger {
+    fn load(&self) -> Result<LedgerState, LedgerError> {
+        let text = match fs::read_to_string(&self.path) {
+            Ok(text) => text,
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(LedgerState::default()),
+            Err(error) => return Err(self.unavailable("read", error)),
+        };
+        let file: File = serde_json::from_str(&text)
+            .map_err(|error| self.unavailable("read as a ledger", error))?;
+        if file.format != FORMAT {
+            let why = format!("its form is {}, this daemon reads {FORMAT}", file.format);
+            return Err(self.unavailable("read as a ledger", why));
+        }
+        file.into_state()
+            .map_err(|why| self.unavailable("read as a ledger", why))
+    }
+
+    fn save(&mut self, state: &LedgerState) -> Result<(), LedgerError> {
+        let text = serde_json::to_vec(&File::of(state))
+            .map_err(|error| self.unavailable("written", error))?;
+        private::replace(&self.path, &text, self.to_disk)
+            .map_err(|error| self.unavailable("written", error))
+    }
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct File {
+    format: u32,
+    cursor: ChangeSeq,
+    #[serde(default)]
+    intents: BTreeMap<SummonId, IntentForm>,
+    #[serde(default)]
+    attempts: BTreeMap<BeadId, BTreeMap<RuleId, u32>>,
+    #[serde(default)]
+    reactions: Vec<ReactionForm>,
+    #[serde(default)]
+    facts: Vec<FactForm>,
+    #[serde(default)]
+    expired: BTreeMap<BeadId, Timestamp>,
+    #[serde(default)]
+    handled: BTreeMap<SeatAddress, BTreeSet<ChangeSeq>>,
+    #[serde(default)]
+    mail_woken: BTreeMap<SeatAddress, ChangeSeq>,
+    #[serde(default)]
+    hops: BTreeMap<BeadId, u32>,
+    #[serde(default)]
+    closing: Vec<BeadId>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct IntentForm {
+    bead: BeadId,
+    reason: String,
+    intended_at: Timestamp,
+    #[serde(default)]
+    starts: u32,
+    #[serde(default)]
+    fired_at: Option<Timestamp>,
+    #[serde(default)]
+    receipt: Option<ReceiptForm>,
+    #[serde(default)]
+    refused: Option<RefusedForm>,
+    #[serde(default)]
+    stalled: Option<StalledForm>,
+    #[serde(default)]
+    held: bool,
+    #[serde(default)]
+    pointer: Option<PointerForm>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct ReceiptForm {
+    session: SessionId,
+    at: Timestamp,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum RefusedForm {
+    OwnedByOther { owner: SeatAddress },
+    Closed,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct StalledForm {
+    why: StallForm,
+    since: Timestamp,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum StallForm {
+    ReceiptOverdue,
+    StartsSpent,
+    NotDelivered,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct PointerForm {
+    since: Timestamp,
+    typed: u32,
+    #[serde(default)]
+    last: Option<Timestamp>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct ReactionForm {
+    change: ChangeSeq,
+    reaction: Reaction,
+    reason: String,
+    intended_at: Timestamp,
+    #[serde(default)]
+    deadline: Option<Timestamp>,
+    #[serde(default)]
+    base: Option<CommitId>,
+}
+
+/// A fact is written as the change it becomes: the core has one JSON form
+/// for both.
+#[derive(Debug, Serialize, Deserialize)]
+struct FactForm {
+    bead: BeadId,
+    fact: ChangeKind,
+    at: Timestamp,
+    after: ChangeSeq,
+}
+
+/// The fact a kind of change stands for, when it is one the daemon
+/// records from evidence.
+fn fact_of(kind: ChangeKind) -> Result<Fact, String> {
+    Ok(match kind {
+        ChangeKind::SessionEnded { seat, end } => Fact::SessionEnded { seat, end },
+        ChangeKind::GateVerdict {
+            head,
+            base,
+            verdict,
+            evidence,
+        } => Fact::GateVerdict {
+            head,
+            base,
+            verdict,
+            evidence,
+        },
+        ChangeKind::LandingResult { result } => Fact::LandingResult { result },
+        ChangeKind::LeaseExpired => Fact::LeaseExpired,
+        ChangeKind::TimerFired => Fact::TimerFired,
+        ChangeKind::BecameReady => Fact::BecameReady,
+        other => return Err(format!("{} is no fact", other.name())),
+    })
+}
+
+impl File {
+    fn of(state: &LedgerState) -> Self {
+        // Every field is named: one the core adds does not build here
+        // until it has a place in the file.
+        let LedgerState {
+            cursor,
+            intents,
+            attempts,
+            reactions,
+            facts,
+            expired,
+            handled,
+            mail_woken,
+            hops,
+            closing,
+        } = state.clone();
+        Self {
+            format: FORMAT,
+            cursor,
+            intents: intents
+                .into_iter()
+                .map(|(id, intent)| (id, IntentForm::of(intent)))
+                .collect(),
+            attempts,
+            reactions: reactions.into_iter().map(ReactionForm::of).collect(),
+            facts: facts
+                .into_iter()
+                .map(|fact| FactForm {
+                    bead: fact.bead,
+                    fact: fact.fact.into(),
+                    at: fact.at,
+                    after: fact.after,
+                })
+                .collect(),
+            expired,
+            handled,
+            mail_woken,
+            hops,
+            closing,
+        }
+    }
+
+    fn into_state(self) -> Result<LedgerState, String> {
+        let mut facts = Vec::new();
+        for fact in self.facts {
+            facts.push(FactIntent {
+                bead: fact.bead,
+                fact: fact_of(fact.fact)?,
+                at: fact.at,
+                after: fact.after,
+            });
+        }
+        Ok(LedgerState {
+            cursor: self.cursor,
+            intents: self
+                .intents
+                .into_iter()
+                .map(|(id, intent)| (id, intent.into_intent()))
+                .collect(),
+            attempts: self.attempts,
+            reactions: self
+                .reactions
+                .into_iter()
+                .map(ReactionForm::into_reaction)
+                .collect(),
+            facts,
+            expired: self.expired,
+            handled: self.handled,
+            mail_woken: self.mail_woken,
+            hops: self.hops,
+            closing: self.closing,
+        })
+    }
+}
+
+impl IntentForm {
+    fn of(intent: Intent) -> Self {
+        let Intent {
+            bead,
+            reason,
+            intended_at,
+            starts,
+            fired_at,
+            receipt,
+            refused,
+            stalled,
+            held,
+            pointer,
+        } = intent;
+        Self {
+            bead,
+            reason,
+            intended_at,
+            starts,
+            fired_at,
+            receipt: receipt.map(|Receipt { session, at }| ReceiptForm { session, at }),
+            refused: refused.map(|refused| match refused {
+                Refused::OwnedByOther { owner } => RefusedForm::OwnedByOther { owner },
+                Refused::Closed => RefusedForm::Closed,
+            }),
+            stalled: stalled.map(|Stalled { why, since }| StalledForm {
+                why: match why {
+                    Stall::ReceiptOverdue => StallForm::ReceiptOverdue,
+                    Stall::StartsSpent => StallForm::StartsSpent,
+                    Stall::NotDelivered => StallForm::NotDelivered,
+                },
+                since,
+            }),
+            held,
+            pointer: pointer.map(|Pointer { since, typed, last }| PointerForm {
+                since,
+                typed,
+                last,
+            }),
+        }
+    }
+
+    fn into_intent(self) -> Intent {
+        Intent {
+            bead: self.bead,
+            reason: self.reason,
+            intended_at: self.intended_at,
+            starts: self.starts,
+            fired_at: self.fired_at,
+            receipt: self.receipt.map(|receipt| Receipt {
+                session: receipt.session,
+                at: receipt.at,
+            }),
+            refused: self.refused.map(|refused| match refused {
+                RefusedForm::OwnedByOther { owner } => Refused::OwnedByOther { owner },
+                RefusedForm::Closed => Refused::Closed,
+            }),
+            stalled: self.stalled.map(|stalled| Stalled {
+                why: match stalled.why {
+                    StallForm::ReceiptOverdue => Stall::ReceiptOverdue,
+                    StallForm::StartsSpent => Stall::StartsSpent,
+                    StallForm::NotDelivered => Stall::NotDelivered,
+                },
+                since: stalled.since,
+            }),
+            held: self.held,
+            pointer: self.pointer.map(|pointer| Pointer {
+                since: pointer.since,
+                typed: pointer.typed,
+                last: pointer.last,
+            }),
+        }
+    }
+}
+
+impl ReactionForm {
+    fn of(reaction: ReactionIntent) -> Self {
+        let ReactionIntent {
+            change,
+            reaction,
+            reason,
+            intended_at,
+            deadline,
+            base,
+        } = reaction;
+        Self {
+            change,
+            reaction,
+            reason,
+            intended_at,
+            deadline,
+            base,
+        }
+    }
+
+    fn into_reaction(self) -> ReactionIntent {
+        ReactionIntent {
+            change: self.change,
+            reaction: self.reaction,
+            reason: self.reason,
+            intended_at: self.intended_at,
+            deadline: self.deadline,
+            base: self.base,
+        }
+    }
+}

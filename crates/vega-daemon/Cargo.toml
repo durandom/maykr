@@ -8,6 +8,8 @@ publish.workspace = true
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
+# The form of the ledger and of the token store on the disk.
+serde_json = "1"
 thiserror = "2"
 # Reads the limits and the role files of a Project, as the core reads its rules.
 toml = { version = "1", default-features = false, features = ["std", "serde", "parse"] }
