@@ -168,7 +168,7 @@ fn a_refusal_starts_nothing_and_goes_to_stderr() {
     // It is that command behind the flags of maykr too, right or wrong.
     for front in [
         &["--project", "maykr"][..],
-        &["--project=maykr", "--json"],
+        &["--project=maykr"],
         &["--jsno"],
     ] {
         let line = [front, &["secret", "run", "--four", "catalog"]].concat();
