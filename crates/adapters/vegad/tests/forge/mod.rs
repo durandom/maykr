@@ -296,6 +296,20 @@ impl Forge {
         ]
     }
 
+    /// Lines of a shell script that send every program after them to the
+    /// stand-in, whichever `git` it finds: a program that is not told of
+    /// the stand-in must fail here and never reach the real forge.
+    pub fn every_way_out(&self) -> String {
+        let names = ["https_proxy", "HTTPS_PROXY", "http_proxy", "ALL_PROXY"];
+        let mut lines = String::from("unset no_proxy NO_PROXY\n");
+        for name in names {
+            lines.push_str(&format!("export {name}='{}'\n", self.api()));
+        }
+        let trusted = self.shared.dir.join("ca.pem");
+        lines.push_str(&format!("export GIT_SSL_CAINFO='{}'\n", trusted.display()));
+        lines
+    }
+
     /// The file of git's own credential store with the landing identity.
     pub fn landing_file(&self) -> PathBuf {
         self.shared.dir.join("landing")

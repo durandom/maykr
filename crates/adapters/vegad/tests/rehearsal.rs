@@ -1,6 +1,7 @@
 //! The dress rehearsal: a real `vegad` process and the real `vega`, the
-//! real work store tool, a private mux server, real git against a local
-//! bare repository, the local gate, and a stand-in program in place of
+//! real work store tool, a private mux server, real git over https against
+//! a stand-in for the hosted forge that asks for a token (`forge`), the
+//! real mint, the local gate, and a stand-in program in place of
 //! the model that plays its role with the real `vega` and `git` commands.
 //! Everything lives in a throwaway directory.
 //!
@@ -10,6 +11,7 @@
 //! makes the worktrees with that tool; without it they are plain git's.
 //! `VEGA2_REHEARSAL_KEEP=1` keeps the directory for a look afterwards.
 
+mod forge;
 mod stage;
 
 use std::time::Duration;
@@ -35,6 +37,8 @@ fn scenario_1_from_an_idea_to_a_closed_mission_with_the_daemon_killed_on_the_way
         return;
     }
     let mut stage = Stage::new("one", Play::One);
+    // The first token a session gets is dead when it comes.
+    stage.forge.next_token_is_dead();
     stage.start_daemon();
     let slayer = stage.login();
     slayer.ok(&["project", "add", "widget"]);
@@ -168,10 +172,16 @@ fn scenario_1_from_an_idea_to_a_closed_mission_with_the_daemon_killed_on_the_way
         "a pointer was typed to a session"
     );
     stage.every_report_was_answered(1);
+    stage.the_forge_was_pushed_to_with_tokens(&tasks);
+    stage.every_worktree_was_set_up_once();
+    stage.the_worktrees_of_the_tasks_go(&tasks);
+    stage.hooks_are_refused_and_given_up_on(&slayer);
     stage.no_secret_in_any_output();
 
     stage.report("Scenario 1 (three tasks, one waits for another; vegad killed once with kill -9)");
     stage.stop_daemon();
+    stage.close_the_forge();
+    stage.no_secret_of_the_forge_is_anywhere();
 }
 
 /// Scenario 10, as far as one host allows: the coordinating role in one
@@ -188,6 +198,8 @@ fn scenario_10_two_arenas_on_one_host() {
         return;
     }
     let mut stage = Stage::new("ten", Play::Ten);
+    // The first token a session gets is dead when it comes.
+    stage.forge.next_token_is_dead();
     stage.start_daemon();
     let slayer = stage.login();
     slayer.ok(&["project", "add", "widget"]);
@@ -255,10 +267,16 @@ fn scenario_10_two_arenas_on_one_host() {
     );
     stage.second_arena_is_apart();
     stage.every_report_was_answered(0);
+    let tasks = [task];
+    stage.the_forge_was_pushed_to_with_tokens(&tasks);
+    stage.every_worktree_was_set_up_once();
+    stage.the_worktrees_of_the_tasks_go(&tasks);
     stage.no_secret_in_any_output();
 
     stage.report(
         "Scenario 10 (two Arenas on one host: two mux servers, two clones, TCP to the daemon)",
     );
     stage.stop_daemon();
+    stage.close_the_forge();
+    stage.no_secret_of_the_forge_is_anywhere();
 }
