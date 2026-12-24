@@ -233,7 +233,7 @@ fn a_command_is_ended_on_the_other_host_when_its_time_is_up_and_the_connection_o
     // The far side sees no end of the connection: the stand-in for the
     // server's process lives on, as after a cable was pulled.
     let far = r#"set -m
-( env -i HOME="$dir/home" /bin/sh -c "$command" <&0 & echo $! > "$dir/group"; wait $! ) <&0 &
+( set -m; env -i HOME="$dir/home" /bin/sh -c "$command" <&0 & ps -o pgid= -p $! > "$dir/group"; wait $! ) <&0 &
 wait $!"#;
     let mut bench = Bench::doing(far);
     bench.exec = bench.exec.clone().with_patience(Duration::from_secs(1));

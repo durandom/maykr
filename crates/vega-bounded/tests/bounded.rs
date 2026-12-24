@@ -91,7 +91,7 @@ fn a_group_is_ended_until_it_is_empty() {
 fn output_that_is_held_open_by_what_was_left_behind_holds_up_nobody() {
     let scratch = Scratch::new();
     // The program ends at once; its child holds the output.
-    let script = "echo $$ > group; sleep 600 & echo done";
+    let script = "echo $$ > group; sleep 600 & echo $! > child; echo done";
     let ran = run(
         &mut scratch.sh(script),
         None,
@@ -99,6 +99,19 @@ fn output_that_is_held_open_by_what_was_left_behind_holds_up_nobody() {
     );
     assert!(matches!(ran, Err(Failure::GaveUp(_))), "{ran:?}");
     assert!(!signal(number_in(&scratch.0.join("group")), "0"));
+    // Asked for by its own number too: without a group of its own there is
+    // no group to be empty. The system may take a moment to forget it.
+    let child = number_in(&scratch.0.join("child")).to_string();
+    let lives = || {
+        let mut asked = Command::new("/bin/kill");
+        let asked = asked.args(["-0", &child]).stderr(Stdio::null()).status();
+        asked.unwrap().success()
+    };
+    let asked = Instant::now();
+    while lives() {
+        assert!(asked.elapsed() < Duration::from_secs(60), "{child} lives");
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }
 
 #[test]
