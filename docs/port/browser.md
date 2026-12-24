@@ -57,8 +57,8 @@ agent-browser 0.43.0 with its own Chrome on a Mac, in throwaway homes:
 - The path of a socket has room for 103 bytes. Below a home too deep for it the tool exits
   with 1 and says how long the path would be. It cuts nothing, starts nothing and does not fall
   back to the browsers everybody shares.
-- It writes a namespace its own way: small letters, and one dash for a run of other signs. Two
-  summons spelled out could become one name. It leaves hex digits as they are.
+- It writes a namespace its own way: small letters, and one dash or underscore for a run of other
+  signs. Two summons spelled out became one name. It leaves hex digits as they are.
 - One browser with an empty page takes 13 processes and about 330 MB.
 - The variable wins over the `idleTimeout` in a Project's `agent-browser.json`. The flag
   `--idle-timeout` wins over both.

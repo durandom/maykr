@@ -23,8 +23,8 @@ fn a_summon_has_one_name_in_every_build() {
     assert_eq!(name("42:r3:sentinel@maykr/maykr-12"), "b17b73fe9800ed57");
 }
 
-/// The tool makes the letters of a name small and one dash of whatever is
-/// neither a letter nor a digit. It must find nothing to change.
+/// The tool makes the letters of a name small, and one dash or underscore of
+/// a run of other signs. It must find nothing to change.
 #[test]
 fn summons_the_tool_would_read_as_one_have_names_it_tells_apart() {
     let alike = [
