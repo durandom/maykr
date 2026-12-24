@@ -153,7 +153,8 @@ fn check_one(
             check_daemon(arena, &*exec, there, &name, report);
         }
     }
-    if report.problems() == before {
+    // An Arena that names no mux is named already.
+    if report.problems() == before && arena.mux.is_some() {
         let reached = if runs {
             "the forge and the daemon"
         } else {

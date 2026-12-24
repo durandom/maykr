@@ -198,7 +198,8 @@ What the Slayer has to know:
 What a person must provide on a second host:
 
 1. An account without sudo and without keys. ssh to it from the daemon's user, with a host key
-   that is known, and from a daemon that no terminal started.
+   that is known. It must work for a daemon that no terminal started: without the key agent of a
+   login.
 2. The mux's tool, and its server as a service of that account that outlives a logout (on Linux:
    lingering). Its path goes into `[arena.<name>] mux` of `tools.toml`.
 3. git, a login of the harness, and an archive of maykr for that platform.

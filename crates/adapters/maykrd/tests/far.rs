@@ -892,6 +892,18 @@ fn the_check_says_when_no_mux_server_answers_there() {
     }
 }
 
+/// Its mux was not asked, so nobody may read that it answered.
+#[test]
+fn an_arena_that_names_no_mux_is_not_said_to_be_ok() {
+    let site = checked();
+    site.edit("arenas.toml", "mux = \"own\"\nreach", "reach");
+    let report = check(&site.home);
+    let lines = report.about("arena triton");
+    assert_eq!(lines[0].message, "it names no mux", "{report}");
+    let ok = lines.iter().find(|line| line.status == Status::Ok);
+    assert_eq!(ok, None, "{report}");
+}
+
 /// The address a session there is given is tried from there, before one is
 /// started: a wrong one costs three starts. Only a daemon that runs can
 /// answer.
