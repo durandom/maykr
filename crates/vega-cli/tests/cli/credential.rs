@@ -191,13 +191,14 @@ fn the_helper_stores_nothing_and_erases_nothing() {
     let out = credential::run(&["get".to_owned()], ASKED, &gone, &mut Never);
     assert_eq!((out.code, out.stdout.as_str()), (1, "quit=true\n"));
 
-    for operation in ["store", "erase"] {
-        let out = credential::run(&[operation.to_owned()], &told, &env, &mut Never);
-        assert_eq!(
-            (out.code, out.stdout.as_str(), out.stderr.as_str()),
-            (0, "", "")
-        );
-    }
+    let out = credential::run(&["store".to_owned()], &told, &env, &mut Never);
+    assert_eq!(
+        (out.code, out.stdout.as_str(), out.stderr.as_str()),
+        (0, "", "")
+    );
+    // git says "erase" when the forge did not take the token.
+    let out = credential::run(&["erase".to_owned()], &told, &env, &mut Never);
+    assert_eq!((out.code, out.stdout.as_str()), (0, ""));
     // An operation git does not have is a wrong command line.
     for operation in [vec![], vec!["fetch"], vec!["get", "more"]] {
         let operation: Vec<String> = operation.into_iter().map(str::to_owned).collect();
@@ -210,6 +211,46 @@ fn the_helper_stores_nothing_and_erases_nothing() {
         );
     }
     let _ = m;
+}
+
+/// git asks a helper to erase what the remote did not take, and says to
+/// the session only that authentication failed.
+#[test]
+fn a_token_the_forge_did_not_take_tells_the_session_what_to_do_and_not_the_token() {
+    let (m, session) = at_work();
+    let told = format!("{ASKED}username=x\npassword=a-secret\npassword_expiry_utc=1\n");
+
+    let out = helper(&m, Some(&session), &["erase"], &told);
+
+    assert_eq!((out.code, out.stdout.as_str()), (0, ""));
+    let said = out.stderr;
+    assert!(said.starts_with("vega git-credential: "), "{said}");
+    for part in [
+        "forge.example/slayer/vega",
+        "did not take",
+        "run the same git command again",
+        "vega report waiting --slayer",
+    ] {
+        assert!(said.contains(part), "{part:?} is not in: {said}");
+    }
+    assert!(!said.contains("a-secret"), "{said}");
+    assert_eq!(m.w.mint.minted(), []);
+    // What names no repository is not guessed at.
+    let out = helper(&m, Some(&session), &["erase"], "password=a-secret\n");
+    assert_eq!((out.code, out.stdout.as_str()), (0, ""));
+    assert!(!out.stderr.contains("a-secret"), "{}", out.stderr);
+}
+
+#[test]
+fn a_session_that_gets_no_token_is_told_what_to_do() {
+    let (m, session) = at_work();
+    let other = "protocol=https\nhost=forge.example\npath=slayer/other.git\n";
+    let out = helper(&m, Some(&session), &["get"], other);
+    refused(&out, "push the branch of your worktree to `origin`");
+
+    m.w.mint.make_unavailable();
+    let out = helper(&m, Some(&session), &["get"], ASKED);
+    refused(&out, "vega report waiting --slayer");
 }
 
 #[test]
