@@ -323,11 +323,20 @@ struct BackupInner {
     verified: Vec<String>,
     cannot_copy: bool,
     cannot_restore: bool,
+    /// How many pieces a copy is made in before the last one.
+    pieces: u32,
+    /// How many of them were done of the one in hand.
+    done: u32,
 }
 
 impl FakeBackup {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// A copy is made in one piece and so many before it.
+    pub fn in_pieces(&self, before: u32) {
+        self.inner.borrow_mut().pieces = before;
     }
 
     /// The same backup, writing its steps to a shared log.
@@ -358,6 +367,18 @@ impl FakeBackup {
 }
 
 impl Backup for FakeBackup {
+    fn take_piece(&mut self) -> Result<Option<String>, BackupError> {
+        {
+            let mut inner = self.inner.borrow_mut();
+            if inner.done < inner.pieces {
+                inner.done += 1;
+                return Ok(None);
+            }
+            inner.done = 0;
+        }
+        self.take().map(Some)
+    }
+
     fn take(&mut self) -> Result<String, BackupError> {
         let mut inner = self.inner.borrow_mut();
         if inner.cannot_copy {

@@ -21,6 +21,7 @@ mod lease;
 mod lifecycle;
 mod limits;
 mod mail;
+mod pace;
 mod pump;
 mod scenario;
 mod tick;

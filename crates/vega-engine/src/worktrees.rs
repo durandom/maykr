@@ -22,6 +22,7 @@ use vega_core::{
 };
 
 use crate::engine::later;
+use crate::pace::Stage;
 use crate::{Engine, EngineError};
 
 const HOUR: Duration = Duration::from_secs(60 * 60);
@@ -85,7 +86,11 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
         now: Timestamp,
     ) -> Result<(), LedgerError> {
         let before = state.worktrees.clone();
-        for (seat, kept) in &before {
+        let seats: Vec<_> = before.iter().collect();
+        for (seat, kept) in self.left(Stage::Trees, seats, |(seat, _)| seat.to_string()) {
+            if self.enough(Stage::Trees, || seat.to_string()) {
+                break;
+            }
             let Some(bead) = &seat.bead else { continue };
             let Some(at_use) = self.at_use(state, seat) else {
                 continue;

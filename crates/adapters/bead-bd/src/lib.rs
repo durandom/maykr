@@ -172,6 +172,19 @@ impl BdStore {
         project: &ProjectKey,
         from: &Path,
     ) -> Result<Self, StoreError> {
+        Self::make_room(tool, dir, project, from)?;
+        Self::fill(tool, dir, project, from)?;
+        Self::open(tool, dir).inspect_err(|_| forget(dir))
+    }
+
+    /// The first step of `restore`, and the one that takes longest: the
+    /// store in `dir` that the backup in `from` will be restored into.
+    pub(crate) fn make_room(
+        tool: &Tool,
+        dir: &Path,
+        project: &ProjectKey,
+        from: &Path,
+    ) -> Result<(), StoreError> {
         absolute("the store directory", dir)?;
         absolute("the backup directory", from)?;
         if dir.exists() {
@@ -185,23 +198,23 @@ impl BdStore {
             });
         }
         tool.check_version()?;
-        let restored = || {
-            init(tool, dir, project)?;
-            let args = ["backup", "restore", "--force", text(from)?];
-            tool.run(Some(dir), HOUSEKEEPING, &args, None)?;
+        init(tool, dir, project).inspect_err(|_| forget(dir))
+    }
+
+    /// The second step: the backup goes into the store made for it, which
+    /// can be opened then.
+    pub(crate) fn fill(
+        tool: &Tool,
+        dir: &Path,
+        project: &ProjectKey,
+        from: &Path,
+    ) -> Result<(), StoreError> {
+        let args = ["backup", "restore", "--force", text(from)?];
+        tool.run(Some(dir), HOUSEKEEPING, &args, None)
             // The settings lie in a file beside the engine. A backup does
             // not hold them.
-            settle(tool, dir, project)?;
-            Self::open(tool, dir)
-        };
-        // Nothing was here before, so what a failed restore made is taken
-        // away again: an empty store must not pass for the restored one.
-        restored().inspect_err(|_| {
-            let _ = std::fs::remove_dir_all(dir);
-            for beside in [".gate.lock", ".gate.lock.info"] {
-                let _ = std::fs::remove_file(beside_of(dir, beside));
-            }
-        })
+            .and_then(|_| settle(tool, dir, project))
+            .inspect_err(|_| forget(dir))
     }
 
     /// The number of the last record of the journal.
@@ -338,6 +351,15 @@ fn beside_of(dir: &Path, ending: &str) -> PathBuf {
 
 fn is_store(dir: &Path) -> bool {
     dir.join("metadata.json").is_file()
+}
+
+/// Takes away what a restore that failed made: nothing was there before,
+/// and an empty store must not pass for the restored one.
+fn forget(dir: &Path) {
+    let _ = std::fs::remove_dir_all(dir);
+    for beside in [".gate.lock", ".gate.lock.info"] {
+        let _ = std::fs::remove_file(beside_of(dir, beside));
+    }
 }
 
 fn text(path: &Path) -> Result<&str, StoreError> {

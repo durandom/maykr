@@ -53,14 +53,15 @@ pub enum Limit {
 }
 
 thread_local! {
-    static ENDS: Cell<Option<Instant>> = const { Cell::new(None) };
+    /// When the job of this thread began, and when it ends.
+    static JOB: Cell<Option<(Instant, Instant)>> = const { Cell::new(None) };
 }
 
 /// The time the programs of a job may take together. It ends when this is
 /// dropped.
 #[derive(Debug)]
 pub struct Job {
-    before: Option<Instant>,
+    before: Option<(Instant, Instant)>,
 }
 
 impl Job {
@@ -68,22 +69,32 @@ impl Job {
     /// the outer one.
     #[must_use]
     pub fn begin(limit: Duration) -> Self {
-        let before = ENDS.get();
-        let ends = Instant::now() + limit;
-        ENDS.set(Some(before.map_or(ends, |outer| outer.min(ends))));
+        let before = JOB.get();
+        let now = Instant::now();
+        let ends = now + limit;
+        JOB.set(Some(
+            before.map_or((now, ends), |(began, outer)| (began, outer.min(ends))),
+        ));
         Self { before }
     }
 
     /// What is left of the job of this thread; `None` when there is none.
     pub fn left() -> Option<Duration> {
-        let ends = ENDS.get()?;
+        let (_, ends) = JOB.get()?;
         Some(ends.saturating_duration_since(Instant::now()))
+    }
+
+    /// How long the job of this thread has taken until now; nothing when
+    /// there is none.
+    pub fn elapsed() -> Duration {
+        JOB.get()
+            .map_or(Duration::ZERO, |(began, _)| began.elapsed())
     }
 }
 
 impl Drop for Job {
     fn drop(&mut self) {
-        ENDS.set(self.before);
+        JOB.set(self.before);
     }
 }
 

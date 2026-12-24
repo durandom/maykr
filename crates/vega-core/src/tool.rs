@@ -214,6 +214,15 @@ pub trait Backup {
     /// Copies the work as it is now and gives the name of the copy.
     fn take(&mut self) -> Result<String, BackupError>;
 
+    /// The same in pieces, for a daemon others wait for: does one piece of
+    /// it and gives the name of the copy with the last one, `None` while
+    /// there is more to do. After an error the next call begins anew. The
+    /// caller sees to it that the work is not written to from the first
+    /// piece on. Where nothing says otherwise there is one piece.
+    fn take_piece(&mut self) -> Result<Option<String>, BackupError> {
+        self.take().map(Some)
+    }
+
     /// Restores the copy into a throwaway place and compares it with the
     /// work. Only a copy that restores to the same work is a backup.
     fn verify(&self, backup: &str) -> Result<(), BackupError>;

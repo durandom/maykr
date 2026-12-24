@@ -17,7 +17,7 @@
 //!
 //!     [worktrees]                            without it: plain git worktrees
 //!     program = "/opt/vega2/bin/worktree-tool"
-//!     hook_patience = 90                     seconds a Project's hook may take
+//!     hook_patience = 45                     seconds a Project's hook may take, 45 at most
 //!
 //!     [arena.triton]                         the programs on an Arena that is
 //!     git  = "/usr/bin/git"                  another host, by their paths there
@@ -43,6 +43,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde::Deserialize;
+use vega_api::ONE_CALL;
 use vega_core::ArenaName;
 
 use crate::{FilesError, Home, profiles};
@@ -170,6 +171,13 @@ fn worktree_program(file: Option<WorktreeFile>) -> Result<Option<WorktreeProgram
     absolute("the program of [worktrees]", &worktrees.program)?;
     if worktrees.hook_patience == Some(0) {
         return Err("hook_patience is zero: no hook could ever run".to_owned());
+    }
+    let most = ONE_CALL.as_secs();
+    if let Some(asked) = worktrees.hook_patience.filter(|asked| *asked > most) {
+        return Err(format!(
+            "hook_patience is {asked}, and every request would wait that long for a hook that \
+             hangs: {most} seconds at most"
+        ));
     }
     Ok(Some(WorktreeProgram {
         program: worktrees.program,

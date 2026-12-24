@@ -66,14 +66,35 @@ pub fn run(home: &Home, stop: &AtomicBool, log: &mut dyn Write) -> Result<(), St
     // says so once, not at every beat.
     let mut said: BTreeMap<ProjectKey, String> = BTreeMap::new();
     serve::run(&mut daemon, &queue, clock, stop, |event| match event {
-        Event::Answered { verb, waited, took } if log_calls => say(&format!(
-            "call verb={} waited_ms={} took_ms={}",
-            verb.unwrap_or("none"),
-            waited.as_millis(),
-            took.as_millis()
-        )),
+        Event::Answered {
+            verb,
+            waited,
+            took,
+            behind,
+        } if log_calls => {
+            let behind = behind.as_ref().map_or_else(String::new, |behind| {
+                format!(
+                    " behind={:?} for_ms={}",
+                    behind.job,
+                    behind.took.as_millis()
+                )
+            });
+            say(&format!(
+                "call verb={} waited_ms={} took_ms={}{behind}",
+                verb.unwrap_or("none"),
+                waited.as_millis(),
+                took.as_millis()
+            ));
+        }
         Event::Answered { .. } => {}
-        Event::Kept { line, took } => say(&format!("backup {line} took_ms={}", took.as_millis())),
+        Event::Kept { line, took } => {
+            let what = if line.starts_with("upgrade ") {
+                ""
+            } else {
+                "backup "
+            };
+            say(&format!("{what}{line} took_ms={}", took.as_millis()));
+        }
         Event::Turned { turn, took } => {
             let line = turn.line();
             let changed = match &line {

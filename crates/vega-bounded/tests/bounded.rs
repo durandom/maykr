@@ -125,13 +125,15 @@ fn an_answer_is_the_code_and_the_output_and_the_input_arrives() {
 #[test]
 fn a_program_gets_no_more_than_what_is_left_of_its_job() {
     let scratch = Scratch::new();
-    assert_eq!(Job::left(), None);
+    assert_eq!((Job::left(), Job::elapsed()), (None, Duration::ZERO));
     let begun = Instant::now();
     {
         let _job = Job::begin(Duration::from_millis(100));
         // One inside the other ends with the outer one.
         let _inner = Job::begin(Duration::from_secs(600));
         assert!(Job::left().unwrap() <= Duration::from_millis(100));
+        std::thread::sleep(Duration::from_millis(20));
+        assert!(Job::elapsed() >= Duration::from_millis(20));
         let long = Limit::InJob(Duration::from_secs(600));
         let ran = run(&mut scratch.sh("sleep 600"), None, long);
         assert!(matches!(ran, Err(Failure::GaveUp(_))), "{ran:?}");

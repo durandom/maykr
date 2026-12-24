@@ -18,7 +18,7 @@ pub mod wire;
 
 pub use answer::{Answer, Hint, MAX_HINTS};
 pub use api::{Api, BRIEFING, Beat, Beaten, Settings};
-pub use bounds::{CLIENT_WAIT, STORE_CALL};
+pub use bounds::{ASK, AWAY, BEAT, CHANGES, CLIENT_WAIT, ENDED_THERE, JOB, ONE_CALL, STORE_CALL};
 pub use identity::{
     Credentials, DEAD_KEPT, Grant, Login, Lookup, Minted, ProofError, SessionGrant, SlayerProof,
     TokenError, Tokens, USED_STEP,

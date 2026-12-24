@@ -1172,6 +1172,7 @@ dependencies = [
  "serde_json",
  "vega-api",
  "vega-bead-bd",
+ "vega-bounded",
  "vega-core",
  "vega-daemon",
  "vega-engine",

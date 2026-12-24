@@ -845,6 +845,83 @@ fn a_session_gets_its_hints_with_the_answers_of_the_daemon() {
     assert!(matches!(answer.response, Response::Done(_)));
 }
 
+/// The daemon of a stage, whose beats find their time over at every look:
+/// each does the least a beat does.
+fn hurried(stage: &Stage) -> TestDaemon {
+    let api = Api::new(
+        stage.factory.clone(),
+        stage.tokens.clone(),
+        stage.proof.clone(),
+        Settings::default(),
+    );
+    let pace = vega_engine::Pace {
+        elapsed: Rc::new(|| Duration::from_secs(100)),
+        changes: Duration::from_secs(5),
+        beat: Duration::from_secs(10),
+    };
+    Daemon::new(api.paced(pace), RHYTHM)
+}
+
+#[test]
+fn a_mission_lands_though_no_beat_ever_has_time_for_more_than_one_thing() {
+    let stage = Stage::new();
+    let m = mission(&stage);
+    *stage.daemon.borrow_mut() = hurried(&stage);
+    stage.go(&m.project, &m.epic);
+    let mut cuts = 0;
+    // As `play`, whose every wait is a turn: here they are more and smaller.
+    for _ in 0..3000 {
+        let turn = stage.turn();
+        cuts += u32::from(turn.as_ref().is_some_and(|turn| turn.cut));
+        if turn.is_none() {
+            stage.sessions(&m);
+            stage.factory.of(&m.project).gate.finish_all();
+            stage.pass(RHYTHM);
+            if stage.quiet(&m) {
+                break;
+            }
+        }
+    }
+    assert!(
+        stage.quiet(&m),
+        "{cuts} cuts: {:#?}",
+        stage.ledger(&m.project)
+    );
+    assert!(cuts > 20, "only {cuts} beats were cut");
+    landed_once_and_closed(&stage, &m);
+    // What a beat does beside the engine is done too: the tokens of the
+    // sessions that are gone are dead.
+    let live = stage.tokens.sessions().unwrap();
+    assert!(live.is_empty(), "{live:?}");
+}
+
+#[test]
+fn a_beat_that_was_cut_goes_on_with_the_next_one_after_the_other_projects() {
+    let stage = Stage::new();
+    let vega = stage.add_project("vega");
+    let orrery = stage.add_project("orrery");
+    stage.turns();
+    *stage.daemon.borrow_mut() = hurried(&stage);
+    for title in ["One", "Two", "Three"] {
+        stage.create(&vega, BeadKind::Task, title, None);
+    }
+    let mut first = Vec::new();
+    for _ in 0..8 {
+        // A beat whose time is over took longer than the rhythm.
+        stage.pass(RHYTHM);
+        let turn = stage.turn().expect("a beat is due");
+        first.push((turn.project, turn.cut));
+    }
+    let beaten: Vec<&ProjectKey> = first.iter().map(|(at, _)| at).collect();
+    assert!(first.contains(&(vega.clone(), true)), "{first:?}");
+    // In turn, though the one has much to do and the other nothing.
+    assert!(beaten.windows(2).all(|two| two[0] != two[1]), "{first:?}");
+    let _ = orrery;
+    let last = stage.factory.of(&vega).store;
+    let last = last.changes_since(ChangeSeq(0)).unwrap();
+    assert_eq!(stage.ledger(&vega).cursor, last.last().unwrap().seq);
+}
+
 /// How many side effects the daemon has from the go to the rest.
 fn effects_of_a_mission() -> u64 {
     let stage = Stage::new();

@@ -36,6 +36,8 @@ struct Inner {
     started: Vec<(ArenaName, SummonId)>,
     /// Every stop that stopped a running session, in order.
     stopped: Vec<(ArenaName, SummonId)>,
+    /// The Arenas that go away between a look and a start.
+    starts_nothing: BTreeSet<ArenaName>,
     /// The Arenas that answer and stop nothing.
     stops_nothing: BTreeSet<ArenaName>,
     /// The Arenas whose sessions are listed and cannot be looked at.
@@ -259,6 +261,17 @@ impl FakeMux {
         }
     }
 
+    /// From now on, or no longer, the Arena is lost between the look at its
+    /// sessions and a start: nothing is started there, for certain.
+    pub fn starts_nothing(&self, arena: &ArenaName, lost: bool) {
+        let mut inner = self.inner.borrow_mut();
+        if lost {
+            inner.starts_nothing.insert(arena.clone());
+        } else {
+            inner.starts_nothing.remove(arena);
+        }
+    }
+
     /// From now on, or no longer, the Arena lists its sessions and answers
     /// no look at one of them.
     pub fn hides_screens(&self, arena: &ArenaName, hidden: bool) {
@@ -323,6 +336,12 @@ impl Mux for FakeMux {
         {
             let mut inner = self.inner.borrow_mut();
             inner.reach(arena)?;
+            if inner.starts_nothing.contains(arena) {
+                return Err(MuxError::Unreachable {
+                    arena: arena.clone(),
+                    reason: "the test took it away before the start".to_owned(),
+                });
+            }
             if inner
                 .sessions
                 .get(&key(arena, id))

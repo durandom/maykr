@@ -1,5 +1,6 @@
 //! The dispatcher: a request, who hands it in, the time, and a response.
 
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 use vega_core::rule::RuleSet;
@@ -9,7 +10,7 @@ use vega_core::steering::{
 use vega_core::{
     Actor, Bead, BeadError, BeadFilter, BeadId, BeadKind, BeadState, BeadStore, BeadUpdate,
     ChangeKind, ChangeSeq, ForgeTokenError, ForgeTokens, InboxKind, Ledger, LedgerState, Mux,
-    NewBead, ProjectKey, Repository, SessionState, Timestamp, field,
+    NewBead, ProjectKey, Repository, SessionId, SessionState, Timestamp, field,
 };
 use vega_engine::{BriefError, Config, Engine, EngineError, NoWork, Pumped, Ticked};
 
@@ -58,6 +59,32 @@ pub struct Api<P, T, V> {
     settings: Settings,
     /// The mint of forge tokens on this host, when it has one.
     forge_tokens: Option<Box<dyn ForgeTokens>>,
+    /// How long a beat goes on. Without it, until everything is done.
+    pace: Option<vega_engine::Pace>,
+    /// Where the last beat of a Project stopped because its time was over.
+    /// Lost with the process, and nothing is lost with it.
+    stopped: BTreeMap<ProjectKey, Stopped>,
+    /// The upgrade of a tool that is under way, in pieces.
+    upgrading: Option<Upgrading>,
+}
+
+/// What a beat had no time for.
+#[derive(Debug, Default)]
+struct Stopped {
+    /// The pump or the tick was not through.
+    engine: bool,
+    /// Where the tick goes on.
+    tick: Option<vega_engine::Cut>,
+    /// What is done beside the engine was not come to, or not through.
+    beside: bool,
+    /// The session the sweep goes on with.
+    sweep: Option<SessionId>,
+}
+
+impl Stopped {
+    const fn anything(&self) -> bool {
+        self.engine || self.beside
+    }
 }
 
 /// Who the daemon found behind a token.
@@ -210,6 +237,9 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
             proof,
             settings,
             forge_tokens: None,
+            pace: None,
+            stopped: BTreeMap::new(),
+            upgrading: None,
         }
     }
 
@@ -313,6 +343,7 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
             }
             _ => {}
         }
+        self.closed_to(verb)?;
         match verb {
             Verb::Logout {} => {
                 self.tokens.kill(caller.token())?;
@@ -338,19 +369,13 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
                 })
             }
             Verb::ToolUpgrade { name, arena } => {
-                let sessions = EverySession(&self.projects);
-                let done = self.tools.upgrade(name, arena.as_ref(), &sessions);
-                let done = done.map_err(no_tool)?.into_iter();
-                let upgrades: Vec<_> = done.map(ToolUpgradeView::new).collect();
-                for upgrade in &upgrades {
-                    // An upgrade takes its time, and whoever asked may have
-                    // given up waiting: what went wrong is in the Inbox too.
-                    // The answer has it in any case.
-                    if let Some(text) = went_wrong(upgrade) {
-                        let _ = self.tell(None, &text, now);
+                let begun = self.tools.begin(name, arena.as_ref());
+                self.upgrading = Some(begun.map_err(no_tool)?);
+                loop {
+                    if let Some(response) = self.upgrade_piece(now) {
+                        return response.into_result();
                     }
                 }
-                Ok(Reply::ToolUpgrades { upgrades })
             }
             Verb::ProjectList {} => Ok(Reply::Projects {
                 projects: self.projects.list()?,
@@ -551,14 +576,71 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
     /// session of it that is certainly gone dies. Gives what was done and
     /// how many tokens died. A Project that cannot be opened says why and
     /// stands in the way of no other.
+    ///
+    /// With a pace, a beat whose time is over begins nothing more and the
+    /// next one goes on where it stopped (`was_cut`). What had no time at
+    /// all goes first then.
     pub fn beat_project(&mut self, project: &ProjectKey, now: Timestamp) -> (Beaten, u32) {
+        let last = self.stopped.remove(project).unwrap_or_default();
+        let mut stopped = Stopped::default();
+        let mut killed = 0;
+        if last.beside {
+            killed += self.beside(project, now, last.sweep.as_ref(), &mut stopped);
+        }
         let done = (|| {
             let mut shop = open(&self.projects, &mut self.tokens, project)?;
+            if let Some(pace) = &self.pace {
+                shop.engine = shop.engine.paced(pace.clone(), last.tick);
+            }
             let pumped = shop.engine.pump(now)?;
+            let more = shop.engine.cut().is_some();
             let ticked = shop.engine.tick(now)?;
-            // One worktree per beat at most: a clone may be slow, and
-            // requests wait for the beat. What goes wrong with it is
-            // written down by the engine or tried again by the next beat.
+            stopped.tick = shop.engine.cut().cloned();
+            stopped.engine = more || stopped.tick.is_some();
+            Ok((pumped, ticked))
+        })();
+        if !last.beside {
+            if self.time_is_over() {
+                stopped.beside = true;
+            } else {
+                killed += self.beside(project, now, None, &mut stopped);
+            }
+        }
+        if stopped.anything() {
+            self.stopped.insert(project.clone(), stopped);
+        }
+        (done, killed)
+    }
+
+    /// The same API, whose beats end in time.
+    #[must_use]
+    pub fn paced(mut self, pace: vega_engine::Pace) -> Self {
+        self.pace = Some(pace);
+        self
+    }
+
+    /// Whether the last beat of a Project stopped before it was through.
+    pub fn was_cut(&self, project: &ProjectKey) -> bool {
+        self.stopped.contains_key(project)
+    }
+
+    fn time_is_over(&self) -> bool {
+        (self.pace.as_ref()).is_some_and(|pace| (pace.elapsed)() >= pace.beat)
+    }
+
+    /// What a beat does beside the engine: one worktree goes, and what is
+    /// over ends.
+    fn beside(
+        &mut self,
+        project: &ProjectKey,
+        now: Timestamp,
+        from: Option<&SessionId>,
+        stopped: &mut Stopped,
+    ) -> u32 {
+        // One worktree per beat at most: a clone may be slow, and requests
+        // wait for the beat. What goes wrong with it is written down by the
+        // engine or tried again by the next beat.
+        if let Ok(mut shop) = open(&self.projects, &mut self.tokens, project) {
             let due = shop.engine.worktrees_due(now).unwrap_or_default();
             let first = due.into_iter().find_map(|(arena, seat)| {
                 let trees = self.projects.worktrees(project, &arena)?;
@@ -567,9 +649,11 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
             if let Some((seat, mut trees)) = first {
                 let _ = shop.engine.clear_worktree(&seat, trees.as_mut(), now);
             }
-            Ok((pumped, ticked))
-        })();
-        (done, self.sweep(project))
+        }
+        let (killed, left) = self.sweep(project, from);
+        stopped.beside = left.is_some();
+        stopped.sweep = left;
+        killed
     }
 
     /// The Projects of the factory, in the order of their keys.
@@ -627,17 +711,30 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
     /// could end the session, or could not reach the mux then. A session
     /// nobody can ask about, and every session while the ledger cannot be
     /// read, is left as it is: unknown stops.
-    fn sweep(&mut self, project: &ProjectKey) -> u32 {
+    ///
+    /// Begins with the session `from`, when it is still there. Gives how
+    /// many tokens died and the session it had no time for any more.
+    fn sweep(
+        &mut self,
+        project: &ProjectKey,
+        from: Option<&SessionId>,
+    ) -> (u32, Option<SessionId>) {
         let (Ok(parts), Ok(live)) = (self.projects.open(project), self.tokens.sessions()) else {
-            return 0;
+            return (0, None);
         };
+        let first = live.iter().position(|grant| Some(&grant.session) == from);
+        let mut looked = false;
         let mut mux = parts.mux;
         let ledger = parts.ledger.load().ok();
         let mut killed = 0;
-        for grant in live {
+        for grant in live.into_iter().skip(first.unwrap_or(0)) {
             if grant.seat.project != *project {
                 continue;
             }
+            if looked && self.time_is_over() {
+                return (killed, Some(grant.session));
+            }
+            looked = true;
             let Some(role) = parts.config.roles.get(&grant.seat.role) else {
                 continue;
             };
@@ -657,7 +754,7 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
                 killed += 1;
             }
         }
-        killed
+        (killed, None)
     }
 }
 
@@ -1185,7 +1282,7 @@ impl From<NoWork> for ApiError {
 use std::collections::BTreeSet;
 
 use vega_core::ArenaName;
-use vega_engine::{MuxSessions, Running, Sessions};
+use vega_engine::{Closed, MuxSessions, Running, Sessions, Upgrading};
 
 use crate::response::{ToolCheckView, ToolUpgradeView, ToolView};
 
@@ -1226,6 +1323,75 @@ impl<P: Projects> Sessions for EverySession<'_, P> {
 }
 
 impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
+    /// Begins an upgrade that is then done in pieces (`upgrade_piece`),
+    /// when that is what the request asks for and whoever asks may. `None`:
+    /// it is no such request, and `answer` has the answer to it, a refusal
+    /// too.
+    pub fn begin_upgrade(&mut self, request: &Request, credentials: &Credentials) -> Option<()> {
+        let Verb::ToolUpgrade { name, arena } = &request.verb else {
+            return None;
+        };
+        let caller = self.identify(credentials).ok()?;
+        if !matches!(caller, Caller::Slayer { .. }) || self.upgrading.is_some() {
+            return None;
+        }
+        self.upgrading = Some(self.tools.begin(name, arena.as_ref()).ok()?);
+        Some(())
+    }
+
+    /// The upgrade that is under way and what it does next, for the log.
+    pub fn upgrading(&self) -> Option<String> {
+        let upgrading = self.upgrading.as_ref()?;
+        Some(format!("{}: {}", upgrading.name(), upgrading.next()))
+    }
+
+    /// Does one piece of the upgrade that is under way. Gives what came of
+    /// it with the last one.
+    pub fn upgrade_piece(&mut self, now: Timestamp) -> Option<Response> {
+        let upgrading = self.upgrading.as_mut()?;
+        let sessions = EverySession(&self.projects);
+        if !self.tools.go_on(upgrading, &sessions) {
+            return None;
+        }
+        let done = self.upgrading.take()?.into_done().into_iter();
+        let upgrades: Vec<_> = done.map(ToolUpgradeView::new).collect();
+        for upgrade in &upgrades {
+            // An upgrade takes its time, and whoever asked may have given
+            // up waiting: what went wrong is in the Inbox too. The answer
+            // has it in any case.
+            if let Some(text) = went_wrong(upgrade) {
+                let _ = self.tell(None, &text, now);
+            }
+        }
+        Some(Response::Done(Reply::ToolUpgrades { upgrades }))
+    }
+
+    /// Refuses what an upgrade that is under way stands against. Whoever
+    /// asks is told so at once, and does not wait for the end of it.
+    fn closed_to(&self, verb: &Verb) -> Result<(), ApiError> {
+        let Some(upgrading) = &self.upgrading else {
+            return Ok(());
+        };
+        let of_the_caller = matches!(
+            verb,
+            Verb::Logout {} | Verb::LogoutEverywhere {} | Verb::LoginList {}
+        );
+        let closed = match self.tools.closed(upgrading) {
+            Closed::Nothing => false,
+            Closed::Writes => verb.writes(),
+            Closed::Everything => !of_the_caller,
+        };
+        if closed || matches!(verb, Verb::ToolUpgrade { .. }) {
+            let message = format!(
+                "the tool {} is being upgraded, and the work is closed until that is done: ask \
+                 again in a minute",
+                upgrading.name()
+            );
+            return refuse(ErrorCode::Unavailable, message);
+        }
+        Ok(())
+    }
+
     /// The same API, managing these tools.
     #[must_use]
     pub fn with_tools(mut self, tools: vega_engine::Tools) -> Self {

@@ -7,8 +7,9 @@ use std::io::ErrorKind;
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use vega_api::{Api, Settings};
+use vega_api::{Api, BEAT, CHANGES, Settings};
 use vega_bead_bd::{BdProjects, BdRelease, Tool, recover_stores};
+use vega_bounded::Job;
 use vega_core::{ArenaExec, ArenaName};
 use vega_daemon::arenas::{self, ARENAS, Arenas, MuxServer};
 use vega_daemon::backups::Courier;
@@ -19,7 +20,7 @@ use vega_daemon::{
     Backups, BeforeAnUpgrade, DAEMON_FILE, Daemon, DaemonConfig, DirShipping, FileTokens, Home,
     Programs, SshProof, launch,
 };
-use vega_engine::{ManagedTool, Tools};
+use vega_engine::{ManagedTool, Pace, Tools};
 use vega_forge_token_github::{Allowlist, GithubAppTokens, HttpsTransport};
 use vega_harness_claude::provision::ClaudeRelease;
 use vega_mux_rex::{RexMux, RexRelease, RexTool, Server};
@@ -297,7 +298,11 @@ pub fn compose(home: &Home) -> Result<Composed, String> {
         .parse()
         .map_err(|_| "the work stores' tool has no name".to_owned())?;
     let tools = tools(home, &arenas, &programs, &backups)?.holding(store_tool, Box::new(reopening));
-    api = api.with_tools(tools);
+    api = api.with_tools(tools).paced(Pace {
+        elapsed: Rc::new(Job::elapsed),
+        changes: CHANGES,
+        beat: BEAT,
+    });
     if config.backup.to.is_none() {
         notes.push(format!(
             "no [backup] to in {DAEMON_FILE}: the backups stay on this host and are lost with it"

@@ -240,6 +240,7 @@ fn a_programs_file_with_a_missing_a_relative_or_an_unknown_entry_is_refused() {
         ("agent =", "Agent_1 ="),
         ("\"/opt/v/worktree-tool\"", "\"wt\""),
         ("hook_patience = 45", "hook_patience = 0"),
+        ("hook_patience = 45", "hook_patience = 46"),
         ("hook_patience = 45", "approve_all = true"),
         ("[harness]", "proof = \"ssh-keygen\"\n[harness]"),
     ] {

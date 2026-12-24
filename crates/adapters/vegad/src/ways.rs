@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
+use vega_api::ONE_CALL;
 use vega_core::{ArenaExec, ArenaName};
 use vega_daemon::arenas::{Arena, Arenas, Reach};
 use vega_daemon::{ArenaFiles, Programs};
@@ -11,6 +12,9 @@ use vega_exec_ssh::SshExec;
 /// The variables of the daemon its `ssh` is given: who it is, and the
 /// agent that holds its key. Nothing else of the daemon's environment.
 const OWN: &[&str] = &["HOME", "USER", "LOGNAME", "SSH_AUTH_SOCK"];
+
+/// A hook that hangs costs no more than any other command.
+const _: () = assert!(vega_worktree_wt::DEFAULT_HOOK_PATIENCE.as_secs() <= ONE_CALL.as_secs());
 
 /// How a command is run in every Arena that is another host.
 #[derive(Clone, Default)]
@@ -36,13 +40,9 @@ pub fn way(arena: &Arena, programs: &Programs) -> Result<Option<Rc<dyn ArenaExec
     let exec = SshExec::new(arena.name.clone(), user.as_deref(), &host)
         .and_then(|exec| exec.with_program(&programs.ssh))
         .map_err(|error| error.to_string())?;
-    // A hook of a Project may take its time; the way must not be shorter.
-    let there = programs.on(&arena.name, false);
-    let hooks = there.and_then(|programs| programs.worktrees?.hook_patience);
-    let patience = hooks
-        .unwrap_or_default()
-        .max(vega_exec_ssh::DEFAULT_PATIENCE);
-    let mut exec = exec.with_patience(patience);
+    // No command there takes longer than any other the daemon waits for,
+    // a hook of a Project included.
+    let mut exec = exec.with_patience(ONE_CALL);
     for name in OWN {
         if let Some(value) = std::env::var_os(name) {
             exec = exec.env(name, value);

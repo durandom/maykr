@@ -15,6 +15,7 @@ path = "src/main.rs"
 
 [dependencies]
 vega-api = { path = "../../vega-api" }
+vega-bounded = { path = "../../vega-bounded" }
 vega-bead-bd = { path = "../bead-bd" }
 vega-core = { path = "../../vega-core" }
 vega-daemon = { path = "../../vega-daemon" }

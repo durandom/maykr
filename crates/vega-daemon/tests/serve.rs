@@ -3,9 +3,12 @@
 
 mod scratch;
 
+use std::cell::RefCell;
 use std::io::{Read, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixStream;
+use std::path::Path;
+use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
@@ -14,16 +17,20 @@ use std::time::{Duration, Instant};
 use scratch::Scratch;
 use vega_api::wire::{answer_of, request_line};
 use vega_api::{
-    Added, Api, Envelope, Parts, ProjectError, Projects, Reply, Request, Response, Settings,
-    Transport, Verb,
+    Added, Api, Credentials, Envelope, Parts, ProjectError, Projects, Reply, Request, Response,
+    Settings, Tokens, Transport, Verb,
 };
 use vega_core::rule::SeatScope;
-use vega_core::{ArenaName, Ledger, LedgerError, LedgerState, ProjectKey, Timestamp, Worktrees};
+use vega_core::{
+    ArenaName, Ledger, LedgerError, LedgerState, ProjectKey, Timestamp, Tool, ToolVersion, Wanted,
+    Worktrees,
+};
+use vega_daemon::backups::{Backups, BeforeAnUpgrade, Copies, Plan};
 use vega_daemon::process::{LOCK, Lock, LockError};
 use vega_daemon::serve::{self, Call, Event, REQUESTS_PER_TURN};
 use vega_daemon::{Daemon, Endpoint, Listener, MAX_LINE, SocketTransport};
-use vega_engine::{Config, RoleConfig};
-use vega_testkit::{FakeProjects, FakeProof, FakeTokens};
+use vega_engine::{Config, ManagedTool, RoleConfig, Tools};
+use vega_testkit::{FakeProjects, FakeProof, FakeTokens, FakeTool};
 
 /// What every job is seen through: how many are under way at once, and
 /// how many there were.
@@ -334,6 +341,194 @@ fn a_request_waits_for_one_slow_beat_at_most_however_many_projects_are_slow() {
             .count();
         assert_eq!(begun_meanwhile, 0, "a beat began while a request waited");
     }
+}
+
+// What takes long is done in pieces.
+
+/// A daemon that keeps backups made in four pieces, and manages a tool
+/// whose upgrade begins with such a backup.
+fn with_pieces(scratch: &Scratch, credentials: &mut Credentials) -> TestDaemon {
+    struct Pieces(u32);
+    impl Copies for Pieces {
+        fn projects(&self) -> Result<Vec<ProjectKey>, String> {
+            Ok(vec![key("vega")])
+        }
+        fn copy(&mut self, _: &ProjectKey, _: &Path) -> Result<(), String> {
+            unreachable!("it is done in pieces")
+        }
+        fn copy_piece(&mut self, _: &ProjectKey, to: &Path) -> Result<bool, String> {
+            std::fs::create_dir_all(to).map_err(|error| error.to_string())?;
+            self.0 = (self.0 + 1) % 4;
+            Ok(self.0 == 0)
+        }
+    }
+    let mut projects = FakeProjects::new(config());
+    projects.add(&key("vega")).unwrap();
+    let projects = Slowed {
+        inner: projects,
+        slow: Vec::new(),
+        by: Duration::ZERO,
+        probe: Arc::default(),
+    };
+    let mut tokens = FakeTokens::new();
+    credentials.token = Some(tokens.mint_slayer("test", clock()).unwrap());
+    let plan = Plan {
+        every: Duration::from_secs(3600),
+        keep: 3,
+    };
+    let backups = Backups::new(scratch.path().join("backups"), plan, Box::new(Pieces(0)));
+    let backups = Rc::new(RefCell::new(backups.not_waiting_for_the_disk()));
+    let mut tool = FakeTool::new();
+    for (version, used) in [("1.1", true), ("1.2", false)] {
+        let version: ToolVersion = version.parse().unwrap();
+        tool.offer(&version);
+        if used {
+            tool.install(&Wanted::Version(version.clone())).unwrap();
+            tool.activate(&version).unwrap();
+        }
+    }
+    let tools = Tools::new().with(ManagedTool {
+        name: "work-store".parse().unwrap(),
+        arena: "ganymede".parse().unwrap(),
+        tool: Box::new(tool),
+        backup: Some(Box::new(BeforeAnUpgrade::new(Rc::clone(&backups)))),
+    });
+    let proof = FakeProof::new("the Slayer's key");
+    let api = Api::new(projects, tokens, proof, Settings::default()).with_tools(tools);
+    Daemon::new(api, Duration::ZERO).with_backups(backups)
+}
+
+#[test]
+fn a_backup_is_done_in_pieces_with_requests_and_beats_in_between() {
+    let scratch = Scratch::new("serve-pieces");
+    let mut daemon = with_pieces(&scratch, &mut Credentials::none());
+    let (calls, queue) = mpsc::channel();
+    let stop = AtomicBool::new(false);
+    let mut seen = Vec::new();
+    let mut answers = Vec::new();
+    serve::run(&mut daemon, &queue, clock, &stop, |event| {
+        seen.push(match event {
+            Event::Answered { .. } => "answer",
+            Event::Turned { .. } => "beat",
+            Event::Kept { line, .. } => {
+                // Somebody asks while this piece is done.
+                let (call, answer) = call(health());
+                calls.send(call).unwrap();
+                answers.push(answer);
+                if line.contains("restored once") {
+                    stop.store(true, Ordering::SeqCst);
+                }
+                "piece"
+            }
+        });
+    });
+    let round = ["piece", "answer", "beat"];
+    let all: Vec<&str> = round.iter().copied().cycle().take(10).collect();
+    assert_eq!(seen, all);
+}
+
+#[test]
+fn an_upgrade_is_done_in_pieces_with_requests_in_between_and_no_beat() {
+    let scratch = Scratch::new("serve-upgrade");
+    let mut slayer = Credentials::none();
+    let mut daemon = with_pieces(&scratch, &mut slayer);
+    let (calls, queue) = mpsc::channel();
+    let line = |verb| {
+        request_line(&Envelope {
+            request: Request::new(verb),
+            token: slayer.token.clone(),
+        })
+    };
+    let (upgrade, upgraded) = call(line(Verb::ToolUpgrade {
+        name: "work-store".parse().unwrap(),
+        arena: None,
+    }));
+    calls.send(upgrade).unwrap();
+    let stop = AtomicBool::new(false);
+    let mut seen = Vec::new();
+    let mut answers = Vec::new();
+    serve::run(&mut daemon, &queue, clock, &stop, |event| match event {
+        Event::Answered { verb, .. } => {
+            seen.push(verb.unwrap_or("?").to_owned());
+            if *verb == Some("tool_upgrade") {
+                stop.store(true, Ordering::SeqCst);
+            }
+        }
+        Event::Turned { .. } => seen.push("beat".to_owned()),
+        Event::Kept { line, .. } => {
+            seen.push(line.trim_start_matches("upgrade work-store: ").to_owned());
+            let (call, answer) = call(health());
+            calls.send(call).unwrap();
+            answers.push(answer);
+        }
+    });
+    let mut wanted = Vec::new();
+    for piece in [
+        "begin", "install", "check", "backup", "backup", "backup", "backup",
+    ] {
+        wanted.extend([piece, "health"]);
+    }
+    // The one who asked is answered with the last piece.
+    wanted.extend(["reopen", "tool_upgrade"]);
+    assert_eq!(seen, wanted);
+    let answer = answer_of(&upgraded.recv().unwrap()).unwrap();
+    let Response::Done(Reply::ToolUpgrades { upgrades }) = answer.response else {
+        panic!("no answer to the upgrade");
+    };
+    assert!(upgrades[0].good, "{upgrades:?}");
+    // Nobody was answered before that: one answer, and no second one.
+    assert!(upgraded.recv().is_err());
+}
+
+#[test]
+fn a_daemon_that_is_told_to_stop_brings_the_upgrade_it_began_to_its_end() {
+    let scratch = Scratch::new("serve-stopped");
+    let mut slayer = Credentials::none();
+    let mut daemon = with_pieces(&scratch, &mut slayer);
+    let (calls, queue) = mpsc::channel();
+    let (upgrade, upgraded) = call(request_line(&Envelope {
+        request: Request::new(Verb::ToolUpgrade {
+            name: "work-store".parse().unwrap(),
+            arena: None,
+        }),
+        token: slayer.token.clone(),
+    }));
+    calls.send(upgrade).unwrap();
+    let stop = AtomicBool::new(false);
+    serve::run(&mut daemon, &queue, clock, &stop, |_| {
+        stop.store(true, Ordering::SeqCst);
+    });
+    assert!(answer_of(&upgraded.recv().unwrap()).is_ok());
+}
+
+#[test]
+fn an_answer_says_which_job_the_request_waited_for_longest() {
+    let by = Duration::from_millis(30);
+    let mut daemon = daemon(&["orrery", "vega"], &["orrery"], by, &Arc::default());
+    let (calls, queue) = mpsc::channel();
+    let stop = AtomicBool::new(false);
+    let mut behind = None;
+    let arrived = Instant::now();
+    let mut beats = 0;
+    serve::run(&mut daemon, &queue, clock, &stop, |event| match event {
+        // Asked before both beats, handed in after them.
+        Event::Turned { .. } => {
+            beats += 1;
+            if beats == 2 {
+                let (mut call, _) = call(health());
+                call.arrived = arrived;
+                calls.send(call).unwrap();
+            }
+        }
+        Event::Answered { behind: job, .. } => {
+            behind.clone_from(job);
+            stop.store(true, Ordering::SeqCst);
+        }
+        Event::Kept { .. } => {}
+    });
+    let behind = behind.expect("it waited for a job");
+    assert_eq!(behind.job, "beat orrery");
+    assert!(behind.took >= by);
 }
 
 // One job at a time.

@@ -17,7 +17,7 @@ use vega_forge_git::{DEFAULT_PATIENCE, Git, Ran};
 
 /// How long the hooks of a Project may take unless told otherwise, all of
 /// one phase together. The call that asks for the worktree waits for them.
-pub const DEFAULT_HOOK_PATIENCE: Duration = Duration::from_secs(90);
+pub const DEFAULT_HOOK_PATIENCE: Duration = Duration::from_secs(45);
 
 /// The `wt` an adapter runs, and what it sees.
 #[derive(Debug, Clone, PartialEq, Eq)]

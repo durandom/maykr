@@ -17,7 +17,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 use std::time::Duration;
 
-use vega_api::{Answer, Api, Beaten, Credentials, Projects, Request, SlayerProof, Tokens, Verb};
+use vega_api::{
+    Answer, Api, Beaten, Credentials, JOB, Projects, Request, SlayerProof, Tokens, Verb,
+};
+use vega_bounded::Job;
 use vega_core::{ProjectKey, Timestamp};
 
 use crate::backups::{About, Backups};
@@ -53,6 +56,8 @@ pub struct Turn {
     pub beaten: Beaten,
     /// How many session tokens died because their session is gone.
     pub tokens_killed: u32,
+    /// Its time was over before it was through: the next one goes on.
+    pub cut: bool,
 }
 
 impl<P: Projects, T: Tokens, V: SlayerProof> Daemon<P, T, V> {
@@ -82,6 +87,7 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Daemon<P, T, V> {
     /// the log, or `None` when nothing was done. Nothing that goes wrong
     /// here stops the daemon or a beat.
     pub fn keep(&mut self, now: Timestamp) -> Option<String> {
+        let _job = Job::begin(JOB);
         let backups = Rc::clone(self.backups.as_ref()?);
         let mut backups = backups.borrow_mut();
         // Projects that cannot be listed now are listed the next time.
@@ -120,6 +126,25 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Daemon<P, T, V> {
         (!lines.is_empty()).then(|| lines.join("; "))
     }
 
+    /// Begins the upgrade a request asks for, when it is one and whoever
+    /// asks may: done in pieces then (`upgrade`). `false`: `answer` has the
+    /// answer.
+    pub fn begin_upgrade(&mut self, request: &Request, credentials: &Credentials) -> bool {
+        self.api.begin_upgrade(request, credentials).is_some()
+    }
+
+    /// One piece of the upgrade that was begun. Gives a line for the log,
+    /// and the answer to whoever asked for it with the last piece.
+    pub fn upgrade(&mut self, now: Timestamp) -> (String, Option<Answer>) {
+        let _job = Job::begin(JOB);
+        if let Some(backups) = &self.backups {
+            backups.borrow_mut().at(now);
+        }
+        let step = self.api.upgrading().unwrap_or_default();
+        let done = self.api.upgrade_piece(now).map(Answer::from);
+        (format!("upgrade {step}"), done)
+    }
+
     pub fn api(&self) -> &Api<P, T, V> {
         &self.api
     }
@@ -132,6 +157,7 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Daemon<P, T, V> {
         credentials: &Credentials,
         now: Timestamp,
     ) -> Answer {
+        let _job = Job::begin(JOB);
         // Asked before the request is carried out: a report ends the
         // session, and its token says nothing afterwards.
         let about = match &request.verb {
@@ -178,11 +204,17 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Daemon<P, T, V> {
         // rhythm like every other, and is not tried in a tight loop.
         self.stirred.remove(&project);
         self.beaten.insert(project.clone(), now);
+        let _job = Job::begin(JOB);
         let (beaten, tokens_killed) = self.api.beat_project(&project, now);
+        // The next one goes on with the rhythm. It counts from when this one
+        // began, so after a beat that long it is due already, behind the
+        // Projects that wait longer.
+        let cut = self.api.was_cut(&project);
         Some(Turn {
             project,
             beaten,
             tokens_killed,
+            cut,
         })
     }
 
@@ -244,6 +276,9 @@ impl Turn {
         }
         if let Some(error) = pumped.not_saved.as_ref().or(ticked.not_saved.as_ref()) {
             said.push(format!("not saved: {error}"));
+        }
+        if self.cut {
+            said.push("its time was over, the next beat goes on".to_owned());
         }
         if self.tokens_killed > 0 {
             said.push(format!("{} session tokens ended", self.tokens_killed));
