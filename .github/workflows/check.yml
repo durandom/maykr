@@ -49,7 +49,12 @@ jobs:
       - name: Install the toolchain pinned in rust-toolchain.toml
         run: rustup toolchain install
       - name: Build and pack
-        run: sh scripts/release.sh "$RUNNER_TEMP/archive" | tee "$RUNNER_TEMP/archive/tools.toml.txt"
+        run: |
+          set -eu
+          mkdir "$RUNNER_TEMP/archive"
+          sh scripts/release.sh "$RUNNER_TEMP/archive" > "$RUNNER_TEMP/tools.toml.txt"
+          mv "$RUNNER_TEMP/tools.toml.txt" "$RUNNER_TEMP/archive/"
+          cat "$RUNNER_TEMP/archive/tools.toml.txt"
       - name: The programs start
         run: |
           set -eu
@@ -61,5 +66,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: vega-${{ matrix.runner }}
-          path: ${{ runner.temp }}/archive/*.tar.gz*
+          path: |
+            ${{ runner.temp }}/archive/*.tar.gz
+            ${{ runner.temp }}/archive/tools.toml.txt
           if-no-files-found: error
