@@ -1,5 +1,5 @@
-//! `maykr guide`: the ways that take several commands, for a reader no role
-//! file tells them.
+//! `maykr guide`: the ways that take several commands, for a reader who has
+//! no role file.
 //!
 //! A guide is text of the program, as its help is. It asks the daemon
 //! nothing, so it can be read when the daemon is down and before there is

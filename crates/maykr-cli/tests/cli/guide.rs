@@ -64,8 +64,8 @@ fn every_guide_file_is_in_the_list() {
 
 #[test]
 fn a_guide_needs_no_daemon_no_token_and_no_project() {
-    // Nobody at all, a session whose token is gone, and a Project that is
-    // none: each of them stops every other command.
+    // What stops another command: no login, a session whose token is gone,
+    // and a Project whose key is none.
     let nobody = Env::new(BIN);
     let over = Env::new(BIN).with(TOKEN_FILE_ENV, "/nowhere/token");
     let nowhere = Env::new(BIN).with(PROJECT_ENV, "Not A Key");
@@ -211,7 +211,8 @@ fn the_guide_to_onboard_leaves_the_go_to_the_slayer() {
 fn every_command_and_flag_a_guide_names_is_one_the_cli_has() {
     for guide in GUIDES {
         let shown = shown_in(guide.text);
-        assert!(shown.len() > 4, "{} names {shown:?}", guide.name);
+        // What one command does needs no guide.
+        assert!(shown.len() > 1, "{} names {shown:?}", guide.name);
         for line in shown {
             assert_eq!(problem(&line), None, "{}", guide.name);
             // Another guide it sends on to is one there is.

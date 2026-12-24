@@ -3,7 +3,7 @@
 
 use maykr_api::{Envelope, Response, Transport, TransportError};
 use maykr_cli::args::GLOBAL;
-use maykr_cli::commands::COMMANDS;
+use maykr_cli::commands::{COMMANDS, command as command_at};
 use maykr_cli::{Env, Output, TOKEN_ENV, USAGE, VERSION};
 use serde_json::Value;
 
@@ -340,9 +340,15 @@ pub(super) fn problem(shown: &str) -> Option<String> {
         .filter(|command| words.starts_with(command.path))
         .max_by_key(|command| command.path.len());
     let Some(command) = command else {
-        // The first word of two, alone, means every command it begins.
+        // The first word of two, alone, means every command it begins, and
+        // `report done|waiting` means the two.
         let group = COMMANDS.iter().any(|command| command.path[0] == *first);
-        let known = group && words.len() == 1;
+        let mut seconds = words
+            .iter()
+            .skip(1)
+            .take(1)
+            .flat_map(|word| word.split('|'));
+        let known = group && seconds.all(|second| command_at(&[first, second]).is_some());
         return (!known).then(|| format!("`{shown}` names no command"));
     };
     let mut flags = words.iter().filter_map(|word| flag_name(word));
@@ -359,6 +365,10 @@ fn a_command_or_a_flag_the_cli_does_not_have_is_found_wherever_a_text_shows_it()
     for (text, said) in [
         ("Run `maykr frobnicate` now.", "names no command"),
         ("Run `maykr label rename <bead>`.", "names no command"),
+        (
+            "End it with `maykr report done|wating`.",
+            "names no command",
+        ),
         ("Run `maykr ready --state open`.", "ready has no --state"),
         // Over the end of a line, and behind something else.
         ("Run `maykr list\n--stat open`.", "list has no --stat"),
@@ -387,10 +397,10 @@ fn a_command_or_a_flag_the_cli_does_not_have_is_found_wherever_a_text_shows_it()
             "`maykr --project <key> list --json`, `maykr list --project=<key> --state open`",
             2,
         ),
-        // Two words, one of two alone, and a Project of the same name.
+        // Two words, one of two alone, and a choice of second words.
         (
-            "`maykr notify list`, `maykr report`, `maykr project add maykr`",
-            4,
+            "`maykr notify list`, `maykr report`, `maykr report done|waiting|gave-up`",
+            3,
         ),
         // Other programs, and what is no code.
         (

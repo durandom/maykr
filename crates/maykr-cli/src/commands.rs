@@ -645,7 +645,7 @@ pub static COMMANDS: &[Command] = &[
     Command {
         path: &["guide"],
         who: For::Both,
-        does: "List the guides to what takes several commands, or print one; asks the daemon nothing",
+        does: "List the guides and when to read each, or print one; asks the daemon nothing",
         args: &[("name", false)],
         flags: &[],
         examples: &["maykr guide", "maykr guide onboard"],
