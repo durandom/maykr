@@ -6,6 +6,7 @@
 //! Which of them goes with a call is decided here, for every client the
 //! same.
 
+pub mod checkout;
 pub mod login;
 
 use std::collections::BTreeMap;
@@ -45,6 +46,8 @@ pub struct Env {
     login: Option<std::path::PathBuf>,
     /// What this device calls itself in a login that names none.
     device: Option<String>,
+    /// The checkout the client runs in, when it was asked for and is one.
+    checkout: Option<checkout::Checkout>,
 }
 
 impl Env {
@@ -54,7 +57,28 @@ impl Env {
             vars: BTreeMap::new(),
             login: None,
             device: None,
+            checkout: None,
         }
+    }
+
+    /// The same environment, run in this checkout.
+    #[must_use]
+    pub fn in_checkout(mut self, checkout: checkout::Checkout) -> Self {
+        self.checkout = Some(checkout);
+        self
+    }
+
+    /// The same environment, with the checkout the process runs in. It is
+    /// asked for only when a Project is onboarded: it costs processes.
+    #[must_use]
+    pub fn in_this_directory(mut self) -> Self {
+        self.checkout = checkout::Checkout::here();
+        self
+    }
+
+    /// The checkout the client runs in, when it was asked for and is one.
+    pub fn checkout(&self) -> Option<&checkout::Checkout> {
+        self.checkout.as_ref()
     }
 
     /// The same environment, on a device of this name.
@@ -166,6 +190,7 @@ impl Env {
             vars,
             login,
             device: None,
+            checkout: None,
         }
     }
 

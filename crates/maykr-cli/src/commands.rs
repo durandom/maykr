@@ -805,6 +805,46 @@ pub static COMMANDS: &[Command] = &[
         },
     },
     Command {
+        path: &["onboard"],
+        who: For::Slayer,
+        does: "Show the new Project the checkout it is run in would be; with --apply the daemon writes it down and adds it",
+        args: &[],
+        flags: &[
+            Flag::value(
+                "key",
+                "key",
+                "The key of the Project (default: the name of its repository)",
+            ),
+            Flag::value(
+                "remote",
+                "address",
+                "Where its repository is (default: `origin` of the checkout)",
+            ),
+            Flag::value(
+                "base",
+                "branch",
+                "Its main line (default: the one of the remote, or main)",
+            ),
+            Flag::value(
+                "check",
+                "command",
+                "The one command that must pass before work lands, run by /bin/sh in a clean tree",
+            ),
+            Flag::value(
+                "time-limit",
+                "seconds",
+                "How long the check may take (default 1800)",
+            ),
+            Flag::switch("apply", "Write it down and add the Project"),
+        ],
+        examples: &[
+            "maykr onboard --check \"<command>\"",
+            "maykr onboard --key widget --remote git@forge.example:acme/widget.git --check \"mise run check\" --apply",
+        ],
+        // Made in `onboard::plan`: it needs the checkout, too.
+        build: |_| Err("a Project is proposed from its checkout".to_owned()),
+    },
+    Command {
         path: &["worktree", "show"],
         who: For::Slayer,
         does: "Show what the worktree of a seat holds and the remote does not have: what a discard would lose",

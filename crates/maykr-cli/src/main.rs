@@ -4,7 +4,7 @@
 use std::io::{Read, Write};
 use std::process::ExitCode;
 
-use maykr_cli::{Env, VERSION, connect, credential, run};
+use maykr_cli::{Env, VERSION, connect, credential, onboard, run};
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -18,6 +18,9 @@ fn main() -> ExitCode {
     let mut env = Env::from_process();
     if args.iter().any(|word| word == "login") {
         env = env.on_this_host();
+    }
+    if args.first().is_some_and(|word| word == onboard::WORD) {
+        env = env.in_this_directory();
     }
     let mut transport = connect(&env);
     // `git` asks for a credential: its question is on stdin.

@@ -17,7 +17,7 @@ use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use maykr_api::{Added, Parts, ProjectError, Projects};
+use maykr_api::{Added, Declaration, Parts, Placed, ProjectError, Projects};
 use maykr_core::{
     Actor, ArenaName, Bead, BeadError, BeadFilter, BeadId, BeadStore, BeadUpdate, Change,
     ChangeSeq, ClaimNumber, Fact, NewBead, ProjectKey, SeatAddress, Timestamp, ToolVersion,
@@ -271,6 +271,20 @@ impl<P: Projects> Projects for BdProjects<P> {
         } else {
             Added::New
         })
+    }
+
+    /// The configuration of a Project is not the work store's: it is
+    /// written by what is beside it.
+    fn declare(
+        &mut self,
+        project: &ProjectKey,
+        declaration: &Declaration,
+    ) -> Result<Vec<Placed>, ProjectError> {
+        self.rest.declare(project, declaration)
+    }
+
+    fn undeclare(&mut self, project: &ProjectKey, files: &[Placed]) {
+        self.rest.undeclare(project, files);
     }
 
     fn list(&self) -> Result<Vec<ProjectKey>, ProjectError> {

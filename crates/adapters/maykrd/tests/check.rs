@@ -8,14 +8,14 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::SystemTime;
 
-use maykr_api::{Credentials, ErrorCode, Reply, Request, Response, Verb};
-use maykr_core::Timestamp;
-use maykr_daemon::Home;
+use maykr_api::{Credentials, Declaration, ErrorCode, Reply, Request, Response, Verb};
+use maykr_core::{ProjectKey, Timestamp};
 use maykr_daemon::backups::{Backups, Copies, Inline, Plan};
 use maykr_daemon::{DirShipping, TARGET_MARK};
+use maykr_daemon::{Home, evidence, files};
 use maykrd::check::{Report, Status, check, check_at};
 use maykrd::drift::drift;
-use maykrd::init::init;
+use maykrd::init::{declare, init};
 
 static NEXT: AtomicU32 = AtomicU32::new(0);
 
@@ -620,6 +620,134 @@ fn a_daemon_that_starts_puts_the_stores_back_when_the_new_tool_was_not_taken_int
     // And it waits to be told to the Slayer.
     let record = fs::read_to_string(home.state().join("backups/record.json")).unwrap();
     assert!(record.contains("9.9.9"), "{record}");
+}
+
+/// What the Slayer declares of a Project, complete.
+fn declared() -> Declaration {
+    Declaration {
+        remote: "https://forge.example/acme/gadget.git".to_owned(),
+        base: Some("trunk".to_owned()),
+        repository: Some("forge.example/acme/gadget".parse().unwrap()),
+        check: ["/bin/sh", "-c", "make \"check\" C:\\tmp"]
+            .map(str::to_owned)
+            .into(),
+        time_limit: 600,
+    }
+}
+
+/// The files a declaration is for, by their names in the Project.
+const DECLARED: [&str; 6] = [
+    "forge.toml",
+    "gate.toml",
+    "limits.toml",
+    "roles/pm.toml",
+    "roles/sentinel.toml",
+    "roles/uac.toml",
+];
+
+#[test]
+fn what_is_declared_of_a_project_is_read_back_as_it_was_declared_and_nothing_is_wrong_with_it() {
+    let scratch = complete();
+    let home = scratch.home();
+    let project: ProjectKey = "gadget".parse().unwrap();
+    let path = [PathBuf::from("/opt/tools/bin"), PathBuf::from("/usr/bin")];
+
+    let placed = declare(&home, &project, &declared(), &path).unwrap();
+
+    let names: Vec<&str> = placed.iter().map(|placed| placed.file.as_str()).collect();
+    assert_eq!(names, DECLARED);
+    assert!(placed.iter().all(|placed| placed.written), "{placed:?}");
+    let forge = evidence::forge(&home, &project).unwrap();
+    assert_eq!(forge.remote, declared().remote);
+    assert_eq!(forge.base, "trunk");
+    assert_eq!(forge.repository, declared().repository);
+    let gate = evidence::gate(&home, &project).unwrap();
+    assert_eq!(gate.command, declared().check);
+    assert_eq!(gate.time_limit.as_secs(), 600);
+    // The check finds its programs where the sessions find theirs.
+    let env: Vec<(&str, &str)> = gate
+        .env
+        .iter()
+        .map(|(name, value)| (name.as_str(), value.as_str()))
+        .collect();
+    assert_eq!(env, [("PATH", "/opt/tools/bin:/usr/bin")]);
+    // The limits and the roles are the shipped ones.
+    let files = files::load(&home, &project).unwrap();
+    assert_eq!(files.config.cap, 2);
+    let roles: Vec<&str> = files.setups.keys().map(|role| role.as_str()).collect();
+    assert_eq!(roles, ["pm", "sentinel", "uac"]);
+    let report = check(&home);
+    assert_eq!(problems(&report), Vec::<String>::new(), "{report}");
+}
+
+#[test]
+fn a_declaration_writes_no_file_that_is_there_and_names_no_main_line_it_was_not_given() {
+    let scratch = complete();
+    let home = scratch.home();
+    let project: ProjectKey = "gadget".parse().unwrap();
+    // A hand wrote the gate before.
+    let by_hand = "command = [\"/bin/true\"]\ntime_limit = 5\n";
+    scratch.write("config/projects/gadget/gate.toml", by_hand);
+    let bare = Declaration {
+        base: None,
+        repository: None,
+        ..declared()
+    };
+
+    let placed = declare(&home, &project, &bare, &[]).unwrap();
+
+    let kept: Vec<&str> = placed
+        .iter()
+        .filter(|placed| !placed.written)
+        .map(|placed| placed.file.as_str())
+        .collect();
+    assert_eq!(kept, ["gate.toml"]);
+    let gate = scratch.path("config/projects/gadget/gate.toml");
+    assert_eq!(fs::read_to_string(gate).unwrap(), by_hand);
+    let forge = evidence::forge(&home, &project).unwrap();
+    assert_eq!((forge.base.as_str(), forge.repository), ("main", None));
+
+    // Declared again with other words: every file is kept as it is.
+    let before = listing(&scratch.path("config/projects/gadget"));
+    let again = declare(&home, &project, &declared(), &[]).unwrap();
+    assert!(again.iter().all(|placed| !placed.written), "{again:?}");
+    assert_eq!(listing(&scratch.path("config/projects/gadget")), before);
+    assert_eq!(evidence::forge(&home, &project).unwrap().base, "main");
+}
+
+/// A declaration that comes in as a request is written into the home the
+/// daemon was made from, where the sessions' programs are found.
+#[test]
+fn the_daemon_writes_a_declared_project_into_its_own_configuration() {
+    let scratch = complete();
+    scratch.write("config/daemon.toml", "trust = \"none\"\n");
+    let home = scratch.home();
+    let mut composed = maykrd::compose::compose(&home).expect("a daemon");
+    let project: ProjectKey = "gadget".parse().unwrap();
+    let request = Request::new(Verb::ProjectDeclare {
+        project: project.clone(),
+        declaration: declared(),
+    });
+    let now = Timestamp::from_unix_millis(1_798_000_000_000);
+
+    let answer = composed.daemon.answer(&request, &Credentials::none(), now);
+
+    // The stand-in for the work store makes none: the Project cannot be
+    // added, the answer says why, and what was declared is taken back.
+    let Response::Refused(error) = &answer.response else {
+        panic!("added without a work store: {answer:?}");
+    };
+    assert_eq!(error.code, ErrorCode::Unavailable, "{error:?}");
+    assert!(!scratch.path("config/projects/gadget").exists());
+
+    // A file a hand wrote stays, and so does its directory. The gate that
+    // was written beside it found the sessions' programs, and is gone.
+    let by_hand = "remote = \"https://forge.example/acme/by-hand.git\"\n";
+    let forge = scratch.write("config/projects/gadget/forge.toml", by_hand);
+    let again = composed.daemon.answer(&request, &Credentials::none(), now);
+    assert!(matches!(again.response, Response::Refused(_)), "{again:?}");
+    assert_eq!(fs::read_to_string(forge).unwrap(), by_hand);
+    assert_eq!(listing(&scratch.path("config/projects/gadget")).len(), 1);
 }
 
 /// What the daemon's own file says of the login reaches the API the

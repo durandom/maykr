@@ -3180,6 +3180,46 @@ Project, spend metering, Arena fail-over, role memory, Keycard as a block.
       action, more than one human). The one-step login (`b8-login`) waits for that.
       Open: `maykrd check` still asks for `slayer/allowed_signers` and the proof program
       under `trust = "none"`.
+- [x] 12f. **Onboarding a Project from its checkout.** The Slayer, 2026-12-24: a new Project is
+      onboarded from an agent session opened in its directory, as `/vega uac` did in 1.0, with
+      the guide in the CLI and no global skill for now (1.0 still owns the skills directory).
+      Until now a Project took three hand-written files, `maykrd init --project` and
+      `maykr project add`.
+      Done: `maykr onboard`, a command of the Slayer. Run in a checkout it reads, with `git`,
+      the name of the repository, the address of `origin`, its main line, and which files
+      hint at a check (`maykr_client::checkout`). Without `--apply` it asks the daemon nothing:
+      it prints what would be declared, what is missing, and the command line that declares
+      exactly that, every part named. With `--apply` it sends the new verb `project_declare`:
+      the daemon writes `forge.toml`, `gate.toml`, the shipped `limits.toml` and the shipped
+      roles, each only where no file is, and adds the Project. The answer lists every file
+      as written or kept.
+      Decided: the check is never guessed. The checkout only says where to look; the agent
+      chooses the command with the Slayer and names it with `--check`. It is one command
+      line, run as `/bin/sh -c <line>`, with a time limit of 1800 s unless named.
+      Decided: the key is the name of the repository (the last part of the remote), in
+      lowercase, and the directory's name only without a remote: a worktree's directory is
+      named after its branch. A name that is no key is said, not bent.
+      Decided: the remote is declared as the checkout has it. What the checkout can fetch,
+      the daemon on the same host can. The repository on the forge is read from the address
+      (`https://`, `ssh://`, `user@host:path`); a path on this host names none.
+      Decided: the gate of a declared Project gets the `path` of `tools.toml` as its `PATH`
+      and nothing else: the daemon knows where the sessions' programs are, the one who
+      declares does not.
+      Decided: a declaration that is wrong (no remote, a credential in it, no check, no
+      time) is refused before a file is written. A Project that is declared and cannot be
+      added (the remote does not answer, no work store) is taken back: the files this call
+      wrote are removed, the ones it found stay. Otherwise the next try would keep a wrong
+      file.
+      Decided: `maykrd init` is no longer the only writer of the configuration tree. Both
+      write only when the Slayer asks and never change a file that is there.
+      Open: the session that onboards becomes the UAC of the Project (the Slayer,
+      2026-12-24). Not built: a session the daemon did not start has no seat, so no mail
+      pointer reaches it. A Rex terminal names itself (`REX_BLOCK`), which is how the daemon
+      can find it.
+      Open: `maykr guide`, the guides in the program as `vega skills` had them, and a stub
+      skill once 1.0 no longer owns the harness's skills.
+      Open: no run with the real work store covers `onboard`; the rehearsal adds its Project
+      the old way.
 ## Prerequisites
 
 Needed by step 11 unless noted. All are the Slayer's to grant or do.

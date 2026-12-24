@@ -8,6 +8,7 @@ mod credential;
 mod hints;
 mod identity;
 mod login;
+mod onboard;
 mod output;
 mod scenarios;
 mod usage;
@@ -481,6 +482,16 @@ impl Busy {
             vec!["dismiss", &one],
             vec!["notify", "list"],
             vec!["project", "add", "other"],
+            vec![
+                "onboard",
+                "--key",
+                "another",
+                "--remote",
+                "https://forge.example/acme/another.git",
+                "--check",
+                "true",
+                "--apply",
+            ],
             vec!["worktree", "show", &seat_two],
             vec!["worktree", "discard", &seat_two, "0000000000000000"],
             vec!["tool", "check", "mux"],

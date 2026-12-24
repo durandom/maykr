@@ -17,6 +17,7 @@ use maykr_engine::{Brief, InboxItem, Mail};
 use serde::{Deserialize, Serialize};
 
 use crate::identity::Login;
+use crate::projects::Placed;
 
 /// What the API answers.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -291,6 +292,15 @@ pub enum Reply {
         /// False when the Project was there already.
         created: bool,
         tracker: BeadId,
+    },
+    /// The Project was declared and added.
+    ProjectDeclared {
+        project: ProjectKey,
+        /// False when the Project was there already.
+        created: bool,
+        tracker: BeadId,
+        /// Every file of its configuration the declaration is for.
+        files: Vec<Placed>,
     },
     Projects {
         projects: Vec<ProjectKey>,

@@ -14,7 +14,7 @@ use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use maykr_api::{Added, Parts, ProjectError, Projects};
+use maykr_api::{Added, Declaration, Parts, Placed, ProjectError, Projects};
 use maykr_core::harness_config::Host;
 use maykr_core::steering::Steering;
 use maykr_core::{ArenaName, Mux, ProjectKey, Worktrees};
@@ -442,6 +442,20 @@ impl Projects for Rest {
         };
         self.opened.insert(project.clone(), opened);
         answer
+    }
+
+    fn declare(
+        &mut self,
+        project: &ProjectKey,
+        declaration: &Declaration,
+    ) -> Result<Vec<Placed>, ProjectError> {
+        let path = &self.shared.programs.path;
+        crate::init::declare(&self.shared.home, project, declaration, path)
+            .map_err(|reason| unavailable(project, &reason))
+    }
+
+    fn undeclare(&mut self, project: &ProjectKey, files: &[Placed]) {
+        crate::init::undeclare(&self.shared.home, project, files);
     }
 
     fn list(&self) -> Result<Vec<ProjectKey>, ProjectError> {

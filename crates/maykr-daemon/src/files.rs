@@ -51,6 +51,10 @@ pub const DEFAULT_ROLES: &[(&str, &str)] = &[
     ("uac", include_str!("../roles/uac.toml")),
 ];
 
+/// The limits maykr ships: the text of a Project's `limits.toml` that
+/// declares nothing of its own.
+pub const DEFAULT_LIMITS: &str = include_str!("../limits.toml");
+
 /// What the files of a Project say.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ProjectFiles {

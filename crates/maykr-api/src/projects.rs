@@ -3,8 +3,11 @@
 
 use maykr_core::rule::RuleSet;
 use maykr_core::steering::Steering;
-use maykr_core::{ArenaName, BeadStore, Forge, Gate, Ledger, Mux, ProjectKey, Worktrees};
+use maykr_core::{
+    ArenaName, BeadStore, Forge, Gate, Ledger, Mux, ProjectKey, Repository, Worktrees,
+};
 use maykr_engine::Config;
+use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 /// Everything an engine for one Project is built from.
@@ -27,6 +30,80 @@ pub enum Added {
     New,
     /// The Project was there already. Nothing was done.
     Existed,
+}
+
+/// What the Slayer declares of a Project that is new to the factory: where
+/// its repository is and what must pass before work lands. Everything else
+/// a Project is configured with has a shipped value.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Declaration {
+    /// The address of the remote. It names no credential.
+    pub remote: String,
+    /// The name of the main line on the remote. `None`: the daemon's own
+    /// default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<String>,
+    /// The repository on the hosted forge that a Session may get a token
+    /// for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repository: Option<Repository>,
+    /// The check of the gate: a program and its arguments.
+    pub check: Vec<String>,
+    /// How long the check may take, in seconds.
+    pub time_limit: u64,
+}
+
+impl Declaration {
+    /// Why this is no declaration to write down, if it is none. Said
+    /// before a file is written: a file that is there is kept, a wrong one
+    /// too.
+    pub fn wrong(&self) -> Option<&'static str> {
+        if self.remote.trim().is_empty() {
+            return Some("the remote is empty");
+        }
+        if holds_credential(&self.remote) {
+            return Some("the address of the remote holds a credential");
+        }
+        if self
+            .base
+            .as_deref()
+            .is_some_and(|base| base.trim().is_empty())
+        {
+            return Some("the name of the main line is empty");
+        }
+        if self
+            .check
+            .first()
+            .is_none_or(|program| program.trim().is_empty())
+        {
+            return Some("the check names no program");
+        }
+        if self.time_limit == 0 {
+            return Some("the time limit of the check is zero");
+        }
+        None
+    }
+}
+
+/// Whether an address of a remote carries a secret:
+/// `scheme://user:secret@host`.
+pub fn holds_credential(remote: &str) -> bool {
+    let Some((_, rest)) = remote.split_once("://") else {
+        return false;
+    };
+    let authority = rest.split('/').next().unwrap_or_default();
+    authority
+        .rsplit_once('@')
+        .is_some_and(|(user, _)| user.contains(':'))
+}
+
+/// One file of a Project's configuration that a declaration is for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Placed {
+    /// Its name below the configuration of the Project.
+    pub file: String,
+    /// False when a file was there already: it was kept as it is.
+    pub written: bool,
 }
 
 /// Why the Projects could not be asked.
@@ -58,6 +135,29 @@ pub trait Projects {
     /// Adds a Project and creates its work store. Adding one that is there
     /// already does nothing.
     fn add(&mut self, project: &ProjectKey) -> Result<Added, ProjectError>;
+
+    /// Writes down what the Slayer declares of a Project, each file of its
+    /// configuration only where none is: what a hand wrote is kept. Gives
+    /// every file it is for. The Project is not added by it.
+    fn declare(
+        &mut self,
+        project: &ProjectKey,
+        declaration: &Declaration,
+    ) -> Result<Vec<Placed>, ProjectError> {
+        let _ = declaration;
+        Err(ProjectError::Unavailable {
+            project: project.clone(),
+            reason: "these Projects take no declaration".to_owned(),
+        })
+    }
+
+    /// Takes back what `declare` wrote just now, and only that: the files
+    /// it found are not touched. For a Project that was declared and could
+    /// not be added: what was declared may be why, and a file that is
+    /// there would be kept the next time.
+    fn undeclare(&mut self, project: &ProjectKey, files: &[Placed]) {
+        let _ = (project, files);
+    }
 
     /// The Projects, in the order of their keys.
     fn list(&self) -> Result<Vec<ProjectKey>, ProjectError>;

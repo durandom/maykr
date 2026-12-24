@@ -2,7 +2,7 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use maykr_api::{Added, Parts, ProjectError, Projects};
+use maykr_api::{Added, Declaration, Parts, Placed, ProjectError, Projects};
 use maykr_core::rule::RuleSet;
 use maykr_core::steering::Steering;
 use maykr_core::{ArenaName, ProjectKey, Worktrees};
@@ -22,6 +22,10 @@ pub struct FakeProjects {
     mux: FakeMux,
     /// What a Project that is added is configured with.
     template: Config,
+    /// What was declared of a Project, the first time it was.
+    declared: Rc<RefCell<BTreeMap<ProjectKey, Declaration>>>,
+    /// Why no Project can be added, while none can.
+    no_add: Rc<RefCell<Option<String>>>,
 }
 
 #[derive(Debug, Clone)]
@@ -45,6 +49,8 @@ impl FakeProjects {
             inner: Rc::default(),
             mux: FakeMux::new(),
             template,
+            declared: Rc::default(),
+            no_add: Rc::default(),
         }
     }
 
@@ -100,6 +106,21 @@ impl FakeProjects {
     }
 }
 
+impl FakeProjects {
+    /// The files a declaration is for.
+    pub const FILES: [&'static str; 2] = ["forge.toml", "gate.toml"];
+
+    /// From now on no Project can be added, for this reason; `None` ends it.
+    pub fn refuse_adds(&self, reason: Option<&str>) {
+        *self.no_add.borrow_mut() = reason.map(str::to_owned);
+    }
+
+    /// What was written down of a Project when it was declared.
+    pub fn declared(&self, project: &ProjectKey) -> Option<Declaration> {
+        self.declared.borrow().get(project).cloned()
+    }
+}
+
 impl Projects for FakeProjects {
     type Store = SharedBeadStore;
     type Mux = FakeMux;
@@ -107,10 +128,40 @@ impl Projects for FakeProjects {
     type Gate = FakeGate;
     type Forge = FakeForge;
 
+    fn declare(
+        &mut self,
+        project: &ProjectKey,
+        declaration: &Declaration,
+    ) -> Result<Vec<Placed>, ProjectError> {
+        let mut declared = self.declared.borrow_mut();
+        // What is there is kept, as a file is.
+        let written = !declared.contains_key(project);
+        if written {
+            declared.insert(project.clone(), declaration.clone());
+        }
+        let placed = |file: &str| Placed {
+            file: file.to_owned(),
+            written,
+        };
+        Ok(Self::FILES.map(placed).into())
+    }
+
+    fn undeclare(&mut self, project: &ProjectKey, files: &[Placed]) {
+        if files.iter().any(|placed| placed.written) {
+            self.declared.borrow_mut().remove(project);
+        }
+    }
+
     fn add(&mut self, project: &ProjectKey) -> Result<Added, ProjectError> {
         let mut inner = self.inner.borrow_mut();
         if inner.contains_key(project) {
             return Ok(Added::Existed);
+        }
+        if let Some(reason) = self.no_add.borrow().clone() {
+            return Err(ProjectError::Unavailable {
+                project: project.clone(),
+                reason,
+            });
         }
         let config = Config {
             project: project.clone(),

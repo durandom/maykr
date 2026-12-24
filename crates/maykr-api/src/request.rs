@@ -13,6 +13,8 @@ use maykr_core::{
 };
 use serde::{Deserialize, Serialize};
 
+use crate::projects::Declaration;
+
 /// One call to the API.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -276,6 +278,12 @@ pub enum Verb {
     ProjectAdd {
         project: ProjectKey,
     },
+    /// Writes down what the Slayer declares of a Project that is new to
+    /// the factory, each file only where none is, and adds the Project.
+    ProjectDeclare {
+        project: ProjectKey,
+        declaration: Declaration,
+    },
     ProjectList {},
 
     /// What the worktree of a seat holds and the remote does not have.
@@ -357,6 +365,7 @@ impl Verb {
         "explain_steering",
         "explain_rule",
         "project_add",
+        "project_declare",
         "project_list",
         "worktree_show",
         "worktree_discard",
@@ -409,6 +418,7 @@ impl Verb {
             Self::ExplainSteering { .. } => "explain_steering",
             Self::ExplainRule { .. } => "explain_rule",
             Self::ProjectAdd { .. } => "project_add",
+            Self::ProjectDeclare { .. } => "project_declare",
             Self::ProjectList {} => "project_list",
             Self::WorktreeShow { .. } => "worktree_show",
             Self::WorktreeDiscard { .. } => "worktree_discard",
@@ -458,6 +468,7 @@ impl Verb {
             | Self::Dismiss { .. }
             | Self::Apply { .. }
             | Self::ProjectAdd { .. }
+            | Self::ProjectDeclare { .. }
             | Self::WorktreeDiscard { .. }
             | Self::Post { .. }
             | Self::Reply { .. }
@@ -495,6 +506,7 @@ impl Verb {
             | Self::Preview { .. }
             | Self::Apply { .. }
             | Self::ProjectAdd { .. }
+            | Self::ProjectDeclare { .. }
             | Self::WorktreeShow { .. }
             | Self::WorktreeDiscard { .. }
             | Self::ToolCheck { .. }

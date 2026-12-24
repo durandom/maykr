@@ -497,7 +497,7 @@ fn draw_projects(frame: &mut Frame, area: Rect, hud: &Hud, seen: &mut Seen) {
     };
     let mut lines: Vec<_> = hud.projects.iter().enumerate().map(line).collect();
     if lines.is_empty() {
-        let none = "There is no Project yet. `maykr project add <key>` adds one.";
+        let none = "There is no Project yet. `maykr onboard` in its checkout adds one.";
         lines.push((None, Line::styled(none, fg(MUTED))));
     }
     draw_list(

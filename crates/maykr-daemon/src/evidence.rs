@@ -17,6 +17,7 @@ use std::io::ErrorKind;
 use std::path::Path;
 use std::time::Duration;
 
+use maykr_api::holds_credential;
 use maykr_core::{ProjectKey, Repository};
 use serde::Deserialize;
 
@@ -141,18 +142,6 @@ pub fn gate(home: &Home, project: &ProjectKey) -> Result<GateFile, FilesError> {
         evidence_bytes: gate.evidence_bytes.unwrap_or(DEFAULT_EVIDENCE_BYTES),
         env: gate.env,
     })
-}
-
-/// Whether an address of a remote carries a secret:
-/// `scheme://user:secret@host`.
-fn holds_credential(remote: &str) -> bool {
-    let Some((_, rest)) = remote.split_once("://") else {
-        return false;
-    };
-    let authority = rest.split('/').next().unwrap_or_default();
-    authority
-        .rsplit_once('@')
-        .is_some_and(|(user, _)| user.contains(':'))
 }
 
 /// The forge of a Project, from the daemon's home.

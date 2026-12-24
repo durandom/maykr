@@ -1,10 +1,12 @@
 //! Projects through the API: the Slayer adds one, and with more than one
 //! says which is meant.
 
-use maykr_api::{Credentials, ErrorCode, Reply, Request, Response, Verb};
+use maykr_api::{Credentials, Declaration, ErrorCode, Placed, Reply, Request, Response, Verb};
 use maykr_core::{Actor, BeadFilter, BeadId, BeadKind, BeadStore, ChangeSeq, ProjectKey};
 
-use super::{api_over, empty, login, parsed, t, world};
+use maykr_testkit::FakeProjects;
+
+use super::{api_over, declaration, empty, login, parsed, t, world};
 
 #[test]
 fn adding_a_project_creates_its_work_store_with_a_tracker_bead() {
@@ -214,4 +216,175 @@ fn a_verb_that_only_reads_does_not_count_as_a_write() {
         }
         .writes()
     );
+}
+
+/// The files of a declaration, all written or all kept.
+fn files(written: bool) -> Vec<Placed> {
+    let placed = |file: &str| Placed {
+        file: file.to_owned(),
+        written,
+    };
+    FakeProjects::FILES.map(placed).into()
+}
+
+#[test]
+fn the_slayer_declares_a_project_and_it_is_written_down_and_added_in_one_step() {
+    let (projects, tokens, proof) = empty();
+    let mut api = api_over(&projects, &tokens, &proof);
+    let slayer = login(&mut api, &proof, t(0));
+    let project: ProjectKey = parsed("widget");
+    let declare = |declaration: Declaration| Verb::ProjectDeclare {
+        project: parsed("widget"),
+        declaration,
+    };
+
+    let answer = api.handle(&Request::new(declare(declaration())), &slayer, t(1));
+    let Response::Done(Reply::ProjectDeclared {
+        project: named,
+        created,
+        tracker,
+        files: placed,
+    }) = answer
+    else {
+        panic!("not declared: {answer:?}");
+    };
+    assert_eq!((named, created), (project.clone(), true));
+    assert_eq!(placed, files(true));
+    assert_eq!(projects.declared(&project), Some(declaration()));
+    // It is a Project like one that was added: listed, with its tracker.
+    assert_eq!(
+        api.handle(&Request::new(Verb::ProjectList {}), &slayer, t(1)),
+        Response::Done(Reply::Projects {
+            projects: vec![project.clone()]
+        })
+    );
+    let store = projects.store(&project);
+    assert_eq!(store.show(&tracker).unwrap().kind, BeadKind::Tracker);
+
+    // Declared again, with other words: what is there is kept, and said.
+    let other = Declaration {
+        base: None,
+        time_limit: 60,
+        ..declaration()
+    };
+    let again = api.handle(&Request::new(declare(other)), &slayer, t(2));
+    assert_eq!(
+        again,
+        Response::Done(Reply::ProjectDeclared {
+            project: project.clone(),
+            created: false,
+            tracker,
+            files: files(false),
+        })
+    );
+    assert_eq!(projects.declared(&project), Some(declaration()));
+}
+
+#[test]
+fn a_declaration_that_is_wrong_is_refused_before_anything_is_written_down() {
+    let (projects, tokens, proof) = empty();
+    let mut api = api_over(&projects, &tokens, &proof);
+    let slayer = login(&mut api, &proof, t(0));
+    let good = declaration;
+    let wrong = [
+        (
+            Declaration {
+                remote: " ".to_owned(),
+                ..good()
+            },
+            "remote is empty",
+        ),
+        (
+            Declaration {
+                remote: "https://bot:hunter2@forge.example/acme/widget.git".to_owned(),
+                ..good()
+            },
+            "holds a credential",
+        ),
+        (
+            Declaration {
+                base: Some(String::new()),
+                ..good()
+            },
+            "main line is empty",
+        ),
+        (
+            Declaration {
+                check: Vec::new(),
+                ..good()
+            },
+            "names no program",
+        ),
+        (
+            Declaration {
+                check: vec![" ".to_owned(), "check".to_owned()],
+                ..good()
+            },
+            "names no program",
+        ),
+        (
+            Declaration {
+                time_limit: 0,
+                ..good()
+            },
+            "time limit",
+        ),
+    ];
+    let project: ProjectKey = parsed("widget");
+    for (declaration, why) in wrong {
+        let verb = Verb::ProjectDeclare {
+            project: project.clone(),
+            declaration,
+        };
+        let Response::Refused(error) = api.handle(&Request::new(verb), &slayer, t(1)) else {
+            panic!("declared: {why}");
+        };
+        assert_eq!(error.code, ErrorCode::BadRequest, "{why}");
+        assert!(error.message.contains(why), "{why}: {}", error.message);
+        // The secret of a remote is not said back.
+        assert!(!error.message.contains("hunter2"));
+    }
+    assert_eq!(projects.declared(&project), None);
+    assert_eq!(
+        api.handle(&Request::new(Verb::ProjectList {}), &slayer, t(1)),
+        Response::Done(Reply::Projects { projects: vec![] })
+    );
+}
+
+#[test]
+fn a_declaration_of_a_project_that_cannot_be_added_is_taken_back() {
+    let (projects, tokens, proof) = empty();
+    let mut api = api_over(&projects, &tokens, &proof);
+    let slayer = login(&mut api, &proof, t(0));
+    let project: ProjectKey = parsed("widget");
+    let declare = |declaration: Declaration| {
+        Request::new(Verb::ProjectDeclare {
+            project: parsed("widget"),
+            declaration,
+        })
+    };
+    projects.refuse_adds(Some("the remote does not answer"));
+
+    let Response::Refused(error) = api.handle(&declare(declaration()), &slayer, t(1)) else {
+        panic!("added");
+    };
+    assert_eq!(error.code, ErrorCode::Unavailable);
+    assert!(error.message.contains("the remote does not answer"));
+    assert_eq!(projects.declared(&project), None);
+
+    // The next try is not held to what the failed one wrote.
+    projects.refuse_adds(None);
+    let better = Declaration {
+        remote: "https://forge.example/acme/widget-2.git".to_owned(),
+        ..declaration()
+    };
+    let answer = api.handle(&declare(better.clone()), &slayer, t(2));
+    assert!(
+        matches!(
+            answer,
+            Response::Done(Reply::ProjectDeclared { created: true, .. })
+        ),
+        "{answer:?}"
+    );
+    assert_eq!(projects.declared(&project), Some(better));
 }

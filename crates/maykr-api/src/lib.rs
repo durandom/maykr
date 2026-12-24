@@ -26,7 +26,7 @@ pub use identity::{
     TokenError, Tokens, USED_STEP,
 };
 pub use mint::Minting;
-pub use projects::{Added, Parts, ProjectError, Projects};
+pub use projects::{Added, Declaration, Parts, Placed, ProjectError, Projects, holds_credential};
 pub use request::{Request, Verb, Who};
 pub use response::{
     AffectedView, ApiError, BeadRow, BeadView, BriefView, BriefingView, CommentView, EffectiveView,

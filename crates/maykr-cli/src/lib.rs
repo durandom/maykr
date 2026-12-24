@@ -12,6 +12,7 @@ pub mod args;
 pub mod commands;
 pub mod credential;
 pub mod hints;
+pub mod onboard;
 pub mod render;
 pub mod toon;
 
@@ -196,6 +197,14 @@ fn answered(args: &[String], env: &Env, transport: &mut dyn Transport) -> Output
     // The request, checked before the daemon is asked anything.
     let mut verb = match command {
         None => Verb::Home {},
+        // A Project is proposed from the checkout the command is run in.
+        Some(command) if command.path == [onboard::WORD] => {
+            match onboard::plan(&parsed, env.checkout(), json) {
+                Ok(onboard::Plan::Send(verb)) => verb,
+                Ok(onboard::Plan::Show(stdout)) => return Output::ok(stdout),
+                Err(message) => return usage(json, &Usage::of(command, message)),
+            }
+        }
         Some(command) => match (command.build)(&parsed) {
             Ok(verb) => verb,
             Err(message) => return usage(json, &Usage::of(command, message)),

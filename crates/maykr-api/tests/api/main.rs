@@ -18,7 +18,9 @@ use std::collections::BTreeMap;
 use std::str::FromStr;
 use std::time::Duration;
 
-use maykr_api::{Api, ApiError, Credentials, ErrorCode, Reply, Request, Response, Settings, Verb};
+use maykr_api::{
+    Api, ApiError, Credentials, Declaration, ErrorCode, Reply, Request, Response, Settings, Verb,
+};
 use maykr_core::rule::SeatScope;
 use maykr_core::steering::Action;
 use maykr_core::{
@@ -279,6 +281,17 @@ impl World {
     }
 }
 
+/// What the Slayer declares of a Project, complete.
+fn declaration() -> Declaration {
+    Declaration {
+        remote: "https://forge.example/acme/widget.git".to_owned(),
+        base: Some("trunk".to_owned()),
+        repository: Some(parsed("forge.example/acme/widget")),
+        check: vec!["/bin/sh".to_owned(), "scripts/check.sh".to_owned()],
+        time_limit: 600,
+    }
+}
+
 /// One request of every verb, each one that would do something if it were
 /// let through.
 fn every_verb(w: &World) -> Vec<Verb> {
@@ -409,6 +422,10 @@ fn every_verb(w: &World) -> Vec<Verb> {
         },
         Verb::ProjectAdd {
             project: parsed("other"),
+        },
+        Verb::ProjectDeclare {
+            project: parsed("another"),
+            declaration: declaration(),
         },
         Verb::ProjectList {},
         Verb::WorktreeShow {

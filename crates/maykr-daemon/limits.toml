@@ -1,0 +1,9 @@
+# The limits maykr ships for a Project. Times are in seconds.
+# How many sessions work at a time.
+cap = 2
+# How long a session that was started may take to fetch its brief.
+receipt_deadline = 300
+# How long a claim on a bead holds without being renewed.
+lease = 3600
+# How often a bead is started for one rule before the daemon gives up.
+max_starts = 3

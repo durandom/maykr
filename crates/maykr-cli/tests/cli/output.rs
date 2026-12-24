@@ -248,7 +248,7 @@ fn nothing_found_is_said_in_words() {
         "{none}"
     );
     assert!(
-        none.contains("Run `maykr project add <key>` to add one"),
+        none.contains("Run `maykr onboard` in the checkout of a Project to add one"),
         "{none}"
     );
 }

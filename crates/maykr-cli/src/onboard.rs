@@ -1,0 +1,297 @@
+//! `maykr onboard`: a Project the factory does not know yet, proposed from
+//! the checkout the command is run in.
+//!
+//! Without `--apply` it asks the daemon nothing and writes nothing: it
+//! shows what would be declared, what is still missing, and the command
+//! line that declares exactly that. With `--apply` the daemon writes the
+//! declaration down, each file only where none is, and adds the Project.
+//!
+//! One part is never guessed: the check. Which command must pass before
+//! work lands is chosen with the Slayer; the checkout only says where to
+//! look.
+
+use maykr_api::{Declaration, Verb};
+use maykr_client::checkout::Checkout;
+use maykr_core::{ProjectKey, Repository};
+
+use crate::args::Parsed;
+use crate::toon::Toon;
+
+/// The word of the command.
+pub const WORD: &str = "onboard";
+
+/// How long a check may take unless the Slayer says otherwise, in seconds.
+pub const DEFAULT_TIME_LIMIT: u64 = 1800;
+
+/// The shell a check is run by: it is given as one command line.
+const SHELL: [&str; 2] = ["/bin/sh", "-c"];
+
+/// What the command comes to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Plan {
+    /// Nothing is asked of the daemon: this is printed.
+    Show(String),
+    /// The daemon is asked to declare the Project.
+    Send(Verb),
+}
+
+/// What would be declared, as far as it is known.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Proposal {
+    key: Option<ProjectKey>,
+    /// A name that was found and is no key, for the one who must name one.
+    no_key: Option<String>,
+    remote: Option<String>,
+    base: Option<String>,
+    repository: Option<Repository>,
+    check: Option<String>,
+    time_limit: u64,
+    signs: Vec<String>,
+}
+
+/// The host and the path of a remote, as its address names them. The
+/// forms `git` takes: `https://host/path`, `ssh://user@host:22/path` and
+/// `user@host:path`. A path on this host has neither.
+fn host_and_path(remote: &str) -> Option<(&str, &str)> {
+    let (authority, path) = match remote.split_once("://") {
+        Some((_, rest)) => rest.split_once('/')?,
+        None => {
+            let (authority, path) = remote.split_once(':')?;
+            // `C:\work` and `./a:b` are paths.
+            if !authority.contains('@') || authority.contains('/') {
+                return None;
+            }
+            (authority, path)
+        }
+    };
+    let host = authority
+        .rsplit_once('@')
+        .map_or(authority, |(_, host)| host);
+    // The port of the connection is not part of the repository's name.
+    let host = host.split_once(':').map_or(host, |(name, _)| name);
+    Some((host, path))
+}
+
+/// The repository on the forge a remote stands for, when its address says.
+fn repository_of(remote: &str) -> Option<Repository> {
+    let (host, path) = host_and_path(remote)?;
+    Repository::new(host, path).ok()
+}
+
+/// The name of the repository of a remote: the last part of its path.
+fn name_of(remote: &str) -> Option<&str> {
+    let path = host_and_path(remote).map_or(remote, |(_, path)| path);
+    let last = path.trim_end_matches('/').rsplit('/').next()?;
+    let name = last.strip_suffix(".git").unwrap_or(last);
+    (!name.is_empty()).then_some(name)
+}
+
+/// A word as a POSIX shell reads it back unchanged.
+fn shell(word: &str) -> String {
+    let plain = |c: char| c.is_ascii_alphanumeric() || "-_./:@=+,".contains(c);
+    if !word.is_empty() && word.chars().all(plain) {
+        return word.to_owned();
+    }
+    format!("'{}'", word.replace('\'', "'\\''"))
+}
+
+impl Proposal {
+    fn new(parsed: &Parsed, checkout: Option<&Checkout>) -> Result<Self, String> {
+        let from_checkout = |part: fn(&Checkout) -> Option<&String>| checkout.and_then(part);
+        let remote = parsed
+            .opt("remote")
+            .or_else(|| from_checkout(|c| c.remote.as_ref()).map(String::as_str));
+        let base = parsed
+            .opt("base")
+            .or_else(|| from_checkout(|c| c.base.as_ref()).map(String::as_str));
+        let (key, no_key) = match parsed.typed_opt::<ProjectKey>("key")? {
+            Some(key) => (Some(key), None),
+            None => {
+                // The repository's name first: a worktree's directory is
+                // named after its branch.
+                let found = remote
+                    .and_then(name_of)
+                    .or_else(|| from_checkout(|c| c.name.as_ref()).map(String::as_str));
+                match found.map(str::to_ascii_lowercase) {
+                    None => (None, None),
+                    Some(name) => match name.parse() {
+                        Ok(key) => (Some(key), None),
+                        Err(_) => (None, Some(name)),
+                    },
+                }
+            }
+        };
+        let time_limit = match parsed.opt("time-limit") {
+            Some(text) => parsed.number(text, "--time-limit")?,
+            None => DEFAULT_TIME_LIMIT,
+        };
+        let check = parsed.opt("check").map(str::trim);
+        Ok(Self {
+            key,
+            no_key,
+            repository: remote.and_then(repository_of),
+            remote: remote.map(str::to_owned),
+            base: base.map(str::to_owned),
+            check: check.filter(|line| !line.is_empty()).map(str::to_owned),
+            time_limit,
+            signs: checkout.map(|c| c.signs.clone()).unwrap_or_default(),
+        })
+    }
+
+    /// What is not known yet, in the words of the flags that name it.
+    fn missing(&self) -> Vec<&'static str> {
+        let mut missing = Vec::new();
+        if self.key.is_none() {
+            missing.push("key");
+        }
+        if self.remote.is_none() {
+            missing.push("remote");
+        }
+        if self.check.is_none() {
+            missing.push("check");
+        }
+        missing
+    }
+
+    /// The command line that declares exactly this, every part named.
+    fn command(&self) -> String {
+        let flag = |name: &str, value: &str| format!(" --{name} {}", shell(value));
+        let mut line = format!("maykr {WORD}");
+        if let Some(key) = &self.key {
+            line.push_str(&flag("key", key.as_str()));
+        }
+        if let Some(remote) = &self.remote {
+            line.push_str(&flag("remote", remote));
+        }
+        if let Some(base) = &self.base {
+            line.push_str(&flag("base", base));
+        }
+        match &self.check {
+            Some(check) => line.push_str(&flag("check", check)),
+            None => line.push_str(" --check \"<command>\""),
+        }
+        if self.time_limit != DEFAULT_TIME_LIMIT {
+            line.push_str(&flag("time-limit", &self.time_limit.to_string()));
+        }
+        line.push_str(" --apply");
+        line
+    }
+
+    /// What to do next, most pressing first.
+    fn help(&self) -> Vec<String> {
+        let mut help = Vec::new();
+        if self.remote.is_none() {
+            help.push(
+                "Run it in the checkout of the Project, or name where its repository is with \
+                 `--remote <address>`"
+                    .to_owned(),
+            );
+        }
+        if self.key.is_none() {
+            let why = match &self.no_key {
+                Some(name) => format!("{name:?} is no key: name one"),
+                None => "Name the key".to_owned(),
+            };
+            help.push(format!(
+                "{why} with `--key <key>`, short and in lowercase: the beads of the Project \
+                 are numbered `<key>-1`, `<key>-2`"
+            ));
+        }
+        if self.check.is_none() {
+            let found = if self.signs.is_empty() {
+                String::new()
+            } else {
+                format!(" (look at: {})", self.signs.join(", "))
+            };
+            help.push(format!(
+                "Choose the check with the Slayer: the one command that must pass before work \
+                 lands, run by /bin/sh in a clean tree{found}"
+            ));
+        }
+        if self.missing().is_empty() {
+            help.push(format!(
+                "Show this to the Slayer. On their yes run `{}`",
+                self.command()
+            ));
+        } else {
+            help.push(format!("Then run `{}`", self.command()));
+        }
+        help
+    }
+
+    /// The preview: what would be declared, and what to do next.
+    fn show(&self, json: bool) -> String {
+        let missing = self.missing();
+        let help = self.help();
+        let key = self.key.as_ref().map(ProjectKey::as_str);
+        let repository = self.repository.as_ref().map(ToString::to_string);
+        if json {
+            let line = serde_json::json!({
+                "type": "onboard_preview",
+                "project": key,
+                "remote": self.remote,
+                "base": self.base,
+                "repository": repository,
+                "check": self.check,
+                "time_limit": self.time_limit,
+                "signs": self.signs,
+                "missing": missing,
+                "help": help,
+            });
+            return format!("{line}\n");
+        }
+        let mut out = Toon::new();
+        out.plain(0, "onboard", "preview, nothing is written yet");
+        out.maybe(0, "project", key);
+        out.maybe(0, "remote", self.remote.as_deref());
+        match &self.base {
+            Some(base) => out.text(0, "base", base),
+            None => out.plain(0, "base", "main (the daemon's default)"),
+        };
+        out.maybe(0, "repository", repository);
+        out.maybe(0, "check", self.check.as_deref());
+        out.plain(0, "time_limit", format!("{} s", self.time_limit));
+        if !self.signs.is_empty() {
+            out.list(0, "signs", &self.signs);
+        }
+        if !missing.is_empty() {
+            out.list(0, "missing", &missing);
+        }
+        out.help(&help);
+        out.finish()
+    }
+
+    /// The request that declares it. An error says what is missing.
+    fn declare(self) -> Result<Verb, String> {
+        let missing = self.missing();
+        let (Some(project), Some(remote), Some(check)) = (self.key, self.remote, self.check) else {
+            return Err(format!(
+                "nothing was declared, {} is missing: run `maykr {WORD}` without --apply to \
+                 see what is known",
+                missing.join(" and ")
+            ));
+        };
+        let mut command: Vec<String> = SHELL.map(str::to_owned).into();
+        command.push(check);
+        Ok(Verb::ProjectDeclare {
+            project,
+            declaration: Declaration {
+                remote,
+                base: self.base,
+                repository: self.repository,
+                check: command,
+                time_limit: self.time_limit,
+            },
+        })
+    }
+}
+
+/// What `maykr onboard` comes to, with these flags, run in this checkout.
+/// An error is a command line that cannot be carried out.
+pub fn plan(parsed: &Parsed, checkout: Option<&Checkout>, json: bool) -> Result<Plan, String> {
+    let proposal = Proposal::new(parsed, checkout)?;
+    if parsed.has("apply") {
+        return proposal.declare().map(Plan::Send);
+    }
+    Ok(Plan::Show(proposal.show(json)))
+}

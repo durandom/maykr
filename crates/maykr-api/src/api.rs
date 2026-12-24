@@ -413,6 +413,34 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
                 projects: self.projects.list()?,
             }),
             Verb::ProjectAdd { project } => self.project_add(project, &caller, now),
+            Verb::ProjectDeclare {
+                project,
+                declaration,
+            } => {
+                if let Some(why) = declaration.wrong() {
+                    return refuse(ErrorCode::BadRequest, why);
+                }
+                let files = self.projects.declare(project, declaration)?;
+                match self.project_add(project, &caller, now) {
+                    Ok(Reply::ProjectAdded {
+                        project,
+                        created,
+                        tracker,
+                    }) => Ok(Reply::ProjectDeclared {
+                        project,
+                        created,
+                        tracker,
+                        files,
+                    }),
+                    Ok(other) => Ok(other),
+                    Err(error) => {
+                        // What was declared may be why: it is not kept
+                        // for the next try.
+                        self.projects.undeclare(project, &files);
+                        Err(error)
+                    }
+                }
+            }
             Verb::WorktreeShow { seat } => self.worktree(seat, None),
             Verb::WorktreeDiscard { seat, token } => self.worktree(seat, Some(token)),
             Verb::ForgeCredential { repository } => {
@@ -1254,6 +1282,7 @@ fn in_project<P: Projects, T: Tokens>(
         | Verb::Logout {}
         | Verb::Home {}
         | Verb::ProjectAdd { .. }
+        | Verb::ProjectDeclare { .. }
         | Verb::ForgeCredential { .. }
         | Verb::ProjectList {}
         | Verb::WorktreeShow { .. }

@@ -74,7 +74,9 @@ pub fn after(verb: &Verb) -> After {
         Verb::Dismiss { .. } => look("notify list", "what is still in the Inbox"),
         Verb::Create { .. } => look("list", "the bead, if it was made"),
         Verb::Apply { .. } => look("changes", "the change, if it was made"),
-        Verb::ProjectAdd { .. } => look("project list", "the Project, if it was added"),
+        Verb::ProjectAdd { .. } | Verb::ProjectDeclare { .. } => {
+            look("project list", "the Project, if it was added")
+        }
         Verb::WorktreeDiscard { seat, .. } => look(
             format!("worktree show {seat}"),
             "the worktree; a refusal with the code no_worktree says it is gone",

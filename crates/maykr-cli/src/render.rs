@@ -297,10 +297,40 @@ pub fn reply(reply: &Reply, ctx: &Ctx) -> String {
             let create = format!("create epic \"<title>\" --project {project}");
             hints.push(format!("Run `maykr {create}` to plan the first Mission"));
         }
+        Reply::ProjectDeclared {
+            project,
+            created,
+            tracker,
+            files,
+        } => {
+            out.text(0, "project", project);
+            if *created {
+                out.plain(0, "created", "true");
+            } else {
+                out.plain(0, "created", "false (no-op: it was there already)");
+            }
+            out.text(0, "tracker", tracker);
+            let rows: Vec<Vec<Cell>> = files
+                .iter()
+                .map(|placed| {
+                    let how = if placed.written { "written" } else { "kept" };
+                    vec![Cell::text(&placed.file), Cell::text(how)]
+                })
+                .collect();
+            out.table(0, "files", &["file", "state"], &rows);
+            if files.iter().any(|placed| !placed.written) {
+                hints.push(
+                    "A file that was there was kept as it is, whatever was declared now".to_owned(),
+                );
+            }
+            let create = format!("create epic \"<title>\" --project {project}");
+            hints.push(format!("Run `maykr {create}` to plan the first Mission"));
+        }
         Reply::Projects { projects } => {
             if projects.is_empty() {
                 out.plain(0, "projects", "0 Projects, none was added yet");
-                hints.push("Run `maykr project add <key>` to add one".to_owned());
+                hints
+                    .push("Run `maykr onboard` in the checkout of a Project to add one".to_owned());
             } else {
                 out.list(0, "projects", projects);
             }
@@ -342,7 +372,7 @@ fn home(out: &mut Toon, hints: &mut Vec<String>, home: &Home, ctx: &Ctx) {
             let waiting = home.inbox.unwrap_or(0);
             out.plain(0, "inbox", format!("{waiting} waiting"));
             if home.projects.is_empty() {
-                hints.push("Run `maykr project add <key>` to add a Project".to_owned());
+                hints.push("Run `maykr onboard` in the checkout of a Project to add it".to_owned());
             } else {
                 if waiting > 0 {
                     hints.push(ctx.run("inbox", "to see what waits for you"));
