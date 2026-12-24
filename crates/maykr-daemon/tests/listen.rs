@@ -245,9 +245,7 @@ impl Running {
                 projects.add(&project).unwrap();
                 // Nobody can ask about the session: no beat takes it for
                 // one that has ended.
-                projects
-                    .mux()
-                    .make_unreachable(&"ganymede".parse().unwrap());
+                projects.mux().make_unreachable(&"first".parse().unwrap());
                 let mut tokens = FakeTokens::new();
                 let seat: SeatAddress = "uac@maykr".parse().unwrap();
                 let summon: SummonId = "1:r3:uac@maykr".parse().unwrap();
@@ -297,7 +295,7 @@ impl Drop for Running {
 
 fn factory() -> Config {
     let uac = RoleConfig {
-        arena: "ganymede".parse().unwrap(),
+        arena: "first".parse().unwrap(),
         scope: SeatScope::Project,
         claims: false,
     };
