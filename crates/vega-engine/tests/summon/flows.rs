@@ -810,3 +810,143 @@ fn two_crashes_in_the_landing_flow_change_nothing_about_it() {
     }
     assert!(both >= 80, "only {both} runs died twice");
 }
+
+// Late mail between the report and the landing (found by the dress
+// rehearsal): the Sentinel is woken again and reports a plain "done", while
+// the head it reported before still waits to land.
+
+fn late_mail_flow() -> Vec<Step> {
+    const LATE: &str = "Thank you, that is all.";
+    let mut steps = landing_flow();
+    // Before the coordinating role is woken for the verdict and asks.
+    let rest = steps.split_off(3);
+    steps.push(step(
+        "late mail for the Sentinel arrives",
+        |w, engine, now| {
+            let to = sentinel(&w.one);
+            engine
+                .post(&agent(&uac()), &to, Some(&w.one), LATE, now)
+                .expect("post");
+            true
+        },
+    ));
+    steps.push(step("the Sentinel is woken again", |w, engine, now| {
+        !w.fetch(engine, &sentinel(&w.one), now).is_empty()
+    }));
+    steps.push(step(
+        "the Sentinel handles its mail, reports a plain done, and ends",
+        |w, engine, now| {
+            let seat = sentinel(&w.one);
+            ack_all(engine, &seat, now);
+            report_and_exit(w, engine, &seat, Report::Done { head: None }, now);
+            true
+        },
+    ));
+    steps.push(step("the bead is still open", |w, _, _| {
+        assert!(!w.is_closed(&w.one), "closed under a head that waits");
+        true
+    }));
+    steps.extend(rest);
+    steps
+}
+
+fn landed_in_spite_of_late_mail(ran: &Ran, what: &str) {
+    let w = &ran.w;
+    quiet_afterwards(ran, what);
+    assert_eq!(w.forge.landings().len(), 1, "{what}");
+    assert!(w.is_closed(&w.one), "{what}");
+    let state = w.ledger.state();
+    assert_eq!(state.closing, [], "{what}");
+    assert!(state.offered.is_empty(), "{what}");
+    assert!(state.intents.is_empty(), "{what}: {:?}", state.intents);
+}
+
+#[test]
+fn a_crash_after_any_side_effect_never_closes_a_bead_under_the_head_it_waits_for() {
+    for pace in PACES {
+        let ran = run(landing_world(), &late_mail_flow(), pace, &[]);
+        assert!(ran.effects >= 40, "{} side effects", ran.effects);
+        landed_in_spite_of_late_mail(&ran, "no crash");
+        for point in 1..=ran.effects {
+            let ran = run(landing_world(), &late_mail_flow(), pace, &[point]);
+            let what = format!("pace {pace}, crash after side effect {point}");
+            assert_eq!(ran.crashes, 1, "{what}");
+            landed_in_spite_of_late_mail(&ran, &what);
+        }
+    }
+}
+
+// A program that does not end by itself after its report, as the terminal
+// program of a harness does not: the daemon stops it, and mail that comes
+// meanwhile wakes the seat again, in a session of its own.
+
+fn staying_flow() -> Vec<Step> {
+    const ANSWERED: &str = "The new one.";
+    vec![
+        step("the Sentinel fetches its brief", |w, engine, now| {
+            !w.fetch(engine, &sentinel(&w.two), now).is_empty()
+        }),
+        step("the Sentinel reports, and stays", |w, engine, now| {
+            let seat = sentinel(&w.two);
+            // Tried again after a crash, its program may be stopped: then
+            // the report was taken, as its one fact shows at the end.
+            let Some((_, session)) = w.session_of(&seat) else {
+                return true;
+            };
+            let waiting = Report::Waiting {
+                on: WaitingOn::Seat { seat: uac() },
+            };
+            match engine.report(&session, waiting, now) {
+                Ok(_) | Err(EngineError::NoSession { .. }) => true,
+                Err(error) => panic!("the report was refused: {error}"),
+            }
+        }),
+        step("mail for the Sentinel arrives", |w, engine, now| {
+            let to = sentinel(&w.two);
+            engine
+                .post(&agent(&uac()), &to, Some(&w.two), ANSWERED, now)
+                .expect("post");
+            true
+        }),
+        step("a new session has the mail", |w, engine, now| {
+            let briefs = w.fetch(engine, &sentinel(&w.two), now);
+            let has =
+                |brief: &vega_engine::Brief| brief.mail.iter().any(|mail| mail.text == ANSWERED);
+            briefs.iter().any(has)
+        }),
+        step("the Sentinel handles its mail", |w, engine, now| {
+            ack_all(engine, &sentinel(&w.two), now);
+            true
+        }),
+    ]
+}
+
+fn the_first_program_is_gone(ran: &Ran, what: &str) {
+    let w = &ran.w;
+    quiet_afterwards(ran, what);
+    let started = w.mux.started();
+    assert_eq!(started.len(), 2, "{what}: {started:?}");
+    assert_eq!(w.mux.stopped(), started[..1], "{what}: the first, once");
+    assert_eq!(w.mux.running().len(), 1, "{what}");
+    let waiting = Report::Waiting {
+        on: WaitingOn::Seat { seat: uac() },
+    };
+    let seat = sentinel(&w.two);
+    assert_eq!(w.facts(&w.two), [reported(&seat, waiting)], "{what}");
+    assert!(w.ledger.state().ending.is_empty(), "{what}");
+}
+
+#[test]
+fn a_crash_after_any_side_effect_loses_no_report_and_leaves_no_program_behind() {
+    for pace in PACES {
+        let ran = run(question_world(), &staying_flow(), pace, &[]);
+        assert!(ran.effects >= 15, "{} side effects", ran.effects);
+        the_first_program_is_gone(&ran, "no crash");
+        for point in 1..=ran.effects {
+            let ran = run(question_world(), &staying_flow(), pace, &[point]);
+            let what = format!("pace {pace}, crash after side effect {point}");
+            assert_eq!(ran.crashes, 1, "{what}");
+            the_first_program_is_gone(&ran, &what);
+        }
+    }
+}

@@ -17,7 +17,7 @@ use std::rc::Rc;
 use vega_api::{Added, Parts, ProjectError, Projects};
 use vega_core::harness_config::Host;
 use vega_core::steering::Steering;
-use vega_core::{ArenaName, Mux, ProjectKey};
+use vega_core::{ArenaName, Mux, ProjectKey, Worktrees};
 use vega_daemon::arenas::{Arena, Arenas};
 use vega_daemon::launch::{self, Ground, Launching, Setup};
 use vega_daemon::programs::ArenaPrograms;
@@ -463,5 +463,13 @@ impl Projects for Rest {
             config: opened.files.config.clone(),
             steering: Steering::default(),
         })
+    }
+
+    fn worktrees(&self, project: &ProjectKey, arena: &ArenaName) -> Option<Box<dyn Worktrees>> {
+        let opened = self.opened.get(project)?.as_ref().ok()?;
+        let seats = opened.seats.arenas.get(arena)?;
+        // The clone the sessions there get their worktrees from: on an
+        // Arena that is another host, everything of it is done over there.
+        Some(Box::new(seats.clone.clone()))
     }
 }

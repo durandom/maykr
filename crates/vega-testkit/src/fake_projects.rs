@@ -3,12 +3,12 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use vega_api::{Added, Parts, ProjectError, Projects};
-use vega_core::ProjectKey;
 use vega_core::rule::RuleSet;
 use vega_core::steering::Steering;
+use vega_core::{ArenaName, ProjectKey, Worktrees};
 use vega_engine::Config;
 
-use crate::{FakeForge, FakeGate, FakeLedger, FakeMux, SharedBeadStore};
+use crate::{FakeForge, FakeGate, FakeLedger, FakeMux, FakeWorktrees, SharedBeadStore};
 
 /// The Projects of a factory in memory: per Project a work store, a ledger,
 /// a gate and a forge, and one mux for all of them.
@@ -30,6 +30,8 @@ struct Project {
     ledger: FakeLedger,
     gate: FakeGate,
     forge: FakeForge,
+    /// Its clone in each Arena.
+    trees: BTreeMap<ArenaName, FakeWorktrees>,
     rules: RuleSet,
     config: Config,
     unavailable: bool,
@@ -75,6 +77,13 @@ impl FakeProjects {
         self.with(project, |held| held.forge.clone())
     }
 
+    /// The clone of a Project in an Arena.
+    pub fn trees(&self, project: &ProjectKey, arena: &ArenaName) -> FakeWorktrees {
+        self.with(project, |held| {
+            held.trees.entry(arena.clone()).or_default().clone()
+        })
+    }
+
     pub fn config(&self, project: &ProjectKey) -> Config {
         self.with(project, |held| held.config.clone())
     }
@@ -112,6 +121,7 @@ impl Projects for FakeProjects {
             ledger: FakeLedger::new(),
             gate: FakeGate::new(),
             forge: FakeForge::new(),
+            trees: BTreeMap::new(),
             rules: RuleSet::default_set(),
             config,
             unavailable: false,
@@ -151,5 +161,12 @@ impl Projects for FakeProjects {
             config: held.config.clone(),
             steering: Steering::default(),
         })
+    }
+
+    fn worktrees(&self, project: &ProjectKey, arena: &ArenaName) -> Option<Box<dyn Worktrees>> {
+        let mut inner = self.inner.borrow_mut();
+        let trees = &mut inner.get_mut(project)?.trees;
+        let here = trees.entry(arena.clone()).or_default().clone();
+        Some(Box::new(here))
     }
 }

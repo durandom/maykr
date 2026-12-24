@@ -19,8 +19,8 @@ use std::rc::Rc;
 
 use vega_api::{Added, Parts, ProjectError, Projects};
 use vega_core::{
-    Actor, Bead, BeadError, BeadFilter, BeadId, BeadStore, BeadUpdate, Change, ChangeSeq,
-    ClaimNumber, Fact, NewBead, ProjectKey, SeatAddress, Timestamp,
+    Actor, ArenaName, Bead, BeadError, BeadFilter, BeadId, BeadStore, BeadUpdate, Change,
+    ChangeSeq, ClaimNumber, Fact, NewBead, ProjectKey, SeatAddress, Timestamp, Worktrees,
 };
 use vega_daemon::Home;
 
@@ -183,6 +183,10 @@ impl<P: Projects> Projects for BdProjects<P> {
             config: rest.config,
             steering: rest.steering,
         })
+    }
+
+    fn worktrees(&self, project: &ProjectKey, arena: &ArenaName) -> Option<Box<dyn Worktrees>> {
+        self.rest.worktrees(project, arena)
     }
 }
 

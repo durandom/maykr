@@ -8,6 +8,7 @@ mod config;
 mod crash;
 mod delivery;
 mod end_to_end;
+mod ending;
 mod flows;
 mod forget;
 mod gate;
@@ -24,6 +25,7 @@ mod pump;
 mod scenario;
 mod tick;
 mod work;
+mod worktrees;
 
 use std::collections::BTreeMap;
 use std::str::FromStr;

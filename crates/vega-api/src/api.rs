@@ -316,17 +316,11 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
                 let project = self.project_of(request, &caller)?;
                 let mut shop = open(&self.projects, &mut self.tokens, &project)?;
                 let reply = in_project(&mut shop, verb, &caller, now)?;
-                // The session ends with its report: its program is stopped
-                // and its token is dead.
-                let reported = match (verb, &caller) {
-                    (Verb::Report { .. }, Caller::Seat { token, grant }) => Some((token, grant)),
-                    _ => None,
-                };
-                if let Some((_, grant)) = reported {
-                    shop.engine.stop_session(&grant.seat, &grant.summon);
-                }
                 drop(shop);
-                if let Some((token, _)) = reported {
+                // The session ends with its report: its token is dead. Its
+                // program is stopped by a later beat, when this answer has
+                // reached it.
+                if let (Verb::Report { .. }, Caller::Seat { token, .. }) = (verb, &caller) {
                     self.tokens.kill(token)?;
                 }
                 Ok(reply)
@@ -487,7 +481,8 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
         beat
     }
 
-    /// The beat of one Project: it pumps and ticks, and the token of every
+    /// The beat of one Project: it pumps and ticks, removes one worktree
+    /// nobody needs any more when there is one, and the token of every
     /// session of it that is certainly gone dies. Gives what was done and
     /// how many tokens died. A Project that cannot be opened says why and
     /// stands in the way of no other.
@@ -496,6 +491,17 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
             let mut shop = open(&self.projects, &mut self.tokens, project)?;
             let pumped = shop.engine.pump(now)?;
             let ticked = shop.engine.tick(now)?;
+            // One worktree per beat at most: a clone may be slow, and
+            // requests wait for the beat. What goes wrong with it is
+            // written down by the engine or tried again by the next beat.
+            let due = shop.engine.worktrees_due(now).unwrap_or_default();
+            let first = due.into_iter().find_map(|(arena, seat)| {
+                let trees = self.projects.worktrees(project, &arena)?;
+                Some((seat, trees))
+            });
+            if let Some((seat, mut trees)) = first {
+                let _ = shop.engine.clear_worktree(&seat, trees.as_mut(), now);
+            }
             Ok((pumped, ticked))
         })();
         (done, self.sweep(project))

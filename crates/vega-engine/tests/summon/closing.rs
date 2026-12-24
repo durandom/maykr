@@ -4,7 +4,7 @@
 
 use vega_core::steering::Action;
 use vega_core::{Actor, BeadId, BeadKind, BeadStore, ChangeKind, Report, SeatAddress, SessionEnd};
-use vega_engine::Step;
+use vega_engine::{EngineError, Step};
 
 use super::{World, commit, parsed, sentinel, summon, t, uac, world};
 
@@ -196,6 +196,201 @@ fn a_close_the_daemon_died_before_is_made_by_the_next_tick() {
             ChangeKind::Closed
         ]
     );
+}
+
+// Work reported with a head waits for its landing.
+
+fn offers(head: char) -> Report {
+    Report::Done {
+        head: Some(commit(head)),
+    }
+}
+
+/// Late mail wakes the Sentinel of a bead once more: its session starts at
+/// `at`, fetches the brief as `session` and reports a second later.
+pub fn woken_again(w: &World, bead: &BeadId, session: &str, report: Report, at: u64) {
+    let seat = sentinel(bead);
+    w.store()
+        .comment(&Actor::Slayer, bead, Some(&seat), "Thank you.", t(at))
+        .unwrap();
+    let id = summon(w.last_change(), "r4-comment", &seat);
+    let mut engine = w.engine();
+    engine.pump(t(at)).unwrap();
+    engine.brief(&id, &parsed(session), t(at)).unwrap();
+    engine.report(&parsed(session), report, t(at + 1)).unwrap();
+    w.exit(&seat);
+}
+
+#[test]
+fn a_plain_done_after_a_head_leaves_the_bead_open_until_that_head_has_landed() {
+    let w = world();
+    w.judged(&w.one, "s-1", &commit('1'));
+
+    woken_again(&w, &w.one, "s-2", done(), 10);
+    w.engine().tick(t(12)).unwrap();
+
+    assert!(!w.is_closed(&w.one), "its head has not landed");
+    assert_eq!(w.owner(&w.one).unwrap().seat, sentinel(&w.one));
+    // The landing is not refused, and closes the bead.
+    w.engine()
+        .request_landing(&Actor::Slayer, &w.one, t(13))
+        .unwrap();
+    assert_eq!(w.forge.landings().len(), 1);
+    assert!(w.is_closed(&w.one));
+    assert!(w.ledger.state().offered.is_empty());
+}
+
+#[test]
+fn a_plain_done_after_a_red_verdict_does_not_close_the_bead_either() {
+    let w = world();
+    w.gate.fail(&commit('1'), super::EVIDENCE);
+    w.judged(&w.one, "s-1", &commit('1'));
+
+    woken_again(&w, &w.one, "s-2", done(), 10);
+    w.engine().tick(t(12)).unwrap();
+
+    assert!(!w.is_closed(&w.one));
+}
+
+#[test]
+fn work_that_was_given_up_waits_for_no_landing() {
+    let w = world();
+    w.judged(&w.one, "s-1", &commit('1'));
+    let gave_up = Report::GaveUp {
+        reason: "It cannot be done.".to_owned(),
+    };
+    woken_again(&w, &w.one, "s-2", gave_up, 10);
+    assert!(!w.is_closed(&w.one), "giving up closes nothing");
+
+    woken_again(&w, &w.one, "s-3", done(), 20);
+
+    assert!(w.is_closed(&w.one));
+}
+
+#[test]
+fn a_waiting_report_does_not_take_the_offered_head_back() {
+    let w = world();
+    w.judged(&w.one, "s-1", &commit('1'));
+    let waits = Report::Waiting {
+        on: vega_core::WaitingOn::Slayer,
+    };
+    woken_again(&w, &w.one, "s-2", waits, 10);
+
+    woken_again(&w, &w.one, "s-3", done(), 20);
+
+    assert!(!w.is_closed(&w.one));
+}
+
+#[test]
+fn a_head_reported_over_a_close_that_still_waits_takes_the_close_back() {
+    let w = world();
+    w.at_work(&w.one, "s-1");
+    // The daemon is to close the bead and could not yet: a bead was made
+    // below it in the meantime.
+    w.add(BeadKind::Task, "One more", Some(&w.one));
+    let mut state = w.ledger.state();
+    state.closing.push(w.one.clone());
+    w.ledger.set(state);
+
+    w.engine()
+        .report(&parsed("s-1"), offers('1'), t(3))
+        .unwrap();
+
+    assert_eq!(w.ledger.state().closing, []);
+}
+
+#[test]
+fn a_head_that_landed_is_waited_for_no_longer_even_when_the_close_must_wait() {
+    let w = world();
+    w.judged(&w.one, "s-1", &commit('1'));
+    let below = w.add(BeadKind::Task, "One more", Some(&w.one));
+
+    w.engine()
+        .request_landing(&Actor::Slayer, &w.one, t(6))
+        .unwrap();
+
+    assert_eq!(w.forge.landings().len(), 1);
+    assert!(!w.is_closed(&w.one), "a bead below it is open");
+    let state = w.ledger.state();
+    assert!(state.offered.is_empty());
+    assert_eq!(state.closing, std::slice::from_ref(&w.one));
+    w.store().close(&Actor::Slayer, &below, t(7)).unwrap();
+    w.engine().tick(t(8)).unwrap();
+    assert!(w.is_closed(&w.one));
+}
+
+#[test]
+fn an_older_head_does_not_land_once_a_newer_one_was_reported() {
+    let w = world();
+    w.judged(&w.one, "s-1", &commit('1'));
+    woken_again(&w, &w.one, "s-2", offers('2'), 10);
+    // The daemon has not read the new report yet: no gate runs for it. The
+    // latest verdict is still green for the old head.
+    let asked = w.engine().request_landing(&Actor::Slayer, &w.one, t(12));
+
+    let bead = w.one.clone();
+    assert_eq!(asked, Err(EngineError::NoGreenVerdict { bead }));
+    assert_eq!(w.forge.landings(), []);
+    assert!(!w.is_closed(&w.one));
+}
+
+#[test]
+fn a_landing_that_waits_is_dropped_when_a_newer_head_is_reported() {
+    let w = world();
+    w.judged(&w.one, "s-1", &commit('1'));
+    w.forge.make_unavailable();
+    let mut engine = w.engine();
+    engine
+        .request_landing(&Actor::Slayer, &w.one, t(6))
+        .unwrap();
+    woken_again(&w, &w.one, "s-2", offers('2'), 10);
+    w.forge.make_available();
+
+    // A tick before the pump has read the new report.
+    w.engine().tick(t(12)).unwrap();
+
+    assert_eq!(w.forge.landings(), []);
+    assert_eq!(w.ledger.state().reactions, []);
+}
+
+#[test]
+fn a_landing_under_way_for_an_older_head_does_not_close_the_bead_under_the_newer_one() {
+    let w = world();
+    w.judged(&w.one, "s-1", &commit('1'));
+    // The landing is begun and the daemon dies before the forge is asked.
+    let base = w.forge.tip();
+    let mut state = w.ledger.state();
+    let mut landing = vega_core::ReactionIntent::new(
+        w.last_change(),
+        vega_core::Reaction::Land {
+            bead: w.one.clone(),
+            head: commit('1'),
+        },
+        "Asked.",
+        t(6),
+    );
+    landing.base = Some(base);
+    state.reactions.push(landing);
+    state.offered.insert(w.one.clone(), commit('2'));
+    w.ledger.set(state);
+
+    w.engine().tick(t(7)).unwrap();
+
+    assert_eq!(w.forge.landings().len(), 1);
+    assert!(!w.is_closed(&w.one), "the newer head has not landed");
+    assert_eq!(w.ledger.state().offered[&w.one], commit('2'));
+}
+
+#[test]
+fn a_bead_the_slayer_closed_is_not_remembered_as_waiting_for_its_landing() {
+    let w = world();
+    w.judged(&w.one, "s-1", &commit('1'));
+    assert_eq!(w.ledger.state().offered.len(), 1);
+    w.store().close(&Actor::Slayer, &w.one, t(6)).unwrap();
+
+    w.engine().tick(t(7)).unwrap();
+
+    assert!(w.ledger.state().offered.is_empty());
 }
 
 // Readiness.

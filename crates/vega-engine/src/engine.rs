@@ -8,9 +8,10 @@ use vega_core::rule::{Outcome, Precondition, RuleOutcome, RuleSet, SeatScope, Wh
 use vega_core::steering::{Guarded, STEER_HOLD};
 use vega_core::{
     Actor, ArenaName, Bead, BeadError, BeadId, BeadState, BeadStore, Change, ChangeKind,
-    ChangeName, ChangeSeq, EndName, Forge, Gate, InboxKind, Intent, LaunchSpec, Ledger,
-    LedgerError, LedgerState, Mux, MuxError, Pointer, Reaction, ReactionIntent, SeatAddress, Sent,
-    Session, SessionEnd, SessionId, SessionState, Stall, Stalled, Started, SummonId, Timestamp,
+    ChangeName, ChangeSeq, EndName, Forge, Gate, InboxKind, Intent, KeptWorktree, LaunchSpec,
+    Ledger, LedgerError, LedgerState, Mux, MuxError, Pointer, Reaction, ReactionIntent,
+    SeatAddress, Sent, Session, SessionEnd, SessionId, SessionState, Stall, Stalled, Started,
+    SummonId, Timestamp,
 };
 
 use crate::brief::hold;
@@ -549,6 +550,13 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
             Ok(found) => found,
             Err(reason) => return Ok(Step::Unknown { reason }),
         };
+        // A session that reported takes nothing more, and the seat gets no
+        // second one beside it.
+        let ended = state.ending.contains_key(seat);
+        if !self.make_way(state, seat, now)? {
+            return Ok(Step::Pending(Pending::Ending));
+        }
+        let running = running.filter(|_| !ended);
 
         if let Some(session) = running {
             if session.id != *id {
@@ -582,6 +590,13 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
             return Ok(Step::Pending(Pending::AtCap { running, cap }));
         }
         let spec = LaunchSpec::for_summon(id, &intent.bead);
+        // The start makes the worktree of the seat: from this save on it is
+        // looked after.
+        if seat.bead.is_some() {
+            state
+                .worktrees
+                .insert(seat.clone(), KeptWorktree::default());
+        }
         self.mark(state, id, |intent| {
             intent.starts += 1;
             intent.fired_at = Some(now);

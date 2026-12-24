@@ -119,6 +119,14 @@ impl WorktreesBench for FarLab {
     fn cut_off(&mut self) {
         self.lab.cut_off();
     }
+
+    fn half_remove(&mut self, seat: &SeatAddress) {
+        let path = self.path(seat);
+        self.trees.forge().begin_removal(seat).expect("the note");
+        for file in ["a.txt", ".git"] {
+            std::fs::remove_file(path.join(file)).expect("a file");
+        }
+    }
 }
 
 vega_testkit::worktrees_contract!(|| Box::new(FarLab::new()), unless skipped);

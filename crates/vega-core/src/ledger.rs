@@ -48,6 +48,29 @@ pub struct LedgerState {
     /// one that was reported done and has nothing to land. A bead is put
     /// here in the same save as what it follows from.
     pub closing: Vec<BeadId>,
+    /// The head each bead was last reported done with, while it has neither
+    /// landed nor been given up. The daemon does not close such a bead on a
+    /// report that names no head.
+    pub offered: BTreeMap<BeadId, CommitId>,
+    /// The seats whose session has reported and whose program is still to
+    /// be stopped, with the time of the report. It is put here in the same
+    /// save as the end of the session, and leaves when no session runs for
+    /// the seat any more. Until then the seat gets no other session.
+    pub ending: BTreeMap<SeatAddress, Timestamp>,
+    /// The seats of beads that may have a worktree in their Arena. A seat is
+    /// put here in the same save as the start that makes one, and leaves
+    /// when the worktree was removed.
+    pub worktrees: BTreeMap<SeatAddress, KeptWorktree>,
+}
+
+/// What the daemon knows of a worktree it is to remove one day.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct KeptWorktree {
+    /// Until when it is kept for a person to look at. `None`: its seat may
+    /// still work in it.
+    pub until: Option<Timestamp>,
+    /// The Slayer was told that it cannot be removed.
+    pub told: bool,
 }
 
 impl Default for LedgerState {
@@ -64,7 +87,18 @@ impl Default for LedgerState {
             mail_woken: BTreeMap::new(),
             hops: BTreeMap::new(),
             closing: Vec::new(),
+            offered: BTreeMap::new(),
+            ending: BTreeMap::new(),
+            worktrees: BTreeMap::new(),
         }
+    }
+}
+
+impl LedgerState {
+    /// Whether a bead was reported done with another head than this one
+    /// since: this one is not what is to land.
+    pub fn replaced(&self, bead: &BeadId, head: &CommitId) -> bool {
+        self.offered.get(bead).is_some_and(|latest| latest != head)
     }
 }
 
@@ -94,9 +128,12 @@ pub struct ReactionIntent {
     pub reason: String,
     pub intended_at: Timestamp,
     /// Until when the daemon waits before it goes on with the reaction by
-    /// force: set when a session was told to stop, and at that time the
-    /// session is stopped. Unset as long as nothing was done.
+    /// force: set when the daemon first looked at a session that is to
+    /// stop, and at that time the session is stopped, whether it could be
+    /// told or not. Unset as long as nothing was done.
     pub deadline: Option<Timestamp>,
+    /// The session was told to stop. It is told once.
+    pub told: bool,
     /// The base the reaction is carried out on, once the daemon has asked
     /// for it: the base a gate run was started on, or the base a landing
     /// is under way on. It is saved before the run is started or the
@@ -119,6 +156,7 @@ impl ReactionIntent {
             reason: reason.into(),
             intended_at: at,
             deadline: None,
+            told: false,
             base: None,
         }
     }

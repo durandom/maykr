@@ -129,6 +129,15 @@ fn scenario_1_from_an_idea_to_a_closed_mission_with_the_daemon_killed_on_the_way
     let (model, wiring) = (&tasks[0], &tasks[2]);
     assert!(at(wiring) < at(model), "newest first: {main:#?}");
 
+    // A Sentinel that was thanked was woken again with its head still
+    // waiting to land, and reported a plain "done": the bead stayed open
+    // for the landing, which is what the count above shows.
+    let again = "woken again after the work was handed in";
+    assert!(
+        stage.standin().iter().any(|line| line.what == again),
+        "no Sentinel was woken by late mail before its landing"
+    );
+
     // The real code on the way: tokens and shims, the question of git's
     // shim before a commit and a push, hints, pointers.
     let log = stage.standin();
@@ -150,6 +159,7 @@ fn scenario_1_from_an_idea_to_a_closed_mission_with_the_daemon_killed_on_the_way
         said("typed: ") > 0 && said("Fetch its brief: ") > 0,
         "a pointer was typed to a session"
     );
+    stage.every_report_was_answered(1);
     stage.no_secret_in_any_output();
 
     stage.report("Scenario 1 (three tasks, one waits for another; vegad killed once with kill -9)");
@@ -236,6 +246,7 @@ fn scenario_10_two_arenas_on_one_host() {
         ) >= 1
     );
     stage.second_arena_is_apart();
+    stage.every_report_was_answered(0);
     stage.no_secret_in_any_output();
 
     stage.report(

@@ -47,6 +47,9 @@ pub enum Pending {
     AtCap { running: u32, cap: u32 },
     /// A hold is in effect, from this bead. Hold always wins.
     Held { by: BeadId },
+    /// The session of the seat has reported and its program still runs. The
+    /// summon is carried out when that is gone.
+    Ending,
     /// A session was started for it as often as allowed.
     StartsSpent { starts: u32 },
 }

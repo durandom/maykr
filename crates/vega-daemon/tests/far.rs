@@ -3,7 +3,6 @@
 
 mod scratch;
 
-use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -198,7 +197,6 @@ fn a_program_is_looked_for_there_and_not_here() {
 struct Two {
     far: FarArena,
     here: PathBuf,
-    cleared: Rc<RefCell<Vec<(SummonId, bool)>>>,
 }
 
 impl Placing for Two {
@@ -237,11 +235,6 @@ impl Placing for Two {
             sessions: self.far.path("work/sessions"),
         })
     }
-
-    fn clear(&mut self, _: &ArenaName, id: &SummonId, seat_is_free: bool) -> Result<(), String> {
-        self.cleared.borrow_mut().push((id.clone(), seat_is_free));
-        Ok(())
-    }
 }
 
 struct Stage {
@@ -250,7 +243,6 @@ struct Stage {
     mux: FakeMux,
     here: FakeHarness,
     there: FakeHarness,
-    cleared: Rc<RefCell<Vec<(SummonId, bool)>>>,
     launching: Launching<FakeMux, FakeHarness>,
 }
 
@@ -260,7 +252,6 @@ fn stage() -> Stage {
     let daemon = scratch.path().join("daemon");
     let mux = FakeMux::new();
     let (here, there) = (FakeHarness::new(), FakeHarness::new());
-    let cleared = Rc::default();
     let role = RoleSetup {
         prompt: "You are the test's sentinel.\n".to_owned(),
         harness: "fake".to_owned(),
@@ -284,7 +275,6 @@ fn stage() -> Stage {
         .placing(Box::new(Two {
             far: far.clone(),
             here: daemon,
-            cleared: Rc::clone(&cleared),
         }))
         .harness_on(triton(), there.clone());
     Stage {
@@ -293,7 +283,6 @@ fn stage() -> Stage {
         mux,
         here,
         there,
-        cleared,
         launching,
     }
 }
@@ -346,7 +335,7 @@ fn a_session_on_the_daemons_own_host_is_made_here_as_ever() {
     stage.mux.end(&ganymede(), &id);
     stage.launching.forget(&ganymede(), &id).unwrap();
     assert!(dir.is_dir());
-    assert!(stage.cleared.borrow().is_empty());
+    assert!(stage.far.calls().is_empty());
 }
 
 #[test]
@@ -367,6 +356,9 @@ fn an_arena_that_cannot_be_reached_starts_nothing() {
 #[test]
 fn a_session_that_is_forgotten_leaves_nothing_there() {
     let mut stage = stage();
+    // The worktree of the seat, which the launcher only names.
+    let tree = stage.far.real(&stage.far.path("work/tree"));
+    fs::create_dir_all(&tree).unwrap();
     let (old, new) = (id(42), id(43));
     let dir = |id| {
         stage
@@ -387,14 +379,14 @@ fn a_session_that_is_forgotten_leaves_nothing_there() {
     assert_ne!(stage.mux.state(&triton(), &old), SessionState::Absent);
     stage.far.away(false);
 
-    // A later session of the seat still uses its worktree.
+    // Only its own directory goes, and no other session's.
     stage.launching.forget(&triton(), &old).unwrap();
     assert!(!old_dir.exists() && new_dir.is_dir());
     assert_eq!(stage.mux.state(&triton(), &old), SessionState::Absent);
     stage.mux.end(&triton(), &new);
     stage.launching.forget(&triton(), &new).unwrap();
     assert!(!new_dir.exists());
-    // The first try, the one that was repeated, and the last session.
-    let cleared = [(old.clone(), false), (old, false), (new, true)];
-    assert_eq!(*stage.cleared.borrow(), cleared);
+    assert_eq!(stage.mux.state(&triton(), &new), SessionState::Absent);
+    // The worktree is not the launcher's: the engine removes it.
+    assert!(tree.is_dir());
 }

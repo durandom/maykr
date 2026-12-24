@@ -5,6 +5,7 @@ use std::rc::Rc;
 
 use vega_core::{CommitId, SeatAddress, Worktree, WorktreeError, Worktrees};
 
+use crate::Crash;
 use crate::worktrees_contract::WorktreesBench;
 
 /// A clone with worktrees in memory, and its remote. It passes the contract
@@ -17,6 +18,7 @@ use crate::worktrees_contract::WorktreesBench;
 #[derive(Debug, Clone)]
 pub struct FakeWorktrees {
     inner: Rc<RefCell<Inner>>,
+    crash: Crash,
 }
 
 #[derive(Debug)]
@@ -24,6 +26,8 @@ struct Tree {
     head: CommitId,
     /// Whether it holds a change that is not committed.
     edited: bool,
+    /// A removal was begun and cut off: what is left is no worktree.
+    half: bool,
 }
 
 #[derive(Debug)]
@@ -81,7 +85,8 @@ impl Inner {
 
     fn tree(&self, seat: &SeatAddress) -> Result<&Tree, WorktreeError> {
         let none = || WorktreeError::NoWorktree { seat: seat.clone() };
-        self.worktrees.get(seat).ok_or_else(none)
+        let whole = self.worktrees.get(seat).filter(|tree| !tree.half);
+        whole.ok_or_else(none)
     }
 }
 
@@ -108,6 +113,31 @@ impl FakeWorktrees {
         inner.seen_main = first;
         Self {
             inner: Rc::new(RefCell::new(inner)),
+            crash: Crash::new(),
+        }
+    }
+
+    /// The same clone, whose removals count as side effects for `crash`:
+    /// one when a worktree is half removed, one when it is gone.
+    pub fn crashing(mut self, crash: &Crash) -> Self {
+        self.crash = crash.clone();
+        self
+    }
+
+    /// The seats something is there of, whole or half removed.
+    pub fn there(&self) -> Vec<SeatAddress> {
+        self.inner.borrow().worktrees.keys().cloned().collect()
+    }
+
+    /// Takes the worktree away in two steps, as a real one goes file by
+    /// file.
+    fn take_away(&mut self, seat: &SeatAddress) {
+        let half = |tree: &mut Tree| tree.half = true;
+        let known = self.inner.borrow_mut().worktrees.get_mut(seat).map(half);
+        if known.is_some() {
+            self.crash.effect();
+            self.inner.borrow_mut().worktrees.remove(seat);
+            self.crash.effect();
         }
     }
 
@@ -132,6 +162,12 @@ impl FakeWorktrees {
     pub fn edit(&self, seat: &SeatAddress) {
         let mut inner = self.inner.borrow_mut();
         inner.worktrees.get_mut(seat).expect("a worktree").edited = true;
+    }
+
+    /// Somebody takes the change that was not committed out again.
+    pub fn settle(&self, seat: &SeatAddress) {
+        let mut inner = self.inner.borrow_mut();
+        inner.worktrees.get_mut(seat).expect("a worktree").edited = false;
     }
 
     /// Moves the main line on the remote. Gives the new tip.
@@ -168,12 +204,16 @@ impl Worktrees for FakeWorktrees {
     fn worktree(&mut self, seat: &SeatAddress) -> Result<Worktree, WorktreeError> {
         let mut inner = self.inner.borrow_mut();
         let branch = branch(seat);
+        inner
+            .worktrees
+            .retain(|there, tree| there != seat || !tree.half);
         if !inner.worktrees.contains_key(seat) {
             let seen = inner.seen_branches.get(&branch);
             let head = seen.unwrap_or(&inner.seen_main).clone();
             let tree = Tree {
                 head,
                 edited: false,
+                half: false,
             };
             inner.worktrees.insert(seat.clone(), tree);
         }
@@ -185,22 +225,23 @@ impl Worktrees for FakeWorktrees {
     }
 
     fn remove(&mut self, seat: &SeatAddress) -> Result<(), WorktreeError> {
-        let mut inner = self.inner.borrow_mut();
+        let inner = self.inner.borrow();
         let Some(tree) = inner.worktrees.get(seat) else {
             return Ok(());
         };
         let seen = inner.seen_branches.get(&branch(seat));
         let on_remote = inner.within(&tree.head, &inner.seen_main)
             || seen.is_some_and(|seen| inner.within(&tree.head, seen));
-        if tree.edited || !on_remote {
+        if !tree.half && (tree.edited || !on_remote) {
             return Err(WorktreeError::NotPublished { seat: seat.clone() });
         }
-        inner.worktrees.remove(seat);
+        drop(inner);
+        self.take_away(seat);
         Ok(())
     }
 
     fn discard(&mut self, seat: &SeatAddress) -> Result<(), WorktreeError> {
-        self.inner.borrow_mut().worktrees.remove(seat);
+        self.take_away(seat);
         Ok(())
     }
 
@@ -297,5 +338,10 @@ impl WorktreesBench for FakeWorktreesBench {
 
     fn cut_off(&mut self) {
         self.clone.make_unavailable();
+    }
+
+    fn half_remove(&mut self, seat: &SeatAddress) {
+        let mut inner = self.clone.inner.borrow_mut();
+        inner.worktrees.get_mut(seat).expect("a worktree").half = true;
     }
 }

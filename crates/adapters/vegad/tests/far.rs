@@ -11,17 +11,24 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use vega_core::{ArenaExec, ArenaName, LaunchSpec, Mux, SessionState, Started, SummonId};
+use vega_api::Projects;
+use vega_core::steering::{Action, Guarded, Steering};
+use vega_core::{
+    Actor, ArenaExec, ArenaName, BeadId, BeadKind, BeadState, BeadStore, ChangeSeq, LaunchSpec,
+    LedgerState, Mux, NewBead, ProjectKey, SeatAddress, SessionId, SessionState, Started, SummonId,
+    Timestamp, WorktreeError,
+};
 use vega_daemon::launch::session_dir;
 use vega_daemon::tools::LocalExec;
 use vega_daemon::{DaemonConfig, Home, arenas, files, programs};
+use vega_engine::{Cleared, Engine, LANDED_KEPT};
 use vega_git_lab::Lab;
 use vega_harness_claude::ArenaHarness;
-use vega_testkit::{FakeMux, FarArena};
+use vega_testkit::{FakeForge, FakeGate, FakeLedger, FakeMux, FarArena, SharedBeadStore};
 use vegad::check::{Report, Status, check};
 use vegad::compose;
 use vegad::init::init;
-use vegad::rest::{Shared, place};
+use vegad::rest::{Rest, Shared, place};
 use vegad::ways::Ways;
 
 fn triton() -> ArenaName {
@@ -244,10 +251,12 @@ fn everything_of_a_session_is_made_on_its_arena_and_removed_there() {
         assert!(!found, "the token is in {path:?}");
     }
 
-    // Over and forgotten: its directory and its worktree are gone.
+    // Over and forgotten: its directory is gone. The worktree is the
+    // engine's to remove, by its own rule.
     it.mux.end(&triton(), &id);
     it.launching.forget(&triton(), &id).unwrap();
-    assert!(!there(&dir).exists() && !there(&tree).exists());
+    assert!(!there(&dir).exists());
+    assert!(there(&tree).join(".git").is_file());
     assert!(there(&work.join("clone")).exists());
 }
 
@@ -265,6 +274,183 @@ fn work_that_is_nowhere_else_is_never_removed() {
 
     assert!(tree.join("work.txt").is_file());
     assert_eq!(it.mux.state(&triton(), &id), SessionState::Absent);
+    // Nor by the way the engine removes a worktree.
+    let project: ProjectKey = "widget".parse().unwrap();
+    let mut rest = Rest::new(it.site.shared(Rc::new(it.far.clone())));
+    rest.add(&project).unwrap();
+    let mut trees = rest.worktrees(&project, &triton()).unwrap();
+    trees.sync().unwrap();
+    let refused = trees.remove(id.seat());
+    assert!(
+        matches!(refused, Err(WorktreeError::NotPublished { .. })),
+        "{refused:?}"
+    );
+    assert!(tree.join("work.txt").is_file());
+}
+
+fn at(second: u64) -> Timestamp {
+    Timestamp::from_unix_millis(second * 1000)
+}
+
+type TheEngine = Engine<
+    SharedBeadStore,
+    vega_daemon::Launching<FakeMux, ArenaHarness>,
+    FakeLedger,
+    FakeGate,
+    FakeForge,
+>;
+
+/// The engine over the launcher and the Projects of the daemon, with
+/// triton as an Arena of its own file system. Work store, mux, ledger,
+/// gate and landing are fakes.
+struct Played {
+    it: Far,
+    rest: Rest,
+    project: ProjectKey,
+    store: SharedBeadStore,
+    ledger: FakeLedger,
+    gate: FakeGate,
+    forge: FakeForge,
+}
+
+impl Played {
+    fn new() -> Self {
+        let it = far();
+        let project: ProjectKey = "widget".parse().unwrap();
+        let mut rest = Rest::new(it.site.shared(Rc::new(it.far.clone())));
+        rest.add(&project).unwrap();
+        Self {
+            it,
+            rest,
+            project,
+            store: SharedBeadStore::new(),
+            ledger: FakeLedger::new(),
+            gate: FakeGate::new(),
+            forge: FakeForge::new(),
+        }
+    }
+
+    fn engine(&self) -> TheEngine {
+        let site = &self.it.site;
+        let shared = site.shared(Rc::new(self.it.far.clone()));
+        let files = files::load(&site.home, &self.project).unwrap();
+        let seats = shared.seats(&self.project, &files).unwrap();
+        let sessions = place::sessions(&site.home, &self.project);
+        let mux = shared.launching(self.it.mux.clone(), &files, seats, &sessions);
+        Engine::new(
+            Guarded::new(self.store.clone(), Steering::default()),
+            mux.unwrap(),
+            self.ledger.clone(),
+            (self.gate.clone(), self.forge.clone()),
+            files.rules,
+            files.config,
+        )
+        .unwrap()
+    }
+
+    /// What the daemon does at a beat, as the API does it.
+    fn beat(&self, second: u64) -> Option<Cleared> {
+        let mut engine = self.engine();
+        engine.pump(at(second)).unwrap();
+        engine.tick(at(second)).unwrap();
+        let due = engine.worktrees_due(at(second)).unwrap();
+        let (arena, seat) = due.into_iter().next()?;
+        assert_eq!(arena, triton());
+        let mut trees = self.rest.worktrees(&self.project, &arena).unwrap();
+        let cleared = engine.clear_worktree(&seat, trees.as_mut(), at(second));
+        Some(cleared.unwrap())
+    }
+
+    /// A Sentinel on triton builds a task, publishes it and reports it; it
+    /// lands at second 6. Gives its summon and its worktree.
+    fn landed(&self) -> (SummonId, PathBuf) {
+        self.landed_or(true)
+    }
+
+    /// As `landed`; without `land` the bead stays open, its work published.
+    fn landed_or(&self, land: bool) -> (SummonId, PathBuf) {
+        let mut store = self.store.clone();
+        let epic = NewBead::new(BeadKind::Epic, "Ship the widget");
+        let epic = store.create(&Actor::Slayer, epic, at(0)).unwrap();
+        let mut new = NewBead::new(BeadKind::Task, "Add the model");
+        new.parent = Some(epic.clone());
+        let bead: BeadId = store.create(&Actor::Slayer, new, at(0)).unwrap();
+        let steering = Steering::default();
+        let go = steering.preview(&store, Action::Go, &epic).unwrap();
+        let go = steering.apply(&mut store, &go.token, &Actor::Slayer, at(0));
+        go.unwrap();
+        // The daemon begins here: the go wakes nobody else.
+        let changes = store.changes_since(ChangeSeq(0)).unwrap();
+        self.ledger.set(LedgerState {
+            cursor: changes.last().unwrap().seq,
+            ..LedgerState::default()
+        });
+        let seat: SeatAddress = format!("sentinel@widget/{bead}").parse().unwrap();
+        store.assign(&Actor::Slayer, &bead, &seat, at(0)).unwrap();
+        self.beat(1);
+        let running = self.it.mux.list(&triton()).unwrap();
+        let running = running.into_iter().find(|session| session.running);
+        let id = running.expect("a session on triton").id;
+        let session: SessionId = "s-1".parse().unwrap();
+        self.engine().brief(&id, &session, at(2)).unwrap();
+
+        let tree = self.it.mux.launched(&triton(), &id).unwrap().run.dir;
+        let tree = tree.unwrap();
+        let real = self.it.far.real(&tree);
+        self.it.site.lab.commit_in(&real, "work.txt", "work\n");
+        let mut trees = self.rest.worktrees(&self.project, &triton()).unwrap();
+        let head = trees.publish(&seat).unwrap();
+        let report = vega_core::Report::Done { head: Some(head) };
+        self.engine().report(&session, report, at(3)).unwrap();
+        self.it.mux.end(&triton(), &id);
+        self.beat(4);
+        self.gate.finish_all();
+        self.beat(5);
+        if !land {
+            return (id, tree);
+        }
+        let landing = self.engine().request_landing(&Actor::Slayer, &bead, at(6));
+        landing.unwrap();
+        assert_eq!(self.store.show(&bead).unwrap().state, BeadState::Closed);
+        (id, tree)
+    }
+}
+
+#[test]
+fn the_worktree_of_a_landed_seat_is_removed_on_its_arena_after_its_time() {
+    let played = Played::new();
+    let (_, tree) = played.landed();
+    let real = played.it.far.real(&tree);
+    let daemon = played.it.site.lab.dir("daemon");
+    let kept = LANDED_KEPT.as_secs();
+    assert_eq!(played.beat(10), None);
+    let before = below(&daemon);
+    assert_eq!(played.beat(10 + kept - 1), None);
+    assert!(real.join("work.txt").is_file());
+
+    // An Arena that is away keeps it, and is asked again.
+    played.it.far.away(true);
+    let away = played.beat(10 + kept);
+    assert!(!matches!(away, Some(Cleared::Removed)), "{away:?}");
+    played.it.far.away(false);
+    assert!(real.join("work.txt").is_file());
+    let calls = played.it.far.calls().len();
+    assert_eq!(played.beat(10 + kept + 3600), Some(Cleared::Removed));
+
+    assert!(!real.exists());
+    assert!(played.ledger.state().worktrees.is_empty());
+    // It was done there, down to the note that it was begun.
+    let asked = played.it.far.calls().split_off(calls);
+    let asked = format!("{asked:?}");
+    for what in [tree.to_str().unwrap(), "vega-removing", "\"remove\""] {
+        assert!(asked.contains(what), "{what} is in no command: {asked}");
+    }
+    let clone = played.it.far.real(&played.it.far.path("work/widget/clone"));
+    let note = clone.join("vega-removing");
+    assert_eq!(fs::read_dir(note).unwrap().count(), 0, "a note was left");
+    // And nothing of it here.
+    assert_eq!(below(&daemon), before);
+    assert!(!played.it.far.leaked());
 }
 
 #[test]
@@ -432,4 +618,48 @@ fn a_table_for_an_arena_nobody_declared_is_named() {
     let found = about_triton(&check(&site.home));
     assert_eq!(found.len(), 1, "{found:#?}");
     assert!(found[0].contains("[arena.rhea]"), "{found:#?}");
+}
+
+/// As many sessions of other seats as are kept came and went: the mux is told to forget
+/// the oldest ended one, which is the one of the seat looked at.
+fn others_came_and_went(played: &Played) {
+    let mut mux = played.it.mux.clone();
+    for seq in 1000..1000 + vega_engine::ENDED_KEPT as u32 {
+        let id: SummonId = format!("{seq}:r4-assign:sentinel@widget/other-{seq}")
+            .parse()
+            .unwrap();
+        let spec = LaunchSpec::for_summon(&id, &format!("other-{seq}").parse().unwrap());
+        mux.start(&triton(), &id, &spec).unwrap();
+        mux.end(&triton(), &id);
+    }
+}
+
+#[test]
+fn the_worktree_of_a_landed_seat_outlives_the_session_the_mux_forgets() {
+    let played = Played::new();
+    let (id, tree) = played.landed();
+    let real = played.it.far.real(&tree);
+    others_came_and_went(&played);
+    assert!(real.is_dir());
+    assert_eq!(played.beat(10), None);
+    assert_eq!(played.it.mux.state(&triton(), &id), SessionState::Absent);
+    assert!(
+        real.is_dir(),
+        "gone 4 seconds after the landing, not after a day"
+    );
+}
+
+#[test]
+fn the_worktree_of_an_open_bead_outlives_the_session_the_mux_forgets() {
+    let played = Played::new();
+    let (id, tree) = played.landed_or(false);
+    let real = played.it.far.real(&tree);
+    others_came_and_went(&played);
+    assert!(real.is_dir());
+    played.beat(10);
+    assert_eq!(played.it.mux.state(&triton(), &id), SessionState::Absent);
+    assert!(
+        real.is_dir(),
+        "gone while its bead is open and its seat's own"
+    );
 }

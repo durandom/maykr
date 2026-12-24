@@ -15,7 +15,9 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use vega_core::harness_config::Host;
-use vega_core::{ArenaName, LaunchSpec, SeatAddress, SummonId, Worktree, WorktreeError, Worktrees};
+use vega_core::{
+    ArenaName, CommitId, LaunchSpec, SeatAddress, SummonId, Worktree, WorktreeError, Worktrees,
+};
 use vega_daemon::ArenaFiles;
 use vega_daemon::launch::{Ground, Place, Placing};
 use vega_daemon::programs::{ArenaPrograms, PROGRAMS};
@@ -69,39 +71,63 @@ impl ArenaClone {
 
     /// Opens it now.
     pub fn open(&self) -> Result<(), String> {
-        self.with(|_| Ok(()))
+        self.with(|_| Ok(())).map_err(|error| error.to_string())
     }
 
     fn with<T>(
         &self,
-        act: impl FnOnce(&mut dyn Worktrees) -> Result<T, String>,
-    ) -> Result<T, String> {
+        act: impl FnOnce(&mut dyn Worktrees) -> Result<T, WorktreeError>,
+    ) -> Result<T, WorktreeError> {
         let mut held = self.held.borrow_mut();
         let trees = match held.take() {
             Some(trees) => trees,
-            None => (self.open)()?,
+            None => (self.open)().map_err(|reason| WorktreeError::Unavailable { reason })?,
         };
         act(held.insert(trees).worktrees())
     }
 
     /// The worktree of a seat, from the newest main line.
-    fn worktree(&self, seat: &SeatAddress) -> Result<Worktree, String> {
-        let synced = self.with(|trees| trees.sync().map_err(|error| error.to_string()));
-        if synced.is_err() {
-            // Whatever is wrong with it, the next session looks anew.
-            self.held.borrow_mut().take();
-        }
-        synced?;
-        self.with(|trees| trees.worktree(seat).map_err(|error| error.to_string()))
+    fn fresh(&self, seat: &SeatAddress) -> Result<Worktree, WorktreeError> {
+        let mut clone = self.clone();
+        clone.sync()?;
+        clone.worktree(seat)
+    }
+}
+
+/// What the engine removes a worktree through: the same clone the sessions
+/// of the Arena are placed in, opened when it is first needed.
+impl Worktrees for ArenaClone {
+    fn worktree(&mut self, seat: &SeatAddress) -> Result<Worktree, WorktreeError> {
+        self.with(|trees| trees.worktree(seat))
     }
 
-    /// Takes the worktree of a seat away, unless there is work in it that
-    /// is nowhere else or it is not the clone's to take.
-    fn remove(&self, seat: &SeatAddress) -> Result<(), String> {
-        self.with(|trees| match trees.remove(seat) {
-            Err(error @ WorktreeError::Unavailable { .. }) => Err(error.to_string()),
-            _ => Ok(()),
-        })
+    fn remove(&mut self, seat: &SeatAddress) -> Result<(), WorktreeError> {
+        self.with(|trees| trees.remove(seat))
+    }
+
+    fn discard(&mut self, seat: &SeatAddress) -> Result<(), WorktreeError> {
+        self.with(|trees| trees.discard(seat))
+    }
+
+    fn sync(&mut self) -> Result<(), WorktreeError> {
+        let synced = self.with(|trees| trees.sync());
+        if synced.is_err() {
+            // Whatever is wrong with it, the next one who asks looks anew.
+            self.held.borrow_mut().take();
+        }
+        synced
+    }
+
+    fn publish(&mut self, seat: &SeatAddress) -> Result<CommitId, WorktreeError> {
+        self.with(|trees| trees.publish(seat))
+    }
+
+    fn published(&self, seat: &SeatAddress) -> Result<Option<CommitId>, WorktreeError> {
+        self.with(|trees| trees.published(seat))
+    }
+
+    fn ahead(&self, seat: &SeatAddress) -> Result<Vec<CommitId>, WorktreeError> {
+        self.with(|trees| trees.ahead(seat))
     }
 }
 
@@ -200,7 +226,7 @@ impl Placing for Seats {
         if let Some(ground) = &seats.ground {
             programs_there(&ground.files, programs)?;
         }
-        let tree = seats.clone.worktree(&spec.seat)?;
+        let tree = (seats.clone.fresh(&spec.seat)).map_err(|error| error.to_string())?;
         let shims = session_dir.join(SHIMS);
         match &seats.ground {
             Some(ground) => shims_there(&ground.files, &shims, &programs.shim)?,
@@ -231,17 +257,5 @@ impl Placing for Seats {
 
     fn ground(&self, arena: &ArenaName) -> Option<Ground> {
         self.arenas.get(arena)?.ground.clone()
-    }
-
-    fn clear(
-        &mut self,
-        arena: &ArenaName,
-        id: &SummonId,
-        seat_is_free: bool,
-    ) -> Result<(), String> {
-        match self.arenas.get(arena) {
-            Some(seats) if seat_is_free => seats.clone.remove(id.seat()),
-            _ => Ok(()),
-        }
     }
 }

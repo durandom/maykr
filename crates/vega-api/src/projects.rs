@@ -4,7 +4,7 @@
 use thiserror::Error;
 use vega_core::rule::RuleSet;
 use vega_core::steering::Steering;
-use vega_core::{BeadStore, Forge, Gate, Ledger, Mux, ProjectKey};
+use vega_core::{ArenaName, BeadStore, Forge, Gate, Ledger, Mux, ProjectKey, Worktrees};
 use vega_engine::Config;
 
 /// Everything an engine for one Project is built from.
@@ -67,4 +67,9 @@ pub trait Projects {
         &self,
         project: &ProjectKey,
     ) -> Result<Parts<Self::Store, Self::Mux, Self::Ledger, Self::Gate, Self::Forge>, ProjectError>;
+
+    /// The clone of a Project in an Arena, with the worktrees its sessions
+    /// work in. `None` when the daemon has no hand on it, or the Project or
+    /// the Arena is not there: then no worktree is removed there.
+    fn worktrees(&self, project: &ProjectKey, arena: &ArenaName) -> Option<Box<dyn Worktrees>>;
 }

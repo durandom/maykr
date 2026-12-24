@@ -126,6 +126,7 @@ fn some_state() -> LedgerState {
     });
     if let Some(told) = state.reactions.first_mut() {
         told.deadline = Some(t(700));
+        told.told = true;
     }
     // A landing that is under way, on the base it was begun on.
     let commit = |digit: char| -> vega_core::CommitId {
@@ -144,11 +145,20 @@ fn some_state() -> LedgerState {
     landing.base = Some(commit('a'));
     state.reactions.push(landing);
     state.closing.push(bead("vega-11"));
+    state.offered.insert(bead("vega-12"), commit('1'));
     state.expired.insert(bead("vega-1"), t(600));
     let seat: vega_core::SeatAddress = "uac@vega".parse().expect("a seat address");
     let handled = state.handled.entry(seat.clone()).or_default();
     handled.extend([ChangeSeq(7), ChangeSeq(30)]);
-    state.mail_woken.insert(seat, ChangeSeq(31));
+    state.mail_woken.insert(seat.clone(), ChangeSeq(31));
+    state.ending.insert(seat, t(8));
+    for (bead, until, told) in [("vega-12", None, false), ("vega-13", Some(t(900)), true)] {
+        let seat: vega_core::SeatAddress = format!("sentinel@vega/{bead}")
+            .parse()
+            .expect("a seat address");
+        let kept = vega_core::KeptWorktree { until, told };
+        state.worktrees.insert(seat, kept);
+    }
     state.hops.insert(bead("vega-12"), 3);
     state
 }

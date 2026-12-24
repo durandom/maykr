@@ -29,7 +29,7 @@ use vega_api::{
 use vega_cli::Env;
 use vega_core::harness::PlanFile;
 use vega_core::harness_config::Host;
-use vega_core::{ArenaName, ProjectKey, SummonId, Timestamp, env};
+use vega_core::{ArenaName, ProjectKey, SummonId, Timestamp, Worktrees, env};
 use vega_daemon::arenas::ARENAS;
 use vega_daemon::files::{self, DEFAULT_ROLES};
 use vega_daemon::launch::{CONVERSATION, HOUSE, OPENING, random, session_dir};
@@ -99,6 +99,10 @@ impl Projects for Factory {
             config: parts.config,
             steering: parts.steering,
         })
+    }
+
+    fn worktrees(&self, project: &ProjectKey, arena: &ArenaName) -> Option<Box<dyn Worktrees>> {
+        self.inner.worktrees(project, arena)
     }
 }
 

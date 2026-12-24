@@ -5,10 +5,11 @@
 use vega_core::steering::STEER_HOLD;
 use vega_core::{
     Actor, Bead, BeadError, BeadFilter, BeadId, BeadStore, Change, ChangeKind, Forge, Gate, Ledger,
-    LedgerState, Mux, Reaction, ReactionIntent, SummonId, Timestamp,
+    LedgerError, LedgerState, Mux, MuxError, Reaction, ReactionIntent, Sent, SummonId, Timestamp,
 };
 
 use crate::Engine;
+use crate::deliver::{How, decide};
 use crate::engine::{Pumped, later};
 
 /// What a session is told when a hold covers its bead. It has until the
@@ -23,8 +24,6 @@ pub(crate) enum Stop {
     /// Nothing is left to do: no hold, no owner, no session, or the
     /// session was stopped.
     Done,
-    /// The session was told. It has until then.
-    Told { until: Timestamp },
     /// The session has time left, or the Arena cannot be asked.
     Wait,
 }
@@ -108,45 +107,89 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
     /// Carries out the stop of the session on a held bead, as far as it can
     /// be carried out now.
     ///
-    /// The session of the owner is told once to checkpoint and stop. When
-    /// it still runs at the deadline, the mux stops it. The owner keeps the
-    /// bead either way. A hold that was cleared meanwhile stops nothing.
-    pub(crate) fn stop(&mut self, intent: &ReactionIntent, bead: &BeadId, now: Timestamp) -> Stop {
+    /// The session of the owner is told once to checkpoint and stop, under
+    /// the rules a pointer is typed under (`deliver`): never into a blocked
+    /// session, a dialog or a draft, and unknown is not taken for free. A
+    /// session that cannot be told now is looked at again at every pass.
+    ///
+    /// Its time runs from the first look, told or not: a hold always wins,
+    /// and no draft holds it up. At the deadline the mux stops the session.
+    /// What was not committed by then stays in its worktree. The owner keeps
+    /// the bead either way. A hold that was cleared meanwhile stops nothing.
+    /// Its screen need not be readable for that: the mux has just listed it
+    /// as running. While the Arena cannot be asked, no time begins.
+    pub(crate) fn stop(
+        &mut self,
+        state: &mut LedgerState,
+        at: usize,
+        bead: &BeadId,
+        now: Timestamp,
+    ) -> Result<Stop, LedgerError> {
         let held = match self.store.show(bead) {
             Ok(held) => held,
-            Err(BeadError::NotFound { .. }) => return Stop::Done,
-            Err(_) => return Stop::Wait,
+            Err(BeadError::NotFound { .. }) => return Ok(Stop::Done),
+            Err(_) => return Ok(Stop::Wait),
         };
         let Some(owner) = held.owner else {
-            return Stop::Done;
+            return Ok(Stop::Done);
         };
         match self.store.steering().effective(&self.store, bead) {
             Ok(effective) if effective.hold_in_effect() => {}
-            Ok(_) => return Stop::Done,
-            Err(_) => return Stop::Wait,
+            Ok(_) => return Ok(Stop::Done),
+            Err(_) => return Ok(Stop::Wait),
         }
         if self.role(&owner.seat).is_none() {
             // Not a seat of this Project's daemon: it has no session here.
-            return Stop::Done;
+            return Ok(Stop::Done);
+        }
+        if state.ending.contains_key(&owner.seat) {
+            // It has reported: it works no more and is stopped anyway.
+            return Ok(Stop::Done);
         }
         let (arena, session) = match self.session_of(&owner.seat) {
             Ok((arena, Some(session))) => (arena, session),
-            Ok((_, None)) => return Stop::Done,
+            Ok((_, None)) => return Ok(Stop::Done),
             // Unknown stops: the Arena is asked again at the next tick.
-            Err(_) => return Stop::Wait,
+            Err(_) => return Ok(Stop::Wait),
         };
-        match intent.deadline {
-            None => match self.mux.send(&arena, &session.id, HOLD_TEXT) {
-                Ok(()) => Stop::Told {
-                    until: later(now, self.config.hold_deadline),
-                },
-                Err(_) => Stop::Wait,
-            },
-            Some(deadline) if now >= deadline => match self.mux.stop(&arena, &session.id) {
+        let deadline = state.reactions[at].deadline;
+        if deadline.is_some_and(|deadline| now >= deadline) {
+            return Ok(match self.mux.stop(&arena, &session.id) {
                 Ok(()) => Stop::Done,
                 Err(_) => Stop::Wait,
-            },
-            Some(_) => Stop::Wait,
+            });
         }
+        if state.reactions[at].told {
+            return Ok(Stop::Wait);
+        }
+        let view = self.mux.view(&arena, &session.id);
+        if deadline.is_none() {
+            state.reactions[at].deadline = Some(later(now, self.config.hold_deadline));
+            self.ledger.save(state)?;
+        }
+        let sent = match decide(&view) {
+            Err(_) => return Ok(Stop::Wait),
+            Ok(How::Freely) => {
+                (self.mux.send(&arena, &session.id, HOLD_TEXT)).map(|()| Sent::Typed)
+            }
+            Ok(How::IntoTheBox(seen)) => {
+                (self.mux).send_if_unchanged(&arena, &session.id, HOLD_TEXT, &seen)
+            }
+        };
+        match sent {
+            // Written down after the typing: a daemon that dies in between
+            // tells it twice, which does no harm; the other way round it
+            // might never be told. A mux that cannot say how far it got may
+            // have typed it, and would be asked at every pass: once is
+            // enough.
+            Ok(Sent::Typed) | Err(MuxError::Failed { .. }) => {
+                state.reactions[at].told = true;
+                self.ledger.save(state)?;
+            }
+            // Nothing was typed, for certain.
+            Ok(Sent::Changed) | Err(MuxError::NotRunning { .. } | MuxError::Unreachable { .. }) => {
+            }
+        }
+        Ok(Stop::Wait)
     }
 }

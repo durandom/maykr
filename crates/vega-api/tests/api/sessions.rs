@@ -5,6 +5,7 @@ use vega_api::{Credentials, ErrorCode, Grant, Lookup, Reply, Tokens, Verb};
 use vega_core::steering::Action;
 use vega_core::{
     Actor, BeadStore, ChangeKind, ClaimNumber, Mux, Report, SessionEnd, SummonId, WaitingOn,
+    Worktrees,
 };
 use vega_engine::pointer;
 
@@ -518,13 +519,21 @@ fn the_program_of_a_session_that_reported_is_stopped_through_the_mux() {
 
     w.call(&session, done()).unwrap();
 
+    // The answer is on its way to the program: the beat that is due right
+    // after the report leaves it alone, and it can do nothing more.
+    w.beat(t(1));
+    assert_eq!(w.running(&seat), Some(id.clone()));
+    assert_eq!(w.projects.mux().stopped(), []);
+    let token = session.token.clone().unwrap();
+    assert_eq!(w.tokens.lookup(&token), Ok(Lookup::Dead));
     // The terminal program does not end by itself, and a seat whose mux
     // still says "running" would be pointed to its next summon instead of
-    // being started for it.
+    // being started for it: a later beat stops it.
+    w.beat(t(1 + vega_engine::REPORT_GRACE.as_secs()));
     assert_eq!(w.running(&seat), None);
     assert_eq!(w.projects.mux().stopped(), [(triton(), id)]);
     // That end is the daemon's doing and no crash.
-    w.beat(t(10));
+    w.beat(t(20));
     assert_eq!(crashes(&w), 0);
 }
 
@@ -614,4 +623,25 @@ fn a_session_is_not_stopped_while_the_ledger_cannot_be_read() {
     let beat = w.api().beat(t(2));
     assert_eq!(beat.tokens_killed, 0);
     assert!(w.running(&seat).is_some());
+}
+
+#[test]
+fn a_beat_removes_the_worktree_of_a_seat_whose_bead_is_closed_when_its_time_is_over() {
+    let w = world();
+    let seat = sentinel(&w.one);
+    let session = w.sentinel_at_work(&w.one);
+    brief(&w, &session);
+    let trees = w.projects.trees(&w.project, &triton());
+    trees.clone().worktree(&seat).unwrap();
+    w.call(&session, done()).unwrap();
+    w.beat(t(20));
+    w.beat(t(21));
+    assert_eq!(w.running(&seat), None);
+
+    let kept = vega_engine::UNLANDED_KEPT.as_secs();
+    w.beat(t(19 + kept));
+    assert_eq!(trees.there(), std::slice::from_ref(&seat));
+    w.beat(t(21 + kept));
+
+    assert_eq!(trees.there(), []);
 }

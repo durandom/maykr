@@ -7,6 +7,7 @@
 mod support;
 
 use support::skipped;
+use vega_testkit::worktrees_contract::WorktreesBench;
 
 mod a_clone_the_adapter_made {
     vega_testkit::worktrees_contract!(
@@ -27,4 +28,21 @@ mod a_project_with_approved_hooks {
         || Box::new(super::support::WtLab::with_hooks()),
         unless super::skipped
     );
+}
+
+#[test]
+fn a_removal_that_was_cut_off_leaves_no_file_behind_when_it_is_finished() {
+    if let Some(why) = skipped() {
+        eprintln!("not run: {why}");
+        return;
+    }
+    let mut lab = support::WtLab::new();
+    let seat = lab.seat();
+    let path = lab.worktrees().worktree(&seat).unwrap().path;
+    lab.half_remove(&seat);
+    assert!(path.exists());
+
+    assert_eq!(lab.worktrees().remove(&seat), Ok(()));
+
+    assert!(!path.exists());
 }

@@ -16,8 +16,9 @@
 //!
 //! An Arena on another host has a ground of its own (`Placing::ground`):
 //! the files of its sessions are written there, by commands, and nothing
-//! of them on the daemon's disk. When the mux forgets such a session, what
-//! was made for it is removed there first.
+//! of them on the daemon's disk. When the mux forgets such a session, its
+//! directory is removed there first. The worktree of its seat stays: when
+//! that goes is the engine's to decide, on every Arena.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -116,21 +117,6 @@ pub trait Placing {
     fn ground(&self, arena: &ArenaName) -> Option<Ground> {
         let _ = arena;
         None
-    }
-
-    /// Removes what `place` made for a session that is over, on an Arena
-    /// with a ground of its own. The session's directory is removed by the
-    /// launcher. `seat_is_free` says that the mux lists no other session
-    /// of the seat: only then does nobody need its worktree. Work that is
-    /// nowhere else is never removed. Safe to repeat.
-    fn clear(
-        &mut self,
-        arena: &ArenaName,
-        id: &SummonId,
-        seat_is_free: bool,
-    ) -> Result<(), String> {
-        let _ = (arena, id, seat_is_free);
-        Ok(())
     }
 }
 
@@ -298,13 +284,11 @@ impl<M: Mux, H: Harness + HarnessConfig> Launching<M, H> {
         Ok(spec)
     }
 
-    /// Removes what was made for a session on an Arena with a ground of
-    /// its own. One that runs keeps everything.
-    fn clear(&mut self, arena: &ArenaName, id: &SummonId) -> Result<(), MuxError> {
-        let Some(placing) = &mut self.placing else {
-            return Ok(());
-        };
-        let Some(ground) = placing.ground(arena) else {
+    /// Removes the directory of a session on an Arena with a ground of its
+    /// own. One that runs keeps it.
+    fn clear(&self, arena: &ArenaName, id: &SummonId) -> Result<(), MuxError> {
+        let ground = (self.placing.as_ref()).and_then(|placing| placing.ground(arena));
+        let Some(ground) = ground else {
             return Ok(());
         };
         let listed = self.inner.list(arena)?;
@@ -312,11 +296,7 @@ impl<M: Mux, H: Harness + HarnessConfig> Launching<M, H> {
         if listed.iter().any(running) {
             return Ok(());
         }
-        let other = |session: &Session| session.id != *id && session.spec.seat == *id.seat();
-        let seat_is_free = !listed.iter().any(other);
-        let cleared = placing
-            .clear(arena, id, seat_is_free)
-            .and_then(|()| (ground.files).remove_dir(&session_dir(&ground.sessions, id)));
+        let cleared = (ground.files).remove_dir(&session_dir(&ground.sessions, id));
         cleared.map_err(|reason| MuxError::Failed {
             arena: arena.clone(),
             reason,

@@ -284,6 +284,32 @@ impl Git {
         }
         Ok(())
     }
+
+    /// Removes a file, or a directory with everything in it. What is not
+    /// there is removed already.
+    pub fn take_off(&self, path: &Path) -> Result<(), Failure> {
+        let failed = |why: &dyn std::fmt::Display| {
+            Failure::new(format!("{} cannot be removed: {why}", path.display()))
+        };
+        let Some(there) = &self.there else {
+            let removed = std::fs::symlink_metadata(path).and_then(|found| {
+                if found.is_dir() {
+                    std::fs::remove_dir_all(path)
+                } else {
+                    std::fs::remove_file(path)
+                }
+            });
+            return match removed {
+                Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(failed(&error)),
+                _ => Ok(()),
+            };
+        };
+        let ran = there.run(&Call::sh(r#"rm -rf -- "$1""#, &[text(path.as_os_str())?]))?;
+        if !ran.ok() {
+            return Err(failed(&ran.complaint()));
+        }
+        Ok(())
+    }
 }
 
 /// A command for another Arena is text.
