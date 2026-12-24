@@ -175,6 +175,7 @@ pub fn reply(reply: &Reply, ctx: &Ctx) -> String {
             seat,
             recorded_on,
             stays_open,
+            goes_on,
         } => {
             out.plain(0, "report", "recorded").text(0, "seat", seat);
             out.maybe(0, "recorded_on", recorded_on.as_ref());
@@ -188,7 +189,12 @@ pub fn reply(reply: &Reply, ctx: &Ctx) -> String {
                     ),
                 );
             }
-            out.plain(0, "session", "ended, its token is dead");
+            if *goes_on {
+                out.plain(0, "session", "goes on, the seat stays taken by hand");
+                hints.push(ctx.run("seat leave", "to give the seat back"));
+            } else {
+                out.plain(0, "session", "ended, its token is dead");
+            }
         }
         Reply::Work { allowed, why } => {
             out.plain(0, "work", if *allowed { "allowed" } else { "stopped" });

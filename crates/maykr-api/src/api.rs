@@ -1154,6 +1154,7 @@ fn in_project<P: Projects, T: Tokens>(
                 seat: reported.seat,
                 recorded_on: reported.recorded_on,
                 stays_open: (reported.not_landed).map(|(bead, head)| StaysOpen { bead, head }),
+                goes_on: by_hand,
             })
         }
         Verb::MayWork {} => {

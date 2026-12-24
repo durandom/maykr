@@ -513,6 +513,36 @@ fn a_brief_without_an_id_in_a_taken_seat_says_what_waits() {
 }
 
 #[test]
+fn a_report_from_a_taken_seat_says_that_the_session_goes_on() {
+    let (w, tracker) = project();
+    w.catch_up();
+    let desk = Desk::of(&w);
+    let terminal = taken(&w, &desk);
+    w.run_in(&desk.elsewhere(), &["post", "uac@maykr", "Look at this."]);
+    w.pass(1);
+    w.beat();
+    let waits = said(&w.run_in(&terminal, &["brief", "--json"]));
+    let summon = text(&waits["summons"][0]["summon"]).to_owned();
+    assert_eq!(w.run_in(&terminal, &["brief", &summon]).code, 0);
+
+    let out = w.run_in(&terminal, &["report", "done"]);
+
+    let wanted = format!(
+        "report: recorded\n\
+         seat: uac@maykr\n\
+         recorded_on: {tracker}\n\
+         session: goes on, the seat stays taken by hand\n\
+         help[1]: Run `maykr seat leave` to give the seat back\n"
+    );
+    assert_eq!((out.code, out.stdout), (0, wanted));
+    // And so it does: the next command is the seat's as before.
+    assert_eq!(actor(&w, &terminal)["seat"], "uac@maykr");
+    // A session of the daemon is told that it has ended, as before.
+    let reported = said(&w.run_in(&terminal, &["report", "done", "--json"]));
+    assert_eq!(reported["error"]["code"], "no_session", "{reported}");
+}
+
+#[test]
 fn a_session_of_the_daemon_in_that_terminal_goes_with_the_token_it_was_given() {
     let m = mission();
     let w = &m.w;

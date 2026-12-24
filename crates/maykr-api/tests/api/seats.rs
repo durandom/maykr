@@ -463,10 +463,9 @@ fn a_report_from_a_taken_seat_ends_neither_terminal_nor_seat_nor_token() {
 
     let reported = w.call(&session, done());
 
-    assert!(
-        matches!(reported, Ok(Reply::Reported { .. })),
-        "{reported:?}"
-    );
+    // The answer says that this session goes on.
+    let goes_on = matches!(reported, Ok(Reply::Reported { goes_on: true, .. }));
+    assert!(goes_on, "{reported:?}");
     assert_eq!(waiting(&w), []);
     // Long after the time a session of the daemon is given.
     w.beat(t(600));

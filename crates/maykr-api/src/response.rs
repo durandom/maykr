@@ -210,6 +210,10 @@ pub enum Reply {
         /// it waits for: reported done before, and not landed yet.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         stays_open: Option<StaysOpen>,
+        /// The session goes on and its token lives: it sits in a seat the
+        /// Slayer took by hand. Every other session has ended with this.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        goes_on: bool,
     },
     /// Whether the session may work, and when not, why not.
     Work {

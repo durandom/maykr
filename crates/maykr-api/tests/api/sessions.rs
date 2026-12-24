@@ -168,6 +168,7 @@ fn the_report_ends_the_session_and_its_token_is_dead() {
             seat: seat.clone(),
             recorded_on: Some(w.one.clone()),
             stays_open: None,
+            goes_on: false,
         })
     );
     let fact = w.changes().pop().unwrap();

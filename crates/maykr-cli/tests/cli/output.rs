@@ -792,6 +792,7 @@ fn a_plain_done_says_that_the_bead_stays_open_and_why() {
             bead: super::parsed("maykr-7"),
             head: head.clone(),
         }),
+        goes_on: false,
     };
     let out = shown(reply, &["report", "done"]);
     assert!(out.contains("\nbead: maykr-7 stays open\n"), "{out}");
