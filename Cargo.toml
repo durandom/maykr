@@ -15,6 +15,7 @@ members = [
     "crates/vega-api",
     "crates/vega-bounded",
     "crates/vega-cli",
+    "crates/vega-client",
     "crates/vega-core",
     "crates/vega-daemon",
     "crates/vega-engine",

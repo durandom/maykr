@@ -1000,12 +1000,22 @@ version = "0.0.0"
 dependencies = [
  "serde_json",
  "vega-api",
+ "vega-client",
  "vega-core",
  "vega-daemon",
  "vega-engine",
  "vega-git-lab",
  "vega-shims",
  "vega-testkit",
+]
+
+[[package]]
+name = "vega-client"
+version = "0.0.0"
+dependencies = [
+ "vega-api",
+ "vega-core",
+ "vega-daemon",
 ]
 
 [[package]]
