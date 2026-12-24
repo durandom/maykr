@@ -90,6 +90,20 @@ fn a_save_that_was_cut_off_leaves_the_state_before_it() {
 }
 
 #[test]
+fn a_save_moves_the_new_file_into_place_and_leaves_none_beside_it() {
+    let scratch = Scratch::new("ledger");
+    let path = scratch.path().join("ledger.json");
+    let mut ledger = FileLedger::new(&path);
+    ledger.save(&some_state()).unwrap();
+    // The new text is written beside the ledger and moved over it: after
+    // the save the file beside is gone. A copy would leave it, and would
+    // have a moment in which the ledger is half written.
+    assert!(!FileLedger::beside(&path).exists());
+    let names: Vec<_> = fs::read_dir(scratch.path()).unwrap().flatten().collect();
+    assert_eq!(names.len(), 1, "{names:?}");
+}
+
+#[test]
 fn a_file_nobody_can_read_is_not_an_empty_ledger() {
     let scratch = Scratch::new("ledger");
     let path = scratch.path().join("ledger.json");
