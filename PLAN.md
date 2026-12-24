@@ -1941,6 +1941,185 @@ No human types into a session in any of them.
       "Does it pass the contract tests" is, for a real tool, a small check built into the
       adapter (named above per tool), not the adapter's whole contract suite, which needs a
       test harness the daemon does not carry.
+- [x] 10c. **The daemon program and the rehearsal.** The process around the engine: `vegad`,
+      its configuration, `vegad check`, and a dress rehearsal with the real tools and a
+      stand-in for the model. Nothing is installed: step 11 does that.
+      Exit: scenario 1 with three tasks and scenario 10 on one host run through a real `vegad`
+      and the real `vega`, with `vegad` killed once on the way and nothing landed twice.
+      Built, generic over the facades (`vega-daemon`, tested against the fakes): `Daemon` gives
+      one Project its beat per turn (`Api::beat_project`: pump, tick, sweep) and answers every
+      request through `Api::answer`, so the hints reach the sessions; a Project a request
+      wrote to has its beat next. `serve` is the process loop, `process` the lock and the
+      signals. `FileLedger` and `FileTokens` keep the ledger and the tokens in one file each,
+      written whole (new file beside, fsync, rename, fsync of the directory; mode 0600), so a
+      daemon that is killed finds both again; a file that cannot be read or is of a newer
+      format is unavailable, never empty. `SshProof` checks the Slayer's signature with
+      `ssh-keygen -Y verify` against `<config>/slayer/allowed_signers`. `Launching::placing`
+      gives every session its own place (directory, user, variables, the way to the daemon).
+      Built, the composition root (`crates/adapters/vegad`, the one crate that names every
+      tool, which is why it lies with the adapters and the backend-name check needs no
+      exception): `compose` makes the real adapters from the configuration, `rest` holds what
+      a Project has besides its work (file ledger, launcher and mux, local gate and git forge
+      on the daemon's own clone in the state tree), `seats` gives a session the worktree of
+      its seat in its Arena's clone and its shims, `run` is the process, `check` and `init`
+      the two commands beside it. `main` only reads the arguments.
+      Decided (please confirm): the process model is one core thread and threads that only
+      carry lines. The core owns every store, ledger, mux, gate, forge and the token store,
+      and does one job at a time: one request, or the beat of one Project. Each client has a
+      thread that reads its line, hands it to the core and writes the answer back (at most 64
+      clients; a silent one holds up nobody). Requests that wait go before the next beat (64 at
+      most between two beats, so the clock always ticks). So at most one call of a work store's
+      tool runs in the whole daemon at any moment, by construction: the stores are not `Send`
+      and nothing but the core holds one. What a slow store costs another Project: a request
+      waits for the one job in hand and for the requests that came before it, and never for a
+      second beat. One call of the store tool is cut off by its adapter after 60 s, the mux
+      after 9 s, git after 120 s, a worktree hook after 90 s; a beat is several such calls,
+      so the bound is a beat of the slowest Project, not a number of seconds. Why not a lane
+      per Project: the verbs that span Projects (the Slayer's Inbox and home, the list of
+      Projects, the tools) and the one token store would need a router of their own, and the
+      rehearsal says the store is not the bottleneck at this size (numbers below). The lanes
+      are the way up when one Project's beat gets long: `Daemon` already beats one Project at
+      a time.
+      Decided: the daemon polls. `Mux::follow` stays unused: a beat every `rhythm` seconds
+      (default 2, 1 in the rehearsal) and at once after a write is enough for the scenarios,
+      and a hint from the mux would save at most one rhythm.
+      Decided: one daemon over one home. The lock is `<state>/vegad.lock`, taken with the
+      standard library before anything of the home is touched; the system frees it when the
+      process ends, however it ends, so a kill leaves nothing to clear. The file holds the
+      process id for a person to read; the lock decides, never the number. With the lock held
+      a socket that lies there is nobody's and is replaced.
+      Decided: `SIGTERM`, `SIGINT` and `SIGHUP` set a flag; the core finishes the job in hand,
+      removes the socket and exits 0. No signal reads the configuration anew: the
+      configuration is read when the daemon starts and when a Project is added, and a change
+      takes effect with the next start. `vegad check` is what to run before that.
+      Decided (please confirm): the configuration, all in the config tree, none of it a
+      secret. `daemon.toml`: `listen`, `rhythm`, `log_calls`, `namespace` (first part of
+      session and branch names; default the adapters' own), `[author]` (who the
+      daemon's merge commits are by). `arenas.toml`, per Arena: `home` (the user the sessions
+      run as), `work` (clones and worktrees: `<work>/<project>/clone` and `/worktrees`), `mux`
+      (`own`, `socket:<path>`, `ssh:[<user>@]<host>`), `daemon` (how a session there reaches
+      the daemon; default the socket). `tools.toml`: the absolute path of every program
+      (`store`, `mux`, `git`, `vega`, `shim`, `proof`), `path` (a session's PATH behind its
+      shims), `[harness] <name> = <program>`, `[worktrees] program, hook_patience`.
+      `projects/<p>/worktrees.toml`: `approved`, the hook commands the Slayer approved.
+      `forge-tokens.toml`: the mint's allowlist with the App id, the installation id and the
+      path of the key file (the adapter's format; without the file no session gets a token).
+      `slayer/allowed_signers`: one line, `slayer <public ssh key>`.
+      Decided: `vegad check` reads all of it and prints one line per finding with what to do
+      (`checks[N]{status,name,message,fix}` and a summary; exit 1 when something is missing or
+      wrong). It opens nothing for writing, makes no directory, runs no program, listens
+      nowhere, and asks a key file only for its kind and mode. It says when `forge.toml` and
+      the mint's file name different repositories.
+      Decided (please confirm): the daemon never writes into the config tree. `vegad init
+      [--project <p>]` is the one command that does, run by the Slayer: it writes the shipped
+      harness profile to `<config>/harness/<name>.toml`, and the shipped role files of a
+      Project, each only where no file is. So `vega project add <p>` needs the Project's
+      configuration first; without it the store is made and the answer says what is missing.
+      Decided (please confirm): the managed tools are registered for every Arena on the
+      daemon's own host (the work store tool once). The daemon runs the programs `tools.toml`
+      names; an upgrade made through the tools facade is used once `tools.toml` names the
+      managed copy. An Arena behind ssh gets none: nothing runs a command there yet.
+      Changed outside the daemon crate: `Api::sweep` now also stops a session that still runs
+      although the ledger no longer knows its summon, and kills its token. Found by the crash
+      harness: a daemon killed between the report and the end of the session left the program
+      running with a live token for good. No facade of `vega-core` was changed; the ledger
+      file mirrors the core's types instead of deriving on them.
+      Reused from vega 1.0: the lock (`../vega/plugins/post/src/service.rs`: `File::try_lock`
+      on a file in the state directory, the process id written into it, freed by the system);
+      the shape of the doctor's answer (`../vega/plugins/lanista/src/main.rs`) for `vegad
+      check`; "the daemon needs starting, not supervising": no
+      restart loop, no child supervisor, state in files; the atomic write (new file, fsync,
+      rename). Not reused: the socket probe with the inode check (the lock makes the socket
+      safe to replace); 1.0 catches no signal, here a signal ends the job in hand first; 1.0
+      has no measure of a store call, the rehearsal measures from outside with a wrapper.
+      The rehearsal (`sh scripts/rehearsal.sh`, or `VEGA2_REHEARSAL=1` with `VEGA_TEST_BD`;
+      skipped with a line otherwise; `VEGA_TEST_REX=skip` leaves it out): a real `vegad`, the
+      real `vega` and `vega-shim`, the real work store tool behind a wrapper that notes every
+      call, a private mux server per Arena started as the mux adapter's tests start theirs,
+      real git against a local bare repository, the local gate, and a stand-in program in
+      place of the harness's (`examples/standin.rs`), started through the real launcher and
+      mux. The stand-in plays pm, uac and sentinel with the real `vega` and `git` of its PATH:
+      brief, ask, create, assign, comment, commit and push through the shim, post, land,
+      report; it reports its status to its terminal (OSC 7501) and follows the pointers the
+      daemon types to it. The Slayer's steps are `vega` calls with a login made by a key
+      generated in the temp home. Scenario 1: idea, question, answer, plan (three tasks, one
+      waits for another), go, `kill -9` of `vegad` when the first Sentinel has started, start
+      again, the Mission closes; each task's commit is on the main line once and the journal
+      has one landing per task. A second Project without configuration is refused, reported
+      at every start, and stops nothing. Scenario 10: uac in one Arena, the Sentinel in a
+      second one with its own mux server, clone and worktrees, reaching the daemon over TCP;
+      question and answer by post, the answer typed as a pointer through the second server;
+      gate and landing on the daemon's clone. At the end `SIGTERM`: exit 0, socket gone, every
+      process gone by pid; no token and no line of the Slayer's key in any output.
+      Scenario 10 does not prove: ssh (the mux reaching a server on another host, and its
+      latency), the tailnet (TCP is the loopback), a second file system (the session's
+      settings file, the trust entry, the shims and the worktree are all written by the
+      daemon on its own disk: an Arena on another host gets none of them yet), a second
+      user account, clocks of two hosts, and step 9 of the scenario (cleanup of the worktree
+      and the session on the other host: nothing calls `Worktrees::remove`).
+      The numbers, for the Slayer's question whether the store is the new bottleneck (this
+      host, debug build, rhythm 1 s, one run; three runs lay within a third of each other):
+      Scenario 1: 54 s; 194 store-tool calls, median 121 ms, worst 3162 ms (the making of the
+      store; 511 ms without it); never two store-tool processes at once; 122 API calls, the
+      longest waited 1720 ms; the longest beat that did something 1251 ms.
+      Scenario 10: 30 s; 75 store-tool calls, median 150 ms, worst 4239 ms (the making of the
+      store; 548 ms without it); never two at once; 61 API calls, the longest waited 1842 ms;
+      the longest beat that did something 1186 ms.
+      What they say: the store tool is where the time of every job goes (a beat that does
+      something is five to ten calls of 120 to 150 ms, about a second; `report` and `land`
+      take 0.5 to 1.5 s), and it is no bottleneck at this size: nothing queued behind it for
+      longer than one beat and a request. They do not say what a store with thousands of
+      beads costs per call, nor what several Projects with work at the same moment do to the
+      wait: with n busy Projects a request still waits for one beat, a Project for n.
+      Mutations by hand (each made, the test seen red, taken back):
+      Nothing landed twice after a kill. The ledger's save writes nothing: red in
+      `a_daemon_killed_after_any_one_side_effect_loses_nothing_and_does_nothing_twice` and
+      four more of `tests/daemon.rs`, and in the rehearsal. The token store writes nothing:
+      red in the same and in `tests/tokens.rs`. The sweep does not stop a session whose
+      summon is finished: red in
+      `a_session_whose_summon_the_ledger_has_finished_is_stopped_at_the_next_beat` (API) and
+      in the crash test of the daemon. The sweep stops sessions while the ledger cannot be
+      read: red in `a_session_is_not_stopped_while_the_ledger_cannot_be_read`. The new file
+      is copied over the old one instead of moved: survived at first;
+      `a_save_moves_the_new_file_into_place_and_leaves_none_beside_it` was added and is red
+      with it. The rehearsal's own count "on the main line once" was never seen red:
+      no mutation was found that lands twice without failing earlier.
+      No secret in any output. `vegad check` shows the text of the key file: red in
+      `the_check_writes_nothing_makes_nothing_and_shows_no_key`. The daemon writes every
+      request line (with its token) to its log: red only in the rehearsal ("a secret is in
+      .../vegad.log"); no test of the plain check sees the log of a running daemon. The
+      files are written with mode 0644: red in `the_file_is_for_the_daemon_alone`.
+      One store call at a time. Two beats in a row before the requests that wait: red in
+      `a_request_waits_for_one_slow_beat_at_most_however_many_projects_are_slow`. No cap on
+      the requests between two beats: red in
+      `clients_that_never_stop_asking_do_not_keep_the_clock_from_ticking`. Clients read on
+      the acceptor's thread: red in
+      `a_client_that_says_nothing_holds_up_nobody`. The lock not taken: red in
+      `a_second_daemon_over_the_same_home_is_refused_and_told_who_runs`. The measure of the
+      rehearsal counts spans that only touch, or never more than one: red in
+      `spans_that_lie_over_one_another_are_counted_and_spans_that_touch_are_not`. A Project
+      is not marked as beaten, or stays marked as written to: red in all of
+      `tests/daemon.rs`. `no_two_jobs_are_ever_under_way_at_once` was never seen red: the
+      daemon is owned by one thread and the stores cannot be sent to another, so no change
+      of a line makes two jobs overlap.
+      Found on the way, not mended here: a Sentinel woken once more by late mail that reports
+      a plain `done` closes its bead under the head that waits for the gate or the landing
+      (the engine closes on "done" without a head); the head never lands and `vega land` is
+      refused as closed. The first rehearsal ran into it. The stand-in now reports its head
+      again; a model may not.
+      Open: no status hook is in the shipped harness profile, so a real session is typed to
+      only through its empty input box; the stand-in reports its status itself.
+      Open: a session's report is answered after its program was stopped, so the program
+      never sees the answer of its own report.
+      Open: nothing removes a worktree, a session directory or a daemon clone when a bead is
+      closed or a Project is dropped. Tokens lie in the clear in a file of mode 0600; dead
+      ones are kept for good. `tools.toml` and the managed tools are two sources for one path.
+      Open: the CLI gives up after 30 s while one store call may take 60 s: a request that
+      waits behind a slow beat can fail at the client and still be done by the daemon.
+      Open: an Arena on another host: worktrees, session files, trust and tools (see above).
+      Open: the worktree tool was not rehearsed here (no binary given); the adapter's own
+      tests are what covers it. The mint was not rehearsed (a local remote asks for no token).
+      Manifest change needed: none.
 - [ ] 11. **First install.** Daemon on ganymede, triton as second Arena, the central work
       store, vega 2.0 as the first Project.
       Exit: scenarios 1 and 10 run live. From here the build tracks itself in beads.

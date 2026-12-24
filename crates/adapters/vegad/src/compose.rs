@@ -1,0 +1,238 @@
+//! From the daemon's home to the daemon: every real adapter, made from
+//! the configuration and from nothing else.
+
+use std::fs;
+use std::io::ErrorKind;
+use std::path::PathBuf;
+use std::rc::Rc;
+
+use vega_api::{Api, Settings};
+use vega_bead_bd::{BdProjects, BdRelease, Tool};
+use vega_core::ArenaExec;
+use vega_daemon::arenas::{self, ARENAS, Arena, Arenas, MuxServer};
+use vega_daemon::programs::{self, PROGRAMS};
+use vega_daemon::proof::ALLOWED_SIGNERS;
+use vega_daemon::tools::{ArchiveTool, InstallerTool, LocalExec, PlacedTool, Site};
+use vega_daemon::{Daemon, DaemonConfig, FileTokens, Home, Programs, SshProof, launch};
+use vega_engine::{ManagedTool, Tools};
+use vega_forge_token_github::{Allowlist, GithubAppTokens, HttpsTransport};
+use vega_harness_claude::provision::ClaudeRelease;
+use vega_mux_rex::{RexMux, RexRelease, RexTool, Server};
+use vega_worktree_wt::WtRelease;
+
+use crate::MINT;
+use crate::rest::{Rest, Shared};
+
+/// The Projects of the daemon: real work stores in front of the rest.
+pub type TheProjects = BdProjects<Rest>;
+
+/// The daemon over the real adapters.
+pub type TheDaemon = Daemon<TheProjects, FileTokens, SshProof>;
+
+/// Where the token store lies in the state tree.
+pub fn tokens_file(home: &Home) -> PathBuf {
+    home.state().join("tokens.json")
+}
+
+/// The home the work store's tool runs with.
+pub fn store_home(home: &Home) -> PathBuf {
+    home.state().join("store-home")
+}
+
+/// The file of the mint.
+pub fn mint_file(home: &Home) -> PathBuf {
+    home.config().join(MINT)
+}
+
+/// The daemon, and what it was made from.
+pub struct Composed {
+    pub daemon: TheDaemon,
+    pub config: DaemonConfig,
+    /// What whoever starts the daemon should know: one line each.
+    pub notes: Vec<String>,
+}
+
+/// Whether the Arena is on the daemon's own host: its mux is not reached
+/// through another machine.
+pub fn is_here(arena: &Arena) -> bool {
+    matches!(arena.mux, Some(MuxServer::Own | MuxServer::Socket(_)))
+}
+
+/// Where the server of an Arena's mux is, in the words of its adapter.
+pub fn server(place: &MuxServer) -> Result<Server, String> {
+    match place {
+        MuxServer::Own => Ok(Server::own()),
+        MuxServer::Socket(path) => Server::socket(path).map_err(|error| error.to_string()),
+        MuxServer::Ssh { user, host } => {
+            Server::ssh(user.as_deref(), host).map_err(|error| error.to_string())
+        }
+    }
+}
+
+/// The mux over every declared Arena that names its server.
+pub fn mux(config: &DaemonConfig, arenas: &Arenas, programs: &Programs) -> Result<RexMux, String> {
+    // What a session would run that was given no program. The launcher
+    // gives every session one, so this is never run.
+    let never = [programs.vega.display().to_string(), "--version".to_owned()];
+    let mut mux = RexMux::new(&never)
+        .map_err(|error| error.to_string())?
+        .with_program(&programs.mux);
+    if let Some(namespace) = &config.namespace {
+        mux = mux
+            .with_namespace(namespace)
+            .map_err(|error| format!("the namespace is no name for the mux: {error}"))?;
+    }
+    for arena in arenas.list() {
+        if let Some(place) = &arena.mux {
+            let server =
+                server(place).map_err(|error| format!("the arena {}: {error}", arena.name))?;
+            mux = mux.with_arena(arena.name.clone(), server);
+        }
+    }
+    Ok(mux)
+}
+
+/// The mint, when its file is there. The key files it names are read
+/// when a token is asked for, never here.
+pub fn mint(home: &Home) -> Result<Option<GithubAppTokens<HttpsTransport>>, String> {
+    let path = mint_file(home);
+    let text = match fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(format!("{} cannot be read: {error}", path.display())),
+    };
+    let allow = Allowlist::from_toml(&text)
+        .map_err(|error| format!("{} is refused: {error}", path.display()))?;
+    Ok(Some(GithubAppTokens::new(allow, HttpsTransport::new())))
+}
+
+/// The tools the daemon manages, on every Arena of its own host. An Arena
+/// on another host has none yet: nothing here runs a command there.
+pub fn tools(home: &Home, arenas: &Arenas, programs: &Programs) -> Result<Tools, String> {
+    let mut tools = Tools::new();
+    let failed = |error: vega_core::ToolError| error.to_string();
+    let mut store_placed = false;
+    for arena in arenas.list().iter().filter(|arena| is_here(arena)) {
+        let Some(arena_home) = &arena.home else {
+            continue;
+        };
+        let exec: Rc<dyn ArenaExec> = Rc::new(LocalExec::new(arena.name.clone(), arena_home));
+        let site = |name: &str| {
+            let root = home.tools().join(name).display().to_string();
+            Site::new(Rc::clone(&exec), arena.name.clone(), &root).map_err(failed)
+        };
+        let name = |name: &str| {
+            name.parse()
+                .map_err(|_| format!("{name:?} is no name of a tool"))
+        };
+        // The work store lives on the daemon's host alone: once.
+        if !store_placed {
+            store_placed = true;
+            let scratch = home.state().join("tool-checks");
+            let release = BdRelease::new(store_home(home), scratch);
+            let stores = home.state().join("projects");
+            let backups = home.state().join("backups");
+            let backup = release.backups(site(vega_bead_bd::TOOL_NAME)?, &stores, &backups);
+            tools = tools.with(ManagedTool {
+                name: name(vega_bead_bd::TOOL_NAME)?,
+                arena: arena.name.clone(),
+                tool: Box::new(ArchiveTool::new(site(vega_bead_bd::TOOL_NAME)?, release)),
+                backup: Some(Box::new(backup)),
+            });
+        }
+        tools = tools.with(ManagedTool {
+            name: name(vega_mux_rex::TOOL_NAME)?,
+            arena: arena.name.clone(),
+            tool: Box::new(RexTool::new(
+                site(vega_mux_rex::TOOL_NAME)?,
+                RexRelease::new(),
+            )),
+            backup: None,
+        });
+        let harness = vega_harness_claude::provision::TOOL_NAME;
+        tools = tools.with(ManagedTool {
+            name: name(harness)?,
+            arena: arena.name.clone(),
+            tool: Box::new(InstallerTool::new(site(harness)?, ClaudeRelease::new())),
+            backup: None,
+        });
+        if programs.worktrees.is_some() {
+            let tool = vega_worktree_wt::TOOL_NAME;
+            tools = tools.with(ManagedTool {
+                name: name(tool)?,
+                arena: arena.name.clone(),
+                tool: Box::new(PlacedTool::new(site(tool)?, WtRelease::new())),
+                backup: None,
+            });
+        }
+    }
+    Ok(tools)
+}
+
+/// Makes the daemon from its home. Nothing is started and nothing
+/// listens yet; the work stores are opened, and every Project the home
+/// holds is opened with them. A Project that cannot be opened stops no
+/// other: it is named in the notes, and at every beat.
+pub fn compose(home: &Home) -> Result<Composed, String> {
+    let config = DaemonConfig::read(home).map_err(|error| error.to_string())?;
+    let arenas = arenas::load(home).map_err(|error| error.to_string())?;
+    let Some(arenas) = arenas else {
+        return Err(format!(
+            "{} is not there: it declares where sessions run",
+            home.config().join(ARENAS).display()
+        ));
+    };
+    let programs = programs::load(home).map_err(|error| error.to_string())?;
+    let Some(programs) = programs else {
+        return Err(format!(
+            "{} is not there: it names the programs the daemon runs",
+            home.config().join(PROGRAMS).display()
+        ));
+    };
+    let seed =
+        launch::random().map_err(|error| format!("the system gives no random number: {error}"))?;
+    let shared = Shared {
+        home: home.clone(),
+        mux: mux(&config, &arenas, &programs)?,
+        daemon: config.clone(),
+        arenas: arenas.clone(),
+        programs: programs.clone(),
+        seed,
+    };
+    let tool = Tool::new(&programs.store, store_home(home)).map_err(|error| error.to_string())?;
+    let projects = BdProjects::start(home, tool, Rest::new(shared))
+        .map_err(|error| format!("the projects of the home cannot be listed: {error}"))?;
+
+    let mut notes = Vec::new();
+    for (project, reason) in projects.rest().failed() {
+        notes.push(format!("the project {project} is not available: {reason}"));
+    }
+    let proof = SshProof::new(
+        home.config().join(ALLOWED_SIGNERS),
+        home.state().join("proof"),
+    )
+    .with_program(&programs.proof);
+    let settings = Settings {
+        version: env!("CARGO_PKG_VERSION").to_owned(),
+        ..Settings::default()
+    };
+    let mut api = Api::new(
+        projects,
+        FileTokens::new(tokens_file(home)),
+        proof,
+        settings,
+    );
+    match mint(home)? {
+        Some(mint) => api = api.with_forge_tokens(Box::new(mint)),
+        None => notes.push(format!(
+            "no {MINT}: no session gets a token of the forge, which only a remote that asks \
+             for one needs"
+        )),
+    }
+    api = api.with_tools(tools(home, &arenas, &programs)?);
+    Ok(Composed {
+        daemon: Daemon::new(api, config.rhythm),
+        config,
+        notes,
+    })
+}

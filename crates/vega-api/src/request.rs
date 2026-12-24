@@ -382,6 +382,59 @@ impl Verb {
         }
     }
 
+    /// Whether the verb may change what the daemon holds: the work, the
+    /// ledger or a token. After such a request the daemon looks at the
+    /// Project at once and does not wait for its clock. Every verb is
+    /// named: a new one must say which it is.
+    pub const fn writes(&self) -> bool {
+        match self {
+            Self::Health {}
+            | Self::Challenge {}
+            | Self::Login { .. }
+            | Self::Logout {}
+            | Self::Home {}
+            | Self::MayWork {}
+            | Self::ForgeCredential { .. }
+            | Self::Inbox {}
+            | Self::Show { .. }
+            | Self::List { .. }
+            | Self::Ready { .. }
+            | Self::Changes { .. }
+            | Self::Briefing {}
+            | Self::Preview { .. }
+            | Self::ExplainSteering { .. }
+            | Self::ExplainRule { .. }
+            | Self::ProjectList {}
+            | Self::ToolList {}
+            | Self::ToolCheck { .. }
+            | Self::ToolUpgrade { .. } => false,
+            Self::Brief { .. }
+            | Self::Report { .. }
+            | Self::Renew { .. }
+            | Self::Release { .. }
+            | Self::Ack { .. }
+            | Self::Ask { .. }
+            | Self::Notify { .. }
+            | Self::Answer { .. }
+            | Self::Dismiss { .. }
+            | Self::Apply { .. }
+            | Self::ProjectAdd { .. }
+            | Self::Post { .. }
+            | Self::Reply { .. }
+            | Self::Create { .. }
+            | Self::Update { .. }
+            | Self::Comment { .. }
+            | Self::LabelAdd { .. }
+            | Self::LabelRemove { .. }
+            | Self::DepAdd { .. }
+            | Self::DepRemove { .. }
+            | Self::Assign { .. }
+            | Self::Close { .. }
+            | Self::Reopen { .. }
+            | Self::Land { .. } => true,
+        }
+    }
+
     /// Who may call the verb.
     pub const fn who(&self) -> Who {
         match self {

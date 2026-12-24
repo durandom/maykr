@@ -1,0 +1,649 @@
+//! `vegad check`: reads the whole configuration of a home and says what
+//! is missing or wrong, one line each with what to do.
+//!
+//! It opens nothing for writing, makes no directory, runs no program and
+//! listens nowhere. A key file is asked for its kind and its mode and is
+//! never read. No line repeats the text of a file.
+
+use std::fmt;
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::os::unix::net::UnixStream;
+use std::path::Path;
+
+use vega_core::ProjectKey;
+use vega_core::harness_config::Host;
+use vega_daemon::arenas::{self, ARENAS, Arenas};
+use vega_daemon::programs::{self, PROGRAMS};
+use vega_daemon::proof::{ALLOWED_SIGNERS, DEFAULT_IDENTITY};
+use vega_daemon::{DaemonConfig, Home, Programs, evidence, files, profiles};
+use vega_forge_token_github::Allowlist;
+use vega_harness_claude::NAME as HARNESS;
+
+use crate::MINT;
+use crate::compose::{is_here, mint_file, server, tokens_file};
+
+/// How one thing stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Status {
+    Ok,
+    /// Good to know; the daemon starts all the same.
+    Note,
+    /// Not there.
+    Missing,
+    /// There, and not as it must be.
+    Wrong,
+}
+
+impl fmt::Display for Status {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Ok => "ok",
+            Self::Note => "note",
+            Self::Missing => "missing",
+            Self::Wrong => "wrong",
+        })
+    }
+}
+
+/// One line of the check.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Finding {
+    pub status: Status,
+    /// What was looked at.
+    pub name: String,
+    /// How it stands.
+    pub message: String,
+    /// What to do. Empty when there is nothing to do.
+    pub fix: String,
+}
+
+/// Everything the check found, in the order it looked.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Report(pub Vec<Finding>);
+
+impl Report {
+    fn add(&mut self, status: Status, name: impl fmt::Display, message: impl fmt::Display) {
+        self.fix(status, name, message, "");
+    }
+
+    fn fix(
+        &mut self,
+        status: Status,
+        name: impl fmt::Display,
+        message: impl fmt::Display,
+        fix: impl fmt::Display,
+    ) {
+        self.0.push(Finding {
+            status,
+            name: name.to_string(),
+            message: message.to_string(),
+            fix: fix.to_string(),
+        });
+    }
+
+    /// How many lines say that something is missing or wrong.
+    pub fn problems(&self) -> usize {
+        let bad = |finding: &&Finding| matches!(finding.status, Status::Missing | Status::Wrong);
+        self.0.iter().filter(bad).count()
+    }
+
+    /// The findings about `name`.
+    pub fn about(&self, name: &str) -> Vec<&Finding> {
+        self.0
+            .iter()
+            .filter(|finding| finding.name == name)
+            .collect()
+    }
+}
+
+/// A text as one cell of a line: no comma and no line break ends it early.
+fn cell(text: &str) -> String {
+    let plain = !text.contains([',', '"', '\n']) && !text.is_empty();
+    if plain {
+        return text.to_owned();
+    }
+    let flat = text.replace('\n', " ").replace('"', "'");
+    format!("\"{flat}\"")
+}
+
+impl fmt::Display for Report {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        writeln!(f, "checks[{}]{{status,name,message,fix}}:", self.0.len())?;
+        for finding in &self.0 {
+            let (name, message) = (cell(&finding.name), cell(&finding.message));
+            let fix = if finding.fix.is_empty() {
+                String::new()
+            } else {
+                cell(&finding.fix)
+            };
+            writeln!(f, "  {},{name},{message},{fix}", finding.status)?;
+        }
+        let count = |status| self.0.iter().filter(|f| f.status == status).count();
+        write!(
+            f,
+            "summary: {} missing, {} wrong, {} notes, {} ok",
+            count(Status::Missing),
+            count(Status::Wrong),
+            count(Status::Note),
+            count(Status::Ok)
+        )
+    }
+}
+
+fn is_program(path: &Path) -> Result<(), &'static str> {
+    match fs::metadata(path) {
+        Err(_) => Err("is not there"),
+        Ok(meta) if !meta.is_file() => Err("is no file"),
+        Ok(meta) if meta.permissions().mode() & 0o111 == 0 => {
+            Err("is not a program anybody may run")
+        }
+        Ok(_) => Ok(()),
+    }
+}
+
+fn check_programs(home: &Home, report: &mut Report) -> Option<Programs> {
+    let path = home.config().join(PROGRAMS);
+    let programs = match programs::load(home) {
+        Ok(Some(programs)) => programs,
+        Ok(None) => {
+            report.fix(
+                Status::Missing,
+                PROGRAMS,
+                format!("{} is not there", path.display()),
+                "write it: store, mux, git, vega, shim and path, a [harness] table with one \
+                 program per harness, and [worktrees] if the worktree tool is used; every \
+                 path absolute",
+            );
+            return None;
+        }
+        Err(error) => {
+            report.fix(Status::Wrong, PROGRAMS, error, "correct the file");
+            return None;
+        }
+    };
+    let mut bad = 0;
+    for (what, program) in programs.all() {
+        if let Err(why) = is_program(program) {
+            bad += 1;
+            report.fix(
+                Status::Missing,
+                PROGRAMS,
+                format!("{what}: {} {why}", program.display()),
+                "install the program there, or name where it is",
+            );
+        }
+    }
+    for dir in &programs.path {
+        if !dir.is_dir() {
+            bad += 1;
+            let message = format!("the path entry {} is no directory", dir.display());
+            report.fix(Status::Wrong, PROGRAMS, message, "take it out of path");
+        }
+    }
+    if bad == 0 {
+        let count = programs.all().len();
+        report.add(
+            Status::Ok,
+            PROGRAMS,
+            format!("{count} programs, each where the file says"),
+        );
+    }
+    Some(programs)
+}
+
+fn check_arenas(home: &Home, report: &mut Report) -> Option<Arenas> {
+    let path = home.config().join(ARENAS);
+    let arenas = match arenas::load(home) {
+        Ok(Some(arenas)) => arenas,
+        Ok(None) => {
+            report.fix(
+                Status::Missing,
+                ARENAS,
+                format!("{} is not there", path.display()),
+                "write it: one [[arena]] per machine that runs sessions, with name, \
+                 capabilities, home, work and mux",
+            );
+            return None;
+        }
+        Err(error) => {
+            report.fix(Status::Wrong, ARENAS, error, "correct the file");
+            return None;
+        }
+    };
+    if arenas.list().is_empty() {
+        report.fix(
+            Status::Missing,
+            ARENAS,
+            "it declares no arena",
+            "add an [[arena]]",
+        );
+    }
+    for arena in arenas.list() {
+        let name = format!("arena {}", arena.name);
+        let mut bad = 0;
+        let mut wrong = |report: &mut Report, status, message: String, fix: &str| {
+            bad += 1;
+            report.fix(status, &name, message, fix);
+        };
+        match &arena.mux {
+            None => wrong(
+                report,
+                Status::Missing,
+                "it names no mux".to_owned(),
+                "add mux = \"own\", \"socket:<path>\" or \"ssh:[<user>@]<host>\"",
+            ),
+            Some(place) => {
+                if let Err(error) = server(place) {
+                    wrong(report, Status::Wrong, error, "correct its mux");
+                }
+            }
+        }
+        match &arena.home {
+            None => wrong(
+                report,
+                Status::Missing,
+                "it names no home".to_owned(),
+                "add home = the home directory of the user the sessions run as",
+            ),
+            Some(dir) if is_here(arena) && !dir.is_dir() => wrong(
+                report,
+                Status::Wrong,
+                format!("its home {} is no directory", dir.display()),
+                "name the home of the user the sessions run as",
+            ),
+            Some(dir) if is_here(arena) => {
+                let host = Host { home: dir.clone() };
+                let state = vega_harness_claude::trust::state_file(&host);
+                if !state.is_file() {
+                    wrong(
+                        report,
+                        Status::Missing,
+                        format!(
+                            "the harness {HARNESS} has no state file {}: it never ran for that user",
+                            state.display()
+                        ),
+                        "start the harness once as that user and log it in",
+                    );
+                }
+            }
+            Some(_) => {}
+        }
+        match &arena.work {
+            None => wrong(
+                report,
+                Status::Missing,
+                "it names no work directory".to_owned(),
+                "add work = the directory for its clones and worktrees",
+            ),
+            Some(dir) if is_here(arena) && dir.exists() && !dir.is_dir() => wrong(
+                report,
+                Status::Wrong,
+                format!("its work directory {} is no directory", dir.display()),
+                "name a directory",
+            ),
+            Some(_) => {}
+        }
+        if !is_here(arena) && arena.mux.is_some() {
+            bad += 1;
+            report.fix(
+                Status::Note,
+                &name,
+                "it is on another host: its sessions get no worktree and no managed tool yet, \
+                 and nothing of it was looked at",
+                "",
+            );
+        }
+        if bad == 0 {
+            report.add(
+                Status::Ok,
+                &name,
+                "a home, a work directory and a mux on this host",
+            );
+        }
+    }
+    Some(arenas)
+}
+
+fn check_project(
+    home: &Home,
+    project: &ProjectKey,
+    arenas: Option<&Arenas>,
+    programs: Option<&Programs>,
+    mint: Option<&Allowlist>,
+    report: &mut Report,
+) {
+    let name = format!("project {project}");
+    let before = report.problems();
+    match files::load(home, project) {
+        Err(error) => report.fix(Status::Wrong, &name, error, "correct the file it names"),
+        Ok(files) => {
+            for (role, setup) in &files.setups {
+                if setup.harness != HARNESS {
+                    report.fix(
+                        Status::Wrong,
+                        &name,
+                        format!("the role {role} names the harness {}", setup.harness),
+                        format!("this daemon has only {HARNESS}: name that"),
+                    );
+                } else if programs.is_some_and(|p| !p.harness.contains_key(HARNESS)) {
+                    report.fix(
+                        Status::Missing,
+                        &name,
+                        format!("the role {role} runs with {HARNESS}, which {PROGRAMS} names no program for"),
+                        format!("add {HARNESS} = \"<path>\" under [harness] there"),
+                    );
+                }
+            }
+            for (role, config) in &files.config.roles {
+                let complete = arenas
+                    .and_then(|arenas| arenas.get(&config.arena))
+                    .is_some_and(|arena| {
+                        arena.home.is_some() && arena.work.is_some() && arena.mux.is_some()
+                    });
+                if arenas.is_some() && !complete {
+                    report.fix(
+                        Status::Wrong,
+                        &name,
+                        format!("the role {role} runs in the arena {}, which lacks a home, a work directory or a mux", config.arena),
+                        format!("complete that arena in {ARENAS}"),
+                    );
+                }
+            }
+            let global = profiles::global_file(home, HARNESS);
+            if !files.setups.is_empty() && !global.is_file() {
+                report.fix(
+                    Status::Missing,
+                    &name,
+                    format!(
+                        "{} is not there: its sessions would run with nothing declared",
+                        global.display()
+                    ),
+                    "run `vegad init`, which writes the shipped one, and look it over",
+                );
+            }
+        }
+    }
+    if let Err(error) = evidence::gate(home, project) {
+        report.fix(
+            Status::Wrong,
+            &name,
+            error,
+            format!("write {} there: command and time_limit", evidence::GATE),
+        );
+    }
+    if let Err(error) = programs::approvals(home, project) {
+        report.fix(Status::Wrong, &name, error, "correct the file");
+    }
+    match evidence::forge(home, project) {
+        Err(error) => report.fix(
+            Status::Wrong,
+            &name,
+            error,
+            format!(
+                "write {} there: remote, and base if it is not main",
+                evidence::FORGE
+            ),
+        ),
+        Ok(forge) => check_mint(project, &forge, mint, report),
+    }
+    let store = vega_bead_bd::store_dir(home, project);
+    if !store.is_dir() {
+        report.fix(
+            Status::Note,
+            &name,
+            "it has no work store yet",
+            format!("with the daemon running: vega project add {project}"),
+        );
+    }
+    if report.problems() == before {
+        report.add(
+            Status::Ok,
+            &name,
+            "its rules, limits, roles, gate and forge are read",
+        );
+    }
+}
+
+/// The forge file of a Project and the mint's file name the repository
+/// each; they must say the same.
+fn check_mint(
+    project: &ProjectKey,
+    forge: &evidence::ForgeFile,
+    mint: Option<&Allowlist>,
+    report: &mut Report,
+) {
+    let name = format!("project {project}");
+    let entry = mint.and_then(|mint| mint.entry(project));
+    match (&forge.repository, entry) {
+        (None, None) => {}
+        (Some(repository), None) => report.fix(
+            Status::Note,
+            &name,
+            format!("{} names the repository {repository}, and {MINT} has no entry for the project: its sessions get no token of the forge", evidence::FORGE),
+            format!("add [projects.{project}] to {MINT} if the remote asks for a token"),
+        ),
+        (None, Some(_)) => report.fix(
+            Status::Wrong,
+            &name,
+            format!("{MINT} has an entry for it and {} names no repository", evidence::FORGE),
+            "name the same repository in both",
+        ),
+        (Some(repository), Some(entry)) => {
+            if *repository != entry.repository {
+                report.fix(
+                    Status::Wrong,
+                    &name,
+                    format!("{} names {repository} and {MINT} names {}", evidence::FORGE, entry.repository),
+                    "name the same repository in both",
+                );
+            }
+            // The key is asked what it is. It is not read.
+            let key = entry.key.display();
+            match fs::metadata(&entry.key) {
+                Err(_) => report.fix(
+                    Status::Missing,
+                    &name,
+                    format!("the key file {key} is not there"),
+                    "put the private key of the App there, for the daemon's user alone",
+                ),
+                Ok(meta) if !meta.is_file() => {
+                    report.fix(Status::Wrong, &name, format!("the key file {key} is no file"), "name the file");
+                }
+                Ok(meta) if meta.permissions().mode() & 0o077 != 0 => report.fix(
+                    Status::Wrong,
+                    &name,
+                    format!("the key file {key} can be read by others"),
+                    format!("chmod 600 {key}"),
+                ),
+                Ok(_) => {}
+            }
+        }
+    }
+}
+
+/// Reads the whole configuration of the home. See the head of this file.
+pub fn check(home: &Home) -> Report {
+    let mut report = Report::default();
+    if !home.config().is_dir() {
+        report.fix(
+            Status::Missing,
+            "home",
+            format!(
+                "the configuration tree {} is not there",
+                home.config().display()
+            ),
+            "make it and write the daemon's configuration into it",
+        );
+        return report;
+    }
+    if home.state().is_dir() {
+        report.add(
+            Status::Ok,
+            "home",
+            format!(
+                "configuration in {}, state in {}",
+                home.config().display(),
+                home.state().display()
+            ),
+        );
+    } else {
+        report.add(
+            Status::Note,
+            "home",
+            format!(
+                "the state tree {} is not there yet: the daemon makes it at its first start",
+                home.state().display()
+            ),
+        );
+    }
+
+    match DaemonConfig::read(home) {
+        Ok(config) => {
+            let over = config
+                .listen
+                .map_or_else(String::new, |address| format!(" and on {address}"));
+            let message = format!(
+                "listens on its socket{over}; a project rests {} s between beats",
+                config.rhythm.as_secs()
+            );
+            report.add(Status::Ok, vega_daemon::DAEMON_FILE, message);
+        }
+        Err(error) => report.fix(
+            Status::Wrong,
+            vega_daemon::DAEMON_FILE,
+            error,
+            "correct the file",
+        ),
+    }
+    let arenas = check_arenas(home, &mut report);
+    let programs = check_programs(home, &mut report);
+
+    // Who the Slayer is.
+    let signers = home.config().join(ALLOWED_SIGNERS);
+    let slayer = format!("{DEFAULT_IDENTITY} ");
+    match fs::read_to_string(&signers) {
+        Ok(text) if text.lines().any(|line| line.starts_with(&slayer)) => {
+            report.add(
+                Status::Ok,
+                ALLOWED_SIGNERS,
+                "the Slayer's public key is there",
+            );
+        }
+        Ok(_) => report.fix(
+            Status::Wrong,
+            ALLOWED_SIGNERS,
+            format!("{} has no line for {DEFAULT_IDENTITY}", signers.display()),
+            format!("add a line: {DEFAULT_IDENTITY} <the Slayer's public ssh key>"),
+        ),
+        Err(_) => report.fix(
+            Status::Missing,
+            ALLOWED_SIGNERS,
+            format!(
+                "{} is not there: nobody can log in as the Slayer",
+                signers.display()
+            ),
+            format!("write one line into it: {DEFAULT_IDENTITY} <the Slayer's public ssh key>"),
+        ),
+    }
+
+    // The mint.
+    let path = mint_file(home);
+    let mint = match fs::read_to_string(&path) {
+        Err(_) => {
+            report.add(Status::Note, MINT, "it is not there: no session gets a token of the forge, which only a remote that asks for one needs");
+            None
+        }
+        Ok(text) => match Allowlist::from_toml(&text) {
+            Ok(mint) => {
+                report.add(
+                    Status::Ok,
+                    MINT,
+                    "it is read; each key file is looked at with its project",
+                );
+                Some(mint)
+            }
+            Err(error) => {
+                report.fix(Status::Wrong, MINT, error, "correct the file");
+                None
+            }
+        },
+    };
+
+    // The Projects: those with a configuration, and those with a store.
+    let configured = match files::projects(home) {
+        Ok(projects) => projects,
+        Err(error) => {
+            report.fix(
+                Status::Wrong,
+                "projects",
+                error,
+                "make the directory readable",
+            );
+            Vec::new()
+        }
+    };
+    if configured.is_empty() {
+        report.fix(
+            Status::Note,
+            "projects",
+            "no project is configured",
+            format!("make {}/<project>/ with limits.toml, gate.toml, forge.toml and roles/, or run `vegad init --project <project>` for the shipped roles", home.projects_config().display()),
+        );
+    }
+    for project in &configured {
+        check_project(
+            home,
+            project,
+            arenas.as_ref(),
+            programs.as_ref(),
+            mint.as_ref(),
+            &mut report,
+        );
+    }
+    if let Ok(entries) = fs::read_dir(home.state().join("projects")) {
+        let mut stored: Vec<ProjectKey> = entries
+            .flatten()
+            .filter_map(|entry| entry.file_name().to_str()?.parse().ok())
+            .filter(|project| vega_bead_bd::store_dir(home, project).is_dir())
+            .collect();
+        stored.sort();
+        for project in stored
+            .iter()
+            .filter(|project| !configured.contains(project))
+        {
+            report.fix(
+                Status::Wrong,
+                format!("project {project}"),
+                "it has a work store and no configuration: the daemon cannot open it",
+                format!(
+                    "write its configuration into {}",
+                    home.project_config(project).display()
+                ),
+            );
+        }
+    }
+
+    // What the daemon wrote, where it is there.
+    let tokens = tokens_file(home);
+    if let Ok(meta) = fs::metadata(&tokens) {
+        if meta.permissions().mode() & 0o077 == 0 {
+            report.add(Status::Ok, "tokens", "the token store is its owner's alone");
+        } else {
+            report.fix(
+                Status::Wrong,
+                "tokens",
+                format!("{} can be read by others", tokens.display()),
+                "stop the daemon, remove the file (every session logs in anew) and find out who opened it",
+            );
+        }
+    }
+    if UnixStream::connect(home.socket()).is_ok() {
+        report.add(
+            Status::Note,
+            "daemon",
+            format!("a daemon listens on {}", home.socket().display()),
+        );
+    }
+    report
+}

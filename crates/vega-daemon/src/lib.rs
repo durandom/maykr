@@ -17,7 +17,7 @@ pub mod socket;
 pub use files::{FilesError, ProjectFiles, RoleSetup};
 pub use home::{CONFIG_ENV, Home, HomeError, STATE_ENV};
 pub use launch::{Launching, Setup};
-pub use socket::{DAEMON_ENV, Endpoint, Listener, SocketTransport};
+pub use socket::{Client, DAEMON_ENV, Endpoint, Listener, MAX_LINE, SocketTransport};
 
 // Where the tools the adapters drive live on a host, and the steps that
 // put them there.
@@ -26,4 +26,37 @@ pub mod tools;
 // Where the daemon listens, as its own configuration names it.
 pub mod listen;
 
-pub use listen::{DAEMON_FILE, DaemonConfig, ListenAddress, ListenError};
+pub use listen::{Author, DAEMON_FILE, DaemonConfig, ListenAddress, ListenError};
+
+// What the daemon keeps on its own disk: the ledger of a Project, and the
+// files only it reads.
+mod ledger_file;
+mod private;
+
+pub use ledger_file::FileLedger;
+
+// What the daemon issued and has not taken back.
+mod tokens_file;
+
+pub use tokens_file::FileTokens;
+
+// The proof of the Slayer, checked against the configuration tree.
+pub mod proof;
+
+pub use proof::SshProof;
+
+// The daemon itself: one turn at a time, and the process around the turns.
+pub mod daemon;
+
+pub use daemon::{DEFAULT_RHYTHM, Daemon, Turn};
+
+pub mod serve;
+
+pub mod process;
+pub use process::{Lock, LockError};
+
+mod no_store;
+pub use no_store::NoStore;
+
+pub mod programs;
+pub use programs::{Programs, WorktreeProgram};

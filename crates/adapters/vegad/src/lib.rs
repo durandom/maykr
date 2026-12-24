@@ -1,0 +1,27 @@
+//! The daemon program, behind its `main`: the one place that knows every
+//! adapter by name.
+//!
+//! It reads the daemon's configuration and makes from it what the daemon
+//! loop of `vega-daemon` runs over: the Projects over real work stores,
+//! the token store, the proof of the Slayer, the mint and the managed
+//! tools. It decides nothing about the work: no rule, no order of steps
+//! and no memory are here.
+//!
+//! - [`compose`]: from the home to the API.
+//! - [`rest`]: the Projects behind the work stores.
+//! - [`seats`]: the place of a session, its worktree and its shims.
+//! - [`check`]: `vegad check`, which reads everything and starts nothing.
+//! - [`init`]: `vegad init`, which puts the shipped defaults where the
+//!   Slayer's configuration has none.
+//! - [`run`]: the process.
+
+pub mod check;
+pub mod compose;
+pub mod init;
+pub mod rest;
+pub mod run;
+pub mod seats;
+
+/// The file of the mint in the configuration tree: which Project gets a
+/// token of the forge for which repository, and with which key file.
+pub const MINT: &str = "forge-tokens.toml";

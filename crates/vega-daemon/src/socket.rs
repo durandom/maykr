@@ -7,7 +7,7 @@
 
 use std::fmt;
 use std::fs;
-use std::io::{self, BufRead, BufReader, Write};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -212,6 +212,61 @@ impl Listener {
                 return Ok(());
             }
             let answer = answer_line(line.trim_end(), &mut handle);
+            let out = stream.get_mut();
+            out.write_all(answer.as_bytes())?;
+            out.write_all(b"\n")?;
+            out.flush()?;
+        }
+    }
+}
+
+/// The longest line a client may send. A longer one ends the connection:
+/// no request of the API comes near it.
+pub const MAX_LINE: u64 = 4 * 1024 * 1024;
+
+/// One client that connected, not yet listened to.
+pub struct Client(Box<dyn Stream + Send>);
+
+impl fmt::Debug for Client {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Client")
+    }
+}
+
+impl Listener {
+    /// Waits for the next client and gives it back without reading from
+    /// it, so that whoever listens can hand it to somebody else and wait
+    /// for the next at once.
+    pub fn accept(&self) -> io::Result<Client> {
+        let stream: Box<dyn Stream + Send> = match self {
+            Self::Unix(listener, _) => Box::new(listener.accept()?.0),
+            Self::Tcp(listener) => Box::new(listener.accept()?.0),
+        };
+        stream.timeout(DEFAULT_TIMEOUT)?;
+        Ok(Client(stream))
+    }
+}
+
+impl Client {
+    /// Answers the lines of this client, one after the other, until it
+    /// closes, says nothing for too long, sends a line longer than
+    /// [`MAX_LINE`], or `answer` has none to give.
+    pub fn serve(self, mut answer: impl FnMut(&str) -> Option<String>) -> io::Result<()> {
+        let mut stream = BufReader::new(self.0);
+        let mut line = String::new();
+        loop {
+            line.clear();
+            let read = (&mut stream).take(MAX_LINE + 1).read_line(&mut line)?;
+            if read == 0 {
+                return Ok(());
+            }
+            if !line.ends_with('\n') && read as u64 > MAX_LINE {
+                let message = "the line of the client is too long";
+                return Err(io::Error::new(io::ErrorKind::InvalidData, message));
+            }
+            let Some(answer) = answer(line.trim_end()) else {
+                return Ok(());
+            };
             let out = stream.get_mut();
             out.write_all(answer.as_bytes())?;
             out.write_all(b"\n")?;

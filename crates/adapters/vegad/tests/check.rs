@@ -1,0 +1,398 @@
+//! `vegad check` and `vegad init` over throwaway homes: what is missing or
+//! wrong is said, nothing is written, nothing is run, no secret is shown.
+
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::SystemTime;
+
+use vega_daemon::Home;
+use vegad::check::{Report, Status, check};
+use vegad::init::init;
+
+static NEXT: AtomicU32 = AtomicU32::new(0);
+
+/// A throwaway directory, removed when the value goes.
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new() -> Self {
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("vegad-check-{}-{n}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        Self(fs::canonicalize(dir).unwrap())
+    }
+
+    fn path(&self, name: &str) -> PathBuf {
+        self.0.join(name)
+    }
+
+    fn home(&self) -> Home {
+        let var = |name: &str| match name {
+            "VEGA2_CONFIG_DIR" => Some(self.path("config").display().to_string()),
+            "VEGA2_STATE_DIR" => Some(self.path("state").display().to_string()),
+            _ => None,
+        };
+        Home::from_env(var).unwrap()
+    }
+
+    fn write(&self, name: &str, text: &str) -> PathBuf {
+        let path = self.path(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, text).unwrap();
+        path
+    }
+
+    /// A file that is a program to whoever only looks at it. Nothing in
+    /// these tests runs it: it would fail.
+    fn program(&self, name: &str) -> PathBuf {
+        let path = self.write(&format!("bin/{name}"), "#!/bin/false\n");
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        path
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+const MARK: &str = "THIS-IS-THE-PRIVATE-KEY-OF-THE-TEST";
+
+/// A home in which everything is as it must be: one Arena on this host,
+/// every program, the Slayer's key, one Project with a mint entry.
+fn complete() -> Scratch {
+    let scratch = Scratch::new();
+    let home = scratch.home();
+    fs::create_dir_all(scratch.path("arena/home")).unwrap();
+    scratch.write("arena/home/.claude.json", "{}\n");
+    let arenas = format!(
+        "[[arena]]\nname = \"ganymede\"\ncapabilities = [\"daemon\", \"build\"]\nhome = \"{}\"\nwork = \"{}\"\nmux = \"socket:{}\"\n",
+        scratch.path("arena/home").display(),
+        scratch.path("arena/work").display(),
+        scratch.path("mux.sock").display()
+    );
+    scratch.write("config/arenas.toml", &arenas);
+    let names = ["store", "mux", "git", "vega", "shim"];
+    let mut programs: String = names
+        .iter()
+        .map(|name| format!("{name} = \"{}\"\n", scratch.program(name).display()))
+        .collect();
+    programs.push_str(&format!(
+        "proof = \"{}\"\npath = [\"/usr/bin\", \"/bin\"]\n\n[harness]\nclaude = \"{}\"\n",
+        scratch.program("proof").display(),
+        scratch.program("harness").display()
+    ));
+    scratch.write("config/tools.toml", &programs);
+    scratch.write(
+        "config/slayer/allowed_signers",
+        "slayer ssh-ed25519 AAAAC3Nza test\n",
+    );
+    let lines = init(&home, Some(&"widget".parse().unwrap())).unwrap();
+    assert!(
+        lines.iter().all(|line| line.starts_with("written")),
+        "{lines:?}"
+    );
+    scratch.write(
+        "config/projects/widget/limits.toml",
+        "cap = 3\nreceipt_deadline = 60\nlease = 600\nmax_starts = 3\n",
+    );
+    scratch.write(
+        "config/projects/widget/gate.toml",
+        "command = [\"/bin/true\"]\ntime_limit = 60\n",
+    );
+    let forge = "remote = \"https://forge.example/acme/widget.git\"\nrepository = \"github.com/acme/widget\"\n";
+    scratch.write("config/projects/widget/forge.toml", forge);
+    let key = scratch.write("keys/app.pem", MARK);
+    fs::set_permissions(&key, fs::Permissions::from_mode(0o600)).unwrap();
+    let mint = format!(
+        "[projects.widget]\nrepository = \"github.com/acme/widget\"\napp = 7\ninstallation = 9\nkey = \"{}\"\n",
+        key.display()
+    );
+    scratch.write("config/forge-tokens.toml", &mint);
+    scratch
+}
+
+fn problems(report: &Report) -> Vec<String> {
+    let bad = |finding: &&vegad::check::Finding| {
+        matches!(finding.status, Status::Missing | Status::Wrong)
+    };
+    let line = |finding: &vegad::check::Finding| {
+        format!("{}: {} -> {}", finding.name, finding.message, finding.fix)
+    };
+    report.0.iter().filter(bad).map(line).collect()
+}
+
+/// Every file and directory below a path, with its size and the time of
+/// its last change.
+fn listing(dir: &Path) -> Vec<(PathBuf, u64, SystemTime)> {
+    let mut found = Vec::new();
+    let mut open = vec![dir.to_owned()];
+    while let Some(dir) = open.pop() {
+        for entry in fs::read_dir(&dir).unwrap().flatten() {
+            let meta = fs::symlink_metadata(entry.path()).unwrap();
+            if meta.is_dir() {
+                open.push(entry.path());
+            }
+            found.push((entry.path(), meta.len(), meta.modified().unwrap()));
+        }
+    }
+    found.sort();
+    found
+}
+
+#[test]
+fn a_home_in_which_everything_is_there_has_nothing_missing_and_nothing_wrong() {
+    let scratch = complete();
+    let report = check(&scratch.home());
+    assert_eq!(problems(&report), Vec::<String>::new(), "{report}");
+    assert_eq!(report.problems(), 0);
+    // What is good to know is said all the same: the Project has no store.
+    let notes: Vec<_> = report
+        .0
+        .iter()
+        .filter(|f| f.status == Status::Note)
+        .collect();
+    assert!(
+        notes
+            .iter()
+            .any(|f| f.fix.contains("vega project add widget")),
+        "{report}"
+    );
+    let text = report.to_string();
+    assert!(text.starts_with(&format!(
+        "checks[{}]{{status,name,message,fix}}:",
+        report.0.len()
+    )));
+    assert!(text.ends_with(" ok"), "{text}");
+}
+
+#[test]
+fn the_check_writes_nothing_makes_nothing_and_shows_no_key() {
+    let scratch = complete();
+    let before = listing(&scratch.0);
+    let report = check(&scratch.home());
+    assert_eq!(listing(&scratch.0), before);
+    // The state tree was not there, and is not there now.
+    assert!(!scratch.path("state").exists());
+    let text = format!("{report}\n{report:?}");
+    assert!(!text.contains(MARK));
+    // A key that is wrong is named by its path, and still not shown.
+    let key = scratch.path("keys/app.pem");
+    fs::set_permissions(&key, fs::Permissions::from_mode(0o644)).unwrap();
+    let report = check(&scratch.home());
+    let text = format!("{report}\n{report:?}");
+    assert!(
+        text.contains("can be read by others") && text.contains("chmod 600"),
+        "{report}"
+    );
+    assert!(!text.contains(MARK));
+}
+
+/// What the check says after one thing was broken: the lines that say
+/// missing or wrong.
+fn after(scratch: &Scratch, breaks: impl FnOnce(&Scratch)) -> Vec<String> {
+    breaks(scratch);
+    problems(&check(&scratch.home()))
+}
+
+fn one(found: &[String], name: &str, says: &str) {
+    assert_eq!(found.len(), 1, "{found:#?}");
+    assert!(found[0].starts_with(&format!("{name}: ")), "{found:#?}");
+    assert!(found[0].contains(says), "{found:#?}");
+    let fix = found[0].split(" -> ").nth(1).unwrap_or_default();
+    assert!(!fix.is_empty(), "a line says what to do: {found:#?}");
+}
+
+#[test]
+fn every_thing_that_is_missing_gets_one_line_with_what_to_do() {
+    let remove = |name: &'static str| move |s: &Scratch| fs::remove_file(s.path(name)).unwrap();
+    let cases: [(&str, &str, &str); 9] = [
+        ("config/arenas.toml", "arenas.toml", "is not there"),
+        ("config/tools.toml", "tools.toml", "is not there"),
+        ("bin/store", "tools.toml", "the work store's tool"),
+        ("bin/harness", "tools.toml", "the harness claude"),
+        (
+            "config/slayer/allowed_signers",
+            "slayer/allowed_signers",
+            "nobody can log in",
+        ),
+        (
+            "arena/home/.claude.json",
+            "arena ganymede",
+            "never ran for that user",
+        ),
+        ("config/harness/claude.toml", "project widget", "vegad init"),
+        (
+            "config/projects/widget/gate.toml",
+            "project widget",
+            "gate.toml",
+        ),
+        ("keys/app.pem", "project widget", "the key file"),
+    ];
+    for (file, name, says) in cases {
+        let scratch = complete();
+        let found = after(&scratch, remove(file));
+        // Without the Arenas no role of a Project can be placed either,
+        // and the Project says so too.
+        let found: Vec<String> = found
+            .into_iter()
+            .filter(|line| line.starts_with(name))
+            .collect();
+        one(&found, name, says);
+    }
+    // No home at all is one line too.
+    let scratch = Scratch::new();
+    let report = check(&scratch.home());
+    assert_eq!(report.problems(), 1);
+    assert_eq!(report.0[0].name, "home");
+}
+
+#[test]
+fn every_thing_that_is_wrong_gets_one_line_with_what_to_do() {
+    let rewrite = |name: &'static str, from: &'static str, to: &'static str| {
+        move |s: &Scratch| {
+            let text = fs::read_to_string(s.path(name)).unwrap();
+            assert!(text.contains(from), "{name} has no {from}");
+            fs::write(s.path(name), text.replace(from, to)).unwrap();
+        }
+    };
+    let cases: [(&str, &str, &str, &str, &str); 9] = [
+        (
+            "config/arenas.toml",
+            "mux = \"socket:",
+            "mux = \"nowhere:",
+            "arenas.toml",
+            "names no mux server",
+        ),
+        (
+            "config/arenas.toml",
+            "home = ",
+            "# home = ",
+            "arena ganymede",
+            "names no home",
+        ),
+        (
+            "config/arenas.toml",
+            "work = ",
+            "# work = ",
+            "arena ganymede",
+            "names no work directory",
+        ),
+        (
+            "config/tools.toml",
+            "[harness]",
+            "[harness]\nother = \"agent\"",
+            "tools.toml",
+            "not an absolute path",
+        ),
+        (
+            "config/tools.toml",
+            "\"/bin\"",
+            "\"/no/such/dir\"",
+            "tools.toml",
+            "is no directory",
+        ),
+        (
+            "config/slayer/allowed_signers",
+            "slayer ",
+            "someone ",
+            "slayer/allowed_signers",
+            "has no line for slayer",
+        ),
+        (
+            "config/projects/widget/limits.toml",
+            "cap = 3",
+            "cap = \"many\"",
+            "project widget",
+            "limits.toml",
+        ),
+        (
+            "config/projects/widget/forge.toml",
+            "acme/widget\"\n",
+            "acme/gadget\"\n",
+            "project widget",
+            "name the same repository",
+        ),
+        (
+            "config/forge-tokens.toml",
+            "app = 7",
+            "app = 0",
+            "forge-tokens.toml",
+            "correct the file",
+        ),
+    ];
+    for (file, from, to, name, says) in cases {
+        let scratch = complete();
+        let found = after(&scratch, rewrite(file, from, to));
+        // An Arena that lacks something is also named by the Project
+        // whose roles run there.
+        let found: Vec<String> = found
+            .into_iter()
+            .filter(|line| line.starts_with(name))
+            .collect();
+        one(&found, name, says);
+    }
+    // A program that nobody may run.
+    let scratch = complete();
+    let found = after(&scratch, |s| {
+        fs::set_permissions(s.path("bin/git"), fs::Permissions::from_mode(0o644)).unwrap();
+    });
+    one(&found, "tools.toml", "is not a program anybody may run");
+    // A work store without a configuration.
+    let scratch = complete();
+    let found = after(&scratch, |s| {
+        fs::create_dir_all(s.path("state/projects/orphan/beads")).unwrap();
+    });
+    one(
+        &found,
+        "project orphan",
+        "a work store and no configuration",
+    );
+    // A token store somebody opened.
+    let scratch = complete();
+    let found = after(&scratch, |s| {
+        let tokens = s.write("state/tokens.json", "{}");
+        fs::set_permissions(tokens, fs::Permissions::from_mode(0o644)).unwrap();
+    });
+    one(&found, "tokens", "can be read by others");
+}
+
+#[test]
+fn init_writes_the_shipped_files_once_and_never_over_what_is_there() {
+    let scratch = Scratch::new();
+    let home = scratch.home();
+    let widget = "widget".parse().unwrap();
+    let first = init(&home, None).unwrap();
+    assert_eq!(first.len(), 1);
+    assert!(first[0].starts_with("written") && first[0].ends_with("harness/claude.toml"));
+    // The Slayer changes the file; a second init leaves it alone.
+    let profile = scratch.path("config/harness/claude.toml");
+    fs::write(&profile, "# mine\n").unwrap();
+    let second = init(&home, Some(&widget)).unwrap();
+    assert!(second[0].starts_with("kept"), "{second:?}");
+    assert_eq!(fs::read_to_string(&profile).unwrap(), "# mine\n");
+    assert_eq!(
+        second
+            .iter()
+            .filter(|line| line.starts_with("written"))
+            .count(),
+        3
+    );
+    for role in ["pm", "sentinel", "uac"] {
+        assert!(
+            scratch
+                .path(&format!("config/projects/widget/roles/{role}.toml"))
+                .is_file()
+        );
+    }
+    let third = init(&home, Some(&widget)).unwrap();
+    assert!(
+        third.iter().all(|line| line.starts_with("kept")),
+        "{third:?}"
+    );
+    // Nothing of the state tree is touched by it.
+    assert!(!scratch.path("state").exists());
+}

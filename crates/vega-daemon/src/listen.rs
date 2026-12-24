@@ -3,6 +3,13 @@
 //! ```text
 //! <config>/daemon.toml
 //!     listen = "100.64.0.5:7411"    one address of this host, and a port
+//!     rhythm = 2                    seconds a Project rests between two beats
+//!     log_calls = true              a line per answered request in the log
+//!     namespace = "vega"            first part of session and branch names
+//!
+//!     [author]                      who the daemon's own commits are by
+//!     name = "vega"
+//!     email = "vega@localhost"
 //! ```
 //!
 //! The daemon always listens on the socket in its home, for the clients of
@@ -17,6 +24,7 @@ use std::fs;
 use std::io::{self, ErrorKind};
 use std::net::{IpAddr, SocketAddr};
 use std::str::FromStr;
+use std::time::Duration;
 
 use serde::Deserialize;
 use thiserror::Error;
@@ -102,14 +110,59 @@ impl ListenAddress {
 #[serde(deny_unknown_fields)]
 struct File {
     listen: Option<String>,
+    rhythm: Option<u64>,
+    log_calls: Option<bool>,
+    namespace: Option<String>,
+    author: Option<Author>,
+}
+
+/// Who the commits the daemon itself makes are by: the merge of a
+/// landing, and the merge a check runs on.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Author {
+    pub name: String,
+    pub email: String,
+}
+
+impl Default for Author {
+    fn default() -> Self {
+        Self {
+            name: "vega".to_owned(),
+            email: "vega@localhost".to_owned(),
+        }
+    }
 }
 
 /// What the daemon's own file says.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DaemonConfig {
     /// The address to listen on over TCP. `None`: only the socket of the
     /// daemon's host.
     pub listen: Option<ListenAddress>,
+    /// How long a Project rests between two beats when nothing stirs it.
+    pub rhythm: Duration,
+    /// Whether every answered request gets a line in the daemon's log:
+    /// its verb, how long it waited and how long it took, and nothing of
+    /// what it held.
+    pub log_calls: bool,
+    /// The first part of the names the daemon gives: of its sessions in
+    /// the mux and of the branches of the seats. `None`: what each tool's
+    /// adapter uses when told nothing.
+    pub namespace: Option<String>,
+    pub author: Author,
+}
+
+impl Default for DaemonConfig {
+    fn default() -> Self {
+        Self {
+            listen: None,
+            rhythm: crate::DEFAULT_RHYTHM,
+            log_calls: false,
+            namespace: None,
+            author: Author::default(),
+        }
+    }
 }
 
 impl DaemonConfig {
@@ -137,7 +190,30 @@ impl DaemonConfig {
             ),
             None => None,
         };
-        Ok(Self { listen })
+        if file.rhythm == Some(0) {
+            return Err(invalid(
+                "the rhythm is zero: the beats would never rest".to_owned(),
+            ));
+        }
+        let author = file.author.unwrap_or_default();
+        if author.name.trim().is_empty() || author.email.trim().is_empty() {
+            return Err(invalid("[author] needs a name and an email".to_owned()));
+        }
+        if file
+            .namespace
+            .as_deref()
+            .is_some_and(|name| name.trim().is_empty())
+        {
+            return Err(invalid("the namespace is empty".to_owned()));
+        }
+        let default = Self::default();
+        Ok(Self {
+            listen,
+            rhythm: file.rhythm.map_or(default.rhythm, Duration::from_secs),
+            log_calls: file.log_calls.unwrap_or(default.log_calls),
+            namespace: file.namespace,
+            author,
+        })
     }
 
     /// Every place the daemon listens: the socket in its home, and the
