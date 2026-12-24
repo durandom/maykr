@@ -12,7 +12,7 @@ use maykr_cli::{ERROR, Env, Output, TOKEN_ENV, USAGE};
 use maykr_core::{ArenaName, Declared, Secret};
 use serde_json::Value;
 
-use super::{BIN, Mission, World, ganymede, mission, parsed, triton};
+use super::{BIN, Mission, World, ganymede, mission, parsed, sentinel, triton};
 
 /// The Slayer declares a secret for `catalog`. Its variable is its name in
 /// capital letters.
@@ -196,6 +196,12 @@ fn a_refusal_starts_nothing_and_goes_to_stderr() {
 fn every_other_command_line_is_what_it_is_without_a_command_to_start() {
     let (m, token) = at_work();
     let one = m.one.to_string();
+    // Mail waits for the session, and the daemon says so with its answers:
+    // what it adds for a session is not lost on the way through.
+    let seat = sentinel(&m.one).to_string();
+    m.w.slayer(&["post", &seat, "Mind the other task.", "--about", &one]);
+    let told = start(&m.w, &token, &["show", &one]).expect_err("nothing to start");
+    assert_eq!(told.stderr, "hint: 1 mail waits: run `maykr inbox`\n");
     for line in [
         &["show", &one][..],
         &["show", "maykr-999"],
