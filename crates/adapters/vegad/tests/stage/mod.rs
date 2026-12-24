@@ -1,5 +1,8 @@
 //! The stage of the dress rehearsal: throwaway directories, the real
-//! programs, and what is measured.
+//! programs, and what is measured. `examples/demo.rs` plays on it too.
+
+// Each of the two needs parts the other does not.
+#![allow(dead_code)]
 
 mod hooks;
 mod hosted;
@@ -16,8 +19,6 @@ use serde_json::Value;
 use vega_mux_rex::Server;
 
 use crate::forge::Forge;
-
-const VEGAD: &str = env!("CARGO_BIN_EXE_vegad");
 
 /// The reason not to rehearse, when there is one.
 pub fn skipped() -> Option<String> {
@@ -66,10 +67,17 @@ fn must(command: &mut Command) -> String {
     String::from_utf8_lossy(&out.stdout).into_owned()
 }
 
+/// The directory of the build. A test lies in `deps` below it, an example
+/// in `examples`.
+pub fn build_dir() -> PathBuf {
+    let own = std::env::current_exe().expect("the path of this program");
+    let dir = own.parent().and_then(Path::parent);
+    dir.expect("a directory of the build").to_owned()
+}
+
 /// A program of the build, beside `vegad`.
 fn built(name: &str) -> PathBuf {
-    let dir = Path::new(VEGAD).parent().expect("a directory of the build");
-    let path = dir.join(name);
+    let path = build_dir().join(name);
     assert!(
         path.is_file(),
         "{} is not built: run `cargo build --workspace --bins --examples` first (scripts/rehearsal.sh does)",
@@ -334,7 +342,7 @@ impl Stage {
     }
 
     fn vegad(&self, args: &[&str]) -> Command {
-        let mut command = Command::new(VEGAD);
+        let mut command = Command::new(built("vegad"));
         command
             .args(args)
             .env_clear()
@@ -383,17 +391,22 @@ impl Stage {
         self.git(&seed, &["push", "-q", bare, "main"]);
     }
 
-    /// Builds the whole stage: the repository, the tools, the mux servers,
-    /// the configuration. Nothing of the daemon runs yet.
+    /// A stage in a new directory of its own.
     pub fn new(name: &str, play: Play) -> Self {
         let root = std::env::temp_dir().join(format!(
             "vr-{}-{}-{name}",
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
+        Self::at(&root, play)
+    }
+
+    /// Builds the whole stage in a directory: the repository, the tools,
+    /// the mux servers, the configuration. Nothing of the daemon runs yet.
+    pub fn at(root: &Path, play: Play) -> Self {
         // Its links followed: a path is compared with what programs say.
-        fs::create_dir_all(&root).unwrap();
-        let root = fs::canonicalize(&root).unwrap();
+        fs::create_dir_all(root).unwrap();
+        let root = fs::canonicalize(root).unwrap();
         let forge = hosted::open(&root, play);
         let mut stage = Self {
             config: root.join("config"),
@@ -638,6 +651,12 @@ impl Stage {
         (whole.count(), line.to_owned())
     }
 
+    /// The processes the stage has started and still holds.
+    pub fn pids(&self) -> Vec<u32> {
+        let servers = self.servers.iter().filter_map(|(_, server)| server.pid());
+        self.daemon.iter().map(Child::id).chain(servers).collect()
+    }
+
     fn socket(&self) -> PathBuf {
         self.state.join("vegad.sock")
     }
@@ -735,6 +754,24 @@ impl Stage {
             daemon: format!("unix:{}", self.socket().display()),
             project: "widget".to_owned(),
         }
+    }
+
+    /// Writes a program that runs a command as the Slayer of this stage:
+    /// their login, the daemon, and nothing else of who calls it.
+    pub fn slayers_shell(&self, path: &Path) {
+        let slayer = self.slayer();
+        let script = format!(
+            "#!/bin/sh\nexec /usr/bin/env -i HOME='{}' PATH='{}:/usr/bin:/bin' TERM=\"${{TERM:-dumb}}\" \\\n    \
+             COLORTERM=\"${{COLORTERM:-}}\" LANG=\"${{LANG:-en_US.UTF-8}}\" VEGA2_DAEMON='{}' \\\n    \
+             VEGA2_PROJECT='{}' VEGA_DEMO='{}' \"$@\"\n",
+            slayer.home.display(),
+            build_dir().display(),
+            slayer.daemon,
+            slayer.project,
+            self.root.display()
+        );
+        fs::write(path, script).unwrap();
+        fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
     }
 
     /// What a client program finds around it on the Slayer's device.
@@ -1007,7 +1044,7 @@ impl Stage {
         let mut own: Vec<String> = (own.iter())
             .map(|name| self.path(name).display().to_string())
             .collect();
-        own.push(Path::new(VEGAD).parent().unwrap().display().to_string());
+        own.push(build_dir().display().to_string());
         for path in own {
             assert!(!args.contains(&path), "{path} was sent there");
             assert!(!stdin.contains(&path), "{path} was sent there");

@@ -26,6 +26,10 @@ Slayer's.
 A write is shown whole before it is sent, `y` sends it, once. When the
 answer to it is lost, the browser says that nobody knows whether it was done.
 
+To try it without an install: `VEGA_TEST_BD=<work store tool> sh scripts/demo.sh`
+in a terminal. It makes a throwaway daemon with one Project full of example
+work and opens the browser on it. `q`, and all of it is gone.
+
 ## Taken from beads-tui
 
 `NOTICE.md` has the license. Taken and adapted from version 0.5.0 and our

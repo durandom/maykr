@@ -3093,6 +3093,25 @@ No human types into a session in any of them.
         reads, but it waits for whatever the daemon is doing.
       - A Project with many beads is read whole after each change in it. That was not measured.
       - No view of the daemon's health, the Arenas or the sessions.
+- [x] 12b. **A demo of the browser**, to try by hand before the install: `sh scripts/demo.sh`, with
+      the store tool in `VEGA_TEST_BD`. A real `vegad` and `vega-hud` on the stage of the rehearsal,
+      in a throwaway directory, with example work in every view. A go starts real sessions with the
+      stand-in program.
+      - *One stage.* `examples/demo.rs` of `vegad` includes the rehearsal's own stage and forge, so
+        the set-up is written once. `scripts/loopback-only.sh` is the network block of both.
+      - *Example work.* The planner's question, its reply and the Mission come from stand-in
+        sessions, the notice from the daemon (a bead closed with unread mail). The Briefing is
+        written by the Slayer's login, because no role writes one with the stand-in.
+      - *Leaving.* The stage has a process group of its own. A Ctrl-C in the set-up reached every
+        program of it at first: the daemon was killed in the middle of a call of the store tool, and
+        once the directory stayed behind.
+      *Proof:* `scripts/demo.test.sh`, run by `scripts/rehearsal.sh` and not by the check: the work
+      is there, asked through `vega`; no process and no directory is left after a normal end, a
+      Ctrl-C in the set-up and `--keep`.
+      **Open:**
+      - The set-up takes about a minute.
+      - A stage killed with `kill -9` leaves its daemon behind.
+      - Every idea with a go becomes a Mission named "Ship the widget": the stand-in knows no other.
 
 After the MVP: interactive mode, planner and researcher roles, CI in the gate, a second
 Project, spend metering, Arena fail-over, role memory, Keycard as a block.
