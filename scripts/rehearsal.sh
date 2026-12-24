@@ -22,14 +22,7 @@ cargo test --offline -p vegad --test rehearsal --no-run
 # The sessions push to the address of the real forge, and a stand-in on the
 # loopback answers. Where the system can hold it, nothing of the rehearsal
 # reaches another host, whatever is wrong with the stage.
-set -- cargo test --offline -p vegad --test rehearsal -- --nocapture --test-threads=1
-if [ -x /usr/bin/sandbox-exec ]; then
-    echo "rehearsal: the system refuses every connection to another host"
-    set -- /usr/bin/sandbox-exec -p '(version 1)
-        (allow default)
-        (deny network-outbound (remote ip "*:*"))
-        (allow network-outbound (remote ip "localhost:*"))' "$@"
-else
-    echo "rehearsal: no sandbox-exec here: only the stage itself keeps the sessions on this host"
-fi
-VEGA2_REHEARSAL=1 "$@"
+VEGA2_REHEARSAL=1 sh scripts/loopback-only.sh rehearsal \
+    cargo test --offline -p vegad --test rehearsal -- --nocapture --test-threads=1
+# The demo plays on the same stage.
+sh scripts/demo.test.sh
