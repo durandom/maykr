@@ -60,8 +60,7 @@ help[1]: Run `maykr show maykr-7` for the bead it was woken for
 - **CLI.** `maykr session list` and `maykr session show <seat|summon>`.
 - **Engine.** The two notices about a session that cannot be pointed to its summon end with
   `maykr session show <seat>`. A test follows that command from the full Inbox to the screen.
-- **Mux**, the last commit of the branch. The last screen of a session that ended by itself can be
-  read.
+- **Mux**, a commit of its own. The last screen of a session that ended by itself can be read.
 
 ## Decided
 
@@ -164,8 +163,10 @@ help[1]: Run `maykr show maykr-7` for the bead it was woken for
 - `Session` in the core has a new field, `ended`. A branch that builds a `Session` must fill it.
 - `the_screen_is_read_as_it_stands` in the contract asks a stopped session now, not an ended one.
   `the_last_screen_of_a_session_that_ended_by_itself_is_still_read` is new.
-- The last commit, "Show the last screen of a session that ended by itself", is the only one that
-  touches the script of the mux adapter. No other needs it, so it can land later.
+- The commit "Show the last screen of a session that ended by itself" is the only one that
+  touches the script of the mux adapter. No other needs it, so it can land later: the tests of the
+  crates it touches were green at the commit before it. The commits after it add tests, keep the
+  gaps of a screen and correct this file. They share files with it and need nothing of it.
 - `look.rs` opens the mux as the sweep of the tokens does, through `Projects::open(..).mux`. When a
   seat can be filled in another way, `look.rs` must learn that way too.
 - Every verb and command stands in the usual lists: `request.rs`, `api.rs`, `again.rs`,
