@@ -369,6 +369,57 @@ mod tests {
         assert_eq!(fs::read_to_string(scratch.file()).unwrap(), "{}");
     }
 
+    /// A person may keep the home itself in a repository.
+    #[test]
+    fn a_home_that_is_a_repository_is_trusted_neither_as_a_top_nor_as_a_main_checkout() {
+        let scratch = Scratch::new("{}");
+        let home = scratch.home();
+        let gitdir = scratch.dir("home/.git/worktrees/fix");
+        let below = scratch.dir("home/work");
+
+        let refused = scratch.trust(&below).unwrap_err();
+
+        assert!(
+            matches!(refused, ConfigError::Refused { .. }),
+            "{refused:?}"
+        );
+        assert_eq!(fs::read_to_string(scratch.file()).unwrap(), "{}");
+        // Its worktree is trusted for itself.
+        let worktree = scratch.dir("trees/fix");
+        let text = format!("gitdir: {}\n", gitdir.display());
+        fs::write(worktree.join(".git"), text).unwrap();
+        assert_eq!(scratch.trust(&worktree), Ok(Trusted::New));
+        let state = scratch.state();
+        assert!(trusts(&state, key(&worktree)) && !trusts(&state, key(&home)));
+        assert_eq!(scratch.trust(&worktree), Ok(Trusted::Already));
+
+        // Nor is what lies above it trusted for its sake.
+        let scratch = Scratch::new("{}");
+        scratch.dir(".git");
+        let refused = scratch.trust(&scratch.home()).unwrap_err();
+        assert!(
+            matches!(refused, ConfigError::Refused { .. }),
+            "{refused:?}"
+        );
+    }
+
+    /// What lies in a directory says of which repository it is a worktree,
+    /// and that may be somebody else's word.
+    #[test]
+    fn a_directory_cannot_name_another_one_to_be_trusted() {
+        let scratch = Scratch::new("{}");
+        let dir = scratch.dir("unpacked");
+        fs::write(dir.join(".git"), "gitdir: /.git/worktrees/unpacked\n").unwrap();
+
+        assert_eq!(scratch.trust(&dir), Ok(Trusted::New));
+
+        let projects = &scratch.state()["projects"];
+        assert_eq!(
+            *projects,
+            json!({key(&dir): {"hasTrustDialogAccepted": true}})
+        );
+    }
+
     // The values `cksum` prints on this host and the check value of POSIX.
     #[test]
     fn the_checksum_is_the_one_the_arena_prints() {
