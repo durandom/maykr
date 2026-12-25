@@ -992,33 +992,38 @@ fn a_link_that_leads_nowhere_stops_its_harness_and_no_other() {
 }
 
 /// A login may stand right where such a file is broken, so what is said of it
-/// is the place and nothing it holds.
+/// is the place and nothing it holds. One with a key in it twice can be read,
+/// and nobody can say what a change of it would do.
 #[test]
-fn settings_that_cannot_be_read_stop_their_harness_and_nothing_of_them_is_shown() {
-    let site = Site::with_texts();
+fn settings_that_cannot_be_used_stop_their_harness_and_nothing_of_them_is_shown() {
     let broken = format!("{{\"apiKeyHelper\": \"{SECRET}\" {SECRET}}}\n");
-    site.write(SETTINGS, &broken);
+    let twice = format!("{{\"env\": {{\"A\": \"{SECRET}\"}}, \"env\": {{}}}}\n");
+    for (settings, reason) in [(broken, "it is not JSON"), (twice, "twice")] {
+        let site = Site::with_texts();
+        site.write(SETTINGS, &settings);
 
-    let shown = site.drift();
-    let done = site.apply();
+        let shown = site.drift();
+        let done = site.apply();
 
-    // Its text waits too: a harness is written as a whole, or a person looks
-    // first.
-    assert_eq!(written(&site, &done), [CODEX, PI]);
-    assert!(!done.whole());
-    said(&done);
-    said(&shown);
-    for looked in [&shown, &done.after] {
-        let [(_, harness, why)] = &looked.not_looked_at[..] else {
-            panic!("{looked}");
-        };
-        assert_eq!(*harness, Some(Kind::Claude));
-        assert!(why.contains("settings.json"), "{why}");
+        // Its text waits too: a harness is written as a whole, or a person
+        // looks first.
+        assert_eq!(written(&site, &done), [CODEX, PI]);
+        assert!(!done.whole());
+        said(&done);
+        said(&shown);
+        for looked in [&shown, &done.after] {
+            let [(_, harness, why)] = &looked.not_looked_at[..] else {
+                panic!("{looked}");
+            };
+            assert_eq!(*harness, Some(Kind::Claude));
+            assert!(why.contains("settings.json"), "{why}");
+            assert!(why.contains(reason), "{why}");
+        }
+        let (code, text) = site.maykrd(&["apply"], &[]);
+        assert_eq!(code, Some(1), "{text}");
+        site.checked();
+        assert_eq!(site.read(SETTINGS), settings);
     }
-    let (code, text) = site.maykrd(&["apply"], &[]);
-    assert_eq!(code, Some(1), "{text}");
-    site.checked();
-    assert_eq!(site.read(SETTINGS), broken);
 }
 
 #[test]

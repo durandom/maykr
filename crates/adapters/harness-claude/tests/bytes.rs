@@ -357,6 +357,8 @@ fn settings_that_cannot_be_written_into_safely_stop_the_whole_of_it() {
     let refused = harness().apply(&env, &host).unwrap_err();
     assert!(refused.to_string().contains("twice"), "{refused}");
     assert_eq!(read(&settings_file(&host)), settings);
+    // The look says so too, and has no row that nobody can write.
+    assert_eq!(harness().drift(&env, &host), Err(refused));
 
     // The state is looked at before the settings are written.
     std::fs::write(settings_file(&host), "{}").unwrap();
@@ -364,6 +366,7 @@ fn settings_that_cannot_be_written_into_safely_stop_the_whole_of_it() {
     let both = profile("[managed]\ncopyOnSelect = false\ntheme = \"dark\"\n[held]\n");
     let refused = harness().apply(&both, &host).unwrap_err();
     assert!(refused.to_string().contains("twice"), "{refused}");
+    assert_eq!(harness().drift(&both, &host), Err(refused));
     assert_eq!(read(&settings_file(&host)), "{}");
     assert_eq!(read(&state_file(&host)), state);
 }

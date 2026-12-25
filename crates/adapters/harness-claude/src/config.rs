@@ -475,7 +475,8 @@ fn lay_state(file: &Path, text: Option<&str>, profile: &Profile) -> Result<Laid,
 }
 
 /// What of a host differs from the profile. Nothing is written, there or
-/// here.
+/// here. It is worked out as `apply` does it: a file that cannot be written
+/// into has no row that says it will be.
 pub(crate) fn drift(
     from: From<'_>,
     profile: &Profile,
@@ -484,10 +485,9 @@ pub(crate) fn drift(
     set_up(from, &host.home.join(DIR))?;
     let mut all = Vec::new();
     let file = settings_file(host);
-    let found = from.object(&file)?.unwrap_or_default();
+    let (_, merged) = lay_settings(&file, from.text(&file)?.as_deref(), profile)?;
     let mut strays = Vec::new();
-    undeclared(&found, profile, &[], &mut strays);
-    let merged = merge(&file, found, profile, |key| !in_state_file(key))?;
+    undeclared(&merged.object, profile, &[], &mut strays);
     let strays = strays.into_iter().map(|key| (key, Differs::Undeclared));
     for (key, how) in merged.drift.into_iter().chain(strays) {
         all.push(Drift {
@@ -502,8 +502,7 @@ pub(crate) fn drift(
         // The rest of the state file is the program's own bookkeeping:
         // only the declared keys are looked at.
         let file = state_file(host);
-        let found = from.object(&file)?.ok_or_else(|| never_ran(&file))?;
-        let merged = merge(&file, found, profile, in_state_file)?;
+        let (_, merged) = lay_state(&file, from.text(&file)?.as_deref(), profile)?;
         for (key, how) in merged.drift {
             all.push(Drift {
                 file: file.clone(),
