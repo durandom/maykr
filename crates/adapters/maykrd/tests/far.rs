@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use maykr_api::Projects;
+use maykr_core::harness_config::{Profile, Setting};
 use maykr_core::steering::{Action, Guarded, Steering};
 use maykr_core::{
     Actor, ArenaExec, ArenaName, BeadId, BeadKind, BeadState, BeadStore, Call, ChangeSeq,
@@ -25,7 +26,7 @@ use maykr_engine::{
     Cleared, Engine, LANDED_KEPT, ManagedTool, Running, Sessions, ToolState, Tools, Upgrade,
 };
 use maykr_git_lab::Lab;
-use maykr_harness_claude::ArenaHarness;
+use maykr_harness_claude::{ArenaHarness, PROFILE};
 use maykr_testkit::{FakeForge, FakeGate, FakeLedger, FakeMux, FarArena, SharedBeadStore};
 use maykrd::arena_tools::MaykrRelease;
 use maykrd::check::{Report, Status, check};
@@ -455,12 +456,17 @@ fn a_managed_program_is_placed_there_and_a_session_then_runs_it_by_a_path_that_s
     assert!(!it.far.leaked());
 }
 
-/// The script packs what the daemon looks for in an archive: one that lacks
-/// a program is refused.
+/// The harness finds the program of the shipped status line by its name,
+/// so it lies beside the CLI. The script packs what the daemon looks for in
+/// an archive: one that lacks a program is refused.
 #[test]
 fn a_release_has_the_status_line_beside_the_cli() {
     let programs = MaykrRelease.files();
-    assert!(programs.contains(&"maykr-statusline"), "{programs:?}");
+    let shipped = Profile::parse(PROFILE).unwrap();
+    let line = shipped.get(&"statusLine".parse().unwrap());
+    let line = line.and_then(Setting::value).expect("a status line");
+    let program = line["command"].as_str().expect("a command");
+    assert!(programs.contains(&program), "{program}: {programs:?}");
 
     let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../scripts/release.sh");
     let script = fs::read_to_string(script).unwrap();

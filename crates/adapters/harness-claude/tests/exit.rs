@@ -543,6 +543,7 @@ fn a_session_is_started_as_the_terminal_program_with_its_role_as_the_first_messa
         let settings = settings_of(&[file]);
         assert_eq!(settings["hooks"], serde_json::json!({}));
         assert_eq!(settings["env"]["DISABLE_AUTOUPDATER"], "1");
+        assert_eq!(settings["statusLine"]["command"], "maykr-statusline");
         assert_eq!(settings["theme"], "dark");
         let allow = settings["permissions"]["allow"].as_array().expect("rules");
         assert!(allow.contains(&serde_json::json!("Edit")), "{allow:?}");
