@@ -37,13 +37,14 @@ impl Drifts {
 /// Compares the files of the user of every declared Arena, or of one, with
 /// the global profile.
 pub fn drift(home: &Home, only: Option<&ArenaName>) -> Result<Drifts, String> {
-    let profile = profiles::global(home, HARNESS).map_err(|error| error.to_string())?;
-    let profile = profile.ok_or_else(|| {
-        format!(
+    let declared = profiles::for_hosts(home, HARNESS).map_err(|error| error.to_string())?;
+    if !declared.has_profile {
+        return Err(format!(
             "{} is not there: nothing is declared. Run `maykrd init`, which writes the shipped one",
             profiles::global_file(home, HARNESS).display()
-        )
-    })?;
+        ));
+    }
+    let profile = declared.profile;
     let arenas = arenas::load(home).map_err(|error| error.to_string())?;
     let arenas = arenas.ok_or_else(|| format!("{ARENAS} is not there: no host is declared"))?;
     if let Some(name) = only.filter(|name| arenas.get(name).is_none()) {
