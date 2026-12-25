@@ -46,5 +46,9 @@ fn span(text: &str) -> Option<u64> {
         "d" => 86_400,
         _ => return None,
     };
+    // Digits alone: a number would read with a sign in front of it.
+    if !number.bytes().all(|digit| digit.is_ascii_digit()) {
+        return None;
+    }
     number.parse::<u64>().ok()?.checked_mul(seconds * 1000)
 }

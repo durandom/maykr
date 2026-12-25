@@ -44,6 +44,7 @@ fn yesterday_is_a_wrong_time_and_the_daemon_is_not_asked() {
         "7w",
         "2 h",
         "-2h",
+        "+2h",
         // A day alone, another zone, and times there are not.
         "2026-12-23",
         "2026-12-23T04:26:40+01:00",
