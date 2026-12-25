@@ -2,9 +2,9 @@
 //! over throwaway homes.
 //!
 //! launchd itself is never asked for anything: a script stands in for its
-//! program. So these tests prove the text of the definition, which calls
-//! are made and how the daemon ends, and not that launchd does as it is
-//! told.
+//! program, and a loop of the shell for what it does when the daemon ends.
+//! So these tests prove the text of the definition, which calls are made
+//! and how the daemon ends, and not that launchd does as it is told.
 
 use std::fs;
 use std::io::Read;
@@ -16,7 +16,11 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use maykr_api::{Declaration, Envelope, Reply, Request, Response, Verb};
+use maykr_client::{Env, connect};
+use maykr_core::{BeadKind, ProjectKey};
 use maykr_daemon::Home;
+use maykr_git_lab::Lab;
 use maykrd::check::Status;
 use maykrd::service::Service;
 
@@ -1177,4 +1181,115 @@ fn the_check_says_what_launchd_starts_at_a_login() {
     assert_eq!(found.status, Status::Note);
     assert!(found.message.contains("is not what"), "{found:?}");
     assert!(found.fix.contains("by hand"), "{found:?}");
+}
+
+/// An end that is a failure is followed by another start, and a good one by
+/// none. That much of launchd a loop of the shell can do.
+fn looped(place: &Place) -> Running {
+    let script = "until \"$0\" --service; do sleep 0.1; done";
+    let mut shell = place.command("/bin/sh", &["-c", script, MAYKRD]);
+    shell.stdout(Stdio::null()).stderr(Stdio::null());
+    Running(shell.spawn().unwrap())
+}
+
+/// The work store's tool, named as for the tests of its adapter.
+fn store_tool() -> Option<String> {
+    let named = std::env::var("MAYKR_TEST_BD").unwrap_or_default();
+    if named == "skip" {
+        println!("left out: MAYKR_TEST_BD=skip");
+        return None;
+    }
+    assert!(
+        Path::new(&named).is_absolute(),
+        "MAYKR_TEST_BD must name the work store's tool by its absolute path (it is {named:?}); \
+         set it to skip to leave this test out"
+    );
+    Some(named)
+}
+
+#[test]
+fn a_daemon_that_was_killed_is_started_again_and_has_the_work_it_had() {
+    let Some(store) = store_tool() else {
+        return;
+    };
+    let lab = Lab::new("service");
+    let place = Place::configured();
+    let tools = fs::read_to_string(place.path("c/tools.toml")).unwrap();
+    let tools = tools
+        .replace(
+            "store = \"/usr/bin/false\"",
+            &format!("store = \"{store}\""),
+        )
+        .replace(
+            "git = \"/usr/bin/false\"",
+            &format!("git = \"{}\"", lab.program().display()),
+        );
+    place.write("c/tools.toml", &tools);
+    let arena = format!(
+        "[[arena]]\nname = \"here\"\ncapabilities = [\"daemon\", \"build\"]\nhome = \"{}\"\nwork = \"{}\"\nmux = \"socket:{}\"\n",
+        place.path("u").display(),
+        place.path("w").display(),
+        place.path("no-mux.sock").display()
+    );
+    place.write("c/arenas.toml", &arena);
+
+    let mut looped = looped(&place);
+    place.wait_for_the_daemon();
+    let project: ProjectKey = "widget".parse().unwrap();
+    let ask = |request: Request| {
+        let env = Env::new("maykr")
+            .with("MAYKR_CONFIG_DIR", place.path("c").display().to_string())
+            .with("MAYKR_STATE_DIR", place.path("s").display().to_string());
+        let token = None;
+        let answer = connect(&env).call(&Envelope { token, request }).unwrap();
+        let Response::Done(reply) = answer else {
+            panic!("{answer:?}");
+        };
+        reply
+    };
+    ask(Request::new(Verb::ProjectDeclare {
+        project: project.clone(),
+        declaration: Declaration {
+            remote: lab.remote().display().to_string(),
+            base: None,
+            repository: None,
+            check: vec!["/usr/bin/true".to_owned()],
+            time_limit: 60,
+        },
+    }));
+    let create = Request::new(Verb::Create {
+        kind: BeadKind::Task,
+        title: "Outlive the daemon".to_owned(),
+        description: String::new(),
+        acceptance: "It is there after a kill.".to_owned(),
+        parent: None,
+    });
+    let Reply::Created { bead, .. } = ask(create.in_project(project.clone())) else {
+        panic!("nothing was made");
+    };
+    let show = Request::new(Verb::Show { bead }).in_project(project);
+    let before = ask(show.clone());
+    assert!(format!("{before:?}").contains("Outlive the daemon"));
+
+    let killed = place.holder().unwrap();
+    signal(killed, "KILL");
+    until("another daemon listens", || {
+        place.listens() && place.holder() != Some(killed)
+    });
+    assert_eq!(ask(show), before);
+    // The one that came back ends as the first would have.
+    place.job().stop().unwrap();
+    assert_eq!(looped.ended(), Some(0));
+}
+
+#[test]
+fn a_daemon_that_was_told_to_stop_is_not_started_again() {
+    let place = Place::configured();
+    let mut looped = looped(&place);
+    place.wait_for_the_daemon();
+    place.job().stop().unwrap();
+    // The loop is over, and it is not over because it was ended.
+    assert_eq!(looped.ended(), Some(0));
+    assert_eq!(place.holder(), None);
+    assert!(!place.listens());
 }
