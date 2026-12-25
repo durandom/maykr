@@ -4,7 +4,10 @@
 //! the pinned line of keys and the reading of a review to its end come
 //! from beads-tui (`NOTICE.md`).
 
-use maykr_api::{AffectedView, BeadRow, BeadView, BriefingView, InboxView, SteeringView};
+use maykr_api::{
+    AffectedView, BeadRow, BeadView, BriefingView, InboxView, OpenedAs, SeatOpenedView,
+    SteeringView,
+};
 use maykr_core::steering::{Action, is_reserved_metadata};
 use maykr_core::{BeadState, ChangeKind, InboxKind};
 use ratatui::Frame;
@@ -16,7 +19,7 @@ use ratatui::widgets::{Block, Padding, Paragraph, Wrap};
 
 use crate::ask::{Detail, Trouble};
 use crate::hud::{Hud, Known, Link, OLD, RETRY, View};
-use crate::over::{Editor, Kind, Stage, Steer, Step};
+use crate::over::{Editor, Kind, Opening, Opens, Stage, Steer, Step};
 use crate::{tree, words, work};
 
 const INK: Color = Color::Rgb(205, 214, 244);
@@ -114,6 +117,8 @@ pub fn draw(frame: &mut Frame, hud: &Hud) -> Seen {
         draw_editor(frame, hud, editor, &mut seen);
     } else if let Some(steer) = &hud.steer {
         draw_steer(frame, hud, steer, &mut seen);
+    } else if let Some(opening) = &hud.opening {
+        draw_opening(frame, hud, opening, &mut seen);
     } else {
         draw_view(frame, hud, &mut seen);
     }
@@ -319,15 +324,17 @@ fn draw_foot(frame: &mut Frame, area: Rect, hud: &Hud, seen: &mut Seen) {
         match hud.view {
             View::Projects => &[
                 ("enter open", KeyCode::Enter),
+                OPEN,
                 ("r read anew", KeyCode::Char('r')),
             ],
             View::Inbox => &[
                 ("a answer", KeyCode::Char('a')),
                 ("d dismiss", KeyCode::Char('d')),
                 ("enter open the bead", KeyCode::Enter),
+                OPEN,
                 ("r read anew", KeyCode::Char('r')),
             ],
-            View::Briefing => &[("r read anew", KeyCode::Char('r'))],
+            View::Briefing => &[OPEN, ("r read anew", KeyCode::Char('r'))],
             View::Beads => &[
                 ("enter open", KeyCode::Enter),
                 ("g go", KeyCode::Char('g')),
@@ -351,12 +358,18 @@ fn draw_foot(frame: &mut Frame, area: Rect, hud: &Hud, seen: &mut Seen) {
                 ("c comment", KeyCode::Char('c')),
                 ("+ label", KeyCode::Char('+')),
                 ("- label", KeyCode::Char('-')),
+                OPEN,
             ],
         }
     };
     let quit = [("q quit", KeyCode::Char('q'))];
     draw_keys(frame, keys, named.iter().chain(&quit), seen);
 }
+
+/// The key that has a session of the UAC opened, as the line of keys names
+/// it where there is room for it. It asks first (`draw_opening`): a key on
+/// the screen can be clicked.
+const OPEN: (&str, KeyCode) = ("u open the UAC", KeyCode::Char('u'));
 
 /// The line of keys. One that does not fit whole is not shown and cannot
 /// be clicked.
@@ -1055,6 +1068,93 @@ fn draw_steer(frame: &mut Frame, hud: &Hud, steer: &Steer, seen: &mut Seen) {
         ),
         Stage::Applying => (Some(("On its way to the daemon…".to_owned(), BLUE)), &[]),
         Stage::Failed(why) => (Some(failed(why)), &[leave]),
+    };
+    over_notice(frame, says, notice(hud, notes));
+    draw_keys(frame, keys, named.iter(), seen);
+}
+
+/// What the Slayer is told before a session of the UAC is opened. Every
+/// line is short enough to stand whole in a pane of 100 columns.
+const OPENING: [&str; 5] = [
+    "The daemon opens a terminal in the mux of the UAC's Arena, with the UAC of this Project in it.",
+    "It stays until you leave it. The mail and the reports for the seat go to it too.",
+    "",
+    "With yolo = \"opened\" in the role file of the UAC its harness checks nothing: it can do",
+    "whatever the account it runs under can, also while nobody looks. Without that line it asks you first.",
+];
+
+/// What the daemon said of a session it opened, or of one that was open.
+/// The mode is what was asked for: what the harness made of it, only the
+/// session itself shows, and the line says where.
+fn opened_lines(opened: &SeatOpenedView) -> Vec<Line<'static>> {
+    let SeatOpenedView {
+        seat,
+        summon,
+        arena,
+        started,
+    } = opened;
+    let project = &seat.project;
+    let head = match started {
+        Some(_) => format!("The UAC of {project} is open."),
+        None => format!("The UAC of {project} was open already: nothing was started."),
+    };
+    let mut lines = vec![
+        Line::styled(head, bold(INK)),
+        fact("  switch to", format!("{seat}  ({summon})")),
+        fact("  arena    ", format!("{arena}, in its mux")),
+    ];
+    match started {
+        Some(OpenedAs::Yolo) => lines.push(fact(
+            "  mode     ",
+            "started with yolo: its status line says \"bypass permissions on\" when the checks are off",
+        )),
+        Some(OpenedAs::Asking) => lines.push(fact(
+            "  mode     ",
+            "started asking: it asks you before what its role may not do",
+        )),
+        // How that one runs is not said: its role file may have changed.
+        None => {}
+    }
+    let ends = format!("It ends when you quit its program, or with `maykr seat leave {seat}`.");
+    lines.push(Line::styled(ends, fg(MUTED)));
+    lines
+}
+
+fn draw_opening(frame: &mut Frame, hud: &Hud, opening: &Opening, seen: &mut Seen) {
+    let [head, body, says, keys] = over_areas(frame);
+    let title = format!(" Open a session of the UAC in {}", opening.project);
+    frame.render_widget(Line::styled(title, bold(MAUVE)), head);
+    let lines = match &opening.stage {
+        Opens::Open(opened) => opened_lines(opened),
+        _ => {
+            let lines = OPENING.iter();
+            lines.map(|line| Line::styled(*line, fg(INK))).collect()
+        }
+    };
+    draw_text(frame, body, panel(String::new()), lines, hud.scroll, seen);
+    let leave = ("esc leave", KeyCode::Esc);
+    let again = ("u ask again", KeyCode::Char('u'));
+    let (notes, named): (_, &[(&str, KeyCode)]) = match &opening.stage {
+        // The notice says why not, when the daemon cannot be reached.
+        Opens::Review if hud.is_down() => (None, &[leave]),
+        Opens::Review if !seen.end => (
+            Some(("It is longer: ↓ read to the end first.".to_owned(), YELLOW)),
+            &[leave],
+        ),
+        Opens::Review => (
+            Some(("Shall it be opened?".to_owned(), YELLOW)),
+            &[("y open", KeyCode::Char('y')), leave],
+        ),
+        Opens::Sent => (Some(("On its way to the daemon…".to_owned(), BLUE)), &[]),
+        Opens::Open(_) => (None, &[leave]),
+        Opens::Failed(why) if why.may_be_done() => {
+            let unknown = format!(
+                "Whether it was opened is not known: press `u` again, a session that is open is \
+                 not opened twice. ({why})"
+            );
+            (Some((unknown, RED)), &[again, leave])
+        }
+        Opens::Failed(why) => (Some((format!("Not opened: {why}"), RED)), &[again, leave]),
     };
     over_notice(frame, says, notice(hud, notes));
     draw_keys(frame, keys, named.iter(), seen);

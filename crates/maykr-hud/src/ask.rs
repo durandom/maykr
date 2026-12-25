@@ -6,7 +6,7 @@
 
 use std::fmt;
 
-use maykr_api::{BeadRow, BeadView, BriefingView, InboxView, PreviewView};
+use maykr_api::{BeadRow, BeadView, BriefingView, InboxView, PreviewView, SeatOpenedView};
 use maykr_core::steering::Action;
 use maykr_core::{BeadId, Change, ChangeSeq, ProjectKey};
 
@@ -40,9 +40,13 @@ pub enum Ask {
         project: ProjectKey,
         write: Write,
     },
+    /// Has the daemon open a session of the UAC of a Project, for the
+    /// Slayer to sit at. Not a `Write`: what the daemon answers is what
+    /// the Slayer needs, the name to switch to.
+    Open(ProjectKey),
 }
 
-/// What the browser writes. It has no other.
+/// What the browser writes on a bead. It has no other.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Write {
     /// Does what a preview showed, named by its token.
@@ -109,6 +113,9 @@ pub enum Told {
         preview: Result<Box<PreviewView>, Trouble>,
     },
     Written(Result<(), Trouble>),
+    /// Where the session of the UAC of a Project is, and how it was asked
+    /// to start when it was started just now.
+    Opened(ProjectKey, Result<Box<SeatOpenedView>, Trouble>),
 }
 
 /// Why there is no answer.

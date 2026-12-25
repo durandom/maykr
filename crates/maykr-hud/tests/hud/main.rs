@@ -2,6 +2,7 @@
 //! the engine over the fakes, behind the API in memory. What the Slayer
 //! would see is drawn into a buffer and read as text.
 
+mod opens;
 mod stale;
 mod steers;
 mod views;

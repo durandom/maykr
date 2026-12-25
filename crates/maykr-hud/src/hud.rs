@@ -15,7 +15,7 @@ use maykr_core::{BeadId, Change, ChangeSeq, InboxKind, ProjectKey, Timestamp};
 use ratatui::crossterm::event::KeyCode;
 
 use crate::ask::{Ask, Detail, Snapshot, Told, Trouble, Write};
-use crate::over::{Editor, Kind, Stage, Steer, Step};
+use crate::over::{Editor, Kind, Opening, Opens, Stage, Steer, Step};
 use crate::tree::{self, Shown};
 use crate::ui::{Hit, Seen};
 use crate::work;
@@ -145,6 +145,7 @@ pub struct Hud {
     pub(crate) scroll: u16,
     pub(crate) editor: Option<Editor>,
     pub(crate) steer: Option<Steer>,
+    pub(crate) opening: Option<Opening>,
     /// What came of the last key.
     pub(crate) message: Option<String>,
     /// The last thing that happened in the open Project.
@@ -180,6 +181,7 @@ impl Hud {
             scroll: 0,
             editor: None,
             steer: None,
+            opening: None,
             message: None,
             news: None,
             reading: false,
@@ -288,7 +290,10 @@ impl Hud {
     // What is told.
 
     pub fn told(&mut self, told: Told) {
-        self.reading &= matches!(told, Told::Preview { .. } | Told::Written(_));
+        self.reading &= matches!(
+            told,
+            Told::Preview { .. } | Told::Written(_) | Told::Opened(..)
+        );
         let trouble = match &told {
             Told::Projects(Err(why))
             | Told::Project(_, Err(why))
@@ -298,7 +303,8 @@ impl Hud {
             | Told::Preview {
                 preview: Err(why), ..
             }
-            | Told::Written(Err(why)) => Some(why.clone()),
+            | Told::Written(Err(why))
+            | Told::Opened(_, Err(why)) => Some(why.clone()),
             _ => None,
         };
         match trouble.filter(Trouble::nothing_is_known) {
@@ -369,6 +375,19 @@ impl Hud {
                 }
             }
             Told::Written(done) => self.written(done),
+            Told::Opened(project, told) => {
+                let asked = |opening: &&mut Opening| {
+                    opening.project == project && opening.stage == Opens::Sent
+                };
+                if let Some(opening) = self.opening.as_mut().filter(asked) {
+                    opening.stage = match told {
+                        Ok(opened) => Opens::Open(opened),
+                        Err(why) => Opens::Failed(why),
+                    };
+                    self.scroll = 0;
+                    self.seen = Seen::default();
+                }
+            }
         }
     }
 
@@ -632,6 +651,9 @@ impl Hud {
         if self.steer.is_some() {
             return self.steer_key(key);
         }
+        if self.opening.is_some() {
+            return self.opening_key(key);
+        }
         if self.typing {
             return self.filter_key(key);
         }
@@ -699,6 +721,7 @@ impl Hud {
             KeyCode::Char('-') => self.edit(Kind::LabelRemove),
             KeyCode::Char('a') => self.answer(),
             KeyCode::Char('d') => self.dismiss(),
+            KeyCode::Char('u') => self.open_seat(),
             _ if self.view == View::Beads && self.pages.is_empty() => self.tree_key(key),
             _ => {}
         }
@@ -887,6 +910,58 @@ impl Hud {
         }
     }
 
+    // A session of the UAC.
+
+    /// Says what opening a session of the UAC means. Among the Projects
+    /// it is about the line the choice stands on, elsewhere about the open
+    /// Project. Nothing is asked of the daemon before the yes.
+    fn open_seat(&mut self) {
+        let project = if self.view == View::Projects {
+            let chosen = self.projects.get(self.project_at);
+            chosen.map(|known| known.key.clone())
+        } else {
+            self.open.clone()
+        };
+        let Some(project) = project else {
+            return;
+        };
+        let stage = Opens::Review;
+        self.opening = Some(Opening { project, stage });
+        self.scroll = 0;
+        self.seen = Seen::default();
+    }
+
+    fn opening_key(&mut self, key: KeyCode) {
+        let down = self.is_down();
+        let Some(opening) = &mut self.opening else {
+            return;
+        };
+        match (&opening.stage, key) {
+            // It is on its way: whoever leaves now does not hear of it.
+            (Opens::Sent, _) => {}
+            (_, KeyCode::Esc) => {
+                self.opening = None;
+                self.scroll = 0;
+            }
+            (Opens::Review, KeyCode::Char('y')) if !down && self.seen.end => {
+                self.to_write = Some(Ask::Open(opening.project.clone()));
+                opening.stage = Opens::Sent;
+            }
+            // Asked again: one that is open is not opened twice, so an
+            // answer that was lost costs nothing.
+            (Opens::Failed(_), KeyCode::Char('u')) => {
+                opening.stage = Opens::Review;
+                self.scroll = 0;
+                self.seen = Seen::default();
+            }
+            (_, KeyCode::Up) => self.move_text(-1),
+            (_, KeyCode::Down) => self.move_text(1),
+            (_, KeyCode::PageUp) => self.move_text(-10),
+            (_, KeyCode::PageDown) => self.move_text(10),
+            _ => {}
+        }
+    }
+
     // Writing.
 
     fn edit(&mut self, kind: Kind) {
@@ -1055,7 +1130,7 @@ impl Hud {
     /// The wheel moves the text it is over, or the selection.
     pub fn wheel(&mut self, x: u16, y: u16, down: bool) {
         let by = if down { 1 } else { -1 };
-        let over = self.editor.is_some() || self.steer.is_some();
+        let over = self.editor.is_some() || self.steer.is_some() || self.opening.is_some();
         match self.hit(x, y) {
             Some(Hit::Line(_)) if !over && self.pages.is_empty() => self.step(by),
             Some(_) => self.move_text(by * 3),
