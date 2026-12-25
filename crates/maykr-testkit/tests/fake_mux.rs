@@ -247,6 +247,27 @@ fn only_a_start_that_started_a_session_is_counted() {
 }
 
 #[test]
+fn a_test_sees_what_was_stopped_though_the_mux_has_it_no_more() {
+    let (mut mux, triton, id) = running();
+    let other = summon("7:r3-post:uac@maykr");
+    mux.start(&triton, &other, &spec(&other)).unwrap();
+    mux.end(&triton, &other);
+
+    // Once for each session that ran: not for one that had ended, nor for
+    // one that is gone.
+    for _ in 0..2 {
+        mux.stop(&triton, &id).unwrap();
+        mux.stop(&triton, &other).unwrap();
+    }
+
+    assert_eq!(mux.state(&triton, &id), SessionState::Absent);
+    assert_eq!(mux.stopped(), [(triton.clone(), id.clone())]);
+    // Nothing is left of what it was started with or sent.
+    assert_eq!(mux.launched(&triton, &id), None);
+    assert_eq!(mux.list(&triton).unwrap().len(), 1);
+}
+
+#[test]
 fn the_sessions_outlive_the_handle_that_started_them() {
     let kept = FakeMux::new();
     let mut given = kept.clone();
@@ -305,8 +326,18 @@ fn what_changes_nothing_is_no_side_effect() {
     let seen = mux.view(&triton, &id).seen.unwrap();
     mux.send_if_unchanged(&triton, &id, "y", &seen).unwrap();
     mux.stop(&triton, &id).unwrap();
+    assert_eq!(crash.effects(), 4);
+    // The stop took it away: there is nothing left to stop or to forget.
+    mux.stop(&triton, &id).unwrap();
     mux.forget(&triton, &id).unwrap();
+    assert_eq!(crash.effects(), 4);
+
+    mux.start(&triton, &id, &spec(&id)).unwrap();
+    mux.end(&triton, &id);
+    // One that ended by itself is not stopped any more, and forgotten once.
+    mux.stop(&triton, &id).unwrap();
     assert_eq!(crash.effects(), 5);
     mux.forget(&triton, &id).unwrap();
-    assert_eq!(crash.effects(), 5);
+    mux.forget(&triton, &id).unwrap();
+    assert_eq!(crash.effects(), 6);
 }

@@ -466,10 +466,11 @@ impl Mux for FakeMux {
                     reason: "the test made every stop fail".to_owned(),
                 });
             }
-            match inner.sessions.get_mut(&key(arena, id)) {
-                Some(session) if session.running() => session.end(Ending::Stopped),
-                _ => return Ok(()),
+            // One that ended by itself keeps its record: nothing is stopped.
+            if inner.running(arena, id).is_none() {
+                return Ok(());
             }
+            inner.sessions.remove(&key(arena, id));
             inner.stopped.push(key(arena, id));
             inner.changed(arena, id, Changed::Ended);
         }
@@ -524,12 +525,12 @@ impl Mux for FakeMux {
             });
         }
         match inner.sessions.get(&key(arena, id)) {
-            // A stop closes the terminal; a program that ends leaves it.
-            Some(session) if session.ended != Some(Ending::Stopped) => Ok(Screen {
+            // A program that ends leaves its terminal; a stop leaves none.
+            Some(session) => Ok(Screen {
                 text: session.text(),
                 styled: false,
             }),
-            _ => Err(MuxError::NotRunning { id: id.clone() }),
+            None => Err(MuxError::NotRunning { id: id.clone() }),
         }
     }
 

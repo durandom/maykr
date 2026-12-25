@@ -128,6 +128,8 @@ cases![
     send_to_a_session_that_does_not_run_is_refused,
     stop_ends_a_running_session,
     stop_is_safe_to_repeat,
+    a_stopped_session_is_absent_and_no_longer_listed,
+    stopping_one_session_of_a_project_leaves_the_others_running,
     an_arena_that_cannot_be_reached_is_unknown_not_absent,
     nothing_is_done_in_an_arena_that_cannot_be_reached,
     a_view_gives_the_status_the_program_reports_and_who_says_so,
@@ -189,6 +191,12 @@ fn listed(bench: &mut dyn MuxBench, arena: &ArenaName) -> Vec<Session> {
     let mut sessions = bench.mux().list(arena).expect("list");
     sessions.sort_by(|a, b| a.id.cmp(&b.id));
     sessions
+}
+
+/// The ids of the sessions of an Arena, in their order.
+fn listed_ids(bench: &mut dyn MuxBench, arena: &ArenaName) -> Vec<SummonId> {
+    let sessions = listed(bench, arena);
+    sessions.into_iter().map(|session| session.id).collect()
 }
 
 fn unreachable(result: Result<impl std::fmt::Debug, MuxError>, arena: &ArenaName) {
@@ -368,8 +376,9 @@ fn the_list_says_how_a_session_ended_as_its_state_does(bench: &mut dyn MuxBench)
 
     let sessions = listed(bench, &arena);
 
+    // One that was stopped is not among them: it is absent.
     let ids: Vec<&SummonId> = sessions.iter().map(|session| &session.id).collect();
-    assert_eq!(ids, [&runs, &ended, &stopped]);
+    assert_eq!(ids, [&runs, &ended]);
     for session in &sessions {
         let told = session
             .ended
@@ -377,7 +386,7 @@ fn the_list_says_how_a_session_ended_as_its_state_does(bench: &mut dyn MuxBench)
         assert_eq!(told, bench.mux().state(&arena, &session.id), "{session:?}");
         assert_eq!(session.running, session.ended.is_none(), "{session:?}");
     }
-    assert_eq!(sessions[2].ended, Some(Ending::Stopped));
+    assert!(sessions[1].ended.is_some(), "{sessions:?}");
 }
 
 fn start_after_the_session_ended_starts_a_new_one(bench: &mut dyn MuxBench) {
@@ -429,8 +438,7 @@ fn stop_ends_a_running_session(bench: &mut dyn MuxBench) {
 
     assert_eq!(bench.mux().stop(&arena, &id), Ok(()));
 
-    let stopped = SessionState::Ended(Ending::Stopped);
-    assert_eq!(bench.mux().state(&arena, &id), stopped);
+    assert_eq!(bench.mux().state(&arena, &id), SessionState::Absent);
     assert_eq!(bench.mux().state(&arena, &stays), SessionState::Running);
 }
 
@@ -442,11 +450,10 @@ fn stop_is_safe_to_repeat(bench: &mut dyn MuxBench) {
     for _ in 0..3 {
         assert_eq!(bench.mux().stop(&arena, &id), Ok(()));
     }
-    let stopped = SessionState::Ended(Ending::Stopped);
-    assert_eq!(bench.mux().state(&arena, &id), stopped);
+    assert_eq!(bench.mux().state(&arena, &id), SessionState::Absent);
 
     // A session that ended by itself, and one that never was. A stop after
-    // the end does not change how it ended.
+    // the end takes nothing away: how it ended is still there to read.
     let ended = summon(43, SENTINEL);
     started(bench, &arena, &ended);
     bench.end(&arena, &ended);
@@ -456,6 +463,66 @@ fn stop_is_safe_to_repeat(bench: &mut dyn MuxBench) {
     let never = summon(44, SENTINEL);
     assert_eq!(bench.mux().stop(&arena, &never), Ok(()));
     assert_eq!(bench.mux().state(&arena, &never), SessionState::Absent);
+}
+
+fn a_stopped_session_is_absent_and_no_longer_listed(bench: &mut dyn MuxBench) {
+    let arena = bench.arena();
+    let id = summon(42, SENTINEL);
+    let stays = summon(7, UAC);
+    started(bench, &arena, &id);
+    started(bench, &arena, &stays);
+
+    bench.mux().stop(&arena, &id).unwrap();
+
+    // Nothing of it is left to ask about. That it was stopped, and why, is
+    // for whoever stopped it to keep.
+    assert_eq!(bench.mux().state(&arena, &id), SessionState::Absent);
+    assert_eq!(bench.mux().view(&arena, &id).state, SessionState::Absent);
+    assert_eq!(listed_ids(bench, &arena), [stays]);
+    assert_eq!(
+        bench.mux().send(&arena, &id, "Anyone?"),
+        Err(MuxError::NotRunning { id: id.clone() })
+    );
+    // Its id is free: a start under it is a new session.
+    started(bench, &arena, &id);
+    assert_eq!(bench.mux().state(&arena, &id), SessionState::Running);
+}
+
+/// A mux may keep the sessions of a Project together in one place. A stop
+/// takes one of them out and leaves the place to the others.
+fn stopping_one_session_of_a_project_leaves_the_others_running(bench: &mut dyn MuxBench) {
+    let arena = bench.arena();
+    // The name of the one that is stopped is how the name of another begins.
+    let stopped = summon(42, "sentinel@maykr/maykr-1");
+    let (uac, sentinel) = (summon(7, UAC), summon(42, SENTINEL));
+    let ended = summon(43, SENTINEL);
+    for id in [&stopped, &uac, &sentinel, &ended] {
+        started(bench, &arena, id);
+    }
+    bench.end(&arena, &ended);
+
+    bench.mux().stop(&arena, &stopped).unwrap();
+
+    let left = [uac.clone(), sentinel.clone(), ended.clone()];
+    assert_eq!(listed_ids(bench, &arena), left);
+    for id in [&uac, &sentinel] {
+        assert_eq!(bench.mux().state(&arena, id), SessionState::Running);
+        // Its program is there, and still does what it is told.
+        bench.report(&arena, id, ProgramStatus::Working);
+        let status = bench.mux().view(&arena, id).status;
+        assert_eq!(status.what, ProgramStatus::Working, "{id}");
+    }
+    // How another one ended is still known.
+    let state = bench.mux().state(&arena, &ended);
+    assert!(exited(&state), "it ended by itself, got: {state:?}");
+
+    // One after the other, to the last that runs.
+    for id in [&uac, &sentinel] {
+        bench.mux().stop(&arena, id).unwrap();
+    }
+    assert_eq!(listed_ids(bench, &arena), [ended]);
+    started(bench, &arena, &stopped);
+    assert_eq!(bench.mux().state(&arena, &stopped), SessionState::Running);
 }
 
 // an Arena that cannot be reached
@@ -772,10 +839,11 @@ fn forget_takes_an_ended_session_away_and_leaves_a_running_one(bench: &mut dyn M
     }
     bench.end(&arena, &ended);
     bench.mux().stop(&arena, &stopped).unwrap();
-    assert_eq!(listed(bench, &arena).len(), 3);
+    // The stop took that one away itself.
+    assert_eq!(listed_ids(bench, &arena), [runs.clone(), ended.clone()]);
 
     for id in [&ended, &stopped, &runs] {
-        // Safe to repeat.
+        // Safe to repeat, and nothing to do for one that was stopped.
         assert_eq!(bench.mux().forget(&arena, id), Ok(()));
         assert_eq!(bench.mux().forget(&arena, id), Ok(()));
     }
@@ -784,8 +852,7 @@ fn forget_takes_an_ended_session_away_and_leaves_a_running_one(bench: &mut dyn M
     assert_eq!(bench.mux().state(&arena, &stopped), SessionState::Absent);
     // A session that runs is not one to forget.
     assert_eq!(bench.mux().state(&arena, &runs), SessionState::Running);
-    let left: Vec<SummonId> = listed(bench, &arena).into_iter().map(|s| s.id).collect();
-    assert_eq!(left, [runs]);
+    assert_eq!(listed_ids(bench, &arena), [runs]);
     // One the Arena never had is fine, and a forgotten id starts anew.
     assert_eq!(bench.mux().forget(&arena, &summon(44, SENTINEL)), Ok(()));
     started(bench, &arena, &ended);

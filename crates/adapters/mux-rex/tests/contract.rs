@@ -76,8 +76,8 @@ fn ended(script: &str) -> SessionState {
     bench.mux.state(&ganymede, &id)
 }
 
-// How a session ended: rex keeps no such record, the adapter makes the
-// session the record.
+// How a session ended: rex keeps no such record, the terminal that stays is
+// the record. A session that was stopped leaves none.
 
 #[test]
 fn a_program_that_ends_leaves_its_exit_code() {
@@ -101,44 +101,97 @@ fn a_program_that_a_signal_ended_leaves_no_code() {
     );
 }
 
+/// How many sessions of the server the bench has under an id.
+fn records(bench: &Bench, id: &SummonId) -> usize {
+    let prefix = bench.prefix(id);
+    let labels = servers().0.labels();
+    labels
+        .iter()
+        .filter(|label| label.starts_with(&prefix))
+        .count()
+}
+
 #[test]
-fn a_stopped_session_leaves_a_record_that_a_new_mux_reads_and_the_next_start_clears() {
+fn a_stopped_session_leaves_nothing_on_the_server() {
     if skipped().is_some() {
         return;
     }
     let mut bench = bench(&["cat"]);
     let (ganymede, id) = started(&mut bench);
-    let server = &servers().0;
-    let prefix = bench.prefix(&id);
-    let records = || {
-        let labels = server.labels();
-        labels
-            .iter()
-            .filter(|label| label.starts_with(&prefix))
-            .count()
-    };
+    assert_eq!(records(&bench, &id), 1);
 
     bench.mux.stop(&ganymede, &id).unwrap();
 
+    assert_eq!(records(&bench, &id), 0);
     // The mux holds nothing: one that knows only the namespace and the
     // server, as a restarted daemon does, reads the same.
     let restarted = RexMux::new(&["cat"])
         .unwrap()
         .with_namespace(&bench.namespace)
         .unwrap()
-        .with_arena(ganymede.clone(), server.server());
-    let stopped = SessionState::Ended(Ending::Stopped);
-    assert_eq!(restarted.state(&ganymede, &id), stopped);
-    assert_eq!(restarted.list(&ganymede).unwrap().len(), 1);
-    assert_eq!(records(), 1);
+        .with_arena(ganymede.clone(), servers().0.server());
+    assert_eq!(restarted.state(&ganymede, &id), SessionState::Absent);
+    assert_eq!(restarted.list(&ganymede), Ok(Vec::new()));
 
-    // A new session under the id takes the place of the record.
+    // The id is free again.
     assert_eq!(
         bench.mux.start(&ganymede, &id, &spec(&id)),
         Ok(Started::New)
     );
     assert_eq!(bench.mux.state(&ganymede, &id), SessionState::Running);
-    assert_eq!(records(), 1);
+    assert_eq!(records(&bench, &id), 1);
+}
+
+/// Lua: closes the terminal the mux made in every session whose label starts
+/// with `rex.args.prefix`, as a person at a rex client can. The session of
+/// rex stays, empty.
+const CLOSE_THE_TERMINAL: &str = r#"
+local marks = rex.args.prefix:match("^([^/]*)/") .. " "
+for _, s in ipairs(assert(rex.call("session.list")).sessions or {}) do
+  if s.label:sub(1, #rex.args.prefix) == rex.args.prefix then
+    assert(rex.call("session.attach", { session_id = s.session_id }))
+    local blocks = assert(rex.call("session.list_blocks", { session_id = s.session_id }))
+    for _, b in ipairs(blocks.blocks or {}) do
+      if b.label:sub(1, #marks) == marks then
+        assert(rex.call("block.close", { session_id = s.session_id, block_id = b.block_id }))
+      end
+    end
+  end
+end
+"#;
+
+#[test]
+fn a_session_whose_terminal_someone_closed_is_absent_and_what_is_left_of_it_goes() {
+    if skipped().is_some() {
+        return;
+    }
+    let mut bench = bench(&["cat"]);
+    let ganymede = arena("ganymede");
+    let ids: Vec<SummonId> = ["1:r:uac@maykr", "2:r:uac@maykr", "3:r:uac@maykr"]
+        .iter()
+        .map(|id| id.parse().unwrap())
+        .collect();
+    for id in &ids {
+        assert_eq!(bench.mux.start(&ganymede, id, &spec(id)), Ok(Started::New));
+        let prefix = serde_json::json!({ "prefix": bench.prefix(id) });
+        servers().0.script(CLOSE_THE_TERMINAL, &prefix);
+        // rex still has the session the terminal was in. A stop that is cut
+        // off after the terminal is closed leaves the same.
+        assert_eq!(records(&bench, id), 1);
+        assert_eq!(bench.mux.state(&ganymede, id), SessionState::Absent);
+        assert_eq!(bench.mux.view(&ganymede, id).state, SessionState::Absent);
+    }
+    assert_eq!(bench.mux.list(&ganymede), Ok(Vec::new()));
+
+    // Whatever is asked for under the id next takes it away.
+    bench.mux.stop(&ganymede, &ids[0]).unwrap();
+    assert_eq!(records(&bench, &ids[0]), 0);
+    bench.mux.forget(&ganymede, &ids[1]).unwrap();
+    assert_eq!(records(&bench, &ids[1]), 0);
+    let third = bench.mux.start(&ganymede, &ids[2], &spec(&ids[2]));
+    assert_eq!(third, Ok(Started::New));
+    assert_eq!(records(&bench, &ids[2]), 1);
+    assert_eq!(bench.mux.state(&ganymede, &ids[2]), SessionState::Running);
 }
 
 #[test]
@@ -168,16 +221,16 @@ fn a_session_that_a_restart_of_the_server_took_has_ended_though_a_shell_runs_in_
     drop(server);
     let server = PrivateServer::start_again_in(&dir);
 
-    // The three sessions are there again, and none of them runs.
-    assert_eq!(server.labels().len(), 3, "{:?}", server.labels());
+    // The one that ran and the one that ended are there again, and neither
+    // of them runs. The one that was stopped does not come back.
+    assert_eq!(server.labels().len(), 2, "{:?}", server.labels());
     let gone = SessionState::Ended(Ending::Exited { code: None });
     assert_eq!(bench.mux.state(&ganymede, ran), gone);
     // The exit code went with the old server.
     assert_eq!(bench.mux.state(&ganymede, exited), gone);
-    let was_stopped = SessionState::Ended(Ending::Stopped);
-    assert_eq!(bench.mux.state(&ganymede, stopped), was_stopped);
+    assert_eq!(bench.mux.state(&ganymede, stopped), SessionState::Absent);
     let listed = bench.mux.list(&ganymede).unwrap();
-    assert_eq!(listed.len(), 3);
+    assert_eq!(listed.len(), 2);
     assert!(listed.iter().all(|session| !session.running), "{listed:?}");
     // Nothing is sent to the shell, and a stop leaves the answer as it is.
     assert_eq!(
@@ -193,7 +246,7 @@ fn a_session_that_a_restart_of_the_server_took_has_ended_though_a_shell_runs_in_
         Ok(Started::New)
     );
     assert_eq!(bench.mux.state(&ganymede, ran), SessionState::Running);
-    assert_eq!(server.labels().len(), 3);
+    assert_eq!(server.labels().len(), 2);
 }
 
 /// A stand-in for a harness that carries the hook `rex skill setup` writes:
@@ -337,6 +390,20 @@ for _, s in ipairs(assert(rex.call("session.list")).sessions or {}) do
 end
 "#;
 
+/// Lua: how many terminals the sessions hold whose label starts with
+/// `rex.args.prefix`.
+const TERMINALS: &str = r#"
+local count = 0
+for _, s in ipairs(assert(rex.call("session.list")).sessions or {}) do
+  if s.label:sub(1, #rex.args.prefix) == rex.args.prefix then
+    assert(rex.call("session.attach", { session_id = s.session_id }))
+    local blocks = assert(rex.call("session.list_blocks", { session_id = s.session_id }))
+    count = count + #(blocks.blocks or {})
+  end
+end
+return count
+"#;
+
 #[test]
 fn a_terminal_someone_opened_in_the_session_is_not_the_session() {
     if skipped().is_some() {
@@ -347,9 +414,11 @@ fn a_terminal_someone_opened_in_the_session_is_not_the_session() {
     let other: SummonId = "43:r4-assign:sentinel@maykr/maykr-13".parse().unwrap();
     bench.mux.start(&ganymede, &other, &spec(&other)).unwrap();
     let server = &servers().0;
-    for id in [&id, &other] {
-        let prefix = serde_json::json!({ "prefix": bench.prefix(id) });
-        server.script(ONE_MORE_TERMINAL, &prefix);
+    let prefix = |id| serde_json::json!({ "prefix": bench.prefix(id) });
+    let (prefix, other_prefix) = (prefix(&id), prefix(&other));
+    for prefix in [&prefix, &other_prefix] {
+        server.script(ONE_MORE_TERMINAL, prefix);
+        assert_eq!(server.script(TERMINALS, prefix), 2);
     }
 
     // The program of the session ends; the terminal opened by hand runs on.
@@ -357,13 +426,30 @@ fn a_terminal_someone_opened_in_the_session_is_not_the_session() {
     let exited = SessionState::Ended(Ending::Exited { code: Some(0) });
     assert_eq!(bench.mux.state(&ganymede, &id), exited);
 
-    // A stop closes the session's own terminal and no other.
+    // A stop closes the session's own terminal and no other. The one by
+    // hand is somebody's, and keeps its place; the session is gone.
+    for _ in 0..2 {
+        bench.mux.stop(&ganymede, &other).unwrap();
+        assert_eq!(bench.mux.state(&ganymede, &other), SessionState::Absent);
+        assert_eq!(server.script(TERMINALS, &other_prefix), 1);
+    }
+    let listed = bench.mux.list(&ganymede).unwrap();
+    let listed: Vec<&SummonId> = listed.iter().map(|session| &session.id).collect();
+    assert_eq!(listed, [&id]);
+    // The one that exited is the record of how it ended, beside the other.
+    assert_eq!(server.script(TERMINALS, &prefix), 2);
+
+    // Nor does what is done under the id later take it from them.
+    bench.mux.forget(&ganymede, &other).unwrap();
+    assert_eq!(server.script(TERMINALS, &other_prefix), 1);
+    let again = bench.mux.start(&ganymede, &other, &spec(&other));
+    assert_eq!(again, Ok(Started::New));
+    assert_eq!(bench.mux.state(&ganymede, &other), SessionState::Running);
+    assert_eq!(bench.mux.list(&ganymede).unwrap().len(), 2);
+    assert_eq!(server.script(TERMINALS, &other_prefix), 2);
     bench.mux.stop(&ganymede, &other).unwrap();
-    let stopped = SessionState::Ended(Ending::Stopped);
-    assert_eq!(bench.mux.state(&ganymede, &other), stopped);
-    let terminals = server.tool(&["block", "ls", "-A", "-q"], None);
-    let terminals = String::from_utf8_lossy(&terminals.stdout).lines().count();
-    assert!(terminals >= 3, "the two by hand and the one that exited");
+    assert_eq!(bench.mux.state(&ganymede, &other), SessionState::Absent);
+    assert_eq!(server.script(TERMINALS, &other_prefix), 1);
 }
 
 // What a session is handed, and what it is sent.
@@ -751,6 +837,11 @@ fn forgetting_an_ended_session_makes_room_on_a_server_that_is_full() {
     let third = bench.mux.start(&ganymede, &ids[2], &spec(&ids[2]));
     assert_eq!(third, Ok(Started::New));
     assert_eq!(bench.mux.list(&ganymede).unwrap().len(), 2);
+
+    // One that was stopped takes none: there is nothing to forget first.
+    bench.mux.stop(&ganymede, &ids[2]).unwrap();
+    let again = bench.mux.start(&ganymede, &ids[0], &spec(&ids[0]));
+    assert_eq!(again, Ok(Started::New));
 }
 
 #[test]

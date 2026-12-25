@@ -13,8 +13,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use maykr_core::{
-    ArenaName, ChangeSeq, Dialog, Ending, Mux, MuxError, ProgramStatus, Session, SessionState,
-    SessionView,
+    ArenaName, ChangeSeq, Dialog, Mux, MuxError, ProgramStatus, Session, SessionState, SessionView,
 };
 
 use super::{Api, Caller, count, refuse};
@@ -196,12 +195,13 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
     /// The screen of a session, as it may be printed on any terminal.
     fn screen(&self, mux: &P::Mux, seen: &Looked) -> ScreenView {
         match &seen.view.state {
-            // Its terminal was closed: there is nothing to ask for.
-            SessionState::Ended(Ending::Stopped) | SessionState::Absent => ScreenView::Gone {},
+            // It went since the list was read, and its terminal with it:
+            // there is nothing to ask for.
+            SessionState::Absent => ScreenView::Gone {},
             SessionState::Unknown { reason } => ScreenView::Unknown {
                 reason: reason.clone(),
             },
-            SessionState::Running | SessionState::Ended(Ending::Exited { .. }) => {
+            SessionState::Running | SessionState::Ended(_) => {
                 if self.time_is_over() {
                     let reason = NO_TIME.to_owned();
                     return ScreenView::Unknown { reason };

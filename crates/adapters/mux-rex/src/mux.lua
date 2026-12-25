@@ -30,7 +30,8 @@
 --   lost     when the terminal is from an earlier instance of the server:
 --            a restarted server restores its sessions with a shell in place
 --            of each program, and that shell is not the session,
---   stopped  when the terminal is gone and the session still there.
+--   closed   when the terminal is gone and what held it still there: someone
+--            closed it, or a stop was cut off. It is no session any more.
 
 local a = rex.args
 local SHELL = "com.superlogical.terminal.shell"
@@ -61,7 +62,7 @@ local function survey(prefix)
   local found = {}
   for _, s in ipairs(list.sessions or {}) do
     if s.label:sub(1, #prefix) == prefix then
-      local entry = { session_id = s.session_id, label = s.label, state = "stopped" }
+      local entry = { session_id = s.session_id, label = s.label, state = "closed" }
       local here = true
       local _, e1 = rex.call("session.attach", { session_id = s.session_id })
       if e1 ~= nil then
@@ -96,7 +97,7 @@ local function survey(prefix)
               entry.exit_code = p.last_exit.exit_code
               entry.block_id = b.block_id
             end
-          elseif b.label:sub(1, #earlier) == earlier and entry.state == "stopped" then
+          elseif b.label:sub(1, #earlier) == earlier and entry.state == "closed" then
             entry.state = "lost"
           end
         end
@@ -113,6 +114,18 @@ local function running(found)
     if s.state == "running" then table.insert(live, s) end
   end
   return live
+end
+
+-- Takes away what is left of a session. When its terminal is closed and
+-- someone opened another one there, what is left is theirs, and stays.
+local function clear(s)
+  if s.state == "closed" then
+    local left, e1 = rex.call("session.list_blocks", { session_id = s.session_id })
+    if left == nil and not gone(e1) then fail("session.list_blocks", e1) end
+    if left == nil or #(left.blocks or {}) > 0 then return end
+  end
+  local _, e2 = rex.call("session.destroy", { session_id = s.session_id })
+  if e2 ~= nil and not gone(e2) then fail("session.destroy", e2) end
 end
 
 -- A method of the terminal the session's program runs in, or ran in.
@@ -341,10 +354,7 @@ if a.op == "start" then
   local found = survey(a.prefix)
   if #running(found) > 0 then return { started = false } end
   -- What is left of an earlier session under the id makes room.
-  for _, s in ipairs(found) do
-    local _, err = rex.call("session.destroy", { session_id = s.session_id })
-    if err ~= nil and not gone(err) then fail("session.destroy", err) end
-  end
+  for _, s in ipairs(found) do clear(s) end
   local made, err = rex.call("session.create", {
     label = a.label,
     initial_windows = { {
@@ -387,14 +397,21 @@ if a.op == "send" then
 end
 
 if a.op == "stop" then
-  local live = running(survey(a.prefix))
-  for _, s in ipairs(live) do
-    -- Closing the terminal hangs up its program. The session stays, empty:
-    -- it is the record that a session under the id was stopped.
-    local _, err = rex.call("block.close", { session_id = s.session_id, block_id = s.block_id })
-    if err ~= nil and not gone(err) then fail("block.close", err) end
+  local stopped = 0
+  for _, s in ipairs(survey(a.prefix)) do
+    if s.state == "running" then
+      -- Closing the terminal hangs up its program, and comes back when the
+      -- program is gone.
+      local _, err = rex.call("block.close", { session_id = s.session_id, block_id = s.block_id })
+      if err ~= nil and not gone(err) then fail("block.close", err) end
+      s.state = "closed"
+      stopped = stopped + 1
+    end
+    -- Nothing is kept of a session that was stopped. One whose program ended
+    -- by itself is the record of how it ended, and stays.
+    if s.state == "closed" then clear(s) end
   end
-  return { stopped = #live }
+  return { stopped = stopped }
 end
 
 if a.op == "forget" then
@@ -402,10 +419,7 @@ if a.op == "forget" then
   -- A session that runs is not one to forget, and what an earlier one left
   -- under its id goes with the next start.
   if #running(found) > 0 then return { forgotten = 0 } end
-  for _, s in ipairs(found) do
-    local _, err = rex.call("session.destroy", { session_id = s.session_id })
-    if err ~= nil and not gone(err) then fail("session.destroy", err) end
-  end
+  for _, s in ipairs(found) do clear(s) end
   return { forgotten = #found }
 end
 
