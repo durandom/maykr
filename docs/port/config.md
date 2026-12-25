@@ -79,7 +79,8 @@ no login, and a stand-in for the model on the same host.
 - A line that is too long is cut at its end, with `…`. Model and context stay, role and bead go
   first. In the worktree of a seat the name of the branch says both once more.
 - Without `COLUMNS`, or with one that is no size, the whole line comes out, and the harness cuts
-  it. Every version a Session may run hands the variable over.
+  it. The two versions that were tried hand the variable over. The oldest one a Session may run
+  was not at hand.
 - The colours are the terminal's own, by their names, with bold and dim: no fixed values, no theme
   file. The person at the terminal chose what reads well there. Each of 1.0's colours became the
   named one next to it. The bar is green, from 60 % yellow, from 80 % red and bold.
@@ -143,6 +144,9 @@ What has to come first:
 - When a later version of the harness calls a field by another name, that part of the line goes
   away, and nothing says so.
 - A branch that is checked out between two answers shows with the next one.
+- An accent that is a character of its own takes no column, so it is left out with the rest:
+  `café` written that way shows as `cafe`, and a name in Thai loses its vowels. No name that maykr
+  makes has such a character.
 - The Slayer's own use of the harness gets no line from this. No file of a home is written.
 - The CI builds the archive with the new program, and starts only `maykr` from it.
 
@@ -168,7 +172,7 @@ over: a `HEAD` with letters beyond ASCII and no branch ended the program.
 
 ## Tested
 
-14 tests are new: 12 for the program, one for the release, one for the caught screen. Three others
+16 tests are new: 14 for the program, one for the release, one for the caught screen. Three others
 expect more than before. The tests came first and were seen red. Two were green at once, the
 caught screen and the worktree that git itself made. Each was shown red with a planted error that
 no other test saw.
@@ -185,6 +189,19 @@ limit of the input, the exit.
 
 In the reader of the input box, two kinds of errors that take the status line for the lower rule
 of the box: red. The list of the daemon without the script: red.
+
+A second look on the same day planted 54 errors of its own, one at a time: in the program, in the
+list of a release, in the script and in the shipped key. The tests as they stood saw 40.
+
+- Twelve took a look away or gave another: the bold of the model, the colour of the effort, of
+  the branch or of the bead, the dim of what stands between the parts. Only the bar was held. One
+  test holds the look of every part now.
+- Two let the program read less than a megabyte of its input, one of them a kilobyte. The sample
+  of the harness has more than two kilobytes, so that line would have named neither model nor
+  context nor branch. One test holds a whole megabyte now.
+
+All 54 are red with these two tests. One fault was found and mended: a separator of lines or of
+paragraphs stayed in the line.
 
 `scripts/release.sh` was run for this kind of host: the archive holds the three programs, and each
 of them starts. `scripts/rehearsal.sh` passed, its daemon with the shipped configuration. The
