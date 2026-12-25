@@ -488,20 +488,12 @@ pub(crate) fn drift(
 }
 
 /// The text of the settings after the keys of the profile were laid over
-/// what it holds, and what that changed. No text: the file is not there and
-/// need not be.
-fn lay(
-    file: &Path,
-    text: Option<&str>,
-    profile: &Profile,
-) -> Result<(Option<String>, Merge), ConfigError> {
+/// what it holds, and what that changed.
+fn lay(file: &Path, text: Option<&str>, profile: &Profile) -> Result<(String, Merge), ConfigError> {
     let merge = merge(file, &table_in(file, text)?, profile)?;
-    if merge.changes.is_empty() {
-        return Ok((text.map(str::to_owned), merge));
-    }
     let new = toml_text::set(text.unwrap_or_default(), &merge.changes);
     let unsafe_to = |why| unreadable(file, format!("it cannot be written into safely: {why}"));
-    Ok((Some(new.map_err(unsafe_to)?), merge))
+    Ok((new.map_err(unsafe_to)?, merge))
 }
 
 pub(crate) fn apply(profile: &Profile, host: &Host) -> Result<Applied, ConfigError> {
@@ -537,7 +529,10 @@ pub(crate) fn apply(profile: &Profile, host: &Host) -> Result<Applied, ConfigErr
     } else if differs {
         // The program knows no lock: the keys are laid over what is there
         // now.
-        let merged = rewrite(&file, true, |text| lay(&file, text, profile))?;
+        let merged = rewrite(&file, true, |text| {
+            let (new, merge) = lay(&file, text, profile)?;
+            Ok((Some(new), merge))
+        })?;
         if !merged.changes.is_empty() {
             applied.written.push(file);
             applied.set = merged.set;

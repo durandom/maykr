@@ -17,8 +17,6 @@
 //!
 //! No error shows a piece of the text: such a file may hold a login.
 
-use std::collections::BTreeMap;
-
 use maykr_core::harness_config::{Table, Value};
 use toml_edit::{Document, InlineTable, Item};
 
@@ -115,9 +113,8 @@ pub fn printed(value: &Value) -> String {
             format!("[{}]", items.join(","))
         }
         Value::Table(table) => {
-            let sorted: BTreeMap<&String, &Value> = table.iter().collect();
-            let pairs = sorted.into_iter();
-            let pairs: Vec<String> = pairs
+            // Its names come sorted.
+            let pairs: Vec<String> = (table.iter())
                 .map(|(text, value)| format!("{}={}", name(text), printed(value)))
                 .collect();
             format!("{{{}}}", pairs.join(","))
