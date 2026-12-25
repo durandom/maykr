@@ -38,7 +38,8 @@ use maykr_core::harness::{Ask, Conversation, Plan, PlanFile};
 use maykr_core::harness_config::Host;
 use maykr_core::{
     ArenaName, Following, Harness, HarnessConfig, LaunchSpec, Mux, MuxError, ProgramStatus,
-    RoleName, Screen, Seen, Sent, Session, SessionState, SessionView, Started, SummonId, env,
+    RoleName, Screen, Seen, Sent, Session, SessionState, SessionView, Started, SummonId, Switched,
+    env,
 };
 
 use crate::ArenaFiles;
@@ -571,7 +572,8 @@ impl<M: Mux, H: Harness + HarnessConfig> Mux for Launching<M, H> {
     fn stop(&mut self, arena: &ArenaName, id: &SummonId) -> Result<(), MuxError> {
         self.inner.stop(arena, id)?;
         // Nobody calls with it any more. A file that cannot be removed now
-        // is removed when the session is forgotten.
+        // stays, with a token that dies with the session: the mux has the
+        // session no more, so nobody has it forgotten.
         let _ = self.token_file(arena, id).remove();
         Ok(())
     }
@@ -594,6 +596,15 @@ impl<M: Mux, H: Harness + HarnessConfig> Mux for Launching<M, H> {
         seen: &Seen,
     ) -> Result<Sent, MuxError> {
         self.inner.send_if_unchanged(arena, id, text, seen)
+    }
+
+    fn switch_to(
+        &mut self,
+        arena: &ArenaName,
+        id: &SummonId,
+        from: Option<&str>,
+    ) -> Result<Switched, MuxError> {
+        self.inner.switch_to(arena, id, from)
     }
 
     fn forget(&mut self, arena: &ArenaName, id: &SummonId) -> Result<(), MuxError> {

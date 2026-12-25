@@ -52,12 +52,11 @@ fn the_list_begins_with_what_waits_and_ends_with_the_command_that_shows_it() {
     let wanted = "\
 arenas[2]{arena,running,ended,problem}:
   ganymede,1,0,\"\"
-  triton,1,2,\"\"
+  triton,1,1,\"\"
 running[2]{seat,arena,status,source,age,dialog,problem}:
   sentinel@maykr/maykr-7,triton,blocked_on_permission,tool,4m,unrecognized,\"\"
   uac@maykr,ganymede,working,tool,2h,none,\"\"
-ended[2]{summon,arena,how}:
-  \"30:r4-assign:sentinel@maykr/maykr-6\",triton,stopped and its terminal closed
+ended[1]{summon,arena,how}:
   \"20:r4-assign:sentinel@maykr/maykr-5\",triton,exited with code 0
 help[2]:
   Run `maykr session show <seat|summon>` to look at one of them
@@ -185,13 +184,14 @@ fn a_session_that_does_not_run_says_how_it_ended_and_shows_what_is_left_of_it() 
     let w = sessions();
     let show = |which: &str| w.toon(&w.slayer, &["session", "show", which]);
 
-    let stopped = show("sentinel@maykr/maykr-6");
-    let wanted = "\nstate: stopped and its terminal closed\nscreen: none, its terminal is gone\n";
-    assert!(stopped.contains(wanted), "{stopped}");
-    assert!(
-        !stopped.contains("told["),
-        "nothing is said of it: {stopped}"
-    );
+    // One that was stopped is no session any more: the list names those
+    // that are.
+    let stopped = ["session", "show", "sentinel@maykr/maykr-6"];
+    let refused = w.fails(Some(&w.slayer), &stopped);
+    assert_eq!(refused, (1, "no_such_session".to_owned()));
+    let out = w.run(Some(&w.slayer), &stopped).stdout;
+    let list = "Run `maykr session list` to see the sessions there are";
+    assert!(out.contains(list), "{out}");
 
     // The terminal of one that ended by itself still shows its last screen.
     let ended = show("sentinel@maykr/maykr-5");

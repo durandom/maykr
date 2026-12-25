@@ -57,7 +57,7 @@ pub use ledger::{
 pub use mux::{
     Attached, BlockedOn, Changed, Dialog, DialogKind, Ending, Following, InputBox, LaunchSpec, Mux,
     MuxError, ProgramStatus, Run, Screen, Secret, Seen, Sent, Session, SessionChange, SessionState,
-    SessionView, Source, Started, Told,
+    SessionView, Source, Started, Switched, Told,
 };
 pub use old_bead::{Adopted, Adoption, Backlog, LeftOut, Link, OldBead, OldComment};
 pub use reaction::{InboxKind, Reaction, ReactionName};
