@@ -37,6 +37,11 @@ const RANG: &str = "alarm.rang";
 /// incident and a colon follow.
 const INCIDENT: &str = "Incident ";
 
+/// No title of such a bead is longer than this, in bytes. A work store may
+/// count the bytes of a title and take none that is too long: the incident
+/// would be without a bead then, at every look.
+const TITLE_BYTES: usize = 480;
+
 /// What became of an incident on its bead.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Alarmed {
@@ -186,9 +191,19 @@ fn new_bead(incident: &Incident) -> NewBead {
         incident.number,
         clean(&incident.address, 500),
     );
-    NewBead::new(BeadKind::Bug, format!("{INCIDENT}{}: {title}", incident.id))
+    let title = format!("{INCIDENT}{}: {title}", incident.id);
+    NewBead::new(BeadKind::Bug, the_first(TITLE_BYTES, &title))
         .description(description)
         .acceptance("The pager says that the incident is over.")
+}
+
+/// The beginning of a text: as many whole characters as so many bytes hold.
+fn the_first(bytes: usize, text: &str) -> &str {
+    let mut end = bytes.min(text.len());
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    &text[..end]
 }
 
 /// A text of the pager on one line and no longer than `max` characters,

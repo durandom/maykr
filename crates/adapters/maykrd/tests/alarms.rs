@@ -336,25 +336,65 @@ fn the_check_names_a_project_whose_rules_know_no_alarm() {
     }
 }
 
+/// The work store's tool to test with. `None`: the test is left out.
+fn store_tool() -> Option<PathBuf> {
+    let tool = std::env::var("MAYKR_TEST_BD").unwrap_or_default();
+    if tool == "skip" {
+        println!("left out: MAYKR_TEST_BD=skip");
+        return None;
+    }
+    let tool = PathBuf::from(tool);
+    assert!(
+        tool.is_absolute(),
+        "MAYKR_TEST_BD must name the work store's tool to test with by its absolute path (it is \
+         {tool:?}); set MAYKR_TEST_BD=skip to leave this test out"
+    );
+    Some(tool)
+}
+
+/// The real work store counts the bytes of a title and takes none that is
+/// too long. Here every character of every text has four of them, and the
+/// id is the longest there is.
+#[test]
+fn the_work_store_takes_the_longest_texts_an_incident_can_have() {
+    let Some(tool) = store_tool() else {
+        return;
+    };
+    let lab = Lab::new("alarms-wide");
+    let site = Site::new(&[("store", &tool), ("git", lab.program())], &lab.remote());
+    let pager = Standin::start(&site.key);
+    site.asks(pager.address());
+    let project = "widget".parse().unwrap();
+    let mut composed = compose(&site.home()).expect("a daemon");
+    ask(&mut composed.daemon, Verb::ProjectAdd { project });
+    let wide = |chars: usize| "\u{20000}".repeat(chars);
+    pager.put(&Incident {
+        changed: wide(100),
+        title: wide(1000),
+        service_name: wide(300),
+        urgency: wide(60),
+        created: wide(100),
+        address: wide(600),
+        ..FakePager::sample(&"Q".repeat(64), IncidentStatus::Triggered)
+    });
+
+    let lines = settle(&mut composed.daemon, clock());
+
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].ends_with(" rings"), "{lines:?}");
+}
+
 /// The whole way, over the real work store. The daemon that runs files the
 /// incident and wakes the coordinating role, which finds no mux here. The
 /// one that is started after it finds the bead again, closes it, and opens
 /// it when the incident rings again.
 #[test]
 fn an_incident_wakes_the_uac_over_one_bead_for_every_daemon_and_no_log_holds_its_text() {
-    let tool = std::env::var("MAYKR_TEST_BD").unwrap_or_default();
-    if tool == "skip" {
-        println!("left out: MAYKR_TEST_BD=skip");
+    let Some(tool) = store_tool() else {
         return;
-    }
-    let tool = Path::new(&tool);
-    assert!(
-        tool.is_absolute(),
-        "MAYKR_TEST_BD must name the work store's tool to test with by its absolute path (it is \
-         {tool:?}); set MAYKR_TEST_BD=skip to leave this test out"
-    );
+    };
     let lab = Lab::new("alarms-remote");
-    let site = Site::new(&[("store", tool), ("git", lab.program())], &lab.remote());
+    let site = Site::new(&[("store", &tool), ("git", lab.program())], &lab.remote());
     let pager = Standin::start(&site.key);
     site.asks(pager.address());
     let project = "widget".parse().unwrap();

@@ -253,6 +253,26 @@ fn what_the_pager_writes_is_cleaned_bounded_and_named_as_data() {
 }
 
 #[test]
+fn the_title_of_a_bead_is_no_longer_in_bytes_than_a_work_store_takes() {
+    // A store may count the bytes of a title. Here every character has
+    // four, and the id is the longest there is.
+    let w = world();
+    let id = "Q".repeat(64);
+    let wide = Incident {
+        title: "\u{20000}".repeat(1000),
+        ..FakePager::sample(&id, TRIGGERED)
+    };
+
+    seen(&w, &wide, 5);
+
+    let title = bead_of(&w).title;
+    assert!(title.len() <= 480, "{} bytes", title.len());
+    // As much of it as there is room for, in whole characters.
+    let text = title.strip_prefix(&format!("Incident {id}: "));
+    assert_eq!(text, Some("\u{20000}".repeat(101).as_str()));
+}
+
+#[test]
 fn the_text_of_an_incident_names_its_service_and_where_a_person_finds_it() {
     let w = world();
     seen(&w, &incident(TRIGGERED, "20:11"), 5);
