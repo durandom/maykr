@@ -24,6 +24,8 @@ failed=0
 
 # holds <label> <command>: the command succeeds. Else what the gate and its
 # parts said is shown.
+: >"$tmp/out"
+: >"$tmp/said"
 holds() {
     label=$1
     shift
@@ -43,13 +45,23 @@ sed 's/^    sleep 1$/    sleep 0.1/' "$here/gate.sh" >"$root/scripts/gate.sh"
 # With a pause after each part it starts.
 awk '{ print } / 2>&1 &$/ { print "sleep 0.3 || :" }' "$root/scripts/gate.sh" >"$root/scripts/slow-gate.sh"
 # With less patience, for a part that hangs and for one that will not go.
-sed -e 's/^left=[0-9]*$/left=10/' -e 's/^        tries=[0-9]*$/        tries=5/' \
+sed -e 's/^left=10800$/left=10/' -e 's/tries=300$/tries=5/' \
     "$root/scripts/gate.sh" >"$root/scripts/hasty-gate.sh"
+holds "the stand-ins of the gate differ from it as they should" \
+    test "$(grep -c '^sleep 0.3 || :$' "$root/scripts/slow-gate.sh")" -eq 3 -a \
+    "$(grep -c -e '^left=10$' -e ' tries=5$' "$root/scripts/hasty-gate.sh")" -eq 2
 
 # Two tools to name.
 for tool in store worktree; do
     printf '#!/bin/sh\n' >"$tmp/bin/$tool"
 done
+
+# Notes in which process group whoever waits has its pause.
+cat >"$tmp/bin/sleep" <<'END'
+#!/bin/sh
+echo "$PPID in $(ps -o pgid= -p $$ | tr -d ' ')" >>"$slept"
+exec /bin/sleep "$@"
+END
 
 # In cargo's place: notes how it was called, and builds what a build of the
 # whole workspace does.
@@ -100,13 +112,24 @@ echo "$part ended" >>"$said"
 END
 printf 'exec sh scripts/part.sh check "$@"\n' >"$root/scripts/check.sh"
 printf 'exec sh scripts/part.sh "rehearsal-${MAYKR_TEST_WT:-git}" "$@"\n' >"$root/scripts/rehearsal.sh"
+# A setsid that takes its time with the rehearsals: until it is done they have
+# no process group of their own.
+mkdir "$tmp/late"
+cat >"$tmp/late/setsid" <<'END'
+#!/bin/sh
+case $* in
+*rehearsal*) /bin/sleep 0.5 ;;
+esac
+exec perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV or die' "$@"
+END
+chmod +x "$tmp/late/setsid"
 check=check
 plain=rehearsal-git
 tool="rehearsal-$tmp/bin/worktree"
 
 # What the parts and cargo do unless a test says otherwise.
 calm() {
-    red='' slow='' seconds=0 stays='' breaks='' ends_gate='' script=gate.sh
+    red='' slow='' seconds=0 stays='' breaks='' ends_gate='' script=gate.sh path="$tmp/bin"
     store="$tmp/bin/store" worktree="$tmp/bin/worktree" rex=''
 }
 calm
@@ -115,7 +138,9 @@ calm
 # line to read. Its number is in $gate.
 start() {
     : >"$tmp/said"
-    echo "a line" | env PATH="$tmp/bin:$PATH" said="$tmp/said" pids="$tmp/pids" red="$red" slow="$slow" \
+    : >"$tmp/slept"
+    echo "a line" | env PATH="$path:$PATH" said="$tmp/said" pids="$tmp/pids" red="$red" slow="$slow" \
+        slept="$tmp/slept" \
         seconds="$seconds" stays="$stays" breaks="$breaks" ends_gate="$ends_gate" \
         MAYKR_TEST_BD="$store" MAYKR_TEST_WT="$worktree" MAYKR_TEST_REX="$rex" \
         perl -e 'setpgrp(0, 0); $SIG{INT} = "DEFAULT"; exec @ARGV or die' \
@@ -186,10 +211,10 @@ for leaves_out in 'rex=skip' 'worktree=../bin/worktree' 'worktree=' 'worktree=sk
     holds "before anything is built: $leaves_out" test ! -s "$tmp/said"
 done
 
-# The parts run for longer than the test waits for them.
-until_all_run() {
+# Waits until the command succeeds, for ten seconds at the most.
+soon() {
     tries=0
-    until all runs; do
+    until "$@"; do
         tries=$((tries + 1))
         [ "$tries" -lt 100 ] || break
         sleep 0.1
@@ -198,7 +223,12 @@ until_all_run() {
 for how in "INT, as Ctrl-C does, to the whole group" "TERM to the gate alone"; do
     : >"$tmp/pids"
     calm && seconds=20 && start
-    until_all_run
+    soon all runs
+    # The shell gives the terminal to a program it waits for when that has a
+    # group of its own. Ctrl-C would end the pause then, and not the gate.
+    soon grep -q "^$gate in " "$tmp/slept"
+    holds "a Ctrl-C at the terminal reaches the gate and not its pause alone" \
+        test "$(grep "^$gate in " "$tmp/slept" | sort -u)" = "$gate in $gate"
     case $how in
     INT*) kill -INT "-$gate" && wanted=130 ;;
     TERM*) kill -TERM "$gate" && wanted=143 ;;
@@ -214,6 +244,13 @@ done
 calm && seconds=20 && ends_gate=check && script=slow-gate.sh && run
 holds "an interrupt while the parts are being started ends it" test "$code" -eq 130
 holds "and what was started by then" all_gone
+
+: >"$tmp/pids"
+calm && seconds=20 && ends_gate=check && path="$tmp/late:$tmp/bin" && run
+sleep 0.7
+holds "an interrupt before the parts have their process groups ends it" test "$code" -eq 130
+holds "and nobody goes on after it" sh -c "! grep -q '^rehearsal-.* runs$' '$tmp/said'"
+holds "nor does what had its group" all_gone
 
 : >"$tmp/pids"
 calm && breaks=slowly && start

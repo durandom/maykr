@@ -56,21 +56,28 @@ sed -n 's/.*"executable":"\([^"]*\)".*/\1/p' "$out/build.json" | while read -r p
 done
 [ -z "$stop" ] || exit "$stop"
 
-# Ends the parts that still run, with everything they started, and waits until
-# they are gone: they clean up after themselves. What takes longer than half a
-# minute for that is not asked again.
-end() {
-    trap '' INT TERM HUP
-    for signal in TERM KILL; do
-        for part in $parts; do kill -$signal "-${part#*=}" 2>/dev/null || :; done
-        tries=300
-        for part in $parts; do
-            while kill -0 "-${part#*=}" 2>/dev/null && [ "$tries" -gt 0 ]; do
-                tries=$((tries - 1))
-                sleep 0.1
-            done
+# Waits until nothing of the parts runs any more, for half a minute at most.
+gone() {
+    tries=300
+    for part in $parts; do
+        while kill -0 "-${part#*=}" 2>/dev/null && [ "$tries" -gt 0 ]; do
+            tries=$((tries - 1))
+            sleep 0.1
         done
     done
+}
+# Ends the parts that still run, with everything they started, and waits until
+# they are gone: they clean up after themselves. What takes longer than that is
+# not asked again.
+end() {
+    trap '' INT TERM HUP
+    for part in $parts; do
+        # One that was started just now may not have its group yet.
+        kill -TERM "-${part#*=}" "${part#*=}" 2>/dev/null || :
+    done
+    gone
+    for part in $parts; do kill -KILL "-${part#*=}" 2>/dev/null || :; done
+    gone
     exit "$1"
 }
 
@@ -86,6 +93,9 @@ parts="$parts rehearsal-git=$!"
 MAYKR_BUILT="$out/debug" \
     $alone sh scripts/rehearsal.sh </dev/null >"$out/rehearsal-tool.log" 2>&1 &
 parts="$parts rehearsal-tool=$!"
+# The gate waits in its own group: with the other way still on, the shell gives
+# the terminal to each program it waits for, and Ctrl-C reaches only that.
+set +m
 trap 'end 130' INT
 trap 'end 143' TERM HUP
 [ -z "$stop" ] || end "$stop"
