@@ -148,11 +148,13 @@ impl Place {
     }
 
     /// The process that holds the lock over the home, as it wrote it down.
+    /// A lock that is held and names nobody has no holder to tell: this is
+    /// asked when the place goes, where a failure would hide the test's own.
     fn holder(&self) -> Option<u32> {
         let path = self.path("s/maykrd.lock");
         let free = fs::File::open(&path).ok()?.try_lock_shared().is_ok();
         let text = fs::read_to_string(&path).ok()?;
-        (!free).then(|| text.trim().parse().unwrap())
+        if free { None } else { text.trim().parse().ok() }
     }
 
     /// Where the definition belongs.
@@ -309,6 +311,17 @@ fn the_service_logs_into_the_state_tree_for_its_owner_alone() {
     assert!(log.last().unwrap().ends_with(" maykrd stops"), "{log:?}");
 }
 
+/// Whoever starts it may make every file for everybody to read and write.
+#[test]
+fn the_service_makes_a_state_tree_for_its_owner_alone() {
+    let place = Place::new();
+    let script = "umask 0; exec \"$0\" --service";
+    let ran = output(place.command("/bin/sh", &["-c", script, MAYKRD]));
+    assert_eq!(ran.status.code(), Some(1), "nothing is configured");
+    assert_eq!(mode(place.path("s")), 0o700);
+    assert_eq!(mode(place.path("s/maykrd.log")), 0o600);
+}
+
 #[test]
 fn a_start_that_fails_says_why_in_the_log_and_ends_with_a_failure() {
     let place = Place::new();
@@ -457,7 +470,8 @@ fn the_definition_starts_the_daemon_at_login_and_again_after_a_failure_alone() {
 #[test]
 fn a_path_with_a_space_an_ampersand_and_a_quote_arrives_as_it_is() {
     let place = Place::new();
-    let program = place.program("a b & \"c\" <d> 'e'/maykrd", "");
+    // The last word looks like an escape of the definition, and is none.
+    let program = place.program("a b & \"c\" <d> 'e' &lt;/maykrd", "");
     let job = place.job();
     job.install(&program).unwrap();
     let file = place.definition();
@@ -509,6 +523,36 @@ fn the_definition_holds_the_two_variables_of_a_moved_home_and_no_other() {
     });
     let moved = ["", "<dict>", "<key>MAYKR_STATE_DIR</key>", &state, ""];
     assert_eq!(variables(half.unwrap()), moved);
+}
+
+#[test]
+fn a_moved_home_with_an_ampersand_and_a_bracket_in_its_path_arrives_as_it_is() {
+    let place = Place::new();
+    let program = place.program("maykrd", "");
+    let (config, state) = (place.path("c & <d>"), place.path("s &gt; d"));
+    let home = Home::from_env(|name| {
+        let tree = match name {
+            "HOME" => place.path("u"),
+            "MAYKR_CONFIG_DIR" => config.clone(),
+            "MAYKR_STATE_DIR" => state.clone(),
+            _ => return None,
+        };
+        Some(tree.display().to_string())
+    });
+    let job = place.managed(home.unwrap());
+    job.install(&program).unwrap();
+    let file = place.definition();
+    // As the definition holds them: not every host has a reader of its own.
+    let text = fs::read_to_string(&file).unwrap();
+    assert!(text.contains("/c &amp; &lt;d&gt;</string>"), "{text}");
+    assert!(text.contains("/s &amp;gt; d</string>"), "{text}");
+    for (name, tree) in [("MAYKR_CONFIG_DIR", &config), ("MAYKR_STATE_DIR", &state)] {
+        let read = as_the_host_reads(&file, &format!("EnvironmentVariables.{name}"));
+        assert!(read.is_none_or(|read| Path::new(&read) == *tree), "{name}");
+    }
+    // It is known again.
+    let said = job.install(&program).unwrap();
+    assert!(said.starts_with("kept "), "{said}");
 }
 
 #[test]
@@ -616,6 +660,33 @@ fn a_definition_somebody_else_wrote_is_not_removed() {
     let refused = place.job().remove().unwrap_err();
     assert!(refused.contains(&file.display().to_string()), "{refused}");
     assert_eq!(fs::read_to_string(&file).unwrap(), "<plist/>\n");
+}
+
+/// A directory lies where the definition belongs. What a definition says
+/// is not known then, and that is not the same as none.
+#[test]
+fn a_definition_that_cannot_be_read_is_not_taken_for_none() {
+    let place = Place::configured();
+    let job = place.job();
+    let file = place.definition();
+    fs::create_dir_all(&file).unwrap();
+    let at = file.display().to_string();
+    let asked = [
+        job.status(),
+        job.install(Path::new(MAYKRD)),
+        job.start(),
+        job.remove(),
+    ];
+    for refused in asked {
+        let refused = refused.unwrap_err();
+        assert!(refused.contains(&at), "{refused}");
+        assert!(refused.contains("cannot be read"), "{refused}");
+    }
+    assert!(file.is_dir());
+    let found = job.finding();
+    assert_eq!(found.status, Status::Wrong, "{found:?}");
+    assert!(found.message.contains("cannot be read"), "{found:?}");
+    assert_eq!(place.changes(), Vec::<String>::new());
 }
 
 fn said(output: &Output) -> (Option<i32>, String) {
@@ -774,6 +845,23 @@ fn a_look_at_the_service_changes_nothing_and_is_in_nobodys_way() {
     assert_eq!(fs::read_to_string(path).unwrap(), "12\n");
 }
 
+/// A daemon holds the lock for a moment before it writes its number down.
+/// Nothing is started beside it, and nobody is told that none runs.
+#[test]
+fn a_lock_that_is_held_and_names_nobody_is_not_taken_for_free() {
+    let place = Place::new();
+    let job = place.job();
+    job.install(&place.program("maykrd", "")).unwrap();
+    let path = place.write("s/maykrd.lock", "");
+    let lock = fs::File::open(path).unwrap();
+    lock.lock().unwrap();
+    for unsure in [job.status(), job.start(), job.stop()] {
+        let unsure = unsure.unwrap_err();
+        assert!(unsure.contains("does not say by which process"), "{unsure}");
+    }
+    assert_eq!(place.changes(), Vec::<String>::new());
+}
+
 #[test]
 fn the_status_shows_that_launchd_starts_it_again_and_again() {
     let place = Place::new();
@@ -828,6 +916,8 @@ fn a_manager_that_does_not_answer_is_unknown_and_not_stopped() {
     let loaded = told(&status, "loaded").unwrap();
     assert!(loaded.starts_with("unknown: "), "{status}");
     assert!(loaded.contains("exit code 5"), "{status}");
+    // Whether it tries to start a daemon is not known either.
+    assert_eq!(told(&status, "daemon").unwrap(), "none", "{status}");
     let hangs = place.program("hangs", "#!/bin/sh\nsleep 600\n");
     let job = Service::new(place.home(true), &place.path("u"))
         .with_manager(&hangs)
@@ -1019,6 +1109,8 @@ fn a_stop_ends_the_daemon_whoever_started_it_and_comes_back_when_it_is_gone() {
     let said = job.stop().unwrap();
     assert_eq!(place.holder(), None);
     assert!(said.contains(&format!("(process {})", by_hand.0.id())));
+    // No definition, so no login brings one back.
+    assert!(!said.contains("next login"), "{said}");
     assert_eq!(by_hand.ended(), Some(0));
     let said = job.stop().unwrap();
     assert!(said.contains("no daemon runs"), "{said}");
