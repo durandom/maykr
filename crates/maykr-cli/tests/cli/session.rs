@@ -8,7 +8,7 @@ use maykr_core::{BlockedOn, LaunchSpec, Mux, ProgramStatus, SummonId};
 use maykr_testkit::mux_contract::Shown;
 
 use super::output::shown;
-use super::{World, empty, ganymede, parsed, project, sentinel, triton};
+use super::{World, empty, ganymede, mission, parsed, project, sentinel, triton};
 
 /// Starts a session under a summon, as the daemon does.
 fn started(w: &World, id: &str) -> SummonId {
@@ -222,7 +222,7 @@ fn a_session_that_is_not_there_leads_to_the_list_of_those_that_are() {
 
 #[test]
 fn a_session_looks_at_the_others_of_its_project() {
-    let m = super::mission();
+    let m = mission();
     let session = m.w.sentinel_at_work(&m.one);
     started(&m.w, "12:r3-post:uac@maykr");
 
@@ -233,4 +233,34 @@ fn a_session_looks_at_the_others_of_its_project() {
     assert!(list.contains("\n  uac@maykr,ganymede,idle,"), "{list}");
     let shown = m.w.toon(&session, &["session", "show", "uac@maykr"]);
     assert!(shown.contains("\nscreen[1]: >\n"), "{shown}");
+}
+
+#[test]
+fn the_notice_about_a_stalled_session_names_the_command_that_shows_it() {
+    let m = mission();
+    let w = &m.w;
+    let seat = sentinel(&m.one);
+    w.sentinel_at_work(&m.one);
+    let session = w.running(&seat).expect("it runs");
+    let asks = ProgramStatus::Blocked(BlockedOn::Permission);
+    w.projects.mux().report(&triton(), &session, asks);
+    // A mail for it cannot be pointed out to it, for too long.
+    w.slayer(&["post", &seat.to_string(), "Mind the tests."]);
+    w.beat();
+    w.pass(200);
+    // One tick finds it, the next one tells the Slayer.
+    w.beat();
+    w.beat();
+
+    let inbox = w.toon(&w.slayer, &["inbox", "--full"]);
+
+    let (_, named) = inbox.split_once("`maykr session").expect(&inbox);
+    let named = named.split_once('`').expect("a whole command").0;
+    let line: Vec<&str> = std::iter::once("session")
+        .chain(named.split_whitespace())
+        .collect();
+    let shown = w.toon(&w.slayer, &line);
+    let why = "\n  status,blocked_on_permission,tool,0s\n";
+    assert!(shown.contains(why), "{shown}");
+    assert_eq!(w.slayer(&line)["session"]["summon"], session.to_string());
 }

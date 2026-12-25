@@ -329,7 +329,7 @@ fn after_as_many_pointers_as_starts_are_allowed_the_slayer_is_told_once_and_no_m
     assert_eq!(typed(&w, &carrier).len(), 3);
     let told = format!(
         "The session of uac@maykr was pointed to the summon {id} 3 times and did not fetch its \
-         brief. Nothing more is typed into it."
+         brief. Nothing more is typed into it. `maykr session show uac@maykr` shows its screen."
     );
     assert_eq!(notices(&w), [told]);
     assert!(w.ledger.state().reactions.is_empty());
@@ -363,7 +363,8 @@ fn a_pointer_that_cannot_be_typed_for_too_long_is_told_of_once_and_still_typed_w
 
     let told = format!(
         "The session of uac@maykr could not be pointed to the summon {id} for {} seconds: it \
-         waits for a permission. The pointer is typed when it can be.",
+         waits for a permission. The pointer is typed when it can be. \
+         `maykr session show uac@maykr` shows its screen.",
         3 * DEADLINE + 1
     );
     assert_eq!(notices(&w), [told]);
