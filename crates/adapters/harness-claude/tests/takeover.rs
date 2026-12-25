@@ -237,6 +237,27 @@ fn a_state_file_that_is_missing_stops_before_anything_is_written() {
 }
 
 #[test]
+fn instructions_that_cannot_be_read_stop_before_anything_is_written() {
+    let scratch = Scratch::new("takeover");
+    let host = scratch.host("home");
+    let file = instructions_file(&host);
+    // Not text: nobody can say what of it differs.
+    std::fs::write(&file, b"\xff").unwrap();
+    let profile =
+        profile("instructions = \"Ours.\"\n[managed]\ncopyOnSelect = false\ntheme = \"dark\"\n");
+
+    let refused = harness().apply(&profile, &host).unwrap_err();
+
+    assert!(
+        matches!(&refused, ConfigError::Unreadable { path, .. } if *path == file),
+        "{refused:?}"
+    );
+    assert_eq!(std::fs::read(&file).unwrap(), b"\xff");
+    assert!(!settings_file(&host).exists(), "nothing was written");
+    assert!(!object(&state_file(&host)).contains_key("copyOnSelect"));
+}
+
+#[test]
 fn maykr_ships_a_global_layer_that_parses_and_shows_every_kind() {
     let shipped = profile(PROFILE);
     let kinds: Vec<Kind> = shipped

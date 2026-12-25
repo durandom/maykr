@@ -1,0 +1,17 @@
+[package]
+name = "maykr-harness-files"
+description = "What the harness adapters share about the files of a host: a file replaced in one step and under a lock, a key set in the text of a JSON file, an instruction file owned whole, and the checkout a directory belongs to."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde_json = "1"
+maykr-core = { path = "../../maykr-core" }
+# The way to the files of another host: commands that run there.
+maykr-daemon = { path = "../../maykr-daemon" }
+
+[dev-dependencies]
+# A second host with a file system of its own.
+maykr-testkit = { path = "../../maykr-testkit" }

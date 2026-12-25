@@ -11,8 +11,9 @@ use std::path::{Path, PathBuf};
 
 use maykr_core::HarnessConfig;
 use maykr_core::harness_config::{ConfigError, Host, Profile, Setting, Trusted, Value};
+use maykr_harness_claude::BACKUP;
 use maykr_harness_claude::config::settings_file;
-use maykr_harness_claude::trust::state_file;
+use maykr_harness_claude::trust::{STATE as STATE_FILE, state_file};
 use serde_json::json;
 use support::{STATE, Scratch, harness, key, one_project_more, state_and_trusted, text};
 
@@ -189,6 +190,46 @@ fn a_worktree_and_its_main_checkout_are_two_entries_and_no_other_change() {
     };
     let expected = STATE.replace('@', &(entry(&tree) + &entry(&main)));
     assert_eq!(read(&state_file(&host)), expected);
+}
+
+/// The program holds the lock of its state file, writes the file in one
+/// step and gives the lock back; `ours` runs from before that.
+fn beside_the_program(file: &Path, theirs: &str, ours: impl FnOnce()) {
+    let (new, lock) = (file.with_extension("new"), file.with_extension("json.lock"));
+    std::fs::write(&new, theirs).unwrap();
+    std::fs::create_dir(&lock).unwrap();
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            std::fs::rename(&new, file).unwrap();
+            std::fs::remove_dir(&lock).unwrap();
+        });
+        ours();
+    });
+    assert!(!lock.exists());
+}
+
+#[test]
+fn what_the_program_writes_while_its_lock_is_waited_for_is_kept() {
+    let stage = Stage::new();
+    let file = state_file(&stage.host);
+    let (theirs, expected) = state_and_trusted(&stage.dir);
+    std::fs::write(&file, "{\"projects\": {}}").unwrap();
+    beside_the_program(&file, &theirs, || {
+        assert_eq!(stage.trust(), Ok(Trusted::New));
+    });
+    assert_eq!(read(&file), expected);
+
+    // A key of the profile that the program keeps there.
+    let profile = Profile::parse("[managed]\ncopyOnSelect = false\n").unwrap();
+    std::fs::write(&file, "{}").unwrap();
+    beside_the_program(&file, "{\"counter\": 1.10}", || {
+        let applied = harness().apply(&profile, &stage.host).unwrap();
+        assert_eq!(applied.set, ["copyOnSelect"]);
+    });
+    assert_eq!(read(&file), "{\"counter\": 1.10, \"copyOnSelect\": false}");
+    let kept = stage.host.home.join(format!("{STATE_FILE}{BACKUP}"));
+    assert_eq!(read(&kept), "{\"counter\": 1.10}");
 }
 
 /// What cannot be written into without a guess, and a word of the answer.

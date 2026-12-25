@@ -2,8 +2,10 @@
 //! time: under a lock, as a new file put in place of the old one.
 //!
 //! Adapted from vega 1.0 (`crates/vega-herdr/src/launch.rs`): the lock is
-//! the directory `<file>.lock`, as the program's own lock library makes
-//! it, so the two keep out of each other's way.
+//! the directory `<file>.lock`. claude's own lock library makes the same
+//! one for its state file, so the two keep out of each other's way. A
+//! program that takes no lock can still write between our read and our
+//! write.
 
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
@@ -22,7 +24,7 @@ use crate::json_text::{Change, set, value_of};
 pub const BACKUP: &str = ".maykr-bak";
 
 /// A lock older than this was left behind by a program that is gone: the
-/// stale time of the program's lock library.
+/// stale time of that library.
 const STALE: Duration = Duration::from_secs(10);
 
 /// How long a lock is waited for.
@@ -43,8 +45,9 @@ impl Lock {
             match fs::create_dir(&path) {
                 Ok(()) => return Ok(Self(path)),
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
-                    if stale(&path) {
-                        let _ = fs::remove_dir(&path);
+                    // One that cannot be taken away is waited for like any
+                    // other, and given up on.
+                    if stale(&path) && fs::remove_dir(&path).is_ok() {
                         continue;
                     }
                     if Instant::now() > deadline {
@@ -90,6 +93,10 @@ pub fn unreadable(path: &Path, reason: impl ToString) -> ConfigError {
     }
 }
 
+pub fn refused(reason: String) -> ConfigError {
+    ConfigError::Refused { reason }
+}
+
 /// A new file for its owner alone. It fails when the file is there.
 fn write_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let mut options = OpenOptions::new();
@@ -105,6 +112,9 @@ fn write_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
 pub fn replace(file: &Path, text: &str, backup: bool) -> Result<(), ConfigError> {
     if backup && file.exists() {
         let kept = with_suffix(file, BACKUP);
+        // The copy from before has the mode the file had then: it may be
+        // one that nobody can write into.
+        let _ = fs::remove_file(&kept);
         fs::copy(file, &kept).map_err(|error| not_written(&kept, error))?;
     }
     let new = with_suffix(file, &format!(".tmp.maykr.{}", std::process::id()));
