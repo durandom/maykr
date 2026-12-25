@@ -1,20 +1,22 @@
-//! A seat the daemon opened for the Slayer: he asked for a session of the
-//! coordinating role, and the daemon started it through the mux. It holds
-//! its seat as one taken by hand does: a report ends neither session nor
-//! seat, and summons are typed into it. What differs: the daemon started
-//! the program, so it stops it when the Slayer leaves the seat, and the
-//! mux lists it by itself.
+//! A seat the daemon opened for the Slayer: he asked for a session of a
+//! role that has one seat for the Project, and the daemon started it
+//! through the mux. It holds its seat as one taken by hand does: a report
+//! ends neither session nor seat, and summons are typed into it. What
+//! differs: the daemon started the program, so it stops it when the Slayer
+//! leaves the seat, and the mux lists it by itself.
 
 use maykr_core::harness::Choice;
+use maykr_core::steering::Action;
 use maykr_core::{
-    Actor, BeadId, BeadStore, ChangeKind, LaunchSpec, Models, Mux, Program, Report, Seated, Secret,
-    SessionEnd, SessionId, SessionState, SummonId, TerminalId, Tier,
+    Actor, ArenaName, BeadId, BeadKind, BeadStore, ChangeKind, Ending, LaunchSpec, Models, Mux,
+    Program, Report, SeatAddress, Seated, Secret, SessionEnd, SessionId, SessionState, SummonId,
+    TerminalId, Tier,
 };
 use maykr_engine::{HeldBy, ModelChoice, NotTyped, Opened, SeatError, Step, pointer};
 use maykr_testkit::Crash;
 use maykr_testkit::mux_contract::Shown;
 
-use super::{World, ganymede, parsed, summon, t, triton, uac, world};
+use super::{World, beat, ganymede, parsed, summon, t, triton, uac, world};
 
 /// What the daemon calls the session it opened.
 fn session() -> SessionId {
@@ -33,10 +35,16 @@ fn choice() -> Choice {
     }
 }
 
-/// What the ledger is to hold of a seat opened at the latest change.
+/// What the ledger is to hold of the seat of the coordinating role, opened
+/// at the latest change.
 fn opening(w: &World, tracker: &BeadId, session: &str) -> Seated {
+    opening_of(w, &uac(), tracker, session)
+}
+
+/// What the ledger is to hold of a seat opened at the latest change.
+fn opening_of(w: &World, seat: &SeatAddress, tracker: &BeadId, session: &str) -> Seated {
     Seated {
-        id: summon(w.last_change(), "opened", &uac()),
+        id: summon(w.last_change(), "opened", seat),
         session: parsed(session),
         arena: ganymede(),
         terminal: None,
@@ -250,22 +258,28 @@ fn a_report_from_an_opened_session_ends_neither_session_nor_seat() {
 }
 
 #[test]
-fn a_seat_is_not_opened_while_a_session_works_for_it() {
+fn opening_a_seat_the_daemon_fills_starts_nothing_and_says_which_session_runs() {
     let w = world();
     let tracker = w.tracker();
     let own = w.coordinating("s-1");
     let opening = opening(&w, &tracker, "o-1");
     let open = |at: u64| (w.engine()).open_seat(&uac(), opening.clone(), choice(), token(), t(at));
+    let before = w.ledger.state();
 
-    // The session the daemon started by itself is at work: the refusal
-    // names it.
-    let held = HeldBy::Session { id: own.clone() };
-    assert_eq!(open(3), Err(SeatError::InUse(held)));
+    // The session the daemon started by itself is at work. The Slayer is
+    // told which one it is, and may go there.
+    assert_eq!(open(3), Ok(Opened::Runs { id: own.clone() }));
 
-    // It reported, and its program is not gone yet.
+    // It is not made one of his: it was started without a word of his, and
+    // it ends with its report. The ledger is as it was.
+    assert_eq!(w.ledger.state(), before);
+    assert_eq!(w.mux.started(), [(ganymede(), own.clone())]);
     (w.engine())
         .report(&parsed("s-1"), Report::Done { head: None }, t(4))
         .expect("the report is taken");
+
+    // It reported, and its program is not gone yet: there is nothing to go
+    // to any more.
     assert_eq!(open(4), Err(SeatError::InUse(HeldBy::Ending)));
     assert!(w.ledger.state().seated.is_empty());
     assert_eq!(w.mux.started(), [(ganymede(), own)]);
@@ -335,27 +349,176 @@ fn a_seat_cannot_be_opened_while_its_arena_cannot_be_asked() {
 }
 
 #[test]
-fn only_the_seat_of_the_coordinating_role_of_the_project_is_opened() {
+fn only_a_seat_of_the_project_without_a_bead_is_opened() {
     let w = world();
     let tracker = w.tracker();
-    let opening = opening(&w, &tracker, "o-1");
-
-    for seat in ["sentinel@maykr/maykr-1", "pm@maykr", "uac@elsewhere"] {
-        let refused =
-            (w.engine()).open_seat(&parsed(seat), opening.clone(), choice(), token(), t(1));
-        assert_eq!(refused, Err(SeatError::NoSuchSeat), "{seat}");
-    }
-    // Nor is its own seat, in another Arena than the role's.
-    let elsewhere = Seated {
-        arena: triton(),
-        ..opening
+    w.catch_up();
+    let open = |seat: &str, arena: ArenaName| {
+        let seat = parsed(seat);
+        let opening = Seated {
+            arena,
+            ..opening_of(&w, &seat, &tracker, "o-1")
+        };
+        (w.engine()).open_seat(&seat, opening, choice(), token(), t(0))
     };
-    let refused = w
-        .engine()
-        .open_seat(&uac(), elsewhere, choice(), token(), t(1));
-    assert_eq!(refused, Err(SeatError::NoSuchSeat));
+
+    for (seat, arena) in [
+        // A role with one seat per bead, with the bead and without one.
+        ("sentinel@maykr/maykr-1", triton()),
+        ("sentinel@maykr", triton()),
+        // A role with one seat for the Project has none on a bead.
+        ("uac@maykr/maykr-1", ganymede()),
+        // Another Project's, and a role nobody configured.
+        ("uac@elsewhere", ganymede()),
+        ("critic@maykr", ganymede()),
+        // Its own seat, in another Arena than the role's.
+        ("pm@maykr", triton()),
+    ] {
+        assert_eq!(open(seat, arena), Err(SeatError::NoSuchSeat), "{seat}");
+    }
     assert!(w.ledger.state().seated.is_empty());
     assert_eq!(w.mux.started(), []);
+
+    // Any other role with one seat for the Project, whether it coordinates
+    // or not. Each has its own session.
+    for seat in ["uac@maykr", "pm@maykr"] {
+        assert_eq!(open(seat, ganymede()), Ok(Opened::New), "{seat}");
+        let id = &w.ledger.state().seated[&parsed(seat)].id;
+        assert_eq!(id.seat(), &parsed(seat));
+    }
+    assert_eq!(w.mux.started().len(), 2);
+}
+
+/// The Slayer opens the planner. It is no other session than an opened one
+/// of the coordinating role: what wakes its seat is typed into it.
+#[test]
+fn an_opened_pm_gets_the_wakes_of_its_seat_as_pointers_and_no_second_one_starts() {
+    let w = world();
+    let tracker = w.tracker();
+    w.catch_up();
+    let pm: SeatAddress = parsed("pm@maykr");
+    let opening = opening_of(&w, &pm, &tracker, "o-1");
+    let done = w
+        .engine()
+        .open_seat(&pm, opening.clone(), choice(), token(), t(0));
+    assert_eq!(done, Ok(Opened::New));
+
+    // A go on an idea wakes the planner, by a rule of the default set.
+    let idea = w.add(BeadKind::Idea, "A dark mode", None);
+    w.steer(Action::Go, &idea);
+    let wake = summon(w.last_change(), "r1", &pm);
+    let pumped = w.engine().pump(t(1)).expect("pump");
+
+    let to = opening.id.clone();
+    assert_eq!(pumped.summons, [(wake.clone(), Step::Delivered { to })]);
+    assert_eq!(typed(&w, &opening.id), [pointer(&wake)]);
+    assert_eq!(w.mux.started(), [(ganymede(), opening.id.clone())]);
+    // It fetches the brief and reports. That ends neither it nor its seat.
+    let mut engine = w.engine();
+    let brief = engine.brief(&wake, &session(), t(2)).expect("a brief");
+    assert_eq!(brief.bead, idea);
+    (engine.report(&session(), Report::Done { head: None }, t(3))).expect("the report is taken");
+    engine.tick(t(600)).expect("tick");
+    assert_eq!(w.mux.state(&ganymede(), &opening.id), SessionState::Running);
+    assert_eq!(w.ledger.state().seated[&pm], opening);
+}
+
+#[test]
+fn opening_a_seat_again_forgets_the_one_that_was_quit_and_not_the_new_one_under_the_same_id() {
+    let w = world();
+    let (first, tracker) = opened(&w);
+    let open = |session: &str, at: u64| {
+        let opening = opening(&w, &tracker, session);
+        let id = opening.id.clone();
+        let done = (w.engine()).open_seat(&uac(), opening, choice(), token(), t(at));
+        assert_eq!(done, Ok(Opened::New));
+        id
+    };
+    let listed = || {
+        let sessions = w.mux.list(&ganymede()).expect("the arena answers");
+        let of_seat = sessions.into_iter().filter(|s| s.spec.seat == uac());
+        of_seat.map(|s| (s.id, s.running)).collect::<Vec<_>>()
+    };
+
+    // He quits the program: its tab stays, with what it showed last. No
+    // change came since, so the next one runs under the same id, and takes
+    // its place. Nobody forgets that id: it is the new session's.
+    w.mux.end(&ganymede(), &first);
+    assert_eq!(open("o-2", 1), first);
+    assert_eq!(listed(), [(first.clone(), true)]);
+    assert_eq!(w.mux.forgotten(), []);
+
+    // He quits that one, too, and something happened since: the new one has
+    // another id. The dead tab goes, so that two of one name never stand
+    // side by side.
+    w.mux.end(&ganymede(), &first);
+    w.add(BeadKind::Idea, "A dark mode", None);
+    let second = open("o-3", 2);
+    assert_ne!(second, first);
+    assert_eq!(listed(), [(second, true)]);
+    assert_eq!(w.mux.forgotten(), [(ganymede(), first)]);
+}
+
+/// What ended for another seat is not looked at, and an opening that
+/// started nothing keeps the record of what ran there before.
+#[test]
+fn an_opening_forgets_nothing_of_another_seat_and_nothing_when_it_starts_nothing() {
+    let w = world();
+    let (first, tracker) = opened(&w);
+    let pm: SeatAddress = parsed("pm@maykr");
+    let planner = summon(w.last_change(), "r1", &pm);
+    let spec = LaunchSpec::for_summon(&planner, &tracker);
+    (w.mux.clone())
+        .start(&ganymede(), &planner, &spec)
+        .expect("start");
+    w.mux.end(&ganymede(), &planner);
+    w.mux.end(&ganymede(), &first);
+    w.add(BeadKind::Idea, "A dark mode", None);
+    let opening = opening(&w, &tracker, "o-2");
+    let open = |at: u64| (w.engine()).open_seat(&uac(), opening.clone(), choice(), token(), t(at));
+
+    w.mux.starts_nothing(&ganymede(), true);
+    let failed = open(1);
+    assert!(
+        matches!(failed, Err(SeatError::Unknown { .. })),
+        "{failed:?}"
+    );
+    assert_eq!(w.mux.forgotten(), []);
+
+    w.mux.starts_nothing(&ganymede(), false);
+    w.engine().tick(t(2)).expect("tick");
+    assert_eq!(open(3), Ok(Opened::New));
+    assert_eq!(w.mux.forgotten(), [(ganymede(), first)]);
+    let ended = SessionState::Ended(Ending::Exited { code: Some(0) });
+    assert_eq!(w.mux.state(&ganymede(), &planner), ended);
+}
+
+/// Only what the Slayer does brings a session before him. The daemon wakes,
+/// types, reports, stops and starts beside him, and no app moves for it.
+#[test]
+fn no_tick_no_pump_and_no_rule_switches_to_a_session() {
+    let w = world();
+    for arena in [ganymede(), triton()] {
+        w.mux.shows(&arena, &["laptop"]);
+    }
+    let (carrier, _) = opened(&w);
+    let mail = mail(&w, 1);
+    w.at_work(&w.one, "s-1");
+    beat(&w, 3, 3);
+    w.engine().brief(&mail, &session(), t(6)).expect("a brief");
+    (w.engine())
+        .report(&session(), Report::Done { head: None }, t(7))
+        .expect("the report is taken");
+    (w.engine())
+        .report(&parsed("s-1"), Report::Done { head: None }, t(8))
+        .expect("the report is taken");
+    beat(&w, 9, 10);
+    w.mux.end(&ganymede(), &carrier);
+    beat(&w, 20, 3);
+
+    assert!(w.mux.started().len() >= 2);
+    assert_eq!(w.mux.stopped().len(), 1);
+    assert_eq!(w.mux.switched(), []);
 }
 
 // A start that failed.

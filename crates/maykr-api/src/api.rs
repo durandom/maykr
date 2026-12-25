@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use maykr_core::harness::Choice;
-use maykr_core::rule::RuleSet;
+use maykr_core::rule::{RuleSet, SeatScope};
 use maykr_core::steering::{
     Guarded, PreviewToken, SteeringError, is_reserved_label, is_reserved_metadata,
 };
@@ -860,7 +860,7 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
     /// the opening to say.
     fn openings(&self, project: &ProjectKey) -> Result<Reply, ApiError> {
         let parts = self.projects.open(project)?;
-        let found = self.projects.openings(project).into_iter();
+        let found = self.may_open(project, &parts.config).into_iter();
         let mut openings: Vec<OpeningView> = found
             .filter_map(|(role, may)| {
                 let arena = parts.config.roles.get(&role)?.arena.clone();
@@ -883,12 +883,28 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
         Ok(Reply::Openings { openings })
     }
 
+    /// The roles of a Project the Slayer can have a session opened for:
+    /// their role files let him, and the Project has one seat of each. The
+    /// list he is shown and the opening go by the same answer.
+    fn may_open(&self, project: &ProjectKey, config: &Config) -> BTreeMap<RoleName, MayOpen> {
+        let mut may = self.projects.openings(project);
+        may.retain(|role, _| {
+            let role = config.roles.get(role);
+            role.is_some_and(|role| role.scope == SeatScope::Project)
+        });
+        may
+    }
+
     /// Has a session of a role of a Project opened, for the Slayer to sit
     /// at, and brings him there. `from` names the terminal he asks from.
     ///
     /// Which role and which harness is settled before anything else is
     /// done. What he chose wins, each by itself; what he left open is what
     /// the role file says.
+    ///
+    /// Where a session of the seat runs already, none is started and he is
+    /// brought to that one. Is it one the daemon started by itself, the
+    /// answer says that it does not stay: it ends with its report.
     ///
     /// Who mints, kills: the token is minted here, before the ledger is
     /// written, and handed to the engine, which hands it to the session at
@@ -910,29 +926,16 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
         now: Timestamp,
     ) -> Result<Reply, ApiError> {
         let mut parts = self.projects.open(project)?;
-        let coordinator = parts.rules.coordinator();
-        if role != coordinator {
-            let message = format!(
-                "the role {role} is not one the Slayer has a session opened for: in the project \
-                 {project} that is {coordinator} alone"
-            );
+        let mut may = self.may_open(project, &parts.config);
+        let (Some(may), Some(held)) = (may.remove(role), parts.config.roles.get(role)) else {
+            let message = not_opened(project, role, &parts.config, &may);
             return refuse(ErrorCode::NoSeat, message);
-        }
+        };
+        let arena = held.arena.clone();
         let seat = SeatAddress {
             role: role.clone(),
             project: project.clone(),
             bead: None,
-        };
-        let Some(arena) = parts.config.roles.get(role).map(|role| role.arena.clone()) else {
-            return refuse(ErrorCode::NoSeat, format!("there is no seat {seat}"));
-        };
-        let Some(may) = self.projects.openings(project).remove(role) else {
-            let message = format!(
-                "the role {role} is not opened by hand: roles/{role}.toml of the project {project} \
-                 has no table [open]. Add one as its last table. It counts from the next start of \
-                 maykrd"
-            );
-            return refuse(ErrorCode::NoSeat, message);
         };
         let choice = chosen(role, &may, harness, yolo)?;
         let ledger = parts.ledger.load().map_err(EngineError::Ledger)?;
@@ -1810,6 +1813,36 @@ fn in_project<P: Projects, T: Tokens>(
             let message = format!("{} is not about one project", verb.name());
             refuse(ErrorCode::BadRequest, message)
         }
+    }
+}
+
+/// Why a role is not one the Slayer has a session opened for, what would
+/// change that, and which roles are (`may`).
+fn not_opened(
+    project: &ProjectKey,
+    role: &RoleName,
+    config: &Config,
+    may: &BTreeMap<RoleName, MayOpen>,
+) -> String {
+    let why = match config.roles.get(role).map(|role| role.scope) {
+        None => format!("the project {project} has no role {role}."),
+        Some(SeatScope::Bead) => format!(
+            "the role {role} of the project {project} has one seat per bead, and only a role \
+             with one seat for the Project is opened by hand."
+        ),
+        Some(SeatScope::Project) => format!(
+            "the role {role} is not opened by hand: roles/{role}.toml of the project {project} \
+             has no table [open]. Add one as its last table. It counts from the next start of \
+             maykrd."
+        ),
+    };
+    let names: Vec<&str> = may.keys().map(RoleName::as_str).collect();
+    match &names[..] {
+        [] => format!("{why} So far no role is opened by hand there."),
+        names => format!(
+            "{why} These are opened by hand there: {}.",
+            names.join(", ")
+        ),
     }
 }
 

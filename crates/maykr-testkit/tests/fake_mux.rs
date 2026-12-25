@@ -269,6 +269,24 @@ fn a_test_sees_what_was_stopped_though_the_mux_has_it_no_more() {
 }
 
 #[test]
+fn a_test_sees_what_was_to_be_forgotten_whether_there_was_something_or_not() {
+    let (mut mux, triton, id) = running();
+    let nowhere = summon("7:r3-post:uac@maykr");
+    assert_eq!(mux.forgotten(), []);
+
+    // One that runs, one the mux does not have, and an Arena that is away.
+    mux.forget(&triton, &id).unwrap();
+    mux.forget(&triton, &nowhere).unwrap();
+    mux.make_unreachable(&triton);
+    assert!(mux.forget(&triton, &id).is_err());
+
+    let asked = |id: &SummonId| (triton.clone(), id.clone());
+    assert_eq!(mux.forgotten(), [asked(&id), asked(&nowhere), asked(&id)]);
+    mux.make_reachable(&triton);
+    assert_eq!(mux.state(&triton, &id), SessionState::Running);
+}
+
+#[test]
 fn the_fake_keeps_what_it_was_asked_to_show_and_from_where() {
     let (mut mux, triton, id) = running();
     assert_eq!(mux.switched(), []);

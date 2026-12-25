@@ -36,6 +36,8 @@ struct Inner {
     started: Vec<(ArenaName, SummonId)>,
     /// Every stop that stopped a running session, in order.
     stopped: Vec<(ArenaName, SummonId)>,
+    /// Every session that was to be forgotten, in order.
+    forgotten: Vec<(ArenaName, SummonId)>,
     /// The Arenas that go away between a look and a start.
     starts_nothing: BTreeSet<ArenaName>,
     /// The Arenas that go away before a switch.
@@ -383,6 +385,12 @@ impl FakeMux {
         self.inner.borrow().stopped.clone()
     }
 
+    /// Every session the mux was told to forget, in order: whether it had
+    /// one to forget or not, and whether it could be asked or not.
+    pub fn forgotten(&self) -> Vec<(ArenaName, SummonId)> {
+        self.inner.borrow().forgotten.clone()
+    }
+
     /// Every switch to a session the mux was asked for, in order, with the
     /// terminal it was asked from: whether the session was shown or not,
     /// and whether it could be asked for or not.
@@ -628,6 +636,7 @@ impl Mux for FakeMux {
     fn forget(&mut self, arena: &ArenaName, id: &SummonId) -> Result<(), MuxError> {
         {
             let mut inner = self.inner.borrow_mut();
+            inner.forgotten.push(key(arena, id));
             inner.reach(arena)?;
             match inner.sessions.get(&key(arena, id)) {
                 Some(session) if !session.running() => {}
