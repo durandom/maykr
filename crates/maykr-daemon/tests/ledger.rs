@@ -126,3 +126,16 @@ fn a_ledger_of_a_newer_daemon_is_not_read_by_an_older_one() {
     fs::write(&path, "{\"format\": 99, \"cursor\": 3}").unwrap();
     assert!(FileLedger::new(&path).load().is_err());
 }
+
+#[test]
+fn a_ledger_from_before_seats_were_taken_still_loads() {
+    let scratch = Scratch::new("ledger");
+    let path = scratch.path().join("ledger.json");
+    // What a daemon wrote that knew no seat taken by hand.
+    let old = r#"{"format": 1, "cursor": 7, "ending": {"uac@maykr": 1798000000000}}"#;
+    fs::write(&path, old).unwrap();
+    let state = FileLedger::new(&path).load().unwrap();
+    assert_eq!(state.cursor, ChangeSeq(7));
+    assert_eq!(state.ending.len(), 1);
+    assert!(state.seated.is_empty());
+}

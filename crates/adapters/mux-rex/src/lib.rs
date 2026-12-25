@@ -54,6 +54,7 @@ mod bridge;
 mod follow;
 mod label;
 mod provision;
+mod terminals;
 mod told;
 mod tool;
 
@@ -408,43 +409,9 @@ impl Mux for RexMux {
             }
         };
         let state = state_of(&answer.sessions);
-        let Some(look) = answer.look.filter(|_| state == SessionState::Running) else {
-            return SessionView::unknown(state);
-        };
-        let now = SystemTime::now();
-        let status = match &look.records {
-            Some(records) => told::status(records, now),
-            None => Told::by_nobody(ProgramStatus::Unknown),
-        };
-        let attached = match &look.clients {
-            Some(clients) => told::attached(clients, now),
-            None => Told::by_nobody(Attached::Unknown),
-        };
-        let Some(lines) = &look.lines else {
-            return SessionView {
-                status,
-                attached,
-                ..SessionView::unknown(state)
-            };
-        };
-        let reading = bridge::read(lines, status.what);
-        SessionView {
-            state,
-            status,
-            attached,
-            input: match reading.input {
-                // No input box this adapter knows: nobody says what it holds.
-                InputBox::Unknown => Told::by_nobody(InputBox::Unknown),
-                input => Told::by_bridge(input),
-            },
-            dialog: Told::by_bridge(reading.dialog),
-            seen: reading.input_box.map(|boxed| {
-                let seen = SeenBox {
-                    from_bottom: boxed.from_bottom,
-                    lines: boxed.lines,
-                };
-                Seen::new(json!(seen).to_string())
-            }),
+        match answer.look.filter(|_| state == SessionState::Running) {
+            Some(look) => look.view(state, SystemTime::now()),
+            None => SessionView::unknown(state),
         }
     }
 
@@ -615,6 +582,47 @@ struct Look {
     #[serde(default, deserialize_with = "some_list")]
     lines: Option<Vec<String>>,
     lines_error: Option<String>,
+}
+
+impl Look {
+    /// The view of the program that says and shows this. `now` is the
+    /// daemon's clock: the age of a report is measured against it.
+    fn view(&self, state: SessionState, now: SystemTime) -> SessionView {
+        let status = match &self.records {
+            Some(records) => told::status(records, now),
+            None => Told::by_nobody(ProgramStatus::Unknown),
+        };
+        let attached = match &self.clients {
+            Some(clients) => told::attached(clients, now),
+            None => Told::by_nobody(Attached::Unknown),
+        };
+        let Some(lines) = &self.lines else {
+            return SessionView {
+                status,
+                attached,
+                ..SessionView::unknown(state)
+            };
+        };
+        let reading = bridge::read(lines, status.what);
+        SessionView {
+            state,
+            status,
+            attached,
+            input: match reading.input {
+                // No input box this adapter knows: nobody says what it holds.
+                InputBox::Unknown => Told::by_nobody(InputBox::Unknown),
+                input => Told::by_bridge(input),
+            },
+            dialog: Told::by_bridge(reading.dialog),
+            seen: reading.input_box.map(|boxed| {
+                let seen = SeenBox {
+                    from_bottom: boxed.from_bottom,
+                    lines: boxed.lines,
+                };
+                Seen::new(json!(seen).to_string())
+            }),
+        }
+    }
 }
 
 /// The sessions of a namespace, by label, and who is connected.

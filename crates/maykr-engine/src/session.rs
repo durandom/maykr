@@ -106,7 +106,8 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
     /// report without one closes the bead.
     ///
     /// The program of the session is not stopped here: whoever reports is to
-    /// see the answer. The first tick after `REPORT_GRACE` stops it.
+    /// see the answer. The first tick after `REPORT_GRACE` stops it, unless
+    /// the Slayer opened the session by hand (`seated`).
     ///
     /// A session the ledger knows no receipt of has nothing to report; that
     /// is also the answer to a report made twice.
@@ -169,7 +170,11 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
         }
         let end = SessionEnd::Reported { report };
         self.end_session(&mut state, &seat, None, end, home.clone(), now);
-        state.ending.insert(seat.clone(), now);
+        // A session the Slayer opened by hand stays where it is, in its
+        // seat: the terminal is his.
+        if state.seat_taken_by(session) != Some(&seat) {
+            state.ending.insert(seat.clone(), now);
+        }
         self.ledger.save(&state)?;
         // The report is taken. Should the fact not get onto the bead now,
         // or a bead not get closed, it is in the ledger and the next tick
@@ -191,11 +196,14 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
     ///
     /// A session may work when it has fetched a brief that is not finished,
     /// the bead its seat claims is open and still its seat's, and no hold is
-    /// in effect for that bead or for the bead of a summon it received.
+    /// in effect for that bead or for the bead of a summon it received. A
+    /// session the Slayer opened by hand may work between two summons too:
+    /// it fills its seat until he leaves it.
     pub fn may_work(&self, session: &SessionId, _now: Timestamp) -> Result<(), NoWork> {
         let unknown = |reason: String| NoWork::Unknown { reason };
         let state = self.ledger.load().map_err(|e| unknown(e.to_string()))?;
-        let Some(seat) = seat_of(&state, session) else {
+        let seat = seat_of(&state, session).or_else(|| state.seat_taken_by(session).cloned());
+        let Some(seat) = seat else {
             return Err(NoWork::NoBrief {
                 session: session.clone(),
             });
@@ -381,10 +389,11 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
         Ok(())
     }
 
-    /// Asks the mux about every seat with a session in work. A session that
-    /// is certainly gone and has not reported has crashed: its summons are
-    /// finished and the fact is put down. A session that runs, or one
-    /// nobody can ask about, is left alone.
+    /// Asks the mux about every seat with a session in work, and about
+    /// every seat taken by hand. A session that is certainly gone and has
+    /// not reported has crashed: its summons are finished and the fact is
+    /// put down. A seat whose terminal is certainly closed is free again.
+    /// A session that runs, or one nobody can ask about, is left alone.
     pub(crate) fn sessions(
         &mut self,
         state: &mut LedgerState,
@@ -401,7 +410,9 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
             }
         }
         let mut changed = false;
-        let seats: Vec<SeatAddress> = in_work.union(&refused).cloned().collect();
+        let mut seats: BTreeSet<SeatAddress> = in_work.union(&refused).cloned().collect();
+        seats.extend(state.seated.keys().cloned());
+        let seats: Vec<SeatAddress> = seats.into_iter().collect();
         for seat in &self.left(Stage::Sessions, seats, ToString::to_string) {
             if self.enough(Stage::Sessions, || seat.to_string()) {
                 break;
@@ -415,6 +426,18 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
                 .intents
                 .retain(|id, intent| id.seat() != seat || intent.refused.is_none());
             changed |= state.intents.len() != before;
+            // The terminal of a seat taken by hand is closed.
+            match self.vacate(state, seat, now) {
+                Ok(None) => {}
+                Ok(Some((_, crashed))) => {
+                    if crashed {
+                        ticked.crashed.push(seat.clone());
+                    }
+                    changed = true;
+                    continue;
+                }
+                Err(_) => continue,
+            }
             if in_work.contains(seat) {
                 let Ok(home) = self.home(seat) else {
                     continue;

@@ -113,8 +113,10 @@ codes! {
     Reserved => "reserved",
     /// The preview is stale: what it showed has changed.
     Stale => "stale",
-    /// The worktree is in use: its seat has a session or may get one, or
-    /// has its work still.
+    /// What was asked for is in use. A worktree: its seat has a session or
+    /// may get one, or has its work still. A seat that was to be taken by
+    /// hand: a session fills it, or another terminal holds it, or the
+    /// terminal that asked holds another seat.
     InUse => "in_use",
     /// The seat has no worktree in its Arena.
     NoWorktree => "no_worktree",
@@ -159,6 +161,10 @@ codes! {
     /// The repository is not the one of the Project: no forge token is
     /// handed out for it.
     NoCredential => "no_credential",
+    /// The caller runs in no terminal the daemon can find in the Arena of
+    /// the seat, below the program in front of it: no seat is taken from
+    /// there.
+    NoTerminal => "no_terminal",
     /// Something behind the API could not be asked. Nothing is known:
     /// unknown stops. Try again.
     Unavailable => "unavailable",
@@ -204,6 +210,10 @@ pub enum Reply {
         /// it waits for: reported done before, and not landed yet.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         stays_open: Option<StaysOpen>,
+        /// The session goes on and its token lives: it sits in a seat the
+        /// Slayer took by hand. Every other session has ended with this.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        goes_on: bool,
     },
     /// Whether the session may work, and when not, why not.
     Work {
@@ -322,6 +332,52 @@ pub enum Reply {
     ToolUpgrades {
         upgrades: Vec<ToolUpgradeView>,
     },
+    /// The seat is taken: the session in the caller's terminal fills it.
+    SeatTaken(Box<SeatTakenView>),
+    /// The seat is not taken by hand any more. `was_taken` is false when it
+    /// was not before either: nothing was changed then.
+    SeatLeft {
+        seat: SeatAddress,
+        was_taken: bool,
+    },
+    /// The summons of a seat taken by hand that are not finished, oldest
+    /// first: the answer to a brief asked for without an id. None is no
+    /// error: such a seat is filled whether a summon waits or not.
+    Summons {
+        summons: Vec<SummonView>,
+    },
+}
+
+/// A seat that was taken by hand, and what its session needs to fill it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SeatTakenView {
+    pub seat: SeatAddress,
+    /// The id the session is listed under. No brief is behind it.
+    pub summon: SummonId,
+    /// What the daemon calls the session.
+    pub session: SessionId,
+    /// The token of the session. It is told once, here, and is for the
+    /// client to keep and never to show.
+    pub token: String,
+    pub arena: maykr_core::ArenaName,
+    /// What the mux calls the terminal that holds the seat.
+    pub terminal: String,
+    /// The tracker bead of the Project.
+    pub tracker: BeadId,
+    /// What the role is told when a session of it starts: its text. Empty
+    /// when the daemon has none for it.
+    pub prompt: String,
+}
+
+/// One summon that waits for a seat or is in its work.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SummonView {
+    pub summon: SummonId,
+    /// The bead of the change the seat was woken for.
+    pub bead: BeadId,
+    pub reason: String,
+    /// The session has fetched its brief, and has not reported since.
+    pub received: bool,
 }
 
 /// A bead that is not closed on a report, because its head has not landed.

@@ -20,9 +20,9 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use maykr_core::{
-    BeadId, ChangeKind, ChangeSeq, CommitId, Fact, FactIntent, Intent, KeptWorktree, Ledger,
-    LedgerError, LedgerState, Pointer, Reaction, ReactionIntent, Receipt, Refused, RuleId,
-    SeatAddress, SessionId, Stall, Stalled, SummonId, Timestamp,
+    ArenaName, BeadId, ChangeKind, ChangeSeq, CommitId, Fact, FactIntent, Intent, KeptWorktree,
+    Ledger, LedgerError, LedgerState, Pointer, Program, Reaction, ReactionIntent, Receipt, Refused,
+    RuleId, SeatAddress, Seated, SessionId, Stall, Stalled, SummonId, TerminalId, Timestamp,
 };
 use serde::{Deserialize, Serialize};
 
@@ -127,6 +127,57 @@ struct File {
     ending: BTreeMap<SeatAddress, Timestamp>,
     #[serde(default)]
     worktrees: BTreeMap<SeatAddress, WorktreeForm>,
+    #[serde(default)]
+    seated: BTreeMap<SeatAddress, SeatedForm>,
+}
+
+/// A seat taken by hand. The terminal is written out field by field: its
+/// form is the file's own.
+#[derive(Debug, Serialize, Deserialize)]
+struct SeatedForm {
+    id: SummonId,
+    session: SessionId,
+    arena: ArenaName,
+    terminal: String,
+    instance: String,
+    program: u32,
+    program_name: String,
+    tracker: BeadId,
+    since: Timestamp,
+}
+
+impl SeatedForm {
+    fn of(seated: Seated) -> Self {
+        Self {
+            id: seated.id,
+            session: seated.session,
+            arena: seated.arena,
+            terminal: seated.terminal.name,
+            instance: seated.terminal.instance,
+            program: seated.terminal.program.pid,
+            program_name: seated.terminal.program.name,
+            tracker: seated.tracker,
+            since: seated.since,
+        }
+    }
+
+    fn into_seated(self) -> Seated {
+        Seated {
+            id: self.id,
+            session: self.session,
+            arena: self.arena,
+            terminal: TerminalId {
+                name: self.terminal,
+                instance: self.instance,
+                program: Program {
+                    pid: self.program,
+                    name: self.program_name,
+                },
+            },
+            tracker: self.tracker,
+            since: self.since,
+        }
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -259,6 +310,7 @@ impl File {
             offered,
             ending,
             worktrees,
+            seated,
         } = state.clone();
         Self {
             format: FORMAT,
@@ -287,6 +339,9 @@ impl File {
             ending,
             worktrees: (worktrees.into_iter())
                 .map(|(seat, KeptWorktree { until, told })| (seat, WorktreeForm { until, told }))
+                .collect(),
+            seated: (seated.into_iter())
+                .map(|(seat, seated)| (seat, SeatedForm::of(seated)))
                 .collect(),
         }
     }
@@ -324,6 +379,9 @@ impl File {
             ending: self.ending,
             worktrees: (self.worktrees.into_iter())
                 .map(|(seat, WorktreeForm { until, told })| (seat, KeptWorktree { until, told }))
+                .collect(),
+            seated: (self.seated.into_iter())
+                .map(|(seat, seated)| (seat, seated.into_seated()))
                 .collect(),
         })
     }

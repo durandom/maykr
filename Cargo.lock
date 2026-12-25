@@ -679,6 +679,7 @@ dependencies = [
  "maykr-engine",
  "maykr-git-lab",
  "maykr-shims",
+ "maykr-terminal",
  "maykr-testkit",
  "serde_json",
 ]
@@ -825,6 +826,7 @@ dependencies = [
  "maykr-core",
  "maykr-daemon",
  "maykr-engine",
+ "maykr-terminal",
  "maykr-testkit",
  "serde",
  "serde_json",
@@ -839,6 +841,10 @@ dependencies = [
  "memchr",
  "serde_json",
 ]
+
+[[package]]
+name = "maykr-terminal"
+version = "0.0.0"
 
 [[package]]
 name = "maykr-testkit"

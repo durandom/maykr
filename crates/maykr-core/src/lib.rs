@@ -29,6 +29,7 @@ pub mod rule;
 mod seat;
 pub mod steering;
 mod summon;
+mod terminals;
 mod worktree;
 
 pub use actor::{Actor, ActorKind};
@@ -48,8 +49,8 @@ pub use harness::{Harness, HarnessError};
 pub use harness_config::{ConfigError, HarnessConfig};
 pub use id::{ArenaName, BeadId, CommitId, ProjectKey, RoleName, RuleId, SessionId};
 pub use ledger::{
-    FactIntent, Intent, KeptWorktree, Ledger, LedgerError, LedgerState, Pointer, ReactionIntent,
-    Receipt, Refused, Stall, Stalled,
+    BY_HAND, FactIntent, Intent, KeptWorktree, Ledger, LedgerError, LedgerState, Pointer,
+    ReactionIntent, Receipt, Refused, Seated, Stall, Stalled,
 };
 pub use mux::{
     Attached, BlockedOn, Changed, Dialog, DialogKind, Ending, Following, InputBox, LaunchSpec, Mux,
@@ -60,6 +61,7 @@ pub use reaction::{InboxKind, Reaction, ReactionName};
 pub use report::{Report, WaitingOn};
 pub use seat::SeatAddress;
 pub use summon::SummonId;
+pub use terminals::{Program, TerminalError, TerminalId, Terminals};
 pub use worktree::{LoneCommit, Unpublished, Worktree, WorktreeError, Worktrees};
 
 // The tools an adapter drives, and the commands that put them on a host.

@@ -10,6 +10,9 @@ pub enum After {
     AskAgain,
     /// This command shows whether it was done. It only reads.
     Look { command: String, shows: String },
+    /// Nothing shows whether it was done, and it need not be known: done
+    /// twice, it comes to the same.
+    Twice { comes_to: String },
 }
 
 fn look(command: impl Into<String>, shows: &str) -> After {
@@ -82,5 +85,13 @@ pub fn after(verb: &Verb) -> After {
             "the worktree; a refusal with the code no_worktree says it is gone",
         ),
         Verb::ToolUpgrade { .. } => look("tool list", "the version in use"),
+        // There is no list of the seats taken by hand to look at.
+        Verb::SeatTake { .. } => After::Twice {
+            comes_to: "a second take from the same terminal gives a new token and ends the old one"
+                .to_owned(),
+        },
+        Verb::SeatLeave { .. } => After::Twice {
+            comes_to: "a seat that is not taken by hand stays as it is".to_owned(),
+        },
     }
 }

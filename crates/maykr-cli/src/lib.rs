@@ -15,6 +15,7 @@ pub mod guide;
 pub mod hints;
 pub mod onboard;
 pub mod render;
+pub mod seat;
 pub mod toon;
 
 use maykr_api::{Envelope, Reply, Request, Response, Transport, TransportError, Verb};
@@ -23,7 +24,7 @@ use maykr_daemon::DAEMON_ENV;
 
 // Who is calling and the way to the daemon are the same for every client.
 pub use maykr_client::{
-    Env, NoToken, PROJECT_ENV, TOKEN_ENV, TOKEN_FILE_ENV, VERSION, connect, login,
+    Caller, Env, NoToken, PROJECT_ENV, TOKEN_ENV, TOKEN_FILE_ENV, VERSION, connect, login,
 };
 
 use args::{Command, GLOBAL, Invocation, Usage};
@@ -228,8 +229,15 @@ fn answered(args: &[String], env: &Env, transport: &mut dyn Transport) -> Output
     {
         *device = env.device().map(str::to_owned);
     }
+    // A seat is taken for the terminal the command runs in.
+    let take = matches!(verb, Verb::SeatTake { .. });
+    if let Verb::SeatTake { terminal } = &mut verb {
+        *terminal = seat::claim(env);
+    }
     let named = globals.project.as_deref();
     let project = match named.or_else(|| env.var(PROJECT_ENV)) {
+        // And in the Project of the checkout, where none is named.
+        None if take => seat::project(env),
         None => None,
         Some(text) => match text.parse::<ProjectKey>() {
             Ok(project) => Some(project),
@@ -240,17 +248,42 @@ fn answered(args: &[String], env: &Env, transport: &mut dyn Transport) -> Output
             }
         },
     };
-    // A session uses the token it was given, and only that one. Everybody
-    // else is the Slayer, with the login of this device.
-    let kept = env.login_file();
+    // A session uses the token it was given, and only that one. In a
+    // terminal a seat was taken in by hand, it is the token of that seat.
+    // Everybody else is the Slayer, with the login of this device.
+    let caller = env.caller();
+    let by_hand = matches!(caller, Caller::Seat(_));
+    // Leaving without a name leaves the seat of this terminal.
+    let leaving = match (&verb, &caller) {
+        (Verb::SeatLeave { seat: None }, Caller::Seat(file)) => Some(file.as_path()),
+        _ => None,
+    };
+    // The login is neither kept nor removed where the caller is a seat.
+    let kept = env.login_file().filter(|_| !by_hand);
     let logout = matches!(verb, Verb::Logout {});
-    let token = match env.token() {
+    // Only taking a seat is the Slayer's wherever it is typed.
+    let token = if take { env.login_token() } else { env.token() };
+    let token = match token {
         Ok(token) => token,
         // A logout removes a file that cannot be used, too.
         Err(NoToken::Login(_)) if logout => None,
         Err(NoToken::Session(reason)) => {
             let help = "A session whose token is gone has ended: stop working".to_owned();
             return failure(json, "token_file", &reason, &[help], ERROR);
+        }
+        Err(NoToken::Seat(reason)) => {
+            let run = |command: &str, why: &str| format!("Run `maykr {command}` {why}");
+            let Some(file) = leaving else {
+                return failure(json, "seat_file", &reason, &seat::ways_on(run), ERROR);
+            };
+            // Leaving removes a file that cannot be used, too, and asks
+            // the daemon nothing: a call without the token is nobody's,
+            // or the Slayer's where the daemon trusts its host, and never
+            // the seat's.
+            return match login::remove(file) {
+                Ok(_) => failure(json, "seat_file", &reason, &[seat::left_unasked()], ERROR),
+                Err(still) => failure(json, "seat_file", &still, &[], ERROR),
+            };
         }
         Err(NoToken::Login(reason)) => {
             let help = "Run `maykr logout` to remove it, then log in again".to_owned();
@@ -268,6 +301,7 @@ fn answered(args: &[String], env: &Env, transport: &mut dyn Transport) -> Output
         command,
         parsed: &parsed,
         project: named,
+        by_hand,
     };
     // The home view says what answers, whatever the daemon says.
     let mut head = Toon::new();
@@ -289,11 +323,22 @@ fn answered(args: &[String], env: &Env, transport: &mut dyn Transport) -> Output
         Ok(false) => None,
         Err(reason) => Some(format!("The login is still on this device: {reason}")),
     };
+    // Leaving takes the token of the seat off this terminal, whatever the
+    // daemon says.
+    let unseated = leaving.map(login::remove);
+    let off = match &unseated {
+        Some(Ok(_)) => Some(seat::REMOVED.to_owned()),
+        Some(Err(reason)) => Some(format!(
+            "The token of the seat is still in this terminal: {reason}"
+        )),
+        None => None,
+    };
     let reply = match answer {
         Ok(Response::Done(reply)) => reply,
         Ok(Response::Refused(error)) => {
             let mut help = render::advice(&error, Some(&ctx));
             help.extend(gone);
+            help.extend(off);
             let code = error.code.as_str();
             let mut out = failure(json, code, &error.message, &help, ERROR);
             out.stdout.insert_str(0, &head);
@@ -323,6 +368,16 @@ fn answered(args: &[String], env: &Env, transport: &mut dyn Transport) -> Output
                     format!("{gone}; the daemon was not told, and the token lives on there")
                 });
             }
+            if let Some(off) = off {
+                help.push(if silent {
+                    format!("{off}; whether the seat was given back is not known")
+                } else {
+                    format!(
+                        "{off}; the daemon was not told, and the seat stays taken there: run \
+                         `maykr seat leave` again when it answers"
+                    )
+                });
+            }
             let mut out = failure(json, code, &error.to_string(), &help, ERROR);
             out.stdout.insert_str(0, &head);
             return out;
@@ -330,6 +385,9 @@ fn answered(args: &[String], env: &Env, transport: &mut dyn Transport) -> Output
     };
     if let Err(reason) = &forgotten {
         return failure(json, "login_file", reason, &[], ERROR);
+    }
+    if let Some(Err(reason)) = &unseated {
+        return failure(json, "seat_file", reason, &[], ERROR);
     }
     // Every login has ended, the one of this device too: what is kept of
     // it opens nothing any more. Where the daemon did not say so it is
@@ -370,6 +428,37 @@ fn answered(args: &[String], env: &Env, transport: &mut dyn Transport) -> Output
         return Output::ok(stdout);
     }
 
+    // The token of a seat taken by hand is kept for its terminal, and
+    // not shown.
+    let reply = match reply {
+        Reply::SeatTaken(mut taken) => {
+            let kept = match env.seat_file() {
+                Some(file) => login::write(&file, &taken.token),
+                None => Err("there is no place to keep the token of the seat in".to_owned()),
+            };
+            if let Err(reason) = kept {
+                // Nobody holds the token: its session gives the seat back.
+                let token = Some(taken.token.clone());
+                let seat = Some(taken.seat.clone());
+                let request = Request::new(Verb::SeatLeave { seat });
+                let back = transport.call(&Envelope { token, request });
+                let help = match back {
+                    Ok(Response::Done(_)) => {
+                        "The seat was given back: nobody held its token".to_owned()
+                    }
+                    _ => format!(
+                        "The daemon still holds the seat for this terminal, and nobody holds \
+                         its token. Run `maykr seat leave {}` to give it back",
+                        taken.seat
+                    ),
+                };
+                return failure(json, "seat_file", &reason, &[help], ERROR);
+            }
+            taken.token = credential::NOT_SHOWN.to_owned();
+            Reply::SeatTaken(taken)
+        }
+        other => other,
+    };
     // A secret goes to `git` through the credential helper and is shown
     // nowhere else, in no form.
     let reply = match reply {

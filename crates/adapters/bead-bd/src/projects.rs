@@ -17,7 +17,7 @@ use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use maykr_api::{Added, Declaration, Parts, Placed, ProjectError, Projects};
+use maykr_api::{Added, ByHand, Declaration, Parts, Placed, ProjectError, Projects};
 use maykr_core::{
     Actor, ArenaName, Bead, BeadError, BeadFilter, BeadId, BeadStore, BeadUpdate, Change,
     ChangeSeq, ClaimNumber, Fact, NewBead, ProjectKey, SeatAddress, Timestamp, ToolVersion,
@@ -315,6 +315,10 @@ impl<P: Projects> Projects for BdProjects<P> {
             config: rest.config,
             steering: rest.steering,
         })
+    }
+
+    fn by_hand(&self, project: &ProjectKey) -> Option<ByHand> {
+        self.rest.by_hand(project)
     }
 
     fn worktrees(&self, project: &ProjectKey, arena: &ArenaName) -> Option<Box<dyn Worktrees>> {

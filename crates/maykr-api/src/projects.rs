@@ -4,7 +4,7 @@
 use maykr_core::rule::RuleSet;
 use maykr_core::steering::Steering;
 use maykr_core::{
-    ArenaName, BeadStore, Forge, Gate, Ledger, Mux, ProjectKey, Repository, Worktrees,
+    ArenaName, BeadStore, Forge, Gate, Ledger, Mux, ProjectKey, Repository, Terminals, Worktrees,
 };
 use maykr_engine::Config;
 use serde::{Deserialize, Serialize};
@@ -21,6 +21,16 @@ pub struct Parts<S, M, L, G, F> {
     pub rules: RuleSet,
     pub config: Config,
     pub steering: Steering,
+}
+
+/// What a Project has for a seat the Slayer takes by hand.
+pub struct ByHand {
+    /// The terminals of the Arenas of the Project that the daemon did not
+    /// start: where the Slayer may sit.
+    pub terminals: Box<dyn Terminals>,
+    /// What the coordinating role is told when a session of it starts: the
+    /// text of the role. Empty when it has none.
+    pub prompt: String,
 }
 
 /// What `add` found.
@@ -167,6 +177,14 @@ pub trait Projects {
         &self,
         project: &ProjectKey,
     ) -> Result<Parts<Self::Store, Self::Mux, Self::Ledger, Self::Gate, Self::Forge>, ProjectError>;
+
+    /// What a seat of the Project needs that the Slayer takes by hand.
+    /// `None`: these Projects have no hand on a terminal they did not
+    /// start, and no seat is taken by hand.
+    fn by_hand(&self, project: &ProjectKey) -> Option<ByHand> {
+        let _ = project;
+        None
+    }
 
     /// The clone of a Project in an Arena, with the worktrees its sessions
     /// work in. `None` when the daemon has no hand on it, or the Project or

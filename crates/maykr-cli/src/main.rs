@@ -4,7 +4,7 @@
 use std::io::{Read, Write};
 use std::process::ExitCode;
 
-use maykr_cli::{Env, VERSION, connect, credential, onboard, run};
+use maykr_cli::{Env, VERSION, connect, credential, onboard, run, seat};
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -21,6 +21,15 @@ fn main() -> ExitCode {
     }
     if args.first().is_some_and(|word| word == onboard::WORD) {
         env = env.in_this_directory();
+    }
+    // In a terminal of the mux, a seat taken by hand there has a token of
+    // its own. Taking one needs the Project of the checkout and the
+    // processes the command runs under, too.
+    if let Some(name) = maykr_terminal::name() {
+        env = env.in_terminal(name);
+    }
+    if args.windows(2).any(|words| words == seat::TAKE) {
+        env = env.in_this_directory().run_under(maykr_terminal::above());
     }
     let mut transport = connect(&env);
     // `git` asks for a credential: its question is on stdin.

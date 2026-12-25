@@ -855,6 +855,32 @@ pub static COMMANDS: &[Command] = &[
         build: |_| Err("a Project is proposed from its checkout".to_owned()),
     },
     Command {
+        path: &["seat", "take"],
+        who: For::Slayer,
+        does: "Make the session you opened in this terminal the one of the role that coordinates the Project: run from inside that session, in a checkout of the Project or with --project",
+        args: &[],
+        flags: &[],
+        examples: &["maykr seat take", "maykr seat take --project maykr"],
+        // The terminal is added in `run`: it comes from the environment.
+        build: |_| Ok(Verb::SeatTake { terminal: None }),
+    },
+    Command {
+        path: &["seat", "leave"],
+        who: For::Both,
+        does: "Give back a seat that was taken by hand; without a name the one of this terminal, whose commands are the Slayer's again afterwards",
+        args: &[("seat", false)],
+        flags: &[],
+        examples: &["maykr seat leave", "maykr seat leave uac@maykr"],
+        build: |p| {
+            let seat = if p.args.is_empty() {
+                None
+            } else {
+                Some(p.typed(0)?)
+            };
+            Ok(Verb::SeatLeave { seat })
+        },
+    },
+    Command {
         path: &["worktree", "show"],
         who: For::Slayer,
         does: "Show what the worktree of a seat holds and the remote does not have: what a discard would lose",

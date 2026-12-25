@@ -14,6 +14,7 @@ mod mint;
 mod projects;
 mod request;
 mod response;
+mod seating;
 pub mod wire;
 
 pub use answer::{Answer, Hint, MAX_HINTS};
@@ -26,13 +27,17 @@ pub use identity::{
     TokenError, Tokens, USED_STEP,
 };
 pub use mint::Minting;
-pub use projects::{Added, Declaration, Parts, Placed, ProjectError, Projects, holds_credential};
-pub use request::{Request, Verb, Who};
+pub use projects::{
+    Added, ByHand, Declaration, Parts, Placed, ProjectError, Projects, holds_credential,
+};
+pub use request::{Request, TerminalClaim, Verb, Who};
 pub use response::{
     AffectedView, ApiError, BeadRow, BeadView, BriefView, BriefingView, CommentView, EffectiveView,
     ErrorCode, Home, InboxView, LoginView, LoneCommitView, MailView, OwnerView, PreviewView, Reply,
-    Response, RuleView, RulesView, StaysOpen, SteeringView, WorktreeView,
+    Response, RuleView, RulesView, SeatTakenView, StaysOpen, SteeringView, SummonView,
+    WorktreeView,
 };
+pub use seating::Seating;
 pub use wire::{Envelope, InMemory, Transport, TransportError};
 
 // The tools the adapters drive.

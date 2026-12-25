@@ -723,12 +723,18 @@ fn a_daemon_that_does_not_answer_in_time_may_still_be_at_it_and_every_command_sa
         assert!(said.contains("\ncode: no_answer\n"), "{said}");
         assert!(said.contains("may still be doing it"), "{said}");
         let asked = silent.0.expect("a request");
-        // The command it names is one that only reads; where it names
-        // none, the request itself did.
+        // The command it names is one that only reads. Where it names
+        // none, the request itself did, or it comes to the same when it
+        // is done twice: there is no list of the seats taken by hand.
         let Some((_, named)) = said.split_once("Run `maykr ") else {
             assert!(said.contains("safe to ask again"), "{said}");
-            let read = !asked.writes() || asked.name() == "brief";
+            let twice = ["brief", "seat_take", "seat_leave"].contains(&asked.name());
+            let read = !asked.writes() || twice;
             assert!(read && asked.name() != "tool_upgrade", "{line:?}: {said}");
+            assert_eq!(
+                said.contains("changes nothing"),
+                !twice || asked.name() == "brief"
+            );
             continue;
         };
         let named = named.split_once('`').expect("a whole command").0;
@@ -808,6 +814,7 @@ fn a_plain_done_says_that_the_bead_stays_open_and_why() {
             bead: super::parsed("maykr-7"),
             head: head.clone(),
         }),
+        goes_on: false,
     };
     let out = shown(reply, &["report", "done"]);
     assert!(out.contains("\nbead: maykr-7 stays open\n"), "{out}");

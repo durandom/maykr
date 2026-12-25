@@ -9,8 +9,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use thiserror::Error;
 
 use crate::{
-    BeadId, ChangeSeq, CommitId, Fact, Reaction, RuleId, SeatAddress, SessionId, SummonId,
-    Timestamp,
+    ArenaName, BeadId, ChangeSeq, CommitId, Fact, Reaction, RuleId, SeatAddress, SessionId,
+    SummonId, TerminalId, Timestamp,
 };
 
 /// Everything the ledger holds. It is read and saved as a whole.
@@ -61,7 +61,36 @@ pub struct LedgerState {
     /// put here in the same save as the start that makes one, and leaves
     /// when the worktree was removed.
     pub worktrees: BTreeMap<SeatAddress, KeptWorktree>,
+    /// The seats the Slayer took by hand, each with the terminal that holds
+    /// it. Such a seat is filled by a session the daemon did not start: it
+    /// gets no other, its summons are typed into that terminal, and it
+    /// leaves when the Slayer gives it back or the terminal is closed.
+    pub seated: BTreeMap<SeatAddress, Seated>,
 }
+
+/// A seat the Slayer took by hand, and what fills it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Seated {
+    /// The id the session is listed under and its token is bound to. No
+    /// rule gave it: the daemon made it up when the seat was taken, from
+    /// its cursor, the rule name `BY_HAND` and the seat.
+    pub id: SummonId,
+    /// What the daemon calls the session.
+    pub session: SessionId,
+    /// The Arena the terminal is in.
+    pub arena: ArenaName,
+    /// The terminal that holds the seat.
+    pub terminal: TerminalId,
+    /// The tracker bead of the Project: the bead the session is listed
+    /// with, since it was woken for none.
+    pub tracker: BeadId,
+    /// When the seat was taken.
+    pub since: Timestamp,
+}
+
+/// The rule name in the id of a session the Slayer opened by hand. No rule
+/// of a rule set gives a summon under it.
+pub const BY_HAND: &str = "by-hand";
 
 /// What the daemon knows of a worktree it is to remove one day.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -90,11 +119,20 @@ impl Default for LedgerState {
             offered: BTreeMap::new(),
             ending: BTreeMap::new(),
             worktrees: BTreeMap::new(),
+            seated: BTreeMap::new(),
         }
     }
 }
 
 impl LedgerState {
+    /// The seat a session fills that the Slayer opened by hand, if it is
+    /// one.
+    pub fn seat_taken_by(&self, session: &SessionId) -> Option<&SeatAddress> {
+        let taken = self.seated.iter();
+        let mut theirs = taken.filter(|(_, seated)| seated.session == *session);
+        theirs.next().map(|(seat, _)| seat)
+    }
+
     /// Whether a bead was reported done with another head than this one
     /// since: this one is not what is to land.
     pub fn replaced(&self, bead: &BeadId, head: &CommitId) -> bool {

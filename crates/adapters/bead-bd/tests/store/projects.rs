@@ -196,6 +196,25 @@ fn a_project_that_is_added_gets_a_work_store_in_the_daemons_home_and_a_new_start
 }
 
 #[test]
+fn a_seat_taken_by_hand_gets_what_the_projects_behind_the_stores_give() {
+    if let Some(why) = skipped() {
+        eprintln!("not run: {why}");
+        return;
+    }
+    let scratch = Scratch::new("by-hand");
+    let home = home(&scratch);
+    let mut projects = BdProjects::start(&home, tool(), rest()).expect("the projects");
+    let maykr = key("maykr");
+    // A Project nobody added has no seat to take.
+    assert!(projects.by_hand(&maykr).is_none());
+    projects.add(&maykr).expect("added");
+
+    let by_hand = projects.by_hand(&maykr).expect("a hand on terminals");
+
+    assert_eq!(by_hand.prompt, FakeProjects::PROMPT);
+}
+
+#[test]
 fn adding_reports_new_only_for_a_store_it_made() {
     if let Some(why) = skipped() {
         eprintln!("not run: {why}");

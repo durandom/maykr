@@ -5,7 +5,8 @@ use std::fmt::Display;
 
 use maykr_api::{
     ApiError, BeadRow, BeadView, BriefView, BriefingView, ErrorCode, Home, InboxView, MailView,
-    PreviewView, Reply, RuleView, RulesView, StaysOpen, SteeringView, Verb, WorktreeView,
+    PreviewView, Reply, RuleView, RulesView, StaysOpen, SteeringView, SummonView, Verb,
+    WorktreeView,
 };
 use maykr_core::rule::WhyNot;
 use maykr_core::{Actor, Change, InboxKind, Timestamp};
@@ -13,6 +14,7 @@ use maykr_core::{Actor, Change, InboxKind, Timestamp};
 use crate::again::{After, after};
 use crate::args::{Command, Parsed};
 use crate::commands;
+use crate::seat;
 use crate::toon::{CLIP, Cell, Toon, clip, span, time};
 
 /// How much of a text a row of a table shows before it cuts.
@@ -28,6 +30,9 @@ pub struct Ctx<'a> {
     pub parsed: &'a Parsed,
     /// The Project named with `--project`: the hints carry it on.
     pub project: Option<&'a str>,
+    /// The call went with the token of a seat taken by hand in this
+    /// terminal.
+    pub by_hand: bool,
 }
 
 impl Ctx<'_> {
@@ -50,6 +55,9 @@ impl Ctx<'_> {
                 "{still} Do not repeat it blindly. {}; that is safe to ask again and again",
                 self.run(&command, &format!("to see {shows}"))
             ),
+            After::Twice { comes_to } => {
+                format!("{still} It is safe to ask again: {comes_to}")
+            }
         }
     }
 
@@ -125,7 +133,7 @@ pub fn reply(reply: &Reply, ctx: &Ctx) -> String {
         Reply::Session { token } => {
             out.text(0, "token", token);
             hints.push(
-                "The login was not kept on this device: MAYKR_TOKEN or MAYKR_TOKEN_FILE is set here, or there is no home directory"
+                "The login was not kept on this device: MAYKR_TOKEN or MAYKR_TOKEN_FILE is set here, a seat was taken by hand in this terminal, or there is no home directory"
                     .to_owned(),
             );
             hints.push(ctx.run("logout", "with this token to give it back"));
@@ -167,6 +175,7 @@ pub fn reply(reply: &Reply, ctx: &Ctx) -> String {
             seat,
             recorded_on,
             stays_open,
+            goes_on,
         } => {
             out.plain(0, "report", "recorded").text(0, "seat", seat);
             out.maybe(0, "recorded_on", recorded_on.as_ref());
@@ -180,7 +189,12 @@ pub fn reply(reply: &Reply, ctx: &Ctx) -> String {
                     ),
                 );
             }
-            out.plain(0, "session", "ended, its token is dead");
+            if *goes_on {
+                out.plain(0, "session", "goes on, the seat stays taken by hand");
+                hints.push(ctx.run("seat leave", "to give the seat back"));
+            } else {
+                out.plain(0, "session", "ended, its token is dead");
+            }
         }
         Reply::Work { allowed, why } => {
             out.plain(0, "work", if *allowed { "allowed" } else { "stopped" });
@@ -325,6 +339,11 @@ pub fn reply(reply: &Reply, ctx: &Ctx) -> String {
             }
             let create = format!("create epic \"<title>\" --project {project}");
             hints.push(format!("Run `maykr {create}` to plan the first Mission"));
+            // Onboarding takes no seat by itself: it is one more command.
+            hints.push(format!(
+                "Run `maykr seat take --project {project}` in a session you opened to coordinate \
+                 the Project from it"
+            ));
         }
         Reply::Projects { projects } => {
             if projects.is_empty() {
@@ -342,6 +361,33 @@ pub fn reply(reply: &Reply, ctx: &Ctx) -> String {
         Reply::Tools { tools } => self::tools(&mut out, &mut hints, tools),
         Reply::ToolChecks { checks } => tool_checks(&mut out, &mut hints, checks, ctx),
         Reply::ToolUpgrades { upgrades } => tool_upgrades(&mut out, &mut hints, upgrades, ctx),
+        Reply::SeatTaken(taken) => {
+            out.text(0, "seat", &taken.seat);
+            out.text(0, "arena", &taken.arena);
+            out.text(0, "terminal", &taken.terminal);
+            out.text(0, "tracker", &taken.tracker);
+            out.plain(0, "token", "kept for this terminal alone, not shown");
+            if !taken.prompt.is_empty() {
+                out.text(0, "prompt", &taken.prompt);
+            }
+            out.lines("by_hand", &seat::BY_HAND.map(str::to_owned));
+            hints.push(ctx.run("inbox", "to read the mail that waits for the seat"));
+            hints.push(ctx.run("brief", "to see the summons that wait"));
+            hints.push(ctx.run("seat leave", "to give the seat back"));
+        }
+        Reply::SeatLeft { seat, was_taken } => {
+            out.text(0, "seat", seat);
+            if *was_taken {
+                out.plain(0, "left", "true");
+                hints.push(
+                    "The daemon starts a session of its own for the seat when work comes for it"
+                        .to_owned(),
+                );
+            } else {
+                out.plain(0, "left", "false (no-op: it was not taken by hand)");
+            }
+        }
+        Reply::Summons { summons } => self::summons(&mut out, &mut hints, summons, ctx),
     }
     out.help(&hints);
     out.finish()
@@ -351,6 +397,38 @@ pub fn reply(reply: &Reply, ctx: &Ctx) -> String {
 /// hand reads it too, and nothing refuses it that step.
 fn slayer_only(step: &str) -> String {
     format!("{step} (Slayer only)")
+}
+
+/// The summons that wait for a seat taken by hand.
+fn summons(out: &mut Toon, hints: &mut Vec<String>, summons: &[SummonView], ctx: &Ctx) {
+    if summons.is_empty() {
+        out.plain(0, "summons", "0 wait for this seat");
+        hints.push(ctx.run("inbox", "to read the mail of the seat"));
+        return;
+    }
+    let rows: Vec<Vec<Cell>> = summons
+        .iter()
+        .map(|waits| {
+            vec![
+                Cell::text(&waits.summon),
+                Cell::text(&waits.bead),
+                Cell::text(&waits.reason),
+                Cell::bare(waits.received),
+            ]
+        })
+        .collect();
+    let fields = ["summon", "bead", "reason", "received"];
+    out.table(0, "summons", &fields, &rows);
+    match summons.iter().find(|waits| !waits.received) {
+        Some(next) => hints.push(ctx.run(
+            &format!("brief {}", next.summon),
+            "to fetch it: the brief is the receipt of the summon",
+        )),
+        None => hints.push(ctx.run(
+            "report done|waiting|gave-up",
+            "when what you fetched is done: the seat stays yours",
+        )),
+    }
 }
 
 fn home(out: &mut Toon, hints: &mut Vec<String>, home: &Home, ctx: &Ctx) {
@@ -826,7 +904,28 @@ pub fn advice(error: &ApiError, ctx: Option<&Ctx>) -> Vec<String> {
         Some(ctx) => ctx.run(command, why),
         None => format!("Run `maykr {command}` {why}"),
     };
+    let by_hand = ctx.is_some_and(|ctx| ctx.by_hand);
     match error.code {
+        // In a terminal a seat was taken in, the login is not the way on.
+        ErrorCode::UnknownToken | ErrorCode::DeadToken if by_hand => {
+            let mut ways = vec![
+                "The seat that was taken by hand in this terminal is not held by it any more"
+                    .to_owned(),
+            ];
+            ways.extend(seat::ways_on(run));
+            ways
+        }
+        ErrorCode::NotSlayer if by_hand => vec![
+            "This terminal holds a seat taken by hand: its commands are the seat's, and only the Slayer does this".to_owned(),
+            run("seat leave", "first, or ask from another terminal"),
+        ],
+        ErrorCode::InUse if ctx.is_some_and(|ctx| ctx.is(&seat::TAKE)) => vec![
+            "A session of the daemon gives the seat back once it has reported and its program is gone: ask again then".to_owned(),
+            run("seat leave <seat>", "to give back a seat that another terminal holds"),
+        ],
+        ErrorCode::NoTerminal => vec![
+            "A seat is taken from inside the session that fills it: have the agent you started in a terminal of the mux run `maykr seat take`".to_owned(),
+        ],
         ErrorCode::NoToken => vec![
             "A session finds its token in the file MAYKR_TOKEN_FILE names, set by the daemon at its start".to_owned(),
             run("login", "to prove to be the Slayer; the login is kept on this device"),

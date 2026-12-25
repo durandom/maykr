@@ -186,6 +186,102 @@ fn the_login_of_the_device_is_sent_from_its_file_and_never_from_inside_a_session
 }
 
 #[test]
+fn in_a_terminal_a_seat_was_taken_in_the_token_of_the_seat_goes_before_the_login() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let scratch = Scratch::new("seat");
+    let socket = scratch.0.join("d.sock");
+    let endpoint = format!("unix:{}", socket.display());
+    let home = scratch.0.join("home");
+    let dir = home.join(".config/maykr-cli");
+    // The login of the device, and the token of the seat that was taken
+    // by hand in the terminal `terminal:1`.
+    fs::create_dir_all(dir.join("seats")).unwrap();
+    let files = [
+        (dir.join("slayer-token"), "slayer-token-0007\n"),
+        (dir.join("seats/terminal:1"), "session-token-0077\n"),
+    ];
+    for (file, token) in &files {
+        fs::write(file, token).unwrap();
+        fs::set_permissions(file, PermissionsExt::from_mode(0o600)).unwrap();
+    }
+    let server = serve(&socket, 4);
+    let home = home.to_str().unwrap();
+    let shell = [("MAYKR_DAEMON", endpoint.as_str()), ("HOME", home)];
+    let said = |more: &[(&str, &str)]| {
+        let vars = [&shell[..], more].concat();
+        stdout(&maykr(&["health"], &vars))
+    };
+    let terminal = maykr_terminal::NAME_ENV;
+
+    // What the environment says of the terminal picks the file.
+    let seat = "daemon: ok\nversion: session-token-0077\n";
+    assert_eq!(said(&[(terminal, "terminal:1")]), seat);
+    // Another terminal, and a shell in none, are the Slayer's.
+    let slayer = "daemon: ok\nversion: slayer-token-0007\n";
+    assert_eq!(said(&[(terminal, "terminal:2")]), slayer);
+    assert_eq!(said(&[]), slayer);
+    // A session of the daemon in that terminal has its own token.
+    let session = [
+        (terminal, "terminal:1"),
+        ("MAYKR_TOKEN", "session-token-0042"),
+    ];
+    assert_eq!(said(&session), "daemon: ok\nversion: session-token-0042\n");
+    server.join().unwrap();
+}
+
+#[test]
+fn a_take_tells_the_daemon_its_terminal_the_processes_above_it_and_the_project_of_its_checkout() {
+    use maykr_api::{ApiError, Credentials, ErrorCode, Request, Response, Verb};
+    use maykr_git_lab::{clean_env, git_program};
+
+    let scratch = Scratch::new("take");
+    let socket = scratch.0.join("d.sock");
+    let home = scratch.0.join("home");
+    // A checkout of the repository `acme/widget`.
+    let checkout = scratch.0.join("checkout");
+    fs::create_dir_all(&checkout).unwrap();
+    let address = "git@forge.example:acme/widget.git";
+    for args in [&["init", "-q"][..], &["remote", "add", "origin", address]] {
+        let mut git = Command::new(git_program());
+        git.args(args).env_clear().envs(clean_env(&home));
+        assert!(git.current_dir(&checkout).status().unwrap().success());
+    }
+    // A daemon that keeps what it is asked and takes no seat.
+    let listener = Listener::bind(&Endpoint::Unix(socket.clone())).expect("bind");
+    let (tell, told) = std::sync::mpsc::channel();
+    let server = thread::spawn(move || {
+        let keep = |request: &Request, _: &Credentials| {
+            tell.send(request.clone()).unwrap();
+            Response::Refused(ApiError::new(ErrorCode::NoTerminal, "only asked"))
+        };
+        listener.serve_next(keep).expect("serve");
+    });
+
+    let mut command = Command::new(env!("CARGO_BIN_EXE_maykr"));
+    command.args(["seat", "take"]).env_clear();
+    command.envs(clean_env(&home));
+    command.env("MAYKR_DAEMON", format!("unix:{}", socket.display()));
+    command.env(maykr_terminal::NAME_ENV, "terminal:1");
+    let out = command.current_dir(&checkout).output().expect("it runs");
+
+    server.join().unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", stdout(&out));
+    let asked = told.recv().unwrap();
+    assert_eq!(asked.project, Some("widget".parse().unwrap()));
+    let Verb::SeatTake {
+        terminal: Some(claim),
+    } = asked.verb
+    else {
+        panic!("no terminal was named: {:?}", asked.verb);
+    };
+    assert_eq!(claim.name, "terminal:1");
+    // This test started the command: it is the process right above it.
+    assert_eq!(claim.under.first(), Some(&std::process::id()));
+    assert!(!home.exists(), "something was written");
+}
+
+#[test]
 fn without_a_named_daemon_the_socket_of_the_daemons_home_is_asked() {
     let scratch = Scratch::new("home");
     let state = scratch.0.join("state");

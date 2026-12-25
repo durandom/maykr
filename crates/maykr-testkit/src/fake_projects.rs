@@ -2,16 +2,19 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use maykr_api::{Added, Declaration, Parts, Placed, ProjectError, Projects};
+use maykr_api::{Added, ByHand, Declaration, Parts, Placed, ProjectError, Projects};
 use maykr_core::rule::RuleSet;
 use maykr_core::steering::Steering;
 use maykr_core::{ArenaName, ProjectKey, Worktrees};
 use maykr_engine::Config;
 
-use crate::{FakeForge, FakeGate, FakeLedger, FakeMux, FakeWorktrees, SharedBeadStore};
+use crate::{
+    FakeForge, FakeGate, FakeLedger, FakeMux, FakeTerminals, FakeWorktrees, SharedBeadStore,
+};
 
 /// The Projects of a factory in memory: per Project a work store, a ledger,
-/// a gate and a forge, and one mux for all of them.
+/// a gate and a forge, and one mux and one set of terminals for all of
+/// them.
 ///
 /// A clone is a second handle to the same Projects. A Project that is added
 /// gets the default rules and the configuration the fake was made with,
@@ -20,6 +23,8 @@ use crate::{FakeForge, FakeGate, FakeLedger, FakeMux, FakeWorktrees, SharedBeadS
 pub struct FakeProjects {
     inner: Rc<RefCell<BTreeMap<ProjectKey, Project>>>,
     mux: FakeMux,
+    /// The terminals the daemon did not start, in every Arena.
+    terminals: FakeTerminals,
     /// What a Project that is added is configured with.
     template: Config,
     /// What was declared of a Project, the first time it was.
@@ -48,6 +53,7 @@ impl FakeProjects {
         Self {
             inner: Rc::default(),
             mux: FakeMux::new(),
+            terminals: FakeTerminals::new(),
             template,
             declared: Rc::default(),
             no_add: Rc::default(),
@@ -63,6 +69,12 @@ impl FakeProjects {
     /// The one mux of the factory.
     pub fn mux(&self) -> FakeMux {
         self.mux.clone()
+    }
+
+    /// The terminals of the factory that no daemon started: where a
+    /// person may open one and take a seat from it.
+    pub fn terminals(&self) -> FakeTerminals {
+        self.terminals.clone()
     }
 
     /// The work store of a Project, without the write guard: for what a
@@ -109,6 +121,9 @@ impl FakeProjects {
 impl FakeProjects {
     /// The files a declaration is for.
     pub const FILES: [&'static str; 2] = ["forge.toml", "gate.toml"];
+
+    /// What the coordinating role of every Project is told at its start.
+    pub const PROMPT: &'static str = "You coordinate the Project.";
 
     /// From now on no Project can be added, for this reason; `None` ends it.
     pub fn refuse_adds(&self, reason: Option<&str>) {
@@ -211,6 +226,14 @@ impl Projects for FakeProjects {
             rules: held.rules.clone(),
             config: held.config.clone(),
             steering: Steering::default(),
+        })
+    }
+
+    fn by_hand(&self, project: &ProjectKey) -> Option<ByHand> {
+        self.inner.borrow().get(project)?;
+        Some(ByHand {
+            terminals: Box::new(self.terminals.clone()),
+            prompt: Self::PROMPT.to_owned(),
         })
     }
 
