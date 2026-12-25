@@ -17,6 +17,7 @@ path = "src/main.rs"
 maykr-api = { path = "../../maykr-api" }
 maykr-bounded = { path = "../../maykr-bounded" }
 maykr-bead-bd = { path = "../bead-bd" }
+maykr-browser-ab = { path = "../browser-ab" }
 maykr-core = { path = "../../maykr-core" }
 maykr-daemon = { path = "../../maykr-daemon" }
 maykr-engine = { path = "../../maykr-engine" }

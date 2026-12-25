@@ -215,5 +215,9 @@ said otherwise. Where only a design doc or a module header was read, the section
   **Design only** for the Forge's `land`; read in the help text, not in the code.
 - `docs/design/triton-builder.md`, `docs/design/secrets.md` (grants for a key-poor Arena):
   **design only**; headings read.
+- `plugins/browser` and `shims/agent-browser` (about 11,000 together): **design only**. Two facts
+  about the tool were taken, no code (`docs/port/browser.md`): a launch knows whose browser it is,
+  and 1.0 had to find out. The shared signed-in browser with its relay (`dev/proxy.rs`,
+  `dev/shared.rs`, `dev/wire.rs`) waits for an Arena with a desktop.
 - **Leave**: `plugins/bd`, `crates/vega-bd-sync`, NATS post and registry, lanista, capacity,
-  janitor, theme, statusline, uber, browser, Windows.
+  janitor, theme, statusline, uber, Windows.

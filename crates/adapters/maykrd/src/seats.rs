@@ -1,5 +1,6 @@
 //! The place of one session: the worktree of its seat in its Arena, the
-//! shims in front of its tools, and the user whose harness it runs with.
+//! shims in front of its tools, a name for its browsers, and the user whose
+//! harness it runs with.
 //!
 //! An Arena that is another host has a ground of its own. Everything of a
 //! session is made there by commands, and its clone is opened when the
@@ -219,7 +220,7 @@ impl Placing for Seats {
     fn place(
         &mut self,
         arena: &ArenaName,
-        _: &SummonId,
+        id: &SummonId,
         spec: &LaunchSpec,
         session_dir: &Path,
     ) -> Result<Place, String> {
@@ -248,7 +249,7 @@ impl Placing for Seats {
             worktree: tree.path.clone(),
             maykr: programs.maykr.clone(),
         };
-        let mut env = BTreeMap::new();
+        let mut env = BTreeMap::from(maykr_browser_ab::session_env(id));
         for (name, value) in session_env(&session) {
             let name = text("the name of a variable", name)?;
             let value = text(&format!("the value of {name}"), value)?;

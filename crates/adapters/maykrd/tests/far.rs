@@ -321,6 +321,31 @@ fn the_mux_of_an_arena_is_asked_over_there_whatever_its_word() {
 }
 
 #[test]
+fn every_session_is_given_a_browser_of_its_own_and_nothing_is_made_for_it() {
+    let mut it = far();
+    // The daemon's own host, and another one.
+    let arenas = arenas::load(&it.site.home).unwrap().unwrap();
+    assert_eq!(arenas.list().len(), 2);
+    for arena in arenas.list().iter().map(|arena| &arena.name) {
+        let mut names = Vec::new();
+        for seq in [1, 2] {
+            let (id, mut spec) = summon(seq);
+            // The name is the Session's, whichever brief it fetches.
+            spec.brief = summon(1).0;
+            it.launching.start(arena, &id, &spec).unwrap();
+            let env = it.mux.launched(arena, &id).unwrap().run.env;
+            for (name, value) in maykr_browser_ab::session_env(&id) {
+                assert_eq!(env.get(&name), Some(&value), "{name} on {arena}");
+            }
+            names.push(env[maykr_browser_ab::NAMESPACE_ENV].clone());
+        }
+        assert_ne!(names[0], names[1], "two sessions on {arena}");
+    }
+    let asked = format!("{:?}", it.far.calls());
+    assert!(!asked.contains("browser"), "{asked}");
+}
+
+#[test]
 fn work_that_is_nowhere_else_is_never_removed() {
     let mut it = far();
     let (id, spec) = summon(1);
