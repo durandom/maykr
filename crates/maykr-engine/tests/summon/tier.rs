@@ -341,3 +341,28 @@ fn a_summon_that_waits_is_not_asked_what_it_would_run_on() {
     let waits = Step::Pending(Pending::AtCap { running: 0, cap: 0 });
     assert_eq!(pumped.summons, [(id, waits)]);
 }
+
+#[test]
+fn a_summon_its_label_stops_is_not_said_to_wait_for_a_place_any_more() {
+    let mut w = sentinels_run(ModelChoice::Tier(Tier::Balanced));
+    w.label(&w.one, "tier:huge");
+    let id = w.assign(&w.one);
+    // No place is free: that is what it waits for, and the view says so.
+    w.config.cap = 0;
+    w.engine().pump(t(1)).unwrap();
+    let waits = |w: &World| w.engine().waits().unwrap().waits;
+    let on: Vec<String> = waits(&w).into_iter().map(|wait| wait.on).collect();
+    assert_eq!(on, ["a place"]);
+
+    // A place is free now, and its label is in the way.
+    w.config.cap = 3;
+    let reason = said(&w, &id, 2);
+
+    assert!(reason.contains("tier:huge"), "{reason}");
+    assert!(!w.intent(&id).at_cap);
+    assert_eq!(waits(&w), []);
+    // Should every place be taken again, it waits for one again.
+    w.config.cap = 0;
+    w.engine().tick(t(3)).unwrap();
+    assert!(w.intent(&id).at_cap);
+}

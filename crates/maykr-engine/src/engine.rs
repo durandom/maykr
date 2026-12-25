@@ -647,7 +647,11 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
         let mut spec = LaunchSpec::for_summon(id, &intent.bead);
         spec.run.model = match self.model(seat) {
             Ok(model) => model,
-            Err(reason) => return Ok(Step::Unknown { reason }),
+            Err(reason) => {
+                // A place is free: that is not what it waits for any more.
+                self.mark(state, id, |intent| intent.at_cap = false)?;
+                return Ok(Step::Unknown { reason });
+            }
         };
         // The start makes the worktree of the seat: from this save on it is
         // looked after.
