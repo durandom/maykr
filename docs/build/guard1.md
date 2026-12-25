@@ -233,11 +233,17 @@ the two together. Then run the table, and look at every line that changed.
 - **What it does not see**, all in the table: a script on disk; what stands behind `op run --`, `npx`,
   `aws-vault exec` and other programs it does not know; `git worktree remove --force`,
   `git checkout HEAD~1 <file>`, `git push --delete`; `docker compose down -v`, `kubectl delete`,
-  `terraform destroy`, `gh repo delete`; a git command behind `A=$(date) `; a command in quotes
-  (`eval '…'`) behind a commit whose text holds an apostrophe; `pkill` in the `( … )` of a function or in
-  a `case`; what is typed into another terminal (`tmux send-keys`).
+  `terraform destroy`, `gh repo delete`; a git command behind `A=$(date) `; now and then a command in
+  quotes (`eval '…'`) behind a text by `<<` with an apostrophe in it; `pkill` in the `( … )` of a
+  function or in a `case`; what is typed into another terminal (`tmux send-keys`).
 - **Linux**: the table ran with the macOS build only. CI is the first to ask the Linux one. An Arena on
   Linux needs `xz` to unpack the archive.
+- **A trap for tests on macOS.** A program that another thread starts at the same moment can get hold of
+  the pipe that is the input of this one. This one then waits for the end of its input as long as the
+  other lives. In an experiment 7 of 69,000 starts did, and none of 86,000 with a lock around the start.
+  A test of the shim failed once in about a hundred runs, most likely of this; these tests have such a
+  lock now. `maykr-bounded` has none, so tests of other adapters can stumble over it. The daemon starts
+  its programs from one thread, and so does the shim.
 - An administrator's `/etc/dcg/config.toml` is read below the rules of maykr. That is from its source; it
   was not tried.
 - The daemon's words for a wrong checksum say "the one named in tools.toml" (`tools/release.rs`). For
@@ -247,16 +253,17 @@ the two together. Then run the table, and look at every line that changed.
 
 ## Tested
 
-- Red first, on what they assert. The tests that ask the tool itself, and five others that a stub passes,
-  were held against changes to the code instead.
-- 126 changes to the code, each noticed by a test. Seven were not at first; the tests were mended.
+- Red first, on what they assert. The tests that ask the tool itself, and five others that a stub
+  passes, were held against changes to the code instead.
+- 116 changes to the code, each noticed by a test. Seven were not at first; the tests were mended.
 - **The shells as judges.** Random texts of comments, quotes, texts behind `<<` and joined lines, with a
   harmless marker in them. Where bash or zsh ran the marker, the shim was asked about the same text with
-  `git reset --hard` in its place. None of 976 went; with the tool alone 53 did.
+  `git reset --hard` in its place. One of 5,033 went, where a text by `<<` never came; with the tool
+  alone 208 did.
 - **Scripts as agents write them**: files and commits by `<<`, loops, comments, then one command. Of 4,000
   with a destructive one 15 went (the tool alone: 726), all with it in quotes. Of 4,000 with a harmless
   one 33 were refused (175).
-- **Real texts**: 1,064 commit messages of this repository and vega's, as agents commit them, and 45 shell
+- **Real texts**: 1,068 commit messages of this repository and vega's, as agents commit them, and 45 shell
   scripts, each as one command. No refusal the tool alone would not make, and 13 fewer.
 - 186 surroundings (chains, loops, functions, texts for another shell) times 12 destructive commands: 21 of
   2,232 went. Of these 18 are of the kinds named above, and three run inside a container. Times 20 harmless

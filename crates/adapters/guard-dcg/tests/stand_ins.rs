@@ -336,7 +336,7 @@ fn two_readings_take_no_longer_than_one_may() {
     // A slow answer to the first, and none to the second.
     let go = r##"{"schema_version":1,"command":"ls # x","decision":"allow"}"##;
     let body = format!(
-        "if [ -e \"$0.1\" ]; then sleep 600; fi\n: > \"$0.1\"\nsleep 2\n{}",
+        "if [ -e \"$0.1\" ]; then sleep 600; fi\n: > \"$0.1\"\nsleep 2.5\n{}",
         prints(go, 0)
     );
     let tool = stand_in(dir, &body);
@@ -346,5 +346,6 @@ fn two_readings_take_no_longer_than_one_may() {
     let took = begun.elapsed();
     assert!(tool.with_extension("1").exists());
     assert!(reason.contains("did not end within 3s"), "{reason}");
-    assert!(took < Duration::from_millis(4500), "{took:?}");
+    // With three seconds for each it would be five and a half at least.
+    assert!(took < Duration::from_millis(5500), "{took:?}");
 }
