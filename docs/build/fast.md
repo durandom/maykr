@@ -149,7 +149,7 @@ Three runs of the gate, each with other builds on the machine:
 
 So the fastest gate that is safe today takes 33 minutes, and the disk is what it waits for: the
 load fell to 4 while the rehearsals went on. Before, one after the other, it was 12 min 39 s, about
-13 min and about 14 min: 40 minutes. With the rehearsals in memory it is about 11 minutes; one
+13 min and about 15 min: 40 minutes. With the rehearsals in memory it is about 11 minutes; one
 false alarm stands before that.
 
 **May the full check run beside other full checks?** From other worktrees yes: they share neither
