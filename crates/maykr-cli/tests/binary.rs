@@ -288,14 +288,14 @@ fn an_opening_and_a_switch_tell_the_daemon_their_terminal() {
     use maykr_git_lab::clean_env;
 
     let lines: [&[&str]; 2] = [&["open", "uac"], &["session", "switch", "uac@widget"]];
-    for line in lines {
+    for (n, line) in lines.into_iter().enumerate() {
         for terminal in [None, Some("terminal:1")] {
-            let scratch = Scratch::new("from");
+            // Each has a directory of its own: a listener that goes takes
+            // its socket with it, and nobody waits for that.
+            let scratch = Scratch::new(&format!("from-{n}-{}", terminal.is_some()));
             let socket = scratch.0.join("maykrd.sock");
             let listener = Listener::bind(&Endpoint::Unix(socket.clone())).expect("bind");
             let (tell, told) = std::sync::mpsc::channel();
-            // Nobody waits for it: a command that asks nothing must fail
-            // this test and not hold it.
             thread::spawn(move || {
                 let keep = |request: &Request, _: &Credentials| {
                     tell.send(request.clone()).unwrap();
@@ -313,9 +313,13 @@ fn an_opening_and_a_switch_tell_the_daemon_their_terminal() {
             }
             let out = command.output().expect("it runs");
 
+            // It has its answer, so what it asked is there. A command that
+            // asks nothing fails this test and does not hold it.
+            assert!(stdout(&out).contains("only asked"), "{}", stdout(&out));
             assert_eq!(out.status.code(), Some(1), "{}", stdout(&out));
+            let asked = told.try_recv().expect("a request").verb;
             let (Verb::SeatOpen { asked_from, .. } | Verb::SessionSwitch { asked_from, .. }) =
-                told.recv().unwrap().verb
+                asked
             else {
                 panic!("another verb was sent for {line:?}");
             };
