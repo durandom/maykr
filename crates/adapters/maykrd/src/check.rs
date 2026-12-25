@@ -719,6 +719,9 @@ pub fn check_at(home: &Home, now: Timestamp) -> Report {
         check_releases(programs, &mut report);
         check_there::check(home, arenas, programs, &mut report);
     }
+    if let Some(arenas) = &arenas {
+        crate::check_texts::check(home, arenas, programs.as_ref(), &mut report);
+    }
 
     // Who the Slayer is.
     let signers = home.config().join(ALLOWED_SIGNERS);

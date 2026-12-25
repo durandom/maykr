@@ -1,4 +1,5 @@
-//! `maykrd drift` and `maykrd apply`.
+//! `maykrd drift` and `maykrd apply`, and what `maykrd check` says about the
+//! instruction files.
 //!
 //! Every home here is a throwaway directory. The settings in it are made
 //! like those of a host on which other programs write too, with values that
@@ -16,6 +17,7 @@ use std::time::SystemTime;
 
 use maykr_daemon::Home;
 use maykrd::apply::{Done, apply};
+use maykrd::check::{Finding, Report, Status, check};
 use maykrd::drift::{Drifts, Kind, Row, drift};
 use maykrd::init::init;
 use serde_json::{Value as Json, json};
@@ -154,6 +156,16 @@ impl Site {
         found
     }
 
+    /// What `maykrd check` says about the instruction files.
+    fn checked(&self) -> Vec<Finding> {
+        let Report(all) = check(&self.home());
+        said(&Report(all.clone()));
+        let texts = all.into_iter();
+        texts
+            .filter(|finding| finding.name.starts_with("instructions "))
+            .collect()
+    }
+
     /// Runs the program over this home, and gives its exit code and what it
     /// wrote. It is handed nothing of the environment of the test.
     fn maykrd(&self, args: &[&str], env: &[(&str, &str)]) -> (Option<i32>, String) {
@@ -229,6 +241,13 @@ fn keys(done: &Done) -> Vec<(&str, &'static str)> {
 /// Whether a file is one of the copies a write leaves.
 fn is_copy(name: &str) -> bool {
     name.ends_with(".maykr-bak") || name.ends_with(".before-maykr")
+}
+
+/// Runs a command of the output, as the person would.
+fn sh(command: &str) {
+    let ran = Command::new("/bin/sh").args(["-c", command]).output();
+    let ran = ran.unwrap();
+    assert!(ran.status.success(), "{command}: {ran:?}");
 }
 
 #[test]
@@ -374,6 +393,14 @@ fn one_refused_text_stops_every_write() {
         }
         assert!(refused.contains("nothing was written"), "{refused}");
         assert_eq!(site.files(), before, "{file}");
+        // The check has it as one line.
+        let report = check(&site.home());
+        let name = file.strip_prefix("config/").unwrap();
+        let lines = report.about(name);
+        assert_eq!((lines.len(), lines[0].status), (1, Status::Wrong));
+        assert!(lines[0].message.contains(says), "{report}");
+        assert!(lines[0].fix.contains("maykrd apply"), "{report}");
+
         site.write(file, &good);
         assert!(site.apply().whole(), "{file}");
     }
@@ -508,6 +535,13 @@ fn a_link_that_leads_nowhere_stops_its_harness_and_no_other() {
     }
     assert!(said(&done).contains("not_looked_at[1]"), "{done}");
     assert_eq!(fs::read_link(&link).unwrap(), Path::new("nowhere"));
+    // The check says it too, once.
+    let found = site.checked();
+    let codex = &found[1];
+    assert_eq!(codex.status, Status::Wrong);
+    assert!(codex.message.contains("leads nowhere"), "{codex:?}");
+    assert!(!codex.fix.is_empty());
+
     fs::remove_file(&link).unwrap();
     let done = site.apply();
     assert_eq!(written(&site, &done), [CODEX]);
@@ -542,6 +576,50 @@ fn a_harness_that_cannot_be_written_stops_no_other_and_what_is_left_is_shown() {
     assert!(done.whole(), "{done}");
 }
 
+/// Two users of this host, each an Arena of its own. There is one text per
+/// harness for all of them.
+#[test]
+fn no_source_is_offered_two_texts_and_one_arena_can_be_written_alone() {
+    let site = Site::new();
+    let mut arenas = site.read("config/arenas.toml");
+    arenas.push_str(&arena("workshop", &site.path("other"), ""));
+    site.write("config/arenas.toml", &arenas);
+    site.write(CLAUDE, "one\n");
+    site.write("other/.claude/CLAUDE.md", "two\n");
+    site.write("other/.codex/AGENTS.md", "one\n");
+    site.write("other/.pi/agent/AGENTS.md", "three\n");
+
+    let found = site.checked();
+
+    let fixes: Vec<(&str, &str)> = found
+        .iter()
+        .map(|line| (line.name.as_str(), line.fix.as_str()))
+        .collect();
+    let first = "instructions claude@ganymede";
+    let [(name, common), (_, two), (_, one), (_, three)] = fixes[..] else {
+        panic!("{found:?}");
+    };
+    assert_eq!(name, first);
+    assert!(common.ends_with("/config/instructions.md"), "{common}");
+    let names_the_first = |fix: &str| fix.contains(first) && !fix.contains("cp ");
+    assert!(names_the_first(two) && two.contains("by hand"), "{two}");
+    assert!(names_the_first(one) && !one.contains("by hand"), "{one}");
+    assert!(three.ends_with("/config/harness/pi.md"), "{three}");
+
+    sh(common);
+    sh(three);
+    let before = site.files();
+    let done = apply(&site.home(), Some(&"workshop".parse().unwrap())).unwrap();
+    let theirs = ["other/.claude/CLAUDE.md", "other/.claude/settings.json"];
+    assert_eq!(written(&site, &done), theirs);
+    assert!(done.whole(), "{done}");
+    let after = site.files();
+    for name in FILES {
+        assert_eq!(after.get(name), before.get(name), "{name}");
+    }
+    assert!(!site.drift().as_declared());
+}
+
 /// The least a `tools.toml` has, with `ssh` in place of the real one.
 fn tools(ssh: &str, harness: &str) -> String {
     let names = ["store", "mux", "git", "maykr", "shim"];
@@ -571,6 +649,11 @@ fn a_harness_nobody_has_set_up_is_named_and_nothing_is_made_up_for_it() {
     }
     assert!(said(&done).contains("not_set_up[2]"), "{done}");
     assert!(!site.path("user/.codex").exists() && !site.path("user/.pi").exists());
+    let found = site.checked();
+    let codex = &found[1];
+    assert_eq!(codex.status, Status::Note);
+    assert!(codex.message.contains("~/.codex is not there"), "{codex:?}");
+
     // One the daemon is to run there is missing.
     site.write("config/tools.toml", &tools("/usr/bin/false", "codex"));
     let shown = site.drift();
@@ -677,6 +760,18 @@ fn another_host_is_looked_at_and_nothing_is_written_there() {
     }
     said(&shown);
     said(&done);
+    // The check compares there too, and does not send anybody to `apply`.
+    let found = site.checked();
+    let claude = (found.iter()).find(|line| line.name == "instructions claude@triton");
+    let claude = claude.expect("a line");
+    assert_eq!(claude.status, Status::Wrong);
+    assert!(
+        claude.message.ends_with("1 line more, 0 less"),
+        "{claude:?}"
+    );
+    assert!(claude.fix.contains("by hand"), "{claude:?}");
+    assert!(!claude.fix.contains("maykrd apply"), "{claude:?}");
+
     // One Arena alone, and nothing is left to do on it.
     let one = apply(&site.home(), Some(&"ganymede".parse().unwrap())).unwrap();
     assert!(one.whole() && one.written.is_empty(), "{one}");
@@ -737,6 +832,137 @@ fn a_profile_with_settings_nobody_compares_is_said_on_every_host() {
     };
     assert_eq!(arena.as_str(), "triton");
     assert!(why.contains("not been set up"), "{why}");
+}
+
+#[test]
+fn a_file_without_a_source_is_named_with_the_command_that_makes_it_one() {
+    // A home that the shell would take for three words.
+    let site = Site::of("it's a user");
+    let file = |name: &str| name.replace("user/", "it's a user/");
+    let (rules, other) = (
+        format!("{SECRET}\nBe brief.\n"),
+        "Say who wrote a commit.\n",
+    );
+    site.write(&file(CLAUDE), &rules);
+    site.write(&file(CODEX), other);
+    site.write(&file(PI), &rules);
+    fs::remove_dir_all(site.path("config/harness")).unwrap();
+    let before = site.files();
+
+    let found = site.checked();
+
+    let names: Vec<&str> = found.iter().map(|line| line.name.as_str()).collect();
+    let all = ["claude", "codex", "pi"].map(|harness| format!("instructions {harness}@ganymede"));
+    assert_eq!(names, all);
+    assert!(found.iter().all(|line| line.status == Status::Note));
+    assert!(
+        found[0]
+            .message
+            .contains("~/.claude/CLAUDE.md (2 lines) is left alone"),
+        "{found:?}"
+    );
+    assert!(found[1].message.contains("(1 line)"), "{found:?}");
+    assert_eq!(site.files(), before, "a source is the person's to write");
+
+    // Two texts never go to one source, and one text goes to one.
+    assert!(found[2].fix.contains(&all[0]), "{found:?}");
+    for line in &found[..2] {
+        sh(&line.fix);
+    }
+    assert_eq!(site.read("config/instructions.md"), rules);
+    assert_eq!(site.read("config/harness/codex.md"), other);
+    let found = site.checked();
+    let lines: Vec<(Status, &str)> = found
+        .iter()
+        .map(|line| (line.status, line.message.as_str()))
+        .collect();
+    let same = [
+        (Status::Ok, "~/.claude/CLAUDE.md is instructions.md"),
+        (Status::Ok, "~/.codex/AGENTS.md is harness/codex.md"),
+        (Status::Ok, "~/.pi/agent/AGENTS.md is instructions.md"),
+    ];
+    assert_eq!(lines, same);
+    // The files only change hands.
+    let shown = site.drift();
+    assert!(shown.drift.is_empty(), "{shown}");
+}
+
+#[test]
+fn a_file_that_names_a_product_of_ours_is_said_to_with_its_lines_before_it_is_a_source() {
+    let site = Site::new();
+    site.write(CLAUDE, &format!("fine\n{SECRET} vega\n\nmaykr and vega\n"));
+    // Nothing is in it, so it would make no source.
+    site.write(CODEX, " \n");
+
+    let found = site.checked();
+
+    assert!(found[0].message.ends_with("in line 2, 4"), "{found:?}");
+    assert!(!found[1].message.contains("in line"), "{found:?}");
+    assert_eq!(found[1].fix, "");
+    sh(&found[0].fix);
+    let report = check(&site.home());
+    let source = report.about("instructions.md");
+    assert_eq!((source.len(), source[0].status), (1, Status::Wrong));
+    assert!(source[0].message.contains("line 2 names vega"), "{report}");
+    assert_eq!(site.checked(), []);
+}
+
+#[test]
+fn the_check_says_which_instruction_file_differs_and_shows_no_text() {
+    let site = Site::new();
+    let source = "one\ntwo\nthree\n";
+    site.write("config/instructions.md", source);
+    site.write("config/harness/pi.md", "its own\n");
+    site.write(CLAUDE, source);
+    site.write(CODEX, &format!("one\n{SECRET}\ntwo\n{SECRET}\nthree\n"));
+    let before = site.files();
+
+    let found = site.checked();
+
+    assert_eq!(site.files(), before);
+    let [claude, codex, pi] = &found[..] else {
+        panic!("{found:?}");
+    };
+    assert_eq!((claude.status, &*claude.fix), (Status::Ok, ""));
+    assert_eq!(codex.status, Status::Wrong);
+    let two_more = "~/.codex/AGENTS.md is not instructions.md: 2 lines more, 0 less";
+    assert_eq!(codex.message, two_more);
+    assert!(codex.fix.starts_with("maykrd apply; or"), "{codex:?}");
+    assert_eq!(pi.status, Status::Missing);
+    let nothing = "~/.pi/agent/AGENTS.md is not there, and harness/pi.md is declared for it";
+    assert_eq!((&*pi.message, &*pi.fix), (nothing, "maykrd apply"));
+
+    // How many lines, each way, and never which.
+    for (text, says) in [
+        ("one\ntwo\n", "0 lines more, 1 less"),
+        ("one\ntwo\ntwo\nfour\n", "2 lines more, 1 less"),
+        ("three\ntwo\none\n", "the same lines in another order"),
+        // The end of the last line is a difference too.
+        ("one\ntwo\nthree", "1 line more, 1 less"),
+        ("", "0 lines more, 3 less"),
+    ] {
+        site.write(CODEX, text);
+        let found = site.checked();
+        assert!(found[1].message.ends_with(says), "{text:?}: {found:?}");
+    }
+
+    // Whoever wants to keep the file for this harness alone can.
+    site.write(CODEX, "only for codex\n");
+    let fix = &site.checked()[1].fix;
+    let (over_the_source, alone) = fix.split_once(", or for codex alone: ").unwrap();
+    assert!(
+        over_the_source.ends_with("/config/instructions.md"),
+        "{fix}"
+    );
+    sh(alone);
+    let found = site.checked();
+    assert_eq!(found[1].message, "~/.codex/AGENTS.md is harness/codex.md");
+    assert_eq!(found[0].status, Status::Ok);
+    // Its own source is the only one there is then.
+    site.write(CODEX, "changed\n");
+    let fix = &site.checked()[1].fix;
+    assert!(fix.ends_with("/config/harness/codex.md"), "{fix}");
+    assert!(!fix.contains("alone"), "{fix}");
 }
 
 #[test]

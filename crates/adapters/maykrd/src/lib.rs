@@ -28,6 +28,7 @@ pub mod arena_tools;
 pub mod check;
 mod check_alarms;
 mod check_bell;
+mod check_texts;
 mod check_there;
 pub mod compose;
 pub mod drift;
