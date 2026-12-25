@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use maykr_api::{MayOpen, SeatOpenedView, ShownView, Verb};
+use maykr_api::{MayOpen, SeatOpenedView, ShownView, Verb, WhichSession};
 use maykr_core::harness::Choice;
 use maykr_core::{Mux, ProjectKey, SeatAddress};
 use maykr_hud::{Ask, Daemon, Source, Told};
@@ -486,7 +486,7 @@ fn a_session_of_the_daemons_own_is_said_to_end_with_its_report() {
 /// The mux asks the app of that terminal, where it knows one, to show the
 /// session. Outside of a terminal nothing is said of one.
 #[test]
-fn an_opening_carries_the_terminal_the_hud_runs_in() {
+fn an_opening_and_a_switch_carry_the_terminal_the_hud_runs_in() {
     for terminal in [None, Some("terminal:1".to_owned())] {
         let m = mission();
         let factory = m.desk.factory.clone();
@@ -497,8 +497,10 @@ fn an_opening_carries_the_terminal_the_hud_runs_in() {
         source.answer(open("uac", "alpha", false));
 
         let id = running(&factory, &uac()).expect("a session");
+        source.answer(Ask::Switch(WhichSession::Summon(parsed(&id))));
+        let once = (parsed("ganymede"), parsed(&id), terminal);
         let switched = factory.projects.mux().switched();
-        assert_eq!(switched, [(parsed("ganymede"), parsed(&id), terminal)]);
+        assert_eq!(switched, [once.clone(), once]);
     }
 }
 

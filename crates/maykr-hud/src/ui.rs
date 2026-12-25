@@ -20,6 +20,7 @@ use crate::over::{Editor, Kind, Stage, Steer, Step};
 use crate::{tree, words, work};
 
 mod opening;
+mod sessions;
 
 const INK: Color = Color::Rgb(205, 214, 244);
 const MUTED: Color = Color::Rgb(127, 132, 156);
@@ -169,6 +170,9 @@ fn draw_view(frame: &mut Frame, hud: &Hud, seen: &mut Seen) {
     if hud.view == View::Inbox && hud.pages.is_empty() {
         return draw_inbox(frame, body, hud, seen);
     }
+    if hud.view == View::Sessions {
+        return sessions::draw(frame, body, hud, seen);
+    }
     let Some(known) = hud.known() else {
         let none = " No Project is open: `p` shows them.";
         return frame.render_widget(Line::styled(none, fg(MUTED)), body);
@@ -273,6 +277,7 @@ fn draw_head(frame: &mut Frame, area: Rect, hud: &Hud, seen: &mut Seen) {
         ('w', View::Work, "Work".to_owned()),
         ('i', View::Inbox, inbox),
         ('v', View::Briefing, "Briefing".to_owned()),
+        ('S', View::Sessions, "Sessions".to_owned()),
     ];
     let mut spans = Vec::new();
     let mut x = area.x;
@@ -291,15 +296,24 @@ fn draw_head(frame: &mut Frame, area: Rect, hud: &Hud, seen: &mut Seen) {
         x = x.saturating_add(width);
         spans.push(span);
     }
-    let project = hud.open.as_ref().map_or("no Project", |open| open.as_str());
+    // The sessions are those of all Projects, and say their age themselves.
+    let all = hud.view == View::Sessions;
+    let project = match &hud.open {
+        _ if all => "all Projects",
+        Some(open) => open.as_str(),
+        None => "no Project",
+    };
     let mut state = vec![Span::styled(format!(" {project} "), bold(INK))];
     if let Link::Up { heard } = &hud.link {
         let quiet = hud.now.unix_millis().saturating_sub(heard.unix_millis());
-        if quiet >= OLD {
+        // A look at the sessions may take that long, and the view says that
+        // it is under way.
+        let looks = all && hud.asks_for_sessions();
+        if quiet >= OLD && !looks {
             let age = words::span(*heard, hud.now);
             let old = format!("not heard from the daemon for {age}: this may be out of date");
             state.push(Span::styled(old, bold(RED)));
-        } else {
+        } else if !all {
             state.push(Span::styled("as the daemon has it now", fg(MUTED)));
         }
     }
@@ -372,6 +386,11 @@ fn draw_view_keys(frame: &mut Frame, area: Rect, hud: &Hud, seen: &mut Seen) {
                 ("r read anew", KeyCode::Char('r')),
             ],
             View::Briefing => &[OPEN, ("r read anew", KeyCode::Char('r'))],
+            View::Sessions => &[
+                ("enter go there", KeyCode::Enter),
+                OPEN,
+                ("r read anew", KeyCode::Char('r')),
+            ],
             View::Beads => &[
                 ("enter open", KeyCode::Enter),
                 ("g go", KeyCode::Char('g')),

@@ -9,10 +9,10 @@ Slayer's.
 
 | Key | What it does |
 | --- | --- |
-| `p` `b` `w` `i` `v` | Projects, Beads, Work, Inbox, Briefing |
+| `p` `b` `w` `i` `v` `S` | Projects, Beads, Work, Inbox, Briefing, Sessions |
 | arrows, `j` `k`, Home, End, wheel | select, or move a text |
 | Page Up, Page Down | move the text beside a list |
-| Enter, Esc | open the bead, go back one step |
+| Enter, Esc | open the bead, go back one step; among the sessions: go there |
 | Tab, Shift-Tab, Enter | on a bead: choose a bead it hangs together with, open it |
 | `l` | on a bead: its log |
 | `g` `h` | go, hold: shows what it would do, `y` does it |
@@ -32,8 +32,8 @@ was done.
 ## Opening a session
 
 `o` has the daemon open a session for you to sit at, in the mux of its role's
-Arena. Among the Projects it is about the line the choice stands on, elsewhere
-about the open Project.
+Arena. Among the Projects and the sessions it is about the Project of the line
+the choice stands on, elsewhere about the open one.
 
 The box asks for three things: the role, the harness and yolo. The roles are
 those whose role file has a table `[open]`. What the role file says is chosen
@@ -48,6 +48,18 @@ where the session is, and how it ends (`maykr seat leave <seat>`).
 
 A session that is open already is not opened twice: you go to it, and what you
 chose does not count. So when an answer is lost, `o` and `y` again do no harm.
+
+## All sessions
+
+`S` shows every session the daemon knows, of all Projects: who it is, on which
+Arena, what it does, and for how long. What waits for somebody comes first, the
+longest before the others. What has ended comes last. Enter has an app of yours
+asked to show the session of the line, and the foot says what came of it. An
+Arena that does not answer is a line of its own, and is named above the list.
+
+A look at the sessions costs every Arena its time. So the list does not follow
+by itself: it is asked for when you open the view, after an opening, after an
+Enter, and with `r`. How old it is stands above it.
 
 ## Trying it
 

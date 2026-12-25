@@ -7,14 +7,21 @@
 //! the Project read anew. When the daemon does not answer, everything that
 //! was read is forgotten: what is on the screen is known, or it is not
 //! there.
+//!
+//! The sessions are another matter. A look at them costs every Arena its
+//! time, so they are asked for when somebody looks at them, and never by the
+//! clock. How old they are stands above them.
 
-use maykr_api::{BeadRow, InboxView, OpeningView, SeatOpenedView, ShownView};
+use maykr_api::{
+    BeadRow, InboxView, OpeningView, SeatOpenedView, SessionRow, ShownView, SwitchedView,
+    WhichSession,
+};
 use maykr_core::protocol::INBOX;
 use maykr_core::steering::{Action, is_reserved_label};
-use maykr_core::{BeadId, Change, ChangeSeq, InboxKind, ProjectKey, RoleName, Timestamp};
+use maykr_core::{BeadId, Change, ChangeSeq, InboxKind, ProjectKey, RoleName, SummonId, Timestamp};
 use ratatui::crossterm::event::KeyCode;
 
-use crate::ask::{Ask, Detail, Snapshot, Told, Trouble, Write};
+use crate::ask::{Ask, Detail, Sessions, Snapshot, Told, Trouble, Write};
 use crate::over::{Editor, Field, Kind, Opening, Opens, Pick, Stage, Steer, Step};
 use crate::tree::{self, Shown};
 use crate::ui::{Hit, Seen};
@@ -42,6 +49,8 @@ pub enum View {
     Work,
     Inbox,
     Briefing,
+    /// Of all Projects.
+    Sessions,
 }
 
 /// What is known of the way to the daemon.
@@ -139,6 +148,17 @@ pub struct Hud {
     pub(crate) related_at: usize,
     pub(crate) log: bool,
     item: Option<ItemKey>,
+    /// The sessions as they were told last, or why they were not, and when
+    /// they were asked for.
+    pub(crate) sessions: Option<(Timestamp, Result<Box<Sessions>, Trouble>)>,
+    /// They are to be asked for: somebody looks, or has done something.
+    sessions_behind: bool,
+    /// Since when the question for them is on its way.
+    sessions_asked: Option<Timestamp>,
+    /// Which one is selected: by what it is, as in the Inbox.
+    session: Option<SummonId>,
+    /// The one an app is being asked to show.
+    going: Option<SummonId>,
     /// The filter is being typed.
     pub(crate) typing: bool,
     /// How far down the text of the view is.
@@ -179,6 +199,11 @@ impl Hud {
             related_at: 0,
             log: false,
             item: None,
+            sessions: None,
+            sessions_behind: false,
+            sessions_asked: None,
+            session: None,
+            going: None,
             typing: false,
             scroll: 0,
             over_scroll: 0,
@@ -215,6 +240,12 @@ impl Hud {
         }
         match self.view {
             View::Inbox => self.item = self.item().map(key_of),
+            // While no list is there it is known where he was.
+            View::Sessions => {
+                if let Some(row) = self.selected() {
+                    self.session = Some(row.summon.clone());
+                }
+            }
             View::Beads | View::Work => {
                 if let Some((_, bead)) = self.bead()
                     && let Some(place) = self.place()
@@ -251,6 +282,11 @@ impl Hud {
         }
         let ask = self.due()?;
         self.reading = true;
+        if ask == Ask::Sessions {
+            // What happens from now on may not be in the answer.
+            self.sessions_behind = false;
+            self.sessions_asked = Some(self.now);
+        }
         Some(ask)
     }
 
@@ -270,6 +306,9 @@ impl Hud {
         }
         if self.projects_behind {
             return Some(Ask::Projects);
+        }
+        if self.sessions_behind && self.view == View::Sessions {
+            return Some(Ask::Sessions);
         }
         // One that is not available is not asked again at once.
         let wanted = |known: &Known| {
@@ -312,7 +351,11 @@ impl Hud {
         // What went the way of the writes ends no read.
         self.reading &= matches!(
             told,
-            Told::Preview { .. } | Told::Written(_) | Told::Openings(..) | Told::Opened { .. }
+            Told::Preview { .. }
+                | Told::Written(_)
+                | Told::Openings(..)
+                | Told::Opened { .. }
+                | Told::Switched(..)
         );
         let trouble = match &told {
             Told::Projects(Err(why))
@@ -327,7 +370,9 @@ impl Hud {
             | Told::Openings(_, Err(why))
             | Told::Opened {
                 opened: Err(why), ..
-            } => Some(why.clone()),
+            }
+            | Told::Sessions(Err(why))
+            | Told::Switched(_, Err(why)) => Some(why.clone()),
             _ => None,
         };
         match trouble.filter(Trouble::nothing_is_known) {
@@ -403,7 +448,18 @@ impl Hud {
                 project,
                 role,
                 opened,
-            } => self.opened(&project, &role, opened),
+            } => {
+                self.sessions_behind = true;
+                self.opened(&project, &role, opened);
+            }
+            Told::Sessions(sessions) => {
+                let asked = self.sessions_asked.take().unwrap_or(self.now);
+                self.sessions = (!self.is_down()).then_some((asked, sessions));
+            }
+            Told::Switched(session, switched) => {
+                self.sessions_behind = true;
+                self.switched(&session, switched);
+            }
         }
     }
 
@@ -431,6 +487,8 @@ impl Hud {
         }
         self.projects_behind = true;
         self.projects.iter_mut().for_each(Known::forget);
+        self.sessions = None;
+        self.sessions_behind = true;
         if let Some(steer) = &mut self.steer
             && matches!(steer.stage, Stage::Asking { .. } | Stage::Shown { .. })
         {
@@ -552,7 +610,7 @@ impl Hud {
                 lines.into_iter().map(|line| line.at).collect()
             }
             View::Work => work::lines(beads).into_iter().map(|(_, at)| at).collect(),
-            View::Projects | View::Inbox | View::Briefing => Vec::new(),
+            View::Projects | View::Inbox | View::Briefing | View::Sessions => Vec::new(),
         };
         places.into_iter().map(|at| &beads[at].id).collect()
     }
@@ -597,6 +655,30 @@ impl Hud {
             None if self.view == View::Inbox => self.inbox().get(self.item_at()).copied(),
             None => None,
         }
+    }
+
+    /// The sessions that are listed, in the order of the daemon.
+    fn all_sessions(&self) -> &[SessionRow] {
+        match &self.sessions {
+            Some((_, Ok(sessions))) => &sessions.sessions,
+            _ => &[],
+        }
+    }
+
+    /// The place of the selected session in the list.
+    fn session_at(&self) -> usize {
+        let selected = |row: &SessionRow| Some(&row.summon) == self.session.as_ref();
+        self.all_sessions().iter().position(selected).unwrap_or(0)
+    }
+
+    /// The session the keys act upon.
+    fn selected(&self) -> Option<&SessionRow> {
+        self.all_sessions().get(self.session_at())
+    }
+
+    /// Whether what is said of the sessions is about to be said anew.
+    pub(crate) const fn asks_for_sessions(&self) -> bool {
+        self.sessions_behind || self.sessions_asked.is_some()
     }
 
     /// The beads a page leads to, and how each hangs together with it.
@@ -686,6 +768,7 @@ impl Hud {
             KeyCode::Char('w') => View::Work,
             KeyCode::Char('i') => View::Inbox,
             KeyCode::Char('v') => View::Briefing,
+            KeyCode::Char('S') => View::Sessions,
             _ if self.is_down() => return,
             _ => return self.view_key(key),
         };
@@ -696,6 +779,7 @@ impl Hud {
             self.project_at = self.projects.iter().position(open).unwrap_or(0);
             self.projects_behind = true;
         }
+        self.sessions_behind |= view == View::Sessions;
     }
 
     /// Everything is asked for again, whenever it was read.
@@ -704,6 +788,7 @@ impl Hud {
             *tried = Timestamp::from_unix_millis(0);
         }
         self.projects_behind = true;
+        self.sessions_behind = true;
         for known in &mut self.projects {
             known.behind = true;
             known.trouble = None;
@@ -816,6 +901,11 @@ impl Hud {
                 self.item = self.inbox().get(at).map(|item| key_of(item));
                 self.scroll = 0;
             }
+            View::Sessions => {
+                let sessions = self.all_sessions();
+                let at = stepped(self.session_at(), by, sessions.len());
+                self.session = sessions.get(at).map(|row| row.summon.clone());
+            }
             View::Beads | View::Work => {
                 let now = self.bead().map(|(_, bead)| bead);
                 let listed = self.listed();
@@ -873,6 +963,11 @@ impl Hud {
                 if let Some((_, bead)) = self.bead() {
                     self.select(Some(bead.clone()));
                     self.page(bead);
+                }
+            }
+            View::Sessions => {
+                if let Some(session) = self.selected().map(|row| row.summon.clone()) {
+                    self.go_to(session);
                 }
             }
             View::Briefing => {}
@@ -935,20 +1030,60 @@ impl Hud {
         }
     }
 
+    // The way to a session.
+
+    /// Has an app of the Slayer's asked to show a session. While that is on
+    /// its way the same one is not asked for again.
+    fn go_to(&mut self, session: SummonId) {
+        let who = words::who(session.seat());
+        self.message = Some(format!("{who} · asking an app to show it…"));
+        if self.going.as_ref() != Some(&session) {
+            let ask = Ask::Switch(WhichSession::Summon(session.clone()));
+            self.to_write = Some(ask);
+            self.going = Some(session);
+        }
+    }
+
+    /// What came of it, unless the Slayer wants to go to another one by now.
+    fn switched(&mut self, to: &WhichSession, told: Result<Box<SwitchedView>, Trouble>) {
+        let wanted = |to: &WhichSession| match (to, &self.going) {
+            (WhichSession::Summon(to), Some(going)) => to == going,
+            _ => false,
+        };
+        if !wanted(to) {
+            return;
+        }
+        self.going = None;
+        let says = match told {
+            Ok(switched) => words::shown(&switched.shown),
+            Err(why) if why.may_be_done() => {
+                "whether an app was asked to show it is not known".to_owned()
+            }
+            Err(why) => format!("not shown: {why}"),
+        };
+        self.message = Some(format!("{} · {says}", words::who(to.seat())));
+    }
+
     // Opening a session.
 
-    /// Asks what can be opened. Among the Projects it is about the line the
-    /// choice stands on, elsewhere about the open Project. Nothing is
-    /// opened before the yes.
+    /// Asks what can be opened. Among the Projects and the sessions it is
+    /// about the Project of the line the choice stands on, elsewhere about
+    /// the open one. Nothing is opened before the yes.
     fn open_session(&mut self) {
-        let (project, none) = if self.view == View::Projects {
-            let chosen = self.projects.get(self.project_at);
-            let project = chosen.map(|known| known.key.clone());
-            (project, "There is no Project to open a session in.")
-        } else {
-            let none = "No Project is open: choose one with `p`, then open a session of it.";
-            (self.open.clone(), none)
+        let of_the_line = match self.view {
+            View::Projects => {
+                let chosen = self.projects.get(self.project_at);
+                chosen.map(|known| known.key.clone())
+            }
+            View::Sessions => self.selected().map(|row| row.seat.project.clone()),
+            _ => None,
         };
+        let none = if self.view == View::Projects {
+            "There is no Project to open a session in."
+        } else {
+            "No Project is open: choose one with `p`, then open a session of it."
+        };
+        let project = of_the_line.or_else(|| self.open.clone());
         match project {
             Some(project) => self.ask_what_can_be_opened(project),
             None => self.message = Some(none.to_owned()),
@@ -1232,6 +1367,7 @@ impl Hud {
         match self.view {
             View::Projects => self.project_at,
             View::Inbox => self.item_at(),
+            View::Sessions => self.session_at(),
             View::Beads | View::Work => {
                 let bead = self.known().and_then(|known| known.place.bead.as_ref());
                 let listed = self.listed();

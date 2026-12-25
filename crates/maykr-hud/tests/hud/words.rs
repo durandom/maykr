@@ -1,10 +1,10 @@
 //! The parts that are plain functions: the tree, the groups of the work,
 //! and the words for a change and for an age.
 
-use maykr_api::{BeadRow, SteeringView};
-use maykr_core::{BeadId, BeadKind, BeadState, ChangeKind};
+use maykr_api::{BeadRow, SessionRow, SteeringView, ToldView};
+use maykr_core::{BeadId, BeadKind, BeadState, ChangeKind, SummonId};
 use maykr_hud::tree::{self, Shown};
-use maykr_hud::words::{ago, change};
+use maykr_hud::words::{ago, change, held, session};
 use maykr_hud::work::{Group, group};
 
 use super::parsed;
@@ -136,4 +136,111 @@ fn a_change_is_said_in_words() {
     let on = parsed("v-2");
     assert_eq!(change(&ChangeKind::DependencyAdded { on }), "waits for v-2");
     assert_eq!(change(&ChangeKind::LeaseExpired), "lease expired");
+}
+
+/// What a mux says of a session that runs: what its program says, and the
+/// dialog on its screen, each with its age in seconds.
+fn runs(status: (&str, Option<u64>), dialog: (&str, Option<u64>)) -> SessionRow {
+    let told = |(what, age): (&str, Option<u64>)| ToldView {
+        what: what.to_owned(),
+        source: "tool".to_owned(),
+        age_ms: age.map(|age| age * 1000),
+    };
+    let summon: SummonId = parsed("41:r3-post:uac@maykr");
+    SessionRow {
+        seat: summon.seat().clone(),
+        bead: parsed("v-1"),
+        arena: parsed("ganymede"),
+        state: "running".to_owned(),
+        exit_code: None,
+        waits: false,
+        status: told(status),
+        dialog: told(dialog),
+        input: told(("unknown", None)),
+        attached: told(("unknown", None)),
+        problem: None,
+        summon,
+    }
+}
+
+#[test]
+fn what_a_session_does_is_said_in_words() {
+    for (status, says) in [
+        ("working", "works"),
+        ("idle", "is idle"),
+        ("done", "is done"),
+        ("error", "has failed"),
+        ("blocked", "is blocked"),
+        ("blocked_on_permission", "wants a permission"),
+        ("blocked_on_question", "asks a question"),
+        ("blocked_on_login", "wants a login"),
+        // Not known is never "idle".
+        ("unknown", "runs, says nothing"),
+        // A daemon of a later version has a word this browser does not know.
+        ("dreaming", "dreaming"),
+    ] {
+        for dialog in ["none", "unknown"] {
+            let row = runs((status, None), (dialog, None));
+            assert_eq!(session(&row), says, "{status}, {dialog}");
+        }
+    }
+}
+
+/// A dialog that covers the screen says more than what the program says.
+#[test]
+fn a_dialog_goes_before_what_the_program_says() {
+    for (dialog, says) in [
+        ("trust", "asks whether to trust its directory"),
+        ("hook_review", "wants its hooks reviewed"),
+        ("update", "offers an update"),
+        ("permission", "wants a permission"),
+        ("question", "asks a question"),
+        ("surprise", "surprise"),
+    ] {
+        for status in ["unknown", "working", "blocked"] {
+            let row = runs((status, None), (dialog, None));
+            assert_eq!(session(&row), says, "{status}, {dialog}");
+        }
+    }
+    // One nobody knows says nothing: what the program says is better.
+    let row = runs(("blocked_on_question", None), ("unrecognized", None));
+    assert_eq!(session(&row), "asks a question");
+    let row = runs(("unknown", None), ("unrecognized", None));
+    assert_eq!(session(&row), "shows a dialog nobody knows");
+}
+
+#[test]
+fn a_session_that_does_not_run_says_how_it_is() {
+    let with = |state: &str, code| {
+        let mut row = runs(("unknown", None), ("unknown", None));
+        state.clone_into(&mut row.state);
+        row.exit_code = code;
+        session(&row)
+    };
+    assert_eq!(with("exited", Some(1)), "exited with code 1");
+    assert_eq!(with("exited", None), "exited");
+    assert_eq!(with("absent", None), "gone since it was listed");
+    assert_eq!(with("unknown", None), "nobody can tell");
+    assert_eq!(with("paused", None), "paused");
+}
+
+/// For how long it has been so: as the daemon measures it when it says who
+/// waits the longest.
+#[test]
+fn a_session_waits_as_long_as_its_dialog_or_its_program_says() {
+    let of = |status, dialog| held(&runs(status, dialog));
+    assert_eq!(
+        of(("working", Some(12)), ("none", Some(900))).unwrap(),
+        "12 s"
+    );
+    assert_eq!(
+        of(("blocked", Some(12)), ("trust", Some(90))).unwrap(),
+        "1 min"
+    );
+    assert_eq!(
+        of(("blocked", Some(7200)), ("trust", Some(90))).unwrap(),
+        "2 h"
+    );
+    assert_eq!(of(("unknown", None), ("trust", Some(90))).unwrap(), "1 min");
+    assert_eq!(of(("unknown", None), ("unknown", None)), None);
 }

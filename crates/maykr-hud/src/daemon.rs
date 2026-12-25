@@ -1,12 +1,12 @@
 //! The data layer: asks the daemon through its API, and nobody else.
 
 use maykr_api::{
-    Envelope, ErrorCode, OpeningView, Reply, Request, Response, SeatOpenedView, Transport,
-    TransportError, Verb,
+    Envelope, ErrorCode, OpeningView, Reply, Request, Response, SeatOpenedView, SwitchedView,
+    Transport, TransportError, Verb, WhichSession,
 };
 use maykr_core::{ChangeSeq, ProjectKey, RoleName};
 
-use crate::ask::{Ask, Detail, Snapshot, Source, Told, Trouble, Write};
+use crate::ask::{Ask, Detail, Sessions, Snapshot, Source, Told, Trouble, Write};
 
 /// The daemon behind a transport.
 ///
@@ -128,6 +128,32 @@ where
         };
         match self.call(Some(project), verb)? {
             Reply::SeatOpened(opened) => Ok(opened),
+            other => Err(odd(&other)),
+        }
+    }
+
+    fn sessions(&mut self) -> Result<Box<Sessions>, Trouble> {
+        match self.call(None, Verb::Sessions {})? {
+            Reply::Sessions {
+                arenas,
+                sessions,
+                problems,
+            } => Ok(Box::new(Sessions {
+                arenas,
+                sessions,
+                problems,
+            })),
+            other => Err(odd(&other)),
+        }
+    }
+
+    fn switch(&mut self, session: WhichSession) -> Result<Box<SwitchedView>, Trouble> {
+        let verb = Verb::SessionSwitch {
+            session,
+            asked_from: self.terminal.clone(),
+        };
+        match self.call(None, verb)? {
+            Reply::SessionSwitched(switched) => Ok(switched),
             other => Err(odd(&other)),
         }
     }
@@ -287,6 +313,11 @@ where
                     role,
                     opened,
                 }
+            }
+            Ask::Sessions => Told::Sessions(self.sessions()),
+            Ask::Switch(session) => {
+                let switched = self.switch(session.clone());
+                Told::Switched(session, switched)
             }
         }
     }

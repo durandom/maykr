@@ -4,6 +4,7 @@
 
 mod boxes;
 mod opens;
+mod sessions;
 mod stale;
 mod steers;
 mod views;

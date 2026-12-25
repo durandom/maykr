@@ -1,7 +1,7 @@
 //! Words for people: an age, a change, and a text without what a terminal
 //! would obey.
 
-use maykr_api::{SeatOpenedView, ShownView};
+use maykr_api::{SeatOpenedView, SessionRow, ShownView};
 use maykr_core::{ChangeKind, LandingResult, SeatAddress, Timestamp, Verdict};
 
 /// How long ago something was, in its largest unit.
@@ -12,7 +12,12 @@ pub fn ago(then: Timestamp, now: Timestamp) -> String {
 /// The time between two moments, in its largest unit. None when the first
 /// is later: two clocks do not agree.
 pub fn span(then: Timestamp, now: Timestamp) -> String {
-    let seconds = now.unix_millis().saturating_sub(then.unix_millis()) / 1000;
+    length(now.unix_millis().saturating_sub(then.unix_millis()))
+}
+
+/// So many milliseconds, in their largest unit.
+fn length(millis: u64) -> String {
+    let seconds = millis / 1000;
     match seconds {
         0..60 => format!("{seconds} s"),
         60..3600 => format!("{} min", seconds / 60),
@@ -36,6 +41,15 @@ pub fn line(text: &str) -> String {
     lines(text).join(" ")
 }
 
+/// Several names in a sentence: `one, two and three`.
+pub fn names(names: &[String]) -> String {
+    match names {
+        [] => String::new(),
+        [one] => one.clone(),
+        [others @ .., last] => format!("{} and {last}", others.join(", ")),
+    }
+}
+
 pub const fn on_or_off(on: bool) -> &'static str {
     if on { "on" } else { "off" }
 }
@@ -51,10 +65,10 @@ pub fn shown(shown: &ShownView) -> String {
     match shown {
         ShownView::Yes { apps } => {
             let apps: Vec<String> = apps.iter().map(|app| line(app)).collect();
-            let named = match &apps[..] {
-                [] => "an app".to_owned(),
-                [one] => one.clone(),
-                [others @ .., last] => format!("{} and {last}", others.join(", ")),
+            let named = if apps.is_empty() {
+                "an app".to_owned()
+            } else {
+                names(&apps)
             };
             format!("asked {named} to show it")
         }
@@ -76,6 +90,55 @@ pub fn opened(opened: &SeatOpenedView) -> String {
         says.push_str(", and ends with its report");
     }
     format!("{says} · {}", shown(&opened.shown))
+}
+
+/// What a session does, in a few words. A dialog on its screen goes before
+/// what its program says: that is what somebody has to look at. A word this
+/// browser does not know is said as it came.
+pub fn session(row: &SessionRow) -> String {
+    let says = match (row.state.as_str(), row.exit_code) {
+        ("running", _) => match row.dialog.what.as_str() {
+            "none" | "unknown" => program(&row.status.what),
+            "unrecognized" if row.status.what == "unknown" => "shows a dialog nobody knows",
+            "unrecognized" => program(&row.status.what),
+            "trust" => "asks whether to trust its directory",
+            "hook_review" => "wants its hooks reviewed",
+            "update" => "offers an update",
+            "permission" => "wants a permission",
+            "question" => "asks a question",
+            other => other,
+        },
+        ("exited", Some(code)) => return format!("exited with code {code}"),
+        ("absent", _) => "gone since it was listed",
+        ("unknown", _) => "nobody can tell",
+        (other, _) => other,
+    };
+    line(says)
+}
+
+/// What the program of a session says of itself. That it says nothing is
+/// not that it has nothing to do.
+fn program(status: &str) -> &str {
+    match status {
+        "working" => "works",
+        "idle" => "is idle",
+        "done" => "is done",
+        "error" => "has failed",
+        "blocked" => "is blocked",
+        "blocked_on_permission" => "wants a permission",
+        "blocked_on_question" => "asks a question",
+        "blocked_on_login" => "wants a login",
+        "unknown" => "runs, says nothing",
+        other => other,
+    }
+}
+
+/// For how long it has been so, when anybody says: as long as what its
+/// program says, or as the dialog that is open.
+pub fn held(row: &SessionRow) -> Option<String> {
+    let open = !matches!(row.dialog.what.as_str(), "none" | "unknown");
+    let dialog = row.dialog.age_ms.filter(|_| open);
+    row.status.age_ms.max(dialog).map(length)
 }
 
 /// How much of a value is said of a change, in characters. The bead has
