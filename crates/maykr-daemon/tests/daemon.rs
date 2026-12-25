@@ -1316,8 +1316,10 @@ fn why_an_arena_lists_no_sessions_reaches_the_inbox_once_when_it_stays_so() {
             stage.pass(RHYTHM);
             assert_eq!(stage.turns().len(), 2);
             let mut daemon = stage.daemon.borrow_mut();
-            while let Some(line) = daemon.look(stage.now()) {
+            if let Some(line) = daemon.look(stage.now()) {
                 assert!(line.contains("the Slayer was told"), "{line}");
+                // With that all is said.
+                assert_eq!(daemon.look(stage.now()), None);
             }
         }
     };

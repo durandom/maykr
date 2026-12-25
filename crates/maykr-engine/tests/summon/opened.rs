@@ -903,6 +903,21 @@ fn an_opened_session_closed_in_an_app_holds_its_seat_until_it_can_run_no_longer(
     assert_eq!(w.mux.running().len(), 1);
 }
 
+/// It takes no place under the cap while it is there, and none when it is
+/// gone and may run on.
+#[test]
+fn an_opened_session_closed_in_an_app_takes_no_place_under_the_cap() {
+    let mut w = world();
+    w.config.cap = 1;
+    let (carrier, _) = opened(&w);
+    w.mux.close_in_app(&ganymede(), &carrier);
+
+    let id = w.assign(&w.one);
+
+    let pumped = w.engine().pump(t(2)).expect("pump");
+    assert_eq!(pumped.summons, [(id, Step::Started)]);
+}
+
 #[test]
 fn an_opened_session_that_ended_with_nothing_received_frees_the_seat_without_a_crash() {
     let w = world();

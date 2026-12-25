@@ -177,6 +177,18 @@ fn a_clock_that_was_set_back_makes_no_seat_wait_longer() {
     assert_eq!(ticked.summons, [(id, Step::Started)]);
 }
 
+/// Measured with the server in use: it keeps a terminal that was closed for
+/// a minute, and the program ended 61 seconds after the close.
+#[test]
+fn a_seat_stays_empty_for_longer_than_a_closed_terminal_was_seen_to_run_on() {
+    let w = world();
+    let id = started(&w);
+    w.mux.close_in_app(&triton(), &id);
+    tick(&w, 2);
+
+    unknown(&tick(&w, 2 + 61), &id);
+}
+
 #[test]
 fn a_seat_waits_until_the_second_stop_has_gone_through() {
     let w = world();
@@ -323,6 +335,24 @@ fn a_session_the_daemon_stopped_is_over_at_once_also_after_a_kill() {
     // That it stops it, the stop, that the seat is free, the count of the
     // start, the start, and that the new one runs.
     assert_eq!(points, 6);
+}
+
+/// Stopped without a note it would look like one a person closed, to a daemon
+/// that begins anew.
+#[test]
+fn a_stop_that_cannot_be_written_down_is_not_made() {
+    let w = world();
+    let (id, carrier) = reported_and_woken(&w);
+    w.engine().pump(t(3)).unwrap();
+    w.ledger.fail_on_save(1);
+
+    let ticked = tick(&w, 3 + GRACE);
+
+    assert!(ticked.not_saved.is_some(), "{ticked:?}");
+    assert_eq!(w.mux.told_to_stop(), []);
+    beat(&w, 4 + GRACE, 2);
+    assert_eq!(w.mux.told_to_stop(), [(triton(), carrier)]);
+    assert_eq!(w.mux.running(), [(triton(), id)]);
 }
 
 /// What is over is forgotten: the ledger does not grow with every session.

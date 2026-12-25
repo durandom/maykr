@@ -234,6 +234,9 @@ fn a_session_that_took_a_seat_may_work_between_its_summons() {
 fn a_closed_terminal_frees_the_seat_and_the_next_mail_starts_a_session() {
     let w = world();
     let (carrier, tracker) = taken(&w);
+    // Seen there and gone then: the daemon did not start what ran in it, so
+    // nobody waits for its end.
+    w.engine().tick(t(1)).expect("tick");
     close(&w, &carrier);
 
     let ticked = w.engine().tick(t(1)).expect("tick");
