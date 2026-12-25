@@ -12,6 +12,7 @@ mod support;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::Duration;
 
 use maykr_core::guard::{NoAnswer, Question, Stance, Verdict};
 use maykr_core::{Guard, GuardRules};
@@ -315,7 +316,8 @@ fn rules_the_tool_cannot_read_are_no_answer_and_say_what_is_wrong() {
 fn a_long_command_is_judged_to_its_end() {
     needs_the_tool!();
     let place = Place::new("guard-long");
-    let guard = place.shipped();
+    // A build for tests reads slowly, and this is no test of the time.
+    let guard = place.shipped().within(Duration::from_secs(60));
     let long = "echo one more line\n".repeat(20_000);
     assert_eq!(place.ask(&guard, &long), Ok(Verdict::Go));
     let judged = place.ask(&guard, &format!("{long}git reset --hard"));
