@@ -123,7 +123,8 @@ What has to come first:
 3. A look that shows every write. `apply` also sets the default of a fleeting key that is missing,
    and `drift` names no fleeting key. That is a change of the facade.
 4. The Slayer's word: an install step, `maykrd apply` beside `maykrd drift` as step 10j has it, or
-   verbs.
+   verbs. The critic is for the install step, and for letting whoever is the daemon's user take it,
+   as in 1.0. Neither binds anything yet.
 5. A way to reach a host that is no Arena, or the word that only Arenas are kept alike.
 6. The full path of the status line on a host. By its name it is found in a Session only.
 7. A rule that `cleanupPeriodDays` never reaches a Session with a small value. Sessions delete no
