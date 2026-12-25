@@ -29,7 +29,7 @@ waits[3]{bead,who,for,since,why,next}:
 ## Done
 
 One commit for each point of the cut, two for the watch. The commits after them mend what a review
-of the whole and the mutations found. The last five are from a second review: see "Tested".
+of the whole and the mutations found. The last six are from a second review: see "Tested".
 
 1. **Reports that nobody heard.** Two default rules wake the UAC: `gave-up`, and `nothing-to-land`
    for a "done" without a head. For that a trigger on `session_ended` can say `head = true` or
@@ -238,12 +238,12 @@ Not reused: the store of waits. 1.0 kept one beside the beads; here the bead and
   `react` for a reaction that is there already. It stood there before, and nothing shows it: the
   Inbox and the gate take the same thing twice as once.
 - A last reading of the whole found what no mutation had: a go that is taken back counted as a go.
-- A second review broke the code in 135 more places, one at a time. 120 went red at once. For
-  twelve of the rest there is a test now. Three change nothing that a test here can show. A status
+- A second review broke the code in 137 more places, one at a time. 121 went red at once. For
+  twelve of the rest there is a test now. Four change nothing that a test here can show. A status
   that nobody told has no stamp, so naming it in `at_rest` decides nothing. The seat that is looked
-  at is never among those somebody was told of. And whether a recorded `became_ready` stands
-  before or behind the change that is read made no difference in any scene: before it, its summon
-  is on its way.
+  at is never among those somebody was told of. Whether a recorded `became_ready` stands before or
+  behind the change that is read made no difference in any scene: before it, its summon is on its
+  way. And a cleared hold may be matched for a bead without an owner too: its rule wants one.
 - That review found two defects, both in the start by a go, and mended them test first. A narrow
   go that was given for all below started nothing. And a pump that read a go in two parts put
   `became_ready` down twice, so the seat was woken twice. See "Waits and go". 19 tests are new.
