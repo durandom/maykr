@@ -34,6 +34,8 @@ fn a_session_is_given_two_variables_by_the_names_the_tool_reads() {
 #[test]
 fn a_summon_has_one_name_in_every_build() {
     assert_eq!(name("42:r3:sentinel@maykr/maykr-12"), "b17b73fe9800ed57");
+    // One that begins with a zero keeps it: all sixteen digits are written.
+    assert_eq!(name("3:r4:sentinel@shop/shop-1"), "0f8f73e83e237bb7");
 }
 
 /// The tool makes the letters of a name small, and one dash or underscore of
