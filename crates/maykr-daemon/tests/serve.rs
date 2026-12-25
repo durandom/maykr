@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use maykr_api::wire::{answer_of, request_line};
+use maykr_api::wire::{answer_of, request_line, written};
 use maykr_api::{
     Added, Api, Credentials, Envelope, Parts, ProjectError, Projects, Reply, Request, Response,
     Settings, Tokens, Transport, Verb,
@@ -700,6 +700,27 @@ fn a_line_longer_than_any_request_ends_the_connection_unanswered() {
     assert_eq!(answer, "");
     assert!(server.join().unwrap().is_err());
     assert_eq!(*asked.lock().unwrap(), 0);
+}
+
+#[test]
+fn an_answer_may_be_longer_than_any_request() {
+    // As the whole history is, taken away as JSON.
+    let scratch = Scratch::new("serve-answer");
+    let endpoint = Endpoint::Unix(scratch.path().join("d.sock"));
+    let listener = Listener::bind(&endpoint).unwrap();
+    let version = "x".repeat(2 * MAX_LINE as usize);
+    let answer = Response::Done(Reply::Health { version });
+    let line = written(&answer.clone().into());
+    let server = thread::spawn(move || {
+        let client = listener.accept().unwrap();
+        client.serve(|_| Some(line.clone()))
+    });
+    let envelope = Envelope {
+        request: Request::new(Verb::Health {}),
+        token: None,
+    };
+    assert_eq!(SocketTransport::new(endpoint).call(&envelope), Ok(answer));
+    server.join().unwrap().unwrap();
 }
 
 // The end.
