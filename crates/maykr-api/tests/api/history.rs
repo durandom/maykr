@@ -483,3 +483,13 @@ fn a_time_goes_over_the_wire_with_its_type_and_an_actor_as_an_entry_names_it() {
     let wanted = r#"{"type":"moment","at":1798000000000}"#;
     assert_eq!(moment, line(who, wanted));
 }
+
+#[test]
+fn a_look_back_without_a_filter_goes_over_the_wire_as_its_name_alone() {
+    let request = Request::new(Look::default().verb());
+    let token = None;
+    let envelope = Envelope { token, request };
+    let bare = r#"{"request":{"verb":{"type":"history"}}}"#;
+    assert_eq!(request_line(&envelope), bare);
+    assert_eq!(serde_json::from_str::<Envelope>(bare).ok(), Some(envelope));
+}
