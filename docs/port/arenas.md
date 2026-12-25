@@ -162,7 +162,13 @@ in a line of its own and does not call the Arena ok. One that is no program ther
 by the line about the programs.
 
 Decided: the check asks the mux's tool there for its version once, and the mux on that answer.
-Every question is one login, and a second one might not get through.
+Every question is one login, and a second one might not get through. A question whether a tool
+is there that gets no answer is a finding of its own, and the Arena is not called ok.
+
+Open, as before this branch: when the command that asks git there for its version gets no answer,
+the forge is not asked, the check says nothing of it, and the Arena is called ok with "the forge
+from there". And an Arena that declares no home is named for that and called ok all the same,
+with "its user, its directories". Both were seen once in a run; no test holds them.
 
 Open: a mux server that does not run there is told by this line of the check and by the daemon's
 log ("cannot ask"), and by nothing else. "Cannot be reached" comes at once, so it is no absence of

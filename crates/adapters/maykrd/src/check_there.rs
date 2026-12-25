@@ -232,12 +232,23 @@ pub fn check_versions(
             r#"test -f "$1" && test -x "$1""#,
             &[path.display().to_string()],
         );
-        exec.run(&arena.name, &call).is_ok_and(|ran| ran.ok())
+        exec.run(&arena.name, &call).map(|ran| ran.ok())
     };
     let mut good = Vec::new();
     for (tool, program, recipe) in std::iter::once(git).chain(harness).chain(mux) {
-        if !files(program) {
-            continue;
+        match files(program) {
+            Ok(true) => {}
+            Ok(false) => continue,
+            // Nobody answered: that is no word about the program.
+            Err(error) => {
+                report.fix(
+                    Status::Wrong,
+                    name,
+                    error.to_string(),
+                    "run the check again",
+                );
+                continue;
+            }
         }
         let path = program.display().to_string();
         if let Err(why) = new_enough(exec, &arena.name, recipe, &path) {

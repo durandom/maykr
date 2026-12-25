@@ -919,6 +919,37 @@ fn the_tool_of_the_mux_says_its_version_once_and_then_the_mux_is_asked() {
     assert_eq!((asked(&versions), asked(&sessions)), (1, 1), "{report}");
 }
 
+/// A question nobody answered is no word that the tool is not there, which
+/// another line would have named: its version and its mux were not asked.
+#[test]
+fn a_tool_nobody_could_ask_about_is_said_and_the_arena_is_not_called_ok() {
+    let site = checked();
+    let far = site.lab.dir("far").display().to_string();
+    // The way there is lost for one question: whether the mux's tool is a
+    // program.
+    let call = site.lab.dir("daemon").join("call");
+    let losing = format!(
+        "#!/bin/sh\nfor command in \"$@\"; do :; done\ncall='{}'.$$\ncat >\"$call\"\n\
+         if grep -q 'test -f' \"$call\" && grep -q 'bin/mux' \"$call\"; then\n\
+         rm -f \"$call\"; echo 'Connection reset by peer' >&2; exit 255\nfi\n\
+         env -i HOME='{far}/home/agent' /bin/sh -c \"$command\" <\"$call\"\ncode=$?\n\
+         rm -f \"$call\"\nexit \"$code\"\n",
+        call.display()
+    );
+    program(&site.lab.dir("daemon/bin").join("ssh"), &losing);
+
+    let report = check(&site.home);
+
+    let found = about_triton(&report);
+    assert_eq!(found.len(), 1, "{found:#?}");
+    for says in ["Connection reset by peer", "run the check again"] {
+        assert!(found[0].contains(says), "{found:#?}");
+    }
+    let lines = report.about("arena triton");
+    let ok = lines.iter().find(|line| line.status == Status::Ok);
+    assert_eq!(ok, None, "{report}");
+}
+
 /// Its mux was not asked, so nobody may read that it answered.
 #[test]
 fn an_arena_that_names_no_mux_is_not_said_to_be_ok() {
