@@ -107,7 +107,7 @@ Doom names for actors and places, Beads words for work, plain words for mechanis
 | **Session** | One disposable model run that fills a seat. Ends with a report through the CLI: done (with a head), waiting (on what), gave up (why). No report is a crash. Mode `cli` (default) or `interactive`. | report | |
 | **Harness** | A model plus its program. | start with brief, resume same conversation, deliver at a turn boundary, hooks (before each tool call, at session end), end reason | `claude` |
 | **Arena** | A machine where sessions run, with capabilities and a trust level. | list, capabilities, health | ssh over the tailnet |
-| **Mux** | Starts, observes and stops a session in an Arena. A window is optional; watching is not interacting. | start by id (safe to repeat), list, state, send, stop, watch, set mode | `rex` |
+| **Mux** | Starts, observes and stops a session in an Arena. A window is optional; watching is not interacting. | start by id (safe to repeat), list, state, send, stop (nothing is left of it), show it to the human, watch, set mode | `rex` |
 | **Post** | An addressed, durable message between seats. *(proposal)* It is an addressed comment on the bead it concerns; mail without a subject goes on the tracker bead. | send, reply, inbox, ack (= handled) | comments in the work store |
 | **Inbox** | What waits for the Slayer, across Projects: decisions, replies, notices. | ask, notify, list, answer, dismiss | a label on beads |
 | **Summon** | Wakes a seat at least once, with at most one owner taking effect: delivers to its running session or starts one. | intend, fire, receipt, pending, reconcile, cancel | the daemon |

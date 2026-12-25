@@ -3330,6 +3330,24 @@ Project, spend metering, Arena fail-over, role memory, Keycard as a block.
       The order of the pieces: `held`, `codex`, `core`, `rules`, `iface`; then `mux`,
       `daemon`, `surfaces` and a rehearsal, then the first install with tabs; then `guard`,
       `room`, `effort`, `allowed`, `pi`.
+      Done, package `core`: the Mux facade the rest builds against, its contract (34 cases), its
+      fake, and today's adapter keeping to it. Notes: `docs/build/core.md`.
+      Decided: a stopped session is absent at once and in no list. The mux keeps no record that
+      it was stopped; the daemon knows. What is listed as ended ended by itself, and only of
+      that the tick keeps the newest 8. This overtakes what steps 6 and 8 say of a stopped
+      session and of how a session ended.
+      Decided: `Mux::switch_to` brings a session before the human. It is for an action a person
+      just took and is called by no rule and no tick. `Yes` names the apps that show it, `No`
+      says why none does; neither changes the session. `No` comes within two seconds and is no
+      error, so an app that does not react never makes an Arena count as away.
+      Decided: a seat the Slayer took by hand is not gone to.
+      Decided: the name of a seat for people is `SeatAddress::title`: `uac`, `sentinel tb-12`.
+      Decided: no verb closes a terminal that a person opened beside a session. What is left to
+      them loses the label, so one id has one session on the server too.
+      Open: until package `daemon` a stopped session leaves its directory for good. So nothing is
+      installed before it is in.
+      Open: `daemon` removes that directory at the stop, and the name of the conversation with
+      it. A session that is to resume one needs the name kept per seat.
 ## Prerequisites
 
 Needed by step 11 unless noted. All are the Slayer's to grant or do.
