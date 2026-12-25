@@ -396,7 +396,7 @@ impl fmt::Debug for Backups {
 
 /// Whether so much time has passed. A clock that was set back makes
 /// nothing wait for it.
-fn passed(since: Timestamp, now: Timestamp, span: Duration) -> bool {
+pub(crate) fn passed(since: Timestamp, now: Timestamp, span: Duration) -> bool {
     let gone = now.unix_millis().checked_sub(since.unix_millis());
     gone.is_none_or(|gone| u128::from(gone) >= span.as_millis())
 }

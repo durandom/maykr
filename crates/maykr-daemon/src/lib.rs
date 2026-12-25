@@ -48,7 +48,7 @@ pub use proof::SshProof;
 // The daemon itself: one turn at a time, and the process around the turns.
 pub mod daemon;
 
-pub use daemon::{Chore, DEFAULT_RHYTHM, Daemon, Turn};
+pub use daemon::{Chore, DEFAULT_RHYTHM, Daemon, Heeded, Turn};
 
 pub mod serve;
 
@@ -77,6 +77,11 @@ mod utc;
 pub use backups::{Backups, BeforeAnUpgrade};
 pub use ship_dir::{DirShipping, MARK as TARGET_MARK};
 pub use utc::utc;
+
+// The incidents at the pager, on their way to the Projects they are for.
+pub mod alarms;
+
+pub use alarms::Alarms;
 
 // The work stores change over to another version of their tool.
 pub mod store_switch;
