@@ -734,6 +734,22 @@ fn an_install_names_the_program_by_the_path_it_was_started_by() {
     assert!(named(Path::new(MAYKRD)), "{said}");
 }
 
+/// launchd reads the definitions of a user below their home directory. One
+/// that lies where the command was run starts nothing at any login.
+#[test]
+fn a_user_whose_home_directory_is_no_absolute_path_gets_no_definition() {
+    let place = Place::new();
+    for home in ["", "."] {
+        let mut install = place.maykrd(&["service", "install", "--program", MAYKRD]);
+        install.env("HOME", home).current_dir(&place.0);
+        let (code, said) = said(&output(install));
+        assert_eq!(code, Some(1), "HOME={home:?}: {said}");
+        assert!(said.contains("HOME is"), "HOME={home:?}: {said}");
+        assert!(said.contains("not an absolute path"), "{said}");
+        assert!(!place.path("Library").exists(), "HOME={home:?}");
+    }
+}
+
 /// With a definition that is not maykr's: without the refusal every
 /// command would end there, before it asks the launchd of whoever runs the
 /// tests for a change.

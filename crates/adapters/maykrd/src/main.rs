@@ -42,9 +42,13 @@ fn home() -> Result<Home, String> {
     Home::from_env(|name| std::env::var(name).ok()).map_err(|error| error.to_string())
 }
 
-/// The daemon as a job of this user.
+/// The daemon as a job of this user. launchd reads the definition below
+/// their home directory, and nowhere else.
 fn job() -> Result<Service, String> {
     let user = std::env::var("HOME").map_err(|error| format!("HOME cannot be told: {error}"))?;
+    if !Path::new(&user).is_absolute() {
+        return Err(format!("HOME is {user:?}, which is not an absolute path"));
+    }
     Ok(Service::new(home()?, Path::new(&user)))
 }
 
