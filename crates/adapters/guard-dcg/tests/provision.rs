@@ -28,7 +28,7 @@ fn version(text: &str) -> ToolVersion {
 }
 
 fn arena() -> ArenaName {
-    "triton".parse().expect("an arena name")
+    "second".parse().expect("an arena name")
 }
 
 fn text(path: &Path) -> &str {

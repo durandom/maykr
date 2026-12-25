@@ -17,7 +17,7 @@ use support::{not_run, stand_in, tool};
 
 /// Runs a command as the daemon does on an Arena, in a home of its own.
 fn on_an_arena(home: &Path) -> impl FnMut(&Call) -> Result<Ran, String> + use<> {
-    let arena: ArenaName = "triton".parse().expect("an arena name");
+    let arena: ArenaName = "second".parse().expect("an arena name");
     let exec = LocalExec::new(arena.clone(), home);
     move |call| exec.run(&arena, call).map_err(|error| error.to_string())
 }
