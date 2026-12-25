@@ -143,7 +143,7 @@ impl DcgGuard {
             no_answer(match failure {
                 Failure::NotRun(error) => format!("its program cannot be started: {error}"),
                 Failure::GaveUp(_) => {
-                    format!("its program did not end within {:?}", self.patience)
+                    format!("its program did not end within {:.1?}", self.patience)
                 }
                 Failure::Lost(error) => format!("its program could not be waited for: {error}"),
             })

@@ -99,7 +99,7 @@ fn a_tool_that_hangs_and_is_ended_is_no_answer() {
     let guard = DcgGuard::new(tool, dir, Some(dir.to_owned())).within(Duration::from_millis(400));
     let begun = Instant::now();
     let reason = reason(guard.ask(&asked("git status", dir)));
-    assert!(reason.contains("within 400ms"), "{reason}");
+    assert!(reason.contains("within 400.0ms"), "{reason}");
     assert!(
         begun.elapsed() < Duration::from_secs(60),
         "{:?}",
@@ -361,7 +361,7 @@ fn two_readings_take_no_longer_than_one_may() {
     let reason = reason(guard.ask(&asked("ls # \\\nx", dir)));
     let took = begun.elapsed();
     assert!(tool.with_extension("1").exists());
-    assert!(reason.contains("did not end within 3s"), "{reason}");
+    assert!(reason.contains("did not end within 3.0s"), "{reason}");
     // With three seconds for each it would be five and a half at least.
     assert!(took < Duration::from_millis(5500), "{took:?}");
 }

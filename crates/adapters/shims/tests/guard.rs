@@ -324,6 +324,9 @@ fn a_tool_that_hangs_is_a_no_before_the_harness_gives_up() {
     let took = begun.elapsed();
     let begin = "maykr: refused: the guard did not answer: its program did not end within ";
     assert_no(&said, begin, SILENT);
+    // The limit, and no measurement.
+    let first = said.stderr.lines().next().unwrap_or_default();
+    assert_eq!(first.len(), begin.len() + "4.5s.".len(), "{first}");
     assert!(
         took >= Duration::from_secs(4) && took < Duration::from_secs(30),
         "{took:?}"
