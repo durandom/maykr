@@ -162,6 +162,14 @@ No secret is needed.
 
 ## For the ports that touch the same places
 
+- **`open`, on `main` since this branch began, needs a hand at the merge.** It starts a Session in a
+  second place: `Engine::open_seat` in `maykr-engine/src/seated.rs`. Git shows no conflict there and
+  the compiler no error, and still the UAC that the Slayer opens would run on the default of the
+  account. Before it writes the ledger it has to ask `self.model(seat)`, and to put the answer into
+  `spec.run.model`. A test should hold that.
+- `adopt`, on `main` too: an adopted bead keeps the tier label it had in 1.0, and it counts here.
+  With two of them, or with a tier nobody knows, nothing starts for the bead until one is taken
+  off.
 - `capacity`: its check comes after the cap, and the choice of the model after both.
 - `review`: with a label the model belongs to the bead and not to the role.
 - `arenas`, `janitor`, `orchestration`: `RoleConfig` has two fields more. Where they do not matter,
