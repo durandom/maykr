@@ -126,31 +126,44 @@ pub fn unseen(c: char) -> bool {
 }
 
 /// The lines of a text that name a product of ours, counted from 1, each
-/// with the product. A name is a whole word in any case, or the start of a
-/// variable's: letters, digits and `_` go on with a word, and nothing else.
-/// The `_` around a word are Markdown's.
+/// with the product. A name is a whole word in any case, also one that a
+/// longer name is made of: `VEGA_HOME` and `vegaMux` name one, and `vegan`
+/// does not.
 ///
 /// It keeps a person from a mistake, and nobody from hiding a name: letters
 /// that only look like these are others.
 pub fn names_ours(text: &str) -> Vec<(usize, &'static str)> {
     let mut found = Vec::new();
     for (at, line) in text.lines().enumerate() {
-        let line = line.to_lowercase().replace(unseen, "");
-        let words = line.split(|c: char| !c.is_alphanumeric() && c != '_');
-        let words = words.map(|word| word.trim_matches('_'));
+        let words = words(&line.replace(unseen, ""));
         for (product, daemon) in OURS {
-            let names = |word: &str| {
-                let mut rest = [product, daemon]
-                    .map(|name| word.strip_prefix(name))
-                    .into_iter();
-                rest.any(|rest| rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('_')))
-            };
-            if words.clone().any(names) {
+            if words.iter().any(|word| word == product || word == daemon) {
                 found.push((at + 1, product));
             }
         }
     }
     found
+}
+
+/// The words of a line in small letters. One in which a capital follows a
+/// small letter, or that has digits, is there whole and in its parts.
+fn words(line: &str) -> Vec<String> {
+    let mut all = Vec::new();
+    for word in line.split(|c: char| !c.is_alphanumeric()) {
+        all.push(word.to_lowercase());
+        let mut part = String::new();
+        for c in word.chars() {
+            let ends = part.chars().next_back().is_some_and(|last| {
+                last.is_lowercase() && c.is_uppercase() || last.is_numeric() != c.is_numeric()
+            });
+            if ends {
+                all.push(std::mem::take(&mut part).to_lowercase());
+            }
+            part.push(c);
+        }
+        all.push(part.to_lowercase());
+    }
+    all
 }
 
 /// How many lines a refusal names.

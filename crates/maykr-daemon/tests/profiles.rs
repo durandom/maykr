@@ -253,6 +253,14 @@ fn a_text_that_names_a_product_of_ours_is_refused_with_its_line() {
             // A variable of a daemon.
             ("MAYKRD_LOG", "maykr"),
             ("vegad_x", "vega"),
+            // Names of something else that ours is a part of.
+            ("my_vega", "vega"),
+            ("vega2", "vega"),
+            ("vega1.0", "vega"),
+            ("vegaMux", "vega"),
+            ("VegaPost2", "vega"),
+            ("runMaykrd", "maykr"),
+            ("MayKr", "maykr"),
             // Nobody sees these in a line: a text that was copied from a
             // page has them.
             ("ve\u{ad}ga", "vega"),
@@ -272,14 +280,14 @@ fn a_text_that_names_a_product_of_ours_is_refused_with_its_line() {
         // Words that only look like one.
         for word in [
             "vegan",
+            "VEGAN",
             "Las Vegas",
-            "my_vega",
             "maykrs",
             "xmaykrd",
-            "vega2",
-            "_my_vega_",
             "vegadx",
+            "vegan2",
             "bodega",
+            "Omega_1",
             // Two words, whatever they are once the line goes on.
             "ve-\nga",
         ] {
