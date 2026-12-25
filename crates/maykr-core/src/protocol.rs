@@ -21,3 +21,13 @@ pub const REPLY_TO: &str = "reply-to";
 /// lease does not run out while the entry is there. Only the seat that
 /// owns the bead, the daemon and the Slayer set or remove it.
 pub const WAITING_ON: &str = "waiting-on";
+
+/// The label of a bead that stands for an incident at the pager. It is for
+/// whoever lists beads: no rule and no code goes by it. The daemon puts it
+/// on; an agent neither puts it on nor takes it off.
+pub const ALARM: &str = "alarm";
+
+/// What the metadata entries start with that say how the incident of a bead
+/// stands at the pager. The daemon writes them, and a rule wakes the
+/// coordinating role on one of them; an agent neither sets nor removes one.
+pub const ALARM_ENTRY: &str = "alarm.";

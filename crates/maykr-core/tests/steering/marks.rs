@@ -1,7 +1,8 @@
 //! The write guard and the marks the daemon relies on: the Inbox mark, the
-//! seat a decision wakes, and the waiting state of an owner.
+//! seat a decision wakes, the waiting state of an owner, and what the pager
+//! says of an incident.
 
-use maykr_core::protocol::{INBOX, INBOX_ENTRY, REPLY_TO, WAITING_ON};
+use maykr_core::protocol::{ALARM, ALARM_ENTRY, INBOX, INBOX_ENTRY, REPLY_TO, WAITING_ON};
 use maykr_core::steering::Refusal;
 use maykr_core::{Actor, BeadKind, BeadStore, BeadUpdate};
 
@@ -196,4 +197,77 @@ fn an_agent_does_not_set_the_waiting_state_of_a_bead_nobody_owns() {
             bead: w.one.clone()
         }
     );
+}
+
+// The marks of an alarm.
+
+#[test]
+fn a_seat_neither_sets_nor_changes_nor_removes_a_mark_of_an_alarm() {
+    let rang = format!("{ALARM_ENTRY}rang");
+    let refusal = |mark: String| Refusal::AlarmMark { mark };
+    // The bead of an incident, and a bead that is none: a seat makes none
+    // of it either, for a ring wakes the coordinating role without a go.
+    for marked in [true, false] {
+        let mut w = owned();
+        if marked {
+            let daemon = Actor::Daemon;
+            w.store.add_label(&daemon, &w.one, ALARM, t(1)).unwrap();
+            w.store
+                .update(&daemon, &w.one, set(&rang, "20:11"), t(1))
+                .unwrap();
+        }
+        let before = all_changes(&w.store);
+
+        // The coordinating role, and the seat that owns the bead.
+        for actor in [agent("uac@maykr"), agent(SENTINEL)] {
+            let label = || refusal(format!("the label {ALARM}"));
+            let on = w.store.add_label(&actor, &w.one, ALARM, t(2));
+            assert_eq!(refused(on), label(), "{actor}");
+            let off = w.store.remove_label(&actor, &w.one, ALARM, t(2));
+            assert_eq!(refused(off), label(), "{actor}");
+            for key in [
+                rang.clone(),
+                format!("{ALARM_ENTRY}id"),
+                "alarm.x".to_owned(),
+            ] {
+                let entry = || refusal(format!("the metadata entry {key}"));
+                // Together with an entry that is open to every seat:
+                // nothing of the update is written.
+                let forged = set(&key, "21:00").set_metadata("notes", "x");
+                let written = w.store.update(&actor, &w.one, forged, t(2));
+                assert_eq!(refused(written), entry(), "{actor}");
+                let removed = BeadUpdate::new().remove_metadata(&key);
+                let written = w.store.update(&actor, &w.one, removed, t(2));
+                assert_eq!(refused(written), entry(), "{actor}");
+            }
+        }
+        assert_eq!(all_changes(&w.store), before, "nothing is written");
+    }
+}
+
+#[test]
+fn the_daemon_and_the_slayer_write_the_marks_of_an_alarm() {
+    for actor in [Actor::Daemon, Actor::Slayer] {
+        let mut w = world();
+        let rang = format!("{ALARM_ENTRY}rang");
+        w.store.add_label(&actor, &w.one, ALARM, t(1)).unwrap();
+        w.store
+            .update(&actor, &w.one, set(&rang, "20:11"), t(1))
+            .unwrap();
+        let held = show(&w.store, &w.one);
+        assert!(held.labels.contains(ALARM));
+        assert_eq!(held.metadata[&rang], "20:11");
+        w.store.remove_label(&actor, &w.one, ALARM, t(2)).unwrap();
+        let removed = BeadUpdate::new().remove_metadata(&rang);
+        w.store.update(&actor, &w.one, removed, t(2)).unwrap();
+    }
+}
+
+#[test]
+fn a_mark_that_only_begins_like_one_of_an_alarm_is_open_to_every_seat() {
+    let mut w = owned();
+    let seat = agent(SENTINEL);
+    w.store.add_label(&seat, &w.one, "alarms", t(1)).unwrap();
+    let plain = set("alarming", "x").set_metadata("alarm", "y");
+    w.store.update(&seat, &w.one, plain, t(1)).unwrap();
 }
