@@ -56,7 +56,7 @@ pub fn classify(screen: &str, status: Status) -> Option<Kind> {
         question_head(l)
             || (l.contains("Enter to select · Tab/Arrow keys to navigate")
                 || l.contains("Enter to select · ↑/↓ to navigate"))
-    });
+    }) || newer_model(&lines);
     if trust {
         Some(Kind::Trust)
     } else if hooks {
@@ -72,6 +72,21 @@ pub fn classify(screen: &str, status: Status) -> Option<Kind> {
     } else {
         None
     }
+}
+
+/// Codex offers a newer model before the first message: a choice of two, or,
+/// when the chosen model is gone, a text and the keys that go on. 1.0 does
+/// not know this screen. Its two options have to stand as they do there, one
+/// below the other: one of the phrases alone may stand in any conversation.
+fn newer_model(lines: &[&str]) -> bool {
+    let option = |line: &str, says: &str| line.trim_start_matches('›').trim_start() == says;
+    let choice = lines
+        .windows(2)
+        .any(|two| option(two[0], "1. Try new model") && option(two[1], "2. Use existing model"));
+    choice
+        || lines
+            .iter()
+            .any(|line| line.starts_with("enter/esc continue · "))
 }
 
 /// The head of a question: the tab bar of Claude Code (`←  ☐ Colour`) or
@@ -153,6 +168,51 @@ mod tests {
             Status::Blocked,
         );
         assert_eq!(kind, Some(Kind::Question));
+    }
+
+    /// Codex asks this before the first message, when the chosen model has a
+    /// successor. Not captured: put together from its source at 0.180.0
+    /// (`tui/src/model_migration.rs`).
+    #[test]
+    fn a_newer_model_offered_at_the_start_is_a_question() {
+        let screen = "\n  Codex just got an upgrade. Introducing gpt-5.1-codex-max.\n\n  \
+                      Upgrade to gpt-5.2-codex for the latest and greatest agentic coding model.\
+                      \n\n  You can continue using gpt-5.1-codex-mini if you prefer.\n\n\
+                      › 1. Try new model\n  2. Use existing model\n\n  \
+                      enter/esc confirm · ⌃c quit";
+        // It says nothing of itself yet.
+        for status in [Status::Unknown, Status::Blocked] {
+            assert_eq!(classify(screen, status), Some(Kind::Question), "{status:?}");
+        }
+        assert_eq!(classify(screen, Status::Other), None);
+    }
+
+    /// The words alone may stand in any conversation, and a harness that says
+    /// nothing of itself is read like this one.
+    #[test]
+    fn who_only_speaks_of_the_newer_model_asks_nothing() {
+        for screen in [
+            "I would pick \"Use existing model\" there.",
+            "2. Use existing model",
+            "1. Try new model\n\n2. Use existing model",
+            "› 1. Try new model, then compare\n  2. Use existing model for the rest",
+        ] {
+            assert_eq!(classify(screen, Status::Unknown), None, "{screen}");
+        }
+        // Whichever of the two is chosen.
+        let screen = "  1. Try new model\n› 2. Use existing model     \n\n  enter/esc confirm";
+        assert_eq!(classify(screen, Status::Unknown), Some(Kind::Question));
+    }
+
+    /// For a model the program has no more there is no choice. From its source
+    /// as well.
+    #[test]
+    fn a_model_that_is_gone_is_a_question_too() {
+        let screen = "\n  GPT-5.4 is no longer available\n\n  Codex now uses GPT-6 Sol in place of \
+                      GPT-5.4. Switch to GPT-6 Sol to continue.\n\n  enter/esc continue · ⌃c quit";
+        assert_eq!(classify(screen, Status::Unknown), Some(Kind::Question));
+        let said = "press enter/esc continue · ⌃c quit";
+        assert_eq!(classify(said, Status::Unknown), None);
     }
 
     #[test]
