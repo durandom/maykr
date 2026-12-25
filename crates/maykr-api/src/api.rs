@@ -458,6 +458,23 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
                 }
                 Ok(Reply::Inbox { items })
             }
+            Verb::History {
+                bead,
+                who,
+                since,
+                limit,
+            } => {
+                let projects = match &caller {
+                    Caller::Slayer { .. } if request.project.is_none() => self.projects.list()?,
+                    _ => vec![self.project_of(request, &caller)?],
+                };
+                let wanted = history::Wanted {
+                    bead: bead.as_ref(),
+                    who: who.as_ref(),
+                    since: since.map(|since| since.moment(now)),
+                };
+                self.history(&projects, &wanted, *limit)
+            }
             _ => {
                 let project = self.project_of(request, &caller)?;
                 let mut shop = open(&self.projects, &mut self.tokens, &project)?;
@@ -1284,6 +1301,7 @@ fn in_project<P: Projects, T: Tokens>(
         | Verb::ProjectAdd { .. }
         | Verb::ProjectDeclare { .. }
         | Verb::ForgeCredential { .. }
+        | Verb::History { .. }
         | Verb::ProjectList {}
         | Verb::WorktreeShow { .. }
         | Verb::WorktreeDiscard { .. }
@@ -1552,3 +1570,6 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
 
 // The hints of a Session: what the daemon adds to its answers.
 mod hints;
+
+// The changes of every Project, by time.
+mod history;

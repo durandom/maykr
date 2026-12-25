@@ -3,10 +3,11 @@
 
 use maykr_api::wire::{answer_line, request_line, response_of};
 use maykr_api::{
-    Credentials, Envelope, ErrorCode, InMemory, Reply, Request, Response, Transport, Verb,
+    Credentials, Envelope, ErrorCode, InMemory, Reply, Request, Response, Since, Transport, Verb,
 };
+use maykr_core::Actor;
 
-use super::{World, every_verb, t, world};
+use super::{World, every_verb, parsed, t, uac, world};
 
 #[test]
 fn every_request_has_one_line_that_reads_back() {
@@ -81,6 +82,7 @@ fn every_response_comes_through_the_wire_as_it_was_given() {
         "bead",
         "beads",
         "changes",
+        "history",
         "briefing",
         "created",
         "written",
@@ -115,6 +117,10 @@ fn a_line_that_is_no_request_is_refused_as_a_bad_request() {
         r#"{"request":{"verb":{"type":"health"}},"extra":1}"#,
         r#"{"request":{"verb":{"type":"health","extra":1}}}"#,
         r#"{"request":{"project":"Not A Key","verb":{"type":"health"}}}"#,
+        // Not a time by itself: a span or a moment says which it is.
+        r#"{"request":{"verb":{"type":"history","since":"2h"}}}"#,
+        r#"{"request":{"verb":{"type":"history","since":{"type":"span","millis":-1}}}}"#,
+        r#"{"request":{"verb":{"type":"history","since":{"type":"moment","at":1,"zone":1}}}}"#,
     ];
     for line in lines {
         let answer = answer_line(line, |request: &Request, who: &Credentials| {
@@ -125,6 +131,32 @@ fn a_line_that_is_no_request_is_refused_as_a_bad_request() {
         };
         assert_eq!(error.code, ErrorCode::BadRequest, "{line}");
     }
+}
+
+#[test]
+fn the_history_is_asked_for_with_a_span_or_a_moment_and_with_an_actor_as_an_entry_names_it() {
+    let w = world();
+    let ask = |since: Since, who: Actor| {
+        let verb = Verb::History {
+            bead: Some(w.one.clone()),
+            who: Some(who),
+            since: Some(since),
+            limit: Some(5),
+        };
+        let token = None;
+        let request = Request::new(verb);
+        request_line(&Envelope { token, request })
+    };
+    let span = ask(Since::Span { millis: 7_200_000 }, Actor::Slayer);
+    let wanted = r#"{"request":{"verb":{"type":"history","bead":"bead-3","who":{"type":"slayer"},"since":{"type":"span","millis":7200000},"limit":5}}}"#;
+    assert_eq!(span, wanted);
+    let run = Actor::Seat {
+        seat: uac(),
+        session: Some(parsed("s-7")),
+    };
+    let moment = ask(Since::Moment { at: t(0) }, run);
+    let wanted = r#"{"request":{"verb":{"type":"history","bead":"bead-3","who":{"type":"seat","seat":"uac@maykr","session":"s-7"},"since":{"type":"moment","at":1798000000000},"limit":5}}}"#;
+    assert_eq!(moment, wanted);
 }
 
 #[test]

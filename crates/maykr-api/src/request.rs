@@ -8,8 +8,8 @@ use std::collections::BTreeMap;
 
 use maykr_core::steering::Action;
 use maykr_core::{
-    BeadId, BeadKind, BeadState, ChangeSeq, ClaimNumber, InboxKind, ProjectKey, Report, Repository,
-    SeatAddress, SummonId,
+    Actor, BeadId, BeadKind, BeadState, ChangeSeq, ClaimNumber, InboxKind, ProjectKey, Report,
+    Repository, SeatAddress, SummonId, Timestamp,
 };
 use serde::{Deserialize, Serialize};
 
@@ -37,6 +37,33 @@ impl Request {
     pub fn in_project(mut self, project: ProjectKey) -> Self {
         self.project = Some(project);
         self
+    }
+}
+
+/// From when on the history is asked for. What was done at that very
+/// moment is in it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Since {
+    /// So many milliseconds ago, by the clock of the daemon.
+    Span {
+        millis: u64,
+    },
+    Moment {
+        at: Timestamp,
+    },
+}
+
+impl Since {
+    /// The moment that is meant at the time `now`. A span that is longer
+    /// than the clock has counted begins with the clock.
+    pub(crate) const fn moment(self, now: Timestamp) -> Timestamp {
+        match self {
+            Self::Span { millis } => {
+                Timestamp::from_unix_millis(now.unix_millis().saturating_sub(millis))
+            }
+            Self::Moment { at } => at,
+        }
     }
 }
 
@@ -180,9 +207,30 @@ pub enum Verb {
     /// The changes with a number greater than `since`.
     Changes {
         since: ChangeSeq,
-        /// Only the changes of this bead: its history.
+        /// Only the changes of this bead, without what lies below it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         bead: Option<BeadId>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        limit: Option<u32>,
+    },
+    /// Who did what, by time: the changes of a Project, and for the Slayer
+    /// who names none those of all Projects. Every filter that is given
+    /// must hold. `Changes` follows one Project by number.
+    History {
+        /// This bead and everything below it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        bead: Option<BeadId>,
+        /// Whose changes are looked for, which is not who is calling: what
+        /// this one did. A seat without a session stands for all of its
+        /// sessions, and for the changes that name the seat: mail to it, a
+        /// bead that was handed to it, a claim of it, the end of its
+        /// session.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        who: Option<Actor>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        since: Option<Since>,
+        /// The most changes to give: the newest. The total is given
+        /// whatever this says.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         limit: Option<u32>,
     },
@@ -347,6 +395,7 @@ impl Verb {
         "list",
         "ready",
         "changes",
+        "history",
         "briefing",
         "create",
         "update",
@@ -400,6 +449,7 @@ impl Verb {
             Self::List { .. } => "list",
             Self::Ready { .. } => "ready",
             Self::Changes { .. } => "changes",
+            Self::History { .. } => "history",
             Self::Briefing {} => "briefing",
             Self::Create { .. } => "create",
             Self::Update { .. } => "update",
@@ -448,6 +498,7 @@ impl Verb {
             | Self::List { .. }
             | Self::Ready { .. }
             | Self::Changes { .. }
+            | Self::History { .. }
             | Self::Briefing {}
             | Self::Preview { .. }
             | Self::ExplainSteering { .. }
@@ -520,6 +571,7 @@ impl Verb {
             | Self::List { .. }
             | Self::Ready { .. }
             | Self::Changes { .. }
+            | Self::History { .. }
             | Self::Briefing {}
             | Self::Create { .. }
             | Self::Update { .. }

@@ -5,6 +5,7 @@
 mod beads;
 mod forge;
 mod hints;
+mod history;
 mod identity;
 mod inbox;
 mod projects;
@@ -361,6 +362,12 @@ fn every_verb(w: &World) -> Vec<Verb> {
         Verb::Changes {
             since: ChangeSeq(0),
             bead: None,
+            limit: None,
+        },
+        Verb::History {
+            bead: None,
+            who: None,
+            since: None,
             limit: None,
         },
         Verb::Briefing {},
