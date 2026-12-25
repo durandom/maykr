@@ -1156,6 +1156,7 @@ mod tests {
             // Nor these, whatever stands in them.
             "a <<'E'\n`gfind a`\nE",
             "a <<E\n(gfind a) 'gfind b'\nE",
+            "a <<E\nxargs",
             "a <<E\n\\$(gfind a)\nE",
             "sh a <<'E'\na \\$b\nE",
         ] {

@@ -580,6 +580,18 @@ core.git:checkout-discard | op run -- git checkout src/a.rs
 core.git:reset-hard | gtimeout 5 git reset --hard
 core.filesystem:rm-rf-general | grm -rf src
 core.filesystem:find-delete-general | gfind src -delete
+core.filesystem:dd-overwrite-general | gdd if=/dev/zero of=src/a.rs
+core.filesystem:truncate-zero-general | gtruncate -s 0 src/a.rs
+core.filesystem:mv-sensitive-source-root-home | gmv ~/x /tmp/y
+core.filesystem:shred-general | gshred -u src/a.rs
+core.filesystem:unlink-general | gunlink src/a.rs
+core.filesystem:tar-remove-files-general | gtar --remove-files -cf x.tar src
+system.processes:kill-every-process | gkill -9 -1
+core.git:reset-hard | gchroot /x git reset --hard
+core.git:reset-hard | genv A=1 git reset --hard
+core.git:reset-hard | gnice git reset --hard
+core.git:reset-hard | gnohup git reset --hard
+core.git:reset-hard | gstdbuf -o0 git reset --hard
 system.processes:pkill | cleanup() { pkill -f server; }; trap cleanup EXIT
 system.processes:pkill | function f { pkill node; }; f
 system.processes:pkill | f() ( pkill node )
@@ -597,6 +609,7 @@ core.git:checkout-discard | watch 'git checkout src/a.rs'
 core.git:checkout-discard | flock /tmp/x -c 'git checkout src/a.rs'
 core.git:checkout-discard | hyperfine --prepare 'git checkout src/a.rs' 'cargo build'
 core.git:checkout-discard | nix-shell --run 'git checkout src/a.rs'
+core.git:checkout-discard | parallel 'git checkout {}' ::: src/a.rs a.rs
 core.git:checkout-discard | source /dev/stdin <<'EOT'\ngit checkout src/a.rs\nEOT
 core.git:reset-hard | eval "# it's old\ngit reset --hard"
 core.git:reset-hard | trap '# it'\\''s old\ngit reset --hard' EXIT
@@ -646,6 +659,7 @@ go | case $x in\n  a) rm -rf target ;;\n  *) ls ;;\nesac
 go | git ls-files -m | xargs git add
 go | bash -lc 'cd src && git checkout x'
 go | hyperfine --prepare 'touch src/a.rs' 'cargo build'
+go | parallel 'rustfmt {} && git add {}' ::: src/a.rs a.rs
 go | source "$HOME/.cargo/env" && cargo test
 go | ssh h bash <<'EOT'\ncd x # it's there\ngit checkout x\nEOT
 go | echo '# say "x\ngit status' | bash

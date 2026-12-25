@@ -96,6 +96,7 @@ const SHELLS: &[&str] = &[
     "hyperfine",
     "ksh",
     "nix-shell",
+    "parallel",
     "sh",
     "source",
     "ssh",
@@ -170,18 +171,22 @@ fn in_known_words<'a>(words: &[&'a str], misread: bool, here: &Here<'_>) -> Opti
 /// The tools of GNU as they are called beside the ones a Mac brings, as far
 /// as they destroy something or start another program.
 const GNU: &[&str] = &[
+    "gchroot",
     "gdd",
     "genv",
     "gfind",
+    "gkill",
     "gmv",
     "gnice",
     "gnohup",
     "grm",
     "gshred",
     "gstdbuf",
+    "gtar",
     "gtime",
     "gtimeout",
     "gtruncate",
+    "gunlink",
     "gxargs",
 ];
 
@@ -401,6 +406,10 @@ mod tests {
                 "git -C a -c b=c --no-pager checkout ./d",
                 "git -C a -c b=c --no-pager checkout -- ./d",
             ),
+            (
+                "git --git-dir a --work-tree b --namespace c checkout ./d",
+                "git --git-dir a --work-tree b --namespace c checkout -- ./d",
+            ),
             // The words may come from elsewhere.
             ("xargs git checkout", "xargs git checkout -- x"),
             ("xargs git checkout HEAD", "xargs git checkout -- HEAD x"),
@@ -431,10 +440,12 @@ mod tests {
             "git checkout -t a/b c",
             "git checkout --track=direct a/b c",
             "git checkout --detach a b",
+            "git checkout -d a b",
             // One side of a merge.
             "git checkout --ours a b",
             "git checkout --theirs ./a",
             "git checkout -2 a b",
+            "git checkout -3 a b",
             // The tool reads these.
             "git checkout HEAD -- a",
             "git checkout -- a -q",
@@ -534,6 +545,7 @@ mod tests {
             ("a'b'\"c\"d", "abcd"),
             ("a\\ b\\'", "a b'"),
             ("'a\\b\"'", "a\\b\""),
+            ("'a\\\\b\\'", "a\\\\b\\"),
             ("\"a'b\\\"\\$\\`\\\\\\n\"", "a'b\"$`\\\\n"),
             ("a\\", "a"),
             ("'a", "a"),
