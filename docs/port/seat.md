@@ -164,6 +164,12 @@ login.
   refused with `other_project`, as for every session.
 - A terminal on an Arena that is another host was not tried. The design left it out.
 - With a person at the input box a draft is the normal state. Pointers will often wait.
+- The rule file does not refuse a rule with the id `by-hand`. The sweep would take the token of
+  a session of such a rule for the token of a seat that was left, and end it. No rule of the
+  default set is called so. The check belongs into `maykr-core/src/rule/validate.rs`, which
+  this port did not touch.
+- `maykr seat leave <seat>`, typed in the terminal that holds that seat, gives the seat back and
+  keeps the file. That terminal answers `dead_token` until `maykr seat leave` is typed there.
 
 ## What needs the real world
 
@@ -199,3 +205,19 @@ Mutation-tested by hand, each mutation put in, the tests run, taken out: the rul
 engine, eleven of the API, fifteen of the client and the CLI, and three seams (the look at the
 program in front in the Rex script, the name of the variable, the wiring in the binary). Every
 one was caught by a test.
+
+A second pair of eyes did the same again, with 77 single mutations over the engine, the API,
+`Seating`, the Rex side, the client and the CLI. 22 of them were held by no test:
+
+- 15 have a test now. Among them: nothing is typed once another program is in front, also where
+  the screen still stands as it was seen. The contract case passed without that check in the
+  Rex script, because the screen changes when the program leaves.
+- One was a condition that decided nothing. It is gone.
+- Five are one of several checks for one thing. Only all of them taken out turn a test red: the
+  full name of a terminal (three checks), the look only while the program is in front (two),
+  the file of a seat never read for a session of the daemon (two).
+- One has no test: a block of the mux that is no terminal. The bench opens none.
+
+It found one defect. `maykr seat leave` with a file that cannot be used went to the daemon
+without a token. Under `trust = "none"` such a call is the Slayer's: it gave back the
+coordinating seat of the Project, whichever terminal held it. See "Decided".
