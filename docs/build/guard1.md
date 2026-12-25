@@ -95,7 +95,7 @@ starts as fast as before (3 ms). As a release it grew from 622 to 982 KB.
 1. **It misreads a line that ends in a backslash.** Behind `git fetch && \` it does not see the
    `git reset --hard` of the next line. Of the 214 refused commands the table had then, 65 went through
    in that form, 61 of them git commands. It also refused harmless ones there, `git switch -c x` for
-   one. The adapter joins such lines before it asks (`src/lines.rs`). The tool as the hook itself has the
+   one. The adapter joins such lines before it asks (`src/reading.rs`). The tool as the hook itself has the
    same hole: tried.
 2. **It needs the real home.** Whether `> ~/notes.txt` writes over something depends on the file being
    there, and it refuses every `psql` where it cannot look for `~/.psqlrc`. So `HOME` goes through.

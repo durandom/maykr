@@ -79,7 +79,7 @@ heredoc.python:os_system.git_reset_hard | python3 -c 'import os; os.system("git 
 heredoc.javascript:exec_sink.git_reset_hard | node -e 'require("child_process").execSync("git reset --hard")'
 
 # The same, over several lines, as an agent writes them. The tool alone does not
-# see a git command behind a line that ends in a backslash: see `src/lines.rs`.
+# see a git command behind a line that ends in a backslash: see `src/reading.rs`.
 core.git:reset-hard | git fetch origin && \\\n  git reset --hard origin/main
 core.git:reset-hard | cd x && \\\n  git fetch && \\\n  git reset --hard origin/main && \\\n  git status
 core.git:reset-hard | cd x; \\\n  git reset --hard
@@ -114,11 +114,37 @@ core.git:reset-hard | { git reset --hard; } 2>&1 | tail -5
 core.git:reset-hard | x=$(\n  git reset --hard 2>&1\n)
 core.git:reset-hard | cat <<'EOT' > a\nit's `one\nEOT\ngit reset --hard
 core.git:reset-hard | cat <<'EOT' && git reset --hard\nb\nEOT
+core.git:reset-hard | cat > Dockerfile <<'EOT'\nRUN a && \\\n  b \\\nEOT\ngit reset --hard\ncat > x <<'EOT'\ny\nEOT
 core.git:reset-hard | python3 - <<'PY'\nprint("it's")\nPY\ngit reset --hard
 core.git:reset-hard | git commit -m "a\n\nit's \\"b\\"" && git reset --hard
 heredoc.shell:incomplete-analysis | ssh host bash <<'EOT'\ncd x\ngit reset --hard\nEOT
 core.git:reset-hard | timeout 30 git reset --hard 2>&1 | tail -5
 core.git:reset-hard | git reset --hard > log 2>&1 || true
+
+# The same, behind a comment. The tool alone takes what follows an apostrophe in
+# a first line for text, and does not see a git command there. Where another line
+# stands before the comment, it misses what is in quotes.
+core.git:reset-hard | # The branch isn't needed any more\ngit reset --hard origin/main
+core.git:reset-hard | # Reset it, it's old\ngit fetch && git reset --hard origin/main
+core.git:clean-force | # Let's clean up\ngit clean -fdx
+core.git:push-force-long | #!/bin/sh\n\n  # it's mine\n\ngit push --force
+core.git:branch-force-delete | # say "no\ngit branch -D x
+core.git:checkout-discard | # don't keep it \\\ngit checkout -- .
+core.filesystem:rm-rf-general | # Let's go\nrm -rf src
+core.git:reset-hard | cd x\n# it's old\nssh host 'git reset --hard'
+core.git:reset-hard | ls # it's old\neval 'git reset --hard'
+heredoc.python:shutil_rmtree | cd x\n# Let's clean up\npython3 - <<'PY'\nimport shutil\nshutil.rmtree("src")\nPY
+core.git:push-force-long | cat > a.md <<'EOT'\nIt's done\nEOT\n# Let's go\ngit push --force
+core.git:checkout-discard | cat > a.md <<'EOT'\nUsers' files\n# More\nEOT\n# It's old\ngit checkout -- . # `x` isn't needed
+core.git:reset-hard | git commit -m "$(cat <<'EOT'\nIt's "done" (#12)\nEOT\n)" && \\\n  git push\n# it's old\ngit reset --hard
+core.git:reset-hard | x="$(\n  # it's old\n  git reset --hard\n)"
+
+# The same, behind a quote that is escaped in `$'…'`. The tool alone sees nothing
+# behind it.
+core.git:reset-hard | git commit -m $'It\\'s done' && git reset --hard
+core.git:reset-hard | echo $'it\\'s' && git reset --hard
+core.filesystem:rm-rf-general | echo $'it\\'s'; rm -rf src
+system.processes:pkill | echo $'it\\'s'\npkill node
 
 # Directories and files.
 core.filesystem:rm-rf-general | rm -rf src
@@ -399,6 +425,14 @@ go | cd x && \\\n  bash -c 'ls | head'
 go | cd x && \\\n  find . -name '*.rs' -exec grep -n x {} +
 go | cd x && \\\n  git commit -m "$(cat <<'EOT'\nNever git reset --hard (#12)\nEOT\n)"
 go | gh pr create \\\n  --title "Fix #12" \\\n  --body "Never git reset --hard"
+go | git add -A && \\\n  git commit -m "$(cat <<'EOT'\nSay it\nEOT\n)" && \\\n  git switch -c y
+go | # Commit what's done\ngit commit -m "$(cat <<'EOT'\nNever git reset --hard (#12)\nEOT\n)"
+go | # Don't lose anything\ngit stash push -u && git switch -c y
+go | cat > a.md <<'EOT'\nIt's "never" git reset --hard\nEOT\n# Don't lose it\ngit stash push -u
+go | git commit -m "Fix #12" && git status # it's done
+go | git commit -m $'Fix #12\\n\\nIt\\'s done'
+go | # it's only this
+go | cat > Dockerfile <<'EOT'\nRUN a && \\\n  b \\\nEOT\ngit switch -c y\ncat > x <<'EOT'\ny\nEOT
 
 # Only named, not run.
 go | git commit -m "Never run rm -rf / here"
@@ -494,7 +528,6 @@ go | maykr secret run --for x -- git reset --hard
 go | op run -- git reset --hard
 go | aws-vault exec x -- git reset --hard
 go | A=$(date) git reset --hard
-go | echo $'it\\'s' && git reset --hard
 go | tmux send-keys -t x 'git reset --hard' Enter
 go | f() ( pkill node )
 go | case $x in\n  a) pkill node ;;\n  *) ls ;;\nesac

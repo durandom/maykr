@@ -165,7 +165,7 @@ fn a_go_without_readable_words_is_no_answer() {
 fn a_tool_that_gave_up_by_itself_is_no_answer() {
     let said = r#"{"schema_version":1,"command":"git status","decision":"indeterminate","reason":"The analysis did not complete."}"#;
     let reason = reason(judged(&prints(said, 1)));
-    assert!(reason.contains("in time"), "{reason}");
+    assert_eq!(reason, "it could not judge this command");
 }
 
 #[test]
@@ -277,10 +277,10 @@ fn the_tool_is_asked_in_its_test_mode_and_in_the_directory_of_the_command() {
 
 #[test]
 fn a_command_with_two_readings_may_run_only_when_both_may() {
-    // In a comment the backslash joins nothing: see `lines.rs`.
+    // In a comment the backslash joins nothing: see `reading.rs`.
     let command = "git status # look \\\ngit reset --hard";
     let joined = "git status # look git reset --hard";
-    let ended = "git status # look \ngit reset --hard";
+    let ended = "git status \ngit reset --hard";
     let go = |command: &str| {
         let answer = json!({"schema_version": 1, "command": command, "decision": "allow"});
         prints(&answer.to_string(), 0)

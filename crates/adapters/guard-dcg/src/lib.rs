@@ -6,7 +6,7 @@
 //! hook of a harness itself, for four reasons: a broken tool would block
 //! `maykr` too, it would read the environment and the lists of whoever
 //! started the Session, it would tell an agent how to get past it, and it
-//! misreads a command over several lines (`lines`).
+//! misreads some commands (`reading`).
 //!
 //! # What counts and what does not
 //!
@@ -26,8 +26,8 @@
 //! anything else gives `NoAnswer`.
 
 mod instead;
-mod lines;
 pub mod provision;
+mod reading;
 mod rules;
 mod there;
 
@@ -102,7 +102,7 @@ impl Guard for DcgGuard {
         };
         let begun = Instant::now();
         let mut verdict = Verdict::Go;
-        for text in lines::readings(&question.command) {
+        for text in reading::texts(&question.command) {
             verdict = self.judge(&text, dir, begun)?;
             if verdict != Verdict::Go {
                 break;
@@ -196,7 +196,7 @@ fn read(command: &str, rules: &Path, code: Option<i32>, stdout: &str) -> Result<
                 instead: words.instead,
             })
         }
-        (1, Some("indeterminate")) => Err(no_answer("it could not judge the command in time")),
+        (1, Some("indeterminate")) => Err(no_answer("it could not judge this command")),
         _ => Err(unreadable()),
     }
 }

@@ -21,6 +21,7 @@ const ASK: &str = "Must it be this very command? Do not reword it. Ask: maykr as
 
 /// What follows where the guard did not answer.
 const SILENT: &str = "Nothing was run: no answer is a no. Do not look for a way around it.\n\
+    Is it only this command? Run its steps one by one.\n\
     Is it silent about other commands too? Then say so: maykr ask <bead> \"the guard does not answer: <why, in words>\"\n\
     `maykr` runs without the guard: one call, on one line, without ; & | < > $ ( ) and backticks.\n";
 
@@ -201,7 +202,7 @@ fn the_reset_is_refused() -> Said {
 #[test]
 fn a_go_is_silent() {
     let stage = Stage::new("guard-go");
-    let odd = "echo \"a'b\\c\" | tee 'x\ty'\ngit status # ü";
+    let odd = "echo \"a'b\\c\" | tee 'x\ty'\ngit status 'ü'";
     stage.answers(&[lets("git status"), lets(odd)]);
     assert_eq!(stage.about("git status"), go());
     assert_eq!(stage.about(odd), go());
@@ -406,7 +407,7 @@ fn what_maykr_secret_run_starts_is_judged_by_itself() {
     for (command, behind) in [
         (
             "maykr secret run --for x -- git reset --hard",
-            " git reset --hard",
+            "git reset --hard",
         ),
         (
             "cd a && \"$MAYKR_BIN\" --project p secret run --for x -- git reset --hard; ls",

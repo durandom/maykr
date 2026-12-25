@@ -294,6 +294,7 @@ const NOTHING: &str = "Nothing was run: no answer is a no. Do not look for a way
 fn silent(reason: &str) -> String {
     format!(
         "maykr: refused: the guard did not answer: {reason}.\n{NOTHING}\
+         Is it only this command? Run its steps one by one.\n\
          Is it silent about other commands too? Then say so: \
          maykr ask <bead> \"the guard does not answer: <why, in words>\"\n\
          `maykr` runs without the guard: one call, on one line, \
