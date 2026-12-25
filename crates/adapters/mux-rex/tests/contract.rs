@@ -684,6 +684,55 @@ fn a_pane_a_person_named_is_none_of_ours() {
 }
 
 #[test]
+fn what_is_no_terminal_is_none_of_ours_whatever_its_label() {
+    if skipped().is_some() {
+        return;
+    }
+    let mut bench = bench(&["cat"]);
+    let (ganymede, project) = (arena("ganymede"), project());
+    let uac = uac(&project);
+    let server = &servers().0;
+    start(&mut bench, &uac);
+    let (mark, tail) = marked(&bench, server, &uac);
+    let namespace = bench.namespace.clone();
+    // A person keeps views of files, which are no terminals. One carries
+    // the label a terminal of an earlier maykr carried, one the very label
+    // of the session that runs, one a label of the namespace that nobody
+    // can read. A session of maykr's is a terminal: none of them is one.
+    let mut theirs = [
+        format!("{namespace} files of an earlier time"),
+        format!("{namespace}@{mark}/{tail}"),
+        format!("{namespace}@files"),
+    ];
+    let kept = format!("kept-{namespace}");
+    let sessions: Vec<String> = theirs
+        .iter()
+        .map(|label| server.other_by_hand(&kept, label))
+        .collect();
+
+    // No look stops for them, none is listed, and none is closed.
+    let listed = bench.mux.list(&ganymede).expect("a list");
+    assert_eq!(listed.len(), 1, "{listed:?}");
+    assert_eq!(bench.mux.state(&ganymede, &uac), SessionState::Running);
+    bench.mux.stop(&ganymede, &uac).expect("a stop");
+    assert_eq!(bench.mux.state(&ganymede, &uac), SessionState::Absent);
+    bench.mux.forget(&ganymede, &uac).expect("a forgetting");
+    assert_eq!(bench.mux.list(&ganymede), Ok(Vec::new()));
+
+    let mut left: Vec<String> = server
+        .tabs_of(&kept)
+        .into_iter()
+        .flat_map(|tab| tab.panes)
+        .collect();
+    left.sort();
+    theirs.sort();
+    assert_eq!(left, theirs);
+    for session in sessions {
+        server.take_away(&session);
+    }
+}
+
+#[test]
 fn nothing_is_typed_into_a_program_that_is_over() {
     if skipped().is_some() {
         return;

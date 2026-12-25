@@ -339,6 +339,15 @@ impl Reached {
         text(&made["session_id"])
     }
 
+    /// A person makes a session of rex labelled `label`, with one window
+    /// and in it something that is no terminal, labelled `block`: a view of
+    /// files. Gives the id of the session.
+    pub fn other_by_hand(&self, label: &str, block: &str) -> String {
+        let arguments = serde_json::json!({ "label": label, "block": block });
+        let made = self.script(OTHER_BY_HAND, &arguments);
+        text(&made["session_id"])
+    }
+
     /// A person opens a window of their own in the session `session_id`,
     /// with a terminal labelled `terminal` that runs `cat`. It does not come
     /// to the front.
@@ -955,6 +964,17 @@ return assert(rex.call("session.create", {
       label = rex.args.terminal,
       options = { shell = "none", login = false, command = { "cat" } },
     },
+  } },
+}))
+"#;
+
+/// What is no terminal: the sort of block that shows files.
+const OTHER_BY_HAND: &str = r#"
+return assert(rex.call("session.create", {
+  label = rex.args.label,
+  initial_windows = { {
+    window_label = "theirs",
+    layout = rex.layout.block{ flavor = "com.superlogical.fs.fs", label = rex.args.block },
   } },
 }))
 "#;
