@@ -300,6 +300,9 @@ fn everything_of_a_session_is_made_on_its_arena_and_removed_there() {
     assert!(!there(&dir).exists());
     assert!(there(&tree).join(".git").is_file());
     assert!(there(&work.join("clone")).exists());
+    // Forgotten after that, there is nothing left to do.
+    assert_eq!(it.launching.forget(&triton(), &id), Ok(()));
+    assert!(there(&tree).join(".git").is_file());
 }
 
 /// `own` and a socket are servers of the host of the Arena. Asked from
@@ -323,9 +326,6 @@ fn the_mux_of_an_arena_is_asked_over_there_whatever_its_word() {
 
         let calls = it.far.calls().split_off(before);
         assert_eq!(calls.len(), 1, "{calls:?}");
-    // Forgotten after that, there is nothing left to do.
-    assert_eq!(it.launching.forget(&triton(), &id), Ok(()));
-    assert!(there(&tree).join(".git").is_file());
         let words = std::iter::once(&calls[0].program).chain(&calls[0].args);
         let words: Vec<&String> = words.collect();
         assert!(words.contains(&&tool), "{words:?}");
@@ -426,6 +426,8 @@ fn what_can_be_opened_is_what_the_role_files_say_when_the_daemon_starts() {
         yolo,
         refused: BTreeMap::new(),
     };
+    let pm = || ("pm".parse().unwrap(), may(false));
+    let uac = |yolo| ("uac".parse().unwrap(), may(yolo));
     let role = "projects/widget/roles/uac.toml";
     let rest = start();
 
@@ -449,8 +451,6 @@ fn a_role_on_a_harness_that_may_not_run_refuses_the_project_and_says_which() {
         let it = far();
         change(&it.site);
         let mut rest = Rest::new(it.site.shared(Rc::new(it.far.clone())));
-    let pm = || ("pm".parse().unwrap(), may(false));
-    let uac = |yolo| ("uac".parse().unwrap(), may(yolo));
         let refused = rest.add(&project).expect_err("it may not run").to_string();
         assert!(rest.openings(&project).is_empty());
         refused
