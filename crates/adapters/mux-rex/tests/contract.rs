@@ -868,6 +868,70 @@ fn what_is_no_terminal_is_none_of_ours_whatever_its_label() {
     }
 }
 
+// What an app keeps for a person: a terminal that was closed and can be
+// brought back.
+
+#[test]
+fn a_terminal_closed_for_undoing_is_hidden_from_every_look_while_its_program_runs_on() {
+    if skipped().is_some() {
+        return;
+    }
+    // The program says who it is and then reads on, as an agent works on.
+    let dir = support::KeptDir::new("hidden");
+    let note = dir.path().join("pid");
+    let says_who = format!("echo $$ > '{}'; exec cat", note.display());
+    let mut bench = bench(&["sh", "-c", &says_who]);
+    let (ganymede, id) = started(&mut bench);
+    let server = &servers().0;
+    let who = || std::fs::read_to_string(&note).unwrap_or_default();
+    wait_until("the program to say who it is", || who().ends_with('\n'));
+    let first = who().trim().to_owned();
+    let runs = |pid: &str| {
+        let asked = Command::new("/bin/ps").args(["-p", pid]).output();
+        asked.expect("ps").status.success()
+    };
+    assert!(runs(&first));
+
+    // A person closes its tab in an app, and the app asks for a close that
+    // can be undone. The server then keeps the terminal out of every window
+    // and out of every list, with its program running, until the person
+    // undoes the close, the app leaves, or the time is over: a minute with
+    // rex 1.0.1, up to ten as a later one is documented.
+    let app = server.stand_in(Answers::Went);
+    assert_eq!(server.close_for_undoing(&app, &bench.prefix(&id)), 1);
+
+    // No request of the tool names such a terminal. So the mux says that
+    // there is no session, while its agent works on, and a stop finds
+    // nothing to stop. This is the truth about rex, and not what a daemon
+    // wants: see "Open" in the note of the package. When this test fails
+    // because the terminal is listed, the adapter can do better.
+    assert_eq!(bench.mux.state(&ganymede, &id), SessionState::Absent);
+    assert_eq!(bench.mux.list(&ganymede), Ok(Vec::new()));
+    bench.mux.stop(&ganymede, &id).expect("a stop");
+    assert!(runs(&first), "the program went with its terminal");
+
+    // A daemon that takes "absent" for "ended" starts the session again.
+    // When the person then undoes the close, two agents run under one id.
+    assert_eq!(
+        bench.mux.start(&ganymede, &id, &spec(&id)),
+        Ok(Started::New)
+    );
+    wait_until("the second program to say who it is", || {
+        who().ends_with('\n') && who().trim() != first
+    });
+    let second = who().trim().to_owned();
+    assert!(server.undo_close(&app), "nothing came back");
+    assert_eq!(server.terminals(&bench.prefix(&id)).len(), 2);
+    assert!(runs(&first) && runs(&second));
+
+    // The mux speaks of one session then, and a stop ends both.
+    assert_eq!(bench.mux.list(&ganymede).map(|all| all.len()), Ok(1));
+    assert_eq!(bench.mux.state(&ganymede, &id), SessionState::Running);
+    bench.mux.stop(&ganymede, &id).expect("a stop");
+    wait_until("both programs to end", || !runs(&first) && !runs(&second));
+    assert_eq!(server.terminals(&bench.prefix(&id)).len(), 0);
+}
+
 // The script, asked past the adapter: what it does for a caller that leaves
 // something out. The adapter names a session in every verb about one, and
 // the script does not rely on that.

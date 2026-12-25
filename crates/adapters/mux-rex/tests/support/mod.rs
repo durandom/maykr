@@ -671,8 +671,34 @@ pub struct StandIn {
 /// is ended. `stand-in.ready` is answered always and not noted: a test asks
 /// it until the script listens. With `rex.args.label` it carries that label,
 /// as an app carries the name a person gave it.
+///
+/// Two more are answered always and not noted, for what a person does at an
+/// app: `stand-in.close` closes the terminals it is given so that the close
+/// can be undone, as an app does for a tab a person closes, and
+/// `stand-in.undo` undoes its last close. Only the client that closed can
+/// undo, and only while it stays: so it is this script that does both. A
+/// server may spell "can be undone" in one of two ways, and takes the one
+/// it knows.
 const IN_PLACE_OF_AN_APP: &str = r#"
 local how = rex.args.how
+local function as_a_person(ev)
+  if ev.action == "stand-in.close" then
+    local closed = 0
+    for _, at in ipairs(ev.args.places or {}) do
+      assert(rex.call("session.attach", { session_id = at.session_id }))
+      local _, refused = rex.call("block.close", {
+        session_id = at.session_id, block_id = at.block_id,
+        undoable = true, undoable_for_secs = 600,
+      })
+      if refused == nil then closed = closed + 1 end
+    end
+    return { closed = closed }
+  end
+  if ev.action == "stand-in.undo" then
+    local back = rex.call("client.undo_close", {})
+    return { back = back ~= nil }
+  end
+end
 if rex.args.attach ~= nil then
   assert(rex.call("session.attach", { session_id = rex.args.attach }))
 end
@@ -683,6 +709,11 @@ end
 rex.on("client_perform_requested", function(ctx, ev)
   if ev.action == "stand-in.ready" then
     rex.call("client.reply", { call_id = ev.call_id, result = true })
+    return
+  end
+  local done = as_a_person(ev)
+  if done ~= nil then
+    rex.call("client.reply", { call_id = ev.call_id, result = done })
     return
   end
   local note = assert(io.open(rex.args.heard, "a"))
@@ -712,7 +743,38 @@ local answered = rex.call("client.perform",
 return { ready = answered ~= nil }
 "#;
 
+/// Lua: asks the client `rex.args.client` to perform `rex.args.action` with
+/// `rex.args.args`, and gives what it answered: the server hands that on
+/// as `result`, beside who performed it.
+const ASK_A_STAND_IN: &str = r#"
+local answered, refused = rex.call("client.perform", {
+  client_id = rex.args.client, action = rex.args.action, args = rex.args.args, timeout_ms = 5000,
+})
+assert(refused == nil, refused)
+return answered.result
+"#;
+
 impl PrivateServer {
+    /// A person closes the terminals `prefix` names at the app `app` stands
+    /// in for: so that the close can be undone. Gives how many the server
+    /// took the close of.
+    pub fn close_for_undoing(&self, app: &StandIn, prefix: &str) -> u64 {
+        let script = format!("{EACH_TERMINAL}{PLACES}");
+        let places = self.script(&script, &serde_json::json!({ "prefix": prefix }));
+        let arguments = serde_json::json!({
+            "client": app.id, "action": "stand-in.close", "args": { "places": places["places"] },
+        });
+        let done = self.script(ASK_A_STAND_IN, &arguments);
+        done["closed"].as_u64().expect("a number")
+    }
+
+    /// The person undoes the last close at that app. False when the server
+    /// had nothing to bring back.
+    pub fn undo_close(&self, app: &StandIn) -> bool {
+        let arguments = serde_json::json!({ "client": app.id, "action": "stand-in.undo" });
+        self.script(ASK_A_STAND_IN, &arguments)["back"] == true
+    }
+
     /// Connects a stand-in for an app to this server.
     pub fn stand_in(&self, answers: Answers) -> StandIn {
         self.stand_in_at(answers, None, None)
@@ -845,6 +907,13 @@ local function each_terminal(act)
     end
   end
 end
+"#;
+
+/// Lua: where each terminal is that `rex.args.prefix` names.
+const PLACES: &str = r#"
+local places = {}
+each_terminal(function(at) table.insert(places, at) end)
+return { places = places }
 "#;
 
 const INSTANCE: &str = r#"return assert(rex.call("server.status")).instance_id"#;
