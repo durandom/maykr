@@ -168,6 +168,13 @@ The Slayer gets a notice in the Inbox in three cases, each once:
   seconds, and 6 to 12 with other builds on the machine. A request waits that long, for one incident
   and not for all of a storm.
 - The HTTPS rules stand twice now, in the mint and here. One shared crate is work for the merge.
+- A bug at the top level with a title like that of an incident ("Incident <id>: ...") and no
+  entry `alarm.id` counts as a bead that was cut short. Beside the bead of that incident it does
+  no harm: the one with the entry is taken. Where no bead has that id, the daemon marks it, and
+  closes it when the pager says that this incident is over. A bead does not say who filed it.
+- Two rings with the same time are one wake: the store records no change for an equal value. By
+  the reference of the vendor the time moves with every change of the status.
+- No test proves that no proxy is taken from the environment. The mint has none either.
 
 ## What needs the real world
 
@@ -179,6 +186,27 @@ The Slayer gets a notice in the Inbox in three cases, each once:
 - What the wrong region answers to a good key.
 - A live UAC that is woken by an alarm with nobody there. In the test of the whole way the summon
   ends at a mux that is not there.
+
+## Second look
+
+A second pair of eyes read the branch against the cut and broke the code on purpose in 68
+places, one at a time. 60 breaks turned a test red at once. For seven of the other eight a test
+was added or made stricter:
+
+- The list is asked for what rings and what is taken, for all dates, a hundred per page.
+- A page that is whole and too long is refused for its length.
+- The bead with the entry `alarm.id` goes before a bug that only has such a title.
+- The label stays off when the Slayer took it off.
+- A look counts as missed after 60 seconds, not later.
+- A refused key ends the row of looks without an answer.
+- A look that took its time asks about no single incident. `look` gets its patience as a
+  parameter for that test: the only change to the code.
+
+One break no test sees. The log line for an incident that is not filed gives the code of the
+refusal. With its message in the line every test stays green: no fake store refuses a write with
+a text of its own.
+
+No defect was found in what the code does.
 
 ## At the merge
 
