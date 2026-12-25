@@ -6,11 +6,14 @@
 //! session before that time has passed, and the first one is stopped once
 //! more before it gets one.
 
+use std::rc::Rc;
+use std::time::Duration;
+
 use maykr_core::{
     Actor, BeadStore, ChangeKind, LedgerState, Mux, Report, SeatAddress, SessionEnd, SessionState,
     Stall, SummonId, WaitingOn,
 };
-use maykr_engine::{HIDDEN_FOR, Pending, REPORT_GRACE, Step, Ticked};
+use maykr_engine::{HIDDEN_FOR, Pace, Pending, REPORT_GRACE, Step, Ticked};
 use maykr_testkit::Crash;
 
 use super::{DEADLINE, World, beat, parsed, sentinel, summon, t, triton, uac, world};
@@ -139,6 +142,66 @@ fn a_close_that_is_undone_leaves_the_session_at_its_work() {
         .report(&parsed("s-1"), done, t(4 * HIDDEN + 1))
         .expect("the report of a session that was at work all along");
     assert_eq!(w.mux.started().len(), 1);
+}
+
+/// The Arena does not say which sessions it has, and meanwhile the person
+/// undoes the close. By the clock the time is over, and a stop would go
+/// through: it would end a session that is at work again.
+#[test]
+fn a_close_that_is_undone_while_the_arena_lists_nothing_costs_no_session() {
+    for refuses in [true, false] {
+        let w = world();
+        let id = w.at_work(&w.one, "s-1");
+        w.mux.close_in_app(&triton(), &id);
+        tick(&w, 3);
+        if refuses {
+            let why = Some("a terminal stands in the way");
+            w.mux.refuses_lists(&triton(), why);
+        } else {
+            w.mux.make_unreachable(&triton());
+        }
+        w.mux.undo_close(&triton(), &id);
+
+        // One that was away is back right after the look at it.
+        let mux = w.mux.clone();
+        let back = move || {
+            mux.make_reachable(&triton());
+            Duration::ZERO
+        };
+        let pace = Pace {
+            elapsed: Rc::new(back),
+            changes: Duration::MAX,
+            beat: Duration::MAX,
+        };
+        let ticked = (w.engine().paced(pace, None).tick(t(3 + HIDDEN))).unwrap();
+
+        assert_eq!(ticked.refused.len(), usize::from(refuses));
+        assert_eq!(ticked.unreachable.len(), usize::from(!refuses));
+        assert_eq!(w.mux.told_to_stop(), []);
+        w.mux.refuses_lists(&triton(), None);
+        assert_eq!(tick(&w, 4 + HIDDEN).crashed, []);
+        assert_eq!(w.mux.running(), [(triton(), id)]);
+    }
+}
+
+#[test]
+fn the_time_goes_on_while_the_arena_lists_nothing() {
+    let w = world();
+    let id = started(&w);
+    w.mux.close_in_app(&triton(), &id);
+    tick(&w, 2);
+    let why = Some("a terminal stands in the way");
+    w.mux.refuses_lists(&triton(), why);
+    tick(&w, 2 + HIDDEN);
+    assert_eq!(w.mux.told_to_stop(), []);
+    w.mux.vanish(&triton(), &id);
+    w.mux.refuses_lists(&triton(), None);
+
+    // The first look that says it is still gone is enough.
+    let ticked = tick(&w, 3 + HIDDEN);
+
+    assert_eq!(w.mux.told_to_stop(), [(triton(), id.clone())]);
+    assert_eq!(ticked.summons, [(id, Step::Started)]);
 }
 
 #[test]

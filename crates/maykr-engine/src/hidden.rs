@@ -14,9 +14,10 @@
 //! stops as ever (`session_of`). Its seat gets no other session, it is no
 //! crash, and its place under the cap is not free.
 //!
-//! When its time is over (`HIDDEN_FOR`) it is stopped once more, for
-//! whatever may be left of it, and from then on it is over. When the person
-//! undid the close, it is listed again, and nothing has happened.
+//! When its time is over (`HIDDEN_FOR`) and it is still missing, it is
+//! stopped once more, for whatever may be left of it, and from then on it is
+//! over. When the person undid the close, it is listed again, and nothing
+//! has happened.
 //!
 //! A terminal the Slayer took a seat in by hand is not among them. The
 //! daemon did not start what runs there and never stops it: a seat whose
@@ -129,21 +130,29 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
     /// nothing keeps them any longer. From then on each is over. One whose
     /// stop does not go through is tried again at the next tick, and its
     /// seat waits.
+    ///
+    /// The look of this very tick has to have missed it, too. While an Arena
+    /// does not list its sessions, the person may undo the close, and the
+    /// stop would end a session that is at work again.
     pub(crate) fn stop_what_is_gone(
         &mut self,
         state: &mut LedgerState,
         now: Timestamp,
     ) -> Result<(), LedgerError> {
         let over = |since: &Option<Timestamp>| since.is_some_and(|s| now >= later(s, HIDDEN_FOR));
+        let listed = |arena: &ArenaName| {
+            !state.unreachable.contains(arena) && !state.refused.contains_key(arena)
+        };
         let gone = state.ran.iter().filter(|(_, since)| over(since));
-        let gone: Vec<SummonId> = gone.map(|(id, _)| id.clone()).collect();
-        for id in self.left(Stage::Endings, gone, ToString::to_string) {
+        let gone = gone.filter_map(|(id, _)| {
+            let arena = &self.role(id.seat())?.arena;
+            listed(arena).then(|| (arena.clone(), id.clone()))
+        });
+        let gone: Vec<(ArenaName, SummonId)> = gone.collect();
+        for (arena, id) in self.left(Stage::Endings, gone, |(_, id)| id.to_string()) {
             if self.enough(Stage::Endings, || id.to_string()) {
                 break;
             }
-            let Some(arena) = self.role(id.seat()).map(|role| role.arena.clone()) else {
-                continue;
-            };
             if self.mux.stop(&arena, &id).is_ok() {
                 state.ran.remove(&id);
                 self.ledger.save(state)?;
