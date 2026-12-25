@@ -1,17 +1,33 @@
 //! The Mux facade (`maykr_core::Mux`) over rex.
 //!
-//! A session of maykr's is a rex session on the server of its Arena. Its label
-//! names the summon it was started for and what it was started with, so the
-//! adapter keeps no state of its own: a restarted daemon, or a daemon on
-//! another machine, finds every session again by asking the server.
+//! A session of maykr's is a terminal on the rex server of its Arena. The
+//! label of the terminal names the summon it was started for and what it was
+//! started with, so the adapter keeps no state of its own: a restarted
+//! daemon, or a daemon on another machine, finds every session again by
+//! asking the server.
+//!
+//! Where a person sees it: the sessions of a Project are the tabs of one
+//! session of rex, which carries the name of the Project.
 //!
 //! ```text
-//! start   look for the label; nothing runs under it: create the session
-//! list    the sessions whose label lies in the namespace
+//! session of rex   the Project            token-burn
+//! window (tab)     the seat, for people   sentinel tb-12
+//! terminal         the session of maykr   maykr@d4c8f3a1/1042:r4:sentinel@token-burn/tb-12 tb-12
+//! ```
+//!
+//! Only the label of the terminal is read back (`label`). The other two are
+//! for people, who may rename them, move a tab to another session, or split
+//! a terminal of their own off beside one of maykr's.
+//!
+//! ```text
+//! start   look for a terminal under the id; none runs: a new window with
+//!         the terminal in it, in the session that has the name of the
+//!         Project, which is made when there is none
+//! list    the terminals whose label lies in the namespace
 //! state   running: the program is not over; ended: see below; absent: no
-//!         label, or no terminal of ours in the session that has it
+//!         terminal under the id
 //! send    paste the text into the terminal, then Enter
-//! stop    close the terminal, then take away the session it leaves empty
+//! stop    close the terminal, and nothing else
 //! view    state, the status the program reports, who is attached, and what
 //!         the screen shows: input box and dialog
 //! screen  the lines the terminal shows, with their styling; of a program
@@ -38,20 +54,31 @@
 //! the record: it is told to stay when its program is over, and then holds
 //! the exit code and the last screen. The next `start` under the id clears
 //! it away. A session that was stopped leaves no record: it is absent. So is
-//! one whose terminal a person closed, though rex keeps the session it was
-//! in.
+//! one whose terminal, or whose tab, a person closed.
 //!
-//! A person can open a terminal of their own in the session of a program.
-//! No verb closes it: a stop, a forgetting and the next start close the
-//! terminal of the program and no other. The session of rex is theirs then,
-//! and loses the label for the one that rex chooses. So under one id the
-//! server holds the session and nothing else.
+//! **No verb takes a session of rex away, and none closes a window.** The
+//! session holds every session of its Project and whatever a person keeps
+//! there; a window may hold a terminal a person split off. A stop, a
+//! forgetting and the next start close the terminal the adapter made, by
+//! what the server calls it, and no other. A session of rex whose last tab
+//! went stays, empty, also one the adapter made: the next start uses it.
 //!
-//! A rex server that is started again restores its sessions, each terminal
-//! with a shell in place of the program it ran. So the terminal's label
-//! names the instance of the server that started it, and a terminal of an
-//! earlier instance is a session whose program is gone: it has ended, and
-//! left no code.
+//! The session of a Project is found by its label, which must be the name of
+//! the Project sign for sign. Labels are not unique in rex. Of two sessions
+//! with the name, the one that already holds a terminal of this mux is
+//! used, else the first the server lists.
+//!
+//! A rex server that is started again restores its terminals, each with a
+//! shell in place of the program it ran. So the label of a terminal carries
+//! a mark of the instance of the server that started it (`mark`), and a
+//! terminal of an earlier instance is a session whose program is gone: it
+//! has ended, and left no code.
+//!
+//! An earlier maykr kept one session of rex for every session of its own,
+//! and marked the terminal with the namespace, a blank and the instance.
+//! Nothing here reads that form. A terminal that still carries it stops
+//! every look, by name: unseen, it would work on beside a second session for
+//! the same seat.
 //!
 //! Every verb is one run of `rex do` with the script in `mux.lua`, so one
 //! process and one connection. What the script is told goes in on its
@@ -88,6 +115,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use thiserror::Error;
 
+pub use label::mark;
 pub use provision::{
     APP, CHANNEL, COMES_UP, INSTALL_SCRIPT, RexRelease, RexTool, SMOKE_CASES, TOOL_NAME,
     read_version, smoke,
@@ -168,8 +196,9 @@ pub enum ConfigError {
 
 /// A mux that keeps maykr's sessions in rex.
 ///
-/// It touches only sessions whose label lies in its namespace: what a person
-/// or another mux keeps on the same server is neither listed nor stopped.
+/// It touches only terminals whose label lies in its namespace: what a
+/// person or another mux keeps on the same server is neither listed nor
+/// stopped.
 #[derive(Debug, Clone)]
 pub struct RexMux {
     program: PathBuf,
@@ -246,7 +275,8 @@ impl RexMux {
     }
 
     /// The same mux with another namespace than `maykr`: two muxes with two
-    /// namespaces share a server without seeing each other's sessions.
+    /// namespaces share a server, and the session of a Project on it,
+    /// without seeing each other's sessions.
     pub fn with_namespace(mut self, namespace: &str) -> Result<Self, ConfigError> {
         label::check_namespace(namespace).map_err(ConfigError::BadNamespace)?;
         namespace.clone_into(&mut self.namespace);
@@ -327,19 +357,22 @@ impl RexMux {
     /// id and, when a session runs, what it says and shows. Of one whose
     /// program ended by itself, what it showed last.
     fn look(&self, arena: &ArenaName, id: &SummonId) -> Result<ViewAnswer, MuxError> {
-        let arguments = json!({
-            "op": "view",
-            "namespace": self.namespace,
-            "prefix": label::id_prefix(&self.namespace, id),
-        });
+        self.ask(arena, &self.about("view", id))
+    }
+
+    /// The terminals of this mux on the Arena's server: the ones under
+    /// `id`, or all in the namespace.
+    fn survey(&self, arena: &ArenaName, id: Option<&SummonId>) -> Result<Survey, MuxError> {
+        let arguments = match id {
+            Some(id) => self.about("survey", id),
+            None => json!({ "op": "survey", "namespace": self.namespace }),
+        };
         self.ask(arena, &arguments)
     }
 
-    /// The sessions on the Arena's server whose label starts with `prefix`.
-    fn survey(&self, arena: &ArenaName, prefix: &str) -> Result<Vec<Found>, MuxError> {
-        let arguments = json!({ "op": "survey", "namespace": self.namespace, "prefix": prefix });
-        let survey: Survey = self.ask(arena, &arguments)?;
-        Ok(survey.sessions)
+    /// What the script is told for a verb about the session under `id`.
+    fn about(&self, op: &str, id: &SummonId) -> serde_json::Value {
+        json!({ "op": op, "namespace": self.namespace, "id": id.to_string() })
     }
 }
 
@@ -350,16 +383,10 @@ impl Mux for RexMux {
         id: &SummonId,
         spec: &LaunchSpec,
     ) -> Result<Started, MuxError> {
-        let label = label::label(&self.namespace, id, spec).map_err(|reason| MuxError::Failed {
+        let tail = label::tail(&self.namespace, id, spec).map_err(|reason| MuxError::Failed {
             arena: arena.clone(),
             reason,
         })?;
-        let window: String = spec
-            .seat
-            .to_string()
-            .chars()
-            .take(label::LABEL_MAX)
-            .collect();
         let run = &spec.run;
         let program = if run.command.is_empty() {
             &self.command
@@ -379,17 +406,16 @@ impl Mux for RexMux {
             }
         };
         let command = through_a_shell(dir, program);
-        let arguments = json!({
-            "op": "start",
-            "namespace": self.namespace,
-            "prefix": label::id_prefix(&self.namespace, id),
-            "label": label,
-            "window": window,
-            "command": command,
-            // Who the session is, where the daemon listens and the token:
-            // they reach the program through its environment alone.
-            "env": spec.environment(),
-        });
+        let mut arguments = self.about("start", id);
+        arguments["tail"] = json!(tail);
+        // Where a person finds it: among the tabs of its Project, under
+        // the name of its seat.
+        arguments["project"] = json!(spec.seat.project.to_string());
+        arguments["window"] = json!(label::title(&spec.seat));
+        arguments["command"] = json!(command);
+        // Who the session is, where the daemon listens and the token: they
+        // reach the program through its environment alone.
+        arguments["env"] = json!(spec.environment());
         let answer: StartAnswer = self.ask(arena, &arguments)?;
         Ok(if answer.started {
             Started::New
@@ -399,24 +425,28 @@ impl Mux for RexMux {
     }
 
     fn list(&self, arena: &ArenaName) -> Result<Vec<Session>, MuxError> {
-        let found = self.survey(arena, &label::namespace_prefix(&self.namespace))?;
+        let survey = self.survey(arena, None)?;
+        // A terminal in maykr's namespace that maykr cannot read might be
+        // one of its own that someone relabelled. Unknown stops.
+        let stray = |label: &str| MuxError::Failed {
+            arena: arena.clone(),
+            reason: format!(
+                "the terminal labelled {label:?} lies in the namespace {:?} and is not one this mux wrote",
+                self.namespace
+            ),
+        };
+        if let Some(label) = survey.strays.first() {
+            return Err(stray(label));
+        }
         let mut sessions: BTreeMap<SummonId, Session> = BTreeMap::new();
-        for found in found {
-            let Some((id, spec)) = label::read(&self.namespace, &found.label) else {
-                // A session in maykr's namespace that maykr cannot read might
-                // be one of its own that someone relabelled. Unknown stops.
-                return Err(MuxError::Failed {
-                    arena: arena.clone(),
-                    reason: format!(
-                        "the session labelled {:?} lies in the namespace {:?} and is not one this mux wrote",
-                        found.label, self.namespace
-                    ),
-                });
+        for found in survey.sessions {
+            let Some((id, spec)) = label::read(&found.tail) else {
+                return Err(stray(&found.label));
             };
             let ended = match found.stands() {
                 SessionState::Running => None,
                 SessionState::Ended(how) => Some(how),
-                // Only its label is left: it is no session any more.
+                // A terminal that is found runs or has ended.
                 _ => continue,
             };
             let running = ended.is_none();
@@ -436,8 +466,8 @@ impl Mux for RexMux {
     }
 
     fn state(&self, arena: &ArenaName, id: &SummonId) -> SessionState {
-        let found = match self.survey(arena, &label::id_prefix(&self.namespace, id)) {
-            Ok(found) => found,
+        let found = match self.survey(arena, Some(id)) {
+            Ok(survey) => survey.sessions,
             Err(error) => {
                 return SessionState::Unknown {
                     reason: error.to_string(),
@@ -448,12 +478,8 @@ impl Mux for RexMux {
     }
 
     fn send(&mut self, arena: &ArenaName, id: &SummonId, text: &str) -> Result<(), MuxError> {
-        let arguments = json!({
-            "op": "send",
-            "namespace": self.namespace,
-            "prefix": label::id_prefix(&self.namespace, id),
-            "text": text,
-        });
+        let mut arguments = self.about("send", id);
+        arguments["text"] = json!(text);
         let answer: SendAnswer = self.ask(arena, &arguments)?;
         if answer.sent {
             Ok(())
@@ -510,13 +536,9 @@ impl Mux for RexMux {
             arena: arena.clone(),
             reason: "what was seen is not a look of this mux".to_owned(),
         })?;
-        let arguments = json!({
-            "op": "send",
-            "namespace": self.namespace,
-            "prefix": label::id_prefix(&self.namespace, id),
-            "text": text,
-            "seen": seen,
-        });
+        let mut arguments = self.about("send", id);
+        arguments["text"] = json!(text);
+        arguments["seen"] = json!(seen);
         let answer: SendAnswer = self.ask(arena, &arguments)?;
         match (answer.sent, answer.changed) {
             (false, _) => Err(MuxError::NotRunning { id: id.clone() }),
@@ -526,13 +548,8 @@ impl Mux for RexMux {
     }
 
     fn forget(&mut self, arena: &ArenaName, id: &SummonId) -> Result<(), MuxError> {
-        let arguments = json!({
-            "op": "forget",
-            "namespace": self.namespace,
-            "prefix": label::id_prefix(&self.namespace, id),
-        });
         // How many it took away is the script's affair: none is fine too.
-        let _: serde::de::IgnoredAny = self.ask(arena, &arguments)?;
+        let _: serde::de::IgnoredAny = self.ask(arena, &self.about("forget", id))?;
         Ok(())
     }
 
@@ -541,13 +558,8 @@ impl Mux for RexMux {
     }
 
     fn stop(&mut self, arena: &ArenaName, id: &SummonId) -> Result<(), MuxError> {
-        let arguments = json!({
-            "op": "stop",
-            "namespace": self.namespace,
-            "prefix": label::id_prefix(&self.namespace, id),
-        });
         // How many it stopped is the script's affair: none is fine too.
-        let _: serde::de::IgnoredAny = self.ask(arena, &arguments)?;
+        let _: serde::de::IgnoredAny = self.ask(arena, &self.about("stop", id))?;
         Ok(())
     }
 }
@@ -581,16 +593,15 @@ pub fn report_command(status: ProgramStatus) -> String {
     format!(r"{{ printf '\033]7501;{report}\033\\' >/dev/tty; }} 2>/dev/null || :")
 }
 
-/// How the session under an id stands, from what the server has under it.
-/// One session under one id: should the server hold two, the one that runs
-/// is the session.
+/// How the session under an id stands, from the terminals the server has
+/// under it. None: there is no session. One session under one id: should the
+/// server hold two, the one that runs is the session.
 fn state_of(found: &[Found]) -> SessionState {
     let states = || found.iter().map(Found::stands);
     if states().any(|state| state == SessionState::Running) {
         return SessionState::Running;
     }
-    let ended = states().find(|state| *state != SessionState::Absent);
-    ended.unwrap_or(SessionState::Absent)
+    states().next().unwrap_or(SessionState::Absent)
 }
 
 /// What a look saw of the input box, for a typing that depends on it: how
@@ -670,12 +681,18 @@ impl Look {
 struct Survey {
     #[serde(deserialize_with = "list_or_empty_table")]
     sessions: Vec<Found>,
+    /// Labels that begin like one of the namespace and are none. Only a
+    /// survey of the whole namespace gives them.
+    #[serde(default, deserialize_with = "list_or_empty_table")]
+    strays: Vec<String>,
 }
 
-/// A session the script found.
+/// A terminal of this mux that the script found.
 #[derive(Debug, Deserialize)]
 struct Found {
     label: String,
+    /// The label after its head.
+    tail: String,
     state: FoundState,
     exit_code: Option<i32>,
 }
@@ -685,15 +702,12 @@ struct Found {
 enum FoundState {
     Running,
     Exited,
-    /// Its terminal is from an earlier instance of the server.
+    /// It is from an earlier instance of the server.
     Lost,
-    /// Its terminal is gone: someone closed it, or a stop was cut off.
-    Closed,
 }
 
 impl Found {
-    /// How the session stands: it runs, it has ended, or it is none any
-    /// more.
+    /// How the session stands: it runs, or it has ended.
     fn stands(&self) -> SessionState {
         let exited = |code| SessionState::Ended(Ending::Exited { code });
         match self.state {
@@ -703,7 +717,6 @@ impl Found {
             // The program went with the server that ran it, and left no
             // code.
             FoundState::Lost => exited(None),
-            FoundState::Closed => SessionState::Absent,
         }
     }
 }
@@ -876,7 +889,7 @@ mod tests {
             .unwrap()
             .with_arena(arena("ganymede"), Server::own())
             .with_arena(arena("triton"), triton);
-        let arguments = json!({ "op": "survey", "prefix": "maykr/" });
+        let arguments = json!({ "op": "survey", "namespace": "maykr" });
 
         let call = |name| mux.call(mux.at(&arena(name)).unwrap(), &arguments);
         let (own, other) = (call("ganymede"), call("triton"));
@@ -889,7 +902,7 @@ mod tests {
         );
         // Past the server, the two calls are the same.
         assert_eq!(own.args[..], other.args[2..]);
-        assert_eq!(other.input, r#"{"op":"survey","prefix":"maykr/"}"#);
+        assert_eq!(other.input, r#"{"namespace":"maykr","op":"survey"}"#);
         assert_eq!(other.args.last().map(String::as_str), Some("-"));
         assert_eq!(other.patience, DEFAULT_PATIENCE);
     }
@@ -1027,7 +1040,7 @@ mod tests {
         assert!(none.look.is_none());
 
         let all: ViewAnswer = serde_json::from_str(
-            r#"{"sessions":[{"label":"maykr/a","state":"running"}],
+            r#"{"sessions":[{"label":"maykr@0a1b2c3d/a","tail":"a","state":"running"}],
                 "look":{"records":{},"clients":[{"kind":"cli"}],"lines":["a",""]}}"#,
         )
         .unwrap();
@@ -1037,7 +1050,7 @@ mod tests {
         assert_eq!(look.lines, Some(vec!["a".to_owned(), String::new()]));
 
         let part: ViewAnswer = serde_json::from_str(
-            r#"{"sessions":[{"label":"maykr/a","state":"running"}],
+            r#"{"sessions":[{"label":"maykr@0a1b2c3d/a","tail":"a","state":"running"}],
                 "look":{"records_error":"no","clients_error":"no","lines_error":"too large"}}"#,
         )
         .unwrap();
@@ -1048,24 +1061,26 @@ mod tests {
 
     /// Without a server, so it also runs where the tool is not installed.
     #[test]
-    fn a_session_whose_terminal_is_closed_is_none_and_the_one_that_runs_is_the_session() {
+    fn no_terminal_under_an_id_is_no_session_and_of_several_the_one_that_runs_is_the_session() {
         let found = |states: &[(&str, i32)]| -> Vec<Found> {
             let one = |(state, code): &(&str, i32)| {
-                let found = json!({ "label": "maykr/a", "state": state, "exit_code": code });
+                let found = json!({
+                    "label": "maykr@0a1b2c3d/a", "tail": "a", "state": state, "exit_code": code,
+                });
                 serde_json::from_value(found).unwrap()
             };
             states.iter().map(one).collect()
         };
         let ended = |code| SessionState::Ended(Ending::Exited { code });
         for (states, wanted) in [
+            // Stopped, or closed by a person: nothing is left to ask about.
             (vec![], SessionState::Absent),
-            (vec![("closed", 0)], SessionState::Absent),
             (vec![("exited", 7)], ended(Some(7))),
             // A program that a signal ended.
             (vec![("exited", -1)], ended(None)),
             (vec![("lost", 0)], ended(None)),
-            (vec![("closed", 0), ("exited", 7)], ended(Some(7))),
             (vec![("exited", 7), ("running", 0)], SessionState::Running),
+            (vec![("lost", 0), ("running", 0)], SessionState::Running),
         ] {
             assert_eq!(state_of(&found(&states)), wanted, "{states:?}");
         }
@@ -1073,34 +1088,101 @@ mod tests {
 
     #[test]
     fn a_survey_reads_a_list_and_the_empty_table_of_a_script() {
+        let none: Survey = serde_json::from_str(r#"{"sessions":{},"strays":{}}"#).unwrap();
+        assert!(none.sessions.is_empty() && none.strays.is_empty());
+        // A stand-in for the tool on another host answers with less.
         let none: Survey = serde_json::from_str(r#"{"sessions":{}}"#).unwrap();
-        assert!(none.sessions.is_empty());
+        assert!(none.sessions.is_empty() && none.strays.is_empty());
 
         let some: Survey = serde_json::from_str(
             r#"{"sessions":[
-                {"label":"maykr/a","session_id":"session:1","state":"running","block_id":"block:1"},
-                {"label":"maykr/b","session_id":"session:2","state":"exited","exit_code":7},
-                {"label":"maykr/c","session_id":"session:3","state":"closed"},
-                {"label":"maykr/d","session_id":"session:4","state":"lost"}
-            ]}"#,
+                {"label":"maykr@0a1b2c3d/a","tail":"a","session_id":"session:1","state":"running","block_id":"block:1","window_id":"window:1"},
+                {"label":"maykr@0a1b2c3d/b","tail":"b","session_id":"session:1","state":"exited","exit_code":7},
+                {"label":"maykr@99999999/d","tail":"d","session_id":"session:4","state":"lost"}
+            ],"strays":["maykr@notes"]}"#,
         )
         .unwrap();
         let states: Vec<_> = some
             .sessions
             .iter()
-            .map(|s| (s.state, s.exit_code))
+            .map(|s| (s.tail.as_str(), s.state, s.exit_code))
             .collect();
         assert_eq!(
             states,
             [
-                (FoundState::Running, None),
-                (FoundState::Exited, Some(7)),
-                (FoundState::Closed, None),
-                (FoundState::Lost, None)
+                ("a", FoundState::Running, None),
+                ("b", FoundState::Exited, Some(7)),
+                ("d", FoundState::Lost, None)
             ]
         );
+        assert_eq!(some.strays, ["maykr@notes"]);
 
         assert!(serde_json::from_str::<Survey>(r#"{"sessions":{"a":1}}"#).is_err());
         assert!(serde_json::from_str::<Survey>(r#"{"sessions":"none"}"#).is_err());
+        // A state this adapter does not know is no session it can speak of.
+        let closed = r#"{"sessions":[{"label":"l","tail":"t","state":"closed"}]}"#;
+        assert!(serde_json::from_str::<Survey>(closed).is_err());
+    }
+
+    /// Every request the script makes of the server, by the name it stands
+    /// under in its text.
+    fn requests() -> Vec<String> {
+        let mut found = Vec::new();
+        let mut rest = SCRIPT;
+        while let Some(at) = rest.find("rex.call(") {
+            rest = &rest[at + "rex.call(".len()..];
+            // A request whose name is worked out as the script runs could be
+            // any: every one names its method where it stands.
+            let named = rest.strip_prefix('"').and_then(|text| text.split_once('"'));
+            let (name, _) = named.unwrap_or_else(|| {
+                let line = rest.lines().next().unwrap_or_default();
+                panic!("a request does not name its method in the text: rex.call({line}")
+            });
+            found.push(name.to_owned());
+        }
+        found
+    }
+
+    #[test]
+    fn the_script_never_destroys_a_session() {
+        // The session of a Project holds every session of maykr's in it, and
+        // whatever a person keeps there. A window may hold a terminal a
+        // person split off. So nothing of the two is ever taken away, in
+        // whatever words: not in a request, not in a comment that a later
+        // hand could turn into one.
+        for word in ["destroy", "close_window", "kill", "rex.exec", "os.execute"] {
+            assert!(!SCRIPT.contains(word), "the script says {word:?}");
+        }
+        // And it asks the server for nothing but these.
+        let allowed = [
+            "block.close",
+            "block.event",
+            "block.method",
+            "server.status",
+            "session.attach",
+            "session.attach_all",
+            "session.create",
+            "session.list_blocks",
+            "session.list_clients",
+            "session.new_window",
+            "target.resolve",
+        ];
+        let requests = requests();
+        assert!(requests.len() > 10, "{requests:?}");
+        for request in &requests {
+            assert!(
+                allowed.contains(&request.as_str()),
+                "the script asks for {request}"
+            );
+        }
+        // The one request that closes anything names a terminal, by what the
+        // server calls it: a window is a key it never sends.
+        let closes: Vec<&str> = SCRIPT
+            .lines()
+            .filter(|line| line.contains(r#"rex.call("block.close""#))
+            .collect();
+        assert_eq!(closes.len(), 1, "{closes:?}");
+        assert!(closes[0].contains("block_id = t.block_id"), "{}", closes[0]);
+        assert!(!closes[0].contains("window_id"), "{}", closes[0]);
     }
 }

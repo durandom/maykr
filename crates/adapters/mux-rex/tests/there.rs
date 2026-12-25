@@ -70,10 +70,9 @@ fn there(of: &'static str, root: &Path, name: &str) -> Reached {
 fn servers() -> &'static (PrivateServer, PrivateServer) {
     static SERVERS: OnceLock<(PrivateServer, PrivateServer)> = OnceLock::new();
     SERVERS.get_or_init(|| {
-        let unlimited = ["--max-sessions", "0"];
         (
-            PrivateServer::start("a", &unlimited),
-            PrivateServer::start("b", &unlimited),
+            PrivateServer::start("a", &support::UNLIMITED),
+            PrivateServer::start("b", &support::UNLIMITED),
         )
     })
 }
@@ -186,9 +185,12 @@ fn the_mux_there_is_asked_there_and_no_tool_of_this_host_runs() {
     );
     assert_eq!(mux.state(&arena("second"), &id()), SessionState::Running);
 
-    // It runs on the server over there, under its label.
-    let label = format!("{namespace}/{} maykr-12", id());
-    assert_eq!(server.labels(), [label]);
+    // It runs on the server over there, under its label, in the session of
+    // its Project.
+    let mark = maykr_mux_rex::mark(&server.instance());
+    let label = format!("{namespace}@{mark}/{} maykr-12", id());
+    assert_eq!(server.terminals(&format!("{namespace}@/")), [label]);
+    assert_eq!(server.labels(), ["maykr"]);
     // Each verb is one command there, and so one connection to that host.
     let calls = host.calls();
     assert_eq!(calls.len(), 2, "{calls:?}");

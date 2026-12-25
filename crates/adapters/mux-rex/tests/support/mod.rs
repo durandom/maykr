@@ -15,6 +15,10 @@
 //! another host, and the only way to a server that is not private (the
 //! second host of `two_hosts`). On that one a bench starts sessions only in
 //! a namespace of its own and clears away only what lies in it.
+//!
+//! What a bench leaves behind it closes terminal by terminal, by what the
+//! server calls each: the sessions of a Project share one session of rex,
+//! on a server the tests share with every other bench of the process.
 
 #![allow(dead_code)]
 
@@ -181,42 +185,69 @@ impl Reached {
         let _ = self.tool(&["do", "-", "--args", &arguments], Some(script));
     }
 
+    /// The id of this instance of the server.
+    pub fn instance(&self) -> String {
+        let status = self.script(INSTANCE, &serde_json::json!({}));
+        status.as_str().expect("an instance id").to_owned()
+    }
+
     /// The labels of all sessions on the server.
     pub fn labels(&self) -> Vec<String> {
         let listed = self.script(LABELS, &serde_json::json!({}));
-        let labels = listed["labels"].as_array().cloned().unwrap_or_default();
-        labels
-            .iter()
-            .map(|label| label.as_str().expect("a label").to_owned())
-            .collect()
+        texts(&listed["labels"])
     }
 
-    /// What the terminal of the session whose label starts with `prefix`
-    /// shows.
+    /// Every window on the server, which is a tab in the app, with the
+    /// terminals in it.
+    pub fn tabs(&self) -> Vec<Tab> {
+        let listed = self.script(TABS, &serde_json::json!({}));
+        let tab = |tab: &serde_json::Value| Tab {
+            session: text(&tab["session"]),
+            session_id: text(&tab["session_id"]),
+            window_id: text(&tab["window_id"]),
+            title: text(&tab["title"]),
+            active: tab["active"].as_bool().unwrap_or(false),
+            panes: texts(&tab["panes"]),
+        };
+        list(&listed["tabs"]).iter().map(tab).collect()
+    }
+
+    /// The tabs of the sessions labelled `session`, sign for sign.
+    pub fn tabs_of(&self, session: &str) -> Vec<Tab> {
+        let all = self.tabs().into_iter();
+        all.filter(|tab| tab.session == session).collect()
+    }
+
+    /// The labels of the terminals `prefix` names (`Bench::prefix`), in
+    /// whatever session and window they are.
+    pub fn terminals(&self, prefix: &str) -> Vec<String> {
+        let script = format!("{EACH_TERMINAL}{TERMINALS}");
+        let found = self.script(&script, &serde_json::json!({ "prefix": prefix }));
+        texts(&found["labels"])
+    }
+
+    /// What the terminals `prefix` names show.
     pub fn screen(&self, prefix: &str) -> String {
         let script = format!("{EACH_TERMINAL}{SCREEN}");
         let shown = self.script(&script, &serde_json::json!({ "prefix": prefix }));
         shown["text"].as_str().expect("a screen").to_owned()
     }
 
-    /// Types an end of input into the terminal of every session whose label
-    /// starts with `prefix`: a program that reads its input, as `cat` does,
-    /// ends by itself.
+    /// Types an end of input into every terminal `prefix` names: a program
+    /// that reads its input, as `cat` does, ends by itself.
     pub fn end_input(&self, prefix: &str) {
         let script = format!("{EACH_TERMINAL}{END_INPUT}");
         self.script(&script, &serde_json::json!({ "prefix": prefix }));
     }
 
-    /// In how many sessions whose label starts with `prefix` the program is
-    /// over.
+    /// In how many of the terminals `prefix` names the program is over.
     pub fn ended(&self, prefix: &str) -> u64 {
         let script = format!("{EACH_TERMINAL}{ENDED}");
         let count = self.script(&script, &serde_json::json!({ "prefix": prefix }));
         count.as_u64().expect("a number")
     }
 
-    /// Types a line into the terminal of every session whose label starts
-    /// with `prefix`, and enters it.
+    /// Types a line into every terminal `prefix` names, and enters it.
     pub fn type_line(&self, prefix: &str, line: &str) {
         let script = format!("{EACH_TERMINAL}{TYPE_LINE}");
         self.script(
@@ -225,12 +256,78 @@ impl Reached {
         );
     }
 
-    /// Destroys every session whose label starts with `prefix`, and no
-    /// other.
-    pub fn destroy(&self, prefix: &str) {
-        assert!(!prefix.is_empty(), "an empty prefix is every session");
-        self.script(DESTROY, &serde_json::json!({ "prefix": prefix }));
+    /// Closes every terminal `prefix` names, each by what the server calls
+    /// it, as a person at a rex client can: its window goes when nothing
+    /// else is in it, its session stays.
+    pub fn close_terminals(&self, prefix: &str) {
+        let script = format!("{EACH_TERMINAL}{CLOSE}");
+        self.script(&script, &serde_json::json!({ "prefix": prefix }));
     }
+
+    /// A person makes a session of rex labelled `label`, with one window
+    /// and in it a terminal labelled `terminal` that runs `cat`: not through
+    /// the adapter. Gives the id of the session.
+    pub fn session_by_hand(&self, label: &str, terminal: &str) -> String {
+        let arguments = serde_json::json!({ "label": label, "terminal": terminal });
+        let made = self.script(SESSION_BY_HAND, &arguments);
+        text(&made["session_id"])
+    }
+
+    /// A person opens a window of their own in the session `session_id`,
+    /// with a terminal labelled `terminal` that runs `cat`. It does not come
+    /// to the front.
+    pub fn tab_by_hand(&self, session_id: &str, terminal: &str) {
+        let arguments = serde_json::json!({ "session": session_id, "terminal": terminal });
+        self.script(TAB_BY_HAND, &arguments);
+    }
+
+    /// A person moves the window of every terminal `prefix` names to the
+    /// session `to`, as the app lets them.
+    pub fn move_tabs(&self, prefix: &str, to: &str) {
+        let script = format!("{EACH_TERMINAL}{MOVE_TABS}");
+        self.script(&script, &serde_json::json!({ "prefix": prefix, "to": to }));
+    }
+
+    /// Takes away a session of rex that the test made itself, by its id. No
+    /// session is ever found by its label to be taken away: labels are not
+    /// unique, and the session of a Project is shared.
+    pub fn take_away(&self, session_id: &str) {
+        assert!(
+            session_id.starts_with("session:"),
+            "{session_id:?} is no id"
+        );
+        let session = serde_json::json!({ "session": session_id });
+        self.try_script(TAKE_AWAY, &session);
+    }
+}
+
+/// A window of a session of rex, which is a tab in the app.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Tab {
+    /// The label of its session.
+    pub session: String,
+    pub session_id: String,
+    pub window_id: String,
+    /// Its own label.
+    pub title: String,
+    /// It is the window of its session a person would see.
+    pub active: bool,
+    /// The labels of the terminals in it.
+    pub panes: Vec<String>,
+}
+
+/// A list as a Lua script returns it: an empty table has no kind, and comes
+/// as `{}`.
+fn list(value: &serde_json::Value) -> Vec<serde_json::Value> {
+    value.as_array().cloned().unwrap_or_default()
+}
+
+fn text(value: &serde_json::Value) -> String {
+    value.as_str().unwrap_or_default().to_owned()
+}
+
+fn texts(value: &serde_json::Value) -> Vec<String> {
+    list(value).iter().map(text).collect()
 }
 
 impl There {
@@ -273,6 +370,18 @@ kill "$server" 2>/dev/null
 wait "$server" 2>/dev/null
 [ "$after" = keep ] || rm -rf "$dir"
 "#;
+
+/// The options of a server that takes any number of sessions, and any number
+/// of windows in each: the benches of a process put their sessions into the
+/// one session of rex that has the name of their Project.
+pub const UNLIMITED: [&str; 6] = [
+    "--max-sessions",
+    "0",
+    "--max-windows",
+    "0",
+    "--max-blocks",
+    "0",
+];
 
 /// A new directory for a private server, under the system's temporary
 /// directory. `name` becomes part of its name.
@@ -325,7 +434,7 @@ impl PrivateServer {
 
     /// As `start_again_in`, with `config` as the server's `init.lua`.
     pub fn start_again_with(dir: &KeptDir, config: &str) -> Self {
-        Self::start_in(dir.0.clone(), config, &["--max-sessions", "0"], "keep")
+        Self::start_in(dir.0.clone(), config, &UNLIMITED, "keep")
     }
 
     fn start_in(dir: PathBuf, config: &str, options: &[&str], after: &str) -> Self {
@@ -410,32 +519,62 @@ impl Drop for PrivateServer {
     }
 }
 
-/// Lua: calls `act` for the terminal of every session whose label starts
-/// with `rex.args.prefix`. The label of the terminal starts with the
-/// namespace, which is the prefix up to its slash.
+/// Lua: calls `act` for every terminal `rex.args.prefix` names, with where
+/// it is and what the server says of it. The prefix is the label of a
+/// terminal as the adapter writes it, up to where the id ends, without the
+/// mark of the server: `<namespace>@/<summon id> `, or `<namespace>@/` for
+/// every terminal of the namespace. A session that goes while this looks is
+/// passed over.
 const EACH_TERMINAL: &str = r#"
 local function each_terminal(act)
-  local marks = rex.args.prefix:match("^([^/]*)/") .. " "
-  local list = assert(rex.call("session.list"))
-  for _, s in ipairs(list.sessions or {}) do
-    if s.label:sub(1, #rex.args.prefix) == rex.args.prefix then
-      assert(rex.call("session.attach", { session_id = s.session_id }))
-      local blocks = assert(rex.call("session.list_blocks", { session_id = s.session_id }))
-      for _, b in ipairs(blocks.blocks or {}) do
-        if b.label:sub(1, #marks) == marks then
-          act({ session_id = s.session_id, block_id = b.block_id })
-        end
+  local namespace, under = rex.args.prefix:match("^([^@]*)@/(.*)$")
+  local head = namespace .. "@"
+  local all = assert(rex.call("session.attach_all", { event_scope = "session" }))
+  for _, s in ipairs(all.sessions or {}) do
+    local there = rex.call("session.list_blocks", { session_id = s.session_id }) or {}
+    for _, b in ipairs(there.blocks or {}) do
+      local label = b.label or ""
+      if label:sub(1, #head) == head and label:sub(#head + 9, #head + 9) == "/"
+          and label:sub(#head + 10, #head + 9 + #under) == under then
+        act({ session_id = s.session_id, block_id = b.block_id }, b, s)
       end
     end
   end
 end
 "#;
 
+const INSTANCE: &str = r#"return assert(rex.call("server.status")).instance_id"#;
+
 const LABELS: &str = r#"
 local labels = {}
 for _, s in ipairs(assert(rex.call("session.list")).sessions or {}) do
   table.insert(labels, s.label)
 end
+return { labels = labels }
+"#;
+
+const TABS: &str = r#"
+local tabs = {}
+local all = assert(rex.call("session.attach_all", { event_scope = "session" }))
+for _, s in ipairs(all.sessions or {}) do
+  local view = rex.call("session.view", { session_id = s.session_id }) or {}
+  for _, w in ipairs(view.windows or {}) do
+    local panes = {}
+    for _, layer in ipairs(w.layers or {}) do
+      for _, b in ipairs(layer.blocks or {}) do table.insert(panes, b.label or "") end
+    end
+    table.insert(tabs, {
+      session = s.label, session_id = s.session_id, window_id = w.window_id,
+      title = w.label or "", active = view.active_window_id == w.window_id, panes = panes,
+    })
+  end
+end
+return { tabs = tabs }
+"#;
+
+const TERMINALS: &str = r#"
+local labels = {}
+each_terminal(function(_, b) table.insert(labels, b.label) end)
 return { labels = labels }
 "#;
 
@@ -475,9 +614,15 @@ each_terminal(function(at)
 end)
 "#;
 
-/// Opens two terminals that run `cat` beside each: one next to it in its
-/// window, one in a window of its own. Their label says where they come
-/// from, should a test leave them behind. Gives what the server calls them.
+/// One that is gone already is closed.
+const CLOSE: &str = r#"
+each_terminal(function(at) rex.call("block.close", at) end)
+"#;
+
+/// Opens two terminals that run `cat` beside each: one split off next to it
+/// in its window, one in a window of its own in the same session, which
+/// does not come to the front. Their label says where they come from, should
+/// a test leave them behind. Gives what the server calls them.
 const OPEN_BESIDE: &str = r#"
 local opened = {}
 each_terminal(function(at)
@@ -494,7 +639,9 @@ each_terminal(function(at)
       side = "after",
       layout = layout,
     })),
-    assert(rex.call("session.new_window", { session_id = at.session_id, layout = layout })),
+    assert(rex.call("session.new_window", {
+      session_id = at.session_id, window_label = "beside", focus = false, layout = layout,
+    })),
   }
   for _, new in ipairs(made) do
     for _, block_id in ipairs(new.block_ids) do table.insert(opened, block_id) end
@@ -514,8 +661,8 @@ end
 return open
 "#;
 
-/// Lua: closes the terminals `rex.args.blocks`, and takes the session away
-/// that has none left.
+/// Lua: closes the terminals `rex.args.blocks`, each by what the server
+/// calls it. The session they were in stays.
 const CLOSE_BLOCKS: &str = r#"
 local found = assert(rex.call("target.resolve", { kinds = { "block" }, queries = rex.args.blocks }))
 for i, result in ipairs(found.results) do
@@ -523,10 +670,57 @@ for i, result in ipairs(found.results) do
     local at = { session_id = result.target.session_id }
     assert(rex.call("session.attach", at))
     rex.call("block.close", { session_id = at.session_id, block_id = rex.args.blocks[i] })
-    local left = rex.call("session.list_blocks", at)
-    if left ~= nil and #(left.blocks or {}) == 0 then rex.call("session.destroy", at) end
   end
 end
+"#;
+
+const SESSION_BY_HAND: &str = r#"
+return assert(rex.call("session.create", {
+  label = rex.args.label,
+  initial_windows = { {
+    window_label = "theirs",
+    layout = rex.layout.block{
+      flavor = "com.superlogical.terminal.shell",
+      label = rex.args.terminal,
+      options = { shell = "none", login = false, command = { "cat" } },
+    },
+  } },
+}))
+"#;
+
+const TAB_BY_HAND: &str = r#"
+assert(rex.call("session.attach", { session_id = rex.args.session }))
+return assert(rex.call("session.new_window", {
+  session_id = rex.args.session,
+  window_label = "theirs",
+  focus = false,
+  layout = rex.layout.block{
+    flavor = "com.superlogical.terminal.shell",
+    label = rex.args.terminal,
+    options = { shell = "none", login = false, command = { "cat" } },
+  },
+}))
+"#;
+
+/// First all are found, then they are moved: one that was moved is found
+/// again where it went.
+const MOVE_TABS: &str = r#"
+local found = {}
+each_terminal(function(at, b)
+  if at.session_id ~= rex.args.to then
+    table.insert(found, { session_id = at.session_id, window_id = b.window_id })
+  end
+end)
+for _, tab in ipairs(found) do
+  tab.to_session_id = rex.args.to
+  assert(rex.call("session.transfer_window", tab))
+end
+"#;
+
+/// Lua: takes the session `rex.args.session` away, which the test made.
+const TAKE_AWAY: &str = r#"
+rex.call("session.attach", { session_id = rex.args.session })
+rex.call("session.destroy", { session_id = rex.args.session })
 "#;
 
 /// A stand-in for a harness, as the program of a session: a shell script
@@ -573,15 +767,6 @@ while IFS= read -r line; do
 done
 "#;
 
-const DESTROY: &str = r#"
-for _, s in ipairs(assert(rex.call("session.list")).sessions or {}) do
-  if s.label:sub(1, #rex.args.prefix) == rex.args.prefix then
-    assert(rex.call("session.attach", { session_id = s.session_id }))
-    rex.call("session.destroy", { session_id = s.session_id })
-  end
-end
-"#;
-
 pub fn arena(name: &str) -> ArenaName {
     name.parse().expect("an arena name")
 }
@@ -610,7 +795,8 @@ pub fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
 /// The bench of the Mux contract on rex servers. `ganymede` and `triton`
 /// are two servers that can be reached, `nereid` is one that cannot. Every
 /// bench has a namespace of its own, so it starts without sessions on
-/// servers it shares, and clears away only its own.
+/// servers it shares, and clears away only its own. The sessions of rex on
+/// those servers it shares with every other bench: one for each Project.
 pub struct Bench {
     pub mux: RexMux,
     pub namespace: String,
@@ -655,10 +841,16 @@ impl Bench {
         Self::new(&["sh", "-c", STAND_IN], ganymede, triton, gone)
     }
 
-    /// What the label of every session of this bench under `id` starts
-    /// with.
+    /// What names the terminals of this bench under `id` to the helpers of
+    /// `Reached`: their label up to where the id ends, without the mark of
+    /// the server.
     pub fn prefix(&self, id: &SummonId) -> String {
-        format!("{}/{id} ", self.namespace)
+        format!("{}@/{id} ", self.namespace)
+    }
+
+    /// What names every terminal of this bench.
+    pub fn all(&self) -> String {
+        format!("{}@/", self.namespace)
     }
 
     fn at(&self, arena: &ArenaName) -> &Reached {
@@ -775,13 +967,16 @@ impl MuxBench for Bench {
 
 impl Drop for Bench {
     fn drop(&mut self) {
-        // Only what lies in this bench's namespace, and what it opened as
-        // a person beside that. A server that is gone has nothing left to
+        // Only the terminals in this bench's namespace, and what it opened
+        // as a person beside them: each by what the server calls it. The
+        // sessions of rex they were in stay, as they do when the mux stops
+        // its last session. A server that is gone has nothing left to
         // clear.
         self.close_beside();
-        let arguments = serde_json::json!({ "prefix": format!("{}/", self.namespace) });
+        let script = format!("{EACH_TERMINAL}{CLOSE}");
+        let arguments = serde_json::json!({ "prefix": self.all() });
         for (_, server) in &self.arenas {
-            server.try_script(DESTROY, &arguments);
+            server.try_script(&script, &arguments);
         }
     }
 }
