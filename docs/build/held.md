@@ -142,14 +142,15 @@ declares `statusLine` for the Sessions, and vega 1.0 holds that key on a host: t
 - Decided: `apply` reads everything and takes the lock of `~/.claude.json` before it writes anything. The text
   goes first, since it can still be refused. Then the settings are read again and written at once: no lock is
   common to all who write there.
-- Decided: where a host had no instruction file, the first write leaves an empty `<file>.before-maykr`. So a
-  text of maykr's never gets that name.
+- Decided: where a host had no instruction file, the first write leaves an empty `<file>.before-maykr`. So the
+  second write finds a copy and does not keep a text of maykr's under that name.
 - Decided: a link in place of `settings.json` or `~/.claude.json` stays, and the file it leads to is written, as
   in vega 1.0. The usual copy lies beside the link. A link in place of an instruction file is replaced by a
   file, and what it leads to stays: that file may be read by another harness, which gets a text of its own.
 - Decided: a link that leads nowhere is an error, here and on another host. Nobody can say what it held.
-- Decided: whoever deletes `<file>.before-maykr` gets a new one with the next write. It holds what the file
-  holds then, and that can be a text of ours. Nothing else remembers that there was a first one.
+- Decided: whoever deletes `<file>.before-maykr` gets a new one with the next write, and that one can hold a
+  text of maykr's. It is the only way to such a copy. Nothing else remembers that there was a first one, and a
+  person who cleans up takes the other copy away as well.
 - Decided: the new tests of the core stand beside the code. The older ones are in
   `maykr-core/tests/types/`, which belongs to the package `core`.
 
@@ -173,8 +174,7 @@ Each has a test that was red.
   another harness, the first write kept that text.
 - **A link that leads nowhere was taken for a missing file** and replaced, without a copy or a word.
 - **A link in place of `settings.json` or `~/.claude.json` was replaced by a file.** Whoever wrote through that
-  link before wrote past the harness from then on. `docs/build/files.md` says that vega 1.0 did so too: it does
-  so only with files it owns whole.
+  link before wrote past the harness from then on. vega 1.0 replaces a link only when it owns the file whole.
 - **A write that failed left the first copy.** What the person wrote after that was then never kept for good.
 - **`~/.claude.json` was locked after the text and the settings were written.** When the lock could not be had,
   the answer was an error, and two files were written.
@@ -215,9 +215,9 @@ Each has a test that was red.
   rules of `harness-files`, `harness-claude` and the script that reads a file of another host. Nine changes had
   no test at first. Each has one now, or the code it was about is gone.
 - Two checks with random input were made for the review and thrown away. 5,000 settings files with a profile
-  each: after a write only our keys differ, whatever nobody has a word on is named, and `drift` names exactly
-  what `apply` writes. 300,000 orders of declared and held keys: the same set is taken or refused either way
-  round, and a narrower layer never brings a table.
+  each, and 5,000 others after the merge: after a write only our keys differ, whatever nobody has a word on is
+  named, and `drift` names exactly what `apply` writes. 300,000 orders of declared and held keys: the same set
+  is taken or refused either way round, and a narrower layer never brings a table.
 - Not tried: a real home, and a real claude, codex or pi.
 
 ## Wording for the other files
