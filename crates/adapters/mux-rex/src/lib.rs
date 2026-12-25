@@ -1355,6 +1355,58 @@ mod tests {
     }
 
     #[test]
+    fn a_switch_whose_tool_is_late_says_no_in_its_time_whichever_run_is_late() {
+        let ganymede = arena("ganymede");
+        // One try that went as the stand-in means it, with its answer and
+        // how long it took. A host with much to do is slower now and then,
+        // and the switch says something else then: asked again.
+        let tried = |tool: &str, meant: &str| {
+            let mut mux = mux_running(stand_in(tool));
+            for _ in 0..5 {
+                let asked = Instant::now();
+                let answer = mux.switch_to(&ganymede, &id(), None);
+                let took = asked.elapsed();
+                match answer {
+                    Ok(Switched::No { why }) if why.contains(meant) => return (why, took),
+                    Ok(Switched::No { .. }) => {}
+                    other => panic!("{tool}: {other:?}"),
+                }
+            }
+            panic!("{tool}: no try said {meant:?}");
+        };
+
+        // The tool said late where the session is, and hung when it was to
+        // ask the app. The app may have gone all the same: nobody said so,
+        // and the answer is there when the time of a switch is over.
+        let (why, took) = tried("late-then-hangs", "no answer came in time");
+        assert!(
+            why.starts_with("asked desk, and no answer came in time"),
+            "{why}"
+        );
+        assert!(took >= SWITCH_WITHIN, "{took:?}");
+        assert!(took < Duration::from_secs(2), "{took:?}");
+
+        // The tool said it so late that an app would have had no time to
+        // answer in. None is asked then, and the answer does not wait: the
+        // stand-in would hang, and the switch would last its whole time.
+        let (_, took) = tried("too-late", "no time was left to ask an app");
+        assert!(took < SWITCH_WITHIN, "{took:?}");
+
+        // A tool that answers what nobody can read, or that fails, is no
+        // "no": it is an error, and at once.
+        for tool in ["garbles", "fails"] {
+            let mut mux = mux_running(stand_in(tool));
+            let asked = Instant::now();
+            let answer = mux.switch_to(&ganymede, &id(), None);
+            assert!(
+                matches!(answer, Err(MuxError::Failed { .. })),
+                "{tool}: {answer:?}"
+            );
+            assert!(asked.elapsed() < Duration::from_secs(1), "{tool}");
+        }
+    }
+
+    #[test]
     fn a_switch_fails_where_no_command_can_be_run_and_where_the_asking_fails() {
         let ganymede = arena("ganymede");
         let away = || ExecError::Unreachable {
