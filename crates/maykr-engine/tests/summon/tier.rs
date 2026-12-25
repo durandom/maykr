@@ -232,6 +232,24 @@ fn a_label_that_names_no_tier_starts_nothing_and_says_why() {
 }
 
 #[test]
+fn a_label_nobody_can_read_keeps_no_other_bead_from_starting() {
+    let w = sentinels_run(ModelChoice::Tier(Tier::Balanced));
+    w.label(&w.one, "tier:huge");
+    let (one, two) = (w.assign(&w.one), w.assign(&w.two));
+
+    let pumped = w.engine().pump(t(1)).unwrap();
+
+    let [(first, Step::Unknown { .. }), (second, Step::Started)] = &pumped.summons[..] else {
+        panic!(
+            "one says why and the other starts, got: {:?}",
+            pumped.summons
+        );
+    };
+    assert_eq!((first, second), (&one, &two));
+    assert_eq!(w.model_of(&two).as_deref(), Some("medium"));
+}
+
+#[test]
 fn a_tier_label_starts_nothing_where_the_harness_has_no_model_for_a_tier() {
     let w = world();
     w.label(&w.one, "tier:budget");
