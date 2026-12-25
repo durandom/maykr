@@ -20,6 +20,17 @@
 //! server calls each: the sessions of a Project share one session of rex,
 //! on a server the tests share with every other bench of the process.
 //!
+//! On a server that is someone else's (`Reached::of_someone_else`, and
+//! always the server of an account) a person has sessions of rex with the
+//! names of their Projects, and apps that are connected. There a bench
+//!
+//! - makes a session of rex of its own, labelled with its namespace, which
+//!   no Project is called, and has every start go into it (`Apart`): the
+//!   cases of the contract name a Project a person may well have;
+//! - takes that session away when it is done, by what the server called it
+//!   when it was made, and only when nothing is in it any more;
+//! - asks no app to show anything: its mux names none.
+//!
 //! No app is connected to a private server, and nothing here can connect as
 //! one. A `StandIn` is a script that stays connected in the place of an app:
 //! the server asks it to perform an action as it asks an app, and it answers
@@ -39,7 +50,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use maykr_core::{ArenaExec, ArenaName, DialogKind, Mux, ProgramStatus, SessionState, SummonId};
+use maykr_daemon::tools::LocalExec;
 use maykr_mux_rex::{RexMux, Server};
+use maykr_testkit::FarArena;
 use maykr_testkit::mux_contract::{MuxBench, Shown};
 
 /// The script behind every verb of the adapter, for a test that runs one of
@@ -79,6 +92,8 @@ pub fn next() -> u32 {
 pub struct Reached {
     server: Server,
     there: Option<There>,
+    /// A person works on it: it is not the tests' own.
+    theirs: bool,
 }
 
 /// Who runs commands on the host of a server, and the rex there.
@@ -101,6 +116,7 @@ impl Reached {
         Self {
             server,
             there: None,
+            theirs: false,
         }
     }
 
@@ -118,14 +134,43 @@ impl Reached {
             program: program.into(),
         };
         Self {
+            // The server of an account is never the tests' own.
+            theirs: server.address().is_none(),
             server,
             there: Some(there),
         }
     }
 
+    /// The same server, as one a person works on: a bench keeps apart from
+    /// what is theirs there (`Bench`).
+    pub fn of_someone_else(mut self) -> Self {
+        self.theirs = true;
+        self
+    }
+
+    /// A person works on it.
+    pub fn is_someone_elses(&self) -> bool {
+        self.theirs
+    }
+
     /// Where the server is, for a mux.
     pub fn server(&self) -> Server {
         self.server.clone()
+    }
+
+    /// The mux, told that this is the server of `arena`, and kept apart on
+    /// it: whatever it starts there goes into the session of rex labelled
+    /// `own`, and no app is asked (`Apart`). For a server that is someone
+    /// else's, which is asked on its own host.
+    pub fn known_apart(&self, mux: RexMux, arena: &ArenaName, own: &str) -> RexMux {
+        let there = self.there.as_ref();
+        let there = there.expect("a server that is someone else's is asked on its own host");
+        assert_eq!(there.arena, *arena, "its host is another arena");
+        let exec = Rc::new(Apart {
+            inner: (there.exec)(),
+            own: own.to_owned(),
+        });
+        mux.with_arena_over(arena.clone(), self.server(), exec, &there.program)
     }
 
     /// The mux, told that this is the server of `arena`.
@@ -339,6 +384,49 @@ fn text(value: &serde_json::Value) -> String {
 
 fn texts(value: &serde_json::Value) -> Vec<String> {
     list(value).iter().map(text).collect()
+}
+
+/// Whoever runs commands on the host of a server that is someone else's, for
+/// the mux of a bench. What the adapter tells its script goes through here,
+/// and is changed in one point: a start names the session of rex of the
+/// bench, not the one that has the name of the Project, which may be a
+/// person's. The label of the terminal stays as the adapter wrote it, so
+/// the mux lists what was started.
+///
+/// A request to ask apps is never handed on: an app there is a person's.
+struct Apart {
+    inner: Rc<dyn ArenaExec>,
+    /// The label of the session of rex the bench made for itself.
+    own: String,
+}
+
+impl ArenaExec for Apart {
+    fn run(
+        &self,
+        arena: &ArenaName,
+        call: &maykr_core::Call,
+    ) -> Result<maykr_core::Ran, maykr_core::ExecError> {
+        // The adapter hands its script its arguments as one JSON text.
+        let told = call.stdin.as_deref().map(serde_json::from_str);
+        let Some(Ok(serde_json::Value::Object(mut told))) = told else {
+            return self.inner.run(arena, call);
+        };
+        let op = told
+            .get("op")
+            .and_then(|op| op.as_str())
+            .unwrap_or_default();
+        assert_ne!(
+            op, "show",
+            "a bench asks no app of a server it does not own"
+        );
+        if op != "start" {
+            return self.inner.run(arena, call);
+        }
+        told.insert("project".to_owned(), serde_json::json!(self.own));
+        let mut apart = call.clone();
+        apart.stdin = Some(serde_json::Value::Object(told).to_string());
+        self.inner.run(arena, &apart)
+    }
 }
 
 impl There {
@@ -883,6 +971,27 @@ rex.call("session.attach", { session_id = rex.args.session })
 rex.call("session.destroy", { session_id = rex.args.session })
 "#;
 
+/// Lua: makes a session of rex labelled `rex.args.label` with nothing in it,
+/// and gives what the server calls it.
+const OWN_SESSION: &str = r#"
+return assert(rex.call("session.create", { label = rex.args.label }))
+"#;
+
+/// Lua: takes the session `rex.args.session` away, which a bench made for
+/// itself on a server that is someone else's, unless something is in it: a
+/// person may have put a tab of theirs there. What cannot be asked is left.
+const TAKE_AWAY_IF_EMPTY: &str = r#"
+local own = { session_id = rex.args.session }
+local _, err = rex.call("session.attach", own)
+if err ~= nil then return { taken = false } end
+local blocks = rex.call("session.list_blocks", own)
+local view = rex.call("session.view", own)
+if blocks == nil or view == nil then return { taken = false } end
+if #(blocks.blocks or {}) > 0 or #(view.windows or {}) > 0 then return { taken = false } end
+rex.call("session.destroy", own)
+return { taken = true }
+"#;
+
 /// A stand-in for a harness, as the program of a session: a shell script
 /// that is told what to do through its input, as everything else is typed
 /// through rex, so it works the same on another host.
@@ -931,6 +1040,40 @@ pub fn arena(name: &str) -> ArenaName {
     name.parse().expect("an arena name")
 }
 
+/// The rex of this host, which plays the one of another host.
+pub fn tool_of_this_host() -> PathBuf {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let mut found = std::env::split_paths(&path).map(|dir| dir.join("rex"));
+    found.find(|rex| rex.is_file()).unwrap_or_else(|| {
+        panic!("rex is not installed; set {SWITCH}=skip to leave these tests out")
+    })
+}
+
+/// The host of `name`, played by a directory: its root is known to the
+/// daemon as `/on-<name>`, and its rex is `/on-<name>/bin/rex`.
+pub fn far_host(name: &str, root: &Path) -> FarArena {
+    let bin = root.join("bin");
+    std::fs::create_dir_all(&bin).expect("a directory for the tool");
+    let linked = std::os::unix::fs::symlink(tool_of_this_host(), bin.join("rex"));
+    linked
+        .or_else(|error| match error.kind() {
+            std::io::ErrorKind::AlreadyExists => Ok(()),
+            _ => Err(error),
+        })
+        .expect("the tool there");
+    let exec = LocalExec::new(arena(name), root.join("home"));
+    FarArena::new(Rc::new(exec), root, &format!("/on-{name}"))
+}
+
+/// The server that listens on `name` in `root`, the root of the host of
+/// `of`, asked over there.
+pub fn over_there(of: &'static str, root: &Path, name: &str) -> Reached {
+    let (far, root) = (far_host(of, root), root.to_owned());
+    let way = move || Rc::new(far_host(of, &root)) as Rc<dyn ArenaExec>;
+    let server = Server::socket(far.path(name)).expect("an absolute socket path");
+    Reached::there(server, &arena(of), way, far.path("bin/rex"))
+}
+
 /// A namespace no other bench has, in this process or, as good as surely,
 /// in another one that uses the same server.
 pub fn new_namespace() -> String {
@@ -957,6 +1100,10 @@ pub fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
 /// bench has a namespace of its own, so it starts without sessions on
 /// servers it shares, and clears away only its own. The sessions of rex on
 /// those servers it shares with every other bench: one for each Project.
+///
+/// Not so on a server that is someone else's (`Reached::of_someone_else`):
+/// there the bench has a session of rex of its own, labelled with its
+/// namespace, and its mux asks no app.
 pub struct Bench {
     pub mux: RexMux,
     pub namespace: String,
@@ -965,6 +1112,10 @@ pub struct Bench {
     /// The terminals a person opened beside a session, by what the server
     /// of the Arena calls them.
     beside: Vec<(ArenaName, String)>,
+    /// The sessions of rex this bench made for itself on servers that are
+    /// someone else's, by what the server of the Arena called each when it
+    /// was made.
+    own: Vec<(ArenaName, String)>,
 }
 
 impl Bench {
@@ -976,13 +1127,23 @@ impl Bench {
             .expect("a command")
             .with_namespace(&namespace)
             .expect("a namespace");
-        for (name, server) in [
-            ("ganymede", ganymede),
-            ("triton", triton),
-            ("nereid", &gone),
-        ] {
-            mux = server.known_to(mux, &arena(name));
+        let mut own = Vec::new();
+        for (name, server) in [("ganymede", ganymede), ("triton", triton)] {
+            let arena = arena(name);
+            if !server.is_someone_elses() {
+                mux = server.known_to(mux, &arena);
+                continue;
+            }
+            // A person works there: nothing of this bench goes into a
+            // session of theirs, and no app of theirs is asked.
+            let made = server.script(OWN_SESSION, &serde_json::json!({ "label": namespace }));
+            let session = text(&made["session_id"]);
+            assert!(session.starts_with("session:"), "{made}");
+            own.push((arena.clone(), session));
+            mux = server.known_apart(mux, &arena, &namespace);
+            mux = mux.with_apps::<&str>(&[]).expect("no label at all");
         }
+        mux = gone.known_to(mux, &arena("nereid"));
         Self {
             mux,
             namespace,
@@ -992,6 +1153,7 @@ impl Bench {
             ],
             gone,
             beside: Vec::new(),
+            own,
         }
     }
 
@@ -1137,6 +1299,13 @@ impl Drop for Bench {
         let arguments = serde_json::json!({ "prefix": self.all() });
         for (_, server) in &self.arenas {
             server.try_script(&script, &arguments);
+        }
+        // On a server that is someone else's, the session of rex this bench
+        // made for itself goes too, by what the server called it, unless a
+        // person keeps something in it.
+        for (arena, session) in &self.own {
+            let session = serde_json::json!({ "session": session });
+            self.at(arena).try_script(TAKE_AWAY_IF_EMPTY, &session);
         }
     }
 }

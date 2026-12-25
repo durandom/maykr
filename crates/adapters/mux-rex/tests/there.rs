@@ -29,41 +29,15 @@ use maykr_mux_rex::{RexMux, Server};
 use maykr_testkit::FarArena;
 use support::{Bench, KeptDir, PrivateServer, Reached, arena, new_namespace, skipped};
 
-/// The rex of this host, which plays the one of the other host.
-fn rex() -> PathBuf {
-    let path = std::env::var_os("PATH").unwrap_or_default();
-    let mut found = std::env::split_paths(&path).map(|dir| dir.join("rex"));
-    found.find(|rex| rex.is_file()).unwrap_or_else(|| {
-        panic!(
-            "rex is not installed; set {}=skip to leave these tests out",
-            support::SWITCH
-        )
-    })
-}
-
-/// The host of `name`, played by a directory: its root is known to the
-/// daemon as `/on-<name>`, and its rex is `/on-<name>/bin/rex`.
+/// The host of `name`, played by a directory (`support::far_host`).
 fn host(name: &str, root: &Path) -> FarArena {
-    let bin = root.join("bin");
-    std::fs::create_dir_all(&bin).expect("a directory for the tool");
-    let linked = std::os::unix::fs::symlink(rex(), bin.join("rex"));
-    linked
-        .or_else(|error| match error.kind() {
-            std::io::ErrorKind::AlreadyExists => Ok(()),
-            _ => Err(error),
-        })
-        .expect("the tool there");
-    let exec = LocalExec::new(arena(name), root.join("home"));
-    FarArena::new(Rc::new(exec), root, &format!("/on-{name}"))
+    support::far_host(name, root)
 }
 
 /// The server that listens on `name` in `root`, the root of the host of
 /// `of`, asked over there.
 fn there(of: &'static str, root: &Path, name: &str) -> Reached {
-    let (far, root) = (host(of, root), root.to_owned());
-    let way = move || Rc::new(host(of, &root)) as Rc<dyn ArenaExec>;
-    let server = socket(far.path(name));
-    Reached::there(server, &arena(of), way, far.path("bin/rex"))
+    support::over_there(of, root, name)
 }
 
 /// The two servers all cases of the contract share.
