@@ -26,6 +26,8 @@ This text is for PLAN.md, which this branch does not touch. The wording is at th
   the job until the next logout, and until then starts the daemon again after a failure.
 - `maykrd check` has one line about it. No definition is a note: a reboot ends the daemon.
 - A Session is refused by all five commands, as the browser refuses one.
+- So is a `HOME` that is no absolute path. launchd reads the definitions of a user below their
+  home directory, and nowhere else.
 
 All of it is in `crates/adapters/maykrd`: `src/service.rs`, a module beside `check`, `init` and
 `drift`. No verb, no facade, no file of configuration and no dependency came in. `maykr-client`
@@ -88,6 +90,9 @@ maykrd service start
    `trust = "none"` that is a rail for a sloppy agent, not a proof.
 4. For later, and it decides the shape of the second half: may the daemon be renewed while
    Sessions run, or while an Arena is away?
+5. `stop` also takes this home's job out of launchd. The cut asked for the signal and the wait
+   alone. Without it no command ends the tries of a job whose starts fail, and the next `start`
+   would find the job still held.
 
 ## Left out
 
@@ -147,6 +152,16 @@ the link names. What not to repeat:
   one, launchd starts no new daemon after it.
 - That a panic of the running program reaches the log is not shown by a test: the daemon has none
   to provoke. The function that does it has one.
+- `stop` waits until the lock is free. When launchd holds a job whose starts fail, its next try
+  can take the lock in that moment. `stop` then waits out its patience and says that the daemon
+  it told still has a job in hand, which is not so. `status` shows the new one, and a second
+  `stop` ends it.
+- When `ps` gives no answer, `status` and `start` take the daemon for one started by hand. That
+  is a guess, and the next step they name ends a daemon that launchd started.
+- The program reaches `start`, `stop` and `status` through a few lines of `main.rs` that no test
+  runs: run by the program, the three ask the real launchd. The tests call them in the library.
+- A test that is killed leaves the daemon behind that its loop of the shell started.
+- With an unusable `HOME`, `maykrd check` has no line about the service at all.
 
 ## Needs the real world
 
@@ -179,7 +194,7 @@ detaches, and the old terminal app. Its login job runs `relay start` once and is
 
 ## Tested
 
-43 tests in `crates/adapters/maykrd/tests/service.rs`, over throwaway homes. They prove the text
+49 tests in `crates/adapters/maykrd/tests/service.rs`, over throwaway homes. They prove the text
 of the definition, the calls that are made and how the daemon ends. Two of them run a real
 `maykrd` below a loop of the shell in place of launchd. Killed, it is back, and a bead made
 before is there. Told to stop, it stays down. The first of the two needs the tool of the work
@@ -211,6 +226,47 @@ final code, and every one was seen red:
 Five passed every test at first: no limit for an answer, a daemon started like the job while
 launchd holds none, a look at the lock that made the file, one that took the lock for itself, and
 a `stop` that did not wait until launchd had let go. Each has a test now.
+
+## Second look
+
+A second reader went through the branch, planted errors of their own and mended what they found.
+The 43 tests of the builder became 49.
+
+Mended:
+
+- `maykrd service stop` ended the daemon and then failed on a definition it could not read. The
+  answer did not say that the daemon was gone. It says both now.
+- With `HOME` empty or relative, `maykrd service install` wrote the definition into the directory
+  it was run in, and said that launchd starts the daemon at every login. Such a `HOME` is
+  refused now.
+- The test that kills the daemon waited until something listened and the lock named another
+  holder. A killed daemon still takes a call for a moment, and a free lock names none. So the
+  wait could end too early: of 60 kills with 50 looks each, 13 looks were wrong, and the whole
+  run failed there once in about forty. It waits for a holder that is another process now.
+- Three tests are named for what they show, as the critic asked: the text of the definition, the
+  call that asks launchd to let go of a job, the hook for a panic alone.
+
+Twenty errors were planted, one at a time, and taken back. Nine turned a test red at once. Seven
+passed every test, and each has a test now:
+
+- the state tree made for everybody to read;
+- the escapes of a definition undone in the wrong order;
+- a tree of the home written into the definition without its escapes;
+- a definition that cannot be read, taken for none;
+- a lock that is held and names nobody, taken for free;
+- a `stop` that promises a start at the next login where no definition is;
+- an answer of launchd that nobody knows, taken for a job it holds.
+
+Four pass every test still:
+
+- `ps` without `-ww`. On the Mac this was read on, `ps` cuts no line short when its output is no
+  terminal, so nothing shows the difference there.
+- A signal that fails because the daemon has just ended, taken for a failure. It needs the daemon
+  to end between two looks.
+- "Nobody is logged in" after a `bootout`, not taken for a job that is gone. It needs a logout
+  while `stop` runs.
+- A `ps` that gives no answer, taken for the daemon of the job. `ps` has a fixed path, and no
+  test can put another program there.
 
 ## For PLAN.md
 
