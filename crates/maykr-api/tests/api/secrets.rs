@@ -6,8 +6,8 @@ use std::collections::BTreeMap;
 
 use maykr_api::wire::{answer_line, response_of};
 use maykr_api::{
-    Api, ApiError, Credentials, ErrorCode, Reply, Request, Response, SecretValue, SecretView,
-    Settings, Trust, Verb,
+    Api, ApiError, CameFrom, Credentials, ErrorCode, Reply, Request, Response, SecretValue,
+    SecretView, Settings, Trust, Verb,
 };
 use maykr_core::{ArenaName, Declared, SecretName, SecretState, VariableName};
 use maykr_testkit::FakeSecrets;
@@ -154,8 +154,8 @@ fn a_secret_without_an_arena_is_for_the_slayer_and_for_no_session() {
     assert_eq!(given(&w, &secrets, &sentinel), Err(ErrorCode::NoSecret));
     assert_eq!(given(&w, &secrets, &w.slayer()), lines(&["BOOKS=mine"]));
 
-    // Where the daemon trusts its host, a call without a token is the
-    // Slayer, and a Session is its seat all the same.
+    // Where the daemon trusts its host, a call without a token that came
+    // by its socket is the Slayer, and a Session is its seat all the same.
     let settings = Settings {
         trust: Trust::None,
         ..Settings::default()
@@ -167,7 +167,10 @@ fn a_secret_without_an_arena_is_for_the_slayer_and_for_no_session() {
         let answer = trusting.handle(&Request::new(env("catalog")), who, t(5));
         answer.into_result().map_err(|error| error.code)
     };
-    let nobody = Credentials::none();
+    let nobody = Credentials {
+        from: CameFrom::Socket,
+        ..Credentials::none()
+    };
     assert!(matches!(ask(&nobody), Ok(Reply::SecretEnv { .. })));
     assert_eq!(ask(&sentinel), Err(ErrorCode::NoSecret));
 }

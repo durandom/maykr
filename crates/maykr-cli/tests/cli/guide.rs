@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use maykr_api::{Api, Credentials, InMemory, Request, Settings, Trust};
+use maykr_api::{Api, CameFrom, Credentials, InMemory, Request, Settings, Trust};
 use maykr_cli::args::For;
 use maykr_cli::commands::command;
 use maykr_cli::guide::GUIDES;
@@ -175,14 +175,21 @@ fn the_home_view_sends_an_agent_the_daemon_takes_for_the_slayer_to_the_guide_fir
     leads(&w.toon(&w.slayer, &[]));
     let (w, _) = project();
     leads(&w.toon(&w.slayer, &[]));
-    // Where nobody has to log in it needs no token at all.
+    // Where nobody has to log in it needs no token at all, by the socket
+    // in the daemon's home.
     let open = Settings {
         trust: Trust::None,
         ..Settings::default()
     };
     let (projects, tokens) = (w.projects.clone(), w.tokens.clone());
     let mut api = Api::new(projects, tokens, w.proof.clone(), open);
-    let mut daemon = InMemory::new(|asked: &Request, who: &Credentials| api.answer(asked, who, T0));
+    let mut daemon = InMemory::new(|asked: &Request, who: &Credentials| {
+        let who = Credentials {
+            from: CameFrom::Socket,
+            ..who.clone()
+        };
+        api.answer(asked, &who, T0)
+    });
     leads(&maykr_cli::run(&[], &Env::new(BIN), &mut daemon).stdout);
     // A Session has a seat, and a role file that says what it does.
     let m = mission();

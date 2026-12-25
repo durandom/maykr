@@ -899,7 +899,7 @@ fn a_daemon_gives_the_secrets_its_home_declares_and_says_so_when_there_are_none(
     let now = Timestamp::from_unix_millis(1_798_000_000_000);
     let mut ask = |verb: Verb| {
         let request = Request::new(verb);
-        let answer = composed.daemon.answer(&request, &Credentials::none(), now);
+        let answer = composed.daemon.answer(&request, &by_the_socket(), now);
         answer.response.into_result().expect("done")
     };
     ask(Verb::SecretSet {

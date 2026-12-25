@@ -11,8 +11,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use maykr_api::{
-    Api, ApiError, Credentials, Envelope, ErrorCode, InMemory, Request, Response, Settings,
-    Transport, TransportError, Trust,
+    Api, ApiError, CameFrom, Credentials, Envelope, ErrorCode, InMemory, Request, Response,
+    Settings, Transport, TransportError, Trust,
 };
 use maykr_cli::{Env, Output, TOKEN_ENV, login};
 use maykr_client::checkout::Checkout;
@@ -694,7 +694,8 @@ fn a_file_of_a_seat_that_cannot_be_used_makes_nobody_the_slayer() {
 }
 
 /// One run of the CLI against a daemon that takes a call without a token
-/// for the Slayer's, as a factory does that trusts its host.
+/// for the Slayer's, as a factory does that trusts its host. The call
+/// comes by the socket in the daemon's home.
 fn run_trusting(w: &World, env: &Env, args: &[&str]) -> Output {
     let settings = Settings {
         trust: Trust::None,
@@ -703,8 +704,13 @@ fn run_trusting(w: &World, env: &Env, args: &[&str]) -> Output {
     let (projects, tokens, proof) = (w.projects.clone(), w.tokens.clone(), w.proof.clone());
     let mut api = Api::new(projects, tokens, proof, settings);
     let now = w.now();
-    let mut transport =
-        InMemory::new(|request: &Request, who: &Credentials| api.answer(request, who, now));
+    let mut transport = InMemory::new(|request: &Request, who: &Credentials| {
+        let who = Credentials {
+            from: CameFrom::Socket,
+            ..who.clone()
+        };
+        api.answer(request, &who, now)
+    });
     let args: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
     maykr_cli::run(&args, env, &mut transport)
 }
