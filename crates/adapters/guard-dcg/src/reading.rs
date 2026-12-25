@@ -388,11 +388,7 @@ impl Reader<'_> {
             '(' if self.before == '(' || open == Some(Open::Sum) => self.open.push(Open::Sum),
             '(' => {
                 // Behind `f() ` it holds what the function does.
-                let Place { words, word, .. } = self.place();
-                let last = words
-                    .last()
-                    .cloned()
-                    .filter(|last| *word != Some(last.start));
+                let last = self.place().words.last().cloned();
                 let hidden = last.is_some_and(|last| self.read[last].ends_with("()"));
                 self.enter(Open::Group, hidden);
             }
@@ -985,6 +981,7 @@ mod tests {
             ("a <<'E'\nb <<'F'\nit's\nF\nE", "a <<'E'\nb <<'F'\nF\nE"),
             // Two quotes too many open none, and nor does a bracket.
             ("a <<E\n'it's' (\nE\nb", "a <<E\nE\nb"),
+            ("a <<E\n$'it\nE\nb", "a <<E\nE\nb"),
         ] {
             apart(command, text);
         }
