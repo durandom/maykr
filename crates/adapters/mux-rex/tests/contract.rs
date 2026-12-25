@@ -1737,6 +1737,40 @@ fn forgetting_an_ended_session_makes_room_on_a_server_that_is_full() {
     assert_eq!(again, Ok(Started::New));
 }
 
+#[test]
+fn a_start_that_fails_leaves_the_record_of_how_the_one_before_ended() {
+    if skipped().is_some() {
+        return;
+    }
+    // A session of rex with room for one window: the record of a session
+    // that ended takes it.
+    let small = PrivateServer::start("one record", &["--max-windows", "1"]);
+    let mut bench = Bench::new(&["sh", "-c", "exit 3"], &small, &small, small.no_server());
+    let (ganymede, id) = started(&mut bench);
+    let ended = SessionState::Ended(Ending::Exited { code: Some(3) });
+    wait_until("the program to end", || {
+        bench.mux.state(&ganymede, &id) == ended
+    });
+
+    // The new terminal is made first, and what the one before left is
+    // cleared after it. So a start the server refuses has taken nothing
+    // away.
+    let refused = bench.mux.start(&ganymede, &id, &spec(&id));
+
+    assert!(
+        matches!(refused, Err(MuxError::Failed { .. })),
+        "{refused:?}"
+    );
+    assert_eq!(bench.mux.state(&ganymede, &id), ended);
+    assert_eq!(small.terminals(&bench.prefix(&id)).len(), 1);
+    // Once it is forgotten there is room, and the start goes through.
+    bench.mux.forget(&ganymede, &id).unwrap();
+    assert_eq!(
+        bench.mux.start(&ganymede, &id, &spec(&id)),
+        Ok(Started::New)
+    );
+}
+
 // What is not maykr's.
 
 #[test]
