@@ -3371,6 +3371,38 @@ Project, spend metering, Arena fail-over, role memory, Keycard as a block.
       the contract of the configuration has 23 cases.
       Open: whoever deletes `.before-maykr` gets a new one at the next write, and that can
       hold maykr's text. On another host a link is still replaced by a file.
+      Done, package `mux`: the rex adapter keeps the sessions of a Project as the tabs of one rex
+      session, and shows a session to the human. Notes: `docs/build/mux.md`.
+      Decided: a session of maykr's is one terminal, in a window of its own, its tab, in the rex
+      session that carries the name of its Project. The label of the terminal is
+      `<namespace>@<mark>/<summon id> <bead>`; the mark is eight hex digits of a sum over the id
+      of the server's instance. The label of the window is the title of the seat. Only the label
+      of the terminal is read back. This overtakes what step 8 says of one rex session for every
+      session, of its label and of the instance label.
+      Decided: the session of a Project is found by its label, which must be the Project key sign
+      for sign. Of several, the one that holds a terminal of the mux, else the first listed. One
+      that a person made is used as it is.
+      Decided: a start makes the tab first and only then closes what an earlier session left
+      under the id. The adapter destroys no session of rex and closes no window: a stop closes
+      the terminal it made, by its id, and the rex session stays, also empty. This overtakes
+      "loses the label" under `core`, and what step 8 says of the order of a start.
+      Decided: a terminal of the earlier form (its label is exactly `<namespace> <id of the
+      instance>`) stops every verb that looks until a person closes it, and the refusal names it
+      by its label and by what rex calls it. A label that only begins so stops nothing. Nothing
+      reads the old form.
+      Decided: which apps go to a session is a setting of the mux, a list of app labels. Nothing
+      set: every connected app. A named app that is not connected is an answer, not an error. An
+      app went when it answered the request and did not refuse; what it shows cannot be read
+      back, so a surface says "asked". A switch answers within 1.5 seconds; cut off, it says no.
+      Decided: with an app open nobody can tell who looks at a session: `attached` is unknown,
+      said by nobody. This overtakes "an `app` client is a human: yes" in step 8.
+      Decided: the adapter follows no Arena, and `follow.rs` is gone. This overtakes what step 8
+      says of `rex events`.
+      Open: no real app was asked yet. The eye checks are in the notes.
+      Open: a tab or a rex session that a person closes in the app runs on, hidden, for a minute
+      (rex 1.0.1; ten by the documentation of a later one). The mux says "absent" for its agents
+      then and cannot stop them; a test holds this. The daemon must not take "absent" for
+      "ended" inside that time.
 ## Prerequisites
 
 Needed by step 11 unless noted. All are the Slayer's to grant or do.
