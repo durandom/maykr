@@ -177,6 +177,8 @@ fn openings_ask_no_mux() {
     assert_eq!(openings(&w), there);
     assert_eq!(mux.looks(), []);
     assert_eq!(w.projects.asked_for_a_hand(), 0);
+    // It changes nothing, so the daemon looks at nothing because of it.
+    assert!(!Verb::Openings {}.writes());
 }
 
 // Opening.

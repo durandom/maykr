@@ -3,6 +3,7 @@
 //! and the next command that makes sense.
 
 use maykr_api::{Envelope, Response, Transport, TransportError, Verb};
+use maykr_cli::again::{After, after};
 use maykr_cli::{DESCRIPTION, Env, TOKEN_ENV};
 use serde_json::Value;
 
@@ -854,6 +855,19 @@ fn a_daemon_that_does_not_answer_in_time_may_still_be_at_it_and_every_command_sa
             .unwrap_or_else(|| panic!("{line:?}: no command {named:?}"));
         assert!(!looks.writes(), "{line:?} is answered with {named:?}");
         assert_ne!(looks.name(), asked.name(), "{line:?}");
+    }
+}
+
+/// Two verbs have no command yet, so no line above sends them.
+#[test]
+fn what_can_be_opened_and_the_way_to_a_session_may_be_asked_for_again() {
+    let session = maykr_api::WhichSession::Seat(super::parsed("uac@maykr"));
+    let there = Verb::SessionSwitch {
+        session,
+        asked_from: None,
+    };
+    for verb in [there, Verb::Openings {}] {
+        assert_eq!(after(&verb), After::AskAgain, "{verb:?}");
     }
 }
 

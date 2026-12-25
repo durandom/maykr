@@ -345,6 +345,23 @@ fn an_opened_session_without_yolo_asks_the_person_who_opened_it() {
     assert!(first.ends_with(OPENED), "{first:?}");
 }
 
+/// A role file may say that a person sits at the window of its sessions,
+/// whoever starts them.
+#[test]
+fn a_role_that_asks_does_so_in_a_session_the_daemon_starts_by_itself_too() {
+    let scratch = Scratch::new("launch");
+    let mut setup = setup(&scratch);
+    setup.roles.values_mut().for_each(|role| role.asks = true);
+    let mut launching = Launching::new(FakeMux::new(), FakeHarness::new(), setup);
+    let id = id();
+
+    launching.start(&triton(), &id, &spec(&id)).unwrap();
+
+    let dir = session_dir(&scratch.path().join("state/projects/maykr/sessions"), &id);
+    let file = std::fs::read_to_string(dir.join(FakeHarness::FILE)).unwrap();
+    assert!(file.contains("unlisted: ask\n"), "{file}");
+}
+
 // Which harness runs a session, where a daemon has more than one.
 
 /// A launcher without a spare harness: `alpha` and `beta` are in ganymede,

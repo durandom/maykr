@@ -118,6 +118,22 @@ fn one_goes_to_the_session_that_runs_and_else_to_the_newest_that_ended() {
     assert_eq!(asked(&w), wanted);
 }
 
+/// Two seats of a Project share an Arena: the newer session is no reason.
+#[test]
+fn one_goes_to_the_seat_that_is_named_and_to_no_other() {
+    let w = world();
+    let ours = started(&w, &ganymede(), "3:r3-post:uac@maykr");
+    let others = started(&w, &ganymede(), "9:r3-post:pm@maykr");
+
+    for id in [&ours, &others] {
+        let went = go(&w, seat(id.seat())).expect("an answer");
+        assert_eq!((&went.summon, &went.seat), (id, id.seat()));
+    }
+
+    let wanted = [ours, others].map(|id| (ganymede(), id));
+    assert_eq!(asked(&w), wanted);
+}
+
 #[test]
 fn where_no_session_is_there_is_none_to_go_to() {
     let w = world();

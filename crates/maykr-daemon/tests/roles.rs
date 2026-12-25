@@ -318,14 +318,13 @@ beta = "/opt/beta"
 /// A UAC on the daemon's own host and a PM on another, and each names
 /// alpha: that one has its program on the first, and beta on the second. The
 /// files of the roles end so.
-fn on_two_hosts(uac: &str, pm: &str) -> ProjectFiles {
-    let scratch = Scratch::new("roles");
+fn home_on_two_hosts(scratch: &Scratch, uac: &str, pm: &str) -> Home {
     let role = |arena: &str, end: &str| {
         let on_alpha = with_end(end).replace("some-agent", "alpha");
         on_alpha.replace("ganymede", arena)
     };
     let home = with_roles(
-        &scratch,
+        scratch,
         &[("uac", &role("ganymede", uac)), ("pm", &role("triton", pm))],
     );
     let arenas = "[[arena]]\nname = \"ganymede\"\nmux = \"own\"\n\n\
@@ -340,6 +339,13 @@ fn on_two_hosts(uac: &str, pm: &str) -> ProjectFiles {
         .project_config(&project())
         .join("harness/beta/uac.toml");
     write(&of_role, "[managed]\nupdates = \"off\"\n");
+    home
+}
+
+/// What a daemon reads there that has an adapter for alpha, beta and gamma.
+fn on_two_hosts(uac: &str, pm: &str) -> ProjectFiles {
+    let scratch = Scratch::new("roles");
+    let home = home_on_two_hosts(&scratch, uac, pm);
     let known = known(&["alpha", "beta", "gamma"]);
     files::load(&home, &project(), &known).unwrap()
 }
@@ -390,6 +396,39 @@ fn what_may_run_a_role_is_asked_when_its_files_are_read_and_kept_with_it() {
     assert_eq!(says("uac", "beta", "level"), managed("of beta"));
     assert_eq!(says("uac", "beta", "updates"), managed("off"));
     assert_eq!(says("pm", "beta", "updates"), None);
+}
+
+/// Where an Arena on another host has no table of its own, nobody said what
+/// lies there, and the programs of the daemon's own host are not meant.
+#[test]
+fn an_arena_on_another_host_does_not_borrow_the_programs_of_the_daemons_own() {
+    let scratch = Scratch::new("roles");
+    let home = home_on_two_hosts(&scratch, "", "");
+    let own = TWO_HOSTS.split_once("[arena.triton]").expect("its table").0;
+    write(&home.config().join(PROGRAMS), own);
+
+    let files = files::load(&home, &project(), &known(&["alpha"])).unwrap();
+
+    assert!(setup(&files, "uac").allows("alpha").is_ok());
+    let refused = setup(&files, "pm").allows("alpha").expect_err("not there");
+    assert!(
+        refused.fix.contains("[arena.triton.harness]"),
+        "{refused:?}"
+    );
+}
+
+/// It is told what is so, and not that the file of that harness lacks the
+/// table of the tiers.
+#[test]
+fn a_role_on_a_tier_of_a_harness_without_an_adapter_is_refused_for_the_adapter() {
+    let scratch = Scratch::new("roles");
+    let home = with_roles(&scratch, &[("uac", &on("tier = \"balanced\"\n"))]);
+    write(&profiles::global_file(&home, "some-agent"), TIERS);
+
+    let files = files::load(&home, &project(), &known(&["alpha"])).expect("it is read");
+
+    let refused = setup(&files, "uac").allows("some-agent").unwrap_err();
+    assert!(refused.message.contains("no adapter"), "{refused}");
 }
 
 #[test]

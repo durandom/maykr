@@ -401,15 +401,16 @@ fn every_thing_that_is_wrong_gets_one_line_with_what_to_do() {
     one(&found, "tokens", "can be read by others");
 }
 
+fn edit(s: &Scratch, name: &str, from: &str, to: &str) {
+    let text = fs::read_to_string(s.path(name)).unwrap();
+    assert!(text.contains(from), "{name} has no {from}");
+    fs::write(s.path(name), text.replace(from, to)).unwrap();
+}
+
 /// The daemon would not open the Project, and the check says it before it
 /// is started, in the words of the daemon.
 #[test]
 fn a_role_on_a_harness_that_may_not_run_is_said_with_what_to_do() {
-    let edit = |s: &Scratch, name: &str, from: &str, to: &str| {
-        let text = fs::read_to_string(s.path(name)).unwrap();
-        assert!(text.contains(from), "{name} has no {from}");
-        fs::write(s.path(name), text.replace(from, to)).unwrap();
-    };
     // One this daemon has no adapter for. It has no tiers either.
     let scratch = complete();
     let found = after(&scratch, |s| {
@@ -432,6 +433,31 @@ fn a_role_on_a_harness_that_may_not_run_is_said_with_what_to_do() {
         assert!(line.starts_with(&says), "{line}");
         assert!(line.contains(" -> add claude under [harness]"), "{line}");
     }
+}
+
+/// A line about the harness would send the reader to a file in which
+/// nothing is wrong, or say the same thing once more for every role.
+#[test]
+fn what_an_arena_lacks_and_a_missing_tools_toml_are_not_said_of_the_harness_too() {
+    // Without a mux nobody can say which host the Arena is.
+    let scratch = complete();
+    let found = after(&scratch, |s| {
+        edit(s, "config/arenas.toml", "mux = ", "# mux = ");
+    });
+    let roles: Vec<&String> = found
+        .iter()
+        .filter(|line| line.starts_with("project widget: "))
+        .collect();
+    assert_eq!(roles.len(), 3, "{found:#?}");
+    for line in roles {
+        assert!(line.contains("lacks a home, a work directory"), "{line}");
+    }
+
+    let scratch = complete();
+    let found = after(&scratch, |s| {
+        fs::remove_file(s.path("config/tools.toml")).unwrap();
+    });
+    one(&found, "tools.toml", "is not there");
 }
 
 #[test]
