@@ -107,13 +107,15 @@ fn a_tool_that_hangs_and_is_ended_is_no_answer() {
 
 #[test]
 fn an_exit_code_nobody_knows_is_no_answer() {
-    for (answer, codes) in [
-        (GO, [1, 2, 3, 101, 126, 127]),
-        (NO, [0, 2, 3, 101, 126, 127]),
-    ] {
-        for code in codes {
-            reason(judged(&prints(answer, code)));
+    for code in [2, 101, 126, 127] {
+        for answer in [GO, NO] {
+            let reason = reason(judged(&prints(answer, code)));
+            assert!(reason.ends_with(&format!("exit code {code}")), "{reason}");
         }
+    }
+    // Nor is one that goes with another answer.
+    for (answer, code) in [(GO, 1), (GO, 3), (NO, 0), (NO, 3)] {
+        reason(judged(&prints(answer, code)));
     }
 }
 
@@ -264,9 +266,10 @@ fn the_tool_is_asked_in_its_test_mode_and_in_the_directory_of_the_command() {
         )
     };
     assert_eq!(asked_in(&work), words(&work));
-    // One that is gone, and one nobody can go to from here.
-    for gone in ["gone", "work/../gone"] {
-        assert_eq!(asked_in(&dir.join(gone)), words(Path::new("/")));
+    // One that is gone, and one that is there for this process and says
+    // nothing about where the command would run.
+    assert!(Path::new("src").is_dir());
+    for other in [dir.join("gone").as_path(), Path::new("src")] {
+        assert_eq!(asked_in(other), words(Path::new("/")));
     }
-    assert_eq!(asked_in(Path::new("work")), words(Path::new("/")));
 }

@@ -1,8 +1,40 @@
 //! What the tests of this crate share.
 
+#![allow(dead_code, reason = "each test file uses its own part")]
+
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+
+/// Names the tool for the tests that ask the tool itself, by its whole path;
+/// `skip` leaves them out.
+pub const TOOL_ENV: &str = "MAYKR_TEST_DCG";
+
+/// The tool, or why there is none to ask.
+pub fn tool() -> Result<PathBuf, String> {
+    let named = std::env::var(TOOL_ENV).unwrap_or_default();
+    match named.as_str() {
+        "skip" => Err(format!("{TOOL_ENV}=skip")),
+        "" => {
+            let runner = std::env::var_os("GITHUB_ACTIONS").is_some();
+            assert!(!runner, "{TOOL_ENV} names no tool: the workflow fetches it");
+            Err(format!("{TOOL_ENV} names no tool"))
+        }
+        named => {
+            let path = PathBuf::from(named);
+            assert!(
+                path.is_absolute() && path.is_file(),
+                "{TOOL_ENV} must be the whole path of the program, or `skip`: {named}"
+            );
+            Ok(path)
+        }
+    }
+}
+
+/// Why the tests against the tool itself are not run, when they are not.
+pub fn not_run() -> Option<String> {
+    tool().err()
+}
 
 /// A shell script in the place of the tool, in this directory.
 ///

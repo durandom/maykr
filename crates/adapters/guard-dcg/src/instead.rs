@@ -92,7 +92,7 @@ const LINES: &[Line] = &[
     ),
     Line(
         &["core.git:git-alias-semantic-unverified"],
-        "the guard cannot see what git would do there: the command is very long, or an alias stands in it. Run git in a command of its own",
+        "the guard cannot see what git would do there: it names an alias or a command git does not bring itself, or the text is very long. Name the command of git itself, in a call of its own",
         &[],
     ),
     Line(
@@ -100,7 +100,6 @@ const LINES: &[Line] = &[
             "core.filesystem:rimraf-general",
             "core.filesystem:rm-r-f-separate",
             "core.filesystem:rm-r-f-separate-root-home",
-            "core.filesystem:rm-recursive-force",
             "core.filesystem:rm-recursive-force-long",
             "core.filesystem:rm-recursive-force-root-home",
             "core.filesystem:rm-recursive-general",
@@ -108,9 +107,19 @@ const LINES: &[Line] = &[
             "core.filesystem:rm-rf-general",
             "core.filesystem:rm-rf-root-home",
             "heredoc.bash:rm_rf",
+            "heredoc.python:shutil_rmtree",
         ],
         "it deletes a directory with all that is in it, for good. What a build made, the clean of the build removes",
         &["mv <relative path> /tmp/gone-<name>"],
+    ),
+    Line(
+        &[
+            "heredoc.python:os_remove",
+            "heredoc.python:os_unlink",
+            "heredoc.python:pathlib_unlink",
+        ],
+        "a script would delete a file there, and the guard cannot always see which",
+        &["rm <file>"],
     ),
     Line(
         &["core.filesystem:mv-sensitive-source-root-home"],
@@ -288,6 +297,22 @@ mod tests {
             said("containers.x:clean-force", "It stops all").instead,
             [""; 0]
         );
+    }
+
+    #[test]
+    fn every_rule_with_words_of_its_own_stops_something_in_the_table() {
+        let table = include_str!("../tests/table.txt");
+        let stops = |rule: &str| {
+            let begin = format!("{rule} | ");
+            table.lines().any(|line| line.starts_with(&begin))
+        };
+        for Line(rules, why, _) in LINES {
+            assert!(!why.ends_with('.') && !why.contains('\n'), "{why:?}");
+            for rule in *rules {
+                // The rules maykr ships let this one go.
+                assert!(stops(rule) || *rule == "core.git:branch-delete", "{rule}");
+            }
+        }
     }
 
     #[test]

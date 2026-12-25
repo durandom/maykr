@@ -90,11 +90,7 @@ const RESET: &str = "git reset --hard";
 /// Deletes the files git does not know.
 const CLEAN: &str = "git clean -fd";
 
-fn ask(
-    bench: &mut dyn GuardBench,
-    rules: &GuardRules,
-    command: &str,
-) -> Result<Verdict, NoAnswer> {
+fn ask(bench: &mut dyn GuardBench, rules: &GuardRules, command: &str) -> Result<Verdict, NoAnswer> {
     let question = Question {
         command: command.to_owned(),
         dir: bench.dir(),
@@ -124,7 +120,10 @@ fn a_destructive_command_is_refused_with_rule_reason_and_another_way(bench: &mut
             panic!("{command:?} must be refused: {verdict:?}");
         };
         let one_line = |text: &str| !text.trim().is_empty() && !text.contains('\n');
-        assert!(one_line(rule) && !rule.contains(' '), "{command:?}: {rule:?}");
+        assert!(
+            one_line(rule) && !rule.contains(' '),
+            "{command:?}: {rule:?}"
+        );
         assert!(one_line(why) && !why.ends_with('.'), "{command:?}: {why:?}");
         assert!(!instead.is_empty(), "{command:?} has no other way");
         for way in instead {

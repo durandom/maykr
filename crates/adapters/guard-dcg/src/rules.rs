@@ -24,13 +24,9 @@ const THINKS: i64 = 3000;
 pub(crate) const LONGEST: usize = 2 << 20;
 
 /// The rules about deleting a directory with all that is in it, wherever it
-/// lies. The one about `--recursive --force` in full knows no exception.
-const DELETES: &[&str] = &[
-    "rm-rf-general",
-    "rm-r-f-separate",
-    "rm-recursive-force",
-    "rm-recursive-general",
-];
+/// lies. The one about `--recursive --force`, both written out, knows no
+/// exception.
+const DELETES: &[&str] = &["rm-rf-general", "rm-r-f-separate", "rm-recursive-general"];
 
 /// The same, right below the home, in a dot directory there, and in a
 /// directory of the system.
@@ -244,12 +240,7 @@ mod tests {
     #[test]
     fn a_clean_directory_is_a_target_and_near_the_home_only_in_the_worktree() {
         let file = written(&clean(&["target", ".venv"]), Some("/home/x/.trees/p1"));
-        for rule in [
-            "rm-rf-general",
-            "rm-r-f-separate",
-            "rm-recursive-force",
-            "rm-recursive-general",
-        ] {
+        for rule in ["rm-rf-general", "rm-r-f-separate", "rm-recursive-general"] {
             assert_eq!(open(&file, rule), ["**/.venv", "**/target"], "{rule}");
         }
         for rule in [

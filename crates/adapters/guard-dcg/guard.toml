@@ -13,8 +13,9 @@ packs = [
 ]
 
 # The names of the directories an agent may delete whole, because a build
-# makes them again. Right below the home, and in a dot directory there, such
-# a directory counts inside the worktree of the Session only.
+# makes them again. Right below the home, in a dot directory there and in a
+# directory of the system, such a directory counts only inside the worktree
+# of the Session.
 clean = [".venv", "__pycache__", "coverage", "dist", "node_modules", "target"]
 
 # Single rules by their names, as a refusal gives them: "let" opens a rule,
