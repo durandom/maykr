@@ -1,0 +1,7 @@
+# The configuration of the harness, global layer: for every host, for the
+# Sessions the daemon starts and for the Slayer's own use alike. It is a
+# start for <config>/harness/pi.toml; a Project and a Role may lay
+# their own file over it, and the narrower one wins.
+#
+# Nothing is declared: a Session gets a directory of its own from the
+# adapter, and the settings of the host stay the Slayer's.
