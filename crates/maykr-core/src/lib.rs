@@ -29,6 +29,7 @@ pub mod rule;
 mod seat;
 pub mod steering;
 mod summon;
+pub mod tier;
 mod worktree;
 
 pub use actor::{Actor, ActorKind};
@@ -60,6 +61,7 @@ pub use reaction::{InboxKind, Reaction, ReactionName};
 pub use report::{Report, WaitingOn};
 pub use seat::SeatAddress;
 pub use summon::SummonId;
+pub use tier::{Models, Tier};
 pub use worktree::{LoneCommit, Unpublished, Worktree, WorktreeError, Worktrees};
 
 // The tools an adapter drives, and the commands that put them on a host.

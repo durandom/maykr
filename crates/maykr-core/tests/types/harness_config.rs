@@ -1,6 +1,7 @@
 //! The declared configuration of a harness: keys, the three kinds, the
 //! file a layer is written in, and how the layers lie over one another.
 
+use maykr_core::Tier;
 use maykr_core::harness_config::{Key, Kind, Layers, Profile, ProfileError, Setting, Value};
 
 use crate::text_round_trip;
@@ -241,4 +242,57 @@ fn keys_of_two_layers_that_touch_without_being_the_same_are_refused() {
         (key.to_string(), other.to_string()),
         ("permissions.deny".to_owned(), "permissions".to_owned())
     );
+}
+
+const TIERS: &str = "\
+[tiers]
+flagship = \"large\"
+balanced = \"medium\"
+budget = \"small\"
+";
+
+#[test]
+fn the_narrower_layer_says_what_a_tier_stands_for() {
+    let layers = Layers {
+        global: profile(TIERS),
+        project: profile("[tiers]\nbudget = \"tiny\"\n"),
+        role: profile("[tiers]\nflagship = \"largest\"\nbudget = \"dust\"\n"),
+    };
+
+    let models = layers.effective().unwrap().models().unwrap().unwrap();
+
+    assert_eq!(models.of(Tier::Flagship), "largest");
+    assert_eq!(models.of(Tier::Balanced), "medium");
+    assert_eq!(models.of(Tier::Budget), "dust");
+}
+
+#[test]
+fn a_profile_names_a_model_for_every_tier_or_for_none() {
+    assert_eq!(profile("").models(), Ok(None));
+    assert_eq!(profile(FILE).models(), Ok(None));
+    assert!(matches!(profile(TIERS).models(), Ok(Some(_))));
+    // A label may ask for any tier: the ones that are left out are named.
+    let part = profile("[tiers]\nbalanced = \"medium\"\n");
+    assert_eq!(part.models(), Err(vec![Tier::Flagship, Tier::Budget]));
+}
+
+#[test]
+fn the_tiers_of_a_profile_are_no_setting_of_the_harness() {
+    let read = profile(&format!("{TIERS}[managed]\nretention = 30\n"));
+    let keys: Vec<String> = read.settings().map(|(key, _)| key.to_string()).collect();
+    assert_eq!(keys, ["retention"]);
+}
+
+#[test]
+fn a_tier_nobody_knows_and_one_that_names_no_model_are_refused_without_the_value() {
+    for (bad, said) in [
+        ("tiers = \"hunter\"\n", "[tiers] is a table"),
+        ("[tiers]\nhuge = \"hunter\"\n", "\"huge\" is not a tier"),
+        ("[tiers]\nbudget = [\"hunter\"]\n", "budget"),
+        ("[tiers]\nbudget = \" \"\n", "budget"),
+    ] {
+        let refused = Profile::parse(bad).unwrap_err();
+        assert!(refused.to_string().contains(said), "{bad}: {refused}");
+        assert!(!refused.to_string().contains("hunter"), "{refused}");
+    }
 }

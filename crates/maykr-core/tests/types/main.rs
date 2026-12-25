@@ -14,6 +14,7 @@ mod report;
 mod seat;
 mod steering;
 mod summon;
+mod tier;
 mod tool;
 
 use std::fmt::{Debug, Display};

@@ -16,6 +16,8 @@ pub use guard::{Guarded, Refusal, Write};
 pub(crate) use preview::Digest;
 pub use preview::{Action, Affected, Preview, PreviewToken, SteeringError};
 
+use crate::text::starts_like;
+
 /// Every label and every metadata key that starts with this is steering.
 pub const STEER_PREFIX: &str = "steer:";
 
@@ -49,10 +51,7 @@ pub mod key {
 /// case or leading whitespace does not lead out of it: a label that some store
 /// or reader might take for `steer:go` must not get past this test.
 pub fn is_reserved_label(label: &str) -> bool {
-    label
-        .trim_start()
-        .get(..STEER_PREFIX.len())
-        .is_some_and(|start| start.eq_ignore_ascii_case(STEER_PREFIX))
+    starts_like(label, STEER_PREFIX)
 }
 
 /// The metadata entry that holds the Slayer's answer to a decision. An answer
