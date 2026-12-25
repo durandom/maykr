@@ -86,6 +86,8 @@ no login, and a stand-in for the model on the same host.
 - What nobody says is left out, together with its mark. Before the first answer there is no bar.
 - A character that takes no column is left out of every text: the end of a line, whatever steers
   a terminal, a mark that turns the text around. The name of a branch may hold some of them.
+  A separator of lines or of paragraphs (U+2028, U+2029) is left out too: a terminal gives it a
+  column, and whoever reads lines ends one there.
 - The short name of a model is made from its id alone. `medium` is written `med`. Both as in 1.0.
 - No sign stands before the branch and nothing at the right edge, as in the design. So no font
   with signs of its own is needed.

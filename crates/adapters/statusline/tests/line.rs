@@ -37,7 +37,9 @@ fn run<V: AsRef<OsStr>>(said: &[u8], env: &[(&str, V)]) -> String {
     assert!(output.stderr.is_empty(), "{output:?}");
     let text = String::from_utf8(output.stdout).expect("text");
     let shown = text.strip_suffix('\n').expect("a whole line");
-    assert!(!shown.contains(['\n', '\r']), "one line: {shown:?}");
+    // To some readers a separator of lines or of paragraphs ends one too.
+    let ends = ['\n', '\r', '\u{2028}', '\u{2029}'];
+    assert!(!shown.contains(ends), "one line: {shown:?}");
     shown.to_owned()
 }
 
@@ -251,10 +253,10 @@ fn whatever_comes_in_one_line_comes_out_and_the_program_ends_well() {
     }
 
     // Texts that would end the line, or steer the terminal.
-    let repo = Repository::new("ref: refs/heads/feat\x07-\u{202e}api\u{9b}\n");
+    let repo = Repository::new("ref: refs/heads/feat\x07-\u{202e}a\u{2028}pi\u{9b}\n");
     let mut said = repo.said();
     said["model"]["id"] = json!("claude-op\nus\r\x1b-4-6");
-    said["effort"]["level"] = json!("hi\u{85}gh\t");
+    said["effort"]["level"] = json!("hi\u{85}g\u{2029}h\t");
     let env = [(ROLE, "sen\ntinel"), (BEAD, "\x1b]0;maykr-12\x07")];
     assert_eq!(
         plain(&run(said.to_string().as_bytes(), &env)),

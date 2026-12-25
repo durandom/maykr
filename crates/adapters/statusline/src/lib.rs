@@ -178,8 +178,11 @@ pub fn resolve_git_branch(start: &Path) -> Option<String> {
 
 /// A text of the line. What takes no column is left out: the end of a
 /// line, whatever steers a terminal, a mark that turns the text around.
+/// So is a separator of lines or of paragraphs: a terminal gives it a
+/// column, and whoever reads lines ends one there.
 fn cells(look: &'static str, text: &str) -> Vec<Cell> {
-    let shown = text.chars().filter(|c| width(*c) > 0);
+    let separates = |c: &char| matches!(c, '\u{2028}' | '\u{2029}');
+    let shown = text.chars().filter(|c| width(*c) > 0 && !separates(c));
     shown.map(|c| (look, c)).collect()
 }
 
