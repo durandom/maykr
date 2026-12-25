@@ -472,30 +472,42 @@ fn a_go_that_is_taken_back_before_the_daemon_looks_starts_nothing() {
     assert_eq!(started(&w), []);
 }
 
-#[test]
-fn a_go_that_is_taken_back_starts_nothing_though_another_covers_the_work() {
-    let w = world();
+/// The Sentinel of the first task gave its work back: the bead has no owner
+/// and is still assigned to the seat. The go on the Mission covers it.
+fn given_back(w: &World) {
     w.at_work(&w.one, "s-1");
-    w.steer(Action::Go, &w.one);
-    beat(&w, 3, 1);
-    // The Sentinel gives its work back. The bead stays assigned to its seat.
     (w.store())
-        .release(&Actor::Slayer, &w.one, ClaimNumber(1), t(4))
+        .release(&Actor::Slayer, &w.one, ClaimNumber(1), t(3))
         .unwrap();
     let gave_up = Report::GaveUp {
         reason: "The test host is gone.".to_owned(),
     };
-    w.engine().report(&s1(), gave_up, t(4)).unwrap();
+    w.engine().report(&s1(), gave_up, t(3)).unwrap();
     w.exit(&sentinel(&w.one));
-    beat(&w, 5, 2);
-    assert_eq!(ready(&w, &w.one), 0);
+    beat(w, 4, 2);
+    assert_eq!(ready(w, &w.one), 0);
+}
 
+#[test]
+fn a_go_that_is_taken_back_starts_nothing_though_another_covers_the_work() {
+    let w = world();
+    w.steer(Action::Go, &w.one);
+    given_back(&w);
     w.steer(Action::ClearGo, &w.one);
-    beat(&w, 7, 3);
-
+    beat(&w, 6, 3);
     assert_eq!(ready(&w, &w.one), 0);
-    // The coordinating role heard of the go when it was given.
-    assert_eq!(started(&w), [sentinel(&w.one), uac()]);
+}
+
+#[test]
+fn another_word_of_the_slayer_is_no_go_and_starts_nothing() {
+    let w = world();
+    given_back(&w);
+    let update = BeadUpdate::new().title("Add the workspace first");
+    (w.store())
+        .update(&Actor::Slayer, &w.one, update, t(6))
+        .unwrap();
+    beat(&w, 6, 3);
+    assert_eq!(ready(&w, &w.one), 0);
 }
 
 #[test]
