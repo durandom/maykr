@@ -191,6 +191,36 @@ fn every_old_kind_becomes_one_of_ours_or_is_counted() {
     assert!(read.beads[0].was.starts_with("task, open, "));
 }
 
+/// The tool has beads of its own that live for a while, and gives them a
+/// kind of work too. An export holds them only when it was asked for all
+/// there is.
+#[test]
+fn a_short_lived_bead_is_left_out_and_counted_whatever_its_kind() {
+    let short = |id: &str, kind: &str| {
+        let more = json!({
+            "issue_type": kind,
+            "ephemeral": true,
+            "labels": ["steer:go"],
+            "assignee": "ada",
+        });
+        row(id, more)
+    };
+    let rows = [
+        short("shop-wisp-1", "task"),
+        short("shop-wisp-2", "epic"),
+        // Its kind says so already.
+        short("shop-wisp-3", "message"),
+        row("shop-1", json!({ "ephemeral": false })),
+        row("shop-2", json!({})),
+    ];
+    let read = backlog(&rows);
+    let ids: Vec<&str> = read.beads.iter().map(|bead| bead.id.as_str()).collect();
+    assert_eq!(ids, ["shop-1", "shop-2"]);
+    // What such a bead carries is not counted once more.
+    let expected = BTreeMap::from([("message beads", 1), ("short-lived beads", 2)]);
+    assert_eq!(left_out(&read), expected);
+}
+
 #[test]
 fn only_a_closed_bead_is_closed() {
     assert!(bead(json!({ "status": "closed" })).closed);

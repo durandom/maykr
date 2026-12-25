@@ -30,6 +30,9 @@ const MACHINERY: &[&str] = &[
 /// The state of a bead that was deleted: a line with its id is left of it.
 const DELETED: &str = "tombstone";
 
+/// The key of a bead the tool keeps for a while and then takes away.
+const SHORT_LIVED: &str = "ephemeral";
+
 /// The dates that become words, and what each is called.
 const DATES: &[(&str, &str)] = &[
     ("created", "created_at"),
@@ -107,6 +110,12 @@ fn read_line(
     }
     if state == DELETED {
         left.count("deleted beads", 1);
+        return Ok(None);
+    }
+    // The tool's own, whatever its kind: mail, what an agent is at. Only an
+    // export that was asked for all there is holds such a bead.
+    if old.get(SHORT_LIVED).and_then(Value::as_bool) == Some(true) {
+        left.count("short-lived beads", 1);
         return Ok(None);
     }
 

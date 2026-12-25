@@ -73,6 +73,7 @@ No dependency came in from outside, and no configuration.
 | the board of the old coordinator (`uac-tracker`) | the same, but closed |
 | owners, assignees, metadata entries, steering labels | not here, and counted |
 | agent, mail, event and other infrastructure beads, deleted ones | not here, and counted |
+| a short-lived bead of the tool (`ephemeral`), whatever its kind | not here, and counted |
 
 ## Decided
 
@@ -145,6 +146,8 @@ All with version 1.4.2, in throwaway directories, with made-up beads.
 - `--include-infra` does not give agent and mail beads. They are short-lived beads for the tool,
   and only `--all` gives those. So they stay out, but the count of what stays behind can be too
   low. `--all` is not what the CLI asks for: it would put the remembered notes into the file.
+- A file made with `--all` has the short-lived beads too, with the key `ephemeral`, and one made
+  with `--ephemeral` has the kind task. The reader leaves every such line out and counts it.
 - `external_ref` is a key of the export.
 - An import that was cut after the first of three pieces left 250 beads, none of them without a
   link or a comment. The next adoption brings the rest: a test with a stand-in says so.
