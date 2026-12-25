@@ -1015,9 +1015,93 @@ fn a_session_that_could_not_be_stopped_keeps_its_token() {
 
     // It runs on, and its report still has to reach the daemon.
     assert_eq!(held(&scratch).as_deref(), Some(TOKEN));
+    let dir = token_file(&scratch).with_file_name(FakeHarness::FILE);
+    assert!(dir.is_file(), "it needs what else is there, too");
     mux.make_reachable(&triton());
     launching.stop(&triton(), &id()).unwrap();
     assert_eq!(held(&scratch), None);
+}
+
+// The directory of a session: there as long as its mux has the session.
+
+/// What the programs of a session left in its directory: a file below a
+/// directory of its own, and links to what is not the session's.
+fn used(dir: &Path, person: &Path) {
+    std::fs::create_dir_all(person).unwrap();
+    std::fs::write(person.join("notes"), "mine").unwrap();
+    std::fs::create_dir_all(dir.join("cache/deep")).unwrap();
+    std::fs::write(dir.join("cache/deep/file"), "of the session").unwrap();
+    for (what, link) in [(person.join("notes"), "notes"), (person.to_owned(), "home")] {
+        std::os::unix::fs::symlink(what, dir.join(link)).unwrap();
+    }
+}
+
+#[test]
+fn a_stopped_session_leaves_no_directory_behind() {
+    let scratch = Scratch::new("launch-stop");
+    let (mut launching, mux) = launching(&scratch);
+    let sessions = scratch.path().join("state/projects/maykr/sessions");
+    let other: SummonId = "43:r4-assign:sentinel@maykr/maykr-13".parse().unwrap();
+    for id in [&id(), &other] {
+        launching.start(&triton(), id, &spec(id)).unwrap();
+    }
+    let (dir, beside) = (
+        session_dir(&sessions, &id()),
+        session_dir(&sessions, &other),
+    );
+    let person = scratch.path().join("person");
+    used(&dir, &person);
+
+    launching.stop(&triton(), &id()).unwrap();
+
+    assert!(!dir.exists());
+    // What a link in it led to is there, and so is the session beside it.
+    assert_eq!(
+        std::fs::read_to_string(person.join("notes")).unwrap(),
+        "mine"
+    );
+    assert!(beside.join(TOKEN_FILE).is_file());
+    assert_eq!(mux.state(&triton(), &other), SessionState::Running);
+    // A stop is safe to repeat, with nothing there.
+    assert_eq!(launching.stop(&triton(), &id()), Ok(()));
+    assert!(beside.is_dir());
+}
+
+#[test]
+fn a_session_that_ended_by_itself_keeps_its_directory_until_it_is_forgotten() {
+    let scratch = Scratch::new("launch-stop");
+    let (mut launching, mux) = launching(&scratch);
+    launching.start(&triton(), &id(), &spec(&id())).unwrap();
+    let dir = session_dir(&scratch.path().join("state/projects/maykr/sessions"), &id());
+    mux.end(&triton(), &id());
+
+    // A stop leaves how it ended to be read, and so its files. Nobody calls
+    // with its token any more.
+    launching.stop(&triton(), &id()).unwrap();
+    assert!(matches!(
+        mux.state(&triton(), &id()),
+        SessionState::Ended(_)
+    ));
+    assert!(dir.join(FakeHarness::FILE).is_file());
+    assert_eq!(held(&scratch), None);
+
+    launching.forget(&triton(), &id()).unwrap();
+    assert!(!dir.exists());
+}
+
+/// A person closed its terminal. The mux has nothing under its id, and
+/// whoever finds that out has it forgotten.
+#[test]
+fn a_session_that_is_gone_without_a_stop_leaves_no_directory_once_it_is_forgotten() {
+    let scratch = Scratch::new("launch-stop");
+    let (mut launching, mux) = launching(&scratch);
+    launching.start(&triton(), &id(), &spec(&id())).unwrap();
+    let dir = session_dir(&scratch.path().join("state/projects/maykr/sessions"), &id());
+    mux.vanish(&triton(), &id());
+
+    launching.forget(&triton(), &id()).unwrap();
+
+    assert!(!dir.exists());
 }
 
 #[test]

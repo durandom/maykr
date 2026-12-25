@@ -30,9 +30,11 @@
 //! the files of its sessions, the one of the token too, are written there,
 //! by commands, and nothing of them on the daemon's disk.
 //!
-//! When the mux forgets a session, its directory is removed first,
-//! wherever it lies. The worktree of its seat stays: when that goes is the
-//! engine's to decide, on every Arena.
+//! A session that was stopped leaves nothing behind: the mux has it no more,
+//! and its directory is removed with it, wherever it lies. One that ended by
+//! itself is kept to be looked at, and its directory is removed when it is
+//! forgotten. The worktree of its seat stays: when that goes is the engine's
+//! to decide, on every Arena.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -101,7 +103,8 @@ Run `maykr brief` now, alone on its line: it says what waits for your seat. Read
 `maykr briefing`. Tell the Slayer in a few lines where the Project stands, then wait.";
 
 /// The name of the file in a session's directory that holds the name of
-/// its conversation, for a later session that resumes it.
+/// its conversation. It goes with the directory. No session resumes the
+/// conversation of another yet: for that the name has to be kept by seat.
 pub const CONVERSATION: &str = "conversation";
 
 /// The name of the file in a session's directory that holds its token.
@@ -429,29 +432,19 @@ impl<M: Mux, H: Harness + HarnessConfig> Launching<M, H> {
     }
 
     /// Removes the directory of a session, its token with it, on the disk
-    /// it lies on. One that runs keeps it.
-    fn clear(&self, arena: &ArenaName, id: &SummonId) -> Result<(), MuxError> {
-        let listed = self.inner.list(arena)?;
-        let running = |session: &Session| session.id == *id && session.running;
-        if listed.iter().any(running) {
-            return Ok(());
+    /// it lies on. One that is not there is fine. A link in it goes, and what
+    /// it leads to stays.
+    fn remove_dir(&self, arena: &ArenaName, id: &SummonId) -> Result<(), String> {
+        if let Some(ground) = self.ground(arena) {
+            return (ground.files).remove_dir(&session_dir(&ground.sessions, id));
         }
-        let cleared = match self.ground(arena) {
-            Some(ground) => (ground.files).remove_dir(&session_dir(&ground.sessions, id)),
-            None => {
-                let dir = session_dir(&self.setup.sessions, id);
-                match fs::remove_dir_all(&dir) {
-                    Err(error) if error.kind() != io::ErrorKind::NotFound => {
-                        Err(format!("{} cannot be removed: {error}", dir.display()))
-                    }
-                    _ => Ok(()),
-                }
+        let dir = session_dir(&self.setup.sessions, id);
+        match fs::remove_dir_all(&dir) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => {
+                Err(format!("{} cannot be removed: {error}", dir.display()))
             }
-        };
-        cleared.map_err(|reason| MuxError::Failed {
-            arena: arena.clone(),
-            reason,
-        })
+            _ => Ok(()),
+        }
     }
 }
 
@@ -614,10 +607,15 @@ impl<M: Mux, H: Harness + HarnessConfig> Mux for Launching<M, H> {
 
     fn stop(&mut self, arena: &ArenaName, id: &SummonId) -> Result<(), MuxError> {
         self.inner.stop(arena, id)?;
-        // Nobody calls with it any more. A file that cannot be removed now
-        // stays, with a token that dies with the session: the mux has the
-        // session no more, so nobody has it forgotten.
-        let _ = self.token_file(arena, id).remove();
+        // Nobody calls with its token any more, and the mux has the session
+        // no more, so nobody has it forgotten: all of it goes now. What
+        // cannot be removed stays, with a token that dies with the session.
+        let _ = match self.inner.state(arena, id) {
+            SessionState::Absent => self.remove_dir(arena, id),
+            // One that ended by itself is listed until it is forgotten, and
+            // the rest of its files goes then.
+            _ => self.token_file(arena, id).remove(),
+        };
         Ok(())
     }
 
@@ -651,7 +649,15 @@ impl<M: Mux, H: Harness + HarnessConfig> Mux for Launching<M, H> {
     }
 
     fn forget(&mut self, arena: &ArenaName, id: &SummonId) -> Result<(), MuxError> {
-        self.clear(arena, id)?;
+        let failed = |reason| MuxError::Failed {
+            arena: arena.clone(),
+            reason,
+        };
+        // One that runs is not forgotten, and needs its files.
+        let running = |session: &Session| session.id == *id && session.running;
+        if !self.inner.list(arena)?.iter().any(running) {
+            self.remove_dir(arena, id).map_err(failed)?;
+        }
         self.inner.forget(arena, id)?;
         // A session that runs is not forgotten, and needs its token.
         if self.inner.state(arena, id) != SessionState::Absent {
@@ -662,10 +668,8 @@ impl<M: Mux, H: Harness + HarnessConfig> Mux for Launching<M, H> {
             // It went with the directory of the session.
             return Ok(());
         }
-        file.remove().map_err(|reason| MuxError::Failed {
-            arena: arena.clone(),
-            reason: format!("the token of {id} cannot be removed: {reason}"),
-        })
+        let removed = file.remove();
+        removed.map_err(|reason| failed(format!("the token of {id} cannot be removed: {reason}")))
     }
 
     fn report_command(&self, status: ProgramStatus) -> Option<String> {
