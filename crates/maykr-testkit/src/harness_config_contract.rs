@@ -12,6 +12,7 @@
 //! hand that changes a setting behind the daemon's back.
 
 use std::collections::BTreeMap;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 use maykr_core::HarnessConfig;
@@ -177,21 +178,24 @@ fn apply(bench: &dyn ConfigBench, profile: &Profile, host: &Host) -> Applied {
     applied.unwrap_or_else(|error| panic!("the host cannot be put right: {error}"))
 }
 
-/// Everything that lies in the home of a host, with the bytes of each file
-/// as a text. The home of a host in memory is no directory: nothing lies
-/// there.
-fn on_disk(home: &Path) -> BTreeMap<PathBuf, String> {
+/// A directory of a host and everything that lies in it: which file each
+/// is, since when, and its bytes as a text. One that was put in place of
+/// another is another, whatever it holds. A directory of a host in memory
+/// is not there, and nothing lies in it.
+fn on_disk(dir: &Path) -> BTreeMap<PathBuf, String> {
     let mut all = BTreeMap::new();
-    let mut dirs = vec![home.to_owned()];
-    while let Some(dir) = dirs.pop() {
-        for entry in std::fs::read_dir(dir).into_iter().flatten() {
-            let path = entry.expect("what lies in the home").path();
-            let held = std::fs::read(&path).unwrap_or_default();
-            if path.is_dir() && !path.is_symlink() {
-                dirs.push(path.clone());
-            }
-            all.insert(path, held.escape_ascii().to_string());
+    let mut left = vec![dir.to_owned()];
+    while let Some(path) = left.pop() {
+        let Ok(meta) = std::fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if meta.is_dir() {
+            let below = std::fs::read_dir(&path).expect("what lies there");
+            left.extend(below.map(|entry| entry.expect("what lies there").path()));
         }
+        let held = std::fs::read(&path).unwrap_or_default();
+        let which = (meta.ino(), meta.mode(), meta.mtime(), meta.mtime_nsec());
+        all.insert(path, format!("{which:?} {}", held.escape_ascii()));
     }
     all
 }
@@ -464,11 +468,14 @@ fn a_harness_that_asks_for_no_trust_says_so_twice_and_leaves_the_host(bench: &mu
     let (host, dir) = (bench.host(), bench.work_dir());
     bench.put(&host, key, value);
     bench.put_instructions(&host, "Write as you like.\n");
-    let (trusted, before) = (bench.trusted(&host, &dir), on_disk(&host.home));
+    let everything = || [&host.home, &dir].map(|dir| on_disk(dir));
+    let (trusted, before) = (bench.trusted(&host, &dir), everything());
 
     // Never "already": nobody has trusted anything.
     for _ in 0..2 {
         assert_eq!(bench.config().trust(&host, &dir), Ok(Trusted::NotAsked));
+        // Nor is anything written, where the bench does not look either.
+        assert_eq!(everything(), before);
     }
 
     assert_eq!(bench.trusted(&host, &dir), trusted);
@@ -477,8 +484,6 @@ fn a_harness_that_asks_for_no_trust_says_so_twice_and_leaves_the_host(bench: &mu
         bench.instructions(&host).as_deref(),
         Some("Write as you like.\n")
     );
-    // Nor is anything written where the bench does not look.
-    assert_eq!(on_disk(&host.home), before);
 }
 
 /// What the contract makes of a harness that asks nobody about a
@@ -577,7 +582,10 @@ mod tests {
         }
 
         fn work_dir(&mut self) -> PathBuf {
-            self.fake.work_dir()
+            match &self.home {
+                Some(home) => home.with_extension("work"),
+                None => self.fake.work_dir(),
+            }
         }
 
         fn trusted(&self, host: &Host, dir: &Path) -> bool {
@@ -645,21 +653,41 @@ mod tests {
     }
 
     #[test]
-    fn what_it_leaves_in_the_home_is_caught_wherever_the_bench_looks() {
+    fn what_it_leaves_on_the_host_is_caught_wherever_the_bench_looks() {
+        use std::fs::{create_dir_all, remove_dir_all, rename, write};
         let home = std::env::temp_dir().join(format!("maykr-no-trust-{}", std::process::id()));
-        for left in [None, Some("agent/settings.lock"), Some("agent/settings")] {
-            std::fs::create_dir_all(home.join("agent")).expect("a home");
-            std::fs::write(home.join("agent/settings"), "theirs").expect("a file");
-            let mut bench = asks_nobody(Box::new(move |_, host, _| {
-                if let Some(name) = left {
-                    std::fs::write(host.home.join(name), "ours").expect("a file");
-                }
+        let work = home.with_extension("work");
+        type Act = fn(&Path, &Path) -> std::io::Result<()>;
+        let does: [(&str, Act); 5] = [
+            ("nothing", |_, _| Ok(())),
+            ("leaves a lock", |home, _| {
+                write(home.join("agent/settings.lock"), "")
+            }),
+            ("changes a file", |home, _| {
+                write(home.join("agent/settings"), "ours")
+            }),
+            // What the program writes in between would be lost.
+            ("puts what was there in place again", |home, _| {
+                write(home.join("new"), "theirs")?;
+                rename(home.join("new"), home.join("agent/settings"))
+            }),
+            ("marks the directory", |_, dir| {
+                write(dir.join(".trusted"), "")
+            }),
+        ];
+        for (what, act) in does {
+            create_dir_all(home.join("agent")).expect("a home");
+            create_dir_all(&work).expect("a directory to work in");
+            write(home.join("agent/settings"), "theirs").expect("a file");
+            let mut bench = asks_nobody(Box::new(move |_, host, dir| {
+                act(&host.home, dir).expect("it can be done");
                 Ok(Trusted::NotAsked)
             }));
             bench.home = Some(home.clone());
             let caught = caught(bench);
-            std::fs::remove_dir_all(&home).expect("the home goes");
-            assert_eq!(caught, left.is_some(), "{left:?}");
+            remove_dir_all(&home).expect("the home goes");
+            remove_dir_all(&work).expect("the directory goes");
+            assert_eq!(caught, what != "nothing", "it {what}");
         }
     }
 }
