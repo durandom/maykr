@@ -16,10 +16,10 @@ use crate::{Crash, FakeBeadStore};
 /// engine, drops the engine and builds a new one over the same beads.
 #[derive(Debug, Clone, Default)]
 pub struct SharedBeadStore {
-    store: Rc<RefCell<FakeBeadStore>>,
-    crash: Crash,
     /// How many `show`s from now the one that fails is: 1 is the next.
     fail_in: Rc<Cell<Option<u64>>>,
+    store: Rc<RefCell<FakeBeadStore>>,
+    crash: Crash,
 }
 
 impl SharedBeadStore {
@@ -35,6 +35,17 @@ impl SharedBeadStore {
         self
     }
 
+    fn write<T>(
+        &mut self,
+        verb: impl FnOnce(&mut FakeBeadStore) -> Result<T, BeadError>,
+    ) -> Result<T, BeadError> {
+        let result = verb(&mut self.store.borrow_mut());
+        if result.is_ok() {
+            self.crash.effect();
+        }
+        result
+    }
+
     /// The `n`-th `show` from now fails, as of a store that cannot be asked
     /// just then; 1 is the next one. The ones before and after it go
     /// through, on every handle.
@@ -46,17 +57,6 @@ impl SharedBeadStore {
     /// Whether the `show` that is to fail is still to come.
     pub fn will_fail_a_show(&self) -> bool {
         self.fail_in.get().is_some()
-    }
-
-    fn write<T>(
-        &mut self,
-        verb: impl FnOnce(&mut FakeBeadStore) -> Result<T, BeadError>,
-    ) -> Result<T, BeadError> {
-        let result = verb(&mut self.store.borrow_mut());
-        if result.is_ok() {
-            self.crash.effect();
-        }
-        result
     }
 }
 
