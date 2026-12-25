@@ -1,9 +1,9 @@
 //! The wire: every request and every response has one line of JSON that
 //! reads back, and the transport in memory carries both.
 
-use maykr_api::wire::{answer_line, request_line, response_of};
+use maykr_api::wire::{answer_line, read_line, request_line, response_of};
 use maykr_api::{
-    Credentials, Envelope, ErrorCode, InMemory, Reply, Request, Response, Transport, Verb,
+    CameFrom, Credentials, Envelope, ErrorCode, InMemory, Reply, Request, Response, Transport, Verb,
 };
 
 use super::{World, every_verb, t, world};
@@ -124,6 +124,27 @@ fn a_line_that_is_no_request_is_refused_as_a_bad_request() {
             panic!("was answered: {line}");
         };
         assert_eq!(error.code, ErrorCode::BadRequest, "{line}");
+    }
+}
+
+/// Which way a call came decides who a call without a token is. The
+/// daemon's listener says it, and never the caller.
+#[test]
+fn no_line_can_say_where_it_came_from() {
+    let plain = r#"{"request":{"verb":{"type":"home"}}}"#;
+    let (_, credentials) = read_line(plain).expect(plain);
+    assert_eq!(credentials.from, CameFrom::Network);
+    let word = r#""from":"socket""#;
+    for line in [
+        format!(r#"{{{word},"request":{{"verb":{{"type":"home"}}}}}}"#),
+        format!(r#"{{"request":{{{word},"verb":{{"type":"home"}}}}}}"#),
+        format!(r#"{{"request":{{"verb":{{{word},"type":"home"}}}}}}"#),
+        format!(r#"{{"token":{{{word}}},"request":{{"verb":{{"type":"home"}}}}}}"#),
+        r#"{"came_from":"Socket","request":{"verb":{"type":"home"}}}"#.to_owned(),
+        r#"{"credentials":{"from":"Socket"},"request":{"verb":{"type":"home"}}}"#.to_owned(),
+    ] {
+        let refused = read_line(&line).expect_err(&line);
+        assert_eq!(refused.code, ErrorCode::BadRequest, "{line}");
     }
 }
 

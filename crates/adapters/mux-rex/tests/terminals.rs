@@ -100,7 +100,7 @@ impl Bench {
         let mux = RexMux::new(&["cat"])
             .expect("a command")
             .with_arena(arena("ganymede"), server.server())
-            .with_arena(arena("nereid"), server.no_server());
+            .with_arena(arena("nereid"), server.no_server().server());
         Self {
             mux,
             server: (**server).clone(),

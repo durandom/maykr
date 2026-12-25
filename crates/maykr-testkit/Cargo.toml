@@ -8,6 +8,8 @@ publish.workspace = true
 
 [dependencies]
 maykr-api = { path = "../maykr-api" }
+# The limit of a job, which whoever runs a command on an Arena is held to.
+maykr-bounded = { path = "../maykr-bounded" }
 maykr-core = { path = "../maykr-core" }
 maykr-engine = { path = "../maykr-engine" }
 # Reads back what the fake harness rendered.

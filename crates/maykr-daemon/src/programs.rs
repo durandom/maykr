@@ -20,7 +20,8 @@
 //!     hook_patience = 45                     seconds a Project's hook may take, 45 at most
 //!
 //!     [arena.triton]                         the programs on an Arena that is
-//!     git  = "/usr/bin/git"                  another host, by their paths there
+//!     mux  = "/opt/maykr/bin/mux-tool"       another host, by their paths there
+//!     git  = "/usr/bin/git"
 //!     maykr = "/opt/maykr/bin/maykr"
 //!     shim = "/opt/maykr/bin/maykr-shim"
 //!     path = ["/usr/bin", "/bin"]
@@ -38,11 +39,12 @@
 //! program of a harness and that of the worktree tool may be the word
 //! "managed" in place of a path: the daemon puts the program there and
 //! knows where. A path is a program a person placed: the daemon checks it
-//! and never changes it. `git` and `path` are always paths.
+//! and never changes it. `mux`, `git` and `path` are always paths.
 //!
 //! An Arena that is another host has nothing of the daemon's: without a
 //! table of its own no session is placed there. An Arena on the daemon's
-//! host needs none, and is given one only to differ from the rest.
+//! host needs none, and is given one only to differ from the rest. Its mux
+//! is asked with the daemon's own tool, so its table names none.
 //!
 //! Every path is absolute: the daemon looks nothing up on a `PATH`, its
 //! own or anybody's. Nothing here is a secret, and nothing here is run by
@@ -116,6 +118,8 @@ pub struct Programs {
 /// The programs an Arena gives its sessions, by their paths there.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ArenaPrograms {
+    /// The mux's tool there: only an Arena that is another host has one.
+    pub mux: Option<PathBuf>,
     pub git: PathBuf,
     pub maykr: PathBuf,
     pub shim: PathBuf,
@@ -175,6 +179,7 @@ struct FileTable {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ArenaFile {
+    mux: Option<PathBuf>,
     git: PathBuf,
     maykr: PathBuf,
     shim: PathBuf,
@@ -301,6 +306,9 @@ fn worktree_program(
 
 impl ArenaFile {
     fn read(self) -> Result<ArenaPrograms, String> {
+        if let Some(mux) = &self.mux {
+            absolute("mux", mux)?;
+        }
         absolute("git", &self.git)?;
         absolute_or_managed("maykr", &self.maykr)?;
         absolute_or_managed("shim", &self.shim)?;
@@ -315,6 +323,7 @@ impl ArenaFile {
         }
         harnesses(&self.harness, absolute_or_managed)?;
         Ok(ArenaPrograms {
+            mux: self.mux,
             git: self.git,
             maykr: self.maykr,
             shim: self.shim,
@@ -362,6 +371,9 @@ impl ArenaPrograms {
                 self.shim.as_path(),
             ),
         ];
+        if let Some(mux) = &self.mux {
+            all.push(("the mux's tool (mux)".to_owned(), mux.as_path()));
+        }
         for (name, program) in &self.harness {
             all.push((format!("the harness {name}"), program.as_path()));
         }
@@ -384,6 +396,7 @@ impl Programs {
             return Some(own.clone());
         }
         is_here.then(|| ArenaPrograms {
+            mux: None,
             git: self.git.clone(),
             maykr: self.maykr.clone(),
             shim: self.shim.clone(),

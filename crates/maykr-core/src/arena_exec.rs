@@ -105,14 +105,20 @@ impl Ran {
     }
 }
 
-/// Why a command did not run.
+/// Why a command gave no answer.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum ExecError {
-    /// The Arena could not be reached, or the command could not be
-    /// started there or did not come back. Whether it did anything is not
-    /// known.
+    /// The command never began: the Arena could not be reached, nothing
+    /// could start it there, or no time was left for it. So nothing was
+    /// done there.
     #[error("no command can be run on the arena {arena}: {reason}")]
     Unreachable { arena: ArenaName, reason: String },
+
+    /// The command was handed over, and nobody knows what became of it: it
+    /// was given up on, or the connection ended before it did. It may have
+    /// done everything, a part or nothing.
+    #[error("a command broke off on the arena {arena}: {reason}")]
+    BrokeOff { arena: ArenaName, reason: String },
 }
 
 /// The ArenaExec facade.

@@ -52,6 +52,10 @@ impl ArenaExec for LocalExec {
             arena: arena.clone(),
             reason,
         };
+        let broke_off = |reason: String| ExecError::BrokeOff {
+            arena: arena.clone(),
+            reason,
+        };
         if *arena != self.arena {
             return Err(unreachable(format!(
                 "this host is the arena {}, and no other is reached from here",
@@ -100,10 +104,13 @@ impl ArenaExec for LocalExec {
                     stderr: format!("{program} cannot be run: {error}"),
                 })
             }
-            Err(Failure::GaveUp(after)) => Err(unreachable(format!(
+            Err(Failure::GaveUp(after)) if after.is_zero() => Err(unreachable(format!(
+                "the time of this job is over, and {program} was not begun"
+            ))),
+            Err(Failure::GaveUp(after)) => Err(broke_off(format!(
                 "{program} gave no answer within {after:?}"
             ))),
-            Err(Failure::Lost(error)) => Err(unreachable(format!(
+            Err(Failure::Lost(error)) => Err(broke_off(format!(
                 "{program} could not be waited for: {error}"
             ))),
         }

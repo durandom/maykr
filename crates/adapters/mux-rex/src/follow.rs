@@ -522,13 +522,13 @@ mod tests {
 
     #[test]
     fn the_run_that_follows_names_its_server_and_starts_none() {
-        let triton = Server::ssh(Some("builder"), "triton").unwrap();
+        let triton = Server::socket("/tmp/s.sock").unwrap();
         let args = arguments(&triton, Duration::from_secs(4));
         assert_eq!(
             args,
             [
                 "-S",
-                "ssh://builder@triton",
+                "unix:///tmp/s.sock",
                 "--autostart=false",
                 "--timeout",
                 "4000ms",

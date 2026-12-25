@@ -21,9 +21,20 @@
 //! exit code otherwise, which may be 255 too. And a login shell may print
 //! whatever it likes before the command. So the script marks where the
 //! output of the command begins and, with the exit code, where it ends,
-//! with a word no other call has. Without the first mark the command never
-//! started; without the second one nobody knows how far it got. Both are
-//! `Unreachable`, and nothing else is.
+//! with a word no other call has.
+//!
+//! Without the first mark the command never started: that is
+//! `Unreachable`, as when `ssh` cannot be run or no time is left to run
+//! it. Without the second one nobody knows how far it got, nor of a call
+//! that was given up on: that is `BrokeOff`. One case is told wrong: a
+//! connection that breaks in the moment between the start there and the
+//! arrival of the first mark. So what is done again on the word of
+//! `Unreachable` must be safe to do twice.
+//!
+//! An `ssh` that finds nobody is to say so itself, and before the job it
+//! runs in is over: one that is cut off while it still waits for the host
+//! is one that may have begun something. So the limit for the connecting
+//! (`CONNECT_TIMEOUT`) is short.
 //!
 //! The options are those of vega 1.0
 //! (`plugins/secrets/src/git_credential.rs`, `ssh`), and two more: no
@@ -42,8 +53,9 @@ use thiserror::Error;
 /// Where `ssh` is unless the daemon's configuration says otherwise.
 pub const DEFAULT_PROGRAM: &str = "/usr/bin/ssh";
 
-/// How long a connection may take to come about, in seconds.
-pub const CONNECT_TIMEOUT: u32 = 10;
+/// How long a connection may take to come about, in seconds: as long as
+/// vega 1.0 waits, and shorter than the nine a call of the mux may take.
+pub const CONNECT_TIMEOUT: u32 = 5;
 
 /// How long one call may take unless told otherwise.
 pub const DEFAULT_PATIENCE: Duration = Duration::from_secs(120);
@@ -85,7 +97,8 @@ pub struct SshExec {
     patience: Duration,
 }
 
-/// The rule of the mux's adapter for the same two words.
+/// The word stands on the command line of `ssh`: it may be neither an
+/// option nor more than a name.
 fn check_word(what: &'static str, word: &str) -> Result<(), TargetError> {
     let allowed = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_');
     let plain = word.starts_with(|c: char| c.is_ascii_alphanumeric());
@@ -192,22 +205,31 @@ fn first_line(text: &str) -> &str {
     line.unwrap_or("ssh said nothing")
 }
 
+/// Why a call has no answer.
+#[derive(Debug, PartialEq, Eq)]
+enum NoAnswer {
+    /// The command was never started.
+    NeverBegan(String),
+    /// How far the command got is not known.
+    BrokeOff(String),
+}
+
 /// Reads what one `ssh` left.
-fn read_answer(mark: &str, stdout: &str, stderr: &str) -> Result<Ran, String> {
+fn read_answer(mark: &str, stdout: &str, stderr: &str) -> Result<Ran, NoAnswer> {
     let Some(output) = behind(stdout, mark) else {
-        return Err(format!(
+        return Err(NoAnswer::NeverBegan(format!(
             "the command was not started: {}",
             first_line(stderr)
-        ));
+        )));
     };
     let complained = behind(stderr, mark).unwrap_or(stderr);
     let end = output.rfind(&format!("{mark} "));
     let code = end.and_then(|at| output[at + mark.len() + 1..].trim_end().parse().ok());
     let (Some(end), Some(code)) = (end, code) else {
-        return Err(format!(
+        return Err(NoAnswer::BrokeOff(format!(
             "the connection ended before the command did, and how far it got is not known: {}",
             first_line(complained)
-        ));
+        )));
     };
     Ok(Ran {
         code: Some(code),
@@ -289,13 +311,13 @@ impl SshExec {
         args
     }
 
-    fn ask(&self, call: &Call) -> Result<Ran, String> {
+    fn ask(&self, call: &Call) -> Result<Ran, NoAnswer> {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let nth = NEXT.fetch_add(1, Ordering::Relaxed);
         let since = std::time::SystemTime::UNIX_EPOCH.elapsed();
         let since = since.map_or(0, |since| since.as_nanos());
         let mark = format!("maykr-{}-{nth}-{since}", std::process::id());
-        let head = head(call, &mark, self.patience)?;
+        let head = head(call, &mark, self.patience).map_err(NoAnswer::NeverBegan)?;
 
         let program = self.program.display();
         let mut command = Command::new(&self.program);
@@ -309,11 +331,18 @@ impl SshExec {
         let ran = maykr_bounded::run(&mut command, Some(input), Limit::InJob(self.patience));
         match ran {
             Ok(ran) => read_answer(&mark, &ran.stdout, &ran.stderr),
-            Err(Failure::NotRun(error)) => Err(format!("{program} cannot be run: {error}")),
-            Err(Failure::GaveUp(after)) => Err(format!(
-                "no answer within {after:?}, and how far the command got is not known"
+            Err(Failure::NotRun(error)) => Err(NoAnswer::NeverBegan(format!(
+                "{program} cannot be run: {error}"
+            ))),
+            Err(Failure::GaveUp(after)) if after.is_zero() => Err(NoAnswer::NeverBegan(
+                "the time of this job is over, and the command was not begun".to_owned(),
             )),
-            Err(Failure::Lost(error)) => Err(format!("{program} could not be waited for: {error}")),
+            Err(Failure::GaveUp(after)) => Err(NoAnswer::BrokeOff(format!(
+                "no answer within {after:?}, and how far the command got is not known"
+            ))),
+            Err(Failure::Lost(error)) => Err(NoAnswer::BrokeOff(format!(
+                "{program} could not be waited for: {error}"
+            ))),
         }
     }
 }
@@ -330,7 +359,13 @@ impl ArenaExec for SshExec {
                 self.host, self.arena
             )));
         }
-        self.ask(call).map_err(unreachable)
+        self.ask(call).map_err(|why| match why {
+            NoAnswer::NeverBegan(reason) => unreachable(reason),
+            NoAnswer::BrokeOff(reason) => ExecError::BrokeOff {
+                arena: arena.clone(),
+                reason,
+            },
+        })
     }
 }
 
@@ -349,7 +384,7 @@ mod tests {
         for option in [
             "BatchMode=yes",
             "StrictHostKeyChecking=yes",
-            "ConnectTimeout=10",
+            "ConnectTimeout=5",
             "ServerAliveInterval=5",
             "ForwardAgent=no",
             "ClearAllForwardings=yes",
@@ -411,10 +446,15 @@ mod tests {
         assert_eq!(ran, Ok(wanted));
         let refused = read("", "Permission denied (publickey).\n").unwrap_err();
         assert!(
-            refused.contains("not started") && refused.contains("denied"),
-            "{refused}"
+            matches!(&refused, NoAnswer::NeverBegan(why)
+                if why.contains("not started") && why.contains("denied")),
+            "{refused:?}"
         );
         let cut = read("mark-1\nhalf an ans", "mark-1\nclosed\n").unwrap_err();
-        assert!(cut.contains("not known") && cut.contains("closed"), "{cut}");
+        assert!(
+            matches!(&cut, NoAnswer::BrokeOff(why)
+                if why.contains("not known") && why.contains("closed")),
+            "{cut:?}"
+        );
     }
 }

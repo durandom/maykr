@@ -16,8 +16,8 @@ use std::time::{Duration, Instant};
 
 use maykr_api::wire::{answer_of, request_line};
 use maykr_api::{
-    Added, Api, Credentials, Envelope, Parts, ProjectError, Projects, Reply, Request, Response,
-    Settings, Tokens, Transport, Verb,
+    Added, Api, CameFrom, Credentials, Envelope, Parts, ProjectError, Projects, Reply, Request,
+    Response, Settings, Tokens, Transport, Verb,
 };
 use maykr_core::rule::SeatScope;
 use maykr_core::{
@@ -194,6 +194,7 @@ fn call(line: String) -> (Call, mpsc::Receiver<String>) {
     let (reply, answer) = mpsc::channel();
     let call = Call {
         line,
+        from: CameFrom::Socket,
         arrived: Instant::now(),
         reply,
     };

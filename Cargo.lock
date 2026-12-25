@@ -826,6 +826,7 @@ dependencies = [
  "maykr-core",
  "maykr-daemon",
  "maykr-engine",
+ "maykr-exec-ssh",
  "maykr-terminal",
  "maykr-testkit",
  "serde",
@@ -851,6 +852,7 @@ name = "maykr-testkit"
 version = "0.0.0"
 dependencies = [
  "maykr-api",
+ "maykr-bounded",
  "maykr-core",
  "maykr-engine",
  "toml",

@@ -9,8 +9,9 @@ use thiserror::Error;
 use crate::{Answer, ApiError, Credentials, ErrorCode, Request, Response};
 
 /// What goes over the wire for one call: the request, and the token the
-/// client holds. There is no field for an actor, and a line that has one is
-/// refused: a client never says who it is.
+/// client holds. There is no field for an actor or for the way the call
+/// comes, and a line that has one is refused: a client never says who or
+/// where it is.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Envelope {
@@ -82,6 +83,8 @@ pub fn answer_line<A: Into<Answer>>(
 
 /// The request of a line and what came with it, or the refusal of a line
 /// that is not a request. For a daemon that answers later (`written`).
+/// A line does not say which way it came: whoever took it from its socket
+/// sets `Credentials::from`, and until then it came over the network.
 pub fn read_line(line: &str) -> Result<(Request, Credentials), ApiError> {
     let envelope: Envelope = serde_json::from_str(line).map_err(|error| {
         let message = format!("the request cannot be read: {error}");
@@ -89,6 +92,7 @@ pub fn read_line(line: &str) -> Result<(Request, Credentials), ApiError> {
     })?;
     let credentials = Credentials {
         token: envelope.token,
+        ..Credentials::none()
     };
     Ok((envelope.request, credentials))
 }

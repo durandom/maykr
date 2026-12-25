@@ -25,6 +25,8 @@ enum Host {
     Hangs,
     /// It answers a question, and every command breaks off.
     Breaks,
+    /// It answers a question, and refuses the next connection.
+    Refuses,
 }
 
 /// A host, and the time that goes by while it is asked.
@@ -50,11 +52,18 @@ impl ArenaExec for Far {
         let left = maykr_bounded::Job::left();
         assert!(!asks || left.is_some_and(|left| left <= ASK), "{left:?}");
         let costs = if asks { ASK } else { ONE_CALL };
-        if self.host.get() == Host::Hangs || (self.host.get() == Host::Breaks && !asks) {
+        let host = self.host.get();
+        if host == Host::Hangs || (host == Host::Breaks && !asks) {
             self.clock.set(self.clock.get() + costs);
-            return Err(ExecError::Unreachable {
+            return Err(ExecError::BrokeOff {
                 arena: arena.clone(),
                 reason: format!("no answer within {costs:?}"),
+            });
+        }
+        if host == Host::Refuses && !asks {
+            return Err(ExecError::Unreachable {
+                arena: arena.clone(),
+                reason: "connection refused".to_owned(),
             });
         }
         let gone = if tidies { self.left.take() } else { 0 };
@@ -175,6 +184,36 @@ fn a_command_that_breaks_off_on_an_arena_that_is_there_does_not_make_it_away() {
     assert_eq!(b.calls(), ["ask", "/bin/ls", "ask", "/bin/ls"]);
 }
 
+/// Whoever started a session there gives the start back only when nothing
+/// was done: what the way says of a command comes through as it is, and a
+/// command nobody sent never began.
+#[test]
+fn whether_a_command_began_is_told_as_the_way_tells_it() {
+    let never = |ran: Result<Ran, ExecError>| {
+        let refused = ran.unwrap_err();
+        assert!(
+            matches!(refused, ExecError::Unreachable { .. }),
+            "{refused:?}"
+        );
+    };
+    let b = Bench::new();
+    b.far.host.set(Host::Breaks);
+    let broke_off = b.run().unwrap_err();
+    assert!(
+        matches!(broke_off, ExecError::BrokeOff { .. }),
+        "{broke_off:?}"
+    );
+    b.far.host.set(Host::Refuses);
+    never(b.run());
+    // The question before it did nothing there, and the command was not
+    // sent: that the question broke off is no word about the command.
+    b.far.host.set(Host::Hangs);
+    never(b.run());
+    b.calls();
+    never(b.run());
+    assert_eq!(b.calls(), Vec::<String>::new());
+}
+
 #[test]
 fn nothing_is_begun_there_when_the_job_has_no_time_left_for_it() {
     let b = Bench::new();
@@ -182,7 +221,11 @@ fn nothing_is_begun_there_when_the_job_has_no_time_left_for_it() {
     b.calls();
     {
         let _job = maykr_bounded::Job::begin(s(1));
-        assert!(b.run().is_err());
+        let refused = b.run().unwrap_err();
+        assert!(
+            matches!(refused, ExecError::Unreachable { .. }),
+            "{refused:?}"
+        );
         b.pass(s(60));
         assert!(b.run().is_err(), "nor asked");
     }

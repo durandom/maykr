@@ -4,27 +4,27 @@
 //! ```text
 //! <config>/arenas.toml
 //!     [[arena]]
-//!     name = "ganymede"
+//!     name = "first"
 //!     capabilities = ["daemon"]
 //!     home = "/home/agent"              the user the sessions run as
 //!     work = "/home/agent/maykr-work"   clones and worktrees, per Project
-//!     mux = "own"                       or socket:<path>, ssh:[<user>@]<host>
-//!     daemon = "tcp:100.64.0.5:7411"    how a session there reaches the daemon
+//!     mux = "own"                       or socket:<path>: a server of that host
 //!
 //!     [[arena]]
-//!     name = "triton"
+//!     name = "second"
 //!     capabilities = ["build"]
 //!     home = "/home/agent"
 //!     work = "/home/agent/maykr-work"
-//!     mux = "ssh:agent@triton"
-//!     reach = "ssh:agent@triton"        how commands are run there
-//!     daemon = "tcp:100.64.0.5:7411"
+//!     mux = "own"
+//!     reach = "ssh:agent@second.example"    another host, and the account there
+//!     daemon = "tcp:<address>:<port>"   how a session there reaches the daemon
 //! ```
 //!
 //! `reach` says how the daemon runs a command in an Arena: `here`, on its
-//! own host, or `ssh:[<user>@]<host>`. Without it the mux says: a mux
-//! behind another host is reached the same way as its commands. Every path
-//! of an Arena that is another host is a path of that host.
+//! own host, or `ssh:[<user>@]<host>`. An Arena that names a mux and no way
+//! is the daemon's own host. Every path of an Arena that is another host is
+//! a path of that host, and its mux is asked over there: `own` is the server
+//! of the account there, `socket:<path>` one behind a socket there.
 //!
 //! What an Arena can do decides which Session may run there, not its
 //! name: a role says what it needs, and runs in the first Arena declared
@@ -58,11 +58,11 @@ pub struct Arena {
     /// The directory the Arena keeps its clone of each Project and the
     /// worktrees of the seats in.
     pub work: Option<PathBuf>,
-    /// Where the server of the mux is: `own`, `socket:<absolute path>`,
-    /// or `ssh:[<user>@]<host>`.
+    /// Which server of that host is its mux: `own` or
+    /// `socket:<absolute path>`.
     pub mux: Option<MuxServer>,
-    /// How commands are run there: `here` or `ssh:[<user>@]<host>`.
-    /// Without it: as the mux is reached. See `Arena::reached`.
+    /// How commands are run there: `here` or `ssh:[<user>@]<host>`. See
+    /// `Arena::reached`.
     pub reach: Option<Reach>,
     /// How a session there reaches the daemon: `unix:<path>` or
     /// `tcp:<host>:<port>`. Without it: the socket in the daemon's home,
@@ -109,51 +109,34 @@ fn target(text: &str) -> Option<(Option<String>, String)> {
 }
 
 impl Arena {
-    /// How a command is run there: what the file says, or as its mux is
-    /// reached. `None`: the file says neither.
+    /// How a command is run there. An Arena with a mux and no way is the
+    /// daemon's own host. `None`: the file says neither.
     pub fn reached(&self) -> Option<Reach> {
-        if let Some(reach) = &self.reach {
-            return Some(reach.clone());
-        }
-        Some(match self.mux.as_ref()? {
-            MuxServer::Own | MuxServer::Socket(_) => Reach::Here,
-            MuxServer::Ssh { user, host } => Reach::Ssh {
-                user: user.clone(),
-                host: host.clone(),
-            },
-        })
+        let here = self.mux.as_ref().map(|_| Reach::Here);
+        self.reach.clone().or(here)
     }
 }
 
-/// Where the server of an Arena's mux is.
+/// Which server of the host of an Arena is its mux.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(try_from = "String")]
 pub enum MuxServer {
-    /// The server of the account the daemon runs as, on its own host.
+    /// The one of the account that runs the commands there.
     Own,
-    /// A server behind a socket on the daemon's own host.
+    /// The one behind a socket there.
     Socket(PathBuf),
-    /// The server of an account on another host.
-    Ssh { user: Option<String>, host: String },
 }
 
 impl TryFrom<String> for MuxServer {
     type Error = String;
 
     fn try_from(text: String) -> Result<Self, String> {
-        let no = || {
-            format!(
-                "{text:?} names no mux server: write own, socket:<absolute path> or ssh:[<user>@]<host>"
-            )
-        };
         match text.split_once(':') {
             None if text == "own" => Ok(Self::Own),
             Some(("socket", path)) if path.starts_with('/') => Ok(Self::Socket(path.into())),
-            Some(("ssh", rest)) => {
-                let (user, host) = target(rest).ok_or_else(no)?;
-                Ok(Self::Ssh { user, host })
-            }
-            _ => Err(no()),
+            _ => Err(format!(
+                "{text:?} names no mux server: write own or socket:<absolute path>, and in reach the host it is on"
+            )),
         }
     }
 }
@@ -187,14 +170,6 @@ impl Arenas {
                         arena.name
                     ));
                 }
-            }
-            // Files made here for a session that runs over there: refused.
-            let away = matches!(arena.mux, Some(MuxServer::Ssh { .. }));
-            if away && arena.reach == Some(Reach::Here) {
-                return Err(format!(
-                    "the arena {} has its mux on another host and is reached here: its sessions would find nothing of theirs",
-                    arena.name
-                ));
             }
             if let Some(daemon) = &arena.daemon {
                 daemon

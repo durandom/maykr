@@ -18,6 +18,8 @@ maykr-daemon = { path = "../../maykr-daemon" }
 [dev-dependencies]
 # The manager of the tools: installing the mux's tool is tested through it.
 maykr-engine = { path = "../../maykr-engine" }
+# The way to a real second host, when one is named.
+maykr-exec-ssh = { path = "../exec-ssh" }
 # The name a program finds its terminal under, in its environment.
 maykr-terminal = { path = "../terminal" }
 # The contract of the Mux facade, which the in-memory fake passes too.

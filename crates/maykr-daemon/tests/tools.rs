@@ -781,7 +781,7 @@ fn a_command_on_this_host_gives_its_exit_code_its_output_and_takes_its_input() {
     let hasty = exec.with_patience(Duration::from_millis(100));
     let hangs = hasty.run(&here, &Call::new("/bin/sleep", &["30"]));
     assert!(
-        matches!(&hangs, Err(ExecError::Unreachable { reason, .. }) if reason.contains("no answer")),
+        matches!(&hangs, Err(ExecError::BrokeOff { reason, .. }) if reason.contains("no answer")),
         "{hangs:?}"
     );
 }

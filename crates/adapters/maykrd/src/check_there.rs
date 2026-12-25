@@ -2,29 +2,35 @@
 //!
 //! It asks the Arena itself, by commands that only look: whether the user,
 //! the directories, the programs and the logins a session needs are there,
-//! and whether the forge can be read from there. Two programs are run
-//! there, git and the harness, to say their version. Nothing is written
-//! there and nothing is left running. A state file or a credential is asked whether it
-//! is there and what it is called, and nothing of it is shown.
+//! and whether the forge can be read from there. Three programs are run
+//! there, git, the harness and the mux's tool, to say their version. The
+//! mux is asked for its sessions, and while a daemon runs here, maykr there
+//! asks whether it answers. Nothing is written there and nothing is left
+//! running. A state file or a credential is asked whether it is there and
+//! what it is called, and nothing of it is shown.
 
 use std::path::Path;
 use std::rc::Rc;
 
 use maykr_core::harness_config::Host;
-use maykr_core::{ArenaExec, Call, ProjectKey};
+use maykr_core::{ArenaExec, Call, Mux, ProjectKey};
 use maykr_daemon::arenas::{ARENAS, Arena, Arenas};
 use maykr_daemon::programs::{ArenaPrograms, MANAGED, PROGRAMS, is_managed};
 use maykr_daemon::tools::{Recipe, new_enough};
-use maykr_daemon::{ArenaFiles, Home, Programs, evidence, files};
+use maykr_daemon::{
+    ArenaFiles, DAEMON_ENV, DAEMON_FILE, DaemonConfig, Home, Programs, evidence, files,
+};
 use maykr_forge_git::Git;
 use maykr_forge_git::provision::GitRelease;
 use maykr_harness_claude::NAME as HARNESS;
 use maykr_harness_claude::provision::ClaudeRelease;
+use maykr_mux_rex::{RexRelease, TOOL_NAME as MUX};
 
 use crate::arena_tools::{MAYKR, programs_on};
-use crate::check::{Report, Status};
+use crate::check::{Report, Status, daemon_runs};
+use crate::compose;
 use crate::rest::{FAR_GIT_SSH, place};
-use crate::ways::{is_here, way};
+use crate::ways::{Ways, is_here, way};
 
 /// `$1` is the home, `$2` the work directory, `$3` the state file of the
 /// harness, the rest the entries of the path. One word for everything that
@@ -68,12 +74,18 @@ pub fn check(home: &Home, arenas: &Arenas, programs: &Programs, report: &mut Rep
     for arena in arenas.list() {
         // An Arena with no mux and no reach is named already.
         if !is_here(arena) && arena.reached().is_some() {
-            check_one(home, arena, programs, report);
+            check_one(home, arenas, arena, programs, report);
         }
     }
 }
 
-fn check_one(home: &Home, arena: &Arena, programs: &Programs, report: &mut Report) {
+fn check_one(
+    home: &Home,
+    arenas: &Arenas,
+    arena: &Arena,
+    programs: &Programs,
+    report: &mut Report,
+) {
     let name = format!("arena {}", arena.name);
     let before = report.problems();
     match arena.daemon.as_deref() {
@@ -104,7 +116,7 @@ fn check_one(home: &Home, arena: &Arena, programs: &Programs, report: &mut Repor
             &name,
             format!("it is another host, and {PROGRAMS} does not name the programs there"),
             format!(
-                "add [arena.{}] with git, maykr, shim, path and harness, by their paths there or as {MANAGED:?}",
+                "add [arena.{}] with mux, git, maykr, shim, path and harness, by their paths there; for all but mux, git and path {MANAGED:?} will do",
                 arena.name
             ),
         );
@@ -113,7 +125,7 @@ fn check_one(home: &Home, arena: &Arena, programs: &Programs, report: &mut Repor
         Ok(Some(exec)) => exec,
         Ok(None) => return,
         Err(error) => {
-            report.fix(Status::Wrong, &name, error, "correct its reach, or its mux");
+            report.fix(Status::Wrong, &name, error, "correct its reach");
             return;
         }
     };
@@ -130,26 +142,48 @@ fn check_one(home: &Home, arena: &Arena, programs: &Programs, report: &mut Repor
     }
     let path = there.as_ref().map_or(&[][..], |there| &there.path);
     look(arena, &files, path, &name, report);
+    let runs = daemon_runs(home);
     if let Some(there) = &there {
         let own = programs.on(&arena.name, false);
-        check_programs(arena, &files, there, own.as_ref(), &name, report);
-        check_versions(arena, &*exec, there, &name, report);
+        let lacking = check_programs(arena, &files, there, own.as_ref(), &name, report);
+        let good = check_versions(arena, &*exec, there, &name, report);
+        // A tool of the mux that is none, or too old, is named already.
+        if good.contains(&MUX) {
+            check_mux(home, arenas, arena, programs, &exec, &name, report);
+        }
         check_git(home, arena, &exec, there, &name, report);
+        // A maykr that is no program there is named already.
+        if runs && !lacking.contains(&there.maykr) {
+            check_daemon(arena, &*exec, there, &name, report);
+        }
     }
-    if report.problems() == before {
+    // An Arena that names no mux is named already.
+    if report.problems() == before && arena.mux.is_some() {
+        let reached = if runs {
+            "the forge and the daemon"
+        } else {
+            "the forge"
+        };
         report.add(
             Status::Ok,
             &name,
-            "another host: its user, its directories, its programs and the forge from there",
+            format!(
+                "another host: its user, its directories, its programs, its mux, and {reached} from there"
+            ),
         );
     }
     let named = programs.on(&arena.name, false);
     let (placed, checked) = named.as_ref().map(who_places).unwrap_or_default();
+    let unasked = if runs {
+        ""
+    } else {
+        "; no daemon runs here, so whether it is reached from there was not asked"
+    };
     report.add(
         Status::Note,
         &name,
         format!(
-            "the daemon places there: {}; it checks only: {}; its mux server, and the way from there to the daemon, were not looked at",
+            "the daemon places there: {}; it checks only: {}{unasked}",
             listed(&placed),
             listed(&checked)
         ),
@@ -171,34 +205,50 @@ fn who_places(named: &ArenaPrograms) -> (Vec<&'static str>, Vec<&'static str>) {
     all.extend(harness.map(|program| (HARNESS, is_managed(program))));
     all.extend(worktrees.map(|program| (maykr_worktree_wt::TOOL_NAME, is_managed(program))));
     all.push((maykr_forge_git::provision::TOOL_NAME, false));
+    all.push((MUX, false));
     let (placed, checked): (Vec<_>, Vec<_>) = all.into_iter().partition(|(_, placed)| *placed);
     let names = |all: Vec<(&'static str, bool)>| all.into_iter().map(|(name, _)| name).collect();
     (names(placed), names(checked))
 }
 
 /// Asks the programs that have an oldest version for theirs, on whichever
-/// host. One that is not there is named already.
+/// host, and gives those whose version will do. One that is not there is
+/// named already.
 pub fn check_versions(
     arena: &Arena,
     exec: &dyn ArenaExec,
     there: &ArenaPrograms,
     name: &str,
     report: &mut Report,
-) {
-    let harness = ClaudeRelease::new();
+) -> Vec<&'static str> {
+    let (harness, mux) = (ClaudeRelease::new(), RexRelease::new());
     let git: (&str, &Path, &dyn Recipe) = ("git", &there.git, &GitRelease);
     let program = there.harness.get(HARNESS);
     let harness = program.map(|program| (HARNESS, program.as_path(), &harness as &dyn Recipe));
+    let program = there.mux.as_ref();
+    let mux = program.map(|program| (MUX, program.as_path(), &mux as &dyn Recipe));
     let files = |path: &Path| {
         let call = Call::sh(
             r#"test -f "$1" && test -x "$1""#,
             &[path.display().to_string()],
         );
-        exec.run(&arena.name, &call).is_ok_and(|ran| ran.ok())
+        exec.run(&arena.name, &call).map(|ran| ran.ok())
     };
-    for (tool, program, recipe) in std::iter::once(git).chain(harness) {
-        if !files(program) {
-            continue;
+    let mut good = Vec::new();
+    for (tool, program, recipe) in std::iter::once(git).chain(harness).chain(mux) {
+        match files(program) {
+            Ok(true) => {}
+            Ok(false) => continue,
+            // Nobody answered: that is no word about the program.
+            Err(error) => {
+                report.fix(
+                    Status::Wrong,
+                    name,
+                    error.to_string(),
+                    "run the check again",
+                );
+                continue;
+            }
         }
         let path = program.display().to_string();
         if let Err(why) = new_enough(exec, &arena.name, recipe, &path) {
@@ -217,8 +267,84 @@ pub fn check_versions(
                 ));
             }
             report.fix(Status::Wrong, name, what, fix);
+        } else {
+            good.push(tool);
         }
     }
+    good
+}
+
+/// Whether the mux of the Arena answers, asked as the daemon asks it. Its
+/// tool has said a version that will do.
+fn check_mux(
+    home: &Home,
+    arenas: &Arenas,
+    arena: &Arena,
+    programs: &Programs,
+    exec: &Rc<dyn ArenaExec>,
+    name: &str,
+    report: &mut Report,
+) {
+    // An Arena that names no mux is named already.
+    if arena.mux.is_none() {
+        return;
+    }
+    // A daemon file that cannot be read is a finding of its own.
+    let config = DaemonConfig::read(home).unwrap_or_default();
+    let ways = Ways::default().with(arena.name.clone(), Rc::clone(exec));
+    let asked = compose::mux(&config, arenas, programs, &ways);
+    let asked = asked.and_then(|mux| mux.list(&arena.name).map_err(|error| error.to_string()));
+    if let Err(error) = asked {
+        report.fix(
+            Status::Wrong,
+            name,
+            format!("its mux does not answer: {error}"),
+            "start the mux's server there, as that account and as a service that outlives a logout: the daemon starts none. When \"own\" does not find it, name its socket: mux = \"socket:<path>\"",
+        );
+    }
+}
+
+/// Whether a session there would find the daemon: the CLI it is given asks,
+/// at the address it is given. That needs no token.
+fn check_daemon(
+    arena: &Arena,
+    exec: &dyn ArenaExec,
+    there: &ArenaPrograms,
+    name: &str,
+    report: &mut Report,
+) {
+    // An Arena that does not say is named already.
+    let Some(daemon) = &arena.daemon else { return };
+    let maykr = there.maykr.display().to_string();
+    let call = Call::new(&maykr, &["health"]).env(DAEMON_ENV, daemon);
+    let why = match exec.run(&arena.name, &call) {
+        Ok(ran) if ran.ok() => return,
+        // The shell there says so of a program it cannot run: nobody was
+        // asked, and the line that calls the Arena ok names the daemon.
+        Ok(ran) if matches!(ran.code, Some(126 | 127)) => {
+            report.fix(
+                Status::Wrong,
+                name,
+                format!(
+                    "{maykr} cannot be run there, so whether the daemon answers from there was not asked: {}",
+                    ran.said()
+                ),
+                format!(
+                    "install a maykr that runs on that host, or name one under [arena.{}] in {PROGRAMS}",
+                    arena.name
+                ),
+            );
+            return;
+        }
+        Ok(ran) => ran.said(),
+        Err(error) => error.to_string(),
+    };
+    report.fix(
+        Status::Wrong,
+        name,
+        format!("the daemon does not answer from there at {daemon}: {why}"),
+        format!("correct daemon in {ARENAS} or listen in {DAEMON_FILE}, and start the daemon again; something between the two hosts may refuse the address"),
+    );
 }
 
 fn is_loopback(daemon: &str) -> bool {
@@ -297,6 +423,7 @@ fn look(
     }
 }
 
+/// Names every program that is none there, and gives those it named.
 fn check_programs(
     arena: &Arena,
     files: &ArenaFiles,
@@ -304,7 +431,7 @@ fn check_programs(
     named: Option<&ArenaPrograms>,
     name: &str,
     report: &mut Report,
-) {
+) -> Vec<std::path::PathBuf> {
     // The same programs in the same order, as the file names them.
     let named: Vec<bool> = named.map_or_else(Vec::new, |named| {
         let all = named.all();
@@ -312,6 +439,7 @@ fn check_programs(
     });
     let all = there.all();
     let paths: Vec<&Path> = all.iter().map(|(_, path)| *path).collect();
+    let mut none = Vec::new();
     match files.lacking(&paths) {
         Err(error) => report.fix(Status::Wrong, name, error, "run the check again"),
         Ok(lacking) => {
@@ -319,6 +447,7 @@ fn check_programs(
                 if !lacking.contains(path) {
                     continue;
                 }
+                none.push(path.to_path_buf());
                 let placed = named.get(at).copied().unwrap_or_default();
                 report.fix(
                     Status::Missing,
@@ -350,6 +479,7 @@ fn check_programs(
             ),
         );
     }
+    none
 }
 
 /// Whether git there reads the forge of every Project with a role in the

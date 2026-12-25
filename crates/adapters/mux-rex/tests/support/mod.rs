@@ -10,19 +10,24 @@
 //! directory. It ends with the test process, however that ends, and takes
 //! its directory with it.
 //!
-//! On a server that is not private (the second host of `two_hosts`), a
-//! bench starts sessions only in a namespace of its own and clears away
-//! only what lies in it.
+//! A server may be asked on its own host (`Reached::there`), by whoever
+//! runs commands there. That is how the mux is asked about an Arena on
+//! another host, and the only way to a server that is not private (the
+//! second host of `two_hosts`). On that one a bench starts sessions only in
+//! a namespace of its own and clears away only what lies in it.
 
 #![allow(dead_code)]
 
+use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, Command, Output, Stdio};
+use std::process::{Child, ChildStdin, Command, ExitStatus, Output, Stdio};
+use std::rc::Rc;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use maykr_core::{ArenaName, DialogKind, Mux, ProgramStatus, SessionState, SummonId};
+use maykr_core::{ArenaExec, ArenaName, DialogKind, Mux, ProgramStatus, SessionState, SummonId};
 use maykr_mux_rex::{RexMux, Server};
 use maykr_testkit::mux_contract::{MuxBench, Shown};
 
@@ -54,21 +59,53 @@ pub fn next() -> u32 {
     NEXT.fetch_add(1, Ordering::Relaxed)
 }
 
-/// A rex server a test acts on past the mux, always named by its address.
-#[derive(Debug, Clone)]
+/// A rex server a test acts on past the mux.
+#[derive(Clone)]
 pub struct Reached {
     server: Server,
-    address: String,
+    there: Option<There>,
+}
+
+/// Who runs commands on the host of a server, and the rex there.
+#[derive(Clone)]
+struct There {
+    /// Makes one: the tests of a process share a server, not a way to it.
+    exec: Arc<dyn Fn() -> Rc<dyn ArenaExec> + Send + Sync>,
+    arena: ArenaName,
+    program: PathBuf,
 }
 
 impl Reached {
-    /// Panics for the account's own server, which has no address: no test
-    /// may act on that one.
+    /// A server of this host, by its address. Panics for the account's own
+    /// server, which has none: no test may act on that one.
     pub fn new(server: Server) -> Self {
-        let address = server
-            .address()
-            .expect("a test never acts on the account's own server");
-        Self { server, address }
+        assert!(
+            server.address().is_some(),
+            "a test never acts on the account's own server"
+        );
+        Self {
+            server,
+            there: None,
+        }
+    }
+
+    /// A server that is asked on its own host, the host of `arena`, by
+    /// whoever runs commands there. `program` is the rex there.
+    pub fn there(
+        server: Server,
+        arena: &ArenaName,
+        exec: impl Fn() -> Rc<dyn ArenaExec> + Send + Sync + 'static,
+        program: impl Into<PathBuf>,
+    ) -> Self {
+        let there = There {
+            exec: Arc::new(exec),
+            arena: arena.clone(),
+            program: program.into(),
+        };
+        Self {
+            server,
+            there: Some(there),
+        }
     }
 
     /// Where the server is, for a mux.
@@ -76,12 +113,32 @@ impl Reached {
         self.server.clone()
     }
 
+    /// The mux, told that this is the server of `arena`.
+    pub fn known_to(&self, mux: RexMux, arena: &ArenaName) -> RexMux {
+        match &self.there {
+            None => mux.with_arena(arena.clone(), self.server()),
+            Some(there) => {
+                assert_eq!(there.arena, *arena, "its host is another arena");
+                let exec = (there.exec)();
+                mux.with_arena_over(arena.clone(), self.server(), exec, &there.program)
+            }
+        }
+    }
+
     /// Runs `rex` against this server, and only this one.
     pub fn tool(&self, args: &[&str], stdin: Option<&str>) -> Output {
+        let mut named: Vec<String> = Vec::new();
+        if let Some(address) = self.server.address() {
+            named.extend(["-S".to_owned(), address]);
+        }
+        named.extend(["--autostart=false", "--timeout", "10s"].map(str::to_owned));
+        named.extend(args.iter().map(|arg| (*arg).to_owned()));
+        if let Some(there) = &self.there {
+            return there.tool(&self.server, &named, stdin);
+        }
         let mut command = rex();
         command
-            .args(["-S", &self.address, "--autostart=false", "--timeout", "10s"])
-            .args(args)
+            .args(&named)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .stdin(if stdin.is_some() {
@@ -159,6 +216,22 @@ impl Reached {
     pub fn destroy(&self, prefix: &str) {
         assert!(!prefix.is_empty(), "an empty prefix is every session");
         self.script(DESTROY, &serde_json::json!({ "prefix": prefix }));
+    }
+}
+
+impl There {
+    fn tool(&self, server: &Server, args: &[String], stdin: Option<&str>) -> Output {
+        let mut call = server.command(&self.program.display().to_string(), args);
+        call.stdin = stdin.map(str::to_owned);
+        let ran = (self.exec)().run(&self.arena, &call);
+        let ran = ran.unwrap_or_else(|error| panic!("rex cannot be run there: {error}"));
+        Output {
+            // A command there always leaves a code: the shell gives one
+            // for a signal.
+            status: ExitStatus::from_raw(ran.code.unwrap_or(1) << 8),
+            stdout: ran.stdout.into_bytes(),
+            stderr: ran.stderr.into_bytes(),
+        }
     }
 }
 
@@ -301,8 +374,9 @@ impl PrivateServer {
 
     /// Where no server is: a socket next to this server's that nobody
     /// listens on.
-    pub fn no_server(&self) -> Server {
-        Server::socket(self.dir.join("nobody.sock")).expect("an absolute socket path")
+    pub fn no_server(&self) -> Reached {
+        let nobody = Server::socket(self.dir.join("nobody.sock"));
+        Reached::new(nobody.expect("an absolute socket path"))
     }
 }
 
@@ -464,20 +538,25 @@ pub struct Bench {
     pub mux: RexMux,
     pub namespace: String,
     arenas: [(ArenaName, Reached); 2],
+    gone: Reached,
 }
 
 impl Bench {
     /// A bench whose sessions run `command` on the two servers; `gone` is
     /// where no server is.
-    pub fn new(command: &[&str], ganymede: &Reached, triton: &Reached, gone: Server) -> Self {
+    pub fn new(command: &[&str], ganymede: &Reached, triton: &Reached, gone: Reached) -> Self {
         let namespace = new_namespace();
-        let mux = RexMux::new(command)
+        let mut mux = RexMux::new(command)
             .expect("a command")
             .with_namespace(&namespace)
-            .expect("a namespace")
-            .with_arena(arena("ganymede"), ganymede.server())
-            .with_arena(arena("triton"), triton.server())
-            .with_arena(arena("nereid"), gone);
+            .expect("a namespace");
+        for (name, server) in [
+            ("ganymede", ganymede),
+            ("triton", triton),
+            ("nereid", &gone),
+        ] {
+            mux = server.known_to(mux, &arena(name));
+        }
         Self {
             mux,
             namespace,
@@ -485,19 +564,14 @@ impl Bench {
                 (arena("ganymede"), ganymede.clone()),
                 (arena("triton"), triton.clone()),
             ],
+            gone,
         }
     }
 
     /// A bench whose sessions run the stand-in for a harness: what the
     /// contract needs to make a session report a status and draw a screen.
-    pub fn stand_in(ganymede: &Reached, triton: &Reached, gone: Server) -> Self {
+    pub fn stand_in(ganymede: &Reached, triton: &Reached, gone: Reached) -> Self {
         Self::new(&["sh", "-c", STAND_IN], ganymede, triton, gone)
-    }
-
-    /// The same bench, letting rex wait this long for a server.
-    pub fn with_patience(mut self, patience: Duration) -> Self {
-        self.mux = self.mux.clone().with_patience(patience);
-        self
     }
 
     /// What the label of every session of this bench under `id` starts
@@ -508,7 +582,7 @@ impl Bench {
 
     fn at(&self, arena: &ArenaName) -> &Reached {
         let found = self.arenas.iter().find(|(name, _)| name == arena);
-        &found.expect("an arena of the bench").1
+        found.map_or(&self.gone, |(_, server)| server)
     }
 }
 
@@ -570,6 +644,11 @@ impl MuxBench for Bench {
     fn received(&mut self, arena: &ArenaName, id: &SummonId, text: &str) -> bool {
         let line = format!("received: {text}");
         self.at(arena).screen(&self.prefix(id)).contains(&line)
+    }
+
+    /// Only a server the daemon's host can listen to.
+    fn follows(&self, arena: &ArenaName) -> bool {
+        self.at(arena).there.is_none()
     }
 }
 

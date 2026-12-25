@@ -9,6 +9,9 @@
 //! The cases run real commands, so a fake that only records calls cannot
 //! pass them. They write nothing but below the home of the Arena's user.
 
+use std::time::Duration;
+
+use maykr_bounded::Job;
 use maykr_core::{ArenaExec, ArenaName, Call, ExecError, Ran};
 
 /// An Arena to run commands on.
@@ -60,6 +63,7 @@ cases![
     a_variable_of_the_call_arrives_as_it_is_and_wins,
     a_program_that_is_not_there_is_an_answer,
     another_arena_is_not_reached,
+    a_command_that_broke_off_is_not_one_that_never_began,
 ];
 
 /// Runs one case by name.
@@ -170,4 +174,26 @@ fn another_arena_is_not_reached(bench: &dyn ArenaExecBench) {
         panic!("a command ran on the wrong arena: {refused:?}");
     };
     assert_eq!(arena, other);
+}
+
+/// Whoever hears that a command never began can say that nothing was done,
+/// and only then.
+fn a_command_that_broke_off_is_not_one_that_never_began(bench: &dyn ArenaExecBench) {
+    let within = |time: Duration, script: &str| {
+        let _job = Job::begin(time);
+        bench.exec().run(&bench.arena(), &Call::sh(script, NONE))
+    };
+    // It is given up on, and nobody knows how far it got.
+    let given_up = within(Duration::from_millis(500), "sleep 30");
+    let Err(ExecError::BrokeOff { arena, .. }) = given_up else {
+        panic!("it did not break off: {given_up:?}");
+    };
+    assert_eq!(arena, bench.arena());
+    // No time is left for this one: it is not begun.
+    let never = within(Duration::ZERO, "echo > maykr-never-begun");
+    let Err(ExecError::Unreachable { arena, .. }) = never else {
+        panic!("it may have begun: {never:?}");
+    };
+    assert_eq!(arena, bench.arena());
+    assert!(!run(bench, &Call::sh("cat maykr-never-begun", NONE)).ok());
 }

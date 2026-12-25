@@ -1,16 +1,30 @@
 //! Where the daemon listens: on the socket of its home, and over TCP only
-//! on the one address its own configuration names. Every listener in
-//! these tests is on the loopback.
+//! on the one address its own configuration names. And who comes in there
+//! without a token. Every listener in these tests is on the loopback.
 
 mod scratch;
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::ErrorKind;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc;
+use std::thread::{self, JoinHandle};
+use std::time::Duration;
 
-use maykr_daemon::{
-    CONFIG_ENV, DAEMON_FILE, DaemonConfig, Endpoint, FilesError, Home, ListenAddress, ListenError,
-    Listener, STATE_ENV,
+use maykr_api::{
+    Api, CameFrom, Credentials, Envelope, ErrorCode, Projects, Reply, Request, Response, Settings,
+    Tokens, Transport, Verb,
 };
+use maykr_core::rule::SeatScope;
+use maykr_core::{Actor, ProjectKey, SeatAddress, SummonId, Timestamp};
+use maykr_daemon::{
+    CONFIG_ENV, DAEMON_FILE, Daemon, DaemonConfig, Endpoint, FilesError, Home, ListenAddress,
+    ListenError, Listener, STATE_ENV, SocketTransport, serve,
+};
+use maykr_engine::{Config, DEFAULT_HOLD_DEADLINE, DEFAULT_MAX_HOPS, RoleConfig};
+use maykr_testkit::{FakeProjects, FakeProof, FakeTokens};
 use scratch::Scratch;
 
 /// A home in a scratch directory, with `daemon.toml` when a text is given.
@@ -189,5 +203,188 @@ fn a_file_that_names_every_interface_or_something_unknown_stops_the_daemon() {
         };
         assert!(path.ends_with(DAEMON_FILE));
         assert!(reason.contains(why), "{text:?}: {reason}");
+    }
+}
+
+const NOW: Timestamp = Timestamp::from_unix_millis(1_798_000_000_000);
+
+const SLAYERS_KEY: &str = "the Slayer's key";
+
+/// A daemon over fakes, behind the listeners its own file names: the core
+/// in its thread and one thread per client, as `maykrd` runs it.
+struct Running {
+    home: Home,
+    /// Where it listens over TCP.
+    tcp: Endpoint,
+    /// The token of a session of the coordinating role.
+    session: String,
+    stop: Arc<AtomicBool>,
+    core: Option<JoinHandle<()>>,
+    _scratch: Scratch,
+}
+
+impl Running {
+    fn new(file: &str) -> Self {
+        let scratch = Scratch::new("listen");
+        let home = home(&scratch, Some(file));
+        fs::create_dir_all(home.state()).unwrap();
+        let config = DaemonConfig::read(&home).unwrap();
+        let listeners = config.listeners(&home).unwrap();
+        let tcp = listeners[1].local().unwrap();
+        let (calls, queue) = mpsc::channel();
+        serve::listen(listeners, &calls);
+        let stop = Arc::new(AtomicBool::new(false));
+        let (tell, told) = mpsc::channel();
+        let core = {
+            let stop = Arc::clone(&stop);
+            thread::spawn(move || {
+                // The fakes are built in the daemon's thread and never
+                // leave it.
+                let project: ProjectKey = "maykr".parse().unwrap();
+                let mut projects = FakeProjects::new(factory());
+                projects.add(&project).unwrap();
+                // Nobody can ask about the session: no beat takes it for
+                // one that has ended.
+                projects.mux().make_unreachable(&"first".parse().unwrap());
+                let mut tokens = FakeTokens::new();
+                let seat: SeatAddress = "uac@maykr".parse().unwrap();
+                let summon: SummonId = "1:r3:uac@maykr".parse().unwrap();
+                let session = tokens.mint_session(&seat, &summon).unwrap().token;
+                let settings = Settings {
+                    trust: config.trust,
+                    ..Settings::default()
+                };
+                let proof = FakeProof::new(SLAYERS_KEY);
+                let api = Api::new(projects, tokens, proof, settings);
+                tell.send(session).unwrap();
+                let mut daemon = Daemon::new(api, Duration::from_secs(3600));
+                serve::run(&mut daemon, &queue, || NOW, &stop, |_| {});
+            })
+        };
+        Self {
+            home,
+            tcp,
+            session: told.recv().unwrap(),
+            stop,
+            core: Some(core),
+            _scratch: scratch,
+        }
+    }
+
+    fn socket(&self) -> Endpoint {
+        Endpoint::Unix(self.home.socket())
+    }
+
+    /// Who the daemon takes a caller for: the actor, or why it is nobody.
+    fn takes(&self, by: &Endpoint, token: Option<&str>) -> Result<Actor, ErrorCode> {
+        match call(by, token, Verb::Home {}) {
+            Response::Done(Reply::Home(home)) => Ok(home.actor),
+            Response::Refused(error) => Err(error.code),
+            other => panic!("no home: {other:?}"),
+        }
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+        let ended = self.core.take().map(JoinHandle::join);
+        assert!(matches!(ended, Some(Ok(()))) || thread::panicking());
+    }
+}
+
+fn factory() -> Config {
+    let uac = RoleConfig {
+        arena: "first".parse().unwrap(),
+        scope: SeatScope::Project,
+        claims: false,
+    };
+    Config {
+        project: "maykr".parse().unwrap(),
+        roles: BTreeMap::from([("uac".parse().unwrap(), uac)]),
+        cap: 3,
+        receipt_deadline: Duration::from_secs(60),
+        lease: Duration::from_secs(3600),
+        max_starts: 3,
+        max_hops: DEFAULT_MAX_HOPS,
+        hold_deadline: DEFAULT_HOLD_DEADLINE,
+    }
+}
+
+fn call(by: &Endpoint, token: Option<&str>, verb: Verb) -> Response {
+    let envelope = Envelope {
+        token: token.map(str::to_owned),
+        request: Request::new(verb),
+    };
+    let mut transport = SocketTransport::new(by.clone());
+    transport.call(&envelope).expect("an answer")
+}
+
+/// The loopback address is the network too: whatever forwards to it may
+/// come from anywhere.
+#[test]
+fn without_a_token_the_socket_opens_a_daemon_that_trusts_its_host_and_its_address_does_not() {
+    let daemon = Running::new("trust = \"none\"\nlisten = \"127.0.0.1:0\"\n");
+    let (socket, tcp) = (daemon.socket(), daemon.tcp.clone());
+    assert!(matches!(&tcp, Endpoint::Tcp(address) if address.starts_with("127.0.0.1:")));
+
+    assert_eq!(daemon.takes(&socket, None), Ok(Actor::Slayer));
+    assert_eq!(daemon.takes(&tcp, None), Err(ErrorCode::NoToken));
+    // Whether it runs, anybody may ask.
+    let health = call(&tcp, None, Verb::Health {});
+    assert!(matches!(health, Response::Done(Reply::Health { .. })));
+
+    // A token is what it stands for, whichever way it comes.
+    for by in [&socket, &tcp] {
+        let seat = daemon.takes(by, Some(&daemon.session)).unwrap();
+        assert!(matches!(&seat, Actor::Seat { seat, .. } if seat.to_string() == "uac@maykr"));
+        let guess = daemon.takes(by, Some("guess"));
+        assert_eq!(guess, Err(ErrorCode::UnknownToken));
+    }
+
+    // From another host the Slayer logs in, and is the Slayer there.
+    let Response::Done(Reply::Challenge { challenge, .. }) = call(&tcp, None, Verb::Challenge {})
+    else {
+        panic!("no challenge");
+    };
+    let login = Verb::Login {
+        proof: FakeProof::new(SLAYERS_KEY).sign(&challenge),
+        challenge,
+        device: None,
+    };
+    let Response::Done(Reply::Session { token }) = call(&tcp, None, login) else {
+        panic!("no login");
+    };
+    assert_eq!(daemon.takes(&tcp, Some(&token)), Ok(Actor::Slayer));
+}
+
+#[test]
+fn without_a_token_neither_way_opens_a_daemon_that_asks_for_the_login() {
+    let daemon = Running::new("listen = \"127.0.0.1:0\"\n");
+    for by in [daemon.socket(), daemon.tcp.clone()] {
+        assert_eq!(daemon.takes(&by, None), Err(ErrorCode::NoToken), "{by}");
+    }
+}
+
+/// What answers one client after the other says the same as the daemon.
+#[test]
+fn a_listener_says_by_its_kind_where_a_call_came_from() {
+    let scratch = Scratch::new("listen");
+    let unix = Endpoint::Unix(scratch.path().join("d.sock"));
+    let tcp = Endpoint::Tcp("127.0.0.1:0".to_owned());
+    for (endpoint, from) in [(unix, CameFrom::Socket), (tcp, CameFrom::Network)] {
+        let listener = Listener::bind(&endpoint).unwrap();
+        let local = listener.local().unwrap();
+        let (tell, told) = mpsc::channel();
+        thread::spawn(move || {
+            let _ = listener.serve_next(|_: &Request, who: &Credentials| {
+                tell.send(who.clone()).unwrap();
+                Response::Done(Reply::LoggedOut)
+            });
+        });
+        call(&local, Some("a token"), Verb::Health {});
+        let who = told.recv().unwrap();
+        assert_eq!(who.from, from, "{endpoint}");
+        assert_eq!(who.token.as_deref(), Some("a token"));
     }
 }

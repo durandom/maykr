@@ -8,6 +8,7 @@
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
+use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
@@ -19,8 +20,9 @@ use maykr_core::{
     Started, SummonId, Timestamp, WorktreeError,
 };
 use maykr_daemon::launch::{TOKEN as TOKEN_FILE, session_dir, told};
+use maykr_daemon::programs::ArenaPrograms;
 use maykr_daemon::tools::{LocalExec, Site as ToolSite};
-use maykr_daemon::{Chore, DaemonConfig, Home, arenas, files, programs};
+use maykr_daemon::{Chore, DaemonConfig, Home, Programs, arenas, files, programs};
 use maykr_engine::{
     Cleared, Engine, LANDED_KEPT, ManagedTool, Running, Sessions, ToolState, Tools, Upgrade,
 };
@@ -48,6 +50,13 @@ fn program(path: &Path, text: &str) {
     fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
 }
 
+/// What stands for the mux's tool over there: its server has no session.
+const MUX_THERE: &str = r#"#!/bin/sh
+if [ "$1" = version ]; then echo 'rex 1.0.1'; exit; fi
+cat >/dev/null
+echo '{"sessions":{}}'
+"#;
+
 /// A daemon's home and two Arenas: ganymede is this host, triton another.
 struct Site {
     lab: Lab,
@@ -58,7 +67,8 @@ impl Site {
     /// `there` turns the name of a file of triton into its path as the
     /// daemon knows it.
     fn new(there: impl Fn(&str) -> String) -> Self {
-        let lab = Lab::new("far-site");
+        // A short name: the path of a socket below it must not be too long.
+        let lab = Lab::new("far");
         let dir = |name: &str| lab.dir(name).display().to_string();
         let var = |name: &str| match name {
             "MAYKR_CONFIG_DIR" => Some(dir("daemon/config")),
@@ -76,12 +86,13 @@ impl Site {
             program(&far.join("bin").join(name), text);
             program(&lab.dir("daemon/bin").join(name), text);
         }
+        program(&far.join("bin/mux"), MUX_THERE);
         std::os::unix::fs::symlink(lab.program(), far.join("bin/git")).unwrap();
         write(&far.join("home/agent/.claude.json"), "{}");
         write(&lab.dir("daemon/arena/home/.claude.json"), "{}");
         let arenas = format!(
             "[[arena]]\nname = \"ganymede\"\ncapabilities = [\"daemon\"]\nhome = \"{}\"\nwork = \"{}\"\nmux = \"own\"\n\n\
-             [[arena]]\nname = \"triton\"\ncapabilities = [\"build\"]\nhome = \"{}\"\nwork = \"{}\"\nmux = \"ssh:agent@triton.invalid\"\ndaemon = \"tcp:100.64.0.5:7411\"\n",
+             [[arena]]\nname = \"triton\"\ncapabilities = [\"build\"]\nhome = \"{}\"\nwork = \"{}\"\nmux = \"own\"\nreach = \"ssh:agent@triton.invalid\"\ndaemon = \"tcp:100.64.0.5:7411\"\n",
             dir("daemon/arena/home"),
             dir("daemon/arena/work"),
             there("home/agent"),
@@ -100,7 +111,8 @@ impl Site {
             dir("daemon/bin/harness"),
         );
         let table = format!(
-            "[arena.triton]\ngit = \"{}\"\nmaykr = \"{}\"\nshim = \"{}\"\npath = [\"/usr/bin\", \"/bin\"]\n\n[arena.triton.harness]\nclaude = \"{}\"\n",
+            "[arena.triton]\nmux = \"{}\"\ngit = \"{}\"\nmaykr = \"{}\"\nshim = \"{}\"\npath = [\"/usr/bin\", \"/bin\"]\n\n[arena.triton.harness]\nclaude = \"{}\"\n",
+            there("bin/mux"),
             there("bin/git"),
             there("bin/maykr"),
             there("bin/maykr-shim"),
@@ -132,10 +144,11 @@ impl Site {
         let daemon = DaemonConfig::read(&self.home).unwrap();
         let arenas = arenas::load(&self.home).unwrap().unwrap();
         let programs = programs::load(&self.home).unwrap().unwrap();
+        let ways = Ways::default().with(triton(), exec);
         Shared {
             home: self.home.clone(),
-            mux: compose::mux(&daemon, &arenas, &programs).unwrap(),
-            ways: Ways::default().with(triton(), exec),
+            mux: compose::mux(&daemon, &arenas, &programs, &ways).unwrap(),
+            ways,
             daemon,
             arenas,
             programs,
@@ -276,6 +289,35 @@ fn everything_of_a_session_is_made_on_its_arena_and_removed_there() {
     assert!(!there(&dir).exists());
     assert!(there(&tree).join(".git").is_file());
     assert!(there(&work.join("clone")).exists());
+}
+
+/// `own` and a socket are servers of the host of the Arena. Asked from
+/// here they would be the daemon's own, and its sessions would start on
+/// the daemon's host.
+#[test]
+fn the_mux_of_an_arena_is_asked_over_there_whatever_its_word() {
+    let it = far();
+    let tool = it.far.path("bin/mux").display().to_string();
+    let socket = it.far.path("s.sock").display().to_string();
+    for word in ["own".to_owned(), format!("socket:{socket}")] {
+        let config = it.site.lab.dir("daemon/config/arenas.toml");
+        let text = fs::read_to_string(&config).unwrap();
+        let (here, there) = text.split_at(text.find("\"triton\"").unwrap());
+        let there = there.replacen("mux = \"own\"", &format!("mux = \"{word}\""), 1);
+        fs::write(&config, format!("{here}{there}")).unwrap();
+        let shared = it.site.shared(Rc::new(it.far.clone()));
+        let before = it.far.calls().len();
+
+        assert_eq!(shared.mux.list(&triton()), Ok(Vec::new()));
+
+        let calls = it.far.calls().split_off(before);
+        assert_eq!(calls.len(), 1, "{calls:?}");
+        let words = std::iter::once(&calls[0].program).chain(&calls[0].args);
+        let words: Vec<&String> = words.collect();
+        assert!(words.contains(&&tool), "{words:?}");
+        let named = words.contains(&&format!("unix://{socket}"));
+        assert_eq!(named, word != "own", "{words:?}");
+    }
 }
 
 #[test]
@@ -477,6 +519,8 @@ fn on_the_daemons_own_host_no_program_is_managed_by_this_word() {
     let mut programs = shared.programs.clone();
     let ganymede: ArenaName = "ganymede".parse().unwrap();
     let mut table = programs.arenas[&triton()].clone();
+    table.mux = None;
+    let plain = table.clone();
     table.maykr = "managed".into();
     programs.arenas.insert(ganymede.clone(), table);
     let arena = shared.arenas.get(&ganymede).unwrap();
@@ -487,6 +531,35 @@ fn on_the_daemons_own_host_no_program_is_managed_by_this_word() {
         refused.contains("own host") && refused.contains("[arena.ganymede]"),
         "{refused}"
     );
+    programs.arenas.insert(ganymede, plain);
+    assert!(maykrd::arena_tools::programs_on(arena, &programs).is_ok());
+}
+
+/// The daemon asks the mux of its own host with its own tool, and that of
+/// another host with the tool there.
+#[test]
+fn the_table_of_an_arena_names_its_mux_when_it_is_another_host_and_only_then() {
+    let it = far();
+    let shared = it.site.shared(Rc::new(it.far.clone()));
+    let mut programs = shared.programs.clone();
+    let refused = |programs: &Programs, name: &str| {
+        let arena = shared.arenas.get(&name.parse().unwrap()).unwrap();
+        maykrd::arena_tools::programs_on(arena, programs).unwrap_err()
+    };
+    let table = programs.arenas[&triton()].clone();
+
+    programs
+        .arenas
+        .insert("ganymede".parse().unwrap(), table.clone());
+    let here = refused(&programs, "ganymede");
+    assert!(here.contains("[arena.ganymede]"), "{here}");
+    assert!(here.contains("own host"), "{here}");
+
+    let without = ArenaPrograms { mux: None, ..table };
+    programs.arenas.insert(triton(), without);
+    let there = refused(&programs, "triton");
+    assert!(there.contains("[arena.triton]"), "{there}");
+    assert!(there.contains("names no mux"), "{there}");
 }
 
 fn at(second: u64) -> Timestamp {
@@ -685,6 +758,12 @@ fn an_arena_nobody_described_opens_no_project() {
             "no [arena.triton]",
         ),
         (
+            "tools.toml",
+            "mux = \"/far/bin/mux\"\n",
+            "",
+            "[arena.triton] in tools.toml names no mux",
+        ),
+        (
             "arenas.toml",
             "daemon = \"tcp",
             "# daemon = \"tcp",
@@ -693,7 +772,7 @@ fn an_arena_nobody_described_opens_no_project() {
     ] {
         let site = Site::new(|name| format!("/far/{name}"));
         site.edit(file, from, to);
-        if file == "tools.toml" {
+        if from == "[arena.triton]" {
             site.edit(file, "[arena.triton.harness]", "[arena.rhea.harness]");
         }
         let exec = LocalExec::new(triton(), site.lab.dir("far/home/agent"));
@@ -742,6 +821,8 @@ fn an_arena_with_everything_there_is_ok_and_the_check_only_reads() {
     let lines = report.about("arena triton");
     assert_eq!(lines[0].status, Status::Ok, "{report}");
     assert_eq!(lines[1].status, Status::Note, "{report}");
+    let checked = "it checks only: maykr and claude and git and rex";
+    assert!(lines[1].message.contains(checked), "{report}");
     let after = (below(&site.lab.dir("far")), below(&site.lab.dir("daemon")));
     assert_eq!(after, before);
 }
@@ -749,7 +830,18 @@ fn an_arena_with_everything_there_is_ok_and_the_check_only_reads() {
 #[test]
 fn what_is_missing_on_an_arena_gets_one_line_with_what_to_do() {
     type Break = fn(&Site);
-    let cases: [(&str, Break); 10] = [
+    let cases: [(&str, Break); 13] = [
+        ("names no mux", |s| {
+            let mux = s.lab.dir("far").join("bin/mux").display().to_string();
+            s.edit("tools.toml", &format!("mux = \"{mux}\"\n"), "");
+        }),
+        ("the mux's tool (mux): ", |s| {
+            fs::remove_file(s.lab.dir("far").join("bin/mux")).unwrap();
+        }),
+        ("the rex there, ", |s| {
+            let mux = s.lab.dir("far").join("bin/mux");
+            program(&mux, &MUX_THERE.replace("rex 1.0.1", "another tool"));
+        }),
         ("maykr-shim is no program there", |s| {
             fs::remove_file(s.lab.dir("far").join("bin/maykr-shim")).unwrap();
         }),
@@ -795,6 +887,182 @@ fn what_is_missing_on_an_arena_gets_one_line_with_what_to_do() {
         let fix = found[0].split(" -> ").nth(1).unwrap_or_default();
         assert!(!fix.is_empty(), "{found:#?}");
     }
+}
+
+/// Nobody else would say so: a server that does not run is no absence of
+/// the Arena, and only the daemon's log tells of it.
+#[test]
+fn the_check_says_when_no_mux_server_answers_there() {
+    let site = checked();
+    let mux = site.lab.dir("far").join("bin/mux");
+    let nobody = "echo 'no server is running' >&2; exit 4\n";
+    program(
+        &mux,
+        &MUX_THERE.replace("cat >/dev/null\n", &format!("cat >/dev/null\n{nobody}")),
+    );
+    let found = about_triton(&check(&site.home));
+    assert_eq!(found.len(), 1, "{found:#?}");
+    for says in [
+        "its mux does not answer",
+        "no server is running",
+        "the daemon starts none",
+    ] {
+        assert!(found[0].contains(says), "{found:#?}");
+    }
+}
+
+/// Every question is one login there. And what the check says of the mux
+/// stands on the one answer about its tool: no second question, which the
+/// way there might not carry, stands between that answer and the mux.
+#[test]
+fn the_tool_of_the_mux_says_its_version_once_and_then_the_mux_is_asked() {
+    let site = checked();
+    let far = site.lab.dir("far");
+    let (versions, sessions) = (far.join("versions"), far.join("sessions"));
+    let noting = |file: &Path| format!("echo asked >>'{}'", file.display());
+    let tool = MUX_THERE
+        .replace(
+            "echo 'rex 1.0.1'",
+            &format!("{}; echo 'rex 1.0.1'", noting(&versions)),
+        )
+        .replace(
+            "cat >/dev/null\n",
+            &format!("cat >/dev/null\n{}\n", noting(&sessions)),
+        );
+    program(&far.join("bin/mux"), &tool);
+
+    let report = check(&site.home);
+
+    assert_eq!(report.problems(), 0, "{report}");
+    let asked = |file: &Path| fs::read_to_string(file).unwrap_or_default().lines().count();
+    assert_eq!((asked(&versions), asked(&sessions)), (1, 1), "{report}");
+}
+
+/// A question nobody answered is no word that the tool is not there, which
+/// another line would have named: its version and its mux were not asked.
+#[test]
+fn a_tool_nobody_could_ask_about_is_said_and_the_arena_is_not_called_ok() {
+    let site = checked();
+    let far = site.lab.dir("far").display().to_string();
+    // The way there is lost for one question: whether the mux's tool is a
+    // program.
+    let call = site.lab.dir("daemon").join("call");
+    let losing = format!(
+        "#!/bin/sh\nfor command in \"$@\"; do :; done\ncall='{}'.$$\ncat >\"$call\"\n\
+         if grep -q 'test -f' \"$call\" && grep -q 'bin/mux' \"$call\"; then\n\
+         rm -f \"$call\"; echo 'Connection reset by peer' >&2; exit 255\nfi\n\
+         env -i HOME='{far}/home/agent' /bin/sh -c \"$command\" <\"$call\"\ncode=$?\n\
+         rm -f \"$call\"\nexit \"$code\"\n",
+        call.display()
+    );
+    program(&site.lab.dir("daemon/bin").join("ssh"), &losing);
+
+    let report = check(&site.home);
+
+    let found = about_triton(&report);
+    assert_eq!(found.len(), 1, "{found:#?}");
+    for says in ["Connection reset by peer", "run the check again"] {
+        assert!(found[0].contains(says), "{found:#?}");
+    }
+    let lines = report.about("arena triton");
+    let ok = lines.iter().find(|line| line.status == Status::Ok);
+    assert_eq!(ok, None, "{report}");
+}
+
+/// Its mux was not asked, so nobody may read that it answered.
+#[test]
+fn an_arena_that_names_no_mux_is_not_said_to_be_ok() {
+    let site = checked();
+    site.edit("arenas.toml", "mux = \"own\"\nreach", "reach");
+    let report = check(&site.home);
+    let lines = report.about("arena triton");
+    assert_eq!(lines[0].message, "it names no mux", "{report}");
+    let ok = lines.iter().find(|line| line.status == Status::Ok);
+    assert_eq!(ok, None, "{report}");
+}
+
+/// The address a session there is given is tried from there, before one is
+/// started: a wrong one costs three starts. Only a daemon that runs can
+/// answer.
+#[test]
+fn the_check_asks_from_there_whether_the_daemon_answers() {
+    let site = checked();
+    let asked = site.lab.dir("far").join("asked");
+    let maykr = |code: u8| {
+        let script = format!(
+            "#!/bin/sh\necho \"$MAYKR_DAEMON $*\" >>'{}'\necho 'error: connection refused'\nexit {code}\n",
+            asked.display()
+        );
+        program(&site.lab.dir("far").join("bin/maykr"), &script);
+    };
+    maykr(1);
+    let report = check(&site.home);
+    assert_eq!(report.problems(), 0, "{report}");
+    assert!(!asked.exists(), "a daemon that does not run was asked");
+    let note = &report.about("arena triton")[1].message;
+    assert!(note.contains("no daemon runs"), "{note}");
+
+    fs::create_dir_all(site.home.state()).unwrap();
+    let _daemon = UnixListener::bind(site.home.socket()).unwrap();
+    let found = about_triton(&check(&site.home));
+    assert_eq!(found.len(), 1, "{found:#?}");
+    assert!(found[0].contains("tcp:100.64.0.5:7411"), "{found:#?}");
+    assert!(found[0].contains("connection refused"), "{found:#?}");
+    let what = fs::read_to_string(&asked).unwrap();
+    assert_eq!(what, "tcp:100.64.0.5:7411 health\n");
+
+    maykr(0);
+    let report = check(&site.home);
+    assert_eq!(report.problems(), 0, "{report}");
+    let lines = report.about("arena triton");
+    assert!(lines[0].message.contains("the daemon"), "{report}");
+    assert!(!lines[1].message.contains("no daemon runs"), "{report}");
+}
+
+/// The line about the programs names it. That it could not ask the daemon
+/// either is no second finding.
+#[test]
+fn while_a_daemon_runs_a_maykr_that_is_no_program_there_is_named_once() {
+    type Break = fn(&Path);
+    let cases: [Break; 2] = [
+        |maykr| fs::remove_file(maykr).unwrap(),
+        |maykr| fs::set_permissions(maykr, fs::Permissions::from_mode(0o644)).unwrap(),
+    ];
+    for breaks in cases {
+        let site = checked();
+        fs::create_dir_all(site.home.state()).unwrap();
+        let _daemon = UnixListener::bind(site.home.socket()).unwrap();
+        breaks(&site.lab.dir("far").join("bin/maykr"));
+        let found = about_triton(&check(&site.home));
+        assert_eq!(found.len(), 1, "{found:#?}");
+        assert!(
+            found[0].contains("bin/maykr is no program there"),
+            "{found:#?}"
+        );
+    }
+}
+
+/// It asked nobody, so nobody may read that the daemon answered.
+#[test]
+fn a_maykr_that_cannot_be_run_there_is_not_said_to_reach_the_daemon() {
+    let site = checked();
+    fs::create_dir_all(site.home.state()).unwrap();
+    let _daemon = UnixListener::bind(site.home.socket()).unwrap();
+    let maykr = site.lab.dir("far").join("bin/maykr");
+    program(&maykr, "#!/no/such/interpreter\n");
+    let report = check(&site.home);
+    let found = about_triton(&report);
+    assert_eq!(found.len(), 1, "{found:#?}");
+    for says in [
+        "bin/maykr cannot be run there",
+        "whether the daemon answers from there was not asked",
+        "[arena.triton]",
+    ] {
+        assert!(found[0].contains(says), "{found:#?}");
+    }
+    let lines = report.about("arena triton");
+    let ok = lines.iter().find(|line| line.status == Status::Ok);
+    assert_eq!(ok, None, "{report}");
 }
 
 #[test]

@@ -46,9 +46,15 @@
 //! left no code.
 //!
 //! Every verb is one run of `rex do` with the script in `mux.lua`, so one
-//! process and one connection, also to a server on another host. What the
-//! script is told goes in on its standard input: a start carries the token
-//! of the session, which must not stand on a command line.
+//! process and one connection. What the script is told goes in on its
+//! standard input: a start carries the token of the session, which must not
+//! stand on a command line.
+//!
+//! The server of an Arena on another host is asked over there
+//! (`RexMux::with_arena_over`): whoever runs commands on that Arena runs
+//! the rex of that host, with the same script and the same input. So every
+//! verb is one command there. Such an Arena is not followed: nothing keeps
+//! a connection to it.
 
 mod bridge;
 mod follow;
@@ -60,9 +66,10 @@ mod tool;
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::time::{Duration, SystemTime};
 
-use maykr_core::SummonId;
+use maykr_core::{ArenaExec, SummonId};
 use maykr_core::{ArenaName, Ending, LaunchSpec, Mux, MuxError, Session, SessionState, Started};
 use maykr_core::{Attached, BlockedOn, Following, InputBox, ProgramStatus, Screen, Seen};
 use maykr_core::{Sent, SessionView, Told};
@@ -147,11 +154,6 @@ pub enum ConfigError {
 
     #[error("the socket path {} is not text", path.display())]
     SocketNotText { path: PathBuf },
-
-    #[error(
-        "{word:?} is not an ssh {what}: letters, digits, dots, dashes and underscores, starting with a letter or a digit"
-    )]
-    BadSshWord { what: &'static str, word: String },
 }
 
 /// A mux that keeps maykr's sessions in rex.
@@ -164,7 +166,29 @@ pub struct RexMux {
     namespace: String,
     command: Vec<String>,
     patience: Duration,
-    arenas: BTreeMap<ArenaName, Server>,
+    arenas: BTreeMap<ArenaName, At>,
+}
+
+/// Where the server of an Arena is, and who asks it.
+#[derive(Debug, Clone)]
+struct At {
+    server: Server,
+    /// Nobody: it is asked from the daemon's host, with its rex.
+    there: Option<There>,
+}
+
+/// The host of an Arena, where its server is asked.
+#[derive(Clone)]
+struct There {
+    exec: Rc<dyn ArenaExec>,
+    /// The rex of that host.
+    program: PathBuf,
+}
+
+impl std::fmt::Debug for There {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "There({})", self.program.display())
+    }
 }
 
 impl RexMux {
@@ -189,7 +213,25 @@ impl RexMux {
 
     /// The same mux, knowing where the server of the Arena is.
     pub fn with_arena(mut self, arena: ArenaName, server: Server) -> Self {
-        self.arenas.insert(arena, server);
+        let there = None;
+        self.arenas.insert(arena, At { server, there });
+        self
+    }
+
+    /// The same mux, asking the server of the Arena on the host of the
+    /// Arena: `exec` runs commands there, and `program` is the rex there.
+    /// The words for the server, its own or a socket, are those of that
+    /// host.
+    pub fn with_arena_over(
+        mut self,
+        arena: ArenaName,
+        server: Server,
+        exec: Rc<dyn ArenaExec>,
+        program: impl Into<PathBuf>,
+    ) -> Self {
+        let program = program.into();
+        let there = Some(There { exec, program });
+        self.arenas.insert(arena, At { server, there });
         self
     }
 
@@ -214,24 +256,23 @@ impl RexMux {
         self
     }
 
-    /// The call that asks the Arena's server; for the tests of how a call
-    /// is put together.
-    fn call(&self, arena: &ArenaName, arguments: &serde_json::Value) -> Result<Call, MuxError> {
-        let server = self
-            .arenas
-            .get(arena)
-            .ok_or_else(|| MuxError::Unreachable {
-                arena: arena.clone(),
-                reason: "this mux was not told where its server is".to_owned(),
-            })?;
+    /// Where the server of the Arena is.
+    fn at(&self, arena: &ArenaName) -> Result<&At, MuxError> {
+        self.arenas.get(arena).ok_or_else(|| MuxError::Unreachable {
+            arena: arena.clone(),
+            reason: "this mux was not told where its server is".to_owned(),
+        })
+    }
+
+    /// The call that asks the server; for the tests of how a call is put
+    /// together.
+    fn call(&self, at: &At, arguments: &serde_json::Value) -> Call {
+        let program = match &at.there {
+            Some(there) => &there.program,
+            None => &self.program,
+        };
         let arguments = arguments.to_string();
-        Ok(Call::script(
-            &self.program,
-            server,
-            self.patience,
-            SCRIPT,
-            &arguments,
-        ))
+        Call::script(program, &at.server, self.patience, SCRIPT, &arguments)
     }
 
     /// Runs the script with the arguments against the Arena's server and
@@ -245,7 +286,13 @@ impl RexMux {
             arena: arena.clone(),
             reason,
         };
-        let answer = match self.call(arena, arguments)?.run() {
+        let at = self.at(arena)?;
+        let call = self.call(at, arguments);
+        let answer = match &at.there {
+            Some(there) => call.run_there(&at.server, &*there.exec, arena),
+            None => call.run(),
+        };
+        let answer = match answer {
             Ok(answer) => answer,
             Err(Fault::Unreachable(reason)) => {
                 return Err(MuxError::Unreachable {
@@ -474,14 +521,15 @@ impl Mux for RexMux {
     }
 
     fn follow(&self, arena: &ArenaName) -> Result<Box<dyn Following>, MuxError> {
-        let server = self
-            .arenas
-            .get(arena)
-            .ok_or_else(|| MuxError::Unreachable {
+        let at = self.at(arena)?;
+        // The words for a server over there name another one on this host.
+        if at.there.is_some() {
+            return Err(MuxError::Failed {
                 arena: arena.clone(),
-                reason: "this mux was not told where its server is".to_owned(),
-            })?;
-        let following = follow::RexFollowing::begin(self, arena, server)?;
+                reason: "an arena on another host is not followed".to_owned(),
+            });
+        }
+        let following = follow::RexFollowing::begin(self, arena, &at.server)?;
         Ok(Box::new(following))
     }
 
@@ -821,27 +869,27 @@ mod tests {
 
     #[test]
     fn the_call_names_the_server_of_the_arena_it_is_about() {
-        let triton = Server::ssh(Some("builder"), "triton").unwrap();
+        let triton = Server::socket("/tmp/s.sock").unwrap();
         let mux = RexMux::new(&["cat"])
             .unwrap()
             .with_arena(arena("ganymede"), Server::own())
             .with_arena(arena("triton"), triton);
         let arguments = json!({ "op": "survey", "prefix": "maykr/" });
 
-        let here = mux.call(&arena("ganymede"), &arguments).unwrap();
-        let there = mux.call(&arena("triton"), &arguments).unwrap();
+        let call = |name| mux.call(mux.at(&arena(name)).unwrap(), &arguments);
+        let (own, other) = (call("ganymede"), call("triton"));
 
-        assert_eq!(here.program, Path::new("rex"));
-        assert_eq!(here.args[0], "--autostart=false");
+        assert_eq!(own.program, Path::new("rex"));
+        assert_eq!(own.args[0], "--autostart=false");
         assert_eq!(
-            there.args[..3],
-            ["-S", "ssh://builder@triton", "--autostart=false"]
+            other.args[..3],
+            ["-S", "unix:///tmp/s.sock", "--autostart=false"]
         );
         // Past the server, the two calls are the same.
-        assert_eq!(here.args[..], there.args[2..]);
-        assert_eq!(there.input, r#"{"op":"survey","prefix":"maykr/"}"#);
-        assert_eq!(there.args.last().map(String::as_str), Some("-"));
-        assert_eq!(there.patience, DEFAULT_PATIENCE);
+        assert_eq!(own.args[..], other.args[2..]);
+        assert_eq!(other.input, r#"{"op":"survey","prefix":"maykr/"}"#);
+        assert_eq!(other.args.last().map(String::as_str), Some("-"));
+        assert_eq!(other.patience, DEFAULT_PATIENCE);
     }
 
     #[test]

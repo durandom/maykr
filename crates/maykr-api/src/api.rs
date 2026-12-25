@@ -17,7 +17,9 @@ use maykr_engine::{
     BriefError, Config, DiscardError, Engine, EngineError, NoWork, Pumped, SeatError, Ticked,
 };
 
-use crate::identity::{Credentials, Grant, Lookup, SessionGrant, SlayerProof, TokenError, Tokens};
+use crate::identity::{
+    CameFrom, Credentials, Grant, Lookup, SessionGrant, SlayerProof, TokenError, Tokens,
+};
 use crate::mint::Minting;
 use crate::projects::{Added, ProjectError, Projects};
 use crate::request::{Request, TerminalClaim, Verb, Who};
@@ -51,11 +53,12 @@ pub enum Trust {
     /// Nobody. The Slayer is whoever logged in with the Slayer's key.
     #[default]
     Login,
-    /// The Slayer, as it was in vega 1.0: whoever reaches the daemon and
-    /// was given no token of a session is taken for the Slayer. That
-    /// keeps an agent from steering by accident, since its session hands
-    /// it a token, and keeps nobody out who means to get in: such a
-    /// daemon answers its own host only.
+    /// The Slayer, as it was in vega 1.0, when it came by the socket in
+    /// the daemon's home (`CameFrom::Socket`): that socket is its user's
+    /// alone. That keeps an agent from steering by accident, since its
+    /// session hands it a token, and keeps nobody out of that user's
+    /// sessions who means to get in. Over the network it is nobody, as
+    /// under `Login`: the host is trusted, and no other.
     None,
 }
 
@@ -310,18 +313,20 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
 
     /// Who is calling. A token nobody issued and a dead token are nobody:
     /// never the Slayer and never a seat. So is no token, unless the
-    /// daemon is set to trust its host (`Trust::None`): then it is the
-    /// Slayer.
+    /// daemon is set to trust its host (`Trust::None`) and the call came
+    /// by its own socket: then it is the Slayer.
     fn identify(&self, credentials: &Credentials) -> Result<Caller, ApiError> {
         let Some(token) = &credentials.token else {
-            return match self.settings.trust {
-                Trust::Login => refuse(ErrorCode::NoToken, "the request came without a token"),
+            return match (self.settings.trust, credentials.from) {
                 // No login stands behind this Slayer: the empty text is
                 // no token of any store, so a note that it was used and a
                 // logout with it change nothing.
-                Trust::None => Ok(Caller::Slayer {
+                (Trust::None, CameFrom::Socket) => Ok(Caller::Slayer {
                     token: String::new(),
                 }),
+                (Trust::Login, _) | (Trust::None, CameFrom::Network) => {
+                    refuse(ErrorCode::NoToken, "the request came without a token")
+                }
             };
         };
         let dead = || {

@@ -11,13 +11,14 @@
 //! - After that time it is asked again, by itself (`turn`), a job of its
 //!   own. When it answers, the work there goes on with the next beat. The
 //!   Slayer is told once per absence, when it did not answer twice.
-//! - A command that broke off says nothing about the Arena yet: the next
-//!   one asks first.
+//! - A command that broke off or never began says nothing about the Arena
+//!   yet: the next one asks first.
 //!
 //! An Arena that is heard from for the first time, or again, or on which a
-//! command broke off, is tidied: what a start leaves that was cut off in
-//! the middle, the token of an earlier session beside the new one, goes. No
-//! start is ever under way then: there is one core, and it does one job.
+//! command broke off or never began, is tidied: what a start leaves that
+//! was cut off in the middle, the token of an earlier session beside the
+//! new one, goes. No start is ever under way then: there is one core, and
+//! it does one job.
 //!
 //! All of it is held in memory. A daemon that starts anew knows of no
 //! absence and tidies every Arena.
@@ -204,8 +205,9 @@ impl Contacts {
         }
     }
 
-    /// A command broke off: whether the Arena is there is asked next, and
-    /// what the command left is tidied.
+    /// A command broke off, or never began: whether the Arena is there is
+    /// asked next, and what it left, or the commands of the same start
+    /// before it, is tidied.
     fn broke_off(&self, arena: &ArenaName) {
         self.with(arena, |contact, now| {
             contact.heard = None;

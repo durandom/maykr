@@ -60,19 +60,24 @@ pub struct Composed {
     pub notes: Vec<String>,
 }
 
-/// Where the server of an Arena's mux is, in the words of its adapter.
+/// Which server of its host an Arena's mux is, in the words of its adapter.
 pub fn server(place: &MuxServer) -> Result<Server, String> {
     match place {
         MuxServer::Own => Ok(Server::own()),
         MuxServer::Socket(path) => Server::socket(path).map_err(|error| error.to_string()),
-        MuxServer::Ssh { user, host } => {
-            Server::ssh(user.as_deref(), host).map_err(|error| error.to_string())
-        }
     }
 }
 
-/// The mux over every declared Arena that names its server.
-pub fn mux(config: &DaemonConfig, arenas: &Arenas, programs: &Programs) -> Result<RexMux, String> {
+/// The mux over every declared Arena that names its server. That of
+/// another host is asked over there, by the way every command goes and
+/// with the tool there. One whose tool nobody named cannot be reached, and
+/// no Project is opened with it (`arena_tools::programs_on`).
+pub fn mux(
+    config: &DaemonConfig,
+    arenas: &Arenas,
+    programs: &Programs,
+    ways: &Ways,
+) -> Result<RexMux, String> {
     // What a session would run that was given no program. The launcher
     // gives every session one, so this is never run.
     let never = [programs.maykr.display().to_string(), "--version".to_owned()];
@@ -88,7 +93,15 @@ pub fn mux(config: &DaemonConfig, arenas: &Arenas, programs: &Programs) -> Resul
         if let Some(place) = &arena.mux {
             let server =
                 server(place).map_err(|error| format!("the arena {}: {error}", arena.name))?;
-            mux = mux.with_arena(arena.name.clone(), server);
+            let name = arena.name.clone();
+            if is_here(arena) {
+                mux = mux.with_arena(name, server);
+                continue;
+            }
+            let tool = programs.on(&name, false).and_then(|there| there.mux);
+            if let (Some(exec), Some(tool)) = (ways.exec(&name), tool) {
+                mux = mux.with_arena_over(name, server, exec, tool);
+            }
         }
     }
     Ok(mux)
@@ -262,7 +275,7 @@ pub fn compose(home: &Home) -> Result<Composed, String> {
     let contacts = ways.contacts();
     let shared = Shared {
         home: home.clone(),
-        mux: mux(&config, &arenas, &programs)?,
+        mux: mux(&config, &arenas, &programs, &ways)?,
         ways: ways.clone(),
         daemon: config.clone(),
         arenas: arenas.clone(),
@@ -294,7 +307,7 @@ pub fn compose(home: &Home) -> Result<Composed, String> {
     let dropped = Dropped::new(
         home.clone(),
         (arenas.clone(), programs.clone(), ways.clone()),
-        Watched::new(mux(&config, &arenas, &programs)?, contacts.clone()),
+        Watched::new(mux(&config, &arenas, &programs, &ways)?, contacts.clone()),
         projects.rest().held(),
     );
     let reopening = projects.reopening(release, site);
@@ -305,8 +318,8 @@ pub fn compose(home: &Home) -> Result<Composed, String> {
     }
     if config.trust == Trust::None {
         notes.push(format!(
-            "{DAEMON_FILE} says trust = \"none\": a call without a token is the Slayer, and \
-             nobody logs in"
+            "{DAEMON_FILE} says trust = \"none\": whoever comes by its socket without a token \
+             is the Slayer; whoever comes over the network without one is nobody"
         ));
     }
     let proof = SshProof::new(
