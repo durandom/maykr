@@ -12,7 +12,7 @@ use maykr_engine::pointer;
 use maykr_testkit::FakeProjects;
 use maykr_testkit::mux_contract::Shown;
 
-use super::{World, ganymede, parsed, sentinel, t, uac, world};
+use super::{World, ganymede, parsed, sentinel, t, triton, uac, world};
 
 /// The terminal the Slayer opened, and the process of the harness in it.
 const NAME: &str = "terminal:1";
@@ -315,6 +315,32 @@ fn a_terminal_that_is_gone_holds_no_seat_of_another_project() {
     let taken = take(&other, 4800);
 
     assert!(taken.is_ok(), "{taken:?}");
+    assert_eq!(seated(&w, &other).len(), 1);
+}
+
+#[test]
+fn a_terminal_of_the_same_name_in_another_arena_is_another_terminal() {
+    let w = world();
+    taken(&w);
+    let other: ProjectKey = parsed("other");
+    let add = Verb::ProjectAdd {
+        project: other.clone(),
+    };
+    w.call(&w.slayer(), add).expect("a second project");
+    // Its coordinating role lives on triton.
+    w.projects.configure(&other, |config| {
+        let uac = config.roles.get_mut(&uac().role).expect("the role");
+        uac.arena = triton();
+    });
+    // The terminals of two Arenas may be called the same.
+    w.projects.terminals().open(&triton(), NAME, 4800);
+
+    let terminal = from(NAME, 4800);
+    let request = Request::new(Verb::SeatTake { terminal }).in_project(other.clone());
+    let taken = (w.api().handle(&request, &w.slayer(), t(1))).into_result();
+
+    assert!(taken.is_ok(), "{taken:?}");
+    assert_eq!(seated(&w, &w.project), [uac()]);
     assert_eq!(seated(&w, &other).len(), 1);
 }
 
