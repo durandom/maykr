@@ -208,6 +208,22 @@ fn the_changes_of_one_bead_are_its_history() {
 }
 
 #[test]
+fn a_long_value_of_a_change_is_cut_in_its_row() {
+    let m = mission();
+    let w = &m.w;
+    let one = m.one.to_string();
+    let long = "word ".repeat(40);
+    w.slayer(&["update", &one, "--description", &long]);
+    let shown = w.toon(&w.slayer, &["changes", "--bead", &one]);
+    let cut = format!("after={}... (truncated, 200 chars total)", &long[..60]);
+    assert!(shown.contains(&cut), "{shown}");
+    assert!(!shown.contains(&long), "{shown}");
+    // The whole of it is in the JSON.
+    let json = w.slayer(&["changes", "--bead", &one]).to_string();
+    assert!(json.contains(&long), "{json}");
+}
+
+#[test]
 fn nothing_found_is_said_in_words() {
     let m = mission();
     let w = &m.w;

@@ -1,12 +1,13 @@
 //! `maykr history`: who did what, by time. What it takes for a time and
 //! for an actor, and what it prints.
 
-use maykr_api::{Since, Verb};
+use maykr_api::{Envelope, Response, Since, Transport, TransportError, Verb};
+use maykr_cli::{Env, TOKEN_ENV};
 use maykr_core::{Actor, SeatAddress};
 
 use super::commands::verb;
 use super::usage::{maykr, wrong};
-use super::{T0, busy, empty, mission, parsed, sentinel, text};
+use super::{BIN, T0, busy, empty, mission, parsed, sentinel, text};
 
 /// The head of what a list of `shown` of `total` changes looks like.
 fn head(shown: usize, total: u64) -> String {
@@ -189,6 +190,16 @@ fn a_list_that_is_cut_names_the_command_for_all() {
 }
 
 #[test]
+fn a_limit_of_zero_shows_none_and_still_says_how_many_there_are() {
+    let m = mission();
+    let w = &m.w;
+    let total = w.changes().len();
+    let shown = w.toon(&w.slayer, &["history", "--limit", "0"]);
+    let all = format!("help[1]: Run `maykr history --limit {total}` for all {total}\n");
+    assert_eq!(shown, format!("{}{all}", head(0, total as u64)));
+}
+
+#[test]
 fn nothing_found_is_said_and_exits_0() {
     let none = "history: 0 changes match\n";
     let w = empty();
@@ -201,6 +212,26 @@ fn nothing_found_is_said_and_exits_0() {
     let json = w.slayer(&line);
     assert_eq!(json["total"], 0);
     assert_eq!(json["entries"], serde_json::json!([]));
+}
+
+#[test]
+fn a_look_back_nobody_answered_is_safe_to_ask_again() {
+    /// A daemon that took the request and does not answer.
+    struct Silent;
+    impl Transport for Silent {
+        fn call(&mut self, _: &Envelope) -> Result<Response, TransportError> {
+            let waited = maykr_api::CLIENT_WAIT;
+            Err(TransportError::NoAnswer { waited })
+        }
+    }
+    let env = Env::new(BIN).with(TOKEN_ENV, "a-token");
+    let line = ["history", "--since", "2h"].map(str::to_owned);
+    let out = maykr_cli::run(&line, &env, &mut Silent);
+    assert_eq!(out.code, 1, "{}", out.stdout);
+    // It changed nothing, so there is nothing to look at first.
+    let safe = "The request changes nothing: it is safe to ask again";
+    assert!(out.stdout.contains(safe), "{}", out.stdout);
+    assert!(!out.stdout.contains("Run `maykr "), "{}", out.stdout);
 }
 
 #[test]
