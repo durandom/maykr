@@ -189,6 +189,11 @@ fn silent() -> PagerError {
     PagerError::Unreachable { reason }
 }
 
+fn key_refused() -> PagerError {
+    let reason = "the test has another key".to_owned();
+    PagerError::KeyRefused { reason }
+}
+
 fn cut_short() -> PagerError {
     let reason = "the test broke it off".to_owned();
     PagerError::Incomplete { reason }
@@ -248,7 +253,7 @@ fn a_look_that_failed_changes_no_bead() {
     let before = b.changes("widget");
     assert_eq!(b.open("widget"), ["QTEST01"]);
 
-    for (n, trouble) in (1..).zip([silent(), cut_short(), PagerError::KeyRefused]) {
+    for (n, trouble) in (1..).zip([silent(), cut_short(), key_refused()]) {
         pager.fail_with(Some(trouble));
         b.settle(t(n * EVERY));
         assert_eq!(b.changes("widget"), before);
@@ -342,8 +347,11 @@ fn a_pager_that_does_not_answer_is_told_after_the_third_look_and_once() {
 fn a_key_the_pager_refuses_is_told_at_once_and_once() {
     let pager = FakePager::new();
     let mut b = Bench::new(&pager);
-    pager.fail_with(Some(PagerError::KeyRefused));
-    b.settle(t(0));
+    pager.fail_with(Some(key_refused()));
+    let lines = b.settle(t(0));
+    // The log says why, the Slayer what to do.
+    let why = lines.iter().any(|line| line.contains("another key"));
+    assert!(why, "{lines:?}");
     let told = b.told();
     assert_eq!(told.len(), 1, "{told:?}");
     assert!(told[0].contains("key"), "{told:?}");
@@ -354,7 +362,7 @@ fn a_key_the_pager_refuses_is_told_at_once_and_once() {
     // Another key was put there, and is refused one day.
     pager.fail_with(None);
     b.settle(t(5 * EVERY));
-    pager.fail_with(Some(PagerError::KeyRefused));
+    pager.fail_with(Some(key_refused()));
     b.settle(t(6 * EVERY));
     assert_eq!(b.told(), told);
 }
@@ -390,7 +398,7 @@ fn an_incident_of_a_service_without_a_project_is_told_once() {
 fn what_no_project_takes_is_told_later() {
     let pager = FakePager::new();
     let mut b = Bench::asking(Box::new(pager.clone()), &[]);
-    pager.fail_with(Some(PagerError::KeyRefused));
+    pager.fail_with(Some(key_refused()));
     let lines = b.settle(t(0));
     let tried = |lines: &[String]| {
         lines

@@ -141,9 +141,13 @@ fn a_refused_key_is_told_apart_from_a_pager_that_does_not_answer(bench: &mut dyn
     bench.put(incident(1, IncidentStatus::Triggered));
 
     bench.refuse_the_key();
-    assert_eq!(bench.pager().open(), Err(PagerError::KeyRefused));
+    let refused = bench.pager().open();
+    assert!(
+        matches!(refused, Err(PagerError::KeyRefused { .. })),
+        "{refused:?}"
+    );
     let one = bench.pager().incident(&id(1));
-    assert_eq!(one, Err(PagerError::KeyRefused));
+    assert!(matches!(one, Err(PagerError::KeyRefused { .. })), "{one:?}");
 
     bench.cut_off();
     let gone = bench.pager().open();

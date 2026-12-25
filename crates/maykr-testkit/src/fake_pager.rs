@@ -141,7 +141,9 @@ impl PagerBench for FakePagerBench {
     }
 
     fn refuse_the_key(&mut self) {
-        self.pager.fail_with(Some(PagerError::KeyRefused));
+        self.pager.fail_with(Some(PagerError::KeyRefused {
+            reason: "the test has another key".to_owned(),
+        }));
     }
 
     fn cut_off(&mut self) {

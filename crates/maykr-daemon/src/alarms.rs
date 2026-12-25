@@ -56,9 +56,10 @@ const MISSES: u32 = 3;
 const NO_ANSWER: &str = "The pager gave no whole answer three times in a row. Until it does, no \
                          incident gets a bead and none ends. It is asked again every five minutes.";
 
-const KEY_REFUSED: &str = "The pager refuses the key of the daemon. Until it takes one, no \
-                           incident gets a bead and none ends. Put a key that may read into the \
-                           file that alarms.toml names: it is read before every look.";
+const KEY_REFUSED: &str = "The daemon has no key that the pager takes: it is refused, or its file \
+                           is not fit for a key. Until that is put right no incident gets a bead \
+                           and none ends. alarms.toml names the file, it is read before every \
+                           look, and `maykrd check` says what is wrong with it.";
 
 /// What the Slayer is told of a service whose incidents have no place.
 fn no_project(service: &ServiceId) -> String {
@@ -302,7 +303,7 @@ impl Alarms {
         let look = match seen {
             Ok(look) => look,
             Err(error) => {
-                if error == PagerError::KeyRefused {
+                if matches!(error, PagerError::KeyRefused { .. }) {
                     self.missed = 0;
                     self.notice(KEY_REFUSED.to_owned());
                 } else if !late {

@@ -13,8 +13,11 @@ fn a_clone_is_a_handle_to_the_same_pager_and_trouble_can_be_undone() {
     let incident = FakePager::sample("QTEST01", IncidentStatus::Triggered);
     kept.put(incident.clone());
 
-    kept.fail_with(Some(PagerError::KeyRefused));
-    assert_eq!(given.open(), Err(PagerError::KeyRefused));
+    let refused = PagerError::KeyRefused {
+        reason: "the test took it away".to_owned(),
+    };
+    kept.fail_with(Some(refused.clone()));
+    assert_eq!(given.open(), Err(refused));
     kept.fail_with(None);
 
     assert_eq!(given.open(), Ok(vec![incident]));

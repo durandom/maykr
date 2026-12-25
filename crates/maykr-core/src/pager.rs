@@ -89,9 +89,10 @@ pub enum PagerError {
     #[error("the pager does not answer: {reason}")]
     Unreachable { reason: String },
 
-    /// It answered, and does not take the key it is asked with.
-    #[error("the pager refuses the key")]
-    KeyRefused,
+    /// It does not take the key it is asked with, or there is none fit to
+    /// ask it with. Another key helps, and to wait does not.
+    #[error("the pager gets no key it takes: {reason}")]
+    KeyRefused { reason: String },
 
     /// It answered, and that is not all of it or cannot be read.
     #[error("the answer of the pager is not whole: {reason}")]
