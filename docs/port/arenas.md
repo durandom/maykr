@@ -245,7 +245,7 @@ only":
 In place of the command line under "Not done":
 
 > With `MAYKR_TEST_REX_SSH=<user>@<host>:<path of rex there> cargo test -p maykr-mux-rex --test
-> two_hosts` the contract runs in both orders
+> two_hosts -- --include-ignored` the contract runs in both orders
 
 In place of the first sentence of "Decided: an Arena is one rex server":
 
