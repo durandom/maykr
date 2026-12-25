@@ -231,10 +231,14 @@ fn read(text: &str, apart: bool, inside: usize) -> Script {
 }
 
 /// The commands that a shell runs in a text behind `<<`, where the word that
-/// ends it stands in no quotes. There no quote is one.
+/// ends it stands in no quotes. There no quote is one, but the tool may take
+/// it for one and miss what stands behind it.
 fn read_text(text: &str, inside: usize) -> Script {
     let mut script = read_as(Some(Open::Text), text, true, inside);
     script.commands.retain(|command| command.depth > 0);
+    for command in &mut script.commands {
+        command.hidden = true;
+    }
     script
 }
 
@@ -1141,8 +1145,12 @@ mod tests {
             // stands in a text, and takes some backslashes out.
             ("a <<E\nit's `gfind b` \"\nE", "find b\na <<E\nE"),
             (
+                "a <<E\nit's $(b $'c\\'s'; d `e`)\nE",
+                "b $'cs'\ne\nd `e`\na <<E\nE",
+            ),
+            (
                 "a <<E && b\n(c) $(gfind \"$(d)\")\nE",
-                "find \"$(d)\"\na <<E && b\nfind \"$(d)\"\n(c) $(gfind \"$(d)\")\nE",
+                "d\nfind \"$(d)\"\na <<E && b\nfind \"$(d)\"\n(c) $(gfind \"$(d)\")\nE",
             ),
             (
                 "x=\"$(a <<E\n`gfind b`\nE\n)\"",
