@@ -1,6 +1,7 @@
 //! `maykrd check` and `maykrd init` over throwaway homes: what is missing or
 //! wrong is said, nothing is written, no secret is shown, and nothing is
-//! run but git and the harness, to say their versions.
+//! run but git and the harness, to say their versions, and the mux's tool,
+//! which is a stand-in here: no server is asked.
 
 use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
@@ -55,11 +56,13 @@ impl Scratch {
 
     /// A file that is a program to whoever only looks at it. Nothing in
     /// these tests runs it: it would fail. git and the harness are asked
-    /// for their version, and for nothing else.
+    /// for their version, and for nothing else; the mux's tool for the
+    /// sessions of its server and for the apps that are connected.
     fn program(&self, name: &str) -> PathBuf {
         let text = match name {
             "git" => says("version", "git version 2.38.0"),
             "harness" => says("--version", "2.1.295 (Claude Code)"),
+            "mux" => answers(&connected(&["laptop"])),
             _ => "#!/bin/false\n".to_owned(),
         };
         let path = self.write(&format!("bin/{name}"), &text);
@@ -77,6 +80,22 @@ impl Drop for Scratch {
 /// A program that answers one question and fails at every other.
 fn says(asked: &str, answer: &str) -> String {
     format!("#!/bin/sh\n[ \"$*\" = {asked} ] || exit 1\necho '{answer}'\n")
+}
+
+/// What stands for the mux's tool: it gives this answer whatever it is
+/// asked, as the script of the adapter would give it.
+fn answers(answer: &str) -> String {
+    format!("#!/bin/sh\ncat >/dev/null\necho '{answer}'\n")
+}
+
+/// The answer of a server with no session and with these apps, by their
+/// labels.
+fn connected(apps: &[&str]) -> String {
+    let app = |label: &&str| {
+        format!("{{\"id\":\"client:{label}\",\"kind\":\"app\",\"label\":\"{label}\"}}")
+    };
+    let apps: Vec<String> = apps.iter().map(app).collect();
+    format!("{{\"sessions\":{{}},\"clients\":[{}]}}", apps.join(","))
 }
 
 const MARK: &str = "THIS-IS-THE-PRIVATE-KEY-OF-THE-TEST";
@@ -647,6 +666,116 @@ fn a_program_below_the_oldest_version_that_works_is_said_with_what_to_do() {
         });
         one(&found, "arena ganymede", expected);
         assert!(found[0].contains("install a newer"), "{found:?}");
+    }
+}
+
+/// Which app goes to a session the Slayer opens is a setting, and an app
+/// that is not connected goes nowhere: both can be seen before he waits for
+/// it to jump.
+#[test]
+fn the_check_says_which_apps_are_asked_to_show_a_session() {
+    let every = "to show a session, every connected app is asked: ";
+    let named = "to show a session, the apps named are asked: ";
+    let both = &["laptop", "desk"][..];
+    for (setting, there, status, says) in [
+        ("", both, Status::Ok, format!("{every}laptop, desk")),
+        ("", &[], Status::Note, format!("{every}none is connected")),
+        (
+            "apps = [\"laptop\"]\n",
+            both,
+            Status::Ok,
+            format!("{named}laptop (connected); connected and not asked: desk"),
+        ),
+        (
+            "apps = [\"laptop\", \"tablet\"]\n",
+            &["laptop"],
+            Status::Note,
+            format!("{named}laptop (connected), tablet (not connected)"),
+        ),
+        (
+            "apps = []\n",
+            &["laptop"],
+            Status::Ok,
+            "to show a session, no app is asked: the setting names none; connected and not \
+             asked: laptop"
+                .to_owned(),
+        ),
+    ] {
+        let scratch = complete();
+        scratch.write("config/daemon.toml", setting);
+        scratch.write("bin/mux", &answers(&connected(there)));
+
+        let report = check(&scratch.home());
+
+        let lines = report.about("arena ganymede");
+        let about = |line: &&&Finding| line.message.starts_with("to show a session");
+        let found: Vec<_> = lines.iter().filter(about).collect();
+        assert_eq!(found.len(), 1, "{setting}: {report}");
+        assert_eq!(found[0].message, says);
+        assert_eq!(found[0].status, status, "{setting}: {report}");
+        // Whoever reads that nothing would be shown reads what to do.
+        assert_eq!(found[0].fix.is_empty(), status == Status::Ok, "{report}");
+        assert_eq!(problems(&report), [""; 0], "{setting}");
+    }
+}
+
+/// The daemon does not start with it, so it is said of its file, once and
+/// before it is started.
+#[test]
+fn a_name_the_mux_does_not_take_is_a_fault_of_the_daemons_own_file() {
+    for (text, says) in [
+        (
+            "apps = [\"laptop\", \" \"]\n",
+            "the label of an app is empty",
+        ),
+        ("apps = [\"lap\\u0007top\"]\n", "a control character"),
+        ("namespace = \"Not One\"\n", "the namespace"),
+    ] {
+        let scratch = complete();
+        let found = after(&scratch, |s| {
+            s.write("config/daemon.toml", text);
+        });
+        one(&found, "daemon.toml", says);
+
+        let refused = maykrd::compose::compose(&scratch.home());
+        let refused = refused.err().expect("a daemon with such a name");
+        assert!(refused.contains(says), "{text}: {refused}");
+    }
+}
+
+/// As on another host: the daemon starts no server of a mux, and only its
+/// log would tell why no session starts. A server that answers and will not
+/// list what it has stops them as well, for another reason.
+#[test]
+fn the_check_says_when_the_mux_of_this_host_does_not_answer_or_does_not_list() {
+    let stray =
+        "{\"sessions\":{},\"strays\":[{\"label\":\"maykr@notes\",\"block_id\":\"block:7\"}]}";
+    for (tool, says) in [
+        (
+            "#!/bin/sh\necho 'no server is running' >&2\nexit 4\n".to_owned(),
+            [
+                "its mux does not answer",
+                "no server is running",
+                "the daemon starts none",
+            ],
+        ),
+        (
+            answers(stray),
+            [
+                "its mux does not list its sessions",
+                "maykr@notes",
+                "block:7",
+            ],
+        ),
+    ] {
+        let scratch = complete();
+        let found = after(&scratch, |s| {
+            s.write("bin/mux", &tool);
+        });
+        one(&found, "arena ganymede", says[0]);
+        for part in says {
+            assert!(found[0].contains(part), "{found:#?}");
+        }
     }
 }
 

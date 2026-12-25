@@ -72,6 +72,30 @@ pub fn server(place: &MuxServer) -> Result<Server, String> {
     }
 }
 
+/// The mux, told what the daemon's own file says for it: the first part of
+/// the names it gives, and which apps are asked to show a session. It takes
+/// no name that is none.
+fn settled(mut mux: RexMux, config: &DaemonConfig) -> Result<RexMux, String> {
+    if let Some(namespace) = &config.namespace {
+        mux = mux.with_namespace(namespace).map_err(|error| {
+            format!("the namespace in {DAEMON_FILE} is no name for the mux: {error}")
+        })?;
+    }
+    if let Some(apps) = &config.apps {
+        mux = mux
+            .with_apps(apps)
+            .map_err(|error| format!("apps in {DAEMON_FILE} names one that cannot be: {error}"))?;
+    }
+    Ok(mux)
+}
+
+/// Whether the mux takes what the daemon's own file says for it, for
+/// whoever checks that file. No server is asked.
+pub fn fits_the_mux(config: &DaemonConfig) -> Result<(), String> {
+    let mux = RexMux::new(&[maykr_mux_rex::TOOL_NAME]).map_err(|error| error.to_string())?;
+    settled(mux, config).map(drop)
+}
+
 /// The mux over every declared Arena that names its server. That of
 /// another host is asked over there, by the way every command goes and
 /// with the tool there. One whose tool nobody named cannot be reached, and
@@ -85,14 +109,8 @@ pub fn mux(
     // What a session would run that was given no program. The launcher
     // gives every session one, so this is never run.
     let never = [programs.maykr.display().to_string(), "--version".to_owned()];
-    let mut mux = RexMux::new(&never)
-        .map_err(|error| error.to_string())?
-        .with_program(&programs.mux);
-    if let Some(namespace) = &config.namespace {
-        mux = mux
-            .with_namespace(namespace)
-            .map_err(|error| format!("the namespace is no name for the mux: {error}"))?;
-    }
+    let mux = RexMux::new(&never).map_err(|error| error.to_string())?;
+    let mut mux = settled(mux, config)?.with_program(&programs.mux);
     for arena in arenas.list() {
         if let Some(place) = &arena.mux {
             let server =

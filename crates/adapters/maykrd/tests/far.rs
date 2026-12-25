@@ -89,7 +89,9 @@ impl Site {
             program(&far.join("bin").join(name), text);
             program(&lab.dir("daemon/bin").join(name), text);
         }
+        // The server of neither host is asked: this answers in its place.
         program(&far.join("bin/mux"), MUX_THERE);
+        program(&lab.dir("daemon/bin/mux"), MUX_THERE);
         std::os::unix::fs::symlink(lab.program(), far.join("bin/git")).unwrap();
         write(&far.join("home/agent/.claude.json"), "{}");
         write(&lab.dir("daemon/arena/home/.claude.json"), "{}");
@@ -106,7 +108,8 @@ impl Site {
         write(&config.join("daemon.toml"), "listen = \"127.0.0.1:7411\"\n");
         // Without the stand-in, a call of ssh could only fail.
         let own = format!(
-            "store = \"/bin/ls\"\nmux = \"/bin/ls\"\ngit = \"{}\"\nmaykr = \"{}\"\nshim = \"{}\"\nproof = \"/bin/ls\"\npath = [\"/usr/bin\", \"/bin\"]\nssh = \"{}\"\n\n[harness]\nclaude = \"{}\"\n\n",
+            "store = \"/bin/ls\"\nmux = \"{}\"\ngit = \"{}\"\nmaykr = \"{}\"\nshim = \"{}\"\nproof = \"/bin/ls\"\npath = [\"/usr/bin\", \"/bin\"]\nssh = \"{}\"\n\n[harness]\nclaude = \"{}\"\n\n",
+            dir("daemon/bin/mux"),
             lab.program().display(),
             dir("daemon/bin/maykr"),
             dir("daemon/bin/maykr-shim"),
@@ -1069,29 +1072,36 @@ fn the_check_says_when_no_mux_server_answers_there() {
 
 /// Every question is one login there. And what the check says of the mux
 /// stands on the one answer about its tool: no second question, which the
-/// way there might not carry, stands between that answer and the mux.
+/// way there might not carry, stands between that answer and the mux. It is
+/// asked for its sessions, and then for the apps that are connected to it.
 #[test]
 fn the_tool_of_the_mux_says_its_version_once_and_then_the_mux_is_asked() {
     let site = checked();
-    let far = site.lab.dir("far");
-    let (versions, sessions) = (far.join("versions"), far.join("sessions"));
-    let noting = |file: &Path| format!("echo asked >>'{}'", file.display());
+    let asked = site.lab.dir("far").join("asked");
+    let noted = asked.display();
     let tool = MUX_THERE
         .replace(
             "echo 'rex 1.0.1'",
-            &format!("{}; echo 'rex 1.0.1'", noting(&versions)),
+            &format!("echo version >>'{noted}'; echo 'rex 1.0.1'"),
         )
         .replace(
             "cat >/dev/null\n",
-            &format!("cat >/dev/null\n{}\n", noting(&sessions)),
+            &format!("cat >>'{noted}'; echo >>'{noted}'\n"),
         );
-    program(&far.join("bin/mux"), &tool);
+    program(&site.lab.dir("far").join("bin/mux"), &tool);
 
     let report = check(&site.home);
 
     assert_eq!(report.problems(), 0, "{report}");
-    let asked = |file: &Path| fs::read_to_string(file).unwrap_or_default().lines().count();
-    assert_eq!((asked(&versions), asked(&sessions)), (1, 1), "{report}");
+    let asked = fs::read_to_string(asked).unwrap();
+    let asked: Vec<&str> = asked.lines().collect();
+    assert_eq!(asked.len(), 3, "{asked:?}");
+    for (question, about) in asked.iter().zip(["version", "\"survey\"", "\"apps\""]) {
+        assert!(question.contains(about), "{asked:?}");
+    }
+    let lines = report.about("arena triton");
+    let apps = "to show a session, every connected app is asked: none is connected";
+    assert!(lines.iter().any(|line| line.message == apps), "{report}");
 }
 
 /// A question nobody answered is no word that the tool is not there, which

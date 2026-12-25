@@ -4,16 +4,17 @@
 //! the directories, the programs and the logins a session needs are there,
 //! and whether the forge can be read from there. Three programs are run
 //! there, git, the harness and the mux's tool, to say their version. The
-//! mux is asked for its sessions, and while a daemon runs here, maykr there
-//! asks whether it answers. Nothing is written there and nothing is left
-//! running. A state file or a credential is asked whether it is there and
-//! what it is called, and nothing of it is shown.
+//! mux is asked for its sessions and for the apps that are connected, and
+//! while a daemon runs here, maykr there asks whether it answers. Nothing is
+//! written there and nothing is left running. A state file or a credential
+//! is asked whether it is there and what it is called, and nothing of it is
+//! shown.
 
 use std::path::Path;
 use std::rc::Rc;
 
 use maykr_core::harness_config::Host;
-use maykr_core::{ArenaExec, Call, Mux, ProjectKey};
+use maykr_core::{ArenaExec, Call, Mux, MuxError, ProjectKey};
 use maykr_daemon::arenas::{ARENAS, Arena, Arenas};
 use maykr_daemon::programs::{ArenaPrograms, MANAGED, PROGRAMS, is_managed};
 use maykr_daemon::tools::{Recipe, new_enough};
@@ -24,10 +25,10 @@ use maykr_forge_git::Git;
 use maykr_forge_git::provision::GitRelease;
 use maykr_harness_claude::NAME as HARNESS;
 use maykr_harness_claude::provision::ClaudeRelease;
-use maykr_mux_rex::{RexRelease, TOOL_NAME as MUX};
+use maykr_mux_rex::{Apps, RexMux, RexRelease, TOOL_NAME as MUX};
 
 use crate::arena_tools::{MAYKR, programs_on};
-use crate::check::{Report, Status, daemon_runs};
+use crate::check::{Finding, Report, Status, daemon_runs};
 use crate::compose;
 use crate::rest::{FAR_GIT_SSH, known, place};
 use crate::ways::{Ways, is_here, way};
@@ -59,8 +60,15 @@ for dir in "$@"; do
     if [ ! -d "$dir" ]; then echo "path $at"; fi
 done"#;
 
-/// Looks at every declared Arena that is another host.
-pub fn check(home: &Home, arenas: &Arenas, programs: &Programs, report: &mut Report) {
+/// Looks at every declared Arena that is another host. `config` is what the
+/// daemon's own file says.
+pub fn check(
+    home: &Home,
+    config: &DaemonConfig,
+    arenas: &Arenas,
+    programs: &Programs,
+    report: &mut Report,
+) {
     for name in programs.arenas.keys() {
         if arenas.get(name).is_none() {
             report.fix(
@@ -74,13 +82,14 @@ pub fn check(home: &Home, arenas: &Arenas, programs: &Programs, report: &mut Rep
     for arena in arenas.list() {
         // An Arena with no mux and no reach is named already.
         if !is_here(arena) && arena.reached().is_some() {
-            check_one(home, arenas, arena, programs, report);
+            check_one(home, config, arenas, arena, programs, report);
         }
     }
 }
 
 fn check_one(
     home: &Home,
+    config: &DaemonConfig,
     arenas: &Arenas,
     arena: &Arena,
     programs: &Programs,
@@ -143,13 +152,16 @@ fn check_one(
     let path = there.as_ref().map_or(&[][..], |there| &there.path);
     look(arena, &files, path, &name, report);
     let runs = daemon_runs(home);
+    let mut apps = None;
     if let Some(there) = &there {
         let own = programs.on(&arena.name, false);
         let lacking = check_programs(arena, &files, there, own.as_ref(), &name, report);
         let good = check_versions(arena, &*exec, there, &name, report);
         // A tool of the mux that is none, or too old, is named already.
         if good.contains(&MUX) {
-            check_mux(home, arenas, arena, programs, &exec, &name, report);
+            let ways = Ways::default().with(arena.name.clone(), Rc::clone(&exec));
+            let mux = compose::mux(config, arenas, programs, &ways);
+            apps = check_mux(arena, mux, report);
         }
         check_git(home, arena, &exec, there, &name, report);
         // A maykr that is no program there is named already.
@@ -188,6 +200,7 @@ fn check_one(
             listed(&checked)
         ),
     );
+    report.0.extend(apps);
 }
 
 fn listed(names: &[&str]) -> String {
@@ -274,33 +287,82 @@ pub fn check_versions(
     good
 }
 
-/// Whether the mux of the Arena answers, asked as the daemon asks it. Its
-/// tool has said a version that will do.
-fn check_mux(
-    home: &Home,
-    arenas: &Arenas,
+/// Whether the mux of an Arena answers and lists its sessions, asked as the
+/// daemon asks it: `mux` is the daemon's own. Gives the line about the apps
+/// that would show a session, for whoever puts the lines about the Arena in
+/// their order.
+pub(crate) fn check_mux(
     arena: &Arena,
-    programs: &Programs,
-    exec: &Rc<dyn ArenaExec>,
-    name: &str,
+    mux: Result<RexMux, String>,
     report: &mut Report,
-) {
+) -> Option<Finding> {
     // An Arena that names no mux is named already.
-    if arena.mux.is_none() {
-        return;
-    }
-    // A daemon file that cannot be read is a finding of its own.
-    let config = DaemonConfig::read(home).unwrap_or_default();
-    let ways = Ways::default().with(arena.name.clone(), Rc::clone(exec));
-    let asked = compose::mux(&config, arenas, programs, &ways);
-    let asked = asked.and_then(|mux| mux.list(&arena.name).map_err(|error| error.to_string()));
-    if let Err(error) = asked {
+    arena.mux.as_ref()?;
+    let name = format!("arena {}", arena.name);
+    let start = if is_here(arena) {
+        "start the mux's server"
+    } else {
+        "start the mux's server there, as that account and as a service that outlives a logout"
+    };
+    let silent = |report: &mut Report, error: String| {
         report.fix(
             Status::Wrong,
-            name,
+            &name,
             format!("its mux does not answer: {error}"),
-            "start the mux's server there, as that account and as a service that outlives a logout: the daemon starts none. When \"own\" does not find it, name its socket: mux = \"socket:<path>\"",
+            format!("{start}: the daemon starts none. When \"own\" does not find it, name its socket: mux = \"socket:<path>\""),
         );
+        None
+    };
+    let mux = match mux {
+        Ok(mux) => mux,
+        Err(error) => return silent(report, error),
+    };
+    match mux.list(&arena.name) {
+        Ok(_) => {}
+        // It was asked and did not list them: another start of the server
+        // would change nothing.
+        Err(MuxError::Failed { reason, .. }) => {
+            report.fix(
+                Status::Wrong,
+                &name,
+                format!("its mux does not list its sessions: {reason}"),
+                "put right what it names: until it lists them the daemon starts nothing there",
+            );
+            return None;
+        }
+        Err(error) => return silent(report, error.to_string()),
+    }
+    Some(match mux.apps(&arena.name) {
+        Ok(apps) => shown_in(name, &apps),
+        Err(error) => Finding {
+            status: Status::Note,
+            name,
+            message: format!("which apps would show a session cannot be told: {error}"),
+            fix: "run the check again".to_owned(),
+        },
+    })
+}
+
+/// Which apps are asked to show a session of an Arena. That one of them
+/// would not come is good to know: the session runs all the same.
+fn shown_in(name: String, apps: &Apps) -> Finding {
+    let fix = if !apps.missing.is_empty() {
+        format!("connect the app to the mux of that arena, or correct apps in {DAEMON_FILE}")
+    } else if apps.named.is_none() && apps.asked.is_empty() {
+        "connect an app to the mux of that arena: until then nothing shows a session that is opened"
+            .to_owned()
+    } else {
+        String::new()
+    };
+    Finding {
+        status: if fix.is_empty() {
+            Status::Ok
+        } else {
+            Status::Note
+        },
+        name,
+        message: apps.lines().join("; "),
+        fix,
     }
 }
 
