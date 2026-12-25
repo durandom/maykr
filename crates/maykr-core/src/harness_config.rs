@@ -439,6 +439,9 @@ pub enum Trusted {
     New,
     /// It was trusted already. Nothing was written.
     Already,
+    /// The harness asks nobody about a directory, so there is nothing to
+    /// trust. Nothing was written.
+    NotAsked,
 }
 
 /// Why an adapter did not do what it was asked. Nothing was changed.
@@ -476,6 +479,8 @@ pub trait HarnessConfig {
     fn apply(&self, profile: &Profile, host: &Host) -> Result<Applied, ConfigError>;
 
     /// Makes the harness of the host trust `dir`, so that a Session
-    /// started there does not stop at a question. Safe to repeat.
+    /// started there does not stop at a question. Safe to repeat. A
+    /// harness that asks no such question says so each time and leaves
+    /// the host as it is.
     fn trust(&self, host: &Host, dir: &Path) -> Result<Trusted, ConfigError>;
 }
