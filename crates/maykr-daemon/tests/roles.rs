@@ -304,6 +304,13 @@ fn maykr_ships_a_role_file_for_pm_uac_and_sentinel_that_the_daemon_loads() {
 }
 
 #[test]
+fn the_coordinating_role_is_told_where_it_sees_what_stands_still() {
+    let uac = DEFAULT_ROLES.iter().find(|(name, _)| *name == "uac");
+    let (_, uac) = uac.expect("the role file of the coordinating role");
+    assert!(uac.contains("Look at `maykr waits` on every wake"));
+}
+
+#[test]
 fn every_session_is_told_of_hints_on_stderr_and_that_the_chat_is_no_channel() {
     for must in [
         "never through this chat",
