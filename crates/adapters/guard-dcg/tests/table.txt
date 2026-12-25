@@ -206,6 +206,11 @@ core.filesystem:rm-rf-general | echo src | xargs rm -rf
 core.filesystem:rm-rf-root-home | ssh host 'rm -rf /srv/x'
 core.filesystem:rm-glob-home | rm ~/*
 core.filesystem:rm-bare-glob | rm -f *
+core.filesystem:rm-recursive-general | if rm -r src; then ls; fi
+core.filesystem:rm-recursive-general | ls && ! rm -r src
+core.filesystem:rm-bare-glob | if ls && ! sudo rm -f *; then exit 1; fi
+core.filesystem:rm-protected-file | while ! rm ~/.ssh/config; do sleep 1; done
+core.filesystem:rm-recursive-root-home | f() { until rm -r ~/src; do sleep 1; done; }; f
 core.filesystem:rm-bare-glob-root | rm /*
 core.filesystem:rm-recursive-unverified | "$RM" -rf src
 core.filesystem:rm-protected-file | rm ~/.ssh/config
@@ -561,6 +566,10 @@ heredoc.python:shutil_rmtree | python3 -c 'import shutil, tempfile; d = tempfile
 core.filesystem:rm-r-f-separate | ls | xargs rm -f
 core.filesystem:mv-dynamic-path | mv "$A" /tmp/gone
 core.filesystem:rm-rf-general | cat > a.md <<'EOT'\nIt's done\nEOT\n# It's old\nrm -rf target # it's back soon
+core.filesystem:rm-rf-general | cat > a.md <<'A' && cat > b.md <<'B'\n1\nA\nrm -rf src\nB\ngit status\n
+core.filesystem:rm-rf-general | T=$(mktemp -d); if ! rm -rf "$T"; then ls; fi
+core.filesystem:rm-rf-general | T=$(mktemp -d); cleanup() { rm -rf "$T"; }; trap cleanup EXIT
+core.filesystem:rm-rf-general | f() { local t=$(mktemp -d); ls "$t"; rm -rf "$t"; }; f
 
 # What the tool lets go where it stands, and stops by itself.
 core.git:reset-hard | A=$(date) git reset --hard
@@ -634,6 +643,30 @@ core.git:reset-hard | ssh h "tmux send-keys -t x 'git reset --hard' Enter"
 core.git:reset-hard | screen -S x -X stuff $'git reset --hard\\n'
 core.git:checkout-discard | cat > a.md <<EOT\nIt's `git checkout src/a.rs`\nEOT
 core.git:reset-hard | cat > a.md <<EOT\nIt's $(echo $'it\\'s'; git reset --hard)\nEOT
+core.git:reset-hard | time eval 'git reset --hard'
+core.git:reset-hard | time -p eval 'git reset --hard'
+core.git:reset-hard | 2>/dev/null eval 'git reset --hard'
+core.git:reset-hard | case $x in (a) trap 'git reset --hard' EXIT ;; esac
+heredoc.posix:eval-dynamic | case $x in a) (eval "$X") ;; esac
+core.git:reset-hard | cat > x.sh <<'EOT'\n> a.log git reset --hard\nEOT\nchmod +x x.sh && ./x.sh
+core.git:branch-force-delete | (cd src && git branch topic -D)
+system.processes:pkill | a=("it's done" b); pkill node
+system.processes:tmux-kill-server | a+=(\n  'say "it"'\n  "it's"\n)\nls\ntmux kill-server
+system.disk:mkfs | declare -A a=([b]="it's"); sudo /sbin/mkfs.ext4 /dev/sda1
+core.filesystem:rimraf-general | [ "$a" \\< "$b" ]; npx rimraf src
+core.filesystem:rm-rf-general | cat > a.md <<'A' && cat > b.md <<'B'\n1\nA\n2\nB\nrm -rf src\n
+core.git:reset-hard | cat > a.md <<'A' && cat > b.md <<'B'\n1\nA\n2\nB\ngit reset --hard\ncat > c.md <<'A'\n3\nA
+core.git:reset-hard | cat > a.md <<'EOT' || {\n1\nEOT\n  exit 1\n}\ngit reset --hard\ncat > b.md <<'EOT'\n2\nEOT
+core.git:clean-force | cat <<'EOT' | (\n1\nEOT\n  sort\n)\ngit clean -fd\n
+core.git:checkout-discard | cat > x.sh <<'A' && cat > b.md <<'B'\ngit checkout src/a.rs\nA\n2\nB\nbash x.sh\n
+core.git:reset-hard | cat <<'EOT' | (cd src && bash)\ngit reset --hard\nEOT
+core.git:reset-hard | cat <<'EOT' | {\ngit reset --hard\nEOT\n  cd src\n  bash\n}
+core.git:checkout-discard | cat <<'EOT' | (\ngit checkout src/a.rs\nEOT\n  sh\n)
+core.git:reset-hard | echo 'git reset --hard' | (cd src && bash)
+core.git:checkout-discard | echo "git checkout src/a.rs" | { sh; }
+core.filesystem:rm-rf-general | f() { ssh h bash; }; echo 'rm -rf src' | f
+core.git:checkout-discard | (cd src; bash) <<< 'git checkout src/a.rs'
+core.git:clean-force | bash < <(echo 'A=$(date) git clean -fd')
 core.git:checkout-discard | git -C "$W" checkout src/a.rs
 core.git:checkout-discard | git -C "$(git rev-parse --show-toplevel)" checkout src/a.rs
 core.git:checkout-discard | git checkout "$PWD/src/a.rs"
@@ -702,6 +735,15 @@ go | cat > a.sh <<'EOT'\nf() { pkill node; }\ngit checkout src/a.rs\nEOT
 go | cat > a.sh <<'EOT'\ngit checkout src/a.rs\nEOT\ngit add a.sh && bash x.sh
 go | ssh h 'cat > a.md <<"EOT"\ngit checkout src/a.rs\nEOT\nls'
 go | cat > a.md <<EOT\nIt's `git status`, not \\`git checkout src/a.rs\\`\nEOT
+go | cat > a.md <<'A' && cat > b.md <<'B'\n1\nA\n2\nB\ngit add a.md b.md\n
+go | cat > a.md <<'EOT' || {\ngit reset --hard\nEOT\n  exit 1\n}\ngit add a.md
+go | echo 'cargo test' | (cd src && bash)
+go | if ! rm src/a.rs; then ls; fi
+go | T=$(mktemp -d); ls || { rm -rf "$T"; exit 1; }
+go | f() { local t; t=$(mktemp -d); ls "$t"; rm -rf "$t"; }; f
+go | a=("it's done"); kill $!; rg pkill src
+go | bash --version && echo "git reset --hard is stopped here"
+go | bash < x.sh && echo "git reset --hard is stopped there"
 go | bash <<EOT\nfor f in \\$(ls); do echo "\\$f"; done\ngit status\nEOT
 go | (cat <<'EOT') && ls\ngit reset --hard\nEOT
 go | cat > a.md <<'Ü'\nIt's done\nÜ\nls

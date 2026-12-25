@@ -2,8 +2,9 @@
 //! words it knows.
 //!
 //! - Some commands (`pkill`, `mkfs`) it knows only at the beginning, and
-//!   does not see one there behind the `{` of a function and behind the `)`
-//!   of a `case`.
+//!   does not see one there behind the `{` of a function, behind the `)` of a
+//!   `case`, and behind an array with an apostrophe in quotes.
+//! - It sees no `rm -r` behind `if` and `!`, and no `eval` behind `time`.
 //! - It sees no command of git behind `A=$(date) `, and none of those above
 //!   behind `A=(b)`.
 //! - Behind a program it does not know it lets everything go that stands
@@ -23,13 +24,23 @@ const MOST_STARTED: usize = 4;
 
 /// What to ask about a command beside the script it stands in: itself, and
 /// the commands it starts, where the tool misreads them. `words` are its words
-/// as they are written, and `hidden` says that it stands where the tool misses
-/// some commands.
-pub(crate) fn by_itself(words: &[&str], hidden: bool, here: &Here<'_>) -> Vec<String> {
+/// as they are written, and `is_alone` says that the tool finds it in no other
+/// way.
+pub(crate) fn by_itself(words: &[&str], is_alone: bool, here: &Here<'_>) -> Vec<String> {
     let started = successors(started(words), |words| started(words)).take(MOST_STARTED);
-    let commands = once((words, hidden)).chain(started.map(|words| (words, true)));
+    let commands = once((words, is_alone)).chain(started.map(|words| (words, true)));
     let known = commands.filter_map(|(words, misread)| in_known_words(words, misread, here));
     known.map(|words| words.join(" ")).collect()
+}
+
+/// Where the program stands in a command, if words of the shell before it hide
+/// it from the tool.
+pub(crate) fn behind_words_of_the_shell(words: &[&str]) -> Option<usize> {
+    let hide = |word: &&str| ["!", "coproc", "elif", "if", "time", "until", "while"].contains(word);
+    let hidden = |word: &&str| ["eval", "rm", "trap"].iter().any(|name| is(word, name));
+    let (before, command) = words.split_at(begin(words));
+    let is_hidden = before.iter().any(hide) && command.iter().any(hidden);
+    is_hidden.then_some(before.len())
 }
 
 /// Where in a command a shell is named, which runs what it is handed.
@@ -41,9 +52,10 @@ pub(crate) fn shell(words: &[&str]) -> Option<usize> {
 /// Whether a shell takes its input for its script: only flags stand behind it,
 /// or the one that says so.
 pub(crate) fn reads_its_input(words: &[&str]) -> bool {
+    let is_flag = |word: &&str| word.starts_with('-') && !["--version", "--help"].contains(word);
     words.iter().rposition(is_shell).is_some_and(|shell| {
         let behind = &words[shell + 1..];
-        behind.contains(&"-s") || behind.iter().all(|word| word.starts_with('-'))
+        behind.contains(&"-s") || behind.iter().all(is_flag)
     })
 }
 
@@ -131,9 +143,16 @@ pub(crate) fn begin(words: &[&str]) -> usize {
     words.iter().position(begins).unwrap_or(words.len())
 }
 
+/// `-p` is a flag of `command` and `time`.
 const BEFORE_A_COMMAND: &[&str] = &[
-    "!", "builtin", "command", "do", "elif", "else", "if", "then", "time", "until", "while",
+    "!", "-p", "builtin", "command", "coproc", "do", "elif", "else", "if", "then", "time", "until",
+    "while",
 ];
+
+/// The programs the tool knows only at the beginning of a command, or in a
+/// script it can read whole.
+const KNOWN_AT_THE_BEGINNING: &[&str] =
+    &["kill", "killall", "mkfs", "pkill", "pwsh", "rimraf", "tmux"];
 
 /// Whether this is a command of git that loses something in one of its forms.
 fn may_lose(words: &[&str]) -> bool {
@@ -148,10 +167,15 @@ fn may_lose(words: &[&str]) -> bool {
 fn in_known_words<'a>(words: &[&'a str], misread: bool, here: &Here<'_>) -> Option<Vec<&'a str>> {
     let assigned = assigned(words);
     let mut misread = misread || assigned > 0;
-    let mut itself = words[assigned..].to_vec();
+    let mut itself = words[assigned.max(begin(words))..].to_vec();
     if itself.is_empty() {
         return None;
     }
+    misread |= itself.iter().any(|word| {
+        // As in `mkfs.ext4`.
+        let name = word.split_once('.').map_or(*word, |(name, _)| name);
+        KNOWN_AT_THE_BEGINNING.iter().any(|known| is(name, known))
+    });
     for word in &mut itself {
         if let Some(name) = GNU.iter().find(|name| is(word, name)) {
             *word = &name[1..];
@@ -250,10 +274,35 @@ mod tests {
     }
 
     #[test]
-    fn a_hidden_command_is_asked_about_as_it_is() {
-        let asked = |hidden| by_itself(&["a", "b"], hidden, &nowhere());
+    fn a_command_that_must_stand_alone_is_asked_about_as_it_is() {
+        let asked = |is_alone| by_itself(&["a", "b"], is_alone, &nowhere());
         assert_eq!(asked(true), ["a b"]);
         assert_eq!(asked(false), [""; 0]);
+        // Words of the shell before it are none of it.
+        let asked = |words: &[&str]| by_itself(words, true, &nowhere());
+        assert_eq!(asked(&["if", "!", "A=1", "b", "c"]), ["b c"]);
+        assert_eq!(asked(&["then", "!"]), [""; 0]);
+    }
+
+    #[test]
+    fn a_program_behind_words_of_the_shell_is_found() {
+        for (command, at) in [
+            ("if rm -r a", Some(1)),
+            ("then ! A=1 sudo rm a", Some(3)),
+            ("while time -p eval a", Some(3)),
+            ("coproc /bin/rm a", Some(1)),
+            ("until trap a", Some(1)),
+            ("elif rm a", Some(1)),
+            // Nothing hides it, or the tool finds it all the same.
+            ("rm a", None),
+            ("then rm a", None),
+            ("A=1 command rm a", None),
+            ("if a", None),
+            ("if", None),
+        ] {
+            let words: Vec<&str> = command.split(' ').collect();
+            assert_eq!(behind_words_of_the_shell(&words), at, "{command}");
+        }
     }
 
     #[test]
@@ -281,6 +330,8 @@ mod tests {
             // No other program starts it, or nothing is lost.
             "A=1 git reset a",
             "do git reset a",
+            "if rm a",
+            "a skills/b",
             "git a git reset b",
             "a git log reset",
             "a git -C reset",
@@ -330,6 +381,10 @@ mod tests {
             ("gtimeout 5 a", "timeout 5 a"),
             ("gtime -v a", "time -v a"),
             ("sudo grm -rf a", "sudo rm -rf a"),
+            // Known at the beginning alone.
+            ("a pkill b", "a pkill b"),
+            ("if tmux a", "tmux a"),
+            ("sudo /sbin/mkfs.a b", "sudo /sbin/mkfs.a b"),
             // With words of `xargs`.
             ("xargs git restore", "xargs git restore x\ngit restore"),
             ("/a/xargs b", "/a/xargs b x"),
