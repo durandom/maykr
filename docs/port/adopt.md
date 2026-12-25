@@ -151,6 +151,9 @@ All with version 1.4.2, in throwaway directories, with made-up beads.
 - `external_ref` is a key of the export.
 - An import that was cut after the first of three pieces left 250 beads, none of them without a
   link or a comment. The next adoption brings the rest: a test with a stand-in says so.
+- The same holds when a bead waits for one that stands later in the file, or lies below one. Of
+  900 such beads an import was killed after one piece and after two. Every bead that was there had
+  all its links, and after the next adoption nothing was missing.
 - A child of an adopted bead needs `--force` when it is made, for its id has another prefix than
   the store. The adapter gives it for every bead with a parent.
 - An import says on one stream how far it is and on the other why it failed. The adapter took the
@@ -188,8 +191,9 @@ to do. Its request of 3.6 MiB got over the socket whole. Nothing of the copy sta
 
 ## Not checked
 
-- An export by 1.3.4. No real one was opened for this, by a test or by hand. The design names its
-  keys, and the reader knows them.
+- An export by 1.3.4 in a test. The design names its keys, and the reader knows them. By hand,
+  the one real export the design had was read and adopted into a throwaway store: all of its
+  beads came, with their comments and without an owner. The design says that 1.3.4 wrote it.
 - A Project with rules of its own that ask for no go. The adoption records that beads became
   ready, and such a rule may react to it. The shipped rules do not: a test of the engine says so.
 - The dress rehearsal. It adds its Project without old beads and was not run on this branch.
