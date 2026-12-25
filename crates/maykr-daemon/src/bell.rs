@@ -304,7 +304,11 @@ pub struct Ringing {
     looked: Option<Timestamp>,
     /// The Projects this look still has to read, the one in hand first.
     left: VecDeque<ProjectKey>,
-    /// The decisions of that one whose ring did not arrive in this look.
+    /// The Projects whose Inbox could not be read the last time: the log
+    /// says so once.
+    unread: BTreeSet<ProjectKey>,
+    /// The decisions of the one in hand whose ring did not arrive in this
+    /// look.
     missed: BTreeSet<BeadId>,
     /// The decision a ring is out for.
     out: Option<(ProjectKey, BeadId)>,
@@ -354,6 +358,7 @@ impl Ringing {
             record: record.unwrap_or_default(),
             looked: None,
             left: VecDeque::new(),
+            unread: BTreeSet::new(),
             missed: BTreeSet::new(),
             out: None,
             step: Rc::new(|| {}),
@@ -417,13 +422,14 @@ impl Ringing {
             return Rung::Nothing;
         };
         let line = match read(&project) {
-            Ok(items) => self.take_in(&project, &items, now),
-            Err(error) => {
-                let why = error.message;
-                Some(format!(
-                    "the inbox of project {project} cannot be read: {why}"
-                ))
+            Ok(items) => {
+                self.unread.remove(&project);
+                self.take_in(&project, &items, now)
             }
+            Err(error) => self.unread.insert(project.clone()).then(|| {
+                let why = error.message;
+                format!("the inbox of project {project} cannot be read: {why}")
+            }),
         };
         // While a ring is out the Project stays in hand: its Inbox is read
         // again before the next one.

@@ -407,6 +407,8 @@ fn an_inbox_that_cannot_be_read_answers_no_decision() {
     let lines = b.settle(MINUTE);
     assert_eq!(lines.len(), 1, "{lines:?}");
     assert!(lines[0].contains("gadget"), "{lines:?}");
+    // The log says so once, and not with every look.
+    assert_eq!(b.settle(2 * MINUTE), Vec::<String>::new());
     b.settle(MINUTE + AFTER);
     // It holds up no other Project, and rings for nothing it cannot see.
     assert_eq!(b.questions(), ["Red or green?"]);
@@ -416,6 +418,10 @@ fn an_inbox_that_cannot_be_read_answers_no_decision() {
 
     // Its time went on.
     assert_eq!(b.questions(), ["Red or green?", "Left or right?"]);
+
+    b.projects.make_unavailable(&gadget);
+    let lines = b.settle(3 * MINUTE + AFTER);
+    assert_eq!(lines.len(), 1, "gone once more is news: {lines:?}");
 }
 
 #[test]
@@ -853,6 +859,7 @@ fn play(b: &mut Bench, hand: &Hand, seconds: u64) {
     let now = b.at(seconds);
     let mut out = false;
     loop {
+        assert!(b.bell.tried() < 20, "it rings on and on");
         match b.daemon.ring(now) {
             Rung::Nothing => return,
             Rung::Did(_) => out = false,
