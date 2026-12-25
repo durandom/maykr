@@ -7,15 +7,19 @@ set -eu
 
 here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 tmp=$(CDPATH='' cd -- "$(mktemp -d)" && pwd -P)
-# What a gate that fails its test leaves running.
+# What runs of the last gate, and what one that fails its test left running.
 end_all() {
+    [ -z "$gate" ] || kill -KILL "-$gate" 2>/dev/null || :
     while read -r pid; do kill -KILL "$pid" 2>/dev/null || :; done <"$tmp/pids"
     rm -rf "$tmp"
     [ -n "$ended" ] || exit 1
 }
 : >"$tmp/pids"
 ended=
+gate=
 trap end_all EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM HUP
 failed=0
 
 # holds <label> <command>: the command succeeds. Else what the gate and its
@@ -114,15 +118,15 @@ start() {
     echo "a line" | env PATH="$tmp/bin:$PATH" said="$tmp/said" pids="$tmp/pids" red="$red" slow="$slow" \
         seconds="$seconds" stays="$stays" breaks="$breaks" ends_gate="$ends_gate" \
         MAYKR_TEST_BD="$store" MAYKR_TEST_WT="$worktree" MAYKR_TEST_REX="$rex" \
-        perl -e 'open my $me, ">", shift; print $me $$; close $me;
-            setpgrp(0, 0); $SIG{INT} = "DEFAULT"; exec @ARGV or die' \
-        "$tmp/gate" sh "$root/scripts/$script" >"$tmp/out" 2>&1 &
-    started=$!
+        perl -e 'setpgrp(0, 0); $SIG{INT} = "DEFAULT"; exec @ARGV or die' \
+        sh "$root/scripts/$script" >"$tmp/out" 2>&1 &
+    gate=$!
 }
 # Waits for its end. Sets $code.
 finish() {
     code=0
-    wait "$started" || code=$?
+    wait "$gate" || code=$?
+    gate=
 }
 run() { start; finish; }
 
@@ -196,8 +200,8 @@ for how in "INT, as Ctrl-C does, to the whole group" "TERM to the gate alone"; d
     calm && seconds=20 && start
     until_all_run
     case $how in
-    INT*) kill -INT "-$(cat "$tmp/gate")" && wanted=130 ;;
-    TERM*) kill -TERM "$(cat "$tmp/gate")" && wanted=143 ;;
+    INT*) kill -INT "-$gate" && wanted=130 ;;
+    TERM*) kill -TERM "$gate" && wanted=143 ;;
     esac
     finish
     holds "it ends with $wanted after a $how" test "$code" -eq "$wanted"
@@ -214,7 +218,7 @@ holds "and what was started by then" all_gone
 : >"$tmp/pids"
 calm && breaks=slowly && start
 until [ -s "$tmp/pids" ]; do sleep 0.1; done
-kill -TERM "$(cat "$tmp/gate")"
+kill -TERM "$gate"
 finish
 holds "a TERM to the gate alone while it builds ends it" test "$code" -eq 143
 holds "after the build, so that cargo does not go on alone" all_gone

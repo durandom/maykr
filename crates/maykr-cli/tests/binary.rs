@@ -506,7 +506,8 @@ mod forge_token {
         let own = fill(&scratch, &socket, &session, "slayer/maykr.git");
         let other = fill(&scratch, &socket, &session, "slayer/other.git");
 
-        let minted = minted.recv().unwrap();
+        // A git that fails asks nobody, and the daemon goes on waiting.
+        let minted = minted.recv_timeout(Duration::from_secs(30)).unwrap();
         // One token was minted, for the repository of the Project, and git
         // has it as the password of an https remote.
         let [(secret, repository)] = &minted[..] else {

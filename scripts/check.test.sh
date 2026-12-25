@@ -6,8 +6,17 @@ set -eu
 
 here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 tmp=$(CDPATH='' cd -- "$(mktemp -d)" && pwd -P)
+# What still runs of the last check goes too.
+end_all() {
+    [ -z "$group" ] || kill -KILL "-$group" 2>/dev/null || :
+    rm -rf "$tmp"
+    [ -n "$ended" ] || exit 1
+}
 ended=
-trap 'rm -rf "$tmp"; [ -n "$ended" ] || exit 1' EXIT
+group=
+trap end_all EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM HUP
 failed=0
 
 # holds <label> <command>: the command succeeds. Else what the check printed
@@ -69,6 +78,7 @@ start() {
 finish() {
     code=0
     wait "$group" || code=$?
+    group=
 }
 run() { start "$@"; finish; }
 tests() { grep '^test ' "$tmp/asked"; }
