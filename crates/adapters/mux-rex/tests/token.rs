@@ -92,9 +92,10 @@ fn holding(dir: &Path, text: &str) -> Vec<PathBuf> {
 }
 
 #[test]
+#[ignore = "full check: needs the real rex"]
 fn the_server_keeps_the_environment_of_a_session_for_good_and_never_its_token() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     let dir = KeptDir::new("token");
     let sessions = dir.path().join("sessions");

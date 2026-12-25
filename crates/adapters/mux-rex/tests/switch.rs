@@ -137,9 +137,10 @@ fn cut_off(why: &str) -> bool {
 // Through the adapter: nothing shows the session.
 
 #[test]
+#[ignore = "full check: needs the real rex"]
 fn without_an_app_a_switch_says_that_none_is_connected() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     let (mut bench, _, id) = started();
     let ganymede = arena("ganymede");
@@ -160,9 +161,10 @@ fn without_an_app_a_switch_says_that_none_is_connected() {
 }
 
 #[test]
+#[ignore = "full check: needs the real rex"]
 fn a_named_app_that_is_not_connected_is_named_in_the_answer() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     let (project, id) = uac();
     let ganymede = arena("ganymede");
@@ -196,9 +198,10 @@ fn a_named_app_that_is_not_connected_is_named_in_the_answer() {
 }
 
 #[test]
+#[ignore = "full check: needs the real rex"]
 fn a_switch_to_a_session_that_is_not_there_names_it() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     let (mut bench, _, id) = started();
     let ganymede = arena("ganymede");
@@ -221,9 +224,10 @@ fn a_switch_to_a_session_that_is_not_there_names_it() {
 }
 
 #[test]
+#[ignore = "full check: needs the real rex"]
 fn the_apps_of_an_arena_are_told_for_a_check() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     let bench = bench();
     let ganymede = arena("ganymede");
@@ -265,9 +269,10 @@ fn the_apps_of_an_arena_are_told_for_a_check() {
 // The script: where the terminal is, and who is connected.
 
 #[test]
+#[ignore = "full check: needs the real rex"]
 fn the_script_says_where_the_terminal_of_a_session_is_and_who_is_connected() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     let (bench, project, id) = started();
     let script = server().stand_in(Answers::Never);
@@ -311,9 +316,10 @@ fn the_script_says_where_the_terminal_of_a_session_is_and_who_is_connected() {
 }
 
 #[test]
+#[ignore = "full check: needs the real rex"]
 fn the_terminal_to_show_is_the_one_that_runs_else_the_one_that_ended_by_itself() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     let (mut bench, project, id) = started();
     let ganymede = arena("ganymede");
@@ -337,9 +343,10 @@ fn the_terminal_to_show_is_the_one_that_runs_else_the_one_that_ended_by_itself()
 }
 
 #[test]
+#[ignore = "full check: needs the real rex"]
 fn a_client_whose_connection_dropped_is_listed_as_lost() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     let (bench, project, id) = started();
     let home = server().tabs_of(&project).remove(0).session_id;
@@ -386,9 +393,10 @@ end
 "#;
 
 #[test]
+#[ignore = "full check: needs the real rex"]
 fn a_request_the_server_does_not_fail_went_whatever_comes_back_with_it() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     // Written down is when a request fails: its client is not there, cannot
     // be asked, declines, or gives no answer in its time. What comes back
@@ -427,9 +435,10 @@ fn a_request_the_server_does_not_fail_went_whatever_comes_back_with_it() {
 }
 
 #[test]
+#[ignore = "full check: needs the real rex"]
 fn a_client_that_is_asked_is_told_the_window_and_went_when_the_server_says_so() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     let (bench, _, id) = started();
     let app = server().stand_in(Answers::Went);
@@ -448,9 +457,10 @@ fn a_client_that_is_asked_is_told_the_window_and_went_when_the_server_says_so() 
 }
 
 #[test]
+#[ignore = "full check: needs the real rex"]
 fn a_client_that_refuses_did_not_go_and_its_words_come_back() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     let (bench, _, id) = started();
     let app = server().stand_in(Answers::Refuses);
@@ -467,9 +477,10 @@ fn a_client_that_refuses_did_not_go_and_its_words_come_back() {
 }
 
 #[test]
+#[ignore = "full check: needs the real rex"]
 fn a_client_that_does_not_react_is_given_up_after_its_share_of_the_time() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     let (bench, _, id) = started();
     let app = server().stand_in(Answers::Never);
@@ -495,9 +506,10 @@ fn a_client_that_does_not_react_is_given_up_after_its_share_of_the_time() {
 }
 
 #[test]
+#[ignore = "full check: needs the real rex"]
 fn a_client_that_left_did_not_go() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     let (bench, _, id) = started();
     // A name of the form the server gives, which no client of it has: as of
@@ -513,9 +525,10 @@ fn a_client_that_left_did_not_go() {
 }
 
 #[test]
+#[ignore = "full check: needs the real rex"]
 fn every_client_is_asked_in_its_turn_whatever_the_one_before_did() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     let (bench, _, id) = started();
     let silent = server().stand_in(Answers::Never);
@@ -584,9 +597,10 @@ fn heard_only(app: &support::StandIn, wanted: &Value) -> bool {
 }
 
 #[test]
+#[ignore = "full check: needs the real rex"]
 fn an_app_that_is_asked_goes_and_the_switch_names_it() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     let (server, mut bench, id) = with_apps_of_its_own();
     let ganymede = arena("ganymede");
@@ -606,9 +620,10 @@ fn an_app_that_is_asked_goes_and_the_switch_names_it() {
 }
 
 #[test]
+#[ignore = "full check: needs the real rex"]
 fn only_the_apps_the_setting_names_are_asked() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     let (server, mut bench, id) = with_apps_of_its_own();
     let ganymede = arena("ganymede");
@@ -645,9 +660,10 @@ fn only_the_apps_the_setting_names_are_asked() {
 }
 
 #[test]
+#[ignore = "full check: needs the real rex"]
 fn without_a_setting_every_app_goes() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     let (server, mut bench, id) = with_apps_of_its_own();
     let ganymede = arena("ganymede");
@@ -664,9 +680,10 @@ fn without_a_setting_every_app_goes() {
 }
 
 #[test]
+#[ignore = "full check: needs the real rex"]
 fn an_app_that_does_not_react_is_a_no_within_two_seconds_and_no_error() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     let (server, mut bench, id) = with_apps_of_its_own();
     let ganymede = arena("ganymede");
@@ -694,9 +711,10 @@ fn an_app_that_does_not_react_is_a_no_within_two_seconds_and_no_error() {
 }
 
 #[test]
+#[ignore = "full check: needs the real rex"]
 fn an_app_that_declines_is_a_no_that_says_why() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     let (server, mut bench, id) = with_apps_of_its_own();
     let ganymede = arena("ganymede");
@@ -710,9 +728,10 @@ fn an_app_that_declines_is_a_no_that_says_why() {
 }
 
 #[test]
+#[ignore = "full check: needs the real rex"]
 fn an_app_that_does_not_react_keeps_no_other_from_going() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     let (server, mut bench, id) = with_apps_of_its_own();
     let ganymede = arena("ganymede");

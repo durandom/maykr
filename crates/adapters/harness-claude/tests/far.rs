@@ -313,6 +313,7 @@ fn trust_that_the_last_try_brings_is_seen() {
 }
 
 #[test]
+#[ignore = "full check: waits for seconds of real time"]
 fn a_lock_the_program_holds_there_is_not_broken() {
     let stage = Stage::new();
     let dir = stage.dir("work");

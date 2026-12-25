@@ -683,6 +683,7 @@ name = "maykr-browser-ab"
 version = "0.0.0"
 dependencies = [
  "maykr-core",
+ "maykr-testkit",
  "serde_json",
 ]
 

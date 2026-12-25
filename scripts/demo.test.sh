@@ -7,7 +7,8 @@ set -eu
 cd "$(dirname "$0")/.."
 
 tmp=$(CDPATH='' cd -- "$(mktemp -d "${TMPDIR:-/tmp}/vdt.XXXXXX")" && pwd -P)
-trap 'rm -rf "$tmp"' EXIT
+ended=
+trap 'rm -rf "$tmp"; [ -n "$ended" ] || exit 1' EXIT
 mkdir "$tmp/t"
 
 fail() {
@@ -88,4 +89,5 @@ kept=$(sed -n 's/^demo: kept: //p' "$tmp/out")
 rm -rf "$kept"
 nothing_is_left "with --keep"
 
+ended=1
 echo "demo.test: ok"

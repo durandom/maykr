@@ -1306,6 +1306,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "full check: waits for seconds of real time"]
     fn a_switch_that_is_cut_off_is_a_no_and_no_error() {
         let ganymede = arena("ganymede");
         // The tool does not come back: the mux of an Arena that is there
@@ -1355,6 +1356,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "full check: waits for seconds of real time"]
     fn a_switch_whose_tool_is_late_says_no_in_its_time_whichever_run_is_late() {
         let ganymede = arena("ganymede");
         // One try that went as the stand-in means it, with its answer and
@@ -1531,6 +1533,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "full check: waits for seconds of real time"]
     fn a_tool_that_does_not_answer_is_cut_off() {
         let mux = mux_running(stand_in("hangs"));
         let asked = Instant::now();

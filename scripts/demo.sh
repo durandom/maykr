@@ -42,8 +42,12 @@ if ! command -v rex >/dev/null; then
 fi
 [ $# -gt 0 ] || set -- maykr-hud
 
-export CARGO_TARGET_DIR="$PWD/target" CARGO_INCREMENTAL=0
-cargo build --offline --quiet --workspace --bins --examples
+# MAYKR_BUILT names a directory with the programs, built already.
+if [ -z "${MAYKR_BUILT:-}" ]; then
+    export CARGO_TARGET_DIR="$PWD/target" CARGO_INCREMENTAL=0
+    cargo build --offline --quiet --workspace --bins --examples
+    MAYKR_BUILT="$CARGO_TARGET_DIR/debug"
+fi
 
 dir=$(CDPATH='' cd -- "$(mktemp -d "${TMPDIR:-/tmp}/vd.XXXXXX")" && pwd -P)
 stage=
@@ -78,7 +82,7 @@ trap 'exit 129' HUP
 echo "demo: setting up in $dir: about a minute; q leaves the browser"
 echo "demo: once it is up, in another terminal, as the Slayer: $dir/s/as-slayer maykr inbox"
 MAYKR_REHEARSAL_KEEP=1 sh scripts/loopback-only.sh demo \
-    "$CARGO_TARGET_DIR/debug/examples/demo" "$dir/s" >"$dir/log" 2>&1 &
+    "$MAYKR_BUILT/examples/demo" "$dir/s" >"$dir/log" 2>&1 &
 stage=$!
 until [ -e "$dir/s/ready" ]; do
     # A stage that is gone says why in its log, which `leave` shows.

@@ -131,9 +131,13 @@ impl WorktreesBench for FarLab {
     }
 }
 
-maykr_testkit::worktrees_contract!(|| Box::new(FarLab::new()));
+maykr_testkit::worktrees_contract!(
+    #[ignore = "full check: needs the real git"]
+    || Box::new(FarLab::new())
+);
 
 #[test]
+#[ignore = "full check: needs the real git"]
 fn a_directory_in_the_way_there_is_seen_there() {
     let mut lab = FarLab::new();
     let first = seat("sentinel@maykr/maykr-12");
@@ -147,6 +151,7 @@ fn a_directory_in_the_way_there_is_seen_there() {
 }
 
 #[test]
+#[ignore = "full check: needs the real git"]
 fn an_arena_that_is_away_is_unavailable_and_never_a_no() {
     let mut lab = FarLab::new();
     let first = seat("sentinel@maykr/maykr-12");
@@ -202,6 +207,7 @@ impl ArenaExec for Losing {
 }
 
 #[test]
+#[ignore = "full check: needs the real git"]
 fn a_clone_and_a_worktree_that_were_cut_off_at_any_command_are_made_once_it_is_back() {
     let seat = seat("sentinel@maykr/maykr-12");
     for how in [Lost::Before, Lost::After] {

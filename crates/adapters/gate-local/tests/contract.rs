@@ -3,4 +3,7 @@
 
 mod support;
 
-maykr_testkit::gate_contract!(|| Box::new(support::GateLab::new()));
+maykr_testkit::gate_contract!(
+    #[ignore = "full check: needs the real git"]
+    || Box::new(support::GateLab::new())
+);

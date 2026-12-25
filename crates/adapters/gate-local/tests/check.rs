@@ -29,6 +29,7 @@ fn red(status: &GateStatus) -> bool {
 }
 
 #[test]
+#[ignore = "full check: needs the real git"]
 fn the_check_runs_in_a_clean_working_tree_of_the_head_on_no_branch() {
     let lab = Lab::new("tree");
     let base = lab.tip();
@@ -67,6 +68,7 @@ fn the_check_runs_in_a_clean_working_tree_of_the_head_on_no_branch() {
 }
 
 #[test]
+#[ignore = "full check: needs the real git"]
 fn a_head_that_lacks_the_base_is_checked_as_the_merge_that_would_land() {
     let lab = Lab::new("merge");
     let start = lab.tip();
@@ -95,6 +97,7 @@ fn a_head_that_lacks_the_base_is_checked_as_the_merge_that_would_land() {
 }
 
 #[test]
+#[ignore = "full check: needs the real git"]
 fn a_head_that_does_not_go_onto_the_base_is_red_without_a_check() {
     let lab = Lab::new("conflict");
     let start = lab.tip();
@@ -123,6 +126,7 @@ fn a_head_that_does_not_go_onto_the_base_is_red_without_a_check() {
 }
 
 #[test]
+#[ignore = "full check: needs the real git"]
 fn a_head_with_no_history_in_common_with_the_base_is_red_without_a_check() {
     let lab = Lab::new("unrelated");
     let base = lab.tip();
@@ -144,6 +148,7 @@ fn a_head_with_no_history_in_common_with_the_base_is_red_without_a_check() {
 }
 
 #[test]
+#[ignore = "full check: needs the real git"]
 fn a_check_that_takes_too_long_is_stopped_and_the_run_is_red() {
     let lab = Lab::new("slow");
     let base = lab.tip();
@@ -183,6 +188,7 @@ fn a_check_that_takes_too_long_is_stopped_and_the_run_is_red() {
 }
 
 #[test]
+#[ignore = "full check: needs the real git"]
 fn the_evidence_is_what_happened_and_a_bounded_end_of_the_output() {
     let lab = Lab::new("evidence");
     let base = lab.tip();
@@ -220,6 +226,7 @@ exit 7
 }
 
 #[test]
+#[ignore = "full check: needs the real git"]
 fn the_check_sees_only_the_environment_it_is_given() {
     let lab = Lab::new("env");
     let base = lab.tip();
@@ -282,6 +289,7 @@ fn a_daemon_hands_a_check_its_environment_without_what_is_maykrs_or_gits() {
 }
 
 #[test]
+#[ignore = "full check: needs the real git"]
 fn a_verdict_outlives_the_gate_that_gave_it() {
     let mut bench = GateLab::new();
     let (passing, failing) = (bench.passing(), bench.failing());
@@ -305,6 +313,7 @@ fn a_verdict_outlives_the_gate_that_gave_it() {
 }
 
 #[test]
+#[ignore = "full check: needs the real git"]
 fn a_run_goes_on_while_the_gate_that_started_it_is_gone() {
     let mut bench = GateLab::new();
     let passing = bench.passing();
@@ -318,6 +327,7 @@ fn a_run_goes_on_while_the_gate_that_started_it_is_gone() {
 }
 
 #[test]
+#[ignore = "full check: needs the real git"]
 fn a_run_that_was_cut_off_is_unknown_and_starting_it_runs_it_again() {
     let mut bench = GateLab::new();
     let passing = bench.passing();
@@ -357,6 +367,7 @@ fn members(group: &str) -> Vec<String> {
 }
 
 #[test]
+#[ignore = "full check: needs the real git, and starts hundreds of processes"]
 fn a_stopped_run_leaves_no_process_behind_however_many_it_is_starting() {
     // A signal to a group reaches the processes that are in it at that
     // moment. This check starts new ones all the time, so there is always
@@ -400,6 +411,7 @@ wait
 }
 
 #[test]
+#[ignore = "full check: needs the real git"]
 fn a_run_without_a_verdict_long_after_its_time_limit_counts_as_cut_off() {
     let bench = GateLab::new();
     let passing = bench.passing();
@@ -428,6 +440,7 @@ fn a_run_without_a_verdict_long_after_its_time_limit_counts_as_cut_off() {
 }
 
 #[test]
+#[ignore = "full check: needs the real git"]
 fn a_head_that_is_not_published_cannot_be_gated_and_leaves_no_run() {
     let mut bench = GateLab::new();
     let unknown = "1234567890123456789012345678901234567890".parse().unwrap();
@@ -455,6 +468,7 @@ fn a_head_that_is_not_published_cannot_be_gated_and_leaves_no_run() {
 }
 
 #[test]
+#[ignore = "full check: needs the real git"]
 fn the_working_tree_of_a_run_that_is_over_is_cleared_away_and_its_verdict_stays() {
     let mut bench = GateLab::new();
     let (passing, failing) = (bench.passing(), bench.failing());
@@ -475,6 +489,7 @@ fn the_working_tree_of_a_run_that_is_over_is_cleared_away_and_its_verdict_stays(
 }
 
 #[test]
+#[ignore = "full check: needs the real git"]
 fn a_gate_without_a_command_or_without_time_is_not_made() {
     let lab = Lab::new("config");
     let forge = forge(&lab);
@@ -498,6 +513,7 @@ fn a_gate_without_a_command_or_without_time_is_not_made() {
 }
 
 #[test]
+#[ignore = "full check: needs the real git"]
 fn the_command_comes_from_the_daemons_home_and_not_from_the_repository() {
     use maykr_daemon::evidence::{self, GATE};
     use maykr_daemon::{CONFIG_ENV, Home, STATE_ENV};
