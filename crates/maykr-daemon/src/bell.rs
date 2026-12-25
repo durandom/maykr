@@ -29,7 +29,8 @@
 //! - What rings does so on a thread of its own: a channel that hangs costs
 //!   nobody else a moment.
 //! - A ring that did not arrive is no ring. It is tried again with every
-//!   look, and the Slayer is told once for as long as a ring is due.
+//!   look, and the Slayer is told once, until a ring arrives or none is due
+//!   any more.
 //! - An unknown state answers nothing: an Inbox that cannot be read is no
 //!   empty one, and while nobody says what time it is, it is quiet.
 //!

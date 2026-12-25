@@ -87,8 +87,9 @@ answered by mistake.
 5. Quiet hours hold a ring. At their end a decision rings once, however many of its two rings they
    held.
 6. A ring that did not arrive is tried again with every look. The Slayer finds one notice about it
-   in the Inbox, with the program and why it failed. There is no second one while any ring is due.
-   After that, the next decision whose ring fails brings a new one, unless the old one lies there.
+   in the Inbox, with the program and why it failed. There is no second one until a ring arrives or
+   none is due any more. After that, the next ring that fails brings a new one, unless the old one
+   lies there. A reason that changes is a line in the log and no second notice.
 7. A daemon that is killed anywhere on the way costs one more ring at most.
 
 The daemon's log has a line for every ring that arrived, and for one that did not when the reason

@@ -535,6 +535,26 @@ fn a_bell_that_stays_broken_fills_no_inbox() {
 }
 
 #[test]
+fn a_reason_that_changes_is_said_once_in_the_log_and_is_no_second_notice() {
+    let mut b = Bench::new(&["widget"]);
+    let decision = b.ask("widget", "Keep the old API?", &["keep", "break"], None);
+    b.settle(0);
+    let reason = "the test takes none".to_owned();
+    b.bell.fail_with(Some(BellError::Refused { reason }));
+    b.settle(AFTER);
+    assert_eq!(b.told().len(), 1);
+
+    b.bell.fail_with(Some(unreachable()));
+    let lines = b.settle(AFTER + MINUTE);
+
+    let why = unreachable();
+    let news = format!("no ring for {decision} of project widget: memory: {why}");
+    assert_eq!(lines, [news]);
+    assert_eq!(b.settle(AFTER + 2 * MINUTE), [""; 0]);
+    assert_eq!(b.told(), [""; 0]);
+}
+
+#[test]
 fn what_nobody_could_be_told_is_told_later() {
     let mut b = Bench::new(&["widget"]);
     b.ask("widget", "Keep the old API?", &["keep", "break"], None);
@@ -584,6 +604,28 @@ fn a_ring_that_never_arrives_holds_up_none_of_another_decision() {
     b.settle(0);
     b.settle(AFTER);
     assert_eq!(b.questions(), ["Left or right?", "Red or green?"]);
+}
+
+#[test]
+fn a_ring_that_arrives_ends_the_trouble_and_the_next_one_that_does_not_is_news() {
+    let bell = FakeBell::new();
+    let picky = Box::new(Picky(bell.clone()));
+    let mut b = Bench::ringing(picky, bell, Plan::default(), &["widget"]);
+    b.ask("widget", "Is this poison?", &["yes", "no"], None);
+    b.ask("widget", "Left or right?", &["left", "right"], None);
+    b.settle(0);
+    // The first ring does not arrive and the Slayer is told. The second
+    // one does: the bell rings.
+    b.settle(AFTER);
+    assert_eq!(b.questions(), ["Left or right?"]);
+    assert_eq!(b.told().len(), 1);
+
+    b.settle(AFTER + MINUTE);
+
+    assert_eq!(b.told().len(), 1, "it does not ring once more");
+    // And goes on as every trouble does: told once.
+    b.settle(AFTER + 2 * MINUTE);
+    assert_eq!(b.told(), [""; 0]);
 }
 
 /// A bell with a fault in it.
