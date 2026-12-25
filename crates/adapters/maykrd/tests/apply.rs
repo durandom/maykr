@@ -478,6 +478,10 @@ fn a_name_with_characters_nobody_sees_is_written_out() {
 #[test]
 fn a_file_that_is_a_link_is_named_with_where_it_leads_and_what_becomes_of_it() {
     let site = Site::with_texts();
+    // Two keys of the settings differ, and it is still one link.
+    let profile = site.read("config/harness/claude.toml");
+    let profile = profile.replace("\"others\" = [\"hooks\"]\n", "");
+    site.write("config/harness/claude.toml", &profile);
     for (name, own) in [(CLAUDE, "dotfiles/rules.md"), (SETTINGS, "dotfiles/s.json")] {
         site.write(own, &site.read(name));
         fs::remove_file(site.path(name)).unwrap();
@@ -503,6 +507,7 @@ fn a_file_that_is_a_link_is_named_with_where_it_leads_and_what_becomes_of_it() {
     let done = site.apply();
 
     assert!(done.whole(), "{done}");
+    assert_eq!(keys(&done).len(), 2, "{done}");
     for text in [shown, said(&done)] {
         assert!(rows.iter().all(|row| text.contains(row)), "{text}");
     }
@@ -1437,7 +1442,8 @@ fn a_command_as_it_is_printed_makes_one_copy_whatever_the_paths_are_called() {
         "\u{e4}a\u{308}\u{1f600}",
         "a\u{202e}b\u{200b}",
         "\u{1b}[2J\r",
-        "9\"9",
+        // A digit after what is written as digits.
+        "7\"7",
     ] {
         let site = Site::of(user);
         fs::write(site.path(user).join(".claude/CLAUDE.md"), "mine\n").unwrap();
