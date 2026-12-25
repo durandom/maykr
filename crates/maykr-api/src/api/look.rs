@@ -161,8 +161,8 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
             .max_by_key(|session| (session.running, session.id.seq()));
         let Some(session) = found else {
             let message = format!(
-                "the arena {arena} has no session of {which}: none runs, and none that ended is \
-                 kept"
+                "the arena {arena} has no session of {which}: none runs, and none that ended by \
+                 itself is kept"
             );
             return refuse(ErrorCode::NoSuchSession, message);
         };
