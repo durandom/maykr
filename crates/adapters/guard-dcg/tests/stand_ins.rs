@@ -13,6 +13,7 @@ use maykr_core::Guard;
 use maykr_core::guard::{NoAnswer, Question, Verdict};
 use maykr_git_lab::Scratch;
 use maykr_guard_dcg::DcgGuard;
+use serde_json::json;
 use support::stand_in;
 
 /// The answer that lets `git status` go.
@@ -272,4 +273,78 @@ fn the_tool_is_asked_in_its_test_mode_and_in_the_directory_of_the_command() {
     for other in [dir.join("gone").as_path(), Path::new("src")] {
         assert_eq!(asked_in(other), words(Path::new("/")));
     }
+}
+
+#[test]
+fn a_command_with_two_readings_may_run_only_when_both_may() {
+    // In a comment the backslash joins nothing: see `lines.rs`.
+    let command = "git status # look \\\ngit reset --hard";
+    let joined = "git status # look git reset --hard";
+    let ended = "git status # look \ngit reset --hard";
+    let go = |command: &str| {
+        let answer = json!({"schema_version": 1, "command": command, "decision": "allow"});
+        prints(&answer.to_string(), 0)
+    };
+    let no = |command: &str| {
+        let answer = json!({
+            "schema_version": 1, "command": command, "decision": "deny",
+            "rule_id": "core.x:y", "reason": "It is gone.",
+        });
+        prints(&answer.to_string(), 1)
+    };
+    let refused = Verdict::No {
+        rule: "core.x:y".to_owned(),
+        why: "It is gone".to_owned(),
+        instead: Vec::new(),
+    };
+    // What the tool says to the first, what to the second, what the guard
+    // makes of it, and which it was asked about.
+    for (first, second, answer, heard) in [
+        (
+            go(joined),
+            go(ended),
+            Some(&Verdict::Go),
+            &[joined, ended][..],
+        ),
+        (go(joined), no(ended), Some(&refused), &[joined, ended]),
+        (go(joined), "exit 9".to_owned(), None, &[joined, ended]),
+        // One no is enough.
+        (no(joined), go(ended), Some(&refused), &[joined]),
+        ("exit 9".to_owned(), go(ended), None, &[joined]),
+    ] {
+        let scratch = Scratch::new("guard-readings");
+        let dir = scratch.path();
+        let body = format!(
+            "if [ -e \"$0.1\" ]; then cat > \"$0.2\"\n{second}\nelse cat > \"$0.1\"\n{first}\nfi"
+        );
+        let tool = stand_in(dir, &body);
+        let guard = DcgGuard::new(&tool, dir, Some(dir.to_owned()));
+        assert_eq!(guard.ask(&asked(command, dir)).ok().as_ref(), answer);
+        let asked_about: Vec<String> = ["1", "2"]
+            .iter()
+            .filter_map(|at| std::fs::read_to_string(tool.with_extension(at)).ok())
+            .map(|text| text.strip_suffix('\n').expect("a line end").to_owned())
+            .collect();
+        assert_eq!(asked_about, heard);
+    }
+}
+
+#[test]
+fn two_readings_take_no_longer_than_one_may() {
+    let scratch = Scratch::new("guard-both");
+    let dir = scratch.path();
+    // A slow answer to the first, and none to the second.
+    let go = r##"{"schema_version":1,"command":"ls # x","decision":"allow"}"##;
+    let body = format!(
+        "if [ -e \"$0.1\" ]; then sleep 600; fi\n: > \"$0.1\"\nsleep 2\n{}",
+        prints(go, 0)
+    );
+    let tool = stand_in(dir, &body);
+    let guard = DcgGuard::new(&tool, dir, Some(dir.to_owned())).within(Duration::from_secs(3));
+    let begun = Instant::now();
+    let reason = reason(guard.ask(&asked("ls # \\\nx", dir)));
+    let took = begun.elapsed();
+    assert!(tool.with_extension("1").exists());
+    assert!(reason.contains("did not end within 3s"), "{reason}");
+    assert!(took < Duration::from_millis(4500), "{took:?}");
 }

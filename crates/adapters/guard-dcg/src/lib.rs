@@ -25,13 +25,14 @@
 //! anything else gives `NoAnswer`.
 
 mod instead;
+mod lines;
 pub mod provision;
 mod rules;
 mod there;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use maykr_bounded::{Failure, Limit};
 use maykr_core::Guard;
@@ -86,10 +87,6 @@ impl DcgGuard {
 
 impl Guard for DcgGuard {
     fn ask(&self, question: &Question) -> Result<Verdict, NoAnswer> {
-        let rules = self.dir.join(RULES_FILE);
-        if !self.tool.is_absolute() || !rules.is_absolute() {
-            return Err(no_answer("it was called with a path that is not whole"));
-        }
         if question.command.len() > LONGEST {
             return Err(no_answer(format!(
                 "the command is longer than the {LONGEST} bytes it reads"
@@ -102,7 +99,26 @@ impl Guard for DcgGuard {
         } else {
             Path::new("/")
         };
+        let begun = Instant::now();
+        let mut verdict = Verdict::Go;
+        for text in lines::readings(&question.command) {
+            verdict = self.judge(&text, dir, begun)?;
+            if verdict != Verdict::Go {
+                break;
+            }
+        }
+        Ok(verdict)
+    }
+}
 
+impl DcgGuard {
+    /// Asks the tool about one text, in what is left of the time since
+    /// `begun`.
+    fn judge(&self, text: &str, dir: &Path, begun: Instant) -> Result<Verdict, NoAnswer> {
+        let rules = self.dir.join(RULES_FILE);
+        if !self.tool.is_absolute() || !rules.is_absolute() {
+            return Err(no_answer("it was called with a path that is not whole"));
+        }
         let mut command = Command::new(&self.tool);
         command
             .args(["--robot", "test", "--dialect", "posix", "--config"])
@@ -117,16 +133,17 @@ impl Guard for DcgGuard {
             command.env("HOME", home);
         }
         // It takes one line end off what it reads.
-        let input = format!("{}\n", question.command).into_bytes();
-        let ran = maykr_bounded::run(&mut command, Some(input), Limit::Own(self.patience));
+        let input = format!("{text}\n").into_bytes();
+        let left = self.patience.saturating_sub(begun.elapsed());
+        let ran = maykr_bounded::run(&mut command, Some(input), Limit::Own(left));
         let ran = ran.map_err(|failure| {
             no_answer(match failure {
                 Failure::NotRun(error) => format!("its program cannot be started: {error}"),
-                Failure::GaveUp(after) => format!("its program did not end within {after:?}"),
+                Failure::GaveUp(_) => format!("its program did not end within {:?}", self.patience),
                 Failure::Lost(error) => format!("its program could not be waited for: {error}"),
             })
         })?;
-        read(&question.command, &rules, ran.code, &ran.stdout)
+        read(text, &rules, ran.code, &ran.stdout)
     }
 }
 

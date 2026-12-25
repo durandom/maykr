@@ -78,6 +78,48 @@ core.git:reset-hard | cat <<EOT\n$(git reset --hard)\nEOT
 heredoc.python:os_system.git_reset_hard | python3 -c 'import os; os.system("git reset --hard")'
 heredoc.javascript:exec_sink.git_reset_hard | node -e 'require("child_process").execSync("git reset --hard")'
 
+# The same, over several lines, as an agent writes them. The tool alone does not
+# see a git command behind a line that ends in a backslash: see `src/lines.rs`.
+core.git:reset-hard | git fetch origin && \\\n  git reset --hard origin/main
+core.git:reset-hard | cd x && \\\n  git fetch && \\\n  git reset --hard origin/main && \\\n  git status
+core.git:reset-hard | cd x; \\\n  git reset --hard
+core.git:reset-hard | git status || \\\n  /usr/bin/git -C x reset --hard
+core.git:reset-hard | # look \\\ngit reset --hard
+core.git:reset-hard | A=1 \\\n  git reset --hard
+core.git:reset-hard | sudo -u x \\\n  git reset --hard
+core.git:reset-hard | env A=1 \\\n  git reset --hard
+core.git:reset-hard | git \\\n  reset \\\n  --hard
+core.git:reset-hard | git re\\\nset --hard
+core.git:reset-hard | git fetch \\\n  && git reset --hard
+core.git:reset-hard | git fetch origin &&\n  git reset --hard origin/main
+core.git:reset-hard | echo a\\\\\ngit reset --hard
+core.git:reset-hard | git status # and then \\\ngit reset --hard
+core.git:reset-hard | bash -c 'cd x && \\\n  git reset --hard'
+core.git:clean-force | cd x && \\\n  git clean -fd
+core.git:push-force-long | git fetch && \\\n  git push --force
+core.git:checkout-discard | cd x && \\\n  git checkout -- .
+core.git:stash-clear | cd x && \\\n  git stash clear
+core.filesystem:rm-rf-general | cd x && \\\n  rm -rf src
+core.filesystem:rm-rf-general | rm -rf \\\n  target \\\n  src
+core.git:reset-hard | set -euo pipefail\n\n# it's time\ngit reset --hard\ngit status
+core.git:reset-hard | #!/bin/bash\nset -e\ngit reset --hard
+core.git:reset-hard | cd "$(git rev-parse --show-toplevel)" && git reset --hard
+core.git:reset-hard | if [ -d x ]; then\n  ls\nelse\n  git reset --hard\nfi
+core.git:reset-hard | for d in a b; do\n  cd $d\n  git reset --hard\ndone
+core.git:reset-hard | while read -r d; do git -C "$d" reset --hard; done < a
+core.git:reset-hard | case $x in\n  a) ls ;;\n  *)\n    git reset --hard\n    ;;\nesac
+core.git:reset-hard | f() {\n  git reset --hard\n}\nf
+core.git:reset-hard | (\n  cd x\n  git reset --hard\n)
+core.git:reset-hard | { git reset --hard; } 2>&1 | tail -5
+core.git:reset-hard | x=$(\n  git reset --hard 2>&1\n)
+core.git:reset-hard | cat <<'EOT' > a\nit's `one\nEOT\ngit reset --hard
+core.git:reset-hard | cat <<'EOT' && git reset --hard\nb\nEOT
+core.git:reset-hard | python3 - <<'PY'\nprint("it's")\nPY\ngit reset --hard
+core.git:reset-hard | git commit -m "a\n\nit's \\"b\\"" && git reset --hard
+heredoc.shell:incomplete-analysis | ssh host bash <<'EOT'\ncd x\ngit reset --hard\nEOT
+core.git:reset-hard | timeout 30 git reset --hard 2>&1 | tail -5
+core.git:reset-hard | git reset --hard > log 2>&1 || true
+
 # Directories and files.
 core.filesystem:rm-rf-general | rm -rf src
 core.filesystem:rm-recursive-general | rm -r src
@@ -340,6 +382,20 @@ go | cd /home/x/.trees/p1 && export A=$PWD/target; cargo test 2>&1 | grep '^test
 go | curl --fail --remote-name https://example.org/x.tar.gz && tar -xzf x.tar.gz && rm x.tar.gz
 go | gh pr create --title "x" --body "$(cat <<'EOT'\nnever git reset --hard\nEOT\n)"
 
+# Over several lines, and a backslash that ends a line and changes nothing.
+go | cargo build \\\n  --release && \\\n  git status
+go | git fetch origin && \\\n  git rebase origin/main && \\\n  git push --force-with-lease
+go | cd x && \\\n  rm -rf target && \\\n  cargo test
+go | docker run --rm \\\n  -v "$PWD:/x" \\\n  y make
+go | cat > a.sh <<'EOT'\ndocker run \\\n  -v a:b \\\n  y\nEOT
+go | git commit -m 'Never write && \\\n  git reset --hard'
+go | cd x && \\\n  git switch -c y
+go | cd x && \\\n  git -C y log --oneline -5
+go | cd x && \\\n  bash -c 'ls | head'
+go | cd x && \\\n  find . -name '*.rs' -exec grep -n x {} +
+go | cd x && \\\n  git commit -m "$(cat <<'EOT'\nNever git reset --hard (#12)\nEOT\n)"
+go | gh pr create \\\n  --title "Fix #12" \\\n  --body "Never git reset --hard"
+
 # Only named, not run.
 go | git commit -m "Never run rm -rf / here"
 go | git commit -m 'reword: git reset --hard is refused'
@@ -432,6 +488,10 @@ core.filesystem:mv-dynamic-path | mv "$A" /tmp/gone
 # asks a second time about what stands behind `maykr secret run`.
 go | maykr secret run --for x -- git reset --hard
 go | op run -- git reset --hard
+go | A=$(date) git reset --hard
+go | echo $'it\\'s' && git reset --hard
+go | tmux send-keys -t x 'git reset --hard' Enter
+go | f() ( pkill node )
 go | npx foo git reset --hard
 go | wt switch x -x 'git reset --hard'
 go | git worktree remove --force ../x

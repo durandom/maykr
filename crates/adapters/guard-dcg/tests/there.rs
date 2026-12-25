@@ -154,7 +154,8 @@ esac"#,
 fn a_list_nobody_can_read_is_said_and_is_no_empty_list() {
     let scratch = Scratch::new("guard-lists");
     let mut run = on_an_arena(&scratch.path().join("home"));
-    for body in ["echo ok", "echo '{}'", "exit 3"] {
+    let failed = r#"echo '{"packs":[]}'; exit 3"#;
+    for body in ["echo ok", "echo '{}'", "exit 3", failed] {
         let tool = stand_in(scratch.path(), body);
         let error = unknown(&shipped(), text(&tool), &mut run).expect_err(body);
         assert!(error.contains("groups"), "{error}");
