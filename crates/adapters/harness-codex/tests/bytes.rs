@@ -223,6 +223,60 @@ fn a_table_in_one_line_gets_its_key_between_its_braces() {
     }
 }
 
+/// Shapes that no random text comes upon: what looks like a header, a key or
+/// a brace inside a text or a comment, one table in several places, and a
+/// table in braces over several lines.
+#[test]
+fn what_only_looks_like_a_header_or_an_end_is_none() {
+    for (before, path, after) in [
+        (
+            "s = \"\"\"\n[t]\nk = 0\n\"\"\"\n[t]\n# k = 0\nk = 2 # k = 0\n",
+            &["t", "k"][..],
+            "s = \"\"\"\n[t]\nk = 0\n\"\"\"\n[t]\n# k = 0\nk = 1 # k = 0\n",
+        ),
+        (
+            "[a.b]\nx = 0\n[c]\n[a]\nz = '''\n[a]\n'''\n[a.d]\n",
+            &["a", "k"],
+            "[a.b]\nx = 0\n[c]\n[a]\nz = '''\n[a]\n'''\nk = 1\n[a.d]\n",
+        ),
+        (
+            "a = {\n  b = 2, # x }\n  # [t]\n}\n",
+            &["a", "k"],
+            "a = {\n  b = 2, k = 1, # x }\n  # [t]\n}\n",
+        ),
+        (
+            "a = { # none }\n}\n",
+            &["a", "k"],
+            "a = {k = 1 # none }\n}\n",
+        ),
+        // Names with dots, and a header below what they made.
+        (
+            "[a]\nb.c = 0\n[a.b.d]\ne = 0\n",
+            &["a", "b", "k"],
+            "[a]\nb.c = 0\nb.k = 1\n[a.b.d]\ne = 0\n",
+        ),
+        (
+            "[a]\nb.c = 0\n[a.b.d]\ne = 0\n",
+            &["a", "b", "x", "k"],
+            "[a]\nb.c = 0\nb.x.k = 1\n[a.b.d]\ne = 0\n",
+        ),
+        // The mark before a text moves no place in it.
+        (
+            "\u{feff}\"\u{fc}\" = 0\r\n[t]\r\nk = 0 # c\r\n",
+            &["t", "k"],
+            "\u{feff}\"\u{fc}\" = 0\r\n[t]\r\nk = 1 # c\r\n",
+        ),
+        (
+            "\u{feff}b = 0\r\n[t]\r\n",
+            &["k"],
+            "\u{feff}b = 0\r\nk = 1\r\n[t]\r\n",
+        ),
+    ] {
+        let new = set(before, &[change(path, 1)]);
+        assert_eq!(new.as_deref(), Ok(after), "{before:?}");
+    }
+}
+
 /// What stands in the way is named, and nothing of a value is: the file may
 /// hold a login.
 #[test]

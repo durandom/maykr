@@ -407,6 +407,61 @@ fn the_home_directory_and_a_path_that_is_not_absolute_are_refused() {
     assert_eq!(stage.trust(&tree), Ok(Trusted::Already));
 }
 
+/// The same place by other names, and all that lies above the home.
+#[test]
+fn a_directory_is_what_it_leads_to_whatever_it_is_called() {
+    let stage = Stage::new("");
+    let dir = stage.repository("work");
+    let link = stage.scratch.0.join("up");
+    symlink(&stage.host.home, &link).unwrap();
+    let home = stage.host.home.display();
+    for held in [
+        "/".to_owned(),
+        format!("{home}/"),
+        format!("{home}/.."),
+        format!("{home}/.codex/.."),
+        link.display().to_string(),
+        format!("{}/.", link.display()),
+    ] {
+        let refused = stage.trust(Path::new(&held));
+        assert!(
+            matches!(refused, Err(ConfigError::Refused { .. })),
+            "{held}: {refused:?}"
+        );
+    }
+    assert_eq!(stage.settings(), "");
+
+    let other = format!("{}/../work/", dir.display());
+    assert_eq!(stage.trust(Path::new(&other)), Ok(Trusted::New));
+    assert_eq!(stage.settings(), entry(&dir, "trusted"));
+    assert_eq!(stage.trust(&dir), Ok(Trusted::Already));
+}
+
+/// A file as a tool for homes leaves it, and one nobody ever cleaned up.
+#[test]
+fn settings_nobody_may_write_are_left_and_large_ones_take_an_entry() {
+    let stage = Stage::new(SETTINGS);
+    let (file, dir) = (settings_of(&stage.host), stage.repository("work"));
+    std::fs::set_permissions(&file, PermissionsExt::from_mode(0o400)).unwrap();
+
+    let refused = stage.trust(&dir).unwrap_err();
+
+    assert!(
+        matches!(refused, ConfigError::NotWritten { .. }),
+        "{refused:?}"
+    );
+    assert_eq!((&*stage.settings(), stage.beside()), (SETTINGS, 0));
+
+    std::fs::set_permissions(&file, PermissionsExt::from_mode(0o600)).unwrap();
+    let many: String = (0..20_000)
+        .map(|n| entry(Path::new(&format!("/gone/{n}")), "trusted"))
+        .collect();
+    std::fs::write(&file, &many).unwrap();
+    assert_eq!(stage.trust(&dir), Ok(Trusted::New));
+    let written = format!("{many}\n{}", entry(&dir, "trusted"));
+    assert!(stage.settings() == written, "only the entry is new");
+}
+
 /// Its entry would cover the whole home as well.
 #[test]
 fn a_repository_around_the_home_is_refused() {
