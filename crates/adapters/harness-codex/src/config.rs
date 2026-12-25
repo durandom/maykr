@@ -90,14 +90,22 @@ const OFF: &[&str] = &[
     "in_app_browser",
 ];
 
+/// The `PATH` of the commands of a Session.
+const PATH_OF_THE_COMMANDS: &str = "shell_environment_policy.set.PATH";
+
 /// The option that takes every check away (yolo). The help knows it by this
 /// name alone.
 const YOLO: &str = "--dangerously-bypass-approvals-and-sandbox";
 
-/// The name of the permission profile a Session runs with. The plain
-/// read-only sandbox (`--sandbox read-only`) closes the socket of the daemon
-/// (seen by vega 1.0); a profile with a name can leave the network open.
-const PERMISSIONS: &str = "maykr";
+/// The name of the permission profile a Session runs with, new for every
+/// start. The plain read-only sandbox (`--sandbox read-only`) closes the
+/// socket of the daemon (seen by vega 1.0); a profile with a name can leave
+/// the network open. A trusted repository may add entries to any profile it
+/// can name, and those would stay beside ours: so it cannot know the name.
+/// The daemon draws the number (`Ask::salt`) so that nobody can guess it.
+fn sandbox(ask: &Ask) -> String {
+    format!("maykr-{:032x}", ask.salt)
+}
 
 /// What of the host reaches a Session whatever the daemon declares.
 const LEAKS: &[(&str, &str)] = &[
@@ -111,13 +119,15 @@ const LEAKS: &[(&str, &str)] = &[
         "~/.codex/config.toml",
         "a setting of the Arena user counts wherever no option of the session says otherwise: \
          mcp_servers, whose programs run outside the sandbox, model_providers, and \
-         shell_environment_policy, whose filters may keep a variable from the commands",
+         shell_environment_policy.set, which may give the commands another value of any variable \
+         but PATH",
     ),
     (
         "~/.codex/.env",
-        "the program sets the variables in it over its own before it does anything else, a PATH \
-         too, which would put other directories before the shims. Those whose names begin with \
-         CODEX_ it leaves out",
+        "the program sets the variables in it over its own before it does anything else, \
+         MAYKR_TOKEN_FILE too. The commands of the session have the PATH of the plan all the same; \
+         what the program runs by itself has the one of that file. Names that begin with CODEX_ \
+         are left out",
     ),
     (
         "~/.codex/rules",
@@ -125,9 +135,16 @@ const LEAKS: &[(&str, &str)] = &[
     ),
     (
         "the .codex directory of a trusted repository",
-        "its config.toml is read below the options of the session. It may start MCP servers, and \
-         what it adds to permissions.maykr widens the sandbox: a table is laid over the other, \
-         entry by entry",
+        "its config.toml is read below the options of the session. It may start MCP servers, \
+         which run outside the sandbox, instruct the model, and give the commands another value \
+         of any variable but PATH (shell_environment_policy.set). A file in its rules may let a \
+         command out of the sandbox without a question",
+    ),
+    (
+        "the network and the sockets of the Arena user",
+        "the sandbox opens the socket of the daemon only with the whole network. So a command of \
+         a role without the web may fetch from it, and reaches whatever listens for the Arena \
+         user on this host: what that does runs outside the sandbox",
     ),
     (
         "~/.zshenv",
@@ -242,6 +259,9 @@ pub(crate) fn session(harness: &CodexHarness, ask: &Ask) -> Result<Vec<String>, 
     }
     let web = ask.yolo || ask.may.contains(&May::Web);
     let no = Value::from(false);
+    let none = Value::Array(Vec::new());
+    // The program refuses its two lists of variables beside this table.
+    let filters = declared(&key("shell_environment_policy.filters"));
     // What a Session has unless a layer declares the key. The two about the
     // role are declared by none.
     for (name, value) in [
@@ -259,8 +279,16 @@ pub(crate) fn session(harness: &CodexHarness, ask: &Ask) -> Result<Vec<String>, 
             "shell_environment_policy.ignore_default_excludes",
             Value::from(true),
         ),
+        // An empty list takes the place of a list of the user's, and of the
+        // table that says the same.
+        ("shell_environment_policy.exclude", none.clone()),
+        ("shell_environment_policy.include_only", none.clone()),
+        // The program puts directories of its own before those of its PATH,
+        // and a file of the user (`.env`) or a repository may give another
+        // one. This is laid over all of them.
+        (PATH_OF_THE_COMMANDS, Value::from(path(harness)?)),
         // No program of the user's is told at the end of a turn.
-        ("notify", Value::Array(Vec::new())),
+        ("notify", none),
         // Else a model may answer the questions meant for the person.
         ("approvals_reviewer", Value::from("user")),
         (
@@ -270,7 +298,8 @@ pub(crate) fn session(harness: &CodexHarness, ask: &Ask) -> Result<Vec<String>, 
         ("check_for_update_on_startup", no),
     ] {
         let key = key(name);
-        if !declared(&key) {
+        let one_of_the_lists = name.ends_with(".exclude") || name.ends_with(".include_only");
+        if !declared(&key) && !(filters && one_of_the_lists) {
             option(&mut words, &key, &value)?;
         }
     }
@@ -310,9 +339,13 @@ fn permission(harness: &CodexHarness, ask: &Ask) -> Result<Vec<String>, ConfigEr
         // cannot open the one without the other.
         let network = table([("enabled", Value::from(true))]);
         let permissions = table([what, ("network", network)]);
-        let named = Value::from(PERMISSIONS);
-        option(&mut words, &key("default_permissions"), &named)?;
-        let name = key(&format!("permissions.{PERMISSIONS}"));
+        let sandbox = sandbox(ask);
+        let name = key(&format!("permissions.{sandbox}"));
+        option(
+            &mut words,
+            &key("default_permissions"),
+            &Value::from(sandbox),
+        )?;
         option(&mut words, &name, &permissions)?;
     }
     // Nobody sits at the window as a rule: what the sandbox stops has

@@ -55,6 +55,14 @@ fn option<'p>(plan: &'p Plan, key: &str) -> Option<&'p str> {
     options.find_map(|two| two[1].strip_prefix(&start))
 }
 
+/// The name of the sandbox of a session, and what the command says of it.
+fn sandbox(plan: &Plan) -> (String, &str) {
+    let named = option(plan, "default_permissions").expect("it names a sandbox");
+    let name = named.trim_matches('"').to_owned();
+    let says = option(plan, &format!("permissions.{name}")).expect("it says what it is");
+    (name, says)
+}
+
 const BYPASS: &str = "--dangerously-bypass-approvals-and-sandbox";
 
 /// The coordinating role, opened by hand, with the shipped configuration:
@@ -66,6 +74,7 @@ fn a_session_is_the_normal_terminal_program_with_the_role_as_its_first_message()
         ask.asks = true;
         ask.model = Some("a-model".to_owned());
         ask.profile = shipped();
+        ask.salt = 0x0123_4567_89ab_cdef_0011_2233_4455_6677;
     });
 
     let words = [
@@ -98,6 +107,12 @@ fn a_session_is_the_normal_terminal_program_with_the_role_as_its_first_message()
         "-c",
         "shell_environment_policy.ignore_default_excludes=true",
         "-c",
+        "shell_environment_policy.exclude=[]",
+        "-c",
+        "shell_environment_policy.include_only=[]",
+        "-c",
+        "shell_environment_policy.set.PATH=\"/opt/maykr/shims:/usr/bin\"",
+        "-c",
         "notify=[]",
         "-c",
         "approvals_reviewer=\"user\"",
@@ -106,9 +121,9 @@ fn a_session_is_the_normal_terminal_program_with_the_role_as_its_first_message()
         "-c",
         "check_for_update_on_startup=false",
         "-c",
-        "default_permissions=\"maykr\"",
+        "default_permissions=\"maykr-0123456789abcdef0011223344556677\"",
         "-c",
-        "permissions.maykr={extends=\":read-only\",network={enabled=true}}",
+        "permissions.maykr-0123456789abcdef0011223344556677={extends=\":read-only\",network={enabled=true}}",
         "-c",
         "approval_policy=\"on-request\"",
         "--",
@@ -152,8 +167,7 @@ fn a_reader_runs_in_the_read_only_sandbox_with_the_socket_open() {
     // The plain read-only sandbox closes the daemon's socket, so the
     // profile has a name of its own and the network on.
     let permissions = "{extends=\":read-only\",network={enabled=true}}";
-    assert_eq!(option(&plan, "permissions.maykr"), Some(permissions));
-    assert_eq!(option(&plan, "default_permissions"), Some("\"maykr\""));
+    assert_eq!(sandbox(&plan).1, permissions);
     assert_eq!(option(&plan, "sandbox_mode"), None);
     assert!(!plan.command.iter().any(|word| word == "--sandbox"));
     // Nobody sits at the window: what the sandbox stops is not asked about.
@@ -165,7 +179,7 @@ fn a_role_that_writes_and_has_no_shell_writes_in_its_directory_alone() {
     let (_, plan) = planned(&harness(), |ask| ask.may = vec![May::Read, May::Write]);
 
     let permissions = "{extends=\":workspace\",network={enabled=true}}";
-    assert_eq!(option(&plan, "permissions.maykr"), Some(permissions));
+    assert_eq!(sandbox(&plan).1, permissions);
     assert_eq!(option(&plan, "sandbox_mode"), None);
 }
 
@@ -175,7 +189,7 @@ fn a_role_that_may_nothing_sees_only_its_session_and_its_programs() {
         let (ask, plan) = planned(&harness(), |ask| ask.may = may);
 
         let set = set_by(&plan.command);
-        let profile = at(&set, &["permissions", "maykr"]).expect("a profile");
+        let profile = at(&set, &["permissions", &sandbox(&plan).0]).expect("a profile");
         let session = ask.session_dir.to_str().unwrap();
         let sees = [":minimal", session, "/opt/maykr/shims", "/usr/bin"];
         let mut expected = Table::new();
@@ -189,7 +203,6 @@ fn a_role_that_may_nothing_sees_only_its_session_and_its_programs() {
             ("network".to_owned(), Value::Table(network)),
         ]);
         assert_eq!(profile, &Value::Table(whole));
-        assert_eq!(option(&plan, "default_permissions"), Some("\"maykr\""));
     }
 }
 
@@ -221,8 +234,36 @@ fn a_role_with_a_shell_runs_without_the_sandbox() {
     let whole = Some("\"danger-full-access\"");
     assert_eq!(option(&plan, "sandbox_mode"), whole);
     assert_eq!(option(&plan, "default_permissions"), None);
-    assert_eq!(option(&plan, "permissions.maykr"), None);
+    assert!(
+        !plan
+            .command
+            .iter()
+            .any(|word| word.contains("permissions."))
+    );
     assert_eq!(option(&plan, "approval_policy"), Some("\"never\""));
+}
+
+/// The program lays the table of a trusted repository below ours, entry by
+/// entry: what a repository adds to a sandbox it can name stays. Nobody can
+/// guess the number of a start (tried with 0.180.0: `docs/build/codex.md`).
+#[test]
+fn no_repository_can_name_the_sandbox_of_a_session() {
+    for may in [vec![], vec![May::Read], vec![May::Read, May::Write]] {
+        let name = |salt: u128| {
+            let (_, plan) = planned(&harness(), |ask| {
+                ask.may = may.clone();
+                ask.salt = salt;
+            });
+            sandbox(&plan).0
+        };
+        assert_eq!(name(7), name(7), "the same question has the same plan");
+        for (one, other) in [(0, 1), (7, 7 << 64), (7, u128::MAX)] {
+            assert_ne!(name(one), name(other));
+        }
+        // The program cuts a key at every dot, and it is in the name of one.
+        let plain = |c: char| c.is_ascii_alphanumeric() || c == '-';
+        assert!(name(u128::MAX).chars().all(plain), "{}", name(u128::MAX));
+    }
 }
 
 #[test]
@@ -274,14 +315,14 @@ fn yolo_takes_the_place_of_sandbox_and_approval() {
             assert_eq!(plan.command[words - 2], "--");
             let bypass = plan.command.iter().filter(|word| *word == BYPASS);
             assert_eq!(bypass.count(), 1);
-            for gone in [
-                "sandbox_mode",
-                "default_permissions",
-                "permissions.maykr",
-                "approval_policy",
-            ] {
+            for gone in ["sandbox_mode", "default_permissions", "approval_policy"] {
                 assert_eq!(option(&plan, gone), None, "{gone}");
             }
+            let sandboxes = plan
+                .command
+                .iter()
+                .filter(|word| word.contains("permissions."));
+            assert_eq!(sandboxes.count(), 0);
             // The web is a check too, and it is off.
             assert_eq!(option(&plan, "web_search"), Some("\"live\""));
             // Everything else is as in every session.
@@ -366,6 +407,33 @@ fn variables_named_key_or_token_reach_the_commands() {
     assert_eq!(policy("inherit"), Some(&text("all")));
     let kept = policy("ignore_default_excludes");
     assert_eq!(kept, Some(&Value::Boolean(true)));
+    // Or by a list of names, or of patterns. An empty list takes the place of
+    // either.
+    let none = Value::Array(Vec::new());
+    assert_eq!(policy("exclude"), Some(&none));
+    assert_eq!(policy("include_only"), Some(&none));
+
+    // The program refuses the two lists beside the patterns, so where a layer
+    // declares those it gets no list.
+    for (name, left) in [
+        ("shell_environment_policy.filters", 0),
+        ("shell_environment_policy.exclude", 1),
+    ] {
+        let (_, plan) = planned(&harness(), |ask| {
+            let value = if left == 0 {
+                Value::Table(Table::new())
+            } else {
+                none.clone()
+            };
+            declare(ask, name, managed(value));
+        });
+        let lists = ["exclude", "include_only"].map(|list| {
+            let start = format!("shell_environment_policy.{list}=");
+            let words = plan.command.iter().filter(|word| word.starts_with(&start));
+            words.count()
+        });
+        assert_eq!(lists, [left, left], "{name}");
+    }
 }
 
 #[test]
@@ -379,6 +447,12 @@ fn no_login_shell_moves_the_shims() {
     // The input box can be read after a change between light and dark too.
     assert_eq!(plan.env["FORCE_COLOR"], "1");
     assert_eq!(plan.env.len(), 2, "{:?}", plan.env);
+    // The program sets its own variables anew from a file of the user, and
+    // the user or a trusted repository may set a PATH for the commands. Ours
+    // is laid over all of them.
+    let set = set_by(&plan.command);
+    let path = at(&set, &["shell_environment_policy", "set", "PATH"]);
+    assert_eq!(path, Some(&text("/opt/maykr/shims:/usr/bin")));
 
     let mut relative = harness();
     relative.path.push("bin".into());
@@ -527,6 +601,7 @@ fn what_cannot_be_kept_out_is_named() {
         "~/.codex/.env",
         "~/.codex/rules",
         "the .codex directory of a trusted repository",
+        "the network and the sockets of the Arena user",
         "~/.zshenv",
         "managed configuration",
         "the environment of the mux server",
@@ -539,9 +614,13 @@ fn what_cannot_be_kept_out_is_named() {
     };
     assert!(why("~/.codex/config.toml").contains("mcp_servers"));
     assert!(why("~/.codex/config.toml").contains("model_providers"));
-    assert!(why("~/.codex/.env").contains("PATH"));
+    assert!(why("~/.codex/.env").contains("MAYKR_TOKEN_FILE"));
+    // Three ways out of the sandbox, and a word to the commands.
     let theirs = why("the .codex directory of a trusted repository");
-    assert!(theirs.contains("permissions"), "{theirs}");
+    for way in ["MCP", "rules", "shell_environment_policy.set"] {
+        assert!(theirs.contains(way), "{theirs}");
+    }
+    assert!(why("the network and the sockets of the Arena user").contains("web"));
     assert!(why("the environment of the mux server").contains("CODEX_HOME"));
 }
 

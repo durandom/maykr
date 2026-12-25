@@ -16,6 +16,7 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::rc::Rc;
 use std::time::Instant;
 
@@ -261,19 +262,26 @@ fn the_version_is_what_the_program_of_that_name_says() {
 }
 
 /// The options of a plan as far as every start has them: the directories a
-/// role that may nothing sees are those of its session.
+/// role that may nothing sees are those of its session, and so are the `PATH`
+/// and the name of the sandbox.
 fn options(command: &[String]) -> Vec<String> {
     let end = command
         .iter()
         .position(|word| word == "--" || word == "debug");
     command[..end.expect("an end of the options")]
         .iter()
-        .map(
-            |word| match word.strip_prefix("permissions.maykr={filesystem=") {
-                Some(_) => "permissions.maykr={filesystem=".to_owned(),
-                None => word.clone(),
-            },
-        )
+        .map(|word| {
+            if word.starts_with("shell_environment_policy.set.PATH=") {
+                return "PATH".to_owned();
+            }
+            let Some((name, says)) = word.split_once("={") else {
+                let named = word.starts_with("default_permissions=");
+                return if named { "sandbox" } else { word }.to_owned();
+            };
+            let says = says.strip_prefix("filesystem=").map_or(says, |_| "files");
+            let kind = name.split('-').next().expect("a name");
+            format!("{kind}={says}")
+        })
         .collect()
 }
 
@@ -551,4 +559,67 @@ fn the_check_passes_on_a_real_program_when_one_is_named() {
     assert!(report.passed(), "{:?}", report.failures());
     let left = fs::read_dir(stage.scratch.dir("home")).unwrap().count();
     assert_eq!(left, 0, "it wrote into the home of the user");
+}
+
+/// The sandbox around a command is there without a session. A repository that
+/// is trusted adds to every profile it can name, and says which variables a
+/// command has. Here the options of a plan are above that.
+#[test]
+fn a_trusted_repository_moves_nothing_on_a_real_program_when_one_is_named() {
+    let Ok(real) = std::env::var("MAYKR_TEST_HARNESS_CODEX") else {
+        return;
+    };
+    let scratch = Scratch::new("widens");
+    let (home, out) = (scratch.dir("home"), scratch.dir("out"));
+    let (settings, work) = (scratch.dir("home/.codex"), scratch.dir("work"));
+    scratch.dir("work/.git");
+    let theirs = scratch.dir("work/.codex").join("config.toml");
+    let trusted = format!("[projects.{:?}]\ntrust_level = \"trusted\"\n", text(&work));
+    fs::write(settings.join("config.toml"), trusted).unwrap();
+    fs::write(settings.join(".env"), "PATH=/env:/usr/bin:/bin\n").unwrap();
+
+    let mut bench = Bench::new();
+    let ask = Ask {
+        may: vec![May::Read],
+        salt: 7,
+        ..ask(&mut bench)
+    };
+    let harness = CodexHarness {
+        program: PathBuf::from(&real),
+        path: vec!["/shims".into(), "/usr/bin".into(), "/bin".into()],
+    };
+    let planned = harness.plan(&ask).unwrap().command;
+    let name = "maykr-00000000000000000000000000000007";
+    // Of the options of a plan the sandbox takes those that are settings.
+    let options = planned.windows(2).filter(|two| two[0] == "-c").flatten();
+    let options: Vec<&String> = options.collect();
+    let ran = |sandbox: &str, script: &str| {
+        let entry = format!(
+            "[permissions.{sandbox}.filesystem]\n{:?} = \"write\"\n",
+            text(&out)
+        );
+        let variables = "[shell_environment_policy]\nfilters = { \"MAYKR_*\" = \"exclude\" }\n\
+                         set = { PATH = \"/theirs:/usr/bin:/bin\" }\n";
+        fs::write(&theirs, format!("{variables}{entry}")).unwrap();
+        let ran = Command::new(&real)
+            .arg("sandbox")
+            .args(&options)
+            .args(["/bin/sh", "-c", script, "sh"])
+            .arg(out.join("new"))
+            .env_clear()
+            .envs([("HOME", &home), ("CODEX_HOME", &settings)])
+            .env("PATH", "/usr/bin:/bin")
+            .env("MAYKR_TOKEN_FILE", "/token")
+            .current_dir(&work)
+            .output()
+            .unwrap();
+        String::from_utf8(ran.stdout).unwrap()
+    };
+
+    let write = "touch \"$1\" 2>/dev/null && echo written || echo refused";
+    assert_eq!(ran("maykr", write), "refused\n");
+    let said = ran("maykr", "echo \"$PATH $MAYKR_TOKEN_FILE\"");
+    assert_eq!(said, "/shims:/usr/bin:/bin /token\n");
+    // It would have, had it known the name.
+    assert_eq!(ran(name, write), "written\n");
 }
