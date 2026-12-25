@@ -291,6 +291,35 @@ fn the_new_verbs_and_answers_read_back_as_written() {
     assert_eq!(ErrorCode::NoHarness.as_str(), "no_harness");
 }
 
+/// A surface makes its lines of the types the daemon reads them with. So one
+/// that cannot be read comes from another version, from a browser that was
+/// open while maykr was installed for one, and the Slayer in front of it can
+/// make nothing of the name of a field alone.
+#[test]
+fn a_request_of_another_version_is_told_so() {
+    let refusal = |verb: &str| {
+        let line = format!(r#"{{"request":{{"verb":{verb}}}}}"#);
+        let refused = read_line(&line).expect_err(verb);
+        assert_eq!(refused.code, ErrorCode::BadRequest);
+        refused.message
+    };
+    for (verb, what) in [
+        // What the surfaces of the version before sent for an opening.
+        (r#"{"type":"seat_open"}"#, "missing field `role`"),
+        // What those of this version send to a daemon that knows less.
+        (
+            r#"{"type":"health","role":"uac"}"#,
+            "unknown field `role`, there are no fields",
+        ),
+        (r#"{"type":"shutdown"}"#, "unknown variant `shutdown`"),
+    ] {
+        let said = refusal(verb);
+        assert!(said.contains(what), "{verb}: {said}");
+        assert!(said.contains("of another version"), "{verb}: {said}");
+        assert!(said.contains("start it again"), "{verb}: {said}");
+    }
+}
+
 /// There is no role an opening means when it names none: a line of an older
 /// surface is refused, and opens nothing.
 #[test]
