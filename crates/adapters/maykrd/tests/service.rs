@@ -31,7 +31,8 @@ static NEXT: AtomicU32 = AtomicU32::new(0);
 /// In the place of launchd's program. It notes every call. `loaded` is there
 /// while the job is; `code`, when it is there, is the answer to everything,
 /// `refuses` holds the words with which no job is taken, and `keeps` the
-/// seconds until a job that is to go is gone.
+/// seconds until a job that is to go is gone. With `leaves` the user logs
+/// out as the job is to go: every answer after that is 112.
 ///
 /// Like launchd it reads the definition it is given, and starts the program
 /// that is named there from the root directory, with the variables that
@@ -45,6 +46,7 @@ after() { sed -n "/$1/{n;s|.*<string>\(.*\)</string>|\1|p;}" "$2"; }
 case "$1" in
 print) [ -e "HERE/loaded" ] || exit 113 ;;
 bootout)
+    [ -e "HERE/leaves" ] && echo 112 > "HERE/code"
     [ -e "HERE/keeps" ] || { rm "HERE/loaded"; exit; }
     { sleep "$(cat "HERE/keeps")"; rm -f "HERE/loaded"; } > /dev/null 2>&1 &
     exit 36
@@ -1171,6 +1173,19 @@ fn a_stop_waits_until_launchd_has_let_go_of_the_job() {
     let late = job.stop().unwrap_err();
     assert!(late.contains("still holds the job"), "{late}");
     assert!(late.contains("exit code 36"), "{late}");
+}
+
+/// Whoever logs out takes their jobs along.
+#[test]
+fn a_stop_takes_the_job_for_gone_when_nobody_is_logged_in_any_more() {
+    let place = Place::new();
+    let job = place.job().with_patience(SHORT);
+    job.install(Path::new(MAYKRD)).unwrap();
+    place.write("loaded", "");
+    place.write("leaves", "");
+    let said = job.stop().unwrap();
+    assert!(said.contains("next login"), "{said}");
+    assert_eq!(place.changes(), [bootout()]);
 }
 
 /// A user has one job, and may have daemons over other homes: a
