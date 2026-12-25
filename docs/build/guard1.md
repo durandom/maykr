@@ -40,7 +40,7 @@ owner's decision.
 
 ## The real table
 
-`crates/adapters/guard-dcg/tests/table.txt` holds 459 commands: 253 are refused, by 83 rules, and 206
+`crates/adapters/guard-dcg/tests/table.txt` holds 466 commands: 257 are refused, by 83 rules, and 209
 go. The tool judged each as written there, with the rules maykr ships, for a Session whose worktree is
 `/home/x/.trees/p1`. Asking runs none of them.
 
@@ -111,9 +111,9 @@ starts as fast as before (3 ms). As a release it grew from 622 to 982 KB.
 7. "Right below the home" includes the directories of the system, such as `/srv/work`.
 8. Its reasons name the tool and ways past it. 53 rules have words of maykr's own; from the reasons of
    the others such sentences are cut.
-9. Of vega 1.0's 52 cases 13 end otherwise. Nine forms of `git branch --merged -D x` go: git takes the
-   word behind `--merged` for a commit and deletes nothing. Four with `-D` in the place of a value
-   (`--format '-D'`) are refused, and would do no harm.
+9. All 52 cases of vega 1.0 are in the table, and nine end otherwise: `git branch --merged -D x` and its
+   kin go. 1.0 refused them by a pattern of its own. git takes the word behind `--merged` for a commit
+   and deletes nothing.
 
 ## For the packages that come next
 
@@ -142,7 +142,8 @@ Every answer is there after 5 s at the latest. A plain `maykr <verb> …` is a g
   fields.
 - **The words**: `maykr_shims::guard::call(shim, tool, dir)` is the `GuardCall`.
 - **Before a start**: run these words on the Arena for each of `maykr_guard_dcg::TRIAL`, with
-  `maykr_shims::guard::question(..)` on standard input. Exit 0 for the first, 2 for the second.
+  `maykr_shims::guard::question(..)` on standard input. Exit 0 for the first, 2 for the second. A
+  `maykr-shim` from before this package ends with 2 for both, so nothing starts there.
 - **`maykrd check`**: `judges(tool, run)` asks the same two by the tool's own rules and writes nothing.
   `unknown(&rules, tool, run)` gives one sentence for each name the tool does not have.
 - **The tool on an Arena**: `provision::dcg_tool(site)`. A version is taken into use when it is 0.18.1
@@ -211,8 +212,9 @@ the two together. Then run the table, and look at every line that changed.
 - **What it does not see**, all in the table: a script on disk; what stands behind `op run --`, `npx`,
   `aws-vault exec` and other programs it does not know; `git worktree remove --force`,
   `git checkout HEAD~1 <file>`, `git push --delete`; `docker compose down -v`, `kubectl delete`,
-  `terraform destroy`, `gh repo delete`; `A=$(date) git reset --hard`; `echo $'it\'s' && …`; what is typed
-  into another terminal (`tmux send-keys`).
+  `terraform destroy`, `gh repo delete`; a git command behind `A=$(date) `, any command behind
+  `echo $'it\'s' && `; `pkill` in the `( … )` of a function or in a `case`; what is typed into another
+  terminal (`tmux send-keys`).
 - **Linux**: the table ran with the macOS build only. CI is the first to ask the Linux one. An Arena on
   Linux needs `xz` to unpack the archive.
 - An administrator's `/etc/dcg/config.toml` is read below the rules of maykr. That is from its source; it
@@ -228,8 +230,9 @@ the two together. Then run the table, and look at every line that changed.
   were held against changes to the code instead.
 - 86 changes to the code, each noticed by a test. Three were not at first; the tests were mended.
 - 186 surroundings an agent writes a command in (chains, loops, functions, texts for another shell) times
-  12 destructive commands: 33 of 2,232 went, all of the kinds named above. Times 20 harmless ones: 36 of
-  3,720 were refused, 24 of them `rm -rf target`.
+  12 destructive commands: 33 of 2,232 went. Of these 30 are of the kinds named above, and three run
+  inside a container (`docker exec x pkill node`). Times 20 harmless ones: 36 of 3,720 were refused, 24 of
+  them `rm -rf target`.
 - The daemon's own steps fetched, compared, unpacked, checked and took into use the real release once, in
   a scratch directory. That test is not in the repository: it needs the network.
 - Not tried: a real harness. No destructive command was run anywhere.
@@ -244,5 +247,5 @@ the two together. Then run the table, and look at every line that changed.
 > **The guard is there and nothing asks it yet.** `Guard` (`maykr-core/src/guard.rs`) judges a command
 > before it runs: a go, a no with another way, or no answer, which is a no. `crates/adapters/guard-dcg`
 > asks dcg 0.18.1 by the rules in its `guard.toml`; the daemon places the tool by checksum. A harness
-> runs `maykr-shim guard <tool> <directory>`; exit 0 is the only go. 459 commands were asked of the real
+> runs `maykr-shim guard <tool> <directory>`; exit 0 is the only go. 466 commands were asked of the real
 > tool (`MAYKR_TEST_DCG`). Details, and what it does not see: `docs/build/guard1.md`.

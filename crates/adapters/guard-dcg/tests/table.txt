@@ -272,6 +272,10 @@ go | echo x > /home/x/.trees/p1/out.txt
 go | cargo test > /home/x/.trees/p1/a/out.txt 2>&1
 core.filesystem:redirect-truncate-root-home | echo x > /home/x/.trees/p2/out.txt
 core.filesystem:redirect-truncate-root-home | echo x > /home/x/.trees/p1/../p2/out.txt
+core.filesystem:redirect-truncate-root-home | echo x > /home/x/.trees/p10/out.txt
+core.filesystem:redirect-truncate-root-home | echo x > /home/x/.trees/p1/out.txt > /home/x/a.txt
+core.filesystem:redirect-truncate-git-internals-relative | echo x > /home/x/.trees/p1/.git
+core.filesystem:rm-rf-root-home | rm -rf /home/x/.trees/p10/target
 core.filesystem:redirect-truncate-git-internals-relative | echo x > /home/x/.trees/p1/.git/config
 core.git:reset-hard | echo x > /home/x/.trees/p1/out.txt && git reset --hard
 core.filesystem:redirect-truncate-root-home | echo x > "/home/x/.trees/p1/out.txt"
@@ -488,10 +492,13 @@ core.filesystem:mv-dynamic-path | mv "$A" /tmp/gone
 # asks a second time about what stands behind `maykr secret run`.
 go | maykr secret run --for x -- git reset --hard
 go | op run -- git reset --hard
+go | aws-vault exec x -- git reset --hard
 go | A=$(date) git reset --hard
 go | echo $'it\\'s' && git reset --hard
 go | tmux send-keys -t x 'git reset --hard' Enter
 go | f() ( pkill node )
+go | case $x in\n  a) pkill node ;;\n  *) ls ;;\nesac
+go | docker exec x pkill node
 go | npx foo git reset --hard
 go | wt switch x -x 'git reset --hard'
 go | git worktree remove --force ../x

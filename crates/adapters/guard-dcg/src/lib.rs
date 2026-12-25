@@ -3,9 +3,10 @@
 //!
 //! The tool is asked in its test mode: the command goes in as text on its
 //! standard input, and one answer comes out. It runs nothing. It is not the
-//! hook of a harness itself, for three reasons: a broken tool would block
+//! hook of a harness itself, for four reasons: a broken tool would block
 //! `maykr` too, it would read the environment and the lists of whoever
-//! started the Session, and it would tell an agent how to get past it.
+//! started the Session, it would tell an agent how to get past it, and it
+//! misreads a command over several lines (`lines`).
 //!
 //! # What counts and what does not
 //!
