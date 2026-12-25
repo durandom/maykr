@@ -208,6 +208,11 @@ said otherwise. Where only a design doc or a module header was read, the section
 
 - `output_within` in `crates/vega-herdr/src/lib.rs`: a bounded subprocess that drains its pipes
   and kills the process group at the deadline. **Copy** for `ArenaExec` and the adapters.
+- `plugins/history` (354, 6 tests) with `docs/design/history.md`: events copied into a store of
+  their own, read and exported through filters. **Leave**: a work store keeps every change already.
+  **Design only** for the rule: every filter that is given must hold, and `since` is inclusive. For
+  a span **adapt** the checks of `crates/vega-schedule/src/when.rs`: `parse_duration` in
+  `plugins/post` panics when the last character is not ASCII, and overflows on a long number.
 - `crates/vega-ci-watch` (2888): one poller per host, conditional requests, a verdict per head.
   **Adapt** for the Forge's "CI status for a head".
 - `plugins/uac/src/land.rs` (965, 31 tests) and `docs/design/orchestration.md` "UAC landing
