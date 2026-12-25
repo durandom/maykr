@@ -108,10 +108,11 @@ no login, and a stand-in for the model on the same host.
    to the point where it compacts the conversation. The size beside it is that of the model's
    window. So `47%/1M` is not 47 % of a million, and the colour warns before the conversation is
    compacted. The other way is the share of the whole window: 28 % in the example above.
-3. The key is in the global layer, so it is a managed key of every host. `maykrd drift` names
-   `statusLine` as changed on each home that has 1.0's line (without the key: as undeclared), and
-   as missing on a home that has none. Nothing is written there. The other way is a default in
-   the adapter that no layer declares and no drift shows.
+3. The key is in the global layer, so it is a managed key of every host. The same layer says in
+   `[held]` that vega 1.0 writes its own line there (`docs/build/held.md`). So `maykrd drift` does
+   not name `statusLine`, and nothing is written there while 1.0 holds the key. A layer without
+   that table still has it as changed or missing. The other way is a default in the adapter that
+   no layer declares and no drift shows.
 4. In the worktree of a seat the branch is `maykr/sentinel/maykr-12`, so role and bead stand in the
    line twice. It just fits on 80 columns. Left as the design has it.
 
@@ -124,11 +125,12 @@ the fourth layer in the manifest.
 
 What has to come first:
 
-1. A host whose last deploy of 1.0 is done. Until then two programs would write the same files.
+1. Nothing of 1.0's. The take-over does not wait for its end (Slayer, 2026-12-25). The keys it
+   writes, `statusLine` among them, are held by it until then.
 2. The guard against destructive commands, as a port of its own. Without it a take-over keeps a
    hook that calls 1.0, or loses the guard.
-3. A look that shows every write. `apply` also sets the default of a fleeting key that is missing,
-   and `drift` names no fleeting key. That is a change of the facade.
+3. A look that shows every write. Done with `held`: `drift` names the default of a fleeting key
+   that is missing, too.
 4. The Slayer's word: an install step, `maykrd apply` beside `maykrd drift` as step 10j has it, or
    verbs. The critic is for the install step, and for letting whoever is the daemon's user take it,
    as in 1.0. Neither binds anything yet.
@@ -218,8 +220,8 @@ The step, under the next free letter:
 >   Decided: a program like the shims. No facade, no verb, no question to the daemon, no process
 >   of its own, always one line and exit 0.
 >   Decided (please confirm): the percentage is the harness's own, which counts up to the point
->   where it compacts the conversation; the key is a managed one, so `maykrd drift` names 1.0's
->   line on a home as changed.
+>   where it compacts the conversation; the key is a managed one, and `[held]` leaves 1.0's line
+>   on a host alone.
 >   Open: the harness configuration of the hosts themselves. What comes first is in
 >   `docs/port/config.md`.
 

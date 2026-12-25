@@ -309,6 +309,7 @@ fn a_part_nobody_knows_is_refused_with_the_parts_there_are() {
         "[managed]",
         "[fleeting]",
         "[tiers]",
+        "[held]",
     ] {
         assert!(said.contains(part), "{part}: {said}");
     }

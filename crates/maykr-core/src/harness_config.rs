@@ -19,6 +19,17 @@
 //! (`tier`). That is no setting: the daemon reads it when it chooses the
 //! model of a Session, and no file of the harness holds it.
 //!
+//! Two parts of a profile are about the files of a host alone. The global
+//! layer has them, and no Session gets them:
+//!
+//! - The keys somebody else writes there, and who (`Profile::held`). Such
+//!   a key is neither written nor called drift, and a Session still gets
+//!   what is declared for it. A profile that does not say who else writes
+//!   (`None`) writes no settings of a host at all.
+//! - The text of the instruction file of a host (`Profile::host_text`). The
+//!   standing instructions (`Profile::instructions`) are the Sessions' and
+//!   are written to no host.
+//!
 //! The facade (`HarnessConfig`) is what an adapter does with a profile:
 //! render it for one Session, say what on a host differs from it, put
 //! that right, and trust a directory. The key of a setting is the
@@ -146,6 +157,31 @@ pub enum ProfileError {
     #[error("the key {key} is given a value, and {secret} is declared secret by a wider layer")]
     SecretValued { key: Key, secret: Key },
 
+    /// A key of a host has one owner, and so have two keys of which one lies
+    /// below the other: who writes the one writes the other.
+    #[error(
+        "the key {key} is held by {owner:?}, and {other} by {by:?}: a key is named once, \
+         under one owner"
+    )]
+    TwoOwners {
+        key: Key,
+        owner: String,
+        other: Key,
+        by: String,
+    },
+
+    /// A held key and a declared one of which one lies below the other:
+    /// writing the one would write the other.
+    #[error(
+        "the key {held}, which {owner:?} holds, touches the declared key {key}: name {key} \
+         itself in [{HELD}], or declare a key beside {held}"
+    )]
+    HeldTouch { held: Key, owner: String, key: Key },
+
+    /// A narrower layer says which keys somebody else holds.
+    #[error("the table [{HELD}] is about the files of a host: only the global layer has it")]
+    NotGlobal,
+
     /// The file is not a profile.
     #[error("the profile is refused: {reason}")]
     Invalid { reason: String },
@@ -155,8 +191,13 @@ pub enum ProfileError {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Profile {
     settings: BTreeMap<Key, Setting>,
+    /// The keys of a host that somebody else writes, and who. `None`:
+    /// nobody has said, which is not the same as nobody.
+    held: Option<BTreeMap<Key, String>>,
     /// The standing instructions, one text per layer, widest first.
     instructions: Vec<String>,
+    /// The text of the instruction file of a host.
+    host_text: Option<String>,
     skills: Vec<String>,
     plugins: Vec<String>,
     /// The model of each tier this layer says something about.
@@ -167,6 +208,7 @@ pub struct Profile {
 const MANAGED: &str = "managed";
 const FLEETING: &str = "fleeting";
 const SECRET: &str = "secret";
+const HELD: &str = "held";
 const INSTRUCTIONS: &str = "instructions";
 const SKILLS: &str = "skills";
 const PLUGINS: &str = "plugins";
@@ -186,6 +228,16 @@ fn texts(name: &str, value: &Value) -> Result<Vec<String>, ProfileError> {
     list.iter().map(text).collect()
 }
 
+/// Whether a text can name an owner: it is shown in reports.
+fn named(owner: &str) -> Result<(), ProfileError> {
+    if owner.trim().is_empty() || owner.chars().any(char::is_control) {
+        return Err(invalid(format!(
+            "{owner:?} is no name of an owner in [{HELD}]: it is empty, or cannot be shown"
+        )));
+    }
+    Ok(())
+}
+
 impl Profile {
     /// Reads one layer from its file.
     ///
@@ -198,10 +250,13 @@ impl Profile {
     /// [managed]                    "<key>" = <value>, written by the daemon
     /// [fleeting]                   "<key>" = <default>, set once
     /// [tiers]                      <tier> = "<model>", as the harness names it
+    /// [held]                       "<owner>" = ["<key>", ...], written by
+    ///                              somebody else on a host
     /// ```
     ///
     /// A key with a dot in it is written in quotes; the value under a key
-    /// is the whole of it.
+    /// is the whole of it. An empty `[held]` says that nobody else writes;
+    /// without the table nobody has said so.
     pub fn parse(file: &str) -> Result<Self, ProfileError> {
         let table: toml::Table = file.parse().map_err(|error: toml::de::Error| {
             // The message of the parser, without the excerpt of the file:
@@ -253,10 +308,24 @@ impl Profile {
                         profile.tiers.insert(tier, model.to_owned());
                     }
                 }
+                HELD => {
+                    let owners = value.as_table().ok_or_else(|| {
+                        invalid(format!(
+                            "[{HELD}] is a table of owners, each with a list of keys"
+                        ))
+                    })?;
+                    profile.held.get_or_insert_default();
+                    for (owner, keys) in owners {
+                        named(owner)?;
+                        for key in texts(&format!("{owner:?} in [{HELD}]"), keys)? {
+                            profile.hold(key.parse()?, owner)?;
+                        }
+                    }
+                }
                 other => {
                     return Err(invalid(format!(
                         "{other} is not a part of a profile: it has {INSTRUCTIONS}, {SKILLS}, \
-                         {PLUGINS}, {SECRET}, [{MANAGED}], [{FLEETING}] and [{TIERS}]"
+                         {PLUGINS}, {SECRET}, [{MANAGED}], [{FLEETING}], [{TIERS}] and [{HELD}]"
                     )));
                 }
             }
@@ -265,7 +334,8 @@ impl Profile {
     }
 
     /// Declares one more setting of this layer. A key is declared once,
-    /// and no key of a layer lies below another.
+    /// and no key of a layer lies below another, nor above or below one
+    /// that somebody else holds.
     pub fn declare(&mut self, key: Key, setting: Setting) -> Result<(), ProfileError> {
         if self.settings.contains_key(&key) {
             return Err(ProfileError::Twice { key });
@@ -276,13 +346,76 @@ impl Profile {
                 other: other.clone(),
             });
         }
+        let mut held = self.held.iter().flatten();
+        if let Some((held, owner)) = held.find(|(held, _)| **held != key && held.touches(&key)) {
+            return Err(ProfileError::HeldTouch {
+                held: held.clone(),
+                owner: owner.clone(),
+                key,
+            });
+        }
         self.settings.insert(key, setting);
         Ok(())
     }
 
-    /// Adds standing instructions to this layer.
+    /// Says that `owner` writes a key on the hosts, and so the daemon does
+    /// not. A key has one owner. It may be a declared one, whose value is
+    /// then for Sessions alone, but none above or below a declared one.
+    pub fn hold(&mut self, key: Key, owner: &str) -> Result<(), ProfileError> {
+        named(owner)?;
+        let mut held = self.held.iter().flatten();
+        if let Some((other, by)) = held.find(|(other, _)| other.touches(&key)) {
+            return Err(ProfileError::TwoOwners {
+                key,
+                owner: owner.to_owned(),
+                other: other.clone(),
+                by: by.clone(),
+            });
+        }
+        let mut declared = self.settings.keys();
+        if let Some(declared) = declared.find(|other| **other != key && other.touches(&key)) {
+            return Err(ProfileError::HeldTouch {
+                held: key,
+                owner: owner.to_owned(),
+                key: declared.clone(),
+            });
+        }
+        let table = self.held.get_or_insert_default();
+        table.insert(key, owner.to_owned());
+        Ok(())
+    }
+
+    /// The keys that somebody else writes on the hosts, each with who does.
+    /// None in it: nobody else does. `None`: the profile does not say, and
+    /// then no settings of a host are written.
+    pub fn held(&self) -> Option<&BTreeMap<Key, String>> {
+        self.held.as_ref()
+    }
+
+    /// Who holds a key on the hosts: the key itself, or one above or below
+    /// it, since writing the one writes the other.
+    pub fn holder(&self, key: &Key) -> Option<&str> {
+        let mut held = self.held.iter().flatten();
+        let (_, owner) = held.find(|(held, _)| held.touches(key))?;
+        Some(owner)
+    }
+
+    /// Adds standing instructions to this layer. They are for Sessions.
     pub fn instruct(&mut self, text: &str) {
         self.instructions.push(text.to_owned());
+    }
+
+    /// Declares the text of the instruction file of a host. It is no part
+    /// of a profile file: whoever reads the configuration has it from a
+    /// file of its own.
+    pub fn set_host_text(&mut self, text: &str) {
+        self.host_text = Some(text.to_owned());
+    }
+
+    /// The text of the instruction file of a host, byte for byte. `None`:
+    /// none is declared, and the file is the user's.
+    pub fn host_text(&self) -> Option<&str> {
+        self.host_text.as_deref()
     }
 
     pub fn get(&self, key: &Key) -> Option<&Setting> {
@@ -294,8 +427,15 @@ impl Profile {
         self.settings.iter()
     }
 
-    /// The standing instructions as one text: those of the layers, widest
-    /// first, a blank line between them. Empty when there are none.
+    /// Those that count for a host: all but what somebody else holds there.
+    pub fn host_settings(&self) -> impl Iterator<Item = (&Key, &Setting)> {
+        self.settings()
+            .filter(|(key, _)| self.holder(key).is_none())
+    }
+
+    /// The standing instructions of a Session as one text: those of the
+    /// layers, widest first, a blank line between them. Empty when there
+    /// are none.
     pub fn instructions(&self) -> String {
         let mut all = String::new();
         for text in &self.instructions {
@@ -340,11 +480,19 @@ impl Profile {
     /// model of a tier. Instructions and lists add up, the wider layer's
     /// first.
     ///
-    /// Two things are refused. A narrower layer does not give a value to
-    /// what this one calls secret. And two keys that touch without being
-    /// the same cannot be told apart key by key.
+    /// The result is for a Session, so nothing in it is about a host: an
+    /// adapter that got it for one would write no settings there.
+    ///
+    /// Three things are refused. A narrower layer does not give a value to
+    /// what this one calls secret. Two keys that touch without being the
+    /// same cannot be told apart key by key. And a narrower layer does not
+    /// say what others hold on a host.
     pub fn over(&self, narrower: &Self) -> Result<Self, ProfileError> {
+        if narrower.held.is_some() {
+            return Err(ProfileError::NotGlobal);
+        }
         let mut all = self.clone();
+        (all.held, all.host_text) = (None, None);
         for (key, setting) in &narrower.settings {
             let touching = self.settings.iter().filter(|(other, _)| other.touches(key));
             for (other, wider) in touching {
@@ -436,7 +584,8 @@ pub struct Rendered {
 /// How a host differs from what is declared, for one key.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Differs {
-    /// A managed key is not there.
+    /// A managed key is not there, or a fleeting one has no value and gets
+    /// its default.
     Missing,
     /// A managed key has another value.
     Changed {
@@ -445,8 +594,8 @@ pub enum Differs {
         /// The value found, as a text.
         found: String,
     },
-    /// The host has a key no layer declares. Its value is not shown: it
-    /// may be a secret nobody has declared yet.
+    /// The host has a key no layer declares and nobody is said to hold.
+    /// Its value is not shown: it may be a secret nobody has declared yet.
     Undeclared,
 }
 
@@ -460,7 +609,7 @@ pub struct Drift {
     pub how: Differs,
 }
 
-/// What `apply` changed. Nothing in it means the host was as declared.
+/// What `apply` did. Nothing in it means the host was as declared.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Applied {
     /// The managed keys that were put right.
@@ -469,11 +618,17 @@ pub struct Applied {
     pub defaulted: Vec<String>,
     /// The files that were written.
     pub written: Vec<PathBuf>,
+    /// The declared keys that differ and were not written, because the
+    /// profile does not say who else writes there (`Profile::held`).
+    pub left: Vec<String>,
 }
 
 impl Applied {
     pub fn is_nothing(&self) -> bool {
-        self.set.is_empty() && self.defaulted.is_empty() && self.written.is_empty()
+        self.set.is_empty()
+            && self.defaulted.is_empty()
+            && self.written.is_empty()
+            && self.left.is_empty()
     }
 }
 
@@ -489,7 +644,10 @@ pub enum Trusted {
     NotAsked,
 }
 
-/// Why an adapter did not do what it was asked. Nothing was changed.
+/// Why an adapter did not do what it was asked. What it can know before
+/// the first write stops it there. When a write fails later, the files that
+/// were written before it stay written, and a look (`HarnessConfig::drift`)
+/// says what is left to do.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum ConfigError {
     /// The profile asks for what the harness cannot be given this way.
@@ -513,14 +671,21 @@ pub trait HarnessConfig {
     fn render(&self, ask: &Ask) -> Result<Rendered, ConfigError>;
 
     /// What on the host differs from the profile, in the order of the
-    /// files and keys. A fleeting key never differs; a secret is never
+    /// files and keys: whatever `apply` would write, a default too, and
+    /// what nobody declared. A fleeting key that has a value never differs.
+    /// What somebody else holds is in no answer, and a secret is never
     /// looked at. It writes nothing.
     fn drift(&self, profile: &Profile, host: &Host) -> Result<Vec<Drift>, ConfigError>;
 
     /// Puts the host right: writes every managed key that differs, gives
-    /// every fleeting key without a value its default, and leaves
-    /// everything else as it is, secrets and what no layer declares
+    /// every fleeting key without a value its default, puts the text of a
+    /// host in place of its instruction file, and leaves everything else as
+    /// it is, secrets, what somebody else holds and what no layer declares
     /// included. Safe to repeat.
+    ///
+    /// Of a profile that does not say who else writes (`Profile::held`) no
+    /// setting is written: the answer names those it left. The text is
+    /// written all the same, since its file has one owner.
     fn apply(&self, profile: &Profile, host: &Host) -> Result<Applied, ConfigError>;
 
     /// Makes the harness of the host trust `dir`, so that a Session
@@ -528,4 +693,258 @@ pub trait HarnessConfig {
     /// harness that asks no such question says so each time and leaves
     /// the host as it is.
     fn trust(&self, host: &Host, dir: &Path) -> Result<Trusted, ConfigError>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn key(text: &str) -> Key {
+        text.parse().expect("a key")
+    }
+
+    fn profile(file: &str) -> Profile {
+        Profile::parse(file).unwrap_or_else(|error| panic!("{file}: {error}"))
+    }
+
+    fn refused(file: &str) -> ProfileError {
+        match Profile::parse(file) {
+            Err(error) => error,
+            Ok(read) => panic!("{file} is taken: {read:?}"),
+        }
+    }
+
+    /// The table as a list, each key with its owner. `None`: no table.
+    fn held(profile: &Profile) -> Option<Vec<(String, String)>> {
+        let table = profile.held()?;
+        let row = |(key, owner): (&Key, &String)| (key.to_string(), owner.clone());
+        Some(table.iter().map(row).collect())
+    }
+
+    const HOLDS: &str = "[managed]\nhooks = {}\n\"env.UPDATES\" = \"off\"\n[fleeting]\ntheme = \"dark\"\n\
+         [held]\n\"another tool\" = [\"theme\", \"env.EDITOR\", \"plugins.its-own@home\"]\nothers = [\"hooks\"]\n";
+
+    #[test]
+    fn a_profile_names_the_keys_of_a_host_that_others_hold() {
+        let read = profile(HOLDS);
+
+        let row = |key: &str, owner: &str| (key.to_owned(), owner.to_owned());
+        let all = vec![
+            row("env.EDITOR", "another tool"),
+            row("hooks", "others"),
+            row("plugins.its-own@home", "another tool"),
+            row("theme", "another tool"),
+        ];
+        assert_eq!(held(&read), Some(all));
+        // Who holds a key holds what lies above and below it: writing one
+        // would write the other.
+        for (asked, holder) in [
+            ("theme", Some("another tool")),
+            ("hooks", Some("others")),
+            ("hooks.Stop", Some("others")),
+            ("env", Some("another tool")),
+            ("env.UPDATES", None),
+            ("plugins.other@home", None),
+            ("themes", None),
+        ] {
+            assert_eq!(read.holder(&key(asked)), holder, "{asked}");
+        }
+        // What somebody else holds is declared all the same, for Sessions.
+        assert_eq!(read.settings().count(), 3);
+        let ours: Vec<String> = read
+            .host_settings()
+            .map(|(key, _)| key.to_string())
+            .collect();
+        assert_eq!(ours, ["env.UPDATES"]);
+    }
+
+    #[test]
+    fn a_table_without_a_key_says_that_nobody_else_writes_and_no_table_says_nothing() {
+        for nobody in ["[held]\n", "held = {}\n", "[held]\nothers = []\n"] {
+            assert_eq!(held(&profile(nobody)), Some(Vec::new()), "{nobody}");
+        }
+        assert_eq!(held(&profile("[managed]\nhooks = {}\n")), None);
+        assert_eq!(Profile::default().held(), None);
+        assert_eq!(Profile::default().holder(&key("hooks")), None);
+    }
+
+    #[test]
+    fn a_key_with_two_owners_is_refused() {
+        for (file, key, other) in [
+            ("a = [\"x.y\"]\nb = [\"x.y\"]\n", "x.y", "x.y"),
+            // Who writes `x` writes what lies in it.
+            ("a = [\"x.y\"]\nb = [\"x\"]\n", "x", "x.y"),
+            ("a = [\"x\"]\nb = [\"x.y\"]\n", "x.y", "x"),
+        ] {
+            let refused = refused(&format!("[held]\n{file}"));
+            let said = refused.to_string();
+            let ProfileError::TwoOwners {
+                key: second,
+                owner,
+                other: first,
+                by,
+            } = refused
+            else {
+                panic!("{said}");
+            };
+            assert_eq!((&*second.to_string(), &*first.to_string()), (key, other));
+            assert_eq!((&*owner, &*by), ("b", "a"));
+            assert!(
+                said.contains("held by \"b\"") && said.contains("by \"a\""),
+                "{said}"
+            );
+        }
+        // Nor is it named twice by one.
+        let refused = refused("[held]\na = [\"x\", \"x\"]\n");
+        assert!(
+            matches!(refused, ProfileError::TwoOwners { .. }),
+            "{refused}"
+        );
+        // Keys that lie side by side are two keys.
+        let both = profile("[held]\na = [\"x.y\"]\nb = [\"x.z\"]\n");
+        assert_eq!(held(&both).map(|all| all.len()), Some(2));
+    }
+
+    #[test]
+    fn a_held_key_above_or_below_a_declared_one_is_refused() {
+        // A profile is read table by table, so either may come first.
+        for kind in ["[fleeting]\nKEY = 1\n", "[managed]\nKEY = 1\n"] {
+            for (declared, held, ok) in [
+                ("x.y", "x", false),
+                ("x.y", "x.y.z", false),
+                // Its value is for the Sessions, and the host is theirs.
+                ("x.y", "x.y", true),
+                ("x.y", "x.z", true),
+                ("x.y", "xx", true),
+            ] {
+                let declared = kind.replace("KEY", &format!("{declared:?}"));
+                let file = format!("{declared}[held]\nothers = [{held:?}]\n");
+                match Profile::parse(&file) {
+                    Ok(_) => assert!(ok, "{file}"),
+                    Err(error) => {
+                        assert!(!ok, "{file}: {error}");
+                        let ProfileError::HeldTouch {
+                            held: theirs,
+                            owner,
+                            key: ours,
+                        } = &error
+                        else {
+                            panic!("{file}: {error}");
+                        };
+                        assert_eq!((&*theirs.to_string(), &**owner), (held, "others"));
+                        assert_eq!(ours.to_string(), "x.y");
+                        // Both keys and who holds the one, and no value.
+                        let said = error.to_string();
+                        assert!(said.contains(held) && said.contains("x.y"), "{said}");
+                        assert!(said.contains("\"others\""), "{said}");
+                    }
+                }
+            }
+        }
+        // A login is declared too, though it is never written.
+        let refused = refused("secret = [\"env.TOKEN\"]\n[held]\nothers = [\"env\"]\n");
+        assert!(
+            matches!(refused, ProfileError::HeldTouch { .. }),
+            "{refused}"
+        );
+        assert!(Profile::parse("secret = [\"login\"]\n[held]\nothers = [\"login\"]\n").is_ok());
+    }
+
+    #[test]
+    fn a_key_that_is_refused_leaves_the_profile_as_it_was() {
+        // Above all without a table: one that is there says that nobody
+        // else writes, and then the host is written.
+        let mut declared = profile("[managed]\n\"x.y\" = 1\n");
+        let before = declared.clone();
+        assert!(declared.hold(key("x"), "others").is_err());
+        assert!(declared.hold(key("z"), " ").is_err());
+        assert_eq!(declared, before);
+        assert_eq!(declared.held(), None);
+
+        declared.hold(key("z.a"), "others").unwrap();
+        assert_eq!(declared.holder(&key("z")), Some("others"));
+        let before = declared.clone();
+        assert!(declared.hold(key("z.a"), "somebody").is_err());
+        let managed = Setting::Managed(Value::Integer(1));
+        assert!(declared.declare(key("z"), managed.clone()).is_err());
+        assert_eq!(declared, before);
+        // The same key may be declared after it was held, too.
+        declared.declare(key("z.a"), managed).unwrap();
+    }
+
+    #[test]
+    fn a_table_of_held_keys_that_is_not_one_is_refused_and_says_what_it_is() {
+        for (bad, said) in [
+            ("held = [\"theme\"]\n", "[held]"),
+            ("held = true\n", "[held]"),
+            ("[held]\ntheme = \"another tool\"\n", "theme"),
+            ("[held]\nothers = [1]\n", "others"),
+            ("[held]\nothers = [\"a..b\"]\n", "a..b"),
+            // An owner is shown in reports.
+            ("[held]\n\"\" = [\"theme\"]\n", "owner"),
+            ("[held]\n\" \" = []\n", "owner"),
+            ("[held]\n\"a\\nb\" = [\"theme\"]\n", "owner"),
+        ] {
+            let refused = refused(bad).to_string();
+            assert!(refused.contains(said), "{bad}: {refused}");
+        }
+        // The table is named among the parts of a profile.
+        assert!(refused("[pinned]\n").to_string().contains("[held]"));
+    }
+
+    #[test]
+    fn only_the_global_layer_says_what_others_hold() {
+        for table in ["[held]\n", "[held]\nothers = [\"hooks\"]\n"] {
+            let (mut global, mut project, mut role) = <(Layers, Layers, Layers)>::default();
+            global.global = profile(table);
+            project.project = profile(table);
+            role.role = profile(table);
+            assert!(global.effective().is_ok());
+            for narrower in [project, role] {
+                let refused = narrower.effective().unwrap_err();
+                assert_eq!(refused, ProfileError::NotGlobal);
+                assert!(refused.to_string().contains("[held]"), "{refused}");
+            }
+        }
+    }
+
+    #[test]
+    fn what_the_layers_declare_for_a_session_says_nothing_about_a_host() {
+        let mut layers = Layers {
+            global: profile(HOLDS),
+            // Its Sessions get what lies below a key that others hold on
+            // a host.
+            project: profile("[managed]\n\"plugins.its-own@home.on\" = true\n"),
+            role: Profile::default(),
+        };
+        layers.global.set_host_text("Theirs.\n");
+
+        let all = layers.effective().unwrap();
+
+        assert_eq!((all.held(), all.host_text()), (None, None));
+        assert_eq!(all.instructions(), "");
+        // The keys are there, with the value a Session gets.
+        let names: Vec<String> = all.settings().map(|(key, _)| key.to_string()).collect();
+        let expected = ["env.UPDATES", "hooks", "plugins.its-own@home.on", "theme"];
+        assert_eq!(names, expected);
+        // So it is when no other layer declares anything.
+        layers.project = Profile::default();
+        let all = layers.effective().unwrap();
+        assert_eq!((all.held(), all.host_text()), (None, None));
+    }
+
+    #[test]
+    fn the_text_of_a_host_and_the_instructions_of_a_session_are_apart() {
+        let mut profile = profile("instructions = \"Run the check.\"\n");
+        assert_eq!(profile.host_text(), None);
+
+        // Byte for byte, and one text: the last.
+        let text = "\r\n Write English.  \n\n";
+        for text in ["Another.", text] {
+            profile.set_host_text(text);
+            assert_eq!(profile.host_text(), Some(text));
+        }
+
+        assert_eq!(profile.instructions(), "Run the check.\n");
+    }
 }

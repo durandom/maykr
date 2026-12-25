@@ -4,7 +4,8 @@
 # their own file over it, and the narrower one wins.
 #
 # A key is the harness's own name for a setting; a key with a dot in it is
-# written in quotes. Every key has one of three kinds.
+# written in quotes. Every key has one of three kinds. The table [held], at
+# the end, is about the files of a host alone.
 
 # Secret: a login. It has no value here, is never written and never shown.
 secret = [
@@ -23,7 +24,7 @@ secret = [
 # The hooks are the daemon's to declare. It needs none: agents are steered
 # by shims, the daemon delivers through the mux, the mux reports the end of
 # a program, and the program reports its status to the mux by itself. A hook
-# nobody declared here is drift.
+# nobody declared here is drift, unless [held] names its owner.
 hooks = {}
 # The line at the foot of the terminal: model, effort, context and branch,
 # and in a Session its role and its bead. The program is a part of maykr.
@@ -42,3 +43,25 @@ theme = "dark"
 flagship = "opus"
 balanced = "sonnet"
 budget = "haiku"
+
+# Held: keys of a host's file that somebody else writes. There the daemon
+# neither writes them nor calls them drift. A Session still gets what is
+# declared above. An empty table means: nobody else. Without the table the
+# daemon writes no settings of a host at all.
+#
+# "<owner>" = ["<key>", ...]. A key has one owner, and lies neither above nor
+# below a declared one. When an owner has left the hosts, its line goes, and
+# the daemon writes those of the keys that are declared.
+[held]
+"vega 1.0" = [
+    "statusLine",
+    "theme",
+    "outputStyle",
+    "includeCoAuthoredBy",
+    "autoCompactEnabled",
+    "cleanupPeriodDays",
+    "enabledPlugins.vega-hooks@vega-local",
+    "extraKnownMarketplaces.vega-local",
+]
+# One table with entries of several programs.
+"others" = ["hooks"]

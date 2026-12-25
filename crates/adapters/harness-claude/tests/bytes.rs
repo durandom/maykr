@@ -11,11 +11,11 @@ use std::path::{Path, PathBuf};
 
 use maykr_core::HarnessConfig;
 use maykr_core::harness_config::{ConfigError, Host, Profile, Setting, Trusted, Value};
-use maykr_harness_claude::BACKUP;
 use maykr_harness_claude::config::settings_file;
 use maykr_harness_claude::trust::{STATE as STATE_FILE, state_file};
+use maykr_harness_claude::{BACKUP, PROFILE};
 use serde_json::json;
-use support::{STATE, Scratch, harness, key, one_project_more, state_and_trusted, text};
+use support::{SHARED, STATE, Scratch, harness, key, one_project_more, state_and_trusted, text};
 
 struct Stage {
     _scratch: Scratch,
@@ -221,7 +221,7 @@ fn what_the_program_writes_while_its_lock_is_waited_for_is_kept() {
     assert_eq!(read(&file), expected);
 
     // A key of the profile that the program keeps there.
-    let profile = Profile::parse("[managed]\ncopyOnSelect = false\n").unwrap();
+    let profile = Profile::parse("[managed]\ncopyOnSelect = false\n[held]\n").unwrap();
     std::fs::write(&file, "{}").unwrap();
     beside_the_program(&file, "{\"counter\": 1.10}", || {
         let applied = harness().apply(&profile, &stage.host).unwrap();
@@ -309,7 +309,7 @@ fn a_managed_key_changes_no_other_byte_of_the_settings_or_of_the_state() {
     std::fs::write(state_file(&host), side(state, false)).unwrap();
     let mut profile = Profile::parse(
         "[managed]\n\"env.DISABLE_AUTOUPDATER\" = \"1\"\nhooks = {}\ncopyOnSelect = false\n\
-         \"sandbox.network.ports\" = [1, 2]\n",
+         \"sandbox.network.ports\" = [1, 2]\n[held]\n",
     )
     .unwrap();
     profile
@@ -323,6 +323,28 @@ fn a_managed_key_changes_no_other_byte_of_the_settings_or_of_the_state() {
 }
 
 #[test]
+fn of_a_settings_file_with_three_owners_only_our_key_changes() {
+    let scratch = Scratch::new("bytes");
+    let host = scratch.host("home");
+    let file = settings_file(&host);
+    let shipped = Profile::parse(PROFILE).unwrap();
+    let ours = |value: &str| format!(",\n    \"DISABLE_AUTOUPDATER\": {value}");
+    let after = SHARED.replace("OURS", &ours("\"1\""));
+
+    // It is not there yet; or a hand has changed it.
+    for before in [String::new(), ours("\"0\""), ours("{\"z\": 1.10}")] {
+        std::fs::write(&file, SHARED.replace("OURS", &before)).unwrap();
+
+        let applied = harness().apply(&shipped, &host).unwrap();
+
+        assert_eq!(applied.set, ["env.DISABLE_AUTOUPDATER"]);
+        assert_eq!(read(&file), after, "{before}");
+        assert!(harness().apply(&shipped, &host).unwrap().is_nothing());
+        assert_eq!(read(&file), after);
+    }
+}
+
+#[test]
 fn settings_that_cannot_be_written_into_safely_stop_the_whole_of_it() {
     let scratch = Scratch::new("bytes");
     let host = scratch.host("home");
@@ -331,7 +353,7 @@ fn settings_that_cannot_be_written_into_safely_stop_the_whole_of_it() {
     let state = "{\"copyOnSelect\": true, \"copyOnSelect\": true}";
     let profile = |text: &str| Profile::parse(text).unwrap();
 
-    let env = profile("[managed]\n\"env.DISABLE_AUTOUPDATER\" = \"1\"\n");
+    let env = profile("[managed]\n\"env.DISABLE_AUTOUPDATER\" = \"1\"\n[held]\n");
     let refused = harness().apply(&env, &host).unwrap_err();
     assert!(refused.to_string().contains("twice"), "{refused}");
     assert_eq!(read(&settings_file(&host)), settings);
@@ -339,7 +361,7 @@ fn settings_that_cannot_be_written_into_safely_stop_the_whole_of_it() {
     // The state is looked at before the settings are written.
     std::fs::write(settings_file(&host), "{}").unwrap();
     std::fs::write(state_file(&host), state).unwrap();
-    let both = profile("[managed]\ncopyOnSelect = false\ntheme = \"dark\"\n");
+    let both = profile("[managed]\ncopyOnSelect = false\ntheme = \"dark\"\n[held]\n");
     let refused = harness().apply(&both, &host).unwrap_err();
     assert!(refused.to_string().contains("twice"), "{refused}");
     assert_eq!(read(&settings_file(&host)), "{}");
@@ -356,7 +378,7 @@ fn a_number_that_is_as_declared_is_no_drift() {
         0.300_000_000_000_000_04,
         5e-324,
     ];
-    let mut profile = Profile::default();
+    let mut profile = Profile::parse("[held]\n").unwrap();
     let all = numbers.iter().map(|number| Value::Float(*number)).collect();
     let all = Setting::Managed(Value::Array(all));
     profile.declare(key("numbers"), all).unwrap();
