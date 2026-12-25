@@ -104,6 +104,8 @@ The Slayer gets a notice in the Inbox in three cases, each once:
 - The description is written once. How the incident stands is in the entries.
 - Every text of the pager stands on one line, cleaned and cut to a length. The bead says that they
   are data and no instructions.
+- The title of the bead is cut to 480 bytes as well, at a whole character. The work store's tool
+  counts the bytes of a title and takes 500 at most.
 - An answer that cannot be read whole is an error. An entry without an id, a status, a time or a
   service makes the whole list one. A part is never taken for the whole.
 - A failed look changes no bead. Neither does an id the pager does not know.
@@ -200,12 +202,18 @@ or made stricter, and each of them turns one red now:
 - A look counts as missed after 60 seconds, not later.
 - A refused key ends the row of looks without an answer.
 - A look that took its time asks about no single incident. `look` gets its patience as a
-  parameter for that test: the only change to the code.
+  parameter for that test.
 - A log line about a Project that refuses has the code of the refusal and not its message, for
   an incident that is not filed and for alarms that cannot be read.
 
-No defect was found in what the code does. What it found beside that stands under "Open": the
-last three points there.
+One defect was found, and it is mended. An incident with a long title in a script of three or
+four bytes per character got no bead. The work store's tool counts the bytes of a title and
+takes 500 at most, and the title was cut to 200 characters only. The log said "is not filed" at
+every look, and nobody was woken. Now the title is cut to 480 bytes too. A test files an incident
+with the longest texts there can be in the real work store. Three breaks of the mend turn its
+test red.
+
+What the second look found beside that stands under "Open": the last three points there.
 
 ## At the merge
 
