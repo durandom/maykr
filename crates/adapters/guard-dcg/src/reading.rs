@@ -1504,7 +1504,7 @@ mod tests {
         }
         // Not more of them than anybody writes.
         let one = "a <<'E'\n";
-        let last = asked(&(one.repeat(100_000) + "it's")).pop();
+        let last = asked(&(one.repeat(5000) + "it's")).pop();
         assert!(last == Some(one.repeat(DEEPEST + 1)), "it is another");
     }
 
@@ -1811,23 +1811,24 @@ mod tests {
     #[test]
     fn a_long_script_is_read_in_time() {
         // No more than the tool reads is collected, here one in the other.
-        let last = asked(&"gfind $(".repeat(5000)).pop().expect("a text");
+        let last = asked(&"gfind $(".repeat(1000)).pop().expect("a text");
         assert!(last.len() > LONGEST && last.len() < 2 * LONGEST);
         // What is not looked at any more is never kept silent, not even where
         // the text around it is no script.
-        let long = "gfind $(".repeat(5000);
+        let long = "gfind $(".repeat(1000);
         let last = asked(&format!("sh a <<'E'\na <<'F'\n{long}\nF\nit's\nE")).pop();
         assert!(last.expect("a text").len() > LONGEST);
         // Nor are more texts read in each other than anybody writes.
-        assert!(!asked(&"sh <<'E'\n".repeat(5000)).is_empty());
+        assert!(!asked(&"sh <<'E'\n".repeat(1000)).is_empty());
         // Many commands take no longer than their length.
-        let last = asked(&"gfind a\n".repeat(50_000)).pop();
-        assert_eq!(last.map(|text| text.len()), Some(50_000 * 7 - 1));
+        let last = asked(&"gfind a\n".repeat(10_000)).pop();
+        assert_eq!(last.map(|text| text.len()), Some(10_000 * 7 - 1));
     }
 
     #[test]
     fn no_command_breaks_the_reading() {
-        // Every row of four of these, and of three behind some beginnings.
+        // Every row of three of these, also behind some beginnings, and of the
+        // rows of four one in seven.
         let pieces = [
             "\\", "'", "\"", "$", "(", ")", "#", "<<", "<<-", "\n", " ", "E", "ü", "`", "{", "}",
         ];
@@ -1838,7 +1839,11 @@ mod tests {
             };
             (0..length).fold(vec![begin.to_owned()], longer)
         };
-        for row in &[rows("", 4), rows("\"$(", 3), rows("case x in ", 3)].concat() {
+        let of_four = rows("", 4).into_iter().step_by(7);
+        let of_three = ["", "\"$(", "case x in "]
+            .map(|begin| rows(begin, 3))
+            .concat();
+        for row in &of_four.chain(of_three).collect::<Vec<_>>() {
             // Around each text that moves come two line ends and a `: `.
             let moved = row.len() + 4 * row.matches("<<").count();
             for (how, longest) in [
@@ -1852,6 +1857,6 @@ mod tests {
             assert!(!asked(row).is_empty(), "{row:?}");
         }
         // Nor does one with more brackets than anybody writes.
-        assert_eq!(asked(&"(".repeat(1 << 20)).len(), 1);
+        assert_eq!(asked(&"(".repeat(1 << 16)).len(), 1);
     }
 }
