@@ -26,7 +26,7 @@
 //! It names the other way to the same end, or the Slayer.
 
 use std::ffi::OsString;
-use std::io::{self, Read, Write};
+use std::io::{self, BufReader, Read, Write};
 use std::ops::Range;
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -37,7 +37,7 @@ use std::time::{Duration, Instant};
 use maykr_core::guard::{NoAnswer, Question, Verdict};
 use maykr_core::{Guard, GuardCall};
 use maykr_guard_dcg::DcgGuard;
-use serde_json::{Value, json};
+use serde_json::{Deserializer, Value, json};
 
 /// The word that makes the shim program the guard.
 pub const GUARD: &str = "guard";
@@ -106,11 +106,7 @@ fn settled(patience: Duration, judging: impl FnOnce() -> Answer + Send + 'static
 
 /// Judges the question on standard input.
 fn judged(words: &[OsString], begun: Instant) -> Answer {
-    let mut text = Vec::new();
-    if let Err(error) = io::stdin().read_to_end(&mut text) {
-        return Err(unread(&error.to_string()));
-    }
-    let Some(question) = read(&text)? else {
+    let Some(question) = read(io::stdin())? else {
         return Ok(());
     };
     if question.command.trim().is_empty() || plain(&question.command) {
@@ -142,9 +138,18 @@ fn judged(words: &[OsString], begun: Instant) -> Answer {
 
 /// Reads what a harness asks. `None` when it is about no command at all. An
 /// error is the text of a no.
-fn read(text: &[u8]) -> Result<Option<Question>, String> {
-    let said: Value =
-        serde_json::from_slice(text).map_err(|error| unread(&format!("it is no JSON: {error}")))?;
+///
+/// It reads to the end of the question and not to the end of the input: a
+/// program the harness starts at the same moment may keep the pipe open.
+fn read(input: impl Read) -> Result<Option<Question>, String> {
+    let mut input = BufReader::new(input);
+    let said = Deserializer::from_reader(&mut input).into_iter().next();
+    let said: Value = said
+        .unwrap_or(Ok(Value::Null))
+        .map_err(|error| unread(&format!("it is no JSON: {error}")))?;
+    if !input.buffer().trim_ascii().is_empty() {
+        return Err(unread("there is something behind it"));
+    }
     let tool = said.get("tool_name").and_then(Value::as_str);
     let tool = tool.unwrap_or_default();
     if tool.eq_ignore_ascii_case("powershell") {

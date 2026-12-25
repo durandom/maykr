@@ -252,6 +252,9 @@ fn a_question_nobody_can_read_is_a_no() {
         "[]".to_owned(),
         "{}".to_owned(),
         whole.to_string()[..20].to_owned(),
+        // Which of two would run? And a question has nothing behind it.
+        format!("{whole}{whole}"),
+        format!("{whole}\n x"),
         with(&|question| question["cwd"] = Value::Null),
         with(&|question| question["tool_input"] = Value::Null),
         with(&|question| question["tool_input"] = json!({})),
@@ -265,6 +268,25 @@ fn a_question_nobody_can_read_is_a_no() {
         assert_no(&stage.hears(&text), begin, UNREAD);
     }
     assert_eq!(stage.asked(), [""; 0]);
+}
+
+#[test]
+fn a_whole_question_is_answered_though_the_pipe_stays_open() {
+    // Another program the harness started at the same moment may hold it for
+    // as long as it lives: see `start`.
+    let stage = Stage::new("guard-held");
+    stage.answers(&[lets("git status")]);
+    let mut child = start(stage.command().stdin(Stdio::piped()).stderr(Stdio::piped()));
+    let mut held = child.stdin.take().expect("its input");
+    let text = question(&Question {
+        command: "git status".to_owned(),
+        dir: stage.work(),
+    });
+    write!(held, "{text}").expect("the question");
+    let output = child.wait_with_output().expect("the shim");
+    drop(held);
+    let said = String::from_utf8(output.stderr).expect("text");
+    assert_eq!((output.status.code(), &said[..]), (Some(0), ""));
 }
 
 #[test]
