@@ -18,7 +18,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::rc::Rc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use maykr_core::harness::{Ask, May};
 use maykr_core::harness_config::Profile;
@@ -405,6 +405,50 @@ fn the_words_of_a_program_that_fails_are_told_and_a_long_text_is_cut() {
 
 /// A key that the Slayer declares is an option of every start. One the
 /// program does not know would end each of them.
+/// One call without an answer may take all the time there is. A program that
+/// hangs is asked once and not once for every role.
+#[test]
+fn a_program_that_gives_no_answer_is_asked_no_more() {
+    let mut stage = Stage::new();
+    let hangs = STAND_IN.replace("        debug) break;;", "        debug) sleep 30;;");
+    stage.script(
+        &hangs
+            .replace("@VERSION@", "0.180.0")
+            .replace("@REFUSED@", "nothing"),
+    );
+    let exec = stage
+        .exec
+        .clone()
+        .with_patience(Duration::from_millis(1500));
+    let root = stage.scratch.0.join("tools/codex");
+    stage.site = Site::new(Rc::new(exec), arena(), text(&root)).expect("a site");
+
+    let begun = Instant::now();
+    let report = stage.check(&shipped());
+
+    assert!(begun.elapsed() < Duration::from_secs(15));
+    let failures = failures(&report);
+    assert_eq!(failures.len(), 6, "every case says so: {failures:?}");
+    assert!(failures[0].1.contains("no answer"), "{failures:?}");
+    assert!(failures[1].1.contains("not tried"), "{failures:?}");
+    // Its version was asked for besides.
+    let asked = stage.asked();
+    let tried = asked.iter().filter(|asked| asked.words != ["--version"]);
+    assert_eq!(tried.count(), 1, "{asked:?}");
+}
+
+/// Nothing is there under the name.
+#[test]
+fn a_program_that_is_missing_is_no_good() {
+    let stage = Stage::new();
+    fs::remove_file(stage.scratch.dir("bin").join("codex")).ok();
+
+    let missing = upgrade(&stage);
+
+    assert!(!missing.good(), "{missing:?}");
+    assert!(stage.asked().is_empty());
+}
+
 #[test]
 fn what_the_profile_declares_is_tried_with_it() {
     let stage = Stage::new();

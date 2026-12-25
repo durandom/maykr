@@ -75,16 +75,30 @@ fn words_of(ran: &Ran) -> String {
     words.chars().take(400).collect()
 }
 
+/// Why a check did not pass.
+enum Failed {
+    /// The program answered, or what it is asked could not be made up.
+    Said(String),
+    /// It gave no answer. The next call would wait as long.
+    Silent(String),
+}
+
+impl From<String> for Failed {
+    fn from(why: String) -> Self {
+        Self::Said(why)
+    }
+}
+
 /// Runs the program away from the home of the user, and gives what it wrote.
-fn ask_it<S: AsRef<str>>(site: &Site, program: &str, words: &[S]) -> Result<String, String> {
+fn ask_it<S: AsRef<str>>(site: &Site, program: &str, words: &[S]) -> Result<String, Failed> {
     let ran = site.run(&away(program, words));
-    let ran = ran.map_err(|error| error.to_string())?;
+    let ran = ran.map_err(|error| Failed::Silent(error.to_string()))?;
     if ran.ok() {
         return Ok(ran.stdout);
     }
     let code = ran.code;
     let code = code.map_or_else(|| "a signal".to_owned(), |code| format!("exit code {code}"));
-    Err(format!("it ends with {code}: {}", words_of(&ran)))
+    Err(format!("it ends with {code}: {}", words_of(&ran)).into())
 }
 
 /// The roles there are, as far as the command line tells them apart. Whether
@@ -175,7 +189,7 @@ impl CodexRelease {
     }
 
     /// Tries every command line such a role can give.
-    fn starts(&self, site: &Site, program: &str, may: &[May], yolo: bool) -> Result<(), String> {
+    fn starts(&self, site: &Site, program: &str, may: &[May], yolo: bool) -> Result<(), Failed> {
         let mut tried = BTreeSet::new();
         for (asks, web) in [(false, false), (false, true), (true, false), (true, true)] {
             let web: &[May] = if web { &[May::Web] } else { &[] };
@@ -185,7 +199,8 @@ impl CodexRelease {
                 continue;
             }
             if !ask_it(site, program, &words)?.contains(MESSAGE) {
-                return Err("the message is not in what a model would be sent".to_owned());
+                let why = "the message is not in what a model would be sent";
+                return Err(why.to_owned().into());
             }
             tried.insert(words);
         }
@@ -195,9 +210,10 @@ impl CodexRelease {
     /// The program asks at every start whether to go over to a newer model,
     /// when it knows one that takes the place of the chosen one. No option
     /// prevents that, and a session would wait for the answer.
-    fn successors(&self, site: &Site, program: &str) -> Result<(), String> {
+    fn successors(&self, site: &Site, program: &str) -> Result<(), Failed> {
         let said = ask_it(site, program, &["debug", "models", "--bundled"])?;
-        let known = known_models(&said).ok_or("its list of models cannot be read")?;
+        let known = known_models(&said);
+        let known = known.ok_or_else(|| "its list of models cannot be read".to_owned())?;
         let mut newer = Vec::new();
         for (tier, model) in self.models()? {
             let next = known.iter().find(|(name, _)| *name == model);
@@ -212,7 +228,8 @@ impl CodexRelease {
             "{}: every session would ask whether to go over to it. Name the newer one in the \
              table [tiers] of the profile",
             newer.join(", ")
-        ))
+        )
+        .into())
     }
 }
 
@@ -249,12 +266,28 @@ impl Recipe for CodexRelease {
     /// give, and it would ask no session about a newer model.
     fn check(&self, site: &Site, binary: &str, _: &ToolVersion) -> CheckReport {
         let mut report = CheckReport::new();
+        let mut silent = false;
+        let mut case = |name: &str, ask: &dyn Fn() -> Result<(), Failed>| {
+            let answer = if silent {
+                Err("not tried: the program gave no answer before".to_owned())
+            } else {
+                ask().map_err(|failed| match failed {
+                    Failed::Said(why) => why,
+                    Failed::Silent(why) => {
+                        silent = true;
+                        why
+                    }
+                })
+            };
+            report.case(name, answer);
+        };
         for (role, may, yolo) in ROLES {
             let name = format!("it takes the options of a role {role}");
-            report.case(&name, self.starts(site, binary, may, *yolo));
+            case(&name, &|| self.starts(site, binary, may, *yolo));
         }
-        let successors = self.successors(site, binary);
-        report.case("it knows no newer model for a tier", successors);
+        case("it knows no newer model for a tier", &|| {
+            self.successors(site, binary)
+        });
         report
     }
 }
