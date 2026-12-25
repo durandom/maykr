@@ -1,10 +1,13 @@
 //! Who waits for whom: one view over the beads and the ledger, for every
 //! seat of the Project and for the Slayer. It asks no Arena.
 
+use std::time::Duration;
+
 use maykr_api::{Reply, Verb, WaitView};
 use maykr_core::steering::Action;
 use maykr_core::{
-    Actor, ArenaName, BeadId, BeadKind, BeadStore, Ledger, NewBead, Report, SeatAddress, WaitingOn,
+    Actor, ArenaName, BeadId, BeadKind, BeadStore, BlockedOn, Ledger, NewBead, ProgramStatus,
+    Report, SeatAddress, WaitingOn,
 };
 
 use super::{T0, World, sentinel, t, triton, uac, world};
@@ -407,6 +410,45 @@ fn a_head_in_the_gate_and_one_on_its_way_to_land_are_shown() {
     let explain = format!("maykr steering explain {}", w.one);
     let held = row(&w.one, &sentinel(&w.one), ("slayer", 30), &why, &explain);
     assert!(rows(&w).contains(&held), "{:?}", rows(&w));
+}
+
+#[test]
+fn a_silent_session_waits_for_whoever_was_told_of_it() {
+    // The coordinating role, and the Slayer where a person must look.
+    let idle = ProgramStatus::Idle;
+    let blocked = ProgramStatus::Blocked(BlockedOn::Permission);
+    for (status, on, silent_at) in [(idle, "uac@maykr", 250), (blocked, "slayer", 130)] {
+        let w = world();
+        let two_minutes = Duration::from_secs(120);
+        (w.projects).configure(&w.project, |config| config.silent_after = two_minutes);
+        let session = w.sentinel_at_work(&w.one);
+        w.call(&session, Verb::Brief { summon: None }).unwrap();
+        let seat = sentinel(&w.one);
+        let id = w.running(&seat).unwrap();
+        w.projects.mux().report(&triton(), &id, status);
+        for second in (10..silent_at).step_by(60) {
+            w.beat(t(second));
+            assert_eq!(rows(&w), [], "at {second}");
+        }
+        w.beat(t(silent_at));
+
+        let stopped = "its Session stopped without a report";
+        let (why, next) = if status == idle {
+            (stopped.to_owned(), post(&w.one, "what it shall do"))
+        } else {
+            let why = format!("{stopped}: it waits for a permission");
+            (why, format!("maykr show {}", w.one))
+        };
+        assert_eq!(rows(&w), [row(&w.one, &seat, (on, 10), &why, &next)]);
+
+        // It works again: that was all.
+        (w.projects.mux()).report(&triton(), &id, ProgramStatus::Working);
+        w.beat(t(silent_at + 60));
+        let of_it = rows(&w)
+            .into_iter()
+            .filter(|row| row.who.as_ref() == Some(&seat));
+        assert_eq!(of_it.count(), 0);
+    }
 }
 
 #[test]

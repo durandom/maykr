@@ -65,6 +65,7 @@ fn config() -> Config {
         max_starts: 3,
         max_hops: DEFAULT_MAX_HOPS,
         hold_deadline: Duration::from_secs(120),
+        silent_after: Duration::ZERO,
     }
 }
 
@@ -541,7 +542,7 @@ fn a_quiet_beat_is_no_line_in_the_log() {
 /// A session that is not started says nothing itself: its program never
 /// ran. Why is in the log or nowhere.
 #[test]
-fn why_a_session_was_not_started_is_in_the_log() {
+fn why_a_session_was_not_started_and_which_one_is_silent_is_in_the_log() {
     let summon: SummonId = parsed("7:r3:uac@maykr");
     let reason = "the arena ganymede: the Slayer has not approved 1 of the hook commands";
     let not_started = Step::Unknown {
@@ -558,6 +559,7 @@ fn why_a_session_was_not_started_is_in_the_log() {
         summons: vec![(summon.clone(), not_started)],
         stalled: Vec::new(),
         crashed: Vec::new(),
+        silent: vec![parsed("sentinel@maykr/maykr-12")],
         expired: Vec::new(),
         unreachable: Vec::new(),
         not_saved: None,
@@ -575,6 +577,7 @@ fn why_a_session_was_not_started_is_in_the_log() {
     let said = format!("{summon}: {reason}");
     assert_eq!(line.matches(&said).count(), 1, "{line}");
     assert!(!line.contains('\n'), "{line}");
+    assert!(line.contains("silent: sentinel@maykr/maykr-12"), "{line}");
 }
 
 // The sessions of a small Mission, played against the daemon.

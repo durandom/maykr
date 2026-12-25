@@ -252,6 +252,18 @@ target = { to = "coordinator" }
 reason = "The work on this bead was reported done without a new head to land. See what is ready next."
 bound = { max = 3, then = "notify_slayer" }
 
+# A session on the bead stands at rest without a report. The daemon has
+# reminded it once and it did not go on.
+[[rule]]
+id = "silent"
+on = { change = "timer_fired" }
+by = ["system"]
+bead = { owned = true }
+reaction = "summon"
+target = { to = "coordinator" }
+reason = "The Session on this bead stopped without a report. See `maykr waits`."
+bound = { max = 2, then = "notify_slayer" }
+
 # Gate. A session reported "done" with a head: the gate runs for that head.
 # R8 bounds how often a red verdict goes back to the owner.
 [[rule]]

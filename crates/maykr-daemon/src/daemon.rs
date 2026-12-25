@@ -344,6 +344,10 @@ impl Turn {
             let seats: Vec<String> = ticked.crashed.iter().map(ToString::to_string).collect();
             said.push(format!("ended without a report: {}", seats.join(", ")));
         }
+        if !ticked.silent.is_empty() {
+            let seats: Vec<String> = ticked.silent.iter().map(ToString::to_string).collect();
+            said.push(format!("silent: {}", seats.join(", ")));
+        }
         if !ticked.expired.is_empty() {
             said.push(format!("{} leases ran out", ticked.expired.len()));
         }

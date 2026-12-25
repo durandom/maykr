@@ -31,11 +31,18 @@ pub struct Config {
     /// How long a session that was told of a hold has to checkpoint and
     /// end by itself. A session that still runs then is stopped.
     pub hold_deadline: Duration,
+    /// After how long without a sign of work a running session that has not
+    /// reported is silent. Zero: no session is watched.
+    pub silent_after: Duration,
 }
 
 /// The time a session gets to stop on a hold unless a Project configures
 /// another.
 pub const DEFAULT_HOLD_DEADLINE: Duration = Duration::from_secs(120);
+
+/// After how long a session at rest is silent unless a Project configures
+/// another time.
+pub const DEFAULT_SILENT_AFTER: Duration = Duration::from_secs(120);
 
 /// The hop bound a Project has unless it configures another.
 pub const DEFAULT_MAX_HOPS: u32 = 8;

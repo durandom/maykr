@@ -49,7 +49,7 @@ pub use harness_config::{ConfigError, HarnessConfig};
 pub use id::{ArenaName, BeadId, CommitId, ProjectKey, RoleName, RuleId, SessionId};
 pub use ledger::{
     FactIntent, Intent, KeptWorktree, Ledger, LedgerError, LedgerState, Pointer, ReactionIntent,
-    Receipt, Refused, Stall, Stalled,
+    Receipt, Refused, Rest, Stall, Stalled, ToldOfSilence, Watched,
 };
 pub use mux::{
     Attached, BlockedOn, Changed, Dialog, DialogKind, Ending, Following, InputBox, LaunchSpec, Mux,

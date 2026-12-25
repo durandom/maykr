@@ -110,7 +110,7 @@ pub(crate) enum How {
 }
 
 /// What a statement says, unless nobody says it.
-fn said<T: Copy>(told: &Told<T>, unknown: T) -> T {
+pub(crate) fn said<T: Copy>(told: &Told<T>, unknown: T) -> T {
     if told.source == Source::Nobody {
         unknown
     } else {

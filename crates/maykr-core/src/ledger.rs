@@ -64,6 +64,46 @@ pub struct LedgerState {
     /// The Arenas the last tick could not ask. A view that asks no Arena
     /// itself says by this what it does not know.
     pub unreachable: BTreeSet<ArenaName>,
+    /// What the daemon saw of the running sessions that fetched a brief, by
+    /// their seat. By it a session is found that stopped without a report.
+    pub watched: BTreeMap<SeatAddress, Watched>,
+}
+
+/// What the daemon saw of one running session, and what it did about its
+/// silence. Each step is taken once per brief.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Watched {
+    /// When the session fetched the brief it works on, the last one. With
+    /// another brief everything here begins anew.
+    pub brief: Timestamp,
+    /// When the daemon looked last.
+    pub looked: Timestamp,
+    /// What it saw then. `None`: the program worked, nobody could tell, or
+    /// the watch rested.
+    pub rest: Option<Rest>,
+    /// When the session was reminded to report. It is saved before the
+    /// reminder is typed, so a daemon that died in between types none.
+    pub reminded: Option<Timestamp>,
+    /// Who was told that it is silent.
+    pub told: Option<ToldOfSilence>,
+}
+
+/// A program says that it does not work.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Rest {
+    /// Which statement of the program that is (`Told::stamp`).
+    pub stamp: String,
+    /// When the daemon saw this very statement first.
+    pub since: Timestamp,
+}
+
+/// Who was told of a silent session.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ToldOfSilence {
+    /// The coordinating role, by the fact `timer_fired` on the bead.
+    Coordinator,
+    /// The Slayer, by a notice, because of this.
+    Slayer { why: String },
 }
 
 /// What the daemon knows of a worktree it is to remove one day.
@@ -94,6 +134,7 @@ impl Default for LedgerState {
             ending: BTreeMap::new(),
             worktrees: BTreeMap::new(),
             unreachable: BTreeSet::new(),
+            watched: BTreeMap::new(),
         }
     }
 }

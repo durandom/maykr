@@ -10,11 +10,12 @@
 use maykr_core::{
     ArenaName, Bead, BeadFilter, BeadId, BeadState, BeadStore, ChangeKind, ChangeSeq, Forge, Gate,
     Intent, Ledger, LedgerState, Mux, Reaction, ReactionIntent, SeatAddress, Stall, SummonId,
-    Timestamp, WaitingOn, field,
+    Timestamp, ToldOfSilence, WaitingOn, Watched, field,
 };
 
 use crate::brief::hold;
 use crate::inbox::InboxItem;
+use crate::post::{WHAT_TO_DO, post_command};
 use crate::session::{WAITING_ON, WAITING_ON_SLAYER, ended_by, waits_on};
 use crate::{Engine, EngineError};
 
@@ -61,7 +62,8 @@ fn slayer() -> String {
 impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
     /// Who waits for whom, since when, why, and what to do about it: the
     /// owners that reported what they wait for, the summons that are not
-    /// carried out, and the heads that are gated or on their way to land.
+    /// carried out, the heads that are gated or on their way to land, and
+    /// the sessions that stopped without a report.
     ///
     /// A seat that is being woken waits no longer: what its summon waits
     /// for, if anything, is the row.
@@ -82,6 +84,9 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
         }
         for held in &state.reactions {
             waits.extend(self.head_that_waits(held)?);
+        }
+        for (seat, seen) in &state.watched {
+            waits.extend(self.silence(&state, seat, seen)?);
         }
         waits.sort_by_key(|wait| wait.since);
         Ok(Waits {
@@ -137,7 +142,7 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
         all: &[Bead],
         inbox: &[InboxItem],
     ) -> Result<(String, String, String), EngineError> {
-        let post = |what: &str| format!("maykr post {who} \"<{what}>\" --about {}", bead.id);
+        let post = |what: &str| post_command(who, what, &bead.id);
         let find = |id: &BeadId| all.iter().find(|bead| bead.id == *id);
         let named = match on {
             WaitingOn::Bead { bead } => bead.to_string(),
@@ -150,7 +155,7 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
             let id = &closed.id;
             return Ok(if effective.go_in_effect() {
                 let why = format!("{id} is closed, and that woke nobody");
-                (named, why, post("what it shall do"))
+                (named, why, post(WHAT_TO_DO))
             } else {
                 let why = format!("{id} is closed, and no go is in effect");
                 (slayer(), why, explain(&bead.id))
@@ -179,11 +184,7 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
         Ok(match on {
             WaitingOn::Slayer => match note {
                 Some(note) => (named, note, post("answer")),
-                None => (
-                    named,
-                    "it asked nothing".to_owned(),
-                    post("what it shall do"),
-                ),
+                None => (named, "it asked nothing".to_owned(), post(WHAT_TO_DO)),
             },
             WaitingOn::Bead { bead } => {
                 let title = awaited.map_or_else(String::new, |bead| bead.title.clone());
@@ -287,6 +288,40 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
             who: owner.map(|owner| owner.seat),
             on,
             since: held.intended_at,
+            why,
+            next,
+        }))
+    }
+
+    /// A session that is silent and that somebody was told of. Before that
+    /// it has its time, and one that works again waits for nobody.
+    fn silence(
+        &self,
+        state: &LedgerState,
+        seat: &SeatAddress,
+        seen: &Watched,
+    ) -> Result<Option<Wait>, EngineError> {
+        let (Some(told), Some(rest)) = (&seen.told, &seen.rest) else {
+            return Ok(None);
+        };
+        let mut mine = state.intents.iter().filter(|(id, _)| id.seat() == seat);
+        let woken_for = mine.next().map(|(_, intent)| intent.bead.clone());
+        let Some(bead) = self.home(seat)?.or(woken_for) else {
+            return Ok(None);
+        };
+        let stopped = "its Session stopped without a report".to_owned();
+        let (on, why, next) = match told {
+            ToldOfSilence::Coordinator => {
+                let on = format!("{}@{}", self.rules.coordinator(), self.config.project);
+                (on, stopped, post_command(seat, WHAT_TO_DO, &bead))
+            }
+            ToldOfSilence::Slayer { why } => (slayer(), format!("{stopped}: {why}"), show(&bead)),
+        };
+        Ok(Some(Wait {
+            bead,
+            who: Some(seat.clone()),
+            on,
+            since: rest.since,
             why,
             next,
         }))

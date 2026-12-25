@@ -17,7 +17,7 @@ use crate::{
 const SENTINEL: &str = "sentinel@maykr/maykr-12";
 
 /// The ids of the default set, in the order of the file.
-const IDS: [&str; 21] = [
+const IDS: [&str; 22] = [
     "r1",
     "r2",
     "r3",
@@ -37,6 +37,7 @@ const IDS: [&str; 21] = [
     "wait-over",
     "gave-up",
     "nothing-to-land",
+    "silent",
     "gate",
     "landing",
 ];
@@ -335,6 +336,11 @@ fn firing() -> Vec<(&'static str, Scene, Reaction)> {
             scene(Actor::Daemon, done(None), owned_task()),
             woken("uac@maykr", "nothing-to-land"),
         ),
+        (
+            "silent",
+            scene(Actor::Daemon, ChangeKind::TimerFired, owned_task()),
+            woken("uac@maykr", "silent"),
+        ),
     ]
 }
 
@@ -480,6 +486,12 @@ fn silent() -> Vec<(&'static str, Scene, WhyNot)> {
             "nothing-to-land",
             scene(Actor::Daemon, done(Some(HEAD)), owned_task()),
             WhyNot::OtherChange,
+        ),
+        // Nobody works on it any more.
+        (
+            "silent",
+            scene(Actor::Daemon, ChangeKind::TimerFired, assigned_task()),
+            WhyNot::NotOwned,
         ),
     ]
 }
@@ -711,6 +723,22 @@ fn work_with_nothing_to_land_wakes_the_coordinating_role_when_it_is_done() {
         head: parsed(HEAD),
     };
     assert_eq!(head.reactions(), [gate]);
+}
+
+#[test]
+fn a_silent_session_wakes_the_coordinating_role_twice_and_then_the_slayer_hears_of_it() {
+    let fell_silent = |attempts| {
+        scene(Actor::Daemon, ChangeKind::TimerFired, owned_task()).after("silent", attempts)
+    };
+    let woken = [woken("uac@maykr", "silent")];
+    for attempts in [0, 1] {
+        assert_eq!(fell_silent(attempts).reactions(), woken);
+    }
+    assert_eq!(fell_silent(2).reactions(), [notice()]);
+    assert_eq!(fell_silent(3).reactions(), []);
+    // It is news: it needs no go.
+    assert_eq!(fell_silent(0).without_go().reactions(), woken);
+    assert_eq!(fell_silent(0).held().reactions(), []);
 }
 
 #[test]

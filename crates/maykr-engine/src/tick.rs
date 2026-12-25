@@ -24,6 +24,9 @@ pub struct Ticked {
     /// The seats whose session ended without a report, as this tick found:
     /// a crash. The fact is recorded on the bead.
     pub crashed: Vec<SeatAddress>,
+    /// The seats whose running session this tick found silent: it reminded
+    /// the session, or told somebody of it.
+    pub silent: Vec<SeatAddress>,
     /// The beads whose lease this tick found run out.
     pub expired: Vec<BeadId>,
     /// The Arenas of the Project that could not be asked at this tick.
@@ -43,9 +46,10 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
     /// First the facts that are put down are recorded, and the programs of
     /// sessions that reported a while ago are stopped. Then every seat with
     /// a session in work is asked about: a session that is gone without a
-    /// report has crashed, and the fact goes on its bead. Then the leases:
-    /// renewed while the session of the owner runs, recorded as run out
-    /// when they are.
+    /// report has crashed, and the fact goes on its bead; one that stopped
+    /// without a report is reminded (`silence`). Then the leases: renewed
+    /// while the session of the owner runs, recorded as run out when they
+    /// are.
     ///
     /// An intent nothing was done about yet, after a crash or because the
     /// cap, a hold or an unknown stood in the way, is carried out now if it
@@ -66,6 +70,7 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
             summons: Vec::new(),
             stalled: Vec::new(),
             crashed: Vec::new(),
+            silent: Vec::new(),
             expired: Vec::new(),
             unreachable: self.unreachable(),
             not_saved: None,

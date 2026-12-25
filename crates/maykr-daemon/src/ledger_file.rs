@@ -21,8 +21,8 @@ use std::path::{Path, PathBuf};
 
 use maykr_core::{
     ArenaName, BeadId, ChangeKind, ChangeSeq, CommitId, Fact, FactIntent, Intent, KeptWorktree,
-    Ledger, LedgerError, LedgerState, Pointer, Reaction, ReactionIntent, Receipt, Refused, RuleId,
-    SeatAddress, SessionId, Stall, Stalled, SummonId, Timestamp,
+    Ledger, LedgerError, LedgerState, Pointer, Reaction, ReactionIntent, Receipt, Refused, Rest,
+    RuleId, SeatAddress, SessionId, Stall, Stalled, SummonId, Timestamp, ToldOfSilence, Watched,
 };
 use serde::{Deserialize, Serialize};
 
@@ -129,6 +129,33 @@ struct File {
     worktrees: BTreeMap<SeatAddress, WorktreeForm>,
     #[serde(default)]
     unreachable: BTreeSet<ArenaName>,
+    #[serde(default)]
+    watched: BTreeMap<SeatAddress, WatchedForm>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct WatchedForm {
+    brief: Timestamp,
+    looked: Timestamp,
+    #[serde(default)]
+    rest: Option<RestForm>,
+    #[serde(default)]
+    reminded: Option<Timestamp>,
+    #[serde(default)]
+    told: Option<ToldOfSilenceForm>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct RestForm {
+    stamp: String,
+    since: Timestamp,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(tag = "who", rename_all = "snake_case")]
+enum ToldOfSilenceForm {
+    Coordinator,
+    Slayer { why: String },
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -265,6 +292,7 @@ impl File {
             ending,
             worktrees,
             unreachable,
+            watched,
         } = state.clone();
         Self {
             format: FORMAT,
@@ -295,6 +323,9 @@ impl File {
                 .map(|(seat, KeptWorktree { until, told })| (seat, WorktreeForm { until, told }))
                 .collect(),
             unreachable,
+            watched: (watched.into_iter())
+                .map(|(seat, watched)| (seat, WatchedForm::of(watched)))
+                .collect(),
         }
     }
 
@@ -333,7 +364,47 @@ impl File {
                 .map(|(seat, WorktreeForm { until, told })| (seat, KeptWorktree { until, told }))
                 .collect(),
             unreachable: self.unreachable,
+            watched: (self.watched.into_iter())
+                .map(|(seat, form)| (seat, form.into_watched()))
+                .collect(),
         })
+    }
+}
+
+impl WatchedForm {
+    fn of(watched: Watched) -> Self {
+        let Watched {
+            brief,
+            looked,
+            rest,
+            reminded,
+            told,
+        } = watched;
+        Self {
+            brief,
+            looked,
+            rest: rest.map(|Rest { stamp, since }| RestForm { stamp, since }),
+            reminded,
+            told: told.map(|told| match told {
+                ToldOfSilence::Coordinator => ToldOfSilenceForm::Coordinator,
+                ToldOfSilence::Slayer { why } => ToldOfSilenceForm::Slayer { why },
+            }),
+        }
+    }
+
+    fn into_watched(self) -> Watched {
+        Watched {
+            brief: self.brief,
+            looked: self.looked,
+            rest: self
+                .rest
+                .map(|RestForm { stamp, since }| Rest { stamp, since }),
+            reminded: self.reminded,
+            told: self.told.map(|told| match told {
+                ToldOfSilenceForm::Coordinator => ToldOfSilence::Coordinator,
+                ToldOfSilenceForm::Slayer { why } => ToldOfSilence::Slayer { why },
+            }),
+        }
     }
 }
 

@@ -13,7 +13,8 @@
 
 use maykr_core::{
     BeadId, ChangeSeq, Fact, FactIntent, InboxKind, Intent, Ledger, LedgerState, Pointer, Reaction,
-    ReactionIntent, Receipt, Refused, RuleId, SessionEnd, Stall, Stalled, SummonId, Timestamp,
+    ReactionIntent, Receipt, Refused, Rest, RuleId, SessionEnd, Stall, Stalled, SummonId,
+    Timestamp, ToldOfSilence, Watched,
 };
 
 /// Lists the cases once; see `bead_contract`.
@@ -45,6 +46,7 @@ cases![
     a_new_ledger_holds_nothing,
     save_keeps_cursor_intents_and_attempts_together,
     an_intent_comes_back_with_everything_it_carried,
+    what_was_seen_of_a_session_comes_back,
     save_puts_the_new_state_in_place_of_the_old,
     load_changes_nothing,
     saving_the_same_state_again_is_harmless,
@@ -265,6 +267,39 @@ fn an_intent_comes_back_with_everything_it_carried(ledger: &mut dyn Ledger) {
     state
         .intents
         .insert(summon("4:r8-gate-red:sentinel@maykr/maykr-14"), stalled);
+
+    ledger.save(&state).unwrap();
+
+    assert_eq!(ledger.load().unwrap(), state);
+}
+
+fn what_was_seen_of_a_session_comes_back(ledger: &mut dyn Ledger) {
+    let mut state = LedgerState::default();
+    let at_work = Watched {
+        brief: t(1),
+        looked: t(60),
+        rest: None,
+        reminded: None,
+        told: None,
+    };
+    let silent = |told| Watched {
+        rest: Some(Rest {
+            stamp: "1798000000123456000".to_owned(),
+            since: t(70),
+        }),
+        reminded: Some(t(190)),
+        told: Some(told),
+        ..at_work.clone()
+    };
+    let why = "it waits for a permission".to_owned();
+    for (bead, watched) in [
+        ("maykr-12", at_work.clone()),
+        ("maykr-13", silent(ToldOfSilence::Coordinator)),
+        ("maykr-14", silent(ToldOfSilence::Slayer { why })),
+    ] {
+        let seat = format!("sentinel@maykr/{bead}").parse();
+        state.watched.insert(seat.expect("a seat address"), watched);
+    }
 
     ledger.save(&state).unwrap();
 

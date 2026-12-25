@@ -14,6 +14,7 @@ use thiserror::Error;
 use crate::brief::hold;
 use crate::engine::{later, tell};
 use crate::pace::Stage;
+use crate::post::{WHAT_TO_DO, post_command};
 use crate::{Engine, EngineError, Ticked};
 
 pub use maykr_core::protocol::WAITING_ON;
@@ -160,7 +161,8 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
         {
             let told = format!(
                 "{seat} reported that it waits for the Slayer, and nothing of it is in the \
-                 Inbox. `maykr post {seat} \"<what it shall do>\" --about {home}` wakes it."
+                 Inbox. `{}` wakes it.",
+                post_command(&seat, WHAT_TO_DO, home)
             );
             let last = state.cursor;
             tell(&mut state, last, home, told, now);
@@ -462,8 +464,8 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
 
     /// Asks the mux about every seat with a session in work. A session that
     /// is certainly gone and has not reported has crashed: its summons are
-    /// finished and the fact is put down. A session that runs, or one
-    /// nobody can ask about, is left alone.
+    /// finished and the fact is put down. One that runs is watched
+    /// (`silence`). One nobody can ask about is left alone.
     pub(crate) fn sessions(
         &mut self,
         state: &mut LedgerState,
@@ -479,15 +481,23 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
                 refused.insert(id.seat().clone());
             }
         }
-        let mut changed = false;
+        // What was seen of a session goes with it.
+        let before = state.watched.len();
+        state.watched.retain(|seat, _| in_work.contains(seat));
+        let mut changed = state.watched.len() != before;
         let seats: Vec<SeatAddress> = in_work.union(&refused).cloned().collect();
         for seat in &self.left(Stage::Sessions, seats, ToString::to_string) {
             if self.enough(Stage::Sessions, || seat.to_string()) {
                 break;
             }
-            let Ok((_, None)) = self.session_of(seat) else {
-                continue;
-            };
+            match self.session_of(seat) {
+                Ok((_, None)) => {}
+                Ok((arena, Some(session))) => {
+                    self.watch(state, seat, (&arena, &session.id), now, ticked)?;
+                    continue;
+                }
+                Err(_) => continue,
+            }
             // The session that was refused its brief has ended, as told.
             let before = state.intents.len();
             state
