@@ -366,6 +366,9 @@ fn seat_open_is_no_command_any_more() {
     for line in [
         &["seat", "open"][..],
         &["seat", "open", "--project", "maykr"],
+        // The help of `seat` would say nothing of what took their place.
+        &["seat", "open", "--help"],
+        &["--help", "seat", "open"],
     ] {
         let said = wrong(line);
         assert!(
