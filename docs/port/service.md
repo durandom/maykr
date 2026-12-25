@@ -152,10 +152,8 @@ the link names. What not to repeat:
   one, launchd starts no new daemon after it.
 - That a panic of the running program reaches the log is not shown by a test: the daemon has none
   to provoke. The function that does it has one.
-- `stop` waits until the lock is free. When launchd holds a job whose starts fail, its next try
-  can take the lock in that moment. `stop` then waits out its patience and says that the daemon
-  it told still has a job in hand, which is not so. `status` shows the new one, and a second
-  `stop` ends it.
+- When another daemon has the lock as soon as the told one lets go of it, and launchd holds no
+  job of this home, `stop` says that the told one has ended and no word about the other.
 - When `ps` gives no answer, `status` and `start` take the daemon for one started by hand. That
   is a guess, and the next step they name ends a daemon that launchd started.
 - The program reaches `start`, `stop` and `status` through a few lines of `main.rs` that no test
@@ -194,7 +192,7 @@ detaches, and the old terminal app. Its login job runs `relay start` once and is
 
 ## Tested
 
-49 tests in `crates/adapters/maykrd/tests/service.rs`, over throwaway homes. They prove the text
+51 tests in `crates/adapters/maykrd/tests/service.rs`, over throwaway homes. They prove the text
 of the definition, the calls that are made and how the daemon ends. Two of them run a real
 `maykrd` below a loop of the shell in place of launchd. Killed, it is back, and a bead made
 before is there. Told to stop, it stays down. The first of the two needs the tool of the work
@@ -230,7 +228,8 @@ a `stop` that did not wait until launchd had let go. Each has a test now.
 ## Second look
 
 A second reader went through the branch, planted errors of their own and mended what they found.
-The 43 tests of the builder became 49.
+The 43 tests of the builder became 51. The 84 errors the builder planted were not planted again
+after these mends.
 
 Mended:
 
@@ -239,6 +238,12 @@ Mended:
 - With `HOME` empty or relative, `maykrd service install` wrote the definition into the directory
   it was run in, and said that launchd starts the daemon at every login. Such a `HOME` is
   refused now.
+- `maykrd service stop` waited until the lock was free. launchd tries a job whose starts fail
+  again and again, also while a daemon runs that somebody started by hand. Its next try can take
+  the lock in the moment that one lets go of it. `stop` then waited out its patience and said
+  that the daemon it had told still had a job in hand, which was not so. It waits now until that
+  process does not hold the lock, and goes on to ask launchd to let go of the job. That launchd
+  then ends what it started is its own doing: no test shows it.
 - The test that kills the daemon waited until something listened and the lock named another
   holder. A killed daemon still takes a call for a moment, and a free lock names none. So the
   wait could end too early: of 60 kills with 50 looks each, 13 looks were wrong, and the whole
@@ -246,8 +251,8 @@ Mended:
 - Three tests are named for what they show, as the critic asked: the text of the definition, the
   call that asks launchd to let go of a job, the hook for a panic alone.
 
-Twenty errors were planted, one at a time, and taken back. Nine turned a test red at once. Seven
-passed every test, and each has a test now:
+Twenty-two errors were planted, one at a time, and taken back. Eleven turned a test red at once,
+two of them in the lines of the mended `stop`. Eight passed every test, and each has a test now:
 
 - the state tree made for everybody to read;
 - the escapes of a definition undone in the wrong order;
@@ -255,16 +260,15 @@ passed every test, and each has a test now:
 - a definition that cannot be read, taken for none;
 - a lock that is held and names nobody, taken for free;
 - a `stop` that promises a start at the next login where no definition is;
-- an answer of launchd that nobody knows, taken for a job it holds.
+- an answer of launchd that nobody knows, taken for a job it holds;
+- "nobody is logged in" after a `bootout`, not taken for a job that is gone.
 
-Four pass every test still:
+Three pass every test still:
 
 - `ps` without `-ww`. On the Mac this was read on, `ps` cuts no line short when its output is no
   terminal, so nothing shows the difference there.
 - A signal that fails because the daemon has just ended, taken for a failure. It needs the daemon
   to end between two looks.
-- "Nobody is logged in" after a `bootout`, not taken for a job that is gone. It needs a logout
-  while `stop` runs.
 - A `ps` that gives no answer, taken for the daemon of the job. `ps` has a fixed path, and no
   test can put another program there.
 
