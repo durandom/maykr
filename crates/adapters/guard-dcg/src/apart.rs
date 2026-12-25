@@ -56,9 +56,21 @@ pub(crate) fn by_itself(words: &[&str], hidden: bool, here: &Here<'_>) -> Vec<St
 
 /// Where in a command a shell is named, which runs what it is handed.
 pub(crate) fn shell(words: &[&str]) -> Option<usize> {
-    let is_shell = |word: &&str| SHELLS.iter().any(|shell| is(word, shell));
     let mut places = words.iter();
     places.position(|word| is_shell(word) || is_terminal(word))
+}
+
+/// Whether a shell takes its input for its script: only flags stand behind it,
+/// or the one that says so.
+pub(crate) fn reads_its_input(words: &[&str]) -> bool {
+    words.iter().rposition(is_shell).is_some_and(|shell| {
+        let behind = &words[shell + 1..];
+        behind.contains(&"-s") || behind.iter().all(|word| word.starts_with('-'))
+    })
+}
+
+fn is_shell(program: &&str) -> bool {
+    SHELLS.iter().any(|shell| is(program, shell))
 }
 
 /// Whether a program types its words in another terminal, or opens one with
@@ -471,6 +483,22 @@ mod tests {
             (&[], None),
         ] {
             assert_eq!(shell(words), at, "{words:?}");
+        }
+        for words in [
+            &["bash"][..],
+            &["ssh", "h", "sudo", "bash", "-e"],
+            &["bash", "-s", "a"],
+        ] {
+            assert!(reads_its_input(words), "{words:?}");
+        }
+        for words in [
+            &["bash", "a", "-e"][..],
+            &["bash", "-c", "a"],
+            &["ssh", "-s", "bash", "a"],
+            &["a", "-s"],
+            &[],
+        ] {
+            assert!(!reads_its_input(words), "{words:?}");
         }
         let said = |words: &[&str]| quoted(words).collect::<Vec<_>>();
         assert_eq!(said(&["a", "-c", "\"a \\\"b\\\"\"", "c"]), ["a \"b\""]);

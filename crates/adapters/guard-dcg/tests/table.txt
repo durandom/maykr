@@ -602,14 +602,21 @@ core.filesystem:rm-rf-general | tmux new-session -d -s x "cd /srv/x && rm -rf sr
 system.processes:pkill | tmux split-window 'f() { pkill node; }; f'
 core.git:reset-hard | ssh h "tmux send-keys -t x 'git reset --hard' Enter"
 core.git:reset-hard | screen -S x -X stuff $'git reset --hard\\n'
+core.git:checkout-discard | cat > a.md <<EOT\nIt's `git checkout src/a.rs`\nEOT
+core.git:reset-hard | x=$(cat <<'EOT')\ngit reset --hard\nEOT
+core.git:reset-hard | echo `bash <<'EOT'\ngit reset --hard\nEOT\n`
 
 # An apostrophe in a text behind `<<`, in a comment there, and in quotes that
-# stand in other quotes.
+# stand in other quotes. A command that is escaped in such a text, and one behind
+# an end word that is no plain one.
 core.git:reset-hard | git commit -m "$(cat <<'EOT'\nIt's done\nEOT\n)" && eval 'git reset --hard'
 core.git:reset-hard | cat > a.md <<EOT\nIt's done\nEOT\nssh h 'git reset --hard'
 core.git:reset-hard | cat <<'EOT' | bash\n# It's old\ngit reset --hard\nEOT
 core.git:reset-hard | bash <<'EOT'\nset -e # x \\\ngit reset --hard\nEOT
 core.git:reset-hard | sh -c '# x \\\ngit reset --hard'
+core.git:reset-hard | bash <<EOT\necho "\\$(git reset --hard)"\nEOT
+core.git:checkout-discard | ssh h bash <<EOT\nx=\\`git checkout -- .\\`\nEOT
+core.git:reset-hard | cat > a.md <<'Ü'\nIt's done\nÜ\ngit reset --hard
 core.git:reset-hard | echo "$(echo "it's")" 'x y' && git reset --hard
 core.git:reset-hard | echo "${x:-"it's"}" && git reset --hard
 heredoc.python:shutil_rmtree | ls # It's old\npython3 - <<'EOT'\nimport shutil\ns = "it's"\nshutil.rmtree("src")\nEOT
@@ -637,6 +644,11 @@ go | eval "# it's fine\ngit status"
 go | ls # It's fine\npython3 - <<'EOT'\nimport re\ns = "it's"\nre.sub(r'\\s+', ' ', s)\nEOT
 go | git commit -m "$(cat <<'EOT'\nIt's done: git checkout src/a.rs\n# Don't\nEOT\n)" && git log -1
 go | cat > a.sh <<'EOT'\nf() { pkill node; }\ngit checkout src/a.rs\nEOT
+go | cat > a.md <<EOT\nIt's `git status`, not \\`git checkout src/a.rs\\`\nEOT
+go | bash <<EOT\nfor f in \\$(ls); do echo "\\$f"; done\ngit status\nEOT
+go | (cat <<'EOT') && ls\ngit reset --hard\nEOT
+go | cat > a.md <<'Ü'\nIt's done\nÜ\nls
+go | echo 'git is fine' | ssh h 'cat > a.md'
 
 # Let go although something may be lost: what this guard does not see.
 go | tmux new -d git reset --hard
