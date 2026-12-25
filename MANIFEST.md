@@ -186,6 +186,11 @@ tasks. They are proposals until the Slayer steers them; then the UAC coordinates
 - Threat model: sloppy agents, not hostile ones. Shims, hooks and the daemon as single
   writer suffice; daemon and agents may share an OS account. Hardening later means moving
   the daemon to its own account, without a redesign.
+- A role file may name harnesses on which the daemon starts the role with their checks off
+  (`yolo`), and may propose it for a session the Slayer opens. Then the text of the role
+  holds the Session, and what the daemon and the forge refuse. A role file is no bound for
+  what the Slayer opens: whoever may ask as the Slayer may switch the checks off. Under
+  `trust = "none"` that is whoever comes by the daemon's socket without a token.
 
 ## Decisions so far (2026-12-23)
 

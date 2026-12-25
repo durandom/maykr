@@ -3403,6 +3403,29 @@ Project, spend metering, Arena fail-over, role memory, Keycard as a block.
       (rex 1.0.1; ten by the documentation of a later one). The mux says "absent" for its agents
       then and cannot stop them; a test holds this. The daemon must not take "absent" for
       "ended" inside that time.
+      Done, package `iface`: what a surface and the daemon say to each other about opening a
+      session and going to one, the final role file, and the one place that says which harness
+      may run. The wire is closed for the first install. Notes: `docs/build/iface.md`.
+      Decided: the Slayer chooses harness and yolo each time he opens a session. What he leaves
+      out is what the role file says.
+      Decided: what the daemon starts by itself runs without checks only on a harness that the
+      role file lists by name (`[harness] yolo`). The shipped Sentinel lists codex, no other role
+      lists one.
+      Decided: a role can be opened by hand when its file has the table `[open]`. Shipped is the
+      UAC's. The old line `yolo = "opened"` is refused by name, and the refusal says what to
+      write instead. The table is refused on a role with a seat per bead.
+      Decided: `openings` says what can be opened and asks no mux. `session_switch` goes to a
+      session and changes nothing about it. An opening goes there by itself. That no app shows
+      it is part of the answer and no error.
+      Decided: which harness may run is said by one function (`maykr-daemon/src/allowed.rs`),
+      once per role when the files are read. The opener, the launcher, the browser and `maykrd
+      check` go by that answer.
+      Decided: the daemon opens no Project with a role whose own harness may not run.
+      Needs a hand on a home set up before: `roles/uac.toml` of each Project loses the line
+      `yolo = "opened"` and gets `[open]` with `yolo = true` as its last table, between the stop
+      of the old daemon and the start of the new one.
+      Open: the coordinating role alone is opened until package `daemon`. The command line and
+      the browser ask for the role `uac` by that name until package `surfaces`.
 ## Prerequisites
 
 Needed by step 11 unless noted. All are the Slayer's to grant or do.
