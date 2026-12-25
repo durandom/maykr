@@ -197,18 +197,31 @@ target = { to = "assigned" }
 reason = "What this bead waited for is closed. Claim it and do the work."
 bound = { max = 3, then = "notify_slayer" }
 
-# Ready, not assigned. Nobody is assigned to the bead that became ready: the
-# coordinating role sees who takes it.
+# Ready, not assigned. Nobody is assigned to the bead that became ready and
+# nobody has it: the coordinating role sees who takes it.
 [[rule]]
 id = "ready-unassigned"
 on = { change = "became_ready" }
 by = ["system"]
-bead = { kinds = ["epic", "task", "bug"], assigned = false }
+bead = { kinds = ["epic", "task", "bug"], assigned = false, owned = false }
 require = ["go"]
 reaction = "summon"
 target = { to = "coordinator" }
 reason = "What this bead waited for is closed and no seat is assigned to it. See who takes it."
 bound = { max = 3, then = "notify_slayer" }
+
+# Wait over. The owner reported that it waits for a bead or a seat, and that
+# bead, or the bead of that seat, is closed: the owner goes on.
+[[rule]]
+id = "wait-over"
+on = { change = "became_ready" }
+by = ["system"]
+bead = { owned = true }
+require = ["go"]
+reaction = "summon"
+target = { to = "owner" }
+reason = "What you waited for on this bead is closed. Go on from your last checkpoint."
+bound = { max = 10, then = "notify_slayer" }
 
 # Gave up. A session reported that its seat cannot do the work: the
 # coordinating role hears of it, for nobody else would. It is news and starts

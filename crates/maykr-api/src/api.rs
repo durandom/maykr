@@ -1353,7 +1353,9 @@ impl From<EngineError> for ApiError {
             EngineError::NoTracker => ErrorCode::NoTracker,
             EngineError::NoSuchMail { .. } | EngineError::NoAuthor { .. } => ErrorCode::NoMail,
             EngineError::NotADecision { .. } => ErrorCode::NotADecision,
-            EngineError::NoAnswer { .. } | EngineError::NotANote => ErrorCode::BadRequest,
+            EngineError::NoAnswer { .. }
+            | EngineError::NotANote
+            | EngineError::WaitsForItself { .. } => ErrorCode::BadRequest,
             EngineError::NoSuchOption { .. } => ErrorCode::NoOption,
             EngineError::Answered { .. } => ErrorCode::Answered,
             EngineError::NotSlayer { .. } => ErrorCode::NotSlayer,

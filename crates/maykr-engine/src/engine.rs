@@ -46,9 +46,14 @@ pub enum EngineError {
     #[error("no session {session} is in work")]
     NoSession { session: SessionId },
     /// No session can be started for the seat a post is addressed to, so
-    /// nobody would ever read it.
+    /// nobody would ever read it; or for the seat a session waits for, so
+    /// nobody would ever end the wait.
     #[error("there is no seat {seat}")]
     NoSuchSeat { seat: SeatAddress, why: NoSeat },
+    /// A session reported that it waits for its own seat or its own bead.
+    /// That wait would never end.
+    #[error("{seat} cannot wait for itself: name the bead or the seat it needs")]
+    WaitsForItself { seat: SeatAddress },
     /// A post without a subject goes on the tracker bead of the Project,
     /// and the work store holds none.
     #[error("the Project has no tracker bead to put a post without a subject on")]

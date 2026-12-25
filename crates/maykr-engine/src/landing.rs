@@ -8,13 +8,14 @@
 use std::collections::BTreeMap;
 
 use maykr_core::{
-    Actor, Bead, BeadError, BeadFilter, BeadId, BeadState, BeadStore, Change, ChangeKind,
+    Actor, Bead, BeadError, BeadFilter, BeadId, BeadKind, BeadState, BeadStore, Change, ChangeKind,
     ChangeSeq, CommitId, Fact, FactIntent, Forge, ForgeError, Gate, GateRun, GateStatus,
     LandingResult, Ledger, LedgerError, LedgerState, Mux, Reaction, ReactionIntent, SeatAddress,
     SessionId, Timestamp, Verdict,
 };
 
 use crate::pace::Stage;
+use crate::session::{ended_by, waits_on};
 use crate::{Engine, EngineError};
 
 /// Why the gate runs again for a head that had its verdict.
@@ -453,8 +454,13 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
         self.ledger.save(state)
     }
 
-    /// A bead closed: every bead that waited for it and now waits for no
-    /// other gets the fact that it became ready, once.
+    /// A bead closed: every bead that waited for it and now waits for nothing
+    /// any more gets the fact that it became ready, once.
+    ///
+    /// A bead without an owner waits for the beads it depends on. A bead with
+    /// one is in work: it waits when its owner reported so, for what the
+    /// owner named, and else not. A decision ends no such wait: its answer
+    /// wakes the seat that asked (R5), and dismissed it wakes nobody.
     pub(crate) fn readied(
         &self,
         state: &mut LedgerState,
@@ -466,13 +472,22 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
             let found = all.iter().find(|bead| bead.id == *id);
             found.is_none_or(|bead| bead.state == BeadState::Closed)
         };
+        let decided = |bead: &Bead| bead.id == closed.bead && bead.kind == BeadKind::Decision;
+        let decided = all.iter().any(decided);
         let waited = |bead: &&Bead| {
-            bead.state != BeadState::Closed && bead.dependencies.contains(&closed.bead)
+            let over = if bead.owner.is_none() {
+                let depends = bead.dependencies.contains(&closed.bead);
+                depends && bead.dependencies.iter().all(is_closed)
+            } else {
+                let on = waits_on(bead);
+                !decided && on.as_ref().and_then(ended_by) == Some(&closed.bead)
+            };
+            bead.state != BeadState::Closed && over
         };
         for bead in all.iter().filter(waited) {
             let put_down =
                 |fact: &FactIntent| fact.bead == bead.id && fact.fact == Fact::BecameReady;
-            if bead.dependencies.iter().all(is_closed) && !state.facts.iter().any(put_down) {
+            if !state.facts.iter().any(put_down) {
                 state.facts.push(FactIntent {
                     bead: bead.id.clone(),
                     fact: Fact::BecameReady,

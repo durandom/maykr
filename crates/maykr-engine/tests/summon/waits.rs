@@ -1,0 +1,348 @@
+//! Waits end. An owner that reported what it waits for is woken when that is
+//! closed, once, and a wait that could never end is refused.
+
+use maykr_core::steering::Action;
+use maykr_core::{
+    Actor, BeadError, BeadId, BeadKind, BeadStore, ChangeKind, ClaimNumber, InboxKind, Report,
+    SeatAddress, SessionId, WaitingOn,
+};
+use maykr_engine::{EngineError, NoSeat, Step, WAITING_ON};
+use maykr_testkit::Crash;
+
+use super::{
+    World, beat, dismissed_for_good, notices, parsed, sentinel, summon, t, the_notice, uac, world,
+};
+
+fn s1() -> SessionId {
+    parsed("s-1")
+}
+
+/// How often it was recorded on a bead that it waits for nothing any more.
+fn ready(w: &World, bead: &BeadId) -> usize {
+    let facts = w.facts(bead).into_iter();
+    facts
+        .filter(|what| *what == ChangeKind::BecameReady)
+        .count()
+}
+
+fn on_bead(bead: &BeadId) -> WaitingOn {
+    WaitingOn::Bead { bead: bead.clone() }
+}
+
+fn on_seat(seat: SeatAddress) -> WaitingOn {
+    WaitingOn::Seat { seat }
+}
+
+/// The Sentinel of `one` reports at second 5 that it waits, and ends.
+fn waits_on(w: &World, on: WaitingOn) {
+    w.at_work(&w.one, "s-1");
+    let report = Report::Waiting { on };
+    w.engine().report(&s1(), report, t(5)).unwrap();
+    w.exit(&sentinel(&w.one));
+    beat(w, 6, 2);
+}
+
+/// The Slayer closes a bead at second 10 and the daemon reads it at once.
+fn closes(w: &World, bead: &BeadId) {
+    w.store().close(&Actor::Slayer, bead, t(10)).unwrap();
+    w.engine().pump(t(11)).unwrap();
+}
+
+/// The owner of `one` is woken once, and its brief ends the wait.
+fn goes_on(w: &World) {
+    assert_eq!(ready(w, &w.one), 1);
+    let wake = summon(w.last_change(), "wait-over", &sentinel(&w.one));
+    let pumped = w.engine().pump(t(12)).unwrap();
+    assert_eq!(pumped.summons, [(wake.clone(), Step::Started)]);
+    let brief = w.engine().brief(&wake, &parsed("s-2"), t(13)).unwrap();
+    assert_eq!((&brief.bead, brief.claim), (&w.one, Some(ClaimNumber(1))));
+    let held = w.store.show(&w.one).unwrap();
+    assert!(!held.metadata.contains_key(WAITING_ON));
+    beat(w, 14, 5);
+    assert_eq!(ready(w, &w.one), 1);
+    assert_eq!(w.mux.started().len(), 2);
+}
+
+#[test]
+fn an_owner_is_woken_once_when_the_bead_it_waits_for_closes() {
+    let w = world();
+    waits_on(&w, on_bead(&w.two));
+    assert_eq!(ready(&w, &w.one), 0);
+
+    closes(&w, &w.two);
+
+    goes_on(&w);
+}
+
+#[test]
+fn an_owner_that_waits_for_a_seat_is_woken_when_the_bead_of_that_seat_closes() {
+    let w = world();
+    waits_on(&w, on_seat(sentinel(&w.two)));
+
+    closes(&w, &w.two);
+
+    goes_on(&w);
+}
+
+#[test]
+fn another_bead_that_closes_ends_no_wait() {
+    let w = world();
+    let other = w.add(BeadKind::Task, "Something else", Some(&w.mission));
+    waits_on(&w, on_bead(&w.two));
+
+    closes(&w, &other);
+    beat(&w, 12, 3);
+
+    assert_eq!(ready(&w, &w.one), 0);
+    assert_eq!(w.mux.started().len(), 1);
+}
+
+#[test]
+fn a_daemon_killed_after_any_side_effect_wakes_the_waiting_owner_once() {
+    let mut points = 0;
+    for point in 1.. {
+        let w = world();
+        waits_on(&w, on_bead(&w.two));
+        w.store().close(&Actor::Slayer, &w.two, t(10)).unwrap();
+        w.crash.after(point);
+        let died = Crash::catch(|| beat(&w, 11, 3)).is_err();
+        w.crash.disarm();
+        beat(&w, 14, 3);
+        assert_eq!(ready(&w, &w.one), 1, "killed after {point}");
+        assert_eq!(w.mux.started().len(), 2, "killed after {point}");
+        if !died {
+            break;
+        }
+        points = point;
+    }
+    // The save with the fact, the fact, the save that takes it out, the
+    // save of the wake, that of the start, the start.
+    assert!(points >= 6, "{points} side effects");
+}
+
+#[test]
+fn an_owner_that_works_is_not_woken_when_a_bead_its_own_depends_on_closes() {
+    let w = world();
+    w.at_work(&w.one, "s-1");
+    // It is found out while the work is under way, and it goes on without.
+    (w.store())
+        .add_dependency(&Actor::Slayer, &w.one, &w.two, t(3))
+        .unwrap();
+
+    closes(&w, &w.two);
+    beat(&w, 12, 3);
+
+    assert_eq!(ready(&w, &w.one), 0);
+    assert!(w.ledger.state().intents.len() == 1, "its own summon only");
+}
+
+#[test]
+fn an_answer_wakes_who_asked_once() {
+    let w = world();
+    let seat = sentinel(&w.one);
+    w.at_work(&w.one, "s-1");
+    let decision = asks(&w, &seat);
+    let waiting = Report::Waiting {
+        on: on_bead(&decision),
+    };
+    w.engine().report(&s1(), waiting, t(4)).unwrap();
+    w.exit(&seat);
+    beat(&w, 5, 2);
+
+    (w.engine())
+        .answer(&decision, Some("New"), None, &Actor::Slayer, t(10))
+        .unwrap();
+    beat(&w, 11, 4);
+
+    let intents = w.ledger.state().intents;
+    let rules: Vec<&str> = intents.keys().map(|id| id.rule().as_str()).collect();
+    assert_eq!(rules, ["r5"]);
+    assert_eq!(ready(&w, &w.one), 0);
+    assert_eq!(w.mux.started().len(), 2);
+}
+
+#[test]
+fn a_dismissed_question_wakes_nobody_not_even_who_waits_for_it() {
+    let w = world();
+    let seat = sentinel(&w.one);
+    w.at_work(&w.one, "s-1");
+    let decision = asks(&w, &seat);
+    let waiting = Report::Waiting {
+        on: on_bead(&decision),
+    };
+    w.engine().report(&s1(), waiting, t(4)).unwrap();
+    w.exit(&seat);
+
+    (w.engine())
+        .dismiss(&decision, &Actor::Slayer, t(10))
+        .unwrap();
+    beat(&w, 11, 4);
+
+    assert_eq!(ready(&w, &w.one), 0);
+    assert_eq!(w.mux.started().len(), 1);
+}
+
+/// The Sentinel of `one` asks the Slayer, at second 3.
+fn asks(w: &World, seat: &SeatAddress) -> BeadId {
+    let options = ["Old".to_owned(), "New".to_owned()];
+    (w.engine())
+        .ask(seat, &w.one, "Old API or new?", &options, None, t(3))
+        .unwrap()
+}
+
+// What is no wait at all.
+
+#[test]
+fn a_wait_for_its_own_a_closed_or_an_unknown_bead_is_refused_and_the_session_goes_on() {
+    let w = world();
+    let closed = w.add(BeadKind::Task, "Done long ago", Some(&w.mission));
+    w.store().close(&Actor::Slayer, &closed, t(0)).unwrap();
+    let unknown: BeadId = parsed("no-such-bead");
+    let own = sentinel(&w.one);
+    w.at_work(&w.one, "s-1");
+    let on_itself = || EngineError::WaitsForItself { seat: own.clone() };
+    let is_closed = || EngineError::Store(BeadError::Closed { id: closed.clone() });
+    let not_found = BeadError::NotFound {
+        id: unknown.clone(),
+    };
+    let no_seat = |seat: &SeatAddress, why| EngineError::NoSuchSeat {
+        seat: seat.clone(),
+        why,
+    };
+    let nobody = NoSeat::NoSuchBead {
+        bead: unknown.clone(),
+    };
+    let ghost: SeatAddress = parsed("ghost@maykr");
+    let cases = [
+        (on_bead(&w.one), on_itself()),
+        (on_seat(own.clone()), on_itself()),
+        (on_bead(&closed), is_closed()),
+        (on_seat(sentinel(&closed)), is_closed()),
+        (on_bead(&unknown), EngineError::Store(not_found)),
+        (
+            on_seat(sentinel(&unknown)),
+            no_seat(&sentinel(&unknown), nobody),
+        ),
+        (on_seat(ghost.clone()), no_seat(&ghost, NoSeat::UnknownRole)),
+    ];
+    let before = (w.last_change(), w.ledger.state());
+
+    for (on, why) in cases {
+        let report = Report::Waiting { on };
+        let refused = w.engine().report(&s1(), report.clone(), t(9));
+        assert_eq!(refused, Err(why), "{report:?}");
+    }
+
+    // Nothing was written, and the session works on and reports later.
+    assert_eq!((w.last_change(), w.ledger.state()), before);
+    assert_eq!(w.engine().may_work(&s1(), t(9)), Ok(()));
+    let waiting = Report::Waiting {
+        on: on_bead(&w.two),
+    };
+    assert!(w.engine().report(&s1(), waiting, t(10)).is_ok());
+}
+
+// Waiting for the Slayer.
+
+#[test]
+fn who_waits_for_the_slayer_and_asked_nothing_is_told_in_the_inbox() {
+    let w = world();
+    let seat = sentinel(&w.one);
+
+    waits_on(&w, WaitingOn::Slayer);
+
+    let post = format!(
+        "`maykr post {seat} \"<what it shall do>\" --about {}`",
+        w.one
+    );
+    the_notice(&w, &w.one, &["waits for the Slayer", &post]);
+    // At the report, and not again as long as it waits.
+    dismissed_for_good(&w, &w.one, 20);
+    assert_eq!(w.mux.started().len(), 1);
+
+    // What the notice names wakes the seat, and the wait is over.
+    (w.engine())
+        .post(
+            &Actor::Slayer,
+            &seat,
+            Some(&w.one),
+            "Take the old API.",
+            t(9000),
+        )
+        .unwrap();
+    beat(&w, 9001, 1);
+    let briefs = w.fetch(&mut w.engine(), &seat, t(9002));
+    assert_eq!(briefs[0].mail[0].text, "Take the old API.");
+    let held = w.store.show(&w.one).unwrap();
+    assert!(!held.metadata.contains_key(WAITING_ON));
+}
+
+#[test]
+fn a_seat_without_a_bead_that_waits_for_the_slayer_is_told_of_on_the_tracker() {
+    let w = world();
+    let tracker = w.tracker();
+    w.coordinating("s-1");
+    let waiting = Report::Waiting {
+        on: WaitingOn::Slayer,
+    };
+
+    w.engine().report(&s1(), waiting, t(5)).unwrap();
+    beat(&w, 6, 2);
+
+    the_notice(&w, &tracker, &["uac@maykr", "waits for the Slayer"]);
+}
+
+#[test]
+fn who_has_something_in_the_inbox_and_waits_for_the_slayer_is_not_told_of() {
+    // A question it asked.
+    let w = world();
+    w.at_work(&w.one, "s-1");
+    asks(&w, &sentinel(&w.one));
+    let waiting = || Report::Waiting {
+        on: WaitingOn::Slayer,
+    };
+    w.engine().report(&s1(), waiting(), t(5)).unwrap();
+    beat(&w, 6, 2);
+    assert_eq!(notices(&w), []);
+
+    // A note it left, on whatever bead: it begins with its address.
+    let w = world();
+    w.at_work(&w.one, "s-1");
+    let note = format!("{}: The test host is down.", sentinel(&w.one));
+    (w.engine())
+        .notify(&w.mission, InboxKind::Notice, &note, t(4))
+        .unwrap();
+    w.engine().report(&s1(), waiting(), t(5)).unwrap();
+    beat(&w, 6, 2);
+    assert_eq!(notices(&w), [(w.mission.clone(), note)]);
+}
+
+#[test]
+fn who_stops_on_a_hold_and_waits_for_the_slayer_is_not_told_of() {
+    let w = world();
+    w.at_work(&w.one, "s-1");
+    w.steer(Action::Hold, &w.mission);
+    beat(&w, 3, 1);
+
+    let waiting = Report::Waiting {
+        on: WaitingOn::Slayer,
+    };
+    w.engine().report(&s1(), waiting, t(5)).unwrap();
+    beat(&w, 6, 3);
+
+    // The Slayer made it stop and knows.
+    assert_eq!(notices(&w), []);
+}
+
+#[test]
+fn the_question_of_another_seat_does_not_speak_for_who_waits() {
+    let w = world();
+    let options = ["Yes".to_owned(), "No".to_owned()];
+    (w.engine())
+        .ask(&uac(), &w.one, "Go on with it?", &options, None, t(0))
+        .unwrap();
+
+    waits_on(&w, WaitingOn::Slayer);
+
+    the_notice(&w, &w.one, &["waits for the Slayer"]);
+}

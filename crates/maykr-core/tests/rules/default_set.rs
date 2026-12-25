@@ -17,7 +17,7 @@ use crate::{
 const SENTINEL: &str = "sentinel@maykr/maykr-12";
 
 /// The ids of the default set, in the order of the file.
-const IDS: [&str; 20] = [
+const IDS: [&str; 21] = [
     "r1",
     "r2",
     "r3",
@@ -34,6 +34,7 @@ const IDS: [&str; 20] = [
     "landing-refused",
     "ready-assigned",
     "ready-unassigned",
+    "wait-over",
     "gave-up",
     "nothing-to-land",
     "gate",
@@ -320,6 +321,11 @@ fn firing() -> Vec<(&'static str, Scene, Reaction)> {
             woken("uac@maykr", "ready-unassigned"),
         ),
         (
+            "wait-over",
+            scene(Actor::Daemon, ChangeKind::BecameReady, owned_task()),
+            woken(SENTINEL, "wait-over"),
+        ),
+        (
             "gave-up",
             scene(Actor::Daemon, gave_up_of(SENTINEL), owned_task()),
             woken("uac@maykr", "gave-up"),
@@ -451,6 +457,12 @@ fn silent() -> Vec<(&'static str, Scene, WhyNot)> {
             scene(Actor::Daemon, ChangeKind::BecameReady, assigned_task()),
             WhyNot::Assigned,
         ),
+        // Nobody owns it: nobody waited for anything.
+        (
+            "wait-over",
+            scene(Actor::Daemon, ChangeKind::BecameReady, assigned_task()),
+            WhyNot::NotOwned,
+        ),
         // The coordinating role gave up itself: its report is on the tracker.
         (
             "gave-up",
@@ -501,6 +513,23 @@ fn a_bead_that_became_ready_starts_its_assigned_seat_only_with_go_and_without_an
         Outcome::NotFired(WhyNot::ActorKind {
             actor: ActorKind::Agent
         })
+    );
+}
+
+#[test]
+fn an_owner_whose_wait_is_over_is_woken_only_with_go() {
+    let over = || scene(Actor::Daemon, ChangeKind::BecameReady, owned_task());
+    // The owner, and not the coordinating role beside it.
+    assert_eq!(over().reactions(), [woken(SENTINEL, "wait-over")]);
+    assert_eq!(over().without_go().reactions(), []);
+    assert_eq!(
+        over().without_go().outcome("wait-over"),
+        Outcome::NotFired(WhyNot::NoGo)
+    );
+    assert_eq!(
+        over().after("wait-over", 10).reactions(),
+        [notice()],
+        "ten wakes on one bead are enough"
     );
 }
 

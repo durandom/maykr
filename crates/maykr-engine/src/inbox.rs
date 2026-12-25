@@ -250,6 +250,17 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
         Ok(items)
     }
 
+    /// Whether something of a seat waits in the Inbox: a decision it asked
+    /// for, or a reply or note of it, which begins with its address.
+    pub(crate) fn in_the_inbox(&self, seat: &SeatAddress) -> Result<bool, EngineError> {
+        let by = format!("{seat}: ");
+        let of_it = |item: &InboxItem| match item {
+            InboxItem::Decision { asked_by, .. } => asked_by.as_ref() == Some(seat),
+            InboxItem::Note { text, .. } => text.starts_with(&by),
+        };
+        Ok(self.inbox_slayer()?.iter().any(of_it))
+    }
+
     /// Takes a bead out of the Inbox, with every reply and notice on it.
     /// Only the Slayer dismisses. A decision that is dismissed closes
     /// without an answer: nobody is woken.
