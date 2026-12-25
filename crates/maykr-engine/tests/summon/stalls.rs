@@ -30,7 +30,7 @@ fn a_brief_nobody_fetches_is_told_to_the_slayer_once() {
     let said = [
         "did not fetch its brief",
         "60 seconds",
-        "Look at it on triton",
+        &format!("Look at it on {}", triton()),
     ];
     the_notice(&w, &w.one, &[&id.to_string(), said[0], said[1], said[2]]);
     dismissed_for_good(&w, &w.one, 2 * DEADLINE);

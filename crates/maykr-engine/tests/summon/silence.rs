@@ -197,7 +197,11 @@ fn a_session_that_cannot_be_typed_into_is_told_to_the_slayer() {
         beats(&w, 10, 140);
 
         let seat = sentinel(&w.one).to_string();
-        the_notice(&w, &w.one, &[&seat, "triton", "without a report", why]);
+        the_notice(
+            &w,
+            &w.one,
+            &[&seat, triton().as_str(), "without a report", why],
+        );
         dismissed_for_good(&w, &w.one, 150);
         assert_eq!(w.mux.sent(&triton(), &id), [""; 0], "{why}");
         assert_eq!(fell_silent(&w, &w.one), 0, "{why}");
@@ -228,7 +232,7 @@ fn a_silent_session_without_a_bead_is_told_to_the_slayer() {
     assert_eq!(w.mux.sent(&ganymede(), &id), [SILENT_TEXT]);
     beats(&w, 140, 270);
     let next = "`maykr post uac@maykr \"<what it shall do>\"";
-    the_notice(&w, &tracker, &["uac@maykr", "ganymede", next]);
+    the_notice(&w, &tracker, &["uac@maykr", ganymede().as_str(), next]);
     dismissed_for_good(&w, &tracker, 280);
     assert_eq!(w.mux.sent(&ganymede(), &id), [SILENT_TEXT]);
     assert_eq!(fell_silent(&w, &tracker), 0);

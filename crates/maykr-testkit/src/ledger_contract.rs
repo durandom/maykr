@@ -162,7 +162,7 @@ fn some_state() -> LedgerState {
         state.worktrees.insert(seat, kept);
     }
     state.hops.insert(bead("maykr-12"), 3);
-    let cut_off = "triton".parse().expect("the name of an Arena");
+    let cut_off = "second-arena".parse().expect("the name of an Arena");
     state.unreachable.insert(cut_off);
     state
 }

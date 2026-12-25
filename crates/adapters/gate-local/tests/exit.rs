@@ -616,7 +616,8 @@ fn a_sentinel_that_falls_silent_is_brought_back_without_the_slayer() {
     stage.until("the silence", |stage| !stage.woken(&uac()).is_empty());
     // It was reminded once before anybody else heard of it.
     let (session, _) = stage.session_of(&seat).expect("it still runs");
-    assert_eq!(stage.mux.sent(&parsed("triton"), &session), [SILENT_TEXT]);
+    let arena = &config().roles[&seat.role].arena;
+    assert_eq!(stage.mux.sent(arena, &session), [SILENT_TEXT]);
     assert_eq!(stage.woken(&uac()), ["silent"]);
     stage.settle();
 

@@ -322,8 +322,9 @@ fn a_summon_that_is_not_carried_out_says_why() {
     let w = world();
     w.projects.mux().make_unreachable(&triton());
     assigned(&w, &w.one);
-    let why = "the Arena triton could not be asked";
-    the_row(&w, ("triton", 5), why, "maykr show");
+    let arena = triton();
+    let why = format!("the Arena {arena} could not be asked");
+    the_row(&w, (arena.as_str(), 5), &why, "maykr show");
 
     // The cap: before its first Session, and after one that was lost.
     let w = world();
