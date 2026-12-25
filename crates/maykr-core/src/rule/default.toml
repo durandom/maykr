@@ -184,8 +184,9 @@ by = ["system"]
 reaction = "notify_slayer"
 reason = "The forge refused to land the head of this bead."
 
-# Ready, assigned. The last bead this one waited for is closed and a seat is
-# assigned to it: that seat starts, as it would have at the assignment.
+# Ready, assigned. A seat was assigned to the bead and could not start: it
+# waited for a bead that is closed now, or for the go the Slayer has said
+# since. That seat starts, as it would have at the assignment.
 [[rule]]
 id = "ready-assigned"
 on = { change = "became_ready" }
@@ -194,7 +195,7 @@ bead = { kinds = ["epic", "task", "bug"], assigned = true }
 require = ["go", "ready", "not_owned"]
 reaction = "summon"
 target = { to = "assigned" }
-reason = "What this bead waited for is closed. Claim it and do the work."
+reason = "This bead is assigned to your seat and can start now. Claim it and do the work."
 bound = { max = 3, then = "notify_slayer" }
 
 # Ready, not assigned. Nobody is assigned to the bead that became ready and
@@ -211,7 +212,8 @@ reason = "What this bead waited for is closed and no seat is assigned to it. See
 bound = { max = 3, then = "notify_slayer" }
 
 # Wait over. The owner reported that it waits for a bead or a seat, and that
-# bead, or the bead of that seat, is closed: the owner goes on.
+# bead, or the bead of that seat, is closed: the owner goes on. When there is
+# no go at that time, it goes on with the next go.
 [[rule]]
 id = "wait-over"
 on = { change = "became_ready" }

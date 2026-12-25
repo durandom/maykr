@@ -7,11 +7,12 @@
 
 use std::collections::BTreeMap;
 
+use maykr_core::steering::{STEER_GO, below};
 use maykr_core::{
     Actor, Bead, BeadError, BeadFilter, BeadId, BeadKind, BeadState, BeadStore, Change, ChangeKind,
     ChangeSeq, CommitId, Fact, FactIntent, Forge, ForgeError, Gate, GateRun, GateStatus,
     LandingResult, Ledger, LedgerError, LedgerState, Mux, Reaction, ReactionIntent, SeatAddress,
-    SessionId, Timestamp, Verdict,
+    SessionId, Timestamp, Verdict, WaitingOn, field,
 };
 
 use crate::pace::Stage;
@@ -50,6 +51,34 @@ struct Judged {
     head: CommitId,
     base: CommitId,
     verdict: Verdict,
+}
+
+/// Whether the Slayer said go by this change. A go given anew, for a bead
+/// that was changed since, writes down what it approves over what it had
+/// approved: the label is there already.
+fn is_go(change: &Change) -> bool {
+    let go = match &change.what {
+        ChangeKind::LabelAdded { label } => label == STEER_GO,
+        ChangeKind::FieldSet { field, before, .. } => {
+            let record = field.starts_with(&field::metadata(&format!("{STEER_GO}.")));
+            record && before.is_some()
+        }
+        _ => false,
+    };
+    go && change.actor == Actor::Slayer
+}
+
+/// Puts down the fact that a bead became ready, unless it is there already.
+fn became_ready(state: &mut LedgerState, bead: &Bead, after: ChangeSeq, now: Timestamp) {
+    let there = |fact: &FactIntent| fact.bead == bead.id && fact.fact == Fact::BecameReady;
+    if !state.facts.iter().any(there) {
+        state.facts.push(FactIntent {
+            bead: bead.id.clone(),
+            fact: Fact::BecameReady,
+            at: now,
+            after,
+        });
+    }
 }
 
 impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
@@ -485,15 +514,53 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
             bead.state != BeadState::Closed && over
         };
         for bead in all.iter().filter(waited) {
-            let put_down =
-                |fact: &FactIntent| fact.bead == bead.id && fact.fact == Fact::BecameReady;
-            if !state.facts.iter().any(put_down) {
-                state.facts.push(FactIntent {
-                    bead: bead.id.clone(),
-                    fact: Fact::BecameReady,
-                    at: now,
-                    after: closed.seq,
-                });
+            became_ready(state, bead, closed.seq, now);
+        }
+        Ok(())
+    }
+
+    /// The Slayer said go: work it covers that could not start or go on for
+    /// want of a go gets the fact that it became ready, and the rules wake
+    /// its seat. That is work a seat was assigned to before, with no owner
+    /// yet, and work whose owner waited for something that closed while
+    /// there was no go.
+    ///
+    /// Nothing is recorded where the seat is woken anyway: by a summon that
+    /// is on its way, or by an assignment that came after the go and is yet
+    /// to be read (`changes` are those of this pump).
+    pub(crate) fn readied_by_go(
+        &self,
+        state: &mut LedgerState,
+        go: &Change,
+        changes: &[Change],
+        now: Timestamp,
+    ) -> Result<(), BeadError> {
+        if !is_go(go) {
+            return Ok(());
+        }
+        let all = self.store.list(&BeadFilter::default())?;
+        let is_over = |on: &WaitingOn| {
+            let on = ended_by(on).and_then(|id| all.iter().find(|bead| bead.id == *id));
+            on.is_some_and(|on| on.state == BeadState::Closed && on.kind != BeadKind::Decision)
+        };
+        for bead in below(&all, &go.bead) {
+            let assigned_later = changes.iter().any(|later| {
+                let assigned = matches!(later.what, ChangeKind::Assigned { .. });
+                assigned && later.bead == bead.id && later.seq > go.seq
+            });
+            let seat = match (&bead.owner, &bead.assigned) {
+                (Some(owner), _) if waits_on(bead).as_ref().is_some_and(is_over) => &owner.seat,
+                (None, Some(seat)) if bead.kind.is_work() && !assigned_later => seat,
+                _ => continue,
+            };
+            let on_its_way = state.intents.keys().any(|id| id.seat() == seat);
+            if on_its_way || bead.state == BeadState::Closed {
+                continue;
+            }
+            let explained = self.store.steering().explain(&self.store, &bead.id)?;
+            let free = bead.owner.is_some() || explained.ready();
+            if free && explained.steering.go_in_effect() {
+                became_ready(state, bead, go.seq, now);
             }
         }
         Ok(())

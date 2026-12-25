@@ -276,6 +276,7 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
             if !self.hop(&mut state, change, now, &mut pumped) {
                 self.react(&mut state, change, &bead, now, &mut pumped, &mut new)?;
                 self.spread(&mut state, change, now, &mut pumped, &mut new)?;
+                self.readied_by_go(&mut state, change, &changes, now)?;
             }
             state.cursor = change.seq;
         }

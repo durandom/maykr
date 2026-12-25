@@ -1,10 +1,11 @@
 //! Waits end. An owner that reported what it waits for is woken when that is
-//! closed, once, and a wait that could never end is refused.
+//! closed, once, and a wait that could never end is refused. Work that was
+//! assigned before its go starts with the go.
 
 use maykr_core::steering::Action;
 use maykr_core::{
-    Actor, BeadError, BeadId, BeadKind, BeadStore, ChangeKind, ClaimNumber, InboxKind, Report,
-    SeatAddress, SessionId, WaitingOn,
+    Actor, BeadError, BeadId, BeadKind, BeadStore, BeadUpdate, ChangeKind, ClaimNumber, InboxKind,
+    Report, SeatAddress, SessionId, WaitingOn,
 };
 use maykr_engine::{EngineError, NoSeat, Step, WAITING_ON};
 use maykr_testkit::Crash;
@@ -345,4 +346,181 @@ fn the_question_of_another_seat_does_not_speak_for_who_waits() {
     waits_on(&w, WaitingOn::Slayer);
 
     the_notice(&w, &w.one, &["waits for the Slayer"]);
+}
+
+// The go that comes after the assignment.
+
+/// An epic without a go, with one task below it that is assigned.
+fn assigned_without_go(w: &World) -> (BeadId, BeadId) {
+    let epic = w.add(BeadKind::Epic, "One more part", None);
+    let task = w.add(BeadKind::Task, "Its first task", Some(&epic));
+    w.assign(&task);
+    w.engine().pump(t(1)).unwrap();
+    assert_eq!(w.mux.started(), []);
+    (epic, task)
+}
+
+/// The seats a session was started for, in the order of their starts.
+fn started(w: &World) -> Vec<SeatAddress> {
+    let started = w.mux.started().into_iter();
+    started.map(|(_, id)| id.seat().clone()).collect()
+}
+
+#[test]
+fn a_go_starts_the_work_that_was_assigned_before_it() {
+    let w = world();
+    let (epic, task) = assigned_without_go(&w);
+    let unassigned = w.add(BeadKind::Task, "Its second task", Some(&epic));
+    let waits = w.add(BeadKind::Task, "Its third task", Some(&epic));
+    w.assign(&waits);
+    (w.store())
+        .add_dependency(&Actor::Slayer, &waits, &task, t(1))
+        .unwrap();
+
+    w.steer(Action::Go, &epic);
+    beat(&w, 2, 4);
+
+    // The coordinating role hears of the go, as before, and the Sentinel of
+    // the one task that can start is started.
+    assert_eq!(started(&w), [uac(), sentinel(&task)]);
+    assert_eq!(ready(&w, &task), 1);
+    assert_eq!((ready(&w, &unassigned), ready(&w, &waits)), (0, 0));
+    let briefs = w.fetch(&mut w.engine(), &sentinel(&task), t(6));
+    let [brief] = &briefs[..] else {
+        panic!("not one brief: {briefs:?}");
+    };
+    assert_eq!((&brief.bead, brief.claim), (&task, Some(ClaimNumber(1))));
+    let true_of_a_go = "This bead is assigned to your seat and can start now. \
+                        Claim it and do the work.";
+    assert_eq!(brief.reason, true_of_a_go);
+
+    // Its go taken back and given again starts nothing a second time.
+    w.steer(Action::ClearGo, &epic);
+    w.steer(Action::Go, &epic);
+    beat(&w, 7, 3);
+    assert_eq!(ready(&w, &task), 1);
+}
+
+#[test]
+fn a_go_given_anew_after_a_change_starts_what_was_assigned_meanwhile() {
+    let w = world();
+    let epic = w.add(BeadKind::Epic, "One more part", None);
+    let task = w.add(BeadKind::Task, "Its first task", Some(&epic));
+    w.steer(Action::Go, &epic);
+    beat(&w, 1, 1);
+    // The Slayer words the epic anew: the go is void until it is given for
+    // the new text. The label stays on the bead all the while.
+    let update = BeadUpdate::new().description("With the new API.");
+    (w.store())
+        .update(&Actor::Slayer, &epic, update, t(2))
+        .unwrap();
+    w.assign(&task);
+    beat(&w, 2, 2);
+    assert_eq!(started(&w), [uac()]);
+
+    w.steer(Action::Go, &epic);
+    beat(&w, 4, 3);
+
+    assert_eq!(started(&w), [uac(), sentinel(&task)]);
+    assert_eq!(ready(&w, &task), 1);
+}
+
+#[test]
+fn an_owner_whose_wait_ended_without_a_go_is_woken_by_the_next_go() {
+    let w = world();
+    waits_on(&w, on_bead(&w.two));
+    w.steer(Action::ClearGo, &w.mission);
+    closes(&w, &w.two);
+    beat(&w, 12, 3);
+    assert_eq!(w.mux.started().len(), 1, "without a go nobody goes on");
+
+    w.steer(Action::Go, &w.mission);
+    beat(&w, 20, 3);
+
+    assert_eq!(started(&w), [sentinel(&w.one), uac(), sentinel(&w.one)]);
+    let briefs = w.fetch(&mut w.engine(), &sentinel(&w.one), t(23));
+    let reason = "What you waited for on this bead is closed. Go on from your last checkpoint.";
+    assert_eq!(briefs[0].reason, reason);
+    beat(&w, 24, 3);
+    assert_eq!(w.mux.started().len(), 3);
+}
+
+#[test]
+fn a_go_wakes_no_owner_that_still_waits() {
+    let w = world();
+    waits_on(&w, on_bead(&w.two));
+    w.steer(Action::ClearGo, &w.mission);
+    beat(&w, 10, 1);
+
+    w.steer(Action::Go, &w.mission);
+    beat(&w, 20, 3);
+
+    assert_eq!(started(&w), [sentinel(&w.one), uac()]);
+    assert_eq!(ready(&w, &w.one), 0);
+}
+
+#[test]
+fn a_seat_that_is_woken_anyway_is_not_woken_by_the_go_a_second_time() {
+    // The coordinating role: the go itself wakes it.
+    let w = world();
+    let epic = w.add(BeadKind::Epic, "One more part", None);
+    (w.store())
+        .assign(&Actor::Slayer, &epic, &uac(), t(0))
+        .unwrap();
+    beat(&w, 1, 1);
+    w.steer(Action::Go, &epic);
+    beat(&w, 2, 3);
+    assert_eq!(ready(&w, &epic), 0);
+    assert_eq!(w.ledger.state().intents.len(), 1);
+
+    // A Sentinel that is assigned right after the go: the assignment
+    // starts it, though the daemon reads both at once.
+    let w = world();
+    let epic = w.add(BeadKind::Epic, "One more part", None);
+    let task = w.add(BeadKind::Task, "Its first task", Some(&epic));
+    w.steer(Action::Go, &epic);
+    let assigned = w.assign(&task);
+    beat(&w, 1, 3);
+    assert_eq!(ready(&w, &task), 0);
+    assert!(w.intent(&assigned).starts == 1);
+}
+
+#[test]
+fn a_go_under_a_hold_starts_the_assigned_work_when_the_hold_is_cleared() {
+    let w = world();
+    let (epic, task) = assigned_without_go(&w);
+    w.steer(Action::Hold, &epic);
+    w.steer(Action::Go, &epic);
+    beat(&w, 2, 3);
+    assert_eq!(started(&w), []);
+
+    w.steer(Action::ClearHold, &epic);
+    beat(&w, 5, 2);
+
+    assert!(started(&w).contains(&sentinel(&task)));
+}
+
+#[test]
+fn a_daemon_killed_after_any_side_effect_starts_the_assigned_work_once() {
+    let mut points = 0;
+    for point in 1.. {
+        let w = world();
+        let (epic, task) = assigned_without_go(&w);
+        w.steer(Action::Go, &epic);
+        w.crash.after(point);
+        let died = Crash::catch(|| beat(&w, 2, 3)).is_err();
+        w.crash.disarm();
+        beat(&w, 5, 3);
+        assert_eq!(ready(&w, &task), 1, "killed after {point}");
+        let mut started = started(&w);
+        started.sort();
+        assert_eq!(started, [sentinel(&task), uac()], "killed after {point}");
+        if !died {
+            break;
+        }
+        points = point;
+    }
+    // Two saves and a start for the coordinating role, the fact and its
+    // save, three for the Sentinel.
+    assert!(points >= 8, "{points} side effects");
 }

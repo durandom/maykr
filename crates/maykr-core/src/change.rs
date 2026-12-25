@@ -122,9 +122,10 @@ pub enum ChangeKind {
     },
     LeaseExpired,
     TimerFired,
-    /// The bead waits for nothing any more. Without an owner: the last bead
-    /// it depended on was closed. With one: what the owner reported to wait
-    /// for was closed.
+    /// Nothing is in the way of the bead any more. Without an owner: the last
+    /// bead it depended on was closed, or it was assigned without a go and
+    /// the Slayer said go. With one: what the owner reported to wait for is
+    /// closed.
     BecameReady,
 }
 
@@ -152,9 +153,10 @@ pub enum Fact {
     },
     LeaseExpired,
     TimerFired,
-    /// The bead waits for nothing any more. Without an owner: the last bead
-    /// it depended on was closed. With one: what the owner reported to wait
-    /// for was closed.
+    /// Nothing is in the way of the bead any more. Without an owner: the last
+    /// bead it depended on was closed, or it was assigned without a go and
+    /// the Slayer said go. With one: what the owner reported to wait for is
+    /// closed.
     BecameReady,
 }
 
