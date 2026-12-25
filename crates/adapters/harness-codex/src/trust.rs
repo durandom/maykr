@@ -32,8 +32,10 @@ use std::io::{Read, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 
+use maykr_core::Call;
 use maykr_core::harness_config::{ConfigError, Host, Table, Trusted, Value};
-use maykr_harness_files::checkout::Spot;
+use maykr_daemon::ArenaFiles;
+use maykr_harness_files::checkout::{self, Found, Spot, cksum};
 use maykr_harness_files::host::{From, not_written, refused, rewrite, set_up, unreadable};
 
 use crate::absolute;
@@ -102,7 +104,7 @@ fn entry(file: &Path, was: &str, path: &str) -> Result<String, ConfigError> {
     }
 }
 
-/// The settings of a user.
+/// The settings of a user, on this host or on another one.
 trait Settings {
     /// Where the directory lies, and what the file holds now, byte for
     /// byte. `None`: it is not there.
@@ -201,11 +203,107 @@ pub(crate) fn trust(host: &Host, dir: &Path) -> Result<Trusted, ConfigError> {
     settle(file, &here)
 }
 
+/// Writes the text on the standard input at the end of the file `$1`, under
+/// the lock vega 1.0 takes on it, when the file still has the checksum `$2`.
+/// One that is not there has that of an empty one. `$3` is how many bytes
+/// the text has. A lock is waited for, five seconds, and one older than a
+/// minute was left behind.
+const APPEND: &str = r#"set -eu
+umask 077
+file=$1; lock=$1.vega.lock
+text=$(cat; echo .); text=${text%.}
+if [ "$(printf '%s' "$text" | wc -c | tr -d ' ')" != "$3" ]; then echo "the text did not arrive whole" >&2; exit 1; fi
+if [ -L "$file" ] && [ ! -e "$file" ]; then echo "it is a link that leads nowhere" >&2; exit 1; fi
+tries=0
+until mkdir "$lock" 2>/dev/null; do
+    if [ -n "$(find "$lock" -prune -mmin +1 2>/dev/null)" ] && rmdir "$lock" 2>/dev/null; then continue; fi
+    tries=$((tries + 1))
+    if [ "$tries" -gt 5 ]; then echo "another program holds its lock" >&2; exit 1; fi
+    sleep 1
+done
+trap 'rmdir "$lock"' EXIT
+trap 'exit 1' HUP INT TERM
+from=$file; [ -e "$file" ] || from=/dev/null
+[ "$(cksum < "$from")" = "$2" ] || exit 5
+printf '%s' "$text" >> "$file""#;
+
+/// The settings of a user of another host. Every look and every change is a
+/// command run there. What the file holds travels on standard input and
+/// output and stands in no argument and in no error.
+struct There<'a> {
+    files: &'a ArenaFiles,
+    file: &'a Path,
+    dir: &'a Path,
+    home: &'a Path,
+}
+
+impl There<'_> {
+    /// A text that arrived whole: only that one can be compared and sent
+    /// back.
+    fn whole(&self) -> Result<(Spot, Option<Found>), ConfigError> {
+        for _ in 0..TRIES {
+            let (spot, found) = checkout::look(self.files, self.file, self.dir, self.home)?;
+            if found.as_ref().is_none_or(Found::whole) {
+                return Ok((spot, found));
+            }
+        }
+        let why = "what arrives of it is not byte for byte what it holds: it is not all text in \
+                   UTF-8, or another program keeps writing it";
+        Err(unreadable(self.file, why))
+    }
+}
+
+impl Settings for There<'_> {
+    fn look(&self) -> Result<(Spot, Option<String>), ConfigError> {
+        let (spot, found) = self.whole()?;
+        Ok((spot, found.map(|found| found.text)))
+    }
+
+    fn append(&self, was: &str, entry: &str) -> Result<(), ConfigError> {
+        let (sum, length) = (cksum(was.as_bytes()), entry.len().to_string());
+        let call = Call::sh(APPEND, &[&absolute(self.file)?, &sum, &length]);
+        let ran = self.files.run(&call.stdin(entry));
+        let ran = ran.map_err(|error| not_written(self.file, error))?;
+        match ran.code {
+            Some(0 | 5) => Ok(()),
+            _ => Err(not_written(self.file, ran.said())),
+        }
+    }
+
+    fn take_back(&self, entry: &str) -> Result<(), ConfigError> {
+        let (_, found) = self.whole()?;
+        if let Some(found) = found
+            && let Some(without) = found.text.strip_suffix(entry)
+        {
+            // Put there or not: the next look says what the file holds now.
+            checkout::put(self.files, self.file, &found, without)?;
+        }
+        Ok(())
+    }
+}
+
+/// As `trust`, for a user of an Arena that is not this host.
+pub(crate) fn trust_on(
+    files: &ArenaFiles,
+    host: &Host,
+    dir: &Path,
+) -> Result<Trusted, ConfigError> {
+    set_up(From::There(files), &host.home.join(DIR))?;
+    let there = There {
+        files,
+        file: &settings_file(host),
+        dir,
+        home: &host.home,
+    };
+    settle(there.file, &there)
+}
+
 #[cfg(test)]
 mod tests {
     use std::cell::Cell;
     use std::fs;
     use std::path::PathBuf;
+    use std::process::{Command, Stdio};
     use std::sync::atomic::{AtomicU32, Ordering};
 
     use super::*;
@@ -389,5 +487,39 @@ mod tests {
         fs::remove_file(file).unwrap();
         here.take_back("a = 2\n").unwrap();
         assert!(!file.exists());
+    }
+
+    /// A connection may end in the middle of a text. Not every shell reads a
+    /// text as the next one does.
+    #[test]
+    fn what_goes_to_another_host_arrives_whole_or_is_not_written() {
+        let text = "\n[projects.\"/a \\\\ %s $x `y` é\"]\ntrust_level = \"trusted\"\n\n";
+        for shell in ["/bin/sh", "/bin/dash"] {
+            if !Path::new(shell).exists() {
+                continue;
+            }
+            let scratch = Scratch::new("a = 1\n");
+            fs::write(scratch.0.join("text"), text).unwrap();
+            let append = |was: &str, length: usize| {
+                let (sum, length) = (cksum(was.as_bytes()), length.to_string());
+                let ran = Command::new(shell)
+                    .args(["-c", APPEND, "sh"])
+                    .arg(scratch.file())
+                    .args([&sum, &length])
+                    .stdin(fs::File::open(scratch.0.join("text")).unwrap())
+                    .stderr(Stdio::null())
+                    .status();
+                ran.unwrap().code()
+            };
+
+            let cut = append("a = 1\n", text.len() + 1);
+            let changed = append("a = 2\n", text.len());
+            assert_eq!((cut, changed), (Some(1), Some(5)), "{shell}");
+            assert_eq!(scratch.text(), "a = 1\n");
+            assert_eq!(append("a = 1\n", text.len()), Some(0));
+            assert_eq!(scratch.text(), format!("a = 1\n{text}"));
+            let left = fs::read_dir(&scratch.0).unwrap().count();
+            assert_eq!(left, 3, "no lock stays");
+        }
     }
 }

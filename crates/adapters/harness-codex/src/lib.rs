@@ -40,9 +40,12 @@
 //! other harnesses (`maykr_harness_files`). Which files, which keys and what
 //! they mean is here.
 
+mod arena;
 pub mod config;
 pub mod toml_text;
 mod trust;
+
+pub use arena::ArenaHarness;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
