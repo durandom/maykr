@@ -53,6 +53,8 @@ struct FakeSession {
     ended: Option<Ending>,
     sent: Vec<String>,
     status: ProgramStatus,
+    /// Counts the reports of the program: the stamp of the last one.
+    reports: u64,
     attached: Attached,
     shown: Shown,
     /// Counts what changed the screen: what a view saw is its number.
@@ -214,6 +216,7 @@ impl FakeMux {
         let mut inner = self.inner.borrow_mut();
         if let Some(session) = inner.running(arena, id) {
             session.status = status;
+            session.reports += 1;
             inner.changed(arena, id, Changed::Status);
         }
     }
@@ -354,6 +357,7 @@ impl Mux for FakeMux {
                 ended: None,
                 sent: Vec::new(),
                 status: ProgramStatus::Idle,
+                reports: 0,
                 attached: Attached::No,
                 shown: Shown::EmptyInput,
                 drawn: 0,
@@ -455,7 +459,7 @@ impl Mux for FakeMux {
             state,
             status: match session.status {
                 ProgramStatus::Unknown => Told::by_nobody(ProgramStatus::Unknown),
-                status => Told::by_tool(status, now),
+                status => Told::by_tool(status, now).stamped(Some(session.reports.to_string())),
             },
             attached: match session.attached {
                 Attached::Unknown => Told::by_nobody(Attached::Unknown),

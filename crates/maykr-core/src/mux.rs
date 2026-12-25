@@ -189,6 +189,11 @@ pub struct Told<T> {
     /// clock of whoever said it. `None`: the source does not say since
     /// when. A reading of the screen is as old as the view: zero.
     pub age: Option<Duration>,
+    /// Which statement this is, by whoever made it: it stays the same while
+    /// the statement stands, however often it is looked at, and another
+    /// statement has another one. It is for comparing and says nothing
+    /// else. `None`: the source does not tell its statements apart.
+    pub stamp: Option<String>,
 }
 
 impl<T> Told<T> {
@@ -198,7 +203,13 @@ impl<T> Told<T> {
             what,
             source: Source::Tool,
             age,
+            stamp: None,
         }
+    }
+
+    /// The same statement with the stamp of whoever made it.
+    pub fn stamped(self, stamp: Option<String>) -> Self {
+        Self { stamp, ..self }
     }
 
     /// What a bridge read at the moment of the view.
@@ -207,6 +218,7 @@ impl<T> Told<T> {
             what,
             source: Source::Bridge,
             age: Some(Duration::ZERO),
+            stamp: None,
         }
     }
 
@@ -216,6 +228,7 @@ impl<T> Told<T> {
             what,
             source: Source::Nobody,
             age: None,
+            stamp: None,
         }
     }
 }
