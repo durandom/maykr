@@ -135,6 +135,42 @@ fn an_incident_gets_one_bead_however_often_it_is_seen() {
 }
 
 #[test]
+fn a_bug_that_only_has_the_title_of_an_incident_does_not_stand_in_for_its_bead() {
+    // Older than the bead of the incident, and given such a title later.
+    let w = world();
+    let older = w.add(BeadKind::Bug, "The gate is slow", None);
+    seen(&w, &incident(TRIGGERED, "20:11"), 5);
+    let bead = bugs(&w).into_iter().find(|bead| bead.id != older);
+    let bead = bead.expect("the bead of the incident").id;
+    let title = BeadUpdate::new().title("Incident QTEST01: what came of it");
+    let mut store = w.store();
+    store.update(&Actor::Slayer, &older, title, t(6)).unwrap();
+
+    let taken = seen(&w, &incident(ACKNOWLEDGED, "20:15"), 7);
+
+    assert_eq!(taken, Alarmed::Noted { bead });
+    let older = w.store.show(&older).unwrap();
+    assert_eq!((older.labels, older.metadata), Default::default());
+}
+
+#[test]
+fn the_label_the_slayer_took_off_an_incident_stays_off() {
+    let w = world();
+    seen(&w, &incident(TRIGGERED, "20:11"), 5);
+    let bead = bead_of(&w).id;
+    let mut store = w.store();
+    store
+        .remove_label(&Actor::Slayer, &bead, ALARM, t(6))
+        .unwrap();
+
+    // It is the bead of the incident all the same: the entries say so.
+    let taken = seen(&w, &incident(ACKNOWLEDGED, "20:15"), 7);
+
+    assert_eq!(taken, Alarmed::Noted { bead });
+    assert_eq!(bead_of(&w).labels, BTreeSet::new());
+}
+
+#[test]
 fn an_incident_that_is_over_before_it_was_ever_seen_gets_no_bead() {
     let w = world();
     let before = w.last_change();
