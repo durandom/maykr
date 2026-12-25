@@ -83,19 +83,26 @@ holds "the failure names the command that clears this directory and no other" \
     grep -q 'cargo clean --target-dir target' "$tmp/out"
 
 # The profile alone, with the real cargo, on a host that sets nothing itself.
-mkdir -p "$tmp/probe/src"
+mkdir -p "$tmp/dep/src" "$tmp/probe/src"
+printf '[package]\nname = "dep"\nedition = "2024"\n' >"$tmp/dep/Cargo.toml"
+: >"$tmp/dep/src/lib.rs"
 cd "$tmp/probe"
 cp "$here/../rust-toolchain.toml" .
 {
     printf '[package]\nname = "probe"\nedition = "2024"\n\n'
+    printf '[dependencies]\ndep = { path = "../dep" }\n\n'
     sed -n '/^\[profile\./,$p' "$here/../Cargo.toml"
 } >Cargo.toml
 printf 'fn main() {\n    panic!("as asked");\n}\n' >src/main.rs
 build() {
     env -u CARGO_INCREMENTAL -u CARGO_TARGET_DIR CARGO_HOME="$tmp/home" \
-        cargo build --quiet --offline >"$tmp/out" 2>&1
+        cargo build --verbose --offline >"$tmp/out" 2>&1
 }
 holds "cargo builds a program with the profile" build
+holds "our own code has line tables and no more debug information" \
+    grep -q 'crate-name probe .* debuginfo=line-tables-only ' "$tmp/out"
+holds "a dependency has no debug information" \
+    test -z "$(grep 'crate-name dep .* debuginfo=' "$tmp/out")"
 holds "a build leaves no loose object" test -z "$(find target/debug -name '*.o')"
 holds "a build leaves nothing incremental" test -z "$(ls -A target/debug/incremental)"
 RUST_BACKTRACE=1 target/debug/probe >"$tmp/out" 2>&1 || :
