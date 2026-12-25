@@ -8,8 +8,9 @@ which model each tier is. Branch `p-tiers`, from `e36d543`.
 This file stands in for the entries in `PLAN.md` and `MANIFEST.md`. Neither was edited: other
 ports write there too. What they should get is at the end.
 
-**No real model has run on a tier yet.** The tests use the fakes, or read the command line that the
-adapter plans.
+**No real model has run on a tier yet.** The tests use fakes, or read the command line that the
+adapter plans. The dress rehearsal has a stand-in for the program, which does not look at the model
+it is given.
 
 ## How it is used
 
@@ -196,3 +197,6 @@ See the hand-back of the branch for the four checks and their exit codes.
 33 mutations were put in, one at a time, each to break one rule: in the engine (6), its
 configuration (3), the launcher (2), the files (5), the API (6), the core (7) and the shipped files
 (4). Every one turned a test red.
+
+The dress rehearsal and the demo passed on this code, on one host. There `maykrd init` writes the
+table, and the shipped roles start their Sessions through the real daemon and a private mux server.
