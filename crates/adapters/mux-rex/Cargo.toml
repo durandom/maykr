@@ -1,6 +1,6 @@
 [package]
 name = "maykr-mux-rex"
-description = "The Mux facade over rex: a session of maykr's is a labelled session of an Arena's rex server."
+description = "The Mux facade over rex: a session of maykr's is a labelled terminal, in a tab of the session of its Project on an Arena's rex server."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
