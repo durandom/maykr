@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
-use maykr_core::{ArenaName, DialogKind, SessionState, TerminalError, Terminals};
+use maykr_core::{ArenaName, DialogKind, Seen, Sent, SessionState, TerminalError, Terminals};
 use maykr_mux_rex::RexMux;
 use maykr_testkit::mux_contract::Shown;
 use maykr_testkit::terminals_contract::{Opened, TerminalsBench};
@@ -25,16 +25,19 @@ fn server() -> &'static PrivateServer {
 }
 
 /// Lua: a session as a person opens one, with one terminal that runs an
-/// interactive shell. Nothing of it carries a label of maykr's.
+/// interactive shell. Nothing of it carries a label of maykr's. Where
+/// `rex.args.stays` is set, the terminal stays open when its shell is over.
 const OPEN: &str = r#"
+local options = { shell = "none", login = false, command = { "/bin/sh", "-i" } }
+if rex.args.stays then options.exit = { on_completion = false } end
 return assert(rex.call("session.create", {
   label = rex.args.label,
   initial_windows = { {
     window_label = "w",
     layout = rex.layout.block{
       flavor = "com.superlogical.terminal.shell",
-      label = "by hand",
-      options = { shell = "none", login = false, command = { "/bin/sh", "-i" } },
+      label = rex.args.terminal,
+      options = options,
     },
   } },
 }))
@@ -69,6 +72,14 @@ local p = assert(rex.call("block.method", at))
 return { child = (p.child or {}).pid, front = (p.foreground or {}).pid }
 "#;
 
+/// Whether the program the terminal was opened with is over, and what the
+/// server calls the one in front.
+const PROCESS: &str = r#"
+at.method = "process"
+local p = assert(rex.call("block.method", at))
+return { over = p.last_exit ~= nil, front = (p.foreground or {}).name }
+"#;
+
 /// The bench of the Terminals contract on a rex server: `ganymede` is a
 /// server that can be reached, `nereid` one that cannot.
 struct Bench {
@@ -80,6 +91,8 @@ struct Bench {
     label: String,
     /// The session of each terminal, by the name of the terminal.
     opened: BTreeMap<String, String>,
+    /// The label of each terminal, which no other one carries.
+    labels: BTreeMap<String, String>,
 }
 
 impl Bench {
@@ -94,6 +107,7 @@ impl Bench {
             dir: server.dir().to_owned(),
             label: format!("hand-{}-{}/", std::process::id(), next()),
             opened: BTreeMap::new(),
+            labels: BTreeMap::new(),
         }
     }
 
@@ -118,13 +132,35 @@ impl Bench {
     /// A person opens a terminal: nothing runs in it but its shell. Gives
     /// what the server calls it.
     fn shell(&mut self) -> String {
-        let label = format!("{}{}", self.label, next());
-        let made = self.server.script(OPEN, &json!({ "label": label }));
+        self.shell_that(false)
+    }
+
+    /// The same, in a terminal that stays open or not when its shell is
+    /// over.
+    fn shell_that(&mut self, stays: bool) -> String {
+        let n = next();
+        let label = format!("{}{n}", self.label);
+        let terminal = format!("by-hand-{}-{n}", std::process::id());
+        let arguments = json!({ "label": label, "terminal": terminal, "stays": stays });
+        let made = self.server.script(OPEN, &arguments);
         let session = made["session_id"].as_str().expect("a session");
         let name = made["initial_windows"][0]["block_ids"][0].as_str();
         let name = name.expect("a terminal").to_owned();
         self.opened.insert(name.clone(), session.to_owned());
+        self.labels.insert(name.clone(), terminal);
         name
+    }
+
+    /// The shell a terminal was opened with, once the server sees it in
+    /// front.
+    fn shell_in_front(&self, name: &str) -> u32 {
+        let mut shell = 0;
+        wait_until("the server to see the shell in front", || {
+            let (front, is_shell) = self.front(name);
+            shell = u32::try_from(front).unwrap_or(0);
+            is_shell && shell != 0
+        });
+        shell
     }
 
     /// The process in front of the terminal, and whether it is the shell
@@ -281,6 +317,95 @@ fn a_terminal_a_restarted_server_brought_back_is_another_one() {
 }
 
 #[test]
+fn a_screen_that_stands_as_it_was_seen_takes_no_text_once_another_program_is_in_front() {
+    if skipped().is_some() {
+        return;
+    }
+    let mut bench = Bench::on(server());
+    let ganymede = arena("ganymede");
+    let opened = bench.open();
+    let found = bench.mux.find(&ganymede, &opened.name, &[opened.program]);
+    let found = found.expect("the arena answers").expect("the terminal");
+    // What a look saw that every screen still shows: no line of it can
+    // change. So nothing but the program in front decides here.
+    let seen = Seen::new(r#"{"from_bottom":0,"lines":[]}"#);
+    let first = "The harness reads this.";
+    let sent = bench.mux.send_if_unchanged(&ganymede, &found, first, &seen);
+    assert_eq!(sent, Ok(Sent::Typed));
+    wait_until("the harness to have read it", || {
+        bench.received(&opened.name, first)
+    });
+
+    bench.quit(&opened.name);
+
+    let sent = bench
+        .mux
+        .send_if_unchanged(&ganymede, &found, POINTER, &seen);
+    assert_eq!(sent, Ok(Sent::Changed));
+    assert!(!bench.received(&opened.name, POINTER));
+}
+
+#[test]
+fn a_terminal_whose_program_is_over_is_absent() {
+    if skipped().is_some() {
+        return;
+    }
+    let mut bench = Bench::on(server());
+    let ganymede = arena("ganymede");
+    // Its shell is the program in front, and the terminal stays open
+    // when that shell has ended.
+    let name = bench.shell_that(true);
+    let shell = bench.shell_in_front(&name);
+    let found = bench.mux.find(&ganymede, &name, &[shell]);
+    let found = found.expect("the arena answers").expect("the terminal");
+    assert_eq!(bench.mux.state(&ganymede, &found), SessionState::Running);
+
+    bench.write(&name, "exit\n");
+    wait_until("the shell to be over", || {
+        bench.at(&name, PROCESS, json!({}))["over"] == true
+    });
+
+    // Nothing reads there any more: it is no session of a seat.
+    assert_eq!(bench.mux.state(&ganymede, &found), SessionState::Absent);
+    assert_eq!(
+        bench.mux.view(&ganymede, &found).state,
+        SessionState::Absent
+    );
+    assert_eq!(bench.mux.find(&ganymede, &name, &[shell]), Ok(None));
+}
+
+#[test]
+fn a_program_that_became_another_one_is_not_the_one_the_terminal_was_found_with() {
+    if skipped().is_some() {
+        return;
+    }
+    let mut bench = Bench::on(server());
+    let ganymede = arena("ganymede");
+    let name = bench.shell();
+    let shell = bench.shell_in_front(&name);
+    let found = bench.mux.find(&ganymede, &name, &[shell]);
+    let found = found.expect("the arena answers").expect("the terminal");
+    let seen = Seen::new(r#"{"from_bottom":0,"lines":[]}"#);
+
+    // The shell hands its process to another program: the number of the
+    // process stays, and what runs under it is no longer what was found.
+    bench.write(&name, "exec cat\n");
+    wait_until("the other program to be in front", || {
+        bench.at(&name, PROCESS, json!({}))["front"] == "cat"
+    });
+    assert_eq!(bench.front(&name).0, u64::from(shell));
+
+    // The terminal is there, with nothing on its screen to type into.
+    let view = bench.mux.view(&ganymede, &found);
+    assert_eq!((view.state, view.seen), (SessionState::Running, None));
+    let sent = bench
+        .mux
+        .send_if_unchanged(&ganymede, &found, POINTER, &seen);
+    assert_eq!(sent, Ok(Sent::Changed));
+    assert!(!bench.received(&name, POINTER));
+}
+
+#[test]
 fn the_name_a_program_finds_in_its_environment_is_the_one_its_terminal_is_found_by() {
     if skipped().is_some() {
         return;
@@ -310,10 +435,13 @@ fn a_name_that_is_no_name_of_a_terminal_is_not_asked_about() {
     let mut bench = Bench::on(server());
     let opened = bench.open();
     let ganymede = arena("ganymede");
-    // The name comes from the environment of whoever asks: a label, a
-    // part of a name and a query find nothing.
+    // The name comes from the environment of whoever asks: a label, be it
+    // one that no other terminal carries, a name without its kind, a part
+    // of a name and a query find nothing.
+    let label = bench.labels[&opened.name].clone();
+    let bare = opened.name.trim_start_matches("block:");
     let part = &opened.name[..opened.name.len() - 4];
-    for name in ["by hand", "", "*", part, "block:", "block:../x"] {
+    for name in [&label, bare, "", "*", part, "block:", "block:../x"] {
         let found = bench.mux.find(&ganymede, name, &[opened.program]);
         assert_eq!(found, Ok(None), "{name:?}");
     }
