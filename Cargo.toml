@@ -33,3 +33,14 @@ version = "0.0.0"
 edition = "2024"
 rust-version = "1.99"
 publish = false
+
+# Line tables keep a backtrace readable. Packed debug information leaves no
+# loose objects beside a program, which macOS keeps otherwise. Tests inherit
+# this. CARGO_INCREMENTAL in the environment beats `incremental`.
+[profile.dev]
+debug = "line-tables-only"
+split-debuginfo = "packed"
+incremental = false
+
+[profile.dev.package."*"]
+debug = false
