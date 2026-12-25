@@ -25,6 +25,7 @@
 //! it, is an answer. A program that is not there, one that hangs, one that is
 //! ended and one that says anything else gives `NoAnswer`.
 
+mod apart;
 mod instead;
 pub mod provision;
 mod reading;
@@ -103,7 +104,7 @@ impl Guard for DcgGuard {
         };
         let begun = Instant::now();
         let mut verdict = Verdict::Go;
-        for text in reading::texts(&question.command) {
+        for text in reading::texts(&question.command, dir, self.home.as_deref()) {
             verdict = self.judge(&text, dir, begun)?;
             if verdict != Verdict::Go {
                 break;

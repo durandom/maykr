@@ -51,7 +51,10 @@ impl Place {
         for dir in ["home", "work", "guard"] {
             fs::create_dir(scratch.path().join(dir)).expect("a directory");
         }
-        fs::write(scratch.path().join("home/notes.txt"), "x").expect("a file");
+        fs::create_dir(scratch.path().join("work/src")).expect("a directory");
+        for file in ["home/notes.txt", "work/a.rs", "work/src/a.rs"] {
+            fs::write(scratch.path().join(file), "x").expect("a file");
+        }
         let tool = tool().expect("the test runs only with the tool");
         Self { scratch, tool }
     }

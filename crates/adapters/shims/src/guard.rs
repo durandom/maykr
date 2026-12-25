@@ -17,8 +17,9 @@
 //! Then the agent must still be able to say so. So a plain call of `maykr` is
 //! a go without the tool: one call, on one line, with nothing in it that
 //! starts something else. `maykr secret run` starts any program, so it is
-//! none of them, and what it starts is judged by itself: the tool lets
-//! everything go that stands behind a program it does not know.
+//! none of them, and the command is judged once more without it, with that
+//! program in its place: the tool lets everything go that stands behind a
+//! program it does not know, and what is piped into it.
 //!
 //! # What the text may not say
 //!
@@ -198,7 +199,7 @@ fn plain(command: &str) -> bool {
 }
 
 /// The command without its calls of `maykr secret run`: what they start
-/// stands there by itself. `None` when there is none in it.
+/// stands in their place. `None` when there is none in it.
 ///
 /// This looks at the text and knows no shell, so it finds a call in the
 /// quotes of another program too. It may take something for a call that is

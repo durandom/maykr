@@ -31,6 +31,8 @@ struct Line(
     &'static [&'static str],
 );
 
+const OVER_FILES: &str = "it writes over files, and what is not committed in them is gone for good";
+
 const LINES: &[Line] = &[
     Line(
         &["core.git:reset-hard"],
@@ -56,14 +58,25 @@ const LINES: &[Line] = &[
     Line(
         &[
             "core.git:checkout-discard",
-            "core.git:checkout-discard-cwd",
             "core.git:checkout-force",
+            "core.git:switch-discard",
+        ],
+        OVER_FILES,
+        &[
+            "git stash push -- <file>",
+            "git stash push -u -m \"<why>\"",
+            // It may have been meant for a branch.
+            "git switch <branch>",
+        ],
+    ),
+    Line(
+        &[
+            "core.git:checkout-discard-cwd",
             "core.git:checkout-ref-discard",
             "core.git:restore-worktree",
             "core.git:restore-worktree-explicit",
-            "core.git:switch-discard",
         ],
-        "it writes over files, and what is not committed in them is gone for good",
+        OVER_FILES,
         &["git stash push -- <file>", "git stash push -u -m \"<why>\""],
     ),
     Line(
@@ -292,6 +305,9 @@ mod tests {
                 "{rule}"
             );
         }
+        // A branch may be called like a file, and the guard takes it for one.
+        let checkout = said("core.git:checkout-discard", "").instead;
+        assert!(checkout.contains(&"git switch <branch>".to_owned()));
         // Another group's rule of the same name is another rule.
         assert_eq!(
             said("containers.x:clean-force", "It stops all").instead,

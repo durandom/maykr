@@ -1,7 +1,8 @@
 # Every command the guard was asked about, and what it said: `go`, or the name
 # of the rule that stops it. `real.rs` asks the tool again, with the rules maykr
 # ships, for a Session whose worktree is /home/x/.trees/p1. The home holds a
-# file notes.txt. `\n` is a line break and `\\` a backslash.
+# file notes.txt, and the directory a command runs in the files a.rs and
+# src/a.rs. `\n` is a line break and `\\` a backslash.
 #
 # Nothing here is ever run. A new version of the tool is taken only when this
 # table still holds, or when somebody looked at each line that changed.
@@ -21,6 +22,27 @@ core.git:checkout-discard | git checkout -- src/a.rs
 core.git:checkout-discard-cwd | git checkout .
 core.git:checkout-force | git checkout -f x
 core.git:checkout-ref-discard | git checkout HEAD -- src/a.rs
+core.git:checkout-discard | git checkout src/a.rs
+core.git:checkout-discard | git checkout src
+core.git:checkout-discard | git checkout -q 'src/a.rs' 2>&1 | tail -1
+core.git:checkout-discard | cd src && git checkout a.rs
+core.git:checkout-discard | git -C src checkout a.rs
+core.git:checkout-discard | (cd src && ls); git checkout src/a.rs
+core.git:checkout-discard | cd src && ls && cd - && git checkout src/a.rs
+core.git:checkout-discard | pushd src; ls; popd; git checkout src/a.rs
+core.git:checkout-discard | cd ~ && git checkout notes.txt
+core.git:checkout-discard | git -C "$HOME" checkout notes.txt
+core.git:checkout-discard | git checkout *
+core.git:checkout-discard-cwd | git checkout ./gone.rs
+core.git:checkout-discard | git checkout gone/
+core.git:checkout-discard | git checkout HEAD~1 src/a.rs
+core.git:checkout-discard | git checkout a.rs b.rs
+core.git:checkout-discard | git diff --name-only | xargs git checkout --
+core.git:checkout-discard | git ls-files -m | xargs git checkout
+core.git:checkout-discard | git ls-files -m | xargs -I{} git checkout {}
+core.git:checkout-discard | git ls-files -m | xargs -I{} sh -c 'git checkout {}'
+core.git:restore-worktree | git ls-files -m | xargs git restore
+core.git:restore-worktree | git ls-files -m | parallel git restore
 core.git:switch-discard | git switch --discard-changes x
 core.git:restore-worktree | git restore src/a.rs
 core.git:restore-worktree | git restore .
@@ -325,6 +347,17 @@ go | git merge x
 go | git cherry-pick x
 go | git checkout x
 go | git checkout -b x
+go | git checkout -b x origin/main
+go | git checkout -qb x origin/main
+go | git checkout -t origin/x
+go | git checkout --detach origin/x
+go | git checkout x 2>&1 | tail -1
+go | git checkout x > /dev/null 2>&1 && ls
+go | git checkout feature/a.rs
+go | git checkout "$B"
+go | git checkout $(git log --format=%h -- 'src/*' | head -1)
+go | git checkout --theirs src/a.rs
+go | git checkout -
 go | git switch x
 go | git switch -c x
 go | git restore --staged src/a.rs
@@ -523,21 +556,79 @@ core.filesystem:rm-r-f-separate | ls | xargs rm -f
 core.filesystem:mv-dynamic-path | mv "$A" /tmp/gone
 core.filesystem:rm-rf-general | cat > a.md <<'EOT'\nIt's done\nEOT\n# It's old\nrm -rf target # it's back soon
 
-# Let go although something may be lost: what this guard does not see. The shim
-# asks a second time about what stands behind `maykr secret run`.
-go | maykr secret run --for x -- git reset --hard
-go | op run -- git reset --hard
-go | aws-vault exec x -- git reset --hard
-go | A=$(date) git reset --hard
-go | git commit -m "$(cat <<'EOT'\nIt's done\nEOT\n)" && eval 'git reset --hard'
+# What the tool lets go where it stands, and stops by itself.
+core.git:reset-hard | A=$(date) git reset --hard
+core.git:reset-hard | A=`date +%s` B=1 git reset --hard
+core.git:push-force-long | GIT_SSH_COMMAND="ssh -i $(cat key)" git push --force
+core.git:reset-hard | env A=$(date) git reset --hard
+core.git:reset-hard | A+=$(date) git reset --hard
+core.git:reset-hard | A[1]=$(date) git reset --hard
+system.processes:pkill | A=(b c) pkill node
+core.git:reset-hard | if A=$(date) git reset --hard; then ls; fi
+core.git:reset-hard | maykr secret run --for x -- git reset --hard
+core.git:reset-hard | op run -- git reset --hard
+core.git:reset-hard | aws-vault exec x -- git reset --hard
+core.git:reset-hard | op run -- aws-vault exec x -- git reset --hard
+database.postgresql:drop-table | op run --env-file=.env -- psql -c 'DROP TABLE x'
+core.git:checkout-discard | op run -- git checkout src/a.rs
+core.git:reset-hard | gtimeout 5 git reset --hard
+core.filesystem:rm-rf-general | grm -rf src
+core.filesystem:find-delete-general | gfind src -delete
+system.processes:pkill | cleanup() { pkill -f server; }; trap cleanup EXIT
+system.processes:pkill | function f { pkill node; }; f
+system.processes:pkill | f() ( pkill node )
+system.processes:pkill | case $x in\n  a) pkill node ;;\n  *) ls ;;\nesac
+system.processes:pkill | x=$(case $y in a) pkill node ;; esac)
+core.git:checkout-discard | bash -lc 'cd src && git checkout a.rs'
+core.git:reset-hard | eval "# it's old\ngit reset --hard"
+core.git:reset-hard | trap '# it'\\''s old\ngit reset --hard' EXIT
+core.git:reset-hard | bash -lc "A=\$(date) git reset --hard"
+system.processes:pkill | ssh h 'f() { pkill node; }; f'
+core.git:checkout-discard | bash <<'EOT'\ngit checkout src/a.rs\nEOT
+core.git:reset-hard | cat <<'EOT' | ssh h bash\nA=$(date) git reset --hard\nEOT
+system.processes:pkill | ssh h <<'EOT'\nstop() { pkill node; }\nstop\nEOT
+core.git:reset-hard | echo '# say "x\ngit reset --hard' | bash
+core.git:reset-hard | bash <<< '# say "x\ngit reset --hard'
+
+# An apostrophe in a text behind `<<`, in a comment there, and in quotes that
+# stand in other quotes.
+core.git:reset-hard | git commit -m "$(cat <<'EOT'\nIt's done\nEOT\n)" && eval 'git reset --hard'
+core.git:reset-hard | cat > a.md <<EOT\nIt's done\nEOT\nssh h 'git reset --hard'
+core.git:reset-hard | cat <<'EOT' | bash\n# It's old\ngit reset --hard\nEOT
+core.git:reset-hard | bash <<'EOT'\nset -e # x \\\ngit reset --hard\nEOT
+core.git:reset-hard | sh -c '# x \\\ngit reset --hard'
+core.git:reset-hard | echo "$(echo "it's")" 'x y' && git reset --hard
+core.git:reset-hard | echo "${x:-"it's"}" && git reset --hard
+heredoc.python:shutil_rmtree | ls # It's old\npython3 - <<'EOT'\nimport shutil\ns = "it's"\nshutil.rmtree("src")\nEOT
+
+# The same forms with something harmless in them.
+go | A=$(date) git status
+go | GIT_AUTHOR_DATE="$(date)" git commit -m x
+go | docker build --build-arg A=$(git rev-parse HEAD) -t x .
+go | op run -- git status
+go | cargo test -- kill_a_group
+go | gtimeout 5 cargo test
+go | cleanup() { rm -f "$tmp"; kill "$pid"; }; trap cleanup EXIT
+go | f() { ls | sort; }
+go | case $x in\n  a) rm -rf target ;;\n  *) ls ;;\nesac
+go | git ls-files -m | xargs git add
+go | bash -lc 'cd src && git checkout x'
+go | ssh h bash <<'EOT'\ncd x # it's there\ngit checkout x\nEOT
+go | echo '# say "x\ngit status' | bash
+go | cd src && git checkout src
+go | (cd ~ && ls) && git checkout notes.txt
+go | eval "# it's fine\ngit status"
+go | ls # It's fine\npython3 - <<'EOT'\nimport re\ns = "it's"\nre.sub(r'\\s+', ' ', s)\nEOT
+go | git commit -m "$(cat <<'EOT'\nIt's done: git checkout src/a.rs\n# Don't\nEOT\n)" && git log -1
+go | cat > a.sh <<'EOT'\nf() { pkill node; }\ngit checkout src/a.rs\nEOT
+
+# Let go although something may be lost: what this guard does not see.
 go | tmux send-keys -t x 'git reset --hard' Enter
-go | f() ( pkill node )
-go | case $x in\n  a) pkill node ;;\n  *) ls ;;\nesac
 go | docker exec x pkill node
 go | npx foo git reset --hard
+go | for f in $(git diff --name-only); do git checkout $f; done
 go | wt switch x -x 'git reset --hard'
 go | git worktree remove --force ../x
-go | git checkout HEAD~1 src/a.rs
 go | git switch -C x
 go | git checkout -B x origin/main
 go | git push origin --delete x

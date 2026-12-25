@@ -432,30 +432,33 @@ fn maykr_with_anything_behind_it_is_asked_about() {
 }
 
 #[test]
-fn what_maykr_secret_run_starts_is_judged_by_itself() {
-    // `src/guard.rs` has more forms.
-    for (command, behind) in [
+fn what_maykr_secret_run_starts_is_judged_in_its_place() {
+    // The adapter asks about the program behind `--` by itself. What is
+    // given to it counts as well. `src/guard.rs` has more forms.
+    for (command, in_its_place) in [
+        ("maykr secret run --for x -- psql < x", "psql < x"),
         (
-            "maykr secret run --for x -- git reset --hard",
-            "git reset --hard",
+            "cd a && cat x | \"$MAYKR_BIN\" --project p secret run --for x -- psql; ls",
+            "cd a && cat x |  psql; ls",
         ),
         (
-            "cd a && \"$MAYKR_BIN\" --project p secret run --for x -- git reset --hard; ls",
-            "cd a &&  git reset --hard; ls",
-        ),
-        (
-            "bash -c 'maykr secret run --for x -- git reset --hard'",
-            "bash -c ' git reset --hard'",
+            "bash -c 'maykr secret run --for x -- psql < x'",
+            "bash -c ' psql < x'",
         ),
     ] {
         let stage = Stage::new("guard-secret");
-        stage.answers(&[lets(command), stops_the_reset(behind)]);
+        let program = lets("psql");
+        stage.answers(&[
+            lets(command),
+            program.clone(),
+            stops_the_reset(in_its_place),
+        ]);
         assert_eq!(stage.about(command), the_reset_is_refused(), "{command:?}");
-        assert_eq!(stage.asked(), [command, behind]);
+        assert_eq!(stage.asked(), [command, "psql", in_its_place]);
 
-        // Without an answer to the second question there is none.
+        // Without an answer to the last question there is none.
         let stage = Stage::new("guard-secret-silent");
-        stage.answers(&[lets(command), (9, Value::Null)]);
+        stage.answers(&[lets(command), program, (9, Value::Null)]);
         let begin = "maykr: refused: the guard did not answer: its program ended with exit code 9.";
         assert_no(&stage.about(command), begin, SILENT);
     }
