@@ -619,11 +619,11 @@ fn wording(item: &InboxView, rang: Option<Timestamp>) -> Ring {
         None if item.options.is_empty() => "--text <text>".to_owned(),
         None => "--option <option>".to_owned(),
     };
-    let project = &item.project;
+    // An id is what the work store makes of it: a word of the command all
+    // the same. The key of a Project is one by its type.
+    let (id, project) = (word(bead.as_str()), &item.project);
     lines.push(String::new());
-    lines.push(format!(
-        "maykr answer {bead} --project {project} {answer}\n"
-    ));
+    lines.push(format!("maykr answer {id} --project {project} {answer}\n"));
     let still = if rang.is_some() { "still " } else { "" };
     Ring {
         title: format!("A decision {still}waits: {bead}"),
@@ -762,5 +762,27 @@ mod tests {
         ] {
             assert_eq!(strip_controls(text), clean, "{text:?}");
         }
+    }
+
+    #[test]
+    fn an_id_with_a_mark_a_shell_acts_on_is_one_word_of_the_command() {
+        // No work store of today gives such an id. The type of an id lets it
+        // through.
+        let item = InboxView {
+            project: "widget".parse().unwrap(),
+            bead: "#12;$(id)".parse().unwrap(),
+            kind: InboxKind::Decision,
+            text: "Keep the old API?".to_owned(),
+            about: None,
+            options: vec!["keep".to_owned(), "break".to_owned()],
+            recommendation: Some("keep".to_owned()),
+            asked_by: None,
+        };
+        let ring = wording(&item, None);
+        let command = ring.text.lines().last().unwrap();
+        assert_eq!(
+            command,
+            "maykr answer '#12;$(id)' --project widget --option keep"
+        );
     }
 }

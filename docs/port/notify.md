@@ -76,6 +76,9 @@ the options and is shown whole. Else the line ends with `--option <option>`, or 
 `--text <text>` when there are no options. A shell refuses both as they stand, so nothing is
 answered by mistake.
 
+The option and the id of the bead are written so that a shell reads each back as one word, whatever
+is in them.
+
 ## What happens
 
 1. A minute after its last look the daemon reads the Inbox of every Project, one per turn. Requests
@@ -177,8 +180,6 @@ verbs and commands of `maykr` for the Bell.
 - The text is written for a phone and was read on none.
 - Nothing bounds how many decisions a Session asks. So nothing bounds how often the phone rings:
   twice for each of them.
-- The command of a ring holds the id of the bead as the work store gave it, not quoted. Its ids are
-  letters, digits, dashes and dots. The type of an id would let through what a shell acts on.
 - A Project that was taken out of the home by hand stays in `bell.json`. Its decisions count as due
   from then on. So a trouble the Slayer was told of ends only when a ring arrives.
 
