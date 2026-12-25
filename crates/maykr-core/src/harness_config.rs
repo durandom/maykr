@@ -405,6 +405,12 @@ impl Profile {
         self.settings.iter()
     }
 
+    /// Those that count for a host: all but what somebody else holds there.
+    pub fn host_settings(&self) -> impl Iterator<Item = (&Key, &Setting)> {
+        self.settings()
+            .filter(|(key, _)| self.holder(key).is_none())
+    }
+
     /// The standing instructions of a Session as one text: those of the
     /// layers, widest first, a blank line between them. Empty when there
     /// are none.
@@ -533,7 +539,8 @@ pub struct Rendered {
 /// How a host differs from what is declared, for one key.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Differs {
-    /// A managed key is not there.
+    /// A managed key is not there, or a fleeting one has no value and gets
+    /// its default.
     Missing,
     /// A managed key has another value.
     Changed {
@@ -542,8 +549,8 @@ pub enum Differs {
         /// The value found, as a text.
         found: String,
     },
-    /// The host has a key no layer declares. Its value is not shown: it
-    /// may be a secret nobody has declared yet.
+    /// The host has a key no layer declares and nobody is said to hold.
+    /// Its value is not shown: it may be a secret nobody has declared yet.
     Undeclared,
 }
 
@@ -557,7 +564,7 @@ pub struct Drift {
     pub how: Differs,
 }
 
-/// What `apply` changed. Nothing in it means the host was as declared.
+/// What `apply` did. Nothing in it means the host was as declared.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Applied {
     /// The managed keys that were put right.
@@ -566,11 +573,17 @@ pub struct Applied {
     pub defaulted: Vec<String>,
     /// The files that were written.
     pub written: Vec<PathBuf>,
+    /// The declared keys that differ and were not written, because the
+    /// profile does not say who else writes there (`Profile::held`).
+    pub left: Vec<String>,
 }
 
 impl Applied {
     pub fn is_nothing(&self) -> bool {
-        self.set.is_empty() && self.defaulted.is_empty() && self.written.is_empty()
+        self.set.is_empty()
+            && self.defaulted.is_empty()
+            && self.written.is_empty()
+            && self.left.is_empty()
     }
 }
 
@@ -610,14 +623,21 @@ pub trait HarnessConfig {
     fn render(&self, ask: &Ask) -> Result<Rendered, ConfigError>;
 
     /// What on the host differs from the profile, in the order of the
-    /// files and keys. A fleeting key never differs; a secret is never
+    /// files and keys: whatever `apply` would write, a default too, and
+    /// what nobody declared. A fleeting key that has a value never differs.
+    /// What somebody else holds is in no answer, and a secret is never
     /// looked at. It writes nothing.
     fn drift(&self, profile: &Profile, host: &Host) -> Result<Vec<Drift>, ConfigError>;
 
     /// Puts the host right: writes every managed key that differs, gives
-    /// every fleeting key without a value its default, and leaves
-    /// everything else as it is, secrets and what no layer declares
+    /// every fleeting key without a value its default, puts the text of a
+    /// host in place of its instruction file, and leaves everything else as
+    /// it is, secrets, what somebody else holds and what no layer declares
     /// included. Safe to repeat.
+    ///
+    /// Of a profile that does not say who else writes (`Profile::held`) no
+    /// setting is written: the answer names those it left. The text is
+    /// written all the same, since its file has one owner.
     fn apply(&self, profile: &Profile, host: &Host) -> Result<Applied, ConfigError>;
 
     /// Makes the harness of the host trust `dir`, so that a Session
@@ -681,8 +701,13 @@ mod tests {
         ] {
             assert_eq!(read.holder(&key(asked)), holder, "{asked}");
         }
-        // What somebody else holds is declared all the same.
+        // What somebody else holds is declared all the same, for Sessions.
         assert_eq!(read.settings().count(), 3);
+        let ours: Vec<String> = read
+            .host_settings()
+            .map(|(key, _)| key.to_string())
+            .collect();
+        assert_eq!(ours, ["env.UPDATES"]);
     }
 
     #[test]

@@ -5,22 +5,39 @@
 
 mod support;
 
+use std::path::{Path, PathBuf};
+
 use maykr_core::HarnessConfig;
-use maykr_core::harness_config::{ConfigError, Differs, Kind, Profile, Setting, Value};
+use maykr_core::harness_config::{
+    Applied, ConfigError, Differs, Drift, Kind, Profile, Setting, Value,
+};
 use maykr_harness_claude::config::{instructions_file, settings_file};
 use maykr_harness_claude::trust::state_file;
-use maykr_harness_claude::{BACKUP, NAME, PROFILE};
-use serde_json::json;
-use support::{Scratch, harness, key, object, text};
+use maykr_harness_claude::{BACKUP, FIRST, NAME, PROFILE};
+use serde_json::{Value as Json, json};
+use support::{SHARED, Scratch, harness, key, object, text};
 
 fn profile(file: &str) -> Profile {
     Profile::parse(file).expect("a profile")
 }
 
-fn backup(file: &std::path::Path) -> std::path::PathBuf {
+fn beside(file: &Path, suffix: &str) -> PathBuf {
     let mut name = file.as_os_str().to_owned();
-    name.push(BACKUP);
+    name.push(suffix);
     name.into()
+}
+
+fn backup(file: &Path) -> PathBuf {
+    beside(file, BACKUP)
+}
+
+fn read(file: &Path) -> String {
+    std::fs::read_to_string(file).unwrap_or_else(|error| panic!("{file:?}: {error}"))
+}
+
+/// What the drift names, and how each differs.
+fn rows(drift: &[Drift]) -> Vec<(&str, &Differs)> {
+    drift.iter().map(|one| (&*one.key, &one.how)).collect()
 }
 
 #[test]
@@ -36,7 +53,7 @@ fn a_managed_key_is_merged_into_the_settings_and_the_rest_of_the_file_stays() {
     std::fs::write(&file, before.to_string()).unwrap();
     let profile = profile(
         "secret = [\"env.ANTHROPIC_AUTH_TOKEN\"]\n\
-         [managed]\n\"env.DISABLE_AUTOUPDATER\" = \"1\"\nhooks = {}\n",
+         [managed]\n\"env.DISABLE_AUTOUPDATER\" = \"1\"\nhooks = {}\n[held]\n",
     );
 
     let applied = harness().apply(&profile, &host).unwrap();
@@ -56,8 +73,7 @@ fn a_managed_key_is_merged_into_the_settings_and_the_rest_of_the_file_stays() {
     assert_eq!(after["model"], before["model"]);
     assert_eq!(after["permissions"], before["permissions"]);
     // What the file held before stays beside it, and nothing else does.
-    let kept: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(backup(&file)).unwrap()).unwrap();
+    let kept: Json = serde_json::from_str(&read(&backup(&file))).unwrap();
     assert_eq!(kept, before);
     let dir = file.parent().unwrap();
     assert_eq!(std::fs::read_dir(dir).unwrap().count(), 2);
@@ -80,13 +96,12 @@ fn what_nobody_declared_is_named_by_its_key_where_a_declared_table_is_looked_int
 
     let drift = harness().drift(&profile, &host).unwrap();
 
-    let said: Vec<(&str, &Differs)> = drift.iter().map(|d| (d.key.as_str(), &d.how)).collect();
     let hooks = Differs::Changed {
         wanted: "a table of 0".to_owned(),
         found: "a table of 1".to_owned(),
     };
     assert_eq!(
-        said,
+        rows(&drift),
         [
             ("env.DISABLE_AUTOUPDATER", &Differs::Missing),
             // A hook nobody declared is drift, and is not printed.
@@ -108,11 +123,12 @@ fn the_settings_of_a_host_that_has_none_are_made_and_a_host_without_the_harness_
 
     let applied = harness().apply(&shipped, &host).unwrap();
 
-    assert_eq!(applied.set, ["env.DISABLE_AUTOUPDATER", "hooks"]);
-    assert_eq!(applied.defaulted, ["theme"]);
-    let settings = object(&settings_file(&host));
-    let expected = json!({ "env": { "DISABLE_AUTOUPDATER": "1" }, "hooks": {}, "theme": "dark" });
-    assert_eq!(serde_json::Value::Object(settings), expected);
+    // What somebody else holds is not made up for them.
+    assert_eq!(applied.set, ["env.DISABLE_AUTOUPDATER"]);
+    assert_eq!(applied.defaulted, [""; 0]);
+    let settings = Json::Object(object(&settings_file(&host)));
+    let expected = json!({ "env": { "DISABLE_AUTOUPDATER": "1" } });
+    assert_eq!(settings, expected);
     assert_eq!(harness().drift(&shipped, &host).unwrap(), []);
     // No copy is kept of a file that was not there.
     assert!(!backup(&settings_file(&host)).exists());
@@ -140,15 +156,12 @@ fn something_that_stands_where_a_table_is_declared_stops_the_whole_of_it() {
     let file = settings_file(&host);
     std::fs::write(&file, r#"{"env": "none"}"#).unwrap();
     let profile =
-        profile("[managed]\ncleanupPeriodDays = 30\n\"env.DISABLE_AUTOUPDATER\" = \"1\"\n");
+        profile("[managed]\ncleanupPeriodDays = 30\n\"env.DISABLE_AUTOUPDATER\" = \"1\"\n[held]\n");
 
     let refused = harness().apply(&profile, &host).unwrap_err();
 
     assert!(refused.to_string().contains("env"), "{refused}");
-    assert_eq!(
-        std::fs::read_to_string(&file).unwrap(),
-        r#"{"env": "none"}"#
-    );
+    assert_eq!(read(&file), r#"{"env": "none"}"#);
 }
 
 #[test]
@@ -157,7 +170,9 @@ fn the_instructions_are_owned_whole_and_what_stood_there_is_kept_beside_them() {
     let host = scratch.host("home");
     let file = instructions_file(&host);
     std::fs::write(&file, "My own notes.\n").unwrap();
-    let profile = profile("instructions = \"Write English.\"\n");
+    // What a Session is told reaches no host.
+    let mut profile = profile("instructions = \"Close the bead.\"\n[held]\n");
+    profile.set_host_text("Write English.\n");
 
     let drift = harness().drift(&profile, &host).unwrap();
     // The user's own text is in no report.
@@ -165,11 +180,8 @@ fn the_instructions_are_owned_whole_and_what_stood_there_is_kept_beside_them() {
     let applied = harness().apply(&profile, &host).unwrap();
 
     assert_eq!(applied.written, std::slice::from_ref(&file));
-    assert_eq!(std::fs::read_to_string(&file).unwrap(), "Write English.\n");
-    assert_eq!(
-        std::fs::read_to_string(backup(&file)).unwrap(),
-        "My own notes.\n"
-    );
+    assert_eq!(read(&file), "Write English.\n");
+    assert_eq!(read(&backup(&file)), "My own notes.\n");
     // The settings were as declared: nothing was written there.
     assert!(!settings_file(&host).exists());
 }
@@ -186,7 +198,7 @@ fn a_key_the_program_keeps_in_its_state_file_is_merged_there_under_its_lock() {
         "autoConnectIde": true,
     });
     std::fs::write(&state, before.to_string()).unwrap();
-    let mut profile = Profile::default();
+    let mut profile = profile("[held]\n");
     let off = Setting::Managed(Value::Boolean(false));
     profile.declare(key("autoConnectIde"), off).unwrap();
     profile
@@ -195,11 +207,13 @@ fn a_key_the_program_keeps_in_its_state_file_is_merged_there_under_its_lock() {
 
     let drift = harness().drift(&profile, &host).unwrap();
     // Only the declared keys are looked at: the rest is the program's.
-    assert_eq!(drift.len(), 1, "{drift:?}");
-    assert_eq!(
-        (drift[0].file.clone(), drift[0].key.as_str()),
-        (state.clone(), "autoConnectIde")
-    );
+    let on = Differs::Changed {
+        wanted: "false".to_owned(),
+        found: "true".to_owned(),
+    };
+    let expected = [("autoConnectIde", &on), ("diffTool", &Differs::Missing)];
+    assert_eq!(rows(&drift), expected);
+    assert!(drift.iter().all(|one| one.file == state), "{drift:?}");
 
     let applied = harness().apply(&profile, &host).unwrap();
 
@@ -225,7 +239,7 @@ fn a_state_file_that_is_missing_stops_before_anything_is_written() {
     let scratch = Scratch::new("takeover");
     let host = scratch.host("home");
     std::fs::remove_file(state_file(&host)).unwrap();
-    let profile = profile("[managed]\nautoConnectIde = false\ncleanupPeriodDays = 30\n");
+    let profile = profile("[managed]\nautoConnectIde = false\ncleanupPeriodDays = 30\n[held]\n");
 
     let refused = harness().apply(&profile, &host).unwrap_err();
 
@@ -243,8 +257,8 @@ fn instructions_that_cannot_be_read_stop_before_anything_is_written() {
     let file = instructions_file(&host);
     // Not text: nobody can say what of it differs.
     std::fs::write(&file, b"\xff").unwrap();
-    let profile =
-        profile("instructions = \"Ours.\"\n[managed]\ncopyOnSelect = false\ntheme = \"dark\"\n");
+    let mut profile = profile("[managed]\ncopyOnSelect = false\ntheme = \"dark\"\n[held]\n");
+    profile.set_host_text("Ours.\n");
 
     let refused = harness().apply(&profile, &host).unwrap_err();
 
@@ -254,6 +268,192 @@ fn instructions_that_cannot_be_read_stop_before_anything_is_written() {
     );
     assert_eq!(std::fs::read(&file).unwrap(), b"\xff");
     assert!(!settings_file(&host).exists(), "nothing was written");
+    assert!(!object(&state_file(&host)).contains_key("copyOnSelect"));
+}
+
+#[test]
+fn the_shipped_profile_leaves_foreign_hooks_and_the_status_line_alone() {
+    let scratch = Scratch::new("takeover");
+    let host = scratch.host("home");
+    let file = settings_file(&host);
+    std::fs::write(&file, SHARED.replace("OURS", "")).unwrap();
+    let before = object(&file);
+    let entries = |hooks: &Json| -> usize {
+        let events = hooks.as_object().unwrap().values();
+        events
+            .map(|entries| entries.as_array().unwrap().len())
+            .sum()
+    };
+    assert_eq!(entries(&before["hooks"]), 10);
+    let shipped = profile(PROFILE);
+
+    let drift = harness().drift(&shipped, &host).unwrap();
+
+    // One key is ours to write. The others that nobody holds are the
+    // person's own or the program's: named, and left.
+    let (ours, theirs): (Vec<_>, Vec<_>) =
+        (rows(&drift).into_iter()).partition(|(_, how)| **how != Differs::Undeclared);
+    assert_eq!(ours, [("env.DISABLE_AUTOUPDATER", &Differs::Missing)]);
+    let theirs: Vec<&str> = theirs.into_iter().map(|(key, _)| key).collect();
+    assert_eq!(
+        theirs,
+        [
+            "effortLevel",
+            "enabledPlugins.a-language@official",
+            "env.CLAUDE_CODE_PLUGIN_DIRS",
+            "feedbackSurveyState",
+            "model",
+            "modelSettings",
+            "permissions",
+            "tui",
+        ]
+    );
+
+    let applied = harness().apply(&shipped, &host).unwrap();
+
+    let expected = Applied {
+        set: vec!["env.DISABLE_AUTOUPDATER".to_owned()],
+        written: vec![file.clone()],
+        ..Applied::default()
+    };
+    assert_eq!(applied, expected);
+    let after = object(&file);
+    for (key, value) in &before {
+        if key != "env" {
+            assert_eq!(after.get(key), Some(value), "{key}");
+        }
+    }
+    assert_eq!(after.len(), before.len());
+}
+
+#[test]
+fn without_the_table_no_settings_file_is_written() {
+    let scratch = Scratch::new("takeover");
+    let host = scratch.host("home");
+    // A profile from before there was such a table, as a host may have it
+    // in its configuration still, with a key of the state file.
+    let mut old = Profile::default();
+    for (key, setting) in profile(PROFILE).settings() {
+        old.declare(key.clone(), setting.clone()).unwrap();
+    }
+    let off = Setting::Managed(Value::Boolean(false));
+    old.declare(key("copyOnSelect"), off).unwrap();
+    old.set_host_text("Write English.\n");
+    let left = ["copyOnSelect", "env.DISABLE_AUTOUPDATER", "hooks", "theme"];
+    let (settings, state) = (settings_file(&host), state_file(&host));
+    let there = |dir: &Path| {
+        let names = std::fs::read_dir(dir).unwrap();
+        let mut names: Vec<_> = names.map(|entry| entry.unwrap().file_name()).collect();
+        names.sort();
+        names
+    };
+
+    // No settings are made where there are none.
+    let applied = harness().apply(&old, &host).unwrap();
+    let text = instructions_file(&host);
+    let expected = Applied {
+        written: vec![text.clone()],
+        left: left.map(str::to_owned).to_vec(),
+        ..Applied::default()
+    };
+    assert_eq!(applied, expected);
+    assert_eq!(read(&text), "Write English.\n");
+    assert_eq!(there(&host.home.join(".claude")), ["CLAUDE.md"]);
+
+    // Those that are there stay, and nothing comes to lie beside them. The
+    // theme has a value there: it is no key that was left.
+    let before = SHARED.replace("OURS", "");
+    std::fs::write(&settings, &before).unwrap();
+    std::fs::write(&state, "{ \"copyOnSelect\": true }").unwrap();
+    let applied = harness().apply(&old, &host).unwrap();
+    assert_eq!(applied.left, left[..3]);
+    assert!(applied.written.is_empty(), "{applied:?}");
+    assert_eq!(read(&settings), before);
+    assert_eq!(read(&state), "{ \"copyOnSelect\": true }");
+    assert_eq!(there(&host.home), [".claude", ".claude.json"]);
+    assert_eq!(
+        there(&host.home.join(".claude")),
+        ["CLAUDE.md", "settings.json"]
+    );
+    // What cannot be read is still said.
+    std::fs::write(&settings, "{").unwrap();
+    assert!(harness().apply(&old, &host).is_err());
+}
+
+#[test]
+fn a_table_is_looked_into_where_somebody_holds_a_key_in_it() {
+    let scratch = Scratch::new("takeover");
+    let host = scratch.host("home");
+    let write = |settings: Json| {
+        std::fs::write(settings_file(&host), settings.to_string()).unwrap();
+    };
+    let mut held = profile("[held]\ntool = [\"plugins.theirs\", \"copyOnSelect\"]\n");
+    let undeclared = |profile: &Profile| -> Vec<String> {
+        let drift = harness().drift(profile, &host).unwrap();
+        let named = drift.into_iter().map(|one| {
+            assert_eq!(one.how, Differs::Undeclared, "{}", one.key);
+            one.key
+        });
+        named.collect()
+    };
+
+    // Beside the held key lies one that nobody holds, and one that only
+    // begins like it.
+    write(json!({ "plugins": { "theirs": { "on": 1 }, "theirs-too": 1, "a": 1 } }));
+    assert_eq!(undeclared(&held), ["plugins.a", "plugins.theirs-too"]);
+    write(json!({ "plugins": { "theirs": 1 }, "plugin": 1 }));
+    assert_eq!(undeclared(&held), ["plugin"]);
+    // Something else stands where the key would lie: that is not theirs.
+    write(json!({ "plugins": [1] }));
+    assert_eq!(undeclared(&held), ["plugins"]);
+
+    // A key somebody holds in the state file is not looked for there.
+    let off = Setting::Managed(Value::Boolean(false));
+    held.declare(key("copyOnSelect"), off).unwrap();
+    std::fs::remove_file(state_file(&host)).unwrap();
+    assert_eq!(undeclared(&held), ["plugins"]);
+    assert!(harness().apply(&held, &host).unwrap().is_nothing());
+}
+
+#[test]
+fn the_first_copy_is_never_overwritten() {
+    let scratch = Scratch::new("takeover");
+    let host = scratch.host("home");
+    let file = instructions_file(&host);
+    std::fs::write(&file, "My own notes.\n").unwrap();
+    let mut profile = Profile::default();
+
+    let mut before = "My own notes.\n".to_owned();
+    for text in ["First.\n", "Second.\n", "Third.\n"] {
+        profile.set_host_text(text);
+        let applied = harness().apply(&profile, &host).unwrap();
+        assert_eq!(applied.written, std::slice::from_ref(&file));
+        assert_eq!((&*read(&file), read(&backup(&file))), (text, before));
+        assert_eq!(read(&beside(&file, FIRST)), "My own notes.\n");
+        // Nothing differs, so nothing is written, a copy neither.
+        assert!(harness().apply(&profile, &host).unwrap().is_nothing());
+        before = text.to_owned();
+    }
+}
+
+#[test]
+fn where_the_first_copy_cannot_be_made_nothing_is_written() {
+    let scratch = Scratch::new("takeover");
+    let host = scratch.host("home");
+    let file = instructions_file(&host);
+    std::fs::write(&file, "My own notes.\n").unwrap();
+    std::fs::create_dir(beside(&file, FIRST)).unwrap();
+    let mut profile = profile("[managed]\ncopyOnSelect = false\ntheme = \"dark\"\n[held]\n");
+    profile.set_host_text("Ours.\n");
+
+    let refused = harness().apply(&profile, &host).unwrap_err();
+
+    let ConfigError::NotWritten { path, .. } = &refused else {
+        panic!("{refused:?}");
+    };
+    assert_eq!(*path, beside(&file, FIRST));
+    assert_eq!(read(&file), "My own notes.\n");
+    assert!(!settings_file(&host).exists());
     assert!(!object(&state_file(&host)).contains_key("copyOnSelect"));
 }
 
@@ -276,6 +476,28 @@ fn maykr_ships_a_global_layer_that_parses_and_shows_every_kind() {
     assert_eq!(hooks, Some(&Value::Table(Default::default())));
     // The logins are named, so that none is ever written or shown.
     assert_eq!(shipped.get(&key("apiKeyHelper")), Some(&Setting::Secret));
+    // While both run, the system before this one writes its keys, and
+    // several programs their hooks.
+    let held = shipped.held().expect("it says who else writes");
+    let of = |owner: &str| -> Vec<String> {
+        let theirs = held.iter().filter(|(_, by)| *by == owner);
+        theirs.map(|(key, _)| key.to_string()).collect()
+    };
+    assert_eq!(
+        of("vega 1.0"),
+        [
+            "autoCompactEnabled",
+            "cleanupPeriodDays",
+            "enabledPlugins.vega-hooks@vega-local",
+            "extraKnownMarketplaces.vega-local",
+            "includeCoAuthoredBy",
+            "outputStyle",
+            "statusLine",
+            "theme",
+        ]
+    );
+    assert_eq!(of("others"), ["hooks"]);
+    assert_eq!(held.len(), 9);
     // It is the file of the harness the shipped role files name.
     for (role, file) in maykr_daemon::files::DEFAULT_ROLES {
         assert!(

@@ -26,7 +26,7 @@ fn an_instruction_file_is_as_declared_or_its_drift_is_told_without_its_text() {
     root.dir("home");
     let wanted = "Write English.\nBe brief.\n";
     let how = |from, file: &PathBuf| {
-        let drift = instructions::drift(from, file, wanted).unwrap();
+        let drift = instructions::drift(from, file, Some(wanted)).unwrap();
         drift.map(|drift| {
             assert_eq!((&drift.file, &*drift.key), (file, "instructions"));
             drift.how
@@ -62,8 +62,29 @@ fn without_a_declared_text_the_file_is_the_users_and_nobody_looks_at_it() {
     // It could not even be read.
     root.dir("home/RULES.md");
     for (from, file) in both(&root) {
-        assert_eq!(instructions::drift(from, &file, ""), Ok(None));
-        assert!(instructions::drift(from, &file, "Ours.").is_err());
+        assert_eq!(instructions::drift(from, &file, None), Ok(None));
+        assert!(instructions::drift(from, &file, Some("Ours.")).is_err());
+    }
+}
+
+#[test]
+fn an_empty_text_is_a_declared_one() {
+    let root = Root::new("empty");
+    root.dir("home");
+    let how = |from, file: &PathBuf| instructions::drift(from, file, Some("")).unwrap();
+    for (from, file) in both(&root) {
+        assert_eq!(
+            how(from, &file).map(|drift| drift.how),
+            Some(Differs::Missing)
+        );
+    }
+    root.write("home/RULES.md", "Theirs.\n");
+    for (from, file) in both(&root) {
+        assert!(how(from, &file).is_some());
+    }
+    root.write("home/RULES.md", "");
+    for (from, file) in both(&root) {
+        assert_eq!(how(from, &file), None);
     }
 }
 
@@ -80,7 +101,7 @@ fn a_declared_text_takes_the_whole_file_and_what_was_there_stays_beside_it() {
         assert_eq!(read(&root.here(&format!("home/{name}"))), "Theirs.\n");
     }
     assert_eq!(root.list("home"), ["RULES.md", beside[0], beside[1]]);
-    let after = instructions::drift(From::Here, &file, "Ours.\n");
+    let after = instructions::drift(From::Here, &file, Some("Ours.\n"));
     assert_eq!(after, Ok(None));
 }
 

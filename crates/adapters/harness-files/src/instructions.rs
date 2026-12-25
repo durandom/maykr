@@ -13,11 +13,15 @@ use crate::host::{From, not_written, replace, with_suffix};
 pub const FIRST: &str = ".before-maykr";
 
 /// How the file stands against the declared text. `None`: as declared; or
-/// none is declared, and the file is the user's.
-pub fn drift(from: From<'_>, file: &Path, wanted: &str) -> Result<Option<Drift>, ConfigError> {
-    if wanted.is_empty() {
+/// no text is declared, and the file is the user's: nobody looks at it.
+pub fn drift(
+    from: From<'_>,
+    file: &Path,
+    wanted: Option<&str>,
+) -> Result<Option<Drift>, ConfigError> {
+    let Some(wanted) = wanted else {
         return Ok(None);
-    }
+    };
     let found = from.text(file)?;
     if found.as_deref() == Some(wanted) {
         return Ok(None);

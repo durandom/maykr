@@ -270,6 +270,70 @@ pub const STATE: &str = r#"{
   }
 }"#;
 
+/// A settings file that three write into, and a person: hooks of several
+/// programs, the keys of another system, and one key of ours, which stands
+/// where `OURS` is. It has the form and the keys of a real one. Its values
+/// are made up, and what no printer gives back as it was is in it.
+pub const SHARED: &str = r#"{
+  "cleanupPeriodDays": 365,
+  "env": {
+    "CLAUDE_CODE_PLUGIN_DIRS": "\/opt\/caf\u00e9\/plugins"OURS
+  },
+  "includeCoAuthoredBy": false,
+  "permissions": {
+    "allow": [
+      "Bash(ls *)",
+      "WebFetch(domain:docs.example.invalid)"
+    ],
+    "deny": [],
+    "defaultMode": "default"
+  },
+  "model": "opus",
+  "hooks": {
+    "Notification": [
+      {
+        "matcher": "",
+        "hooks": [
+          { "type": "command", "command": "bell \"$1\"", "timeout": 1.10 }
+        ]
+      }
+    ],
+    "PermissionRequest": [ { "hooks": [ { "type": "command", "command": "bell" } ] } ],
+    "PostToolUse": [
+      { "matcher": "Edit|Write", "hooks": [ { "type": "command", "command": "tidy" } ] },
+      { "matcher": "Bash", "hooks": [ { "type": "command", "command": "log --quiet" } ] }
+    ],
+    "PreToolUse": [
+      { "matcher": "Bash", "hooks": [ { "type": "command", "command": "guard" } ] },
+      { "matcher": "", "hooks": [ { "type": "command", "command": "log --before" } ] }
+    ],
+    "SessionEnd": [ { "hooks": [ { "type": "command", "command": "log --end" } ] } ],
+    "SessionStart": [ { "hooks": [ { "type": "command", "command": "log --start" } ] } ],
+    "Stop": [ { "hooks": [ { "type": "command", "command": "bell --done" } ] } ],
+    "UserPromptSubmit": [ { "hooks": [ { "type": "command", "command": "log" } ] } ]
+  },
+  "statusLine": {
+    "type": "command",
+    "command": "line-of-another-tool",
+    "padding": 0
+  },
+  "enabledPlugins": {
+    "a-language@official": true,
+    "vega-hooks@vega-local": true
+  },
+  "extraKnownMarketplaces": {
+    "vega-local": { "source": { "source": "directory", "path": "/opt/another-tool" } }
+  },
+  "outputStyle": "Terse",
+  "effortLevel": "high",
+  "modelSettings": { "opus": { "z": 1e2, "a": -0 } },
+  "tui": "default",
+  "theme": "light",
+  "autoCompactEnabled": false,
+  "feedbackSurveyState": { "lastShownTime": 1766570000123, "rate": 0.9817547999999999 }
+}
+"#;
+
 /// `STATE` before and after `dir` is trusted.
 pub fn state_and_trusted(dir: &Path) -> (String, String) {
     let name = dir.to_str().expect("a path in text");
