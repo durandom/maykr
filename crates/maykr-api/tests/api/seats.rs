@@ -114,8 +114,9 @@ fn the_slayer_takes_the_seat_of_the_coordinating_role_from_his_terminal() {
     let state = w.projects.ledger(&w.project).state();
     let held = &state.seated[&uac()];
     assert_eq!(held.session, taken.session);
-    assert_eq!(held.terminal.name, NAME);
-    assert_eq!(held.terminal.program.pid, PROGRAM);
+    let terminal = held.terminal.as_ref().expect("a terminal");
+    assert_eq!(terminal.name, NAME);
+    assert_eq!(terminal.program.pid, PROGRAM);
     assert_eq!(held.since, t(1));
     assert_eq!(w.projects.mux().started(), []);
 }
@@ -259,7 +260,8 @@ fn a_gone_terminal_is_replaced_and_its_token_is_dead() {
 
     assert!(is_dead(&w, &old));
     let state = w.projects.ledger(&w.project).state();
-    assert_eq!(state.seated[&uac()].terminal.name, "terminal:2");
+    let terminal = state.seated[&uac()].terminal.as_ref().expect("a terminal");
+    assert_eq!(terminal.name, "terminal:2");
     assert_eq!(state.seated[&uac()].session, second.session);
 }
 
@@ -595,7 +597,11 @@ fn a_closed_terminal_gives_the_seat_back_and_its_token_dies() {
 
 fn left(w: &World, who: &Credentials, seat: Option<SeatAddress>) -> (SeatAddress, bool) {
     match w.call(who, Verb::SeatLeave { seat }) {
-        Ok(Reply::SeatLeft { seat, was_taken }) => (seat, was_taken),
+        Ok(Reply::SeatLeft {
+            seat,
+            was_taken,
+            stops: false,
+        }) => (seat, was_taken),
         other => panic!("not left: {other:?}"),
     }
 }

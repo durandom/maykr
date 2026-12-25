@@ -51,6 +51,9 @@ pub fn line(hint: &Hint) -> String {
         ),
         Hint::Mail { waiting: 1 } => "1 mail waits: run `maykr inbox`".to_owned(),
         Hint::Mail { waiting } => format!("{waiting} mails wait: run `maykr inbox`"),
+        Hint::Limits {} => "this session never steers, changes no file in a repository, pushes \
+                            to no main line, and lands only with `maykr land`"
+            .to_owned(),
     };
     format!("hint: {said}\n")
 }
@@ -116,6 +119,7 @@ mod tests {
             },
             Hint::Mail { waiting: 1 },
             Hint::Mail { waiting: 40 },
+            Hint::Limits {},
         ];
         for hint in &hints {
             let line = line(hint);

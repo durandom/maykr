@@ -379,12 +379,19 @@ pub enum Reply {
     },
     /// The seat is taken: the session in the caller's terminal fills it.
     SeatTaken(Box<SeatTakenView>),
-    /// The seat is not taken by hand any more. `was_taken` is false when it
-    /// was not before either: nothing was changed then.
+    /// The Slayer fills the seat no more. `was_taken` is false when he did
+    /// not before either: nothing was changed then.
     SeatLeft {
         seat: SeatAddress,
         was_taken: bool,
+        /// The daemon had opened its session, and ends it: its program is
+        /// stopped in a moment. False for a seat taken by hand, whose
+        /// terminal is the Slayer's.
+        stops: bool,
     },
+    /// A session of the coordinating role is open for the Slayer to sit at:
+    /// the daemon started it just now, or one it opened before runs.
+    SeatOpened(Box<SeatOpenedView>),
     /// The summons of a seat taken by hand that are not finished, oldest
     /// first: the answer to a brief asked for without an id. None is no
     /// error: such a seat is filled whether a summon waits or not.
@@ -412,6 +419,36 @@ pub struct SeatTakenView {
     /// What the role is told when a session of it starts: its text. Empty
     /// when the daemon has none for it.
     pub prompt: String,
+}
+
+/// A session the daemon opened for the Slayer, and where he finds it. It
+/// holds no token: the session got its own at its launch.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SeatOpenedView {
+    pub seat: SeatAddress,
+    /// The id the session runs under: the mux lists it by this id, in a
+    /// window that has the name of the seat.
+    pub summon: SummonId,
+    /// The Arena whose mux it runs in.
+    pub arena: maykr_core::ArenaName,
+    /// How the session was asked to start, when it was started just now.
+    /// `None`: one was open already and nothing was started. How that one
+    /// runs is not said: what its role is configured with may have changed
+    /// since.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started: Option<OpenedAs>,
+}
+
+/// How a session the Slayer opened was asked to start. What was asked for,
+/// not what is: whether the harness took it, only its own window shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OpenedAs {
+    /// With the checks of its harness off (yolo): it asks nobody, whatever
+    /// its role may do.
+    Yolo,
+    /// It asks the Slayer before what its role may not do.
+    Asking,
 }
 
 /// One summon that waits for a seat or is in its work.

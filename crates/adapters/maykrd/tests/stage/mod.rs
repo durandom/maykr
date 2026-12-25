@@ -215,6 +215,14 @@ pub struct Line {
     pub what: String,
 }
 
+impl Line {
+    /// The process of a session, from the line it began with.
+    fn pid(&self) -> Option<u32> {
+        let pid = self.what.split("pid=").nth(1)?;
+        pid.split(' ').next()?.parse().ok()
+    }
+}
+
 /// The Slayer at a shell: `maykr` with a login in a home of the test.
 #[derive(Debug, Clone)]
 pub struct Slayer {
@@ -761,19 +769,7 @@ impl Stage {
             assert!(server.stop(), "the mux server of {arena} still runs");
         }
         // Every session the stand-in played has ended.
-        let pids: Vec<u32> = self
-            .standin()
-            .iter()
-            .filter_map(|line| {
-                line.what
-                    .split("pid=")
-                    .nth(1)?
-                    .split(' ')
-                    .next()?
-                    .parse()
-                    .ok()
-            })
-            .collect();
+        let pids: Vec<u32> = self.standin().iter().filter_map(Line::pid).collect();
         let asked = Instant::now();
         while pids.iter().any(|pid| alive(*pid)) && asked.elapsed() < Duration::from_secs(10) {
             std::thread::sleep(Duration::from_millis(100));
@@ -917,6 +913,13 @@ impl Stage {
             })
         };
         text.lines().filter_map(line).collect()
+    }
+
+    /// Whether a program the stand-in played for a seat still runs.
+    pub fn plays(&self, seat: &str) -> bool {
+        let log = self.standin();
+        let mut pids = log.iter().filter(|line| line.seat == seat);
+        pids.any(|line| line.pid().is_some_and(alive))
     }
 
     /// How many sessions of a seat reported.

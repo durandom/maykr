@@ -515,6 +515,16 @@ impl Projects for Rest {
         })
     }
 
+    fn opens_in_yolo(&self, project: &ProjectKey) -> bool {
+        let Some(Ok(opened)) = self.opened.get(project) else {
+            return false;
+        };
+        // What the launcher reads when it starts such a session: the file
+        // of the coordinating role, as it was when the daemon started.
+        let role = opened.files.setups.get(opened.files.rules.coordinator());
+        role.is_some_and(|role| role.yolo == files::Yolo::Opened)
+    }
+
     fn worktrees(&self, project: &ProjectKey, arena: &ArenaName) -> Option<Box<dyn Worktrees>> {
         let opened = self.opened.get(project)?.as_ref().ok()?;
         let seats = opened.seats.arenas.get(arena)?;

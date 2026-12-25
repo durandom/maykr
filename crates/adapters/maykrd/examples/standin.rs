@@ -6,8 +6,11 @@
 //! brief, comments, commits in its worktree, pushes its branch, posts,
 //! asks, lands and reports. It reads the lines the daemon types into its
 //! terminal and follows the pointers in them. It knows nothing the
-//! environment of a Session does not give it, and it ignores the
-//! arguments the harness adapter planned for the real program.
+//! environment of a Session does not give it. Of the arguments the harness
+//! adapter planned for the real program it reads two: the permission mode,
+//! which it only notes, and the first message, which says whether the
+//! Slayer opened the Session. Such a one stays after its report, at an
+//! input box as a harness draws it.
 //!
 //! Asked for its version it says one the daemon works with, and does
 //! nothing else: `maykrd check` asks.
@@ -45,6 +48,18 @@ const QUESTION: &str = "One Mission or two?";
 
 /// What the daemon types to a running session in place of a second one.
 const POINTER: &str = "Fetch its brief: ";
+
+/// What the first message says to a session the Slayer opened.
+const OPENED: &str = "The Slayer opened this Session";
+
+/// How long a session the Slayer opened waits at its input box for the
+/// next pointer: longer than its part of the rehearsal takes.
+const OPEN: Duration = Duration::from_secs(300);
+
+/// The input box of a harness that waits for its user, empty.
+const EMPTY_BOX: &str = "An answer.\n\n\
+    ────────────────────────────────────────\n❯ \n\
+    ────────────────────────────────────────\n  ? for shortcuts\n";
 
 struct Me {
     role: String,
@@ -177,13 +192,49 @@ impl Me {
     /// Protocol (OSC 7501). The daemon types to a program without an
     /// input box only when the program says what it does.
     fn status(&self, state: &str) {
-        let tty = std::fs::OpenOptions::new().write(true).open("/dev/tty");
-        match tty
-            .and_then(|mut tty| tty.write_all(format!("\x1b]7501;state={state}\x1b\\").as_bytes()))
-        {
+        match to_the_terminal(&format!("\x1b]7501;state={state}\x1b\\")) {
             Ok(()) => self.note(&format!("status {state}")),
             Err(error) => self.note(&format!("status {state} not told: {error}")),
         }
+    }
+
+    /// Clears the terminal and draws a screen on it.
+    fn show(&self, screen: &str) {
+        if let Err(error) = to_the_terminal(&format!("\x1b[H\x1b[2J\x1b[3J{screen}")) {
+            self.note(&format!("the screen was not drawn: {error}"));
+        }
+    }
+
+    /// The part of a session the Slayer opened. It sees what waits for its
+    /// seat and then stays at its input box, empty: the daemon types to
+    /// such a session into nothing else. A report ends neither the session
+    /// nor its seat, so it goes on until it is stopped.
+    fn sits(&self) {
+        let waits = self.maykr(&["brief"]);
+        let Some(waits) = waits["summons"].as_array() else {
+            self.note("not told what waits: the session ends");
+            return;
+        };
+        self.note(&format!("{} summons wait for the seat", waits.len()));
+        loop {
+            self.show(EMPTY_BOX);
+            let Some(summon) = self.pointer(OPEN) else {
+                break;
+            };
+            self.show("At work.\n");
+            let brief = self.maykr(&["brief", &summon]);
+            if brief.is_null() {
+                continue;
+            }
+            let mails = brief["mail"].as_array().map_or(0, Vec::len);
+            self.note(&format!("fetched its brief: {mails} mail"));
+            self.handle(&brief);
+            self.note("reports done");
+            if !self.maykr(&["report", "done"]).is_null() {
+                self.note("saw the answer to its report");
+            }
+        }
+        self.note("nothing was typed for a long time: the session ends");
     }
 
     /// The next pointer the daemon types, if one comes in time.
@@ -399,8 +450,14 @@ impl Me {
     }
 }
 
+fn to_the_terminal(text: &str) -> std::io::Result<()> {
+    let mut tty = std::fs::OpenOptions::new().write(true).open("/dev/tty")?;
+    tty.write_all(text.as_bytes())
+}
+
 fn main() {
-    if std::env::args().nth(1).as_deref() == Some("--version") {
+    let args: Vec<String> = std::env::args().collect();
+    if args.get(1).map(String::as_str) == Some("--version") {
         println!("2.1.295 (Claude Code)");
         return;
     }
@@ -433,8 +490,18 @@ fn main() {
         var("HOME")
     ));
 
+    let mode = args.iter().position(|arg| arg == "--permission-mode");
+    let mode = mode.and_then(|at| args.get(at + 1)).cloned();
+    me.note(&format!("permission mode {}", mode.unwrap_or_default()));
+
     Me::keep_token();
     me.status("working");
+    // The last argument is the first message.
+    if args.last().is_some_and(|first| first.contains(OPENED)) {
+        me.note("the Slayer opened this session");
+        me.sits();
+        return;
+    }
     let first = me.maykr(&["brief"]);
     if first.is_null() {
         me.note("no brief: the session ends");

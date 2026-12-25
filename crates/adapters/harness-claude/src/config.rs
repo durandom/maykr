@@ -77,12 +77,18 @@ fn in_state_file(key: &Key) -> bool {
 }
 
 /// What the role decides, and so no profile: which tools run without a
-/// question, and what becomes of the others.
+/// question, what becomes of the others, and whether the warning about
+/// the mode without checks is accepted.
 const OF_THE_ROLE: &[&str] = &[
     "permissions.allow",
     "permissions.defaultMode",
     "permissions.denyInsteadOfPrompting",
+    "skipDangerousModePermissionPrompt",
 ];
+
+/// The mode without checks (yolo), as `--permission-mode` names it. The
+/// program calls `--dangerously-skip-permissions` its equivalent.
+const YOLO: &str = "bypassPermissions";
 
 /// What a Session has unless a layer declares the key: nothing shared
 /// with the Arena user's own use of the program, no update behind the
@@ -210,7 +216,7 @@ pub(crate) fn session(ask: &Ask) -> Result<(Map<String, Json>, Vec<Leak>), Confi
         if let Some((given, _)) = profile.settings().find(|(other, _)| other.touches(&key)) {
             return Err(refused(format!(
                 "the profile declares {given}, but {name} is what the role file says: \
-                 what the role may do, and whether it asks"
+                 what the role may do, whether it asks, and whether its checks are off"
             )));
         }
     }
@@ -267,13 +273,26 @@ pub(crate) fn session(ask: &Ask) -> Result<(Map<String, Json>, Vec<Leak>), Confi
         allow.extend(tools.iter().map(|&tool| tool.to_owned()));
     }
     let key = |at: usize| OF_THE_ROLE[at].parse().expect("a key");
-    let role = [
+    let mut role = vec![
         (key(0), json!(allow)),
-        (key(1), json!(permission_mode(ask.asks))),
+        // The mode the session has without yolo. The argument wins over
+        // it for this one session; where a setting of the Arena's
+        // administrator switches yolo off, the session opens in this one.
+        (key(1), json!(mode_without_yolo(ask.asks))),
         // Whatever would still open a question is denied, and the turn
         // goes on.
         (key(2), json!(!ask.asks)),
     ];
+    if ask.yolo {
+        // The program counts this key, in the file `--settings` names, as
+        // the acceptance of its warning about the mode: no dialog is
+        // shown, and no code answers one. Who accepts is the Slayer: by
+        // the decision of 2026-12-24 for yolo, and by the yes to the
+        // daemon writing this key. Where a version of the program shows
+        // the warning all the same, the Slayer answers it in the opened
+        // terminal, at every opening.
+        role.push((key(3), json!(true)));
+    }
     for (key, value) in role {
         put(&mut settings, &key, value)
             .map_err(|inner| refused(format!("{key} cannot be set: {inner} is no table")))?;
@@ -283,8 +302,17 @@ pub(crate) fn session(ask: &Ask) -> Result<(Map<String, Json>, Vec<Leak>), Confi
 
 /// Nobody sits at the window as a rule: what the role may not do is
 /// denied without a question. A role that asks waits for the person.
-pub(crate) const fn permission_mode(asks: bool) -> &'static str {
+const fn mode_without_yolo(asks: bool) -> &'static str {
     if asks { "default" } else { "dontAsk" }
+}
+
+/// The mode the argument of the program asks for.
+pub(crate) const fn permission_mode(ask: &Ask) -> &'static str {
+    if ask.yolo {
+        YOLO
+    } else {
+        mode_without_yolo(ask.asks)
+    }
 }
 
 /// A value for a report. A table or a list is not shown: it may hold

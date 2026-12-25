@@ -103,13 +103,17 @@ pub fn after(verb: &Verb) -> After {
             "the worktree; a refusal with the code no_worktree says it is gone",
         ),
         Verb::ToolUpgrade { .. } => look("tool list", "the version in use"),
-        // There is no list of the seats taken by hand to look at.
+        // There is no list of the seats the Slayer filled to look at.
         Verb::SeatTake { .. } => After::Twice {
             comes_to: "a second take from the same terminal gives a new token and ends the old one"
                 .to_owned(),
         },
         Verb::SeatLeave { .. } => After::Twice {
-            comes_to: "a seat that is not taken by hand stays as it is".to_owned(),
+            comes_to: "a seat that is neither taken by hand nor opened stays as it is".to_owned(),
+        },
+        Verb::SeatOpen {} => After::Twice {
+            comes_to: "a session that is open is not opened twice, and the answer says where it is"
+                .to_owned(),
         },
     }
 }

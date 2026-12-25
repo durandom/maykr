@@ -16,6 +16,10 @@ use crate::Tokens;
 /// A seat has one session, so a new session of a seat makes every older
 /// token of that seat dead. A start that started nothing leaves no token
 /// behind.
+///
+/// Who mints, kills. A start that comes with a token in its spec was
+/// minted for by whoever asked for it: no second token is minted here, and
+/// none is killed or ended. The session is handed the one it came with.
 #[derive(Debug)]
 pub struct Minting<'a, M, T> {
     inner: M,
@@ -35,6 +39,9 @@ impl<M: Mux, T: Tokens> Mux for Minting<'_, M, T> {
         id: &SummonId,
         spec: &LaunchSpec,
     ) -> Result<Started, MuxError> {
+        if spec.run.token.is_some() {
+            return self.inner.start(arena, id, spec);
+        }
         // Without a token the session could call nobody: no start.
         let minted = match self.tokens.mint_session(&spec.seat, id) {
             Ok(minted) => minted,

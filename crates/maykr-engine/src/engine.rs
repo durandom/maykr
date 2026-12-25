@@ -645,6 +645,11 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
     /// to the summon: types the pointer when the rules of `deliver` allow
     /// it and it is due, and writes down what it does before it does it.
     ///
+    /// Into a session the Slayer sits at (`seated`) a pointer goes only
+    /// through an input box that was seen empty. Such a session may stand
+    /// at a question that is his to answer, and a pointer typed blindly
+    /// would answer it: no daemon answers a permission question.
+    ///
     /// The typing is counted and saved first. When the mux then says for
     /// certain that nothing was typed, the count is taken back. When the
     /// daemon dies in between, or the mux cannot say how far it got, the
@@ -691,7 +696,12 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
             self.stall(state, id, Stall::ReceiptOverdue, why, now)?;
             return Ok(Step::Overdue);
         }
-        let how = match decide(&view) {
+        let slayers = state.seated.values().any(|seated| seated.id == *carrier);
+        let decided = match decide(&view) {
+            Ok(How::Freely) if slayers => Err(NotTyped::Watched),
+            decided => decided,
+        };
+        let how = match decided {
             Ok(how) => how,
             Err(why) => {
                 self.mark(state, id, |intent| intent.pointer = Some(before.clone()))?;

@@ -41,6 +41,17 @@
 //!   question; `permissions.denyInsteadOfPrompting` does the same for
 //!   whatever else would open a question (a plan, a question of the model
 //!   to the user).
+//! - `--permission-mode bypassPermissions` skips the checks (yolo); the
+//!   program calls `--dangerously-skip-permissions` its equivalent. It
+//!   wins over `permissions.defaultMode` for one session, and where
+//!   `permissions.disableBypassPermissionsMode` switches it off, the
+//!   session opens in the mode of that key. The first interactive use
+//!   shows a warning; `skipDangerousModePermissionPrompt: true` in a file
+//!   `--settings` names counts as its acceptance (cli-reference,
+//!   settings-reference, permission-modes; read again on 2026-12-25).
+//!   Deny rules and a hook that denies are said to hold in the mode
+//!   (permission-modes, hooks-guide; as read for the design on
+//!   2026-12-24, not read again).
 //! - `--no-chrome` keeps the browser extension out, and the question
 //!   about it.
 //! - `--bare` and `--safe-mode` would be the short way to a clean start
@@ -138,7 +149,7 @@ impl HarnessConfig for ClaudeHarness {
             String::new(),
             "--strict-mcp-config".to_owned(),
             "--permission-mode".to_owned(),
-            config::permission_mode(ask.asks).to_owned(),
+            config::permission_mode(ask).to_owned(),
             "--no-chrome".to_owned(),
         ];
         for plugin in ask.profile.plugins() {

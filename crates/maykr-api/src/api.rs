@@ -10,11 +10,12 @@ use maykr_core::steering::{
 use maykr_core::{
     Actor, BY_HAND, Backlog, Bead, BeadError, BeadFilter, BeadId, BeadKind, BeadState, BeadStore,
     BeadUpdate, ChangeKind, ChangeSeq, ForgeTokenError, ForgeTokens, InboxKind, Ledger,
-    LedgerState, Mux, NewBead, ProjectKey, Repository, SeatAddress, Seated, SessionId,
-    SessionState, SummonId, TerminalError, Timestamp, WorktreeError, field,
+    LedgerState, Mux, NewBead, OPENED, ProjectKey, Repository, SeatAddress, Seated, Secret,
+    SessionId, SessionState, SummonId, TerminalError, Timestamp, WorktreeError, field,
 };
 use maykr_engine::{
-    BriefError, Config, DiscardError, Engine, EngineError, NoWork, Pumped, SeatError, Ticked,
+    BriefError, Config, DiscardError, Engine, EngineError, NoWork, Opened, Pumped, SeatError,
+    Ticked,
 };
 
 use crate::adopt;
@@ -26,8 +27,8 @@ use crate::projects::{Added, ProjectError, Projects};
 use crate::request::{Request, TerminalClaim, Verb, Who};
 use crate::response::{
     AdoptedView, ApiError, BeadRow, BeadView, BriefView, BriefingView, ErrorCode, Home, InboxView,
-    LoginView, LoneCommitView, MailView, PreviewView, Reply, Response, RulesView, SeatTakenView,
-    StaysOpen, SteeringView, SummonView, WorktreeView,
+    LoginView, LoneCommitView, MailView, OpenedAs, PreviewView, Reply, Response, RulesView,
+    SeatOpenedView, SeatTakenView, StaysOpen, SteeringView, SummonView, WorktreeView,
 };
 use crate::seating::Seating;
 
@@ -207,14 +208,18 @@ fn open<'a, P: Projects, T: Tokens>(
 
 /// The mux of a Project with the seats in it that the Slayer took by hand,
 /// as the ledger holds them now. The terminals are asked for only when a
-/// seat is taken.
+/// seat is taken by hand: a session the daemon opened needs none.
 fn seating<P: Projects>(
     projects: &P,
     project: &ProjectKey,
     mux: P::Mux,
     ledger: Option<&LedgerState>,
 ) -> Seating<P::Mux> {
-    let taken = ledger.is_some_and(|ledger| !ledger.seated.is_empty());
+    let by_hand = |ledger: &LedgerState| {
+        let mut seated = ledger.seated.values();
+        seated.any(|seated| seated.terminal.is_some())
+    };
+    let taken = ledger.is_some_and(by_hand);
     let by_hand = taken.then(|| projects.by_hand(project)).flatten();
     Seating::new(mux, by_hand.map(|by_hand| by_hand.terminals), ledger)
 }
@@ -487,6 +492,10 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
                 self.seat_take(&project, terminal.as_ref(), now)
             }
             Verb::SeatLeave { seat } => self.seat_leave(request, &caller, seat.as_ref(), now),
+            Verb::SeatOpen {} => {
+                let project = self.project_of(request, &caller)?;
+                self.seat_open(&project, now)
+            }
             Verb::Sessions {} => self.sessions(request, &caller),
             Verb::SessionShow { session } => self.session_show(request, session, &caller),
             Verb::ForgeCredential { repository } => {
@@ -510,15 +519,15 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
             _ => {
                 let project = self.project_of(request, &caller)?;
                 let mut shop = open(&self.projects, &mut self.tokens, &project)?;
-                let by_hand = by_hand(&shop, &caller);
+                let seated = seated(&shop, &caller);
                 let reply = in_project(&mut shop, verb, &caller, now)?;
                 drop(shop);
                 // The session ends with its report: its token is dead. Its
                 // program is stopped by a later beat, when this answer has
-                // reached it. A session the Slayer opened by hand stays:
-                // it ends when he leaves the seat.
+                // reached it. A session the Slayer sits at stays: it ends
+                // when he leaves the seat.
                 if let (Verb::Report { .. }, Caller::Seat { token, .. }) = (verb, &caller)
-                    && !by_hand
+                    && !seated
                 {
                     self.tokens.kill(token)?;
                 }
@@ -748,11 +757,15 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
             let ledger = self.projects.open(&other)?.ledger.load();
             let ledger = ledger.map_err(EngineError::Ledger)?;
             for (taken, held) in &ledger.seated {
-                let same = held.arena == *arena && held.terminal.name == terminal.name;
+                // A seat the daemon opened a session for holds no terminal.
+                let Some(holds) = &held.terminal else {
+                    continue;
+                };
+                let same = held.arena == *arena && holds.name == terminal.name;
                 // A terminal that is gone holds nothing: its Project gives
                 // the seat back at its next beat.
                 let there = || {
-                    let state = by_hand.terminals.state(&held.arena, &held.terminal);
+                    let state = by_hand.terminals.state(&held.arena, holds);
                     state != SessionState::Absent
                 };
                 if *taken != seat && same && there() {
@@ -772,23 +785,23 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
         };
         let id = SummonId::new(ledger.cursor, &rule, &seat);
         let minted = self.tokens.mint_session(&seat, &id)?;
-        let taken = Seated {
-            id: id.clone(),
-            session: minted.session.clone(),
-            arena: arena.clone(),
-            terminal,
-            tracker: tracker.clone(),
-            since: now,
-        };
         let view = SeatTakenView {
             seat: seat.clone(),
-            summon: id,
+            summon: id.clone(),
             session: minted.session.clone(),
             token: minted.token.clone(),
             arena: arena.clone(),
-            terminal: taken.terminal.name.clone(),
-            tracker,
+            terminal: terminal.name.clone(),
+            tracker: tracker.clone(),
             prompt: by_hand.prompt,
+        };
+        let taken = Seated {
+            id,
+            session: minted.session.clone(),
+            arena: arena.clone(),
+            terminal: Some(terminal),
+            tracker,
+            since: now,
         };
         let done = open(&self.projects, &mut self.tokens, project)
             .and_then(|mut shop| Ok(shop.engine.take_seat(&seat, taken, now)?));
@@ -808,7 +821,90 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
         Ok(Reply::SeatTaken(Box::new(view)))
     }
 
-    /// Gives a seat back that was taken by hand, and ends the token of its
+    /// Has a session of the coordinating role of a Project opened, for the
+    /// Slayer to sit at.
+    ///
+    /// Who mints, kills: the token is minted here, before the ledger is
+    /// written, and handed to the engine, which hands it to the session at
+    /// its start. It is dead again on every way out that is not a new
+    /// session: the seat is in use, the ledger was not written, the start
+    /// failed, or one is open already. After a new start every other token
+    /// of the seat is dead.
+    ///
+    /// The answer says how the session was asked to start, as the file of
+    /// its role has it. Whether the harness took it, the daemon cannot see.
+    fn seat_open(&mut self, project: &ProjectKey, now: Timestamp) -> Result<Reply, ApiError> {
+        let parts = self.projects.open(project)?;
+        let seat = SeatAddress {
+            role: parts.rules.coordinator().clone(),
+            project: project.clone(),
+            bead: None,
+        };
+        let Some(arena) = parts.config.roles.get(&seat.role).map(|role| &role.arena) else {
+            return refuse(ErrorCode::NoSeat, format!("there is no seat {seat}"));
+        };
+        let ledger = parts.ledger.load().map_err(EngineError::Ledger)?;
+        let Some(tracker) = tracker(&parts.store)? else {
+            let message = format!("the project {project} has no tracker bead");
+            return refuse(ErrorCode::NoTracker, message);
+        };
+        let Ok(rule) = OPENED.parse() else {
+            return refuse(ErrorCode::Unavailable, "the name of an opened seat");
+        };
+        let id = SummonId::new(ledger.cursor, &rule, &seat);
+        let asked = if self.projects.opens_in_yolo(project) {
+            OpenedAs::Yolo
+        } else {
+            OpenedAs::Asking
+        };
+        let minted = self.tokens.mint_session(&seat, &id)?;
+        let opened = Seated {
+            id: id.clone(),
+            session: minted.session.clone(),
+            arena: arena.clone(),
+            terminal: None,
+            tracker,
+            since: now,
+        };
+        let token = Secret::new(minted.token.clone());
+        let done = open(&self.projects, &mut self.tokens, project)
+            .and_then(|mut shop| Ok(shop.engine.open_seat(&seat, opened, token, now)?));
+        let view = match done {
+            Ok(Opened::New) => {
+                // A seat has one session: every older token of the seat is
+                // dead.
+                for grant in self.tokens.sessions().unwrap_or_default() {
+                    if grant.seat == seat && grant.session != minted.session {
+                        let _ = self.tokens.end_session(&grant.session);
+                    }
+                }
+                SeatOpenedView {
+                    seat,
+                    summon: id,
+                    arena: arena.clone(),
+                    started: Some(asked),
+                }
+            }
+            Ok(Opened::Already(open)) => {
+                let _ = self.tokens.kill(&minted.token);
+                SeatOpenedView {
+                    seat,
+                    summon: open.id,
+                    arena: open.arena,
+                    started: None,
+                }
+            }
+            Err(error) => {
+                // Should it not die here, the next beat finds that no
+                // session runs under its id, or that the seat is another's.
+                let _ = self.tokens.kill(&minted.token);
+                return Err(error);
+            }
+        };
+        Ok(Reply::SeatOpened(Box::new(view)))
+    }
+
+    /// Gives a seat back that the Slayer filled, and ends the token of its
     /// session. A session leaves its own seat; the Slayer any, and without
     /// a name the coordinating role's seat of the Project.
     fn seat_leave(
@@ -845,14 +941,16 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
             Err(error) => return Err(error.into()),
         };
         drop(shop);
-        // A session of the daemon in that seat is none to end here: only
-        // the one that sat by hand.
+        // A session the daemon started by itself in that seat is none to
+        // end here: only the one the Slayer sat at.
         if let Some(left) = &left {
             self.tokens.end_session(&left.session)?;
         }
         Ok(Reply::SeatLeft {
             seat,
             was_taken: left.is_some(),
+            // The engine ends the session it opened: a later beat stops it.
+            stops: left.is_some_and(|left| left.terminal.is_none()),
         })
     }
 
@@ -1052,6 +1150,14 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
     /// and no mux is asked about it: its token lives for as long as the
     /// ledger holds its seat as taken by it, and nothing of it is stopped.
     ///
+    /// A session the daemon opened for the Slayer has no summon in the
+    /// ledger either, and is not over for that. While the ledger holds its
+    /// seat as filled under its id, nothing is stopped there. Its token
+    /// lives when the ledger names its session, and dies when it names
+    /// another: the id is made of the cursor, so a seat that is left and
+    /// opened again before the next change has the same one, and a token
+    /// of the session before must not end the one that runs.
+    ///
     /// Begins with the session `from`, when it is still there. Gives how
     /// many tokens died and the session it had no time for any more.
     fn sweep(
@@ -1089,12 +1195,19 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
             let gone = match mux.state(&role.arena, &grant.summon) {
                 SessionState::Ended(_) | SessionState::Absent => true,
                 SessionState::Running => {
-                    let finished = ledger
-                        .as_ref()
-                        .is_some_and(|ledger| !ledger.intents.contains_key(&grant.summon));
-                    // A program that could not be stopped keeps its token:
-                    // the next beat tries again.
-                    finished && mux.stop(&role.arena, &grant.summon).is_ok()
+                    let ledger = ledger.as_ref();
+                    let filled = ledger.and_then(|ledger| ledger.seated.get(&grant.seat));
+                    match filled.filter(|filled| filled.id == grant.summon) {
+                        // The Slayer sits at what runs under this id.
+                        Some(filled) => filled.session != grant.session,
+                        None => {
+                            let finished = ledger
+                                .is_some_and(|ledger| !ledger.intents.contains_key(&grant.summon));
+                            // A program that could not be stopped keeps its
+                            // token: the next beat tries again.
+                            finished && mux.stop(&role.arena, &grant.summon).is_ok()
+                        }
+                    }
                 }
                 SessionState::Unknown { .. } => false,
             };
@@ -1165,7 +1278,7 @@ fn in_project<P: Projects, T: Tokens>(
     now: Timestamp,
 ) -> Result<Reply, ApiError> {
     let actor = caller.actor();
-    let by_hand = by_hand(shop, caller);
+    let seated = seated(shop, caller);
     let engine = &mut shop.engine;
     // `who()` was checked: a verb for a seat has a seat here.
     let seat = || match caller {
@@ -1175,9 +1288,10 @@ fn in_project<P: Projects, T: Tokens>(
     match verb {
         Verb::Brief { summon } => {
             let grant = seat()?;
-            // The id a session by hand is listed under has no brief behind
-            // it: asked without an id, such a session is told what waits.
-            let taken = shop.ledger.as_ref().filter(|_| by_hand);
+            // The id a session the Slayer sits at is listed under has no
+            // brief behind it: asked without an id, such a session is told
+            // what waits.
+            let taken = shop.ledger.as_ref().filter(|_| seated);
             if let (None, Some(ledger)) = (summon, taken) {
                 let of_seat = ledger
                     .intents
@@ -1211,7 +1325,7 @@ fn in_project<P: Projects, T: Tokens>(
                 seat: reported.seat,
                 recorded_on: reported.recorded_on,
                 stays_open: (reported.not_landed).map(|(bead, head)| StaysOpen { bead, head }),
-                goes_on: by_hand,
+                goes_on: seated,
             })
         }
         Verb::MayWork {} => {
@@ -1568,16 +1682,18 @@ fn in_project<P: Projects, T: Tokens>(
         | Verb::ToolCheck { .. }
         | Verb::ToolUpgrade { .. }
         | Verb::SeatTake { .. }
-        | Verb::SeatLeave { .. } => {
+        | Verb::SeatLeave { .. }
+        | Verb::SeatOpen {} => {
             let message = format!("{} is not about one project", verb.name());
             refuse(ErrorCode::BadRequest, message)
         }
     }
 }
 
-/// Whether the caller is a session the Slayer opened by hand, in the seat
-/// the ledger holds as taken by it.
-fn by_hand<P: Projects, T>(shop: &Shop<'_, P, T>, caller: &Caller) -> bool {
+/// Whether the caller is a session the Slayer sits at, in the seat the
+/// ledger holds as filled by it: he took the seat by hand, or the daemon
+/// opened the session for him.
+fn seated<P: Projects, T>(shop: &Shop<'_, P, T>, caller: &Caller) -> bool {
     let Caller::Seat { grant, .. } = caller else {
         return false;
     };

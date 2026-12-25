@@ -954,7 +954,7 @@ pub static COMMANDS: &[Command] = &[
     Command {
         path: &["seat", "leave"],
         who: For::Both,
-        does: "Give back a seat that was taken by hand; without a name the one of this terminal, whose commands are the Slayer's again afterwards",
+        does: "Give back a seat that was taken by hand, or end the session the daemon opened for a seat; without a name the one of this terminal, whose commands are the Slayer's again afterwards",
         args: &[("seat", false)],
         flags: &[],
         examples: &["maykr seat leave", "maykr seat leave uac@maykr"],
@@ -966,6 +966,15 @@ pub static COMMANDS: &[Command] = &[
             };
             Ok(Verb::SeatLeave { seat })
         },
+    },
+    Command {
+        path: &["seat", "open"],
+        who: For::Slayer,
+        does: "Have the daemon open a session of the role that coordinates the Project, in the mux of the role's Arena, for you to switch to and talk to; it stays after a report, until `maykr seat leave`. One that is open is not opened twice: the answer says where it is",
+        args: &[],
+        flags: &[],
+        examples: &["maykr seat open", "maykr seat open --project maykr"],
+        build: |_| Ok(Verb::SeatOpen {}),
     },
     Command {
         path: &["worktree", "show"],

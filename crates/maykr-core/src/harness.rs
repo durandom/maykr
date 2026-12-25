@@ -81,6 +81,10 @@ pub struct Ask {
     /// window. `true`: the person at the window is asked, and the Session
     /// waits for them.
     pub asks: bool,
+    /// The checks of the harness are off (yolo): every tool call is made
+    /// without a question, whatever `may` says. Only a Session the Slayer
+    /// opened is asked for so, and only when its role file says so.
+    pub yolo: bool,
     /// The model, as the harness names it. `None` is the harness's own
     /// choice.
     pub model: Option<String>,

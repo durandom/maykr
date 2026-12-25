@@ -23,6 +23,7 @@ mod lease;
 mod lifecycle;
 mod limits;
 mod mail;
+mod opened;
 mod pace;
 mod pump;
 mod scenario;

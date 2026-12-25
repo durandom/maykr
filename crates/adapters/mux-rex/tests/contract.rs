@@ -408,6 +408,7 @@ fn shown(id: &SummonId, dir: &std::path::Path) -> LaunchSpec {
         env: std::collections::BTreeMap::from([("NOTE".to_owned(), "a b; $c".to_owned())]),
         token: Some(maykr_core::Secret::new(TOKEN)),
         daemon: Some("tcp:ganymede:7411".to_owned()),
+        opened: false,
     };
     spec
 }

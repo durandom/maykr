@@ -3,7 +3,7 @@
 use maykr_core::{BeadStore, Timestamp};
 use maykr_engine::NoWork;
 
-use super::{Api, Caller, open};
+use super::{Api, Caller, open, seated};
 use crate::answer::{Answer, Hint, MAX_HINTS};
 use crate::{
     ApiError, Credentials, ErrorCode, Projects, Request, Response, SlayerProof, Tokens, Verb,
@@ -57,7 +57,8 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
         ) {
             return None;
         }
-        let Ok(Caller::Seat { grant, .. }) = self.identify(credentials) else {
+        let caller = self.identify(credentials).ok()?;
+        let Caller::Seat { grant, .. } = &caller else {
             return None;
         };
         let shop = open(&self.projects, &mut self.tokens, &grant.seat.project).ok()?;
@@ -66,6 +67,13 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
         let refused_with =
             |code: ErrorCode| matches!(response, Response::Refused(error) if error.code == code);
         let mut hints = Vec::new();
+
+        // First, so that nothing pushes it out: a Session the Slayer sits
+        // at may have no tool held back from it, and its role's text may
+        // be long gone from its view.
+        if matches!(verb, Verb::Brief { .. }) && seated(&shop, &caller) {
+            hints.push(Hint::Limits {});
+        }
 
         match engine.may_work(&grant.session, now) {
             Ok(()) | Err(NoWork::Unknown { .. }) => {}

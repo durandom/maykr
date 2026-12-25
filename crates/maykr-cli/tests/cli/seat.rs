@@ -633,7 +633,7 @@ fn the_slayer_gives_a_seat_back_from_elsewhere_and_no_file_is_touched() {
     assert!(kept(&desk).is_some());
     // Once more changes nothing, and says so.
     let again = w.run_in(&desk.elsewhere(), &["seat", "leave", "uac@maykr"]);
-    let wanted = "seat: uac@maykr\nleft: false (no-op: it was not taken by hand)\n";
+    let wanted = "seat: uac@maykr\nleft: false (no-op: it was neither taken by hand nor opened)\n";
     assert_eq!((again.code, again.stdout.as_str()), (0, wanted));
 }
 

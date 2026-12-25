@@ -1,9 +1,9 @@
 //! A mux that also lists the terminals the Slayer sits in.
 
 use maykr_core::{
-    ArenaName, Attached, Following, LaunchSpec, LedgerState, Mux, MuxError, ProgramStatus, Screen,
-    Seated, Seen, Sent, Session, SessionState, SessionView, Started, SummonId, TerminalError,
-    Terminals, Told,
+    ArenaName, Attached, BeadId, Following, LaunchSpec, LedgerState, Mux, MuxError, ProgramStatus,
+    Screen, Seen, Sent, Session, SessionState, SessionView, Started, SummonId, TerminalError,
+    TerminalId, Terminals, Told,
 };
 
 /// A mux in front of another that lists every seat the Slayer took by hand
@@ -27,12 +27,25 @@ use maykr_core::{
 /// that was seen empty and still stands so, never blindly, and nothing is
 /// started, stopped or forgotten there. Everything else goes straight
 /// through.
+///
+/// So does a session the daemon opened for the Slayer. The ledger holds
+/// its seat as filled too, and it is no terminal of his: the mux below
+/// started it, lists it, and is the one to type into it and to stop it.
 pub struct Seating<M> {
     inner: M,
     /// The terminals of the Arenas. Without them a taken seat cannot be
     /// asked about.
     terminals: Option<Box<dyn Terminals>>,
-    taken: Vec<Seated>,
+    taken: Vec<Taken>,
+}
+
+/// A seat the Slayer took by hand, as the ledger holds it.
+#[derive(Debug)]
+struct Taken {
+    id: SummonId,
+    arena: ArenaName,
+    terminal: TerminalId,
+    tracker: BeadId,
 }
 
 impl<M: std::fmt::Debug> std::fmt::Debug for Seating<M> {
@@ -52,21 +65,30 @@ impl<M> Seating<M> {
         terminals: Option<Box<dyn Terminals>>,
         ledger: Option<&LedgerState>,
     ) -> Self {
-        let taken = ledger.map(|ledger| ledger.seated.values().cloned().collect());
+        let seated = ledger.into_iter().flat_map(|ledger| ledger.seated.values());
+        // A seat without a terminal is filled by a session of the mux below.
+        let taken = seated.filter_map(|seated| {
+            Some(Taken {
+                id: seated.id.clone(),
+                arena: seated.arena.clone(),
+                terminal: seated.terminal.clone()?,
+                tracker: seated.tracker.clone(),
+            })
+        });
         Self {
             inner,
             terminals,
-            taken: taken.unwrap_or_default(),
+            taken: taken.collect(),
         }
     }
 
     /// The taken seat whose session is listed under an id in an Arena.
-    fn seat(&self, arena: &ArenaName, id: &SummonId) -> Option<&Seated> {
+    fn seat(&self, arena: &ArenaName, id: &SummonId) -> Option<&Taken> {
         let mut taken = self.taken.iter();
         taken.find(|taken| taken.arena == *arena && taken.id == *id)
     }
 
-    fn state_of(&self, taken: &Seated) -> SessionState {
+    fn state_of(&self, taken: &Taken) -> SessionState {
         match &self.terminals {
             Some(terminals) => terminals.state(&taken.arena, &taken.terminal),
             None => SessionState::Unknown {
@@ -171,7 +193,10 @@ impl<M: Mux> Mux for Seating<M> {
         text: &str,
         seen: &Seen,
     ) -> Result<Sent, MuxError> {
-        let Some(taken) = self.seat(arena, id).cloned() else {
+        // Found in its own field: the terminals are borrowed beside it.
+        let mut taken = self.taken.iter();
+        let found = taken.find(|taken| taken.arena == *arena && taken.id == *id);
+        let Some(taken) = found else {
             return self.inner.send_if_unchanged(arena, id, text, seen);
         };
         let Some(terminals) = &mut self.terminals else {

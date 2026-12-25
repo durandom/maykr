@@ -139,3 +139,50 @@ fn a_ledger_from_before_seats_were_taken_still_loads() {
     assert_eq!(state.ending.len(), 1);
     assert!(state.seated.is_empty());
 }
+
+/// What a daemon wrote of a seat taken by hand before it could open one
+/// itself.
+const TAKEN: &str = r#"{"id":"7:by-hand:uac@maykr","session":"s7","arena":"ganymede","terminal":"terminal:7","instance":"ganymede-0","program":4711,"program_name":"harness","tracker":"maykr-1","since":1798000000000}"#;
+
+fn with_seat(seated: &str) -> String {
+    format!(r#"{{"format":1,"cursor":7,"seated":{{"uac@maykr":{seated}}}}}"#)
+}
+
+#[test]
+fn a_ledger_with_a_seat_taken_by_hand_still_loads() {
+    let scratch = Scratch::new("ledger");
+    let path = scratch.path().join("ledger.json");
+    fs::write(&path, with_seat(TAKEN)).unwrap();
+    let mut ledger = FileLedger::new(&path);
+
+    let state = ledger.load().unwrap();
+
+    let seat = "uac@maykr".parse().expect("a seat address");
+    let terminal = state.seated[&seat].terminal.clone().expect("a terminal");
+    assert_eq!(terminal.name, "terminal:7");
+    assert_eq!(terminal.instance, "ganymede-0");
+    assert_eq!(terminal.program.pid, 4711);
+    assert_eq!(terminal.program.name, "harness");
+    // And it is written as it was: a daemon from before reads it, as long
+    // as no seat is one the daemon opened.
+    ledger.save(&state).unwrap();
+    let written = fs::read_to_string(&path).unwrap();
+    assert!(written.contains(TAKEN), "{written}");
+}
+
+#[test]
+fn a_seat_with_half_a_terminal_is_not_read_as_one_the_daemon_opened() {
+    let scratch = Scratch::new("ledger");
+    let path = scratch.path().join("ledger.json");
+    let half = TAKEN.replace(r#""program":4711,"#, "");
+    assert_ne!(half, TAKEN);
+    fs::write(&path, with_seat(&half)).unwrap();
+
+    let read = FileLedger::new(&path).load();
+
+    // Unknown stops: a seat without a terminal is one the daemon stops.
+    let Err(LedgerError::Unavailable { reason }) = read else {
+        panic!("half a terminal was read: {read:?}");
+    };
+    assert!(reason.contains("7:by-hand:uac@maykr"), "{reason}");
+}

@@ -1,5 +1,5 @@
-use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::cell::{Cell, RefCell};
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use maykr_api::{Added, ByHand, Declaration, Parts, Placed, ProjectError, Projects};
@@ -31,6 +31,13 @@ pub struct FakeProjects {
     declared: Rc<RefCell<BTreeMap<ProjectKey, Declaration>>>,
     /// Why no Project can be added, while none can.
     no_add: Rc<RefCell<Option<String>>>,
+    /// The Projects whose coordinating role is configured to run in yolo
+    /// when the Slayer opens a session of it.
+    yolo: Rc<RefCell<BTreeSet<ProjectKey>>>,
+    /// The factory has no hand on a terminal it did not start.
+    no_hand: Rc<Cell<bool>>,
+    /// How often the factory was asked for its hand on terminals.
+    asked: Rc<Cell<u32>>,
 }
 
 #[derive(Debug, Clone)]
@@ -57,6 +64,9 @@ impl FakeProjects {
             template,
             declared: Rc::default(),
             no_add: Rc::default(),
+            yolo: Rc::default(),
+            no_hand: Rc::default(),
+            asked: Rc::default(),
         }
     }
 
@@ -115,6 +125,25 @@ impl FakeProjects {
     /// From now on the Project cannot be opened.
     pub fn make_unavailable(&self, project: &ProjectKey) {
         self.with(project, |held| held.unavailable = true);
+    }
+
+    /// From now on the coordinating role of the Project is configured so
+    /// that a session of it the Slayer opens runs with the checks of its
+    /// harness off, as a line in its role file would say.
+    pub fn open_in_yolo(&self, project: &ProjectKey) {
+        self.yolo.borrow_mut().insert(project.clone());
+    }
+
+    /// From now on the factory has no hand on a terminal it did not start,
+    /// as a daemon that was given none.
+    pub fn without_a_hand(&self) {
+        self.no_hand.set(true);
+    }
+
+    /// How often the factory was asked for its hand on terminals it did
+    /// not start, whatever it answered.
+    pub fn asked_for_a_hand(&self) -> u32 {
+        self.asked.get()
     }
 }
 
@@ -230,11 +259,19 @@ impl Projects for FakeProjects {
     }
 
     fn by_hand(&self, project: &ProjectKey) -> Option<ByHand> {
+        self.asked.set(self.asked.get() + 1);
         self.inner.borrow().get(project)?;
+        if self.no_hand.get() {
+            return None;
+        }
         Some(ByHand {
             terminals: Box::new(self.terminals.clone()),
             prompt: Self::PROMPT.to_owned(),
         })
+    }
+
+    fn opens_in_yolo(&self, project: &ProjectKey) -> bool {
+        self.yolo.borrow().contains(project)
     }
 
     fn worktrees(&self, project: &ProjectKey, arena: &ArenaName) -> Option<Box<dyn Worktrees>> {

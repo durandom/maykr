@@ -392,6 +392,30 @@ fn a_seat_taken_by_hand_is_told_what_a_session_of_the_coordinating_role_is_told(
     assert_eq!(by_hand.prompt, told(uac));
 }
 
+/// A session the Slayer has the daemon open runs with the checks of its
+/// harness off when the file of the coordinating role says so, as the
+/// shipped one does, and not without that line. The file is read when the
+/// daemon starts.
+#[test]
+fn a_session_the_slayer_opens_runs_in_yolo_only_when_the_role_file_says_so() {
+    let it = far();
+    let project: ProjectKey = "widget".parse().unwrap();
+    let mut rest = Rest::new(it.site.shared(Rc::new(it.far.clone())));
+    // A Project that is not open has no role to ask.
+    assert!(!rest.opens_in_yolo(&project));
+    rest.add(&project).unwrap();
+
+    assert!(rest.opens_in_yolo(&project));
+
+    // A role file as a Project from before this line has it.
+    it.site
+        .edit("projects/widget/roles/uac.toml", "yolo = \"opened\"\n", "");
+    assert!(rest.opens_in_yolo(&project));
+    let mut again = Rest::new(it.site.shared(Rc::new(it.far.clone())));
+    again.add(&project).unwrap();
+    assert!(!again.opens_in_yolo(&project));
+}
+
 /// The archive a person built for triton: the two programs of maykr as
 /// scripts, in the directory the Slayer fills, and the table that names it.
 fn release(site: &Site, version: &str) -> String {

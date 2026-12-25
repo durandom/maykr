@@ -10,6 +10,7 @@ mod hints;
 mod identity;
 mod inbox;
 mod look;
+mod opened;
 mod projects;
 mod seating;
 mod seats;
@@ -479,6 +480,7 @@ fn every_verb(w: &World) -> Vec<Verb> {
             }),
         },
         Verb::SeatLeave { seat: Some(uac()) },
+        Verb::SeatOpen {},
     ];
     // Every verb there is, once: a new verb must be added here to compile
     // into the tests below.

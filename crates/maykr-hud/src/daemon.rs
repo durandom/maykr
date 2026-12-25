@@ -224,6 +224,14 @@ where
                 }
             }
             Ask::Write { project, write } => Told::Written(self.write(&project, write)),
+            Ask::Open(project) => {
+                let opened = match self.call(Some(&project), Verb::SeatOpen {}) {
+                    Ok(Reply::SeatOpened(opened)) => Ok(opened),
+                    Ok(other) => Err(odd(&other)),
+                    Err(trouble) => Err(trouble),
+                };
+                Told::Opened(project, opened)
+            }
         }
     }
 }

@@ -35,9 +35,9 @@ pub use projects::{
 pub use request::{Request, TerminalClaim, Verb, WhichSession, Who};
 pub use response::{
     AdoptedView, AffectedView, ApiError, BeadRow, BeadView, BriefView, BriefingView, CommentView,
-    EffectiveView, ErrorCode, Home, InboxView, LoginView, LoneCommitView, MailView, OwnerView,
-    PreviewView, Reply, Response, RuleView, RulesView, SeatTakenView, StaysOpen, SteeringView,
-    SummonView, WorktreeView,
+    EffectiveView, ErrorCode, Home, InboxView, LoginView, LoneCommitView, MailView, OpenedAs,
+    OwnerView, PreviewView, Reply, Response, RuleView, RulesView, SeatOpenedView, SeatTakenView,
+    StaysOpen, SteeringView, SummonView, WorktreeView,
 };
 pub use seating::Seating;
 pub use wire::{Envelope, InMemory, Transport, TransportError};

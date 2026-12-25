@@ -131,52 +131,75 @@ struct File {
     seated: BTreeMap<SeatAddress, SeatedForm>,
 }
 
-/// A seat taken by hand. The terminal is written out field by field: its
-/// form is the file's own.
+/// A seat the Slayer filled. The terminal of a seat taken by hand is
+/// written out field by field: its form is the file's own. A seat the
+/// daemon opened has none of the four, and a daemon from before it could
+/// open one does not read such a file.
 #[derive(Debug, Serialize, Deserialize)]
 struct SeatedForm {
     id: SummonId,
     session: SessionId,
     arena: ArenaName,
-    terminal: String,
-    instance: String,
-    program: u32,
-    program_name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    terminal: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    instance: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    program: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    program_name: Option<String>,
     tracker: BeadId,
     since: Timestamp,
 }
 
 impl SeatedForm {
     fn of(seated: Seated) -> Self {
+        let (terminal, instance, program, program_name) = match seated.terminal {
+            Some(terminal) => (
+                Some(terminal.name),
+                Some(terminal.instance),
+                Some(terminal.program.pid),
+                Some(terminal.program.name),
+            ),
+            None => (None, None, None, None),
+        };
         Self {
             id: seated.id,
             session: seated.session,
             arena: seated.arena,
-            terminal: seated.terminal.name,
-            instance: seated.terminal.instance,
-            program: seated.terminal.program.pid,
-            program_name: seated.terminal.program.name,
+            terminal,
+            instance,
+            program,
+            program_name,
             tracker: seated.tracker,
             since: seated.since,
         }
     }
 
-    fn into_seated(self) -> Seated {
-        Seated {
+    fn into_seated(self) -> Result<Seated, String> {
+        let terminal = match (
+            self.terminal,
+            self.instance,
+            self.program,
+            self.program_name,
+        ) {
+            (None, None, None, None) => None,
+            (Some(name), Some(instance), Some(pid), Some(program)) => Some(TerminalId {
+                name,
+                instance,
+                program: Program { pid, name: program },
+            }),
+            // Neither a seat taken by hand nor one the daemon opened.
+            _ => return Err(format!("the seat of {} names half a terminal", self.id)),
+        };
+        Ok(Seated {
             id: self.id,
             session: self.session,
             arena: self.arena,
-            terminal: TerminalId {
-                name: self.terminal,
-                instance: self.instance,
-                program: Program {
-                    pid: self.program,
-                    name: self.program_name,
-                },
-            },
+            terminal,
             tracker: self.tracker,
             since: self.since,
-        }
+        })
     }
 }
 
@@ -356,6 +379,10 @@ impl File {
                 after: fact.after,
             });
         }
+        let mut seated = BTreeMap::new();
+        for (seat, form) in self.seated {
+            seated.insert(seat, form.into_seated()?);
+        }
         Ok(LedgerState {
             cursor: self.cursor,
             intents: self
@@ -380,9 +407,7 @@ impl File {
             worktrees: (self.worktrees.into_iter())
                 .map(|(seat, WorktreeForm { until, told })| (seat, KeptWorktree { until, told }))
                 .collect(),
-            seated: (self.seated.into_iter())
-                .map(|(seat, seated)| (seat, seated.into_seated()))
-                .collect(),
+            seated,
         })
     }
 }

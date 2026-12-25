@@ -1,9 +1,10 @@
 //! What lies over a view and takes every key: a text or a choice of the
-//! Slayer's on its way to the daemon, and the preview of a steering action.
+//! Slayer's on its way to the daemon, the preview of a steering action,
+//! and the opening of a session of the UAC.
 //!
-//! Both go the same way: it is shown whole, `y` sends it, once.
+//! All go the same way: it is shown whole, `y` sends it, once.
 
-use maykr_api::PreviewView;
+use maykr_api::{PreviewView, SeatOpenedView};
 use maykr_core::steering::Action;
 use maykr_core::{BeadId, ProjectKey};
 
@@ -222,4 +223,25 @@ impl Steer {
         };
         format!("{what} {} · {}", self.bead, self.title)
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Opens {
+    /// What it means is on the screen.
+    Review,
+    /// It is on its way.
+    Sent,
+    /// What the daemon said: where the session is. It stays on the screen
+    /// until the Slayer leaves it, for the name to switch to is in it.
+    Open(Box<SeatOpenedView>),
+    /// It was refused, or nobody knows.
+    Failed(Trouble),
+}
+
+/// A session of the UAC of a Project, for the Slayer to sit at, on its
+/// way from the key to the yes and to what the daemon said.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Opening {
+    pub project: ProjectKey,
+    pub stage: Opens,
 }

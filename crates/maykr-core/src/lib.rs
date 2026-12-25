@@ -50,7 +50,7 @@ pub use harness::{Harness, HarnessError};
 pub use harness_config::{ConfigError, HarnessConfig};
 pub use id::{ArenaName, BeadId, CommitId, ProjectKey, RoleName, RuleId, SessionId};
 pub use ledger::{
-    BY_HAND, FactIntent, Intent, KeptWorktree, Ledger, LedgerError, LedgerState, Pointer,
+    BY_HAND, FactIntent, Intent, KeptWorktree, Ledger, LedgerError, LedgerState, OPENED, Pointer,
     ReactionIntent, Receipt, Refused, Seated, Stall, Stalled,
 };
 pub use mux::{

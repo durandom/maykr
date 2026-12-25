@@ -19,12 +19,21 @@ Slayer's.
 | `G` `H` | take the go back, take the hold off: the same way |
 | `c` `+` `-` | comment, add a label, take one off |
 | `a` `d` | in the Inbox or on a bead that is in it: answer, dismiss |
+| `u` | open a session of the UAC to sit at: says what it means, `y` opens it |
 | `/` `x` `s` space | in the beads: find, all again, closed ones too, fold |
 | `r` | read everything anew |
 | `q` | quit |
 
 A write is shown whole before it is sent, `y` sends it, once. When the
 answer to it is lost, the browser says that nobody knows whether it was done.
+
+`u` has the daemon open a session of the UAC, in the mux of the UAC's Arena.
+Among the Projects it is about the line the choice stands on, elsewhere about
+the open Project. The screen says what it means, and nothing is sent before
+the `y`. What the daemon answers stays until Esc: the name to switch to, and
+the mode the session was asked to start in. When the answer is lost, `u` asks
+again: a session that is open is not opened twice. `maykr seat leave <seat>`
+ends the session.
 
 To try it without an install: `MAYKR_TEST_BD=<work store tool> sh scripts/demo.sh`
 in a terminal. It makes a throwaway daemon with one Project full of example

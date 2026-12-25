@@ -27,14 +27,14 @@ fn seated(w: &World, tracker: &BeadId, name: &str, session: &str) -> Seated {
         id: summon(w.last_change(), "by-hand", &uac()),
         session: parsed(session),
         arena: ganymede(),
-        terminal: TerminalId {
+        terminal: Some(TerminalId {
             name: name.to_owned(),
             instance: "ganymede-0".to_owned(),
             program: Program {
                 pid: 4711,
                 name: "harness".to_owned(),
             },
-        },
+        }),
         tracker: tracker.clone(),
         since: t(0),
     }
@@ -322,19 +322,19 @@ fn a_terminal_that_cannot_be_asked_about_keeps_its_seat() {
 fn a_seat_whose_session_runs_or_has_not_ended_yet_is_not_taken() {
     let w = world();
     let tracker = w.tracker();
-    w.coordinating("s-1");
+    let own = w.coordinating("s-1");
     let by_hand = seated(&w, &tracker, "terminal:1", "h-1");
 
-    // The session of the daemon is at work.
+    // The session of the daemon is at work: the refusal names it.
     let refused = w.engine().take_seat(&uac(), by_hand.clone(), t(3));
-    assert_eq!(refused, Err(SeatError::InUse(HeldBy::Session)));
+    assert_eq!(refused, Err(SeatError::InUse(HeldBy::Session { id: own })));
 
     // It reported, and its program is not gone yet.
     (w.engine())
         .report(&parsed("s-1"), Report::Done { head: None }, t(4))
         .expect("the report is taken");
     let refused = w.engine().take_seat(&uac(), by_hand.clone(), t(4));
-    assert_eq!(refused, Err(SeatError::InUse(HeldBy::Reported)));
+    assert_eq!(refused, Err(SeatError::InUse(HeldBy::Ending)));
     assert!(w.ledger.state().seated.is_empty());
 
     // The daemon ended it: the seat is free.

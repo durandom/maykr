@@ -405,6 +405,7 @@ fn the_real_program_starts_without_a_question_and_acts_on_its_first_message() {
         // question.
         may: Vec::new(),
         asks: false,
+        yolo: false,
         model: Some("haiku".to_owned()),
         conversation: Conversation::Fresh,
         profile: layers.effective().expect("layers"),

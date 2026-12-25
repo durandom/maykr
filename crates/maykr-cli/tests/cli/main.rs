@@ -11,6 +11,7 @@ mod hints;
 mod identity;
 mod login;
 mod onboard;
+mod open;
 mod output;
 mod scenarios;
 mod seat;
@@ -523,6 +524,7 @@ impl Busy {
             vec!["tool", "upgrade", "mux"],
             vec!["seat", "take"],
             vec!["seat", "leave"],
+            vec!["seat", "open"],
         ];
         let owned = |line: Vec<&str>| line.into_iter().map(str::to_owned).collect();
         lines.into_iter().map(owned).collect()
