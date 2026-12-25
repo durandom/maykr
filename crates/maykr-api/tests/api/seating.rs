@@ -315,8 +315,8 @@ fn a_session_the_daemon_opened_is_typed_into_looked_at_and_stopped_as_its_own() 
     assert!(matches!(shown, Ok(Switched::Yes { .. })), "{shown:?}");
     mux.stop(&ganymede(), &id).expect("stop");
     assert_eq!(b.inner.stopped(), [(ganymede(), id.clone())]);
-    // What ended is kept by the mux until it is forgotten there.
-    mux.forget(&ganymede(), &id).expect("forget");
     assert_eq!(b.inner.state(&ganymede(), &id), SessionState::Absent);
+    // Nothing of it is left to forget, and that is fine.
+    mux.forget(&ganymede(), &id).expect("forget");
     assert_eq!(b.typed(), Vec::<String>::new());
 }
