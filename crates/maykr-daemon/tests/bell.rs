@@ -581,6 +581,24 @@ fn a_reason_that_changes_is_said_once_in_the_log_and_is_no_second_notice() {
 }
 
 #[test]
+fn a_bell_that_was_broken_before_the_daemon_started_again_is_no_news_after_it() {
+    let mut b = Bench::new(&["widget"]);
+    b.ask("widget", "Keep the old API?", &["keep", "break"], None);
+    b.settle(0);
+    b.bell.fail_with(Some(unreachable()));
+    b.settle(AFTER);
+    // They read it and dismissed it.
+    assert_eq!(b.told().len(), 1);
+
+    b.start(Box::new(b.bell.clone()));
+    let lines = b.settle(AFTER + MINUTE);
+
+    assert_eq!(b.bell.tried(), 2, "it is tried on");
+    assert_eq!(lines, [""; 0]);
+    assert_eq!(b.told(), [""; 0]);
+}
+
+#[test]
 fn what_nobody_could_be_told_is_told_later() {
     let mut b = Bench::new(&["widget"]);
     b.ask("widget", "Keep the old API?", &["keep", "break"], None);
