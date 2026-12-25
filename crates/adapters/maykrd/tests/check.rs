@@ -435,6 +435,144 @@ fn a_role_on_a_harness_that_may_not_run_is_said_with_what_to_do() {
     }
 }
 
+/// The lines of the check about the Project that begin like this.
+fn of_widget(scratch: &Scratch, begins: &str) -> Vec<Finding> {
+    let Report(all) = check(&scratch.home());
+    let about = |line: &Finding| line.name == "project widget" && line.message.starts_with(begins);
+    all.into_iter().filter(about).collect()
+}
+
+/// The one line of the check about the Project that begins like this.
+fn line_of_widget(scratch: &Scratch, begins: &str) -> Finding {
+    let mut found = of_widget(scratch, begins);
+    assert_eq!(found.len(), 1, "{begins}: {found:#?}");
+    found.remove(0)
+}
+
+/// What the Slayer can open, and how it is proposed to him, without a look
+/// into every role file.
+#[test]
+fn the_check_names_the_roles_that_are_opened_by_hand() {
+    let scratch = complete();
+    let begins = "opened by hand: ";
+    let line = line_of_widget(&scratch, begins);
+    assert_eq!(
+        line.message,
+        format!("{begins}pm (claude), uac (claude, yolo)")
+    );
+    assert_eq!((line.status, line.fix.as_str()), (Status::Ok, ""));
+
+    // Something else that is wrong with the Project takes nothing of it.
+    let pm = "config/projects/widget/roles/pm.toml";
+    edit(&scratch, pm, "\nyolo = false\n", "\nyolo = true\n");
+    fs::remove_file(scratch.path("config/projects/widget/gate.toml")).unwrap();
+    let line = line_of_widget(&scratch, begins);
+    assert_eq!(
+        line.message,
+        format!("{begins}pm (claude, yolo), uac (claude, yolo)")
+    );
+
+    // Without the table nobody opens a role, and the line says that too.
+    for role in ["pm", "uac"] {
+        let file = format!("config/projects/widget/roles/{role}.toml");
+        let text = fs::read_to_string(scratch.path(&file)).unwrap();
+        let (rest, _) = text.split_once("\n[open]\n").unwrap();
+        fs::write(scratch.path(&file), rest).unwrap();
+    }
+    let line = line_of_widget(&scratch, begins);
+    assert_eq!(line.message, format!("{begins}none"));
+}
+
+/// Nobody sits at such a session, and nothing it does is asked: the Slayer
+/// sees where that is so without a look into every role file.
+#[test]
+fn the_check_names_every_role_the_daemon_starts_without_checks() {
+    let begins = "without checks by itself: ";
+    let sentinel = "config/projects/widget/roles/sentinel.toml";
+    let scratch = complete();
+    edit(&scratch, sentinel, "\nyolo = [\"codex\"]\n", "\n");
+    let line = line_of_widget(&scratch, begins);
+    assert_eq!(line.message, format!("{begins}none"));
+    assert_eq!((line.status, line.fix.as_str()), (Status::Ok, ""));
+
+    // In force for two roles: a line to read, and nothing is wrong.
+    edit(
+        &scratch,
+        sentinel,
+        "\n[harness]\n",
+        "\n[harness]\nyolo = [\"claude\"]\n",
+    );
+    edit(
+        &scratch,
+        "config/projects/widget/roles/pm.toml",
+        "\n[harness]\n",
+        "\n[harness]\nyolo = [\"claude\"]\n",
+    );
+    let line = line_of_widget(&scratch, begins);
+    assert_eq!(
+        line.message,
+        format!("{begins}pm on claude, sentinel on claude")
+    );
+    assert_eq!(line.status, Status::Note);
+    assert_eq!(problems(&check(&scratch.home())), [""; 0]);
+}
+
+/// The shipped file of the Sentinel lists one this maykrd cannot run yet. A
+/// word that is written wrong looks the same: it can take yolo away and
+/// never bring it, and somebody has to say so.
+#[test]
+fn a_name_in_the_list_that_is_no_harness_counts_for_nothing_and_the_check_names_it() {
+    let begins = "without checks by itself: ";
+    let scratch = complete();
+    let line = line_of_widget(&scratch, begins);
+    assert_eq!(
+        line.message,
+        format!(
+            "{begins}none; sentinel lists codex and runs on claude; codex is no harness this \
+             maykrd has: there it counts for nothing"
+        )
+    );
+    assert_eq!(line.status, Status::Note);
+    assert!(line.fix.contains("it has: claude"), "{line:?}");
+    assert_eq!(problems(&check(&scratch.home())), [""; 0]);
+
+    // Beside one that counts, it is still named, and takes nothing of it.
+    let sentinel = "config/projects/widget/roles/sentinel.toml";
+    edit(&scratch, sentinel, "[\"codex\"]", "[\"claud\", \"claude\"]");
+    let line = line_of_widget(&scratch, begins);
+    assert_eq!(
+        line.message,
+        format!(
+            "{begins}sentinel on claude; claud is no harness this maykrd has: there it counts for \
+             nothing"
+        )
+    );
+}
+
+/// A Sentinel on that harness runs as vega 1.0 ran it. No other shipped
+/// role has a line that could bring it there, and none runs so on the
+/// harness it names.
+#[test]
+fn of_the_shipped_roles_only_the_sentinel_runs_without_checks_by_itself_and_only_on_codex() {
+    let scratch = complete();
+    let widget = "widget".parse().unwrap();
+    let files = files::load(&scratch.home(), &widget, &known()).unwrap();
+    let alone = files.setups.iter();
+    let alone: Vec<(&str, Vec<&str>)> = alone
+        .map(|(role, setup)| {
+            let on = setup.yolo_alone.iter().map(String::as_str).collect();
+            (role.as_str(), on)
+        })
+        .collect();
+    assert_eq!(
+        alone,
+        [("pm", vec![]), ("sentinel", vec!["codex"]), ("uac", vec![])]
+    );
+    for (role, setup) in &files.setups {
+        assert_eq!(setup.harness, "claude", "{role}");
+    }
+}
+
 /// A line about the harness would send the reader to a file in which
 /// nothing is wrong, or say the same thing once more for every role.
 #[test]

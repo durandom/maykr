@@ -9,6 +9,7 @@
 //! never read, and of a secret it is asked whether a value lies there. No
 //! line repeats the text of a file.
 
+use std::collections::BTreeSet;
 use std::fmt;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -23,8 +24,8 @@ use maykr_daemon::programs::{self, PROGRAMS};
 use maykr_daemon::proof::{ALLOWED_SIGNERS, DEFAULT_IDENTITY};
 use maykr_daemon::tools::LocalExec;
 use maykr_daemon::{
-    DAEMON_FILE, DaemonConfig, DirShipping, FileSecrets, Home, Programs, SECRETS, TARGET_MARK,
-    evidence, files, profiles, utc,
+    DAEMON_FILE, DaemonConfig, DirShipping, FileSecrets, Home, Programs, ProjectFiles, SECRETS,
+    TARGET_MARK, evidence, files, profiles, utc,
 };
 use maykr_forge_token_github::Allowlist;
 use maykr_harness_claude::NAME as HARNESS;
@@ -378,6 +379,61 @@ fn check_arenas(home: &Home, report: &mut Report) -> Option<Arenas> {
     Some(arenas)
 }
 
+/// The names, or the word that there is none.
+fn listed(names: &[String]) -> String {
+    if names.is_empty() {
+        return "none".to_owned();
+    }
+    names.join(", ")
+}
+
+/// What the role files of a Project say about whom a person sits at, and
+/// about sessions nobody sits at: the roles the Slayer may have opened, with
+/// what he is proposed, and those the daemon starts without the checks of
+/// their harness (yolo). The lists that are not in force are said, too: one
+/// that is written wrong looks like one for a harness that comes later.
+fn check_roles(name: &str, files: &ProjectFiles, report: &mut Report) {
+    let by_hand = files.setups.iter().filter_map(|(role, setup)| {
+        let yolo = if setup.open?.yolo { ", yolo" } else { "" };
+        Some(format!("{role} ({}{yolo})", setup.harness))
+    });
+    let by_hand: Vec<String> = by_hand.collect();
+    let message = format!("opened by hand: {}", listed(&by_hand));
+    report.add(Status::Ok, name, message);
+
+    let known: Vec<String> = known().into_iter().map(|known| known.name).collect();
+    let (mut alone, mut idle) = (Vec::new(), Vec::new());
+    let mut nobodys = BTreeSet::new();
+    for (role, setup) in &files.setups {
+        let (lists, runs_on) = (&setup.yolo_alone, &setup.harness);
+        if lists.contains(runs_on) {
+            alone.push(format!("{role} on {runs_on}"));
+        } else if !lists.is_empty() {
+            let lists = lists.join(" and ");
+            idle.push(format!("{role} lists {lists} and runs on {runs_on}"));
+        }
+        nobodys.extend(lists.iter().filter(|listed| !known.contains(listed)));
+    }
+    let mut said = vec![format!("without checks by itself: {}", listed(&alone))];
+    said.extend(idle);
+    let no_harness = |name: &&String| {
+        format!("{name} is no harness this maykrd has: there it counts for nothing")
+    };
+    said.extend(nobodys.iter().map(no_harness));
+    let (status, fix) = if nobodys.is_empty() {
+        let quiet = alone.is_empty();
+        let status = if quiet { Status::Ok } else { Status::Note };
+        (status, String::new())
+    } else {
+        let fix = format!(
+            "it has: {}. Correct the name in the role file, or leave it for a maykrd that has it",
+            known.join(", ")
+        );
+        (Status::Note, fix)
+    };
+    report.fix(status, name, said.join("; "), fix);
+}
+
 fn check_project(
     home: &Home,
     project: &ProjectKey,
@@ -391,6 +447,7 @@ fn check_project(
     match files::load(home, project, &known()) {
         Err(error) => report.fix(Status::Wrong, &name, error, "correct the file it names"),
         Ok(files) => {
+            check_roles(&name, &files, report);
             for (role, config) in &files.config.roles {
                 let complete = arenas
                     .and_then(|arenas| arenas.get(&config.arena))
