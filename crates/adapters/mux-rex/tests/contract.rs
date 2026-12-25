@@ -1035,6 +1035,77 @@ fn a_forgetting_or_a_start_that_names_no_session_takes_no_record_away() {
     server.take_away(&server.tabs_of(&project)[0].session_id);
 }
 
+/// Lua, put in front of the script of the adapter: a person moves the tab of
+/// a terminal to the session `rex.args.to` in the moment between the look of
+/// a verb and its first close. The script below reaches the server through
+/// this, and through nothing else.
+const MOVED_IN_BETWEEN: &str = r#"
+local server = rex
+local moved = false
+local rex = setmetatable({
+  call = function(name, args)
+    if name == "block.close" and not moved then
+      moved = true
+      local listed = assert(server.call("session.list_blocks", { session_id = args.session_id }))
+      for _, b in ipairs(listed.blocks) do
+        if b.block_id == args.block_id then
+          assert(server.call("session.transfer_window", {
+            session_id = args.session_id, window_id = b.window_id, to_session_id = server.args.to,
+          }))
+        end
+      end
+    end
+    return server.call(name, args)
+  end,
+}, { __index = server })
+"#;
+
+#[test]
+fn a_stop_ends_a_terminal_that_is_moved_while_it_is_stopped() {
+    if skipped().is_some() {
+        return;
+    }
+    let mut bench = bench(&["cat"]);
+    let (ganymede, project) = (arena("ganymede"), project());
+    let uac = uac(&project);
+    let server = &servers().0;
+    start(&mut bench, &uac);
+    let home = server.tabs_of(&project)[0].session_id.clone();
+    let kept = format!("kept-{}", bench.namespace);
+    let other = server.session_by_hand(&kept, "theirs");
+
+    // The look finds the terminal in the session of its Project. Before the
+    // close reaches the server, a person moves its tab to another session.
+    // The server then knows no such terminal in the first one, which is
+    // what it also says of one that is closed already.
+    let script = format!("{MOVED_IN_BETWEEN}{}", support::MUX_SCRIPT);
+    let arguments = serde_json::json!({
+        "op": "stop", "namespace": bench.namespace, "id": uac.to_string(), "to": other,
+    });
+    let output = server.tool(
+        &["do", "-", "--args", &arguments.to_string()],
+        Some(&script),
+    );
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{said}");
+
+    // A stop that comes back has ended the agent, wherever its tab went:
+    // it does not say "stopped" of one that runs on in another session.
+    assert_eq!(bench.mux.state(&ganymede, &uac), SessionState::Absent);
+    assert_eq!(server.terminals(&bench.prefix(&uac)).len(), 0);
+    let answer: serde_json::Value = serde_json::from_slice(&output.stdout).expect("an answer");
+    assert_eq!(answer["stopped"], 1, "{answer}");
+    // What the person keeps in the other session is as it was.
+    let theirs: Vec<String> = server
+        .tabs_of(&kept)
+        .into_iter()
+        .flat_map(|tab| tab.panes)
+        .collect();
+    assert_eq!(theirs, ["theirs"]);
+    server.take_away(&other);
+    server.take_away(&home);
+}
+
 #[test]
 fn nothing_is_typed_into_a_program_that_is_over() {
     if skipped().is_some() {

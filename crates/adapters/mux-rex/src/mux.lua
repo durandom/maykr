@@ -210,10 +210,13 @@ end
 -- ends the program, also one that ignores the hang-up, and comes back when it
 -- is gone. Its window goes with it when nothing else is in it; a terminal a
 -- person split off beside it keeps the window. One that is gone already is
--- closed.
+-- closed. Says whether this close ended it: false when the server knew no
+-- such terminal in that session, which it says of one that is closed and of
+-- one whose tab was moved to another session since the look.
 local function close(t)
   local _, err = rex.call("block.close", { session_id = t.session_id, block_id = t.block_id })
   if err ~= nil and not gone(err) then fail("block.close", err) end
+  return err == nil
 end
 
 -- A method of the terminal the session's program runs in, or ran in.
@@ -561,15 +564,23 @@ end
 
 if a.op == "stop" then
   local stopped = 0
-  for _, t in ipairs(look_at_one().found) do
-    -- Nothing is kept of a session that was stopped. One whose program ended
-    -- by itself is the record of how it ended, and stays.
-    if t.state == "running" then
-      close(t)
-      stopped = stopped + 1
+  -- A terminal that is not where the look found it may run on elsewhere: a
+  -- person can move its tab between the look and the close. So a close that
+  -- found nothing is followed by another look, and a stop that comes back
+  -- has left nothing running under the id. Three looks: nobody moves a tab
+  -- that often in the time of one run.
+  for _ = 1, 3 do
+    local missed = false
+    for _, t in ipairs(look_at_one().found) do
+      -- Nothing is kept of a session that was stopped. One whose program
+      -- ended by itself is the record of how it ended, and stays.
+      if t.state == "running" then
+        if close(t) then stopped = stopped + 1 else missed = true end
+      end
     end
+    if not missed then return { stopped = stopped } end
   end
-  return { stopped = stopped }
+  fail("stop", "the terminal moved away before every close")
 end
 
 if a.op == "forget" then
