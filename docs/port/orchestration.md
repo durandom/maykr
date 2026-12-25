@@ -39,9 +39,12 @@ of the whole and the mutations found. The last six are from a second review: see
    configuration.
 3. **Waits end.** `maykr report waiting` is refused where nothing could end the wait: for the own
    bead (`bad_request`), a closed one (`closed`), an unknown one (`not_found`), a seat nobody can
-   fill (`no_seat`). The session goes on and reports something else. When the awaited bead closes,
-   or the bead of the awaited seat, the rule `wait-over` wakes the owner. When an owner waits for
-   the Slayer and has nothing in the Inbox, a notice says so there, once, at the report.
+   fill (`no_seat`). The session goes on and reports something else. One closed bead is no such
+   wait: a question of the seat's own that the Slayer answered before the report. While that
+   answer has not reached the seat, the report is taken and the answer wakes the seat. When the
+   awaited bead closes, or the bead of the awaited seat, the rule `wait-over` wakes the owner. When
+   an owner waits for the Slayer and has nothing in the Inbox, a notice says so there, once, at
+   the report.
 4. **A go starts what was assigned before it.** So it wakes an owner whose wait ended while there
    was no go.
 5. **The view.** The verb `waits { limit? }` and the command `maykr waits`, for every seat and for
@@ -93,6 +96,14 @@ Waits and go:
   dependency that closes while it works is no news to it.
 - An answer wakes its asker by `r5`, as before. The close of that decision wakes nobody a second
   time.
+- The Slayer answers when he likes, also between the question and the report of who asked. Both
+  are requests to one daemon, and nothing puts the report first. `report waiting --bead
+  <decision>` is taken then, as it was before this port, and the answer wakes the seat when the
+  session is gone. That holds while the answer has not reached the seat: the daemon has not read
+  it yet, or the summon for it waits for the seat. The wait is refused as `closed` when no answer
+  is on its way: the question was dismissed, another seat asked it, or a session of the seat has
+  fetched the brief of the answer. Refused in that moment, as it was at first, the session went
+  on; a seat without a bead of its own then reported `done`, and the answer started it again.
 - `became_ready` means: nothing is in the way of the bead any more. The meaning in the code and
   the reason in the brief are worded so that they are true for a go as well.
 - A go given anew after a change counts as a go. One that is taken back does not, also where
@@ -178,7 +189,9 @@ The rest:
   silence on the same bead tells nobody anew until the Slayer changes that bead. The watch still
   writes down that the UAC was told, and the view names the UAC for it.
 - For a beat or two a wait that just ended reads "is closed, and that woke nobody", with a post
-  as the next step: the daemon has not read the close yet, or has not read its own fact.
+  as the next step: the daemon has not read the close yet, or has not read its own fact. So does
+  the wait of an owner for a question that was answered before its report, until the daemon has
+  read the answer.
 - A session that waits for a command in the background must not look idle, or it is reminded. Step
   10f of `PLAN.md` says that the program counts such work as working. Nobody has seen it here.
 - The UAC cannot look at the screen of a silent session. It can read the bead, post, hand the bead
@@ -247,6 +260,11 @@ Not reused: the store of waits. 1.0 kept one beside the beads; here the bead and
 - That review found two defects, both in the start by a go, and mended them test first. A narrow
   go that was given for all below started nothing. And a pump that read a go in two parts put
   `became_ready` down twice, so the seat was woken twice. See "Waits and go". 19 tests are new.
+- The dress rehearsal found a third after the merge, in scenario 1. Its Slayer answers the moment
+  the question is in the Inbox, and that answer reached the daemon before the planner's
+  `report waiting --bead <decision>`. The report was refused as `closed`, and the session stayed
+  until its stand-in gave up. No test here had an answer before the report. It is mended test
+  first, see "Waits and go". Three tests are new, and twelve breaks of the new check go red.
 
 ## For an installation that is there already
 

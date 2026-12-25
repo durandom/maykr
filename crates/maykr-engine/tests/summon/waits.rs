@@ -2,12 +2,12 @@
 //! closed, once, and a wait that could never end is refused. Work that was
 //! assigned before its go starts with the go.
 
-use maykr_core::steering::{Action, DEFAULT_NARROW_LABEL, STEER_GO, key};
+use maykr_core::steering::{ANSWER, Action, DEFAULT_NARROW_LABEL, STEER_GO, key};
 use maykr_core::{
     Actor, BeadError, BeadId, BeadKind, BeadStore, BeadUpdate, ChangeKind, ClaimNumber, Fact,
-    FactIntent, InboxKind, Report, SeatAddress, SessionId, WaitingOn,
+    FactIntent, InboxKind, Report, SeatAddress, SessionId, SummonId, WaitingOn,
 };
-use maykr_engine::{EngineError, NoSeat, Step, WAITING_ON};
+use maykr_engine::{EngineError, NoSeat, REPLY_TO, Step, WAITING_ON};
 use maykr_testkit::Crash;
 
 use super::{
@@ -189,6 +189,145 @@ fn asks(w: &World, seat: &SeatAddress) -> BeadId {
     (w.engine())
         .ask(seat, &w.one, "Old API or new?", &options, None, t(3))
         .unwrap()
+}
+
+// The Slayer answers before who asked has reported. Both are requests to one
+// daemon, and nothing puts the report first.
+
+/// The Sentinel of `one` works as `s-1` and has asked. The Slayer answers at
+/// second 4: the session still runs and has not reported.
+fn answered_at_work(w: &World) -> BeadId {
+    w.at_work(&w.one, "s-1");
+    let decision = asks(w, &sentinel(&w.one));
+    (w.engine())
+        .answer(&decision, Some("New"), None, &Actor::Slayer, t(4))
+        .unwrap();
+    decision
+}
+
+/// The summon the ledger holds for an answer.
+fn for_the_answer(w: &World) -> SummonId {
+    let intents = w.ledger.state().intents;
+    let mut answers = intents.into_keys().filter(|id| id.rule().as_str() == "r5");
+    answers.next().expect("a summon for the answer")
+}
+
+fn is_closed(bead: &BeadId) -> EngineError {
+    EngineError::Store(BeadError::Closed { id: bead.clone() })
+}
+
+#[test]
+fn a_wait_for_a_question_answered_a_moment_before_is_taken_and_the_answer_ends_it() {
+    // The daemon has not read the answer when the report comes. Or it has,
+    // and the summon for it waits behind the session that still runs.
+    for read in [false, true] {
+        let w = world();
+        let seat = sentinel(&w.one);
+        let decision = answered_at_work(&w);
+        if read {
+            beat(&w, 5, 1);
+        }
+        let waiting = Report::Waiting {
+            on: on_bead(&decision),
+        };
+
+        let taken = w.engine().report(&s1(), waiting, t(6));
+
+        assert!(taken.is_ok(), "read: {read}, {taken:?}");
+        w.exit(&seat);
+        beat(&w, 7, 3);
+        // As when the answer comes after the report: one session more, and
+        // its brief ends the wait.
+        assert_eq!(w.mux.started().len(), 2, "read: {read}");
+        let wake = for_the_answer(&w);
+        let brief = w.engine().brief(&wake, &parsed("s-2"), t(10)).unwrap();
+        assert_eq!(brief.bead, decision);
+        let held = w.store.show(&w.one).unwrap();
+        assert!(!held.metadata.contains_key(WAITING_ON));
+        assert_eq!(w.ledger.state().intents.len(), 1, "read: {read}");
+        assert_eq!(ready(&w, &w.one), 0);
+    }
+}
+
+#[test]
+fn a_wait_for_a_question_whose_answer_its_seat_has_fetched_is_refused() {
+    let w = world();
+    let seat = sentinel(&w.one);
+    let decision = answered_at_work(&w);
+    beat(&w, 5, 1);
+    let wake = for_the_answer(&w);
+    w.engine().brief(&wake, &s1(), t(6)).unwrap();
+    let post = |to: &SeatAddress, about: &BeadId, at: u64| {
+        let (slayer, about) = (Actor::Slayer, Some(about));
+        (w.engine())
+            .post(&slayer, to, about, "See this.", t(at))
+            .unwrap();
+    };
+    // Nothing else stands for an answer on its way. Not what waits for
+    // another seat about that decision, nor what waits for this seat about
+    // another bead.
+    post(&uac(), &decision, 6);
+    post(&seat, &w.one, 6);
+    w.engine().pump(t(7)).unwrap();
+    // Nor what the daemon has yet to read: the answer to another question
+    // of the seat, and another change to that decision.
+    let options = ["Yes".to_owned(), "No".to_owned()];
+    let other = (w.engine())
+        .ask(&seat, &w.one, "With tests?", &options, None, t(7))
+        .unwrap();
+    (w.engine())
+        .answer(&other, Some("Yes"), None, &Actor::Slayer, t(7))
+        .unwrap();
+    post(&uac(), &decision, 7);
+    let waiting = Report::Waiting {
+        on: on_bead(&decision),
+    };
+
+    let refused = w.engine().report(&s1(), waiting, t(8));
+
+    assert_eq!(refused, Err(is_closed(&decision)));
+}
+
+#[test]
+fn a_wait_for_what_closed_a_moment_before_and_answers_nobody_who_waits_is_refused() {
+    let waiting = |bead: &BeadId| Report::Waiting { on: on_bead(bead) };
+
+    // The Slayer dismissed the question: nothing wakes who asked. A post
+    // about it that waits for the seat is no answer.
+    let w = world();
+    let seat = sentinel(&w.one);
+    w.at_work(&w.one, "s-1");
+    let decision = asks(&w, &seat);
+    let slayer = Actor::Slayer;
+    w.engine().dismiss(&decision, &slayer, t(4)).unwrap();
+    (w.engine())
+        .post(&slayer, &seat, Some(&decision), "Not now.", t(4))
+        .unwrap();
+    w.engine().pump(t(5)).unwrap();
+    let refused = w.engine().report(&s1(), waiting(&decision), t(6));
+    assert_eq!(refused, Err(is_closed(&decision)));
+
+    // Another seat asked the question: the answer wakes that one.
+    let w = world();
+    w.at_work(&w.one, "s-1");
+    let decision = asks(&w, &uac());
+    (w.engine())
+        .answer(&decision, Some("New"), None, &slayer, t(4))
+        .unwrap();
+    let refused = w.engine().report(&s1(), waiting(&decision), t(5));
+    assert_eq!(refused, Err(is_closed(&decision)));
+
+    // Work closed: it is done, and nothing is on its way to who would wait,
+    // whatever entries a hand put on the bead. Only a decision is answered.
+    let w = world();
+    w.at_work(&w.one, "s-1");
+    let entries = BeadUpdate::new()
+        .set_metadata(REPLY_TO, sentinel(&w.one).to_string())
+        .set_metadata(ANSWER, "New");
+    w.store().update(&slayer, &w.two, entries, t(4)).unwrap();
+    w.store().close(&slayer, &w.two, t(4)).unwrap();
+    let refused = w.engine().report(&s1(), waiting(&w.two), t(5));
+    assert_eq!(refused, Err(is_closed(&w.two)));
 }
 
 // What is no wait at all.

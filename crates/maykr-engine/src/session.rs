@@ -4,15 +4,17 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
+use maykr_core::steering::ANSWER;
 use maykr_core::{
     Actor, Bead, BeadError, BeadFilter, BeadId, BeadKind, BeadState, BeadStore, BeadUpdate,
     ChangeKind, CommitId, Fact, FactIntent, Forge, Gate, Ledger, LedgerError, LedgerState, Mux,
-    Report, SeatAddress, SessionEnd, SessionId, Timestamp, WaitingOn,
+    Report, SeatAddress, SessionEnd, SessionId, Timestamp, WaitingOn, field,
 };
 use thiserror::Error;
 
 use crate::brief::hold;
 use crate::engine::{later, tell};
+use crate::inbox::REPLY_TO;
 use crate::pace::Stage;
 use crate::post::{WHAT_TO_DO, post_command};
 use crate::{Engine, EngineError, Ticked};
@@ -150,7 +152,7 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
             });
         };
         if let Report::Waiting { on } = &report {
-            self.check_wait(&seat, on)?;
+            self.check_wait(&state, &seat, on)?;
         }
         let home = self.home(&seat)?;
         let on_slayer = Report::Waiting {
@@ -237,10 +239,19 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
     /// bead, for a bead that is closed or that is not there, for a seat whose
     /// bead is closed, and for a seat nobody can fill.
     ///
+    /// A question of the seat that the Slayer has answered is closed too,
+    /// and that wait ends all the same while the answer is on its way to
+    /// the seat (`answer_to_come`): it is taken.
+    ///
     /// It is no promise that every other wait ends. Two owners that wait for
     /// each other never do, and a wait on a seat of the Project ends only
     /// when that seat posts.
-    fn check_wait(&self, seat: &SeatAddress, on: &WaitingOn) -> Result<(), EngineError> {
+    fn check_wait(
+        &self,
+        state: &LedgerState,
+        seat: &SeatAddress,
+        on: &WaitingOn,
+    ) -> Result<(), EngineError> {
         let itself = match on {
             WaitingOn::Bead { bead } => seat.bead.as_ref() == Some(bead),
             WaitingOn::Seat { seat: other } => other == seat,
@@ -255,12 +266,50 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
             let seat = other.clone();
             return Err(EngineError::NoSuchSeat { seat, why });
         }
-        if let Some(bead) = ended_by(on)
-            && self.store.show(bead)?.state == BeadState::Closed
-        {
-            return Err(BeadError::Closed { id: bead.clone() }.into());
+        if let Some(bead) = ended_by(on) {
+            let awaited = self.store.show(bead)?;
+            if awaited.state == BeadState::Closed && !self.answer_to_come(state, seat, &awaited)? {
+                return Err(BeadError::Closed { id: bead.clone() }.into());
+            }
         }
         Ok(())
+    }
+
+    /// Whether a closed bead is a question of this seat whose answer has not
+    /// reached it yet: the Slayer answered the decision, and no session of
+    /// the seat has fetched the brief of the summon that follows from the
+    /// answer. Either the daemon has not read the answer, or that summon
+    /// waits for the seat.
+    ///
+    /// The Slayer answers when he likes, also between the question and the
+    /// report of who asked. The session that then reports that it waits for
+    /// the answer is not wrong: the answer wakes its seat as soon as the
+    /// session is gone, as it does when it comes after the report.
+    fn answer_to_come(
+        &self,
+        state: &LedgerState,
+        seat: &SeatAddress,
+        closed: &Bead,
+    ) -> Result<bool, BeadError> {
+        let asked_by = closed.metadata.get(REPLY_TO);
+        let asked_by = asked_by.and_then(|by| by.parse::<SeatAddress>().ok());
+        let answered = closed.kind == BeadKind::Decision && closed.metadata.contains_key(ANSWER);
+        if !answered || asked_by.as_ref() != Some(seat) {
+            return Ok(false);
+        }
+        let waits = state.intents.iter().any(|(id, intent)| {
+            id.seat() == seat && intent.bead == closed.id && !intent.is_settled()
+        });
+        if waits {
+            return Ok(true);
+        }
+        let answer = field::metadata(ANSWER);
+        let unread = self.store.changes_since(state.cursor)?;
+        Ok(unread.iter().any(|change| {
+            let set = matches!(&change.what, ChangeKind::FieldSet { field, after: Some(_), .. }
+                if *field == answer);
+            change.bead == closed.id && set
+        }))
     }
 
     /// Whether a seat that waits for the Slayer waits unseen: nothing of it
