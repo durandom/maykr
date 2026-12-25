@@ -3298,6 +3298,7 @@ Project, spend metering, Arena fail-over, role memory, Keycard as a block.
       Without the table `maykr onboard` answers `unavailable` and names the file.
       `[held]` as it is in the shipped file comes with them, before anything is written on a
       host. Without that table maykr writes no settings there.
+      `maykrd drift` prints the table that an older file lacks.
       Open: the look for loose object files is red after a build that was killed in the
       middle, until `cargo clean`; nothing of `build-settings` ran on Linux before the CI.
       Open: `ci` (the Gate asks the forge's own checks) is built and not in: two things it
@@ -3426,6 +3427,26 @@ Project, spend metering, Arena fail-over, role memory, Keycard as a block.
       of the old daemon and the start of the new one.
       Open: the coordinating role alone is opened until package `daemon`. The command line and
       the browser ask for the role `uac` by that name until package `surfaces`.
+      Done, package `rules`: a person sees how a host differs and puts it right. `maykrd drift` looks at claude, codex
+      and pi. It names what differs, what others hold, and what nobody declared. `maykrd apply` writes the rows of the
+      first table and nothing else. Notes: `docs/build/rules.md`. Who owns what beside vega 1.0, and the steps on a
+      host: `docs/port/beside.md`.
+      Decided: the instruction file of a host is one text of the configuration, byte for byte: `instructions.md`, or a
+      harness's own `harness/<name>.md`. A text that names a product of ours, or is empty, is refused with its line, and
+      then nothing is written on any host. maykr writes no text itself: `maykrd check` has the command that makes a file
+      its own source.
+      Decided: `maykrd check`, `maykrd drift` and `maykrd apply` never show a text of a host, whoever declared its key.
+      They count lines and the entries of a table that go.
+      Decided: a write leaves the mode of a file as it is, and is refused where another user owns the file.
+      Decided: `[held]` stands in the global file alone. In a file of a Project or a Role it is refused, and that file
+      is named.
+      Decided (please confirm): `maykrd apply` ends with 1 as long as anything is left, and is refused inside a Session.
+      Decided (please confirm): a layer that is a link leading nowhere stops every Project that reads it, at the next
+      start of the daemon. `maykrd check` names it.
+      Open: on another host nothing is written yet (package `far`).
+      Open: `[held]` counts for every host, so a settings file is taken whole when vega 1.0 has left the last one.
+      Open: when nobody holds `hooks` any more, `maykrd apply` takes every hook of a host. Which of them maykr declares
+      then is to be decided before the line `"others"` goes.
 ## Prerequisites
 
 Needed by step 11 unless noted. All are the Slayer's to grant or do.
