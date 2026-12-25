@@ -1,9 +1,8 @@
 //! The adapter against the tool itself.
 //!
-//! `MAYKR_TEST_DCG` names the program by its whole path. Without it these
-//! tests are not run and say so, and so with `skip`. On GitHub's runner they
-//! fail then: there the workflow fetches the tool, and a guard nobody tested
-//! must not look like one that passed.
+//! `MAYKR_TEST_DCG` names the program by its whole path; `skip` leaves these
+//! tests out. Without it they fail: a guard nobody tested must not look like
+//! one that passed.
 //!
 //! The tool judges words. No test here runs a command it asks about, and the
 //! home the tool is given is a throwaway one.
@@ -12,13 +11,14 @@ mod support;
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 use maykr_core::guard::{NoAnswer, Question, Stance, Verdict};
 use maykr_core::{Guard, GuardRules};
 use maykr_git_lab::Scratch;
 use maykr_guard_dcg::{DcgGuard, RULES_FILE, rules_file, shipped};
 use maykr_testkit::guard_contract::GuardBench;
-use support::{not_run, tool};
+use support::{TOOL_ENV, not_run, tool};
 
 /// The worktree of the Session the table is about: in a dot directory of a
 /// home, where a clean directory counts only inside of it. It does not have
@@ -138,6 +138,25 @@ maykr_testkit::guard_contract!(
     }),
     unless not_run
 );
+
+#[test]
+fn a_run_without_the_tool_is_no_success() {
+    // `cargo test` keeps to itself what a test says that passes.
+    let again = |tool: Option<&str>| {
+        let mut run = Command::new(std::env::current_exe().expect("this program"));
+        run.args(["--exact", "an_everyday_command_may_run"]);
+        run.env_remove(TOOL_ENV).env_remove("GITHUB_ACTIONS");
+        run.envs(tool.map(|tool| (TOOL_ENV, tool)));
+        run.output().expect("it runs")
+    };
+    for tool in [None, Some(""), Some("dcg"), Some("/nowhere/dcg")] {
+        let ran = again(tool);
+        let said = String::from_utf8_lossy(&ran.stdout);
+        assert!(!ran.status.success(), "{tool:?}: {said}");
+        assert!(said.contains("MAYKR_TEST_DCG=skip"), "{tool:?}: {said}");
+    }
+    assert!(again(Some("skip")).status.success());
+}
 
 #[test]
 fn every_command_of_the_table_is_judged_as_written() {

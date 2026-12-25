@@ -13,22 +13,15 @@ pub const TOOL_ENV: &str = "MAYKR_TEST_DCG";
 /// The tool, or why there is none to ask.
 pub fn tool() -> Result<PathBuf, String> {
     let named = std::env::var(TOOL_ENV).unwrap_or_default();
-    match named.as_str() {
-        "skip" => Err(format!("{TOOL_ENV}=skip")),
-        "" => {
-            let runner = std::env::var_os("GITHUB_ACTIONS").is_some();
-            assert!(!runner, "{TOOL_ENV} names no tool: the workflow fetches it");
-            Err(format!("{TOOL_ENV} names no tool"))
-        }
-        named => {
-            let path = PathBuf::from(named);
-            assert!(
-                path.is_absolute() && path.is_file(),
-                "{TOOL_ENV} must be the whole path of the program, or `skip`: {named}"
-            );
-            Ok(path)
-        }
+    if named == "skip" {
+        return Err(format!("{TOOL_ENV}=skip"));
     }
+    let path = PathBuf::from(&named);
+    assert!(
+        path.is_absolute() && path.is_file(),
+        "{TOOL_ENV} must name the guard's tool by its whole path (it is {named:?}); set {TOOL_ENV}=skip to leave these tests out"
+    );
+    Ok(path)
 }
 
 /// Why the tests against the tool itself are not run, when they are not.

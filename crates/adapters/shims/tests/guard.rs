@@ -582,11 +582,15 @@ fn the_answer_names_no_way_past_it() {
 
 #[test]
 fn the_shim_and_the_tool_itself_answer_together() {
-    let tool = std::env::var("MAYKR_TEST_DCG").unwrap_or_default();
-    if tool.is_empty() || tool == "skip" {
-        eprintln!("not run: MAYKR_TEST_DCG names no tool");
+    let tool = PathBuf::from(std::env::var("MAYKR_TEST_DCG").unwrap_or_default());
+    if tool == Path::new("skip") {
+        eprintln!("not run: MAYKR_TEST_DCG=skip");
         return;
     }
+    assert!(
+        tool.is_absolute() && tool.is_file(),
+        "MAYKR_TEST_DCG must name the guard's tool by its whole path (it is {tool:?}); set MAYKR_TEST_DCG=skip to leave this test out"
+    );
     let stage = Stage::new("guard-together");
     std::os::unix::fs::symlink(tool, stage.tool()).expect("a link");
     let rules = maykr_guard_dcg::shipped();
