@@ -270,7 +270,6 @@ fn stage_by(scratch: Scratch, far: FarArena, way: Rc<dyn ArenaExec>, contacts: C
     let role = RoleSetup {
         prompt: "You are the test's sentinel.\n".to_owned(),
         harness: "fake".to_owned(),
-        model: None,
         may: Vec::new(),
         asks: false,
         needs: Vec::new(),

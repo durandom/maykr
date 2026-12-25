@@ -627,6 +627,7 @@ fn with_medic() -> (World, SeatAddress) {
         arena: triton(),
         scope: SeatScope::Bead,
         claims: true,
+        model: Default::default(),
     };
     w.config.roles.insert(parsed("medic"), role);
     let medic = parsed(&format!("medic@maykr/{}", w.one));

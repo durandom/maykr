@@ -12,6 +12,7 @@ use maykr_daemon::arenas::ARENAS;
 use maykr_daemon::files::{self, DEFAULT_ROLES, FilesError};
 use maykr_daemon::launch::HOUSE;
 use maykr_daemon::{CONFIG_ENV, Home, STATE_ENV};
+use maykr_engine::ModelChoice;
 use scratch::Scratch;
 
 fn home(scratch: &Scratch) -> Home {
@@ -84,13 +85,13 @@ model = "large"
     let name = "sentinel".parse().unwrap();
     let engine = &files.config.roles[&name];
     assert_eq!((engine.scope, engine.claims), (SeatScope::Bead, true));
+    assert_eq!(engine.model, ModelChoice::Named("large".to_owned()));
     let setup = &files.setups[&name];
     assert_eq!(setup.prompt, "You are the test's role.\nDo one thing.\n");
     assert_eq!(setup.needs, ["build", "gpu"]);
     assert_eq!(setup.may, [May::Read, May::Shell]);
     assert!(setup.asks);
     assert_eq!(setup.harness, "some-agent");
-    assert_eq!(setup.model.as_deref(), Some("large"));
 }
 
 #[test]
@@ -102,12 +103,11 @@ fn a_role_may_nothing_and_asks_nobody_unless_the_file_says_so() {
 
     let files = files::load(&home, &project()).unwrap();
 
-    let setup = &files.setups[&"uac".parse().unwrap()];
+    let uac = "uac".parse().unwrap();
+    let setup = &files.setups[&uac];
     assert!(!setup.asks);
-    assert_eq!(
-        (setup.may.len(), setup.needs.len(), &setup.model),
-        (0, 0, &None)
-    );
+    assert_eq!((setup.may.len(), setup.needs.len()), (0, 0));
+    assert_eq!(files.config.roles[&uac].model, ModelChoice::Harness);
 }
 
 #[test]

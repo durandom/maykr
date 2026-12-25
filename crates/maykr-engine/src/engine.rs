@@ -19,7 +19,7 @@ use crate::deliver::{Due, How, NotTyped, decide, due, waited_out, works};
 use crate::hold::HOLD_REASON;
 use crate::pace::{Pacing, Stage};
 use crate::step::{NoSeat, Pending, Step, Undeliverable, Withdrawn};
-use crate::{Config, ConfigError, RoleConfig};
+use crate::{Config, ConfigError, ModelChoice, RoleConfig};
 
 /// The daemon's core for one Project. See the crate.
 #[derive(Debug)]
@@ -604,7 +604,8 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
         if running >= cap {
             return Ok(Step::Pending(Pending::AtCap { running, cap }));
         }
-        let spec = LaunchSpec::for_summon(id, &intent.bead);
+        let mut spec = LaunchSpec::for_summon(id, &intent.bead);
+        spec.run.model = self.model(seat);
         // The start makes the worktree of the seat: from this save on it is
         // looked after.
         if seat.bead.is_some() {
@@ -815,6 +816,15 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
 
     pub(crate) fn role(&self, seat: &SeatAddress) -> Option<&RoleConfig> {
         self.config.roles.get(&seat.role)
+    }
+
+    /// The model the next session of a seat is started with. `None` leaves
+    /// it to the harness.
+    fn model(&self, seat: &SeatAddress) -> Option<String> {
+        match &self.role(seat)?.model {
+            ModelChoice::Harness => None,
+            ModelChoice::Named(model) => Some(model.clone()),
+        }
     }
 
     /// The Arena of a seat and the session that runs for the seat there, if

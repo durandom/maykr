@@ -31,6 +31,7 @@ pub fn rest() -> FakeProjects {
         arena: "ganymede".parse().expect("an arena"),
         scope: SeatScope::Project,
         claims: false,
+        model: Default::default(),
     };
     FakeProjects::new(Config {
         project: key("maykr"),

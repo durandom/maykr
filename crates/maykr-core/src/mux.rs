@@ -51,6 +51,11 @@ pub struct Run {
     pub token: Option<Secret>,
     /// Where the daemon listens, as the session's CLI reads it.
     pub daemon: Option<String>,
+    /// The model the program is to run, as its harness names it. `None`
+    /// leaves it to the harness. It is for whoever plans the command: the
+    /// launcher of the daemon hands it to the harness, and hands a mux
+    /// none.
+    pub model: Option<String>,
 }
 
 /// A text that must not be shown: a session token. Its debug form hides

@@ -27,7 +27,7 @@ use maykr_core::harness::May;
 use maykr_core::harness_config::Profile;
 use maykr_core::rule::{RuleSet, SeatScope};
 use maykr_core::{ArenaName, ProjectKey, RoleName};
-use maykr_engine::{Config, DEFAULT_HOLD_DEADLINE, DEFAULT_MAX_HOPS, RoleConfig};
+use maykr_engine::{Config, DEFAULT_HOLD_DEADLINE, DEFAULT_MAX_HOPS, ModelChoice, RoleConfig};
 use serde::Deserialize;
 use thiserror::Error;
 
@@ -74,8 +74,6 @@ pub struct RoleSetup {
     pub prompt: String,
     /// The harness that runs it, by the name of its adapter.
     pub harness: String,
-    /// The model, as the harness names it. `None`: the harness's choice.
-    pub model: Option<String>,
     /// What the role may do with the tools of its harness.
     pub may: Vec<May>,
     /// Whether what the role may not do is asked of the person at the
@@ -141,10 +139,18 @@ struct Role {
 #[serde(deny_unknown_fields)]
 struct RoleHarness {
     name: String,
+    /// The model, as the harness names it.
     model: Option<String>,
 }
 
 impl Role {
+    /// What the file says about the model.
+    fn model(&self) -> ModelChoice {
+        let harness = self.harness.as_ref();
+        let named = harness.and_then(|harness| harness.model.clone());
+        named.map_or(ModelChoice::Harness, ModelChoice::Named)
+    }
+
     /// What a session of the role is run with, when the file says so,
     /// without the configuration of its harness. Prompt and harness come
     /// together or not at all.
@@ -164,7 +170,6 @@ impl Role {
         Ok(Some(RoleSetup {
             prompt,
             harness: harness.name,
-            model: harness.model,
             may: std::mem::take(&mut self.may),
             asks: self.asks,
             needs: self.needs.clone(),
@@ -267,6 +272,7 @@ pub fn load(home: &Home, project: &ProjectKey) -> Result<ProjectFiles, FilesErro
             continue;
         };
         let mut role: Role = toml::from_str(&text).map_err(|error| invalid(&path, error))?;
+        let model = role.model();
         if let Some(mut setup) = role.setup().map_err(|error| invalid(&path, error))? {
             let layers = profiles::layers(home, project, &name, &setup.harness)?;
             let laid = layers.effective();
@@ -286,6 +292,7 @@ pub fn load(home: &Home, project: &ProjectKey) -> Result<ProjectFiles, FilesErro
                 arena: arena.map_err(|error| invalid(&path, error))?,
                 scope: role.scope,
                 claims: role.claims,
+                model,
             },
         );
     }

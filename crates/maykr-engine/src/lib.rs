@@ -24,7 +24,9 @@ mod tick;
 mod worktrees;
 
 pub use brief::{Brief, BriefError};
-pub use config::{Config, ConfigError, DEFAULT_HOLD_DEADLINE, DEFAULT_MAX_HOPS, RoleConfig};
+pub use config::{
+    Config, ConfigError, DEFAULT_HOLD_DEADLINE, DEFAULT_MAX_HOPS, ModelChoice, RoleConfig,
+};
 pub use deliver::NotTyped;
 pub use engine::{Engine, EngineError, Pumped, pointer};
 pub use forget::ENDED_KEPT;

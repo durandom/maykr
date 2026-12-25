@@ -51,6 +51,18 @@ pub struct RoleConfig {
     /// Whether the role claims its bead, the bead of its seat address, when
     /// it fetches its brief. Only a role with a seat per bead has one.
     pub claims: bool,
+    /// The model its sessions run on.
+    pub model: ModelChoice,
+}
+
+/// What a role says about the model its sessions run on.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum ModelChoice {
+    /// Nothing: the harness chooses.
+    #[default]
+    Harness,
+    /// This one, as the harness names it.
+    Named(String),
 }
 
 /// Why a configuration is refused.
