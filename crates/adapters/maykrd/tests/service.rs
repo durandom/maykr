@@ -23,6 +23,37 @@ const MAYKRD: &str = env!("CARGO_BIN_EXE_maykrd");
 
 static NEXT: AtomicU32 = AtomicU32::new(0);
 
+/// In the place of launchd's program. It notes every call. `loaded` is there
+/// while the job is; `code`, when it is there, is the answer to everything,
+/// `refuses` holds the words with which no job is taken, and `keeps` the
+/// seconds until a job that is to go is gone.
+///
+/// Like launchd it reads the definition it is given, and starts the program
+/// that is named there from the root directory, with the variables that
+/// stand there and next to no others. It does so once: it is no launchd.
+const STAND_IN: &str = r#"#!/bin/sh
+echo "$*" >> "HERE/calls"
+[ -e "HERE/code" ] && exit "$(cat "HERE/code")"
+after() { sed -n "/$1/{n;s|.*<string>\(.*\)</string>|\1|p;}" "$2"; }
+case "$1" in
+print) [ -e "HERE/loaded" ] || exit 113 ;;
+bootout)
+    [ -e "HERE/keeps" ] || { rm "HERE/loaded"; exit; }
+    { sleep "$(cat "HERE/keeps")"; rm -f "HERE/loaded"; } > /dev/null 2>&1 &
+    exit 36
+    ;;
+bootstrap)
+    [ -e "HERE/refuses" ] && { cat "HERE/refuses" >&2; exit 5; }
+    : > "HERE/loaded"
+    cd /
+    env -i HOME="HERE/u" \
+        MAYKR_CONFIG_DIR="$(after '<key>MAYKR_CONFIG_DIR' "$3")" \
+        MAYKR_STATE_DIR="$(after '<key>MAYKR_STATE_DIR' "$3")" \
+        "$(after '<array>' "$3")" --service < /dev/null > /dev/null 2>&1 &
+    ;;
+esac
+"#;
+
 /// A throwaway user: `u` is their home directory, `c` and `s` are the two
 /// trees of the daemon's home. The names are short, since the path of a
 /// socket may have about a hundred characters.
@@ -80,11 +111,9 @@ impl Place {
         Home::from_env(|name| Some(var(name)?.display().to_string())).unwrap()
     }
 
-    /// The service over a home, with a stand-in for the program of launchd
-    /// that notes every call.
+    /// The service over a home, with a stand-in for the program of launchd.
     fn managed(&self, home: Home) -> Service {
-        let calls = self.path("calls").display().to_string();
-        let text = format!("#!/bin/sh\necho \"$*\" >> '{calls}'\n");
+        let text = STAND_IN.replace("HERE", &self.0.display().to_string());
         let manager = self.program("launchctl", &text);
         Service::new(home, &self.path("u")).with_manager(&manager)
     }
@@ -100,15 +129,35 @@ impl Place {
         text.lines().map(str::to_owned).collect()
     }
 
+    /// What it was asked to change.
+    fn changes(&self) -> Vec<String> {
+        let mut calls = self.calls();
+        calls.retain(|call| !call.starts_with("print "));
+        calls
+    }
+
+    /// The process that holds the lock over the home, as it wrote it down.
+    fn holder(&self) -> Option<u32> {
+        let path = self.path("s/maykrd.lock");
+        let free = fs::File::open(&path).ok()?.try_lock_shared().is_ok();
+        let text = fs::read_to_string(&path).ok()?;
+        (!free).then(|| text.trim().parse().unwrap())
+    }
+
     /// Where the definition belongs.
     fn definition(&self) -> PathBuf {
         self.path("u/Library/LaunchAgents/maykrd.plist")
     }
 
-    /// The daemon's program, as this user runs it. Whoever runs the tests
-    /// may be a session: that is not handed on.
+    /// The daemon's program, as this user runs it.
     fn maykrd(&self, args: &[&str]) -> Command {
-        let mut command = Command::new(MAYKRD);
+        self.command(MAYKRD, args)
+    }
+
+    /// What this user runs. Whoever runs the tests may be a session: that
+    /// is not handed on.
+    fn command(&self, program: &str, args: &[&str]) -> Command {
+        let mut command = Command::new(program);
         command
             .args(args)
             .env("HOME", self.path("u"))
@@ -123,13 +172,16 @@ impl Place {
     }
 
     fn ran(&self, args: &[&str]) -> Output {
-        self.maykrd(args).output().unwrap()
+        output(self.maykrd(args))
     }
 
-    /// The daemon as its service runs it, once it listens.
+    /// The daemon as its service runs it, once it has said that it listens.
     fn service(&self) -> Running {
         let daemon = Running(self.maykrd(&["--service"]).spawn().unwrap());
-        self.wait_for_the_daemon();
+        let itself = format!("(process {})", daemon.0.id());
+        until("the daemon says that it listens", || {
+            self.log().iter().any(|line| line.ends_with(&itself))
+        });
         daemon
     }
 
@@ -150,19 +202,36 @@ impl Place {
 
 impl Drop for Place {
     fn drop(&mut self) {
+        // A daemon the stand-in started is nobody's child.
+        if let Some(process) = self.holder() {
+            let mut kill = Command::new("/bin/kill");
+            let _ = kill.args(["-KILL", &process.to_string()]).status();
+        }
         let _ = fs::remove_dir_all(&self.0);
     }
+}
+
+/// The user who runs the tests, as launchd names them.
+fn domain() -> String {
+    let id = Command::new("/usr/bin/id").arg("-u").output().unwrap();
+    format!("gui/{}", String::from_utf8(id.stdout).unwrap().trim())
 }
 
 /// A process of the test. It ends with the value at the latest.
 struct Running(Child);
 
 impl Running {
+    /// Its exit code, once it has ended.
+    fn ended(&mut self) -> Option<i32> {
+        until("the process ends", || self.0.try_wait().unwrap().is_some());
+        self.0.wait().unwrap().code()
+    }
+
     /// Tells it to stop and gives its exit code, and what it said on its
     /// standard error.
     fn stopped(mut self) -> (Option<i32>, String) {
         signal(self.0.id(), "TERM");
-        let code = self.0.wait().unwrap().code();
+        let code = self.ended();
         let mut said = String::new();
         if let Some(mut stderr) = self.0.stderr.take() {
             stderr.read_to_string(&mut said).unwrap();
@@ -176,6 +245,13 @@ impl Drop for Running {
         let _ = self.0.kill();
         let _ = self.0.wait();
     }
+}
+
+/// What a program that is to end by itself says.
+fn output(mut command: Command) -> Output {
+    let mut child = command.spawn().unwrap();
+    until("the program ends", || child.try_wait().unwrap().is_some());
+    child.wait_with_output().unwrap()
 }
 
 fn signal(process: u32, signal: &str) {
@@ -197,6 +273,10 @@ fn mode(path: PathBuf) -> u32 {
 }
 
 const TEN_MB: u64 = 10 * 1024 * 1024;
+
+/// A patience that ends within a test, and is long enough for a program
+/// that answers on a machine that is busy.
+const SHORT: Duration = Duration::from_secs(3);
 
 #[test]
 fn the_service_logs_into_the_state_tree_for_its_owner_alone() {
@@ -537,20 +617,10 @@ fn an_install_names_the_program_by_the_path_it_was_started_by() {
     fs::create_dir_all(link.parent().unwrap()).unwrap();
     std::os::unix::fs::symlink(MAYKRD, &link).unwrap();
     let install = |more: &[&str]| {
-        let mut shell = place.maykrd(&[]);
-        let environment: Vec<_> = shell
-            .get_envs()
-            .filter_map(|(name, value)| Some((name.to_owned(), value?.to_owned())))
-            .collect();
-        shell = Command::new("/bin/sh");
-        shell
-            .args(["-c", "umask 0; exec \"$0\" service install \"$@\""])
-            .arg(&link)
-            .args(more)
-            .envs(environment)
-            .env_remove("MAYKR_TOKEN")
-            .env_remove("MAYKR_TOKEN_FILE");
-        said(&shell.output().unwrap())
+        let script = "umask 0; exec \"$0\" service install \"$@\"";
+        let mut shell = place.command("/bin/sh", &["-c", script]);
+        shell.arg(&link).args(more);
+        said(&output(shell))
     };
     let file = place.definition();
     if !Path::new("/bin/launchctl").exists() {
@@ -584,9 +654,10 @@ fn a_session_may_not_touch_the_service() {
     let place = Place::new();
     place.write("u/Library/LaunchAgents/maykrd.plist", "<plist/>\n");
     for variable in ["MAYKR_TOKEN", "MAYKR_TOKEN_FILE"] {
-        for command in ["install", "remove"] {
+        for command in ["install", "start", "stop", "status", "remove"] {
             let mut session = place.maykrd(&["service", command]);
-            let (code, said) = said(&session.env(variable, "/x").output().unwrap());
+            session.env(variable, "/x");
+            let (code, said) = said(&output(session));
             assert_eq!(code, Some(1), "{command}: {said}");
             assert!(said.contains("this is a session"), "{command}: {said}");
         }
@@ -606,4 +677,443 @@ fn a_command_of_the_service_nobody_has_does_nothing() {
         assert_eq!(code, Some(2), "{args:?}: {said}");
         assert!(said.contains("maykrd service install"), "{said}");
     }
+}
+
+/// One line of a status, by its name.
+fn told(status: &str, name: &str) -> Option<String> {
+    let mut lines = status.lines();
+    lines.find_map(|line| Some(line.strip_prefix(name)?.strip_prefix(": ")?.to_owned()))
+}
+
+#[test]
+fn the_status_says_what_is_there_who_runs_and_what_to_do_next() {
+    let place = Place::configured();
+    let job = place.job();
+    let file = place.definition().display().to_string();
+    // Nothing yet.
+    let status = job.status().unwrap();
+    let line = |name: &str| told(&status, name).unwrap();
+    assert_eq!(line("definition"), format!("none at {file}"));
+    assert_eq!(line("loaded"), "no");
+    assert_eq!(line("daemon"), "none");
+    let log = place.path("s/maykrd.log").display().to_string();
+    assert_eq!(line("log"), log);
+    assert_eq!(told(&status, "last line"), None);
+    assert!(line("next").starts_with("maykrd service install"));
+    let ask = format!("print {}/maykrd", domain());
+    assert_eq!(place.calls(), [ask.as_str()]);
+    // A definition, and nothing loaded.
+    job.install(Path::new(MAYKRD)).unwrap();
+    let status = job.status().unwrap();
+    let line = |name: &str| told(&status, name).unwrap();
+    assert_eq!(line("definition"), format!("{file} starts {MAYKRD}"));
+    assert!(line("next").starts_with("maykrd service start"));
+    // A daemon somebody started by hand.
+    let by_hand = Running(place.maykrd(&[]).spawn().unwrap());
+    place.wait_for_the_daemon();
+    let status = job.status().unwrap();
+    let line = |name: &str| told(&status, name).unwrap();
+    let process = by_hand.0.id();
+    assert_eq!(
+        line("daemon"),
+        format!("process {process}, started by hand")
+    );
+    assert!(line("next").starts_with("maykrd service stop"));
+    drop(by_hand);
+    // One started as the job starts it, while launchd holds no job.
+    let daemon = place.service();
+    let status = job.status().unwrap();
+    let next = told(&status, "next").unwrap();
+    assert!(next.starts_with("maykrd service stop"), "{status}");
+    drop(daemon);
+    // The daemon of the job: nothing is left to do.
+    place.write("loaded", "");
+    let daemon = place.service();
+    let status = job.status().unwrap();
+    let line = |name: &str| told(&status, name).unwrap();
+    let process = daemon.0.id();
+    assert_eq!(line("loaded"), "yes");
+    assert_eq!(
+        line("daemon"),
+        format!("process {process}, started as the service")
+    );
+    assert!(line("last line").contains(" listens on "), "{status}");
+    assert_eq!(told(&status, "next"), None, "{status}");
+}
+
+#[test]
+fn a_look_at_the_service_changes_nothing_and_is_in_nobodys_way() {
+    let place = Place::new();
+    place.write("s/other", "");
+    place.job().status().unwrap();
+    let there = |name: &str| place.path(name).exists();
+    assert!(!there("s/maykrd.lock") && !there("s/maykrd.log") && !there("u/Library"));
+    // The lock of a daemon that was killed, and another look at it.
+    let path = place.write("s/maykrd.lock", "12\n");
+    let look = fs::File::open(&path).unwrap();
+    look.lock_shared().unwrap();
+    let status = place.job().status().unwrap();
+    assert_eq!(told(&status, "daemon").unwrap(), "none");
+    assert_eq!(fs::read_to_string(path).unwrap(), "12\n");
+}
+
+#[test]
+fn the_status_shows_that_launchd_starts_it_again_and_again() {
+    let place = Place::new();
+    let job = place.job();
+    job.install(Path::new(MAYKRD)).unwrap();
+    place.write("loaded", "");
+    // It failed, and will again.
+    place.ran(&["--service"]);
+    let status = job.status().unwrap();
+    let line = |name: &str| told(&status, name).unwrap();
+    assert!(line("daemon").starts_with("none"), "{status}");
+    assert!(
+        line("daemon").contains("about every ten seconds"),
+        "{status}"
+    );
+    assert!(line("last line").contains("arenas.toml is not there"));
+    assert!(line("next").contains("maykrd service stop"), "{status}");
+    // Behind a daemon started by hand, too.
+    drop(place);
+    let place = Place::configured();
+    let job = place.job();
+    job.install(Path::new(MAYKRD)).unwrap();
+    place.write("loaded", "");
+    let by_hand = Running(place.maykrd(&[]).spawn().unwrap());
+    place.wait_for_the_daemon();
+    place.ran(&["--service"]);
+    let status = job.status().unwrap();
+    let line = |name: &str| told(&status, name).unwrap();
+    assert!(line("daemon").contains("started by hand"), "{status}");
+    assert!(
+        line("daemon").contains("about every ten seconds"),
+        "{status}"
+    );
+    drop(by_hand);
+    // One that was told to stop is not started again.
+    assert_eq!(place.service().stopped().0, Some(0));
+    let status = job.status().unwrap();
+    assert_eq!(told(&status, "loaded").unwrap(), "yes");
+    assert_eq!(told(&status, "daemon").unwrap(), "none");
+    let next = told(&status, "next").unwrap();
+    assert!(next.starts_with("maykrd service start"), "{status}");
+}
+
+#[test]
+fn a_manager_that_does_not_answer_is_unknown_and_not_stopped() {
+    let place = Place::new();
+    let job = place.job();
+    job.install(Path::new(MAYKRD)).unwrap();
+    // An answer nobody knows, and none at all.
+    place.write("code", "5");
+    let status = job.status().unwrap();
+    let loaded = told(&status, "loaded").unwrap();
+    assert!(loaded.starts_with("unknown: "), "{status}");
+    assert!(loaded.contains("exit code 5"), "{status}");
+    let hangs = place.program("hangs", "#!/bin/sh\nsleep 600\n");
+    let job = Service::new(place.home(true), &place.path("u"))
+        .with_manager(&hangs)
+        .with_patience(Duration::from_millis(300));
+    let begun = Instant::now();
+    let status = job.status().unwrap();
+    assert!(begun.elapsed() < Duration::from_secs(30));
+    let loaded = told(&status, "loaded").unwrap();
+    assert!(loaded.starts_with("unknown: "), "{status}");
+    // What to do is not to start another one.
+    let next = told(&status, "next").unwrap();
+    assert!(!next.contains("start"), "{status}");
+}
+
+#[test]
+fn the_status_names_a_definition_that_starts_nothing_of_ours() {
+    let place = Place::new();
+    let job = place.job();
+    let program = place.program("maykrd", "");
+    job.install(&program).unwrap();
+    // The program went away.
+    fs::remove_file(&program).unwrap();
+    let status = job.status().unwrap();
+    let definition = told(&status, "definition").unwrap();
+    assert!(definition.contains("which is not there"), "{status}");
+    assert!(told(&status, "next").unwrap().contains("install"));
+    // Somebody else's.
+    place.write("u/Library/LaunchAgents/maykrd.plist", "<plist/>\n");
+    let status = job.status().unwrap();
+    let definition = told(&status, "definition").unwrap();
+    assert!(definition.contains("is not what"), "{status}");
+    assert!(told(&status, "next").unwrap().contains("by hand"));
+}
+
+fn bootstrap(place: &Place) -> String {
+    format!("bootstrap {} {}", domain(), place.definition().display())
+}
+
+fn bootout() -> String {
+    format!("bootout {}/maykrd", domain())
+}
+
+#[test]
+fn a_start_hands_the_definition_to_launchd_and_waits_for_the_daemon() {
+    let place = Place::configured();
+    let job = place.job();
+    job.install(Path::new(MAYKRD)).unwrap();
+    let said = job.start().unwrap();
+    assert!(place.listens());
+    let process = place.holder().unwrap();
+    assert!(said.contains(&format!("(process {process})")), "{said}");
+    assert_eq!(place.changes(), [bootstrap(&place)]);
+    let status = job.status().unwrap();
+    let daemon = told(&status, "daemon").unwrap();
+    assert_eq!(daemon, format!("process {process}, started as the service"));
+    // Once more is nothing to do.
+    let said = job.start().unwrap();
+    assert!(said.contains("runs already"), "{said}");
+    assert!(said.contains(&format!("(process {process})")), "{said}");
+    assert_eq!(place.changes(), [bootstrap(&place)]);
+    assert_eq!(place.holder(), Some(process));
+}
+
+#[test]
+fn a_start_without_a_definition_of_this_home_is_refused() {
+    let place = Place::configured();
+    let job = place.job();
+    let refused = |why: &str| {
+        let refused = job.start().unwrap_err();
+        assert!(refused.contains(why), "{refused}");
+        assert_eq!(place.changes(), Vec::<String>::new());
+    };
+    refused("maykrd service install");
+    place.write("u/Library/LaunchAgents/maykrd.plist", "<plist/>\n");
+    refused("by hand");
+    fs::remove_file(place.definition()).unwrap();
+    // One that names a program that went away.
+    let program = place.program("maykrd", "");
+    job.install(&program).unwrap();
+    fs::remove_file(program).unwrap();
+    refused("is not there");
+}
+
+/// launchd would try in vain for good: one daemon runs over one home.
+#[test]
+fn a_start_is_refused_while_a_daemon_runs_that_launchd_did_not_start() {
+    let place = Place::configured();
+    let job = place.job();
+    job.install(Path::new(MAYKRD)).unwrap();
+    for args in [&[] as &[&str], &["--service"]] {
+        let daemon = Running(place.maykrd(args).spawn().unwrap());
+        place.wait_for_the_daemon();
+        let refused = job.start().unwrap_err();
+        let process = format!("(process {})", daemon.0.id());
+        assert!(refused.contains(&process), "{refused}");
+        assert!(refused.contains("maykrd service stop"), "{refused}");
+        assert_eq!(place.changes(), Vec::<String>::new());
+        assert_eq!(daemon.stopped().0, Some(0));
+    }
+}
+
+/// launchd keeps the definition it was given, whatever the file says now.
+#[test]
+fn a_start_replaces_the_job_launchd_holds() {
+    let place = Place::configured();
+    let job = place.job();
+    job.install(Path::new(MAYKRD)).unwrap();
+    place.write("loaded", "");
+    job.start().unwrap();
+    assert_eq!(place.changes(), [bootout(), bootstrap(&place)]);
+}
+
+#[test]
+fn a_start_that_fails_says_why_and_that_launchd_tries_again() {
+    let place = Place::new();
+    let job = place.job();
+    // Of an earlier start, and not the reason of this one.
+    place.write("s/maykrd.log", "1 maykrd: long ago\n");
+    job.install(Path::new(MAYKRD)).unwrap();
+    let begun = Instant::now();
+    let failed = job.start().unwrap_err();
+    assert!(failed.contains("arenas.toml is not there"), "{failed}");
+    assert!(!failed.contains("long ago"), "{failed}");
+    assert!(failed.contains("about every ten seconds"), "{failed}");
+    assert!(failed.contains("maykrd service stop"), "{failed}");
+    // It says so when it is so, and not when its patience ends.
+    assert!(begun.elapsed() < Duration::from_secs(60));
+}
+
+#[test]
+fn a_start_that_leads_to_nothing_ends_too() {
+    let place = Place::new();
+    let program = place.program("maykrd", "#!/bin/sh\nexit 1\n");
+    let job = place.job().with_patience(SHORT);
+    job.install(&program).unwrap();
+    let failed = job.start().unwrap_err();
+    assert!(failed.contains("does not listen"), "{failed}");
+    assert!(failed.contains("maykrd service status"), "{failed}");
+}
+
+#[test]
+fn a_job_launchd_does_not_take_is_said_in_its_words() {
+    let place = Place::configured();
+    let job = place.job();
+    job.install(Path::new(MAYKRD)).unwrap();
+    place.write("refuses", "Bootstrap failed: 5: Input/output error\n");
+    let refused = job.start().unwrap_err();
+    assert!(refused.contains("Bootstrap failed: 5"), "{refused}");
+    assert_eq!(place.holder(), None);
+}
+
+#[test]
+fn a_host_nobody_is_logged_in_at_says_what_a_person_does() {
+    let place = Place::configured();
+    let job = place.job();
+    job.install(Path::new(MAYKRD)).unwrap();
+    place.write("code", "112");
+    let status = job.status().unwrap();
+    let loaded = told(&status, "loaded").unwrap();
+    assert!(loaded.starts_with("no, nobody is logged in"), "{status}");
+    let next = told(&status, "next").unwrap();
+    assert!(next.starts_with("log in at the screen"), "{status}");
+    let refused = job.start().unwrap_err();
+    assert!(refused.contains("log in at the screen"), "{refused}");
+    // Until then the daemon runs as it did before there was a service.
+    assert!(refused.contains("run maykrd"), "{refused}");
+    assert_eq!(place.changes(), Vec::<String>::new());
+}
+
+#[test]
+fn a_launchd_that_does_not_answer_is_not_asked_for_a_start() {
+    let place = Place::configured();
+    let job = place.job();
+    job.install(Path::new(MAYKRD)).unwrap();
+    place.write("code", "5");
+    let refused = job.start().unwrap_err();
+    assert!(refused.contains("does not say"), "{refused}");
+    assert!(refused.contains("exit code 5"), "{refused}");
+    assert_eq!(place.changes(), Vec::<String>::new());
+}
+
+#[test]
+fn a_stop_ends_the_daemon_whoever_started_it_and_comes_back_when_it_is_gone() {
+    let place = Place::configured();
+    let job = place.job();
+    // Without a definition, on any host.
+    let mut by_hand = Running(place.maykrd(&[]).spawn().unwrap());
+    place.wait_for_the_daemon();
+    let said = job.stop().unwrap();
+    assert_eq!(place.holder(), None);
+    assert!(said.contains(&format!("(process {})", by_hand.0.id())));
+    assert_eq!(by_hand.ended(), Some(0));
+    let said = job.stop().unwrap();
+    assert!(said.contains("no daemon runs"), "{said}");
+    assert_eq!(place.changes(), Vec::<String>::new());
+    // The one launchd started. The definition stays for the next login.
+    job.install(Path::new(MAYKRD)).unwrap();
+    job.start().unwrap();
+    let said = job.stop().unwrap();
+    assert_eq!(place.holder(), None);
+    assert!(said.contains("next login"), "{said}");
+    assert!(place.definition().exists());
+    assert_eq!(place.changes(), [bootstrap(&place), bootout()]);
+}
+
+/// A job whose starts fail brings a daemon back as soon as one succeeds.
+#[test]
+fn a_stop_ends_the_tries_of_launchd() {
+    let place = Place::new();
+    let job = place.job();
+    job.install(Path::new(MAYKRD)).unwrap();
+    job.start().unwrap_err();
+    assert!(place.path("loaded").exists());
+    job.stop().unwrap();
+    assert!(!place.path("loaded").exists());
+    assert_eq!(place.changes(), [bootstrap(&place), bootout()]);
+}
+
+#[test]
+fn a_stop_waits_until_launchd_has_let_go_of_the_job() {
+    let place = Place::new();
+    let job = place.job();
+    job.install(Path::new(MAYKRD)).unwrap();
+    place.write("loaded", "");
+    place.write("keeps", "0.5");
+    job.stop().unwrap();
+    assert!(!place.path("loaded").exists());
+    // For as long as its patience lasts.
+    place.write("loaded", "");
+    place.write("keeps", "15");
+    let job = job.with_patience(SHORT);
+    let late = job.stop().unwrap_err();
+    assert!(late.contains("still holds the job"), "{late}");
+    assert!(late.contains("exit code 36"), "{late}");
+}
+
+/// A user has one job, and may have daemons over other homes: a
+/// developer's throwaway one must not take the real one down.
+#[test]
+fn a_stop_leaves_a_job_alone_that_no_definition_names_for_this_home() {
+    let place = Place::configured();
+    let theirs = place.managed(place.home(false));
+    theirs.install(Path::new(MAYKRD)).unwrap();
+    place.write("loaded", "");
+    let mut daemon = Running(place.maykrd(&[]).spawn().unwrap());
+    place.wait_for_the_daemon();
+    let said = place.job().stop().unwrap();
+    assert_eq!(daemon.ended(), Some(0));
+    assert!(said.contains("has ended"), "{said}");
+    assert!(said.contains("left alone"), "{said}");
+    // Nor does it know whose job it is when the definition was removed.
+    theirs.remove().unwrap();
+    let said = place.job().stop().unwrap();
+    assert!(said.contains("no daemon runs"), "{said}");
+    assert!(said.contains("left alone"), "{said}");
+    assert_eq!(place.changes(), Vec::<String>::new());
+    fs::remove_file(place.path("loaded")).unwrap();
+    let said = place.job().stop().unwrap();
+    assert!(!said.contains("left alone"), "{said}");
+}
+
+#[test]
+fn a_daemon_that_takes_too_long_to_end_is_told_and_not_killed() {
+    let place = Place::configured();
+    let mut daemon = Running(place.maykrd(&[]).spawn().unwrap());
+    place.wait_for_the_daemon();
+    // It does nothing at all until it may go on.
+    let process = daemon.0.id();
+    signal(process, "STOP");
+    let job = place.job().with_patience(SHORT);
+    let late = job.stop().unwrap_err();
+    assert!(late.contains(&format!("(process {process})")), "{late}");
+    assert!(late.contains("was told to stop"), "{late}");
+    assert_eq!(place.holder(), Some(process));
+    signal(process, "CONT");
+    assert_eq!(daemon.ended(), Some(0));
+}
+
+#[test]
+fn a_stop_says_when_the_process_cannot_be_told() {
+    let place = Place::new();
+    // Held by this test, in the name of a process no system has.
+    let path = place.write("s/maykrd.lock", "99999999\n");
+    let lock = fs::File::open(path).unwrap();
+    lock.lock().unwrap();
+    let begun = Instant::now();
+    let failed = place.job().stop().unwrap_err();
+    assert!(failed.contains("process 99999999"), "{failed}");
+    assert!(failed.contains("cannot be told"), "{failed}");
+    assert!(begun.elapsed() < Duration::from_secs(60));
+}
+
+#[test]
+fn a_stop_says_when_launchd_may_still_hold_the_job() {
+    let place = Place::configured();
+    let job = place.job();
+    job.install(Path::new(MAYKRD)).unwrap();
+    let mut daemon = Running(place.maykrd(&[]).spawn().unwrap());
+    place.wait_for_the_daemon();
+    place.write("code", "5");
+    let unsure = job.stop().unwrap_err();
+    assert!(unsure.contains("does not say"), "{unsure}");
+    // The daemon has ended all the same.
+    assert!(unsure.contains("has ended"), "{unsure}");
+    assert_eq!(daemon.ended(), Some(0));
 }

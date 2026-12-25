@@ -4,11 +4,15 @@
 //! failure. An end that was asked for stays one.
 
 use std::fs;
-use std::io::{self, LineWriter, Write};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
-use std::panic;
+use std::io::{self, LineWriter, Read, Seek, SeekFrom, Write};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::{Duration, Instant};
+use std::{panic, thread};
 
+use maykr_bounded::{Failure, Limit, Ran};
 use maykr_daemon::process::{LOCK, stop_on_signals};
 use maykr_daemon::{CONFIG_ENV, Home, STATE_ENV};
 
@@ -21,6 +25,21 @@ const LABEL: &str = "maykrd";
 
 /// The program that asks launchd, where every Mac has it.
 const LAUNCHCTL: &str = "/bin/launchctl";
+
+/// Its exit code when launchd has no such job. What a code means is said
+/// by `launchctl error <code>`; what else it prints is no API.
+const NO_JOB: i32 = 113;
+
+/// Its exit code when launchd has no place for the jobs of a user, which
+/// is there as long as they are logged in at the screen.
+const NO_LOGIN: i32 = 112;
+
+/// How long a program that is asked something may take.
+const ANSWER: Duration = Duration::from_secs(10);
+
+/// How long a daemon may take to come up or to end. An upgrade it has in
+/// hand is longer than launchd waits for it (`ExitTimeOut`).
+const PATIENCE: Duration = Duration::from_secs(90);
 
 /// A log above this size is moved aside at the next start.
 const LOG_MAX: u64 = 10 * 1024 * 1024;
@@ -41,9 +60,7 @@ fn open_log(home: &Home) -> Result<fs::File, String> {
         .map_err(failed)?;
     let large = fs::metadata(&path).is_ok_and(|meta| meta.len() > LOG_MAX);
     // A daemon that runs would write on into the file that was moved.
-    let runs =
-        fs::File::open(home.state().join(LOCK)).is_ok_and(|lock| lock.try_lock_shared().is_err());
-    if large && !runs {
+    if large && matches!(holder(home), Ok(None)) {
         // A log that stays where it is keeps no daemon from its work.
         let _ = fs::rename(&path, path.with_extension("log.1"));
     }
@@ -90,12 +107,67 @@ pub fn run(home: &Home) -> Result<(), String> {
     done
 }
 
+/// The process that holds the lock over a home. This is only a look: it
+/// makes no file, and the lock it gets when nobody holds it goes with it.
+fn holder(home: &Home) -> Result<Option<u32>, String> {
+    let path = home.state().join(LOCK);
+    let failed = |error: io::Error| format!("{} cannot be read: {error}", path.display());
+    let mut lock = match fs::File::open(&path) {
+        Ok(lock) => lock,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(failed(error)),
+    };
+    match lock.try_lock_shared() {
+        Ok(()) => return Ok(None),
+        Err(fs::TryLockError::WouldBlock) => {}
+        Err(fs::TryLockError::Error(error)) => return Err(failed(error)),
+    }
+    let mut text = String::new();
+    lock.read_to_string(&mut text).map_err(failed)?;
+    let process = text.trim().parse();
+    process.map(Some).map_err(|_| {
+        let path = path.display();
+        format!("{path} is held, and does not say by which process: ask again")
+    })
+}
+
+/// What a program said that was asked and ended.
+fn words(ran: &Ran) -> String {
+    let code = (ran.code).map_or("no exit code".to_owned(), |code| {
+        format!("exit code {code}")
+    });
+    let text = ran.stderr.trim().replace('\n', " ");
+    if text.is_empty() {
+        code
+    } else {
+        format!("{code}, {text}")
+    }
+}
+
 /// The daemon of a home as a job of a user.
 pub struct Service {
     home: Home,
     /// The home directory of that user.
     user: PathBuf,
     manager: PathBuf,
+    patience: Duration,
+}
+
+/// Whether launchd holds the job.
+enum Loaded {
+    Yes,
+    No,
+    /// There is no place for it: nobody is logged in at the screen.
+    NoLogin,
+    /// It did not say. That is not a no.
+    Unknown(String),
+}
+
+/// The daemon that runs over the home.
+struct Daemon {
+    process: u32,
+    /// Whether it was started as the job starts it. Nothing else does.
+    as_service: bool,
 }
 
 /// What lies where the definition belongs.
@@ -125,12 +197,19 @@ impl Service {
             home,
             user: user.to_owned(),
             manager: LAUNCHCTL.into(),
+            patience: PATIENCE,
         }
     }
 
     /// Asks this program and not the one of launchd.
     pub fn with_manager(mut self, program: &Path) -> Self {
         self.manager = program.to_owned();
+        self
+    }
+
+    /// Waits so long for a daemon, and no longer for an answer.
+    pub fn with_patience(mut self, patience: Duration) -> Self {
+        self.patience = patience;
         self
     }
 
@@ -221,6 +300,141 @@ impl Service {
         )
     }
 
+    /// Runs a program to its end. An exit code that says no is an answer.
+    fn ask(&self, program: &Path, args: &[&str]) -> Result<Ran, String> {
+        let limit = Limit::Own(self.patience.min(ANSWER));
+        let mut command = Command::new(program);
+        maykr_bounded::run(command.args(args), None, limit).map_err(|failure| match failure {
+            Failure::NotRun(error) => format!("{} cannot be run: {error}", program.display()),
+            Failure::GaveUp(_) => format!("{} did not answer", program.display()),
+            Failure::Lost(error) => format!("{} was lost: {error}", program.display()),
+        })
+    }
+
+    /// Where launchd has the jobs of this user.
+    fn domain(&self) -> Result<String, String> {
+        let user = fs::metadata(&self.user);
+        let user = user.map_err(|error| format!("{}: {error}", self.user.display()))?;
+        Ok(format!("gui/{}", user.uid()))
+    }
+
+    fn loaded(&self) -> Loaded {
+        let asked = self.domain().and_then(|domain| {
+            let job = format!("{domain}/{LABEL}");
+            self.ask(&self.manager, &["print", &job])
+        });
+        match asked {
+            Ok(ran) if ran.code == Some(0) => Loaded::Yes,
+            Ok(ran) if ran.code == Some(NO_JOB) => Loaded::No,
+            Ok(ran) if ran.code == Some(NO_LOGIN) => Loaded::NoLogin,
+            Ok(ran) => Loaded::Unknown(words(&ran)),
+            Err(why) => Loaded::Unknown(why),
+        }
+    }
+
+    fn daemon(&self) -> Result<Option<Daemon>, String> {
+        let Some(process) = holder(&self.home)? else {
+            return Ok(None);
+        };
+        let asked = process.to_string();
+        let shown = self.ask(Path::new("/bin/ps"), &["-ww", "-o", "args=", "-p", &asked]);
+        let as_service = shown.is_ok_and(|ran| ran.stdout.trim_end().ends_with(" --service"));
+        Ok(Some(Daemon {
+            process,
+            as_service,
+        }))
+    }
+
+    /// The last line of the log, when it has one.
+    fn last_line(&self) -> Option<String> {
+        let mut log = fs::File::open(log_file(&self.home)).ok()?;
+        let size = log.metadata().ok()?.len();
+        // No line is longer than this.
+        log.seek(SeekFrom::Start(size.saturating_sub(16 * 1024)))
+            .ok()?;
+        let mut end = Vec::new();
+        log.read_to_end(&mut end).ok()?;
+        let end = String::from_utf8_lossy(&end);
+        end.lines().last().map(str::to_owned)
+    }
+
+    /// How the service stands, and what to do next. It changes nothing.
+    pub fn status(&self) -> Result<String, String> {
+        let (definition, loaded, daemon) = (self.definition()?, self.loaded(), self.daemon()?);
+        let last = self.last_line();
+        let is_loaded = matches!(loaded, Loaded::Yes);
+        let served = is_loaded && daemon.as_ref().is_some_and(|daemon| daemon.as_service);
+        // The one end after which launchd leaves it at that.
+        let ended = (last.as_ref()).is_some_and(|line| line.ends_with(" maykrd stops"));
+        let tries = is_loaded && !served && !ended;
+
+        let file = self.file();
+        let file = file.display();
+        let defined = match &definition {
+            Definition::None => format!("none at {file}"),
+            Definition::Other => {
+                format!("{file} is not what `maykrd service install` writes for this home")
+            }
+            Definition::Ours(program) => {
+                let gone = is_program(program).err();
+                let gone = gone.map_or(String::new(), |why| format!(", which {why}"));
+                format!("{file} starts {}{gone}", program.display())
+            }
+        };
+        let held = match &loaded {
+            Loaded::Yes => "yes".to_owned(),
+            Loaded::No => "no".to_owned(),
+            Loaded::NoLogin => "no, nobody is logged in at the screen of this host".to_owned(),
+            Loaded::Unknown(why) => format!("unknown: {why}"),
+        };
+        let runs = match &daemon {
+            None => "none".to_owned(),
+            Some(Daemon {
+                process,
+                as_service,
+            }) => {
+                let how = if *as_service {
+                    "as the service"
+                } else {
+                    "by hand"
+                };
+                format!("process {process}, started {how}")
+            }
+        };
+        let tried = if tries {
+            "; launchd tries to start one about every ten seconds"
+        } else {
+            ""
+        };
+        let next = match (&definition, &loaded) {
+            (Definition::None, _) => "maykrd service install: until then a reboot ends the daemon",
+            (Definition::Other, _) => "look at the definition, and take it away by hand",
+            (Definition::Ours(program), _) if is_program(program).is_err() => {
+                "put the program there, or maykrd service remove and then install"
+            }
+            (_, Loaded::Unknown(_)) => "maykrd service status, until launchd answers",
+            (_, Loaded::NoLogin) => "log in at the screen: launchd starts the daemon then",
+            _ if served => "",
+            _ if daemon.is_some() => "maykrd service stop, then maykrd service start",
+            _ if tries => {
+                "do what the last line says, and the next try succeeds; maykrd service stop ends \
+                 the tries"
+            }
+            _ => "maykrd service start",
+        };
+        let mut lines = vec![
+            format!("definition: {defined}"),
+            format!("loaded: {held}"),
+            format!("daemon: {runs}{tried}"),
+            format!("log: {}", log_file(&self.home).display()),
+        ];
+        lines.extend(last.map(|line| format!("last line: {line}")));
+        if !next.is_empty() {
+            lines.push(format!("next: {next}"));
+        }
+        Ok(lines.join("\n"))
+    }
+
     /// Writes the definition of a job that runs `program`, where none is.
     /// It starts nothing.
     pub fn install(&self, program: &Path) -> Result<String, String> {
@@ -257,6 +471,172 @@ impl Service {
              launchd starts {named} --service at every login, and again after a failure; nothing \
              was started now\n\
              next: maykrd check, then maykrd service start"
+        ))
+    }
+
+    /// Waits until something is so, and says whether it came to that.
+    fn wait(&self, mut so: impl FnMut() -> bool) -> bool {
+        let begun = Instant::now();
+        while !so() {
+            if begun.elapsed() >= self.patience {
+                return false;
+            }
+            thread::sleep(Duration::from_millis(100));
+        }
+        true
+    }
+
+    /// Takes the job out of launchd. The definition stays, and with it the
+    /// start at the next login.
+    fn unload(&self) -> Result<(), String> {
+        let job = format!("{}/{LABEL}", self.domain()?);
+        let asked = self.ask(&self.manager, &["bootout", &job]);
+        if self.wait(|| matches!(self.loaded(), Loaded::No | Loaded::NoLogin)) {
+            return Ok(());
+        }
+        let said = asked.map_or_else(|why| why, |ran| words(&ran));
+        Err(format!("launchd still holds the job: {said}"))
+    }
+
+    /// Why a start failed that was no earlier than `since`, from the log.
+    fn failed(&self, since: u64) -> Option<String> {
+        let line = self.last_line()?;
+        let (at, said) = line.split_once(' ')?;
+        let why = said.strip_prefix("maykrd: ")?;
+        (at.parse::<u64>().ok()? >= since).then(|| why.to_owned())
+    }
+
+    /// Has launchd start the daemon, by the definition that lies there.
+    pub fn start(&self) -> Result<String, String> {
+        let file = self.file();
+        let at = file.display();
+        let program = match self.definition()? {
+            Definition::Ours(program) => program,
+            Definition::Other => return Err(self.not_ours()),
+            Definition::None => {
+                return Err(format!(
+                    "no definition is at {at}: run maykrd service install first"
+                ));
+            }
+        };
+        is_program(&program)
+            .map_err(|why| format!("{at} starts {}, which {why}", program.display()))?;
+        let is_loaded = match self.loaded() {
+            Loaded::Yes => true,
+            Loaded::No => false,
+            Loaded::NoLogin => {
+                return Err(
+                    "nobody is logged in at the screen of this host, and only there launchd starts \
+                     the jobs of a user: log in at the screen. Until then run maykrd in a terminal \
+                     that stays open"
+                        .to_owned(),
+                );
+            }
+            Loaded::Unknown(why) => {
+                return Err(format!(
+                    "launchd does not say whether it holds the job: {why}"
+                ));
+            }
+        };
+        if let Some(daemon) = self.daemon()? {
+            let process = daemon.process;
+            if is_loaded && daemon.as_service {
+                return Ok(format!("the daemon runs already (process {process})"));
+            }
+            return Err(format!(
+                "a daemon that launchd did not start runs over this home (process {process}), and \
+                 there can be only one: maykrd service stop ends it, then start again"
+            ));
+        }
+        // launchd goes by the definition it was given when it took the job,
+        // whatever the file says by now.
+        if is_loaded {
+            self.unload()?;
+        }
+        let since = stamp();
+        let given = ["bootstrap", &self.domain()?, &at.to_string()];
+        let taken = self.ask(&self.manager, &given)?;
+        if taken.code != Some(0) {
+            return Err(format!("launchd does not take the job: {}", words(&taken)));
+        }
+        // Not by a look at the lock: that is in the way of a daemon that
+        // takes it.
+        let listens = || UnixStream::connect(self.home.socket()).is_ok();
+        let mut failed = None;
+        let known = self.wait(|| {
+            failed = self.failed(since);
+            failed.is_some() || listens()
+        });
+        if let Some(why) = failed {
+            return Err(format!(
+                "the daemon did not start: {why}. launchd tries again about every ten seconds, \
+                 and maykrd service stop ends that"
+            ));
+        }
+        if !known {
+            return Err(
+                "launchd took the job, and the daemon does not listen yet: maykrd service status"
+                    .to_owned(),
+            );
+        }
+        let process =
+            holder(&self.home)?.map_or(String::new(), |process| format!(" (process {process})"));
+        Ok(format!(
+            "the daemon runs{process}; launchd starts it again after a failure and at every login\n\
+             log: {}",
+            log_file(&self.home).display()
+        ))
+    }
+
+    /// Ends the daemon that runs over this home, whoever started it, and
+    /// comes back when it is gone. It first finishes the job it has in hand.
+    pub fn stop(&self) -> Result<String, String> {
+        let gone = || matches!(holder(&self.home), Ok(None));
+        let ended = match holder(&self.home)? {
+            None => "no daemon runs over this home".to_owned(),
+            Some(process) => {
+                let told = self.ask(Path::new("/bin/kill"), &["-TERM", &process.to_string()])?;
+                if told.code != Some(0) && !gone() {
+                    return Err(format!(
+                        "process {process} holds the lock of this home and cannot be told to \
+                         stop: {}",
+                        words(&told)
+                    ));
+                }
+                if !self.wait(gone) {
+                    return Err(format!(
+                        "the daemon (process {process}) was told to stop and still has a job in \
+                         hand. It ends after that: maykrd service status"
+                    ));
+                }
+                format!("the daemon (process {process}) has ended")
+            }
+        };
+        // After an end like this one launchd starts none. After a failure it
+        // does, so a job whose starts fail goes too, if it is known to be
+        // the one of this home.
+        let ours = matches!(self.definition()?, Definition::Ours(_));
+        match self.loaded() {
+            Loaded::Yes if ours => self.unload().map_err(|why| format!("{ended}, but {why}"))?,
+            Loaded::Yes => {
+                return Ok(format!(
+                    "{ended}\nlaunchd holds a job {LABEL} that no definition names for this home: \
+                     it is left alone, and lives until the next logout"
+                ));
+            }
+            Loaded::Unknown(why) if ours => {
+                return Err(format!(
+                    "{ended}, but launchd does not say whether it holds the job: {why}"
+                ));
+            }
+            _ => {}
+        }
+        if !ours {
+            return Ok(ended);
+        }
+        Ok(format!(
+            "{ended}; launchd starts one at the next login\nnext: maykrd service start, if it is to \
+             run before"
         ))
     }
 

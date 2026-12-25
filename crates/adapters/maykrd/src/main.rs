@@ -23,6 +23,11 @@ maykrd: the daemon of maykr
   maykrd service install [--program <path>]
                              write the definition by which launchd starts the daemon at every
                              login and again after a failure; starts nothing
+  maykrd service start        have launchd start the daemon, and wait until it listens; refused
+                             while one runs that launchd did not start
+  maykrd service stop         end the daemon over this home, whoever started it, after the job
+                             it has in hand; it stays down until the next login
+  maykrd service status       definition, job, daemon, log and what to do next
   maykrd service remove       take the definition away; ends nothing
   maykrd --version
   maykrd --help
@@ -101,8 +106,17 @@ fn main() -> ExitCode {
                 Ok(())
             })
         }
-        ["service", "remove"] => service().and_then(|service| {
-            println!("{}", service.remove()?);
+        [
+            "service",
+            command @ ("start" | "stop" | "status" | "remove"),
+        ] => service().and_then(|service| {
+            let said = match *command {
+                "start" => service.start(),
+                "stop" => service.stop(),
+                "status" => service.status(),
+                _ => service.remove(),
+            };
+            println!("{}", said?);
             Ok(())
         }),
         ["--version"] => {
