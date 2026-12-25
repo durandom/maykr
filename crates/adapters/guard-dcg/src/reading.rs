@@ -507,8 +507,11 @@ impl Reader<'_> {
             let run = texts().filter(|(end, _)| !end.quoted);
             last.texts = run.map(|(_, text)| read_text(text, inside)).collect();
         }
-        let mut readers = line.iter_mut().rev();
-        if let Some(reader) = readers.find(|command| shell(&command.words(whole)).is_some()) {
+        let shells = line
+            .iter_mut()
+            .filter(|command| shell(&command.words(whole)).is_some());
+        // Best the one that can take it for its script.
+        if let Some(reader) = shells.max_by_key(|command| reads_its_input(&command.words(whole))) {
             let scripts = texts().map(|(end, text)| match unescaped(text) {
                 got if !end.quoted && got != *text => Script {
                     unescaped: true,
@@ -1112,6 +1115,7 @@ mod tests {
             // What can be nothing but its script stands there in any case.
             ("sh <<'E'\na\nE", "a"),
             ("a <<E | sudo sh -s b\nc\nE", "c"),
+            ("sh a && sh <<'E' && sh b\nc\nE", "c"),
             ("echo 'a b' | sh", "a b"),
             ("echo 'gfind a' |\n  sudo sh -e", "find a\ngfind a"),
             // One with backslashes stands there as this shell gets it.
