@@ -160,6 +160,8 @@ fn some_state() -> LedgerState {
         state.worktrees.insert(seat, kept);
     }
     state.hops.insert(bead("maykr-12"), 3);
+    let cut_off = "triton".parse().expect("the name of an Arena");
+    state.unreachable.insert(cut_off);
     state
 }
 
@@ -223,6 +225,10 @@ fn an_intent_comes_back_with_everything_it_carried(ledger: &mut dyn Ledger) {
         ..Intent::new(bead("maykr-15"), "Coordinate it.", t(9))
     };
     // Every reason a summon can stand still for has its place.
+    let crowded = Intent {
+        at_cap: true,
+        ..Intent::new(bead("maykr-18"), "Claim it and do the work.", t(13))
+    };
     let spent = Intent {
         starts: 3,
         fired_at: Some(t(80)),
@@ -245,6 +251,9 @@ fn an_intent_comes_back_with_everything_it_carried(ledger: &mut dyn Ledger) {
     state
         .intents
         .insert(summon("7:r4-assign:ghost@maykr/maykr-17"), nobody);
+    state
+        .intents
+        .insert(summon("8:r4-assign:sentinel@maykr/maykr-18"), crowded);
     state.intents.insert(summon("5:r3:uac@maykr"), pointed);
     state.intents.insert(summon("1:r3:uac@maykr"), pending);
     state

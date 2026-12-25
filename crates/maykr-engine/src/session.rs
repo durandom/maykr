@@ -259,7 +259,8 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
     /// Whether a seat that waits for the Slayer waits unseen: nothing of it
     /// is in the Inbox. Under a hold the Slayer made it stop, and knows.
     fn nobody_knows(&self, seat: &SeatAddress, home: &BeadId) -> Result<bool, EngineError> {
-        Ok(!self.in_the_inbox(seat)? && hold(&self.store, home, seat)?.is_none())
+        let asked = self.inbox_slayer()?.iter().any(|item| item.is_of(seat));
+        Ok(!asked && hold(&self.store, home, seat)?.is_none())
     }
 
     /// Whether a session may go on working: the check a shim makes at the

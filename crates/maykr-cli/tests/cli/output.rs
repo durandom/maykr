@@ -663,6 +663,64 @@ fn the_changes_and_what_the_rules_make_of_one() {
 }
 
 #[test]
+fn every_wait_is_a_row_with_its_age_and_what_to_do() {
+    let m = mission();
+    let w = &m.w;
+    let (one, two) = (m.one.to_string(), m.two.to_string());
+    let session = w.sentinel_at_work(&m.one);
+    let ask = ["ask", &one, "Left or right?", "--option", "left"];
+    let decision = text(&w.ok(&session, &ask)["decision"]).to_owned();
+    w.ok(&session, &["report", "waiting", "--bead", &decision]);
+    w.exit(&sentinel(&m.one));
+    w.pass(7200);
+    let other = w.sentinel_at_work(&m.two);
+    w.ok(&other, &["report", "waiting", "--seat", "uac@maykr"]);
+    w.exit(&sentinel(&m.two));
+    w.beat();
+    w.pass(300);
+
+    let waits = w.toon(&w.slayer, &["waits"]);
+    let rows = format!(
+        "count: 2 of 2 total\n\
+         waits[2]{{bead,who,for,since,why,next}}:\n  \
+         {one},sentinel@maykr/{one},slayer,2h,Left or right?,maykr show {decision}\n  \
+         {two},sentinel@maykr/{two},uac@maykr,5m,until it posts,\
+         \"maykr post sentinel@maykr/{two} \\\"<answer>\\\" --about {two}\"\n"
+    );
+    assert_eq!(waits, rows);
+
+    // Cut, it names the way to all of them. The command of a row and the
+    // next step keep the name of the Project.
+    let waits = w.toon(&w.slayer, &["waits", "--limit", "1", "--project", "maykr"]);
+    assert!(waits.starts_with("count: 1 of 2 total\n"), "{waits}");
+    let show = format!("maykr show {decision} --project maykr\n");
+    assert!(waits.contains(&show), "{waits}");
+    let all = "Run `maykr waits --limit 2 --project maykr` for all 2";
+    assert!(waits.contains(all), "{waits}");
+}
+
+#[test]
+fn that_nothing_waits_is_said_and_an_arena_nobody_could_ask_is_named() {
+    let m = mission();
+    let w = &m.w;
+    w.beat();
+    assert_eq!(
+        w.toon(&w.slayer, &["waits"]),
+        "waits: 0 waits, nothing stands still\n"
+    );
+
+    // With an Arena out of reach that would say too much.
+    let arena = w.arena(&sentinel(&m.one));
+    w.projects.mux().make_unreachable(&arena);
+    w.beat();
+    let unknown = format!(
+        "waits: 0 waits known\nunknown[1]: {arena}\nhelp[1]: \
+         An Arena under `unknown` could not be asked: what its sessions do is not known\n"
+    );
+    assert_eq!(w.toon(&w.slayer, &["waits"]), unknown);
+}
+
+#[test]
 fn the_briefing_has_its_age() {
     let m = mission();
     let w = &m.w;

@@ -324,7 +324,7 @@ fn every_command_a_shipped_prompt_names_is_one_the_cli_has() {
     // nobody has sends its reader into a wall.
     let known = [
         "brief", "show", "report", "ask", "post", "notify", "briefing", "ready", "list", "create",
-        "assign", "land", "update", "comment", "inbox",
+        "assign", "land", "update", "comment", "inbox", "waits",
     ];
     let house = ("the house text", HOUSE);
     for (name, text) in DEFAULT_ROLES.iter().chain([&house]) {

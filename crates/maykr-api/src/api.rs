@@ -22,7 +22,7 @@ use crate::request::{Request, Verb, Who};
 use crate::response::{
     ApiError, BeadRow, BeadView, BriefView, BriefingView, ErrorCode, Home, InboxView, LoginView,
     LoneCommitView, MailView, PreviewView, Reply, Response, RulesView, StaysOpen, SteeringView,
-    WorktreeView,
+    WaitView, WorktreeView,
 };
 
 /// The metadata entry of the tracker bead that holds the Briefing.
@@ -1074,6 +1074,16 @@ fn in_project<P: Projects, T: Tokens>(
             Ok(Reply::Beads {
                 total,
                 beads: beads.iter().map(BeadRow::from).collect(),
+            })
+        }
+        Verb::Waits { limit } => {
+            let found = engine.waits()?;
+            let (total, waits) = cut(found.waits, *limit);
+            let view = |wait| WaitView::of(wait, now);
+            Ok(Reply::Waits {
+                total,
+                unknown: found.unknown,
+                waits: waits.into_iter().map(view).collect(),
             })
         }
         Verb::Changes { since, bead, limit } => {

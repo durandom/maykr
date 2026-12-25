@@ -13,7 +13,7 @@ use maykr_core::{
     Actor, Bead, BeadId, BeadKind, BeadState, Change, ChangeSeq, ClaimNumber, CommitId, InboxKind,
     ProjectKey, Reaction, Repository, RuleId, SeatAddress, SessionId, SummonId, Timestamp,
 };
-use maykr_engine::{Brief, InboxItem, Mail};
+use maykr_engine::{Brief, InboxItem, Mail, Wait};
 use serde::{Deserialize, Serialize};
 
 use crate::identity::Login;
@@ -248,6 +248,15 @@ pub enum Reply {
         /// How many beads there are, whatever the limit.
         total: u32,
         beads: Vec<BeadRow>,
+    },
+    /// Who waits for whom, the longest first.
+    Waits {
+        /// How many wait, whatever the limit.
+        total: u32,
+        /// The Arenas the daemon could not ask when it last looked: what is
+        /// said of the sessions there is what was known before.
+        unknown: Vec<ArenaName>,
+        waits: Vec<WaitView>,
     },
     Changes {
         /// How many changes there are after `since`, whatever the limit:
@@ -771,6 +780,41 @@ pub struct BriefingView {
     pub updated: Option<Timestamp>,
     /// How old the card is, in milliseconds.
     pub age_ms: Option<u64>,
+}
+
+/// One thing that stands still: who waits for whom, since when, why, and
+/// what to do about it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WaitView {
+    /// The bead it is about.
+    pub bead: BeadId,
+    /// The seat that waits, or that is to be woken. `None`: nobody owns the
+    /// bead.
+    pub who: Option<SeatAddress>,
+    /// `slayer`, a seat, a bead, an Arena, `a place`, `its Session`, `gate`
+    /// or `landing`.
+    #[serde(rename = "for")]
+    pub on: String,
+    pub since: Timestamp,
+    /// How long that is, in milliseconds.
+    pub age_ms: u64,
+    pub why: String,
+    /// The command that ends the wait, or that shows more of it.
+    pub next: String,
+}
+
+impl WaitView {
+    pub(crate) fn of(wait: Wait, now: Timestamp) -> Self {
+        Self {
+            bead: wait.bead,
+            who: wait.who,
+            on: wait.on,
+            since: wait.since,
+            age_ms: now.unix_millis().saturating_sub(wait.since.unix_millis()),
+            why: wait.why,
+            next: wait.next,
+        }
+    }
 }
 
 // The tools the adapters drive.

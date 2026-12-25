@@ -120,6 +120,16 @@ fn a_file_nobody_can_read_is_not_an_empty_ledger() {
 }
 
 #[test]
+fn a_ledger_that_does_not_say_which_arenas_were_out_of_reach_still_loads() {
+    let scratch = Scratch::new("ledger");
+    let path = scratch.path().join("ledger.json");
+    fs::write(&path, "{\"format\": 1, \"cursor\": 3}").unwrap();
+    let state = FileLedger::new(&path).load().unwrap();
+    assert_eq!(state.cursor, ChangeSeq(3));
+    assert!(state.unreachable.is_empty());
+}
+
+#[test]
 fn a_ledger_of_a_newer_daemon_is_not_read_by_an_older_one() {
     let scratch = Scratch::new("ledger");
     let path = scratch.path().join("ledger.json");

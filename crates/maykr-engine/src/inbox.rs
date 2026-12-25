@@ -53,6 +53,15 @@ impl InboxItem {
             Self::Decision { bead, .. } | Self::Note { bead, .. } => bead,
         }
     }
+
+    /// Whether it comes from this seat: a decision it asked for, or a reply
+    /// or note of it, which begins with its address.
+    pub(crate) fn is_of(&self, seat: &SeatAddress) -> bool {
+        match self {
+            Self::Decision { asked_by, .. } => asked_by.as_ref() == Some(seat),
+            Self::Note { text, .. } => text.starts_with(&format!("{seat}: ")),
+        }
+    }
 }
 
 /// The reply or notice a metadata entry holds, if it is one.
@@ -248,17 +257,6 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
             }
         }
         Ok(items)
-    }
-
-    /// Whether something of a seat waits in the Inbox: a decision it asked
-    /// for, or a reply or note of it, which begins with its address.
-    pub(crate) fn in_the_inbox(&self, seat: &SeatAddress) -> Result<bool, EngineError> {
-        let by = format!("{seat}: ");
-        let of_it = |item: &InboxItem| match item {
-            InboxItem::Decision { asked_by, .. } => asked_by.as_ref() == Some(seat),
-            InboxItem::Note { text, .. } => text.starts_with(&by),
-        };
-        Ok(self.inbox_slayer()?.iter().any(of_it))
     }
 
     /// Takes a bead out of the Inbox, with every reply and notice on it.

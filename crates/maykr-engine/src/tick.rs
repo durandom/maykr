@@ -70,6 +70,14 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
             unreachable: self.unreachable(),
             not_saved: None,
         };
+        let cut_off = BTreeSet::from_iter(ticked.unreachable.iter().cloned());
+        if state.unreachable != cut_off {
+            state.unreachable = cut_off;
+            if let Err(error) = self.ledger.save(&state) {
+                ticked.not_saved = Some(error);
+                return Ok(ticked);
+            }
+        }
         for stage in self.pace_tick() {
             if self.over(stage, String::new) {
                 break;

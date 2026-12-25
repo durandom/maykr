@@ -31,7 +31,7 @@ pub use request::{Request, Verb, Who};
 pub use response::{
     AffectedView, ApiError, BeadRow, BeadView, BriefView, BriefingView, CommentView, EffectiveView,
     ErrorCode, Home, InboxView, LoginView, LoneCommitView, MailView, OwnerView, PreviewView, Reply,
-    Response, RuleView, RulesView, StaysOpen, SteeringView, WorktreeView,
+    Response, RuleView, RulesView, StaysOpen, SteeringView, WaitView, WorktreeView,
 };
 pub use wire::{Envelope, InMemory, Transport, TransportError};
 

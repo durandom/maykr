@@ -609,6 +609,8 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
         let running = running.filter(|_| !ended);
 
         if let Some(session) = running {
+            // It needs no place any more: its seat has one.
+            self.mark(state, id, |intent| intent.at_cap = false)?;
             if session.id != *id {
                 // The session of the seat is pointed to it.
                 return self.point(state, id, &arena, &session.id, now);
@@ -633,6 +635,7 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
         let cap = self.config.cap;
         let running = self.running(state);
         if running >= cap {
+            self.mark(state, id, |intent| intent.at_cap = true)?;
             return Ok(Step::Pending(Pending::AtCap { running, cap }));
         }
         let spec = LaunchSpec::for_summon(id, &intent.bead);
@@ -647,6 +650,7 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
             intent.starts += 1;
             intent.fired_at = Some(now);
             intent.stalled = None;
+            intent.at_cap = false;
         })?;
         Ok(match self.mux.start(&arena, id, &spec) {
             Ok(Started::New) => Step::Started,

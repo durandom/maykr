@@ -362,6 +362,15 @@ pub static COMMANDS: &[Command] = &[
         },
     },
     Command {
+        path: &["waits"],
+        who: For::Both,
+        does: "Show who waits for whom, since when, why, and what to do about it",
+        args: &[],
+        flags: &[LIMIT],
+        examples: &["maykr waits"],
+        build: |p| Ok(Verb::Waits { limit: limit(p)? }),
+    },
+    Command {
         path: &["changes"],
         who: For::Both,
         does: "List what happened in the work store, oldest first",

@@ -20,8 +20,8 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use maykr_core::{
-    BeadId, ChangeKind, ChangeSeq, CommitId, Fact, FactIntent, Intent, KeptWorktree, Ledger,
-    LedgerError, LedgerState, Pointer, Reaction, ReactionIntent, Receipt, Refused, RuleId,
+    ArenaName, BeadId, ChangeKind, ChangeSeq, CommitId, Fact, FactIntent, Intent, KeptWorktree,
+    Ledger, LedgerError, LedgerState, Pointer, Reaction, ReactionIntent, Receipt, Refused, RuleId,
     SeatAddress, SessionId, Stall, Stalled, SummonId, Timestamp,
 };
 use serde::{Deserialize, Serialize};
@@ -127,6 +127,8 @@ struct File {
     ending: BTreeMap<SeatAddress, Timestamp>,
     #[serde(default)]
     worktrees: BTreeMap<SeatAddress, WorktreeForm>,
+    #[serde(default)]
+    unreachable: BTreeSet<ArenaName>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -154,6 +156,8 @@ struct IntentForm {
     stalled: Option<StalledForm>,
     #[serde(default)]
     held: bool,
+    #[serde(default)]
+    at_cap: bool,
     #[serde(default)]
     pointer: Option<PointerForm>,
 }
@@ -260,6 +264,7 @@ impl File {
             offered,
             ending,
             worktrees,
+            unreachable,
         } = state.clone();
         Self {
             format: FORMAT,
@@ -289,6 +294,7 @@ impl File {
             worktrees: (worktrees.into_iter())
                 .map(|(seat, KeptWorktree { until, told })| (seat, WorktreeForm { until, told }))
                 .collect(),
+            unreachable,
         }
     }
 
@@ -326,6 +332,7 @@ impl File {
             worktrees: (self.worktrees.into_iter())
                 .map(|(seat, WorktreeForm { until, told })| (seat, KeptWorktree { until, told }))
                 .collect(),
+            unreachable: self.unreachable,
         })
     }
 }
@@ -342,6 +349,7 @@ impl IntentForm {
             refused,
             stalled,
             held,
+            at_cap,
             pointer,
         } = intent;
         Self {
@@ -365,6 +373,7 @@ impl IntentForm {
                 since,
             }),
             held,
+            at_cap,
             pointer: pointer.map(|Pointer { since, typed, last }| PointerForm {
                 since,
                 typed,
@@ -398,6 +407,7 @@ impl IntentForm {
                 since: stalled.since,
             }),
             held: self.held,
+            at_cap: self.at_cap,
             pointer: self.pointer.map(|pointer| Pointer {
                 since: pointer.since,
                 typed: pointer.typed,

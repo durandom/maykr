@@ -451,6 +451,7 @@ impl Busy {
             vec!["show", &one],
             vec!["list"],
             vec!["ready"],
+            vec!["waits"],
             vec!["changes"],
             vec!["briefing"],
             vec!["create", "task", "One more", "--parent", &mission],

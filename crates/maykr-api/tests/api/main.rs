@@ -12,6 +12,7 @@ mod sessions;
 mod steering;
 mod tools;
 mod trust;
+mod waits;
 mod wire;
 
 use std::collections::BTreeMap;
@@ -358,6 +359,7 @@ fn every_verb(w: &World) -> Vec<Verb> {
             limit: None,
         },
         Verb::Ready { limit: None },
+        Verb::Waits { limit: None },
         Verb::Changes {
             since: ChangeSeq(0),
             bead: None,

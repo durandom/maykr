@@ -9,8 +9,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use thiserror::Error;
 
 use crate::{
-    BeadId, ChangeSeq, CommitId, Fact, Reaction, RuleId, SeatAddress, SessionId, SummonId,
-    Timestamp,
+    ArenaName, BeadId, ChangeSeq, CommitId, Fact, Reaction, RuleId, SeatAddress, SessionId,
+    SummonId, Timestamp,
 };
 
 /// Everything the ledger holds. It is read and saved as a whole.
@@ -61,6 +61,9 @@ pub struct LedgerState {
     /// put here in the same save as the start that makes one, and leaves
     /// when the worktree was removed.
     pub worktrees: BTreeMap<SeatAddress, KeptWorktree>,
+    /// The Arenas the last tick could not ask. A view that asks no Arena
+    /// itself says by this what it does not know.
+    pub unreachable: BTreeSet<ArenaName>,
 }
 
 /// What the daemon knows of a worktree it is to remove one day.
@@ -90,6 +93,7 @@ impl Default for LedgerState {
             offered: BTreeMap::new(),
             ending: BTreeMap::new(),
             worktrees: BTreeMap::new(),
+            unreachable: BTreeSet::new(),
         }
     }
 }
@@ -189,6 +193,9 @@ pub struct Intent {
     /// carried out. It is kept, not lost. Before it is carried out after
     /// the hold, the daemon asks whether it is still wanted.
     pub held: bool,
+    /// As many sessions ran as the cap allows when it was last to be
+    /// carried out: it waits for one of them to end.
+    pub at_cap: bool,
     /// The pointer to it, when its seat had a running session to type it
     /// into. `None`: there was no such session, or nothing was tried yet.
     pub pointer: Option<Pointer>,
@@ -207,6 +214,7 @@ impl Intent {
             refused: None,
             stalled: None,
             held: false,
+            at_cap: false,
             pointer: None,
         }
     }
