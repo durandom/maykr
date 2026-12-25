@@ -29,7 +29,7 @@
 //! - What rings does so on a thread of its own: a channel that hangs costs
 //!   nobody else a moment.
 //! - A ring that did not arrive is no ring. It is tried again with every
-//!   look, and the Slayer is told once.
+//!   look, and the Slayer is told once for as long as a ring is due.
 //! - An unknown state answers nothing: an Inbox that cannot be read is no
 //!   empty one, and while nobody says what time it is, it is quiet.
 //!
@@ -274,8 +274,8 @@ type Waiting = BTreeMap<BeadId, Seen>;
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct Record {
     projects: BTreeMap<ProjectKey, Waiting>,
-    /// Why nothing rings, from the first ring that did not arrive to the
-    /// next one that does.
+    /// Why nothing rings, from the first ring that did not arrive until one
+    /// does or none is due any more.
     trouble: Option<Trouble>,
 }
 
@@ -421,7 +421,7 @@ impl Ringing {
             self.looked = Some(now);
             return Rung::Nothing;
         };
-        let line = match read(&project) {
+        let mut line = match read(&project) {
             Ok(items) => {
                 self.unread.remove(&project);
                 self.take_in(&project, &items, now)
@@ -438,6 +438,7 @@ impl Ringing {
             self.missed.clear();
             if self.left.is_empty() {
                 self.looked = Some(now);
+                line = line.or(self.end_trouble(now));
             }
         }
         Rung::Did(line)
@@ -530,6 +531,20 @@ impl Ringing {
             }
         }
         self.saved(Some(line))
+    }
+
+    /// With no ring due any more, a trouble the Slayer was told of is over:
+    /// the next one is news again.
+    fn end_trouble(&mut self, now: Timestamp) -> Option<String> {
+        let trouble = self.record.trouble.as_ref();
+        let mut waiting = self.record.projects.values().flat_map(BTreeMap::values);
+        if !trouble.is_some_and(|trouble| trouble.told)
+            || waiting.any(|seen| self.plan.is_due(seen, now))
+        {
+            return None;
+        }
+        self.record.trouble = None;
+        self.saved(None)
     }
 
     /// What the Slayer has to hear and did not yet.

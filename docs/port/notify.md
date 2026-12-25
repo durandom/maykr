@@ -78,8 +78,8 @@ answered by mistake.
 
 ## What happens
 
-1. A minute after the last look was over the daemon reads the Inbox of every Project, one per turn.
-   Requests and beats go in between.
+1. A minute after its last look the daemon reads the Inbox of every Project, one per turn. Requests
+   and beats go in between.
 2. For a decision it has not seen before it writes down the time, in `<state>/bell.json`.
 3. After 15 minutes it rings. The Inbox is read again before every ring: a decision that was
    answered or dismissed meanwhile does not ring.
@@ -87,7 +87,8 @@ answered by mistake.
 5. Quiet hours hold a ring. At their end a decision rings once, however many of its two rings they
    held.
 6. A ring that did not arrive is tried again with every look. The Slayer finds one notice about it
-   in the Inbox. It names the program and why it failed.
+   in the Inbox, with the program and why it failed. There is no second one while any ring is due.
+   After that, the next decision whose ring fails brings a new one.
 7. A daemon that is killed anywhere on the way costs one more ring at most.
 
 The daemon's log has a line for every ring that arrived, and for one that did not when the reason
@@ -116,7 +117,7 @@ verbs and commands of `maykr` for the Bell.
 
 - The reading of a time of the day and the comparison for quiet hours over midnight.
 - The cleaning of what an agent wrote, with its test. It takes out more here: the characters that
-  turn the direction of a text. The command would be shown in another order than it is run.
+  turn the direction of a text. With them a command could look other than what it runs.
 - The rules: ring after a while, once more, then never; quiet hours hold; a failed send is no
   receipt; an unknown state answers nothing.
 - Not `local_minute`: it needs `unsafe`, which maykr has nowhere. `/bin/date` is asked, and only
@@ -159,8 +160,8 @@ verbs and commands of `maykr` for the Bell.
 
 ## Open
 
-- A bell that stays broken is told once, until a ring arrives again. Take the notice away, and
-  nothing says so any more but `maykrd ring`. `maykrd check` does not know it.
+- `maykrd check` does not know that rings fail. The notice in the Inbox, the daemon's log and
+  `maykrd ring` do. Who dismisses the notice while a decision still waits is not told of it again.
 - A ring that takes longer than its `patience` counts as not arrived, though it may have. Then the
   phone rings again.
 - A decision that was closed by hand, and not answered or dismissed, still lies in the Inbox. So it

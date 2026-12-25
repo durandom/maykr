@@ -492,6 +492,32 @@ fn a_ring_that_did_not_arrive_is_tried_again_and_told_once() {
 }
 
 #[test]
+fn a_bell_that_stays_broken_is_told_anew_with_the_next_decision() {
+    let mut b = Bench::new(&["widget"]);
+    b.bell.fail_with(Some(unreachable()));
+    let first = b.ask("widget", "Left or right?", &["left", "right"], None);
+    b.settle(0);
+    b.settle(AFTER);
+    assert_eq!(b.told().len(), 1);
+    // It waits over a night in which nothing rings, and is no news in the
+    // morning.
+    let morning = 20 * HOUR;
+    for time in [11 * HOUR, morning] {
+        b.settle(time);
+        assert_eq!(b.told(), [""; 0], "{time}");
+    }
+    assert_eq!(b.bell.tried(), 2);
+
+    b.call(Request::new(Verb::Dismiss { bead: first }));
+    b.ask("widget", "Red or green?", &["red", "green"], None);
+    let seen = morning + MINUTE;
+    b.settle(seen);
+    assert_eq!(b.told(), [""; 0]);
+    b.settle(seen + AFTER);
+    assert_eq!(b.told().len(), 1);
+}
+
+#[test]
 fn what_nobody_could_be_told_is_told_later() {
     let mut b = Bench::new(&["widget"]);
     b.ask("widget", "Keep the old API?", &["keep", "break"], None);
