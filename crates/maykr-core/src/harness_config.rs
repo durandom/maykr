@@ -187,6 +187,17 @@ pub enum ProfileError {
     Invalid { reason: String },
 }
 
+/// The text of the instruction file of a host. It is the person's: where a
+/// profile is printed for whoever looks for a fault, its length is enough.
+#[derive(Clone, PartialEq)]
+struct HostText(String);
+
+impl fmt::Debug for HostText {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "a text of {} lines", self.0.lines().count())
+    }
+}
+
 /// What one layer declares, or what all layers declare together.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Profile {
@@ -197,7 +208,7 @@ pub struct Profile {
     /// The standing instructions, one text per layer, widest first.
     instructions: Vec<String>,
     /// The text of the instruction file of a host.
-    host_text: Option<String>,
+    host_text: Option<HostText>,
     skills: Vec<String>,
     plugins: Vec<String>,
     /// The model of each tier this layer says something about.
@@ -409,13 +420,13 @@ impl Profile {
     /// of a profile file: whoever reads the configuration has it from a
     /// file of its own.
     pub fn set_host_text(&mut self, text: &str) {
-        self.host_text = Some(text.to_owned());
+        self.host_text = Some(HostText(text.to_owned()));
     }
 
     /// The text of the instruction file of a host, byte for byte. `None`:
     /// none is declared, and the file is the user's.
     pub fn host_text(&self) -> Option<&str> {
-        self.host_text.as_deref()
+        self.host_text.as_ref().map(|text| text.0.as_str())
     }
 
     pub fn get(&self, key: &Key) -> Option<&Setting> {
@@ -931,6 +942,19 @@ mod tests {
         layers.project = Profile::default();
         let all = layers.effective().unwrap();
         assert_eq!((all.held(), all.host_text()), (None, None));
+    }
+
+    /// A panic and a test that fails print what they hold. That text is the
+    /// person's.
+    #[test]
+    fn the_debug_form_of_a_profile_has_the_length_of_the_text_of_a_host_and_not_the_text() {
+        let mut layers = Layers::default();
+        layers.global.set_host_text("Theirs, one.\nTheirs, two.\n");
+
+        let shown = format!("{layers:?} {:#?}", layers.global);
+
+        assert!(!shown.contains("Theirs"), "{shown}");
+        assert_eq!(shown.matches("a text of 2 lines").count(), 2, "{shown}");
     }
 
     #[test]

@@ -175,6 +175,41 @@ fn half_a_text_never_takes_the_place_of_a_file() {
     assert_eq!(fs::read_dir(far.real(&dir)).unwrap().count(), 1);
 }
 
+/// What reading a file there came to, when it did not go well.
+struct Cut(Ran);
+
+impl ArenaExec for Cut {
+    fn run(&self, _: &ArenaName, _: &Call) -> Result<Ran, ExecError> {
+        Ok(self.0.clone())
+    }
+}
+
+/// What came of the file is on the standard output, and it is the person's.
+/// The first line of it is not why nobody could read on.
+#[test]
+fn a_file_that_was_read_in_part_is_not_repeated_in_the_error() {
+    let read = |code, stderr: &str| {
+        let ran = Ran {
+            code,
+            stdout: "{\"apiKeyHelper\": \"NOT-A-REAL-LOGIN\"\n".to_owned(),
+            stderr: stderr.to_owned(),
+        };
+        let files = ArenaFiles::new(Rc::new(Cut(ran)), triton());
+        files.read(Path::new("/home/agent/settings.json"))
+    };
+    for (code, stderr, says) in [
+        (Some(1), "", "exit code 1"),
+        (Some(255), " \n", "exit code 255"),
+        (None, "", "a signal"),
+        (Some(1), "cat: broken\n", "cat: broken"),
+    ] {
+        let refused = read(code, stderr).unwrap_err();
+        assert!(refused.contains(says), "{refused}");
+        assert!(!refused.contains("NOT-A-REAL-LOGIN"), "{refused}");
+    }
+    assert!(read(Some(0), "").unwrap().is_some());
+}
+
 #[test]
 fn a_program_is_looked_for_there_and_not_here() {
     let scratch = Scratch::new("far");

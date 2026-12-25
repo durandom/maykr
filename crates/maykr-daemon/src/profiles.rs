@@ -60,13 +60,19 @@ pub fn own_text(home: &Home, harness: &str) -> PathBuf {
 }
 
 /// What a file of the tree holds. `None`: it is not there. A link that
-/// leads nowhere is an error: something was declared, and is not found.
+/// leads nowhere is an error: something was declared, and is not found. So
+/// is a pipe, which would be waited for without an end.
 fn read(path: &Path) -> Result<Option<String>, FilesError> {
-    let reason = match fs::read_to_string(path) {
-        Ok(text) => return Ok(Some(text)),
-        Err(error) if error.kind() != ErrorKind::NotFound => error.to_string(),
-        Err(_) if path.is_symlink() => "it is a link that leads nowhere".to_owned(),
-        Err(_) => return Ok(None),
+    let is_other = fs::metadata(path).is_ok_and(|there| !there.is_file());
+    let reason = if is_other {
+        "it is no file".to_owned()
+    } else {
+        match fs::read_to_string(path) {
+            Ok(text) => return Ok(Some(text)),
+            Err(error) if error.kind() != ErrorKind::NotFound => error.to_string(),
+            Err(_) if path.is_symlink() => "it is a link that leads nowhere".to_owned(),
+            Err(_) => return Ok(None),
+        }
     };
     Err(FilesError::Unreadable {
         path: path.to_owned(),
@@ -103,18 +109,41 @@ fn narrower(path: &Path) -> Result<Profile, FilesError> {
 /// The names of our products, each with the one of its daemon.
 const OURS: [(&str, &str); 2] = [("vega", "vegad"), ("maykr", "maykrd")];
 
+/// Whether nobody sees a character in a line: it has no width, or turns the
+/// direction of what follows. It comes along when a text is copied from a
+/// page, and at the start of a file that some editors write.
+pub fn unseen(c: char) -> bool {
+    matches!(
+        c,
+        '\u{ad}'
+            | '\u{61c}'
+            | '\u{180e}'
+            | '\u{200b}'..='\u{200f}'
+            | '\u{202a}'..='\u{202e}'
+            | '\u{2060}'..='\u{206f}'
+            | '\u{feff}'
+    )
+}
+
 /// The lines of a text that name a product of ours, counted from 1, each
 /// with the product. A name is a whole word in any case, or the start of a
 /// variable's: letters, digits and `_` go on with a word, and nothing else.
+/// The `_` around a word are Markdown's.
+///
+/// It keeps a person from a mistake, and nobody from hiding a name: letters
+/// that only look like these are others.
 pub fn names_ours(text: &str) -> Vec<(usize, &'static str)> {
     let mut found = Vec::new();
     for (at, line) in text.lines().enumerate() {
-        let line = line.to_lowercase();
+        let line = line.to_lowercase().replace(unseen, "");
         let words = line.split(|c: char| !c.is_alphanumeric() && c != '_');
+        let words = words.map(|word| word.trim_matches('_'));
         for (product, daemon) in OURS {
             let names = |word: &str| {
-                let rest = word.strip_prefix(product);
-                word == daemon || rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('_'))
+                let mut rest = [product, daemon]
+                    .map(|name| word.strip_prefix(name))
+                    .into_iter();
+                rest.any(|rest| rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('_')))
             };
             if words.clone().any(names) {
                 found.push((at + 1, product));
@@ -132,7 +161,8 @@ fn host_text(path: &Path) -> Result<Option<String>, FilesError> {
     let Some(text) = read(path)? else {
         return Ok(None);
     };
-    if text.trim().is_empty() {
+    // A disk leaves zeros where a text was not written to its end.
+    if (text.chars()).all(|c| c.is_whitespace() || c.is_control() || unseen(c)) {
         let why = "it is empty, and so would be the file of every host. Without this file theirs \
                    are left alone";
         return Err(invalid(path, why));

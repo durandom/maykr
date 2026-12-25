@@ -5,6 +5,7 @@ mod scratch;
 
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 use maykr_core::ProjectKey;
 use maykr_core::harness_config::{Key, Kind, Profile, Setting, Value};
@@ -245,6 +246,18 @@ fn a_text_that_names_a_product_of_ours_is_refused_with_its_line() {
             ("`maykrd check`", "maykr"),
             ("$MAYKR_TOKEN_FILE", "maykr"),
             ("maykr_x", "maykr"),
+            // What is written around a word in Markdown is no part of it.
+            ("_vega_", "vega"),
+            ("**_Maykr_**", "maykr"),
+            ("__maykrd__", "maykr"),
+            // A variable of a daemon.
+            ("MAYKRD_LOG", "maykr"),
+            ("vegad_x", "vega"),
+            // Nobody sees these in a line: a text that was copied from a
+            // page has them.
+            ("ve\u{ad}ga", "vega"),
+            ("may\u{200b}kr", "maykr"),
+            ("\u{feff}vega", "vega"),
         ] {
             write(&path, &format!("Be brief.\n\nSECRET {word} SECRET\n"));
 
@@ -264,6 +277,11 @@ fn a_text_that_names_a_product_of_ours_is_refused_with_its_line() {
             "maykrs",
             "xmaykrd",
             "vega2",
+            "_my_vega_",
+            "vegadx",
+            "bodega",
+            // Two words, whatever they are once the line goes on.
+            "ve-\nga",
         ] {
             write(&path, &format!("{word}\n"));
             let taken = profiles::for_hosts(&home, "some-agent");
@@ -293,11 +311,21 @@ fn a_text_that_names_a_product_of_ours_is_refused_with_its_line() {
 #[test]
 fn a_text_nobody_can_read_or_that_says_nothing_is_refused_and_no_other_takes_its_place() {
     type Break = fn(&Path);
-    let cases: [(&str, Break); 5] = [
+    let cases: [(&str, Break); 9] = [
         ("empty", |path| write(path, "")),
         ("empty", |path| write(path, " \n\t\n")),
+        // What an editor leaves of an empty text, and a disk of one that was
+        // not written to its end.
+        ("empty", |path| write(path, "\u{feff}")),
+        ("empty", |path| write(path, &"\0".repeat(4096))),
+        ("empty", |path| write(path, "\u{feff}\r\n\u{200b}\r\n")),
         ("leads nowhere", |path| symlink("nowhere", path).unwrap()),
-        ("directory", |path| std::fs::create_dir(path).unwrap()),
+        ("it is no file", |path| std::fs::create_dir(path).unwrap()),
+        // Nobody writes into it, and nobody waits for that.
+        ("it is no file", |path| {
+            let made = Command::new("mkfifo").arg(path).status().unwrap();
+            assert!(made.success());
+        }),
         ("UTF-8", |path| std::fs::write(path, [0xff, 0xfe]).unwrap()),
     ];
     for (says, put) in cases {

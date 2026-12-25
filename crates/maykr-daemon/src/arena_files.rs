@@ -179,13 +179,16 @@ impl ArenaFiles {
     }
 
     /// What a file holds. `None`: it is not there. A link that leads nowhere
-    /// is an error.
+    /// is an error. No error repeats what came of the file: that is on the
+    /// standard output, and may be a login.
     pub fn read(&self, path: &Path) -> Result<Option<String>, String> {
         let ran = self.run(&Call::sh(READ, &[text(path)?]))?;
         match ran.code {
             Some(0) => Ok(Some(ran.stdout)),
             Some(3) => Ok(None),
-            _ => Err(ran.said()),
+            _ if !ran.stderr.trim().is_empty() => Err(ran.said()),
+            Some(code) => Err(format!("reading it ended with exit code {code}")),
+            None => Err("reading it was ended by a signal".to_owned()),
         }
     }
 
