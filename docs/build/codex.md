@@ -20,19 +20,25 @@ codex --no-daemon --model <model> \
   --disable image_generation --disable in_app_browser \
   -c allow_login_shell=false -c project_doc_max_bytes=0 -c skills.include_instructions=false \
   -c 'shell_environment_policy.inherit="all"' -c shell_environment_policy.ignore_default_excludes=true \
+  -c 'shell_environment_policy.exclude=[]' -c 'shell_environment_policy.include_only=[]' \
+  -c 'shell_environment_policy.set.PATH="<the PATH of the plan>"' \
   -c 'notify=[]' -c 'approvals_reviewer="user"' -c 'web_search="disabled"' \
   -c check_for_update_on_startup=false \
-  -c 'default_permissions="maykr"' -c 'permissions.maykr={extends=":read-only",network={enabled=true}}' \
+  -c 'default_permissions="maykr-<salt>"' \
+  -c 'permissions.maykr-<salt>={extends=":read-only",network={enabled=true}}' \
   -c 'approval_policy="on-request"' \
   -- "<first message>"
 ```
 
+`<salt>` is the number of the start (`Ask::salt`) in 32 hexadecimal digits: nobody can guess it, and that is what keeps
+a repository from adding to the sandbox (see "Mended in the review").
+
 | The role | What changes in the line |
 |---|---|
 | reads | nothing, it is the line above |
-| writes, but has no shell | `permissions.maykr={extends=":workspace",network={enabled=true}}` |
-| has a shell | `sandbox_mode="danger-full-access"` in place of `default_permissions` and `permissions.maykr` |
-| may nothing | `permissions.maykr={filesystem={"<session dir>"="read","<each directory of the PATH>"="read",":minimal"="read"},network={enabled=true}}` |
+| writes, but has no shell | `permissions.maykr-<salt>={extends=":workspace",network={enabled=true}}` |
+| has a shell | `sandbox_mode="danger-full-access"` in place of `default_permissions` and `permissions.maykr-<salt>` |
+| may nothing | `permissions.maykr-<salt>={filesystem={"<session dir>"="read","<each directory of the PATH>"="read",":minimal"="read"},network={enabled=true}}` |
 | has the web | `web_search="live"` |
 | does not ask | `approval_policy="never"` |
 | yolo | `--dangerously-bypass-approvals-and-sandbox` in place of sandbox and approval, and `web_search="live"` |
@@ -45,7 +51,7 @@ itself is left out then. The environment of a plan is `PATH` and `FORCE_COLOR=1`
 
 In `crates/adapters/harness-codex`:
 
-- **`config.rs`**: the options of a session, what a role may do, what reaches a session all the same (eight
+- **`config.rs`**: the options of a session, what a role may do, what reaches a session all the same (nine
   leaks), and `drift` and `apply` for the settings of a host.
   - **`hooks` is the one function that decides how hooks are passed** (F12). Today it answers `--disable hooks`
     and refuses a declared hook.
@@ -59,7 +65,7 @@ In `crates/adapters/harness-codex`:
 - **`profile.toml`**: the models of the three tiers, no look for updates, and `[held]`.
 - **`tests/real.rs`**: two sessions a person may start, switched off. See `real` below.
 
-In `mux-rex/src/bridge/dialog.rs`: one pattern, the screen on which codex offers a newer model.
+In `mux-rex/src/bridge/dialog.rs`: the screen on which codex offers a newer model.
 
 What of a user's `~/.codex` is touched:
 
@@ -75,12 +81,15 @@ What of a user's `~/.codex` is touched:
 ## Where the designs, the program and the landed code disagree
 
 - **No reasoning effort is passed** (F13). The line in `harness.md` 1.5 has one.
-- **A trusted repository can widen the sandbox.** `harness.md` R4 says that our options stand above the
-  repository's own `.codex/config.toml`. They do, but a table is laid over the other entry by entry: what the
-  repository adds to `permissions.maykr` stays. It may start MCP servers too, and those run outside the sandbox.
-  The program has a switch inside that leaves those settings out, and no option for it. It is named as a leak.
-- **`~/.codex/.env` is a leak no design has.** The program sets its variables over its own before anything else, a
-  `PATH` too. Only names that begin with `CODEX_` are left out.
+- **A trusted repository reaches past the sandbox.** `harness.md` R4 says that our options stand above the
+  repository's own `.codex/config.toml`. They do, but a table is laid over the other entry by entry: what a
+  repository added to `permissions.maykr` stayed. That is closed, by a name it cannot know. Open, and named as a leak: it
+  may start MCP servers, and those run outside the sandbox; a file in `.codex/rules` may let a command out of it without
+  a question; `shell_environment_policy.set` gives the commands any variable but `PATH`. The program has a switch inside
+  that leaves those settings out, and no option for it.
+- **`~/.codex/.env` is a leak no design has.** The program sets its variables over its own before anything else. Only
+  names that begin with `CODEX_` are left out. For the commands our `PATH` stands above it now. `MAYKR_TOKEN_FILE` and
+  the socket do not: the adapter does not know their values.
 - **Every call of the program writes into `CODEX_HOME`**, `--version` too: a directory with helpers. So the check
   gives it a home of its own each time, which goes afterwards.
 - **`-c` takes only the keys of a fixed list**, and its source says that no new setting goes into it. So a setting of
@@ -88,8 +97,6 @@ What of a user's `~/.codex` is touched:
   tells the second.
 - **Outside a repository the program asks nothing about trust.** The entry is written there all the same.
 - The contract of the configuration has 23 cases since `held`, not the 13 of `harness.md`. That of the plan has 10.
-- `Cargo.toml` of the crate still says "Not built yet" in its description, and names `maykr-api` and `maykr-cli`, which
-  no test needs. This package may not touch it.
 
 ## For the packages that come next
 
@@ -107,12 +114,24 @@ What of a user's `~/.codex` is touched:
 - The program is named in `tools.toml`. It is run with nothing but `HOME` and `PATH=/usr/bin:/bin`, so a script that
   needs a `node` from elsewhere, or a shim of a version manager, does not run there.
 - A check runs the program 17 times for the command lines, one after the other, and besides for its version and its
-  models. Each time it is in a new directory. How long one run takes was not measured. A job of the daemon has 55
-  seconds.
+  models. Each time it is in a new directory. All of it took 3.3 to 6.9 seconds in four runs with the real program on a
+  Mac under heavy load (load average 18 to 52). A job of the daemon has 55 seconds. A program that hangs is asked once,
+  for as long as the job has; outside a job, as in `maykrd check`, that is the 900 seconds of `LocalExec`. It is killed
+  then, and its temporary home stays (`$TMPDIR/tmp.*`, no login in it).
 - codex does not tell the mux about a question at its start, or in a record the mux does not read. So it is read off
   the screen. The mux knows four of them: trust, hooks, update and newer model. It does not know the one for a login.
 - codex refuses `rm -f` and `rm -rf` by itself whenever a role never asks, in yolo too (its source). A Sentinel on
   codex will meet that.
+- **The commands of a session have the `PATH` of the plan and nothing else.** codex puts two directories of its own before
+  any other, with its `rg` and `apply_patch`. They are not there now. Its tool for patches does not need them; for `rg`
+  name a directory in `path` of the programs of the Arena.
+- **A role without `web` still reaches the network**, and every socket of the user, with a command: the sandbox opens the
+  daemon's socket only with the whole network. So "no web" means no search tool, and no more. It is named as a leak.
+  Whoever offers codex to a role that reads should know it.
+- A role that writes without a shell may write in `/tmp` and `$TMPDIR` too. `.git` and `.codex` of its directory are
+  closed to it.
+- A user whose `config.toml` still has `profile = "<name>"` gets no session: 0.180.0 ends with an error. The check runs
+  in a home of its own and does not see that.
 - When maykr writes the settings of a host for the first time, `Applied::set` has one key,
   `check_for_update_on_startup`.
 
@@ -126,6 +145,9 @@ What of a user's `~/.codex` is touched:
 - `guard.md` 2.2 wants the hooks of the user switched off one by one, by name. The program lists them
   (`codex app-server`, `hooks/list`), so a plan then has to run the program, which it does not today: `plan` looks at
   no disk and starts nothing. For another Arena it has to run there.
+- **The hooks of a trusted repository come on together with ours**, and so does the question "Hooks need review" for
+  each one that nobody has reviewed (its source, `hooks/src/engine/discovery.rs`; not tried). `guard.md` speaks of the
+  hooks of the user alone.
 - Its words come first among the options, and a later `-c` wins over an earlier one of the same key. So keep refusing
   a declared `hooks` and `features.hooks`: else a layer could take the guard away.
 - Four tests in `tests/contract.rs` hold today's answer: the one with the whole line, the one without a profile, the
@@ -200,25 +222,65 @@ MAYKR_TEST_CODEX=1 cargo test -p maykr-harness-codex --test real -- --nocapture 
 
 ## Decided (please confirm)
 
-1. **A repository that is trusted may widen what a role without a shell can reach.** It is named as a leak, and
-   nothing stops it. The other way would be to refuse such a role in a checkout with a `.codex/config.toml`.
-   The daemon trusts only the repositories of its own Projects, so I left it.
+1. **A repository that is trusted may widen what a role without a shell can reach.** *Review: half of it is mended.* It
+   can add nothing to the sandbox any more. By MCP servers and rules it still can, and that is named. What would close
+   it: an option of the program that leaves the settings of a repository out, or a daemon that starts no role without a
+   shell in a checkout with a `.codex` directory. The second belongs to `room`, since a plan looks at no disk. Until
+   then it is sound as long as only repositories of the Slayer's own Projects are trusted.
 2. The entry for trust is written outside a repository too, as vega 1.0 does. 0.180.0 would not ask there. A later
-   version may.
+   version may. *Review: sound.*
 3. Nothing that holds the whole home is trusted: not the home itself, and no repository whose top is the home or lies
-   above it. A session does not start there. claude's adapter lets the last case through (`dir == home || top == home`
-   in its `trust.rs`; read, not tried): with a repository around the home, a session in a directory of it gets trust for
-   all of it. That is not this package's to change.
+   above it. A session does not start there. *Review: sound, and claude's
+   adapter did let the last case through. It has the same rule now.*
 4. The check tries 17 command lines, one for each that a role can give. One for each kind of role would be five.
-5. `dialog.rs` knows the offer of a newer model by its second choice, "Use existing model". There is a form of that
-   screen without a choice, and that one is not known.
+   *Review: sound.* It costs a few seconds.
+5. `dialog.rs` knew the offer of a newer model by its second choice, "Use existing model". *Review: mended.* The words
+   alone stood for a question in any conversation of any harness that says nothing of its status. Now the two choices
+   have to stand one below the other. The form without a choice is known too, by its last line (`enter/esc continue`): it
+   comes for a model the program no longer has. The check of a version does not name such a model, since a newer one
+   that this release does not know yet would look the same.
+
+## Mended in the review
+
+Each has a test that was red. What is said of the program was tried with 0.180.0 and a throwaway home, by
+`codex sandbox`, which runs one command in the sandbox without a session, a login or a network.
+
+- **A trusted repository could open any path to a reader.** Two lines in its `.codex/config.toml`,
+  `[permissions.maykr.filesystem]` and `"<path>" = "write"`, and a role that reads wrote there. Each start has a sandbox
+  with a name of its own now (`sandbox` in `src/config.rs`). A conversation that is continued takes the new one: the
+  program restores the saved name only when the command line names none (its source, `tui/src/resume_permissions.rs`). A
+  person who goes to such a conversation from inside another window, or by a plain `codex resume`, may be told that the
+  saved profile cannot be loaded. Then `/permissions` or an option has to name one.
+- **`~/.codex/.env`, the settings of the user and a trusted repository could each put directories before the shims.** The
+  `PATH` of the plan is an option too now, and that one the program lays over all others.
+- **A user or a repository could keep `MAYKR_TOKEN_FILE` from the commands**, by `exclude`, `include_only` or `filters`.
+  Two empty lists take their place. Where a layer declares `filters` itself, it has its way.
+- **Two ways out of the sandbox had no name** in the plan: the rules of a trusted repository, and the network with the
+  sockets of the user.
+- **claude's adapter trusted a repository around the home**, and the whole home with it
+  (`harness-claude/src/trust.rs`, `wanted`).
+- **A sentence about the newer model was taken for the question** (point 5 above), and nothing is typed into a session
+  that has a question on its screen.
+- **A program that hangs was asked again for every role**: up to six times 900 seconds outside a job.
+- `Cargo.toml` says what the crate is, and the two crates it did not use are gone.
+
+Attacked and sound: yolo comes from `Ask::yolo` alone. `sandbox_mode` in the settings of the user or a repository does
+not win over ours, and `sandbox_workspace_write.writable_roots` does not reach a named sandbox. Trust: `/`, `..`, a slash at the
+end, links, a file that is read-only or has 20,000 entries. The text of a TOML file: headers inside texts and
+comments, tables in braces over several lines, names with dots below and above a header, a mark before the text. No other
+function than `config::hooks` decides about hooks.
 
 ## Open
 
 - The program takes no lock on `config.toml`, and replaces the file whole when a person changes a setting in its window.
   An entry of ours that is lost that way right after our last look is asked for at the start. vega 1.0 has the same gap.
-- `shell_environment_policy` of the user can hold `exclude`, `include_only` or filters. Those still count, so a user
-  can keep `MAYKR_TOKEN_FILE` from the commands. Named as a leak.
+- `shell_environment_policy.set` and `~/.codex/.env` can give the commands another `MAYKR_TOKEN_FILE` (`LEAKS` in
+  `src/config.rs`). It would close when the launcher (`maykr-daemon/src/launch.rs`, where it adds its variables to
+  `plan.env`) told the harness its variables before the plan: each could be an option as `PATH` is. It is no secret, it
+  names a file.
+- What a session does that stops at a question nobody knows: by the rules of `maykr-engine/src/deliver.rs` no pointer is
+  typed into it, and after `max_starts` deadlines the Slayer is told. So it is noticed, late, and without the name of
+  the question. Read, not tried.
 - An `untrusted` entry for a directory between the top of a repository and the one a session starts in is not
   looked for. The program asks when that directory has a `.codex` of its own.
 - The options of `resume` cannot be tried offline. The help lists the same ones.
@@ -236,13 +298,16 @@ MAYKR_TEST_CODEX=1 cargo test -p maykr-harness-codex --test real -- --nocapture 
 6. That a conversation can be resumed with all these options.
 7. That yolo shows "YOLO mode" and no warning.
 8. That the check of a version runs on the real program. The design tried its lines there by hand (`harness.md` 1.5).
-   Mine ran only against a stand-in.
+   The review ran it on the real program: it passed.
 
-`tests/real.rs` shows 1 without trust, 2 and 3 for a role that reads, 4, 5 and 7. For 8, which needs no login and no
-network:
+9. That a session finds the shims first: `command -v git` in its shell. `codex sandbox` shows it for the option, and the
+   tool for commands of a session is other code.
+
+`tests/real.rs` shows 1 without trust, 2 and 3 for a role that reads, 4, 5 and 7. For 8, and for what a trusted
+repository cannot move, which need no login and no network:
 
 ```sh
-MAYKR_TEST_HARNESS_CODEX=<absolute path> cargo test -p maykr-harness-codex --test provision real -- --nocapture
+MAYKR_TEST_HARNESS_CODEX=<absolute path> cargo test -p maykr-harness-codex --test provision real_program -- --nocapture
 ```
 
 It ran when it writes how long the check took. Without the variable the test does nothing and says "ok".
@@ -273,7 +338,8 @@ It ran when it writes how long the check took. Without the variable the test doe
 - Each of the 8 test programs of the crate ran 25 times on a busy machine, and none was ever red.
 - The switch of the check against a real program was tried with a script in its place: it runs when a program is
   named, and it is red when that one refuses an option.
-- Of the real codex only `--version` and `--help` were run.
+- Of the real codex only `--version` and `--help` were run, and in the review the check of a version and
+  `codex sandbox`, each with a throwaway home.
 - The quick tier on the code of `05a58a3`, each judged by its exit code, and each is 0: `cargo fmt --all --check`;
   `cargo clippy --workspace --all-targets --locked -- -D warnings`; `sh scripts/check-backend-names.sh`;
   `cargo check --locked -p maykr-harness-codex`; the tests of the four crates (`maykr-harness-codex`,
@@ -299,12 +365,6 @@ names check knows `codex` and `pi`":
 > the daemon is closed without it. One with a shell has no sandbox. No hook runs until `guard3`.
 > Decided: what codex cannot be given for one session (a skill, a plugin, a hook, a trusted directory) is refused.
 > Open: no session of the real program was started. What it has to show is a list in `docs/build/codex.md`.
-
-`crates/adapters/harness-codex/Cargo.toml`, the description (and without the two lines for `maykr-api` and `maykr-cli`;
-`Cargo.lock` changes with them):
-
-> The Harness facade over codex: how a session is started as the normal terminal program, the settings it is given, the
-> trust for the directory it works in, and the check of a version.
 
 Three places in the notes of other packages describe the crate as it was: in `docs/build/held.md` the point about
 codex's shell under `rules`, and point 2 of what the review judged sound; in `docs/build/files.md` the point
