@@ -3,7 +3,7 @@
 //! The program that rings is a script of the test: nothing leaves the host.
 //!
 //! `MAYKR_TEST_BD` names the work store's tool by its absolute path;
-//! `MAYKR_TEST_BD=skip` leaves out the test that needs it.
+//! `MAYKR_TEST_BD=skip` leaves out the tests that need it.
 
 use std::fs;
 use std::io::Write;
@@ -13,12 +13,12 @@ use std::process::{Command, Output};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use maykr_api::{Credentials, Request, Response, Verb};
 use maykr_core::BeadKind;
 use maykr_daemon::Home;
-use maykr_daemon::bell::{BELL, Rung, local_minute};
+use maykr_daemon::bell::{BELL, RECORD, Rung, local_minute};
 use maykr_git_lab::{Lab, Scratch};
 use maykrd::check::{Finding, Status, check};
 use maykrd::compose::{Composed, compose};
@@ -273,14 +273,13 @@ fn log_until(home: &Home, last: &'static str) -> String {
     log.text
 }
 
-/// A decision in the real work store, the daemon as it runs, and the
-/// program of the file. The Slayer puts the question there: nobody else has
-/// a login here.
-#[test]
-fn a_decision_in_the_work_store_rings_with_the_program_of_the_file() {
-    let Some(tool) = store_tool() else {
-        return;
-    };
+/// A home whose daemon rings, with a decision that waits in the real work
+/// store of its one Project: the home, and the id of the decision. The
+/// Slayer puts the question there: nobody else has a login here. It is quiet
+/// for `long` minutes, which begin `ahead` minutes from now. `None`: the
+/// test is left out.
+fn a_decision_waits(ahead: u16, long: u16) -> Option<(Lab, Site, String)> {
+    let tool = store_tool()?;
     let lab = Lab::new("bell-remote");
     let site = Site::whole(&[("store", &tool), ("git", lab.program())]);
     let widget = "widget".parse().unwrap();
@@ -301,10 +300,10 @@ fn a_decision_in_the_work_store_rings_with_the_program_of_the_file() {
         &format!("#!/bin/sh\ncat > {}\n", site.path("rung").display()),
         0o755,
     );
-    // Quiet for one minute, half a day from now.
-    let far = (local_minute().expect("the time") + 12 * 60) % (24 * 60);
+    let day = 24 * 60;
+    let from = (local_minute().expect("the time") + ahead) % day;
     let time = |minute: u16| format!("{:02}:{:02}", minute / 60, minute % 60);
-    let quiet = format!("{}-{}", time(far), time((far + 1) % (24 * 60)));
+    let quiet = format!("{}-{}", time(from), time((from + long) % day));
     site.rings(&format!("after = 0\nquiet = \"{quiet}\""));
 
     let mut composed = compose(&site.home()).expect("a daemon");
@@ -332,6 +331,17 @@ fn a_decision_in_the_work_store_rings_with_the_program_of_the_file() {
         label: "inbox".to_owned(),
     });
     drop(composed);
+    Some((lab, site, decision))
+}
+
+/// A decision in the real work store, the daemon as it runs, and the
+/// program of the file.
+#[test]
+fn a_decision_in_the_work_store_rings_with_the_program_of_the_file() {
+    // Quiet for one minute, half a day from now.
+    let Some((_lab, site, decision)) = a_decision_waits(12 * 60, 1) else {
+        return;
+    };
 
     let log = log_until(&site.home(), "bell: rang for ");
 
@@ -353,4 +363,41 @@ fn a_decision_in_the_work_store_rings_with_the_program_of_the_file() {
         rung.contains(&format!("{decision}: Keep the old API?\n")),
         "{rung}"
     );
+}
+
+/// The daemon as it runs asks its host what time it is.
+#[test]
+fn in_the_quiet_hours_of_the_host_a_decision_is_seen_and_nothing_rings() {
+    // Quiet since an hour ago, for an hour to come.
+    let Some((_lab, site, decision)) = a_decision_waits(23 * 60, 2 * 60) else {
+        return;
+    };
+    let record = site.home().state().join(RECORD);
+    let seen = {
+        let (record, decision) = (record.clone(), decision.clone());
+        move || fs::read_to_string(&record).is_ok_and(|held| held.contains(&decision))
+    };
+    // The daemon is stopped a while after it has seen the decision: a ring
+    // for it would have arrived by then.
+    let stop = Arc::new(AtomicBool::new(false));
+    let late = Arc::clone(&stop);
+    thread::spawn(move || {
+        let begun = Instant::now();
+        while !seen() && begun.elapsed() < Duration::from_secs(180) {
+            thread::sleep(Duration::from_millis(50));
+        }
+        thread::sleep(Duration::from_secs(3));
+        late.store(true, Ordering::SeqCst);
+    });
+    let mut log = Log {
+        text: String::new(),
+        last: "bell: rang for ",
+        stop: Arc::clone(&stop),
+    };
+    run(&site.home(), &stop, &mut log).expect("a daemon that runs");
+
+    let held = fs::read_to_string(&record).expect("a record");
+    assert!(held.contains(&decision), "{held}");
+    assert!(!log.text.contains("bell: rang for "), "{}", log.text);
+    assert!(!site.path("rung").exists());
 }
