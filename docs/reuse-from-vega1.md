@@ -213,6 +213,10 @@ said otherwise. Where only a design doc or a module header was read, the section
 - `plugins/uac/src/land.rs` (965, 31 tests) and `docs/design/orchestration.md` "UAC landing
   contract": frozen head, receipts, resume without repeating a merge, three push attempts.
   **Design only** for the Forge's `land`; read in the help text, not in the code.
+- `plugins/notify` (2596 with its tests) and `docs/design/notify.md`: what tells the Slayer that
+  something waits. **Copied** for the Bell: `minutes` and the comparison of `is_quiet`
+  (`src/routing.rs`), `strip_controls` with its test (`src/main.rs`). **Design only**: the rules and
+  the times. **Leave** the rest. It never rang a phone, so the times were agreed and not tried.
 - `docs/design/triton-builder.md`, `docs/design/secrets.md` (grants for a key-poor Arena):
   **design only**; headings read.
 - **Leave**: `plugins/bd`, `crates/vega-bd-sync`, NATS post and registry, lanista, capacity,

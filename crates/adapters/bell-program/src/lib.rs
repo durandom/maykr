@@ -4,7 +4,8 @@
 //! the title, which is the first line, and then the text. When it ends with
 //! exit code 0 it has taken the ring; with any other code it has not. One
 //! that is not started, takes longer than its time or is killed gave no
-//! answer.
+//! answer. What it leaves behind counts as itself for as long as that holds
+//! its output open.
 //!
 //! Its environment is built from nothing: `HOME`, because a tool keeps
 //! below it what it was paired with, and the system's own directories as
