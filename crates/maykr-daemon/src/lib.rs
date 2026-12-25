@@ -93,3 +93,6 @@ pub use store_switch::StoreSwitch;
 mod secrets_file;
 
 pub use secrets_file::{FileSecrets, SECRETS};
+
+// What rings the Slayer for a decision nobody answers.
+pub mod bell;

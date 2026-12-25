@@ -16,17 +16,20 @@
 //! - [`drift`]: `maykrd drift`, which compares and writes nothing.
 //! - [`init`]: `maykrd init`, which puts the shipped defaults where the
 //!   Slayer's configuration has none.
+//! - [`ring`]: `maykrd ring`, which rings the Slayer once by hand.
 //! - [`run`]: the process.
 
 pub mod arena_tools;
 pub mod check;
 mod check_alarms;
+mod check_bell;
 mod check_there;
 pub mod compose;
 pub mod drift;
 pub mod dropped;
 pub mod init;
 pub mod rest;
+pub mod ring;
 pub mod run;
 pub mod seats;
 pub mod ways;

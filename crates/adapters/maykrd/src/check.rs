@@ -33,7 +33,7 @@ use crate::arena_tools::{RELEASED, programs_on};
 use crate::compose::{backups_dir, mint_file, server, tokens_file};
 use crate::run::clock;
 use crate::ways::is_here;
-use crate::{MINT, check_alarms, check_there};
+use crate::{MINT, check_alarms, check_bell, check_there};
 
 /// How one thing stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -153,7 +153,7 @@ pub(crate) fn daemon_runs(home: &Home) -> bool {
     UnixStream::connect(home.socket()).is_ok()
 }
 
-fn is_program(path: &Path) -> Result<(), &'static str> {
+pub(crate) fn is_program(path: &Path) -> Result<(), &'static str> {
     match fs::metadata(path) {
         Err(_) => Err("is not there"),
         Ok(meta) if !meta.is_file() => Err("is no file"),
@@ -780,6 +780,8 @@ pub fn check_at(home: &Home, now: Timestamp) -> Report {
     };
 
     check_secrets(home, arenas.as_ref(), &mut report);
+
+    check_bell::check(home, &mut report);
 
     // The Projects: those with a configuration, and those with a store.
     let configured = match files::projects(home) {

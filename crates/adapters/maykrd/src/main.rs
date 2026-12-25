@@ -16,6 +16,8 @@ maykrd: the daemon of maykr
   maykrd drift [--arena <a>]  compare the harness files of every arena's user with what is
                              declared for every host; writes nothing; exit 1 if one could
                              not be looked at
+  maykrd ring                 ring the Slayer once with the program of bell.toml, whatever
+                             the time; exit 1 if it did not take the ring
   maykrd --version
   maykrd --help
 
@@ -71,6 +73,10 @@ fn main() -> ExitCode {
             if !drifts.whole() {
                 std::process::exit(1);
             }
+            Ok(())
+        }),
+        ["ring"] => home().and_then(|home| {
+            println!("{}", maykrd::ring::ring(&home)?);
             Ok(())
         }),
         ["--version"] => {

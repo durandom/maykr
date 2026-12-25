@@ -220,7 +220,7 @@ pub static COMMANDS: &[Command] = &[
     Command {
         path: &["ask"],
         who: For::Agent,
-        does: "Ask the Slayer for a decision about a bead",
+        does: "Ask the Slayer for a decision about a bead; question and options may go to their phone: no secret in them",
         args: &[("bead", true), ("question", true)],
         flags: &[
             Flag::many(

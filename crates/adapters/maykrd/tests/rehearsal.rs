@@ -199,6 +199,49 @@ fn scenario_1_from_an_idea_to_a_closed_mission_with_the_daemon_killed_on_the_way
     stage.no_secret_of_the_forge_is_anywhere();
 }
 
+/// Nobody looks into the Inbox: the planner's question rings the Slayer,
+/// who answers with the command the ring brings. A script stands for the
+/// program that rings.
+#[test]
+fn a_question_nobody_answers_rings_the_phone() {
+    if let Some(why) = skipped() {
+        println!("rehearsal skipped: {why}");
+        return;
+    }
+    let mut stage = Stage::new("phone", Play::One);
+    stage.gives_the_slayer_a_phone();
+    stage.start_daemon();
+    let slayer = stage.login();
+    slayer.ok(&["project", "add", "widget"]);
+    let idea = slayer.ok(&["create", "idea", "A widget for the briefing"]);
+    slayer.steer("go", &stage::text(&idea["bead"]));
+
+    let minutes = |n: u64| Duration::from_secs(n * 60);
+    let ring = stage.wait("the phone to ring", minutes(5), || stage.rung().pop());
+    let (title, text) = ring.split_once('\n').expect("a title and a text");
+    let decision = title.strip_prefix("A decision waits: ").expect(title);
+    let command = format!("maykr answer {decision} --project widget --option One");
+    assert_eq!(
+        text,
+        format!(
+            "{decision}: One Mission or two?\n1. One\n2. Two\nRecommended: One\n\
+             Asked by pm@widget.\n\n{command}\n"
+        )
+    );
+
+    stage.the_slayer_types(&command);
+    assert_eq!(slayer.ok(&["show", decision])["state"], "closed");
+    stage.wait("the planner to go on", minutes(2), || {
+        (stage.sessions_reported("pm@widget") >= 2).then_some(())
+    });
+    assert_eq!(stage.rung().len(), 1);
+    let rang = format!(" bell: rang for {decision} of project widget");
+    assert_eq!(stage.logged(&rang), 1);
+
+    stage.stop_daemon();
+    stage.close_the_forge();
+}
+
 /// The Slayer steers one Mission from the browser alone (`PLAN.md`, step
 /// 12): its state and data layer, over the socket of the real daemon and
 /// with the login of the device. Only the idea and the Project are made at

@@ -127,6 +127,11 @@ impl FakeProjects {
         self.with(project, |held| held.unavailable = true);
     }
 
+    /// From now on it can be opened again.
+    pub fn make_available(&self, project: &ProjectKey) {
+        self.with(project, |held| held.unavailable = false);
+    }
+
     /// From now on the coordinating role of the Project is configured so
     /// that a session of it the Slayer opens runs with the checks of its
     /// harness off, as a line in its role file would say.

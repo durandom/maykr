@@ -78,3 +78,9 @@ mod fake_pager;
 pub mod pager_contract;
 
 pub use fake_pager::{FakePager, FakePagerBench};
+
+// What rings the Slayer when something waits for them.
+pub mod bell_contract;
+mod fake_bell;
+
+pub use fake_bell::FakeBell;

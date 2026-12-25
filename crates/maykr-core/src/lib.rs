@@ -93,3 +93,8 @@ pub use secrets::{
 mod pager;
 
 pub use pager::{Incident, IncidentId, IncidentStatus, Pager, PagerError, ServiceId};
+
+// What rings the Slayer when something waits for them.
+mod bell;
+
+pub use bell::{Bell, BellError, Ring};
