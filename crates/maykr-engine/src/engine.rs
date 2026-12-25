@@ -873,7 +873,7 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
     /// says. The bead the seat is woken for does not count when it is
     /// another. `Ok(None)` leaves it to the harness. An error says why
     /// nobody can tell.
-    fn model(&self, seat: &SeatAddress) -> Result<Option<String>, String> {
+    pub(crate) fn model(&self, seat: &SeatAddress) -> Result<Option<String>, String> {
         let Some(role) = self.role(seat) else {
             return Err(format!("no role {} is configured", seat.role));
         };

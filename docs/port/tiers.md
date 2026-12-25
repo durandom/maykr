@@ -162,11 +162,11 @@ No secret is needed.
 
 ## For the ports that touch the same places
 
-- **`open`, on `main` since this branch began, needs a hand at the merge.** It starts a Session in a
-  second place: `Engine::open_seat` in `maykr-engine/src/seated.rs`. Git shows no conflict there and
-  the compiler no error, and still the UAC that the Slayer opens would run on the default of the
-  account. Before it writes the ledger it has to ask `self.model(seat)`, and to put the answer into
-  `spec.run.model`. A test should hold that.
+- **`open`, on `main` since this branch began, got a hand at the merge.** It starts a Session in a
+  second place: `Engine::open_seat` in `maykr-engine/src/seated.rs`. Git showed no conflict there
+  and the compiler no error, and still the UAC that the Slayer opens would have run on the default
+  of the account. Before it writes the ledger it asks `self.model(seat)` now, and puts the answer
+  into `spec.run.model`. Two tests of the engine hold that, and one that goes the whole way.
 - `adopt`, on `main` too: an adopted bead keeps the tier label it had in 1.0, and it counts here.
   With two of them, or with a tier nobody knows, nothing starts for the bead until one is taken
   off.
