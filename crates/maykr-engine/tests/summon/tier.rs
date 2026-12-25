@@ -312,6 +312,24 @@ fn a_work_store_that_cannot_be_asked_starts_no_session_on_a_guess() {
 }
 
 #[test]
+fn mail_reaches_a_session_that_runs_whatever_its_bead_says_by_then() {
+    let w = sentinels_run(ModelChoice::Tier(Tier::Balanced));
+    let at_work = w.at_work(&w.one, "s-1");
+    // It came past the API, as from an import: no session could start now.
+    w.label(&w.one, "tier:huge");
+    let seat = sentinel(&w.one);
+    let mail = (w.engine())
+        .post(&Actor::Slayer, &seat, Some(&w.one), "Mind this.", t(3))
+        .unwrap();
+
+    let pumped = w.engine().pump(t(4)).unwrap();
+
+    // None has to: the one that runs is pointed to it.
+    let about = summon(mail, "r4-comment", &seat);
+    assert_eq!(pumped.summons, [(about, Step::Delivered { to: at_work })]);
+}
+
+#[test]
 fn a_summon_that_waits_is_not_asked_what_it_would_run_on() {
     let mut w = sentinels_run(ModelChoice::Tier(Tier::Balanced));
     w.config.cap = 0;
