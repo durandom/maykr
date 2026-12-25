@@ -627,8 +627,16 @@ fn word(text: &str) -> String {
     format!("'{}'", text.replace('\'', r"'\''"))
 }
 
+/// Whether a character turns the direction of the text around it: a command
+/// with one in it is not shown as it is run.
+fn turns(c: char) -> bool {
+    let marks = ['\u{61c}', '\u{200e}', '\u{200f}'];
+    marks.contains(&c) || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+}
+
 /// Strips what a terminal would act on: escape sequences whole, and every
-/// other control character. A line break becomes a blank. From vega 1.0.
+/// other control character. A line break becomes a blank. From vega 1.0,
+/// which let through what turns the direction.
 fn strip_controls(text: &str) -> String {
     let mut out = String::new();
     let mut chars = text.chars().peekable();
@@ -656,7 +664,7 @@ fn strip_controls(text: &str) -> String {
             }
         } else if c.is_whitespace() {
             out.push(' ');
-        } else if !c.is_control() {
+        } else if !c.is_control() && !turns(c) {
             out.push(c);
         }
     }
@@ -721,6 +729,8 @@ mod tests {
                 "alinkb",
             ),
             ("a\u{7}\u{8}\u{9b}\tb\r\nc", "a b  c"),
+            // What turns the direction of a text around.
+            ("a\u{202e}cb\u{202c}\u{2067}d\u{2069}\u{200f}", "acbd"),
             // Cut off in the middle of a sequence.
             ("a\u{1b}[31", "a"),
             ("a\u{1b}", "a"),
