@@ -308,6 +308,7 @@ fn factory() -> Config {
         max_starts: 3,
         max_hops: DEFAULT_MAX_HOPS,
         hold_deadline: DEFAULT_HOLD_DEADLINE,
+        silent_after: Duration::ZERO,
     }
 }
 
