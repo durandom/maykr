@@ -19,7 +19,7 @@ use maykr_core::{Actor, Mux, ProjectKey, Report, SeatAddress, SessionState, Summ
 use maykr_engine::pointer;
 use maykr_testkit::FakeProjects;
 
-use super::{World, ganymede, opening, parsed, t, triton, uac, world};
+use super::{HIDDEN, World, ganymede, opening, parsed, t, triton, uac, world};
 
 fn answered(w: &World, verb: Verb, second: u64) -> Result<SeatOpenedView, ApiError> {
     match w.call_at(&w.slayer(), verb, t(second))? {
@@ -1033,15 +1033,19 @@ fn the_next_mail_goes_into_the_same_session_after_its_report() {
 #[test]
 fn the_token_of_an_opened_session_dies_with_its_terminal() {
     type Gone = fn(&World, &SummonId);
-    // The Slayer quits its program, or its terminal is closed.
+    // The Slayer quits its program, or its terminal was closed so long ago
+    // that nothing keeps it any more.
     let quit: Gone = |w, id| w.projects.mux().end(&ganymede(), id);
-    let closed: Gone = |w, id| w.projects.mux().vanish(&ganymede(), id);
+    let closed: Gone = |w, id| {
+        w.projects.mux().vanish(&ganymede(), id);
+        w.beat(t(2));
+    };
     for gone in [quit, closed] {
         let w = world();
         let (opened, session) = opened(&w);
         gone(&w, &opened.summon);
 
-        let beat = w.api().beat(t(2));
+        let beat = w.api().beat(t(2 + HIDDEN));
 
         assert_eq!(beat.tokens_killed, 1);
         assert!(is_dead(&w, &session));
@@ -1049,13 +1053,47 @@ fn the_token_of_an_opened_session_dies_with_its_terminal() {
         // The next mail starts a session of the daemon, which is not one
         // the Slayer opened.
         mail(&w, "A report is in.");
-        w.beat(t(3));
+        w.beat(t(3 + HIDDEN));
         let own = w.running(&uac()).expect("a session of the daemon");
         assert_ne!(own, opened.summon);
         let mux = w.projects.mux();
         let launched = mux.launched(&ganymede(), &own).expect("launched");
         assert_eq!(launched.run.opened, None);
     }
+}
+
+/// He closes the tab of the session in an app, which keeps it for a while,
+/// with its agent at work. As long as that may be, its token lives and its
+/// files stay: it may still report. Then the daemon forgets it.
+#[test]
+fn a_session_closed_in_the_app_takes_its_files_and_its_token_with_it() {
+    let closed = || {
+        let w = world();
+        let (opened, session) = opened(&w);
+        w.projects.mux().close_in_app(&ganymede(), &opened.summon);
+        for second in [2, 2 + HIDDEN - 1] {
+            assert_eq!(w.api().beat(t(second)).tokens_killed, 0, "at {second}");
+        }
+        assert!(w.call(&session, Verb::Home {}).is_ok());
+        assert_eq!(w.projects.mux().forgotten(), []);
+        assert_eq!(seated(&w, &w.project), [uac()]);
+        w.projects.mux().vanish(&ganymede(), &opened.summon);
+        (w, opened.summon, session)
+    };
+    let (w, summon, session) = closed();
+
+    let beat = w.api().beat(t(2 + HIDDEN));
+
+    assert_eq!(beat.tokens_killed, 1);
+    assert!(is_dead(&w, &session));
+    assert_eq!(w.projects.mux().forgotten(), [(ganymede(), summon)]);
+    assert_eq!(seated(&w, &w.project), []);
+
+    // What cannot be cleared away keeps no token alive.
+    let (w, _, session) = closed();
+    w.projects.mux().forgets_nothing(&ganymede(), true);
+    assert_eq!(w.api().beat(t(2 + HIDDEN)).tokens_killed, 1);
+    assert!(is_dead(&w, &session));
 }
 
 #[test]

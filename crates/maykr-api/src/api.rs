@@ -17,7 +17,7 @@ use maykr_core::{
 };
 use maykr_engine::{
     BriefError, Config, DiscardError, Engine, EngineError, NoWork, Opened, Pumped, SeatError,
-    Ticked,
+    Ticked, stop_session,
 };
 
 use crate::adopt;
@@ -1248,13 +1248,16 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
     }
 
     /// Ends what is over. The token of every session of the Project dies
-    /// that the mux says has ended or is absent. And a session that still
-    /// runs although the ledger no longer knows the summon it was started
-    /// under is stopped, and its token dies: its report was recorded, or
-    /// its bead was closed, and the daemon that did it died before it
-    /// could end the session, or could not reach the mux then. A session
-    /// nobody can ask about, and every session while the ledger cannot be
-    /// read, is left as it is: unknown stops.
+    /// that the mux says has ended or is absent. One that is absent is
+    /// forgotten before, and what it left in its Arena goes with it. And a
+    /// session that still runs although the ledger no longer knows the
+    /// summon it was started under is stopped, and its token dies: its
+    /// report was recorded, or its bead was closed, and the daemon that did
+    /// it died before it could end the session, or could not reach the mux
+    /// then. A session nobody can ask about is left as it is: unknown stops.
+    /// So is one that is gone and may run on (`LedgerState::ran`): the
+    /// engine stops it once more when its time is over. While the ledger
+    /// cannot be read, only a session that has ended is over.
     ///
     /// A session the Slayer opened by hand is no program of the daemon's,
     /// and no mux is asked about it: its token lives for as long as the
@@ -1275,12 +1278,13 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
         project: &ProjectKey,
         from: Option<&SessionId>,
     ) -> (u32, Option<SessionId>) {
-        let (Ok(parts), Ok(live)) = (self.projects.open(project), self.tokens.sessions()) else {
+        let (Ok(mut parts), Ok(live)) = (self.projects.open(project), self.tokens.sessions())
+        else {
             return (0, None);
         };
         let first = live.iter().position(|grant| Some(&grant.session) == from);
         let mut looked = false;
-        let ledger = parts.ledger.load().ok();
+        let mut ledger = parts.ledger.load().ok();
         let mut mux = seating(&self.projects, project, parts.mux, ledger.as_ref());
         let mut killed = 0;
         for grant in live.into_iter().skip(first.unwrap_or(0)) {
@@ -1302,24 +1306,30 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
             let Some(role) = parts.config.roles.get(&grant.seat.role) else {
                 continue;
             };
-            let gone = match mux.state(&role.arena, &grant.summon) {
-                SessionState::Ended(_) | SessionState::Absent => true,
-                SessionState::Running => {
-                    let ledger = ledger.as_ref();
-                    let filled = ledger.and_then(|ledger| ledger.seated.get(&grant.seat));
-                    match filled.filter(|filled| filled.id == grant.summon) {
+            let (arena, id) = (&role.arena, &grant.summon);
+            let gone = match (mux.state(arena, id), &mut ledger) {
+                (SessionState::Ended(_), _) => true,
+                (SessionState::Absent, Some(ledger)) if !ledger.ran.contains_key(id) => {
+                    // What cannot be cleared away there does no harm. A
+                    // token that lives on for nobody would.
+                    let _ = mux.forget(arena, id);
+                    true
+                }
+                (SessionState::Running, Some(ledger)) => {
+                    let filled = ledger.seated.get(&grant.seat);
+                    match filled.filter(|filled| filled.id == *id) {
                         // The Slayer sits at what runs under this id.
                         Some(filled) => filled.session != grant.session,
+                        None if ledger.intents.contains_key(id) => false,
+                        // A program that could not be stopped keeps its
+                        // token: the next beat tries again.
                         None => {
-                            let finished = ledger
-                                .is_some_and(|ledger| !ledger.intents.contains_key(&grant.summon));
-                            // A program that could not be stopped keeps its
-                            // token: the next beat tries again.
-                            finished && mux.stop(&role.arena, &grant.summon).is_ok()
+                            let at = (&mut mux, &mut parts.ledger);
+                            stop_session(at, ledger, arena, id) == Ok(true)
                         }
                     }
                 }
-                SessionState::Unknown { .. } => false,
+                _ => false,
             };
             if gone && self.tokens.end_session(&grant.session).is_ok() {
                 killed += 1;

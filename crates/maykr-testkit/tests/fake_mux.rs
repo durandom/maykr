@@ -359,6 +359,24 @@ fn a_test_sees_what_was_to_be_forgotten_whether_there_was_something_or_not() {
 }
 
 #[test]
+fn a_mux_that_forgets_nothing_keeps_the_session_and_says_why() {
+    let (mux, triton, id) = running();
+    mux.end(&triton, &id);
+    mux.forgets_nothing(&triton, true);
+
+    let refused = mux.clone().forget(&triton, &id);
+
+    assert!(
+        matches!(refused, Err(MuxError::Failed { .. })),
+        "{refused:?}"
+    );
+    assert_ne!(mux.state(&triton, &id), SessionState::Absent);
+    mux.forgets_nothing(&triton, false);
+    assert_eq!(mux.clone().forget(&triton, &id), Ok(()));
+    assert_eq!(mux.state(&triton, &id), SessionState::Absent);
+}
+
+#[test]
 fn the_fake_keeps_what_it_was_asked_to_show_and_from_where() {
     let (mut mux, triton, id) = running();
     assert_eq!(mux.switched(), []);

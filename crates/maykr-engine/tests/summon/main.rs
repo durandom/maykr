@@ -14,6 +14,7 @@ mod ending;
 mod flows;
 mod forget;
 mod gate;
+mod hidden;
 mod hold;
 mod hops;
 mod inbox;

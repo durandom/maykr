@@ -12,11 +12,14 @@ use maykr_core::{
     Report, SeatAddress, Seated, Secret, SessionEnd, SessionId, SessionState, SummonId, TerminalId,
     Tier,
 };
-use maykr_engine::{HeldBy, ModelChoice, NotTyped, Opened, SeatError, Step, pointer};
+use maykr_engine::{HIDDEN_FOR, HeldBy, ModelChoice, NotTyped, Opened, SeatError, Step, pointer};
 use maykr_testkit::Crash;
 use maykr_testkit::mux_contract::Shown;
 
 use super::{World, beat, ganymede, parsed, summon, t, tiers, triton, uac, world};
+
+/// `HIDDEN_FOR` in seconds.
+const HIDDEN: u64 = HIDDEN_FOR.as_secs();
 
 /// What the daemon calls the session it opened.
 fn session() -> SessionId {
@@ -522,8 +525,10 @@ fn opening_a_seat_again_forgets_the_one_that_was_quit_and_not_the_new_one_under_
     w.add(BeadKind::Idea, "A dark mode", None);
     let second = open("o-3", 2);
     assert_ne!(second, first);
-    assert_eq!(listed(), [(second, true)]);
+    assert_eq!(listed(), [(second.clone(), true)]);
     assert_eq!(w.mux.forgotten(), [(ganymede(), first)]);
+    // Nobody waits for the one that is gone now: it was seen ended.
+    assert!(w.ledger.state().ran.into_keys().eq([second]));
 }
 
 /// What ended for another seat is not looked at, and an opening that
@@ -849,6 +854,53 @@ fn an_opened_session_that_ended_frees_the_seat_and_what_it_held_is_a_crash() {
     assert_eq!(pumped.summons, [(again.clone(), Step::Started)]);
     let launched = w.mux.launched(&ganymede(), &again).expect("launched");
     assert_eq!(launched.run.opened, None);
+}
+
+/// The Slayer closes the tab of the session and does not quit its program: an
+/// app keeps it for a while, with its agent at work (`hidden`).
+#[test]
+fn an_opened_session_closed_in_an_app_holds_its_seat_until_it_can_run_no_longer() {
+    let w = world();
+    let (carrier, tracker) = opened(&w);
+    let again = |at: u64| {
+        let opening = opening(&w, &tracker, "o-2");
+        w.engine()
+            .open_seat(&uac(), opening, choice(), token(), t(at))
+    };
+    w.mux.close_in_app(&ganymede(), &carrier);
+
+    // No second one is opened beside it, before a tick has looked and
+    // after, and no terminal of his takes the seat. He is told why.
+    let refused = |done: Result<(), SeatError>| {
+        let Err(SeatError::Unknown { reason }) = done else {
+            panic!("nobody can tell whether the seat is free, got: {done:?}");
+        };
+        let says = reason.contains(&carrier.to_string()) && reason.contains("can be undone");
+        assert!(says, "{reason}");
+    };
+    refused(again(1).map(drop));
+    for second in [2, 2 + HIDDEN - 1] {
+        assert_eq!(w.engine().tick(t(second)).expect("tick").crashed, []);
+        refused(again(second).map(drop));
+        let taken = by_hand(&w, &tracker);
+        refused(w.engine().take_seat(&uac(), taken, t(second)).map(drop));
+    }
+    assert_eq!(w.ledger.state().seated[&uac()].id, carrier);
+    assert_eq!(w.mux.started().len(), 1);
+
+    // He undoes the close: it is the session of the seat, as it was.
+    w.mux.undo_close(&ganymede(), &carrier);
+    assert!(matches!(again(300), Ok(Opened::Already(open)) if open.id == carrier));
+
+    // Closed for good, it is stopped once more, and the seat is free.
+    w.mux.close_in_app(&ganymede(), &carrier);
+    w.engine().tick(t(301)).expect("tick");
+    w.mux.vanish(&ganymede(), &carrier);
+    w.engine().tick(t(301 + HIDDEN)).expect("tick");
+    assert_eq!(w.mux.told_to_stop(), [(ganymede(), carrier)]);
+    assert!(w.ledger.state().seated.is_empty());
+    assert_eq!(again(302 + HIDDEN), Ok(Opened::New));
+    assert_eq!(w.mux.running().len(), 1);
 }
 
 #[test]

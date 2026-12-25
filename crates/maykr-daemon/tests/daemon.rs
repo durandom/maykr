@@ -594,6 +594,7 @@ fn why_a_session_was_not_started_and_which_one_is_silent_is_in_the_log() {
         silent: vec![parsed("sentinel@maykr/maykr-12")],
         expired: Vec::new(),
         unreachable: Vec::new(),
+        refused: BTreeMap::new(),
         not_saved: None,
     };
     let turn = Turn {

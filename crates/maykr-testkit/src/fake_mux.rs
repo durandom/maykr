@@ -49,6 +49,8 @@ struct Inner {
     switches_nothing: BTreeSet<ArenaName>,
     /// The Arenas that answer and stop nothing.
     stops_nothing: BTreeSet<ArenaName>,
+    /// The Arenas that answer and forget nothing.
+    forgets_nothing: BTreeSet<ArenaName>,
     /// The Arenas whose sessions are listed and cannot be looked at.
     screens_hidden: BTreeSet<ArenaName>,
     /// The Arenas that are there and list no session, and what they say.
@@ -346,6 +348,17 @@ impl FakeMux {
             inner.stops_nothing.insert(arena.clone());
         } else {
             inner.stops_nothing.remove(arena);
+        }
+    }
+
+    /// From now on, or no longer, the Arena is reached and every session
+    /// there that is to be forgotten is kept, and the mux says why.
+    pub fn forgets_nothing(&self, arena: &ArenaName, broken: bool) {
+        let mut inner = self.inner.borrow_mut();
+        if broken {
+            inner.forgets_nothing.insert(arena.clone());
+        } else {
+            inner.forgets_nothing.remove(arena);
         }
     }
 
@@ -708,6 +721,12 @@ impl Mux for FakeMux {
             let mut inner = self.inner.borrow_mut();
             inner.forgotten.push(key(arena, id));
             inner.reach(arena)?;
+            if inner.forgets_nothing.contains(arena) {
+                return Err(MuxError::Failed {
+                    arena: arena.clone(),
+                    reason: "the test made it forget nothing".to_owned(),
+                });
+            }
             match inner.sessions.get(&key(arena, id)) {
                 Some(session) if !session.running() => {}
                 _ => return Ok(()),

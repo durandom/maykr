@@ -199,6 +199,13 @@ fn some_state() -> LedgerState {
     state.seated.insert(seat, opened);
     let cut_off = "second-arena".parse().expect("the name of an Arena");
     state.unreachable.insert(cut_off);
+    let refuses = "third-arena".parse().expect("the name of an Arena");
+    let why = "the terminal \"notes\" is none of this mux".to_owned();
+    state.refused.insert(refuses, why);
+    // One that runs, and one the mux has had nothing of for a while.
+    state.ran.insert(summon("41:r3:uac@maykr"), None);
+    let gone = summon("42:r4-assign:sentinel@maykr/maykr-12");
+    state.ran.insert(gone, Some(t(11)));
     state
 }
 

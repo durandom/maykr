@@ -45,6 +45,7 @@ use maykr_core::{
 use thiserror::Error;
 
 use crate::Engine;
+use crate::hidden::may_run_on;
 
 /// Why a seat was not filled, or not left. Nothing runs that did not run
 /// before.
@@ -201,6 +202,9 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
             };
             return Err(SeatError::InUse(held));
         }
+        if let Some(why) = may_run_on(&state, seat, &arena, &sessions) {
+            return Err(unknown(why));
+        }
         if Self::unfinished(&state, seat) {
             return Err(SeatError::InUse(HeldBy::Unfinished));
         }
@@ -270,6 +274,9 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
                 }),
             };
         }
+        if let Some(why) = may_run_on(&state, seat, &arena, &sessions) {
+            return Err(unknown(why));
+        }
         if Self::unfinished(&state, seat) {
             return Err(SeatError::InUse(HeldBy::Unfinished));
         }
@@ -290,6 +297,13 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
         spec.run.model = model;
         let why = match self.mux.start(&arena, &opened.id, &spec) {
             Ok(Started::New) => {
+                // It runs, and those before it have ended. What does not get
+                // into the ledger now, the next tick sees.
+                state
+                    .ran
+                    .retain(|id, _| !sessions.iter().any(|old| old.id == *id));
+                state.ran.insert(opened.id.clone(), None);
+                let _ = self.ledger.save(&state);
                 let _ = self.settle(&mut state);
                 // The new one may run under the id of the last: that one is
                 // gone then, and the id is not to be forgotten. What cannot

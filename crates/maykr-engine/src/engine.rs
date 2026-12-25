@@ -16,6 +16,7 @@ use thiserror::Error;
 
 use crate::brief::hold;
 use crate::deliver::{Due, How, NotTyped, decide, due, waited_out, works};
+use crate::hidden::may_run_on;
 use crate::hold::HOLD_REASON;
 use crate::pace::{Pacing, Stage};
 use crate::post::{WHAT_TO_DO, post_command};
@@ -592,7 +593,7 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
                 Err(error) => return Ok(unknown(error)),
             }
         }
-        let (arena, running) = match self.session_of(seat) {
+        let (arena, running) = match self.session_of(state, seat) {
             Ok(found) => found,
             Err(reason) => return Ok(Step::Unknown { reason }),
         };
@@ -666,7 +667,14 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
             intent.stalled = None;
             intent.at_cap = false;
         })?;
-        Ok(match self.mux.start(&arena, id, &spec) {
+        let started = self.mux.start(&arena, id, &spec);
+        if started.is_ok() {
+            // Should this not get into the ledger, the next tick sees the
+            // session running and writes it down.
+            state.ran.insert(id.clone(), None);
+            let _ = self.ledger.save(state);
+        }
+        Ok(match started {
             Ok(Started::New) => Step::Started,
             Ok(Started::AlreadyExists) => Step::Running,
             // Nothing was done there, for certain: that was no start. An
@@ -902,9 +910,11 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
     }
 
     /// The Arena of a seat and the session that runs for the seat there, if
-    /// one does. An error says why this cannot be known.
+    /// one does. An error says why this cannot be known: the Arena did not
+    /// say, or a session of the seat is gone that may run on (`hidden`).
     pub(crate) fn session_of(
         &self,
+        state: &LedgerState,
         seat: &SeatAddress,
     ) -> Result<(ArenaName, Option<Session>), String> {
         let Some(role) = self.role(seat) else {
@@ -912,14 +922,19 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
         };
         let arena = role.arena.clone();
         let sessions = self.mux.list(&arena).map_err(|error| error.to_string())?;
-        let mut running = sessions
-            .into_iter()
-            .filter(|session| session.running && session.spec.seat == *seat);
-        Ok((arena, running.next()))
+        let runs = |session: &&Session| session.running && session.spec.seat == *seat;
+        if let Some(session) = sessions.iter().find(runs) {
+            return Ok((arena, Some(session.clone())));
+        }
+        match may_run_on(state, seat, &arena, &sessions) {
+            Some(why) => Err(why),
+            None => Ok((arena, None)),
+        }
     }
 
     /// How many sessions of the Project the daemon has running, over all
     /// its Arenas. A session the Slayer opened by hand is not one of them.
+    /// One that is gone and may run on is.
     ///
     /// An Arena that can be asked is asked. One that cannot is counted from
     /// the ledger: every seat there that a summon was carried out for and
@@ -943,7 +958,7 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
                             && session.spec.seat.project == self.config.project
                             && !by_hand(session)
                     };
-                    sessions.iter().filter(ours).count()
+                    sessions.iter().filter(ours).count() + self.hidden(state, arena, &sessions)
                 }
                 Err(_) => {
                     let there = |seat: &SeatAddress| {

@@ -71,6 +71,19 @@ pub struct LedgerState {
     /// The Arenas the last tick could not ask. A view that asks no Arena
     /// itself says by this what it does not know.
     pub unreachable: BTreeSet<ArenaName>,
+    /// The Arenas that were asked at the last tick and would not say which
+    /// sessions they have, each with the reason it gave. Such an Arena is
+    /// not away: something there has to be put right.
+    pub refused: BTreeMap<ArenaName, String>,
+    /// The sessions the daemon started, or saw running, and has neither
+    /// stopped nor seen end. With each, since when its Arena has nothing
+    /// under its id; `None` as long as it is there.
+    ///
+    /// One that is gone so, without a stop of the daemon's, need not be
+    /// over: a mux may keep a terminal that a person closed, with its
+    /// program at work, and name it to nobody. So its seat gets no other
+    /// session until that time is over.
+    pub ran: BTreeMap<SummonId, Option<Timestamp>>,
     /// What the daemon saw of the running sessions that fetched a brief, by
     /// their seat. By it a session is found that stopped without a report.
     pub watched: BTreeMap<SeatAddress, Watched>,
@@ -176,6 +189,8 @@ impl Default for LedgerState {
             worktrees: BTreeMap::new(),
             seated: BTreeMap::new(),
             unreachable: BTreeSet::new(),
+            refused: BTreeMap::new(),
+            ran: BTreeMap::new(),
             watched: BTreeMap::new(),
         }
     }

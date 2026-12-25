@@ -134,6 +134,10 @@ struct File {
     #[serde(default)]
     unreachable: BTreeSet<ArenaName>,
     #[serde(default)]
+    refused: BTreeMap<ArenaName, String>,
+    #[serde(default)]
+    ran: BTreeMap<SummonId, Option<Timestamp>>,
+    #[serde(default)]
     watched: BTreeMap<SeatAddress, WatchedForm>,
 }
 
@@ -380,6 +384,8 @@ impl File {
             worktrees,
             seated,
             unreachable,
+            refused,
+            ran,
             watched,
         } = state.clone();
         Self {
@@ -414,6 +420,8 @@ impl File {
                 .map(|(seat, seated)| (seat, SeatedForm::of(seated)))
                 .collect(),
             unreachable,
+            refused,
+            ran,
             watched: (watched.into_iter())
                 .map(|(seat, watched)| (seat, WatchedForm::of(watched)))
                 .collect(),
@@ -460,6 +468,8 @@ impl File {
                 .collect(),
             seated,
             unreachable: self.unreachable,
+            refused: self.refused,
+            ran: self.ran,
             watched: (self.watched.into_iter())
                 .map(|(seat, form)| (seat, form.into_watched()))
                 .collect(),
