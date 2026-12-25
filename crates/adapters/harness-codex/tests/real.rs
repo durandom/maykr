@@ -10,9 +10,9 @@
 //!
 //! What they show that no fake can: that the installed program, started as
 //! the plan says in a terminal of the mux, stops at no question, acts on
-//! its first message, finds `maykr` on its path, lets it reach a socket out
-//! of the sandbox, keeps a role that only reads from writing, and tells the
-//! mux its status by itself.
+//! its first message, finds `maykr` on its path, hands it the variables of the
+//! session, lets it reach a socket out of the sandbox, keeps a role that only
+//! reads from writing, and tells the mux its status by itself.
 //!
 //! The mux is the real adapter on a server of each test alone: its own
 //! socket and state in a throwaway directory. The shared server of the
@@ -42,7 +42,7 @@ use maykr_core::harness::{Ask, Conversation, May};
 use maykr_core::harness_config::Profile;
 use maykr_core::{
     ArenaName, Harness, LaunchSpec, Mux, ProgramStatus, SessionState, SessionView, Source, Started,
-    SummonId,
+    SummonId, env,
 };
 use maykr_harness_codex::{CodexHarness, PROFILE};
 use maykr_mux_rex::{RexMux, Server};
@@ -88,6 +88,16 @@ struct Daemon {
     asked: Arc<Mutex<Vec<String>>>,
 }
 
+/// Where the token of the session would lie. The name of the variable has a
+/// word in it that a user may have told the program to keep back.
+const TOKEN: &str = "/no/such/token";
+
+/// These calls of the CLI, as the daemon hears them from a session that has
+/// its variables.
+fn said_by(calls: &[&str]) -> Vec<String> {
+    calls.iter().map(|call| format!("{call} {TOKEN}")).collect()
+}
+
 /// What the stand-in for the CLI talks with. Every Mac has it.
 const TALKS: &str = "/usr/bin/nc";
 
@@ -113,11 +123,14 @@ impl Daemon {
         self.asked.lock().unwrap().clone()
     }
 
-    /// Puts a `maykr` there that asks this daemon.
+    /// Puts a `maykr` there that asks this daemon. It says as well where the
+    /// token of its session lies: the real one has to know.
     fn cli(&self, bin: &Path) -> PathBuf {
         let maykr = bin.join("maykr");
         let socket = self.socket.display();
-        let script = format!("#!/bin/sh\nprintf '%s\\n' \"$*\" | {TALKS} -U '{socket}'\n");
+        let token = env::TOKEN_FILE;
+        let words = format!("printf '%s\\n' \"$* ${token}\"");
+        let script = format!("#!/bin/sh\n{words} | {TALKS} -U '{socket}'\n");
         std::fs::write(&maykr, script).expect("a script");
         std::fs::set_permissions(&maykr, PermissionsExt::from_mode(0o755)).expect("a mode");
         maykr
@@ -134,10 +147,12 @@ fn the_stand_in_for_the_cli_reaches_the_one_for_the_daemon() {
     let daemon = Daemon::listen(&scratch.0);
     let maykr = daemon.cli(&scratch.dir("bin"));
 
-    let said = Command::new(maykr).args(["wrote", "0"]).output().unwrap();
+    let mut maykr = Command::new(maykr);
+    let said = maykr.args(["wrote", "0"]).env(env::TOKEN_FILE, TOKEN);
+    let said = said.output().unwrap();
 
     assert_eq!(String::from_utf8_lossy(&said.stdout), "noted\n");
-    assert_eq!(daemon.asked(), ["wrote 0"]);
+    assert_eq!(daemon.asked(), said_by(&["wrote 0"]));
 }
 
 /// A mux server of one test alone, as the tests of the mux adapter start
@@ -306,7 +321,11 @@ fn session(may: &[May], yolo: bool) -> Option<Done> {
             spec.run.env.insert(name.to_owned(), value);
         }
     }
-    for (name, value) in [("LANG", "en_US.UTF-8"), ("TERM", "xterm-256color")] {
+    for (name, value) in [
+        ("LANG", "en_US.UTF-8"),
+        ("TERM", "xterm-256color"),
+        (env::TOKEN_FILE, TOKEN),
+    ] {
         spec.run.env.insert(name.to_owned(), value.to_owned());
     }
     assert_eq!(mux.start(&arena, &summon, &spec), Ok(Started::New));
@@ -367,7 +386,7 @@ fn a_real_reader_reaches_the_daemon_and_cannot_write() {
     started_by_itself(&done);
     // The first call came through the sandbox, and so did the one that says
     // that the write between them failed.
-    assert_eq!(done.asked, ["brief", "wrote 1"]);
+    assert_eq!(done.asked, said_by(&["brief", "wrote 1"]));
     assert!(!done.wrote, "it could write");
     assert!(!done.screens.contains(SIGN), "nothing checks it");
 }
@@ -378,7 +397,7 @@ fn a_real_yolo_session_shows_its_sign_and_no_warning() {
         return;
     };
     started_by_itself(&done);
-    assert_eq!(done.asked, ["brief", "wrote 0"]);
+    assert_eq!(done.asked, said_by(&["brief", "wrote 0"]));
     assert!(done.wrote, "it could not write");
     assert!(done.screens.contains(SIGN), "the sign is not shown");
     assert!(!done.screens.contains(WARNING), "it warns");
