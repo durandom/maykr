@@ -5,6 +5,7 @@
 
 mod support;
 
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use maykr_core::HarnessConfig;
@@ -455,6 +456,33 @@ fn where_the_first_copy_cannot_be_made_nothing_is_written() {
     assert_eq!(read(&file), "My own notes.\n");
     assert!(!settings_file(&host).exists());
     assert!(!object(&state_file(&host)).contains_key("copyOnSelect"));
+}
+
+#[test]
+fn what_another_program_writes_while_we_read_is_not_lost() {
+    let scratch = Scratch::new("takeover");
+    let host = scratch.host("home");
+    let (settings, text) = (settings_file(&host), instructions_file(&host));
+    std::fs::write(&settings, r#"{"theme": "dark"}"#).unwrap();
+    // The settings are read first. The text is a pipe here: whoever reads
+    // it waits until it was written, and meanwhile the other one writes.
+    let made = std::process::Command::new("mkfifo").arg(&text).status();
+    assert!(made.expect("mkfifo runs").success());
+    let theirs = settings.clone();
+    let another = std::thread::spawn(move || {
+        let mut pipe = std::fs::OpenOptions::new().write(true).open(text).unwrap();
+        std::fs::write(theirs, r#"{"theme": "light", "model": "opus"}"#).unwrap();
+        pipe.write_all(b"Ours.\n").unwrap();
+    });
+    let mut profile = profile("[managed]\ncleanupPeriodDays = 30\n[held]\ntool = [\"theme\"]\n");
+    profile.set_host_text("Ours.\n");
+
+    let applied = harness().apply(&profile, &host).unwrap();
+
+    assert_eq!(applied.written, std::slice::from_ref(&settings));
+    let expected = json!({ "theme": "light", "model": "opus", "cleanupPeriodDays": 30 });
+    assert_eq!(Json::Object(object(&settings)), expected);
+    another.join().unwrap();
 }
 
 #[test]
