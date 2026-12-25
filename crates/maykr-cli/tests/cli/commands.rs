@@ -5,12 +5,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use maykr_api::{Envelope, ErrorCode, Reply, Request, Response, Transport, TransportError, Verb};
-use maykr_cli::commands::COMMANDS;
 use maykr_cli::{Env, PROJECT_ENV, TOKEN_ENV};
 use maykr_core::steering::Action;
 use maykr_core::{BeadKind, BeadState, ChangeSeq, ClaimNumber, InboxKind, Report, WaitingOn};
 
-use super::{BIN, busy, command_of, parsed};
+use super::{BIN, asking, busy, command_of, parsed};
 
 /// A daemon that keeps what it is sent and says the same to everything.
 #[derive(Default)]
@@ -52,7 +51,7 @@ fn verb(line: &[&str]) -> Verb {
 
 #[test]
 fn every_example_of_the_help_is_a_command_line_that_makes_one_request() {
-    for command in COMMANDS {
+    for command in asking() {
         for example in command.examples {
             // The examples quote as a shell does.
             let mut words: Vec<String> = Vec::new();
@@ -104,9 +103,9 @@ fn every_verb_of_the_api_has_a_command() {
     let verbs: BTreeSet<&str> = Verb::NAMES.iter().copied().collect();
     assert_eq!(made, verbs);
     // And the lines of the tests are one per command.
-    let all: BTreeSet<String> = COMMANDS.iter().map(|command| command.name()).collect();
+    let all: BTreeSet<String> = asking().map(|command| command.name()).collect();
     assert_eq!(commands, all);
-    assert_eq!(b.lines().len(), COMMANDS.len());
+    assert_eq!(b.lines().len(), asking().count());
 }
 
 #[test]

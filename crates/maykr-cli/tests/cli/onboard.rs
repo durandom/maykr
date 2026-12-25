@@ -37,6 +37,9 @@ fn onboard(w: &World, token: Option<&str>, here: Option<Checkout>, flags: &[&str
     (out.code, said)
 }
 
+/// The last next step of every preview.
+const WAY: &str = "Run `maykr guide onboard` for the whole way, from here to the first bead";
+
 fn help(said: &Value) -> Vec<&str> {
     said["help"].as_array().unwrap().iter().map(text).collect()
 }
@@ -63,7 +66,7 @@ fn in_a_checkout_onboard_shows_what_it_would_declare_and_asks_the_daemon_nothing
     assert!(help[0].contains("scripts/check.sh, Cargo.toml"), "{help:?}");
     let next = "Then run `maykr onboard --key widget --remote git@forge.example:Acme/Widget.git \
                 --base trunk --check \"<command>\" --apply`";
-    assert_eq!(help[1], next);
+    assert_eq!(help[1..], [next, WAY]);
     assert_eq!(w.projects.declared(&parsed("widget")), None);
 
     // The same for a reader: one line per part.
@@ -94,7 +97,7 @@ fn with_the_check_named_the_preview_gives_the_command_line_that_declares_exactly
     let line = "Show this to the Slayer. On their yes run `maykr onboard --key widget --remote \
                 git@forge.example:Acme/Widget.git --base trunk --check 'mise run it'\\''s-check' \
                 --time-limit 600 --apply`";
-    assert_eq!(help(&said), [line]);
+    assert_eq!(help(&said), [line, WAY]);
 }
 
 #[test]
@@ -179,8 +182,11 @@ fn outside_a_checkout_onboard_says_what_is_missing_and_apply_declares_nothing() 
     assert!(help[0].contains("--remote <address>"), "{help:?}");
     assert!(help[1].contains("--key <key>"), "{help:?}");
     assert_eq!(
-        help[3],
-        "Then run `maykr onboard --check \"<command>\" --apply`"
+        help[3..],
+        [
+            "Then run `maykr onboard --check \"<command>\" --apply`",
+            WAY
+        ]
     );
 
     // With --apply it is a command line that cannot be carried out.

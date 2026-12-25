@@ -1,6 +1,7 @@
 #!/bin/sh
-# Fails when a backend name appears in a .rs or Cargo.toml file under crates/
-# outside crates/adapters/ (manifest principle 7).
+# Fails when a backend name appears in a .rs or Cargo.toml file or in a guide
+# (guides/*.md of a crate) under crates/ outside crates/adapters/ (manifest
+# principle 7).
 #
 # usage: check-backend-names.sh [root]     root defaults to the repository
 # exit:  0 clean, 1 a name was found (file:line:text on stdout), 2 the check
@@ -21,7 +22,7 @@ if [ ! -d "$root/crates" ]; then
 fi
 
 files=$(find "$root/crates" -path "$root/crates/adapters" -prune -o \
-    -type f \( -name '*.rs' -o -name 'Cargo.toml' \) -print)
+    -type f \( -name '*.rs' -o -name 'Cargo.toml' -o -path "$root/crates/*/guides/*.md" \) -print)
 
 found=0
 set -f

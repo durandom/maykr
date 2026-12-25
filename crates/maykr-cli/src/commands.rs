@@ -642,6 +642,16 @@ pub static COMMANDS: &[Command] = &[
         examples: &["maykr health"],
         build: |_| Ok(Verb::Health {}),
     },
+    Command {
+        path: &["guide"],
+        who: For::Both,
+        does: "List the guides and when to read each, or print one; asks the daemon nothing",
+        args: &[("name", false)],
+        flags: &[],
+        examples: &["maykr guide", "maykr guide onboard"],
+        // Answered by `guide::show`: a guide is text of the program.
+        build: |_| Err("a guide asks the daemon nothing".to_owned()),
+    },
     // What only the Slayer does.
     Command {
         path: &["login"],

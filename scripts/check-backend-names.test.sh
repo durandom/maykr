@@ -71,9 +71,17 @@ printf '[package]\nname = "maykr-core"\n\n[dependencies]\nnats = "1"\n' >"$root/
 expect 1 "a name in a Cargo.toml fails"
 expect_output "crates/maykr-core/Cargo.toml:5:" "the failure names the Cargo.toml line"
 
+clean_tree guide
+mkdir -p "$root/crates/maykr-core/guides" "$root/crates/adapters/x/guides"
+printf 'bd\n' >"$root/crates/adapters/x/guides/own.md"
+expect 0 "a name in a guide inside crates/adapters/ passes"
+printf '# Plan\n\nRun bd.\n' >"$root/crates/maykr-core/guides/plan.md"
+expect 1 "a name in a guide fails"
+expect_output "crates/maykr-core/guides/plan.md:3:" "the failure names the line of the guide"
+
 clean_tree other_files
 printf 'bd dolt rex\n' >"$root/crates/maykr-core/notes.md"
-expect 0 "files other than .rs and Cargo.toml are not checked"
+expect 0 "files other than .rs, Cargo.toml and guides are not checked"
 
 for name in bd dolt rex gh github claude herdr nats; do
     clean_tree "name_$name"
