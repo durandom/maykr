@@ -326,16 +326,28 @@ fn a_long_command_is_judged_to_its_end() {
 fn a_file_of_the_worktree_that_is_there_may_be_written_over() {
     needs_the_tool!();
     let place = Place::new("guard-over");
-    let worktree = place.path("home/.trees/p1");
-    fs::create_dir_all(&worktree).expect("a directory");
-    fs::write(worktree.join("out.txt"), "x").expect("a file");
-    let command = format!("echo x > {}/out.txt", worktree.display());
+    // Beside what cargo builds: below a temporary directory the tool lets
+    // every whole path go, whatever the rules say.
+    let trees = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
+    let trees = trees.join(format!("guard-over-{}", std::process::id()));
+    for worktree in ["p1", "p2"] {
+        fs::create_dir_all(trees.join(worktree)).expect("a directory");
+        fs::write(trees.join(worktree).join("out.txt"), "x").expect("a file");
+    }
+    let worktree = trees.join("p1");
+    let over = |file: &str| format!("echo x > {}/{file}", worktree.display());
+    let refused = "core.filesystem:redirect-truncate-root-home";
 
+    // For a Session with another worktree it is any file.
+    let outside = place.shipped();
+    assert_eq!(word(&place.ask(&outside, &over("out.txt"))), refused);
     let inside = place.guard(&shipped(), &worktree);
-    assert_eq!(place.ask(&inside, &command), Ok(Verdict::Go));
+    assert_eq!(place.ask(&inside, &over("out.txt")), Ok(Verdict::Go));
     // The home is the one of the Session, and the file is there.
-    let judged = place.ask(&inside, "echo x > ~/notes.txt");
-    assert_eq!(word(&judged), "core.filesystem:redirect-truncate-root-home");
+    for command in [&over("../p2/out.txt"), "echo x > ~/notes.txt"] {
+        assert_eq!(word(&place.ask(&inside, command)), refused, "{command}");
+    }
+    fs::remove_dir_all(trees).expect("it was there");
 }
 
 #[test]

@@ -47,7 +47,9 @@ pub fn shipped() -> GuardRules {
 }
 
 /// The file the tool reads for one Session, or what is wrong with the rules.
-/// `worktree` is the directory the Session works in.
+/// `worktree` is the directory the Session works in. Do not name the home
+/// itself or a directory above it: the files of the user would then count as
+/// the work of the Session, and may be written over by their whole path.
 ///
 /// A clean directory becomes an exception by its path, for the rules about
 /// deleting alone. The tool holds it against the literal paths of a command:
