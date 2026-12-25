@@ -1182,9 +1182,9 @@ fn with_another_host(script: &str) -> Site {
     );
     let mut arenas = site.read("config/arenas.toml");
     arenas.push_str(&arena(
-        "triton",
+        "quarry",
         &far,
-        "reach = \"ssh:agent@triton.invalid\"\n",
+        "reach = \"ssh:agent@quarry.invalid\"\n",
     ));
     site.write("config/arenas.toml", &arenas);
     for harness in [".claude", ".codex"] {
@@ -1258,7 +1258,7 @@ fn another_host_is_looked_at_and_nothing_is_written_there() {
     said(&done);
     // The check compares there too, and does not send anybody to `apply`.
     let found = site.checked();
-    let claude = (found.iter()).find(|line| line.name == "instructions claude@triton");
+    let claude = (found.iter()).find(|line| line.name == "instructions claude@quarry");
     let claude = claude.expect("a line");
     assert_eq!(claude.status, Status::Wrong);
     assert!(
@@ -1272,9 +1272,9 @@ fn another_host_is_looked_at_and_nothing_is_written_there() {
     // it is nobody's source.
     fs::remove_file(site.path("config/instructions.md")).unwrap();
     let found = site.checked();
-    let there = found.iter().filter(|line| line.name.ends_with("@triton"));
+    let there = found.iter().filter(|line| line.name.ends_with("@quarry"));
     let there: Vec<&str> = there.map(|line| line.name.as_str()).collect();
-    assert_eq!(there, ["instructions codex@triton"]);
+    assert_eq!(there, ["instructions codex@quarry"]);
 
     // One Arena alone, and nothing is left to do on it.
     let one = apply(&site.home(), Some(&"orchard".parse().unwrap())).unwrap();
@@ -1283,7 +1283,7 @@ fn another_host_is_looked_at_and_nothing_is_written_there() {
 
 #[test]
 fn a_host_that_does_not_answer_is_said_once_and_waited_for_once() {
-    let away = "echo 'ssh: connect to host triton.invalid: timed out' >&2\nexit 255\n";
+    let away = "echo 'ssh: connect to host quarry.invalid: timed out' >&2\nexit 255\n";
     let site = with_another_host(away);
 
     let shown = site.drift();
@@ -1291,7 +1291,7 @@ fn a_host_that_does_not_answer_is_said_once_and_waited_for_once() {
     let [(arena, None, _)] = &shown.not_looked_at[..] else {
         panic!("{shown}");
     };
-    assert_eq!(arena.as_str(), "triton");
+    assert_eq!(arena.as_str(), "quarry");
     assert_eq!(site.read("calls").lines().count(), 1);
     assert_eq!(shown.drift.len(), 4, "{shown}");
     // The others are written all the same.
@@ -1304,7 +1304,7 @@ fn a_host_that_does_not_answer_is_said_once_and_waited_for_once() {
     let calls = || {
         fs::remove_file(site.path("calls")).unwrap();
         let found = site.checked();
-        assert!(!found.iter().any(|line| line.name.ends_with("triton")));
+        assert!(!found.iter().any(|line| line.name.ends_with("quarry")));
         site.read("calls").lines().count()
     };
     let with_texts = calls();
@@ -1327,7 +1327,7 @@ fn a_harness_that_cannot_be_compared_on_another_host_is_said() {
     let shown = site.drift();
 
     let mut there = shown.not_looked_at.iter();
-    let there = there.find(|(arena, _, _)| arena.as_str() == "triton");
+    let there = there.find(|(arena, _, _)| arena.as_str() == "quarry");
     let (_, harness, why) = there.expect("a row");
     assert_eq!(*harness, Some(Kind::Codex));
     assert!(why.contains("check_for_update"), "{why}");
@@ -1339,15 +1339,15 @@ fn a_harness_that_cannot_be_compared_on_another_host_is_said() {
     assert!(site.drift().whole());
     let mut tools = site.read("config/tools.toml");
     tools.push_str(
-        "[arena.triton]\nmux = \"/bin/mux\"\ngit = \"/bin/git\"\nmaykr = \"/bin/maykr\"\n\
-         shim = \"/bin/shim\"\npath = []\n[arena.triton.harness]\ncodex = \"/bin/codex\"\n",
+        "[arena.quarry]\nmux = \"/bin/mux\"\ngit = \"/bin/git\"\nmaykr = \"/bin/maykr\"\n\
+         shim = \"/bin/shim\"\npath = []\n[arena.quarry.harness]\ncodex = \"/bin/codex\"\n",
     );
     site.write("config/tools.toml", &tools);
     let shown = site.drift();
     let [(arena, Some(Kind::Codex), why)] = &shown.not_looked_at[..] else {
         panic!("{shown}");
     };
-    assert_eq!(arena.as_str(), "triton");
+    assert_eq!(arena.as_str(), "quarry");
     assert!(why.contains("not been set up"), "{why}");
 }
 
