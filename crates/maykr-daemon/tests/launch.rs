@@ -517,9 +517,6 @@ fn what_the_mux_tells_of_a_session_reaches_the_daemon_through_the_launcher() {
     assert_eq!(mux.state(&triton(), &id), SessionState::Absent);
 }
 
-// The token of a session: a file, as long as the session is there.
-
-/// Where the launcher of a test keeps the token of the session.
 /// The mux of a Project as the daemon stacks it, around a fake. A wrapper
 /// that hands nothing on would give the answer of the facade's default:
 /// that nothing can be shown.
@@ -543,6 +540,9 @@ fn a_switch_reaches_the_mux_through_every_wrapper() {
     assert_eq!(fake.switched(), [asked]);
 }
 
+// The token of a session: a file, as long as the session is there.
+
+/// Where the launcher of a test keeps the token of the session.
 fn token_file(scratch: &Scratch) -> PathBuf {
     let sessions = scratch.path().join("state/projects/maykr/sessions");
     session_dir(&sessions, &id()).join(TOKEN_FILE)
