@@ -4,7 +4,8 @@ claude has an adapter; codex and pi get one next. All three write into files tha
 and to a person as well. The code that does this safely was part of the first adapter. It is a crate of
 its own now, and the two adapters to come exist as shells. Branch `b-files`.
 
-claude behaves as before, and every test of `harness-claude` is as it was.
+claude behaves as before but for what the review mended (below). Every test `harness-claude` had is as
+it was.
 
 This file stands in for the entries in `PLAN.md` and `MANIFEST.md`. Neither was edited; the wording for
 them is at the end.
@@ -42,6 +43,10 @@ them is at the end.
     own, run with `ArenaFiles::run`.
   - vega 1.0 locks that file as `config.toml.vega.lock`, not as `config.toml.lock`.
     `Lock::take(&with_suffix(file, ".vega"))` takes the same lock as 1.0.
+  - The paths of a `Spot` may have any character in them, a quote and a line end too: as a key of a TOML
+    table they are escaped. `Spot::here` wants absolute paths; only `look` refuses a relative one.
+  - `put` answers `false` for "it was changed" and for "it did not arrive whole". `Found::whole` tells
+    which, for an error that says what is wrong.
 - **`room`**: `CodexHarness` and `PiHarness` have the two fields of `ClaudeHarness`. They implement
   `Harness` and not yet `HarnessConfig`.
 
@@ -56,8 +61,9 @@ them is at the end.
   not only by its caller. What was found cannot be printed: it may hold a login.
 - Decided: the limit of the first message is the core's. `maykr_harness_claude::FIRST_MESSAGE_LIMIT`
   is still there and is the same value.
-- Decided: the contract looks at every file in the home of the host for the new case, not only at what
-  the bench can name. A lock or a copy that stays behind is a failure.
+- Decided: the contract looks at every file in the home of the host and in the directory for the new
+  case, not only at what the bench can name. A lock or a copy that stays behind is a failure, and so is
+  a file that was put in place again with the text it had.
 - Decided: codex's shipped profile declares no reasoning effort and no table for tiers or for keys of
   others. The first comes from the tier; the loader refuses the other two today.
 
@@ -69,8 +75,29 @@ them is at the end.
 2. `pi` is a forbidden word outside `crates/adapters/`, in any case. The constant `PI` of a maths
    library would fail the check, too. No file and no open branch has it today.
 
+## Mended in the review
+
+All of it was so before the code moved. Each has a test that was red.
+
+- A lock left behind that cannot be removed (it is a file, or something lies in it) was tried again
+  without an end and without a pause, in the main loop of the daemon. It is waited for like any other
+  now, and is an error after five seconds.
+- The copy beside a file has the mode of the file. When nobody may write into it, as a tool that sets up
+  homes leaves its files, the next copy could not be made, and nothing was written there again.
+- The `.git` file of a directory names the main checkout, and it comes with the directory. One line in
+  it, `gitdir: /.git/worktrees/x`, made maykr trust `/`. The name counts now when what it names is there,
+  as for git.
+- On another host `link/..` was the directory the link lies in, not the one above where it leads. With a
+  link beside it, such a `.git` file named the directory above its own. Links are followed there as here.
+- A pipe in place of that `.git` file was read, and the daemon waited for it without an end.
+- A directory of another host with a line end in its name was taken for another directory. `look`
+  refuses it.
+
 ## Open
 
+- A `.git` file can still name the worktree of a repository that is there, and that repository is trusted
+  then. git keeps the way back in `<main>/.git/worktrees/<name>/gitdir`; nobody compares it. A worktree
+  that was moved by hand would fail that comparison, and its session would stop at the question.
 - `pi` writes settings from a profile into a JSON object, as claude does. The code for that (`to_json`
   and `put` in `harness-claude/src/config.rs`, about 30 lines) was not in the list of what moves.
   `held` edits both crates and could move it; else `pi` repeats it.
@@ -91,6 +118,11 @@ them is at the end.
   there and three moved with `json_text`.
 - Two rules of the script that replaces a file on another host had no test before: half a text is
   never put in place, and a lock that was left behind is taken over.
+- The review took out 88 more rules, in both crates, the contract and the core. More than thirty had
+  no test; all but nine have one now. Those nine change nothing a test can see: a sync to the disk, a
+  second look after the lock is given back, a check that is made twice.
+- The scripts for another host ran under `dash` with the GNU tools as well, each answer compared with
+  that of this Mac's shell, and so did the tests that use them. `find` was the Mac's.
 - Not tried: a real codex or pi. Nothing here starts one.
 
 ## Wording for the other files
