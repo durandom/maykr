@@ -289,6 +289,7 @@ pub fn run<P: Projects, T: Tokens, V: SlayerProof>(
             let took = began.elapsed();
             core.jobs.done("the pager".to_owned(), began);
             if let Some(line) = line {
+                let line = format!("pager: {line}");
                 log(&Event::Kept { line, took });
             }
             continue;

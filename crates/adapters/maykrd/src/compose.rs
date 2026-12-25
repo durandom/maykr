@@ -11,6 +11,7 @@ use maykr_api::{Api, BEAT, CHANGES, Settings, Trust};
 use maykr_bead_bd::{BdProjects, BdRelease, Tool, recover_stores};
 use maykr_bounded::Job;
 use maykr_core::{ArenaExec, ArenaName};
+use maykr_daemon::alarms::{self, ALARMS, Alarms};
 use maykr_daemon::arenas::{self, ARENAS, Arenas, MuxServer};
 use maykr_daemon::backups::Courier;
 use maykr_daemon::programs::{self, PROGRAMS};
@@ -24,6 +25,7 @@ use maykr_engine::{ManagedTool, Pace, Tools};
 use maykr_forge_token_github::{Allowlist, GithubAppTokens, HttpsTransport};
 use maykr_harness_claude::provision::ClaudeRelease;
 use maykr_mux_rex::{RexMux, RexRelease, RexTool, Server};
+use maykr_pager_pagerduty::PagerDuty;
 use maykr_worktree_wt::WtRelease;
 
 use crate::dropped::Dropped;
@@ -111,6 +113,19 @@ pub fn mint(home: &Home) -> Result<Option<GithubAppTokens<HttpsTransport>>, Stri
         None => HttpsTransport::new(),
     };
     Ok(Some(GithubAppTokens::new(allow, transport)))
+}
+
+/// The intake of the pager, when its file is there. The key file it names
+/// is read when the pager is asked, never here.
+pub fn alarms(home: &Home) -> Result<Option<Alarms>, String> {
+    let Some(plan) = alarms::load(home).map_err(|error| error.to_string())? else {
+        return Ok(None);
+    };
+    let pager = PagerDuty::new(&plan.api, &plan.key).map_err(|error| {
+        let path = home.config().join(ALARMS);
+        format!("{} is refused: {error}", path.display())
+    })?;
+    Ok(Some(Alarms::new(Box::new(pager), plan.services)))
 }
 
 /// Where the copies of the work are kept on the daemon's own host.
@@ -347,11 +362,15 @@ pub fn compose(home: &Home) -> Result<Composed, String> {
             "no [backup] to in {DAEMON_FILE}: the backups stay on this host and are lost with it"
         ));
     }
+    let mut daemon = Daemon::new(api, config.rhythm)
+        .with_backups(backups)
+        .with_contacts(contacts)
+        .with_chore(Box::new(dropped));
+    if let Some(alarms) = alarms(home)? {
+        daemon = daemon.with_alarms(alarms);
+    }
     Ok(Composed {
-        daemon: Daemon::new(api, config.rhythm)
-            .with_backups(backups)
-            .with_contacts(contacts)
-            .with_chore(Box::new(dropped)),
+        daemon,
         config,
         notes,
     })

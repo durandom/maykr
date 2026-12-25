@@ -32,7 +32,7 @@ use crate::arena_tools::{RELEASED, programs_on};
 use crate::compose::{backups_dir, mint_file, server, tokens_file};
 use crate::run::clock;
 use crate::ways::is_here;
-use crate::{MINT, check_there};
+use crate::{MINT, check_alarms, check_there};
 
 /// How one thing stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -494,27 +494,34 @@ fn check_mint(
                     "name the same repository in both",
                 );
             }
-            // The key is asked what it is. It is not read.
-            let key = entry.key.display();
-            match fs::metadata(&entry.key) {
-                Err(_) => report.fix(
-                    Status::Missing,
-                    &name,
-                    format!("the key file {key} is not there"),
-                    "put the private key of the App there, for the daemon's user alone",
-                ),
-                Ok(meta) if !meta.is_file() => {
-                    report.fix(Status::Wrong, &name, format!("the key file {key} is no file"), "name the file");
-                }
-                Ok(meta) if meta.permissions().mode() & 0o077 != 0 => report.fix(
-                    Status::Wrong,
-                    &name,
-                    format!("the key file {key} can be read by others"),
-                    format!("chmod 600 {key}"),
-                ),
-                Ok(_) => {}
-            }
+            check_key(&name, &entry.key, "the private key of the App", report);
         }
+    }
+}
+
+/// A key file, asked what it is. It is not read.
+pub(crate) fn check_key(name: &str, key: &Path, what: &str, report: &mut Report) {
+    let shown = key.display();
+    match fs::metadata(key) {
+        Err(_) => report.fix(
+            Status::Missing,
+            name,
+            format!("the key file {shown} is not there"),
+            format!("put {what} there, for the daemon's user alone"),
+        ),
+        Ok(meta) if !meta.is_file() => report.fix(
+            Status::Wrong,
+            name,
+            format!("the key file {shown} is no file"),
+            "name the file",
+        ),
+        Ok(meta) if meta.permissions().mode() & 0o077 != 0 => report.fix(
+            Status::Wrong,
+            name,
+            format!("the key file {shown} can be read by others"),
+            format!("chmod 600 {shown}"),
+        ),
+        Ok(_) => {}
     }
 }
 
@@ -757,6 +764,7 @@ pub fn check_at(home: &Home, now: Timestamp) -> Report {
             &mut report,
         );
     }
+    check_alarms::check(home, &configured, &mut report);
     if let Ok(entries) = fs::read_dir(home.state().join("projects")) {
         let mut stored: Vec<ProjectKey> = entries
             .flatten()

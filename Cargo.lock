@@ -894,6 +894,7 @@ dependencies = [
  "maykr-harness-claude",
  "maykr-hud",
  "maykr-mux-rex",
+ "maykr-pager-pagerduty",
  "maykr-shims",
  "maykr-testkit",
  "maykr-worktree-wt",
