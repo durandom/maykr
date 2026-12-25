@@ -177,17 +177,15 @@ impl Look<'_> {
         }
     }
 
-    fn is_set_up(&self) -> bool {
-        from(self.files).is_dir(&self.kind.dir(self.host)) == Ok(true)
-    }
-
+    /// A file that has a text: whether it holds that and nothing else.
     fn declared(&self, home: &Home, source: &Path, text: &str, report: &mut Report) {
         let file = self.kind.instructions_file(self.host);
         let (there, from_file) = (self.tilde(&file), short(home, source));
-        if !self.is_set_up() {
-            let dir = self.tilde(&self.kind.dir(self.host));
+        let dir = self.kind.dir(self.host);
+        if from(self.files).is_dir(&dir) == Ok(false) {
             let message = format!(
-                "{dir} is not there: the harness has not been set up, and {from_file} goes nowhere"
+                "{} is not there: the harness has not been set up, and {from_file} goes nowhere",
+                self.tilde(&dir)
             );
             report.add(Status::Note, self.name, message);
             return;
@@ -216,23 +214,26 @@ impl Look<'_> {
                 return;
             }
         };
-        let fix = if self.files.is_some() {
-            format!("copy {from_file} there by hand: on another host nothing is written yet")
-        } else if status == Status::Missing {
-            "maykrd apply".to_owned()
-        } else {
-            let own = profiles::own_text(home, self.kind.name());
-            let alone = if own == source {
-                String::new()
-            } else {
-                format!(", or for {} alone: {}", self.kind.name(), copy(&file, &own))
-            };
-            format!(
-                "maykrd apply; or, to keep the change, copy the file over the source: {}{alone}",
-                copy(&file, source)
-            )
+        let fix = match (self.files, status) {
+            (Some(_), _) => {
+                format!("copy {from_file} there by hand: on another host nothing is written yet")
+            }
+            (None, Status::Missing) => "maykrd apply".to_owned(),
+            (None, _) => format!("maykrd apply; or, {}", self.keep(home, source, &file)),
         };
         report.fix(status, self.name, message, fix);
+    }
+
+    /// How a file that was changed on the host becomes the source.
+    fn keep(&self, home: &Home, source: &Path, file: &Path) -> String {
+        let over = copy(file, source);
+        let own = profiles::own_text(home, self.kind.name());
+        let alone = if own == source {
+            String::new()
+        } else {
+            format!(", or for {} alone: {}", self.kind.name(), copy(file, &own))
+        };
+        format!("to keep the change, copy the file over the source: {over}{alone}")
     }
 
     /// A file nobody declared a text for. It is the person's: it is named,

@@ -39,11 +39,9 @@ pub struct Done {
 impl Done {
     /// Whether every host that was meant is as declared now.
     pub fn whole(&self) -> bool {
-        self.failed.is_empty() && self.after.as_declared()
+        self.after.as_declared()
     }
-}
 
-impl Done {
     /// Takes down what was written of one harness, or why it was not.
     fn note(&mut self, arena: &ArenaName, kind: Kind, applied: Result<Applied, ConfigError>) {
         let applied = match applied {
@@ -70,19 +68,21 @@ impl Done {
 pub fn apply(home: &Home, only: Option<&ArenaName>) -> Result<Done, String> {
     let declared = Declared::read(home, only);
     let declared = declared.map_err(|error| format!("{error}\nnothing was written"))?;
-    let shown = declared.look().drift;
+    let to_write = declared.look().drift;
     let mut done = Done::default();
     for arena in &declared.arenas {
         for (kind, wanted) in &declared.harnesses {
             // Without a row nobody touches the harness there. With one it is
             // on this host: of another one nothing stands in that table.
-            let mut rows = shown.iter();
-            let to_write = rows.any(|row| row.arena == arena.name && row.harness == *kind);
-            let Some(home) = arena.home.clone().filter(|_| to_write) else {
+            let mut rows = to_write.iter();
+            if !rows.any(|row| row.arena == arena.name && row.harness == *kind) {
                 continue;
-            };
-            let applied = kind.here().apply(&wanted.profile, &Host { home });
-            done.note(&arena.name, *kind, applied);
+            }
+            // Whoever names no home was not looked at.
+            if let Some(home) = arena.home.clone() {
+                let applied = kind.here().apply(&wanted.profile, &Host { home });
+                done.note(&arena.name, *kind, applied);
+            }
         }
     }
     done.after = declared.look();

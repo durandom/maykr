@@ -7,7 +7,7 @@ use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 
 use maykr_core::ProjectKey;
-use maykr_core::harness_config::{Host, Key, Kind, Profile, Setting, Value};
+use maykr_core::harness_config::{Key, Kind, Profile, Setting, Value};
 use maykr_daemon::files::{self, FilesError};
 use maykr_daemon::profiles;
 use maykr_daemon::{CONFIG_ENV, Home, STATE_ENV};
@@ -114,7 +114,7 @@ fn a_profile_with_a_problem_refuses_the_configuration_and_names_the_file() {
 }
 
 /// A host in memory whose harness holds a text of the person's own.
-fn host_with(bench: &mut FakeHarnessBench, text: &str) -> Host {
+fn host_with(bench: &mut FakeHarnessBench, text: &str) -> maykr_core::harness_config::Host {
     let host = bench.host();
     bench.put_instructions(&host, text);
     host

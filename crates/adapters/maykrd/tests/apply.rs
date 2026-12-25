@@ -195,10 +195,13 @@ fn settings() -> Json {
     })
 }
 
-/// What an answer says. No answer shows a text or a value that is not ours.
+/// What an answer says. No answer shows a value that is not ours, or any
+/// text, that of a source neither.
 fn said(answer: &impl Display) -> String {
     let text = answer.to_string();
-    assert!(!text.contains(SECRET), "{text}");
+    for hidden in [SECRET, "Be brief", OWN] {
+        assert!(!text.contains(hidden), "{text}");
+    }
     text
 }
 
@@ -304,8 +307,41 @@ fn apply_writes_what_drift_shows_and_a_second_one_nothing() {
     let again = site.apply();
     assert!(again.whole() && again.written.is_empty(), "{again}");
     assert!(again.keys.is_empty(), "{again}");
-    assert!(said(&again).contains("nothing was written"), "{again}");
+    let text = said(&again);
+    assert!(text.contains("nothing was written"), "{text}");
+    assert!(!text.contains("maykr-bak"), "no new copy: {text}");
     assert_eq!(site.files(), after, "a second one writes nothing");
+}
+
+/// The host is the daemon's alone. An empty table says so, and no table says
+/// nothing.
+#[test]
+fn an_empty_table_of_held_keys_says_that_nobody_else_writes() {
+    let site = Site::new();
+    let old = site.without_the_table();
+    site.write("config/harness/claude.toml", &format!("{old}[held]\n"));
+
+    let shown = site.drift();
+
+    let ours = [
+        ("env.DISABLE_AUTOUPDATER", "missing", "\"1\""),
+        ("hooks", "missing", "a table of 0"),
+        ("statusLine", "missing", "a table of 2"),
+        ("theme", "default", "\"dark\""),
+    ];
+    let named: Vec<(&str, &str, &str)> = (shown.drift.iter())
+        .map(|row| (row.key.as_str(), row.how, row.declared.as_str()))
+        .collect();
+    assert_eq!(named, ours);
+    let text = said(&shown);
+    assert!(text.contains("held[0]{harness,key,owner}:\n"), "{text}");
+    assert!(text.contains("undeclared[0]{arena,file,key}:\n"), "{text}");
+    let done = site.apply();
+    assert!(done.whole(), "{done}");
+    let wrote = ours.map(|(key, how, _)| (key, if how == "default" { how } else { "set" }));
+    let mut written = keys(&done);
+    written.sort();
+    assert_eq!(written, wrote);
 }
 
 /// The state of a host on which vega 1.0 runs beside maykr, before the texts
@@ -448,6 +484,7 @@ fn without_the_table_of_held_keys_only_texts_are_written_and_the_output_says_wha
         let kept: Vec<Row> = kept.iter().map(|(row, _)| row.clone()).collect();
         assert_eq!(rows(&site, &kept), left);
         assert!(text.contains("left[3]{arena,file,key,how,why}:"), "{text}");
+        assert!(text.contains(",hooks,changed,the profile has no [held]\n"));
         assert!(
             text.contains(&format!("{file} has no table [held]")),
             "{text}"
@@ -524,7 +561,8 @@ fn a_link_that_leads_nowhere_stops_its_harness_and_no_other() {
     let done = site.apply();
 
     assert_eq!(written(&site, &done), [CLAUDE, SETTINGS, PI]);
-    assert!(!done.whole());
+    // Nobody tries to write what could not be looked at.
+    assert!(!done.whole() && done.failed.is_empty(), "{done}");
     for looked in [&shown, &done.after] {
         assert!(!looked.whole());
         let [(_, harness, why)] = &looked.not_looked_at[..] else {
@@ -541,6 +579,18 @@ fn a_link_that_leads_nowhere_stops_its_harness_and_no_other() {
     assert_eq!(codex.status, Status::Wrong);
     assert!(codex.message.contains("leads nowhere"), "{codex:?}");
     assert!(!codex.fix.is_empty());
+    // Without a text for it the file is nobody's trouble but the person's.
+    let sources = ["config/instructions.md", "config/harness/codex.md"].map(|name| site.path(name));
+    let texts = sources.clone().map(|source| fs::read(source).unwrap());
+    sources
+        .iter()
+        .for_each(|source| fs::remove_file(source).unwrap());
+    let codex = &site.checked()[1];
+    assert_eq!((codex.status, &*codex.fix), (Status::Note, ""));
+    assert!(codex.message.contains("leads nowhere"), "{codex:?}");
+    for (source, text) in sources.iter().zip(texts) {
+        fs::write(source, text).unwrap();
+    }
 
     fs::remove_file(&link).unwrap();
     let done = site.apply();
@@ -568,6 +618,7 @@ fn a_harness_that_cannot_be_written_stops_no_other_and_what_is_left_is_shown() {
     let text = said(&done);
     assert!(text.contains("failed[1]{arena,harness,reason}:"), "{text}");
     assert!(text.contains("drift[2]"), "{text}");
+    assert!(text.contains("may be written already"), "{text}");
     assert!(text.contains("not every file is as declared"), "{text}");
 
     fs::remove_dir(&blocked).unwrap();
@@ -675,7 +726,9 @@ fn a_harness_nobody_has_set_up_is_named_and_nothing_is_made_up_for_it() {
 }
 
 /// The site with a second Arena that is another host, reached by a script
-/// in the place of ssh. It notes every call.
+/// in the place of ssh. It notes every call. The home of the user there lies
+/// in `far.there`, and `RUNS_IT` has it in its place only while a command
+/// runs: whoever looks for it on this host finds nothing.
 fn with_another_host(script: &str) -> Site {
     let site = Site::with_texts();
     let ssh = site.path("bin/ssh");
@@ -699,22 +752,28 @@ fn with_another_host(script: &str) -> Site {
     ));
     site.write("config/arenas.toml", &arenas);
     for harness in [".claude", ".codex"] {
-        fs::create_dir_all(far.join(harness)).unwrap();
+        fs::create_dir_all(site.path("far.there").join(harness)).unwrap();
     }
-    site.write("far/.claude/settings.json", &settings().to_string());
-    site.write("far/.claude/CLAUDE.md", &format!("{COMMON}{SECRET}\n"));
+    site.write("far.there/.claude/settings.json", &settings().to_string());
+    let theirs = format!("{COMMON}{SECRET}\n");
+    site.write("far.there/.claude/CLAUDE.md", &theirs);
     site
 }
 
-const RUNS_IT: &str =
-    "for command in \"$@\"; do :; done\nexec env -i HOME='FAR' /bin/sh -c \"$command\"\n";
+const RUNS_IT: &str = r#"for command in "$@"; do :; done
+/bin/mv 'FAR.there' 'FAR'
+env -i HOME='FAR' /bin/sh -c "$command"
+code=$?
+/bin/mv 'FAR' 'FAR.there'
+exit $code
+"#;
 
 #[test]
 fn another_host_is_looked_at_and_nothing_is_written_there() {
     let site = with_another_host(RUNS_IT);
     let there = |site: &Site| -> Vec<_> {
         let all = site.files().into_iter();
-        all.filter(|(name, _)| name.starts_with("far/")).collect()
+        all.filter(|(name, _)| name.starts_with("far")).collect()
     };
     let before = there(&site);
 
@@ -722,6 +781,7 @@ fn another_host_is_looked_at_and_nothing_is_written_there() {
     let done = site.apply();
 
     assert_eq!(there(&site), before);
+    assert!(done.failed.is_empty(), "nobody tried: {done}");
     // The table `drift` has only what is written, and that is nothing of
     // there.
     let named = rows(&site, &shown.drift);
@@ -772,6 +832,14 @@ fn another_host_is_looked_at_and_nothing_is_written_there() {
     assert!(claude.fix.contains("by hand"), "{claude:?}");
     assert!(!claude.fix.contains("maykrd apply"), "{claude:?}");
 
+    // Where only codex has a text, no other file from there is spoken of:
+    // it is nobody's source.
+    fs::remove_file(site.path("config/instructions.md")).unwrap();
+    let found = site.checked();
+    let there = found.iter().filter(|line| line.name.ends_with("@triton"));
+    let there: Vec<&str> = there.map(|line| line.name.as_str()).collect();
+    assert_eq!(there, ["instructions codex@triton"]);
+
     // One Arena alone, and nothing is left to do on it.
     let one = apply(&site.home(), Some(&"ganymede".parse().unwrap())).unwrap();
     assert!(one.whole() && one.written.is_empty(), "{one}");
@@ -794,12 +862,26 @@ fn a_host_that_does_not_answer_is_said_once_and_waited_for_once() {
     let done = site.apply();
     assert_eq!(written(&site, &done).len(), 4, "{done}");
     assert!(!done.whole());
+
+    // The check names that Arena in a line of its own, and asks it about
+    // these files only when a text is declared.
+    let calls = || {
+        fs::remove_file(site.path("calls")).unwrap();
+        let found = site.checked();
+        assert!(!found.iter().any(|line| line.name.ends_with("triton")));
+        site.read("calls").lines().count()
+    };
+    let with_texts = calls();
+    for source in ["config/instructions.md", "config/harness/codex.md"] {
+        fs::remove_file(site.path(source)).unwrap();
+    }
+    assert!(calls() < with_texts);
 }
 
-/// Nothing of codex but its text is compared yet. Its settings are not
-/// passed over, here or elsewhere: "as declared" would be a guess.
+/// On another host only the text of codex is compared. A setting that is
+/// declared for it is not passed over: "as declared" would be a guess.
 #[test]
-fn a_profile_with_settings_nobody_compares_is_said_on_every_host() {
+fn a_harness_that_cannot_be_compared_on_another_host_is_said() {
     let site = with_another_host(RUNS_IT);
     site.write(
         "config/harness/codex.toml",
@@ -808,17 +890,16 @@ fn a_profile_with_settings_nobody_compares_is_said_on_every_host() {
 
     let shown = site.drift();
 
-    let codex: Vec<_> = (shown.not_looked_at.iter())
-        .map(|(arena, harness, why)| (arena.as_str(), *harness, why.contains("check_for_update")))
-        .collect();
-    let on = |arena| (arena, Some(Kind::Codex), true);
-    assert_eq!(codex, [on("ganymede"), on("triton")], "{shown}");
-    let done = site.apply();
-    assert!(!written(&site, &done).contains(&CODEX.to_owned()), "{done}");
+    let mut there = shown.not_looked_at.iter();
+    let there = there.find(|(arena, _, _)| arena.as_str() == "triton");
+    let (_, harness, why) = there.expect("a row");
+    assert_eq!(*harness, Some(Kind::Codex));
+    assert!(why.contains("check_for_update"), "{why}");
+    assert!(!shown.whole());
 
     // So is one that the daemon is to run on a host where nobody set it up.
     fs::remove_file(site.path("config/harness/codex.toml")).unwrap();
-    fs::remove_dir_all(site.path("far/.codex")).unwrap();
+    fs::remove_dir_all(site.path("far.there/.codex")).unwrap();
     assert!(site.drift().whole());
     let mut tools = site.read("config/tools.toml");
     tools.push_str(
@@ -896,6 +977,8 @@ fn a_file_that_names_a_product_of_ours_is_said_to_with_its_lines_before_it_is_a_
 
     let found = site.checked();
 
+    // And of a file that is not there nothing is said.
+    assert_eq!(found.len(), 2, "{found:?}");
     assert!(found[0].message.ends_with("in line 2, 4"), "{found:?}");
     assert!(!found[1].message.contains("in line"), "{found:?}");
     assert_eq!(found[1].fix, "");
@@ -976,6 +1059,9 @@ fn a_person_starts_it_and_no_session_does() {
     let (code, text) = site.maykrd(&["apply", "--arena", "nowhere"], &[]);
     assert_eq!(code, Some(1), "{text}");
     assert!(text.contains("no arena nowhere"), "{text}");
+    let (code, text) = site.maykrd(&["apply", "--arena", "No Name"], &[]);
+    assert_eq!(code, Some(1), "{text}");
+    assert!(text.contains("no name of an arena"), "{text}");
     for (name, value) in [("MAYKR_TOKEN", "x"), ("MAYKR_TOKEN_FILE", "/nowhere")] {
         let (code, text) = site.maykrd(&["apply"], &[(name, value)]);
         assert_eq!(code, Some(1), "{text}");
@@ -1007,9 +1093,16 @@ fn a_person_starts_it_and_no_session_does() {
         "{text}"
     );
 
-    // What is not as declared afterwards is told by the exit code too.
+    // What is not as declared afterwards is told by the exit code too, and
+    // so is what could not be looked at.
     site.without_the_table();
     let (code, text) = site.maykrd(&["apply"], &[]);
+    assert_eq!(code, Some(1), "{text}");
+    let (code, text) = site.maykrd(&["drift"], &[]);
+    assert_eq!(code, Some(0), "{text}");
+    fs::remove_file(site.path(PI)).unwrap();
+    symlink("nowhere", site.path(PI)).unwrap();
+    let (code, text) = site.maykrd(&["drift"], &[]);
     assert_eq!(code, Some(1), "{text}");
     assert!(site.maykrd(&["--help"], &[]).1.contains("maykrd apply"));
 }
