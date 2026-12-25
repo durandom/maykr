@@ -141,7 +141,7 @@ fn with_apply_the_daemon_writes_the_declaration_down_and_adds_the_project() {
 }
 
 #[test]
-fn the_last_thing_an_applied_onboard_says_is_how_to_take_the_seat_of_the_project() {
+fn onboarding_ends_with_the_command_that_opens_the_uac() {
     let w = empty();
     let env = Env::new(BIN)
         .with(TOKEN_ENV, &w.slayer)
@@ -149,12 +149,15 @@ fn the_last_thing_an_applied_onboard_says_is_how_to_take_the_seat_of_the_project
     let line = ["onboard", "--check", "mise run check", "--apply"];
     let out = w.run_in(&env, &line);
     assert_eq!(out.code, 0, "{}", out.stdout);
-    let last = "Run `maykr seat take --project widget` in a session you opened to coordinate the \
-                Project from it";
+    let last = "Run `maykr open uac --project widget` to open the UAC and talk to it about the \
+                Project (Slayer only)";
     assert_eq!(out.stdout.lines().last().map(str::trim), Some(last));
     // And when the Project was there already.
     let out = w.run_in(&env, &line);
     assert_eq!(out.stdout.lines().last().map(str::trim), Some(last));
+    // And that command opens it.
+    let out = w.toon(&w.slayer, &["open", "uac", "--project", "widget"]);
+    assert!(out.contains("\nseat: uac@widget\n"), "{out}");
 }
 
 #[test]

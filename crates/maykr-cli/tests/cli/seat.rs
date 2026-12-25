@@ -479,6 +479,28 @@ fn a_seat_the_daemon_fills_is_not_taken_and_the_refusal_says_what_frees_it() {
     assert!(help.contains("`maykr seat leave <seat>`"), "{help}");
 }
 
+/// Two sessions for one seat there are not: he sits in it already.
+#[test]
+fn a_seat_in_use_is_not_opened_and_the_refusal_says_what_frees_it() {
+    let (w, _) = project();
+    let desk = Desk::of(&w);
+    taken(&w, &desk);
+
+    let out = w.run_in(&desk.elsewhere(), &["open", "uac", "--json"]);
+
+    assert_eq!((out.code, code(&out).as_str()), (1, "in_use"));
+    // What fills the seat is named, and the way to free it.
+    let message = text(&said(&out)["error"]["message"]).to_owned();
+    assert!(message.contains(NAME), "{message}");
+    let help = help(&out);
+    assert!(help.contains("`maykr seat leave <seat>`"), "{help}");
+    assert!(help.contains("once it has reported"), "{help}");
+    assert!(w.projects.mux().started().is_empty());
+    // A command of that terminal itself is the seat's, and opens nothing.
+    let own = w.run_in(&desk.terminal(NAME, PROGRAM), &["open", "uac", "--json"]);
+    assert_eq!((own.code, code(&own).as_str()), (1, "not_slayer"));
+}
+
 #[test]
 fn what_frees_a_seat_is_said_to_a_take_and_to_no_other_command_that_is_refused_so() {
     /// A daemon that finds what it is asked for in use.
@@ -635,6 +657,28 @@ fn the_slayer_gives_a_seat_back_from_elsewhere_and_no_file_is_touched() {
     let again = w.run_in(&desk.elsewhere(), &["seat", "leave", "uac@maykr"]);
     let wanted = "seat: uac@maykr\nleft: false (no-op: it was neither taken by hand nor opened)\n";
     assert_eq!((again.code, again.stdout.as_str()), (0, wanted));
+}
+
+/// He sits in it, and the tab is his own, whatever he called it.
+#[test]
+fn a_switch_to_a_taken_seat_names_no_tab_for_it() {
+    let (w, _) = project();
+    let desk = Desk::of(&w);
+    taken(&w, &desk);
+
+    let out = w.run_in(&desk.elsewhere(), &["session", "switch", "uac@maykr"]);
+
+    assert_eq!(out.code, 0, "{}", out.stdout);
+    let first = "result: \"uac of maykr · not shown: ";
+    assert!(out.stdout.starts_with(first), "{}", out.stdout);
+    assert!(!out.stdout.contains("tab"), "{}", out.stdout);
+    // Nor can its screen be read from here: the daemon did not start it.
+    assert!(!out.stdout.contains("help["), "{}", out.stdout);
+    let show = w.run_in(
+        &desk.elsewhere(),
+        &["session", "show", "uac@maykr", "--json"],
+    );
+    assert_eq!(code(&show), "no_such_session");
 }
 
 #[test]

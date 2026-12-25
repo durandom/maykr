@@ -146,7 +146,9 @@ screen[4]:
   
     1. Yes
   output
-help[1]: Run `maykr show maykr-7` for the bead it was woken for
+help[2]:
+  Run `maykr show maykr-7` for the bead it was woken for
+  Run `maykr session switch sentinel@maykr/maykr-7` to go to it (Slayer only)
 ";
     assert_eq!(shown, wanted);
 }
@@ -174,7 +176,7 @@ fn nothing_on_a_screen_can_pass_for_a_line_of_maykrs_own() {
 
     assert!(!shown.contains('\x1b'), "{shown}");
     let (_, screen) = shown.split_once("\nscreen[3]:\n").expect("a screen");
-    let (screen, help) = screen.split_once("\nhelp[1]: Run `maykr show ").unwrap();
+    let (screen, help) = screen.split_once("\nhelp[2]:\n  Run `maykr show ").unwrap();
     assert!(screen.lines().all(|line| line.starts_with("  ")), "{shown}");
     assert!(!help.contains("logout"), "{shown}");
 }
@@ -197,6 +199,8 @@ fn a_session_that_does_not_run_says_how_it_ended_and_shows_what_is_left_of_it() 
     let ended = show("sentinel@maykr/maykr-5");
     let wanted = "\nstate: exited with code 0\nscreen[1]: >\n";
     assert!(ended.contains(wanted), "{ended}");
+    let there = "`maykr session switch sentinel@maykr/maykr-5`";
+    assert!(ended.contains(there), "{ended}");
 
     // One that went with its mux left neither a code nor a terminal.
     let line = ["session", "show", "sentinel@maykr/maykr-5"];
@@ -206,6 +210,8 @@ fn a_session_that_does_not_run_says_how_it_ended_and_shows_what_is_left_of_it() 
     let lost = shown(serde_json::from_value(lost).unwrap(), &line);
     let wanted = "\nstate: exited and left no code\nscreen: none, its terminal is gone\n";
     assert!(lost.contains(wanted), "{lost}");
+    // Nobody is sent to a terminal that is gone.
+    assert!(!lost.contains("session switch"), "{lost}");
 
     // That is no reading that failed. One that did says why, and once.
     w.projects.mux().hides_screens(&triton(), true);
@@ -229,6 +235,72 @@ fn a_session_that_is_not_there_leads_to_the_list_of_those_that_are() {
     // A seat and a summon are the two names a session has.
     let wrong = ["session", "show", "maykr-7"];
     assert_eq!(w.fails(Some(&w.slayer), &wrong), (2, "usage".to_owned()));
+}
+
+/// Any session there is: one the daemon started by itself, too.
+#[test]
+fn session_switch_takes_a_seat_or_a_summon() {
+    let w = sessions();
+    let mux = w.projects.mux();
+    mux.shows(&triton(), &["laptop"]);
+
+    let wanted = "\
+result: sentinel maykr-7 of maykr · asked laptop to show it
+seat: sentinel@maykr/maykr-7
+arena: triton
+session: \"41:r4-assign:sentinel@maykr/maykr-7\"
+help[1]: It is the tab `sentinel maykr-7` in the session `maykr` of the mux on triton
+";
+    for which in ["sentinel@maykr/maykr-7", WAITS] {
+        let went = w.toon(&w.slayer, &["session", "switch", which]);
+        assert_eq!(went, wanted);
+    }
+    let asked = (triton(), parsed(WAITS), None);
+    assert_eq!(mux.switched(), [asked.clone(), asked]);
+    // With --json it is the answer as it came.
+    let went = w.slayer(&["session", "switch", WAITS]);
+    assert_eq!(went["type"], "session_switched");
+    assert_eq!(
+        went["shown"],
+        json!({ "is": "yes", "apps": ["laptop"] }),
+        "{went}"
+    );
+
+    // A bead is no name of a session, and one name is needed.
+    let bead = ["session", "switch", "maykr-7"];
+    assert_eq!(w.fails(Some(&w.slayer), &bead), (2, "usage".to_owned()));
+    let none = ["session", "switch"];
+    assert_eq!(w.fails(Some(&w.slayer), &none), (2, "usage".to_owned()));
+}
+
+/// That no app shows it is no failure. Its screen can be read all the same.
+#[test]
+fn a_session_no_app_shows_can_be_looked_at_from_here() {
+    let w = sessions();
+    for which in ["sentinel@maykr/maykr-7", WAITS] {
+        let went = w.toon(&w.slayer, &["session", "switch", which]);
+
+        let first = "result: \"sentinel maykr-7 of maykr · not shown: ";
+        assert!(went.starts_with(first), "{went}");
+        // The command names the session as he did: of a seat it may be
+        // another one tomorrow.
+        let look = format!("session show {which}");
+        let hint = format!("\n  Run `maykr {look}` to look at its screen from here\n");
+        assert!(went.ends_with(&hint), "{went}");
+        let line: Vec<&str> = look.split(' ').collect();
+        assert_eq!(w.slayer(&line)["session"]["summon"], WAITS);
+    }
+}
+
+#[test]
+fn where_no_session_is_a_switch_leads_to_the_list_of_those_that_are() {
+    let (w, _) = project();
+    let out = w.run(Some(&w.slayer), &["session", "switch", "uac@maykr"]);
+    assert_eq!(out.code, 1, "{}", out.stdout);
+    let code = "\ncode: no_such_session\n";
+    assert!(out.stdout.contains(code), "{}", out.stdout);
+    let list = "Run `maykr session list` to see the sessions there are";
+    assert!(out.stdout.contains(list), "{}", out.stdout);
 }
 
 #[test]

@@ -44,7 +44,7 @@ name = "claude"
 # The model: what [tiers] in the configuration of the harness names for it.
 tier = "flagship"
 
-# The Slayer may have a session of the UAC opened, and sit at it (`maykr seat open`).
+# The Slayer may have a session of the UAC opened, and sit at it (`maykr open uac`).
 # This table is the last one of the file.
 [open]
 # Unless he chooses otherwise it runs with the checks of its harness off (yolo): it can do

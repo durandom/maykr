@@ -281,6 +281,49 @@ fn a_take_tells_the_daemon_its_terminal_the_processes_above_it_and_the_project_o
     assert!(!home.exists(), "something was written");
 }
 
+/// The mux knows by that name which app the Slayer looks at.
+#[test]
+fn an_opening_and_a_switch_tell_the_daemon_their_terminal() {
+    use maykr_api::{ApiError, Credentials, ErrorCode, Request, Response, Verb};
+    use maykr_git_lab::clean_env;
+
+    let lines: [&[&str]; 2] = [&["open", "uac"], &["session", "switch", "uac@widget"]];
+    for line in lines {
+        for terminal in [None, Some("terminal:1")] {
+            let scratch = Scratch::new("from");
+            let socket = scratch.0.join("maykrd.sock");
+            let listener = Listener::bind(&Endpoint::Unix(socket.clone())).expect("bind");
+            let (tell, told) = std::sync::mpsc::channel();
+            // Nobody waits for it: a command that asks nothing must fail
+            // this test and not hold it.
+            thread::spawn(move || {
+                let keep = |request: &Request, _: &Credentials| {
+                    tell.send(request.clone()).unwrap();
+                    Response::Refused(ApiError::new(ErrorCode::NoSeat, "only asked"))
+                };
+                listener.serve_next(keep).expect("serve");
+            });
+
+            let mut command = Command::new(env!("CARGO_BIN_EXE_maykr"));
+            command.args(line).env_clear();
+            command.envs(clean_env(&scratch.0.join("home")));
+            command.env("MAYKR_DAEMON", format!("unix:{}", socket.display()));
+            if let Some(name) = terminal {
+                command.env(maykr_terminal::NAME_ENV, name);
+            }
+            let out = command.output().expect("it runs");
+
+            assert_eq!(out.status.code(), Some(1), "{}", stdout(&out));
+            let (Verb::SeatOpen { asked_from, .. } | Verb::SessionSwitch { asked_from, .. }) =
+                told.recv().unwrap().verb
+            else {
+                panic!("another verb was sent for {line:?}");
+            };
+            assert_eq!(asked_from.as_deref(), terminal, "{line:?}");
+        }
+    }
+}
+
 #[test]
 fn without_a_named_daemon_the_socket_of_the_daemons_home_is_asked() {
     let scratch = Scratch::new("home");
