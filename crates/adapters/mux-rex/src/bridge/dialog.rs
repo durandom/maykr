@@ -56,6 +56,9 @@ pub fn classify(screen: &str, status: Status) -> Option<Kind> {
         question_head(l)
             || (l.contains("Enter to select · Tab/Arrow keys to navigate")
                 || l.contains("Enter to select · ↑/↓ to navigate"))
+            // Codex offers a newer model before the first message. 1.0 does
+            // not know this screen.
+            || l.contains("Use existing model")
     });
     if trust {
         Some(Kind::Trust)
@@ -153,6 +156,23 @@ mod tests {
             Status::Blocked,
         );
         assert_eq!(kind, Some(Kind::Question));
+    }
+
+    /// Codex asks this before the first message, when the chosen model has a
+    /// successor. Not captured: put together from its source at 0.180.0
+    /// (`tui/src/model_migration.rs`).
+    #[test]
+    fn a_newer_model_offered_at_the_start_is_a_question() {
+        let screen = "\n  Codex just got an upgrade. Introducing gpt-5.1-codex-max.\n\n  \
+                      Upgrade to gpt-5.2-codex for the latest and greatest agentic coding model.\
+                      \n\n  You can continue using gpt-5.1-codex-mini if you prefer.\n\n\
+                      › 1. Try new model\n  2. Use existing model\n\n  \
+                      enter/esc confirm · ⌃c quit";
+        // It says nothing of itself yet.
+        for status in [Status::Unknown, Status::Blocked] {
+            assert_eq!(classify(screen, status), Some(Kind::Question), "{status:?}");
+        }
+        assert_eq!(classify(screen, Status::Other), None);
     }
 
     #[test]
