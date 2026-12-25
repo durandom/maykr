@@ -292,6 +292,28 @@ fn an_adoption_leaves_nothing_beside_the_store() {
     assert_eq!(store.journal_head(), before);
 }
 
+/// The same beads again are no work for the tool: nothing is copied and
+/// nothing is imported, not even to try it out.
+#[test]
+fn an_adoption_that_brings_nothing_new_asks_the_tool_for_no_import() {
+    if skipped().is_some() {
+        return;
+    }
+    let (scratch, dir) = new_store_dir("nothing-new");
+    let (counting, log) = stand_in(&scratch, "");
+    let mut store = BdStore::open(&counting, &dir).unwrap();
+    store.adopt(&backlog(), t(1)).unwrap();
+    // On the copy, and in earnest.
+    let imports = fs::read_to_string(&log).unwrap();
+    let both = format!("{0}.next\n{0}\n", dir.display());
+    assert_eq!(imports, both);
+
+    let done = store.adopt(&backlog(), t(2)).unwrap();
+
+    assert_eq!((done.new.len(), done.there.len()), (0, 4));
+    assert_eq!(fs::read_to_string(&log).unwrap(), imports);
+}
+
 /// An import keeps a label with a blank in front, and no later call can take
 /// it off again. So the adapter asks of an old bead what it asks of others.
 #[test]
