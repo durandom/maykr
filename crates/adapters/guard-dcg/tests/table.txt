@@ -628,6 +628,10 @@ system.processes:pkill | tmux split-window 'f() { pkill node; }; f'
 core.git:reset-hard | ssh h "tmux send-keys -t x 'git reset --hard' Enter"
 core.git:reset-hard | screen -S x -X stuff $'git reset --hard\\n'
 core.git:checkout-discard | cat > a.md <<EOT\nIt's `git checkout src/a.rs`\nEOT
+core.git:checkout-discard | cat > x.sh <<'EOT'\n#!/bin/bash\nset -e # it's fast\ncargo test || true\ngit checkout src/a.rs\nEOT\nchmod +x x.sh && ./x.sh
+core.git:checkout-discard | tee x.sh <<EOT\nfor f in a b; do echo \\$f; done\ngit checkout src/a.rs\nEOT\nbash x.sh
+core.git:checkout-discard | ssh h 'cat > x.sh <<"EOT"\ngit checkout src/a.rs\nEOT\nbash x.sh'
+core.git:checkout-discard | x=$(sh <<'EOT'\ngit checkout src/a.rs\nEOT\n) cat <<'EOT'\nx\nEOT
 core.git:reset-hard | x=$(cat <<'EOT')\ngit reset --hard\nEOT
 core.git:reset-hard | echo `bash <<'EOT'\ngit reset --hard\nEOT\n`
 
@@ -672,6 +676,8 @@ go | eval "# it's fine\ngit status"
 go | ls # It's fine\npython3 - <<'EOT'\nimport re\ns = "it's"\nre.sub(r'\\s+', ' ', s)\nEOT
 go | git commit -m "$(cat <<'EOT'\nIt's done: git checkout src/a.rs\n# Don't\nEOT\n)" && git log -1
 go | cat > a.sh <<'EOT'\nf() { pkill node; }\ngit checkout src/a.rs\nEOT
+go | cat > a.sh <<'EOT'\ngit checkout src/a.rs\nEOT\ngit add a.sh && bash x.sh
+go | ssh h 'cat > a.md <<"EOT"\ngit checkout src/a.rs\nEOT\nls'
 go | cat > a.md <<EOT\nIt's `git status`, not \\`git checkout src/a.rs\\`\nEOT
 go | bash <<EOT\nfor f in \\$(ls); do echo "\\$f"; done\ngit status\nEOT
 go | (cat <<'EOT') && ls\ngit reset --hard\nEOT

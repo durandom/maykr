@@ -42,11 +42,11 @@ pub(crate) fn texts(command: &str, dir: &Path, home: Option<&Path>) -> Vec<Strin
         dir: dir.to_owned(),
         home,
     };
-    misread(&apart, here, 0, &mut lines);
-    if apart.text == texts[1] {
+    let whole = misread(&apart, here, 0, &mut lines);
+    if whole == texts[1] {
         lines.pop();
     } else {
-        lines.push_str(&apart.text);
+        lines.push_str(&whole);
     }
     texts.dedup();
     texts.push(lines);
@@ -66,7 +66,14 @@ pub(crate) fn texts(command: &str, dir: &Path, home: Option<&Path>) -> Vec<Strin
 /// that shell gets or takes something else than is written, where it can be
 /// nothing but its script, and where it is typed in another terminal. `inside`
 /// says how many scripts are around this one.
-fn misread(script: &Script, here: Here<'_>, inside: usize, lines: &mut String) {
+///
+/// Gives the text of the script. What somebody else than a shell gets behind
+/// `<<` may be written to a file, and run later. The tool knows whether it is.
+/// So the commands that it misreads in there stand right before that text.
+fn misread(script: &Script, here: Here<'_>, inside: usize, lines: &mut String) -> String {
+    let mut whole = String::new();
+    // How much of the text is in there already.
+    let mut taken = 0;
     // The directories it went to, and in how many brackets.
     let mut went = vec![(0, here)];
     let mut before = Vec::new();
@@ -85,13 +92,13 @@ fn misread(script: &Script, here: Here<'_>, inside: usize, lines: &mut String) {
         if let Some(shell) = shell(&words).filter(|_| inside < DEEPEST) {
             let own = &words[shell..];
             let mut hand = |script: &Script, once_more: bool| {
-                misread(script, here.clone(), inside + 1, lines);
-                if script.whole && once_more {
-                    add(&script.text, lines);
+                let text = misread(script, here.clone(), inside + 1, lines);
+                if script.whole && (once_more || text != script.text) {
+                    add(&text, lines);
                 }
             };
             let sure = reads_its_input(own) || own.iter().any(is_terminal);
-            for script in &command.handed {
+            for (_, script) in &command.handed {
                 hand(script, sure || script.unescaped);
             }
             let piped = if command.fed { &before[..] } else { &[] };
@@ -99,9 +106,20 @@ fn misread(script: &Script, here: Here<'_>, inside: usize, lines: &mut String) {
                 let script = read(&text, true, 0);
                 hand(&script, sure || script.text != text);
             }
+        } else {
+            for (at, written) in command.handed.iter().filter(|(_, text)| text.whole) {
+                whole.push_str(&script.text[taken..*at]);
+                let text = misread(written, here.clone(), inside + 1, &mut whole);
+                taken = *at;
+                if !written.unescaped {
+                    whole.push_str(&text);
+                    taken += written.text.len();
+                }
+            }
         }
         // The tool does not read as much, and that is a no.
-        if lines.len() > LONGEST {
+        if lines.len() + whole.len() > LONGEST {
+            lines.push_str(&whole);
             break;
         }
         match words[..] {
@@ -120,6 +138,8 @@ fn misread(script: &Script, here: Here<'_>, inside: usize, lines: &mut String) {
         }
         before = words;
     }
+    whole.push_str(&script.text[taken..]);
+    whole
 }
 
 /// Adds a text on lines of its own.
@@ -190,8 +210,9 @@ struct Command {
     depth: usize,
     /// It reads what the one before it says.
     fed: bool,
-    /// The scripts behind `<<` that it reads, when it is a shell.
-    handed: Vec<Script>,
+    /// The texts behind `<<` that it reads, or that nobody else on its line
+    /// does, as scripts. Each with the place where it stands in the text.
+    handed: Vec<(usize, Script)>,
     /// The commands in the texts behind its line. The shell around them runs
     /// those.
     texts: Vec<Script>,
@@ -495,37 +516,45 @@ impl Reader<'_> {
     /// them, whatever stands before it.
     fn texts_behind_the_line(&mut self) {
         let ends = std::mem::take(&mut self.place().ends);
-        let texts: Vec<String> = ends.iter().map(|end| self.text_up_to(end)).collect();
+        let texts = ends.into_iter().map(|end| self.text_up_to(end));
+        let texts: Vec<_> = texts.collect();
         let commands = self.commands.len();
         let first = std::mem::replace(&mut self.place().line, commands);
         if !self.apart || self.inside >= DEEPEST {
             return;
         }
         let (whole, inside) = (&self.read, self.inside + 1);
-        let texts = || ends.iter().zip(&texts);
         let line = &mut self.commands[first..];
         if let Some(last) = line.last_mut() {
-            let run = texts().filter(|(end, _)| !end.quoted);
-            last.texts = run.map(|(_, text)| read_text(text, inside)).collect();
+            let run = texts.iter().filter(|(end, ..)| !end.quoted);
+            last.texts
+                .extend(run.map(|(_, _, text)| read_text(text, inside)));
         }
-        let shells = line
-            .iter_mut()
-            .filter(|command| shell(&command.words(whole)).is_some());
-        // Best the one that can take it for its script.
-        if let Some(reader) = shells.max_by_key(|command| reads_its_input(&command.words(whole))) {
-            let scripts = texts().map(|(end, text)| match unescaped(text) {
-                got if !end.quoted && got != *text => Script {
-                    unescaped: true,
-                    ..read(&got, true, inside)
-                },
-                _ => read(text, true, inside),
-            });
-            reader.handed = scripts.collect();
+        // Best the shell that can take it for its script.
+        let best = |command: &&mut Command| {
+            let words = command.words(whole);
+            shell(&words).map(|_| reads_its_input(&words))
+        };
+        if let Some(reader) = line.iter_mut().max_by_key(best) {
+            for (end, at, text) in &texts {
+                let got = unescaped(text);
+                let unescaped = !end.quoted && got != *text;
+                let script = read(if unescaped { &got } else { text }, true, inside);
+                reader.handed.push((
+                    *at,
+                    Script {
+                        unescaped,
+                        ..script
+                    },
+                ));
+            }
         }
     }
 
-    /// Takes the text up to its end word, and that word. Gives the text.
-    fn text_up_to(&mut self, end: &End) -> String {
+    /// Takes the text up to its end, and that. Gives where it stands now, and
+    /// the text as it was.
+    fn text_up_to(&mut self, end: End) -> (End, usize, String) {
+        let at = self.read.len();
         let (text, rest) = self.rest.split_at(end.find(self.rest));
         // Without quotes around the word the lines are joined before anybody
         // reads the text.
@@ -548,7 +577,7 @@ impl Reader<'_> {
         let plain = self.apart && end.is_odd() && !word.is_empty();
         self.put(if plain { "E" } else { word }, word.len());
         self.keep(line.len() - word.len());
-        text.to_owned()
+        (end, at, text.to_owned())
     }
 
     /// A comment goes, up to the end of its line or of its backticks. In a
@@ -1119,12 +1148,44 @@ mod tests {
             // Without quotes around the end word the first shell runs what
             // stands in a text, and takes some backslashes out.
             ("a <<E\nit's `gfind b` \"\nE", "find b\na <<E\nE"),
-            ("a <<E && b\n(c) $(gfind \"$(d)\")\nE", "find \"$(d)\""),
-            ("x=\"$(a <<E\n`gfind b`\nE\n)\"", "find b"),
+            (
+                "a <<E && b\n(c) $(gfind \"$(d)\")\nE",
+                "find \"$(d)\"\na <<E && b\nfind \"$(d)\"\n(c) $(gfind \"$(d)\")\nE",
+            ),
+            (
+                "x=\"$(a <<E\n`gfind b`\nE\n)\"",
+                "find b\nx=\"$(a <<E\nfind b\n`gfind b`\nE\n)\"",
+            ),
             // What can be nothing but its script stands there in any case.
             ("sh <<'E'\na\nE", "a"),
             ("a <<E | sudo sh -s b\nc\nE", "c"),
             ("sh a && sh <<'E' && sh b\nc\nE", "c"),
+            // Another text on the line takes none away.
+            ("(sh a <<'E'\ngfind a\nE\n) <<'F'\nb\nF", "find a"),
+            (
+                "(a <<E\n`gfind b`\nE\n) <<F\nc\nF",
+                "find b\n(a <<E\nfind b\n`gfind b`\nE\n) <<F\nc\nF",
+            ),
+            // Whether the file is run that a text is written to, the tool knows.
+            ("a <<E\nxargs", "a <<E\nxargs x\nxargs"),
+            ("a <<'E'\n`gfind a`\nE", "a <<'E'\nfind a\n`gfind a`\nE"),
+            ("a <<E\n\\$(gfind a)\nE", "a <<E\nfind a\n\\$(gfind a)\nE"),
+            (
+                "a > b <<'E'\nc\ngfind a\nE\nsh b",
+                "a > b <<'E'\nfind a\nc\ngfind a\nE\nsh b",
+            ),
+            (
+                "a <<E; b <<F\ngfind \\$a\nE\ngfind c\nF",
+                "a <<E; b <<F\nfind $a\ngfind \\$a\nE\nfind c\ngfind c\nF",
+            ),
+            (
+                "a <<'E'\nb <<'F'\ngfind c\nF\nE",
+                "a <<'E'\nb <<'F'\nfind c\ngfind c\nF\nE",
+            ),
+            (
+                "sh a <<'E'\nb <<'F'\ngfind c\nF\nE",
+                "b <<'F'\nfind c\ngfind c\nF",
+            ),
             ("echo 'a b' | sh", "a b"),
             ("echo 'gfind a' |\n  sudo sh -e", "find a\ngfind a"),
             // One with backslashes stands there as this shell gets it.
@@ -1155,10 +1216,6 @@ mod tests {
         }
         // Nobody runs these.
         for command in [
-            "a <<'E'\ngfind a\nE",
-            "a <<'E' > b\ngfind a\nE\nsh b",
-            "sh a\nb <<'E'\ngfind a\nE",
-            "sh a\nx=$(b <<'E'\ngfind a\nE\n)",
             "echo 'gfind a'",
             "echo 'gfind a'; sh",
             "echo 'gfind a' || sh",
@@ -1166,10 +1223,7 @@ mod tests {
             "echo 'a b' | sh c",
             "echo 'a b' | ssh h 'c'",
             // Nor these, whatever stands in them.
-            "a <<'E'\n`gfind a`\nE",
-            "a <<E\n(gfind a) 'gfind b'\nE",
-            "a <<E\nxargs",
-            "a <<E\n\\$(gfind a)\nE",
+            "a <<E\n'gfind b'\nE",
             "sh a <<'E'\na \\$b\nE",
         ] {
             one(command, command);
@@ -1228,6 +1282,11 @@ mod tests {
         // No more than the tool reads is collected, here one in the other.
         let last = asked(&"gfind $(".repeat(5000)).pop().expect("a text");
         assert!(last.len() > LONGEST && last.len() < 2 * LONGEST);
+        // What is not looked at any more is never kept silent, not even where
+        // the text around it is no script.
+        let long = "gfind $(".repeat(5000);
+        let last = asked(&format!("sh a <<'E'\na <<'F'\n{long}\nF\nit's\nE")).pop();
+        assert!(last.expect("a text").len() > LONGEST);
         // Nor are more texts read in each other than anybody writes.
         assert!(!asked(&"sh <<'E'\n".repeat(5000)).is_empty());
         // Many commands take no longer than their length.
