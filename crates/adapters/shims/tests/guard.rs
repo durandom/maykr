@@ -215,10 +215,13 @@ fn the_reset_is_refused() -> Said {
 fn a_go_is_silent() {
     let stage = Stage::new("guard-go");
     let odd = "echo \"a'b\\c\" | tee 'x\ty'\ngit status 'ü'";
-    stage.answers(&[lets("git status"), lets(odd)]);
+    stage.answers(&[lets("git status"), lets(odd), lets("git status")]);
     assert_eq!(stage.about("git status"), go());
     assert_eq!(stage.about(odd), go());
-    assert_eq!(stage.asked(), ["git status", odd]);
+    // A harness may end its question with a line break.
+    let question = json!({"cwd": "/", "tool_input": {"command": "git status"}});
+    assert_eq!(stage.hears(&format!("\n {question} \r\n")), go());
+    assert_eq!(stage.asked(), ["git status", odd, "git status"]);
 }
 
 #[test]

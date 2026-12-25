@@ -10,6 +10,8 @@
 //!   only text. So does the escaped one in `$'it\'s'`.
 //! - So does, now and then, an apostrophe in a text behind `<<`, and one in
 //!   quotes that stand in other quotes.
+//! - It reads a text behind `<<` as it is written. The shell that gets it may
+//!   find `$(…)` where `\$(…)` is written.
 //! - Some commands it knows only at some places, or in some words (`apart`).
 
 use std::ops::Range;
@@ -365,7 +367,6 @@ impl Reader<'_> {
                 self.open.pop();
                 self.quotes -= 1;
             }
-            '"' if open == Some(Open::Text) => {}
             '"' => {
                 self.open.push(Open::Quotes);
                 self.quotes += 1;
@@ -941,6 +942,14 @@ mod tests {
                 &format!("a <<{plain} b\nE\nc"),
             );
         }
+        assert_eq!(
+            asked("a <<'E\\'\nit's\nE\\\nb"),
+            [
+                "a <<'E\\'\nit's\nEb",
+                "a <<'E\\'\nit's\nE\\\nb",
+                "a <<\\E\nE\nb",
+            ]
+        );
         // Without its end it goes on to the end of the command.
         apart("cat <<'E'\nit's\n E\n\tE\nE F\nls # x", "cat <<'E'\n");
         for command in ["cat <<'E'\nls # x", "cat <<E", "cat <<"] {
@@ -1139,6 +1148,7 @@ mod tests {
                 "a tmux new \"sh -c 'gfind b'\" 'c'",
                 "find b\nsh -c 'gfind b'\nc",
             ),
+            ("ssh h tmux send-keys -t a 'b c' Enter", "b c"),
             ("tmux load-buffer - <<'E'\na\nE", "a"),
         ] {
             apart(command, text);
@@ -1148,6 +1158,7 @@ mod tests {
             "a <<'E'\ngfind a\nE",
             "a <<'E' > b\ngfind a\nE\nsh b",
             "sh a\nb <<'E'\ngfind a\nE",
+            "sh a\nx=$(b <<'E'\ngfind a\nE\n)",
             "echo 'gfind a'",
             "echo 'gfind a'; sh",
             "echo 'gfind a' || sh",
@@ -1217,6 +1228,8 @@ mod tests {
         // No more than the tool reads is collected, here one in the other.
         let last = asked(&"gfind $(".repeat(5000)).pop().expect("a text");
         assert!(last.len() > LONGEST && last.len() < 2 * LONGEST);
+        // Nor are more texts read in each other than anybody writes.
+        assert!(!asked(&"sh <<'E'\n".repeat(5000)).is_empty());
         // Many commands take no longer than their length.
         let last = asked(&"gfind a\n".repeat(50_000)).pop();
         assert_eq!(last.map(|text| text.len()), Some(50_000 * 7 - 1));

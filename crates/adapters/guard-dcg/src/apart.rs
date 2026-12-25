@@ -266,7 +266,7 @@ fn is_about_no_file(flag: &str) -> bool {
                     .iter()
                     .any(|known| name.starts_with(known))
         }
-        None => flag.contains(['b', 'B', 'd', 'l', 't', '2', '3']),
+        None => flag.contains(['b', 'B', 'd', 't', '2', '3']),
     }
 }
 
@@ -392,7 +392,7 @@ mod tests {
             ("git checkout ../a", "git checkout -- ../a"),
             ("git checkout /a", "git checkout -- /a"),
             ("git checkout ~/a", "git checkout -- ~/a"),
-            ("git checkout :/", "git checkout -- :/"),
+            ("git checkout :/a", "git checkout -- :/a"),
             ("git checkout a/", "git checkout -- a/"),
             ("git checkout *", "git checkout -- *"),
             ("git checkout a/?", "git checkout -- a/?"),

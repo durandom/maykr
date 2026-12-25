@@ -682,6 +682,8 @@ go | echo 'git is fine' | ssh h 'cat > a.md'
 go | tmux new -d git reset --hard
 go | docker exec x pkill node
 go | npx foo git reset --hard
+go | npx concurrently 'git reset --hard' ls
+go | printf 'git reset --hard\\n' > x.sh && bash x.sh
 go | fd -e rs -x git checkout --
 go | wt switch x -x 'git reset --hard'
 go | echo git reset --hard | xargs
