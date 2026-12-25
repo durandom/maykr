@@ -8,17 +8,17 @@
 //! was read is forgotten: what is on the screen is known, or it is not
 //! there.
 
-use maykr_api::{BeadRow, InboxView};
+use maykr_api::{BeadRow, InboxView, OpeningView, SeatOpenedView, ShownView};
 use maykr_core::protocol::INBOX;
 use maykr_core::steering::{Action, is_reserved_label};
-use maykr_core::{BeadId, Change, ChangeSeq, InboxKind, ProjectKey, Timestamp};
+use maykr_core::{BeadId, Change, ChangeSeq, InboxKind, ProjectKey, RoleName, Timestamp};
 use ratatui::crossterm::event::KeyCode;
 
 use crate::ask::{Ask, Detail, Snapshot, Told, Trouble, Write};
-use crate::over::{Editor, Kind, Opening, Opens, Stage, Steer, Step};
+use crate::over::{Editor, Field, Kind, Opening, Opens, Pick, Stage, Steer, Step};
 use crate::tree::{self, Shown};
 use crate::ui::{Hit, Seen};
-use crate::work;
+use crate::{words, work};
 
 /// How often the browser asks what happened in the open Project, in
 /// milliseconds.
@@ -309,9 +309,10 @@ impl Hud {
     // What is told.
 
     pub fn told(&mut self, told: Told) {
+        // What went the way of the writes ends no read.
         self.reading &= matches!(
             told,
-            Told::Preview { .. } | Told::Written(_) | Told::Opened(..)
+            Told::Preview { .. } | Told::Written(_) | Told::Openings(..) | Told::Opened { .. }
         );
         let trouble = match &told {
             Told::Projects(Err(why))
@@ -323,7 +324,10 @@ impl Hud {
                 preview: Err(why), ..
             }
             | Told::Written(Err(why))
-            | Told::Opened(_, Err(why)) => Some(why.clone()),
+            | Told::Openings(_, Err(why))
+            | Told::Opened {
+                opened: Err(why), ..
+            } => Some(why.clone()),
             _ => None,
         };
         match trouble.filter(Trouble::nothing_is_known) {
@@ -394,18 +398,12 @@ impl Hud {
                 }
             }
             Told::Written(done) => self.written(done),
-            Told::Opened(project, told) => {
-                let asked = |opening: &&mut Opening| {
-                    opening.project == project && opening.stage == Opens::Sent
-                };
-                if let Some(opening) = self.opening.as_mut().filter(asked) {
-                    opening.stage = match told {
-                        Ok(opened) => Opens::Open(opened),
-                        Err(why) => Opens::Failed(why),
-                    };
-                    self.cover();
-                }
-            }
+            Told::Openings(project, openings) => self.can_be_opened(&project, openings),
+            Told::Opened {
+                project,
+                role,
+                opened,
+            } => self.opened(&project, &role, opened),
         }
     }
 
@@ -423,12 +421,14 @@ impl Hud {
     }
 
     /// Nothing is known any more. Where the Slayer is and what they write
-    /// stays.
+    /// stays, and so does what was said since it was lost.
     fn lost(&mut self, why: Trouble) {
         self.shown = None;
         self.detail = None;
         self.news = None;
-        self.message = None;
+        if !self.is_down() {
+            self.message = None;
+        }
         self.projects_behind = true;
         self.projects.iter_mut().for_each(Known::forget);
         if let Some(steer) = &mut self.steer
@@ -738,7 +738,7 @@ impl Hud {
             KeyCode::Char('-') => self.edit(Kind::LabelRemove),
             KeyCode::Char('a') => self.answer(),
             KeyCode::Char('d') => self.dismiss(),
-            KeyCode::Char('u') => self.open_seat(),
+            KeyCode::Char('o') => self.open_session(),
             _ if self.view == View::Beads && self.pages.is_empty() => self.tree_key(key),
             _ => {}
         }
@@ -935,23 +935,83 @@ impl Hud {
         }
     }
 
-    // A session of the UAC.
+    // Opening a session.
 
-    /// Says what opening a session of the UAC means. Among the Projects
-    /// it is about the line the choice stands on, elsewhere about the open
-    /// Project. Nothing is asked of the daemon before the yes.
-    fn open_seat(&mut self) {
-        let project = if self.view == View::Projects {
+    /// Asks what can be opened. Among the Projects it is about the line the
+    /// choice stands on, elsewhere about the open Project. Nothing is
+    /// opened before the yes.
+    fn open_session(&mut self) {
+        let (project, none) = if self.view == View::Projects {
             let chosen = self.projects.get(self.project_at);
-            chosen.map(|known| known.key.clone())
+            let project = chosen.map(|known| known.key.clone());
+            (project, "There is no Project to open a session in.")
         } else {
-            self.open.clone()
+            let none = "No Project is open: choose one with `p`, then open a session of it.";
+            (self.open.clone(), none)
         };
-        let Some(project) = project else {
+        match project {
+            Some(project) => self.ask_what_can_be_opened(project),
+            None => self.message = Some(none.to_owned()),
+        }
+    }
+
+    fn ask_what_can_be_opened(&mut self, project: ProjectKey) {
+        self.to_write = Some(Ask::Openings(project.clone()));
+        let stage = Opens::Asking;
+        self.opening = Some(Opening { project, stage });
+        self.cover();
+    }
+
+    /// The box that waits for it takes it, and no other.
+    fn can_be_opened(&mut self, project: &ProjectKey, told: Result<Vec<OpeningView>, Trouble>) {
+        if let Some(opening) = &mut self.opening
+            && opening.project == *project
+            && opening.stage == Opens::Asking
+        {
+            opening.stage = match told {
+                Ok(openings) => Pick::new(openings).map_or(Opens::Nothing, Opens::Pick),
+                Err(why) => Opens::Unknown(why),
+            };
+            self.cover();
+        }
+    }
+
+    /// What came of an opening. The box goes when an app was asked to show
+    /// the session: whoever comes back finds the view, and the line at its
+    /// foot. Else it stays, for it says where the session is.
+    fn opened(
+        &mut self,
+        project: &ProjectKey,
+        role: &RoleName,
+        told: Result<Box<SeatOpenedView>, Trouble>,
+    ) {
+        let Some(opening) = &mut self.opening else {
             return;
         };
-        let stage = Opens::Review;
-        self.opening = Some(Opening { project, stage });
+        let Opens::Sent(pick) = &opening.stage else {
+            return;
+        };
+        if opening.project != *project || pick.opening().role != *role {
+            return;
+        }
+        match told {
+            Ok(opened) => {
+                self.message = Some(words::opened(&opened));
+                if matches!(opened.shown, ShownView::Yes { .. }) {
+                    self.opening = None;
+                    return;
+                }
+                opening.stage = Opens::Open(opened);
+            }
+            Err(why) => {
+                self.message = Some(if why.may_be_done() {
+                    format!("Whether {role} of {project} was opened is not known.")
+                } else {
+                    format!("{role} of {project} is not open: {why}")
+                });
+                opening.stage = Opens::Failed(pick.clone(), why);
+            }
+        }
         self.cover();
     }
 
@@ -960,25 +1020,62 @@ impl Hud {
         let Some(opening) = &mut self.opening else {
             return;
         };
-        match (&opening.stage, key) {
+        match (&mut opening.stage, key) {
             // It is on its way: whoever leaves now does not hear of it.
-            (Opens::Sent, _) => {}
-            (_, KeyCode::Esc) => self.opening = None,
-            (Opens::Review, KeyCode::Char('y')) if !down && self.seen.end => {
-                self.to_write = Some(Ask::Open(opening.project.clone()));
-                opening.stage = Opens::Sent;
+            (Opens::Sent(_), _) => {}
+            (_, KeyCode::Esc) => {
+                self.opening = None;
+                self.to_write = None;
+            }
+            (Opens::Pick(pick), KeyCode::Char('y')) if !down && self.seen.end => {
+                self.to_write = Some(pick.ask(opening.project.clone()));
+                opening.stage = Opens::Sent(pick.clone());
+            }
+            (Opens::Pick(pick), KeyCode::Left | KeyCode::Right) => {
+                if pick.change(key == KeyCode::Right) {
+                    self.cover();
+                }
+            }
+            // Past the last line the way down goes on through the text, and
+            // back the same way.
+            (Opens::Pick(pick), KeyCode::Down | KeyCode::Char('j'))
+                if pick.line + 1 < Field::ALL.len() =>
+            {
+                pick.line += 1;
+            }
+            (Opens::Pick(pick), KeyCode::Up | KeyCode::Char('k'))
+                if self.over_scroll == 0 && pick.line > 0 =>
+            {
+                pick.line -= 1;
             }
             // Asked again: one that is open is not opened twice, so an
             // answer that was lost costs nothing.
-            (Opens::Failed(_), KeyCode::Char('u')) => {
-                opening.stage = Opens::Review;
+            (Opens::Failed(pick, _), KeyCode::Char('o')) => {
+                opening.stage = Opens::Pick(pick.clone());
                 self.cover();
             }
-            (_, KeyCode::Up) => self.move_text(-1),
-            (_, KeyCode::Down) => self.move_text(1),
+            (Opens::Unknown(_) | Opens::Nothing, KeyCode::Char('o')) if !down => {
+                let project = opening.project.clone();
+                self.ask_what_can_be_opened(project);
+            }
+            (_, KeyCode::Up | KeyCode::Char('k')) => self.move_text(-1),
+            (_, KeyCode::Down | KeyCode::Char('j')) => self.move_text(1),
             (_, KeyCode::PageUp) => self.move_text(-10),
             (_, KeyCode::PageDown) => self.move_text(10),
             _ => {}
+        }
+    }
+
+    /// A click on a line of the choice goes to it, one more changes it.
+    fn click_choice(&mut self, line: usize) {
+        if let Some(opening) = &mut self.opening
+            && let Opens::Pick(pick) = &mut opening.stage
+        {
+            if pick.line == line {
+                self.key(KeyCode::Right);
+            } else {
+                pick.line = line;
+            }
         }
     }
 
@@ -1107,6 +1204,9 @@ impl Hud {
                 if let Some(editor) = &mut self.editor {
                     editor.at = line;
                     return;
+                }
+                if self.opening.is_some() {
+                    return self.click_choice(line);
                 }
                 if !self.pages.is_empty() {
                     let again = self.related_at == line;

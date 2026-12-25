@@ -242,6 +242,14 @@ impl Desk {
         }
     }
 
+    /// A second browser on the same daemon.
+    fn another(&self) -> Self {
+        let token = self.login.borrow().clone();
+        let mut desk = Self::over(self.factory.clone(), token, Some("maykr"));
+        desk.settle();
+        desk
+    }
+
     /// Everything the browser asks now is answered, until it asks nothing
     /// more. Gives what is on the screen then.
     fn settle(&mut self) -> String {

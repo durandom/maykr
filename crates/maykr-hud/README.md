@@ -19,21 +19,37 @@ Slayer's.
 | `G` `H` | take the go back, take the hold off: the same way |
 | `c` `+` `-` | comment, add a label, take one off |
 | `a` `d` | in the Inbox or on a bead that is in it: answer, dismiss |
-| `u` | open a session of the UAC to sit at: says what it means, `y` opens it |
+| `o` | open a session to sit at: choose its role, harness and yolo, `y` opens it |
 | `/` `x` `s` space | in the beads: find, all again, closed ones too, fold |
 | `r` | read everything anew |
 | `q` | quit |
 
-A write is shown whole before it is sent, `y` sends it, once. When the
-answer to it is lost, the browser says that nobody knows whether it was done.
+What you write, choose or confirm lies as a box over the view. It takes every
+key until Esc. A write is shown whole before it is sent, `y` sends it, once.
+When the answer to it is lost, the browser says that nobody knows whether it
+was done.
 
-`u` has the daemon open a session of the UAC, in the mux of the UAC's Arena.
-Among the Projects it is about the line the choice stands on, elsewhere about
-the open Project. The screen says what it means, and nothing is sent before
-the `y`. What the daemon answers stays until Esc: the name to switch to, and
-the mode the session was asked to start in. When the answer is lost, `u` asks
-again: a session that is open is not opened twice. `maykr seat leave <seat>`
-ends the session.
+## Opening a session
+
+`o` has the daemon open a session for you to sit at, in the mux of its role's
+Arena. Among the Projects it is about the line the choice stands on, elsewhere
+about the open Project.
+
+The box asks for three things: the role, the harness and yolo. The roles are
+those whose role file has a table `[open]`. What the role file says is chosen
+already, so `o` and `y` open the UAC as it is always wanted. Up and down go
+from line to line, left and right take another choice. With one choice only,
+the box says that it is the only one. Nothing is opened before the `y`.
+
+Then the daemon asks an app of yours to show the session, and the line at the
+foot says so: "asked laptop to show it". More than that nobody knows: what an
+app shows cannot be read. When no app was asked, the box stays. It says why,
+where the session is, and how it ends (`maykr seat leave <seat>`).
+
+A session that is open already is not opened twice: you go to it, and what you
+chose does not count. So when an answer is lost, `o` and `y` again do no harm.
+
+## Trying it
 
 To try it without an install: `MAYKR_TEST_BD=<work store tool> sh scripts/demo.sh`
 in a terminal. It makes a throwaway daemon with one Project full of example

@@ -1,7 +1,8 @@
 //! Words for people: an age, a change, and a text without what a terminal
 //! would obey.
 
-use maykr_core::{ChangeKind, LandingResult, Timestamp, Verdict};
+use maykr_api::{SeatOpenedView, ShownView};
+use maykr_core::{ChangeKind, LandingResult, SeatAddress, Timestamp, Verdict};
 
 /// How long ago something was, in its largest unit.
 pub fn ago(then: Timestamp, now: Timestamp) -> String {
@@ -33,6 +34,48 @@ pub fn lines(text: &str) -> Vec<String> {
 /// A text as one line.
 pub fn line(text: &str) -> String {
     lines(text).join(" ")
+}
+
+pub const fn on_or_off(on: bool) -> &'static str {
+    if on { "on" } else { "off" }
+}
+
+/// A seat as a person calls it, with its Project.
+pub fn who(seat: &SeatAddress) -> String {
+    format!("{} of {}", seat.title(), seat.project)
+}
+
+/// Whether an app shows a session now. One that was asked is said to be
+/// asked: that it did as it was asked, nobody can see.
+pub fn shown(shown: &ShownView) -> String {
+    match shown {
+        ShownView::Yes { apps } => {
+            let apps: Vec<String> = apps.iter().map(|app| line(app)).collect();
+            let named = match &apps[..] {
+                [] => "an app".to_owned(),
+                [one] => one.clone(),
+                [others @ .., last] => format!("{} and {last}", others.join(", ")),
+            };
+            format!("asked {named} to show it")
+        }
+        ShownView::No { why } => format!("not shown: {}", line(why)),
+    }
+}
+
+/// What came of an opening, in one line.
+pub fn opened(opened: &SeatOpenedView) -> String {
+    let who = who(&opened.seat);
+    let mut says = match &opened.started {
+        Some(started) => {
+            let yolo = on_or_off(started.yolo);
+            format!("{who} is open ({}, yolo {yolo})", started.harness)
+        }
+        None => format!("{who} was open already"),
+    };
+    if !opened.stays {
+        says.push_str(", and ends with its report");
+    }
+    format!("{says} · {}", shown(&opened.shown))
 }
 
 /// How much of a value is said of a change, in characters. The bead has

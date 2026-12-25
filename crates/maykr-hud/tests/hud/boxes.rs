@@ -27,7 +27,7 @@ fn with_a_long_text() -> Mission {
 
 #[test]
 fn an_overlay_is_a_box_and_the_view_stays_visible_around_it() {
-    for (key, title) in [("c", "Comment on"), ("g", "Go on"), ("u", "Open a session")] {
+    for (key, title) in [("c", "Comment on"), ("g", "Go on"), ("o", "Open a session")] {
         let mut m = mission();
         let before = m.desk.screen();
 

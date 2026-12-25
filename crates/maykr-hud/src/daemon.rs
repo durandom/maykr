@@ -1,15 +1,12 @@
 //! The data layer: asks the daemon through its API, and nobody else.
 
 use maykr_api::{
-    Envelope, ErrorCode, Reply, Request, Response, SeatOpenedView, Transport, TransportError, Verb,
+    Envelope, ErrorCode, OpeningView, Reply, Request, Response, SeatOpenedView, Transport,
+    TransportError, Verb,
 };
-use maykr_core::{ChangeSeq, ParseError, ProjectKey};
+use maykr_core::{ChangeSeq, ProjectKey, RoleName};
 
 use crate::ask::{Ask, Detail, Snapshot, Source, Told, Trouble, Write};
-
-/// The role a session is opened for: the one the shipped rules name as the
-/// one that coordinates a Project.
-const COORDINATES: &str = "uac";
 
 /// The daemon behind a transport.
 ///
@@ -106,14 +103,27 @@ where
         }
     }
 
-    /// Has a session of the UAC opened, on the harness and with the checks
-    /// its role file names.
-    fn open(&mut self, project: &ProjectKey) -> Result<Box<SeatOpenedView>, Trouble> {
-        let role = COORDINATES.parse();
+    fn openings(&mut self, project: &ProjectKey) -> Result<Vec<OpeningView>, Trouble> {
+        match self.call(Some(project), Verb::Openings {})? {
+            Reply::Openings { openings } => Ok(openings),
+            other => Err(odd(&other)),
+        }
+    }
+
+    /// Has a session opened. What the Slayer saw on the screen is asked
+    /// for, also where it is what the role file says: that may have
+    /// changed since.
+    fn open(
+        &mut self,
+        project: &ProjectKey,
+        role: &RoleName,
+        harness: String,
+        yolo: bool,
+    ) -> Result<Box<SeatOpenedView>, Trouble> {
         let verb = Verb::SeatOpen {
-            role: role.map_err(|error: ParseError| Trouble::Garbled(error.to_string()))?,
-            harness: None,
-            yolo: None,
+            role: role.clone(),
+            harness: Some(harness),
+            yolo: Some(yolo),
             asked_from: self.terminal.clone(),
         };
         match self.call(Some(project), verb)? {
@@ -261,9 +271,22 @@ where
                 }
             }
             Ask::Write { project, write } => Told::Written(self.write(&project, write)),
-            Ask::Open(project) => {
-                let opened = self.open(&project);
-                Told::Opened(project, opened)
+            Ask::Openings(project) => {
+                let openings = self.openings(&project);
+                Told::Openings(project, openings)
+            }
+            Ask::Open {
+                project,
+                role,
+                harness,
+                yolo,
+            } => {
+                let opened = self.open(&project, &role, harness, yolo);
+                Told::Opened {
+                    project,
+                    role,
+                    opened,
+                }
             }
         }
     }
