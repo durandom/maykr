@@ -265,3 +265,36 @@ fn the_inbox_of_the_slayer_spans_every_project() {
     assert_eq!(items.len(), 1);
     assert_eq!(items[0].project, other);
 }
+
+#[test]
+fn what_waits_in_one_project_is_what_the_slayer_finds_in_its_inbox() {
+    let w = world();
+    let slayer = w.slayer();
+    assert_eq!(w.api().waiting(&w.project), Ok(Vec::new()));
+    let one = w.sentinel_at_work(&w.one);
+    w.call(&one, Verb::Brief { summon: None }).unwrap();
+    let ask = Verb::Ask {
+        about: w.one.clone(),
+        question: "Keep the old API?".to_owned(),
+        options: vec!["keep".to_owned(), "break".to_owned()],
+        recommendation: None,
+    };
+    w.call(&one, ask).unwrap();
+    let note = Verb::Notify {
+        bead: w.one.clone(),
+        kind: InboxKind::Notice,
+        text: "The plan is ready.".to_owned(),
+    };
+    w.call(&one, note).unwrap();
+
+    let waiting = w.api().waiting(&w.project).unwrap();
+
+    let mut kinds: Vec<InboxKind> = waiting.iter().map(|item| item.kind).collect();
+    kinds.sort();
+    assert_eq!(kinds, [InboxKind::Decision, InboxKind::Notice]);
+    assert_eq!(waiting, inbox(&w, &slayer));
+    // An Inbox that cannot be read is no empty one.
+    w.projects.make_unavailable(&w.project);
+    let error = w.api().waiting(&w.project).unwrap_err();
+    assert_eq!(error.code, ErrorCode::Unavailable);
+}
