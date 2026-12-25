@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use maykr_api::{MayOpen, SeatOpenedView, ShownView, Verb, WhichSession};
+use maykr_api::{ErrorCode, MayOpen, SeatOpenedView, ShownView, TerminalClaim, Verb, WhichSession};
 use maykr_core::harness::Choice;
 use maykr_core::{Mux, ProjectKey, SeatAddress};
 use maykr_hud::{Ask, Daemon, Source, Told};
@@ -578,16 +578,15 @@ fn a_seat_in_use_is_not_opened_and_the_screen_says_what_fills_it() {
     let mut m = mission();
     let factory = m.desk.factory.clone();
     let token = m.desk.login.borrow().clone().unwrap();
-    // Mail for the seat: the daemon starts a session of its own for it.
-    let post = Verb::Post {
-        to: uac(),
-        about: None,
-        text: "Look at this.".to_owned(),
-    };
-    factory.call_as(Some(&token), None, post).unwrap();
-    factory.beat();
-    let own = running(&factory, &uac()).expect("a session of the daemon");
-    m.desk.pass(2);
+    // He took the seat by hand, in a terminal of his own.
+    let (name, program) = ("terminal:1".to_owned(), 4711);
+    (factory.projects.terminals()).open(&parsed("ganymede"), &name, program);
+    let terminal = Some(TerminalClaim {
+        name,
+        under: vec![program],
+    });
+    let take = Verb::SeatTake { terminal };
+    (factory.call_as(Some(&token), Some("maykr"), take)).expect("the seat is free");
     m.desk.press("o");
 
     let screen = m.desk.press("y");
@@ -595,29 +594,32 @@ fn a_seat_in_use_is_not_opened_and_the_screen_says_what_fills_it() {
     let (_, lines) = boxed(&screen, "Open a session");
     let says = flat(&lines);
     assert!(says.contains("Not opened: the seat is in use"), "{screen}");
-    assert!(says.contains(&own), "{screen}");
-    assert_eq!(factory.projects.mux().started().len(), 1);
+    assert!(says.contains("terminal:1"), "{screen}");
+    assert!(factory.projects.mux().started().is_empty());
     // Asked again from that screen, when the seat may be free.
     let review = m.desk.press("o");
     assert!(review.contains("y open"), "{review}");
 }
 
-/// Until the daemon opens every role with the table, it refuses all but the
-/// coordinating one, and the browser says what it said.
+/// How a daemon refuses every role but the coordinating one, though the
+/// file of the role has the table. One that opens them all says it no more.
+const NOT_YET: &str = "the role pm is not one the Slayer has a session opened for: in the \
+                       project maykr that is uac alone";
+
 #[test]
 fn a_role_the_daemon_does_not_open_yet_is_refused_in_its_words() {
     let mut m = mission();
     let factory = m.desk.factory.clone();
     several(&factory);
+    factory.refuse("seat_open", ErrorCode::NoSeat, NOT_YET);
     m.desk.press("o");
     m.desk.key(KeyCode::Right);
 
     let screen = m.desk.press("y");
 
     let (_, lines) = boxed(&screen, "Open a session in maykr");
-    let why = "Not opened: the role pm is not one the Slayer has a session opened for: in the \
-               project maykr that is uac alone";
-    assert!(flat(&lines).contains(why), "{screen}");
+    let why = format!("Not opened: {NOT_YET}");
+    assert!(flat(&lines).contains(&why), "{screen}");
     assert!(line(&screen, "role").contains("pm"), "{screen}");
     assert!(factory.projects.mux().started().is_empty());
 }
@@ -669,16 +671,17 @@ fn what_was_not_opened_is_still_said_when_the_box_is_left() {
     let mut m = mission();
     let factory = m.desk.factory.clone();
     several(&factory);
+    factory.refuse("seat_open", ErrorCode::NoSeat, NOT_YET);
     m.desk.press("o");
     m.desk.key(KeyCode::Right);
     m.desk.press("y");
     let screen = m.desk.key(KeyCode::Esc);
     let rows: Vec<&str> = screen.lines().map(str::trim).collect();
-    let says = "pm of maykr is not open: the role pm is not one the Slayer has a session opened \
-                for: in the project maykr that is uac alone";
-    assert!(rows.join(" ").contains(says), "{screen}");
+    let says = format!("pm of maykr is not open: {NOT_YET}");
+    assert!(rows.join(" ").contains(&says), "{screen}");
 
     // Nobody knows.
+    factory.refuse_nothing();
     m.desk.press("o");
     factory.fault.set(Some(Fault::AnswerLost));
     m.desk.press("y");

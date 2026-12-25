@@ -4,7 +4,7 @@
 
 use std::time::Duration;
 
-use maykr_api::{ArenaRow, ProjectProblem, SessionRow, ToldView, WhichSession};
+use maykr_api::{ArenaRow, ErrorCode, ProjectProblem, SessionRow, ToldView, WhichSession};
 use maykr_core::{ArenaName, BlockedOn, LaunchSpec, Mux, ProgramStatus, SeatAddress, SummonId};
 use maykr_hud::ask::Sessions;
 use maykr_hud::{Ask, Told};
@@ -528,7 +528,7 @@ fn a_list_that_is_refused_is_said_with_its_reason() {
     let (mut m, _) = board();
     let factory = m.desk.factory.clone();
     m.desk.press("S");
-    factory.projects.make_unavailable(&parsed("other"));
+    factory.refuse("sessions", ErrorCode::Unavailable, "the store is away");
 
     let screen = m.desk.press("r");
 
@@ -537,14 +537,14 @@ fn a_list_that_is_refused_is_said_with_its_reason() {
         says.contains("Which sessions there are is not known: "),
         "{screen}"
     );
-    assert!(says.contains("the test took it away"), "{screen}");
+    assert!(says.contains("the store is away"), "{screen}");
     // Not what was read before: nobody knows whether it still holds.
     assert!(!says.contains("asks a question"), "{screen}");
     // It is not asked again by itself.
     let before = asked(&factory);
     m.desk.pass(60);
     assert_eq!(asked(&factory), before);
-    factory.projects.make_available(&parsed("other"));
+    factory.refuse_nothing();
     let screen = m.desk.press("r");
     assert!(pane(&screen)[1].contains("asks a question"), "{screen}");
 }

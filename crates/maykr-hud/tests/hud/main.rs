@@ -18,8 +18,8 @@ use std::str::FromStr;
 use std::time::Duration;
 
 use maykr_api::{
-    Api, ApiError, Credentials, Envelope, InMemory, Reply, Request, Response, Settings, Transport,
-    TransportError, Verb,
+    Api, ApiError, Credentials, Envelope, ErrorCode, InMemory, Reply, Request, Response, Settings,
+    Transport, TransportError, Verb,
 };
 use maykr_core::rule::SeatScope;
 use maykr_core::{
@@ -87,6 +87,9 @@ struct Factory {
     /// Seconds since `T0`.
     clock: Rc<Cell<u64>>,
     fault: Rc<Cell<Option<Fault>>>,
+    /// What the daemon refuses the browser, by the name of the verb: in the
+    /// words of the test, whatever the daemon behind it says or will say.
+    refuses: Rc<RefCell<BTreeMap<&'static str, ApiError>>>,
     /// The name of every verb that was asked, in order.
     asked: Rc<RefCell<Vec<&'static str>>>,
 }
@@ -106,7 +109,11 @@ impl Transport for Factory {
         let now = self.now();
         let mut wire =
             InMemory::new(|request: &Request, who: &Credentials| api.handle(request, who, now));
-        let answer = wire.call(envelope);
+        let refused = self.refuses.borrow();
+        let answer = match refused.get(envelope.request.verb.name()) {
+            Some(error) => Ok(Response::Refused(error.clone())),
+            None => wire.call(envelope),
+        };
         if self.fault.get() == Some(Fault::AnswerLost) {
             return lost();
         }
@@ -122,8 +129,20 @@ impl Factory {
             proof: FakeProof::new("the Slayer's key"),
             clock: Rc::default(),
             fault: Rc::default(),
+            refuses: Rc::default(),
             asked: Rc::default(),
         }
+    }
+
+    /// From now on the browser is refused this verb, in these words.
+    fn refuse(&self, verb: &'static str, code: ErrorCode, message: &str) {
+        let error = ApiError::new(code, message);
+        self.refuses.borrow_mut().insert(verb, error);
+    }
+
+    /// The daemon behind it answers again.
+    fn refuse_nothing(&self) {
+        self.refuses.borrow_mut().clear();
     }
 
     fn api(&self) -> Api<FakeProjects, FakeTokens, FakeProof> {
