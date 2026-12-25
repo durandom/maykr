@@ -802,6 +802,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "maykr-guard-dcg"
+version = "0.0.0"
+dependencies = [
+ "maykr-bounded",
+ "maykr-core",
+ "maykr-git-lab",
+ "maykr-testkit",
+ "serde_json",
+ "toml",
+]
+
+[[package]]
 name = "maykr-harness-claude"
 version = "0.0.0"
 dependencies = [

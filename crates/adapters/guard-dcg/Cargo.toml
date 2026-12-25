@@ -1,0 +1,22 @@
+[package]
+name = "maykr-guard-dcg"
+description = "The Guard facade on dcg: the words of a command are judged before a harness runs it, by rules maykr writes for each Session."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+# Reads what the tool prints with --robot.
+serde_json = "1"
+# Writes the rules file of the tool.
+toml = { version = "1", default-features = false, features = ["std", "serde", "display"] }
+maykr-bounded = { path = "../../maykr-bounded" }
+maykr-core = { path = "../../maykr-core" }
+
+[dev-dependencies]
+toml = { version = "1", default-features = false, features = ["std", "serde", "parse"] }
+# Throwaway directories.
+maykr-git-lab = { path = "../git-lab" }
+# The contract of the Guard facade.
+maykr-testkit = { path = "../../maykr-testkit" }
