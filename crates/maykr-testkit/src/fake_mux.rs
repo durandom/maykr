@@ -31,11 +31,16 @@ pub struct FakeMux {
 #[derive(Debug, Default)]
 struct Inner {
     sessions: BTreeMap<(ArenaName, SummonId), FakeSession>,
+    /// The sessions a person closed in an app that keeps them for a while:
+    /// they run, and no request finds them.
+    hidden: BTreeMap<(ArenaName, SummonId), FakeSession>,
     unreachable: BTreeSet<ArenaName>,
     /// Every start that started a session, in order.
     started: Vec<(ArenaName, SummonId)>,
     /// Every stop that stopped a running session, in order.
     stopped: Vec<(ArenaName, SummonId)>,
+    /// Every stop that got to its Arena, in order.
+    told_to_stop: Vec<(ArenaName, SummonId)>,
     /// Every session that was to be forgotten, in order.
     forgotten: Vec<(ArenaName, SummonId)>,
     /// The Arenas that go away between a look and a start.
@@ -46,6 +51,8 @@ struct Inner {
     stops_nothing: BTreeSet<ArenaName>,
     /// The Arenas whose sessions are listed and cannot be looked at.
     screens_hidden: BTreeSet<ArenaName>,
+    /// The Arenas that are there and list no session, and what they say.
+    lists_refused: BTreeMap<ArenaName, String>,
     /// Every change, in order: what a following reads from.
     changes: Vec<(ArenaName, SessionChange)>,
     /// Every question that changes nothing, in order.
@@ -241,10 +248,43 @@ impl FakeMux {
         }
     }
 
-    /// The Arena loses every trace of the session, running or not, as
-    /// after a reboot: it is certainly absent from then on. Nobody is told.
+    /// The Arena loses every trace of the session, running, hidden or
+    /// ended, as after a reboot: it is certainly absent from then on. Nobody
+    /// is told.
     pub fn vanish(&self, arena: &ArenaName, id: &SummonId) {
-        self.inner.borrow_mut().sessions.remove(&key(arena, id));
+        let mut inner = self.inner.borrow_mut();
+        inner.sessions.remove(&key(arena, id));
+        inner.hidden.remove(&key(arena, id));
+    }
+
+    /// A person closes the terminal of the session in an app, and the app
+    /// keeps it for a while so that the close can be undone. Its program
+    /// runs on, and no request finds it: it is absent, a stop has nothing to
+    /// stop, and a start makes a second one under the id. `vanish` is the
+    /// end of that time. Nothing happens when no session runs under the id.
+    pub fn close_in_app(&self, arena: &ArenaName, id: &SummonId) {
+        let mut inner = self.inner.borrow_mut();
+        if inner.running(arena, id).is_some()
+            && let Some(session) = inner.sessions.remove(&key(arena, id))
+        {
+            inner.hidden.insert(key(arena, id), session);
+        }
+    }
+
+    /// The person undoes the close: the session is there as it was. Nothing
+    /// happens when none is hidden under the id.
+    ///
+    /// # Panics
+    ///
+    /// When another one was started under the id meanwhile: two run then,
+    /// which is what nobody may let happen.
+    pub fn undo_close(&self, arena: &ArenaName, id: &SummonId) {
+        let mut inner = self.inner.borrow_mut();
+        if let Some(session) = inner.hidden.remove(&key(arena, id)) {
+            let second = inner.running(arena, id).is_some();
+            assert!(!second, "two sessions run under {id} in {arena}");
+            inner.sessions.insert(key(arena, id), session);
+        }
     }
 
     /// The program of the session reports a status; with `Unknown` it takes
@@ -343,6 +383,17 @@ impl FakeMux {
         }
     }
 
+    /// From now on the Arena is there and lists no session, for this reason,
+    /// as when a terminal there is taken for one of the mux and is none.
+    /// Every other question is answered. `None`: no longer.
+    pub fn refuses_lists(&self, arena: &ArenaName, why: Option<&str>) {
+        let mut inner = self.inner.borrow_mut();
+        inner.lists_refused.remove(arena);
+        if let Some(why) = why {
+            inner.lists_refused.insert(arena.clone(), why.to_owned());
+        }
+    }
+
     /// From now on these apps, and no others, are connected to the mux of
     /// the Arena, and each shows the session it is asked to show. At the
     /// beginning there is none.
@@ -385,6 +436,12 @@ impl FakeMux {
         self.inner.borrow().stopped.clone()
     }
 
+    /// Every stop that got to its Arena and was carried out there, in order:
+    /// whether there was a running session to stop or not.
+    pub fn told_to_stop(&self) -> Vec<(ArenaName, SummonId)> {
+        self.inner.borrow().told_to_stop.clone()
+    }
+
     /// Every session the mux was told to forget, in order: whether it had
     /// one to forget or not, and whether it could be asked or not.
     pub fn forgotten(&self) -> Vec<(ArenaName, SummonId)> {
@@ -404,12 +461,18 @@ impl FakeMux {
         self.inner.borrow().looks.clone()
     }
 
-    /// The sessions that run, in every Arena, reachable or not: what is
-    /// true, not what can be known.
+    /// The sessions that run, in every Arena, reachable or not, hidden or
+    /// not: what is true, not what can be known. An id under which two run is
+    /// in it twice.
     pub fn running(&self) -> Vec<(ArenaName, SummonId)> {
         let inner = self.inner.borrow();
-        let running = inner.sessions.iter().filter(|(_, s)| s.running());
-        running.map(|(key, _)| key.clone()).collect()
+        let all = inner.sessions.iter().chain(&inner.hidden);
+        let mut running: Vec<_> = all
+            .filter(|(_, session)| session.running())
+            .map(|(key, _)| key.clone())
+            .collect();
+        running.sort();
+        running
     }
 }
 
@@ -460,6 +523,12 @@ impl Mux for FakeMux {
         let mut inner = self.inner.borrow_mut();
         inner.looks.push(Look::List(arena.clone()));
         inner.reach(arena)?;
+        if let Some(why) = inner.lists_refused.get(arena) {
+            return Err(MuxError::Failed {
+                arena: arena.clone(),
+                reason: why.clone(),
+            });
+        }
         let here = inner.sessions.iter().filter(|((at, _), _)| at == arena);
         Ok(here
             .map(|((_, id), session)| Session {
@@ -508,6 +577,7 @@ impl Mux for FakeMux {
                     reason: "the test made every stop fail".to_owned(),
                 });
             }
+            inner.told_to_stop.push(key(arena, id));
             // One that ended by itself keeps its record: nothing is stopped.
             if inner.running(arena, id).is_none() {
                 return Ok(());
