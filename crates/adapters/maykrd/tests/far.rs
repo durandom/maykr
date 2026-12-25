@@ -454,6 +454,7 @@ fn what_can_be_opened_is_what_the_role_files_say_when_the_daemon_starts() {
 /// No session of such a role could be started: the Slayer hears it when the
 /// daemon starts, and not from a session that does not come.
 #[test]
+#[ignore = "full check: needs the real git"]
 fn a_role_on_a_harness_that_may_not_run_refuses_the_project_and_says_which() {
     let project: ProjectKey = "widget".parse().unwrap();
     let refused = |change: fn(&Site)| {
@@ -896,6 +897,7 @@ fn an_arena_without_a_program_starts_nothing_and_says_which() {
 /// A harness that is named there and lies nowhere stops the sessions that
 /// run on it, and no other.
 #[test]
+#[ignore = "full check: needs the real git"]
 fn a_start_there_asks_for_the_program_of_its_own_harness_and_of_no_other() {
     let mut it = far();
     let gone = it.far.path("bin/gone");

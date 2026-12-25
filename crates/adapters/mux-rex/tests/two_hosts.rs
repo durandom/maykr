@@ -144,10 +144,10 @@ fn not_shown(bench: &mut Bench, id: &SummonId) -> String {
 }
 
 #[test]
+#[ignore = "full check: needs the real rex"]
 fn no_test_takes_a_session_away_on_a_server_that_is_someone_elses() {
-    if let Some(reason) = skipped() {
-        eprintln!("not run: {reason}");
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     let theirs = PrivateServer::start("kept", &UNLIMITED);
     // A person works there, and a test has the id of a session of theirs:
@@ -168,10 +168,10 @@ fn no_test_takes_a_session_away_on_a_server_that_is_someone_elses() {
 }
 
 #[test]
+#[ignore = "full check: needs the real rex"]
 fn a_bench_on_a_server_it_does_not_own_uses_a_project_of_its_own_and_takes_its_session_away() {
-    if let Some(reason) = skipped() {
-        eprintln!("not run: {reason}");
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     let theirs = PrivateServer::start("theirs", &UNLIMITED);
     // A person works there, on the very Project the cases of the contract
@@ -224,10 +224,10 @@ fn a_bench_on_a_server_it_does_not_own_uses_a_project_of_its_own_and_takes_its_s
 }
 
 #[test]
+#[ignore = "full check: needs the real rex"]
 fn a_session_of_a_bench_in_which_a_person_keeps_something_is_left_where_it_is() {
-    if let Some(reason) = skipped() {
-        eprintln!("not run: {reason}");
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     let theirs = PrivateServer::start("kept", &UNLIMITED);
     let ganymede = arena("ganymede");

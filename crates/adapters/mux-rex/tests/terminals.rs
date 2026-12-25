@@ -454,9 +454,10 @@ fn a_name_that_is_no_name_of_a_terminal_is_not_asked_about() {
 }
 
 #[test]
+#[ignore = "full check: needs the real rex"]
 fn an_arena_that_is_away_says_so_when_a_terminal_is_looked_for() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     let bench = Bench::on(server());
     let nereid = arena("nereid");
