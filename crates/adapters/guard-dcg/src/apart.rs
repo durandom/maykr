@@ -87,7 +87,23 @@ pub(crate) fn quoted(words: &[&str]) -> impl Iterator<Item = String> {
 
 /// The programs that read a script, in one of their words or as their input.
 const SHELLS: &[&str] = &[
-    "bash", "dash", "eval", "ksh", "sh", "ssh", "su", "trap", "watch", "zsh",
+    "bash",
+    "csh",
+    "dash",
+    "eval",
+    "fish",
+    "flock",
+    "hyperfine",
+    "ksh",
+    "nix-shell",
+    "sh",
+    "source",
+    "ssh",
+    "su",
+    "tcsh",
+    "trap",
+    "watch",
+    "zsh",
 ];
 
 /// A word as the shell hands it over.
@@ -462,6 +478,10 @@ mod tests {
             (
                 "git -C \"$HOME/..\" checkout a.rs",
                 "git -C \"$HOME/..\" checkout -- a.rs",
+            ),
+            (
+                "git -C ${HOME}/../src checkout b.rs",
+                "git -C ${HOME}/../src checkout -- b.rs",
             ),
             ("git -C ${HOME} checkout a.rs", ""),
             ("git -C ~x checkout b.rs", ""),

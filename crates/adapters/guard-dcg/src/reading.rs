@@ -314,7 +314,7 @@ enum Open {
     Bracket,
     /// The same between backticks.
     Ticks,
-    /// The second one of `((`. Numbers stand there.
+    /// The second one of `((`, and those in it. Numbers stand there.
     Sum,
     /// `case … in`, up to its `esac`. A `)` closes nothing there.
     Case,
@@ -385,7 +385,7 @@ impl Reader<'_> {
             '#' if BLANKS.contains(&self.before) || "`;&|()<>".contains(self.before) => {
                 return self.comment();
             }
-            '(' if self.before == '(' => self.open.push(Open::Sum),
+            '(' if self.before == '(' || open == Some(Open::Sum) => self.open.push(Open::Sum),
             '(' => {
                 // Behind `f() ` it holds what the function does.
                 let Place { words, word, .. } = self.place();
@@ -897,6 +897,8 @@ mod tests {
             ("cat <<'' > a", ""),
             ("cat <<< \"it's\" <<E", "E"),
             ("echo $((1<<2)) <<E", "E"),
+            ("echo $(((1<<2) + 1)) <<E", "E"),
+            ("((a = (1<<2))) <<E", "E"),
             ("git commit -m \"$(cat <<'E'", "E"),
         ] {
             let text = format!("{head}\nit's \"it\n# x (#1)\n E\n{end}\n");
