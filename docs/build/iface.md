@@ -6,10 +6,11 @@ and going to one, the final form of a role file, and the one place that says whi
 run. After it the wire is closed for the first install. Branch `b-iface`, on top of `0ed3170`
 (main, the third bundle with `tiers`, the shared file code, and `core`).
 
-The packages named below come after this one. First `mux` (the adapter moves to tabs and shows a
-session for real), `daemon` (what happens behind the verbs), `surfaces` (browser and command
-line) and `rehearse`. Then `guard2`, `guard3`, `room` (several harnesses in one daemon),
-`effort`, `allowed` (which harness may run, for good) and `pi`.
+The packages named below come after this one, or are built beside it (`mux`, `rules`). First `mux`
+(the adapter moves to tabs and shows a session for real), `rules` (the instruction files of a host),
+`daemon` (what happens behind the verbs), `surfaces` (browser and command line) and `rehearse`.
+Then `guard2`, `guard3`, `room` (several harnesses in one daemon), `effort`, `allowed` (which harness
+may run, for good) and `pi`.
 
 This file stands in for the entries in `PLAN.md` and `MANIFEST.md`. Neither was edited. What
 they should get is at the end.
@@ -322,6 +323,10 @@ Each has a test that was red. The second of the two wrappers was found by the co
 - **For another host without any program the advice stopped the daemon.** `[arena.<name>.harness]`
   alone is no table of an Arena: the daemon refuses the whole file and does not start. The answer
   names the table above it, too.
+- **A `harness/<name>.toml` that is a link leading nowhere was called missing.** The refusal sent the
+  reader to `maykrd init`, and that leaves a link alone, so the next check said the same again. The
+  link itself is named now (`files.rs`, `declared_for`), in the words `held` has for the files of a
+  host.
 - **Two more wrappers of `Projects` did not pass `openings` on**, both in tests
   (`maykr-daemon/tests/daemon.rs`, `serve.rs`). The default of the trait hid it. It is gone, so the
   compiler names the next one.
@@ -415,15 +420,15 @@ The plan was written before `tiers` and `core` were in. What had landed stayed.
 
 ## Tested
 
-On `4e86cc8`, the merge with main (`833d26d`, with `held`). After it only this note changed. No file
-was changed on both sides of that merge.
+On `479a737`, after the merge with main (`833d26d`, with `held`). After it only this note changed. No
+file was changed on both sides of that merge.
 
 | Check | Exit | What it says |
 |---|---|---|
 | `cargo fmt --all --check` | 0 | |
 | `cargo clippy --workspace --all-targets --locked -- -D warnings` | 0 | |
 | `sh scripts/check-backend-names.sh` | 0 | |
-| `cargo test --workspace --locked --no-fail-fast` | 0 | 3564 passed. Before the review: 3480. The review added 11, the rest came with main. On the base: 3432 |
+| `cargo test --workspace --locked --no-fail-fast` | 0 | 3565 passed. Before the review: 3480. The review added 12, the rest came with main. On the base: 3432 |
 | `sh scripts/rehearsal.sh` | 0 | 7 scenes and the demo; not one line of the stage was changed |
 
 - The builder's tests were seen red before their code, 47 of them by an assertion, against bodies that
@@ -438,7 +443,7 @@ was changed on both sides of that merge.
   daemon, its check and the stores 10, engine and launch spec 2, the command line 8, the browser 4.
   A test noticed 133. Eight went by: there the code was right and had no test. Now it has
   (`fc01e1b`), and each of the 141 is noticed.
-- Of the 11 tests of the review seven were red first. Four were green at once: the code was right and
+- Of the 12 tests of the review eight were red first. Four were green at once: the code was right and
   nothing held it (three in `maykr-api/tests/api/opened.rs`, one in `trust.rs`).
 - 19 faults more went into what was mended and into the two places that end a token, the opening itself
   and the sweep of every beat. Each was noticed, and each of the two places by a test of its own.
@@ -514,6 +519,14 @@ And the entry of the package, under step 16:
 - Row "Harness" of the contracts: nothing. Row "Mux": nothing, `core` has it.
 
 ## For the packages that come next
+
+`rules`
+- It lands beside this package. Git shows one conflict, in `adapters/maykrd/tests/check.rs`: both
+  sides added tests at one place, and all of them stay. **One thing git does not show:** the check needs
+  `profiles` among its imports again (`adapters/maykrd/src/check.rs`). Tried in a copy: with that the
+  tests of the check and of the role files are green.
+- `rules` makes `profiles::layer` name a link that leads nowhere. Then the three lines about it in
+  `declared_for` can go, when a link counts as there: `exists() || is_symlink()`.
 
 `daemon`
 - `seat_open` refuses every role but the coordinating one in `api.rs` (`if role != coordinator`).
