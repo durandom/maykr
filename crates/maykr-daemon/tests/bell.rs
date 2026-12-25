@@ -621,6 +621,38 @@ fn what_nobody_could_be_told_is_told_later() {
     assert_eq!(b.told().len(), 1);
 }
 
+#[test]
+fn what_nobody_could_be_told_is_told_later_though_no_ring_is_due_any_more() {
+    let mut b = Bench::new(&["widget"]);
+    let decision = b.ask("widget", "Keep the old API?", &["keep", "break"], None);
+    b.settle(0);
+    b.bell.fail_with(Some(unreachable()));
+    // The Project is away while the ring is out, and when the Slayer is to
+    // be told.
+    let widget: ProjectKey = parsed("widget");
+    let now = b.at(AFTER);
+    assert_eq!(b.daemon.ring(now), Rung::Did(None));
+    b.projects.make_unavailable(&widget);
+    let begun = Instant::now();
+    loop {
+        assert!(begun.elapsed() < Duration::from_secs(20));
+        match b.daemon.ring(now) {
+            Rung::Did(Some(line)) if line.contains("cannot be told") => break,
+            Rung::Did(_) => {}
+            Rung::Waits => thread::sleep(Duration::from_millis(1)),
+            Rung::Nothing => panic!("nobody was to be told"),
+        }
+    }
+    // It comes back, and the Slayer dismisses the decision: no ring is due.
+    b.projects.make_available(&widget);
+    b.call(Request::new(Verb::Dismiss { bead: decision }));
+    assert_eq!(b.settle(AFTER), [""; 0]);
+    assert_eq!(b.told(), [""; 0]);
+
+    b.settle(AFTER + MINUTE);
+    assert_eq!(b.told().len(), 1, "that the bell was broken is still news");
+}
+
 /// A bell that takes no ring with a certain word in it.
 struct Picky(FakeBell);
 
