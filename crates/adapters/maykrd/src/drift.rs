@@ -14,7 +14,7 @@
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-use maykr_core::harness_config::{ConfigError, Differs, Drift, Host, Key, Profile, Setting, Value};
+use maykr_core::harness_config::{ConfigError, Differs, Drift, Host, Key, Profile, Setting};
 use maykr_core::{ArenaName, HarnessConfig};
 use maykr_daemon::arenas::{self, ARENAS, Arena};
 use maykr_daemon::profiles::{self, ForHosts};
@@ -524,13 +524,9 @@ fn missing(profile: &Profile, is_text: bool, key: &str) -> (&'static str, String
         Some(Setting::Fleeting(_)) => "default",
         _ => "missing",
     };
-    let value = match setting.and_then(Setting::value) {
-        None => String::new(),
-        Some(Value::Table(table)) => format!("a table of {}", table.len()),
-        Some(Value::Array(items)) => format!("a list of {}", items.len()),
-        Some(scalar) => scalar.to_string(),
-    };
-    (how, value)
+    let value = setting.and_then(Setting::value);
+    let value = value.map(|value| maykr_harness_files::shown::declared(&claude::to_json(value)));
+    (how, value.unwrap_or_default())
 }
 
 pub(crate) fn from(files: Option<&ArenaFiles>) -> From<'_> {
