@@ -16,6 +16,17 @@ pub struct SeatAddress {
     pub bead: Option<BeadId>,
 }
 
+impl SeatAddress {
+    /// What a person calls the seat inside its Project: `uac`,
+    /// `sentinel tb-12`. For people only: nothing reads it back.
+    pub fn title(&self) -> String {
+        match &self.bead {
+            Some(bead) => format!("{} {bead}", self.role),
+            None => self.role.to_string(),
+        }
+    }
+}
+
 impl fmt::Display for SeatAddress {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}@{}", self.role, self.project)?;
