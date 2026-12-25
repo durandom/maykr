@@ -1552,3 +1552,6 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
 
 // The hints of a Session: what the daemon adds to its answers.
 mod hints;
+
+// The incidents at the pager.
+mod alarms;

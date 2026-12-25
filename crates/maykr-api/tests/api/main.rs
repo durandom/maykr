@@ -2,6 +2,7 @@
 //! calling is decided by the daemon alone, and every entry point of the
 //! engine can be reached by the one who may reach it.
 
+mod alarms;
 mod beads;
 mod forge;
 mod hints;
