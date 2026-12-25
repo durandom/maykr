@@ -38,7 +38,8 @@ export MAYKR_TEST_NOT_RUN
 trap 'rm -f "$MAYKR_TEST_NOT_RUN"' EXIT
 code=0
 sh scripts/in-memory-tmp.sh cargo test --workspace --locked "$@" || code=$?
-sort "$MAYKR_TEST_NOT_RUN"
+# The testkit's own tests of a contract that is left out say so too.
+grep -v ': this test says so$' "$MAYKR_TEST_NOT_RUN" | sort
 [ "$code" = 0 ] || exit "$code"
 sh scripts/check-backend-names.sh
 sh scripts/check-backend-names.test.sh
