@@ -3,7 +3,7 @@
 //! run but git and the harness, to say their versions.
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::SystemTime;
@@ -15,7 +15,7 @@ use maykr_core::{ProjectKey, Secret, Secrets, Timestamp};
 use maykr_daemon::backups::{Backups, Copies, Inline, Plan};
 use maykr_daemon::{DirShipping, FileSecrets, TARGET_MARK};
 use maykr_daemon::{Home, evidence, files};
-use maykrd::check::{Report, Status, check, check_at};
+use maykrd::check::{Finding, Report, Status, check, check_at};
 use maykrd::drift::drift;
 use maykrd::init::{check_env, declare, init};
 
@@ -398,6 +398,70 @@ fn every_thing_that_is_wrong_gets_one_line_with_what_to_do() {
         fs::set_permissions(tokens, fs::Permissions::from_mode(0o644)).unwrap();
     });
     one(&found, "tokens", "can be read by others");
+}
+
+/// Copies the files of a directory, and those of the directories in it.
+fn copy_dir(from: &Path, to: &Path) {
+    fs::create_dir_all(to).unwrap();
+    for entry in fs::read_dir(from).unwrap() {
+        let file = entry.unwrap().path();
+        let to = to.join(file.file_name().unwrap());
+        if file.is_dir() {
+            copy_dir(&file, &to);
+        } else {
+            fs::copy(&file, to).unwrap();
+        }
+    }
+}
+
+/// A layer that is such a link would be passed over, and with it what it
+/// keeps out. So whoever reads it is refused: at the next start of the
+/// daemon a whole Project has no sessions, and with the global layer every
+/// Project of that harness. The check says which link it is.
+#[test]
+fn a_layer_that_is_a_link_leading_nowhere_is_named_and_stops_the_projects_that_read_it() {
+    let scratch = complete();
+    let projects = scratch.path("config/projects");
+    copy_dir(&projects.join("widget"), &projects.join("other"));
+    assert_eq!(problems(&check(&scratch.home())), [""; 0]);
+    for (link, stopped) in [
+        (
+            "projects/widget/harness/claude.toml",
+            vec!["project widget"],
+        ),
+        (
+            "projects/widget/harness/claude/uac.toml",
+            vec!["project widget"],
+        ),
+        // Nobody reads it: there is no such role.
+        ("projects/widget/harness/claude/nobody.toml", vec![]),
+        (
+            "harness/claude.toml",
+            vec!["harness/claude.toml", "project other", "project widget"],
+        ),
+    ] {
+        let link = scratch.path("config").join(link);
+        let was = fs::read(&link).ok();
+        fs::create_dir_all(link.parent().unwrap()).unwrap();
+        let _ = fs::remove_file(&link);
+        symlink("nowhere", &link).unwrap();
+
+        let Report(all) = check(&scratch.home());
+
+        let wrong = all.iter().filter(|line| line.status == Status::Wrong);
+        let wrong: Vec<&Finding> = wrong.collect();
+        let names: Vec<&str> = wrong.iter().map(|line| line.name.as_str()).collect();
+        assert_eq!(names, stopped, "{link:?}");
+        for line in wrong {
+            let named = line.message.contains(&link.display().to_string());
+            assert!(named && line.message.contains("leads nowhere"), "{line:?}");
+        }
+        fs::remove_file(&link).unwrap();
+        if let Some(was) = was {
+            fs::write(&link, was).unwrap();
+        }
+    }
+    assert_eq!(problems(&check(&scratch.home())), [""; 0]);
 }
 
 #[test]
