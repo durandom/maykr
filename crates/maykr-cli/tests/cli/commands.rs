@@ -4,15 +4,11 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use maykr_api::{
-    Envelope, ErrorCode, Reply, Request, Response, Since, Transport, TransportError, Verb,
-};
+use maykr_api::{Envelope, ErrorCode, Reply, Request, Response, Transport, TransportError, Verb};
 use maykr_cli::commands::COMMANDS;
 use maykr_cli::{Env, PROJECT_ENV, TOKEN_ENV};
 use maykr_core::steering::Action;
-use maykr_core::{
-    Actor, BeadKind, BeadState, ChangeSeq, ClaimNumber, InboxKind, Report, WaitingOn,
-};
+use maykr_core::{BeadKind, BeadState, ChangeSeq, ClaimNumber, InboxKind, Report, WaitingOn};
 
 use super::{BIN, busy, command_of, parsed};
 
@@ -46,7 +42,7 @@ fn sent_in(env: &Env, line: &[&str]) -> Envelope {
     envelope.clone()
 }
 
-pub fn verb(line: &[&str]) -> Verb {
+pub(super) fn verb(line: &[&str]) -> Verb {
     let env = Env::new(BIN).with(TOKEN_ENV, "a-token");
     let envelope = sent_in(&env, line);
     assert_eq!(envelope.token.as_deref(), Some("a-token"));
@@ -402,8 +398,8 @@ fn the_arguments_and_flags_of_a_command_become_the_fields_of_its_verb() {
             ],
             Verb::History {
                 bead: Some(parsed("maykr-1")),
-                who: Some(Actor::Slayer),
-                since: Some(Since::Span { millis: 7_200_000 }),
+                who: Some(maykr_core::Actor::Slayer),
+                since: Some(maykr_api::Since::Span { millis: 7_200_000 }),
                 limit: Some(10),
             },
         ),

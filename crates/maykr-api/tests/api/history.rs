@@ -3,7 +3,10 @@
 
 use std::collections::BTreeSet;
 
-use maykr_api::{ApiError, Credentials, EntryView, ErrorCode, Reply, Request, Since, Verb};
+use maykr_api::wire::request_line;
+use maykr_api::{
+    ApiError, Credentials, EntryView, Envelope, ErrorCode, Reply, Request, Since, Verb,
+};
 use maykr_core::{
     Actor, BeadId, BeadKind, BeadStore, Change, ChangeKind, ChangeName, ChangeSeq, ProjectKey,
     Report, SeatAddress, Timestamp,
@@ -418,4 +421,36 @@ fn a_bead_is_in_the_history_with_the_title_it_was_made_with() {
         "Add the check",
     ];
     assert_eq!(texts(&made), titles);
+}
+
+#[test]
+fn a_time_goes_over_the_wire_with_its_type_and_an_actor_as_an_entry_names_it() {
+    let ask = |since: Since, who: Actor| {
+        let look = Look {
+            bead: Some(parsed("maykr-7")),
+            who: Some(who),
+            since: Some(since),
+            limit: Some(5),
+        };
+        let request = Request::new(look.verb());
+        let token = None;
+        request_line(&Envelope { token, request })
+    };
+    let line = |who: &str, since: &str| {
+        let verb = format!(
+            r#"{{"type":"history","bead":"maykr-7","who":{who},"since":{since},"limit":5}}"#
+        );
+        format!(r#"{{"request":{{"verb":{verb}}}}}"#)
+    };
+    let span = ask(Since::Span { millis: 7_200_000 }, Actor::Slayer);
+    let wanted = r#"{"type":"span","millis":7200000}"#;
+    assert_eq!(span, line(r#"{"type":"slayer"}"#, wanted));
+    let run = Actor::Seat {
+        seat: uac(),
+        session: Some(parsed("s-7")),
+    };
+    let moment = ask(Since::Moment { at: t(0) }, run);
+    let who = r#"{"type":"seat","seat":"uac@maykr","session":"s-7"}"#;
+    let wanted = r#"{"type":"moment","at":1798000000000}"#;
+    assert_eq!(moment, line(who, wanted));
 }
