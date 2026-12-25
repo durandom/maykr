@@ -323,31 +323,27 @@ fn a_long_command_is_judged_to_its_end() {
 }
 
 #[test]
-fn a_file_of_the_worktree_that_is_there_may_be_written_over() {
+fn a_worktree_below_the_home_of_its_session_is_open_and_the_one_beside_it_is_not() {
     needs_the_tool!();
-    let place = Place::new("guard-over");
-    // Beside what cargo builds: below a temporary directory the tool lets
-    // every whole path go, whatever the rules say.
-    let trees = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
-    let trees = trees.join(format!("guard-over-{}", std::process::id()));
-    for worktree in ["p1", "p2"] {
-        fs::create_dir_all(trees.join(worktree)).expect("a directory");
-        fs::write(trees.join(worktree).join("out.txt"), "x").expect("a file");
+    let place = Place::new("guard-home");
+    place.guard(&shipped(), Path::new(WORKTREE));
+    // An invented home. The tool lets every whole path below a temporary
+    // directory go, and a test has no other place.
+    let guard = DcgGuard::new(&place.tool, place.path("guard"), Some("/home/x".into()));
+    for (command, said) in [
+        ("echo x > ~/.trees/p1/out.txt", "go"),
+        (
+            "echo x > ~/.trees/p2/out.txt",
+            "core.filesystem:redirect-truncate-root-home",
+        ),
+        ("rm -rf ~/.trees/p1/target", "go"),
+        (
+            "rm -rf ~/.trees/p2/target",
+            "core.filesystem:rm-rf-root-home",
+        ),
+    ] {
+        assert_eq!(word(&place.ask(&guard, command)), said, "{command}");
     }
-    let worktree = trees.join("p1");
-    let over = |file: &str| format!("echo x > {}/{file}", worktree.display());
-    let refused = "core.filesystem:redirect-truncate-root-home";
-
-    // For a Session with another worktree it is any file.
-    let outside = place.shipped();
-    assert_eq!(word(&place.ask(&outside, &over("out.txt"))), refused);
-    let inside = place.guard(&shipped(), &worktree);
-    assert_eq!(place.ask(&inside, &over("out.txt")), Ok(Verdict::Go));
-    // The home is the one of the Session, and the file is there.
-    for command in [&over("../p2/out.txt"), "echo x > ~/notes.txt"] {
-        assert_eq!(word(&place.ask(&inside, command)), refused, "{command}");
-    }
-    fs::remove_dir_all(trees).expect("it was there");
 }
 
 #[test]
