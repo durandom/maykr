@@ -76,3 +76,8 @@ pub use tool::{
 mod shipping;
 
 pub use shipping::{ShipError, Shipping, is_copy_name};
+
+// What rings the Slayer when something waits for them.
+mod bell;
+
+pub use bell::{Bell, BellError, Ring};

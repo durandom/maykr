@@ -60,3 +60,9 @@ mod fake_shipping;
 pub mod shipping_contract;
 
 pub use fake_shipping::{FakeShipping, FakeShippingBench};
+
+// What rings the Slayer when something waits for them.
+pub mod bell_contract;
+mod fake_bell;
+
+pub use fake_bell::FakeBell;
