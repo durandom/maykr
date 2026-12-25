@@ -112,6 +112,9 @@ fn write_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
 pub fn replace(file: &Path, text: &str, backup: bool) -> Result<(), ConfigError> {
     if backup && file.exists() {
         let kept = with_suffix(file, BACKUP);
+        // The copy from before has the mode the file had then: it may be
+        // one that nobody can write into.
+        let _ = fs::remove_file(&kept);
         fs::copy(file, &kept).map_err(|error| not_written(&kept, error))?;
     }
     let new = with_suffix(file, &format!(".tmp.maykr.{}", std::process::id()));

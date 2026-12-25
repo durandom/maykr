@@ -2,8 +2,9 @@
 
 mod support;
 
-use std::fs::File;
+use std::fs::{File, set_permissions};
 use std::io::Read;
+use std::os::unix::fs::PermissionsExt;
 use std::sync::mpsc::channel;
 use std::thread::{sleep, spawn};
 use std::time::{Duration, SystemTime};
@@ -51,6 +52,20 @@ fn what_a_file_held_is_kept_beside_it_when_that_is_asked_for() {
         assert_eq!((&*read(&file), &*read(&kept)), (new, old));
     }
     assert_eq!(root.list("home"), ["settings", "settings.maykr-bak"]);
+}
+
+#[test]
+fn a_file_nobody_may_write_into_is_kept_and_replaced_each_time() {
+    let root = Root::new("read-only");
+    // As a tool that sets up homes leaves it. The copy gets its mode.
+    let file = root.write("home/settings", "first");
+    set_permissions(&file, PermissionsExt::from_mode(0o444)).unwrap();
+    let kept = with_suffix(&file, BACKUP);
+    for (new, old) in [("second", "first"), ("third", "second")] {
+        let replaced = replace(&file, new, true);
+        assert_eq!(replaced, Ok(()), "{new}");
+        assert_eq!((&*read(&file), &*read(&kept)), (new, old));
+    }
 }
 
 #[test]
