@@ -29,7 +29,7 @@ waits[3]{bead,who,for,since,why,next}:
 ## Done
 
 One commit for each point of the cut, two for the watch. The commits after them mend what a review
-of the whole and the mutations found.
+of the whole and the mutations found. The last five are from a second review: see "Tested".
 
 1. **Reports that nobody heard.** Two default rules wake the UAC: `gave-up`, and `nothing-to-land`
    for a "done" without a head. For that a trigger on `session_ended` can say `head = true` or
@@ -98,6 +98,13 @@ Waits and go:
 - A go given anew after a change counts as a go. One that is taken back does not, also where
   another go still covers the work. Nothing is recorded where the seat is woken anyway. Under a
   hold the start is kept.
+- A narrow go that is given for all below counts as a go too. The store records one change for
+  it: the list of what the go covered leaves the bead. It counts while the bead still carries the
+  label of the go. A go that is taken back removes the label first.
+- `became_ready` is put down once, also when the pump has no time for all its changes and reads
+  the cause in parts: a go of two changes, or two beads that closed together. It is not put down
+  beside one the daemon recorded behind that change and has not read yet. A fact an agent wrote
+  does not stand for it.
 - No notice about a wait for the Slayer when a hold stopped the session: the Slayer knows.
 
 The view:
@@ -165,7 +172,13 @@ The rest:
   the Slayer would be a few lines.
 - `maykr show` does not print the words of who gave up. The brief of the UAC names the command
   that does: `maykr changes --bead <bead> --json`.
-- A go given anew starts the work, but wakes no UAC: `r3` reacts to the label only, as before.
+- A go given anew, or given for all below, starts the work, but wakes no UAC: `r3` reacts to the
+  label only, as before.
+- The rule `silent` has a bound, as every rule. After the notice that follows it, a further
+  silence on the same bead tells nobody anew until the Slayer changes that bead. The watch still
+  writes down that the UAC was told, and the view names the UAC for it.
+- For a beat or two a wait that just ended reads "is closed, and that woke nobody", with a post
+  as the next step: the daemon has not read the close yet, or has not read its own fact.
 - A session that waits for a command in the background must not look idle, or it is reminded. Step
   10f of `PLAN.md` says that the program counts such work as working. Nobody has seen it here.
 - The UAC cannot look at the screen of a silent session. It can read the bead, post, hand the bead
@@ -225,6 +238,15 @@ Not reused: the store of waits. 1.0 kept one beside the beads; here the bead and
   `react` for a reaction that is there already. It stood there before, and nothing shows it: the
   Inbox and the gate take the same thing twice as once.
 - A last reading of the whole found what no mutation had: a go that is taken back counted as a go.
+- A second review broke the code in 135 more places, one at a time. 120 went red at once. For
+  twelve of the rest there is a test now. Three change nothing that a test here can show. A status
+  that nobody told has no stamp, so naming it in `at_rest` decides nothing. The seat that is looked
+  at is never among those somebody was told of. And whether a recorded `became_ready` stands
+  before or behind the change that is read made no difference in any scene: before it, its summon
+  is on its way.
+- That review found two defects, both in the start by a go, and mended them test first. A narrow
+  go that was given for all below started nothing. And a pump that read a go in two parts put
+  `became_ready` down twice, so the seat was woken twice. See "Waits and go". 19 tests are new.
 
 ## For an installation that is there already
 
