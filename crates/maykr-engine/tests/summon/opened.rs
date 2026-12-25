@@ -621,3 +621,25 @@ fn a_session_the_daemon_started_by_itself_is_still_typed_into_without_an_input_b
 
     assert_eq!(typed(&w, &carrier), [pointer(&id)]);
 }
+
+// SCRATCH, not to be committed: the watch and a seat the daemon opened.
+#[test]
+fn scratch_the_watch_leaves_an_opened_session_alone() {
+    let mut w = world();
+    w.config.silent_after = std::time::Duration::from_secs(120);
+    let (carrier, _) = opened(&w);
+    let id = mail(&w, 1);
+    w.engine().pump(t(2)).expect("pump");
+    let before = typed(&w, &carrier);
+    w.engine().brief(&id, &session(), t(3)).expect("a brief");
+    w.mux
+        .report(&ganymede(), &carrier, maykr_core::ProgramStatus::Idle);
+    for second in (10..=2000).step_by(10) {
+        w.engine().pump(t(second)).unwrap();
+        let ticked = w.engine().tick(t(second)).unwrap();
+        assert_eq!(ticked.silent, [], "second {second}");
+    }
+    assert_eq!(typed(&w, &carrier), before);
+    assert!(w.ledger.state().watched.is_empty());
+    assert_eq!(super::notices(&w), []);
+}
