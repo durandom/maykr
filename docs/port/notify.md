@@ -135,7 +135,8 @@ verbs and commands of `maykr` for the Bell.
 - An Inbox that cannot be read is no empty one. Its decisions keep their time, and nothing rings for
   them until it can be read. The log says it once.
 - While the system does not say what time it is, it is quiet, and the Slayer is told.
-- A clock that is set back makes a decision wait its time anew, and no longer than that.
+- A clock that is set back makes a decision wait its time anew, and no longer than that. When it
+  rang goes back as far. So it keeps what it has still to come: its last ring, or none.
 - One ring at a time. One that fails does not hold up that of another decision.
 - What an agent wrote stays on one line and is cut: a question to 500 characters, an option to 100,
   nine options and the number of the rest.

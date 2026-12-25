@@ -460,6 +460,26 @@ fn a_clock_that_was_set_back_makes_a_decision_wait_its_time_anew_and_no_longer()
     assert_eq!(b.bell.tried(), 1);
 }
 
+#[test]
+fn a_clock_that_was_set_back_after_the_first_ring_makes_the_last_one_wait_its_time_anew() {
+    let mut b = Bench::new(&["widget"]);
+    let decision = b.ask("widget", "Keep the old API?", &["keep", "break"], None);
+    b.settle(6 * HOUR);
+    b.settle(6 * HOUR + AFTER);
+    assert_eq!(b.titles(), [waits(&decision)]);
+    // Five hours back. An hour from there it rings once more.
+    b.settle(HOUR);
+    b.settle(HOUR + REMIND - MINUTE);
+    assert_eq!(b.bell.tried(), 1);
+    b.settle(HOUR + REMIND);
+    assert_eq!(b.titles(), [waits(&decision), still_waits(&decision)]);
+    // And then never, wherever the clock goes.
+    for time in [30 * MINUTE, 30 * MINUTE + REMIND, 3 * HOUR, 9 * HOUR] {
+        b.settle(time);
+    }
+    assert_eq!(b.bell.tried(), 2);
+}
+
 // A ring that does not arrive.
 
 #[test]

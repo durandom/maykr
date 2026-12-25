@@ -268,6 +268,11 @@ impl Plan {
     }
 }
 
+/// A time, so many milliseconds before.
+fn earlier(at: Timestamp, by: u64) -> Timestamp {
+    Timestamp::from_unix_millis(at.unix_millis().saturating_sub(by))
+}
+
 /// The decisions that wait in one Project.
 type Waiting = BTreeMap<BeadId, Seen>;
 
@@ -462,8 +467,12 @@ impl Ringing {
                 rang: None,
             };
             let mut seen = before.get(&item.bead).copied().unwrap_or(new);
-            // A time to come is a clock that was set back.
-            seen.first = seen.first.min(now);
+            // A time to come is a clock that was set back. When it rang
+            // goes back as far: what the decision has still to come, it
+            // keeps.
+            let back = seen.first.unix_millis().saturating_sub(now.unix_millis());
+            seen.first = earlier(seen.first, back);
+            seen.rang = seen.rang.map(|rang| earlier(rang, back));
             waiting.insert(item.bead.clone(), seen);
         }
         let due = items.iter().filter(decides).find(|item| {
