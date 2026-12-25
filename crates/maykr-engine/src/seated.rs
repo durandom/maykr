@@ -220,10 +220,10 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
     /// mux, with the token whoever calls has made for it. The seat is one
     /// the Project has one of, whatever its role. That the Slayer opened it,
     /// and what they chose for it, goes with it to whoever plans its program
-    /// (`Run::opened`), and is kept beside the seat. It runs on the model its role names, as a session
-    /// the daemon starts for the seat by itself does, or on what that comes
-    /// to on the harness they chose (`RoleConfig::model_for`): the seat has
-    /// no bead, so no label is asked.
+    /// (`Run::opened`), and is kept beside the seat. It runs on the model
+    /// its role names, as a session the daemon starts for the seat by itself
+    /// does, or on what that comes to on the harness they chose
+    /// (`RoleConfig::model_for`): the seat has no bead, so no label is asked.
     ///
     /// A seat is not opened while anything else fills it, as it is not
     /// taken then. One that is open already, and runs, is not opened
