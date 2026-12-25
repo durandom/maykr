@@ -465,6 +465,33 @@ fn an_older_token_under_the_same_id_dies_and_the_session_runs_on() {
     assert_eq!(seated(&w, &w.project), [uac()]);
 }
 
+#[test]
+fn a_seat_whose_session_was_quit_is_opened_again_at_once_and_the_token_before_is_dead() {
+    let w = world();
+    let (first, before) = opened(&w);
+    // The Slayer quits its program. No beat has looked, and the daemon has
+    // read nothing since: the id is the one of the session before.
+    w.projects.mux().end(&ganymede(), &first.summon);
+
+    let second = open_at(&w, 2).expect("the seat is opened again");
+
+    // The mux starts a new session in the place of the one that ended.
+    assert_eq!(second.summon, first.summon);
+    assert_eq!(second.started, Some(OpenedAs::Asking));
+    assert_eq!(w.projects.mux().started().len(), 2);
+    // A seat has one session: the token before is dead with the new start,
+    // and no beat is needed for that.
+    assert!(is_dead(&w, &before));
+    assert_eq!(live(&w, &uac()), 1);
+    let session = launched_with(&w, &second.summon);
+    assert!(w.call(&session, Verb::Home {}).is_ok());
+    // The beats leave the new one alone.
+    assert_eq!(w.api().beat(t(3)).tokens_killed, 0);
+    assert!(w.call(&session, Verb::Home {}).is_ok());
+    assert_eq!(w.projects.mux().stopped(), []);
+    assert_eq!(seated(&w, &w.project), [uac()]);
+}
+
 // Leaving.
 
 fn left(w: &World, who: &Credentials, at: u64) -> (bool, bool) {
