@@ -35,14 +35,11 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
         let mut held = false;
         for project in projects {
             let shop = open(&self.projects, &mut self.tokens, project)?;
-            let store = shop.engine.store();
-            let unread = |error: BeadError| ProjectError::Unavailable {
-                project: project.clone(),
-                reason: error.to_string(),
-            };
-            // The changes first: the beads they name are in the list then.
-            let changes = store.changes_since(ChangeSeq(0)).map_err(unread)?;
-            let beads = store.list(&BeadFilter::default()).map_err(unread)?;
+            let read = read(shop.engine.store()).map_err(|error| {
+                let (project, reason) = (project.clone(), error.to_string());
+                ProjectError::Unavailable { project, reason }
+            });
+            let (changes, beads) = read?;
             held |= beads.iter().any(|bead| wanted.bead == Some(&bead.id));
             entries.extend(wanted.entries(project, &changes, &beads));
         }
@@ -60,6 +57,13 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
         }
         Ok(Reply::History { total, entries })
     }
+}
+
+/// Every change of a work store, and every bead. The changes first: the
+/// beads they name are in the list then.
+fn read(store: &impl BeadStore) -> Result<(Vec<Change>, Vec<Bead>), BeadError> {
+    let changes = store.changes_since(ChangeSeq(0))?;
+    Ok((changes, store.list(&BeadFilter::default())?))
 }
 
 impl Wanted<'_> {
