@@ -387,6 +387,36 @@ returned at once, so the new reading of its screen was compiled and never run.
   `an_agent_whose_terminal_was_taken_out_of_its_window_is_still_the_session`, and in the check of
   a new version `two_agents_share_a_session_when_they_are_in_one_and_have_a_window_each`.
 
+### After the review and the merge with `main`
+
+On the tree of `3c2f647`: the review, with `main` at `833d26d` merged in. The same host, the tool
+1.0.1, without `MAYKR_TEST_REX=skip` and without `MAYKR_TEST_REX_SSH`. Every server was one a
+test or the reviewer started; the server of the account was never asked.
+
+| Check | Exit code |
+| --- | --- |
+| `cargo fmt --all --check` | 0 |
+| `cargo clippy --workspace --all-targets --locked -- -D warnings` | 0 |
+| `sh scripts/check-backend-names.sh` | 0 |
+| `cargo test --locked -p maykr-mux-rex` | 0 |
+| `cargo test --locked -p maykr-harness-claude --test real --no-run` | 0 |
+| `cargo test --workspace --locked --no-fail-fast` | 0, 3583 tests |
+| `sh scripts/rehearsal.sh` | 0, seven tests and the demo |
+
+| File | Passed | Ran |
+| --- | --- | --- |
+| unit tests in `src` | 95 | 95 |
+| `tests/contract.rs` | 90 | 90: the 34 cases of the contract and 56 of the adapter's own |
+| `tests/switch.rs` | 19 | 19 |
+| `tests/there.rs` | 42 | 42 |
+| `tests/terminals.rs` | 13 | 13 |
+| `tests/provision.rs` | 8 | 8 |
+| `tests/token.rs` | 1 | 1 |
+| `tests/two_hosts.rs` | 72 | 4: the other 68 are the contract on a second host, and say "was not run" without `MAYKR_TEST_REX_SSH` |
+
+Before the merge, on the review alone, the workspace had 3509 tests and every check ended with 0.
+`adapters/harness-claude/tests/real.rs` was built and its paid test not run, as before.
+
 ## The review
 
 A second pair of eyes went over the package after `b94f275`, to break it. What it found, by the
