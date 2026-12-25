@@ -277,8 +277,9 @@ pub enum Reply {
     Waits {
         /// How many wait, whatever the limit.
         total: u32,
-        /// The Arenas the daemon could not ask when it last looked: what is
-        /// said of the sessions there is what was known before.
+        /// The Arenas that did not say which sessions they have when the
+        /// daemon last looked: what is said of the sessions there is what
+        /// was known before.
         unknown: Vec<ArenaName>,
         waits: Vec<WaitView>,
     },

@@ -571,6 +571,9 @@ fn a_quiet_beat_is_no_line_in_the_log() {
     assert_eq!(turn.line(), None);
 }
 
+/// What a mux says of a terminal that stands in its way.
+const STRAY: &str = "the terminal labelled \"notes\" is none of this mux: close it";
+
 /// A session that is not started says nothing itself: its program never
 /// ran. Why is in the log or nowhere.
 #[test]
@@ -593,8 +596,8 @@ fn why_a_session_was_not_started_and_which_one_is_silent_is_in_the_log() {
         crashed: Vec::new(),
         silent: vec![parsed("sentinel@maykr/maykr-12")],
         expired: Vec::new(),
-        unreachable: Vec::new(),
-        refused: BTreeMap::new(),
+        unreachable: vec![parsed("rhea")],
+        refused: BTreeMap::from([(parsed("triton"), format!("{STRAY}\n"))]),
         not_saved: None,
     };
     let turn = Turn {
@@ -611,6 +614,10 @@ fn why_a_session_was_not_started_and_which_one_is_silent_is_in_the_log() {
     assert_eq!(line.matches(&said).count(), 1, "{line}");
     assert!(!line.contains('\n'), "{line}");
     assert!(line.contains("silent: sentinel@maykr/maykr-12"), "{line}");
+    // One Arena is away, and one is there and has a reason.
+    assert!(line.contains("cannot ask rhea;"), "{line}");
+    let why = format!("triton does not list its sessions: {STRAY}");
+    assert!(line.contains(&why), "{line}");
 }
 
 // The sessions of a small Mission, played against the daemon.
@@ -1292,6 +1299,84 @@ fn what_no_project_takes_is_told_when_one_does() {
             .values()
             .any(|entry| entry.contains("Something happened."))
     );
+}
+
+/// An Arena that is there and does not list its sessions comes back only
+/// when a person puts right what its mux complains of. So he hears it, with
+/// the reason, and once for all the Projects that have seats there.
+#[test]
+fn why_an_arena_lists_no_sessions_reaches_the_inbox_once_when_it_stays_so() {
+    let stage = Stage::new();
+    // The first of them takes what is about none.
+    let (argent, maykr) = (stage.add_project("argent"), stage.add_project("maykr"));
+    let refuses = |why: Option<&str>| (stage.factory.mux).refuses_lists(&parsed("triton"), why);
+    // The beats of a time, and what the daemon says to it.
+    let beats = |seconds: u64| {
+        for _ in 0..seconds / RHYTHM.as_secs() {
+            stage.pass(RHYTHM);
+            assert_eq!(stage.turns().len(), 2);
+            let mut daemon = stage.daemon.borrow_mut();
+            while let Some(line) = daemon.look(stage.now()) {
+                assert!(line.contains("the Slayer was told"), "{line}");
+            }
+        }
+    };
+    let ask = |verb| {
+        let request = Request::new(verb).in_project(argent.clone());
+        let answer = stage.ask(&stage.slayer, &request).response.into_result();
+        answer.expect("an answer")
+    };
+    let inbox = || match ask(Verb::Inbox {}) {
+        Reply::Inbox { items } => items,
+        other => panic!("no inbox: {other:?}"),
+    };
+    // The one notice there is, which he reads and dismisses.
+    let read = || {
+        let items = inbox();
+        let [notice] = &items[..] else {
+            panic!("not one notice: {items:?}");
+        };
+        let bead = notice.bead.clone();
+        ask(Verb::Dismiss { bead });
+        assert_eq!(inbox(), []);
+        notice.text.clone()
+    };
+
+    // A mux that is slow for a moment is no news, and not the next time
+    // either: it is counted from the beginning.
+    for _ in 0..3 {
+        refuses(Some("it gave no answer in time"));
+        beats(40);
+        refuses(None);
+        beats(4);
+    }
+    assert_eq!(inbox(), []);
+
+    // A terminal in its way stays there.
+    refuses(Some(STRAY));
+    beats(60);
+    assert_eq!(inbox(), []);
+    beats(2);
+    let told = read();
+    assert!(told.contains(STRAY) && told.contains("triton"), "{told}");
+    // Nothing is said twice, whichever Project has its beat.
+    beats(300);
+    assert_eq!(inbox(), []);
+
+    // He closes it, and the mux names the next one.
+    let next = "the terminal labelled \"logs\" is none of this mux: close it";
+    refuses(Some(next));
+    beats(62);
+    assert!(read().contains(next));
+
+    // That one goes too, and all is well. What a Project said that can be
+    // opened no more does not stand for ever: the first one is news again.
+    stage.factory.make_unavailable(&maykr);
+    refuses(None);
+    beats(4);
+    refuses(Some(STRAY));
+    beats(62);
+    assert!(read().contains(STRAY));
 }
 
 /// A host nobody ever hears from.
