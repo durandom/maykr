@@ -17,7 +17,7 @@
 
 use std::iter::{once, successors};
 
-use crate::checkout::{Here, command_of_git, files_checked_out};
+use crate::checkout::{Here, command_of_git, files_checked_out, variable};
 
 /// How many programs are looked for that start each other.
 const MOST_STARTED: usize = 4;
@@ -53,8 +53,7 @@ pub(crate) fn shell(words: &[&str]) -> Option<usize> {
 /// or the one that says so.
 pub(crate) fn reads_its_input(words: &[&str]) -> bool {
     let is_flag = |word: &&str| word.starts_with('-') && !["--version", "--help"].contains(word);
-    let reads = |word: &&str| READ_A_SCRIPT.iter().any(|shell| is(word, shell));
-    words.iter().rposition(reads).is_some_and(|shell| {
+    words.iter().rposition(reads_a_script).is_some_and(|shell| {
         let behind = &words[shell + 1..];
         behind.contains(&"-s") || behind.iter().all(is_flag)
     })
@@ -73,17 +72,26 @@ fn program<'a, 'b>(words: &'b [&'a str]) -> Option<&'b &'a str> {
     words.find(|word| !starts(word) && !is_assignment(word))
 }
 
-/// Whether a command can run a text that another one writes: by a shell, or by
-/// its path.
+/// Whether a command can run a text that another one writes: by a shell, by its
+/// path, or by a name nobody knows before it runs.
 pub(crate) fn may_run_a_text(words: &[&str]) -> bool {
     let is_path = |word: &&str| word.trim_start_matches(['\'', '"']).starts_with("./");
     let runs = |word: &&str| is_shell(word) || is_path(word) || *word == ".";
-    words.iter().any(runs) || program(words).is_some_and(|program| program.contains('/'))
+    // A whole group is no program.
+    let is_open = |name: &&str| name.contains(['/', '$', '`']) && !name.starts_with('(');
+    words.iter().any(runs) || program(words).is_some_and(is_open)
 }
 
 fn is_shell(program: &&str) -> bool {
-    let mut shells = READ_A_SCRIPT.iter().chain(TAKE_A_SCRIPT);
-    shells.any(|shell| is(program, shell))
+    reads_a_script(program) || TAKE_A_SCRIPT.iter().any(|shell| is(program, shell))
+}
+
+/// Whether a word names a program that reads its input as a script. `$SHELL`
+/// does so too, and `"${SHELL:-/bin/sh}"`.
+fn reads_a_script(program: &&str) -> bool {
+    let named = program.trim_matches('"').strip_prefix('$');
+    named.is_some_and(|name| variable(name) == ("SHELL", ""))
+        || READ_A_SCRIPT.iter().any(|shell| is(program, shell))
 }
 
 /// Whether a program types its words in another terminal, or opens one with
@@ -431,6 +439,9 @@ mod tests {
             (&["git", "commit", "-m", "'a sh'"], None),
             (&["push", "bash.rs", "a/sh/b"], None),
             (&["a", "tmux", "b"], Some(1)),
+            (&["exec", "\"$SHELL\"", "-l"], Some(1)),
+            (&["${SHELL:-sh}"], Some(0)),
+            (&["$SHELLS", "$a"], None),
             (&[], None),
         ] {
             assert_eq!(shell(words), at, "{words:?}");
@@ -439,6 +450,7 @@ mod tests {
             &["bash"][..],
             &["ssh", "h", "sudo", "bash", "-e"],
             &["bash", "-s", "a"],
+            &["$SHELL"],
         ] {
             assert!(reads_its_input(words), "{words:?}");
         }
@@ -474,8 +486,14 @@ mod tests {
             ("time \"./a\" b", true),
             ("\"$A/b\" c", true),
             ("sudo env A=1 a/b", true),
-            // A path that no program is.
+            // Nobody can say what these are.
+            ("$a", true),
+            ("if \"${a}\" b", true),
+            ("`a` b", true),
+            // Here they name no program.
             ("a b/c /d", false),
+            ("a $b `c`", false),
+            ("(a/$b)", false),
             ("a sh.md .b", false),
             ("", false),
         ] {

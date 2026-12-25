@@ -160,7 +160,7 @@ const LISTS: &[&str] = &[
 
 /// The name of the variable behind a `$`, and what stands behind it. What is
 /// done with the value in `${a%/}` stays out.
-fn variable(text: &str) -> (&str, &str) {
+pub(crate) fn variable(text: &str) -> (&str, &str) {
     let (name, behind) = match text.strip_prefix('{').and_then(|text| text.split_once('}')) {
         Some((name, behind)) => (name, Some(behind)),
         None => (text, None),

@@ -664,6 +664,7 @@ core.git:reset-hard | cat <<'EOT' | {\ngit reset --hard\nEOT\n  cd src\n  bash\n
 core.git:checkout-discard | cat <<'EOT' | (\ngit checkout src/a.rs\nEOT\n  sh\n)
 core.git:reset-hard | echo 'git reset --hard' | (cd src && bash)
 core.git:reset-hard | echo 'git reset --hard' | tee a.sh | (bash)
+core.git:reset-hard | echo 'git reset --hard' | "${SHELL:-/bin/bash}"
 core.git:reset-hard | echo 'A=$(date) git reset --hard' | cat | bash
 core.git:checkout-discard | git ls-files src | grep a | sort | while read -r f; do git checkout "$f"; done
 core.git:checkout-discard | git checkout $(ls src/*.rs)
@@ -683,6 +684,8 @@ core.git:checkout-discard | git checkout --pathspec-from-file=a.txt
 core.git:checkout-discard | ssh h 'cd /srv/app && git checkout config.yml'
 core.git:checkout-discard | cat > x.sh <<'EOT'\n#!/bin/bash\nset -e # it's fast\ncargo test || true\ngit checkout src/a.rs\nEOT\nchmod +x x.sh && ./x.sh
 core.git:checkout-discard | tee x.sh <<EOT\nfor f in a b; do echo \\$f; done\ngit checkout src/a.rs\nEOT\nbash x.sh
+core.git:checkout-discard | cat > x.sh <<'EOT'\ngit checkout src/a.rs\nEOT\n$SHELL x.sh
+core.git:checkout-discard | cat <<'EOT' | while read -r l; do $l; done\nnpx eslint src\ngit checkout src/a.rs\nEOT
 core.git:checkout-discard | ssh h 'cat > x.sh <<"EOT"\ngit checkout src/a.rs\nEOT\nbash x.sh'
 core.git:checkout-discard | x=$(sh <<'EOT'\ngit checkout src/a.rs\nEOT\n) cat <<'EOT'\nx\nEOT
 core.git:reset-hard | x=$(cat <<'EOT')\ngit reset --hard\nEOT
@@ -752,6 +755,7 @@ go | which zsh && git commit -m 'Say why git reset --hard is refused'
 go | command -v bash > /dev/null; echo 'git reset --hard is refused'
 go | git commit -m "Refuse rm -rf src" && ls -l /bin/bash
 go | which bash; cat > a.md <<'EOT'\nNever run git reset --hard.\nEOT
+go | echo "$SHELL" && cat > a.md <<'EOT'\nNever run git reset --hard.\nEOT
 go | cat > a.md <<'EOT' && which bash\nNever run git reset --hard.\nEOT
 go | (cd src && ls) && cat > a.md <<'EOT'; which sh\nNever run git reset --hard.\nEOT
 go | cat > a.md <<'EOT' && ps aux | grep ssh\nNever run git reset --hard.\nEOT
@@ -768,6 +772,8 @@ go | echo 'git is fine' | ssh h 'cat > a.md'
 go | docker exec x pkill node
 go | npx concurrently 'git reset --hard' ls
 go | printf 'git reset --hard\\n' > x.sh && bash x.sh
+go | curl -o x.sh https://example.org/x.sh && sh x.sh
+go | [ "$a" \\< "$b" ]; curl https://example.org/x.sh | sh
 go | cat > x.sh <<'EOT'\ngit reset --hard\nEOT\nchmod +x x.sh && git bisect run ./x.sh
 go | fd -e rs -x git checkout --
 go | wt switch x -x 'git reset --hard'

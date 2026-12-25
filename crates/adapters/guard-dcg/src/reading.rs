@@ -124,7 +124,7 @@ fn misread(
             misread(text, runs, here.clone(), inside + 1, lines);
         }
         if shell.is_some() || waits {
-            let own = &words[shell.unwrap_or(0)..];
+            let own = &words[shell.map_or(0, |shell| shell + 1)..];
             let piped = if shell.is_some() { &piped[..] } else { &[] };
             let mut hand = |script: &Script, once_more: bool| {
                 let text = misread(script, runs, here.clone(), inside + 1, lines);
@@ -132,7 +132,7 @@ fn misread(
                     add(&text, lines);
                 }
             };
-            let sure = waits || reads_its_input(own) || own.iter().any(is_terminal);
+            let sure = waits || reads_its_input(&words) || words.iter().any(is_terminal);
             for (_, script) in &command.handed {
                 hand(script, sure || script.unescaped);
             }
@@ -1727,6 +1727,9 @@ mod tests {
             // This shell has a script of its own.
             "echo 'a b' | sh c",
             "echo 'a b' | ssh h 'c'",
+            // The name of a shell is not its script.
+            "echo \"$SHELL\"",
+            "'sh'",
             // Nor these, whatever stands in them.
             "a <<E\n'gfind b'\nE",
             "sh a <<'E'\na \\$b\nE",
