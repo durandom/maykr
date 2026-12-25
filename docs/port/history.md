@@ -120,6 +120,9 @@ helps name the other command.
   `--who <the seat that asked>` does not. The same holds for a notice of a seat: the daemon writes
   it into the Inbox, and the seat stands only in its text.
 - `--who` takes one whole seat. `sentinel@maykr` does not stand for every Sentinel of the Project.
+- On the wire `who` is read as the core reads an actor: a key it does not know is passed over, as
+  in what `report` carries. A line written by hand with a misspelt `session` stands for the whole
+  seat and is not refused. The CLI writes no such line.
 - That a seat handled a mail (`maykr ack`) stands in the ledger. It is no change, so it is not in
   the history.
 - One go is five changes, one question at least four. The list shows them all, as `changes` does.
@@ -170,8 +173,8 @@ helps name the other command.
 - Once on the stage of the rehearsal: the real `maykr` against a real `maykrd` over its socket, with
   a real work store. The list, a cut list, all three filters, a wrong time and the JSON.
 - Both were scratch tests. They are not in the repository. What the view relies on stands in the
-  contract of the work store: the number of a comment is the number of its change, and a new title
-  names the old one.
+  contract of the work store: the number of a comment is the number of its change, a new title
+  names the old one, and a list without a filter has the closed beads too.
 
 ## The second look
 
@@ -191,6 +194,11 @@ Somebody else went over the branch after it was built, to break it. What that fo
   - that `maykr changes` still cuts a long value in its row, after the split of `words`;
   - the name of a Project whose beads cannot be read: both reads fail at one place now;
   - a filter that is not given is not on the line of the request.
+- What the view relies on in a work store was broken too. In the fake the contract saw a comment
+  with another number than its change, and a new title without the old one. It did not see a list
+  without a filter that leaves the closed beads out, in the fake or in the adapter. An answered
+  question is a closed bead: its words and what lies below a bead come from that list. The
+  contract holds it now, for the fakes and for the real work store.
 - Not found: a write, a new store, a name of a product outside the adapters, a real name, a list
   that lacks the verb or the command, or something the cut dropped.
 
@@ -201,6 +209,8 @@ Somebody else went over the branch after it was built, to break it. What that fo
 - `named` in `api/history.rs` names every kind of change and says which hold a seat. A branch
   that adds a kind of change does not compile with this one until it is named there too.
 - `SharedBeadStore` has a new field, and `p-adopt` adds one at the same place. Both stay.
+- The contract of the work store has one more check, at the end of
+  `list_returns_every_bead_in_creation_order`: a closed bead is in a list without a filter.
 - The verb and the command stand in the usual lists: `request.rs`, `api.rs`, `again.rs`,
   `render.rs`, `commands.rs`, `every_verb` and `busy().lines()` in the tests.
 
