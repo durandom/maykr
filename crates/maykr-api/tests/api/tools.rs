@@ -5,7 +5,9 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use maykr_api::{Api, Credentials, ErrorCode, Reply, Request, Settings, TerminalClaim, Verb};
+use maykr_api::{
+    Api, Credentials, ErrorCode, Reply, Request, Settings, TerminalClaim, Tokens, Verb,
+};
 use maykr_core::{ArenaName, Mux, Tool, ToolName, ToolVersion, Wanted};
 use maykr_engine::{HeldWork, ManagedTool, Tools};
 use maykr_testkit::{FakeBackup, FakeTool};
@@ -464,6 +466,46 @@ fn while_an_upgrade_has_closed_the_work_no_seat_is_taken_or_left() {
     let left = ask(&mut api, &session, Verb::SeatLeave { seat: None });
     let was_taken = matches!(left, Ok(Reply::SeatLeft { was_taken, .. }) if was_taken);
     assert!(was_taken, "{left:?}");
+}
+
+#[test]
+fn while_an_upgrade_has_closed_the_work_no_seat_is_opened() {
+    let w = world();
+    let shelf = Shelf::new();
+    shelf.backup.in_pieces(2);
+    let slayer = w.slayer();
+    let mut api = shelf.api(&w);
+    let now = super::t(2);
+    let open = |api: &mut TestApi| {
+        let answer = api.handle(&Request::new(Verb::SeatOpen {}), &slayer, now);
+        answer.into_result().map_err(|error| error.code)
+    };
+    let wanted = Request::new(upgrade("work-store"));
+    assert_eq!(api.begin_upgrade(&wanted, &slayer), Some(()));
+    // Up to the copy of the work, which closes it to every write.
+    while api.upgrading().as_deref() != Some("work-store: backup") {
+        assert!(api.upgrade_piece(now).is_none(), "the upgrade is over");
+    }
+
+    let opened = open(&mut api);
+
+    // It writes the ledger and starts a session: refused like every write.
+    assert_eq!(opened.map(|_| ()), Err(ErrorCode::Unavailable));
+    assert_eq!(w.projects.mux().started(), []);
+    let state = w.projects.ledger(&w.project).state();
+    assert!(state.seated.is_empty());
+    assert_eq!(w.tokens.sessions().unwrap(), []);
+    let done = loop {
+        if let Some(done) = api.upgrade_piece(now) {
+            break done;
+        }
+    };
+    assert!(matches!(
+        done.into_result(),
+        Ok(Reply::ToolUpgrades { upgrades }) if upgrades[0].good
+    ));
+    // The work is open again, and so is the seat.
+    assert!(matches!(open(&mut api), Ok(Reply::SeatOpened(_))));
 }
 
 #[test]
