@@ -9,6 +9,8 @@
 //! settings of a host are neither compared nor written yet, and a profile
 //! that declares one for a host is refused.
 
+pub mod toml_text;
+
 use std::path::{Path, PathBuf};
 
 use maykr_core::harness::{Ask, Plan};
