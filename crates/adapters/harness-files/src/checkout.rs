@@ -100,9 +100,10 @@ cat "$3""#;
 const FOLLOW: &str = r#"if [ -d "$1" ]; then cd -- "$1" && pwd -P; else printf '%s\n' "$1"; fi"#;
 
 /// Puts the text on the standard input in place of the file `$1` in one
-/// step, under the program's own lock, when the file still has the
-/// checksum `$2`. `$3` is how many bytes the text has. A lock is waited
-/// for, five seconds, and one older than a minute was left behind.
+/// step, under the lock `host::Lock` takes on this host, when the file
+/// still has the checksum `$2`. `$3` is how many bytes the text has. A
+/// lock is waited for, five seconds, and one older than a minute was left
+/// behind.
 const PUT: &str = r#"set -eu
 umask 077
 file=$1; lock=$1.lock; new=$1.tmp.maykr.$$
@@ -186,10 +187,10 @@ pub fn look(
     Ok((spot, there.then_some(Found { text: held, sum })))
 }
 
-/// Puts `new` in place of a file on another host in one step, under the
-/// lock of its program. False: the file no longer holds what was found, or
-/// that did not arrive whole. Nothing was written then: look again. A lock
-/// that stays held is an error.
+/// Puts `new` in place of a file on another host in one step and under its
+/// lock. False: the file no longer holds what was found, or that did not
+/// arrive whole. Nothing was written then: look again. A lock that stays
+/// held is an error.
 pub fn put(files: &ArenaFiles, file: &Path, found: &Found, new: &str) -> Result<bool, ConfigError> {
     if !found.whole() {
         return Ok(false);

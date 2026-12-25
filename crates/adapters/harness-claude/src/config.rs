@@ -40,11 +40,13 @@ use maykr_core::harness::{Ask, CLI, May};
 use maykr_core::harness_config::{
     Applied, ConfigError, Differs, Drift, Host, Key, Leak, Profile, Setting, Value,
 };
+use maykr_harness_files::host::{
+    From, Lock, changed, object_of, refused, replace, text_of, unreadable,
+};
 use maykr_harness_files::instructions;
 use maykr_harness_files::json_text::Change;
 use serde_json::{Map, Value as Json, json};
 
-use crate::host::{From, Lock, changed, object_of, refused, replace, text_of, unreadable};
 use crate::trust::state_file;
 
 /// The directory of the program in the home of its user.

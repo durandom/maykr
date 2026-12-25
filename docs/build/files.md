@@ -74,8 +74,9 @@ them is at the end.
 - `pi` writes settings from a profile into a JSON object, as claude does. The code for that (`to_json`
   and `put` in `harness-claude/src/config.rs`, about 30 lines) was not in the list of what moves.
   `held` edits both crates and could move it; else `pi` repeats it.
-- The fake harness still composes the first message by itself
-  (`maykr-testkit/src/fake_harness.rs`). It could call `Ask::first_message`.
+- The fake harness (`maykr-testkit/src/fake_harness.rs`) was not in the list of files. It still
+  composes the first message by itself and could call `Ask::first_message`. And it always asks for
+  trust: a harness that asks nobody is played by a wrapper in the tests of the contract.
 - A file that is a link is replaced by a file. What it pointed to stays as it was. That was so before,
   and in vega 1.0.
 

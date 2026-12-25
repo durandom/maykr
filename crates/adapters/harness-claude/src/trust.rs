@@ -19,7 +19,8 @@
 //! under the program's own lock, on a fresh read, it sets that one key,
 //! puts the new file in place of the old one in one step and reads it
 //! back. Not adapted: vega 1.0 printed the whole file anew, and here the
-//! entry is put into the text and no other byte changes (`json_text`).
+//! entry is put into the text and no other byte changes. How that is done,
+//! here and on another host, is shared: `maykr_harness_files`.
 //! vega 1.0 saw the program (2.1.296) walk from the directory up to
 //! the top of the working tree and no further, which in a worktree is the
 //! worktree and not the main checkout. So both are written: the top of
@@ -33,12 +34,11 @@ use maykr_harness_files::checkout::{self, Spot};
 // The tests below are older than the crate these two went to.
 #[cfg(test)]
 use maykr_harness_files::checkout::{cksum, main_checkout};
-use maykr_harness_files::json_text::Change;
-use serde_json::{Map, Value, json};
-
-use crate::host::{
+use maykr_harness_files::host::{
     From, Lock, changed, not_written, object_of, read_object, refused, replace, unreadable,
 };
+use maykr_harness_files::json_text::Change;
+use serde_json::{Map, Value, json};
 
 /// The state file of the program, in the home of its user.
 pub const STATE: &str = ".claude.json";
