@@ -11,9 +11,9 @@ use maykr_api::{
 };
 use maykr_core::{
     ArenaName, Attached, BlockedOn, Dialog, DialogKind, InputBox, LaunchSpec, Mux, ProgramStatus,
-    SeatAddress, Session, SessionState, SessionView, SummonId, Told,
+    ProjectKey, SeatAddress, Session, SessionState, SessionView, SummonId, Told,
 };
-use maykr_engine::Pace;
+use maykr_engine::{Config, Pace};
 use maykr_testkit::Look;
 use maykr_testkit::mux_contract::Shown;
 
@@ -501,6 +501,59 @@ fn a_session_sees_its_own_project_and_no_other() {
     assert_eq!(arenas[1].running, Some(1));
     let theirs = show(&w, &slayer, &WhichSession::Summon(others.clone()));
     assert_eq!(theirs.0.summon, others);
+}
+
+/// Whoever opens windows by this list must not go blind because the files of
+/// one Project are wrong.
+#[test]
+fn one_project_that_cannot_be_read_does_not_hide_the_sessions_of_the_others() {
+    let w = world();
+    let slayer = with_other(&w);
+    let other: ProjectKey = parsed("other");
+    // They share an Arena, and the other one has one more of its own.
+    let own = |config: &mut Config| {
+        let uac = config.roles.get_mut(&uac().role).expect("the role");
+        uac.arena = parsed("far-away");
+    };
+    w.projects.configure(&other, own);
+    let ours = started(&w, &triton(), &of_sentinel(4, w.one.as_str()));
+    let others = started(&w, &triton(), OTHERS);
+    w.projects.make_unavailable(&other);
+
+    let Ok(Reply::Sessions {
+        arenas,
+        sessions,
+        problems,
+    }) = w.call(&slayer, Verb::Sessions {})
+    else {
+        panic!("the sessions of the first are known");
+    };
+
+    let [missing] = &problems[..] else {
+        panic!("one is missing: {problems:?}");
+    };
+    assert_eq!(missing.project, other);
+    // In the words the Project itself is refused with.
+    let about = Request::new(Verb::Sessions {}).in_project(other);
+    let refused = w.api().handle(&about, &slayer, t(1)).into_result();
+    let refused = refused.expect_err("it was asked for by name");
+    assert_eq!(refused.code, ErrorCode::Unavailable);
+    assert_eq!(missing.problem, refused.message);
+    // The Arenas are those of the Projects that can be read. What runs there
+    // is named, whosever it is.
+    let asked: Vec<&ArenaName> = arenas.iter().map(|row| &row.arena).collect();
+    assert_eq!(asked, [&ganymede(), &triton()]);
+    assert_eq!(ids(&sessions), [&others, &ours]);
+
+    // With none left there is nothing to list, and that is said too.
+    w.projects.make_unavailable(&w.project);
+    let Ok(Reply::Sessions {
+        sessions, problems, ..
+    }) = w.call(&slayer, Verb::Sessions {})
+    else {
+        panic!("what is missing is known");
+    };
+    assert_eq!((sessions.len(), problems.len()), (0, 2));
 }
 
 #[test]

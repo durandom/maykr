@@ -750,8 +750,9 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
     /// The terminal is looked for in the Arena of that role, by the name
     /// the caller gives, and is taken only while the caller runs below the
     /// program in front of it. A terminal holds one seat, over all
-    /// Projects. The token is minted before the ledger is written, and is
-    /// dead again when the seat is not taken after all.
+    /// Projects; one that cannot be opened stands in the way only while a
+    /// seat of it is taken by hand. The token is minted before the ledger is
+    /// written, and is dead again when the seat is not taken after all.
     fn seat_take(
         &mut self,
         project: &ProjectKey,
@@ -788,8 +789,21 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
         // A terminal holds one seat, over all Projects: the ledger of each
         // says which seats are taken.
         for other in self.projects.list()? {
-            let ledger = self.projects.open(&other)?.ledger.load();
-            let ledger = ledger.map_err(EngineError::Ledger)?;
+            let ledger = match self.projects.open(&other) {
+                Ok(parts) => parts.ledger.load().map_err(EngineError::Ledger)?,
+                // Its ledger cannot be asked. That counts only while a seat
+                // of it is taken by hand, and then a token says so.
+                Err(error) => match self.by_hand_in(&other)? {
+                    Some(taken) => {
+                        let message = format!(
+                            "nobody can say whether the terminal holds the seat {taken}, which \
+                             is taken by hand: {error}"
+                        );
+                        return refuse(ErrorCode::Unavailable, message);
+                    }
+                    None => continue,
+                },
+            };
             for (taken, held) in &ledger.seated {
                 // A seat the daemon opened a session for holds no terminal.
                 let Some(holds) = &held.terminal else {
@@ -854,6 +868,15 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
             }
         }
         Ok(Reply::SeatTaken(Box::new(view)))
+    }
+
+    /// A seat of a Project that is taken by hand, as the tokens know it.
+    fn by_hand_in(&self, project: &ProjectKey) -> Result<Option<SeatAddress>, TokenError> {
+        let live = self.tokens.sessions()?.into_iter();
+        let mut taken = live.filter(|grant| {
+            grant.summon.rule().as_str() == BY_HAND && grant.seat.project == *project
+        });
+        Ok(taken.next().map(|grant| grant.seat))
     }
 
     /// What the Slayer can have opened in a Project. It is what the
