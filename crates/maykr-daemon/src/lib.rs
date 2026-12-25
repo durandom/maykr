@@ -82,3 +82,6 @@ pub use utc::utc;
 pub mod store_switch;
 
 pub use store_switch::StoreSwitch;
+
+// What rings the Slayer for a decision nobody answers.
+pub mod bell;
