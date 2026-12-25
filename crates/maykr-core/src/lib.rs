@@ -76,3 +76,8 @@ pub use tool::{
 mod shipping;
 
 pub use shipping::{ShipError, Shipping, is_copy_name};
+
+// Which incidents there are outside, as the pager knows them.
+mod pager;
+
+pub use pager::{Incident, IncidentId, IncidentStatus, Pager, PagerError, ServiceId};

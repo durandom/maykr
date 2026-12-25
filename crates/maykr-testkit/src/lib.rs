@@ -60,3 +60,9 @@ mod fake_shipping;
 pub mod shipping_contract;
 
 pub use fake_shipping::{FakeShipping, FakeShippingBench};
+
+// Which incidents there are outside.
+mod fake_pager;
+pub mod pager_contract;
+
+pub use fake_pager::{FakePager, FakePagerBench};
