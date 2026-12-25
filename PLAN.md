@@ -1466,7 +1466,9 @@ No human types into a session in any of them.
       in the environment: the plan sets none; the environment of the mux server must not
       (named as a leak). The offer of the fullscreen renderer: `tui` is set. The browser
       extension: `--no-chrome`. The survey about a session: `feedbackSurveyRate: 0`. The
-      warning of the mode that skips permissions: that mode is not used. Questions of the
+      warning of the mode that skips permissions: that mode is not used (since step 13
+      one case uses it: a session the Slayer opens on a seat whose role file says
+      `yolo = "opened"`; see `docs/port/open.md`). Questions of the
       model to the user and plan approval: `permissions.denyInsteadOfPrompting`. Permission
       questions: `dontAsk`. Not avoided, named: "resume from summary?" (nothing resumes
       yet), a changed account on resume, the consent for usage credits of a larger model
@@ -3223,6 +3225,29 @@ Project, spend metering, Arena fail-over, role memory, Keycard as a block.
       skill once 1.0 no longer owns the harness's skills.
       Open: no run with the real work store covers `onboard`; the rehearsal adds its Project
       the old way.
+- [x] 13. **Port from vega 1.0, first bundle.** The Slayer, 2026-12-24: port as much of
+      vega 1.0 as is worth it, with many agents at once. Each piece was designed, cut by a
+      critic, built test-first on a branch of its own and then attacked by a reviewer. What
+      each piece does, what was decided, what waits for the Slayer's yes ("Decided (please
+      confirm)") and what only the real world can show stands in `docs/port/<piece>.md`.
+      In this bundle:
+      `guide` (`maykr guide`: the guides are in the program),
+      `seat` (a session opened by hand takes the UAC seat and gets the pointers),
+      `open` (`maykr seat open`, `u` in the browser: the daemon opens the UAC's session;
+      real yolo for it when the role file says `yolo = "opened"`, the Slayer's decision),
+      `secrets` (sealed values on the daemon's host, `maykr secret list|set|run`),
+      `arenas` (a second Arena; who a call without a token is depends on the way it came),
+      `watch` (`maykr session list|show`: what runs and its last screen),
+      `alarms` (alarm intake as beads),
+      `browser` (the agent's browser as a tool),
+      `adopt` (the old beads of a project, once, from an export file),
+      and the home of the daemon's user for the check of a declared Project.
+      Decided at the merge: under `trust = "none"` a call without a token is the Slayer only
+      when it came by the socket in the daemon's home; over the network it is nobody.
+      Open: `maykr session list` does not show a seat taken by hand; the guides name none of
+      the commands of this bundle; an adopted bead may bring the label `alarm`.
+      Open: nothing of this bundle ran with the real harness, a second host or a real secret.
+      The points under "Decided (please confirm)" of each piece wait for the Slayer.
 ## Prerequisites
 
 Needed by step 11 unless noted. All are the Slayer's to grant or do.

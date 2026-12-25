@@ -192,7 +192,9 @@ tasks. They are proposals until the Slayer steers them; then the UAC coordinates
 - vega 1.0 and all its projects stand still while 2.0 is built.
 - 2.0 is a new repository, Rust, built test-first by a plain Claude session with `PLAN.md`,
   without vega 1.0 tooling. Code worth keeping is copied from 1.0.
-- 2.0 is a new, separate operation with few Projects. No migration.
+- 2.0 is a new, separate operation with few Projects. No migration is forced. The Slayer,
+  2026-12-24: the old beads of a project can be adopted once, from a file its old store
+  exported (`maykr onboard --adopt`, `maykr project adopt`).
 - Work store: a thin facade; `bd` does ready, claim and dependencies natively.
 - Post between agents runs over beads. No NATS.
 - Mux: `rex` first; no herdr in 2.0.
