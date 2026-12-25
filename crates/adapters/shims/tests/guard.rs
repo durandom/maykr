@@ -8,7 +8,8 @@
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use maykr_core::guard::Question;
@@ -106,12 +107,12 @@ impl Stage {
     /// A shell script in the place of the tool. Another process writes it:
     /// see `guard-dcg/tests/support`.
     fn script(&self, body: &str) {
-        let mut writer = Command::new("/bin/sh")
-            .args(["-c", "cat > \"$1\" && chmod 0755 \"$1\"", "sh"])
-            .arg(self.tool())
-            .stdin(Stdio::piped())
-            .spawn()
-            .expect("a shell");
+        let mut writer = start(
+            Command::new("/bin/sh")
+                .args(["-c", "cat > \"$1\" && chmod 0755 \"$1\"", "sh"])
+                .arg(self.tool())
+                .stdin(Stdio::piped()),
+        );
         let mut input = writer.stdin.take().expect("its input");
         let dir = self.dir().display();
         write!(input, "#!/bin/sh\ndir='{dir}'\n{body}\n").expect("a script");
@@ -150,13 +151,24 @@ impl Stage {
     }
 }
 
+/// Starts a program, and no other at the same moment. On macOS a pipe of
+/// this one could slip into the other. The shim would then wait for the end
+/// of its question for as long as that other program lives.
+fn start(command: &mut Command) -> Child {
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+    let _turn = ONE_AT_A_TIME
+        .lock()
+        .unwrap_or_else(|failed| failed.into_inner());
+    command.spawn().expect("a program")
+}
+
 fn run(command: &mut Command, input: &str) -> Said {
-    let mut child = command
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("the shim");
+    let mut child = start(
+        command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped()),
+    );
     let mut pipe = child.stdin.take().expect("its input");
     // A shim that has made up its mind need not read on.
     let _ = pipe.write_all(input.as_bytes());
@@ -260,12 +272,7 @@ fn a_question_that_never_ends_is_a_no() {
     let stage = Stage::new("guard-endless");
     stage.answers(&[]);
     let begun = Instant::now();
-    let mut child = stage
-        .command()
-        .stdin(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("the shim");
+    let mut child = start(stage.command().stdin(Stdio::piped()).stderr(Stdio::piped()));
     let mut input = child.stdin.take().expect("its input");
     write!(input, "{{\"cwd\": \"/\",").expect("the beginning of a question");
     let output = child.wait_with_output().expect("the shim");
@@ -303,8 +310,9 @@ fn a_tool_that_hangs_is_a_no_before_the_harness_gives_up() {
     // And the tool is gone.
     let pid = fs::read_to_string(stage.dir().join("pid")).expect("it was started");
     let lives = || {
-        let asked = Command::new("/bin/kill").args(["-0", pid.trim()]).output();
-        asked.expect("kill").status.success()
+        let mut kill = Command::new("/bin/kill");
+        let mut asked = start(kill.args(["-0", pid.trim()]).stderr(Stdio::null()));
+        asked.wait().expect("kill").success()
     };
     while lives() {
         assert!(
