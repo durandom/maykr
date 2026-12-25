@@ -122,6 +122,7 @@ cases![
     a_session_lives_in_the_arena_it_was_started_in,
     an_id_never_started_is_certainly_absent,
     a_session_that_ended_is_ended_and_still_listed,
+    the_list_says_how_a_session_ended_as_its_state_does,
     start_after_the_session_ended_starts_a_new_one,
     send_reaches_a_running_session,
     send_to_a_session_that_does_not_run_is_refused,
@@ -136,6 +137,7 @@ cases![
     a_session_nobody_looks_at_has_no_human_attached_or_says_it_cannot_tell,
     the_view_of_a_session_that_does_not_run_is_all_unknown,
     the_screen_is_read_as_it_stands,
+    the_last_screen_of_a_session_that_ended_by_itself_is_still_read,
     a_typing_that_depends_on_the_screen_is_refused_when_the_screen_changed,
     forget_takes_an_ended_session_away_and_leaves_a_running_one,
     following_tells_of_a_start_a_status_an_end_and_a_forgetting,
@@ -261,11 +263,13 @@ fn list_gives_the_sessions_of_the_arena_with_what_they_were_started_with(bench: 
             id: first.clone(),
             spec: uac.clone(),
             running: true,
+            ended: None,
         },
         Session {
             id: second,
             spec: sentinel,
             running: true,
+            ended: None,
         },
     ];
     assert_eq!(listed(bench, &arena), wanted);
@@ -347,6 +351,31 @@ fn a_session_that_ended_is_ended_and_still_listed(bench: &mut dyn MuxBench) {
         .map(|session| (session.id, session.running))
         .collect();
     assert_eq!(running, [(stays, true), (id, false)]);
+}
+
+fn the_list_says_how_a_session_ended_as_its_state_does(bench: &mut dyn MuxBench) {
+    let arena = bench.arena();
+    let runs = summon(7, UAC);
+    let ended = summon(42, SENTINEL);
+    let stopped = summon(43, SENTINEL);
+    for id in [&runs, &ended, &stopped] {
+        started(bench, &arena, id);
+    }
+    bench.end(&arena, &ended);
+    bench.mux().stop(&arena, &stopped).unwrap();
+
+    let sessions = listed(bench, &arena);
+
+    let ids: Vec<&SummonId> = sessions.iter().map(|session| &session.id).collect();
+    assert_eq!(ids, [&runs, &ended, &stopped]);
+    for session in &sessions {
+        let told = session
+            .ended
+            .map_or(SessionState::Running, SessionState::Ended);
+        assert_eq!(told, bench.mux().state(&arena, &session.id), "{session:?}");
+        assert_eq!(session.running, session.ended.is_none(), "{session:?}");
+    }
+    assert_eq!(sessions[2].ended, Some(Ending::Stopped));
 }
 
 fn start_after_the_session_ended_starts_a_new_one(bench: &mut dyn MuxBench) {
@@ -620,7 +649,7 @@ fn the_view_of_a_session_that_does_not_run_is_all_unknown(bench: &mut dyn MuxBen
 fn the_screen_is_read_as_it_stands(bench: &mut dyn MuxBench) {
     let arena = bench.arena();
     let id = summon(42, SENTINEL);
-    let ended = summon(43, SENTINEL);
+    let stopped = summon(43, SENTINEL);
     started(bench, &arena, &id);
     bench.show(&arena, &id, Shown::Draft);
 
@@ -631,14 +660,33 @@ fn the_screen_is_read_as_it_stands(bench: &mut dyn MuxBench) {
     let again = bench.mux().screen(&arena, &id).expect("a screen");
     assert_eq!(again, screen, "nothing changed in between");
 
-    started(bench, &arena, &ended);
-    bench.end(&arena, &ended);
-    for gone in [ended, summon(44, SENTINEL)] {
+    // A stop closes the terminal: nothing of it is left to read.
+    started(bench, &arena, &stopped);
+    bench.mux().stop(&arena, &stopped).expect("it is stopped");
+    for gone in [stopped, summon(44, SENTINEL)] {
         assert_eq!(
             bench.mux().screen(&arena, &gone),
             Err(MuxError::NotRunning { id: gone.clone() })
         );
     }
+}
+
+fn the_last_screen_of_a_session_that_ended_by_itself_is_still_read(bench: &mut dyn MuxBench) {
+    let (arena, id) = (bench.arena(), summon(42, SENTINEL));
+    started(bench, &arena, &id);
+    bench.show(&arena, &id, Shown::Output);
+
+    bench.end(&arena, &id);
+
+    // What its program wrote last may be all that says why it ended.
+    let last = bench.mux().screen(&arena, &id).expect("the last screen");
+    assert!(last.text.contains("output"), "{last:?}");
+    // It goes with the session.
+    bench.mux().forget(&arena, &id).expect("it is forgotten");
+    assert_eq!(
+        bench.mux().screen(&arena, &id),
+        Err(MuxError::NotRunning { id: id.clone() })
+    );
 }
 
 fn a_typing_that_depends_on_the_screen_is_refused_when_the_screen_changed(

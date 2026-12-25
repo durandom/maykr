@@ -796,7 +796,8 @@ impl Transport for Says {
     }
 }
 
-fn shown(reply: maykr_api::Reply, line: &[&str]) -> String {
+/// What the CLI prints of a reply.
+pub fn shown(reply: maykr_api::Reply, line: &[&str]) -> String {
     let args: Vec<String> = line.iter().map(|arg| (*arg).to_owned()).collect();
     let env = Env::new(BIN).with(TOKEN_ENV, "a-token");
     let out = maykr_cli::run(&args, &env, &mut Says(reply));

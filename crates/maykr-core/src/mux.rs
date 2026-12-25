@@ -137,6 +137,8 @@ pub struct Session {
     pub spec: LaunchSpec,
     /// Whether it runs. A session that ended is still listed.
     pub running: bool,
+    /// How it ended, as `Mux::state` says it: nothing while it runs.
+    pub ended: Option<Ending>,
 }
 
 /// How a session ended, as far as a mux sees it. Whether the session
@@ -361,7 +363,87 @@ pub struct Screen {
     /// Whether `text` carries the terminal's own marks for styling (SGR
     /// escape sequences), so dim text can be told from plain text. A
     /// reader that needs the difference and finds `false` must not guess.
+    /// Such a text may hold a step of the cursor where the terminal drew
+    /// nothing: `plain` gives the blanks.
     pub styled: bool,
+}
+
+/// Where a reader of a terminal's text stands.
+#[derive(Clone, Copy)]
+enum Within {
+    /// In what is shown.
+    Text,
+    /// After an escape character.
+    Escape,
+    /// After an escape character and what stands before its last one.
+    Charset,
+    /// In a control sequence (CSI): up to a letter. With the number that
+    /// is all it holds so far, as long as a number is all it holds.
+    Control(Option<usize>),
+    /// In a command to the system (OSC), a title or a link: up to a bell
+    /// or a terminator.
+    Command,
+    /// In any other string (DCS, SOS, PM, APC): up to a terminator.
+    Payload,
+}
+
+/// The most blanks one step of the cursor stands for. No line of a terminal
+/// is longer, and a number alone makes no screen big.
+const WIDEST_STEP: usize = 1000;
+
+impl Screen {
+    /// The text with nothing left in it that steers a terminal: no escape
+    /// sequence, and no control character but the newline. The program of
+    /// a session writes on its screen what it likes, and whoever looks at
+    /// it prints it on a terminal of their own. A sequence that does not
+    /// end takes no more than its line.
+    ///
+    /// One sequence leaves something behind: a step forward of the cursor
+    /// (CUF) leaves as many blanks. A terminal writes down that way what
+    /// it was never told to draw in, the gap between two columns; without
+    /// the blanks the words of a line would stand in a row.
+    pub fn plain(&self) -> String {
+        let mut plain = String::with_capacity(self.text.len());
+        let mut within = Within::Text;
+        for c in self.text.chars() {
+            within = match (within, c) {
+                (_, '\n') => {
+                    plain.push(c);
+                    Within::Text
+                }
+                (_, '\u{1b}') => Within::Escape,
+                // Cancelled, or at its terminator, which an escape
+                // character and a backslash are too.
+                (_, '\u{18}' | '\u{1a}' | '\u{9c}') | (Within::Command, '\u{7}') => Within::Text,
+                (_, '\u{9b}') | (Within::Escape, '[') => Within::Control(Some(0)),
+                (_, '\u{9d}') | (Within::Escape, ']') => Within::Command,
+                (_, '\u{90}' | '\u{98}' | '\u{9e}' | '\u{9f}')
+                | (Within::Escape, 'P' | 'X' | '^' | '_') => Within::Payload,
+                (Within::Escape | Within::Charset, ' '..='/') => Within::Charset,
+                (Within::Control(number), '0'..='9') => {
+                    let digit = usize::from(c as u8 - b'0');
+                    let longer = |number: usize| (number * 10 + digit).min(WIDEST_STEP);
+                    Within::Control(number.map(longer))
+                }
+                (Within::Control(_), ' '..='?') => Within::Control(None),
+                (Within::Command | Within::Payload, _) => within,
+                // So many steps forward, and none is one.
+                (Within::Control(Some(steps)), 'C') => {
+                    plain.extend(std::iter::repeat_n(' ', steps.max(1)));
+                    Within::Text
+                }
+                (Within::Escape | Within::Charset, '0'..='~') | (Within::Control(_), '@'..='~') => {
+                    Within::Text
+                }
+                (_, c) if c.is_control() => within,
+                (_, c) => {
+                    plain.push(c);
+                    Within::Text
+                }
+            };
+        }
+        plain
+    }
 }
 
 /// What became of a typing that depended on the screen.
@@ -413,7 +495,7 @@ pub enum MuxError {
     Unreachable { arena: ArenaName, reason: String },
 
     /// The Arena that was asked has no running session of this id to send
-    /// to.
+    /// to, and no terminal of it to read.
     #[error("no session runs under {id}")]
     NotRunning { id: SummonId },
 
@@ -444,7 +526,7 @@ pub trait Mux {
     ) -> Result<Started, MuxError>;
 
     /// The sessions of the Arena, running and ended, in no promised order,
-    /// each with who it is (`LaunchSpec::who`).
+    /// each with who it is (`LaunchSpec::who`) and how it ended.
     fn list(&self, arena: &ArenaName) -> Result<Vec<Session>, MuxError>;
 
     /// What is known about one session.
@@ -465,7 +547,9 @@ pub trait Mux {
         SessionView::unknown(self.state(arena, id))
     }
 
-    /// What the terminal of a running session shows.
+    /// What the terminal of a session shows, and of one whose program
+    /// ended by itself what it showed last. A session that was stopped or
+    /// forgotten has no terminal any more: `MuxError::NotRunning`.
     fn screen(&self, arena: &ArenaName, id: &SummonId) -> Result<Screen, MuxError> {
         let _ = id;
         Err(MuxError::Failed {

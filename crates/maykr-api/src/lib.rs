@@ -31,7 +31,7 @@ pub use mint::Minting;
 pub use projects::{
     Added, ByHand, Declaration, Parts, Placed, ProjectError, Projects, holds_credential,
 };
-pub use request::{Request, TerminalClaim, Verb, Who};
+pub use request::{Request, TerminalClaim, Verb, WhichSession, Who};
 pub use response::{
     AffectedView, ApiError, BeadRow, BeadView, BriefView, BriefingView, CommentView, EffectiveView,
     ErrorCode, Home, InboxView, LoginView, LoneCommitView, MailView, OwnerView, PreviewView, Reply,
@@ -48,3 +48,6 @@ pub use secrets::{SecretValue, SecretView};
 
 // The tools the adapters drive.
 pub use response::{CheckCaseView, RunningView, ToolCheckView, ToolUpgradeView, ToolView};
+
+// The sessions, as whoever looks at them sees them.
+pub use response::{ArenaRow, ScreenView, SessionRow, ToldView};

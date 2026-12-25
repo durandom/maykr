@@ -680,12 +680,12 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
         if before.typed > 0 && works(&view) {
             return Ok(Step::Running);
         }
-        let to = carrier.clone();
+        let (to, seat) = (carrier.clone(), id.seat());
         if due == Due::Spent {
             let why = format!(
-                "The session of {} was pointed to the summon {id} {} times and did not \
-                 fetch its brief. Nothing more is typed into it.",
-                id.seat(),
+                "The session of {seat} was pointed to the summon {id} {} times and did not \
+                 fetch its brief. Nothing more is typed into it. \
+                 `maykr session show {seat}` shows its screen.",
                 before.typed
             );
             self.stall(state, id, Stall::ReceiptOverdue, why, now)?;
@@ -698,9 +698,9 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
                 if waited_out(&before, now, deadline, tries) {
                     let waited = now.unix_millis().saturating_sub(before.since.unix_millis());
                     let told = format!(
-                        "The session of {} could not be pointed to the summon {id} for {} \
-                         seconds: {why}. The pointer is typed when it can be.",
-                        id.seat(),
+                        "The session of {seat} could not be pointed to the summon {id} for {} \
+                         seconds: {why}. The pointer is typed when it can be. \
+                         `maykr session show {seat}` shows its screen.",
                         waited / 1000
                     );
                     self.stall(state, id, Stall::NotDelivered, told, now)?;

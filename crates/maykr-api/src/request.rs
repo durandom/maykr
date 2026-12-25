@@ -5,11 +5,13 @@
 //! comes with the request, and from nothing else.
 
 use std::collections::BTreeMap;
+use std::fmt;
+use std::str::FromStr;
 
 use maykr_core::steering::Action;
 use maykr_core::{
-    BeadId, BeadKind, BeadState, ChangeSeq, ClaimNumber, InboxKind, ProjectKey, Purpose, Report,
-    Repository, SeatAddress, SecretName, SummonId,
+    BeadId, BeadKind, BeadState, ChangeSeq, ClaimNumber, InboxKind, ParseError, ProjectKey,
+    Purpose, Report, Repository, SeatAddress, SecretName, SummonId,
 };
 use serde::{Deserialize, Serialize};
 
@@ -38,6 +40,49 @@ impl Request {
     pub fn in_project(mut self, project: ProjectKey) -> Self {
         self.project = Some(project);
         self
+    }
+}
+
+/// Which session is meant.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WhichSession {
+    /// The one that runs in the seat or, when none does, the newest of
+    /// those that ended.
+    Seat(SeatAddress),
+    /// The one that was started for the summon.
+    Summon(SummonId),
+}
+
+impl WhichSession {
+    pub fn seat(&self) -> &SeatAddress {
+        match self {
+            Self::Seat(seat) => seat,
+            Self::Summon(summon) => summon.seat(),
+        }
+    }
+}
+
+impl fmt::Display for WhichSession {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Seat(seat) => seat.fmt(f),
+            Self::Summon(summon) => summon.fmt(f),
+        }
+    }
+}
+
+impl FromStr for WhichSession {
+    type Err = ParseError;
+
+    /// A summon has a colon before its `@`: no name of a role holds one.
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        let role = text.split('@').next().unwrap_or_default();
+        if role.contains(':') {
+            text.parse().map(Self::Summon)
+        } else {
+            text.parse().map(Self::Seat)
+        }
     }
 }
 
@@ -315,6 +360,20 @@ pub enum Verb {
         token: String,
     },
 
+    /// The sessions of the Project, on every Arena a role of it runs in:
+    /// what waits for somebody first. For the Slayer who names none, those
+    /// of every Project. Changes nothing.
+    ///
+    /// Every Arena and every session that runs is asked by a program of
+    /// its own, and all other requests wait meanwhile. So a client asks
+    /// when somebody wants to know, and never on a timer.
+    Sessions {},
+    /// What one session says and shows. Changes nothing, and is no more to
+    /// be asked on a timer than `Sessions`.
+    SessionShow {
+        session: WhichSession,
+    },
+
     /// The tools the daemon's adapters drive, on every Arena: the version
     /// in use and the one that could be installed. Nothing is run.
     ToolList {},
@@ -427,6 +486,8 @@ impl Verb {
         "project_list",
         "worktree_show",
         "worktree_discard",
+        "sessions",
+        "session_show",
         "tool_list",
         "tool_check",
         "tool_upgrade",
@@ -485,6 +546,8 @@ impl Verb {
             Self::ProjectList {} => "project_list",
             Self::WorktreeShow { .. } => "worktree_show",
             Self::WorktreeDiscard { .. } => "worktree_discard",
+            Self::Sessions {} => "sessions",
+            Self::SessionShow { .. } => "session_show",
             Self::ToolList {} => "tool_list",
             Self::ToolCheck { .. } => "tool_check",
             Self::ToolUpgrade { .. } => "tool_upgrade",
@@ -522,6 +585,8 @@ impl Verb {
             | Self::ExplainRule { .. }
             | Self::ProjectList {}
             | Self::WorktreeShow { .. }
+            | Self::Sessions {}
+            | Self::SessionShow { .. }
             | Self::ToolList {}
             | Self::ToolCheck { .. }
             | Self::ToolUpgrade { .. } => false,
@@ -609,6 +674,8 @@ impl Verb {
             | Self::ExplainSteering { .. }
             | Self::ExplainRule { .. }
             | Self::ProjectList {}
+            | Self::Sessions {}
+            | Self::SessionShow { .. }
             | Self::ToolList {}
             | Self::SeatLeave { .. } => Who::Known,
         }

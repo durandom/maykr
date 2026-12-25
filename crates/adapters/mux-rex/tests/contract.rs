@@ -607,6 +607,33 @@ fn the_screen_is_read_with_its_styling_so_dim_text_is_told_from_typed_text() {
 }
 
 #[test]
+fn a_gap_that_a_program_left_on_its_screen_is_still_a_gap_without_the_styling() {
+    if skipped().is_some() {
+        return;
+    }
+    // A tab, a column further to the right, and a step after a colour:
+    // nothing is drawn in between.
+    let script = r"printf 'a\tb\n'; printf 'left\033[20Gright\n'; printf '\033[31mred\033[0m\033[5Cgap\n'; exec cat";
+    let mut bench = bench(&["sh", "-c", script]);
+    let (ganymede, id) = started(&mut bench);
+    let drawn = |bench: &Bench| {
+        let screen = bench.mux.screen(&ganymede, &id);
+        screen.is_ok_and(|screen| screen.text.contains("gap"))
+    };
+    wait_until("the screen to be drawn", || drawn(&bench));
+
+    let screen = bench.mux.screen(&ganymede, &id).unwrap();
+
+    // The terminal writes such a gap down as a step of the cursor, not as
+    // blanks. Whoever takes the styling away keeps the words apart.
+    assert!(screen.styled);
+    let plain = screen.plain();
+    let lines: Vec<&str> = plain.lines().collect();
+    let wanted = ["a       b", "left               right", "red     gap"];
+    assert_eq!(lines[..3], wanted, "{:?}", screen.text);
+}
+
+#[test]
 fn only_the_end_of_a_long_output_is_read_and_the_input_box_is_found_in_it() {
     if skipped().is_some() {
         return;

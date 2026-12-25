@@ -94,6 +94,7 @@ local function survey(prefix)
             elseif entry.state ~= "running" then
               entry.state = "exited"
               entry.exit_code = p.last_exit.exit_code
+              entry.block_id = b.block_id
             end
           elseif b.label:sub(1, #earlier) == earlier and entry.state == "stopped" then
             entry.state = "lost"
@@ -114,7 +115,7 @@ local function running(found)
   return live
 end
 
--- A method of the terminal the session's program runs in.
+-- A method of the terminal the session's program runs in, or ran in.
 local function terminal(s, method, args)
   return rex.call("block.method",
     { session_id = s.session_id, block_id = s.block_id, method = method, args = args })
@@ -321,7 +322,17 @@ end
 if a.op == "view" then
   local found = survey(a.prefix)
   local live = running(found)[1]
-  if live == nil then return { sessions = found } end
+  if live == nil then
+    -- The terminal of a program that ended by itself still shows its last
+    -- screen. Nothing else is asked of it, and nothing at all where
+    -- another program sits in its place.
+    local over = found[1]
+    if over == nil or over.state ~= "exited" then return { sessions = found } end
+    local look = {}
+    local last, e0 = screen(over)
+    if last ~= nil then look.lines = last else look.lines_error = tostring(e0) end
+    return { sessions = found, look = look }
+  end
   local look = looked_at(live)
   return { sessions = found, look = look }
 end

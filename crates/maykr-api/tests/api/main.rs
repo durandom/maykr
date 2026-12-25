@@ -7,6 +7,7 @@ mod forge;
 mod hints;
 mod identity;
 mod inbox;
+mod look;
 mod projects;
 mod seating;
 mod seats;
@@ -23,7 +24,7 @@ use std::time::Duration;
 
 use maykr_api::{
     Api, ApiError, Credentials, Declaration, ErrorCode, Reply, Request, Response, SecretValue,
-    Settings, Verb,
+    Settings, Verb, WhichSession,
 };
 use maykr_core::rule::SeatScope;
 use maykr_core::steering::Action;
@@ -446,6 +447,10 @@ fn every_verb(w: &World) -> Vec<Verb> {
         Verb::WorktreeDiscard {
             seat: sentinel(&w.one),
             token: "0000000000000000".to_owned(),
+        },
+        Verb::Sessions {},
+        Verb::SessionShow {
+            session: WhichSession::Seat(sentinel(&w.one)),
         },
         Verb::ToolList {},
         Verb::ToolCheck {

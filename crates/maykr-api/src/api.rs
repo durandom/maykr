@@ -474,6 +474,8 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
                 self.seat_take(&project, terminal.as_ref(), now)
             }
             Verb::SeatLeave { seat } => self.seat_leave(request, &caller, seat.as_ref(), now),
+            Verb::Sessions {} => self.sessions(request, &caller),
+            Verb::SessionShow { session } => self.session_show(request, session, &caller),
             Verb::ForgeCredential { repository } => {
                 let project = self.project_of(request, &caller)?;
                 self.forge_credential(&project, repository, now)
@@ -1515,6 +1517,8 @@ fn in_project<P: Projects, T: Tokens>(
         | Verb::ProjectList {}
         | Verb::WorktreeShow { .. }
         | Verb::WorktreeDiscard { .. }
+        | Verb::Sessions {}
+        | Verb::SessionShow { .. }
         | Verb::ToolList {}
         | Verb::ToolCheck { .. }
         | Verb::ToolUpgrade { .. }
@@ -1811,3 +1815,6 @@ mod hints;
 
 // The keys of the tools a Session calls.
 mod secrets;
+
+// A look at the sessions.
+mod look;

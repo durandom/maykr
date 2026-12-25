@@ -105,6 +105,7 @@ impl<M: Mux> Mux for Seating<M> {
                     id: taken.id.clone(),
                     spec: LaunchSpec::for_summon(&taken.id, &taken.tracker),
                     running: true,
+                    ended: None,
                 }),
                 // Closed: it is no session of the seat any more, and
                 // nothing of it is kept to forget.
