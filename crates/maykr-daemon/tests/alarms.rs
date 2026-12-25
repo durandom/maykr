@@ -599,6 +599,14 @@ fn a_line_for_the_log_holds_no_text_of_the_pager() {
     for line in &lines {
         assert!(!line.contains("outside"), "{line}");
     }
+    // What a refusal says may repeat such a text: a line has its code alone.
+    let gadget = |line: &&String| line.starts_with("project gadget: ");
+    let refused: BTreeSet<&str> = lines.iter().filter(gadget).map(String::as_str).collect();
+    let only_the_code = [
+        "project gadget: incident QTEST02 is not filed: unavailable",
+        "project gadget: its alarms cannot be read: unavailable",
+    ];
+    assert_eq!(refused, BTreeSet::from(only_the_code));
 }
 
 // The file.
