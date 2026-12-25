@@ -201,6 +201,59 @@ fn a_broken_off_adoption_is_finished_by_the_next() {
     }
 }
 
+/// A tool that takes fewer beads than it was given, and fails nowhere, is
+/// found out on the copy: the journal is asked, not the tool.
+#[test]
+fn a_tool_that_leaves_beads_out_without_a_word_is_found_out_on_the_copy() {
+    if skipped().is_some() {
+        return;
+    }
+    let (scratch, dir) = new_store_dir("left-out-on-the-copy");
+    let import = "case \"$BEADS_DIR\" in *.next)\n\
+                  /usr/bin/head -n 2 | \"$real\" \"$@\"\n\
+                  exit $?;; esac";
+    let (quiet, log) = stand_in(&scratch, import);
+    let mut store = BdStore::open(&quiet, &dir).unwrap();
+
+    let said = reason(store.adopt(&backlog(), t(1)));
+
+    let why = "no old bead was written: the tool did not take shop-7qd.2, and said so nowhere";
+    assert!(said.starts_with(why), "{said}");
+    let imports = fs::read_to_string(log).unwrap();
+    let copy = format!("{}.next\n", dir.display());
+    assert_eq!(imports, copy, "the store in use saw no import");
+    assert_eq!(all_changes(&store), []);
+}
+
+/// The same in earnest, after the copy took them all: the answer is that of
+/// an import that broke off, and never that all of them came.
+#[test]
+fn an_import_that_leaves_beads_out_without_a_word_is_told_as_broken_off() {
+    if skipped().is_some() {
+        return;
+    }
+    let (scratch, dir) = new_store_dir("left-out");
+    let import = "case \"$BEADS_DIR\" in *.next) ;; *)\n\
+                  /usr/bin/head -n 2 | \"$real\" \"$@\"\n\
+                  exit $?;; esac";
+    let (quiet, _) = stand_in(&scratch, import);
+    let mut store = BdStore::open(&quiet, &dir).unwrap();
+
+    let said = reason(store.adopt(&backlog(), t(1)));
+
+    assert_eq!(
+        said,
+        "only 2 of 4 old beads came over: the tool left the others out and did not say so; the \
+         same adoption again brings the rest"
+    );
+    assert!(store.show(&id("shop-7qd.1")).is_ok());
+    assert!(store.show(&id("shop-7qd.2")).is_err());
+    // The next one, with a tool that takes them all, brings the rest.
+    let mut store = BdStore::open(&tool(), &dir).unwrap();
+    let done = store.adopt(&backlog(), t(2)).unwrap();
+    assert_eq!((done.new.len(), done.there.len()), (2, 2));
+}
+
 #[test]
 fn an_adoption_leaves_nothing_beside_the_store() {
     if skipped().is_some() {
