@@ -15,22 +15,28 @@ seat over many beads. The same command answers that.
 ## How it is used
 
 ```text
-$ maykr history --who uac@maykr
-count: 3 of 3 total
-history[3]{at,project,seq,bead,actor,what,text}:
+$ maykr history --bead maykr-3 --who slayer
+count: 5 of 5 total
+history[5]{at,project,seq,bead,actor,what,text}:
+  "2026-12-23T04:26:40Z",maykr,3,maykr-3,slayer,created kind=task,Add the workspace
   "2026-12-23T04:27:40Z",maykr,10,maykr-3,slayer,comment_added to=uac@maykr,Begin with the parser.
-  "2026-12-23T04:51:40Z",maykr,11,maykr-5,uac@maykr,created kind=decision,Keep the old API?
-  "2026-12-23T04:51:40Z",maykr,12,maykr-5,uac@maykr,label_added label=inbox,""
+  "2026-12-23T05:16:40Z",maykr,15,maykr-5,slayer,field_set after=keep field=metadata.answer,""
+  "2026-12-23T05:16:40Z",maykr,16,maykr-5,slayer,label_removed label=inbox,""
+  "2026-12-23T05:16:40Z",maykr,17,maykr-5,slayer,closed,""
 ```
 
 ```text
-$ maykr history --bead maykr-3 --since 1h --limit 2
-count: 2 of 5 total
+$ maykr history --since 1h --limit 2
+count: 2 of 7 total
 history[2]{at,project,seq,bead,actor,what,text}:
-  "2026-12-23T05:16:40Z",maykr,13,maykr-5,slayer,field_set after=One year. field=metadata.answer,""
-  "2026-12-23T05:16:40Z",maykr,14,maykr-5,slayer,closed,""
-help[1]: Run `maykr history --bead maykr-3 --since 1h --limit 5` for all 5
+  "2026-12-23T05:16:40Z",maykr,16,maykr-5,slayer,label_removed label=inbox,""
+  "2026-12-23T05:16:40Z",maykr,17,maykr-5,slayer,closed,""
+help[1]: Run `maykr history --since 1h --limit 7` for all 7
 ```
+
+Both are what the command printed over the fake work store of the tests. Only the ids are written
+with the key of the Project in front, as a real work store begins them. The Slayer wrote to the UAC
+about `maykr-3`, the UAC asked a question (`maykr-5`, below it), and the Slayer answered.
 
 - The Slayer gets every Project, or the one that `--project` or `MAYKR_PROJECT` names. A session
   gets its own.
@@ -75,6 +81,7 @@ helps name the other command.
 - **A moment in UTC is built**, in exactly the form the CLI prints. An export can go on where the
   last one ended. A day alone, a time without the `Z`, another zone, a month 13 or a 30 February
   are wrong command lines (exit code 2). The daemon is not asked.
+- **A span is digits and a unit.** `+2h` is a wrong command line, as `-2h` is.
 - **The text of an entry.** For a comment its words. For a new bead the title it was made with,
   also when the title was changed later. A question is the title of its decision, and no change
   holds it: without this a question would be in the history without its words. The answer stands
@@ -112,6 +119,7 @@ helps name the other command.
 - The answer to a question is a change by the Slayer that names no seat. `--bead` finds it,
   `--who <the seat that asked>` does not. The same holds for a notice of a seat: the daemon writes
   it into the Inbox, and the seat stands only in its text.
+- `--who` takes one whole seat. `sentinel@maykr` does not stand for every Sentinel of the Project.
 - That a seat handled a mail (`maykr ack`) stands in the ledger. It is no change, so it is not in
   the history.
 - One go is five changes, one question at least four. The list shows them all, as `changes` does.
@@ -147,10 +155,11 @@ helps name the other command.
 
 ## Tested
 
-- 23 new tests. The tests every command goes through cover it too: no token, a dead token, the help
-  and its examples, a daemon that does not answer.
-- The whole workspace, with the real tool of the work store: 2463 tests passed, none failed. The
-  four scenarios of the rehearsal run only when asked for, and were not run.
+- 28 new tests, five of them from the second look. The tests every command goes through cover it
+  too: no token, a dead token, the help and its examples, a daemon that does not answer.
+- The whole workspace, with the real tool of the work store: 2463 tests passed at the first head,
+  none failed. It was run again after the second look. The four scenarios of the rehearsal run only
+  when asked for, and were not run.
 - The span parser of `vega post log` was put in first as it is in 1.0. The tests caught both of its
   faults, each on its own: the panic on a last character that is not ASCII, and the overflow.
 - 52 faults were put into the code on purpose, one at a time. Four went unseen and have a test now:
@@ -164,12 +173,33 @@ helps name the other command.
   contract of the work store: the number of a comment is the number of its change, and a new title
   names the old one.
 
+## The second look
+
+Somebody else went over the branch after it was built, to break it. What that found:
+
+- `--since +2h` passed for a span of two hours: a number reads with a sign in front of it. A span is
+  digits and a unit now, as in the checks of 1.0 that were to be adapted.
+- The two examples at the top showed rows the command cannot print: a question without two of its
+  four changes, and an answer without the label that is taken off. They are real output now.
+- `named` ended with "anything else names no seat". A new kind of change with a seat in it would
+  have compiled, and `--who` would have missed it. Every kind is named now.
+- 70 more faults were put into the code, one at a time. Seven went unseen. Each has a test now, or
+  one place in the code:
+  - the order at one moment, by Project and then by number (two faults);
+  - that the command may be asked again after a lost answer;
+  - `--limit 0`: no row, and still how many there are;
+  - that `maykr changes` still cuts a long value in its row, after the split of `words`;
+  - the name of a Project whose beads cannot be read: both reads fail at one place now;
+  - a filter that is not given is not on the line of the request.
+- Not found: a write, a new store, a name of a product outside the adapters, a real name, a list
+  that lacks the verb or the command, or something the cut dropped.
+
 ## For whoever merges this
 
 - `below` is made public in the same words as on `p-orchestration`. `maykr` and `wrong` in
   `tests/cli/usage.rs` are opened in the same words as on `p-guide` and `p-browser`.
-- `named` in `api/history.rs` lists the changes that hold a seat. A branch that adds a kind of
-  change with a seat in it must add it there. The compiler does not ask for it.
+- `named` in `api/history.rs` names every kind of change and says which hold a seat. A branch
+  that adds a kind of change does not compile with this one until it is named there too.
 - `SharedBeadStore` has a new field, and `p-adopt` adds one at the same place. Both stay.
 - The verb and the command stand in the usual lists: `request.rs`, `api.rs`, `again.rs`,
   `render.rs`, `commands.rs`, `every_verb` and `busy().lines()` in the tests.
