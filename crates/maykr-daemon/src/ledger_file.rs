@@ -19,6 +19,7 @@ use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
+use maykr_core::harness::Choice;
 use maykr_core::{
     ArenaName, BeadId, ChangeKind, ChangeSeq, CommitId, Fact, FactIntent, Intent, KeptWorktree,
     Ledger, LedgerError, LedgerState, Pointer, Program, Reaction, ReactionIntent, Receipt, Refused,
@@ -155,6 +156,15 @@ struct SeatedForm {
     program_name: Option<String>,
     tracker: BeadId,
     since: Timestamp,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    choice: Option<ChoiceForm>,
+}
+
+/// What a session the daemon opened was asked to run as.
+#[derive(Debug, Serialize, Deserialize)]
+struct ChoiceForm {
+    harness: String,
+    yolo: bool,
 }
 
 impl SeatedForm {
@@ -178,6 +188,7 @@ impl SeatedForm {
             program_name,
             tracker: seated.tracker,
             since: seated.since,
+            choice: (seated.choice).map(|Choice { harness, yolo }| ChoiceForm { harness, yolo }),
         }
     }
 
@@ -204,6 +215,7 @@ impl SeatedForm {
             terminal,
             tracker: self.tracker,
             since: self.since,
+            choice: (self.choice).map(|ChoiceForm { harness, yolo }| Choice { harness, yolo }),
         })
     }
 }

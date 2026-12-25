@@ -836,6 +836,7 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
             terminal: Some(terminal),
             tracker,
             since: now,
+            choice: None,
         };
         let done = open(&self.projects, &mut self.tokens, project)
             .and_then(|mut shop| Ok(shop.engine.take_seat(&seat, taken, now)?));
@@ -955,6 +956,8 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
             terminal: None,
             tracker,
             since: now,
+            // The engine writes it down with the seat.
+            choice: None,
         };
         let token = Secret::new(minted.token.clone());
         let asked = choice.clone();

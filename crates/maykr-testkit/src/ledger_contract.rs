@@ -11,6 +11,7 @@
 //! The expression is called once per case and must give a new ledger nothing
 //! was saved to.
 
+use maykr_core::harness::Choice;
 use maykr_core::{
     BeadId, ChangeSeq, Fact, FactIntent, InboxKind, Intent, Ledger, LedgerState, Pointer, Reaction,
     ReactionIntent, Receipt, Refused, Rest, RuleId, SessionEnd, Stall, Stalled, SummonId,
@@ -177,6 +178,7 @@ fn some_state() -> LedgerState {
         }),
         tracker: bead("maykr-1"),
         since: t(9),
+        choice: None,
     };
     let seat = "pm@maykr".parse().expect("a seat address");
     state.seated.insert(seat, taken);
@@ -188,6 +190,10 @@ fn some_state() -> LedgerState {
         terminal: None,
         tracker: bead("maykr-1"),
         since: t(10),
+        choice: Some(Choice {
+            harness: "some-agent".to_owned(),
+            yolo: true,
+        }),
     };
     let seat = "uac@maykr".parse().expect("a seat address");
     state.seated.insert(seat, opened);

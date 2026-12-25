@@ -657,6 +657,7 @@ fn started_from_files(says: &str, on: Option<&str>) -> (Vec<String>, String) {
                 terminal: None,
                 tracker: "maykr-1".parse().unwrap(),
                 since: now,
+                choice: None,
             };
             let choice = choice(harness, false);
             let done = engine.open_seat(&uac, opened, choice, Secret::new(TOKEN), now);

@@ -216,7 +216,7 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
     /// mux, with the token whoever calls has made for it. The seat is one
     /// the Project has one of, whatever its role. That the Slayer opened it,
     /// and what they chose for it, goes with it to whoever plans its program
-    /// (`Run::opened`). It runs on the model its role names, as a session
+    /// (`Run::opened`), and is kept beside the seat. It runs on the model its role names, as a session
     /// the daemon starts for the seat by itself does, or on what that comes
     /// to on the harness they chose (`RoleConfig::model_for`): the seat has
     /// no bead, so no label is asked.
@@ -278,7 +278,11 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
         let model = self.model(seat, Some(&choice.harness));
         let model = model.map_err(|why| unknown(format!("the session was not started: {why}")))?;
         (self.vacate(&mut state, seat, now)).map_err(|error| unknown(error.to_string()))?;
-        state.seated.insert(seat.clone(), opened.clone());
+        let kept = Seated {
+            choice: Some(choice.clone()),
+            ..opened.clone()
+        };
+        state.seated.insert(seat.clone(), kept);
         self.ledger.save(&state)?;
         let mut spec = LaunchSpec::for_summon(&opened.id, &opened.tracker);
         spec.run.token = Some(token);

@@ -36,7 +36,7 @@ fn choice() -> Choice {
 }
 
 /// What the ledger is to hold of the seat of the coordinating role, opened
-/// at the latest change.
+/// at the latest change. What was chosen, the engine writes beside it.
 fn opening(w: &World, tracker: &BeadId, session: &str) -> Seated {
     opening_of(w, &uac(), tracker, session)
 }
@@ -50,6 +50,15 @@ fn opening_of(w: &World, seat: &SeatAddress, tracker: &BeadId, session: &str) ->
         terminal: None,
         tracker: tracker.clone(),
         since: t(0),
+        choice: None,
+    }
+}
+
+/// What the ledger holds of a seat that was opened so.
+fn kept(opening: &Seated) -> Seated {
+    Seated {
+        choice: Some(choice()),
+        ..opening.clone()
     }
 }
 
@@ -103,6 +112,7 @@ fn by_hand(w: &World, tracker: &BeadId) -> Seated {
         }),
         tracker: tracker.clone(),
         since: t(0),
+        choice: None,
     }
 }
 
@@ -122,16 +132,22 @@ fn an_opened_session_is_listed_once_and_holds_the_seat() {
     assert_eq!(launched.seat, uac());
     assert_eq!(launched.bead, tracker);
     assert_eq!(launched.brief, id);
-    // What the Slayer chose reaches whoever plans its program.
+    // What the Slayer chose reaches whoever plans its program, and is kept
+    // beside the seat: later nobody else could say how the session runs.
     assert_eq!(launched.run.opened, Some(choice()));
     assert_eq!(launched.run.token, Some(token()));
     let held = w.ledger.state().seated[&uac()].clone();
-    assert_eq!(held, opening(&w, &tracker, "o-1"));
+    assert_eq!(held, kept(&opening(&w, &tracker, "o-1")));
 
-    // Asked again, as after an answer that was lost: nothing is started,
-    // and the answer names the session that is open.
+    // Asked again, as after an answer that was lost, or with another choice:
+    // nothing is started, and the answer names the session that is open, and
+    // what was chosen for that one.
     let again = opening(&w, &tracker, "o-2");
-    let done = w.engine().open_seat(&uac(), again, choice(), token(), t(1));
+    let other = Choice {
+        harness: "other-agent".to_owned(),
+        yolo: false,
+    };
+    let done = w.engine().open_seat(&uac(), again, other, token(), t(1));
     assert_eq!(done, Ok(Opened::Already(Box::new(held.clone()))));
     assert_eq!(w.mux.started().len(), 1);
     assert_eq!(w.ledger.state().seated[&uac()], held);
@@ -471,7 +487,7 @@ fn an_opened_pm_gets_the_wakes_of_its_seat_as_pointers_and_no_second_one_starts(
     (engine.report(&session(), Report::Done { head: None }, t(3))).expect("the report is taken");
     engine.tick(t(600)).expect("tick");
     assert_eq!(w.mux.state(&ganymede(), &opening.id), SessionState::Running);
-    assert_eq!(w.ledger.state().seated[&pm], opening);
+    assert_eq!(w.ledger.state().seated[&pm], kept(&opening));
 }
 
 #[test]
@@ -695,8 +711,8 @@ fn an_opening_the_daemon_died_in_leaves_a_free_seat_or_a_session_that_holds_it()
             [] => assert!(state.seated.is_empty(), "after {after}"),
             // It was: the session holds its seat, and is not stopped.
             [id] => {
-                assert_eq!(state.seated[&uac()], opening, "after {after}");
                 assert_eq!(*id, opening.id);
+                assert_eq!(state.seated[&uac()], kept(&opening), "after {after}");
                 assert_eq!(w.mux.stopped(), []);
             }
             more => panic!("after {after}: {more:?}"),
@@ -875,9 +891,9 @@ fn a_seat_opened_again_after_its_session_was_quit_takes_what_that_one_held_for_a
     assert_eq!(w.facts(&tracker), [crashed]);
     let state = w.ledger.state();
     assert!(!state.intents.contains_key(&id));
-    assert_eq!(state.seated[&uac()], again);
     assert!(state.ending.is_empty());
     assert_eq!(running(&w), std::slice::from_ref(&again.id));
+    assert_eq!(state.seated[&uac()], kept(&again));
     // The rule for a seat that crashed wakes it, and the wake goes to the
     // session that sits there now: no third one is started.
     let fact = w.last_change_of(&Actor::Daemon);

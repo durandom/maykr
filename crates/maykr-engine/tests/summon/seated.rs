@@ -37,6 +37,7 @@ fn seated(w: &World, tracker: &BeadId, name: &str, session: &str) -> Seated {
         }),
         tracker: tracker.clone(),
         since: t(0),
+        choice: None,
     }
 }
 

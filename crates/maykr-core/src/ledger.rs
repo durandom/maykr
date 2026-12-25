@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use thiserror::Error;
 
+use crate::harness::Choice;
 use crate::{
     ArenaName, BeadId, ChangeSeq, CommitId, Fact, Reaction, RuleId, SeatAddress, SessionId,
     SummonId, TerminalId, Timestamp,
@@ -95,6 +96,10 @@ pub struct Seated {
     pub tracker: BeadId,
     /// When the seat was filled.
     pub since: Timestamp,
+    /// What the Slayer chose for a session the daemon opened: once it runs,
+    /// nothing else can say what it was asked to run as. `None`: the seat
+    /// was taken by hand, or it was filled by a daemon that did not keep it.
+    pub choice: Option<Choice>,
 }
 
 /// The rule name in the id of a session the Slayer opened by hand. No rule
