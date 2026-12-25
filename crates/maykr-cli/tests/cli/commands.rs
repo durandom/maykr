@@ -86,7 +86,7 @@ fn every_example_of_the_help_is_a_command_line_that_makes_one_request() {
 fn every_verb_of_the_api_has_a_command() {
     let b = busy();
     let mut made = BTreeSet::from(["home"]);
-    let env = Env::new(BIN);
+    let env = super::piped();
     assert_eq!(sent_in(&env, &[]).request.verb, Verb::Home {});
     let mut commands = BTreeSet::new();
     for line in b.lines() {
@@ -510,6 +510,14 @@ fn the_arguments_and_flags_of_a_command_become_the_fields_of_its_verb() {
             vec!["rule", "explain", "120"],
             Verb::ExplainRule {
                 change: ChangeSeq(120),
+            },
+        ),
+        (
+            vec![
+                "secret", "run", "--for", "catalog", "--", "sync", "--for", "x",
+            ],
+            Verb::SecretEnv {
+                purpose: parsed("catalog"),
             },
         ),
         (

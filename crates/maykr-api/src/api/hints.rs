@@ -43,8 +43,9 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
         now: Timestamp,
     ) -> Option<Vec<Hint>> {
         let verb = &request.verb;
-        // Where nobody reads a hint: the first steps of a login, and the
-        // question `git` asks for a credential.
+        // Where nobody reads a hint: the first steps of a login, the
+        // question `git` asks for a credential, and what a command is
+        // started with.
         if matches!(
             verb,
             Verb::Health {}
@@ -52,6 +53,7 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
                 | Verb::Login { .. }
                 | Verb::Logout {}
                 | Verb::ForgeCredential { .. }
+                | Verb::SecretEnv { .. }
         ) {
             return None;
         }

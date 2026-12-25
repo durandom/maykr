@@ -8,10 +8,10 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::SystemTime;
 
-use maykr_api::{Credentials, Declaration, ErrorCode, Reply, Request, Response, Verb};
-use maykr_core::{ProjectKey, Timestamp};
+use maykr_api::{Credentials, Declaration, ErrorCode, Reply, Request, Response, SecretValue, Verb};
+use maykr_core::{ProjectKey, Secret, Secrets, Timestamp};
 use maykr_daemon::backups::{Backups, Copies, Inline, Plan};
-use maykr_daemon::{DirShipping, TARGET_MARK};
+use maykr_daemon::{DirShipping, FileSecrets, TARGET_MARK};
 use maykr_daemon::{Home, evidence, files};
 use maykrd::check::{Report, Status, check, check_at};
 use maykrd::drift::drift;
@@ -793,6 +793,113 @@ fn a_daemon_takes_a_call_without_a_token_for_the_slayer_only_when_its_file_says_
         1,
         "{notes:?}"
     );
+}
+
+/// A key for the tool `catalog`, for the Slayer alone.
+const BOOKS: &str = "[secrets.books]\nenv = \"BOOKS\"\nfor = [\"catalog\"]\n";
+
+#[test]
+fn a_secret_without_a_value_is_a_note_that_says_how_to_set_it_and_no_value_is_opened() {
+    let scratch = complete();
+    let home = scratch.home();
+    let rare = BOOKS.replace("books", "rare").replace("BOOKS", "RARE");
+    scratch.write("config/secrets.toml", &format!("{BOOKS}\n{rare}"));
+    let mut secrets = FileSecrets::open(&home).unwrap();
+    let now = Timestamp::from_unix_millis(1_798_000_000_000);
+    let books = "books".parse().unwrap();
+    secrets.set(&books, &Secret::new(MARK), now).unwrap();
+    // Neither the key nor the value can be read any more, and nobody asks.
+    for held in ["key", "books.sealed"] {
+        let held = scratch.path(&format!("state/secrets/{held}"));
+        fs::set_permissions(held, fs::Permissions::from_mode(0o000)).unwrap();
+    }
+    let before = listing(&scratch.0);
+
+    let report = check(&home);
+
+    assert_eq!(listing(&scratch.0), before);
+    assert_eq!(problems(&report), Vec::<String>::new(), "{report}");
+    let file = report.about("secrets.toml");
+    assert_eq!((file.len(), file[0].status), (1, Status::Ok));
+    assert_eq!(file[0].message, "2 secrets are declared");
+    assert!(report.about("secret books").is_empty(), "{report}");
+    let rare = report.about("secret rare");
+    assert_eq!((rare.len(), rare[0].status), (1, Status::Note));
+    assert!(rare[0].message.contains("no value"), "{report}");
+    let way = "<password manager> | maykr secret set rare";
+    assert!(rare[0].fix.ends_with(way), "{report}");
+    assert!(!format!("{report}\n{report:?}").contains(MARK));
+}
+
+#[test]
+fn a_secret_for_an_arena_nobody_declared_is_wrong() {
+    let scratch = complete();
+    let arenas = maykr_daemon::arenas::load(&scratch.home());
+    let here = arenas.unwrap().unwrap().list()[0].name.clone();
+    let file = format!("{BOOKS}arenas = [\"{here}\", \"nowhere\"]\n");
+    let found = after(&scratch, |s| {
+        s.write("config/secrets.toml", &file);
+    });
+    // The one that is there is not named.
+    one(&found, "secret books", "the arena nowhere");
+    // The file is in order, and what it declares is counted as it is said.
+    let report = check(&scratch.home());
+    let file = report.about("secrets.toml");
+    assert_eq!((file.len(), file[0].status), (1, Status::Ok));
+    assert_eq!(file[0].message, "1 secret is declared");
+}
+
+#[test]
+fn a_secrets_file_that_is_refused_stops_the_daemon_and_is_not_repeated() {
+    let scratch = complete();
+    let pasted = format!("{BOOKS}value = \"{MARK}\"\n");
+    let found = after(&scratch, |s| {
+        s.write("config/secrets.toml", &pasted);
+    });
+    one(&found, "secrets.toml", "line 4");
+    let refused = maykrd::compose::compose(&scratch.home());
+    let refused = refused.err().expect("no daemon");
+    assert!(refused.contains("secrets.toml"), "{refused}");
+    assert!(!refused.contains(MARK) && !found[0].contains(MARK));
+}
+
+/// What the daemon is made with: the secrets of its own home.
+#[test]
+fn a_daemon_gives_the_secrets_its_home_declares_and_says_so_when_there_are_none() {
+    let scratch = complete();
+    scratch.write("config/daemon.toml", "trust = \"none\"\n");
+    let home = scratch.home();
+    let said = |notes: &[String]| {
+        let said = notes.iter().filter(|note| note.contains("secrets.toml"));
+        said.count()
+    };
+    let composed = maykrd::compose::compose(&home).expect("a daemon");
+    assert_eq!(said(&composed.notes), 1, "{:?}", composed.notes);
+
+    scratch.write("config/secrets.toml", BOOKS);
+    let mut composed = maykrd::compose::compose(&home).expect("a daemon");
+    assert_eq!(said(&composed.notes), 0, "{:?}", composed.notes);
+    let now = Timestamp::from_unix_millis(1_798_000_000_000);
+    let mut ask = |verb: Verb| {
+        let request = Request::new(verb);
+        let answer = composed.daemon.answer(&request, &Credentials::none(), now);
+        answer.response.into_result().expect("done")
+    };
+    ask(Verb::SecretSet {
+        name: "books".parse().unwrap(),
+        value: SecretValue::new(MARK),
+    });
+    let given = ask(Verb::SecretEnv {
+        purpose: "catalog".parse().unwrap(),
+    });
+    let env = [("BOOKS".parse().unwrap(), SecretValue::new(MARK))].into();
+    let elsewhere = Vec::new();
+    assert_eq!(given, Reply::SecretEnv { env, elsewhere });
+    // In the state tree it is sealed, and for the daemon alone.
+    let sealed = scratch.path("state/secrets/books.sealed");
+    assert!(!fs::read_to_string(&sealed).unwrap().contains(MARK));
+    let mode = fs::metadata(&sealed).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o600);
 }
 
 #[test]

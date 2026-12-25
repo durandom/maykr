@@ -82,3 +82,9 @@ pub use utc::utc;
 pub mod store_switch;
 
 pub use store_switch::StoreSwitch;
+
+// The keys of the tools a Session calls: declared in the configuration
+// tree, sealed in the state tree.
+mod secrets_file;
+
+pub use secrets_file::{FileSecrets, SECRETS};

@@ -8,12 +8,13 @@ use std::collections::BTreeMap;
 
 use maykr_core::steering::Action;
 use maykr_core::{
-    BeadId, BeadKind, BeadState, ChangeSeq, ClaimNumber, InboxKind, ProjectKey, Report, Repository,
-    SeatAddress, SummonId,
+    BeadId, BeadKind, BeadState, ChangeSeq, ClaimNumber, InboxKind, ProjectKey, Purpose, Report,
+    Repository, SeatAddress, SecretName, SummonId,
 };
 use serde::{Deserialize, Serialize};
 
 use crate::projects::Declaration;
+use crate::secrets::SecretValue;
 
 /// One call to the API.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -256,6 +257,21 @@ pub enum Verb {
         repository: Repository,
     },
 
+    /// The secrets there are, and what the caller would get of each. No
+    /// value is shown.
+    SecretList {},
+    /// Asks for the secrets of one purpose, as the variables of one
+    /// command: all that are due to the caller, or none. A Session gets
+    /// those for the Arena its seat runs in.
+    SecretEnv {
+        purpose: Purpose,
+    },
+    /// Sets the value of a secret that is declared.
+    SecretSet {
+        name: SecretName,
+        value: SecretValue,
+    },
+
     /// What a steering action would do. Writes nothing.
     Preview {
         action: Action,
@@ -399,6 +415,9 @@ impl Verb {
         "reopen",
         "land",
         "forge_credential",
+        "secret_list",
+        "secret_env",
+        "secret_set",
         "preview",
         "apply",
         "explain_steering",
@@ -454,6 +473,9 @@ impl Verb {
             Self::Reopen { .. } => "reopen",
             Self::Land { .. } => "land",
             Self::ForgeCredential { .. } => "forge_credential",
+            Self::SecretList {} => "secret_list",
+            Self::SecretEnv { .. } => "secret_env",
+            Self::SecretSet { .. } => "secret_set",
             Self::Preview { .. } => "preview",
             Self::Apply { .. } => "apply",
             Self::ExplainSteering { .. } => "explain_steering",
@@ -486,6 +508,9 @@ impl Verb {
             | Self::Home {}
             | Self::MayWork {}
             | Self::ForgeCredential { .. }
+            | Self::SecretList {}
+            | Self::SecretEnv { .. }
+            | Self::SecretSet { .. }
             | Self::Inbox {}
             | Self::Show { .. }
             | Self::List { .. }
@@ -548,6 +573,7 @@ impl Verb {
             | Self::LoginList {}
             | Self::Answer { .. }
             | Self::Dismiss { .. }
+            | Self::SecretSet { .. }
             | Self::Preview { .. }
             | Self::Apply { .. }
             | Self::ProjectAdd { .. }
@@ -578,6 +604,8 @@ impl Verb {
             | Self::Close { .. }
             | Self::Reopen { .. }
             | Self::Land { .. }
+            | Self::SecretList {}
+            | Self::SecretEnv { .. }
             | Self::ExplainSteering { .. }
             | Self::ExplainRule { .. }
             | Self::ProjectList {}

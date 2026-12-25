@@ -31,6 +31,13 @@ pub enum ParseError {
     #[error("the {what} lacks {missing:?}")]
     MissingSeparator { what: &'static str, missing: char },
 
+    /// A start that names something of maykr's own.
+    #[error("the {what} starts with {prefix}, as only maykr's own do")]
+    Reserved {
+        what: &'static str,
+        prefix: &'static str,
+    },
+
     /// A part that must be a whole number, written the one plain way, is not.
     #[error("the number in the {what} is not a plain whole number")]
     BadNumber { what: &'static str },

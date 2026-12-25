@@ -66,3 +66,9 @@ mod fake_terminals;
 pub mod terminals_contract;
 
 pub use fake_terminals::{FakeTerminals, FakeTerminalsBench};
+
+// The keys of the tools a Session calls.
+mod fake_secrets;
+pub mod secrets_contract;
+
+pub use fake_secrets::{FakeSecrets, FakeSecretsBench};

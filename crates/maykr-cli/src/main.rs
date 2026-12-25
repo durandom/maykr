@@ -1,10 +1,11 @@
 //! The binary `maykr`: the arguments and the environment of the process go
-//! in, what `maykr_cli::run` gives comes out.
+//! in, what `maykr_cli::run` gives comes out. With `maykr secret run` the
+//! process becomes the command that is named there.
 
 use std::io::{Read, Write};
 use std::process::ExitCode;
 
-use maykr_cli::{Env, VERSION, connect, credential, onboard, run, seat};
+use maykr_cli::{Env, VERSION, connect, credential, onboard, seat, secret};
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -31,6 +32,10 @@ fn main() -> ExitCode {
     if args.windows(2).any(|words| words == seat::TAKE) {
         env = env.in_this_directory().run_under(maykr_terminal::above());
     }
+    // The value of a secret comes from a pipe.
+    if secret::wants_a_value(&args) {
+        env = env.with_stdin();
+    }
     let mut transport = connect(&env);
     // `git` asks for a credential: its question is on stdin.
     let output = if args.first().is_some_and(|word| word == credential::WORD) {
@@ -38,7 +43,11 @@ fn main() -> ExitCode {
         let _ = std::io::stdin().read_to_string(&mut input);
         credential::run(&args[1..], &input, &env, &mut *transport)
     } else {
-        run(&args, &env, &mut *transport)
+        match secret::run(&args, &env, &mut *transport) {
+            // It comes back only when the command cannot be started.
+            Ok(start) => start.exec(),
+            Err(output) => output,
+        }
     };
     // A reader that went away is no error of the CLI.
     let _ = std::io::stdout().write_all(output.stdout.as_bytes());

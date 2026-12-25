@@ -5,7 +5,7 @@
 
 use std::collections::BTreeMap;
 
-use maykr_api::Verb;
+use maykr_api::{SecretValue, Verb};
 use maykr_core::steering::Action;
 use maykr_core::{ChangeSeq, ClaimNumber, InboxKind, Report, WaitingOn};
 
@@ -591,6 +591,31 @@ pub static COMMANDS: &[Command] = &[
         },
     },
     Command {
+        path: &["secret", "list"],
+        who: For::Both,
+        does: "List the secrets: the variable, what each is for, who may have it, whether it has a value; never the value",
+        args: &[],
+        flags: &[],
+        examples: &["maykr secret list"],
+        build: |_| Ok(Verb::SecretList {}),
+    },
+    Command {
+        path: &["secret", "run"],
+        who: For::Both,
+        does: "Start a command with the secrets for one purpose in its environment; its output and its exit code are its own. Nothing is started while one that is due has no value. In a session `env` and `printenv` are refused: a nudge, no wall",
+        args: &[("command...", true)],
+        flags: &[Flag::value(
+            "for",
+            "name",
+            "What the secrets are for, as `maykr secret list` says it (required)",
+        )],
+        examples: &["maykr secret run --for catalog -- catalog sync"],
+        build: |p| match p.typed_opt("for")? {
+            Some(purpose) => Ok(Verb::SecretEnv { purpose }),
+            None => Err("--for is required: what the secrets are for".to_owned()),
+        },
+    },
+    Command {
         path: &["steering", "explain"],
         who: For::Both,
         does: "Say why a bead would or would not run: go, hold, what it waits for, its owner",
@@ -800,6 +825,21 @@ pub static COMMANDS: &[Command] = &[
         flags: &[FULL],
         examples: &["maykr notify list"],
         build: |_| Ok(Verb::Inbox {}),
+    },
+    Command {
+        path: &["secret", "set"],
+        who: For::Slayer,
+        does: "Set the value of a secret that is declared. It comes from a pipe: `<password manager> | maykr secret set <name>`",
+        args: &[("name", true)],
+        flags: &[],
+        examples: &["maykr secret set <name>"],
+        // The value is no part of the command line (`secret::complete`).
+        build: |p| {
+            Ok(Verb::SecretSet {
+                name: p.typed(0)?,
+                value: SecretValue::new(""),
+            })
+        },
     },
     Command {
         path: &["project", "add"],

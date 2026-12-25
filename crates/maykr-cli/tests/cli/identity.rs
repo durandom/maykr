@@ -215,9 +215,7 @@ fn every_command_gets_past_the_door_for_the_one_who_may_call_it() {
             For::Both => vec![&b.m.w.slayer, &b.session],
         };
         for token in tokens {
-            let mut json = line.clone();
-            json.push("--json");
-            let out = b.m.w.run(Some(token), &json);
+            let out = b.m.w.run(Some(token), &super::json(&line));
             let said: serde_json::Value = serde_json::from_str(&out.stdout).expect(&out.stdout);
             let code = said["error"]["code"].as_str().unwrap_or("none");
             assert!(!doors.contains(&code), "maykr {}: {code}", line.join(" "));

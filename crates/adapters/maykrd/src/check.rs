@@ -6,7 +6,8 @@
 //! alone, git and the harness, and listens nowhere. An
 //! Arena that is another host is asked by commands that only look
 //! (`check_there`). A key file is asked for its kind and its mode and is
-//! never read. No line repeats the text of a file.
+//! never read, and of a secret it is asked whether a value lies there. No
+//! line repeats the text of a file.
 
 use std::fmt;
 use std::fs;
@@ -15,15 +16,15 @@ use std::os::unix::net::UnixStream;
 use std::path::Path;
 
 use maykr_core::harness_config::Host;
-use maykr_core::{ProjectKey, Timestamp};
+use maykr_core::{ArenaName, ProjectKey, Timestamp};
 use maykr_daemon::arenas::{self, ARENAS, Arena, Arenas};
 use maykr_daemon::backups::{Copy, Kept, Record};
 use maykr_daemon::programs::{self, PROGRAMS};
 use maykr_daemon::proof::{ALLOWED_SIGNERS, DEFAULT_IDENTITY};
 use maykr_daemon::tools::LocalExec;
 use maykr_daemon::{
-    DAEMON_FILE, DaemonConfig, DirShipping, Home, Programs, TARGET_MARK, evidence, files, profiles,
-    utc,
+    DAEMON_FILE, DaemonConfig, DirShipping, FileSecrets, Home, Programs, SECRETS, TARGET_MARK,
+    evidence, files, profiles, utc,
 };
 use maykr_forge_token_github::Allowlist;
 use maykr_harness_claude::NAME as HARNESS;
@@ -518,6 +519,46 @@ fn check_mint(
     }
 }
 
+/// The secrets that are declared: whether their Arenas are, and which of
+/// them still needs a value. No value is opened.
+fn check_secrets(home: &Home, arenas: Option<&Arenas>, report: &mut Report) {
+    let secrets = match FileSecrets::open(home) {
+        Ok(secrets) => secrets,
+        Err(error) => {
+            report.fix(Status::Wrong, SECRETS, error, "correct the file");
+            return;
+        }
+    };
+    match secrets.declared().count() {
+        0 => {}
+        1 => report.add(Status::Ok, SECRETS, "1 secret is declared"),
+        count => report.add(Status::Ok, SECRETS, format!("{count} secrets are declared")),
+    }
+    for secret in secrets.declared() {
+        let name = format!("secret {}", secret.name);
+        let nowhere = |arena: &&ArenaName| arenas.is_some_and(|known| known.get(arena).is_none());
+        for arena in secret.arenas.iter().filter(nowhere) {
+            report.fix(
+                Status::Wrong,
+                &name,
+                format!("it is for the arena {arena}, which {ARENAS} does not declare"),
+                format!("name an arena of {ARENAS} in {SECRETS}"),
+            );
+        }
+        if !secrets.has_value(&secret.name) {
+            report.fix(
+                Status::Note,
+                &name,
+                "it has no value yet: no command starts that would get it",
+                format!(
+                    "with the daemon running: <password manager> | maykr secret set {}",
+                    secret.name
+                ),
+            );
+        }
+    }
+}
+
 /// Reads the whole configuration of the home. See the head of this file.
 pub fn check(home: &Home) -> Report {
     check_at(home, clock())
@@ -725,6 +766,8 @@ pub fn check_at(home: &Home, now: Timestamp) -> Report {
             }
         },
     };
+
+    check_secrets(home, arenas.as_ref(), &mut report);
 
     // The Projects: those with a configuration, and those with a store.
     let configured = match files::projects(home) {

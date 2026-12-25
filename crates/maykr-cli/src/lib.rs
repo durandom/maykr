@@ -16,6 +16,7 @@ pub mod hints;
 pub mod onboard;
 pub mod render;
 pub mod seat;
+pub mod secret;
 pub mod toon;
 
 use maykr_api::{Envelope, Reply, Request, Response, Transport, TransportError, Verb};
@@ -185,7 +186,9 @@ pub fn run(args: &[String], env: &Env, transport: &mut dyn Transport) -> Output 
 
 /// `run`, without the hints.
 fn answered(args: &[String], env: &Env, transport: &mut dyn Transport) -> Output {
-    let json_asked = args.iter().any(|arg| arg == "--json");
+    // What stands behind `--` is no flag of maykr.
+    let mut flags = args.iter().take_while(|arg| *arg != "--");
+    let json_asked = flags.any(|arg| arg == "--json");
     let (globals, invocation) = match args::parse(COMMANDS, args) {
         Ok(parsed) => parsed,
         Err(wrong) => return usage(json_asked, &wrong),
@@ -218,10 +221,12 @@ fn answered(args: &[String], env: &Env, transport: &mut dyn Transport) -> Output
                 Err(message) => return usage(json, &Usage::of(command, message)),
             }
         }
-        Some(command) => match (command.build)(&parsed) {
-            Ok(verb) => verb,
-            Err(message) => return usage(json, &Usage::of(command, message)),
-        },
+        Some(command) => {
+            match (command.build)(&parsed).and_then(|verb| secret::complete(verb, &parsed, env)) {
+                Ok(verb) => verb,
+                Err(message) => return usage(json, &Usage::of(command, message)),
+            }
+        }
     };
     // A login says which device it is made on.
     if let Verb::Login { device, .. } = &mut verb
@@ -459,8 +464,9 @@ fn answered(args: &[String], env: &Env, transport: &mut dyn Transport) -> Output
         }
         other => other,
     };
-    // A secret goes to `git` through the credential helper and is shown
-    // nowhere else, in no form.
+    // A secret goes to `git` through the credential helper, or to the
+    // command that is started with it, and is shown nowhere else, in no
+    // form.
     let reply = match reply {
         Reply::ForgeCredential {
             repository,
@@ -472,6 +478,10 @@ fn answered(args: &[String], env: &Env, transport: &mut dyn Transport) -> Output
             username,
             secret: credential::NOT_SHOWN.to_owned(),
             expires,
+        },
+        Reply::SecretEnv { env, elsewhere } => Reply::SecretEnv {
+            env: secret::hidden(env),
+            elsewhere,
         },
         other => other,
     };

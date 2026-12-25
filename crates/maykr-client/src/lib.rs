@@ -13,8 +13,10 @@ pub mod seat;
 
 use std::collections::BTreeMap;
 use std::fmt;
+use std::io::{IsTerminal, Read};
 
 use maykr_api::{Envelope, Response, Transport, TransportError};
+use maykr_core::Secret;
 use maykr_daemon::{CONFIG_ENV, DAEMON_ENV, Endpoint, Home, STATE_ENV, SocketTransport};
 
 /// What this build says it is. A release for another host is told apart by
@@ -58,6 +60,8 @@ pub struct Env {
     /// Where the tokens of the seats taken by hand are kept. `None`:
     /// nowhere.
     seats: Option<std::path::PathBuf>,
+    /// What was piped in, when it was asked for.
+    piped: Option<Secret>,
 }
 
 /// Whose token a call goes with.
@@ -83,6 +87,7 @@ impl Env {
             terminal: None,
             above: Vec::new(),
             seats: None,
+            piped: None,
         }
     }
 
@@ -139,6 +144,31 @@ impl Env {
             Some(file) if seat::is_taken(&file) => Caller::Seat(file),
             _ => Caller::Slayer,
         }
+    }
+
+    /// The same environment, with this piped in.
+    #[must_use]
+    pub fn with_piped(mut self, text: Secret) -> Self {
+        self.piped = Some(text);
+        self
+    }
+
+    /// The same environment, with what is piped into the process. It is
+    /// read only for a command that takes the value of a secret. Nothing
+    /// is taken from a terminal, and nothing is kept of what is no text.
+    #[must_use]
+    pub fn with_stdin(self) -> Self {
+        let mut stdin = std::io::stdin();
+        let mut text = String::new();
+        if stdin.is_terminal() || stdin.read_to_string(&mut text).is_err() {
+            return self;
+        }
+        self.with_piped(Secret::new(text))
+    }
+
+    /// What was piped in, when it was asked for.
+    pub fn piped(&self) -> Option<&Secret> {
+        self.piped.as_ref()
     }
 
     /// The same environment, run in this checkout.
@@ -287,6 +317,7 @@ impl Env {
             terminal: None,
             above: Vec::new(),
             seats,
+            piped: None,
         }
     }
 

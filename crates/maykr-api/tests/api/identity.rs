@@ -253,6 +253,7 @@ fn a_session_is_refused_every_verb_of_the_slayer() {
         "login_list",
         "answer",
         "dismiss",
+        "secret_set",
         "preview",
         "apply",
         "project_add",
