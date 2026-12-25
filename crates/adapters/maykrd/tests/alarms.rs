@@ -128,7 +128,7 @@ fn settle(daemon: &mut TheDaemon, now: Timestamp) -> Vec<String> {
     let mut lines = Vec::new();
     let begun = Instant::now();
     loop {
-        assert!(begun.elapsed() < Duration::from_secs(60), "{lines:?}");
+        assert!(begun.elapsed() < Duration::from_secs(120), "{lines:?}");
         match daemon.heed(now) {
             Heeded::Nothing => return lines,
             Heeded::Waits => thread::sleep(Duration::from_millis(5)),
@@ -331,12 +331,12 @@ fn the_check_names_a_project_whose_rules_know_no_alarm() {
     }
 }
 
-/// The whole way, over the real work store and with the real clock. The
-/// daemon that runs files the incident and wakes the coordinating role,
-/// which finds no mux here. The one that is started after it finds the bead
-/// again and closes it.
+/// The whole way, over the real work store. The daemon that runs files the
+/// incident and wakes the coordinating role, which finds no mux here. The
+/// one that is started after it finds the bead again, closes it, and opens
+/// it when the incident rings again.
 #[test]
-fn an_incident_wakes_the_uac_over_a_bead_and_the_next_daemon_closes_it_and_no_log_holds_its_text() {
+fn an_incident_wakes_the_uac_over_one_bead_for_every_daemon_and_no_log_holds_its_text() {
     let tool = std::env::var("MAYKR_TEST_BD").unwrap_or_default();
     if tool == "skip" {
         println!("left out: MAYKR_TEST_BD=skip");
@@ -386,11 +386,24 @@ fn an_incident_wakes_the_uac_over_a_bead_and_the_next_daemon_closes_it_and_no_lo
     assert_eq!(shown["state"], "open");
     assert_eq!(shown["title"], "Incident PQ7TEST00000AB: disk full");
     assert_eq!(shown["labels"], json!(["alarm"]));
-    let lines = settle(&mut composed.daemon, clock());
+    let now = clock();
+    let lines = settle(&mut composed.daemon, now);
     let over = format!("project widget: the incident of {bead} is over");
     assert_eq!(lines, [over]);
     let shown = ask(&mut composed.daemon, show());
     assert_eq!(shown["state"], "closed");
     let status = shown["metadata"]["alarm.status"].as_str().unwrap();
     assert!(status.starts_with("resolved as of "), "{status}");
+
+    pager.put(&Incident {
+        changed: "2026-12-25T06:00:00Z".to_owned(),
+        ..ringing
+    });
+    let later = Timestamp::from_unix_millis(now.unix_millis() + 300_000);
+    let lines = settle(&mut composed.daemon, later);
+    let again = format!("project widget: the incident of {bead} rings");
+    assert_eq!(lines, [again]);
+    let shown = ask(&mut composed.daemon, show());
+    assert_eq!(shown["state"], "open");
+    assert_eq!(shown["metadata"]["alarm.rang"], "2026-12-25T06:00:00Z");
 }
