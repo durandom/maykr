@@ -1374,8 +1374,10 @@ fn a_daemon_started_again_after_a_kill_has_the_work_it_had() {
 
     let killed = place.holder().unwrap();
     signal(killed, "KILL");
+    // Another one, and not none: the one that was killed may still take a
+    // call at the first look and be gone at the second.
     until("another daemon listens", || {
-        place.listens() && place.holder() != Some(killed)
+        place.listens() && place.holder().is_some_and(|holder| holder != killed)
     });
     assert_eq!(ask(show), before);
     // The one that came back ends as the first would have.
