@@ -415,17 +415,19 @@ The plan was written before `tiers` and `core` were in. What had landed stayed.
 
 ## Tested
 
+On `4e86cc8`, the merge with main (`833d26d`, with `held`). After it only this note changed. No file
+was changed on both sides of that merge.
+
 | Check | Exit | What it says |
 |---|---|---|
 | `cargo fmt --all --check` | 0 | |
 | `cargo clippy --workspace --all-targets --locked -- -D warnings` | 0 | |
 | `sh scripts/check-backend-names.sh` | 0 | |
-| `cargo test --workspace --locked --no-fail-fast` | 0 | 3480 passed. On the base: 3432 |
+| `cargo test --workspace --locked --no-fail-fast` | 0 | 3564 passed. Before the review: 3480. The review added 11, the rest came with main. On the base: 3432 |
 | `sh scripts/rehearsal.sh` | 0 | 7 scenes and the demo; not one line of the stage was changed |
 
-- The rehearsal ran on `d624a98`. After it only tests and this note changed.
-- The tests were seen red before their code, 47 of them by an assertion, against bodies that decide
-  nothing. Four could be red only as a compile error:
+- The builder's tests were seen red before their code, 47 of them by an assertion, against bodies that
+  decide nothing. Four could be red only as a compile error:
   `a_session_the_daemon_starts_by_itself_names_no_choice`,
   `the_new_verbs_and_answers_read_back_as_written`, `seat_open_without_a_role_is_a_bad_request` and
   `only_the_slayer_opens_goes_to_a_session_and_sees_what_can_be_opened`.
@@ -436,6 +438,13 @@ The plan was written before `tiers` and `core` were in. What had landed stayed.
   daemon, its check and the stores 10, engine and launch spec 2, the command line 8, the browser 4.
   A test noticed 133. Eight went by: there the code was right and had no test. Now it has
   (`fc01e1b`), and each of the 141 is noticed.
+- Of the 11 tests of the review seven were red first. Four were green at once: the code was right and
+  nothing held it (three in `maykr-api/tests/api/opened.rs`, one in `trust.rs`).
+- 19 faults more went into what was mended and into the two places that end a token, the opening itself
+  and the sweep of every beat. Each was noticed, and each of the two places by a test of its own.
+- The hand steps under "Open" were done on a throwaway home with the role files and the harness file of
+  `0ed3170`. Before them `maykrd check` refuses `uac.toml` and says what to write. After the first step
+  alone it reads the Project as sound.
 - Not covered by any test: the line of the browser's binary that asks for its terminal, and what the
   API does with `Opened::Runs` (see "Open").
 
