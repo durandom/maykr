@@ -1,10 +1,10 @@
 //! Which model a session is started with: what its role says, unless a
 //! label on the bead of its seat asks for another tier.
 
-use maykr_core::{Actor, BeadId, BeadStore, Models, SummonId, Tier};
+use maykr_core::{Actor, ArenaName, BeadId, BeadStore, Models, SummonId, Tier};
 use maykr_engine::{ModelChoice, Pending, Step};
 
-use super::{World, parsed, sentinel, summon, t, triton, uac, world};
+use super::{World, parsed, sentinel, summon, t, uac, world};
 
 /// The models of the tests' harness.
 fn models() -> Models {
@@ -39,10 +39,14 @@ impl World {
             .expect("a label less");
     }
 
+    /// Where the sessions of the seat of a summon run.
+    fn arena_of(&self, id: &SummonId) -> &ArenaName {
+        &self.config.roles[&id.seat().role].arena
+    }
+
     /// The model the session of a summon was started with.
     fn model_of(&self, id: &SummonId) -> Option<String> {
-        let arena = &self.config.roles[&id.seat().role].arena;
-        let launched = self.mux.launched(arena, id);
+        let launched = self.mux.launched(self.arena_of(id), id);
         launched.expect("a session was started").run.model
     }
 }
@@ -170,7 +174,7 @@ fn a_label_put_on_while_a_session_runs_counts_at_the_next_start() {
     assert_eq!(w.model_of(&id).as_deref(), Some("medium"));
     // It ends before it fetched its brief: the start that follows is on
     // the new tier.
-    w.mux.end(&triton(), &id);
+    w.mux.end(w.arena_of(&id), &id);
     assert_eq!(
         w.engine().tick(t(4)).unwrap().summons,
         [(id.clone(), Step::Started)]

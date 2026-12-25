@@ -170,7 +170,7 @@ fn half_a_setup_a_wrong_word_or_an_empty_prompt_refuses_the_configuration() {
 /// model.
 fn on(says: &str) -> String {
     format!(
-        "arena = \"ganymede\"\nscope = \"project\"\nprompt = \"Coordinate.\"\n\n\
+        "arena = \"some-arena\"\nscope = \"project\"\nprompt = \"Coordinate.\"\n\n\
          [harness]\nname = \"some-agent\"\n{says}"
     )
 }
