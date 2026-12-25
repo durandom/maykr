@@ -22,9 +22,9 @@ use crate::checkout::{Here, command_of_git, files_checked_out};
 const MOST_STARTED: usize = 4;
 
 /// What to ask about a command beside the script it stands in: itself, and
-/// what it starts behind each `--`, where the tool misreads them. `words` are
-/// its words as they are written, and `hidden` says that it stands where the
-/// tool misses some commands.
+/// the commands it starts, where the tool misreads them. `words` are its words
+/// as they are written, and `hidden` says that it stands where the tool misses
+/// some commands.
 pub(crate) fn by_itself(words: &[&str], hidden: bool, here: &Here<'_>) -> Vec<String> {
     let started = successors(started(words), |words| started(words)).take(MOST_STARTED);
     let commands = once((words, hidden)).chain(started.map(|words| (words, true)));

@@ -376,6 +376,7 @@ mod tests {
             "git checkout \"\"",
             "git -C src checkout a",
             "git -C ${PWD}/src checkout a",
+            "git --git-dir src checkout b",
             "git checkout $(pwd)/b",
             "git checkout $PWDS/a",
             "git -C ~ checkout b",
