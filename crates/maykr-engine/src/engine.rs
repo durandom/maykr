@@ -18,6 +18,7 @@ use crate::brief::hold;
 use crate::deliver::{Due, How, NotTyped, decide, due, waited_out, works};
 use crate::hold::HOLD_REASON;
 use crate::pace::{Pacing, Stage};
+use crate::post::{WHAT_TO_DO, post_command};
 use crate::step::{NoSeat, Pending, Step, Undeliverable, Withdrawn};
 use crate::{Config, ConfigError, RoleConfig};
 
@@ -627,7 +628,9 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
         if starts >= self.config.max_starts {
             let told = format!(
                 "A session of {seat} was started {starts} times for the summon {id} and none \
-                 fetched the brief. None is started for it again."
+                 fetched the brief. None is started for it again. When what was in the way is \
+                 gone, `{}` starts one.",
+                post_command(seat, WHAT_TO_DO, &intent.bead)
             );
             self.stall(state, id, Stall::StartsSpent, told, now)?;
             return Ok(Step::Pending(Pending::StartsSpent { starts }));

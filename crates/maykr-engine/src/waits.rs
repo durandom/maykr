@@ -17,6 +17,7 @@ use crate::brief::hold;
 use crate::inbox::InboxItem;
 use crate::post::{WHAT_TO_DO, post_command};
 use crate::session::{WAITING_ON, WAITING_ON_SLAYER, ended_by, waits_on};
+use crate::silence::still_silent;
 use crate::{Engine, EngineError};
 
 /// One thing that stands still.
@@ -220,8 +221,8 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
             let why = format!("a hold on {by}");
             (slayer(), intent.intended_at, why, explain(bead))
         } else if let Some(stalled) = &intent.stalled {
-            let why = self.stands_still(seat, intent, stalled.why);
-            (slayer(), stalled.since, why, show(bead))
+            let (why, next) = self.stands_still(seat, intent, stalled.why);
+            (slayer(), stalled.since, why, next)
         } else if let Some(arena) = arena {
             let why = format!("the Arena {arena} could not be asked");
             (arena.to_string(), intent.intended_at, why, show(bead))
@@ -249,19 +250,33 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
         }))
     }
 
-    /// Why a summon stands still that the Slayer was told of.
-    fn stands_still(&self, seat: &SeatAddress, intent: &Intent, why: Stall) -> String {
+    /// Why a summon stands still that the Slayer was told of, and what to do
+    /// about it.
+    fn stands_still(&self, seat: &SeatAddress, intent: &Intent, why: Stall) -> (String, String) {
+        let bead = &intent.bead;
         match why {
-            Stall::ReceiptOverdue => "a Session runs for it and did not fetch the brief".to_owned(),
-            Stall::StartsSpent => format!(
-                "a Session was started {} times and none fetched the brief",
-                intent.starts
+            Stall::ReceiptOverdue => (
+                "a Session runs for it and did not fetch the brief".to_owned(),
+                show(bead),
             ),
-            Stall::NotDelivered => "the Session of the seat cannot be typed into".to_owned(),
-            Stall::NoSeat => match self.configured(seat) {
-                Err(why) => format!("no Session can be started for the seat: {why}"),
-                Ok(()) => "no Session could be started for the seat".to_owned(),
-            },
+            Stall::StartsSpent => (
+                format!(
+                    "a Session was started {} times and none fetched the brief",
+                    intent.starts
+                ),
+                post_command(seat, WHAT_TO_DO, bead),
+            ),
+            Stall::NotDelivered => (
+                "the Session of the seat cannot be typed into".to_owned(),
+                show(bead),
+            ),
+            Stall::NoSeat => (
+                match self.configured(seat) {
+                    Err(why) => format!("no Session can be started for the seat: {why}"),
+                    Ok(()) => "no Session could be started for the seat".to_owned(),
+                },
+                show(bead),
+            ),
         }
     }
 
@@ -294,14 +309,14 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
     }
 
     /// A session that is silent and that somebody was told of. Before that
-    /// it has its time, and one that works again waits for nobody.
+    /// it has its time, and one that goes on waits for nobody.
     fn silence(
         &self,
         state: &LedgerState,
         seat: &SeatAddress,
         seen: &Watched,
     ) -> Result<Option<Wait>, EngineError> {
-        let (Some(told), Some(rest)) = (&seen.told, &seen.rest) else {
+        let Some((told, rest)) = still_silent(state, seat, seen) else {
             return Ok(None);
         };
         let mut mine = state.intents.iter().filter(|(id, _)| id.seat() == seat);

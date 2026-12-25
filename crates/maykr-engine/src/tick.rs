@@ -24,8 +24,8 @@ pub struct Ticked {
     /// The seats whose session ended without a report, as this tick found:
     /// a crash. The fact is recorded on the bead.
     pub crashed: Vec<SeatAddress>,
-    /// The seats whose running session this tick found silent: it reminded
-    /// the session, or told somebody of it.
+    /// The seats whose running session this tick found silent. A session is
+    /// in here at every look, until somebody was told of it.
     pub silent: Vec<SeatAddress>,
     /// The beads whose lease this tick found run out.
     pub expired: Vec<BeadId>,
@@ -177,14 +177,16 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
                 // The session of the seat was pointed to it: the pointer
                 // has a rhythm of its own, under the same rules as before.
                 Ok((_, Some(session))) if session.id != *id => {}
-                Ok((_, Some(_))) => {
+                Ok((arena, Some(_))) => {
                     if now <= later(fired_at, self.config.receipt_deadline) {
                         return Ok(Step::Running);
                     }
                     let told = format!(
                         "The session of {seat} was started for the summon {id} and did not fetch \
-                         its brief in {} seconds. No second one is started beside it.",
-                        self.config.receipt_deadline.as_secs()
+                         its brief in {} seconds. No second one is started beside it. Look at it \
+                         on {arena}: once it has ended, another one is started, up to {} in all.",
+                        self.config.receipt_deadline.as_secs(),
+                        self.config.max_starts
                     );
                     self.stall(state, id, Stall::ReceiptOverdue, told, now)?;
                     return Ok(Step::Overdue);

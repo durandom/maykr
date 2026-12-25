@@ -26,7 +26,7 @@
 //! is stopped for its silence.
 
 use maykr_core::{
-    ArenaName, Attached, BeadStore, Fact, FactIntent, Forge, Gate, Ledger, LedgerError,
+    ArenaName, Attached, BeadStore, Fact, FactIntent, Forge, Gate, Intent, Ledger, LedgerError,
     LedgerState, Mux, MuxError, ProgramStatus, Rest, SeatAddress, Sent, SessionState, SessionView,
     SummonId, Timestamp, ToldOfSilence, Watched,
 };
@@ -40,6 +40,35 @@ use crate::tick::Ticked;
 
 /// What a silent session is told.
 pub const SILENT_TEXT: &str = "no report yet: go on, or run maykr report done, waiting or gave-up";
+
+/// The summons of a seat that are not finished.
+fn of<'a>(state: &'a LedgerState, seat: &'a SeatAddress) -> impl Iterator<Item = &'a Intent> {
+    let mine = state
+        .intents
+        .iter()
+        .filter(move |(id, _)| id.seat() == seat);
+    mine.map(|(_, intent)| intent)
+}
+
+/// When the session of a seat fetched the brief it works on, the last one.
+fn last_brief(state: &LedgerState, seat: &SeatAddress) -> Option<Timestamp> {
+    let received = of(state, seat).filter_map(|intent| intent.receipt.as_ref());
+    received.map(|receipt| receipt.at).max()
+}
+
+/// Who was told of a silent session, and what it said last, while that
+/// holds. A session that reported, that fetched another brief or that is
+/// being woken is silent no longer, also before the next look at it.
+pub(crate) fn still_silent<'a>(
+    state: &LedgerState,
+    seat: &SeatAddress,
+    seen: &'a Watched,
+) -> Option<(&'a ToldOfSilence, &'a Rest)> {
+    let woken = of(state, seat).any(|intent| !intent.is_settled());
+    let holds = !woken && last_brief(state, seat) == Some(seen.brief);
+    let told = seen.told.as_ref().zip(seen.rest.as_ref());
+    told.filter(|_| holds)
+}
 
 /// Which statement of the program says that the session is not at work.
 /// `None`: it works, nobody can tell, or a person looks at it.
@@ -104,9 +133,7 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
         if silent_after.is_zero() || state.intents.get(session)?.starts == 0 {
             return None;
         }
-        let mine = state.intents.iter().filter(|(id, _)| id.seat() == seat);
-        let received = mine.filter_map(|(_, intent)| intent.receipt.as_ref());
-        let brief = received.map(|receipt| receipt.at).max()?;
+        let brief = last_brief(state, seat)?;
         let known = state.watched.get(seat).filter(|seen| seen.brief == brief);
         let Some(known) = known else {
             return Some(Watched {
@@ -144,7 +171,7 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
             .filter(|home| seat.bead.as_ref() == Some(home));
         // The sessions somebody was told of keep their places meanwhile.
         let given_up = |(other, seen): &(&SeatAddress, &Watched)| {
-            *other != seat && seen.told.is_some() && seen.rest.is_some()
+            *other != seat && still_silent(state, other, seen).is_some()
         };
         let silent = 1 + state.watched.iter().filter(given_up).count();
         let full = silent >= self.config.cap as usize;
@@ -187,7 +214,7 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
     /// Whether the silence of a seat is no news: it is under a hold, or a
     /// summon for it is on its way. `None`: the store cannot say.
     fn watch_rests(&self, state: &LedgerState, seat: &SeatAddress) -> Option<bool> {
-        for (_, intent) in state.intents.iter().filter(|(id, _)| id.seat() == seat) {
+        for intent in of(state, seat) {
             if !intent.is_settled() || hold(&self.store, &intent.bead, seat).ok()?.is_some() {
                 return Some(true);
             }

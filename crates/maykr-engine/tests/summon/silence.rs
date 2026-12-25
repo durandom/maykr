@@ -275,6 +275,31 @@ fn silent_sessions_that_fill_the_cap_are_told_to_the_slayer() {
 }
 
 #[test]
+fn a_session_with_a_new_brief_is_no_longer_one_of_the_silent() {
+    let mut w = watching();
+    w.config.cap = 2;
+    let [one, _] = [w.at_work(&w.one, "s-1"), w.at_work(&w.two, "s-2")];
+    // The one works on for a while when the other has stopped.
+    w.mux.report(&triton(), &one, ProgramStatus::Working);
+    beats(&w, 10, 70);
+    w.mux.report(&triton(), &one, ProgramStatus::Idle);
+    beats(&w, 80, 360);
+    assert_eq!((fell_silent(&w, &w.one), fell_silent(&w, &w.two)), (0, 1));
+
+    // The other fetches a new brief, just before the one is found silent.
+    let (seat, by) = (sentinel(&w.two), Actor::Slayer);
+    let mut engine = w.engine();
+    (engine.post(&by, &seat, Some(&w.two), "Go on.", t(361))).unwrap();
+    engine.pump(t(361)).unwrap();
+    assert_eq!(w.fetch(&mut engine, &seat, t(362)).len(), 2);
+    beats(&w, 370, 380);
+
+    // One of two is silent: the coordinating role can get a place.
+    assert_eq!(fell_silent(&w, &w.one), 1);
+    assert_eq!(notices(&w), []);
+}
+
+#[test]
 fn under_a_hold_nothing_is_reminded() {
     let w = watching();
     let id = w.at_work(&w.one, "s-1");

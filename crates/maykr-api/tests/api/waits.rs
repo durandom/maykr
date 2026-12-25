@@ -324,6 +324,18 @@ fn a_summon_that_is_not_carried_out_says_why() {
     w.beat(t(66));
     let why = "a Session runs for it and did not fetch the brief";
     the_row(&w, ("slayer", 66), why, "maykr show");
+
+    // It was started as often as allowed.
+    let w = world();
+    assigned(&w, &w.one);
+    for second in 10..14 {
+        w.exit(&sentinel(&w.one));
+        w.beat(t(second));
+    }
+    let why = "a Session was started 3 times and none fetched the brief";
+    let post = post(&w.one, "what it shall do");
+    let spent = row(&w.one, &sentinel(&w.one), ("slayer", 12), why, &post);
+    assert_eq!(rows(&w), [spent]);
 }
 
 #[test]
@@ -448,6 +460,43 @@ fn a_silent_session_waits_for_whoever_was_told_of_it() {
             .into_iter()
             .filter(|row| row.who.as_ref() == Some(&seat));
         assert_eq!(of_it.count(), 0);
+    }
+}
+
+#[test]
+fn a_silent_session_that_reported_or_is_being_woken_waits_no_longer() {
+    for reports in [true, false] {
+        let w = world();
+        let two_minutes = Duration::from_secs(120);
+        (w.projects).configure(&w.project, |config| config.silent_after = two_minutes);
+        let session = w.sentinel_at_work(&w.one);
+        w.call(&session, Verb::Brief { summon: None }).unwrap();
+        for second in (10..=250).step_by(60) {
+            w.beat(t(second));
+        }
+        let seat = sentinel(&w.one);
+        let of_it = || {
+            let rows = rows(&w).into_iter();
+            rows.filter(|row| row.who.as_ref() == Some(&seat)).count()
+        };
+        assert_eq!(of_it(), 1);
+
+        // The next look at it is a minute away.
+        let verb = if reports {
+            let report = Report::Done { head: None };
+            w.call_at(&session, Verb::Report { report }, t(251))
+        } else {
+            let post = Verb::Post {
+                to: seat.clone(),
+                about: Some(w.one.clone()),
+                text: "Go on.".to_owned(),
+            };
+            let posted = w.call_at(&w.slayer(), post, t(251));
+            w.beat(t(252));
+            posted
+        };
+        verb.unwrap();
+        assert_eq!(of_it(), 0, "it reported: {reports}");
     }
 }
 

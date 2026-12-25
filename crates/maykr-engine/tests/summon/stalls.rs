@@ -6,7 +6,8 @@ use maykr_engine::{NoSeat, Pending, Step};
 use maykr_testkit::Crash;
 
 use super::{
-    DEADLINE, World, beat, dismissed_for_good, notices, parsed, t, the_notice, triton, world,
+    DEADLINE, World, beat, dismissed_for_good, notices, parsed, sentinel, t, the_notice, triton,
+    world,
 };
 
 /// The Slayer assigns `one` and the pump starts its Sentinel, at second 1.
@@ -25,10 +26,19 @@ fn a_brief_nobody_fetches_is_told_to_the_slayer_once() {
 
     beat(&w, DEADLINE + 2, 3);
 
-    let said = ["did not fetch its brief", "60 seconds"];
-    the_notice(&w, &w.one, &[&id.to_string(), said[0], said[1]]);
+    let said = [
+        "did not fetch its brief",
+        "60 seconds",
+        "Look at it on triton",
+    ];
+    the_notice(&w, &w.one, &[&id.to_string(), said[0], said[1], said[2]]);
     dismissed_for_good(&w, &w.one, 2 * DEADLINE);
     assert_eq!(w.mux.started().len(), 1);
+
+    // The Slayer ended it there: the seat gets another one.
+    w.mux.end(&triton(), &id);
+    beat(&w, 200 * DEADLINE, 1);
+    assert_eq!(w.mux.started().len(), 2);
 }
 
 #[test]
@@ -43,6 +53,33 @@ fn spent_starts_are_told_to_the_slayer_once() {
     the_notice(&w, &w.one, &[&id.to_string(), "3 times", "none"]);
     dismissed_for_good(&w, &w.one, 10);
     assert_eq!(w.mux.started().len(), 3);
+}
+
+#[test]
+fn a_post_starts_a_seat_again_whose_starts_are_spent() {
+    let w = world();
+    let id = started(&w);
+    for second in 2..6 {
+        w.mux.vanish(&triton(), &id);
+        beat(&w, second, 1);
+    }
+    let seat = sentinel(&w.one);
+    let post = format!(
+        "`maykr post {seat} \"<what it shall do>\" --about {}`",
+        w.one
+    );
+    the_notice(&w, &w.one, &[&post]);
+
+    // What was in the way is gone, and the Slayer does as the notice says.
+    let mut engine = w.engine();
+    let text = "Start now.";
+    (engine.post(&Actor::Slayer, &seat, Some(&w.one), text, t(10))).unwrap();
+    beat(&w, 10, 2);
+
+    // One session has both briefs: the one of the post and the old one.
+    assert_eq!(w.mux.started().len(), 4);
+    assert_eq!(w.fetch(&mut engine, &seat, t(12)).len(), 2);
+    assert_eq!(engine.waits().unwrap().waits, []);
 }
 
 #[test]
