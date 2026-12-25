@@ -1,6 +1,7 @@
 //! The mux of a Project also lists the terminal the Slayer sits in, as the
 //! running session of the seat he took. It is looked at and typed into
 //! through the Terminals facade, and nothing in it is started or stopped.
+//! A session the daemon opened for him is one of the mux's own.
 
 use maykr_api::Seating;
 use maykr_core::{
@@ -50,7 +51,7 @@ impl Bench {
             id: self.id.clone(),
             session: parsed("h-1"),
             arena: ganymede(),
-            terminal: self.found.clone(),
+            terminal: Some(self.found.clone()),
             tracker: tracker(),
             since: t(0),
         };
@@ -234,4 +235,64 @@ fn a_mux_that_cannot_be_asked_says_so_whatever_sits_by_hand() {
         b.mux().list(&ganymede()),
         Err(MuxError::Unreachable { .. })
     ));
+}
+
+/// The daemon opened a session for the coordinating seat: it runs in the
+/// mux below, and the ledger holds the seat as filled by it. Gives that
+/// ledger and the id of the session.
+fn opened(b: &Bench) -> (LedgerState, SummonId) {
+    let id: SummonId = parsed("7:opened:uac@maykr");
+    let spec = LaunchSpec::for_summon(&id, &tracker());
+    (b.inner.clone())
+        .start(&ganymede(), &id, &spec)
+        .expect("start");
+    let mut ledger = LedgerState::default();
+    let filled = Seated {
+        id: id.clone(),
+        session: parsed("o-1"),
+        arena: ganymede(),
+        terminal: None,
+        tracker: tracker(),
+        since: t(0),
+    };
+    ledger.seated.insert(uac(), filled);
+    (ledger, id)
+}
+
+#[test]
+fn a_session_the_daemon_opened_is_listed_once_also_without_terminals_to_ask() {
+    let b = bench();
+    let (ledger, id) = opened(&b);
+    // This daemon has no hand on a terminal it did not start.
+    let mux = Seating::new(b.inner.clone(), None, Some(&ledger));
+
+    let listed = mux.list(&ganymede()).expect("the arena answers");
+
+    let ids: Vec<&SummonId> = listed.iter().map(|session| &session.id).collect();
+    assert_eq!(ids, [&id]);
+    assert!(listed[0].running);
+    assert_eq!(mux.state(&ganymede(), &id), SessionState::Running);
+}
+
+#[test]
+fn a_session_the_daemon_opened_is_typed_into_looked_at_and_stopped_as_its_own() {
+    let b = bench();
+    let (ledger, id) = opened(&b);
+    let terminals: Box<dyn Terminals> = Box::new(b.terminals.clone());
+    let mut mux = Seating::new(b.inner.clone(), Some(terminals), Some(&ledger));
+
+    // The mux says who looks at it: nothing of the Slayer's terminals does.
+    assert_eq!(mux.view(&ganymede(), &id), b.inner.view(&ganymede(), &id));
+    let seen = mux.view(&ganymede(), &id).seen.expect("seen");
+    let sent = mux.send_if_unchanged(&ganymede(), &id, POINTER, &seen);
+    assert_eq!(sent, Ok(maykr_core::Sent::Typed));
+    mux.send(&ganymede(), &id, POINTER).expect("send");
+    assert_eq!(b.inner.sent(&ganymede(), &id), [POINTER, POINTER]);
+    assert!(mux.screen(&ganymede(), &id).is_ok());
+    mux.stop(&ganymede(), &id).expect("stop");
+    assert_eq!(b.inner.stopped(), [(ganymede(), id.clone())]);
+    // What ended is kept by the mux until it is forgotten there.
+    mux.forget(&ganymede(), &id).expect("forget");
+    assert_eq!(b.inner.state(&ganymede(), &id), SessionState::Absent);
+    assert_eq!(b.typed(), Vec::<String>::new());
 }

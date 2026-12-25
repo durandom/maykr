@@ -61,36 +61,43 @@ pub struct LedgerState {
     /// put here in the same save as the start that makes one, and leaves
     /// when the worktree was removed.
     pub worktrees: BTreeMap<SeatAddress, KeptWorktree>,
-    /// The seats the Slayer took by hand, each with the terminal that holds
-    /// it. Such a seat is filled by a session the daemon did not start: it
-    /// gets no other, its summons are typed into that terminal, and it
-    /// leaves when the Slayer gives it back or the terminal is closed.
+    /// The seats the Slayer filled with a session he sits at: one he took
+    /// by hand, with the terminal that holds it, or one the daemon opened
+    /// for him. Such a seat gets no other session, its summons are typed
+    /// into that one, and it leaves when the Slayer gives it back or the
+    /// session is gone.
     pub seated: BTreeMap<SeatAddress, Seated>,
 }
 
-/// A seat the Slayer took by hand, and what fills it.
+/// A seat the Slayer filled, and what fills it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Seated {
     /// The id the session is listed under and its token is bound to. No
-    /// rule gave it: the daemon made it up when the seat was taken, from
-    /// its cursor, the rule name `BY_HAND` and the seat.
+    /// rule gave it: the daemon made it up when the seat was filled, from
+    /// its cursor, the rule name `BY_HAND` or `OPENED`, and the seat.
     pub id: SummonId,
     /// What the daemon calls the session.
     pub session: SessionId,
-    /// The Arena the terminal is in.
+    /// The Arena the session is in.
     pub arena: ArenaName,
-    /// The terminal that holds the seat.
-    pub terminal: TerminalId,
+    /// The terminal that holds the seat, when the Slayer opened it himself
+    /// and took the seat by hand. `None`: the daemon opened the session,
+    /// and the mux lists it as it lists every session the daemon started.
+    pub terminal: Option<TerminalId>,
     /// The tracker bead of the Project: the bead the session is listed
     /// with, since it was woken for none.
     pub tracker: BeadId,
-    /// When the seat was taken.
+    /// When the seat was filled.
     pub since: Timestamp,
 }
 
 /// The rule name in the id of a session the Slayer opened by hand. No rule
 /// of a rule set gives a summon under it.
 pub const BY_HAND: &str = "by-hand";
+
+/// The rule name in the id of a session the daemon opened for the Slayer.
+/// No rule of a rule set gives a summon under it.
+pub const OPENED: &str = "opened";
 
 /// What the daemon knows of a worktree it is to remove one day.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -125,8 +132,8 @@ impl Default for LedgerState {
 }
 
 impl LedgerState {
-    /// The seat a session fills that the Slayer opened by hand, if it is
-    /// one.
+    /// The seat a session fills that the Slayer sits at, if it is one: he
+    /// took the seat by hand, or the daemon opened the session for him.
     pub fn seat_taken_by(&self, session: &SessionId) -> Option<&SeatAddress> {
         let taken = self.seated.iter();
         let mut theirs = taken.filter(|(_, seated)| seated.session == *session);

@@ -201,14 +201,18 @@ fn open<'a, P: Projects, T: Tokens>(
 
 /// The mux of a Project with the seats in it that the Slayer took by hand,
 /// as the ledger holds them now. The terminals are asked for only when a
-/// seat is taken.
+/// seat is taken by hand: a session the daemon opened needs none.
 fn seating<P: Projects>(
     projects: &P,
     project: &ProjectKey,
     mux: P::Mux,
     ledger: Option<&LedgerState>,
 ) -> Seating<P::Mux> {
-    let taken = ledger.is_some_and(|ledger| !ledger.seated.is_empty());
+    let by_hand = |ledger: &LedgerState| {
+        let mut seated = ledger.seated.values();
+        seated.any(|seated| seated.terminal.is_some())
+    };
+    let taken = ledger.is_some_and(by_hand);
     let by_hand = taken.then(|| projects.by_hand(project)).flatten();
     Seating::new(mux, by_hand.map(|by_hand| by_hand.terminals), ledger)
 }
@@ -691,11 +695,15 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
             let ledger = self.projects.open(&other)?.ledger.load();
             let ledger = ledger.map_err(EngineError::Ledger)?;
             for (taken, held) in &ledger.seated {
-                let same = held.arena == *arena && held.terminal.name == terminal.name;
+                // A seat the daemon opened a session for holds no terminal.
+                let Some(holds) = &held.terminal else {
+                    continue;
+                };
+                let same = held.arena == *arena && holds.name == terminal.name;
                 // A terminal that is gone holds nothing: its Project gives
                 // the seat back at its next beat.
                 let there = || {
-                    let state = by_hand.terminals.state(&held.arena, &held.terminal);
+                    let state = by_hand.terminals.state(&held.arena, holds);
                     state != SessionState::Absent
                 };
                 if *taken != seat && same && there() {
@@ -715,23 +723,23 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
         };
         let id = SummonId::new(ledger.cursor, &rule, &seat);
         let minted = self.tokens.mint_session(&seat, &id)?;
-        let taken = Seated {
-            id: id.clone(),
-            session: minted.session.clone(),
-            arena: arena.clone(),
-            terminal,
-            tracker: tracker.clone(),
-            since: now,
-        };
         let view = SeatTakenView {
             seat: seat.clone(),
-            summon: id,
+            summon: id.clone(),
             session: minted.session.clone(),
             token: minted.token.clone(),
             arena: arena.clone(),
-            terminal: taken.terminal.name.clone(),
-            tracker,
+            terminal: terminal.name.clone(),
+            tracker: tracker.clone(),
             prompt: by_hand.prompt,
+        };
+        let taken = Seated {
+            id,
+            session: minted.session.clone(),
+            arena: arena.clone(),
+            terminal: Some(terminal),
+            tracker,
+            since: now,
         };
         let done = open(&self.projects, &mut self.tokens, project)
             .and_then(|mut shop| Ok(shop.engine.take_seat(&seat, taken, now)?));

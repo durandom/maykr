@@ -165,19 +165,30 @@ fn some_state() -> LedgerState {
         id: summon("41:by-hand:pm@maykr"),
         session: "s7".parse().expect("a session id"),
         arena: "ganymede".parse().expect("an arena name"),
-        terminal: maykr_core::TerminalId {
+        terminal: Some(maykr_core::TerminalId {
             name: "terminal:7".to_owned(),
             instance: "ganymede-0".to_owned(),
             program: maykr_core::Program {
                 pid: 4711,
                 name: "harness".to_owned(),
             },
-        },
+        }),
         tracker: bead("maykr-1"),
         since: t(9),
     };
     let seat = "pm@maykr".parse().expect("a seat address");
     state.seated.insert(seat, taken);
+    // And one the daemon opened for the Slayer: no terminal of his holds it.
+    let opened = maykr_core::Seated {
+        id: summon("41:opened:uac@maykr"),
+        session: "s8".parse().expect("a session id"),
+        arena: "ganymede".parse().expect("an arena name"),
+        terminal: None,
+        tracker: bead("maykr-1"),
+        since: t(10),
+    };
+    let seat = "uac@maykr".parse().expect("a seat address");
+    state.seated.insert(seat, opened);
     state
 }
 
