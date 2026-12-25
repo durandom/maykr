@@ -134,7 +134,8 @@ pub(crate) struct Chosen {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub(crate) struct Outcome {
     pub client: String,
-    /// The server says it performed what was asked.
+    /// The server did not say that the request failed: the app performed
+    /// what was asked.
     #[serde(default)]
     pub went: bool,
     /// What the server said instead.
@@ -189,7 +190,7 @@ pub(crate) fn answer(
     outcomes: &[Outcome],
 ) -> Switched {
     let outcome = |app: &App| outcomes.iter().find(|outcome| outcome.client == app.id);
-    // An app went when the server says it performed what was asked. One
+    // An app went when its request did not fail, which the script saw. One
     // that gave no answer in its time may still go later: that is no yes.
     let went = |app: &&App| outcome(app).is_some_and(|outcome| outcome.went);
     let apps: Vec<String> = chosen.ask.iter().filter(went).map(name).collect();

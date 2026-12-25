@@ -330,6 +330,65 @@ fn a_client_whose_connection_dropped_is_listed_as_lost() {
 
 // The script: asking.
 
+/// Lua, put in front of the adapter's script: a request to perform an action
+/// is answered here, as `rex.args.answers` says for the client it names.
+/// Every other call goes to the server as it is.
+const THE_SERVER_ANSWERS: &str = r#"
+do
+  local real = rex.call
+  rex.call = function(method, args)
+    if method ~= "client.perform" then return real(method, args) end
+    local how = rex.args.answers[args.client_id]
+    if how == "nothing" then return nil, nil end
+    if how == "a yes" then return true, nil end
+    if how == "what the action returned" then return { shown = true }, nil end
+    if how == "who performed it" then return { performed_by = args.client_id }, nil end
+    return nil, how
+  end
+end
+"#;
+
+#[test]
+fn a_request_the_server_does_not_fail_went_whatever_comes_back_with_it() {
+    if skipped().is_some() {
+        return;
+    }
+    // Written down is when a request fails: its client is not there, cannot
+    // be asked, declines, or gives no answer in its time. What comes back
+    // for one that was performed is not. With a stand-in it is a table that
+    // names who performed it; an action of an app returns nothing, and
+    // nobody has seen what the script is handed then. So every shape counts.
+    let timed_out = "stream response \"control-9\" failed: Rex.app 1.6.0 did not answer within \
+                     300ms (status=504 code=timeout)";
+    let answers = json!({
+        "client:a": "nothing",
+        "client:b": "a yes",
+        "client:c": "what the action returned",
+        "client:d": "who performed it",
+        "client:e": timed_out,
+    });
+    let clients = ["client:a", "client:b", "client:c", "client:d", "client:e"];
+    let arguments = json!({
+        "op": "show", "session_id": "session:1", "window_id": "window:7",
+        "clients": clients, "each_ms": 300, "answers": answers,
+    });
+    let script = format!("{THE_SERVER_ANSWERS}{MUX_SCRIPT}");
+
+    let answer = server().script(&script, &arguments);
+
+    let went = |client: &str| json!({ "client": client, "went": true });
+    assert_eq!(
+        answer["asked"],
+        json!([
+            went("client:a"),
+            went("client:b"),
+            went("client:c"),
+            went("client:d"),
+            { "client": "client:e", "went": false, "error": timed_out },
+        ])
+    );
+}
+
 #[test]
 fn a_client_that_is_asked_is_told_the_window_and_went_when_the_server_says_so() {
     if skipped().is_some() {

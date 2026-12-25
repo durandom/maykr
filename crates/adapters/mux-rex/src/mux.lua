@@ -418,17 +418,20 @@ if a.op == "show" then
   -- yes.
   local asked = {}
   for _, client in ipairs(a.clients or {}) do
-    local done, err = rex.call("client.perform", {
+    local _, err = rex.call("client.perform", {
       client_id = client,
       action = "session.select",
       args = { session_id = a.session_id, window_id = a.window_id },
       timeout_ms = a.each_ms,
     })
     local outcome = { client = client, went = false }
-    -- It went when the server says who performed what was asked.
-    if type(done) == "table" and done.performed_by ~= nil then
+    -- A request that is not performed fails, and says why: the client is not
+    -- there, cannot be asked, declines, or gives no answer in its time. So
+    -- one that did not fail was performed, whatever comes back with it: what
+    -- an action of an app returns may be nothing at all.
+    if err == nil then
       outcome.went = true
-    elseif err ~= nil then
+    else
       outcome.error = tostring(err)
     end
     table.insert(asked, outcome)
