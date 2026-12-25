@@ -3203,8 +3203,11 @@ Project, spend metering, Arena fail-over, role memory, Keycard as a block.
       the daemon on the same host can. The repository on the forge is read from the address
       (`https://`, `ssh://`, `user@host:path`); a path on this host names none.
       Decided: the gate of a declared Project gets the `path` of `tools.toml` as its `PATH`
-      and nothing else: the daemon knows where the sessions' programs are, the one who
-      declares does not.
+      and the home directory of its own Arena as `HOME`, and nothing else: the daemon knows
+      both, the one who declares does not. Without `HOME` most programs a check runs stop
+      (found with a Go project on the day `onboard` was first used: the build cache has no
+      place). Decided (please confirm): `HOME` is no secret, and what lies under it the
+      check could read by its path anyway.
       Decided: a declaration that is wrong (no remote, a credential in it, no check, no
       time) is refused before a file is written. A Project that is declared and cannot be
       added (the remote does not answer, no work store) is taken back: the files this call

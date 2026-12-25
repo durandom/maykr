@@ -88,34 +88,53 @@ fn forge_text(declaration: &Declaration) -> String {
     text
 }
 
-/// The text of the `gate.toml` of a declaration. The check finds its
-/// programs where the sessions find theirs: on `path`.
-fn gate_text(declaration: &Declaration, path: &[PathBuf]) -> String {
+/// The text of the `gate.toml` of a declaration, with the variables the
+/// check is given. They are its whole environment.
+fn gate_text(declaration: &Declaration, env: &[(&str, String)]) -> String {
     let command: Vec<String> = declaration.check.iter().map(|word| quoted(word)).collect();
     let mut text =
         String::from("# Declared with `maykr onboard`: what must pass before work lands.\n");
     text.push_str(&format!("command = [{}]\n", command.join(", ")));
     text.push_str(&format!("time_limit = {}\n", declaration.time_limit));
-    if !path.is_empty() {
-        let path: Vec<String> = path.iter().map(|dir| dir.display().to_string()).collect();
-        text.push_str(&format!("\n[env]\nPATH = {}\n", quoted(&path.join(":"))));
+    if !env.is_empty() {
+        text.push_str("\n[env]\n");
+    }
+    for (name, value) in env {
+        text.push_str(&format!("{name} = {}\n", quoted(value)));
     }
     text
 }
 
+/// What the check of a declared Project is given: where the sessions find
+/// their programs, and the home directory of the user the daemon runs as
+/// on its host. Most programs a check runs keep what they build under it,
+/// and stop without one. A value that is not known is left out.
+pub fn check_env(path: &[PathBuf], user_home: Option<&Path>) -> Vec<(&'static str, String)> {
+    let mut env = Vec::new();
+    if let Some(user_home) = user_home {
+        env.push(("HOME", user_home.display().to_string()));
+    }
+    if !path.is_empty() {
+        let path: Vec<String> = path.iter().map(|dir| dir.display().to_string()).collect();
+        env.push(("PATH", path.join(":")));
+    }
+    env
+}
+
 /// Writes down what the Slayer declares of a Project, and the shipped
-/// limits and roles beside it, each file only where none is. Gives every
-/// file, by its name below the configuration of the Project.
+/// limits and roles beside it, each file only where none is. `env` is
+/// what the check is given (`check_env`). Gives every file, by its name
+/// below the configuration of the Project.
 pub fn declare(
     home: &Home,
     project: &ProjectKey,
     declaration: &Declaration,
-    path: &[PathBuf],
+    env: &[(&str, String)],
 ) -> Result<Vec<Placed>, String> {
     let dir = home.project_config(project);
     let mut files = vec![
         (FORGE.to_owned(), forge_text(declaration)),
-        (GATE.to_owned(), gate_text(declaration, path)),
+        (GATE.to_owned(), gate_text(declaration, env)),
         (LIMITS.to_owned(), DEFAULT_LIMITS.to_owned()),
     ];
     for (role, text) in DEFAULT_ROLES {

@@ -15,7 +15,7 @@ use maykr_daemon::{DirShipping, TARGET_MARK};
 use maykr_daemon::{Home, evidence, files};
 use maykrd::check::{Report, Status, check, check_at};
 use maykrd::drift::drift;
-use maykrd::init::{declare, init};
+use maykrd::init::{check_env, declare, init};
 
 static NEXT: AtomicU32 = AtomicU32::new(0);
 
@@ -651,8 +651,9 @@ fn what_is_declared_of_a_project_is_read_back_as_it_was_declared_and_nothing_is_
     let home = scratch.home();
     let project: ProjectKey = "gadget".parse().unwrap();
     let path = [PathBuf::from("/opt/tools/bin"), PathBuf::from("/usr/bin")];
+    let env = check_env(&path, Some(Path::new("/home/agent")));
 
-    let placed = declare(&home, &project, &declared(), &path).unwrap();
+    let placed = declare(&home, &project, &declared(), &env).unwrap();
 
     let names: Vec<&str> = placed.iter().map(|placed| placed.file.as_str()).collect();
     assert_eq!(names, DECLARED);
@@ -664,13 +665,21 @@ fn what_is_declared_of_a_project_is_read_back_as_it_was_declared_and_nothing_is_
     let gate = evidence::gate(&home, &project).unwrap();
     assert_eq!(gate.command, declared().check);
     assert_eq!(gate.time_limit.as_secs(), 600);
-    // The check finds its programs where the sessions find theirs.
-    let env: Vec<(&str, &str)> = gate
+    // The check finds its programs where the sessions find theirs, and
+    // has the home of the daemon's user: its whole environment.
+    let given: Vec<(&str, &str)> = gate
         .env
         .iter()
         .map(|(name, value)| (name.as_str(), value.as_str()))
         .collect();
-    assert_eq!(env, [("PATH", "/opt/tools/bin:/usr/bin")]);
+    let whole = [("HOME", "/home/agent"), ("PATH", "/opt/tools/bin:/usr/bin")];
+    assert_eq!(given, whole);
+    // What is not known is left out, and nothing stands in for it.
+    assert_eq!(check_env(&[], None), []);
+    assert_eq!(
+        check_env(&path[1..], None),
+        [("PATH", "/usr/bin".to_owned())]
+    );
     // The limits and the roles are the shipped ones.
     let files = files::load(&home, &project).unwrap();
     assert_eq!(files.config.cap, 2);
