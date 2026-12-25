@@ -879,6 +879,7 @@ dependencies = [
  "jsonwebtoken",
  "maykr-api",
  "maykr-bead-bd",
+ "maykr-bell-program",
  "maykr-bounded",
  "maykr-client",
  "maykr-core",
