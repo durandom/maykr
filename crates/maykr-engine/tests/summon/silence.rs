@@ -405,6 +405,39 @@ fn an_arena_that_is_away_makes_no_session_silent() {
 }
 
 #[test]
+fn a_session_nobody_can_look_at_for_a_while_is_what_it_was() {
+    let w = watching();
+    let id = w.at_work(&w.one, "s-1");
+    beats(&w, 10, 60);
+    // The Arena lists its sessions and shows none of them.
+    w.mux.hides_screens(&triton(), true);
+    beats(&w, 70, 200);
+    assert_eq!(w.mux.sent(&triton(), &id), [""; 0]);
+    assert_eq!((fell_silent(&w, &w.one), notices(&w)), (0, Vec::new()));
+
+    // The first look that shows it again finds it at rest as before, with
+    // the statement it had made: it was silent all that time.
+    w.mux.hides_screens(&triton(), false);
+    beats(&w, 210, 250);
+    assert_eq!(reminders(&w, &id), 1);
+}
+
+#[test]
+fn a_tick_names_the_seat_it_found_silent_each_time_it_does_something_about_it() {
+    let w = watching();
+    w.at_work(&w.one, "s-1");
+    let mut found = Vec::new();
+    for second in (10..=600).step_by(10) {
+        w.engine().pump(t(second)).unwrap();
+        let ticked = w.engine().tick(t(second)).unwrap();
+        found.extend(ticked.silent.into_iter().map(|seat| (second, seat)));
+    }
+    // When it is reminded, and when the coordinating role is to hear of it.
+    let seat = sentinel(&w.one);
+    assert_eq!(found, [(130, seat.clone()), (250, seat)]);
+}
+
+#[test]
 fn with_no_time_set_no_session_is_silent() {
     let w = world();
     let id = w.at_work(&w.one, "s-1");

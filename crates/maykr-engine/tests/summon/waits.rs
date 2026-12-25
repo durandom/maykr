@@ -435,6 +435,24 @@ fn a_go_starts_the_work_that_was_assigned_before_it() {
 }
 
 #[test]
+fn a_go_makes_ready_neither_what_is_no_work_nor_what_is_closed() {
+    let w = world();
+    let (epic, task) = assigned_without_go(&w);
+    let idea = w.add(BeadKind::Idea, "A thought for later", Some(&epic));
+    w.assign(&idea);
+    let done = w.add(BeadKind::Task, "Done by hand", Some(&epic));
+    w.assign(&done);
+    w.store().close(&Actor::Slayer, &done, t(1)).unwrap();
+    w.engine().pump(t(1)).unwrap();
+
+    w.steer(Action::Go, &epic);
+    beat(&w, 2, 4);
+
+    assert_eq!((ready(&w, &idea), ready(&w, &done)), (0, 0));
+    assert_eq!(started(&w), [uac(), sentinel(&task)]);
+}
+
+#[test]
 fn a_go_given_anew_after_a_change_starts_what_was_assigned_meanwhile() {
     let w = world();
     let epic = w.add(BeadKind::Epic, "One more part", None);
@@ -720,6 +738,31 @@ fn a_go_wakes_no_owner_that_still_waits() {
         assert_eq!(started(&w), [sentinel(&w.one), uac()], "{:?}", on(&w));
         assert_eq!(ready(&w, &w.one), 0);
     }
+}
+
+#[test]
+fn a_go_wakes_no_owner_whose_question_was_dismissed() {
+    let w = world();
+    let seat = sentinel(&w.one);
+    w.at_work(&w.one, "s-1");
+    let decision = asks(&w, &seat);
+    let waiting = Report::Waiting {
+        on: on_bead(&decision),
+    };
+    w.engine().report(&s1(), waiting, t(4)).unwrap();
+    w.exit(&seat);
+    (w.engine())
+        .dismiss(&decision, &Actor::Slayer, t(10))
+        .unwrap();
+    beat(&w, 11, 4);
+
+    // The question is closed, and that ends no wait: not with a go either.
+    w.steer(Action::ClearGo, &w.mission);
+    w.steer(Action::Go, &w.mission);
+    beat(&w, 20, 3);
+
+    assert_eq!(ready(&w, &w.one), 0);
+    assert_eq!(started(&w), [seat, uac()]);
 }
 
 #[test]
