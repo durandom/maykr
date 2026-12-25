@@ -142,8 +142,9 @@ struct Look {
     silent: usize,
 }
 
-/// One look, on the thread it has for itself.
-fn look(pager: &dyn Pager, known: Known) -> Result<Look, PagerError> {
+/// One look, on the thread it has for itself. One that has lasted for
+/// `patience` asks about no single incident any more.
+fn look(pager: &dyn Pager, known: Known, patience: Duration) -> Result<Look, PagerError> {
     let begun = Instant::now();
     let open = pager.open()?;
     let listed: BTreeSet<&IncidentId> = open.iter().map(|incident| &incident.id).collect();
@@ -152,7 +153,7 @@ fn look(pager: &dyn Pager, known: Known) -> Result<Look, PagerError> {
         if listed.contains(&id) {
             continue;
         }
-        let asks = begun.elapsed() < LOOK;
+        let asks = begun.elapsed() < patience;
         match asks.then(|| pager.incident(&id)) {
             Some(Ok(Some(incident))) => gone.push((project, incident)),
             _ => silent += 1,
@@ -219,7 +220,7 @@ impl Alarms {
         let (tell, seen) = mpsc::channel();
         thread::spawn(move || {
             for known in queue {
-                if tell.send(look(&*pager, known)).is_err() {
+                if tell.send(look(&*pager, known, LOOK)).is_err() {
                     return;
                 }
             }
@@ -362,5 +363,31 @@ impl Alarms {
         if let Some(told) = self.notices.get_mut(text) {
             *told = true;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use maykr_core::IncidentStatus;
+    use maykr_testkit::FakePager;
+
+    use super::*;
+
+    #[test]
+    fn a_look_that_took_its_time_asks_about_no_single_incident_any_more() {
+        let pager = FakePager::new();
+        let over = FakePager::sample("QTEST01", IncidentStatus::Resolved);
+        pager.put(over.clone());
+        let project: ProjectKey = "widget".parse().expect("a key");
+        let known = || vec![(project.clone(), over.id.clone())];
+
+        let late = look(&pager, known(), Duration::ZERO).expect("a list");
+
+        // Nothing is known of it then: its bead stays as it is.
+        assert_eq!((late.gone.len(), late.silent), (0, 1));
+        assert_eq!(pager.asked(), []);
+        // In time it is asked for, and the pager says that it is over.
+        let timely = look(&pager, known(), LOOK).expect("a list");
+        assert_eq!((timely.gone, timely.silent), (vec![(project, over)], 0));
     }
 }
