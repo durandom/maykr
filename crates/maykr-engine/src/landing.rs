@@ -7,7 +7,7 @@
 
 use std::collections::BTreeMap;
 
-use maykr_core::steering::{STEER_GO, below};
+use maykr_core::steering::{STEER_GO, below, key};
 use maykr_core::{
     Actor, Bead, BeadError, BeadFilter, BeadId, BeadKind, BeadState, BeadStore, Change, ChangeKind,
     ChangeSeq, CommitId, Fact, FactIntent, Forge, ForgeError, Gate, GateRun, GateStatus,
@@ -67,6 +67,19 @@ fn is_go(change: &Change) -> bool {
         _ => false,
     };
     go && change.actor == Actor::Slayer
+}
+
+/// Whether the Slayer took away by this change the list of what a narrow go
+/// covers. A go that is given for everything below does that and nothing
+/// else: its label stays. A go that is taken back does it too, and takes its
+/// label first.
+fn uncovers(change: &Change) -> bool {
+    let covers = field::metadata(key::GO_COVERS);
+    let gone = matches!(
+        &change.what,
+        ChangeKind::FieldSet { field, before: Some(_), after: None } if *field == covers
+    );
+    gone && change.actor == Actor::Slayer
 }
 
 /// Puts down the fact that a bead became ready, unless it is there already.
@@ -524,7 +537,8 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
     /// want of a go gets the fact that it became ready, and the rules wake
     /// its seat. That is work a seat was assigned to before, with no owner
     /// yet, and work whose owner waited for something that closed while
-    /// there was no go.
+    /// there was no go. A narrow go that is given for everything below is
+    /// such a go: it covers what it did not before.
     ///
     /// Nothing is recorded where the seat is woken anyway: by a summon that
     /// is on its way, or by an assignment that came after the go and is yet
@@ -536,10 +550,16 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
         changes: &[Change],
         now: Timestamp,
     ) -> Result<(), BeadError> {
-        if !is_go(go) {
+        let widened = uncovers(go);
+        if !is_go(go) && !widened {
             return Ok(());
         }
         let all = self.store.list(&BeadFilter::default())?;
+        // A go that was taken back has no label any more.
+        let stands = |bead: &Bead| bead.id == go.bead && bead.labels.contains(STEER_GO);
+        if widened && !all.iter().any(stands) {
+            return Ok(());
+        }
         let is_over = |on: &WaitingOn| {
             let on = ended_by(on).and_then(|id| all.iter().find(|bead| bead.id == *id));
             on.is_some_and(|on| on.state == BeadState::Closed && on.kind != BeadKind::Decision)

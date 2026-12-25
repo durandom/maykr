@@ -2,7 +2,7 @@
 //! closed, once, and a wait that could never end is refused. Work that was
 //! assigned before its go starts with the go.
 
-use maykr_core::steering::{Action, STEER_GO};
+use maykr_core::steering::{Action, DEFAULT_NARROW_LABEL, STEER_GO, key};
 use maykr_core::{
     Actor, BeadError, BeadId, BeadKind, BeadStore, BeadUpdate, ChangeKind, ClaimNumber, Fact,
     FactIntent, InboxKind, Report, SeatAddress, SessionId, WaitingOn,
@@ -524,6 +524,93 @@ fn a_go_that_is_taken_back_starts_nothing_though_another_covers_the_work() {
     given_back(&w);
     w.steer(Action::ClearGo, &w.one);
     beat(&w, 6, 3);
+    assert_eq!(ready(&w, &w.one), 0);
+}
+
+/// An epic whose go is narrow: it covers the epic as it was, and not the
+/// task that was added below it and assigned since.
+fn assigned_beside_a_narrow_go(w: &World) -> (BeadId, BeadId) {
+    let epic = w.add(BeadKind::Epic, "One more part", None);
+    (w.store())
+        .add_label(&Actor::Slayer, &epic, DEFAULT_NARROW_LABEL, t(0))
+        .unwrap();
+    w.steer(Action::Go, &epic);
+    let task = w.add(BeadKind::Task, "Its first task", Some(&epic));
+    w.assign(&task);
+    beat(w, 1, 2);
+    assert_eq!(started(w), [uac()]);
+    (epic, task)
+}
+
+#[test]
+fn a_narrow_go_given_anew_starts_what_it_covers_now() {
+    let w = world();
+    let (epic, task) = assigned_beside_a_narrow_go(&w);
+
+    w.steer(Action::Go, &epic);
+    beat(&w, 4, 3);
+
+    assert_eq!(ready(&w, &task), 1);
+    assert_eq!(started(&w), [uac(), sentinel(&task)]);
+}
+
+#[test]
+fn a_narrow_go_that_is_given_for_all_below_starts_what_was_assigned_meanwhile() {
+    let w = world();
+    let (epic, task) = assigned_beside_a_narrow_go(&w);
+
+    // The Slayer takes the narrowing off and says go again. The label of the
+    // go stays, and only the list of what it covered leaves the bead.
+    (w.store())
+        .remove_label(&Actor::Slayer, &epic, DEFAULT_NARROW_LABEL, t(3))
+        .unwrap();
+    w.steer(Action::Go, &epic);
+    beat(&w, 4, 3);
+
+    assert_eq!(ready(&w, &task), 1);
+    assert_eq!(started(&w), [uac(), sentinel(&task)]);
+}
+
+#[test]
+fn a_narrow_go_that_is_taken_back_starts_nothing_though_another_covers_the_work() {
+    let w = world();
+    (w.store())
+        .add_label(&Actor::Slayer, &w.one, DEFAULT_NARROW_LABEL, t(0))
+        .unwrap();
+    w.steer(Action::Go, &w.one);
+    given_back(&w);
+    // Its list of what it covered leaves the bead here too, with its label.
+    w.steer(Action::ClearGo, &w.one);
+    beat(&w, 6, 3);
+    assert_eq!(ready(&w, &w.one), 0);
+}
+
+#[test]
+fn a_narrow_go_that_an_agent_widens_starts_nothing() {
+    // It went around the daemon and took the list away.
+    let w = world();
+    let (epic, task) = assigned_beside_a_narrow_go(&w);
+    let agent = Actor::Seat {
+        seat: uac(),
+        session: None,
+    };
+    let record = BeadUpdate::new().remove_metadata(key::GO_COVERS);
+    w.store().update(&agent, &epic, record, t(3)).unwrap();
+    beat(&w, 4, 3);
+    assert_eq!(ready(&w, &task), 0);
+    assert_eq!(started(&w), [uac()]);
+}
+
+#[test]
+fn another_entry_the_slayer_takes_off_a_bead_with_a_go_is_no_go() {
+    let w = world();
+    given_back(&w);
+    let mut store = w.store();
+    let note = BeadUpdate::new().set_metadata("note", "Ask who owns the old API.");
+    (store.update(&Actor::Slayer, &w.mission, note, t(6))).unwrap();
+    let gone = BeadUpdate::new().remove_metadata("note");
+    (store.update(&Actor::Slayer, &w.mission, gone, t(7))).unwrap();
+    beat(&w, 8, 3);
     assert_eq!(ready(&w, &w.one), 0);
 }
 
