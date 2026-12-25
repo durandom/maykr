@@ -69,10 +69,15 @@ if [ -f "$1" ]; then
 fi"#;
 
 /// Says with its exit code when there is no such file. A link that leads
-/// nowhere is something else: nobody can say what it held.
+/// nowhere is something else: nobody can say what it held. And whoever read
+/// from a pipe would wait until somebody writes into it.
 const READ: &str = r#"if [ ! -e "$1" ]; then
     if [ ! -L "$1" ]; then exit 3; fi
     echo "it is a link that leads nowhere" >&2
+    exit 1
+fi
+if [ ! -f "$1" ]; then
+    echo "it is no file" >&2
     exit 1
 fi
 cat "$1""#;

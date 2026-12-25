@@ -6,7 +6,6 @@
 mod support;
 
 use std::fs::{read_link, set_permissions};
-use std::io::Write;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 
@@ -698,22 +697,22 @@ fn what_another_program_writes_while_we_read_is_not_lost() {
     let host = scratch.host("home");
     let (settings, text) = (settings_file(&host), instructions_file(&host));
     std::fs::write(&settings, r#"{"theme": "dark"}"#).unwrap();
-    // The settings are read first. The text is a pipe here: whoever reads
-    // it waits until it was written, and meanwhile the other one writes.
-    let made = std::process::Command::new("mkfifo").arg(&text).status();
-    assert!(made.expect("mkfifo runs").success());
+    // The settings are read first. Then the text is to be written, and its
+    // lock is waited for: meanwhile the other one writes.
+    let lock = beside(&text, ".lock");
+    std::fs::create_dir(&lock).unwrap();
     let theirs = settings.clone();
     let another = std::thread::spawn(move || {
-        let mut pipe = std::fs::OpenOptions::new().write(true).open(text).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(300));
         std::fs::write(theirs, r#"{"theme": "light", "model": "opus"}"#).unwrap();
-        pipe.write_all(b"Ours.\n").unwrap();
+        std::fs::remove_dir(lock).unwrap();
     });
     let mut profile = profile("[managed]\ncleanupPeriodDays = 30\n[held]\ntool = [\"theme\"]\n");
     profile.set_host_text("Ours.\n");
 
     let applied = harness().apply(&profile, &host).unwrap();
 
-    assert_eq!(applied.written, std::slice::from_ref(&settings));
+    assert_eq!(applied.written, [text, settings.clone()]);
     let expected = json!({ "theme": "light", "model": "opus", "cleanupPeriodDays": 30 });
     assert_eq!(Json::Object(object(&settings)), expected);
     another.join().unwrap();
