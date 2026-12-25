@@ -658,6 +658,7 @@ dependencies = [
  "maykr-core",
  "maykr-daemon",
  "maykr-engine",
+ "maykr-old-store",
  "maykr-testkit",
  "serde",
  "serde_json",

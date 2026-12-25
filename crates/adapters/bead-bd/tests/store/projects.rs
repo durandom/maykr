@@ -2,22 +2,26 @@
 //! in a throwaway directory: `add` creates the store of a Project, and a
 //! daemon that starts anew opens what is there.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
+use std::path::PathBuf;
 use std::time::Duration;
 
 use maykr_api::{
-    Added, Api, Credentials, ErrorCode, ProjectError, Projects, Reply, Request, Response, Settings,
-    Tokens, Verb,
+    Added, AdoptedView, Api, BeadRow, Credentials, Declaration, ErrorCode, ProjectError, Projects,
+    Reply, Request, Response, Settings, Tokens, Verb,
 };
 use maykr_bead_bd::{BdProjects, STORE_DIR, store_dir};
+use maykr_core::protocol::ADOPTED;
 use maykr_core::rule::SeatScope;
-use maykr_core::{ArenaName, BeadKind, BeadStore, ProjectKey, Timestamp};
+use maykr_core::{
+    ArenaName, Bead, BeadId, BeadKind, BeadState, BeadStore, LeftOut, ProjectKey, Timestamp,
+};
 use maykr_daemon::{CONFIG_ENV, Home, STATE_ENV};
 use maykr_engine::{Config, DEFAULT_MAX_HOPS, RoleConfig};
 use maykr_testkit::{FakeProjects, FakeProof, FakeTokens};
 
-use crate::support::{Scratch, skipped, tool};
+use crate::support::{Scratch, around, skipped, tool};
 
 const T0: Timestamp = Timestamp::from_unix_millis(1_798_000_000_000);
 
@@ -221,4 +225,149 @@ fn adding_reports_new_only_for_a_store_it_made() {
     let mut projects = BdProjects::start(&home, tool(), rest()).expect("the projects");
     assert_eq!(projects.add(&maykr), Ok(Added::Existed));
     assert_eq!(projects.rest().list(), Ok(vec![maykr]));
+}
+
+/// The checkout of a project that kept its beads with the tool, and four of
+/// them: an epic, two beads below it and a board. Nobody and nothing in it
+/// is real.
+fn old_checkout(scratch: &Scratch) -> (PathBuf, [BeadId; 4]) {
+    let checkout = scratch.path().join("kiosk");
+    fs::create_dir(&checkout).expect("a checkout");
+    let by = |actor: &str, line: &str| {
+        let words: Vec<&str> = line.split('|').collect();
+        around(&checkout.join(".beads"), actor, &words)
+    };
+    let new = |line: &str| -> BeadId {
+        let id = by("ada", &format!("create|--silent|{line}"));
+        id.trim().parse().expect("the id of a new bead")
+    };
+    by(
+        "ada",
+        "init|--non-interactive|--quiet|--skip-hooks|--skip-agents|--prefix=kiosk",
+    );
+    let epic = new(
+        "Open the kiosk|--type=epic|--description=Before the spring.\
+                    |--design=One room.|--labels=spring,steer:go",
+    );
+    let door = new(&format!("Paint the door|--type=chore|--parent={epic}"));
+    by("bob", &format!("comment|{door}|Which colour?"));
+    by("ada", &format!("close|{door}|--reason=Green, dry."));
+    let cart = new(&format!(
+        "The cart loses a row|--type=bug|--parent={epic}|--deps={door}|--assignee=bob\
+         |--status=in_progress|--acceptance=Both rows are shown."
+    ));
+    let board = new("The board|--labels=uac-tracker");
+    new("Somebody looked in|--type=event");
+    (checkout, [epic, door, cart, board])
+}
+
+/// The way the Slayer goes: the export as `HOW` says it, then one request
+/// that adds the Project and brings its old beads along.
+#[test]
+fn a_made_up_old_store_comes_over_whole() {
+    if let Some(why) = skipped() {
+        eprintln!("not run: {why}");
+        return;
+    }
+    let scratch = Scratch::new("old-store");
+    let (checkout, [epic, door, cart, board]) = old_checkout(&scratch);
+    assert!(maykr_old_store::is_there(&checkout));
+    let file = scratch.path().join("old.jsonl");
+    let how = maykr_old_store::HOW.split('`').nth(1).expect("a command");
+    let how = how.replace("<file>", file.to_str().expect("a path in text"));
+    let words: Vec<&str> = how.split(' ').skip(1).collect();
+    around(&checkout.join(".beads"), "ada", &words);
+    let backlog = maykr_old_store::read_file(&file).expect("the old beads");
+    let left = |left: &LeftOut| (left.what.clone(), left.count);
+    let left: BTreeMap<String, u32> = backlog.left_out.iter().map(left).collect();
+    // The label was handed down to both beads below.
+    let sorts = [
+        ("event beads", 1),
+        ("owners and assignees", 1),
+        ("steering labels", 3),
+    ];
+    assert_eq!(left, sorts.map(|(what, n)| (what.to_owned(), n)).into());
+
+    let home = home(&scratch);
+    let shop = key("shop");
+    let mut tokens = FakeTokens::new();
+    let slayer = Credentials::token(tokens.mint_slayer("a device", T0).expect("a token"));
+    let declare = Request::new(Verb::ProjectDeclare {
+        project: shop.clone(),
+        declaration: Declaration {
+            remote: "https://forge.example/acme/kiosk.git".to_owned(),
+            base: None,
+            repository: None,
+            check: vec!["/bin/true".to_owned()],
+            time_limit: 60,
+        },
+        backlog: Some(backlog),
+    });
+    let answer = daemon(&home, &tokens).handle(&declare, &slayer, T0);
+    let expected = AdoptedView {
+        open: 2,
+        closed: 2,
+        there: 0,
+        taken: Vec::new(),
+        dropped: Vec::new(),
+    };
+    assert!(
+        matches!(&answer, Response::Done(Reply::ProjectDeclared { adopted: Some(adopted), .. })
+            if *adopted == expected),
+        "{answer:?}"
+    );
+
+    // A daemon that starts anew has every one, as the commands above made
+    // it, and none of them would run.
+    let list = Request {
+        project: Some(shop.clone()),
+        verb: Verb::List {
+            kind: None,
+            state: Some(BeadState::Open),
+            label: Some(ADOPTED.to_owned()),
+            parent: None,
+            assigned: None,
+            steering: true,
+            limit: None,
+        },
+    };
+    let answer = daemon(&home, &tokens).handle(&list, &slayer, T0);
+    let Response::Done(Reply::Beads { beads, .. }) = answer else {
+        panic!("no list: {answer:?}");
+    };
+    let open: BTreeSet<&BeadId> = beads.iter().map(|row| &row.id).collect();
+    assert_eq!(open, [&epic, &cart].into());
+    let runs = |row: &BeadRow| row.steering.as_ref().is_none_or(|says| says.would_run);
+    assert!(!beads.iter().any(runs), "{beads:?}");
+
+    let projects = BdProjects::start(&home, tool(), rest()).expect("the projects");
+    let store = projects.open(&shop).expect("the project").store;
+    let show = |id: &BeadId| store.show(id).expect("an old bead");
+    let log = |bead: &Bead| -> Vec<String> {
+        let comments = bead.comments.iter();
+        comments.map(|comment| comment.text.clone()).collect()
+    };
+    let bead = show(&epic);
+    assert_eq!((bead.kind, bead.parent.as_ref()), (BeadKind::Epic, None));
+    assert_eq!(bead.title, "Open the kiosk");
+    assert_eq!(bead.description, "Before the spring.");
+    assert_eq!(bead.labels, [ADOPTED, "spring"].map(str::to_owned).into());
+    assert_eq!(log(&bead), ["Design: One room."]);
+    let bead = show(&door);
+    assert_eq!((bead.kind, bead.state), (BeadKind::Task, BeadState::Closed));
+    assert_eq!(bead.parent.as_ref(), Some(&epic));
+    assert_eq!(
+        log(&bead),
+        ["bob: Which colour?", "Close reason: Green, dry."]
+    );
+    assert!(bead.metadata[ADOPTED].starts_with("chore, closed, priority 2, created "));
+    let bead = show(&cart);
+    assert_eq!(
+        (bead.kind, bead.parent.as_ref()),
+        (BeadKind::Bug, Some(&epic))
+    );
+    assert_eq!(bead.dependencies, [door].into());
+    assert_eq!(bead.acceptance, "Both rows are shown.");
+    assert_eq!((bead.assigned, bead.owner), (None, None));
+    assert_eq!(show(&board).state, BeadState::Closed);
 }

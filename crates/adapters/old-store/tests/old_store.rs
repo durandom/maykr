@@ -474,7 +474,8 @@ fn a_line_that_cannot_be_read_is_named_and_nothing_comes_over() {
 
 #[test]
 fn a_file_that_cannot_be_read_says_how_one_is_made() {
-    let nowhere = scratch("nowhere").join("old.jsonl");
+    let scratch = Scratch::new("file");
+    let nowhere = scratch.0.join("nowhere.jsonl");
     let error = read_file(&nowhere).unwrap_err();
     let start = format!("{} cannot be read: ", nowhere.display());
     assert!(error.starts_with(&start), "{error}");
@@ -486,7 +487,7 @@ fn a_file_that_cannot_be_read_says_how_one_is_made() {
     );
 
     // One that is there and says something wrong is named with the line.
-    let file = scratch("wrong").join("old.jsonl");
+    let file = scratch.0.join("old.jsonl");
     fs::write(&file, "{}\n").unwrap();
     let error = read_file(&file).unwrap_err();
     let expected = format!(
@@ -501,13 +502,14 @@ fn a_file_that_cannot_be_read_says_how_one_is_made() {
 
 #[test]
 fn an_old_store_is_found_from_everywhere_in_its_checkout() {
-    let top = scratch("checkout");
+    let scratch = Scratch::new("checkout");
+    let top = &scratch.0;
     let deep = top.join("crates/one");
     fs::create_dir_all(&deep).unwrap();
     fs::create_dir(top.join(".git")).unwrap();
-    assert!(!is_there(&top) && !is_there(&deep));
+    assert!(!is_there(top) && !is_there(&deep));
     fs::create_dir(top.join(".beads")).unwrap();
-    assert!(is_there(&top) && is_there(&deep));
+    assert!(is_there(top) && is_there(&deep));
     // Another checkout inside is another project.
     let inner = top.join("vendor/other");
     fs::create_dir_all(inner.join("src")).unwrap();
@@ -515,10 +517,20 @@ fn an_old_store_is_found_from_everywhere_in_its_checkout() {
     assert!(!is_there(&inner.join("src")));
 }
 
-/// A new empty directory of a test.
-fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("maykr-old-store-{}-{name}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).expect("a scratch directory");
-    dir
+/// A throwaway directory, removed when the value is dropped.
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new(name: &str) -> Self {
+        let name = format!("maykr-old-store-{}-{name}", std::process::id());
+        let dir = std::env::temp_dir().join(name);
+        fs::create_dir_all(&dir).expect("a scratch directory");
+        Self(dir)
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
 }
