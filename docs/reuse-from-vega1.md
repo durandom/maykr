@@ -215,5 +215,7 @@ said otherwise. Where only a design doc or a module header was read, the section
   **Design only** for the Forge's `land`; read in the help text, not in the code.
 - `docs/design/triton-builder.md`, `docs/design/secrets.md` (grants for a key-poor Arena):
   **design only**; headings read.
+- `vega/src/statusline.rs` (1250, 5 tests): the line of a Session in 3 ms, with no child process.
+  **Adapt**: names, bar and branch by hand, the branch reader's test as it is; the rest stays there.
 - **Leave**: `plugins/bd`, `crates/vega-bd-sync`, NATS post and registry, lanista, capacity,
-  janitor, theme, statusline, uber, browser, Windows.
+  janitor, theme, uber, browser, Windows.
