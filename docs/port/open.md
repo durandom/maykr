@@ -96,12 +96,16 @@ Role file and harness:
 - The plan "yolo, and does not ask" has no caller. The adapter defines it, and only the
   adapter's tests use it.
 - The role files are read when the daemon opens a Project. A changed line counts from the next
-  start of the daemon. The answers of the CLI and the browser say so.
+  start of the daemon. The CLI and the browser say so in the answer of a session that asks.
 
 Ledger and engine:
 
 - The id can repeat: a seat that is left and opened again before the ledger moves gets the same
   one. Tokens are told apart by their session, never by this id.
+- A seat whose session the Slayer quit is opened again at once, also before a beat has looked.
+  Where the id is the same, the mux starts the new session in the place of the one that ended.
+  The token of the session before is dead with the new start. What that session had fetched
+  and not reported is a crash.
 - A seat that is open, with its session running, is not opened twice. The answer is what the
   ledger holds, and it leaves the mode out: the role file may have changed since.
 - The ledger is written before the start. A start that fails takes the seat out of `seated`,
@@ -118,7 +122,8 @@ Ledger and engine:
 - A daemon that is killed and started again finds session and seat as they were: the ledger,
   the token store and the mux hold them. The rehearsal does that once.
 - An opened session takes no place under `cap`, as a seat taken by hand takes none. The count
-  was there (`Engine::running`). No test of this port holds it.
+  was there (`Engine::running`). It goes by the id in `seated`, so the two tests of a seat taken
+  by hand hold it for both. No test of this port holds it.
 
 API:
 
@@ -208,10 +213,6 @@ Rehearsal:
   the question it answered. Nothing is built on it. Whoever holds the question compares.
 - The house text and the role file say that a report ends the Session. The first instruction of
   an opened session says what differs. A guide for the role could say it in one place.
-- A seat that the Slayer quits and opens again within one beat, with the ledger unmoved, gets
-  the same id. The mux still knows the ended session under it, so that opening answers
-  `unavailable` once, and the next beat frees the seat. The message says "a session runs under
-  the id", which is not exact for one that has ended.
 - With the Slayer at the input box a draft is the normal state. Pointers will often wait, and
   the notice that exists for a pointer that could not be typed tells him.
 - The rule file refuses neither a rule called `opened` nor one called `by-hand`. No rule of the
@@ -274,7 +275,8 @@ Not written there. Proposed:
 
 See the hand-back of the branch for the four checks and their exit codes.
 
-74 tests are new. One of them is the rehearsal, which runs only when asked for.
+74 tests were new with the build. One of them is the rehearsal, which runs only when asked for.
+The review added five (see "Review").
 
 The rehearsal ran on a stage of its own: the real daemon, the real CLI, the state and the data
 layer of the browser, a private mux server, and the stand-in for the harness. It passed, and so
@@ -289,13 +291,63 @@ though the program said it was idle and nobody looked.
 Mutations, each put in by hand, the tests run, and taken out again:
 
 - Eight in the code of the API. Every one was caught.
-- Four in the browser. Three were caught. The fourth has no test that fails without it: an
+- Four in the browser. Three were caught. The fourth had no test that failed without it: an
   answer to an opening is taken only while one is on its way (`told`, `Opens::Sent`). The tests
-  answer at once, so they cannot tell.
+  of the build answer at once, so they cannot tell. The review wrote the test.
 
-Not seen red by themselves:
+Not seen red by themselves during the build:
 
 - The two tests of `Seating` and the walk in `seat_take` were written together with the change
-  of the type. They were green from their first run.
+  of the type. They were green from their first run. The review saw each of them red.
 - The first red of the tests of the role file and the launcher was a build that failed, not an
   assertion.
+
+## Review
+
+A second pair of eyes read the whole diff against the cut of the critic, on 2026-12-25. All
+sixteen points of the critic are kept. Nothing the cut dropped is built.
+
+57 mutations were put into the new code, one at a time, and taken out again: 17 in the engine,
+18 in the API, 6 in the daemon, 5 in the adapters, 7 in the browser, 4 in the CLI. The tests of
+the build caught 50. Both tests of `Seating` and the test of the walk in `seat_take` went red
+under theirs. Seven had no test that failed. Five new tests hold them now:
+
+- An opening no longer ended the older tokens of the seat, and only a later beat did:
+  `a_seat_whose_session_was_quit_is_opened_again_at_once_and_the_token_before_is_dead`.
+- An opening did not take the seat from the session before, or did not put its crash down:
+  `a_seat_opened_again_after_its_session_was_quit_takes_what_that_one_held_for_a_crash`.
+- `seat_open` was said to be no write. That decides whether it is refused while an upgrade has
+  closed the work: `while_an_upgrade_has_closed_the_work_no_seat_is_opened`.
+- The browser took an answer nobody waited for, and one about another Project:
+  `an_answer_nobody_waits_for_changes_no_screen`.
+- A yes opened before the text was read to its end:
+  `what_an_opening_means_is_read_to_its_end_before_a_yes_opens_one`.
+
+Mended:
+
+- This file said that a seat the Slayer quits and opens again within one beat answers
+  `unavailable` once. That was not so. The contract of the mux starts a new session in the place
+  of one that ended, the launcher writes its files anew, and the first two of the tests above
+  hold it. The point moved from "Open" to "Decided".
+- This file said that the browser tells when a changed role file counts. Only the CLI did. The
+  screen of a session that was started asking has the sentence now.
+
+Looked for and not found: a token in an answer, a write past the daemon, a second caller that
+sets `Run.opened`, a path that types into an opened session without an empty input box, a verb
+or a command missing from a fixed list, a real name.
+
+The rehearsal of an opening ran once more at the reviewed head, on a stage of its own, and
+passed. The other three scenarios and the demo were not run by the review either.
+
+Read in the documentation of the harness by the reviewer, on 2026-12-25: the flag and the
+argument are equivalent, and the key that skips the warning counts in a file passed with
+`--settings`. Nothing else of the real harness was checked.
+
+Still as they are, and small:
+
+- A start that fails from the daemon's view and runs after all is stopped by the ticks. When
+  the ledger cannot be written at that moment too, the session stays without a token until
+  `maykr seat leave`. No test plays that.
+- The answer for a session started asking says that a line added to the role file counts from
+  the next start of the daemon. The answer for one started with yolo does not say that a line
+  taken out counts as late. It names the mode, so the Slayer sees it.
