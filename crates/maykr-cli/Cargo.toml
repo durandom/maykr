@@ -20,6 +20,8 @@ maykr-api = { path = "../maykr-api" }
 maykr-client = { path = "../maykr-client" }
 maykr-core = { path = "../maykr-core" }
 maykr-daemon = { path = "../maykr-daemon" }
+# Reads old beads. Only `main.rs` uses it.
+maykr-old-store = { path = "../adapters/old-store" }
 
 [dev-dependencies]
 maykr-engine = { path = "../maykr-engine" }

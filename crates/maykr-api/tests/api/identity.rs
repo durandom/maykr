@@ -257,6 +257,7 @@ fn a_session_is_refused_every_verb_of_the_slayer() {
         "apply",
         "project_add",
         "project_declare",
+        "project_adopt",
         "worktree_show",
         "worktree_discard",
         "tool_check",

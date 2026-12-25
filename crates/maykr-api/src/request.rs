@@ -8,8 +8,8 @@ use std::collections::BTreeMap;
 
 use maykr_core::steering::Action;
 use maykr_core::{
-    BeadId, BeadKind, BeadState, ChangeSeq, ClaimNumber, InboxKind, ProjectKey, Report, Repository,
-    SeatAddress, SummonId,
+    Backlog, BeadId, BeadKind, BeadState, ChangeSeq, ClaimNumber, InboxKind, ProjectKey, Report,
+    Repository, SeatAddress, SummonId,
 };
 use serde::{Deserialize, Serialize};
 
@@ -280,9 +280,18 @@ pub enum Verb {
     },
     /// Writes down what the Slayer declares of a Project that is new to
     /// the factory, each file only where none is, and adds the Project.
+    /// With a backlog its old beads come along, as with `ProjectAdopt`.
     ProjectDeclare {
         project: ProjectKey,
         declaration: Declaration,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        backlog: Option<Backlog>,
+    },
+    /// Copies the beads of an old store into the store of a Project that is
+    /// there: every one that did not come over before. Nothing starts by it.
+    ProjectAdopt {
+        project: ProjectKey,
+        backlog: Backlog,
     },
     ProjectList {},
 
@@ -366,6 +375,7 @@ impl Verb {
         "explain_rule",
         "project_add",
         "project_declare",
+        "project_adopt",
         "project_list",
         "worktree_show",
         "worktree_discard",
@@ -419,6 +429,7 @@ impl Verb {
             Self::ExplainRule { .. } => "explain_rule",
             Self::ProjectAdd { .. } => "project_add",
             Self::ProjectDeclare { .. } => "project_declare",
+            Self::ProjectAdopt { .. } => "project_adopt",
             Self::ProjectList {} => "project_list",
             Self::WorktreeShow { .. } => "worktree_show",
             Self::WorktreeDiscard { .. } => "worktree_discard",
@@ -469,6 +480,7 @@ impl Verb {
             | Self::Apply { .. }
             | Self::ProjectAdd { .. }
             | Self::ProjectDeclare { .. }
+            | Self::ProjectAdopt { .. }
             | Self::WorktreeDiscard { .. }
             | Self::Post { .. }
             | Self::Reply { .. }
@@ -507,6 +519,7 @@ impl Verb {
             | Self::Apply { .. }
             | Self::ProjectAdd { .. }
             | Self::ProjectDeclare { .. }
+            | Self::ProjectAdopt { .. }
             | Self::WorktreeShow { .. }
             | Self::WorktreeDiscard { .. }
             | Self::ToolCheck { .. }

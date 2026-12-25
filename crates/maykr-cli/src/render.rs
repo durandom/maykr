@@ -4,12 +4,14 @@
 use std::fmt::Display;
 
 use maykr_api::{
-    ApiError, BeadRow, BeadView, BriefView, BriefingView, ErrorCode, Home, InboxView, MailView,
-    PreviewView, Reply, RuleView, RulesView, StaysOpen, SteeringView, Verb, WorktreeView,
+    AdoptedView, ApiError, BeadRow, BeadView, BriefView, BriefingView, ErrorCode, Home, InboxView,
+    MailView, PreviewView, Reply, RuleView, RulesView, StaysOpen, SteeringView, Verb, WorktreeView,
 };
+use maykr_core::protocol::ADOPTED;
 use maykr_core::rule::WhyNot;
-use maykr_core::{Actor, Change, InboxKind, Timestamp};
+use maykr_core::{Actor, Change, InboxKind, LeftOut, Link, ProjectKey, Timestamp};
 
+use crate::adopt;
 use crate::again::{After, after};
 use crate::args::{Command, Parsed};
 use crate::commands;
@@ -50,7 +52,16 @@ impl Ctx<'_> {
                 "{still} Do not repeat it blindly. {}; that is safe to ask again and again",
                 self.run(&command, &format!("to see {shows}"))
             ),
+            After::GoOn { command, shows } => format!(
+                "{still} Run `maykr {command}` to see {shows}, or run the same command again: no \
+                 bead comes twice"
+            ),
         }
+    }
+
+    /// Whether the command brings old beads.
+    fn adopts(&self) -> bool {
+        self.is(&adopt::WORDS) || self.parsed.has("adopt")
     }
 
     fn full(&self) -> bool {
@@ -302,6 +313,8 @@ pub fn reply(reply: &Reply, ctx: &Ctx) -> String {
             created,
             tracker,
             files,
+            adopted,
+            left_out,
         } => {
             out.text(0, "project", project);
             if *created {
@@ -323,8 +336,19 @@ pub fn reply(reply: &Reply, ctx: &Ctx) -> String {
                     "A file that was there was kept as it is, whatever was declared now".to_owned(),
                 );
             }
+            if let Some(adopted) = adopted {
+                self::adopted(&mut out, &mut hints, project, adopted, left_out);
+            }
             let create = format!("create epic \"<title>\" --project {project}");
             hints.push(format!("Run `maykr {create}` to plan the first Mission"));
+        }
+        Reply::ProjectAdopted {
+            project,
+            adopted,
+            left_out,
+        } => {
+            out.text(0, "project", project);
+            self::adopted(&mut out, &mut hints, project, adopted, left_out);
         }
         Reply::Projects { projects } => {
             if projects.is_empty() {
@@ -345,6 +369,42 @@ pub fn reply(reply: &Reply, ctx: &Ctx) -> String {
     }
     out.help(&hints);
     out.finish()
+}
+
+/// What came of old beads that were handed in. Every one that did not come
+/// over is named, and every link that was not made.
+fn adopted(
+    out: &mut Toon,
+    hints: &mut Vec<String>,
+    project: &ProjectKey,
+    adopted: &AdoptedView,
+    left_out: &[LeftOut],
+) {
+    let (open, closed) = (adopted.open as usize, adopted.closed as usize);
+    out.plain(0, "adopted", adopt::count(open, closed));
+    out.plain(0, "there_already", adopted.there);
+    adopt::left_out(out, left_out);
+    if !adopted.taken.is_empty() {
+        out.list(0, "taken", &adopted.taken);
+        hints.push(
+            "An id in `taken` belongs to another bead here: the old one did not come over"
+                .to_owned(),
+        );
+    }
+    if !adopted.dropped.is_empty() {
+        let row = |link: &Link| vec![Cell::text(&link.from), Cell::text(&link.to)];
+        let rows: Vec<Vec<Cell>> = adopted.dropped.iter().map(row).collect();
+        out.table(0, "dropped", &["from", "to"], &rows);
+        hints.push(
+            "A link in `dropped` was not made: the other bead did not come over, or one of them \
+             would wait for itself"
+                .to_owned(),
+        );
+    }
+    hints.push(format!(
+        "Run `maykr list --label {ADOPTED} --state open --project {project}`. Nothing starts \
+         without a go"
+    ));
 }
 
 fn home(out: &mut Toon, hints: &mut Vec<String>, home: &Home, ctx: &Ctx) {
@@ -853,6 +913,12 @@ pub fn advice(error: &ApiError, ctx: Option<&Ctx>) -> Vec<String> {
         ErrorCode::NoChange => vec![run("changes", "to see the changes and their numbers")],
         ErrorCode::NoCredential => vec![
             "A session writes to the repository of its Project and to no other: check the address of the remote".to_owned(),
+        ],
+        // Some of them may be there: `Unavailable` says nothing of that.
+        ErrorCode::Unavailable if ctx.is_some_and(Ctx::adopts) => vec![
+            "The same command may be run again, no bead comes twice. When the store does not take \
+             a bead, take its line out of the file first"
+                .to_owned(),
         ],
         ErrorCode::Unavailable => {
             vec!["Nothing is known and nothing was assumed: try again in a moment".to_owned()]

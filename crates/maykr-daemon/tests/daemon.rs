@@ -24,9 +24,9 @@ use maykr_api::{
 use maykr_core::rule::{RuleSet, SeatScope};
 use maykr_core::steering::{Action, Steering};
 use maykr_core::{
-    ArenaName, BeadId, BeadKind, BeadState, BeadStore, ChangeKind, ChangeSeq, CommitId, Ledger,
-    LedgerError, LedgerState, ParseError, ProjectKey, Report, SeatAddress, SummonId, Timestamp,
-    Worktrees,
+    ArenaName, Backlog, BeadId, BeadKind, BeadState, BeadStore, ChangeKind, ChangeSeq, CommitId,
+    Ledger, LedgerError, LedgerState, OldBead, ParseError, ProjectKey, Report, SeatAddress,
+    SummonId, Timestamp, Worktrees,
 };
 use maykr_daemon::backups::{Backups, Copies, Inline, Plan};
 use maykr_daemon::{Daemon, FileLedger, FileTokens, Turn};
@@ -460,6 +460,25 @@ fn a_project_a_request_wrote_to_is_beaten_at_once() {
         .unwrap();
     assert_eq!(stage.ledger(&maykr).cursor, last.last().unwrap().seq);
     let _ = orrery;
+}
+
+/// The verb names its Project itself, not the request. With more than one
+/// Project nothing else says which one it is about.
+#[test]
+fn a_project_that_got_old_beads_is_beaten_at_once() {
+    let stage = Stage::new();
+    let one = stage.add_project("maykr");
+    stage.add_project("orrery");
+    stage.turns();
+    let adopt = Verb::ProjectAdopt {
+        project: one.clone(),
+        backlog: Backlog {
+            beads: vec![OldBead::new(parsed("old-1"), BeadKind::Task, "Old")],
+            ..Backlog::default()
+        },
+    };
+    stage.ok(&stage.slayer, adopt);
+    assert_eq!(stage.turns(), [one]);
 }
 
 #[test]

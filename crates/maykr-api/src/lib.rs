@@ -6,6 +6,7 @@
 //! store, never from anything the client says about itself. See
 //! `MANIFEST.md`, "Identities".
 
+mod adopt;
 mod answer;
 mod api;
 pub mod bounds;
@@ -29,9 +30,9 @@ pub use mint::Minting;
 pub use projects::{Added, Declaration, Parts, Placed, ProjectError, Projects, holds_credential};
 pub use request::{Request, Verb, Who};
 pub use response::{
-    AffectedView, ApiError, BeadRow, BeadView, BriefView, BriefingView, CommentView, EffectiveView,
-    ErrorCode, Home, InboxView, LoginView, LoneCommitView, MailView, OwnerView, PreviewView, Reply,
-    Response, RuleView, RulesView, StaysOpen, SteeringView, WorktreeView,
+    AdoptedView, AffectedView, ApiError, BeadRow, BeadView, BriefView, BriefingView, CommentView,
+    EffectiveView, ErrorCode, Home, InboxView, LoginView, LoneCommitView, MailView, OwnerView,
+    PreviewView, Reply, Response, RuleView, RulesView, StaysOpen, SteeringView, WorktreeView,
 };
 pub use wire::{Envelope, InMemory, Transport, TransportError};
 

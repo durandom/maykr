@@ -18,6 +18,8 @@ use crate::{Crash, FakeBeadStore};
 pub struct SharedBeadStore {
     store: Rc<RefCell<FakeBeadStore>>,
     crash: Crash,
+    /// Why no comment can be written, while none can.
+    no_comment: Rc<RefCell<Option<String>>>,
 }
 
 impl SharedBeadStore {
@@ -31,6 +33,12 @@ impl SharedBeadStore {
     pub fn crashing(mut self, crash: &Crash) -> Self {
         self.crash = crash.clone();
         self
+    }
+
+    /// From now on no comment can be written, for this reason; `None` ends
+    /// it. Every other write goes on.
+    pub fn refuse_comments(&self, reason: Option<&str>) {
+        *self.no_comment.borrow_mut() = reason.map(str::to_owned);
     }
 
     fn write<T>(
@@ -80,6 +88,9 @@ impl BeadStore for SharedBeadStore {
         text: &str,
         at: Timestamp,
     ) -> Result<(), BeadError> {
+        if let Some(reason) = self.no_comment.borrow().clone() {
+            return Err(BeadError::Unavailable { reason });
+        }
         self.write(|store| store.comment(actor, id, to, text, at))
     }
 

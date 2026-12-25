@@ -236,6 +236,7 @@ fn the_slayer_declares_a_project_and_it_is_written_down_and_added_in_one_step() 
     let declare = |declaration: Declaration| Verb::ProjectDeclare {
         project: parsed("widget"),
         declaration,
+        backlog: None,
     };
 
     let answer = api.handle(&Request::new(declare(declaration())), &slayer, t(1));
@@ -244,6 +245,7 @@ fn the_slayer_declares_a_project_and_it_is_written_down_and_added_in_one_step() 
         created,
         tracker,
         files: placed,
+        ..
     }) = answer
     else {
         panic!("not declared: {answer:?}");
@@ -275,6 +277,8 @@ fn the_slayer_declares_a_project_and_it_is_written_down_and_added_in_one_step() 
             created: false,
             tracker,
             files: files(false),
+            adopted: None,
+            left_out: Vec::new(),
         })
     );
     assert_eq!(projects.declared(&project), Some(declaration()));
@@ -335,6 +339,7 @@ fn a_declaration_that_is_wrong_is_refused_before_anything_is_written_down() {
         let verb = Verb::ProjectDeclare {
             project: project.clone(),
             declaration,
+            backlog: None,
         };
         let Response::Refused(error) = api.handle(&Request::new(verb), &slayer, t(1)) else {
             panic!("declared: {why}");
@@ -361,6 +366,7 @@ fn a_declaration_of_a_project_that_cannot_be_added_is_taken_back() {
         Request::new(Verb::ProjectDeclare {
             project: parsed("widget"),
             declaration,
+            backlog: None,
         })
     };
     projects.refuse_adds(Some("the remote does not answer"));

@@ -8,12 +8,16 @@
 //!
 //! One part is never guessed: the check. Which command must pass before
 //! work lands is chosen with the Slayer; the checkout only says where to
-//! look.
+//! look. Nor are old beads taken along unasked: where the checkout has an
+//! old store, the preview says so.
 
 use maykr_api::{Declaration, Verb};
+use maykr_client::Env;
 use maykr_client::checkout::Checkout;
 use maykr_core::{ProjectKey, Repository};
 
+use crate::Plan;
+use crate::adopt::{Old, shell};
 use crate::args::Parsed;
 use crate::toon::Toon;
 
@@ -25,15 +29,6 @@ pub const DEFAULT_TIME_LIMIT: u64 = 1800;
 
 /// The shell a check is run by: it is given as one command line.
 const SHELL: [&str; 2] = ["/bin/sh", "-c"];
-
-/// What the command comes to.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Plan {
-    /// Nothing is asked of the daemon: this is printed.
-    Show(String),
-    /// The daemon is asked to declare the Project.
-    Send(Verb),
-}
 
 /// What would be declared, as far as it is known.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -47,6 +42,11 @@ struct Proposal {
     check: Option<String>,
     time_limit: u64,
     signs: Vec<String>,
+    /// The old beads that come along.
+    old: Option<Old>,
+    /// How the file with them is made, where the checkout has an old store
+    /// and none come along.
+    how: Option<&'static str>,
 }
 
 /// The host and the path of a remote, as its address names them. The
@@ -86,17 +86,9 @@ fn name_of(remote: &str) -> Option<&str> {
     (!name.is_empty()).then_some(name)
 }
 
-/// A word as a POSIX shell reads it back unchanged.
-fn shell(word: &str) -> String {
-    let plain = |c: char| c.is_ascii_alphanumeric() || "-_./:@=+,".contains(c);
-    if !word.is_empty() && word.chars().all(plain) {
-        return word.to_owned();
-    }
-    format!("'{}'", word.replace('\'', "'\\''"))
-}
-
 impl Proposal {
-    fn new(parsed: &Parsed, checkout: Option<&Checkout>) -> Result<Self, String> {
+    fn new(parsed: &Parsed, env: &Env) -> Result<Self, String> {
+        let checkout = env.checkout();
         let from_checkout = |part: fn(&Checkout) -> Option<&String>| checkout.and_then(part);
         let remote = parsed
             .opt("remote")
@@ -126,6 +118,9 @@ impl Proposal {
             None => DEFAULT_TIME_LIMIT,
         };
         let check = parsed.opt("check").map(str::trim);
+        let old = parsed.opt("adopt").map(|file| Old::read(env, file));
+        let old = old.transpose()?;
+        let unasked = env.old_store().filter(|store| store.here && old.is_none());
         Ok(Self {
             key,
             no_key,
@@ -135,6 +130,8 @@ impl Proposal {
             check: check.filter(|line| !line.is_empty()).map(str::to_owned),
             time_limit,
             signs: checkout.map(|c| c.signs.clone()).unwrap_or_default(),
+            old,
+            how: unasked.map(|store| store.how),
         })
     }
 
@@ -173,6 +170,9 @@ impl Proposal {
         if self.time_limit != DEFAULT_TIME_LIMIT {
             line.push_str(&flag("time-limit", &self.time_limit.to_string()));
         }
+        if let Some(old) = &self.old {
+            line.push_str(&flag("adopt", &old.file));
+        }
         line.push_str(" --apply");
         line
     }
@@ -208,6 +208,12 @@ impl Proposal {
                  lands, run by /bin/sh in a clean tree{found}"
             ));
         }
+        if let Some(how) = self.how {
+            help.push(format!(
+                "This checkout has an old store. Ask the Slayer whether its beads come along: \
+                 then add `--adopt <file>`. {how}"
+            ));
+        }
         if self.missing().is_empty() {
             help.push(format!(
                 "Show this to the Slayer. On their yes run `{}`",
@@ -226,7 +232,7 @@ impl Proposal {
         let key = self.key.as_ref().map(ProjectKey::as_str);
         let repository = self.repository.as_ref().map(ToString::to_string);
         if json {
-            let line = serde_json::json!({
+            let mut line = serde_json::json!({
                 "type": "onboard_preview",
                 "project": key,
                 "remote": self.remote,
@@ -238,6 +244,9 @@ impl Proposal {
                 "missing": missing,
                 "help": help,
             });
+            if let Some(old) = &self.old {
+                line["adopt"] = old.json();
+            }
             return format!("{line}\n");
         }
         let mut out = Toon::new();
@@ -251,6 +260,9 @@ impl Proposal {
         out.maybe(0, "repository", repository);
         out.maybe(0, "check", self.check.as_deref());
         out.plain(0, "time_limit", format!("{} s", self.time_limit));
+        if let Some(old) = &self.old {
+            old.show(&mut out);
+        }
         if !self.signs.is_empty() {
             out.list(0, "signs", &self.signs);
         }
@@ -282,14 +294,15 @@ impl Proposal {
                 check: command,
                 time_limit: self.time_limit,
             },
+            backlog: self.old.map(|old| old.backlog),
         })
     }
 }
 
-/// What `maykr onboard` comes to, with these flags, run in this checkout.
+/// What `maykr onboard` comes to, with these flags, in this environment.
 /// An error is a command line that cannot be carried out.
-pub fn plan(parsed: &Parsed, checkout: Option<&Checkout>, json: bool) -> Result<Plan, String> {
-    let proposal = Proposal::new(parsed, checkout)?;
+pub fn plan(parsed: &Parsed, env: &Env, json: bool) -> Result<Plan, String> {
+    let proposal = Proposal::new(parsed, env)?;
     if parsed.has("apply") {
         return proposal.declare().map(Plan::Send);
     }

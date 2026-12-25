@@ -8,21 +8,22 @@ use maykr_core::steering::{
     Guarded, PreviewToken, SteeringError, is_reserved_label, is_reserved_metadata,
 };
 use maykr_core::{
-    Actor, Bead, BeadError, BeadFilter, BeadId, BeadKind, BeadState, BeadStore, BeadUpdate,
-    ChangeKind, ChangeSeq, ForgeTokenError, ForgeTokens, InboxKind, Ledger, LedgerState, Mux,
-    NewBead, ProjectKey, Repository, SeatAddress, SessionId, SessionState, Timestamp,
-    WorktreeError, field,
+    Actor, Backlog, Bead, BeadError, BeadFilter, BeadId, BeadKind, BeadState, BeadStore,
+    BeadUpdate, ChangeKind, ChangeSeq, ForgeTokenError, ForgeTokens, InboxKind, Ledger,
+    LedgerState, Mux, NewBead, ProjectKey, Repository, SeatAddress, SessionId, SessionState,
+    Timestamp, WorktreeError, field,
 };
 use maykr_engine::{BriefError, Config, DiscardError, Engine, EngineError, NoWork, Pumped, Ticked};
 
+use crate::adopt;
 use crate::identity::{Credentials, Grant, Lookup, SessionGrant, SlayerProof, TokenError, Tokens};
 use crate::mint::Minting;
 use crate::projects::{Added, ProjectError, Projects};
 use crate::request::{Request, Verb, Who};
 use crate::response::{
-    ApiError, BeadRow, BeadView, BriefView, BriefingView, ErrorCode, Home, InboxView, LoginView,
-    LoneCommitView, MailView, PreviewView, Reply, Response, RulesView, StaysOpen, SteeringView,
-    WorktreeView,
+    AdoptedView, ApiError, BeadRow, BeadView, BriefView, BriefingView, ErrorCode, Home, InboxView,
+    LoginView, LoneCommitView, MailView, PreviewView, Reply, Response, RulesView, StaysOpen,
+    SteeringView, WorktreeView,
 };
 
 /// The metadata entry of the tracker bead that holds the Briefing.
@@ -416,6 +417,7 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
             Verb::ProjectDeclare {
                 project,
                 declaration,
+                backlog,
             } => {
                 if let Some(why) = declaration.wrong() {
                     return refuse(ErrorCode::BadRequest, why);
@@ -426,12 +428,18 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
                         project,
                         created,
                         tracker,
-                    }) => Ok(Reply::ProjectDeclared {
-                        project,
-                        created,
-                        tracker,
-                        files,
-                    }),
+                    }) => {
+                        let old = backlog.as_ref();
+                        let adopted = old.map(|old| self.project_adopt(&project, old, true, now));
+                        Ok(Reply::ProjectDeclared {
+                            project,
+                            created,
+                            tracker,
+                            files,
+                            adopted: adopted.transpose()?,
+                            left_out: old.map_or_else(Vec::new, |old| old.left_out.clone()),
+                        })
+                    }
                     Ok(other) => Ok(other),
                     Err(error) => {
                         // What was declared may be why: it is not kept
@@ -441,6 +449,11 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
                     }
                 }
             }
+            Verb::ProjectAdopt { project, backlog } => Ok(Reply::ProjectAdopted {
+                project: project.clone(),
+                adopted: self.project_adopt(project, backlog, false, now)?,
+                left_out: backlog.left_out.clone(),
+            }),
             Verb::WorktreeShow { seat } => self.worktree(seat, None),
             Verb::WorktreeDiscard { seat, token } => self.worktree(seat, Some(token)),
             Verb::ForgeCredential { repository } => {
@@ -579,6 +592,37 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
             created,
             tracker,
         })
+    }
+
+    /// Copies old beads into the store of a Project and says on its tracker
+    /// what came of it. `added`: the same request added the Project. It
+    /// stays, whatever comes of its old beads, and the error says so.
+    fn project_adopt(
+        &mut self,
+        project: &ProjectKey,
+        backlog: &Backlog,
+        added: bool,
+        now: Timestamp,
+    ) -> Result<AdoptedView, ApiError> {
+        let mut shop = open(&self.projects, &mut self.tokens, project)?;
+        let store = shop.engine.store_mut();
+        let Some(tracker) = tracker(store)? else {
+            return Err(EngineError::NoTracker.into());
+        };
+        let adopted = adopt::bring(store, backlog, now).map_err(|error| {
+            let mut error = ApiError::from(error);
+            if added {
+                error.message = format!(
+                    "project {project} is there, but its old beads are not, or not all of them: \
+                     {}. Bring them with `maykr project adopt {project} <file>`, or run the same \
+                     command again",
+                    error.message
+                );
+            }
+            error
+        })?;
+        adopt::tell(store, &tracker, &adopted, &backlog.left_out, now)?;
+        Ok(adopted)
     }
 
     /// The Project a request is about. A session is in the Project of its
@@ -1283,6 +1327,7 @@ fn in_project<P: Projects, T: Tokens>(
         | Verb::Home {}
         | Verb::ProjectAdd { .. }
         | Verb::ProjectDeclare { .. }
+        | Verb::ProjectAdopt { .. }
         | Verb::ForgeCredential { .. }
         | Verb::ProjectList {}
         | Verb::WorktreeShow { .. }

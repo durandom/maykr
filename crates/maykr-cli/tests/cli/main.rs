@@ -3,6 +3,7 @@
 //! scenarios make is a command line here, and no command line makes its
 //! caller the Slayer or a seat without the token that says so.
 
+mod adopt;
 mod commands;
 mod credential;
 mod hints;
@@ -191,7 +192,7 @@ impl World {
 
     /// One run of the CLI by whoever holds `token`.
     fn run(&self, token: Option<&str>, args: &[&str]) -> Output {
-        let env = Env::new(BIN);
+        let env = adopt::env();
         let env = match token {
             Some(token) => env.with(TOKEN_ENV, token),
             None => env,
@@ -482,6 +483,7 @@ impl Busy {
             vec!["dismiss", &one],
             vec!["notify", "list"],
             vec!["project", "add", "other"],
+            vec!["project", "adopt", "maykr", "../old.jsonl", "--apply"],
             vec![
                 "onboard",
                 "--key",

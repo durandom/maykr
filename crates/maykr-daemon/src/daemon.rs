@@ -229,9 +229,9 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Daemon<P, T, V> {
         // Asked before the request is carried out: a report ends the
         // session, and its token says nothing afterwards.
         let about = match &request.verb {
-            Verb::ProjectAdd { project } | Verb::ProjectDeclare { project, .. } => {
-                Some(project.clone())
-            }
+            Verb::ProjectAdd { project }
+            | Verb::ProjectDeclare { project, .. }
+            | Verb::ProjectAdopt { project, .. } => Some(project.clone()),
             verb if verb.writes() => self.api.project_about(request, credentials),
             _ => None,
         };

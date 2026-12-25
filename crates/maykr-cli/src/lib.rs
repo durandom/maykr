@@ -7,6 +7,7 @@
 //! to name an actor. All of it is the function `run`; the binary is a thin
 //! shell around it.
 
+pub mod adopt;
 pub mod again;
 pub mod args;
 pub mod commands;
@@ -22,7 +23,7 @@ use maykr_daemon::DAEMON_ENV;
 
 // Who is calling and the way to the daemon are the same for every client.
 pub use maykr_client::{
-    Env, NoToken, PROJECT_ENV, TOKEN_ENV, TOKEN_FILE_ENV, VERSION, connect, login,
+    Env, NoToken, OldStore, PROJECT_ENV, TOKEN_ENV, TOKEN_FILE_ENV, VERSION, connect, login,
 };
 
 use args::{Command, GLOBAL, Invocation, Usage};
@@ -39,6 +40,15 @@ pub const OK: u8 = 0;
 pub const ERROR: u8 = 1;
 /// The command line was wrong. Nothing was asked of the daemon.
 pub const USAGE: u8 = 2;
+
+/// What a command line comes to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Plan {
+    /// Nothing is asked of the daemon: this is printed.
+    Show(String),
+    /// The daemon is asked this.
+    Send(Verb),
+}
 
 /// What one run of the CLI gave.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -197,18 +207,20 @@ fn answered(args: &[String], env: &Env, transport: &mut dyn Transport) -> Output
     // The request, checked before the daemon is asked anything.
     let mut verb = match command {
         None => Verb::Home {},
-        // A Project is proposed from the checkout the command is run in.
-        Some(command) if command.path == [onboard::WORD] => {
-            match onboard::plan(&parsed, env.checkout(), json) {
-                Ok(onboard::Plan::Send(verb)) => verb,
-                Ok(onboard::Plan::Show(stdout)) => return Output::ok(stdout),
+        Some(command) => {
+            let plan = match command.path {
+                // A Project is proposed from the checkout the command is
+                // run in, and old beads are read from a file.
+                path if path == [onboard::WORD] => onboard::plan(&parsed, env, json),
+                path if path == adopt::WORDS => adopt::plan(&parsed, env, json),
+                _ => (command.build)(&parsed).map(Plan::Send),
+            };
+            match plan {
+                Ok(Plan::Send(verb)) => verb,
+                Ok(Plan::Show(stdout)) => return Output::ok(stdout),
                 Err(message) => return usage(json, &Usage::of(command, message)),
             }
         }
-        Some(command) => match (command.build)(&parsed) {
-            Ok(verb) => verb,
-            Err(message) => return usage(json, &Usage::of(command, message)),
-        },
     };
     // A login says which device it is made on.
     if let Verb::Login { device, .. } = &mut verb

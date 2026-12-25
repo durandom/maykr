@@ -234,7 +234,8 @@ impl Listener {
 }
 
 /// The longest line a client may send. A longer one ends the connection:
-/// no request of the API comes near it.
+/// no request of the API comes near it but one that brings old beads, and
+/// the client measures that one before it sends it.
 pub const MAX_LINE: u64 = 4 * 1024 * 1024;
 
 /// One client that connected, not yet listened to.
