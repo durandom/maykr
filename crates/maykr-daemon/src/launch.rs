@@ -23,16 +23,16 @@
 //! forgotten.
 //!
 //! The model the engine chose goes no further either: it is the harness's
-//! to put into the command, and the mux behind is handed none. It is a
-//! model of the harness the role file names: on another it says nothing.
+//! to put into the command, and the mux behind is handed none. The engine
+//! knew which harness starts: the name is a word of that one.
 //!
 //! An Arena on another host has a ground of its own (`Placing::ground`):
 //! the files of its sessions, the one of the token too, are written there,
 //! by commands, and nothing of them on the daemon's disk.
 //!
 //! When the mux forgets a session, its directory is removed first,
-//! wherever it lies. The worktree of its seat stays: when that goes is the engine's to decide,
-//! on every Arena.
+//! wherever it lies. The worktree of its seat stays: when that goes is the
+//! engine's to decide, on every Arena.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -332,9 +332,6 @@ impl<M: Mux, H: Harness + HarnessConfig> Launching<M, H> {
             },
         };
         let mut spec = spec.clone();
-        // The name of a model is one harness's: another takes its own
-        // default.
-        let model = spec.run.model.take().filter(|_| name == role.harness);
         let ask = Ask {
             role: spec.role.clone(),
             seat: spec.seat.clone(),
@@ -346,7 +343,7 @@ impl<M: Mux, H: Harness + HarnessConfig> Launching<M, H> {
             // The Slayer sits at the window of a session they opened.
             asks: role.asks || opened.is_some(),
             yolo,
-            model,
+            model: spec.run.model.take(),
             conversation: Conversation::Fresh,
             profile: profile.clone(),
             session_dir: dir.clone(),

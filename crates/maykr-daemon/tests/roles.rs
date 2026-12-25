@@ -17,7 +17,7 @@ use maykr_daemon::files::{self, DEFAULT_ROLES, FilesError, OpenByHand, ProjectFi
 use maykr_daemon::launch::{HOUSE, OPENED, told};
 use maykr_daemon::programs::PROGRAMS;
 use maykr_daemon::{CONFIG_ENV, Home, RoleSetup, STATE_ENV, profiles};
-use maykr_engine::ModelChoice;
+use maykr_engine::{ModelChoice, Tiers};
 use scratch::Scratch;
 
 fn home(scratch: &Scratch) -> Home {
@@ -687,7 +687,9 @@ fn a_role_names_a_model_or_a_tier_and_not_both() {
         assert_eq!(role.model, model);
         // The table is there whatever the role says: a label may ask for a
         // tier. The narrower layer wins.
-        let models = role.tiers.as_ref().expect("a table");
+        let tiers = role.tiers.as_ref().expect("it names a harness");
+        assert_eq!(tiers.harness, "some-agent");
+        let models = &tiers.models["some-agent"];
         assert_eq!(models.of(Tier::Flagship), "large");
         assert_eq!(models.of(Tier::Budget), "tiny");
     }
@@ -758,7 +760,63 @@ fn a_harness_without_a_table_is_fine_for_a_role_that_names_no_tier() {
 
     let files = load(&home).unwrap();
 
-    assert_eq!(files.config.roles[&"uac".parse().unwrap()].tiers, None);
+    let role = &files.config.roles[&"uac".parse().unwrap()];
+    let nothing = Tiers {
+        harness: "some-agent".to_owned(),
+        models: BTreeMap::new(),
+    };
+    assert_eq!(role.tiers, Some(nothing));
+}
+
+/// The Slayer may open the role on another harness than its file names.
+/// What a tier stands for there, that one's own configuration says.
+#[test]
+fn the_tiers_of_every_harness_that_was_set_up_stand_beside_a_role() {
+    let scratch = Scratch::new("roles");
+    let home = with_roles(&scratch, &[("uac", &on("tier = \"balanced\"\n"))]);
+    write(&profiles::global_file(&home, "some-agent"), TIERS);
+    let other = TIERS.replace("medium", "fair");
+    write(&profiles::global_file(&home, "other-agent"), &other);
+    let of_role = home.project_config(&project()).join("harness/other-agent");
+    let tiny = "[tiers]\nbudget = \"tiny\"\n";
+    write(&of_role.join("uac.toml"), tiny);
+    // One with a configuration and no table, and one nobody set up.
+    let bare = "[managed]\nlevel = \"high\"\n";
+    write(&profiles::global_file(&home, "third-agent"), bare);
+    let known = known(&["some-agent", "other-agent", "third-agent", "fourth"]);
+
+    let files = files::load(&home, &project(), &known).unwrap();
+
+    let role = &files.config.roles[&"uac".parse().unwrap()];
+    let tiers = role.tiers.as_ref().expect("it names a harness");
+    let there: Vec<&str> = tiers.models.keys().map(String::as_str).collect();
+    assert_eq!(there, ["other-agent", "some-agent"]);
+    let balanced = |harness: &str| tiers.models[harness].of(Tier::Balanced);
+    assert_eq!(balanced("some-agent"), "medium");
+    assert_eq!(balanced("other-agent"), "fair");
+    // Layer by layer, as for the one the role names.
+    assert_eq!(tiers.models["other-agent"].of(Tier::Budget), "tiny");
+}
+
+/// Half a table is a mistake, on whichever harness it stands: a session
+/// opened there would run on another model than was asked for, and nobody
+/// would say so.
+#[test]
+fn a_table_of_another_harness_that_leaves_a_tier_out_is_refused_too() {
+    let scratch = Scratch::new("roles");
+    let home = with_roles(&scratch, &[("uac", &on("tier = \"balanced\"\n"))]);
+    write(&profiles::global_file(&home, "some-agent"), TIERS);
+    let file = profiles::global_file(&home, "other-agent");
+    write(&file, &TIERS.replace("budget = \"small\"\n", ""));
+    let known = known(&["some-agent", "other-agent"]);
+
+    let refused = files::load(&home, &project(), &known).map(drop);
+
+    let refused = refused.unwrap_err().to_string();
+    assert!(refused.contains("other-agent"), "{refused}");
+    assert!(refused.contains(file.to_str().unwrap()), "{refused}");
+    assert!(refused.contains("budget = \"<model>\""), "{refused}");
+    assert!(!refused.contains("some-agent"), "{refused}");
 }
 
 #[test]

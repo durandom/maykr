@@ -32,9 +32,10 @@ use maykr_api::MayOpen;
 use maykr_core::harness::May;
 use maykr_core::harness_config::Profile;
 use maykr_core::rule::{RuleSet, SeatScope};
-use maykr_core::{ArenaName, Models, ProjectKey, RoleName, Tier};
+use maykr_core::{ArenaName, ProjectKey, RoleName, Tier};
 use maykr_engine::{
     Config, DEFAULT_HOLD_DEADLINE, DEFAULT_MAX_HOPS, DEFAULT_SILENT_AFTER, ModelChoice, RoleConfig,
+    Tiers,
 };
 use serde::Deserialize;
 use thiserror::Error;
@@ -367,26 +368,38 @@ fn invalid(path: &Path, reason: impl ToString) -> FilesError {
     }
 }
 
-/// The model every tier stands for in the configuration of the harness of a
-/// role. A role on a tier needs that table, and a table needs every tier. An
-/// error prints what to add, and where.
-fn models(home: &Home, setup: &RoleSetup, model: &ModelChoice) -> Result<Option<Models>, String> {
-    let declared = setup.profiles.get(&setup.harness).map(Profile::models);
-    let left_out = match (declared.unwrap_or(Ok(None)), model) {
-        (Ok(None), ModelChoice::Tier(_)) => Tier::ALL.to_vec(),
-        (Ok(models), _) => return Ok(models),
-        (Err(left_out), _) => left_out,
-    };
+/// What the tiers stand for on every harness a Session of a role may run on,
+/// by the configuration of each. A role on a tier needs that table for the
+/// harness it names, and a table needs every tier, on whichever harness it
+/// stands. An error prints what to add, and where.
+fn tiers(home: &Home, setup: &RoleSetup, model: &ModelChoice) -> Result<Tiers, String> {
+    let mut models = BTreeMap::new();
+    for (harness, profile) in &setup.profiles {
+        match profile.models() {
+            Ok(table) => models.extend(table.map(|table| (harness.clone(), table))),
+            Err(left_out) => return Err(no_model(home, harness, &left_out)),
+        }
+    }
+    let harness = setup.harness.clone();
+    if matches!(model, ModelChoice::Tier(_)) && !models.contains_key(&harness) {
+        return Err(no_model(home, &harness, Tier::ALL));
+    }
+    Ok(Tiers { harness, models })
+}
+
+/// These tiers have no model in the configuration of a harness: the lines to
+/// add, and their file.
+fn no_model(home: &Home, harness: &str, left_out: &[Tier]) -> String {
     let names: Vec<&str> = left_out.iter().map(|tier| tier.as_str()).collect();
     let lines = names.iter().map(|tier| format!("{tier} = \"<model>\"\n"));
-    Err(format!(
-        "the configuration of its harness has no model for {}, and a label on a bead may ask \
-         for any tier. `maykrd init` writes {} where it is missing; otherwise this is to stand \
-         in it:\n\n[tiers]\n{}",
+    format!(
+        "the configuration of {harness} has no model for {}, and any tier may be asked for. \
+         `maykrd init` writes {} where it is missing; otherwise this is to stand in it:\n\n\
+         [tiers]\n{}",
         names.join(", "),
-        profiles::global_file(home, &setup.harness).display(),
+        profiles::global_file(home, harness).display(),
         lines.collect::<String>()
-    ))
+    )
 }
 
 /// The configuration of each of these harnesses for the Sessions of a role,
@@ -526,12 +539,12 @@ pub fn load(
         let setup = role.setup().map_err(|error| invalid(&path, error))?;
         let arena = arenas::place(declared.as_ref(), &role.needs, role.arena.as_ref());
         let arena = arena.map_err(|error| invalid(&path, error))?;
-        let mut tiers = None;
+        let mut stand_for = None;
         if let Some(mut setup) = setup {
             let names = known.iter().map(|known| known.name.as_str());
             let names = names.chain([setup.harness.as_str()]);
             setup.profiles = declared_for(home, project, &name, names)?;
-            tiers = models(home, &setup, &model).map_err(|error| invalid(&path, error))?;
+            stand_for = Some(tiers(home, &setup, &model).map_err(|error| invalid(&path, error))?);
             let described = declared.as_ref().and_then(|arenas| arenas.get(&arena));
             let described = described.cloned();
             let described = described.unwrap_or_else(|| undescribed(arena.clone()));
@@ -551,7 +564,7 @@ pub fn load(
                 scope: role.scope,
                 claims: role.claims,
                 model,
-                tiers,
+                tiers: stand_for,
             },
         );
     }

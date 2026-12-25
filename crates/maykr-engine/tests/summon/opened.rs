@@ -8,15 +8,15 @@
 use maykr_core::harness::Choice;
 use maykr_core::steering::Action;
 use maykr_core::{
-    Actor, ArenaName, BeadId, BeadKind, BeadStore, ChangeKind, Ending, LaunchSpec, Models, Mux,
-    Program, Report, SeatAddress, Seated, Secret, SessionEnd, SessionId, SessionState, SummonId,
-    TerminalId, Tier,
+    Actor, ArenaName, BeadId, BeadKind, BeadStore, ChangeKind, Ending, LaunchSpec, Mux, Program,
+    Report, SeatAddress, Seated, Secret, SessionEnd, SessionId, SessionState, SummonId, TerminalId,
+    Tier,
 };
 use maykr_engine::{HeldBy, ModelChoice, NotTyped, Opened, SeatError, Step, pointer};
 use maykr_testkit::Crash;
 use maykr_testkit::mux_contract::Shown;
 
-use super::{World, beat, ganymede, parsed, summon, t, triton, uac, world};
+use super::{World, beat, ganymede, parsed, summon, t, tiers, triton, uac, world};
 
 /// What the daemon calls the session it opened.
 fn session() -> SessionId {
@@ -154,12 +154,25 @@ fn the_uac_runs(says: ModelChoice) -> World {
     let mut w = world();
     let role = w.config.roles.get_mut(&parsed("uac")).unwrap();
     role.model = says;
-    role.tiers = Some(Models {
-        flagship: "large".to_owned(),
-        balanced: "medium".to_owned(),
-        budget: "small".to_owned(),
-    });
+    role.tiers = Some(tiers());
     w
+}
+
+/// The model a session is started with that the Slayer has opened on this
+/// harness.
+fn opened_on(w: &World, harness: &str) -> Option<String> {
+    let tracker = w.tracker();
+    w.catch_up();
+    let opening = opening(w, &tracker, "o-1");
+    let choice = Choice {
+        harness: harness.to_owned(),
+        yolo: false,
+    };
+    let done = w
+        .engine()
+        .open_seat(&uac(), opening.clone(), choice, token(), t(0));
+    assert_eq!(done, Ok(Opened::New), "{harness}");
+    started_with(w, &opening.id).run.model
 }
 
 /// What the session of a summon was started with, where its role runs.
@@ -186,6 +199,44 @@ fn an_opened_session_runs_on_what_its_role_says_a_tier_a_model_or_neither() {
         let own = w.coordinating("s-1");
         let launched = started_with(&w, &own);
         assert_eq!(launched.run.model.as_deref(), model);
+    }
+}
+
+#[test]
+fn an_opened_session_takes_its_tier_from_the_table_of_the_harness_that_starts() {
+    let says = ModelChoice::Tier(Tier::Flagship);
+    for (harness, model) in [("some-agent", "large"), ("other-agent", "vast")] {
+        let w = the_uac_runs(says.clone());
+
+        assert_eq!(opened_on(&w, harness).as_deref(), Some(model));
+    }
+    // One the daemon starts by itself runs on the harness its role names.
+    let w = the_uac_runs(says);
+    let own = w.coordinating("s-1");
+    assert_eq!(started_with(&w, &own).run.model.as_deref(), Some("large"));
+}
+
+/// The role is written for one harness. On another its tier may stand for
+/// nothing: then that one chooses, and the session starts all the same.
+#[test]
+fn a_harness_chosen_at_opening_without_a_table_runs_on_its_own_default() {
+    let w = the_uac_runs(ModelChoice::Tier(Tier::Flagship));
+
+    assert_eq!(opened_on(&w, "third-agent"), None);
+}
+
+/// A name of a model is a word of one harness, and means nothing to another.
+#[test]
+fn a_model_the_role_names_counts_on_the_harness_it_names_and_on_no_other() {
+    let says = ModelChoice::Named("special".to_owned());
+    for (harness, model) in [
+        ("some-agent", Some("special")),
+        ("other-agent", None),
+        ("third-agent", None),
+    ] {
+        let w = the_uac_runs(says.clone());
+
+        assert_eq!(opened_on(&w, harness).as_deref(), model, "{harness}");
     }
 }
 

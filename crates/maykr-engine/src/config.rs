@@ -60,10 +60,24 @@ pub struct RoleConfig {
     pub claims: bool,
     /// What the role says about the model its sessions run on.
     pub model: ModelChoice,
-    /// The model every tier stands for in the configuration of its harness.
-    /// It stands beside what the role says, whatever that is: a label on a
-    /// bead may ask for a tier. `None`: the harness has no such table.
-    pub tiers: Option<Models>,
+    /// Which harness the role names, and what the tiers stand for there and
+    /// on every other one. It stands beside what the role says, whatever
+    /// that is: a label on a bead may ask for a tier. `None`: the role names
+    /// no harness, and no tier stands for a model.
+    pub tiers: Option<Tiers>,
+}
+
+/// What the tiers stand for on every harness a session of a role may run
+/// on: the one the role names, or another the Slayer chose for a session
+/// they open.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Tiers {
+    /// The harness the role names. A session the daemon starts by itself
+    /// runs on it.
+    pub harness: String,
+    /// The model every tier stands for, by harness, as the configuration of
+    /// each says it. One that is not in here has no such table.
+    pub models: BTreeMap<String, Models>,
 }
 
 /// What a role says about the model its sessions run on.
@@ -80,17 +94,36 @@ pub enum ModelChoice {
 
 impl RoleConfig {
     /// The model a session of the role runs on: the one of the tier a label
-    /// asks for, else what the role says. `Ok(None)` leaves it to the
-    /// harness. An error is the tier no model is there for.
-    pub(crate) fn model_for(&self, label: Option<Tier>) -> Result<Option<String>, Tier> {
+    /// asks for, else what the role says. `chosen` is the harness the Slayer
+    /// chose for a session he opens; without it the session runs on the one
+    /// the role names. `Ok(None)` leaves it to the harness. An error is the
+    /// tier no model is there for.
+    ///
+    /// The role is written for the harness it names: only there does the
+    /// name of a model count, and only there does a tier need one. On
+    /// another harness a tier is what that one says it is, and where it says
+    /// nothing, the harness chooses.
+    pub(crate) fn model_for(
+        &self,
+        label: Option<Tier>,
+        chosen: Option<&str>,
+    ) -> Result<Option<String>, Tier> {
+        let own = self.tiers.as_ref().map(|tiers| tiers.harness.as_str());
+        let harness = chosen.or(own);
         let tier = match (label, &self.model) {
             (Some(tier), _) => tier,
             (None, ModelChoice::Tier(tier)) => *tier,
-            (None, ModelChoice::Named(model)) => return Ok(Some(model.clone())),
+            (None, ModelChoice::Named(model)) => {
+                return Ok((harness == own).then(|| model.clone()));
+            }
             (None, ModelChoice::Harness) => return Ok(None),
         };
-        let models = self.tiers.as_ref().ok_or(tier)?;
-        Ok(Some(models.of(tier).to_owned()))
+        let tables = self.tiers.as_ref().zip(harness);
+        match tables.and_then(|(tiers, harness)| tiers.models.get(harness)) {
+            Some(models) => Ok(Some(models.of(tier).to_owned())),
+            None if harness == own => Err(tier),
+            None => Ok(None),
+        }
     }
 }
 
@@ -113,7 +146,7 @@ impl Config {
             if role.claims && role.scope == SeatScope::Project {
                 return Err(ConfigError::ClaimWithoutBead { role: name.clone() });
             }
-            role.model_for(None)
+            role.model_for(None, None)
                 .map_err(|tier| ConfigError::TierWithoutModel {
                     role: name.clone(),
                     tier,

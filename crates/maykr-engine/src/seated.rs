@@ -214,13 +214,12 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
     /// Opens a session for a seat, for the Slayer to sit at: writes down
     /// what fills the seat from now on, and starts the session through the
     /// mux, with the token whoever calls has made for it. The seat is one
-    /// the Project has one of, whatever its role. That the Slayer
-    /// opened it, and what they chose for it, goes with it to whoever plans
-    /// its program (`Run::opened`). It runs on the model its role names, as
-    /// a session the daemon starts for the seat by itself does: the seat has
-    /// no bead, so no label is asked. The model is for the harness the role
-    /// names. Whether that one was chosen, no engine knows: whoever plans
-    /// the program leaves the model out on another.
+    /// the Project has one of, whatever its role. That the Slayer opened it,
+    /// and what they chose for it, goes with it to whoever plans its program
+    /// (`Run::opened`). It runs on the model its role names, as a session
+    /// the daemon starts for the seat by itself does, or on what that comes
+    /// to on the harness they chose (`RoleConfig::model_for`): the seat has
+    /// no bead, so no label is asked.
     ///
     /// A seat is not opened while anything else fills it, as it is not
     /// taken then. One that is open already, and runs, is not opened
@@ -276,7 +275,7 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
         }
         // Asked before anything is written: where nobody can tell the
         // model, the seat stays as it was.
-        let model = self.model(seat);
+        let model = self.model(seat, Some(&choice.harness));
         let model = model.map_err(|why| unknown(format!("the session was not started: {why}")))?;
         (self.vacate(&mut state, seat, now)).map_err(|error| unknown(error.to_string()))?;
         state.seated.insert(seat.clone(), opened.clone());

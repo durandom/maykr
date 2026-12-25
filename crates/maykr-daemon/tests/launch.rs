@@ -13,17 +13,26 @@ use maykr_core::harness::{Ask, Choice, May, Plan, PlanFile};
 use maykr_core::harness_config::{
     Applied, ConfigError, Drift, Host, Profile, Rendered, Setting, Trusted, Value,
 };
+use maykr_core::steering::{Guarded, Steering};
 use maykr_core::{
-    ArenaName, Harness, HarnessConfig, HarnessError, LaunchSpec, Mux, MuxError, RoleName, Secret,
-    SessionState, Started, SummonId, Switched, env,
+    Actor, ArenaName, BeadKind, BeadStore, Harness, HarnessConfig, HarnessError, LaunchSpec, Mux,
+    MuxError, NewBead, ProjectKey, RoleName, SeatAddress, Seated, Secret, SessionState, Started,
+    SummonId, Switched, Timestamp, env,
 };
-use maykr_daemon::allowed::{Allowed, NotAllowed};
-use maykr_daemon::files::OpenByHand;
+use maykr_daemon::allowed::{Allowed, Known, NotAllowed};
+use maykr_daemon::arenas::ARENAS;
+use maykr_daemon::files::{self, DEFAULT_LIMITS, OpenByHand};
 use maykr_daemon::launch::{
     CONVERSATION, HOUSE, OPENED, OPENING, TOKEN as TOKEN_FILE, session_dir,
 };
-use maykr_daemon::{Contacts, Launching, RoleSetup, Setup, Watched};
-use maykr_testkit::{FakeHarness, FakeMux, FakeTokens};
+use maykr_daemon::programs::PROGRAMS;
+use maykr_daemon::{
+    CONFIG_ENV, Contacts, Home, Launching, RoleSetup, STATE_ENV, Setup, Watched, profiles,
+};
+use maykr_engine::{Engine, Opened};
+use maykr_testkit::{
+    FakeForge, FakeGate, FakeHarness, FakeLedger, FakeMux, FakeTokens, SharedBeadStore,
+};
 use scratch::Scratch;
 
 const TOKEN: &str = "launch-token-not-a-secret";
@@ -548,21 +557,158 @@ fn a_harness_that_may_run_and_has_no_configuration_starts_nothing() {
     assert_eq!(mux.started(), []);
 }
 
+/// Whose model it is, the engine has settled by then: it knows which
+/// harness starts, and what that one calls it.
 #[test]
-fn a_model_counts_only_for_the_harness_beside_it() {
-    for (opened, model) in [
-        (None, true),
-        (Some(choice("alpha", true)), true),
-        // The name of a model of the one says nothing to the other: that
-        // one takes its own default.
-        (Some(choice("beta", true)), false),
+fn the_model_at_a_start_goes_to_whichever_harness_starts() {
+    for opened in [
+        None,
+        Some(choice("alpha", true)),
+        Some(choice("beta", true)),
     ] {
         let mut two = two();
         two.start(&ganymede(), opened.clone()).expect("it starts");
-        let command = two.command();
-        let named = command.windows(2).any(|pair| pair == ["--model", "large"]);
-        assert_eq!(named, model, "{opened:?}: {command:?}");
-        assert_eq!(command.iter().any(|word| word == "--model"), model);
+        assert_eq!(model(&two.command()), Some("large"), "{opened:?}");
+    }
+}
+
+/// The model the fake harness was asked for, as its command line has it.
+fn model(command: &[String]) -> Option<&str> {
+    let named = command.windows(2).find(|pair| pair[0] == "--model")?;
+    Some(&named[1])
+}
+
+// From the files of a Project to the command line, through the engine.
+
+/// What a session is started with that the Slayer has opened on this
+/// harness, or that the daemon starts by itself: its command line and what
+/// the harness wrote for it. The role file says this about the model, and
+/// both harnesses are set up, each with a table of its tiers.
+fn started_from_files(says: &str, on: Option<&str>) -> (Vec<String>, String) {
+    let scratch = Scratch::new("launch-files");
+    let home = Home::from_env(|name| {
+        let tree = match name {
+            CONFIG_ENV => "config",
+            STATE_ENV => "state",
+            _ => return None,
+        };
+        Some(scratch.path().join(tree).display().to_string())
+    });
+    let home = home.expect("a home");
+    let write = |path: PathBuf, text: &str| {
+        std::fs::create_dir_all(path.parent().expect("a parent")).expect("a directory");
+        std::fs::write(path, text).expect("a file");
+    };
+    let project: ProjectKey = "maykr".parse().expect("a project");
+    let dir = home.project_config(&project);
+    write(dir.join("limits.toml"), DEFAULT_LIMITS);
+    let role = format!(
+        "arena = \"ganymede\"\nscope = \"project\"\nprompt = \"Coordinate.\"\n\n\
+         [harness]\nname = \"alpha\"\n{says}\n[open]\n"
+    );
+    write(dir.join("roles/uac.toml"), &role);
+    for (harness, large) in [("alpha", "ample"), ("beta", "broad")] {
+        let tiers = format!(
+            "[managed]\nof = \"{harness}\"\n\n\
+             [tiers]\nflagship = \"{large}\"\nbalanced = \"b\"\nbudget = \"c\"\n"
+        );
+        write(profiles::global_file(&home, harness), &tiers);
+    }
+    let arena = "[[arena]]\nname = \"ganymede\"\nmux = \"own\"\n";
+    write(home.config().join(ARENAS), arena);
+    let mut programs = String::new();
+    for tool in ["store", "mux", "git", "maykr", "shim"] {
+        programs.push_str(&format!("{tool} = \"/opt/bin/{tool}\"\n"));
+    }
+    programs.push_str("path = [\"/usr/bin\"]\n\n[harness]\n");
+    programs.push_str("alpha = \"/opt/bin/alpha\"\nbeta = \"/opt/bin/beta\"\n");
+    write(home.config().join(PROGRAMS), &programs);
+    let known = ["alpha", "beta"].map(|name| Known {
+        name: name.to_owned(),
+        several: false,
+    });
+    let files = files::load(&home, &project, &known).expect("the files of the project");
+
+    let mut setup = setup(&scratch);
+    setup.roles = files.setups;
+    let (mux, store) = (FakeMux::new(), SharedBeadStore::new());
+    let launching = Launching::by_name(mux.clone(), setup)
+        .harness_on(ganymede(), "alpha", FakeHarness::new())
+        .harness_on(ganymede(), "beta", FakeHarness::new());
+    let evidence = (FakeGate::new(), FakeForge::new());
+    let mut engine = Engine::new(
+        Guarded::new(store.clone(), Steering::default()),
+        launching,
+        FakeLedger::new(),
+        evidence,
+        files.rules,
+        files.config,
+    )
+    .expect("a valid configuration");
+    let (uac, now): (SeatAddress, _) =
+        ("uac@maykr".parse().unwrap(), Timestamp::from_unix_millis(1));
+    let id = match on {
+        Some(harness) => {
+            let id = uac_id();
+            let opened = Seated {
+                id: id.clone(),
+                session: "o-1".parse().unwrap(),
+                arena: ganymede(),
+                terminal: None,
+                tracker: "maykr-1".parse().unwrap(),
+                since: now,
+            };
+            let choice = choice(harness, false);
+            let done = engine.open_seat(&uac, opened, choice, Secret::new(TOKEN), now);
+            assert_eq!(done, Ok(Opened::New));
+            id
+        }
+        None => {
+            let task = NewBead::new(BeadKind::Task, "One Assignment");
+            let mut store = store;
+            let task = store.create(&Actor::Slayer, task, now).unwrap();
+            let mail = engine.post(&Actor::Slayer, &uac, Some(&task), "How far?", now);
+            mail.expect("mail");
+            engine.pump(now).expect("it pumps");
+            mux.started()[0].1.clone()
+        }
+    };
+    let command = mux
+        .launched(&ganymede(), &id)
+        .expect("a session")
+        .run
+        .command;
+    let dir = session_dir(&scratch.path().join("state/projects/maykr/sessions"), &id);
+    let file = std::fs::read_to_string(dir.join(FakeHarness::FILE)).expect("its file");
+    (command, file)
+}
+
+#[test]
+fn an_opened_session_runs_with_the_harness_that_was_chosen_and_its_profile() {
+    let tier = "tier = \"flagship\"\n";
+    for (on, own, large) in [
+        ("alpha", "of = \"alpha\"", "ample"),
+        ("beta", "of = \"beta\"", "broad"),
+    ] {
+        let (command, file) = started_from_files(tier, Some(on));
+
+        assert!(file.contains(own), "{on}: {file}");
+        assert_eq!(model(&command), Some(large), "{on}");
+    }
+}
+
+/// The name of a model is a word of the harness its role file names.
+#[test]
+fn the_model_of_a_role_is_not_handed_to_another_harness() {
+    let named = "model = \"special\"\n";
+    for (on, wanted) in [
+        (None, Some("special")),
+        (Some("alpha"), Some("special")),
+        (Some("beta"), None),
+    ] {
+        let (command, _) = started_from_files(named, on);
+
+        assert_eq!(model(&command), wanted, "{on:?}: {command:?}");
     }
 }
 

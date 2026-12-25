@@ -645,7 +645,7 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
             return Ok(Step::Pending(Pending::AtCap { running, cap }));
         }
         let mut spec = LaunchSpec::for_summon(id, &intent.bead);
-        spec.run.model = match self.model(seat) {
+        spec.run.model = match self.model(seat, None) {
             Ok(model) => model,
             Err(reason) => {
                 // A place is free: that is not what it waits for any more.
@@ -875,9 +875,15 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
     /// The model the next session of a seat is started with: that of the
     /// tier a label on the bead of the seat asks for, else what its role
     /// says. The bead the seat is woken for does not count when it is
-    /// another. `Ok(None)` leaves it to the harness. An error says why
-    /// nobody can tell.
-    pub(crate) fn model(&self, seat: &SeatAddress) -> Result<Option<String>, String> {
+    /// another. `chosen` is the harness the Slayer chose for a session he
+    /// opens; without it the session runs on the one the role names.
+    /// `Ok(None)` leaves the model to the harness. An error says why nobody
+    /// can tell.
+    pub(crate) fn model(
+        &self,
+        seat: &SeatAddress,
+        chosen: Option<&str>,
+    ) -> Result<Option<String>, String> {
         let Some(role) = self.role(seat) else {
             return Err(format!("no role {} is configured", seat.role));
         };
@@ -886,7 +892,7 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
             let bead = self.store.show(id).map_err(|error| error.to_string())?;
             label = tier::labelled(&bead).map_err(|error| format!("bead {id}: {error}"))?;
         }
-        role.model_for(label).map_err(|tier| {
+        role.model_for(label, chosen).map_err(|tier| {
             format!(
                 "{seat} is to run on {}, and the configuration of its harness has no [tiers] \
                  that say which model that is",

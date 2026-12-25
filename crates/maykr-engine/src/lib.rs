@@ -31,7 +31,7 @@ pub use alarms::Alarmed;
 pub use brief::{Brief, BriefError};
 pub use config::{
     Config, ConfigError, DEFAULT_HOLD_DEADLINE, DEFAULT_MAX_HOPS, DEFAULT_SILENT_AFTER,
-    ModelChoice, RoleConfig,
+    ModelChoice, RoleConfig, Tiers,
 };
 pub use deliver::NotTyped;
 pub use engine::{Engine, EngineError, Pumped, pointer};
