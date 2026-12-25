@@ -129,6 +129,14 @@ agent-browser 0.43.0 with its own Chrome on a Mac, in throwaway homes:
   Run the real test against the program of an Arena before a role there says it needs it.
 - The tool asks the makers of Chrome whether its Chrome is out of date. A third variable,
   `AGENT_BROWSER_NO_VERSION_CHECK=1`, would end that. The cut names two.
+- Two daemons that share the user of an Arena can give two Sessions one name. Each counts its
+  changes anew. With a Project of the same key in both, a rehearsal beside the factory meets
+  a summon the factory had, and its Session finds what that one saved. The daemon's `namespace`
+  keeps their sessions apart in the mux and their branches on the forge. It is not in this
+  name. To put it into the digest is a few lines in `Seats`, and more than the cut asks for.
+- The hour also ends the background program of a browser the tool did not start (`--cdp`,
+  `--auto-connect`). By the tool's text only its default spares such a browser. What the end
+  does to that browser was not tried. It counts when signed-in browsers come.
 
 ## Needs the real world
 
@@ -141,10 +149,11 @@ agent-browser 0.43.0 with its own Chrome on a Mac, in throwaway homes:
 
 ## Tested
 
-- `browser-ab/tests/names.rs`: the name is pinned as text, five summons the tool would read as
-  one have five names, a summon of over 400 signs counts whole, the time is the hour.
-- `maykrd/tests/far.rs`: every Session finds both variables, on every Arena declared, and nothing
-  is asked of the other host for it.
+- `browser-ab/tests/names.rs`: the two variables go by the names the tool reads, spelled out. The
+  name is pinned as text, and one that begins with a zero too. Five summons the tool would read
+  as one have five names, a summon of over 400 signs counts whole, the time is the hour.
+- `maykrd/tests/far.rs`: every Session finds both variables, on every Arena declared, whichever
+  brief it fetches, and nothing is asked of the other host for it.
 - `browser-ab/tests/real.rs`: four cases with the real tool. They are what the list above says.
 
 Breaks made on purpose, one at a time, each seen red and taken back: the variable of the name
@@ -152,3 +161,34 @@ misspelled, one name for all, the summon spelled out, the variable of the time m
 window asked for and not opened, one summon for every launch, the variables only on another host.
 The summon spelled out went through the real test at first: the tool repeats the name it was
 given, and not the one it uses. The test looks at the directory of the sockets now.
+
+## Second pair of eyes
+
+A second session read the branch against the cut. Nothing the cut dropped was built, nothing of
+it is missing, and none of the critic's errors is repeated. The code is as the builder left it.
+
+It ran the real test again, with agent-browser 0.43.0 on a Mac: 4 passed, and no process and no
+directory stayed. It tried by hand some of what "What the real tool showed" says:
+
+- A name of hex digits is kept, zeros in front too. Two summons spelled out became one name.
+- A socket directory set by the host does not undo the name: the name lies below it.
+- With a socket directory alone, what `--restore` saves lies in one file for all. With a name
+  it lies below `namespaces/<name>/state/`.
+- A file of the Project said 3 seconds and the variable an hour: the browser stayed. The flag
+  said 3 seconds and the variable an hour: the browser went.
+- By the tool's source at 0.43.0 a time that is set is never its default, also when it is the
+  same hour. So the hour ends a browser with a window. And the limit of 103 bytes is the same
+  on every Unix.
+
+It broke the code on purpose: 19 breaks, one at a time, each taken back. 14 were in the function
+of the adapter, 5 in `Seats::place`. 15 went red in the check. Four went through it:
+
+- Each of the two variables under a misspelled name. Only the real test saw them, and the check
+  does not run it. The tests took both names from the code.
+- A name written without its zeros in front. One summon in sixteen has such a name.
+- The summon of the brief in place of the one the Session runs under. Every launch of the
+  tests fetched its own brief.
+
+Each has a test now, seen red with its break. Two things were found and not mended, since they
+ask for more than the cut: two daemons with one user of an Arena, and the hour for a browser
+the tool did not start. Both are under Open.
