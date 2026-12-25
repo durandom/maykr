@@ -207,11 +207,8 @@ struct End {
 
 impl End {
     /// Reads `<<` and the word behind it, and says how long both are. There
-    /// is none behind `<<<`: there the text stands on the line itself.
+    /// is none in `<<<`: there the text stands on the line itself.
     fn read(rest: &str) -> (Option<Self>, usize) {
-        if rest.starts_with("<<<") {
-            return (None, 3);
-        }
         let behind = rest[2..].strip_prefix('-');
         let tabs = behind.is_some();
         let behind = behind.unwrap_or(&rest[2..]).trim_start_matches([' ', '\t']);
@@ -293,6 +290,9 @@ mod tests {
         one("ls \\", "ls \\");
         one("ls \\\r\nx", "ls \\\r\nx");
         one("ls\nx", "ls\nx");
+        // Another shell reads what stands in quotes, and joins it too.
+        one("bash -c 'a \\\n b'", "bash -c 'a  b'");
+        one("bash -c \"a \\\n b\"", "bash -c \"a  b\"");
     }
 
     #[test]
@@ -330,6 +330,11 @@ mod tests {
             "x=\"$(\n# it's\nls (a) \"b\")\" # c",
             "x=\"$(\n# it's\nls (a) \"b\")\" # c",
             "x=\"$(\n\nls (a) \"b\")\" ",
+        );
+        two(
+            "x=\"$(ls (a) # it's\nb)\"",
+            "x=\"$(ls (a) # it's\nb)\"",
+            "x=\"$(ls (a) \nb)\"",
         );
         // Brackets alone are none, and one too many ends nothing.
         one("x=\"(# y\"", "x=\"(# y\"");
@@ -390,9 +395,15 @@ mod tests {
             "cat <<A <<-'B' \n1'\nA\n2\"\n\tB\nx ",
         );
         // Without its end it goes on to the end of the command.
-        for command in ["cat <<'E'\nit's\n E\nE F\nls # x", "cat <<E", "cat <<"] {
+        for command in ["cat <<'E'\nit's\n E\n\tE\nE F\nls # x", "cat <<E", "cat <<"] {
             one(command, command);
         }
+        // There is no such text behind the word of `<<<`.
+        two(
+            "cat <<<a\nls # it's\n\nb",
+            "cat <<<a\nls # it's\n\nb",
+            "cat <<<a\nls \n\nb",
+        );
     }
 
     #[test]
