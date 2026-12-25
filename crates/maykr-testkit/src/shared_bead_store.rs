@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use maykr_core::{
@@ -18,6 +18,7 @@ use crate::{Crash, FakeBeadStore};
 pub struct SharedBeadStore {
     store: Rc<RefCell<FakeBeadStore>>,
     crash: Crash,
+    unavailable: Rc<Cell<bool>>,
 }
 
 impl SharedBeadStore {
@@ -33,10 +34,24 @@ impl SharedBeadStore {
         self
     }
 
+    /// From now on the store answers nothing, through no handle.
+    pub fn make_unavailable(&self) {
+        self.unavailable.set(true);
+    }
+
+    fn answers(&self) -> Result<(), BeadError> {
+        if self.unavailable.get() {
+            let reason = "the test took it away".to_owned();
+            return Err(BeadError::Unavailable { reason });
+        }
+        Ok(())
+    }
+
     fn write<T>(
         &mut self,
         verb: impl FnOnce(&mut FakeBeadStore) -> Result<T, BeadError>,
     ) -> Result<T, BeadError> {
+        self.answers()?;
         let result = verb(&mut self.store.borrow_mut());
         if result.is_ok() {
             self.crash.effect();
@@ -51,14 +66,17 @@ impl BeadStore for SharedBeadStore {
     }
 
     fn show(&self, id: &BeadId) -> Result<Bead, BeadError> {
+        self.answers()?;
         self.store.borrow().show(id)
     }
 
     fn list(&self, filter: &BeadFilter) -> Result<Vec<Bead>, BeadError> {
+        self.answers()?;
         self.store.borrow().list(filter)
     }
 
     fn ready(&self) -> Result<Vec<Bead>, BeadError> {
+        self.answers()?;
         self.store.borrow().ready()
     }
 
@@ -184,6 +202,7 @@ impl BeadStore for SharedBeadStore {
     }
 
     fn changes_since(&self, cursor: ChangeSeq) -> Result<Vec<Change>, BeadError> {
+        self.answers()?;
         self.store.borrow().changes_since(cursor)
     }
 }
