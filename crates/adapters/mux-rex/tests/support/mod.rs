@@ -363,6 +363,14 @@ impl Reached {
         self.script(&script, &serde_json::json!({ "prefix": prefix, "to": to }));
     }
 
+    /// A person's app takes every terminal `prefix` names out of its window
+    /// and keeps it, as rex lets a client do: the terminal is in no window
+    /// then, and its program runs on.
+    pub fn take_out_of_its_window(&self, prefix: &str) {
+        let script = format!("{EACH_TERMINAL}{OUT_OF_ITS_WINDOW}");
+        self.script(&script, &serde_json::json!({ "prefix": prefix }));
+    }
+
     /// Takes away a session of rex that the test made itself, by its id. No
     /// session is ever found by its label to be taken away: labels are not
     /// unique, and the session of a Project is shared.
@@ -1005,6 +1013,16 @@ end)
 for _, tab in ipairs(found) do
   tab.to_session_id = rex.args.to
   assert(rex.call("session.transfer_window", tab))
+end
+"#;
+
+/// First all are found, then they are taken out: the list of a session
+/// changes while this goes.
+const OUT_OF_ITS_WINDOW: &str = r#"
+local found = {}
+each_terminal(function(at) table.insert(found, at) end)
+for _, at in ipairs(found) do
+  assert(rex.call("session.detach_block", at))
 end
 "#;
 

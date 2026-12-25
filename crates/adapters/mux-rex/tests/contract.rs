@@ -15,7 +15,7 @@ use maykr_core::{ArenaName, BeadId, Ending, LaunchSpec, Mux, MuxError, SessionSt
 use maykr_core::{Attached, Dialog, InputBox, ProgramStatus, Sent, Source, Switched};
 use maykr_mux_rex::RexMux;
 use maykr_testkit::mux_contract::{MuxBench, Shown};
-use support::{Bench, PrivateServer, arena, skipped, wait_until};
+use support::{Answers, Bench, PrivateServer, arena, skipped, wait_until};
 
 /// The two servers all tests of this process share. Each test has a
 /// namespace of its own on them, and all share the session of rex of a
@@ -484,6 +484,46 @@ fn an_agent_whose_tab_was_moved_to_another_session_is_still_found() {
     assert_eq!(left.len(), 1, "{left:?}");
     assert_eq!(left[0].panes, ["theirs"]);
     server.take_away(&theirs);
+}
+
+#[test]
+fn an_agent_whose_terminal_was_taken_out_of_its_window_is_still_the_session() {
+    if skipped().is_some() {
+        return;
+    }
+    let mut bench = bench(&["cat"]);
+    let (ganymede, project) = (arena("ganymede"), project());
+    let uac = uac(&project);
+    let server = &servers().0;
+    start(&mut bench, &uac);
+
+    // rex lets a client take a terminal out of its window and keep it: an
+    // app may do so with a tab a person closed, to bring it back when they
+    // ask. The terminal is in no window then, and its program runs on.
+    server.take_out_of_its_window(&bench.prefix(&uac));
+    assert_eq!(server.tabs_of(&project), []);
+    assert_eq!(server.terminals(&bench.prefix(&uac)).len(), 1);
+
+    // The agent works on, so it is the session still: no second one is
+    // started beside it.
+    assert_eq!(bench.mux.state(&ganymede, &uac), SessionState::Running);
+    let listed = bench.mux.list(&ganymede).unwrap();
+    assert_eq!(listed.len(), 1);
+    assert!(listed[0].running, "{listed:?}");
+    let again = bench.mux.start(&ganymede, &uac, &spec(&uac));
+    assert_eq!(again, Ok(Started::AlreadyExists));
+    bench.mux.send(&ganymede, &uac, "still there").unwrap();
+    wait_until("the text to arrive", || {
+        let screen = bench.mux.screen(&ganymede, &uac).unwrap();
+        screen.text.matches("still there").count() == 2
+    });
+    // Nobody can be taken to it, and the answer says why.
+    let why = format!("the terminal of {uac} is in no window");
+    assert_eq!(switched(&mut bench, &uac), Ok(Switched::No { why }));
+    // A stop ends it all the same.
+    bench.mux.stop(&ganymede, &uac).unwrap();
+    assert_eq!(bench.mux.state(&ganymede, &uac), SessionState::Absent);
+    assert_eq!(server.terminals(&bench.prefix(&uac)).len(), 0);
 }
 
 #[test]
@@ -1556,6 +1596,30 @@ fn a_program_that_reports_nothing_has_an_unknown_status_and_its_screen_is_read_a
     assert_eq!(view.input.age, Some(Duration::ZERO));
     assert_eq!(view.dialog.what, Dialog::None);
     assert_eq!(view.dialog.source, Source::Bridge);
+}
+
+#[test]
+fn a_script_that_is_attached_to_the_session_of_rex_is_nobody_who_looks() {
+    if skipped().is_some() {
+        return;
+    }
+    let mut bench = bench(&["cat"]);
+    let (ganymede, project) = (arena("ganymede"), project());
+    let uac = uac(&project);
+    let server = &servers().0;
+    start(&mut bench, &uac);
+    let home = server.tabs_of(&project)[0].session_id.clone();
+    // A script attaches itself to the session of rex and stays, as the
+    // tooling of a person may. rex lists it among the clients of the
+    // session, and says that it is a script.
+    let _script = server.stand_in_attached(Answers::Never, &home);
+
+    let attached = bench.mux.view(&ganymede, &uac).attached;
+
+    // No person looks through a script, and it is rex that says so. Had
+    // rex not said what the client is, nobody could tell.
+    assert_eq!(attached.what, Attached::No);
+    assert_eq!(attached.source, Source::Tool);
 }
 
 #[test]
