@@ -22,7 +22,8 @@ use std::path::{Path, PathBuf};
 use maykr_core::{
     ArenaName, BeadId, ChangeKind, ChangeSeq, CommitId, Fact, FactIntent, Intent, KeptWorktree,
     Ledger, LedgerError, LedgerState, Pointer, Program, Reaction, ReactionIntent, Receipt, Refused,
-    RuleId, SeatAddress, Seated, SessionId, Stall, Stalled, SummonId, TerminalId, Timestamp,
+    Rest, RuleId, SeatAddress, Seated, SessionId, Stall, Stalled, SummonId, TerminalId, Timestamp,
+    ToldOfSilence, Watched,
 };
 use serde::{Deserialize, Serialize};
 
@@ -129,6 +130,10 @@ struct File {
     worktrees: BTreeMap<SeatAddress, WorktreeForm>,
     #[serde(default)]
     seated: BTreeMap<SeatAddress, SeatedForm>,
+    #[serde(default)]
+    unreachable: BTreeSet<ArenaName>,
+    #[serde(default)]
+    watched: BTreeMap<SeatAddress, WatchedForm>,
 }
 
 /// A seat the Slayer filled. The terminal of a seat taken by hand is
@@ -204,6 +209,31 @@ impl SeatedForm {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+struct WatchedForm {
+    brief: Timestamp,
+    looked: Timestamp,
+    #[serde(default)]
+    rest: Option<RestForm>,
+    #[serde(default)]
+    reminded: Option<Timestamp>,
+    #[serde(default)]
+    told: Option<ToldOfSilenceForm>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct RestForm {
+    stamp: String,
+    since: Timestamp,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(tag = "who", rename_all = "snake_case")]
+enum ToldOfSilenceForm {
+    Coordinator,
+    Slayer { why: String },
+}
+
+#[derive(Debug, Serialize, Deserialize)]
 struct WorktreeForm {
     #[serde(default)]
     until: Option<Timestamp>,
@@ -228,6 +258,8 @@ struct IntentForm {
     stalled: Option<StalledForm>,
     #[serde(default)]
     held: bool,
+    #[serde(default)]
+    at_cap: bool,
     #[serde(default)]
     pointer: Option<PointerForm>,
 }
@@ -257,6 +289,7 @@ enum StallForm {
     ReceiptOverdue,
     StartsSpent,
     NotDelivered,
+    NoSeat,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -334,6 +367,8 @@ impl File {
             ending,
             worktrees,
             seated,
+            unreachable,
+            watched,
         } = state.clone();
         Self {
             format: FORMAT,
@@ -365,6 +400,10 @@ impl File {
                 .collect(),
             seated: (seated.into_iter())
                 .map(|(seat, seated)| (seat, SeatedForm::of(seated)))
+                .collect(),
+            unreachable,
+            watched: (watched.into_iter())
+                .map(|(seat, watched)| (seat, WatchedForm::of(watched)))
                 .collect(),
         }
     }
@@ -408,7 +447,48 @@ impl File {
                 .map(|(seat, WorktreeForm { until, told })| (seat, KeptWorktree { until, told }))
                 .collect(),
             seated,
+            unreachable: self.unreachable,
+            watched: (self.watched.into_iter())
+                .map(|(seat, form)| (seat, form.into_watched()))
+                .collect(),
         })
+    }
+}
+
+impl WatchedForm {
+    fn of(watched: Watched) -> Self {
+        let Watched {
+            brief,
+            looked,
+            rest,
+            reminded,
+            told,
+        } = watched;
+        Self {
+            brief,
+            looked,
+            rest: rest.map(|Rest { stamp, since }| RestForm { stamp, since }),
+            reminded,
+            told: told.map(|told| match told {
+                ToldOfSilence::Coordinator => ToldOfSilenceForm::Coordinator,
+                ToldOfSilence::Slayer { why } => ToldOfSilenceForm::Slayer { why },
+            }),
+        }
+    }
+
+    fn into_watched(self) -> Watched {
+        Watched {
+            brief: self.brief,
+            looked: self.looked,
+            rest: self
+                .rest
+                .map(|RestForm { stamp, since }| Rest { stamp, since }),
+            reminded: self.reminded,
+            told: self.told.map(|told| match told {
+                ToldOfSilenceForm::Coordinator => ToldOfSilence::Coordinator,
+                ToldOfSilenceForm::Slayer { why } => ToldOfSilence::Slayer { why },
+            }),
+        }
     }
 }
 
@@ -424,6 +504,7 @@ impl IntentForm {
             refused,
             stalled,
             held,
+            at_cap,
             pointer,
         } = intent;
         Self {
@@ -442,10 +523,12 @@ impl IntentForm {
                     Stall::ReceiptOverdue => StallForm::ReceiptOverdue,
                     Stall::StartsSpent => StallForm::StartsSpent,
                     Stall::NotDelivered => StallForm::NotDelivered,
+                    Stall::NoSeat => StallForm::NoSeat,
                 },
                 since,
             }),
             held,
+            at_cap,
             pointer: pointer.map(|Pointer { since, typed, last }| PointerForm {
                 since,
                 typed,
@@ -474,10 +557,12 @@ impl IntentForm {
                     StallForm::ReceiptOverdue => Stall::ReceiptOverdue,
                     StallForm::StartsSpent => Stall::StartsSpent,
                     StallForm::NotDelivered => Stall::NotDelivered,
+                    StallForm::NoSeat => Stall::NoSeat,
                 },
                 since: stalled.since,
             }),
             held: self.held,
+            at_cap: self.at_cap,
             pointer: self.pointer.map(|pointer| Pointer {
                 since: pointer.since,
                 typed: pointer.typed,

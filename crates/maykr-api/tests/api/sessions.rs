@@ -4,8 +4,8 @@
 use maykr_api::{Credentials, ErrorCode, Grant, Lookup, Reply, Tokens, Verb};
 use maykr_core::steering::Action;
 use maykr_core::{
-    Actor, BeadStore, ChangeKind, ClaimNumber, Mux, Report, SessionEnd, SummonId, WaitingOn,
-    Worktrees,
+    Actor, BeadId, BeadStore, ChangeKind, ClaimNumber, Mux, Report, SessionEnd, SummonId,
+    WaitingOn, Worktrees,
 };
 use maykr_engine::pointer;
 
@@ -212,6 +212,31 @@ fn a_waiting_report_says_what_the_seat_waits_on() {
         Some("slayer")
     );
     assert_eq!(held.owner.unwrap().seat, sentinel(&w.one));
+}
+
+#[test]
+fn a_wait_that_could_never_end_is_refused_with_its_reason_and_the_token_lives_on() {
+    let w = world();
+    w.store().close(&Actor::Slayer, &w.two, t(0)).unwrap();
+    let session = w.sentinel_at_work(&w.one);
+    brief(&w, &session);
+    let bead = |bead: &BeadId| WaitingOn::Bead { bead: bead.clone() };
+    let ghost = WaitingOn::Seat {
+        seat: super::parsed("ghost@maykr"),
+    };
+    for (on, code) in [
+        (bead(&w.one), ErrorCode::BadRequest),
+        (bead(&w.two), ErrorCode::Closed),
+        (bead(&super::parsed("maykr-404")), ErrorCode::NotFound),
+        (ghost, ErrorCode::NoSeat),
+    ] {
+        let report = Report::Waiting { on };
+        assert_eq!(w.refused(&session, Verb::Report { report }), code);
+    }
+    assert_eq!(may_work(&w, &session), Ok(()));
+    let on = WaitingOn::Seat { seat: uac() };
+    let report = Report::Waiting { on };
+    assert!(w.call(&session, Verb::Report { report }).is_ok());
 }
 
 fn may_work(w: &World, session: &Credentials) -> Result<(), ErrorCode> {

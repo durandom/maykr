@@ -9,7 +9,7 @@ use maykr_core::{
 
 use maykr_engine::InboxItem;
 
-use super::{LEASE, parsed, sentinel, summon, t, triton, world};
+use super::{LEASE, parsed, sentinel, summon, t, triton, uac, world};
 
 fn s1() -> SessionId {
     parsed("s-1")
@@ -177,7 +177,9 @@ fn an_owner_without_a_session_that_does_not_wait_expires() {
     assert_eq!(w.owner(&w.one).unwrap().seat, sentinel(&w.one));
     let pumped = w.engine().pump(t(CLAIMED + LEASE + 2)).unwrap();
     assert_eq!(pumped.reactions.len(), 1);
-    assert_eq!(pumped.summons, []);
+    // The coordinating role heard of it when it gave up.
+    let woken: Vec<_> = pumped.summons.iter().map(|(id, _)| id.seat()).collect();
+    assert_eq!(woken, [&uac()]);
 }
 
 #[test]

@@ -38,6 +38,7 @@ pub fn after(verb: &Verb) -> After {
         | Verb::Show { .. }
         | Verb::List { .. }
         | Verb::Ready { .. }
+        | Verb::Waits { .. }
         | Verb::Changes { .. }
         | Verb::History { .. }
         | Verb::Briefing {}

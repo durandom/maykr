@@ -164,11 +164,12 @@ fn check_narrowing(rule: &Rule) -> Result<(), RuleProblem> {
         CommentAdded, FieldSet, GateVerdict, LabelAdded, LabelRemoved, LandingResult, SessionEnded,
     };
     let on = &rule.on;
-    let given: [(&'static str, bool, &[ChangeName]); 6] = [
+    let given: [(&'static str, bool, &[ChangeName]); 7] = [
         ("label", on.label.is_some(), &[LabelAdded, LabelRemoved]),
         ("field", on.field.is_some(), &[FieldSet]),
         ("addressed", on.addressed.is_some(), &[CommentAdded]),
         ("end", on.end.is_some(), &[SessionEnded]),
+        ("head", on.head.is_some(), &[SessionEnded]),
         ("verdict", on.verdict.is_some(), &[GateVerdict]),
         ("result", on.result.is_some(), &[LandingResult]),
     ];

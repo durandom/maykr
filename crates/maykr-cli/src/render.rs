@@ -6,12 +6,13 @@ use std::fmt::Display;
 use maykr_api::{
     AdoptedView, ApiError, BeadRow, BeadView, BriefView, BriefingView, EntryView, ErrorCode, Home,
     InboxView, MailView, OpenedAs, PreviewView, Reply, RuleView, RulesView, SeatOpenedView,
-    SecretView, StaysOpen, SteeringView, SummonView, Verb, WorktreeView,
+    SecretView, StaysOpen, SteeringView, SummonView, Verb, WaitView, WorktreeView,
 };
 use maykr_core::protocol::ADOPTED;
 use maykr_core::rule::WhyNot;
 use maykr_core::{
-    Actor, Change, InboxKind, LeftOut, Link, ProjectKey, SecretState, Timestamp, VariableName,
+    Actor, ArenaName, Change, InboxKind, LeftOut, Link, ProjectKey, SecretState, Timestamp,
+    VariableName,
 };
 
 use crate::adopt;
@@ -263,6 +264,11 @@ pub fn reply(reply: &Reply, ctx: &Ctx) -> String {
         }
         Reply::Bead(bead) => self::bead(&mut out, &mut hints, bead, ctx),
         Reply::Beads { total, beads } => self::beads(&mut out, &mut hints, *total, beads, ctx),
+        Reply::Waits {
+            total,
+            unknown,
+            waits,
+        } => self::waits(&mut out, &mut hints, (*total, waits), unknown, ctx),
         Reply::Changes { total, changes, .. } => {
             let bead = ctx.parsed.opt("bead");
             if changes.is_empty() {
@@ -912,6 +918,54 @@ fn beads(out: &mut Toon, hints: &mut Vec<String>, total: u32, beads: &[BeadRow],
     }
 }
 
+fn waits(
+    out: &mut Toon,
+    hints: &mut Vec<String>,
+    (total, waits): (u32, &[WaitView]),
+    unknown: &[ArenaName],
+    ctx: &Ctx,
+) {
+    let row = |wait: &WaitView| {
+        let who = wait
+            .who
+            .as_ref()
+            .map_or("nobody".to_owned(), ToString::to_string);
+        let next = match ctx.project {
+            Some(project) => format!("{} --project {project}", wait.next),
+            None => wait.next.clone(),
+        };
+        vec![
+            Cell::text(&wait.bead),
+            Cell::text(who),
+            Cell::text(&wait.on),
+            Cell::text(span(wait.age_ms)),
+            Cell::text(clip(&wait.why, ROW_CLIP, false).0),
+            Cell::text(next),
+        ]
+    };
+    if total > 0 {
+        let rows: Vec<Vec<Cell>> = waits.iter().map(row).collect();
+        let fields = ["bead", "who", "for", "since", "why", "next"];
+        out.plain(0, "count", format!("{} of {total} total", rows.len()));
+        out.table(0, "waits", &fields, &rows);
+    } else if unknown.is_empty() {
+        out.plain(0, "waits", "0 waits, nothing stands still");
+    } else {
+        out.plain(0, "waits", "0 waits known");
+    }
+    if waits.len() < total as usize {
+        let all = format!("waits --limit {total}");
+        hints.push(ctx.run(&all, &format!("for all {total}")));
+    }
+    if !unknown.is_empty() {
+        out.list(0, "unknown", unknown);
+        hints.push(
+            "An Arena under `unknown` could not be asked: what its sessions do is not known"
+                .to_owned(),
+        );
+    }
+}
+
 fn history(out: &mut Toon, hints: &mut Vec<String>, total: u32, entries: &[EntryView], ctx: &Ctx) {
     if total == 0 {
         out.plain(0, "history", "0 changes match");
@@ -1156,6 +1210,7 @@ pub fn advice(error: &ApiError, ctx: Option<&Ctx>) -> Vec<String> {
         }
         ErrorCode::NoProject => vec![run("project list", "to see the Projects")],
         ErrorCode::NotFound => vec![run("list", "to see the beads there are")],
+        ErrorCode::Closed => vec![run("show <bead>", "to see what came of it")],
         ErrorCode::Reserved => vec![
             "Steering goes through `maykr go|hold|clear go|clear hold <bead>` and `maykr apply`"
                 .to_owned(),

@@ -21,13 +21,17 @@ mod pace;
 mod post;
 mod seated;
 mod session;
+mod silence;
 mod step;
 mod tick;
+mod waits;
 mod worktrees;
 
 pub use alarms::Alarmed;
 pub use brief::{Brief, BriefError};
-pub use config::{Config, ConfigError, DEFAULT_HOLD_DEADLINE, DEFAULT_MAX_HOPS, RoleConfig};
+pub use config::{
+    Config, ConfigError, DEFAULT_HOLD_DEADLINE, DEFAULT_MAX_HOPS, DEFAULT_SILENT_AFTER, RoleConfig,
+};
 pub use deliver::NotTyped;
 pub use engine::{Engine, EngineError, Pumped, pointer};
 pub use forget::ENDED_KEPT;
@@ -37,8 +41,10 @@ pub use pace::{Cut, Pace};
 pub use post::{MAIL_RULE, Mail};
 pub use seated::{HeldBy, Opened, SeatError};
 pub use session::{NoWork, REPORT_GRACE, Reported, WAITING_ON, WAITING_ON_SLAYER};
+pub use silence::SILENT_TEXT;
 pub use step::{NoSeat, Pending, Step, Undeliverable, Withdrawn};
 pub use tick::Ticked;
+pub use waits::{Wait, Waits};
 pub use worktrees::{Cleared, DiscardError, LANDED_KEPT, UNCLAIMED_KEPT, UNLANDED_KEPT};
 
 // The tools the adapters drive.

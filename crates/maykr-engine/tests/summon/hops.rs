@@ -204,7 +204,9 @@ fn a_fact_from_evidence_starts_the_count_anew_and_a_session_that_ended_does_not(
     let ended = Fact::SessionEnded {
         seat: sentinel(&w.one),
         end: maykr_core::SessionEnd::Reported {
-            report: Report::Done { head: None },
+            report: Report::Waiting {
+                on: WaitingOn::Slayer,
+            },
         },
     };
     engine

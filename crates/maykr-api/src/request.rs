@@ -250,6 +250,12 @@ pub enum Verb {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         limit: Option<u32>,
     },
+    /// Who waits for whom in the Project, the longest first.
+    Waits {
+        /// The most waits to give. The total is given whatever this says.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        limit: Option<u32>,
+    },
     /// The changes with a number greater than `since`.
     Changes {
         since: ChangeSeq,
@@ -526,6 +532,7 @@ impl Verb {
         "show",
         "list",
         "ready",
+        "waits",
         "changes",
         "history",
         "briefing",
@@ -589,6 +596,7 @@ impl Verb {
             Self::Show { .. } => "show",
             Self::List { .. } => "list",
             Self::Ready { .. } => "ready",
+            Self::Waits { .. } => "waits",
             Self::Changes { .. } => "changes",
             Self::History { .. } => "history",
             Self::Briefing {} => "briefing",
@@ -650,6 +658,7 @@ impl Verb {
             | Self::Show { .. }
             | Self::List { .. }
             | Self::Ready { .. }
+            | Self::Waits { .. }
             | Self::Changes { .. }
             | Self::History { .. }
             | Self::Briefing {}
@@ -733,6 +742,7 @@ impl Verb {
             | Self::Show { .. }
             | Self::List { .. }
             | Self::Ready { .. }
+            | Self::Waits { .. }
             | Self::Changes { .. }
             | Self::History { .. }
             | Self::Briefing {}

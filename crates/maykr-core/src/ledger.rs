@@ -67,6 +67,12 @@ pub struct LedgerState {
     /// into that one, and it leaves when the Slayer gives it back or the
     /// session is gone.
     pub seated: BTreeMap<SeatAddress, Seated>,
+    /// The Arenas the last tick could not ask. A view that asks no Arena
+    /// itself says by this what it does not know.
+    pub unreachable: BTreeSet<ArenaName>,
+    /// What the daemon saw of the running sessions that fetched a brief, by
+    /// their seat. By it a session is found that stopped without a report.
+    pub watched: BTreeMap<SeatAddress, Watched>,
 }
 
 /// A seat the Slayer filled, and what fills it.
@@ -99,6 +105,43 @@ pub const BY_HAND: &str = "by-hand";
 /// No rule of a rule set gives a summon under it.
 pub const OPENED: &str = "opened";
 
+/// What the daemon saw of one running session, and what it did about its
+/// silence. Each step is taken once per brief.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Watched {
+    /// When the session fetched the brief it works on, the last one. With
+    /// another brief everything here begins anew.
+    pub brief: Timestamp,
+    /// When the daemon looked last.
+    pub looked: Timestamp,
+    /// What it saw then. `None`: the program worked, nobody could tell, or
+    /// the watch rested.
+    pub rest: Option<Rest>,
+    /// When the session was reminded to report. It is saved before the
+    /// reminder is typed, so a daemon that died in between types none.
+    pub reminded: Option<Timestamp>,
+    /// Who was told that it is silent.
+    pub told: Option<ToldOfSilence>,
+}
+
+/// A program says that it does not work.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Rest {
+    /// Which statement of the program that is (`Told::stamp`).
+    pub stamp: String,
+    /// When the daemon saw this very statement first.
+    pub since: Timestamp,
+}
+
+/// Who was told of a silent session.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ToldOfSilence {
+    /// The coordinating role, by the fact `timer_fired` on the bead.
+    Coordinator,
+    /// The Slayer, by a notice, because of this.
+    Slayer { why: String },
+}
+
 /// What the daemon knows of a worktree it is to remove one day.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct KeptWorktree {
@@ -127,6 +170,8 @@ impl Default for LedgerState {
             ending: BTreeMap::new(),
             worktrees: BTreeMap::new(),
             seated: BTreeMap::new(),
+            unreachable: BTreeSet::new(),
+            watched: BTreeMap::new(),
         }
     }
 }
@@ -234,6 +279,9 @@ pub struct Intent {
     /// carried out. It is kept, not lost. Before it is carried out after
     /// the hold, the daemon asks whether it is still wanted.
     pub held: bool,
+    /// As many sessions ran as the cap allows when it was last to be
+    /// carried out: it waits for one of them to end.
+    pub at_cap: bool,
     /// The pointer to it, when its seat had a running session to type it
     /// into. `None`: there was no such session, or nothing was tried yet.
     pub pointer: Option<Pointer>,
@@ -252,6 +300,7 @@ impl Intent {
             refused: None,
             stalled: None,
             held: false,
+            at_cap: false,
             pointer: None,
         }
     }
@@ -315,6 +364,9 @@ pub enum Stall {
     /// into it for too long: the session is blocked, shows a dialog, holds
     /// a draft, or nobody can tell.
     NotDelivered,
+    /// Nobody can fill its seat as the daemon is configured now: the role is
+    /// gone since the summon was put down, or has other seats.
+    NoSeat,
 }
 
 /// Why the ledger did not do what it was asked.

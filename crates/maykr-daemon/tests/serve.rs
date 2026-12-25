@@ -152,6 +152,7 @@ fn config() -> Config {
         max_starts: 3,
         max_hops: 4,
         hold_deadline: Duration::from_secs(600),
+        silent_after: Duration::ZERO,
     }
 }
 

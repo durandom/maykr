@@ -53,6 +53,15 @@ impl InboxItem {
             Self::Decision { bead, .. } | Self::Note { bead, .. } => bead,
         }
     }
+
+    /// Whether it comes from this seat: a decision it asked for, or a reply
+    /// or note of it, which begins with its address.
+    pub(crate) fn is_of(&self, seat: &SeatAddress) -> bool {
+        match self {
+            Self::Decision { asked_by, .. } => asked_by.as_ref() == Some(seat),
+            Self::Note { text, .. } => text.starts_with(&format!("{seat}: ")),
+        }
+    }
 }
 
 /// The reply or notice a metadata entry holds, if it is one.
@@ -217,7 +226,8 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
     }
 
     /// What waits for the Slayer across the Project: decisions, replies and
-    /// notices, in the order their beads were created.
+    /// notices, in the order their beads were created. A decision that is
+    /// closed is decided: a notice that lies on it does not ask it again.
     pub fn inbox_slayer(&self) -> Result<Vec<InboxItem>, EngineError> {
         let filter = BeadFilter {
             label: Some(INBOX.to_owned()),
@@ -225,7 +235,7 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
         };
         let mut items = Vec::new();
         for held in self.store.list(&filter)? {
-            if held.kind == BeadKind::Decision {
+            if held.kind == BeadKind::Decision && held.state != BeadState::Closed {
                 let entry = |key: &str| held.metadata.get(key);
                 let options = entry(OPTIONS).map_or("", String::as_str);
                 items.push(InboxItem::Decision {

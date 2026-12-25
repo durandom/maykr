@@ -27,7 +27,9 @@ use maykr_core::harness::May;
 use maykr_core::harness_config::Profile;
 use maykr_core::rule::{RuleSet, SeatScope};
 use maykr_core::{ArenaName, ProjectKey, RoleName};
-use maykr_engine::{Config, DEFAULT_HOLD_DEADLINE, DEFAULT_MAX_HOPS, RoleConfig};
+use maykr_engine::{
+    Config, DEFAULT_HOLD_DEADLINE, DEFAULT_MAX_HOPS, DEFAULT_SILENT_AFTER, RoleConfig,
+};
 use serde::Deserialize;
 use thiserror::Error;
 
@@ -144,6 +146,8 @@ struct Limits {
     max_starts: u32,
     max_hops: Option<u32>,
     hold_deadline: Option<u64>,
+    /// Zero turns the watch off.
+    silent_after: Option<u64>,
 }
 
 /// `roles/<role>.toml`.
@@ -334,6 +338,9 @@ pub fn load(home: &Home, project: &ProjectKey) -> Result<ProjectFiles, FilesErro
         hold_deadline: limits
             .hold_deadline
             .map_or(DEFAULT_HOLD_DEADLINE, Duration::from_secs),
+        silent_after: limits
+            .silent_after
+            .map_or(DEFAULT_SILENT_AFTER, Duration::from_secs),
     };
     config.check().map_err(|error| invalid(&dir, error))?;
     Ok(ProjectFiles {

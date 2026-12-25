@@ -359,6 +359,11 @@ fn the_arguments_and_flags_of_a_command_become_the_fields_of_its_verb() {
             },
         ),
         (vec!["ready"], Verb::Ready { limit: Some(100) }),
+        (vec!["waits"], Verb::Waits { limit: Some(100) }),
+        (
+            vec!["waits", "--limit", "5"],
+            Verb::Waits { limit: Some(5) },
+        ),
         (vec!["session", "list"], Verb::Sessions {}),
         (
             vec!["session", "show", "uac@maykr"],

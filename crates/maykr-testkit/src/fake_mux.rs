@@ -67,6 +67,8 @@ struct FakeSession {
     status: ProgramStatus,
     /// How long the status has held.
     age: Duration,
+    /// Counts the reports of the program: the stamp of the last one.
+    reports: u64,
     attached: Attached,
     shown: Shown,
     /// Counts what changed the screen: what a view saw is its number.
@@ -243,6 +245,7 @@ impl FakeMux {
         if let Some(session) = inner.running(arena, id) {
             session.status = status;
             session.age = Duration::ZERO;
+            session.reports += 1;
             inner.changed(arena, id, Changed::Status);
         }
     }
@@ -397,6 +400,7 @@ impl Mux for FakeMux {
                 sent: Vec::new(),
                 status: ProgramStatus::Idle,
                 age: Duration::ZERO,
+                reports: 0,
                 attached: Attached::No,
                 shown: Shown::EmptyInput,
                 drawn: 0,
@@ -493,7 +497,8 @@ impl Mux for FakeMux {
             state,
             status: match session.status {
                 ProgramStatus::Unknown => Told::by_nobody(ProgramStatus::Unknown),
-                status => Told::by_tool(status, Some(session.age)),
+                status => Told::by_tool(status, Some(session.age))
+                    .stamped(Some(session.reports.to_string())),
             },
             attached: match session.attached {
                 Attached::Unknown => Told::by_nobody(Attached::Unknown),

@@ -54,6 +54,7 @@ fn past_the_receipt_deadline_it_is_notice_worthy_and_no_second_session_starts() 
     assert_eq!(w.mux.running().len(), 1);
 
     // The state stays, the notice is given once, by a new engine too.
+    w.engine().tick(t(99)).unwrap();
     let saved = w.ledger.saved();
     for second in [100, 1000, 100_000] {
         let ticked = w.engine().tick(t(second)).unwrap();

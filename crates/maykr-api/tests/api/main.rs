@@ -20,6 +20,7 @@ mod sessions;
 mod steering;
 mod tools;
 mod trust;
+mod waits;
 mod wire;
 
 use std::collections::BTreeMap;
@@ -91,6 +92,7 @@ fn config() -> Config {
         max_starts: 3,
         max_hops: DEFAULT_MAX_HOPS,
         hold_deadline: Duration::from_secs(120),
+        silent_after: Duration::ZERO,
     }
 }
 
@@ -368,6 +370,7 @@ fn every_verb(w: &World) -> Vec<Verb> {
             limit: None,
         },
         Verb::Ready { limit: None },
+        Verb::Waits { limit: None },
         Verb::Changes {
             since: ChangeSeq(0),
             bead: None,

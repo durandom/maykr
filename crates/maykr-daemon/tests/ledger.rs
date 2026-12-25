@@ -120,6 +120,19 @@ fn a_file_nobody_can_read_is_not_an_empty_ledger() {
 }
 
 #[test]
+fn a_ledger_from_before_the_watch_still_loads() {
+    let scratch = Scratch::new("ledger");
+    let path = scratch.path().join("ledger.json");
+    fs::write(&path, "{\"format\": 1, \"cursor\": 3}").unwrap();
+    // What it does not name is what a daemon that begins now has.
+    let wanted = LedgerState {
+        cursor: ChangeSeq(3),
+        ..LedgerState::default()
+    };
+    assert_eq!(FileLedger::new(&path).load(), Ok(wanted));
+}
+
+#[test]
 fn a_ledger_of_a_newer_daemon_is_not_read_by_an_older_one() {
     let scratch = Scratch::new("ledger");
     let path = scratch.path().join("ledger.json");

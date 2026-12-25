@@ -20,6 +20,15 @@ pub const MAIL_RULE: &str = "unhandled-mail";
 /// Why such a summon wakes its seat. It goes into the brief.
 const MAIL_REASON: &str = "Your seat has mail that is not handled.";
 
+/// The command that sends a seat a post about a bead, for a notice or a
+/// view that says what to do. `what` stands where the text goes.
+pub(crate) fn post_command(seat: &SeatAddress, what: &str, about: &BeadId) -> String {
+    format!("maykr post {seat} \"<{what}>\" --about {about}")
+}
+
+/// What a seat is told in such a post when nobody asked anything.
+pub(crate) const WHAT_TO_DO: &str = "what it shall do";
+
 /// A post, as the seat it is addressed to sees it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Mail {

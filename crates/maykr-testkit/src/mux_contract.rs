@@ -132,6 +132,7 @@ cases![
     nothing_is_done_in_an_arena_that_cannot_be_reached,
     a_view_gives_the_status_the_program_reports_and_who_says_so,
     a_status_that_is_taken_back_is_unknown_and_nobody_says_it,
+    a_status_that_holds_keeps_its_stamp_and_a_new_report_has_another,
     a_view_tells_an_empty_input_box_from_a_draft_and_from_no_box_at_all,
     a_view_names_the_dialog_on_the_screen,
     a_session_nobody_looks_at_has_no_human_attached_or_says_it_cannot_tell,
@@ -535,6 +536,33 @@ fn a_status_that_is_taken_back_is_unknown_and_nobody_says_it(bench: &mut dyn Mux
     assert_eq!(view.status.what, ProgramStatus::Unknown);
     assert_eq!(view.status.source, Source::Nobody);
     assert_eq!(view.status.age, None);
+    assert_eq!(view.status.stamp, None);
+}
+
+/// Whoever looks twice knows by the stamp whether the program said
+/// something in between. The age does not tell: it is worked out with the
+/// clock of whoever looks.
+fn a_status_that_holds_keeps_its_stamp_and_a_new_report_has_another(bench: &mut dyn MuxBench) {
+    let arena = bench.arena();
+    let id = summon(42, SENTINEL);
+    started(bench, &arena, &id);
+    bench.report(&arena, &id, ProgramStatus::Idle);
+    let said = |bench: &mut dyn MuxBench| bench.mux().view(&arena, &id).status;
+
+    let first = said(bench);
+    assert!(first.stamp.is_some());
+    std::thread::sleep(Duration::from_millis(20));
+    bench.show(&arena, &id, Shown::EmptyInput);
+    assert_eq!(said(bench).stamp, first.stamp);
+
+    // It worked and is at rest again: the same words, said anew.
+    bench.report(&arena, &id, ProgramStatus::Working);
+    assert_ne!(said(bench).stamp, first.stamp);
+    bench.report(&arena, &id, ProgramStatus::Idle);
+    let again = said(bench);
+    assert_eq!(again.what, first.what);
+    assert!(again.stamp.is_some());
+    assert_ne!(again.stamp, first.stamp);
 }
 
 fn a_view_tells_an_empty_input_box_from_a_draft_and_from_no_box_at_all(bench: &mut dyn MuxBench) {

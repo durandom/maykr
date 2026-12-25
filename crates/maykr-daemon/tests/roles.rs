@@ -391,6 +391,13 @@ fn a_role_is_told_what_every_session_is_told_and_then_what_its_file_says() {
 }
 
 #[test]
+fn the_coordinating_role_is_told_where_it_sees_what_stands_still() {
+    let uac = DEFAULT_ROLES.iter().find(|(name, _)| *name == "uac");
+    let (_, uac) = uac.expect("the role file of the coordinating role");
+    assert!(uac.contains("Look at `maykr waits` on every wake"));
+}
+
+#[test]
 fn every_session_is_told_of_hints_on_stderr_and_that_the_chat_is_no_channel() {
     for must in [
         "never through this chat",
@@ -411,7 +418,7 @@ fn every_command_a_shipped_prompt_names_is_one_the_cli_has() {
     // nobody has sends its reader into a wall.
     let known = [
         "brief", "show", "report", "ask", "post", "notify", "briefing", "ready", "list", "create",
-        "assign", "land", "update", "comment", "inbox", "seat",
+        "assign", "land", "update", "comment", "inbox", "seat", "waits",
     ];
     let house = ("the house text", HOUSE);
     let opened = ("the first instruction of an opened session", OPENED);

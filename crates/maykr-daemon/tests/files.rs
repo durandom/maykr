@@ -9,9 +9,9 @@ use std::time::Duration;
 
 use maykr_core::ProjectKey;
 use maykr_core::rule::{DEFAULT_RULES, RuleSet, SeatScope};
-use maykr_daemon::files::{self, LIMITS, ROLES, RULES};
+use maykr_daemon::files::{self, DEFAULT_LIMITS, LIMITS, ROLES, RULES};
 use maykr_daemon::{CONFIG_ENV, FilesError, Home, STATE_ENV};
-use maykr_engine::{DEFAULT_HOLD_DEADLINE, DEFAULT_MAX_HOPS};
+use maykr_engine::{DEFAULT_HOLD_DEADLINE, DEFAULT_MAX_HOPS, DEFAULT_SILENT_AFTER};
 use scratch::Scratch;
 
 fn home(scratch: &Scratch) -> Home {
@@ -70,6 +70,7 @@ fn limits_and_roles_come_from_the_configuration_tree() {
     assert_eq!(config.max_starts, 3);
     assert_eq!(config.max_hops, DEFAULT_MAX_HOPS);
     assert_eq!(config.hold_deadline, DEFAULT_HOLD_DEADLINE);
+    assert_eq!(config.silent_after, DEFAULT_SILENT_AFTER);
     let names: Vec<&str> = config.roles.keys().map(|role| role.as_str()).collect();
     assert_eq!(names, ["pm", "sentinel", "uac"]);
     let sentinel = &config.roles[&"sentinel".parse().unwrap()];
@@ -88,11 +89,22 @@ fn the_optional_bounds_are_read_when_they_are_there() {
     let limits = home.project_config(&project()).join(LIMITS);
     write(
         &limits,
-        &format!("{LIMITS_TEXT}max_hops = 2\nhold_deadline = 30\n"),
+        &format!("{LIMITS_TEXT}max_hops = 2\nhold_deadline = 30\nsilent_after = 0\n"),
     );
     let config = files::load(&home, &project()).unwrap().config;
     assert_eq!(config.max_hops, 2);
     assert_eq!(config.hold_deadline, Duration::from_secs(30));
+    assert_eq!(config.silent_after, Duration::ZERO, "0 turns the watch off");
+}
+
+#[test]
+fn the_shipped_limits_watch_for_silent_sessions() {
+    let scratch = Scratch::new("files");
+    let home = configured(&scratch);
+    let limits = home.project_config(&project()).join(LIMITS);
+    write(&limits, DEFAULT_LIMITS);
+    let config = files::load(&home, &project()).unwrap().config;
+    assert_eq!(config.silent_after, Duration::from_secs(120));
 }
 
 #[test]

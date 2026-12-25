@@ -53,7 +53,11 @@ pub(crate) fn status(records: &[Record], now: SystemTime) -> Told<ProgramStatus>
         // A state of a newer protocol: not one to guess at.
         _ => return Told::by_nobody(ProgramStatus::Unknown),
     };
-    Told::by_tool(status, age(root.updated_at.as_deref(), now))
+    let at = root.updated_at.as_deref();
+    // The moment, and not the text: rex writes it with the offset of its
+    // host, and that changes twice a year.
+    let stamp = at.and_then(since_epoch).map(|at| at.as_nanos().to_string());
+    Told::by_tool(status, age(at, now)).stamped(stamp)
 }
 
 /// Whether a human looks at the session, from the clients attached to it.
@@ -214,6 +218,7 @@ mod tests {
             status(&records(&json), now())
         };
         let half_a_minute = Some(Duration::from_secs(30));
+        let stamp = Some("1798064400000000000".to_owned());
         for (state, status) in [
             (r#""working""#, ProgramStatus::Working),
             (r#""idle""#, ProgramStatus::Idle),
@@ -237,8 +242,26 @@ mod tests {
             ),
             (r#""blocked""#, ProgramStatus::Blocked(BlockedOn::Unsaid)),
         ] {
-            assert_eq!(said(state), Told::by_tool(status, half_a_minute), "{state}");
+            let wanted = Told::by_tool(status, half_a_minute).stamped(stamp.clone());
+            assert_eq!(said(state), wanted, "{state}");
         }
+    }
+
+    #[test]
+    fn a_report_is_known_by_its_own_time_whoever_looks_and_whenever() {
+        let stamp = |at: &str, now: SystemTime| {
+            let json = format!(r#"[{{"state":"idle","updated_at":"{at}"}}]"#);
+            status(&records(&json), now).stamp
+        };
+        let first = stamp("2026-12-23T23:20:00.25+01:00", now());
+        assert!(first.is_some());
+        // Looked at later, and written with another offset: the same report.
+        let later = now() + Duration::from_millis(60_007);
+        assert_eq!(stamp("2026-12-23T23:20:00.25+01:00", later), first);
+        assert_eq!(stamp("2026-12-23T22:20:00.250Z", later), first);
+        assert_ne!(stamp("2026-12-23T22:20:00.251Z", later), first);
+        // A time nobody can read names no report.
+        assert_eq!(stamp("soon", now()), None);
     }
 
     #[test]

@@ -28,7 +28,7 @@ use crate::request::{Request, TerminalClaim, Verb, Who};
 use crate::response::{
     AdoptedView, ApiError, BeadRow, BeadView, BriefView, BriefingView, ErrorCode, Home, InboxView,
     LoginView, LoneCommitView, MailView, OpenedAs, PreviewView, Reply, Response, RulesView,
-    SeatOpenedView, SeatTakenView, StaysOpen, SteeringView, SummonView, WorktreeView,
+    SeatOpenedView, SeatTakenView, StaysOpen, SteeringView, SummonView, WaitView, WorktreeView,
 };
 use crate::seating::Seating;
 
@@ -1478,6 +1478,16 @@ fn in_project<P: Projects, T: Tokens>(
                 beads: beads.iter().map(BeadRow::from).collect(),
             })
         }
+        Verb::Waits { limit } => {
+            let found = engine.waits()?;
+            let (total, waits) = cut(found.waits, *limit);
+            let view = |wait| WaitView::of(wait, now);
+            Ok(Reply::Waits {
+                total,
+                unknown: found.unknown,
+                waits: waits.into_iter().map(view).collect(),
+            })
+        }
         Verb::Changes { since, bead, limit } => {
             let store = engine.store();
             let mut changes = store.changes_since(*since)?;
@@ -1782,7 +1792,9 @@ impl From<EngineError> for ApiError {
             EngineError::NoTracker => ErrorCode::NoTracker,
             EngineError::NoSuchMail { .. } | EngineError::NoAuthor { .. } => ErrorCode::NoMail,
             EngineError::NotADecision { .. } => ErrorCode::NotADecision,
-            EngineError::NoAnswer { .. } | EngineError::NotANote => ErrorCode::BadRequest,
+            EngineError::NoAnswer { .. }
+            | EngineError::NotANote
+            | EngineError::WaitsForItself { .. } => ErrorCode::BadRequest,
             EngineError::NoSuchOption { .. } => ErrorCode::NoOption,
             EngineError::Answered { .. } => ErrorCode::Answered,
             EngineError::NotSlayer { .. } => ErrorCode::NotSlayer,

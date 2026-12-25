@@ -28,7 +28,10 @@ mod pace;
 mod pump;
 mod scenario;
 mod seated;
+mod silence;
+mod stalls;
 mod tick;
+mod waits;
 mod work;
 mod worktrees;
 
@@ -40,10 +43,10 @@ use maykr_core::rule::{RuleSet, SeatScope};
 use maykr_core::steering::{Action, Guarded, Steering};
 use maykr_core::{
     Actor, ArenaName, BeadId, BeadKind, BeadState, BeadStore, ChangeKind, ChangeSeq, CommitId,
-    GateRun, Intent, LandingResult, LedgerState, Mux, NewBead, Owner, ParseError, Report,
-    SeatAddress, SessionId, SummonId, Timestamp, Verdict,
+    GateRun, InboxKind, Intent, LandingResult, LedgerState, Mux, NewBead, Owner, ParseError,
+    Report, SeatAddress, SessionId, SummonId, Timestamp, Verdict,
 };
-use maykr_engine::{Brief, Config, DEFAULT_MAX_HOPS, Engine, RoleConfig, pointer};
+use maykr_engine::{Brief, Config, DEFAULT_MAX_HOPS, Engine, InboxItem, RoleConfig, pointer};
 use maykr_testkit::{Crash, FakeForge, FakeGate, FakeLedger, FakeMux, SharedBeadStore};
 
 const T0: Timestamp = Timestamp::from_unix_millis(1_798_000_000_000);
@@ -145,6 +148,7 @@ fn config() -> Config {
         max_starts: 3,
         max_hops: DEFAULT_MAX_HOPS,
         hold_deadline: Duration::from_secs(HOLD_DEADLINE),
+        silent_after: Duration::ZERO,
     }
 }
 
@@ -424,4 +428,47 @@ impl World {
             .unwrap_or_else(|| panic!("the ledger holds no intent {id}"))
             .clone()
     }
+}
+
+/// The daemon beats from second `from` on, `beats` times.
+fn beat(w: &World, from: u64, beats: u64) {
+    for second in from..from + beats {
+        w.engine().pump(t(second)).unwrap();
+        w.engine().tick(t(second)).unwrap();
+    }
+}
+
+/// The notices that wait in the Inbox: each with its bead.
+fn notices(w: &World) -> Vec<(BeadId, String)> {
+    let items = w.engine().inbox_slayer().unwrap().into_iter();
+    let notice = |item| match item {
+        InboxItem::Note {
+            bead,
+            kind: InboxKind::Notice,
+            text,
+        } => Some((bead, text)),
+        _ => None,
+    };
+    items.filter_map(notice).collect()
+}
+
+/// The one notice there is, which must be on `bead` and say all of `words`.
+fn the_notice(w: &World, bead: &BeadId, words: &[&str]) {
+    let notices = notices(w);
+    let [(on, text)] = &notices[..] else {
+        panic!("not one notice: {notices:?}");
+    };
+    assert_eq!(on, bead);
+    for word in words {
+        assert!(text.contains(word), "no {word:?} in {text:?}");
+    }
+}
+
+/// The Slayer read the notice and took it out of the Inbox. Long after, it
+/// has not come back.
+fn dismissed_for_good(w: &World, bead: &BeadId, at: u64) {
+    w.engine().dismiss(bead, &Actor::Slayer, t(at)).unwrap();
+    beat(w, at, 3);
+    beat(w, at + 100 * DEADLINE, 3);
+    assert_eq!(notices(w), []);
 }

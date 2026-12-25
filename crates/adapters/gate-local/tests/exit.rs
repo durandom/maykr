@@ -3,6 +3,7 @@
 //!
 //! - A red gate goes back to the owner three times and no more.
 //! - A landing that meets a conflict does not land.
+//! - A Sentinel that falls silent is brought back without the Slayer.
 //!
 //! Sessions are scripted: a Sentinel works in the worktree of its seat,
 //! publishes its branch and reports its head; the coordinating role asks
@@ -27,7 +28,8 @@ use maykr_core::{
     SummonId, Timestamp, Verdict, Worktrees,
 };
 use maykr_engine::{
-    Brief, Config, DEFAULT_HOLD_DEADLINE, DEFAULT_MAX_HOPS, Engine, RoleConfig, pointer,
+    Brief, Config, DEFAULT_HOLD_DEADLINE, DEFAULT_MAX_HOPS, DEFAULT_SILENT_AFTER, Engine,
+    RoleConfig, SILENT_TEXT, pointer,
 };
 use maykr_forge_git::GitForge;
 use maykr_git_lab::{Lab, MAIN};
@@ -71,6 +73,7 @@ fn config() -> Config {
         max_starts: 3,
         max_hops: DEFAULT_MAX_HOPS,
         hold_deadline: DEFAULT_HOLD_DEADLINE,
+        silent_after: DEFAULT_SILENT_AFTER,
     }
 }
 
@@ -94,7 +97,12 @@ struct Stage<G: Gate> {
     task: BeadId,
     start: CommitId,
     clock: u64,
+    /// How many seconds pass from one round to the next.
+    pace: u64,
     work: Work,
+    /// The first brief of a Sentinel leads to work and to no report: the
+    /// session stops and sits there until it gets another brief.
+    falls_silent: bool,
     /// Lets every gate run that is under way come to its end.
     gate_ends: Box<dyn Fn()>,
     /// Every brief a session got: its seat and the rule of the summon.
@@ -156,7 +164,9 @@ impl<G: Gate> Stage<G> {
             task,
             start,
             clock: 0,
+            pace: 1,
             work,
+            falls_silent: false,
             gate_ends,
             woken: Vec::new(),
             heads: Vec::new(),
@@ -181,7 +191,7 @@ impl<G: Gate> Stage<G> {
     }
 
     /// The session of a seat fetches the brief it was started with and
-    /// every brief it was pointed to.
+    /// every brief it was pointed to, each once.
     fn fetch(&mut self, seat: &SeatAddress, now: Timestamp) -> Vec<Brief> {
         let Some((carrier, session)) = self.session_of(seat) else {
             return Vec::new();
@@ -191,49 +201,74 @@ impl<G: Gate> Stage<G> {
         let state = self.ledger.state();
         let pointed = state.intents.keys();
         let pointed = pointed.filter(|id| sent.contains(&pointer(id)));
-        let ids: Vec<SummonId> = std::iter::once(&carrier).chain(pointed).cloned().collect();
+        let fetched = |id: &&SummonId| {
+            let intent = state.intents.get(id);
+            intent.is_some_and(|intent| intent.receipt.is_some())
+        };
+        let ids = std::iter::once(&carrier).chain(pointed);
+        let ids: Vec<SummonId> = ids.filter(|id| !fetched(id)).cloned().collect();
         let briefs = ids.iter();
         briefs
             .filter_map(|id| self.engine.brief(id, &session, now).ok())
             .collect()
     }
 
-    /// A Sentinel: it works in the worktree of its seat, in step with the
-    /// remote, publishes its branch and reports the head.
-    fn build(&mut self, seat: &SeatAddress) -> Report {
+    /// A Sentinel works in the worktree of its seat, in step with the
+    /// remote.
+    fn work(&mut self, seat: &SeatAddress) {
         let started = self.mux.started();
         let nth = started.iter().filter(|(_, id)| id.seat() == seat).count();
         self.arena.sync().expect("sync");
         let tree = self.arena.worktree(seat).expect("the worktree of the seat");
         (self.work)(&self.lab, &tree.path, nth);
+    }
+
+    /// A Sentinel: it works, publishes its branch and reports the head.
+    fn build(&mut self, seat: &SeatAddress) -> Report {
+        self.work(seat);
         let head = self.arena.publish(seat).expect("publish");
         self.heads.push(head.clone());
         Report::Done { head: Some(head) }
     }
 
     /// The coordinating role: woken for a green verdict, it asks for the
-    /// landing. Whatever else it is woken for, it looks and reports done.
+    /// landing. Woken for a silent session, it looks at what waits and tells
+    /// the seat to go on. Whatever else it is woken for, it looks and
+    /// reports done.
     fn coordinate(&mut self, seat: &SeatAddress, briefs: &[Brief], now: Timestamp) -> Report {
         let actor = Actor::Seat {
             seat: seat.clone(),
             session: None,
         };
         for brief in briefs {
-            if brief.summon.rule().to_string() == "landing" {
+            let rule = brief.summon.rule().to_string();
+            if rule == "landing" {
                 self.engine
                     .request_landing(&actor, &brief.bead, now)
                     .expect("a green verdict to land on");
             }
-        }
-        for mail in self.engine.inbox(seat).expect("inbox") {
-            self.engine.ack(seat, mail.id, now).expect("ack");
+            if rule == "silent" {
+                let waits = self.engine.waits().expect("the view").waits;
+                let silent = waits.iter().find(|wait| wait.bead == brief.bead);
+                let who = silent.and_then(|wait| wait.who.clone());
+                let who = who.expect("a row that says which session is silent");
+                self.engine
+                    .post(
+                        &actor,
+                        &who,
+                        Some(&brief.bead),
+                        "Finish it, and report.",
+                        now,
+                    )
+                    .expect("post");
+            }
         }
         Report::Done { head: None }
     }
 
     /// One round: the daemon, then every session, then the gate.
     fn round(&mut self) {
-        self.clock += 1;
+        self.clock += self.pace;
         let now = t(self.clock);
         self.engine.pump(now).expect("pump");
         self.engine.tick(now).expect("tick");
@@ -243,10 +278,19 @@ impl<G: Gate> Stage<G> {
             let Some((carrier, session)) = self.session_of(&seat) else {
                 continue;
             };
+            for brief in &briefs {
+                let rule = brief.summon.rule().to_string();
+                self.woken.push((seat.clone(), rule));
+            }
+            if self.falls_silent && seat == sentinel(&self.task) && self.woken(&seat).len() < 2 {
+                if !briefs.is_empty() {
+                    self.work(&seat);
+                }
+                continue;
+            }
             if !briefs.is_empty() {
-                for brief in &briefs {
-                    let rule = brief.summon.rule().to_string();
-                    self.woken.push((seat.clone(), rule));
+                for mail in self.engine.inbox(&seat).expect("inbox") {
+                    self.engine.ack(&seat, mail.id, now).expect("ack");
                 }
                 let report = match seat.role.as_str() {
                     "sentinel" => self.build(&seat),
@@ -553,4 +597,43 @@ fn the_local_gate_is_red_for_a_head_that_would_meet_a_conflict() {
     assert_eq!(stage.lab.tip(), resolved);
     assert_eq!(stage.on_main_is("a.txt"), "mine");
     assert!(stage.is_closed());
+}
+
+/// A Sentinel that stops in the middle of its work and does the rest when
+/// it is told to go on.
+fn half_then_whole(lab: &Lab, tree: &Path, _: usize) {
+    let begun = tree.join("half").exists();
+    lab.commit_in(tree, if begun { "whole" } else { "half" }, "done\n");
+}
+
+#[test]
+fn a_sentinel_that_falls_silent_is_brought_back_without_the_slayer() {
+    let mut stage = with_the_local_gate("exit-silent", NO_FAIL, half_then_whole);
+    stage.falls_silent = true;
+    stage.pace = 30;
+    let seat = sentinel(&stage.task);
+
+    stage.until("the silence", |stage| !stage.woken(&uac()).is_empty());
+    // It was reminded once before anybody else heard of it.
+    let (session, _) = stage.session_of(&seat).expect("it still runs");
+    let arena = &config().roles[&seat.role].arena;
+    assert_eq!(stage.mux.sent(arena, &session), [SILENT_TEXT]);
+    assert_eq!(stage.woken(&uac()), ["silent"]);
+    stage.settle();
+
+    // The same session went on, and its work landed.
+    assert_eq!(stage.woken(&seat), ["r4-assign", "r4-comment"]);
+    let silences = |rule: &&&str| **rule == "silent";
+    assert_eq!(stage.woken(&uac()).iter().filter(silences).count(), 1);
+    let started = stage.mux.started();
+    assert_eq!(
+        started.iter().filter(|(_, id)| *id.seat() == seat).count(),
+        1
+    );
+    assert_eq!(stage.mux.stopped(), []);
+    assert_eq!(stage.on_main_is("half"), "done");
+    assert_eq!(stage.on_main_is("whole"), "done");
+    assert!(stage.is_closed());
+    assert_eq!(stage.engine.inbox_slayer().expect("the Inbox"), []);
+    assert_eq!(stage.engine.waits().expect("the view").waits, []);
 }

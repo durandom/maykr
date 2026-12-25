@@ -412,7 +412,12 @@ fn triggers(on: &Trigger, what: &ChangeKind) -> bool {
             on.field.as_ref().is_none_or(|wanted| wanted == field)
         }
         ChangeKind::CommentAdded { to } => on.addressed.is_none_or(|wanted| wanted == to.is_some()),
-        ChangeKind::SessionEnded { end, .. } => on.end.is_none_or(|wanted| wanted == end.name()),
+        ChangeKind::SessionEnded { end, .. } => {
+            on.end.is_none_or(|wanted| wanted == end.name())
+                && on
+                    .head
+                    .is_none_or(|wanted| wanted == reported_head(what).is_some())
+        }
         ChangeKind::GateVerdict { verdict, .. } => {
             on.verdict.is_none_or(|wanted| wanted == *verdict)
         }

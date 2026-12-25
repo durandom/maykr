@@ -675,7 +675,7 @@ fn the_changes_and_what_the_rules_make_of_one() {
         why.contains("\nbead_now:\n  go: true\n  hold: false\n  ready: true\n"),
         "{why}"
     );
-    assert!(why.contains("\nfired: 1 of 19 rules\n"), "{why}");
+    assert!(why.contains("\nfired: 1 of 23 rules\n"), "{why}");
     // Only the rules that react to this kind of change, and the way to the rest.
     assert!(
         why.contains("\nrules[1]{rule,outcome,reaction,why}:\n  r4-assign,fired,"),
@@ -687,7 +687,7 @@ fn the_changes_and_what_the_rules_make_of_one() {
     );
     let all = w.toon(&w.slayer, &["rule", "explain", &last.to_string(), "--full"]);
     assert!(
-        all.contains("\nrules[19]{rule,outcome,reaction,why}:\n"),
+        all.contains("\nrules[23]{rule,outcome,reaction,why}:\n"),
         "{all}"
     );
     assert!(!all.contains("help["), "{all}");
@@ -698,6 +698,97 @@ fn the_changes_and_what_the_rules_make_of_one() {
         m.two, m.mission
     );
     assert_eq!(steering, wanted);
+}
+
+#[test]
+fn every_wait_is_a_row_with_its_age_and_what_to_do() {
+    let m = mission();
+    let w = &m.w;
+    let (one, two) = (m.one.to_string(), m.two.to_string());
+    let session = w.sentinel_at_work(&m.one);
+    let ask = ["ask", &one, "Left or right?", "--option", "left"];
+    let decision = text(&w.ok(&session, &ask)["decision"]).to_owned();
+    w.ok(&session, &["report", "waiting", "--bead", &decision]);
+    w.exit(&sentinel(&m.one));
+    w.pass(7200);
+    let other = w.sentinel_at_work(&m.two);
+    w.ok(&other, &["report", "waiting", "--seat", "uac@maykr"]);
+    w.exit(&sentinel(&m.two));
+    w.beat();
+    w.pass(300);
+
+    let waits = w.toon(&w.slayer, &["waits"]);
+    let rows = format!(
+        "count: 2 of 2 total\n\
+         waits[2]{{bead,who,for,since,why,next}}:\n  \
+         {one},sentinel@maykr/{one},slayer,2h,Left or right?,maykr show {decision}\n  \
+         {two},sentinel@maykr/{two},uac@maykr,5m,until it posts,\
+         \"maykr post sentinel@maykr/{two} \\\"<answer>\\\" --about {two}\"\n"
+    );
+    assert_eq!(waits, rows);
+
+    // Cut, it names the way to all of them. The command of a row and the
+    // next step keep the name of the Project.
+    let waits = w.toon(&w.slayer, &["waits", "--limit", "1", "--project", "maykr"]);
+    assert!(waits.starts_with("count: 1 of 2 total\n"), "{waits}");
+    let show = format!("maykr show {decision} --project maykr\n");
+    assert!(waits.contains(&show), "{waits}");
+    let all = "Run `maykr waits --limit 2 --project maykr` for all 2";
+    assert!(waits.contains(all), "{waits}");
+}
+
+#[test]
+fn a_long_question_is_cut_in_the_row_of_its_wait_and_the_row_names_the_whole() {
+    let m = mission();
+    let w = &m.w;
+    let session = w.sentinel_at_work(&m.one);
+    let question = "why ".repeat(100);
+    let ask = ["ask", m.one.as_str(), question.trim(), "--option", "left"];
+    let decision = text(&w.ok(&session, &ask)["decision"]).to_owned();
+    w.ok(&session, &["report", "waiting", "--slayer"]);
+    let waits = w.toon(&w.slayer, &["waits"]);
+    assert!(!waits.contains(question.trim()), "{waits}");
+    assert!(
+        waits.contains("... (truncated, 399 chars total)"),
+        "{waits}"
+    );
+    assert!(waits.contains(&format!("maykr show {decision}")), "{waits}");
+}
+
+#[test]
+fn that_nothing_waits_is_said_and_an_arena_nobody_could_ask_is_named() {
+    let m = mission();
+    let w = &m.w;
+    w.beat();
+    assert_eq!(
+        w.toon(&w.slayer, &["waits"]),
+        "waits: 0 waits, nothing stands still\n"
+    );
+
+    // With an Arena out of reach that would say too much.
+    let arena = w.arena(&sentinel(&m.one));
+    w.projects.mux().make_unreachable(&arena);
+    w.beat();
+    let unknown = format!(
+        "waits: 0 waits known\nunknown[1]: {arena}\nhelp[1]: \
+         An Arena under `unknown` could not be asked: what its sessions do is not known\n"
+    );
+    assert_eq!(w.toon(&w.slayer, &["waits"]), unknown);
+}
+
+#[test]
+fn a_wait_for_a_closed_bead_is_refused_with_the_way_to_what_came_of_it() {
+    let m = mission();
+    let w = &m.w;
+    let two = m.two.to_string();
+    let session = w.sentinel_at_work(&m.one);
+    w.ok(&w.slayer, &["close", &two]);
+    let out = w.run(Some(&session), &["report", "waiting", "--bead", &two]);
+    let said = format!(
+        "error: bead {two} is closed\ncode: closed\n\
+         help[1]: Run `maykr show <bead>` to see what came of it\n"
+    );
+    assert_eq!((out.code, out.stdout), (1, said));
 }
 
 #[test]
@@ -820,6 +911,31 @@ pub fn shown(reply: maykr_api::Reply, line: &[&str]) -> String {
     let out = maykr_cli::run(&args, &env, &mut Says(reply));
     assert_eq!(out.code, 0, "{}", out.stdout);
     out.stdout
+}
+
+#[test]
+fn a_wait_on_a_bead_that_nobody_owns_says_that_nobody_waits_there() {
+    let head = "a".repeat(40);
+    let wait = maykr_api::WaitView {
+        bead: super::parsed("maykr-7"),
+        who: None,
+        on: "gate".to_owned(),
+        since: maykr_core::Timestamp::from_unix_millis(0),
+        age_ms: 300_000,
+        why: format!("the head {head}"),
+        next: "maykr show maykr-7".to_owned(),
+    };
+    let reply = maykr_api::Reply::Waits {
+        total: 1,
+        unknown: Vec::new(),
+        waits: vec![wait],
+    };
+    let rows = format!(
+        "count: 1 of 1 total\n\
+         waits[1]{{bead,who,for,since,why,next}}:\n  \
+         maykr-7,nobody,gate,5m,the head {head},maykr show maykr-7\n"
+    );
+    assert_eq!(shown(reply, &["waits"]), rows);
 }
 
 #[test]

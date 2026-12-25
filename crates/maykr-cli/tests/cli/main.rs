@@ -94,6 +94,7 @@ fn config() -> Config {
         max_starts: 3,
         max_hops: DEFAULT_MAX_HOPS,
         hold_deadline: Duration::from_secs(120),
+        silent_after: Duration::ZERO,
     }
 }
 
@@ -472,6 +473,7 @@ impl Busy {
             vec!["show", &one],
             vec!["list"],
             vec!["ready"],
+            vec!["waits"],
             vec!["changes"],
             vec!["history"],
             vec!["briefing"],
