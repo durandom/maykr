@@ -1108,10 +1108,16 @@ fn opened_lines(opened: &SeatOpenedView) -> Vec<Line<'static>> {
             "  mode     ",
             "started with yolo: its status line says \"bypass permissions on\" when the checks are off",
         )),
-        Some(OpenedAs::Asking) => lines.push(fact(
-            "  mode     ",
-            "started asking: it asks you before what its role may not do",
-        )),
+        Some(OpenedAs::Asking) => {
+            lines.push(fact(
+                "  mode     ",
+                "started asking: it asks you before what its role may not do",
+            ));
+            // The line that switches the checks off was named before the
+            // yes. Whoever has just written it is told why it did not count.
+            let counts = "A line added to the role file counts from the next start of the daemon.";
+            lines.push(Line::styled(counts, fg(MUTED)));
+        }
         // How that one runs is not said: its role file may have changed.
         None => {}
     }

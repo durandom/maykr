@@ -90,6 +90,9 @@ fn the_name_to_switch_to_stays_on_the_screen_until_esc() {
     ] {
         assert!(screen.contains(part), "no {part:?}:\n{screen}");
     }
+    // The role file was read as it should: nothing is said of the next
+    // start of the daemon.
+    assert!(!screen.contains("next start of the daemon"), "{screen}");
     // The token of the session is its own: it is nowhere on the screen.
     let token = factory.session(&uac()).expect("a token");
     assert!(!screen.contains(&token), "{screen}");
@@ -120,6 +123,10 @@ fn without_yolo_in_the_role_file_the_screen_says_that_the_session_asks() {
     let mode = "mode       started asking: it asks you before what its role may not do";
     assert!(screen.contains(mode), "{screen}");
     assert!(!screen.contains("yolo"), "{screen}");
+    // The line that switches the checks off was named before the yes. The
+    // daemon reads a role file when it starts, and the screen says so.
+    let counts = "A line added to the role file counts from the next start of the daemon.";
+    assert!(screen.contains(counts), "{screen}");
 }
 
 #[test]
