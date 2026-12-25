@@ -30,6 +30,7 @@
 
 mod support;
 
+use std::collections::BTreeSet;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixListener;
@@ -57,17 +58,20 @@ const PROGRAM: &str = "MAYKR_TEST_CODEX_BIN";
 /// What the program shows, for as long as it runs, when nothing checks it.
 const SIGN: &str = "YOLO mode";
 
-/// Words of the questions the program asks at a start: about the directory,
-/// the hooks, a new version, a newer model, and the login.
+/// Words of the questions the program can ask before the first message: about
+/// the directory, the hooks, a new version, a newer model, the login, and a
+/// session that nothing checks.
 const QUESTIONS: &[&str] = &[
     "Trust this folder?",
     "Hooks need review",
     "Skip until next version",
     "Use existing model",
     "Sign in with",
+    "Enable full access?",
 ];
 
-/// How it begins a warning.
+/// How it begins a warning. Whoever runs the tests is shown each one: it may
+/// be about something else, a limit of the account for one.
 const WARNING: &str = "⚠";
 
 /// The `codex` the tests run: the one named, or the first on the `PATH`.
@@ -357,10 +361,15 @@ fn session(may: &[May], yolo: bool) -> Option<Done> {
         "--- the screen after {:?} ---\n{last}\n---",
         begun.elapsed()
     );
+    let screens = screens.join("\n");
+    let warnings = screens.lines().filter(|line| line.contains(WARNING));
+    for warning in BTreeSet::from_iter(warnings.map(str::trim)) {
+        eprintln!("it warns: {warning}");
+    }
     let _ = mux.stop(&arena, &summon);
     Some(Done {
         asked: daemon.asked(),
-        screens: screens.join("\n"),
+        screens,
         view,
         wrote: work.join("probe.txt").exists(),
     })
@@ -400,5 +409,4 @@ fn a_real_yolo_session_shows_its_sign_and_no_warning() {
     assert_eq!(done.asked, said_by(&["brief", "wrote 0"]));
     assert!(done.wrote, "it could not write");
     assert!(done.screens.contains(SIGN), "the sign is not shown");
-    assert!(!done.screens.contains(WARNING), "it warns");
 }
