@@ -364,6 +364,63 @@ pub struct Screen {
     pub styled: bool,
 }
 
+/// Where a reader of a terminal's text stands.
+#[derive(Clone, Copy)]
+enum Within {
+    /// In what is shown.
+    Text,
+    /// After an escape character.
+    Escape,
+    /// After an escape character and what stands before its last one.
+    Charset,
+    /// In a control sequence (CSI): up to a letter.
+    Control,
+    /// In a command to the system (OSC), a title or a link: up to a bell
+    /// or a terminator.
+    Command,
+    /// In any other string (DCS, SOS, PM, APC): up to a terminator.
+    Payload,
+}
+
+impl Screen {
+    /// The text with nothing left in it that steers a terminal: no escape
+    /// sequence, and no control character but the newline. The program of
+    /// a session writes on its screen what it likes, and whoever looks at
+    /// it prints it on a terminal of their own. A sequence that does not
+    /// end takes no more than its line.
+    pub fn plain(&self) -> String {
+        let mut plain = String::with_capacity(self.text.len());
+        let mut within = Within::Text;
+        for c in self.text.chars() {
+            within = match (within, c) {
+                (_, '\n') => {
+                    plain.push(c);
+                    Within::Text
+                }
+                (_, '\u{1b}') => Within::Escape,
+                // Cancelled, or at its terminator, which an escape
+                // character and a backslash are too.
+                (_, '\u{18}' | '\u{1a}' | '\u{9c}') | (Within::Command, '\u{7}') => Within::Text,
+                (_, '\u{9b}') | (Within::Escape, '[') => Within::Control,
+                (_, '\u{9d}') | (Within::Escape, ']') => Within::Command,
+                (_, '\u{90}' | '\u{98}' | '\u{9e}' | '\u{9f}')
+                | (Within::Escape, 'P' | 'X' | '^' | '_') => Within::Payload,
+                (Within::Escape | Within::Charset, ' '..='/') => Within::Charset,
+                (Within::Control, ' '..='?') | (Within::Command | Within::Payload, _) => within,
+                (Within::Escape | Within::Charset, '0'..='~') | (Within::Control, '@'..='~') => {
+                    Within::Text
+                }
+                (_, c) if c.is_control() => within,
+                (_, c) => {
+                    plain.push(c);
+                    Within::Text
+                }
+            };
+        }
+        plain
+    }
+}
+
 /// What became of a typing that depended on the screen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Sent {
