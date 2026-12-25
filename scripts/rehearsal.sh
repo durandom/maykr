@@ -29,6 +29,6 @@ fi
 # loopback answers. Where the system can hold it, nothing of the rehearsal
 # reaches another host, whatever is wrong with the stage.
 MAYKR_REHEARSAL=1 sh scripts/loopback-only.sh rehearsal \
-    "$@" --nocapture --test-threads=1
+    "$@" --nocapture --test-threads=1 --include-ignored
 # The demo plays on the same stage.
 sh scripts/demo.test.sh
