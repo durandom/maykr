@@ -17,7 +17,7 @@ use maykr_core::{
     Actor, BeadError, BeadFilter, BeadId, BeadKind, BeadState, BeadStore, ChangeKind, ChangeSeq,
     ClaimNumber, CommitId, Report, SeatAddress, SessionEnd, Timestamp, Verdict, WaitingOn,
 };
-use maykr_engine::{EngineError, HOLD_TEXT, NoWork};
+use maykr_engine::{EngineError, HOLD_TEXT, InboxItem, NoWork};
 use maykr_testkit::Crash;
 
 use super::{
@@ -393,7 +393,10 @@ fn the_answer_arrived(ran: &Ran, what: &str) {
     let decision = w.store.show(&decision(w).expect("a decision")).unwrap();
     assert_eq!(decision.state, BeadState::Closed, "{what}");
     assert_eq!(decision.metadata["answer"], "New", "{what}");
-    assert_eq!(engine.inbox_slayer().unwrap(), [], "{what}");
+    // At the slow pace the sessions come late to their briefs: that is told.
+    let late = |item: &InboxItem| matches!(item, InboxItem::Note { text, .. } if text.contains("did not fetch its brief"));
+    let left = engine.inbox_slayer().unwrap();
+    assert!(left.iter().all(late), "{what}: {left:?}");
     assert_eq!(engine.inbox(&uac()).unwrap(), [], "{what}");
     assert_eq!(engine.inbox(&sentinel(&w.two)).unwrap(), [], "{what}");
     // The Sentinel is at work again, as the one owner of its bead.

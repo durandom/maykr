@@ -270,6 +270,9 @@ pub enum Stall {
     /// into it for too long: the session is blocked, shows a dialog, holds
     /// a draft, or nobody can tell.
     NotDelivered,
+    /// Nobody can fill its seat as the daemon is configured now: the role is
+    /// gone since the summon was put down, or has other seats.
+    NoSeat,
 }
 
 /// Why the ledger did not do what it was asked.

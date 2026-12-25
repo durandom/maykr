@@ -183,6 +183,7 @@ enum StallForm {
     ReceiptOverdue,
     StartsSpent,
     NotDelivered,
+    NoSeat,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -359,6 +360,7 @@ impl IntentForm {
                     Stall::ReceiptOverdue => StallForm::ReceiptOverdue,
                     Stall::StartsSpent => StallForm::StartsSpent,
                     Stall::NotDelivered => StallForm::NotDelivered,
+                    Stall::NoSeat => StallForm::NoSeat,
                 },
                 since,
             }),
@@ -391,6 +393,7 @@ impl IntentForm {
                     StallForm::ReceiptOverdue => Stall::ReceiptOverdue,
                     StallForm::StartsSpent => Stall::StartsSpent,
                     StallForm::NotDelivered => Stall::NotDelivered,
+                    StallForm::NoSeat => Stall::NoSeat,
                 },
                 since: stalled.since,
             }),

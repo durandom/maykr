@@ -222,6 +222,29 @@ fn an_intent_comes_back_with_everything_it_carried(ledger: &mut dyn Ledger) {
         }),
         ..Intent::new(bead("maykr-15"), "Coordinate it.", t(9))
     };
+    // Every reason a summon can stand still for has its place.
+    let spent = Intent {
+        starts: 3,
+        fired_at: Some(t(80)),
+        stalled: Some(Stalled {
+            why: Stall::StartsSpent,
+            since: t(90),
+        }),
+        ..Intent::new(bead("maykr-16"), "Claim it and do the work.", t(10))
+    };
+    let nobody = Intent {
+        stalled: Some(Stalled {
+            why: Stall::NoSeat,
+            since: t(12),
+        }),
+        ..Intent::new(bead("maykr-17"), "Claim it and do the work.", t(11))
+    };
+    state
+        .intents
+        .insert(summon("6:r7:sentinel@maykr/maykr-16"), spent);
+    state
+        .intents
+        .insert(summon("7:r4-assign:ghost@maykr/maykr-17"), nobody);
     state.intents.insert(summon("5:r3:uac@maykr"), pointed);
     state.intents.insert(summon("1:r3:uac@maykr"), pending);
     state

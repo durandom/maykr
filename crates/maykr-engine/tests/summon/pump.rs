@@ -621,13 +621,14 @@ fn a_summon_no_session_can_be_started_for_is_reported_and_not_kept() {
             why,
         });
     }
+    let last = w.last_change();
 
     let pumped = w.engine().pump(t(1)).unwrap();
 
     assert_eq!(pumped.undeliverable, wanted);
     assert_eq!(pumped.summons, []);
     // The changes are dealt with: they are not read again.
-    assert_eq!(pumped.cursor, w.last_change());
+    assert_eq!(pumped.cursor, last);
     assert!(w.ledger.state().intents.is_empty());
     assert_eq!(w.mux.started(), []);
 }

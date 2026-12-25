@@ -5,12 +5,12 @@ use std::collections::BTreeSet;
 
 use maykr_core::{
     ArenaName, BeadId, BeadStore, Forge, Gate, Ledger, LedgerError, LedgerState, Mux, SeatAddress,
-    Stall, Stalled, SummonId, Timestamp,
+    Stall, SummonId, Timestamp,
 };
 
 use crate::engine::later;
 use crate::pace::Stage;
-use crate::{Engine, EngineError, Step};
+use crate::{Engine, EngineError, Pending, Step};
 
 /// What a tick found and did.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -50,8 +50,8 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
     /// An intent nothing was done about yet, after a crash or because the
     /// cap, a hold or an unknown stood in the way, is carried out now if it
     /// can be. For an intent that was carried out, the mux is asked about
-    /// the seat. Its own session runs: wait; past the receipt deadline that
-    /// is recorded as notice-worthy, and still no second session is started.
+    /// the seat. Its own session runs: wait; past the receipt deadline the
+    /// Slayer is told, and still no second session is started.
     /// Another session runs for the seat: it was pointed to the summon, and
     /// is pointed to it again when the pointer went unanswered (`deliver`).
     /// No session runs, for certain: one is started again under the same
@@ -145,9 +145,20 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
         id: &SummonId,
         now: Timestamp,
     ) -> Result<Step, LedgerError> {
+        let seat = id.seat();
+        // It could be started when it was put down, and the configuration is
+        // another one since.
+        if let Err(why) = self.configured(seat) {
+            let told = format!(
+                "The summon {id} waits: no session can be started for {seat}, for {why}. It is \
+                 carried out when that has changed."
+            );
+            self.stall(state, id, Stall::NoSeat, told, now)?;
+            return Ok(Step::Pending(Pending::NoSeat { why }));
+        }
         let fired_at = state.intents.get(id).and_then(|intent| intent.fired_at);
         if let Some(fired_at) = fired_at {
-            match self.session_of(id.seat()) {
+            match self.session_of(seat) {
                 // Unknown stops: neither a second session nor a notice.
                 Err(reason) => return Ok(Step::Unknown { reason }),
                 // The session of the seat was pointed to it: the pointer
@@ -157,15 +168,12 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
                     if now <= later(fired_at, self.config.receipt_deadline) {
                         return Ok(Step::Running);
                     }
-                    if let Some(intent) = state.intents.get_mut(id)
-                        && intent.stalled.is_none()
-                    {
-                        intent.stalled = Some(Stalled {
-                            why: Stall::ReceiptOverdue,
-                            since: now,
-                        });
-                        self.ledger.save(state)?;
-                    }
+                    let told = format!(
+                        "The session of {seat} was started for the summon {id} and did not fetch \
+                         its brief in {} seconds. No second one is started beside it.",
+                        self.config.receipt_deadline.as_secs()
+                    );
+                    self.stall(state, id, Stall::ReceiptOverdue, told, now)?;
                     return Ok(Step::Overdue);
                 }
                 // The Arena was asked and no session runs for the seat: the

@@ -112,6 +112,30 @@ pub(crate) fn later(at: Timestamp, by: Duration) -> Timestamp {
     Timestamp::from_unix_millis(at.unix_millis().saturating_add(by))
 }
 
+/// Puts a notice for the Slayer about a bead into the state, and gives the
+/// reaction it is. The same change read twice gives the same notice: the one
+/// that is there already stays as it is.
+pub(crate) fn tell(
+    state: &mut LedgerState,
+    change: ChangeSeq,
+    bead: &BeadId,
+    told: String,
+    now: Timestamp,
+) -> Reaction {
+    let notice = Reaction::NotifySlayer {
+        bead: bead.clone(),
+        kind: InboxKind::Notice,
+    };
+    let known = |held: &ReactionIntent| {
+        held.change == change && held.reaction == notice && held.reason == told
+    };
+    if !state.reactions.iter().any(known) {
+        let intent = ReactionIntent::new(change, notice.clone(), told, now);
+        state.reactions.push(intent);
+    }
+    notice
+}
+
 /// The text sent to a running session in place of a second session: a
 /// pointer to the summon whose brief it shall fetch.
 pub fn pointer(id: &SummonId) -> String {
@@ -335,8 +359,9 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
             let Reaction::Summon { seat, rule, reason } = reaction else {
                 // The same change read twice gives the same reaction: the
                 // one that is there already stays as it is.
-                let known =
-                    |held: &ReactionIntent| held.change == change.seq && held.reaction == reaction;
+                let known = |held: &ReactionIntent| {
+                    held.change == change.seq && held.reaction == reaction && held.reason == why
+                };
                 if !state.reactions.iter().any(known) {
                     let intent = ReactionIntent::new(change.seq, reaction.clone(), why, now);
                     state.reactions.push(intent);
@@ -345,6 +370,11 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
                 continue;
             };
             if let Err(why) = self.fits(&seat)? {
+                let told = format!(
+                    "Rule {rule} wakes {seat} for this bead, and no session can be started \
+                     for it: {why}."
+                );
+                tell(state, change.seq, &bead.id, told, now);
                 pumped.undeliverable.push(Undeliverable {
                     change: change.seq,
                     rule,
@@ -465,20 +495,11 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
         }
         if *hops == max.saturating_add(1) {
             let bead = &change.bead;
-            let notice = Reaction::NotifySlayer {
-                bead: bead.clone(),
-                kind: InboxKind::Notice,
-            };
             let why = format!(
                 "The mail thread on {bead} was cut after {max} hops: \
                  the post of {from} to {to} is stored and wakes nobody."
             );
-            let known =
-                |held: &ReactionIntent| held.change == change.seq && held.reaction == notice;
-            if !state.reactions.iter().any(known) {
-                let intent = ReactionIntent::new(change.seq, notice.clone(), why, now);
-                state.reactions.push(intent);
-            }
+            let notice = tell(state, change.seq, bead, why, now);
             pumped.reactions.push((change.seq, notice));
         }
         true
@@ -500,22 +521,30 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
 
     /// Whether a session can be started for a seat at all.
     pub(crate) fn fits(&self, seat: &SeatAddress) -> Result<Result<(), NoSeat>, BeadError> {
-        if seat.project != self.config.project {
-            return Ok(Err(NoSeat::OtherProject));
+        if let Err(why) = self.configured(seat) {
+            return Ok(Err(why));
         }
-        let Some(role) = self.config.roles.get(&seat.role) else {
-            return Ok(Err(NoSeat::UnknownRole));
+        let Some(bead) = &seat.bead else {
+            return Ok(Ok(()));
         };
-        Ok(match (role.scope, &seat.bead) {
-            (SeatScope::Project, None) => Ok(()),
+        match self.store.show(bead) {
+            Ok(_) => Ok(Ok(())),
+            Err(BeadError::NotFound { id }) => Ok(Err(NoSeat::NoSuchBead { bead: id })),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Whether the configuration has a seat of this form. Nobody is asked.
+    pub(crate) fn configured(&self, seat: &SeatAddress) -> Result<(), NoSeat> {
+        if seat.project != self.config.project {
+            return Err(NoSeat::OtherProject);
+        }
+        let role = self.role(seat).ok_or(NoSeat::UnknownRole)?;
+        match (role.scope, &seat.bead) {
+            (SeatScope::Project, None) | (SeatScope::Bead, Some(_)) => Ok(()),
             (SeatScope::Project, Some(_)) => Err(NoSeat::BeadGiven),
             (SeatScope::Bead, None) => Err(NoSeat::BeadMissing),
-            (SeatScope::Bead, Some(bead)) => match self.store.show(bead) {
-                Ok(_) => Ok(()),
-                Err(BeadError::NotFound { id }) => Err(NoSeat::NoSuchBead { bead: id }),
-                Err(error) => return Err(error),
-            },
-        })
+        }
     }
 
     /// Carries out one intent and saves what became of it: delivers to the
@@ -588,15 +617,11 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
 
         let starts = intent.starts;
         if starts >= self.config.max_starts {
-            self.mark(state, id, |intent| {
-                let spent = Stall::StartsSpent;
-                if intent.stalled.as_ref().map(|stalled| stalled.why) != Some(spent) {
-                    intent.stalled = Some(Stalled {
-                        why: spent,
-                        since: now,
-                    });
-                }
-            })?;
+            let told = format!(
+                "A session of {seat} was started {starts} times for the summon {id} and none \
+                 fetched the brief. None is started for it again."
+            );
+            self.stall(state, id, Stall::StartsSpent, told, now)?;
             return Ok(Step::Pending(Pending::StartsSpent { starts }));
         }
         let cap = self.config.cap;
@@ -743,7 +768,7 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
     /// Records a notice-worthy state of an intent and tells the Slayer of
     /// it, in one save, unless that state is recorded already: it is told
     /// once.
-    fn stall(
+    pub(crate) fn stall(
         &mut self,
         state: &mut LedgerState,
         id: &SummonId,
@@ -758,12 +783,8 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
             return Ok(());
         }
         intent.stalled = Some(Stalled { why, since: now });
-        let notice = Reaction::NotifySlayer {
-            bead: intent.bead.clone(),
-            kind: InboxKind::Notice,
-        };
-        let notice = ReactionIntent::new(id.seq(), notice, told, now);
-        state.reactions.push(notice);
+        let bead = intent.bead.clone();
+        tell(state, id.seq(), &bead, told, now);
         self.ledger.save(state)
     }
 

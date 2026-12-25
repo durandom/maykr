@@ -394,6 +394,34 @@ fn the_same_notice_is_not_put_there_twice() {
 }
 
 #[test]
+fn a_notice_on_an_answered_decision_does_not_ask_it_again() {
+    let w = world();
+    let decision = asked(&w);
+    let mut engine = w.engine();
+    engine
+        .answer(&decision, None, Some("Neither."), &Actor::Slayer, t(6))
+        .unwrap();
+    // The seat that asked was to be woken with the answer, and was not.
+    let text = "Nobody fetched the brief.";
+    engine
+        .notify(&decision, InboxKind::Notice, text, t(7))
+        .unwrap();
+
+    let notice = InboxItem::Note {
+        bead: decision.clone(),
+        kind: InboxKind::Notice,
+        text: text.to_owned(),
+    };
+    assert_eq!(engine.inbox_slayer().unwrap(), [notice]);
+    engine.dismiss(&decision, &Actor::Slayer, t(8)).unwrap();
+    assert_eq!(engine.inbox_slayer().unwrap(), []);
+    // The answer stands.
+    let held = w.store.show(&decision).unwrap();
+    assert_eq!(held.metadata["answer"], "Neither.");
+    assert_eq!(held.state, BeadState::Closed);
+}
+
+#[test]
 fn a_decision_is_asked_for_not_notified() {
     let w = world();
     let refused = w
