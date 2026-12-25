@@ -17,7 +17,6 @@
 //! screen  the lines the terminal shows, with their styling; of a program
 //!         that ended by itself, the last it showed
 //! forget  as stop, for a session that ended by itself
-//! follow  one long run of `rex events`: a hint for every change
 //! ```
 //!
 //! What a view says, and who says it:
@@ -62,11 +61,13 @@
 //! The server of an Arena on another host is asked over there
 //! (`RexMux::with_arena_over`): whoever runs commands on that Arena runs
 //! the rex of that host, with the same script and the same input. So every
-//! verb is one command there. Such an Arena is not followed: nothing keeps
-//! a connection to it.
+//! verb is one command there.
+//!
+//! No Arena is followed: the daemon asks. The events of rex name a terminal
+//! and not its label, so telling whose session changed would take a map
+//! this adapter does not keep.
 
 mod bridge;
-mod follow;
 mod label;
 mod provision;
 mod terminals;
@@ -80,7 +81,7 @@ use std::time::{Duration, SystemTime};
 
 use maykr_core::{ArenaExec, SummonId};
 use maykr_core::{ArenaName, Ending, LaunchSpec, Mux, MuxError, Session, SessionState, Started};
-use maykr_core::{Attached, BlockedOn, Following, InputBox, ProgramStatus, Screen, Seen};
+use maykr_core::{Attached, BlockedOn, InputBox, ProgramStatus, Screen, Seen};
 use maykr_core::{Sent, SessionView, Told};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -315,13 +316,11 @@ impl RexMux {
             .map_err(|error| failed(format!("the answer cannot be read: {error}: {answer:?}")))
     }
 
-    /// The sessions of rex that lie in the namespace, each with its label:
-    /// what the server has, without a look at any of them.
-    /// With them, the clients that are connected to the server.
-    fn labels(&self, arena: &ArenaName) -> Result<Labels, MuxError> {
-        let prefix = label::namespace_prefix(&self.namespace);
-        let arguments = json!({ "op": "labels", "namespace": self.namespace, "prefix": prefix });
-        self.ask(arena, &arguments)
+    /// Asks the server of the Arena for nothing but an answer: one that is
+    /// away says so.
+    fn reach(&self, arena: &ArenaName) -> Result<(), MuxError> {
+        let _: serde::de::IgnoredAny = self.ask(arena, &json!({ "op": "reach" }))?;
+        Ok(())
     }
 
     /// One look at the session under `id`: what the server has under the
@@ -537,19 +536,6 @@ impl Mux for RexMux {
         Ok(())
     }
 
-    fn follow(&self, arena: &ArenaName) -> Result<Box<dyn Following>, MuxError> {
-        let at = self.at(arena)?;
-        // The words for a server over there name another one on this host.
-        if at.there.is_some() {
-            return Err(MuxError::Failed {
-                arena: arena.clone(),
-                reason: "an arena on another host is not followed".to_owned(),
-            });
-        }
-        let following = follow::RexFollowing::begin(self, arena, &at.server)?;
-        Ok(Box::new(following))
-    }
-
     fn report_command(&self, status: ProgramStatus) -> Option<String> {
         Some(report_command(status))
     }
@@ -677,28 +663,6 @@ impl Look {
             }),
         }
     }
-}
-
-/// The sessions of a namespace, by label, and who is connected.
-#[derive(Debug, Deserialize)]
-struct Labels {
-    #[serde(deserialize_with = "list_or_empty_table")]
-    sessions: Vec<Labelled>,
-    #[serde(deserialize_with = "list_or_empty_table")]
-    clients: Vec<Connected>,
-}
-
-#[derive(Debug, Deserialize)]
-struct Labelled {
-    session_id: String,
-    label: String,
-}
-
-/// A client of the server, and what sort of program it said it is.
-#[derive(Debug, Deserialize)]
-struct Connected {
-    client_id: String,
-    kind: Option<String>,
 }
 
 /// The answer to a survey.
@@ -849,12 +813,10 @@ mod tests {
         let screen = mux.screen(arena, &id).map(drop);
         let typed = mux.send_if_unchanged(arena, &id, "Anyone?", &seen);
         let forget = mux.forget(arena, &id);
-        let follow = mux.follow(arena).map(drop);
         for (verb, result) in [
             ("screen", screen),
             ("send_if_unchanged", typed.map(drop)),
             ("forget", forget),
-            ("follow", follow),
         ] {
             match result {
                 Err(error) if is(&error) => {}
@@ -889,6 +851,22 @@ mod tests {
             mux.with_namespace("Not One").map(drop),
             Err(ConfigError::BadNamespace(_))
         ));
+    }
+
+    #[test]
+    fn no_arena_is_followed_and_no_tool_is_run_to_say_so() {
+        // Were the tool run, the error would be "cannot be reached".
+        let mux = mux_running(PathBuf::from("/no/such/program"));
+
+        for name in ["ganymede", "nereid"] {
+            match mux.follow(&arena(name)).map(drop) {
+                Err(MuxError::Failed { arena: of, reason }) => {
+                    assert_eq!(of, arena(name));
+                    assert!(reason.contains("followed"), "{reason}");
+                }
+                other => panic!("{name}: {other:?}"),
+            }
+        }
     }
 
     #[test]

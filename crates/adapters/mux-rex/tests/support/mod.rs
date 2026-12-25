@@ -767,9 +767,9 @@ impl MuxBench for Bench {
         open == self.beside.len() as u64
     }
 
-    /// Only a server the daemon's host can listen to.
-    fn follows(&self, arena: &ArenaName) -> bool {
-        self.at(arena).there.is_none()
+    /// No Arena is followed: the daemon asks.
+    fn follows(&self, _arena: &ArenaName) -> bool {
+        false
     }
 }
 

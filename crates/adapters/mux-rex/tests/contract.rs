@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use maykr_core::SummonId;
 use maykr_core::{ArenaName, BeadId, Ending, LaunchSpec, Mux, MuxError, SessionState, Started};
-use maykr_core::{Attached, Changed, Dialog, InputBox, ProgramStatus, Sent, Source};
+use maykr_core::{Attached, Dialog, InputBox, ProgramStatus, Sent, Source};
 use maykr_mux_rex::RexMux;
 use maykr_testkit::mux_contract::{MuxBench, Shown};
 use support::{Bench, PrivateServer, arena, skipped, wait_until};
@@ -1075,85 +1075,6 @@ fn forgetting_an_ended_session_makes_room_on_a_server_that_is_full() {
     bench.mux.stop(&ganymede, &ids[2]).unwrap();
     let again = bench.mux.start(&ganymede, &ids[0], &spec(&ids[0]));
     assert_eq!(again, Ok(Started::New));
-}
-
-#[test]
-fn a_following_tells_nothing_of_what_a_stopped_session_left_to_a_person() {
-    if skipped().is_some() {
-        return;
-    }
-    let server = PrivateServer::start("beside", &[]);
-    let mut bench = Bench::new(&["cat"], &server, &server, server.no_server());
-    let (ganymede, id) = started(&mut bench);
-    bench.open_beside(&ganymede, &id);
-    let mut following = bench.mux.follow(&ganymede).unwrap();
-    // What is told up to `last`, or for ten seconds when that never comes.
-    let mut told_until = |last: Changed| {
-        let mut told = Vec::new();
-        while told.last() != Some(&last) {
-            let Some(change) = following.next(Duration::from_secs(10)).unwrap() else {
-                break;
-            };
-            assert_eq!(change.id, id);
-            told.push(change.what);
-        }
-        told
-    };
-
-    let of_a_stop = [Changed::Ended, Changed::Forgotten];
-
-    bench.mux.stop(&ganymede, &id).unwrap();
-    assert_eq!(told_until(Changed::Forgotten), of_a_stop);
-    started(&mut bench);
-    assert_eq!(told_until(Changed::Started), [Changed::Started]);
-    // They close their terminals while the new session runs. What is told
-    // next is what becomes of that one, and nothing before it.
-    bench.close_beside();
-    assert_eq!(bench.mux.state(&ganymede, &id), SessionState::Running);
-    bench.mux.stop(&ganymede, &id).unwrap();
-    assert_eq!(told_until(Changed::Forgotten), of_a_stop);
-}
-
-#[test]
-fn a_following_ends_when_its_server_goes_away() {
-    if skipped().is_some() {
-        return;
-    }
-    let server = PrivateServer::start("followed", &[]);
-    let mut bench = Bench::stand_in(&server, &server, server.no_server());
-    let (ganymede, id) = started(&mut bench);
-    let mut following = bench.mux.follow(&ganymede).unwrap();
-    bench.report(&ganymede, &id, ProgramStatus::Idle);
-    let mut told = Vec::new();
-    wait_until("the report to be told", || {
-        let next = following.next(Duration::from_millis(200));
-        told.extend(next.unwrap());
-        told.iter().any(|change| change.what == Changed::Status)
-    });
-    // The bench looked at the session many times to see the report
-    // arrive. None of those looks was somebody looking.
-    assert!(
-        told.iter().all(|change| change.what != Changed::Clients),
-        "{told:?}"
-    );
-    drop(bench);
-
-    drop(server);
-
-    let asked = std::time::Instant::now();
-    let over = loop {
-        match following.next(Duration::from_millis(200)) {
-            Ok(_) if asked.elapsed() < Duration::from_secs(10) => {}
-            other => break other,
-        }
-    };
-    assert!(
-        matches!(over, Err(MuxError::Unreachable { .. })),
-        "{over:?}"
-    );
-    // Over stays over.
-    let again = following.next(Duration::from_millis(10));
-    assert!(matches!(again, Err(MuxError::Unreachable { .. })));
 }
 
 // What is not maykr's.

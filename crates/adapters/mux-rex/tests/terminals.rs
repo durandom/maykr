@@ -446,3 +446,25 @@ fn a_name_that_is_no_name_of_a_terminal_is_not_asked_about() {
         assert_eq!(found, Ok(None), "{name:?}");
     }
 }
+
+#[test]
+fn an_arena_that_is_away_says_so_when_a_terminal_is_looked_for() {
+    if skipped().is_some() {
+        return;
+    }
+    let bench = Bench::on(server());
+    let nereid = arena("nereid");
+    // Whatever is looked for: a name the server could know, and one that is
+    // no name and is never handed to it. "No such terminal" would let the
+    // caller act as if the Arena had answered.
+    let name = "block:01a2aa07-231b-710d-a798-d2c572ee7520";
+    for name in [name, "by hand", ""] {
+        match bench.mux.find(&nereid, name, &[1]) {
+            Err(TerminalError::Unreachable { arena, reason }) => {
+                assert_eq!(arena, nereid, "{name:?}");
+                assert!(!reason.is_empty(), "{name:?}");
+            }
+            other => panic!("{name:?}: {other:?}"),
+        }
+    }
+}

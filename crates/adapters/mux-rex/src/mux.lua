@@ -2,7 +2,7 @@
 -- connection to the server. Its arguments (rex.args), which the adapter
 -- hands in on standard input, never on the command line:
 --
---   op         survey | start | send | stop | view | forget | labels
+--   op         survey | start | send | stop | view | forget | reach
 --              find | look | type, for a terminal the adapter did not make
 --   namespace  the namespace of the mux
 --   prefix     what the labels of the sessions in question start with
@@ -332,23 +332,11 @@ if a.op == "survey" then
   return { sessions = survey(a.prefix) }
 end
 
-if a.op == "labels" then
-  local list, err = rex.call("session.list")
-  if list == nil then fail("session.list", err) end
-  local found = {}
-  for _, s in ipairs(list.sessions or {}) do
-    if s.label:sub(1, #a.prefix) == a.prefix then
-      table.insert(found, { session_id = s.session_id, label = s.label })
-    end
-  end
-  -- Who is connected, and what sort of program each said it is. A server
-  -- that does not say is not asked twice: the sessions are the answer.
-  local connected = {}
-  local clients = rex.call("client.list")
-  for _, c in ipairs((clients or {}).clients or {}) do
-    table.insert(connected, { client_id = c.client_id, kind = (c.info or {}).kind })
-  end
-  return { sessions = found, clients = connected }
+if a.op == "reach" then
+  -- Nothing but an answer: a server that is away says so.
+  local status, err = rex.call("server.status")
+  if status == nil then fail("server.status", err) end
+  return { instance = status.instance_id }
 end
 
 if a.op == "view" then

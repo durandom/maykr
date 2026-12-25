@@ -98,7 +98,7 @@ impl Terminals for RexMux {
     ) -> Result<Option<TerminalId>, TerminalError> {
         if !is_name(name) {
             // Still an answer of the Arena: one that is away says so.
-            self.labels(arena).map_err(of_terminals)?;
+            self.reach(arena).map_err(of_terminals)?;
             return Ok(None);
         }
         let arguments = json!({ "op": "find", "name": name, "under": under });
