@@ -28,7 +28,8 @@ global profile, `<config>/harness/claude.toml`, that names the keys of the other
 - **Without the table maykr writes no settings of a host at all.** So a profile that is older than the table
   cannot delete the hooks of other programs.
 - `hooks` is held as a whole: one table with entries of several programs, and maykr's own profile says
-  `hooks = {}` for its Sessions.
+  `hooks = {}` for its Sessions. **Without the line `"others"` that empty table goes over the one of the host, and
+  every hook is gone.**
 - The table counts for every host. When 1.0 has left the last one, its line goes. `maykrd apply` then writes
   those of the keys that the profile declares, and the others show as undeclared until somebody declares
   them. That is the whole take-over.
@@ -114,12 +115,33 @@ A harness that fails gets the rules by a flag when it is spawned. Its file keeps
 | 1 | vega 1.0 with "rules by a hook" and "standing back": `mise run install`. It applies hooks and no instruction file, so the rules stand in both places now | `vega config hooks` says `ok`. `vega-mux hook rules` prints in 1.0's mux, and nothing in maykr's | install the version before |
 | 2 | The Slayer starts `codex --no-daemon` once and approves the hook | a codex Sentinel of 1.0 starts without a question | none needed |
 | 3 | Every codex and pi session that is older than step 1 is closed. A claude session is closed or gets `/reload-plugins`: it reads its file again when it compacts, and would lose the rules after step 4 | `ps -axo lstart=,comm=` shows none that is older and was not reloaded | none needed |
-| 4 | `vega config apply instructions`. The files hold the Slayer's own rules now | `grep -inwE 'vegad?\|maykrd?'` finds nothing in the three files. The rules hold in new sessions | copy `<file>.vega-bak` back |
+| 4 | `vega config apply instructions`. The files hold the Slayer's own rules now | The `grep` below the table finds nothing. The rules hold in new sessions | copy `<file>.vega-bak` back |
 | 5 | vega 1.0 with "no unit for the three files": `mise run install`. From here on it writes none of them | `vega config` lists no `claude.md`. `shasum` of the files is as before | install the version before |
-| 6 | maykr with `maykrd apply`. A `claude.toml` that is older than the table gets `[held]` at its end, by hand. `maykrd drift` prints what to add | `maykrd drift` shows one row, `env.DISABLE_AUTOUPDATER`, and nine held keys | take the table out: no settings are written then |
+| 6 | maykr with `maykrd apply`. A `claude.toml` that is older than the table gets `[held]` at its end, by hand. `maykrd drift` prints what to add | `maykrd drift` shows one row, `env.DISABLE_AUTOUPDATER`, and nine held keys. A row for `hooks`, or one that says `none stays`, means that the table is not right | take the table out: no settings are written then |
 | 7 | The Slayer makes the texts. `maykrd check` has a command for each file that has no source. He reads what it copied and changes what he likes: that is his yes | `maykrd check` says `ok` for all three files | take the texts away: the files are left alone |
-| 8 | `maykrd apply` | the table `drift` is empty. `vega config` says what it said before step 6 | see below |
-| 9 | Later, when 1.0 leaves: its line in `[held]` goes, the hooks of others are declared or dropped, then `maykrd apply` | the table `held` is empty | the line comes back, then see below |
+| 8 | Look at `maykrd drift` once more: what to look for stands below. Then `maykrd apply` | the table `drift` is empty. `vega config` says what it said before step 6 | see below |
+| 9 | Later, when 1.0 leaves: its line in `[held]` goes, then `maykrd drift`, then `maykrd apply` | the line of 1.0 is gone from the table `held` | the line comes back, then see below |
+| 10 | The hooks of others, on a day of their own. A copy of `settings.json` by hand, since maykr keeps the last one alone. What shall stay is declared in the profile. The line `"others"` goes, then `maykrd drift` | the row of `hooks` says how many entries go and how many stay: `a table of 3 with 6 entries: 2 stay`. Only when that is what was meant, `maykrd apply` | the line comes back, and the hooks out of the copy |
+
+**The `grep` of step 4.** It finds a name such as `VEGA_HOME` too, since step 7 refuses a text that has one:
+
+```
+grep -inE '(^|[^[:alpha:]])(vegad?|maykrd?)([^[:alpha:]]|$)' \
+    ~/.claude/CLAUDE.md ~/.codex/AGENTS.md ~/.pi/agent/AGENTS.md
+```
+
+**What to look for before a write.** `maykrd apply` writes the rows of the table `drift` and nothing else. So a
+person reads them:
+
+- `found` in the row of a key. `none stays` and `1 stays` say how much of a table is left after the write. The rest is
+  what somebody put there, and it goes. `another text` is a value that is not shown: look at it in the file.
+- The row of `instructions` with `changed`. The whole file is replaced. `maykrd check` says how many lines it has
+  that the text has not, and has the command that keeps them.
+- The table `links`. A file takes the place of a link to an instruction file, and a repository of the person's that
+  it led into is not read any more. Settings are written where the link leads to: that repository has a change then.
+- `held`. A key that maykr declares and another program writes on this host has to stand there. One that is missing
+  is a row of `drift`, and maykr takes it over. A key that maykr does not declare is never written.
+- `not_looked_at` and `left`. What stands there is not written.
 
 **The way back from a write of maykr's.**
 
@@ -127,6 +149,8 @@ A harness that fails gets the rules by a flag when it is spawned. Its file keeps
   one is `<file>.before-maykr`. When that is empty there was no file: delete it.
 - Take the text away as well, or `maykrd check` goes on to call the old file wrong. Nothing writes the new one
   again by itself.
+- Where a file took the place of a link, what the link led to is as it was. `maykrd drift` named it before, and
+  `maykrd apply` after the write. The link is made again by hand.
 - `settings.json` is written by others too, and what they wrote since is not in the copy. Take the one key out
   by hand there.
 
