@@ -921,7 +921,9 @@ dependencies = [
 name = "maykr-shims"
 version = "0.0.0"
 dependencies = [
+ "maykr-core",
  "maykr-git-lab",
+ "maykr-guard-dcg",
  "memchr",
  "serde_json",
 ]
