@@ -721,6 +721,21 @@ fn that_nothing_waits_is_said_and_an_arena_nobody_could_ask_is_named() {
 }
 
 #[test]
+fn a_wait_for_a_closed_bead_is_refused_with_the_way_to_what_came_of_it() {
+    let m = mission();
+    let w = &m.w;
+    let two = m.two.to_string();
+    let session = w.sentinel_at_work(&m.one);
+    w.ok(&w.slayer, &["close", &two]);
+    let out = w.run(Some(&session), &["report", "waiting", "--bead", &two]);
+    let said = format!(
+        "error: bead {two} is closed\ncode: closed\n\
+         help[1]: Run `maykr show <bead>` to see what came of it\n"
+    );
+    assert_eq!((out.code, out.stdout), (1, said));
+}
+
+#[test]
 fn the_briefing_has_its_age() {
     let m = mission();
     let w = &m.w;

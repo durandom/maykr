@@ -885,6 +885,7 @@ pub fn advice(error: &ApiError, ctx: Option<&Ctx>) -> Vec<String> {
         }
         ErrorCode::NoProject => vec![run("project list", "to see the Projects")],
         ErrorCode::NotFound => vec![run("list", "to see the beads there are")],
+        ErrorCode::Closed => vec![run("show <bead>", "to see what came of it")],
         ErrorCode::Reserved => vec![
             "Steering goes through `maykr go|hold|clear go|clear hold <bead>` and `maykr apply`"
                 .to_owned(),
