@@ -75,7 +75,7 @@ fn misread(script: &Script, here: Here<'_>, inside: usize, lines: &mut String) -
     let mut places = vec![here];
     let mut before = Vec::new();
     for command in &script.commands {
-        places.truncate(command.depth + 1);
+        places.truncate(command.shared + 1);
         while places.len() <= command.depth {
             places.extend(places.last().cloned());
         }
@@ -193,6 +193,8 @@ struct Command {
     hidden: bool,
     /// How many brackets are around it.
     depth: usize,
+    /// How many of those are around the command before it, too.
+    shared: usize,
     /// It reads what the one before it says.
     fed: bool,
     /// The texts behind `<<` that it reads, or that nobody else on its line
@@ -245,6 +247,7 @@ fn read_as(what: Option<Open>, text: &str, apart: bool, inside: usize) -> Script
         open: what.into_iter().collect(),
         quotes: 0,
         places: vec![Place::default()],
+        shared: 0,
         commands: Vec::new(),
         missing: false,
         whole: true,
@@ -298,6 +301,8 @@ struct Reader<'a> {
     quotes: usize,
     /// Where commands stand: the whole, and each bracket open in it.
     places: Vec<Place>,
+    /// How many brackets have been open since the last command.
+    shared: usize,
     commands: Vec<Command>,
     /// The tool waits for a text behind `<<` that does not come.
     missing: bool,
@@ -598,6 +603,7 @@ impl Reader<'_> {
     fn leave(&mut self) {
         self.end_command();
         let ends = self.places.pop().map_or(Vec::new(), |place| place.ends);
+        self.shared = self.shared.min(self.places.len().saturating_sub(1));
         let open = self.open.pop();
         if let Some(around) = self.places.last_mut()
             && !ends.is_empty()
@@ -681,6 +687,7 @@ impl Reader<'_> {
             words,
             hidden,
             depth,
+            shared: std::mem::replace(&mut self.shared, depth),
             fed,
             handed: Vec::new(),
             texts: Vec::new(),
@@ -1246,6 +1253,9 @@ mod tests {
             ("cd src; cd $x; cd -; git checkout b", "b"),
             ("(cd src; cd -; ls); git checkout a", "a"),
             ("cd src; (cd -; ls); git checkout b", "b"),
+            ("(cd src; ls); (git checkout a)", "a"),
+            ("x $(cd src; ls) $(git checkout a)", "a"),
+            ("x $(cd src; ls)$(y `cd deep` `git checkout a`)", "a"),
             ("pushd src; cd deep; popd; git checkout a", "a"),
             ("cd ~ && git checkout c", "c"),
             // What it said before, too.
