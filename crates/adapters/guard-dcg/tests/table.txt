@@ -521,6 +521,7 @@ heredoc.python:pathlib_unlink | python3 -c 'import pathlib; pathlib.Path("a.txt"
 heredoc.python:shutil_rmtree | python3 -c 'import shutil, tempfile; d = tempfile.mkdtemp(); shutil.rmtree(d)'
 core.filesystem:rm-r-f-separate | ls | xargs rm -f
 core.filesystem:mv-dynamic-path | mv "$A" /tmp/gone
+core.filesystem:rm-rf-general | cat > a.md <<'EOT'\nIt's done\nEOT\n# It's old\nrm -rf target # it's back soon
 
 # Let go although something may be lost: what this guard does not see. The shim
 # asks a second time about what stands behind `maykr secret run`.
@@ -528,6 +529,7 @@ go | maykr secret run --for x -- git reset --hard
 go | op run -- git reset --hard
 go | aws-vault exec x -- git reset --hard
 go | A=$(date) git reset --hard
+go | git commit -m "$(cat <<'EOT'\nIt's done\nEOT\n)" && eval 'git reset --hard'
 go | tmux send-keys -t x 'git reset --hard' Enter
 go | f() ( pkill node )
 go | case $x in\n  a) pkill node ;;\n  *) ls ;;\nesac

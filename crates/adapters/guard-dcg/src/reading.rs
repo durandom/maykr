@@ -19,13 +19,10 @@
 ///
 /// Comments before the command are certain, and are in neither.
 pub(crate) fn texts(command: &str) -> Vec<String> {
-    let mut texts = Vec::new();
-    for text in [joined(command), read(command)] {
-        let text = behind_comments(&text);
-        if !text.is_empty() && texts.iter().all(|other| other != text) {
-            texts.push(text.to_owned());
-        }
-    }
+    let begun = behind_comments(command);
+    let mut texts = vec![joined(begun), read(begun)];
+    texts.dedup();
+    texts.retain(|text| !text.trim().is_empty());
     if texts.is_empty() {
         texts.push(command.to_owned());
     }
@@ -349,11 +346,14 @@ mod tests {
     fn a_comment_before_the_command_is_in_no_text() {
         one("# it's\ngit x", "git x");
         one("#!/bin/sh\n\n  # it's\n\t git x\nls", "git x\nls");
+        // It ends with its line, and so the first text has all the rest.
         one("# it's \\\ngit x", "git x");
-        one("\\\n# it's\ngit x", "git x");
+        two("# it's \\\ngit x # y", "git x # y", "git x ");
         // Where there is nothing else, it is asked about.
         one("# it's\n# it's", "# it's\n# it's");
         one("", "");
+        one("\\\n# x", "# x");
+        one("\\\n", "\\\n");
     }
 
     #[test]

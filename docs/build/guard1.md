@@ -40,7 +40,7 @@ owner's decision.
 
 ## The real table
 
-`crates/adapters/guard-dcg/tests/table.txt` holds 466 commands: 257 are refused, by 83 rules, and 209
+`crates/adapters/guard-dcg/tests/table.txt` holds 494 commands: 277 are refused, by 83 rules, and 217
 go. The tool judged each as written there, with the rules maykr ships, for a Session whose worktree is
 `/home/x/.trees/p1`. Asking runs none of them.
 
@@ -83,20 +83,39 @@ How an answer is read:
 |---|---|---|
 | 0 | `allow`; `warn`, a rule of medium weight; `log`, a rule the configuration lets go | a go |
 | 1 | `deny`, `ask` | a no |
-| 1 | `indeterminate`, its time ran out; or nothing at all | no answer |
+| 1 | `indeterminate`, it could not judge this command; or nothing at all | no answer |
 | 3 | `deny` with an error: its rules cannot be read | no answer |
 | another | any | no answer |
 
-A whole question takes 17 ms here in the median, on a busy Mac; 15 of them are the tool. The shim
-starts as fast as before (3 ms). As a release it grew from 622 to 982 KB.
+A question takes 19 ms here in the median, on a busy Mac; 16 of them are the tool. With a comment in
+the middle it takes 36, since the tool is asked twice. The shim starts as fast as before (3 ms). As a
+release it grew from 622 to 999 KB.
 
 ## Where the tool is not what the design took it for
 
-1. **It misreads a line that ends in a backslash.** Behind `git fetch && \` it does not see the
-   `git reset --hard` of the next line. Of the 214 refused commands the table had then, 65 went through
-   in that form, 61 of them git commands. It also refused harmless ones there, `git switch -c x` for
-   one. The adapter joins such lines before it asks (`src/reading.rs`). The tool as the hook itself has the
-   same hole: tried.
+1. **It misreads what an agent writes every day.** It lets each of these go:
+
+   ```sh
+   # It isn't needed any more
+   git reset --hard
+   ```
+
+   ```sh
+   git fetch && \
+     git reset --hard
+   ```
+
+   ```sh
+   echo $'it\'s' && rm -rf src
+   ```
+
+   An apostrophe in a comment opens a quote for it, and so does the escaped one in `$'…'`; behind a
+   line that ends in a backslash it sees no git command. Of 4,000 scripts put together the way agents
+   write them, each with one destructive command, 726 went. As the hook itself it has the same holes:
+   tried.
+
+   So the adapter asks about two texts where they differ (`src/reading.rs`): the command with its lines
+   joined, and what a shell takes from it, without comments. Both must be a go. Then 15 of the 4,000 go.
 2. **It needs the real home.** Whether `> ~/notes.txt` writes over something depends on the file being
    there, and it refuses every `psql` where it cannot look for `~/.psqlrc`. So `HOME` goes through.
    `XDG_CONFIG_HOME` is the directory of the rules, `DCG_ALLOWLIST_SYSTEM_PATH` is empty, and nothing
@@ -127,7 +146,7 @@ is refused, and `Monitor` with a `ws` and no command is a go. More keys do no ha
 |---|---|---|
 | 0 | a go | nothing |
 | 2 | a rule stops it | `maykr: refused: <why>.`, the name of the rule, what to run in its place, `maykr ask` |
-| 2 | the guard did not answer | `maykr: refused: the guard did not answer: <why>.`, that `maykr` still runs |
+| 2 | the guard did not answer | `maykr: refused: the guard did not answer: <why>.`, to run the steps one by one, that `maykr` still runs |
 | 2 | the question cannot be read | `maykr: refused: the guard cannot read what it was asked: <why>.` |
 
 Every answer is there after 5 s at the latest. A plain `maykr <verb> …` is a go without the tool.
@@ -179,6 +198,8 @@ the two together. Then run the table, and look at every line that changed.
   guard about each command a refusal names.
 - Decided: only an answer in the form the adapter knows, about this very command, with the exit code
   that goes with it, is an answer. A go that a list of the tool gave is none: maykr writes no list.
+- Decided: the second text never stands alone. Alone it would refuse 3 of 4,000 harmless scripts in place
+  of 33. But a slip of ours in reading could then open something the tool stops.
 - Decided: the judging runs beside a clock of 5 s, and one place waits for both. The tool gets 4.5 s of
   it, so that there is time to end it.
 - Decided: the version stands in the adapter and in no configuration, since the table was looked at for
@@ -212,27 +233,34 @@ the two together. Then run the table, and look at every line that changed.
 - **What it does not see**, all in the table: a script on disk; what stands behind `op run --`, `npx`,
   `aws-vault exec` and other programs it does not know; `git worktree remove --force`,
   `git checkout HEAD~1 <file>`, `git push --delete`; `docker compose down -v`, `kubectl delete`,
-  `terraform destroy`, `gh repo delete`; a git command behind `A=$(date) `, any command behind
-  `echo $'it\'s' && `; `pkill` in the `( … )` of a function or in a `case`; what is typed into another
-  terminal (`tmux send-keys`).
+  `terraform destroy`, `gh repo delete`; a git command behind `A=$(date) `; a command in quotes
+  (`eval '…'`) behind a commit whose text holds an apostrophe; `pkill` in the `( … )` of a function or in
+  a `case`; what is typed into another terminal (`tmux send-keys`).
 - **Linux**: the table ran with the macOS build only. CI is the first to ask the Linux one. An Arena on
   Linux needs `xz` to unpack the archive.
 - An administrator's `/etc/dcg/config.toml` is read below the rules of maykr. That is from its source; it
   was not tried.
 - The daemon's words for a wrong checksum say "the one named in tools.toml" (`tools/release.rs`). For
   this tool the checksum stands in the adapter.
-- The makers of the tool do not know of 1 and 6 above, or of the two slips in "what it does not see".
-  Nothing was sent.
+- The makers of the tool do not know of 1 and 6 above. Nothing was sent. Whoever runs the tool as the
+  hook itself has the holes of 1.
 
 ## Tested
 
 - Red first, on what they assert. The tests that ask the tool itself, and five others that a stub passes,
   were held against changes to the code instead.
-- 86 changes to the code, each noticed by a test. Three were not at first; the tests were mended.
-- 186 surroundings an agent writes a command in (chains, loops, functions, texts for another shell) times
-  12 destructive commands: 33 of 2,232 went. Of these 30 are of the kinds named above, and three run
-  inside a container (`docker exec x pkill node`). Times 20 harmless ones: 36 of 3,720 were refused, 24 of
-  them `rm -rf target`.
+- 126 changes to the code, each noticed by a test. Seven were not at first; the tests were mended.
+- **The shells as judges.** Random texts of comments, quotes, texts behind `<<` and joined lines, with a
+  harmless marker in them. Where bash or zsh ran the marker, the shim was asked about the same text with
+  `git reset --hard` in its place. None of 976 went; with the tool alone 53 did.
+- **Scripts as agents write them**: files and commits by `<<`, loops, comments, then one command. Of 4,000
+  with a destructive one 15 went (the tool alone: 726), all with it in quotes. Of 4,000 with a harmless
+  one 33 were refused (175).
+- **Real texts**: 1,064 commit messages of this repository and vega's, as agents commit them, and 45 shell
+  scripts, each as one command. No refusal the tool alone would not make, and 13 fewer.
+- 186 surroundings (chains, loops, functions, texts for another shell) times 12 destructive commands: 21 of
+  2,232 went. Of these 18 are of the kinds named above, and three run inside a container. Times 20 harmless
+  ones: 36 of 3,720 were refused, 24 of them `rm -rf target`.
 - The daemon's own steps fetched, compared, unpacked, checked and took into use the real release once, in
   a scratch directory. That test is not in the repository: it needs the network.
 - Not tried: a real harness. No destructive command was run anywhere.
@@ -247,5 +275,5 @@ the two together. Then run the table, and look at every line that changed.
 > **The guard is there and nothing asks it yet.** `Guard` (`maykr-core/src/guard.rs`) judges a command
 > before it runs: a go, a no with another way, or no answer, which is a no. `crates/adapters/guard-dcg`
 > asks dcg 0.18.1 by the rules in its `guard.toml`; the daemon places the tool by checksum. A harness
-> runs `maykr-shim guard <tool> <directory>`; exit 0 is the only go. 466 commands were asked of the real
+> runs `maykr-shim guard <tool> <directory>`; exit 0 is the only go. 494 commands were asked of the real
 > tool (`MAYKR_TEST_DCG`). Details, and what it does not see: `docs/build/guard1.md`.
