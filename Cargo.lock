@@ -807,6 +807,7 @@ version = "0.0.0"
 dependencies = [
  "maykr-bounded",
  "maykr-core",
+ "maykr-daemon",
  "maykr-git-lab",
  "maykr-testkit",
  "serde_json",

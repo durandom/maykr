@@ -26,18 +26,20 @@
 
 mod instead;
 mod rules;
+mod there;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
-use maykr_bounded::{Failure, Limit, Ran};
+use maykr_bounded::{Failure, Limit};
 use maykr_core::Guard;
 use maykr_core::guard::{NoAnswer, Question, Verdict};
 use serde_json::Value;
 
 use rules::LONGEST;
 pub use rules::{RULES_FILE, SHIPPED, rules_file, shipped};
+pub use there::{Run, TRIAL, judges, unknown};
 
 /// How long the program may take. It gives up by itself before that.
 const PATIENCE: Duration = Duration::from_secs(5);
@@ -123,7 +125,7 @@ impl Guard for DcgGuard {
                 Failure::Lost(error) => format!("its program could not be waited for: {error}"),
             })
         })?;
-        read(&question.command, &rules, &ran)
+        read(&question.command, &rules, ran.code, &ran.stdout)
     }
 }
 
@@ -133,12 +135,14 @@ fn no_answer(reason: impl Into<String>) -> NoAnswer {
     }
 }
 
-/// What the tool said about a command.
-fn read(command: &str, rules: &Path, ran: &Ran) -> Result<Verdict, NoAnswer> {
-    let Some(code) = ran.code else {
+/// What the tool said about a command: the exit code it ended with, none
+/// when a signal ended it, and what it printed. `rules` is the rules file it
+/// was given.
+fn read(command: &str, rules: &Path, code: Option<i32>, stdout: &str) -> Result<Verdict, NoAnswer> {
+    let Some(code) = code else {
         return Err(no_answer("its program was ended by a signal"));
     };
-    let said: Value = serde_json::from_str(&ran.stdout).unwrap_or(Value::Null);
+    let said: Value = serde_json::from_str(stdout).unwrap_or(Value::Null);
     let text = |key: &str| said.get(key).and_then(Value::as_str);
     match code {
         0 | 1 => {}
