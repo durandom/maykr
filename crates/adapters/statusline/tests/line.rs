@@ -8,7 +8,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::process::{Command, Stdio};
 
 use maykr_core::env::{BEAD, BRIEF, DAEMON, ROLE, SEAT, TOKEN, TOKEN_FILE};
-use maykr_git_lab::Scratch;
+use maykr_git_lab::{Lab, Scratch};
 use maykr_statusline::{line, resolve_git_branch};
 use serde_json::{Value, json};
 use unicode_width::UnicodeWidthStr;
@@ -361,6 +361,19 @@ fn resolves_git_head_for_regular_repo_worktree_and_detached_sha() {
     )
     .unwrap();
     assert_eq!(resolve_git_branch(&wt).as_deref(), Some("827b9c0"));
+}
+
+#[test]
+fn the_branch_of_a_seat_is_read_in_the_worktree_git_made_for_it() {
+    let lab = Lab::new("statusline");
+    let seat = lab.dir("seat");
+    let (branch, path) = ("maykr/sentinel/maykr-12", seat.to_str().unwrap());
+    lab.git(&lab.remote(), &["worktree", "add", "-b", branch, path]);
+    assert_eq!(resolve_git_branch(&seat).as_deref(), Some(branch));
+
+    lab.git(&seat, &["checkout", "--detach"]);
+    let commit = lab.git(&seat, &["rev-parse", "HEAD"]);
+    assert_eq!(resolve_git_branch(&seat).as_deref(), Some(&commit[..7]));
 }
 
 #[test]
