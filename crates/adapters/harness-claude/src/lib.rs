@@ -45,11 +45,13 @@
 //!   program calls `--dangerously-skip-permissions` its equivalent. It
 //!   wins over `permissions.defaultMode` for one session, and where
 //!   `permissions.disableBypassPermissionsMode` switches it off, the
-//!   session opens in the mode of that key. Deny rules and a hook that
-//!   denies hold in it. The first interactive use shows a warning;
-//!   `skipDangerousModePermissionPrompt: true` in a file `--settings`
-//!   names counts as its acceptance (settings-reference,
-//!   permission-modes; read again on 2026-12-25).
+//!   session opens in the mode of that key. The first interactive use
+//!   shows a warning; `skipDangerousModePermissionPrompt: true` in a file
+//!   `--settings` names counts as its acceptance (cli-reference,
+//!   settings-reference, permission-modes; read again on 2026-12-25).
+//!   Deny rules and a hook that denies are said to hold in the mode
+//!   (permission-modes, hooks-guide; as read for the design on
+//!   2026-12-24, not read again).
 //! - `--no-chrome` keeps the browser extension out, and the question
 //!   about it.
 //! - `--bare` and `--safe-mode` would be the short way to a clean start

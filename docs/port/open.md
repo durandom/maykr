@@ -25,7 +25,7 @@ about a fact, the code won.
   session the Slayer opened is told so in its first instruction (`launch::OPENED`). It asks, and
   it runs in yolo only when its role file says `opened`.
 - **Ledger**: `Seated.terminal` is optional. An entry without one is a seat the daemon opened.
-  The ledger file holds both parts of a terminal or none. Half of one is refused.
+  The ledger file holds all four fields of a terminal or none. A part of one is refused.
 - **Engine** (`maykr-engine/src/seated.rs`, `engine.rs`): `open_seat`, and `leave_seat` and
   `take_seat` for an entry without a terminal. A pointer is never typed blindly into a session
   the Slayer filled a seat with.

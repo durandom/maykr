@@ -381,8 +381,8 @@ pub struct SeatTakenView {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SeatOpenedView {
     pub seat: SeatAddress,
-    /// The id the session runs under. The mux names its window after the
-    /// seat and this id.
+    /// The id the session runs under: the mux lists it by this id, in a
+    /// window that has the name of the seat.
     pub summon: SummonId,
     /// The Arena whose mux it runs in.
     pub arena: maykr_core::ArenaName,
