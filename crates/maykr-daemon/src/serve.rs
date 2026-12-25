@@ -26,7 +26,7 @@ use maykr_api::wire::{read_line, written};
 use maykr_api::{CameFrom, Projects, Response, SlayerProof, Tokens, Verb};
 use maykr_core::Timestamp;
 
-use crate::{Daemon, Listener, Turn};
+use crate::{Daemon, Heeded, Listener, Turn};
 
 /// How many clients are served at once. One more is turned away: it finds
 /// the connection closed and says that the daemon cannot be reached.
@@ -70,8 +70,8 @@ pub enum Event {
     Tidied { line: String, took: Duration },
     /// A Project had its beat.
     Turned { turn: Box<Turn>, took: Duration },
-    /// The backups, an upgrade or an Arena were looked after: what was done, or what
-    /// went wrong.
+    /// The backups, an upgrade, an Arena or the pager were looked after: what was
+    /// done, or what went wrong.
     Kept { line: String, took: Duration },
 }
 
@@ -286,6 +286,17 @@ pub fn run<P: Projects, T: Tokens, V: SlayerProof>(
             let took = began.elapsed();
             core.jobs.done("a look at an arena".to_owned(), began);
             log(&Event::Kept { line, took });
+            continue;
+        }
+        // An incident goes before a backup.
+        if !kept && let Heeded::Did(line) = core.daemon.heed(now) {
+            kept = true;
+            let took = began.elapsed();
+            core.jobs.done("the pager".to_owned(), began);
+            if let Some(line) = line {
+                let line = format!("pager: {line}");
+                log(&Event::Kept { line, took });
+            }
             continue;
         }
         // A backup is a job like a beat: what waits goes before the next.

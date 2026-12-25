@@ -88,7 +88,8 @@ pub fn run(home: &Home, stop: &AtomicBool, log: &mut dyn Write) -> Result<(), St
         }
         Event::Answered { .. } => {}
         Event::Kept { line, took } => {
-            let what = if line.starts_with("upgrade ") || line.starts_with("arena ") {
+            let others = ["upgrade ", "arena ", "pager: "];
+            let what = if others.iter().any(|other| line.starts_with(other)) {
                 ""
             } else {
                 "backup "

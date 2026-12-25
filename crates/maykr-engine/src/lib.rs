@@ -8,6 +8,7 @@
 //! and built anew over the same work store, mux and ledger goes on where the
 //! old one stopped. See `MANIFEST.md`, "The daemon" and "Summoning".
 
+mod alarms;
 mod brief;
 mod config;
 mod deliver;
@@ -24,6 +25,7 @@ mod step;
 mod tick;
 mod worktrees;
 
+pub use alarms::Alarmed;
 pub use brief::{Brief, BriefError};
 pub use config::{Config, ConfigError, DEFAULT_HOLD_DEADLINE, DEFAULT_MAX_HOPS, RoleConfig};
 pub use deliver::NotTyped;

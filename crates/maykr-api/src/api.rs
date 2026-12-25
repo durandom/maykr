@@ -1818,3 +1818,6 @@ mod secrets;
 
 // A look at the sessions.
 mod look;
+
+// The incidents at the pager.
+mod alarms;

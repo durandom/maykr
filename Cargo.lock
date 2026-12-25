@@ -835,6 +835,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "maykr-pager-pagerduty"
+version = "0.0.0"
+dependencies = [
+ "maykr-core",
+ "maykr-testkit",
+ "serde",
+ "serde_json",
+ "ureq",
+]
+
+[[package]]
 name = "maykr-shims"
 version = "0.0.0"
 dependencies = [
@@ -891,6 +902,7 @@ dependencies = [
  "maykr-harness-claude",
  "maykr-hud",
  "maykr-mux-rex",
+ "maykr-pager-pagerduty",
  "maykr-shims",
  "maykr-testkit",
  "maykr-worktree-wt",

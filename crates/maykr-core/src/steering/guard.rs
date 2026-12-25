@@ -6,7 +6,7 @@ use thiserror::Error;
 
 use super::effective::{judge, path};
 use super::{Go, STEER_GO, Steering, is_reserved_label, is_reserved_metadata};
-use crate::protocol::{INBOX, INBOX_ENTRY, REPLY_TO, WAITING_ON};
+use crate::protocol::{ALARM, ALARM_ENTRY, INBOX, INBOX_ENTRY, REPLY_TO, WAITING_ON};
 use crate::{
     Actor, Bead, BeadError, BeadFilter, BeadId, BeadStore, BeadUpdate, Change, ChangeSeq,
     ClaimNumber, Fact, NewBead, SeatAddress, Timestamp, field,
@@ -124,6 +124,12 @@ pub enum Refusal {
     #[error("only the seat that owns {bead} and the daemon say what its owner waits on")]
     WaitingState { bead: BeadId },
 
+    /// A mark of an alarm, the label or an entry, set or removed by an
+    /// agent. A ring wakes the coordinating role without a go, so nobody
+    /// but the daemon says what the pager says.
+    #[error("only the daemon writes down what the pager says: {mark} is not an agent's to change")]
+    AlarmMark { mark: String },
+
     /// A fact from evidence, recorded by anyone but the daemon. A rule may
     /// wake a role on a fact, so nobody else may claim to have found one.
     #[error("only the daemon records a fact from evidence; {actor} may not")]
@@ -155,8 +161,9 @@ impl Steering {
     ///   daemon does;
     /// - the marks the daemon relies on stay true: nobody takes a bead out
     ///   of the Inbox, an agent writes no reply or notice there, the seat a
-    ///   decision wakes is set once, and what an owner waits on is said by
-    ///   the seat that owns the bead or by the daemon.
+    ///   decision wakes is set once, what an owner waits on is said by the
+    ///   seat that owns the bead or by the daemon, and no agent says what
+    ///   the pager says.
     pub fn check(
         &self,
         store: &dyn BeadStore,
@@ -176,13 +183,16 @@ impl Steering {
         }
         let is_agent = matches!(actor, Actor::Seat { .. });
         let refusal = match *write {
-            Write::AddLabel { label, .. } => reserved_label(label),
+            Write::AddLabel { label, .. } => {
+                reserved_label(label).or_else(|| alarm_label(is_agent, label))
+            }
             Write::RemoveLabel { bead, label } => reserved_label(label)
                 .or_else(|| {
                     let label = label.to_owned();
                     (label == self.narrow_label()).then_some(Refusal::NarrowLabel { label })
                 })
-                .or_else(|| (label == INBOX).then(|| Refusal::InboxMark { bead: bead.clone() })),
+                .or_else(|| (label == INBOX).then(|| Refusal::InboxMark { bead: bead.clone() }))
+                .or_else(|| alarm_label(is_agent, label)),
             Write::Update { bead, update } => match reserved_entry(update) {
                 Some(refusal) => Some(refusal),
                 None => {
@@ -258,6 +268,13 @@ fn reserved_label(label: &str) -> Option<Refusal> {
     is_reserved_label(&label).then_some(Refusal::ReservedLabel { label })
 }
 
+/// The label of an alarm, put on or taken off by an agent.
+fn alarm_label(is_agent: bool, label: &str) -> Option<Refusal> {
+    (is_agent && label == ALARM).then(|| Refusal::AlarmMark {
+        mark: format!("the label {label}"),
+    })
+}
+
 /// The first metadata entry of an update that steering uses.
 fn reserved_entry(update: &BeadUpdate) -> Option<Refusal> {
     let key = update
@@ -268,9 +285,9 @@ fn reserved_entry(update: &BeadUpdate) -> Option<Refusal> {
 }
 
 /// The first mark the daemon relies on that an update by this actor, who is
-/// not the Slayer, may not write: a note of the Inbox by an agent, the seat
-/// a decision wakes once it is set, the waiting state by anyone but the
-/// owner seat and the daemon.
+/// not the Slayer, may not write: a note of the Inbox or a mark of an alarm
+/// by an agent, the seat a decision wakes once it is set, the waiting state
+/// by anyone but the owner seat and the daemon.
 fn marks(bead: &Bead, actor: &Actor, update: &BeadUpdate) -> Option<Refusal> {
     let seat = match actor {
         Actor::Seat { seat, .. } => Some(seat),
@@ -279,6 +296,11 @@ fn marks(bead: &Bead, actor: &Actor, update: &BeadUpdate) -> Option<Refusal> {
     for (key, value) in &update.metadata {
         if key.starts_with(INBOX_ENTRY) && seat.is_some() {
             return Some(Refusal::InboxEntry { key: key.clone() });
+        }
+        if key.starts_with(ALARM_ENTRY) && seat.is_some() {
+            return Some(Refusal::AlarmMark {
+                mark: format!("the metadata entry {key}"),
+            });
         }
         if key == REPLY_TO
             && let Some(held) = bead.metadata.get(REPLY_TO)

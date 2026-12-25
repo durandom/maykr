@@ -86,3 +86,8 @@ pub use secrets::{
     Asker, Declared, Given, Purpose, SecretEntry, SecretName, SecretState, Secrets, SecretsError,
     VariableName, secrets_for,
 };
+
+// Which incidents there are outside, as the pager knows them.
+mod pager;
+
+pub use pager::{Incident, IncidentId, IncidentStatus, Pager, PagerError, ServiceId};

@@ -72,3 +72,9 @@ mod fake_secrets;
 pub mod secrets_contract;
 
 pub use fake_secrets::{FakeSecrets, FakeSecretsBench};
+
+// Which incidents there are outside.
+mod fake_pager;
+pub mod pager_contract;
+
+pub use fake_pager::{FakePager, FakePagerBench};

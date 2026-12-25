@@ -9,6 +9,7 @@ mod harness;
 mod harness_config;
 mod ids;
 mod launch;
+mod pager;
 mod reaction;
 mod report;
 mod screen;

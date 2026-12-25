@@ -17,7 +17,7 @@ use crate::{
 const SENTINEL: &str = "sentinel@maykr/maykr-12";
 
 /// The ids of the default set, in the order of the file.
-const IDS: [&str; 18] = [
+const IDS: [&str; 19] = [
     "r1",
     "r2",
     "r3",
@@ -34,6 +34,7 @@ const IDS: [&str; 18] = [
     "landing-refused",
     "ready-assigned",
     "ready-unassigned",
+    "alarm",
     "gate",
     "landing",
 ];
@@ -141,6 +142,15 @@ fn answered() -> ChangeKind {
         field: "metadata.answer".to_owned(),
         before: None,
         after: Some("approve".to_owned()),
+    }
+}
+
+/// The pager's incident rings: for the first time, or again.
+fn rang() -> ChangeKind {
+    ChangeKind::FieldSet {
+        field: "metadata.alarm.rang".to_owned(),
+        before: None,
+        after: Some("2026-12-24T20:11:05Z".to_owned()),
     }
 }
 
@@ -305,6 +315,12 @@ fn firing() -> Vec<(&'static str, Scene, Reaction)> {
             scene(Actor::Daemon, ChangeKind::BecameReady, task()),
             woken("uac@maykr", "ready-unassigned"),
         ),
+        // Nobody said go on what broke outside.
+        (
+            "alarm",
+            scene(Actor::Daemon, rang(), bead(BeadKind::Bug)).without_go(),
+            woken("uac@maykr", "alarm"),
+        ),
     ]
 }
 
@@ -427,6 +443,12 @@ fn silent() -> Vec<(&'static str, Scene, WhyNot)> {
             scene(Actor::Daemon, ChangeKind::BecameReady, assigned_task()),
             WhyNot::Assigned,
         ),
+        // A hold on the bead of an incident silences it.
+        (
+            "alarm",
+            scene(Actor::Daemon, rang(), bead(BeadKind::Bug)).held(),
+            WhyNot::Hold,
+        ),
     ]
 }
 
@@ -460,6 +482,40 @@ fn a_bead_that_became_ready_starts_its_assigned_seat_only_with_go_and_without_an
             actor: ActorKind::Agent
         })
     );
+}
+
+#[test]
+fn the_alarm_rule_fires_for_the_daemon_and_not_for_an_agent() {
+    let rings = |actor| scene(actor, rang(), bead(BeadKind::Bug)).without_go();
+    assert_eq!(
+        rings(Actor::Daemon).reactions(),
+        [woken("uac@maykr", "alarm")]
+    );
+    for actor in [agent("uac@maykr"), agent(SENTINEL), Actor::Slayer] {
+        assert_eq!(rings(actor).reactions(), []);
+    }
+    // What else the daemon writes about an incident wakes nobody.
+    let status = ChangeKind::FieldSet {
+        field: "metadata.alarm.status".to_owned(),
+        before: Some("triggered".to_owned()),
+        after: Some("acknowledged".to_owned()),
+    };
+    for what in [status, label_added("alarm")] {
+        let quiet = scene(Actor::Daemon, what, bead(BeadKind::Bug));
+        assert_eq!(quiet.reactions(), []);
+    }
+}
+
+#[test]
+fn an_incident_that_rings_a_sixth_time_is_told_to_the_slayer_once() {
+    let ring = |attempts| {
+        scene(Actor::Daemon, rang(), bead(BeadKind::Bug))
+            .without_go()
+            .after("alarm", attempts)
+    };
+    assert_eq!(ring(4).reactions(), [woken("uac@maykr", "alarm")]);
+    assert_eq!(ring(5).outcome("alarm"), Outcome::AfterBound(notice()));
+    assert_eq!(ring(6).reactions(), []);
 }
 
 #[test]

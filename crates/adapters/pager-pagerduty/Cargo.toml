@@ -1,0 +1,18 @@
+[package]
+name = "maykr-pager-pagerduty"
+description = "The pager on PagerDuty: which incidents are open there, and how one of them stands. It only reads."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# The two questions to the pager. TLS only; no proxy, no redirect.
+ureq = { version = "2", default-features = false, features = ["tls"] }
+maykr-core = { path = "../../maykr-core" }
+
+[dev-dependencies]
+# The contract of the pager, which the in-memory fake passes too.
+maykr-testkit = { path = "../../maykr-testkit" }

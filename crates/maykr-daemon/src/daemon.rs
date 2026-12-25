@@ -18,12 +18,13 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use maykr_api::{
-    Answer, Api, Beaten, Credentials, JOB, Projects, Request, SlayerProof, Tokens, Verb,
+    Answer, Api, Beaten, Credentials, ErrorCode, JOB, Projects, Request, SlayerProof, Tokens, Verb,
 };
 use maykr_bounded::Job;
-use maykr_core::{ProjectKey, Timestamp};
-use maykr_engine::Step;
+use maykr_core::{Incident, ProjectKey, Timestamp};
+use maykr_engine::{Alarmed, Step};
 
+use crate::alarms::{Alarms, Next};
 use crate::away::Contacts;
 use crate::backups::{About, Backups};
 
@@ -54,6 +55,8 @@ pub struct Daemon<P, T, V> {
     /// When the Slayer was last to be told something and could not be.
     not_told: Option<Timestamp>,
     chore: Option<Box<dyn Chore>>,
+    /// The intake of the pager, when one is asked.
+    alarms: Option<Alarms>,
 }
 
 /// How long the daemon waits before it tries again to tell the Slayer
@@ -72,6 +75,18 @@ pub struct Turn {
     pub cut: bool,
 }
 
+/// What the daemon did about the incidents at the pager in one turn.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Heeded {
+    /// Nothing is due.
+    Nothing,
+    /// The pager is asked and has not answered yet.
+    Waits,
+    /// One piece was done, with a line for the log when there is something
+    /// to say. No line holds a text of the pager.
+    Did(Option<String>),
+}
+
 impl<P: Projects, T: Tokens, V: SlayerProof> Daemon<P, T, V> {
     /// A daemon over this API that beats every Project once per `rhythm`,
     /// and at once after a request wrote to it.
@@ -85,6 +100,7 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Daemon<P, T, V> {
             contacts: None,
             not_told: None,
             chore: None,
+            alarms: None,
         }
     }
 
@@ -192,6 +208,83 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Daemon<P, T, V> {
             }
         }
         (!lines.is_empty()).then(|| lines.join("; "))
+    }
+
+    /// The same daemon, writing down the incidents at a pager.
+    #[must_use]
+    pub fn with_alarms(mut self, alarms: Alarms) -> Self {
+        self.alarms = Some(alarms);
+        self
+    }
+
+    /// One piece of the intake, if one is due: a word to the Slayer, the
+    /// read of one Project before a look, or one incident after it. Nothing
+    /// that goes wrong here stops the daemon or a beat.
+    pub fn heed(&mut self, now: Timestamp) -> Heeded {
+        let tells = !self.tells_later(now);
+        let Some(alarms) = &mut self.alarms else {
+            return Heeded::Nothing;
+        };
+        let _job = Job::begin(JOB);
+        if tells && let Some(text) = alarms.untold() {
+            return Heeded::Did(Some(match self.api.tell(None, &text, now) {
+                Ok(()) => {
+                    alarms.told(&text);
+                    format!("the Slayer was told: {text}")
+                }
+                Err(error) => {
+                    self.not_told = Some(now);
+                    format!("the Slayer cannot be told: {}: {text}", error.message)
+                }
+            }));
+        }
+        match alarms.next(now) {
+            Next::Nothing => Heeded::Nothing,
+            Next::Waits => Heeded::Waits,
+            Next::Say(line) => Heeded::Did(Some(line)),
+            Next::Read(project) => Heeded::Did(match self.api.open_alarms(&project) {
+                Ok(open) => {
+                    alarms.known(&project, open);
+                    None
+                }
+                Err(error) => {
+                    let why = error.code;
+                    Some(format!(
+                        "project {project}: its alarms cannot be read: {why}"
+                    ))
+                }
+            }),
+            Next::File(project, incident) => Heeded::Did(self.file(&project, &incident, now)),
+        }
+    }
+
+    /// Writes one incident down. What a refusal says may repeat a text of
+    /// the pager: only its code goes into the line.
+    fn file(
+        &mut self,
+        project: &ProjectKey,
+        incident: &Incident,
+        now: Timestamp,
+    ) -> Option<String> {
+        let (bead, what) = match self.api.alarm(project, incident, now) {
+            Ok(Alarmed::Unchanged) => return None,
+            Ok(Alarmed::Rang { bead }) => (bead, "rings"),
+            Ok(Alarmed::Noted { bead }) => (bead, "changed"),
+            Ok(Alarmed::Closed { bead }) => (bead, "is over"),
+            Err(error) => {
+                if error.code == ErrorCode::NoProject
+                    && let Some(alarms) = &mut self.alarms
+                {
+                    alarms.without_a_project(&incident.service);
+                }
+                let (id, why) = (&incident.id, error.code);
+                return Some(format!(
+                    "project {project}: incident {id} is not filed: {why}"
+                ));
+            }
+        };
+        self.stirred.insert(project.clone());
+        Some(format!("project {project}: the incident of {bead} {what}"))
     }
 
     /// Begins the upgrade a request asks for, when it is one and whoever
