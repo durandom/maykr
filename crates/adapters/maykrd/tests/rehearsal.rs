@@ -448,6 +448,7 @@ fn scenario_10_two_arenas_on_one_host() {
         log.any(|line| line.what.starts_with("brief "))
             .then_some(())
     });
+    stage.the_sentinel_lives_on_the_second_arena();
     let in_work = stage.commands_of_a_beat();
     println!(
         "rehearsal: one beat sends to the second arena {idle} commands when nothing is in hand, \

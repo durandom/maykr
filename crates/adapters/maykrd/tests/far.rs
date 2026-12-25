@@ -294,14 +294,9 @@ fn everything_of_a_session_is_made_on_its_arena_and_removed_there() {
     );
     assert!(run.token.is_none() && !given.contains(TOKEN));
 
-    // Stopped, the token is gone at once and the rest is there for a look.
+    // Stopped, its directory is gone with all that lay in it. The worktree
+    // is the engine's to remove, by its own rule.
     it.launching.stop(&triton(), &id).unwrap();
-    assert!(!there(&dir).join(TOKEN_FILE).exists() && there(&dir).is_dir());
-
-    // Over and forgotten: its directory is gone. The worktree is the
-    // engine's to remove, by its own rule.
-    it.mux.end(&triton(), &id);
-    it.launching.forget(&triton(), &id).unwrap();
     assert!(!there(&dir).exists());
     assert!(there(&tree).join(".git").is_file());
     assert!(there(&work.join("clone")).exists());
@@ -328,6 +323,9 @@ fn the_mux_of_an_arena_is_asked_over_there_whatever_its_word() {
 
         let calls = it.far.calls().split_off(before);
         assert_eq!(calls.len(), 1, "{calls:?}");
+    // Forgotten after that, there is nothing left to do.
+    assert_eq!(it.launching.forget(&triton(), &id), Ok(()));
+    assert!(there(&tree).join(".git").is_file());
         let words = std::iter::once(&calls[0].program).chain(&calls[0].args);
         let words: Vec<&String> = words.collect();
         assert!(words.contains(&&tool), "{words:?}");
@@ -409,8 +407,8 @@ fn a_seat_taken_by_hand_is_told_what_a_session_of_the_coordinating_role_is_told(
 }
 
 /// What the Slayer can have opened, and what he is proposed, is what the
-/// role files say: the shipped one of the UAC has a table for it. They are
-/// read when the daemon starts.
+/// role files say: the shipped ones of the PM and the UAC have a table for
+/// it. They are read when the daemon starts.
 #[test]
 fn what_can_be_opened_is_what_the_role_files_say_when_the_daemon_starts() {
     let it = far();
@@ -422,27 +420,24 @@ fn what_can_be_opened_is_what_the_role_files_say_when_the_daemon_starts() {
         rest.add(&project).unwrap();
         rest
     };
-    let uac = |yolo| {
-        let may = MayOpen {
-            harness: "claude".to_owned(),
-            harnesses: vec!["claude".to_owned()],
-            yolo,
-            refused: BTreeMap::new(),
-        };
-        BTreeMap::from([("uac".parse().unwrap(), may)])
+    let may = |yolo| MayOpen {
+        harness: "claude".to_owned(),
+        harnesses: vec!["claude".to_owned()],
+        yolo,
+        refused: BTreeMap::new(),
     };
     let role = "projects/widget/roles/uac.toml";
     let rest = start();
 
-    assert_eq!(rest.openings(&project), uac(true));
+    assert_eq!(rest.openings(&project), [pm(), uac(true)].into());
 
     it.site.edit(role, "\nyolo = true\n", "\n");
-    assert_eq!(rest.openings(&project), uac(true));
+    assert_eq!(rest.openings(&project), [pm(), uac(true)].into());
     let rest = start();
-    assert_eq!(rest.openings(&project), uac(false));
+    assert_eq!(rest.openings(&project), [pm(), uac(false)].into());
     // Without the table nobody opens it.
     it.site.edit(role, "\n[open]\n", "\n");
-    assert_eq!(start().openings(&project), BTreeMap::new());
+    assert_eq!(start().openings(&project), [pm()].into());
 }
 
 /// No session of such a role could be started: the Slayer hears it when the
@@ -454,6 +449,8 @@ fn a_role_on_a_harness_that_may_not_run_refuses_the_project_and_says_which() {
         let it = far();
         change(&it.site);
         let mut rest = Rest::new(it.site.shared(Rc::new(it.far.clone())));
+    let pm = || ("pm".parse().unwrap(), may(false));
+    let uac = |yolo| ("uac".parse().unwrap(), may(yolo));
         let refused = rest.add(&project).expect_err("it may not run").to_string();
         assert!(rest.openings(&project).is_empty());
         refused
