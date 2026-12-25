@@ -535,6 +535,28 @@ fn a_role_on_a_tier_of_a_harness_without_an_adapter_is_refused_for_the_adapter()
     assert!(refused.message.contains("no adapter"), "{refused}");
 }
 
+/// Something is declared for that harness, and nobody can say what. That is
+/// not "not there": `maykrd init` leaves a link alone, so whoever is sent to
+/// it goes in a circle.
+#[test]
+fn a_harness_whose_file_is_a_link_that_leads_nowhere_is_named_as_that() {
+    for end in ["tier = \"balanced\"\n", ""] {
+        let scratch = Scratch::new("roles");
+        let home = with_roles(&scratch, &[("uac", &with_end(end))]);
+        let file = profiles::global_file(&home, "some-agent");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink("nowhere", &file).unwrap();
+
+        let refused = load(&home).expect_err("nobody can say what is declared");
+
+        let FilesError::Unreadable { path, reason } = &refused else {
+            panic!("{end:?}: {refused:?}");
+        };
+        assert_eq!(path, &file, "{end:?}");
+        assert!(reason.contains("leads nowhere"), "{end:?}: {reason}");
+    }
+}
+
 #[test]
 fn a_home_without_programs_is_read_and_lets_no_harness_run() {
     let scratch = Scratch::new("roles");

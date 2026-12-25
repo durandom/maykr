@@ -391,7 +391,9 @@ fn models(home: &Home, setup: &RoleSetup, model: &ModelChoice) -> Result<Option<
 
 /// The configuration of each of these harnesses for the Sessions of a role,
 /// by its name: the layers laid over one another. One whose global layer has
-/// no file has none, whatever the other layers say: nobody set it up.
+/// no file has none, whatever the other layers say: nobody set it up. A link
+/// that leads nowhere is no missing file: something is declared, and nobody
+/// can say what.
 fn declared_for<'n>(
     home: &Home,
     project: &ProjectKey,
@@ -400,7 +402,14 @@ fn declared_for<'n>(
 ) -> Result<BTreeMap<String, Profile>, FilesError> {
     let mut found = BTreeMap::new();
     for harness in harnesses {
-        if found.contains_key(harness) || !profiles::global_file(home, harness).exists() {
+        let global = profiles::global_file(home, harness);
+        if !global.exists() && global.is_symlink() {
+            return Err(FilesError::Unreadable {
+                path: global,
+                reason: "it is a link that leads nowhere".to_owned(),
+            });
+        }
+        if found.contains_key(harness) || !global.exists() {
             continue;
         }
         let layers = profiles::layers(home, project, role, harness)?;
