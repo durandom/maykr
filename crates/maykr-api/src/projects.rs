@@ -207,13 +207,13 @@ pub trait Projects {
     }
 
     /// The roles of the Project the Slayer may have a session opened for,
-    /// as their role files say it. Without a word of these Projects there
-    /// is none. No Arena is asked for it, and it needs no hand on a
-    /// terminal: the daemon starts such a session itself.
-    fn openings(&self, project: &ProjectKey) -> BTreeMap<RoleName, MayOpen> {
-        let _ = project;
-        BTreeMap::new()
-    }
+    /// as their role files say it. No Arena is asked for it, and it needs no
+    /// hand on a terminal: the daemon starts such a session itself.
+    ///
+    /// There is no default, for it could only be "none": Projects that wrap
+    /// others and forgot to pass this on would refuse every opening, and the
+    /// refusal would send the Slayer to a role file that is right.
+    fn openings(&self, project: &ProjectKey) -> BTreeMap<RoleName, MayOpen>;
 
     /// The clone of a Project in an Arena, with the worktrees its sessions
     /// work in. `None` when the daemon has no hand on it, or the Project or

@@ -4,6 +4,7 @@
 mod scratch;
 
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixStream;
@@ -16,13 +17,13 @@ use std::time::{Duration, Instant};
 
 use maykr_api::wire::{answer_of, request_line, written};
 use maykr_api::{
-    Added, Api, CameFrom, Credentials, Envelope, Parts, ProjectError, Projects, Reply, Request,
-    Response, Settings, Tokens, Transport, Verb,
+    Added, Api, CameFrom, Credentials, Envelope, MayOpen, Parts, ProjectError, Projects, Reply,
+    Request, Response, Settings, Tokens, Transport, Verb,
 };
 use maykr_core::rule::SeatScope;
 use maykr_core::{
-    ArenaName, Ledger, LedgerError, LedgerState, ProjectKey, Timestamp, Tool, ToolVersion, Wanted,
-    Worktrees,
+    ArenaName, Ledger, LedgerError, LedgerState, ProjectKey, RoleName, Timestamp, Tool,
+    ToolVersion, Wanted, Worktrees,
 };
 use maykr_daemon::backups::{Backups, BeforeAnUpgrade, Copies, Plan};
 use maykr_daemon::process::{LOCK, Lock, LockError};
@@ -126,6 +127,10 @@ impl Projects for Slowed {
             config: parts.config,
             steering: parts.steering,
         })
+    }
+
+    fn openings(&self, project: &ProjectKey) -> BTreeMap<RoleName, MayOpen> {
+        self.inner.openings(project)
     }
 
     fn worktrees(&self, project: &ProjectKey, arena: &ArenaName) -> Option<Box<dyn Worktrees>> {
