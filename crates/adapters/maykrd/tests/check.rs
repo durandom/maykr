@@ -938,7 +938,7 @@ fn drift_shows_what_the_users_files_hold_against_the_profile_and_writes_nothing(
     assert!(found.whole());
     let text = found.to_string();
     assert!(text.starts_with("drift["), "{text}");
-    assert!(text.contains(",mine,undeclared,"), "{text}");
+    assert!(text.contains(",mine\n"), "{text}");
     assert!(!text.contains("MARK"), "{text}");
     assert_eq!(listing(&scratch.0), before);
 

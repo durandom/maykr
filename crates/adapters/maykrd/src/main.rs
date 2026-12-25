@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use maykr_client::Env;
+use maykr_core::ArenaName;
 use maykr_daemon::Home;
 use maykr_daemon::process::stop_on_signals;
 use maykrd::service::Service;
@@ -20,6 +21,8 @@ maykrd: the daemon of maykr
   maykrd drift [--arena <a>]  compare the harness files of every arena's user with what is
                              declared for every host; writes nothing; exit 1 if one could
                              not be looked at
+  maykrd apply [--arena <a>]  write what drift shows, and nothing else; exit 1 if something is
+                             not as declared after that
   maykrd ring                 ring the Slayer once with the program of bell.toml, whatever
                              the time; exit 1 if it did not take the ring
   maykrd service install [--program <path>]
@@ -54,12 +57,27 @@ fn job() -> Result<Service, String> {
     Ok(Service::new(home()?, Path::new(&user)))
 }
 
-/// The same, for whoever may have a hand in it: no session.
-fn service() -> Result<Service, String> {
+/// Whoever may have a hand in `what`: no session.
+fn no_session(what: &str) -> Result<(), String> {
     if Env::from_process().in_session() {
-        return Err("this is a session: the daemon's service is for the Slayer".to_owned());
+        return Err(format!("this is a session: {what} is for the Slayer"));
     }
+    Ok(())
+}
+
+/// The same, for whoever may have a hand in it.
+fn service() -> Result<Service, String> {
+    no_session("the daemon's service")?;
     job()
+}
+
+/// The Arena named behind `--arena`. `None`: all of them are meant.
+fn arena(name: Option<&&str>) -> Result<Option<ArenaName>, String> {
+    let read = |name: &&str| {
+        let arena = name.parse();
+        arena.map_err(|_| format!("{name:?} is no name of an arena"))
+    };
+    name.map(read).transpose()
 }
 
 fn main() -> ExitCode {
@@ -94,16 +112,18 @@ fn main() -> ExitCode {
             Ok(())
         }),
         ["drift"] | ["drift", "--arena", _] => home().and_then(|home| {
-            let arena = match args.get(2) {
-                Some(name) => Some(
-                    name.parse()
-                        .map_err(|_| format!("{name:?} is no name of an arena"))?,
-                ),
-                None => None,
-            };
-            let drifts = maykrd::drift::drift(&home, arena.as_ref())?;
+            let drifts = maykrd::drift::drift(&home, arena(args.get(2))?.as_ref())?;
             println!("{drifts}");
             if !drifts.whole() {
+                std::process::exit(1);
+            }
+            Ok(())
+        }),
+        ["apply"] | ["apply", "--arena", _] => home().and_then(|home| {
+            no_session("writing the files of a host")?;
+            let done = maykrd::apply::apply(&home, arena(args.get(2))?.as_ref())?;
+            println!("{done}");
+            if !done.whole() {
                 std::process::exit(1);
             }
             Ok(())
