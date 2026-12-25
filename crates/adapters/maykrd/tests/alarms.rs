@@ -20,7 +20,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use maykr_api::{Credentials, Request, Response, Verb};
+use maykr_api::{CameFrom, Credentials, Request, Response, Verb};
 use maykr_core::{Incident, IncidentStatus, Timestamp};
 use maykr_daemon::alarms::ALARMS;
 use maykr_daemon::{Heeded, Home};
@@ -137,10 +137,15 @@ fn settle(daemon: &mut TheDaemon, now: Timestamp) -> Vec<String> {
     }
 }
 
-/// What the Slayer gets for a request about `widget`.
+/// What the Slayer gets for a request about `widget`. The call comes by the
+/// socket in the daemon's home.
 fn ask(daemon: &mut TheDaemon, verb: Verb) -> Value {
     let request = Request::new(verb).in_project("widget".parse().unwrap());
-    let answer = daemon.answer(&request, &Credentials::none(), clock());
+    let by_the_socket = Credentials {
+        from: CameFrom::Socket,
+        ..Credentials::none()
+    };
+    let answer = daemon.answer(&request, &by_the_socket, clock());
     match answer.response {
         Response::Done(reply) => serde_json::to_value(reply).unwrap(),
         Response::Refused(error) => panic!("refused: {error:?}"),
