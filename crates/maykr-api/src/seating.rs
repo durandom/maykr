@@ -2,8 +2,8 @@
 
 use maykr_core::{
     ArenaName, Attached, BeadId, Following, LaunchSpec, LedgerState, Mux, MuxError, ProgramStatus,
-    Screen, Seen, Sent, Session, SessionState, SessionView, Started, SummonId, TerminalError,
-    TerminalId, Terminals, Told,
+    Screen, Seen, Sent, Session, SessionState, SessionView, Started, SummonId, Switched,
+    TerminalError, TerminalId, Terminals, Told,
 };
 
 /// A mux in front of another that lists every seat the Slayer took by hand
@@ -25,8 +25,8 @@ use maykr_core::{
 /// The daemon did not start what runs in such a terminal, and the Slayer
 /// may look at it at any time. So a text is typed only into an input box
 /// that was seen empty and still stands so, never blindly, and nothing is
-/// started, stopped or forgotten there. Everything else goes straight
-/// through.
+/// started, stopped or forgotten there. Nor is he taken there: where he
+/// sits he knows himself. Everything else goes straight through.
 ///
 /// So does a session the daemon opened for the Slayer. The ledger holds
 /// its seat as filled too, and it is no terminal of his: the mux below
@@ -98,11 +98,13 @@ impl<M> Seating<M> {
     }
 }
 
+const HIS: &str = "the Slayer sits in that terminal";
+
 /// The Slayer's terminal is his: the daemon does none of this there.
 fn not_there(arena: &ArenaName, what: &str) -> MuxError {
     MuxError::Failed {
         arena: arena.clone(),
-        reason: format!("the Slayer sits in that terminal: {what}"),
+        reason: format!("{HIS}: {what}"),
     }
 }
 
@@ -211,6 +213,19 @@ impl<M: Mux> Mux for Seating<M> {
             TerminalError::Gone { .. } => MuxError::NotRunning { id: id.clone() },
             TerminalError::Failed { arena, reason } => MuxError::Failed { arena, reason },
         })
+    }
+
+    fn switch_to(
+        &mut self,
+        arena: &ArenaName,
+        id: &SummonId,
+        from: Option<&str>,
+    ) -> Result<Switched, MuxError> {
+        if self.seat(arena, id).is_some() {
+            let why = HIS.to_owned();
+            return Ok(Switched::No { why });
+        }
+        self.inner.switch_to(arena, id, from)
     }
 
     fn forget(&mut self, arena: &ArenaName, id: &SummonId) -> Result<(), MuxError> {

@@ -6,7 +6,7 @@
 use maykr_api::Seating;
 use maykr_core::{
     Attached, BeadId, LaunchSpec, LedgerState, Mux, MuxError, Seated, SessionState, Source,
-    SummonId, TerminalId, Terminals,
+    SummonId, Switched, TerminalId, Terminals,
 };
 use maykr_testkit::mux_contract::Shown;
 use maykr_testkit::{FakeMux, FakeTerminals};
@@ -211,6 +211,21 @@ fn the_mux_below_is_not_asked_to_act_on_a_taken_seat() {
     assert_eq!(b.typed(), Vec::<String>::new());
 }
 
+/// The Slayer opened that terminal himself: the daemon neither knows an app
+/// that has it nor takes him there.
+#[test]
+fn a_seat_taken_by_hand_is_not_gone_to() {
+    let b = bench();
+    b.inner.shows(&ganymede(), &["laptop"]);
+
+    let answer = b.mux().switch_to(&ganymede(), &b.id, Some("block-7"));
+
+    let why = "the Slayer sits in that terminal".to_owned();
+    assert_eq!(answer, Ok(Switched::No { why }));
+    // The mux below knows of no such session, and is not asked.
+    assert_eq!(b.inner.switched(), []);
+}
+
 #[test]
 fn every_other_session_goes_straight_through() {
     let b = bench();
@@ -222,6 +237,11 @@ fn every_other_session_goes_straight_through() {
     mux.send(&ganymede(), &own, POINTER).expect("send");
     assert_eq!(b.inner.sent(&ganymede(), &own), [POINTER]);
     assert_eq!(mux.view(&ganymede(), &own), b.inner.view(&ganymede(), &own));
+    b.inner.shows(&ganymede(), &["laptop"]);
+    let shown = mux.switch_to(&ganymede(), &own, Some("block-7"));
+    assert!(matches!(shown, Ok(Switched::Yes { .. })), "{shown:?}");
+    let asked = (ganymede(), own.clone(), Some("block-7".to_owned()));
+    assert_eq!(b.inner.switched(), [asked]);
     mux.stop(&ganymede(), &own).expect("stop");
     assert_eq!(b.inner.stopped(), [(ganymede(), own)]);
 }
@@ -289,6 +309,10 @@ fn a_session_the_daemon_opened_is_typed_into_looked_at_and_stopped_as_its_own() 
     mux.send(&ganymede(), &id, POINTER).expect("send");
     assert_eq!(b.inner.sent(&ganymede(), &id), [POINTER, POINTER]);
     assert!(mux.screen(&ganymede(), &id).is_ok());
+    // And gone to: that is what the Slayer had it opened for.
+    b.inner.shows(&ganymede(), &["laptop"]);
+    let shown = mux.switch_to(&ganymede(), &id, None);
+    assert!(matches!(shown, Ok(Switched::Yes { .. })), "{shown:?}");
     mux.stop(&ganymede(), &id).expect("stop");
     assert_eq!(b.inner.stopped(), [(ganymede(), id.clone())]);
     // What ended is kept by the mux until it is forgotten there.

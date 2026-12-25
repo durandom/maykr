@@ -8,20 +8,21 @@ use std::collections::BTreeMap;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
+use maykr_api::{Minting, Seating};
 use maykr_core::harness::{Ask, May, Plan, PlanFile};
 use maykr_core::harness_config::{
     Applied, ConfigError, Drift, Host, Profile, Rendered, Setting, Trusted, Value,
 };
 use maykr_core::{
     ArenaName, Harness, HarnessConfig, HarnessError, LaunchSpec, Mux, MuxError, RoleName, Secret,
-    SessionState, Started, SummonId, env,
+    SessionState, Started, SummonId, Switched, env,
 };
 use maykr_daemon::files::Yolo;
 use maykr_daemon::launch::{
     CONVERSATION, HOUSE, OPENED, OPENING, TOKEN as TOKEN_FILE, session_dir,
 };
-use maykr_daemon::{Launching, RoleSetup, Setup};
-use maykr_testkit::{FakeHarness, FakeMux};
+use maykr_daemon::{Contacts, Launching, RoleSetup, Setup, Watched};
+use maykr_testkit::{FakeHarness, FakeMux, FakeTokens};
 use scratch::Scratch;
 
 const TOKEN: &str = "launch-token-not-a-secret";
@@ -519,6 +520,29 @@ fn what_the_mux_tells_of_a_session_reaches_the_daemon_through_the_launcher() {
 // The token of a session: a file, as long as the session is there.
 
 /// Where the launcher of a test keeps the token of the session.
+/// The mux of a Project as the daemon stacks it, around a fake. A wrapper
+/// that hands nothing on would give the answer of the facade's default:
+/// that nothing can be shown.
+#[test]
+fn a_switch_reaches_the_mux_through_every_wrapper() {
+    let scratch = Scratch::new("launch");
+    let (fake, id) = (FakeMux::new(), id());
+    fake.shows(&triton(), &["laptop"]);
+    let watched = Watched::new(fake.clone(), Contacts::default());
+    let launching = Launching::new(watched, FakeHarness::new(), setup(&scratch));
+    let seating = Seating::new(launching, None, None);
+    let mut tokens = FakeTokens::new();
+    let mut mux = Minting::new(seating, &mut tokens);
+    mux.start(&triton(), &id, &spec(&id)).unwrap();
+
+    let shown = mux.switch_to(&triton(), &id, Some("block-7"));
+
+    let apps = vec!["laptop".to_owned()];
+    assert_eq!(shown, Ok(Switched::Yes { apps }));
+    let asked = (triton(), id, Some("block-7".to_owned()));
+    assert_eq!(fake.switched(), [asked]);
+}
+
 fn token_file(scratch: &Scratch) -> PathBuf {
     let sessions = scratch.path().join("state/projects/maykr/sessions");
     session_dir(&sessions, &id()).join(TOKEN_FILE)
