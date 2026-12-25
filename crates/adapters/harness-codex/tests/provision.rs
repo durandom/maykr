@@ -437,6 +437,11 @@ fn a_model_with_a_successor_is_named() {
         "{why}"
     );
 
+    // Half a table of tiers is no session of the other half.
+    let failed = failures(&stage.check(&release("[tiers]\nflagship = \"gpt-6.3-astra\"\n")));
+    assert_eq!(failed.len(), 1, "{failed:?}");
+    assert!(failed[0].1.contains("balanced and budget"), "{failed:?}");
+
     // A list that cannot be read is no "none".
     stage.models("{}");
     let failed = failures(&stage.check(&release(tiers)));
