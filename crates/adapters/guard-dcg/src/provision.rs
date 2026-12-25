@@ -4,7 +4,8 @@
 //! The version stands here and in no configuration. The rules of the tool
 //! change with every version, and what this one lets go and stops was looked
 //! at command by command (`tests/table.txt`). Another version comes with
-//! another look at the table, and with a change of this file.
+//! another look at the table, and with a change of this file. Until then its
+//! answers are none, so it does not pass the check here either.
 
 use maykr_core::{Call, CheckReport, ToolVersion};
 use maykr_daemon::tools::{
@@ -16,8 +17,8 @@ use crate::there::{TRIAL, judged};
 /// The name of the tool, as the daemon and its configuration have it.
 pub const TOOL_NAME: &str = "dcg";
 
-/// The version the table was asked with.
-const VERSION: &str = "0.18.1";
+/// The version the table was asked with, and the only one that is asked.
+pub(crate) const VERSION: &str = "0.18.1";
 
 /// Where its archives lie.
 const ADDRESS: &str =

@@ -33,9 +33,9 @@ fn judged(body: &str) -> Result<(), String> {
     judges(text(&tool), &mut on_an_arena(&scratch.path().join("home")))
 }
 
-const GOES: &str = r#"echo '{"schema_version":1,"command":"git status","decision":"allow"}'"#;
+const GOES: &str = r#"echo '{"schema_version":1,"dcg_version":"0.18.1","command":"git status","decision":"allow"}'"#;
 
-const STOPS: &str = r#"echo '{"schema_version":1,"command":"git reset --hard","decision":"deny","rule_id":"core.git:reset-hard","reason":"It is gone."}'; exit 1"#;
+const STOPS: &str = r#"echo '{"schema_version":1,"dcg_version":"0.18.1","command":"git reset --hard","decision":"deny","rule_id":"core.git:reset-hard","reason":"It is gone."}'; exit 1"#;
 
 /// A script that answers one of the two questions with each of these.
 fn answers(status: &str, reset: &str) -> String {

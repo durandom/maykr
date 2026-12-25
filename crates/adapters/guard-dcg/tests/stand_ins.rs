@@ -17,10 +17,11 @@ use serde_json::json;
 use support::stand_in;
 
 /// The answer that lets `git status` go.
-const GO: &str = r#"{"schema_version":1,"command":"git status","decision":"allow"}"#;
+const GO: &str =
+    r#"{"schema_version":1,"dcg_version":"0.18.1","command":"git status","decision":"allow"}"#;
 
 /// One that does not.
-const NO: &str = r#"{"schema_version":1,"command":"git status","decision":"deny","rule_id":"core.x:y","reason":"It is gone."}"#;
+const NO: &str = r#"{"schema_version":1,"dcg_version":"0.18.1","command":"git status","decision":"deny","rule_id":"core.x:y","reason":"It is gone."}"#;
 
 fn asked(command: &str, dir: &Path) -> Question {
     Question {
@@ -134,27 +135,27 @@ fn a_go_without_readable_words_is_no_answer() {
         "{}",
         "[]",
         "null",
-        r#"{"schema_version":1,"command":"git status"}"#,
-        r#"{"schema_version":1,"decision":"allow"}"#,
-        r#"{"command":"git status","decision":"allow"}"#,
+        r#"{"schema_version":1,"dcg_version":"0.18.1","command":"git status"}"#,
+        r#"{"schema_version":1,"dcg_version":"0.18.1","decision":"allow"}"#,
+        r#"{"dcg_version":"0.18.1","command":"git status","decision":"allow"}"#,
         // Another form of answer, and a decision of a later version.
-        r#"{"schema_version":2,"command":"git status","decision":"allow"}"#,
-        r#"{"schema_version":1,"command":"git status","decision":"allowed"}"#,
+        r#"{"schema_version":2,"dcg_version":"0.18.1","command":"git status","decision":"allow"}"#,
+        r#"{"schema_version":1,"dcg_version":"0.18.1","command":"git status","decision":"allowed"}"#,
         // About another command, or about a part of this one.
-        r#"{"schema_version":1,"command":"git statu","decision":"allow"}"#,
-        r#"{"schema_version":1,"command":"git status\n","decision":"allow"}"#,
+        r#"{"schema_version":1,"dcg_version":"0.18.1","command":"git statu","decision":"allow"}"#,
+        r#"{"schema_version":1,"dcg_version":"0.18.1","command":"git status\n","decision":"allow"}"#,
         // Two answers, and half of one.
         &format!("{GO}\n{GO}"),
         &GO[..GO.len() - 1],
         // A list somebody made by hand let it go. maykr writes none.
-        r#"{"schema_version":1,"command":"git status","decision":"allow","allowlist":{"layer":"user"}}"#,
+        r#"{"schema_version":1,"dcg_version":"0.18.1","command":"git status","decision":"allow","allowlist":{"layer":"user"}}"#,
     ] {
         reason(judged(&prints(said, 0)));
     }
     // Nor is a no without a rule or a reason, or about another command.
     for said in [
-        r#"{"schema_version":1,"command":"git status","decision":"deny","reason":"It is gone."}"#,
-        r#"{"schema_version":1,"command":"git status","decision":"deny","rule_id":"core.x:y"}"#,
+        r#"{"schema_version":1,"dcg_version":"0.18.1","command":"git status","decision":"deny","reason":"It is gone."}"#,
+        r#"{"schema_version":1,"dcg_version":"0.18.1","command":"git status","decision":"deny","rule_id":"core.x:y"}"#,
         &NO.replace("git status", "rm x"),
     ] {
         reason(judged(&prints(said, 1)));
@@ -162,8 +163,22 @@ fn a_go_without_readable_words_is_no_answer() {
 }
 
 #[test]
+fn an_answer_of_another_version_is_none() {
+    // What another one lets go, nobody has looked at.
+    for (answer, code) in [(GO, 0), (NO, 1)] {
+        for version in ["0.18.0", "0.18.10", "0.19.0", "0.18.1-rc.1", ""] {
+            let answer = answer.replace("0.18.1", version);
+            let reason = reason(judged(&prints(&answer, code)));
+            assert_eq!(reason, "its program is not of version 0.18.1", "{version}");
+        }
+        let without = answer.replace(r#""dcg_version":"0.18.1","#, "");
+        reason(judged(&prints(&without, code)));
+    }
+}
+
+#[test]
 fn a_tool_that_gave_up_by_itself_is_no_answer() {
-    let said = r#"{"schema_version":1,"command":"git status","decision":"indeterminate","reason":"The analysis did not complete."}"#;
+    let said = r#"{"schema_version":1,"dcg_version":"0.18.1","command":"git status","decision":"indeterminate","reason":"The analysis did not complete."}"#;
     let reason = reason(judged(&prints(said, 1)));
     assert_eq!(reason, "it could not judge this command");
 }
@@ -179,7 +194,7 @@ fn a_broken_rules_file_is_no_answer() {
         rules.display()
     );
     let said = format!(
-        r#"{{"schema_version":1,"decision":"deny","error":{{"kind":"configuration_error","message":"{message}"}},"reason":"{message}"}}"#
+        r#"{{"schema_version":1,"dcg_version":"0.18.1","decision":"deny","error":{{"kind":"configuration_error","message":"{message}"}},"reason":"{message}"}}"#
     );
     let tool = stand_in(dir, &prints(&said, 3));
     let guard = DcgGuard::new(tool, dir, Some(dir.to_owned()));
@@ -195,7 +210,7 @@ fn a_broken_rules_file_is_no_answer() {
 fn a_long_command_and_its_echo_are_read_whole() {
     // It gives back what it read, whole, without the line end that closes
     // the question.
-    let echo = r#"printf '{"schema_version":1,"decision":"allow","command":"'
+    let echo = r#"printf '{"schema_version":1,"dcg_version":"0.18.1","decision":"allow","command":"'
 tr -d '\n'
 printf '"}'"#;
     let scratch = Scratch::new("guard-long");
@@ -282,12 +297,12 @@ fn a_command_with_two_readings_may_run_only_when_both_may() {
     let joined = "git status # look git reset --hard";
     let ended = "git status \ngit reset --hard";
     let go = |command: &str| {
-        let answer = json!({"schema_version": 1, "command": command, "decision": "allow"});
+        let answer = json!({"schema_version": 1, "dcg_version": "0.18.1", "command": command, "decision": "allow"});
         prints(&answer.to_string(), 0)
     };
     let no = |command: &str| {
         let answer = json!({
-            "schema_version": 1, "command": command, "decision": "deny",
+            "schema_version": 1, "dcg_version": "0.18.1", "command": command, "decision": "deny",
             "rule_id": "core.x:y", "reason": "It is gone.",
         });
         prints(&answer.to_string(), 1)
@@ -334,7 +349,8 @@ fn two_readings_take_no_longer_than_one_may() {
     let scratch = Scratch::new("guard-both");
     let dir = scratch.path();
     // A slow answer to the first, and none to the second.
-    let go = r##"{"schema_version":1,"command":"ls # x","decision":"allow"}"##;
+    let go =
+        r##"{"schema_version":1,"dcg_version":"0.18.1","command":"ls # x","decision":"allow"}"##;
     let body = format!(
         "if [ -e \"$0.1\" ]; then sleep 600; fi\n: > \"$0.1\"\nsleep 2.5\n{}",
         prints(go, 0)

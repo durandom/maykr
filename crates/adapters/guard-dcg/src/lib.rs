@@ -20,10 +20,10 @@
 //!
 //! # No answer is a no
 //!
-//! Only an answer in the one form this adapter knows, about this very
-//! command, with the exit code that goes with it, is an answer. A program
-//! that is not there, one that hangs, one that is ended and one that says
-//! anything else gives `NoAnswer`.
+//! Only an answer in the one form this adapter knows, of the one version it
+//! was tried with, about this very command, with the exit code that goes with
+//! it, is an answer. A program that is not there, one that hangs, one that is
+//! ended and one that says anything else gives `NoAnswer`.
 
 mod instead;
 pub mod provision;
@@ -40,6 +40,7 @@ use maykr_core::Guard;
 use maykr_core::guard::{NoAnswer, Question, Verdict};
 use serde_json::Value;
 
+use provision::VERSION;
 use rules::LONGEST;
 pub use rules::{RULES_FILE, SHIPPED, rules_file, shipped};
 pub use there::{Run, TRIAL, judges, unknown};
@@ -141,7 +142,7 @@ impl DcgGuard {
             no_answer(match failure {
                 Failure::NotRun(error) => format!("its program cannot be started: {error}"),
                 Failure::GaveUp(_) => {
-                    format!("its program did not end within {:.0?}", self.patience)
+                    format!("its program did not end within {:?}", self.patience)
                 }
                 Failure::Lost(error) => format!("its program could not be waited for: {error}"),
             })
@@ -178,6 +179,11 @@ fn read(command: &str, rules: &Path, code: Option<i32>, stdout: &str) -> Result<
     }
 
     let unreadable = || no_answer("its program said something nobody can read");
+    let version = text("dcg_version").ok_or_else(unreadable)?;
+    if version != VERSION {
+        let reason = format!("its program is not of version {VERSION}");
+        return Err(no_answer(reason));
+    }
     let form = said.get("schema_version").and_then(Value::as_u64);
     if form != Some(SCHEMA) || text("command") != Some(command) {
         return Err(unreadable());

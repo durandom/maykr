@@ -183,14 +183,14 @@ fn run(command: &mut Command, input: &str) -> Said {
 
 /// The tool lets a command go.
 fn lets(command: &str) -> (i32, Value) {
-    let answer = json!({"schema_version": 1, "command": command, "decision": "allow"});
+    let answer = json!({"schema_version": 1, "dcg_version": "0.18.1", "command": command, "decision": "allow"});
     (0, answer)
 }
 
 /// The tool stops a command by this rule.
 fn stops(command: &str, rule: &str, reason: &str) -> (i32, Value) {
     let answer = json!({
-        "schema_version": 1, "command": command, "decision": "deny",
+        "schema_version": 1, "dcg_version": "0.18.1", "command": command, "decision": "deny",
         "rule_id": rule, "reason": reason,
     });
     (1, answer)

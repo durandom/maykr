@@ -162,16 +162,17 @@ impl Sessions for Quiet {
 /// it is a guard.
 fn script(host: &Host, says: &str, guards: bool) -> PathBuf {
     let stops = if guards {
-        r#"echo '{"schema_version":1,"command":"git reset --hard","decision":"deny","rule_id":"core.git:reset-hard","reason":"It is gone."}'; exit 1"#
+        r#""decision":"deny","rule_id":"core.git:reset-hard","reason":"It is gone."}'; exit 1"#
     } else {
-        r#"echo '{"schema_version":1,"command":"git reset --hard","decision":"allow"}'"#
+        r#""decision":"allow"}'"#
     };
     let body = format!(
         r#"if [ "$1" = --version ]; then echo '{says}'; echo 'a banner' >&2; exit 0; fi
 read -r command
+printf '%s' '{{"schema_version":1,"dcg_version":"{says}","command":"'"$command"'",'
 case $command in
-'git status') echo '{{"schema_version":1,"command":"git status","decision":"allow"}}';;
-*) {stops};;
+'git status') echo '"decision":"allow"}}';;
+*) echo '{stops};;
 esac"#
     );
     stand_in(host.scratch.path(), &body)
@@ -190,15 +191,38 @@ fn only_a_version_that_is_a_guard_is_taken_into_use() {
     );
     assert_eq!(host.in_use(), None);
 
-    let guard = host.packed(&script(&host, "0.19.0", true), "0.19.0");
+    // It is one, and nobody has looked at what it lets go.
+    let newer = host.packed(&script(&host, "0.19.0", true), "0.19.0");
+    let outcome = host.upgrade(newer);
+    assert!(!matches!(outcome, Upgrade::Upgraded { .. }), "{outcome:?}");
+    assert!(
+        format!("{outcome:?}").contains("not of version 0.18.1"),
+        "{outcome:?}"
+    );
+    assert_eq!(host.in_use(), None);
+
+    let host = Host::new("guard-managed-guard");
+    let guard = host.packed(&script(&host, "0.18.1", true), "0.18.1");
     let taken = Upgrade::Upgraded {
         from: None,
-        to: version("0.19.0"),
+        to: version("0.18.1"),
         backup: None,
     };
     assert_eq!(host.upgrade(guard), taken);
-    assert_eq!(host.in_use(), Some(version("0.19.0")));
-    assert!(host.binary("0.19.0").is_file());
+    assert_eq!(host.in_use(), Some(version("0.18.1")));
+    assert!(host.binary("0.18.1").is_file());
+}
+
+#[test]
+fn an_archive_with_another_checksum_places_nothing() {
+    let host = Host::new("guard-checksum");
+    let mut guard = host.packed(&script(&host, "0.18.1", true), "0.18.1");
+    guard.files[0].1.sha256 = "0".repeat(64);
+    let outcome = host.upgrade(guard);
+    assert!(!matches!(outcome, Upgrade::Upgraded { .. }), "{outcome:?}");
+    assert!(format!("{outcome:?}").contains("checksum"), "{outcome:?}");
+    assert_eq!(host.in_use(), None);
+    assert!(!host.binary("0.18.1").exists());
 }
 
 #[test]
