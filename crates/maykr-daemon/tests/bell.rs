@@ -86,6 +86,9 @@ struct Bench {
     minute: Rc<Cell<Option<u16>>>,
     /// How often the system was asked for it.
     asked: Rc<Cell<u32>>,
+    /// What was left of the job in hand when it was asked. `None`: there was
+    /// no job.
+    left: Rc<Cell<Option<Duration>>>,
     /// What the daemon writes down is a side effect it may die after.
     crash: Crash,
     daemon: TestDaemon,
@@ -107,7 +110,7 @@ impl Bench {
         let scratch = Scratch::new("bell");
         let fakes = FakeProjects::new(config());
         let minute = Rc::new(Cell::new(Some(12 * 60)));
-        let (asked, crash) = (Rc::default(), Crash::new());
+        let (asked, left, crash) = (Rc::default(), Rc::default(), Crash::new());
         let proof = FakeProof::new("the Slayer's key");
         let api = Api::new(fakes.clone(), tokens.clone(), proof, Settings::default());
         let mut bench = Self {
@@ -118,6 +121,7 @@ impl Bench {
             plan,
             minute,
             asked,
+            left,
             crash,
             daemon: Daemon::new(api, RHYTHM),
             slayer,
@@ -137,8 +141,10 @@ impl Bench {
         let (projects, tokens) = (self.projects.clone(), self.tokens.clone());
         let api = Api::new(projects, tokens, proof, Settings::default());
         let (minute, asked) = (Rc::clone(&self.minute), Rc::clone(&self.asked));
+        let left = Rc::clone(&self.left);
         let clock = Box::new(move || {
             asked.set(asked.get() + 1);
+            left.set(maykr_bounded::Job::left());
             minute.get()
         });
         let crash = self.crash.clone();
@@ -887,6 +893,73 @@ fn a_look_reads_one_inbox_per_turn_and_the_next_one_begins_a_minute_after_its_en
     assert_eq!(b.daemon.ring(t(50)), Rung::Nothing);
     assert_eq!(b.daemon.ring(t(50 + MINUTE - 1)), Rung::Nothing);
     assert_eq!(b.daemon.ring(t(50 + MINUTE)), read);
+}
+
+#[test]
+fn what_the_bell_runs_is_held_to_the_limit_of_a_job_like_all_else() {
+    let mut b = Bench::new(&["widget"]);
+    b.ask("widget", "Keep the old API?", &["keep", "break"], None);
+    b.settle(0);
+    b.settle(AFTER);
+    assert_eq!(b.asked.get(), 1);
+    let left = b.left.get().expect("a job");
+    assert!(left <= maykr_api::JOB, "{left:?}");
+}
+
+#[test]
+fn the_inboxes_are_read_in_jobs_with_requests_and_beats_in_between() {
+    let names = ["gadget", "widget", "zipper"];
+    let mut b = Bench::new(&names);
+    // No Inbox can be read, so that every look into one has a line for the
+    // log.
+    for name in names {
+        b.projects.make_unavailable(&parsed(name));
+    }
+    // A daemon that was started just now owes every Project a beat.
+    b.start(Box::new(b.bell.clone()));
+    let (calls, queue) = mpsc::channel();
+    let stop = AtomicBool::new(false);
+    let mut seen = Vec::new();
+    let mut answers = Vec::new();
+    // A test that goes wrong ends all the same.
+    let begun = Instant::now();
+    let clock = || {
+        if begun.elapsed() > Duration::from_secs(20) {
+            stop.store(true, Ordering::SeqCst);
+        }
+        t(0)
+    };
+    serve::run(&mut b.daemon, &queue, clock, &stop, |event| {
+        seen.push(match event {
+            Event::Answered { .. } => "answer",
+            Event::Turned { .. } => "beat",
+            Event::Kept { line, .. } => {
+                assert!(line.starts_with("bell: the inbox of project "), "{line}");
+                // Somebody asks while this Inbox is looked into.
+                let (reply, answer) = mpsc::channel();
+                let line = request_line(&Envelope {
+                    request: Request::new(Verb::Health {}),
+                    token: None,
+                });
+                let arrived = Instant::now();
+                let call = Call {
+                    line,
+                    arrived,
+                    reply,
+                };
+                calls.send(call).unwrap();
+                answers.push(answer);
+                "look"
+            }
+            Event::Tidied { .. } => panic!("this daemon has no chore"),
+        });
+        if seen.len() == 3 * names.len() {
+            stop.store(true, Ordering::SeqCst);
+        }
+    });
+    let round = ["look", "answer", "beat"];
+    let all: Vec<&str> = round.iter().copied().cycle().take(9).collect();
+    assert_eq!(seen, all);
 }
 
 #[test]
