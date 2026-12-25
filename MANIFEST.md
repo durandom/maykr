@@ -271,8 +271,12 @@ tasks. They are proposals until the Slayer steers them; then the UAC coordinates
   put right), fleeting (the daemon sets at most a default and leaves it alone, such as a
   light or dark theme), or secret (a login; never in the configuration). No other tool
   manages these files or installs a hook of its own; the mux tool's own setup for a harness
-  is not run. Hooks are not forbidden; unmanaged ones are. This is taken over one harness
-  and one host at a time, starting with the Sessions the daemon starts.
+  is not run. Hooks are not forbidden; unmanaged ones are. It is taken over one host at a
+  time, and that does not wait for vega 1.0 to end there (Slayer, 2026-12-25). While both
+  run, the global instruction files are the daemon's, whole, and name no product of ours. A
+  settings file that both write is split by keys: each writes its own, the profile names
+  those that somebody else holds, and those are no drift. The daemon takes such a file
+  whole when 1.0 has left the host.
 - A Role reaches its Session as the initial prompt, the first message of the conversation,
   not as a system prompt or a harness setting. So it works with any harness and can be read
   in the transcript.
