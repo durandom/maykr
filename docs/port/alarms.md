@@ -176,7 +176,9 @@ The Slayer gets a notice in the Inbox in three cases, each once:
   closes it when the pager says that this incident is over. A bead does not say who filed it.
 - Two rings with the same time are one wake: the store records no change for an equal value. By
   the reference of the vendor the time moves with every change of the status.
-- No test proves that no proxy is taken from the environment. The mint has none either.
+- No test proves that no proxy is taken from the environment. The HTTP library is built without
+  the feature that would take one, so today the line that forbids it changes nothing. It counts
+  once somebody turns the feature on. The mint has no such test either.
 
 ## What needs the real world
 
