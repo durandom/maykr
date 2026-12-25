@@ -16,6 +16,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::SystemTime;
 
 use maykr_daemon::Home;
+use maykr_daemon::profiles::unseen;
 use maykrd::apply::{Done, apply};
 use maykrd::check::{Finding, Report, Status, check};
 use maykrd::drift::{Drifts, Kind, Row, drift};
@@ -53,8 +54,8 @@ impl Drop for Site {
 
 /// An Arena of `arenas.toml`.
 fn arena(name: &str, home: &Path, more: &str) -> String {
-    let home = home.display().to_string();
-    format!("[[arena]]\nname = \"{name}\"\nhome = {home:?}\nmux = \"own\"\n{more}\n")
+    let home = json!(home.display().to_string());
+    format!("[[arena]]\nname = \"{name}\"\nhome = {home}\nmux = \"own\"\n{more}\n")
 }
 
 impl Site {
@@ -196,12 +197,15 @@ fn settings() -> Json {
 }
 
 /// What an answer says. No answer shows a value that is not ours, or any
-/// text, that of a source neither.
+/// text, that of a source neither. And nothing in it does something to the
+/// terminal or hides from whoever reads it.
 fn said(answer: &impl Display) -> String {
     let text = answer.to_string();
     for hidden in [SECRET, "Be brief", OWN] {
         assert!(!text.contains(hidden), "{text}");
     }
+    let odd = |c: char| c != '\n' && (c.is_control() || unseen(c));
+    assert!(!text.contains(odd), "{text:?}");
     text
 }
 
@@ -235,10 +239,8 @@ fn written(site: &Site, done: &Done) -> Vec<String> {
 }
 
 fn keys(done: &Done) -> Vec<(&str, &'static str)> {
-    done.keys
-        .iter()
-        .map(|(_, _, key, how)| (key.as_str(), *how))
-        .collect()
+    let keys = done.keys.iter();
+    keys.map(|put| (put.key.as_str(), put.how)).collect()
 }
 
 /// Whether a file is one of the copies a write leaves.
@@ -342,6 +344,393 @@ fn an_empty_table_of_held_keys_says_that_nobody_else_writes() {
     let mut written = keys(&done);
     written.sort();
     assert_eq!(written, wrote);
+}
+
+/// The day nobody holds `hooks` any more, the empty table of the profile
+/// goes over that of the host. It is one row, and it is every hook.
+#[test]
+fn a_row_that_takes_hooks_away_says_how_many_and_so_does_the_write() {
+    let site = Site::new();
+    let hook = |nth: usize| json!({ "type": "command", "command": format!("{SECRET} {nth}") });
+    let mut theirs = settings();
+    theirs["hooks"] = json!({
+        "PreToolUse": [
+            { "matcher": "Bash", "hooks": [hook(1), hook(2)] },
+            { "matcher": "Edit", "hooks": [hook(3)] },
+        ],
+        "SessionStart": [{ "hooks": [hook(4)] }],
+        "Stop": [{ "hooks": [hook(5), hook(6)] }],
+    });
+    site.write(SETTINGS, &theirs.to_string());
+    let profile = site.read("config/harness/claude.toml");
+    let theirs_to_write = "\"others\" = [\"hooks\"]\n";
+    assert!(profile.contains(theirs_to_write), "{profile}");
+    site.write(
+        "config/harness/claude.toml",
+        &profile.replace(theirs_to_write, ""),
+    );
+
+    let text = said(&site.drift());
+    let goes = "a table of 3 with 6 entries: none stays";
+    let row = format!(",hooks,changed,a table of 0,{goes}\n");
+    assert!(text.contains(&row), "{text}");
+    let done = site.apply();
+
+    let text = said(&done);
+    let row = format!("  ganymede,claude,hooks,set,{goes}\n");
+    assert!(text.contains(&row), "{text}");
+    assert!(
+        text.contains("keys[2]{arena,harness,key,how,found}:\n"),
+        "{text}"
+    );
+    // A key that was not there took nothing away.
+    let new = "  ganymede,claude,env.DISABLE_AUTOUPDATER,set,\"\"\n";
+    assert!(text.contains(new), "{text}");
+    assert_eq!(site.json(SETTINGS)["hooks"], json!({}));
+    let kept = site.json("user/.claude/settings.json.maykr-bak");
+    assert_eq!(kept["hooks"], theirs["hooks"], "the copy has them");
+}
+
+/// A declared key has a value that may be shown, and what stands there in
+/// place of it has not: a proxy has a login in its address.
+#[test]
+fn a_text_that_was_found_is_not_shown_under_a_declared_key_either() {
+    let site = Site::new();
+    let mut theirs = settings();
+    theirs["cleanupPeriodDays"] = json!(99);
+    theirs["env"]["HTTPS_PROXY"] = json!(format!("http://me:{SECRET}@proxy.invalid"));
+    theirs["env"]["RETRIES"] = json!([SECRET]);
+    // A text that says what an adapter says of a table is still a text.
+    theirs["outputStyle"] = json!(format!("a table of {SECRET}"));
+    theirs["verbose"] = json!(true);
+    site.write(SETTINGS, &theirs.to_string());
+    let ours = "[managed]\ncleanupPeriodDays = 30\n\"env.HTTPS_PROXY\" = \"\"\n\
+                \"env.RETRIES\" = \"3\"\nmodel = \"opus\"\noutputStyle = \"plain\"\n\
+                verbose = false\n[held]\n";
+    site.write("config/harness/claude.toml", ours);
+
+    let shown = site.drift();
+    let done = site.apply();
+
+    let found: Vec<(&str, &str)> = (shown.drift.iter())
+        .map(|row| (row.key.as_str(), row.found.as_str()))
+        .collect();
+    let all = [
+        ("cleanupPeriodDays", "99"),
+        ("env.HTTPS_PROXY", "another text"),
+        ("env.RETRIES", "a list of 1: none stays"),
+        ("model", "another text"),
+        ("outputStyle", "another text"),
+        ("verbose", "true"),
+    ];
+    assert_eq!(found, all);
+    // What is declared is what will be there.
+    let text = said(&shown);
+    assert!(
+        text.contains("model,changed,\"'opus'\",another text\n"),
+        "{text}"
+    );
+    said(&done);
+    // A panic prints no more than the answer does.
+    for debug in [format!("{shown:?}"), format!("{done:?}")] {
+        assert!(!debug.contains(SECRET), "{debug}");
+    }
+    assert_eq!(site.json(SETTINGS)["model"], json!("opus"));
+}
+
+/// The names of a file are anybody's, and one may move the cursor, or turn
+/// the line round, and show a row that is none.
+#[test]
+fn a_name_with_characters_nobody_sees_is_written_out() {
+    let site = Site::new();
+    let odd = json!({
+        "a\u{1b}[2J": SECRET,
+        "b\rnothing": SECRET,
+        "c\u{202e}drow": SECRET,
+        "d\u{200b}e": SECRET,
+        "f\u{2028}g": SECRET,
+        "h\ti": SECRET,
+        "\u{e4}\u{f6}\u{fc} \u{1f600}": SECRET,
+    });
+    site.write(SETTINGS, &odd.to_string());
+
+    let text = said(&site.drift());
+
+    for name in [
+        ",a\\u{1b}[2J\n",
+        ",b\\u{d}nothing\n",
+        ",c\\u{202e}drow\n",
+        ",d\\u{200b}e\n",
+        ",f\\u{2028}g\n",
+        ",h\\u{9}i\n",
+        ",\u{e4}\u{f6}\u{fc} \u{1f600}\n",
+    ] {
+        assert!(text.contains(name), "{name:?}: {text}");
+    }
+}
+
+/// A person may keep these files in a repository of their own, and link to
+/// them. The two kinds of file come out of that in different ways, and only
+/// one of them is read there afterwards.
+#[test]
+fn a_file_that_is_a_link_is_named_with_where_it_leads_and_what_becomes_of_it() {
+    let site = Site::with_texts();
+    for (name, own) in [(CLAUDE, "dotfiles/rules.md"), (SETTINGS, "dotfiles/s.json")] {
+        site.write(own, &site.read(name));
+        fs::remove_file(site.path(name)).unwrap();
+        symlink(site.path(own), site.path(name)).unwrap();
+    }
+    let row = |file: &str, own: &str, what: &str| {
+        let (file, own) = (site.path(file), site.path(own));
+        format!(
+            "  ganymede,{},{},\"{what}\"\n",
+            file.display(),
+            own.display()
+        )
+    };
+    let cut = "a file takes the place of the link, and what it leads to stays as it is";
+    let kept = "the link stays, and the file it leads to is written";
+    let rows = [
+        "links[2]{arena,file,leads_to,then}:\n".to_owned(),
+        row(SETTINGS, "dotfiles/s.json", kept),
+        row(CLAUDE, "dotfiles/rules.md", cut),
+    ];
+
+    let shown = said(&site.drift());
+    let done = site.apply();
+
+    assert!(done.whole(), "{done}");
+    for text in [shown, said(&done)] {
+        assert!(rows.iter().all(|row| text.contains(row)), "{text}");
+    }
+    assert!(fs::read_link(site.path(CLAUDE)).is_err());
+    assert_eq!(site.read(CLAUDE), COMMON);
+    let theirs = format!("{SECRET} of claude\n");
+    assert_eq!(site.read("dotfiles/rules.md"), theirs);
+    let own = site.path("dotfiles/s.json");
+    assert_eq!(fs::read_link(site.path(SETTINGS)).unwrap(), own);
+    let env = &site.json("dotfiles/s.json")["env"];
+    assert_eq!(env["DISABLE_AUTOUPDATER"], json!("1"));
+
+    // Nothing is written, so no link is spoken of.
+    for text in [said(&site.drift()), said(&site.apply())] {
+        assert!(!text.contains("links["), "{text}");
+    }
+}
+
+/// One file for all harnesses, and links to it, is how many keep them. Where
+/// it is the file of another harness, that one is written first, and a link
+/// that shows the right text by then is left alone. Nobody can say before
+/// what a link shows then, so `drift` says what it depends on.
+#[test]
+fn a_link_to_the_file_of_another_harness_goes_when_it_does_not_get_the_same_text() {
+    let site = Site::with_texts();
+    for name in [CODEX, PI] {
+        let _ = fs::remove_file(site.path(name));
+        symlink(site.path(CLAUDE), site.path(name)).unwrap();
+    }
+    let row = |name: &str, then: &str| {
+        let (file, own) = (site.path(name), site.path(CLAUDE));
+        format!("{},{},{then}\n", file.display(), own.display())
+    };
+
+    let shown = said(&site.drift());
+    let done = site.apply();
+
+    let depends = "the link stays if it shows the declared text once the file it leads to is \
+                   written; else a file takes its place";
+    for name in [CODEX, PI] {
+        assert!(shown.contains(&row(name, depends)), "{shown}");
+    }
+    assert!(done.whole(), "{done}");
+    assert_eq!(written(&site, &done), [CLAUDE, SETTINGS, CODEX]);
+    let cut = "\"a file takes the place of the link, and what it leads to stays as it is\"";
+    let text = said(&done);
+    assert!(text.contains("links[1]"), "{text}");
+    assert!(text.contains(&row(CODEX, cut)), "{text}");
+    assert_eq!(fs::read_link(site.path(PI)).unwrap(), site.path(CLAUDE));
+    assert_eq!((&*site.read(PI), &*site.read(CODEX)), (COMMON, OWN));
+    // Both that are written have what the person had beside them.
+    let theirs = format!("{SECRET} of claude\n");
+    let kept = site.read(&format!("{CLAUDE}.before-maykr"));
+    assert_eq!(kept, theirs);
+}
+
+/// The other way to keep one file for all: it lies elsewhere, and every
+/// harness has a link to it. None of the writes reaches it.
+#[test]
+fn links_to_one_file_elsewhere_all_go_and_it_stays() {
+    let site = Site::with_texts();
+    site.write("dotfiles/rules.md", SECRET);
+    for name in [CLAUDE, CODEX, PI] {
+        let _ = fs::remove_file(site.path(name));
+        symlink(site.path("dotfiles/rules.md"), site.path(name)).unwrap();
+    }
+
+    let shown = said(&site.drift());
+    let done = site.apply();
+
+    assert!(done.whole(), "{done}");
+    for text in [shown, said(&done)] {
+        assert!(text.contains("links[3]"), "{text}");
+        assert_eq!(text.matches("takes the place of").count(), 3, "{text}");
+    }
+    assert_eq!(site.read("dotfiles/rules.md"), SECRET);
+    for (name, text) in [(CLAUDE, COMMON), (CODEX, OWN), (PI, COMMON)] {
+        assert!(!site.path(name).is_symlink(), "{name}");
+        assert_eq!(site.read(name), text);
+        assert_eq!(site.read(&format!("{name}.before-maykr")), SECRET);
+    }
+}
+
+/// A harness that fails says nothing of the file it had written before
+/// that. A link that is gone is told all the same.
+#[test]
+fn a_link_that_went_before_the_harness_failed_is_told() {
+    let site = Site::with_texts();
+    site.write("dotfiles/rules.md", SECRET);
+    fs::remove_file(site.path(CLAUDE)).unwrap();
+    symlink(site.path("dotfiles/rules.md"), site.path(CLAUDE)).unwrap();
+    // The settings come after the text, and no copy of them can be made.
+    fs::create_dir(site.path("user/.claude/settings.json.maykr-bak")).unwrap();
+
+    let done = site.apply();
+
+    let text = said(&done);
+    assert!(!done.whole() && done.failed.len() == 1, "{text}");
+    assert_eq!(site.read(CLAUDE), COMMON);
+    let row = site.path(CLAUDE).display().to_string();
+    assert!(
+        text.contains("links[1]{arena,file,leads_to,then}:\n"),
+        "{text}"
+    );
+    assert!(text.contains(&format!("  ganymede,{row},")), "{text}");
+}
+
+/// Without an Arena nobody was looked at, and "as declared" would be said of
+/// no host at all.
+#[test]
+fn a_file_that_declares_no_arena_is_an_error_and_not_a_host_as_declared() {
+    let site = Site::with_texts();
+    let before = site.files();
+    for nothing in ["", "# later\n", "arena = []\n"] {
+        site.write("config/arenas.toml", nothing);
+        let looked = drift(&site.home(), None).map(|_| ());
+        for refused in [looked, apply(&site.home(), None).map(|_| ())] {
+            let refused = refused.expect_err("no host");
+            assert!(refused.contains("declares no arena"), "{refused}");
+        }
+    }
+    for name in FILES {
+        assert_eq!(site.files().get(name), before.get(name), "{name}");
+    }
+}
+
+/// `not_set_up` is a quiet word: nobody uses that harness there. It is not
+/// said where something is in the way, or where nobody may look.
+#[test]
+fn a_harness_that_is_there_and_cannot_be_looked_at_is_not_called_not_set_up() {
+    type Break = fn(&Site);
+    let pipe = |site: &Site| {
+        let made = Command::new("mkfifo").arg(site.path(CODEX)).status();
+        assert!(made.unwrap().success());
+    };
+    let cases: [(&str, Break, &str); 5] = [
+        (
+            "a file in place of the directory",
+            |site| drop(site.write("user/.codex", SECRET)),
+            "it is no directory",
+        ),
+        (
+            "a link that leads nowhere in its place",
+            |site| symlink("nowhere", site.path("user/.codex")).unwrap(),
+            "it is a link that leads nowhere",
+        ),
+        (
+            "a directory nobody may enter",
+            |site| {
+                fs::create_dir(site.path("user/.codex")).unwrap();
+                let shut = fs::Permissions::from_mode(0o000);
+                fs::set_permissions(site.path("user/.codex"), shut).unwrap();
+            },
+            "denied",
+        ),
+        (
+            "a directory in place of the file",
+            |site| fs::create_dir_all(site.path(CODEX)).unwrap(),
+            "it is no file",
+        ),
+        (
+            "a pipe in place of the file",
+            |site| fs::create_dir(site.path("user/.codex")).unwrap(),
+            "it is no file",
+        ),
+    ];
+    for (what, put, says) in cases {
+        let site = Site::with_texts();
+        fs::remove_dir_all(site.path("user/.codex")).unwrap();
+        put(&site);
+        if what.starts_with("a pipe") {
+            pipe(&site);
+        }
+        // Whoever is root may enter every directory.
+        let shut = says != "denied" || fs::read_dir(site.path("user/.codex")).is_err();
+
+        let shown = site.drift();
+        let done = site.apply();
+        let found = site.checked();
+        if says == "denied" {
+            let open = fs::Permissions::from_mode(0o755);
+            fs::set_permissions(site.path("user/.codex"), open).unwrap();
+        }
+        if !shut {
+            continue;
+        }
+
+        assert_eq!(written(&site, &done), [CLAUDE, SETTINGS, PI], "{what}");
+        assert!(!done.whole() && !shown.whole(), "{what}: {done}");
+        for looked in [&shown, &done.after] {
+            assert_eq!(looked.not_set_up, [], "{what}");
+            let [(_, Some(Kind::Codex), why)] = &looked.not_looked_at[..] else {
+                panic!("{what}: {looked}");
+            };
+            assert!(why.contains(says), "{what}: {why}");
+        }
+        said(&done);
+        let codex = &found[1];
+        assert_eq!(codex.status, Status::Wrong, "{what}: {codex:?}");
+        assert!(codex.message.contains(says), "{what}: {codex:?}");
+        assert!(!codex.fix.contains("maykrd apply"), "{what}: {codex:?}");
+    }
+}
+
+/// Of a home that belongs to another user nobody knows what is in it. That
+/// is no host as declared.
+#[test]
+fn a_home_nobody_may_look_into_is_not_as_declared() {
+    let site = Site::with_texts();
+    let home = site.path("user");
+    let mode = |bits| fs::set_permissions(&home, fs::Permissions::from_mode(bits)).unwrap();
+    mode(0o000);
+    if fs::read_dir(&home).is_ok() {
+        // Whoever is root may.
+        mode(0o755);
+        return;
+    }
+
+    let (looked, applied) = (site.drift(), site.apply());
+    let found = site.checked();
+    mode(0o755);
+
+    for looked in [&looked, &applied.after] {
+        assert_eq!(
+            (looked.not_set_up.len(), looked.not_looked_at.len()),
+            (0, 3)
+        );
+        assert!(said(looked).contains("denied"), "{looked}");
+    }
+    assert!(!applied.whole() && applied.written.is_empty(), "{applied}");
+    assert!(found.iter().all(|line| line.status == Status::Wrong));
 }
 
 /// The state of a host on which vega 1.0 runs beside maykr, before the texts
@@ -490,6 +879,10 @@ fn without_the_table_of_held_keys_only_texts_are_written_and_the_output_says_wha
             "{text}"
         );
     }
+
+    // An empty table is offered too, and does more than it seems to.
+    let first = "run `maykrd drift` again before `maykrd apply`: an empty one";
+    assert!(said(&shown).contains(first), "{shown}");
 
     // What stands there is what a person has to add, as it is.
     let text = said(&done);
@@ -1092,7 +1485,12 @@ fn a_person_starts_it_and_no_session_does() {
     let (code, text) = site.maykrd(&["apply", "--arena", "No Name"], &[]);
     assert_eq!(code, Some(1), "{text}");
     assert!(text.contains("no name of an arena"), "{text}");
-    for (name, value) in [("MAYKR_TOKEN", "x"), ("MAYKR_TOKEN_FILE", "/nowhere")] {
+    for (name, value) in [
+        ("MAYKR_TOKEN", "x"),
+        ("MAYKR_TOKEN", ""),
+        ("MAYKR_TOKEN_FILE", "/nowhere"),
+        ("MAYKR_TOKEN_FILE", ""),
+    ] {
         let (code, text) = site.maykrd(&["apply"], &[(name, value)]);
         assert_eq!(code, Some(1), "{text}");
         assert!(text.contains("this is a session"), "{text}");

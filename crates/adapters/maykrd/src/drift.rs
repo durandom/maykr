@@ -9,7 +9,10 @@
 //! finds one half of the hosts written and the other not.
 //!
 //! Of a text its lines are counted, and of a key nobody declared only the
-//! name is said: the file is the person's, and the value may be a login.
+//! name is said: the file is the person's, and the value may be a login. It
+//! may be one under a declared key too, so of what is found there no text
+//! is shown (`without_text`). A table or a list that is written over is
+//! told by how much of it goes.
 
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -136,14 +139,67 @@ pub struct Row {
     pub arena: ArenaName,
     pub harness: Kind,
     pub file: PathBuf,
+    /// Whether the whole file is one text. Else the row is about a key in it.
+    pub is_text: bool,
     pub key: String,
     /// `changed`; `missing`; or `default`, which is set once and is then
     /// the person's.
     pub how: &'static str,
     /// What is declared. Of a text its lines, of a table its size.
     pub declared: String,
-    /// What is there, said the same way. Empty: nothing is.
+    /// What is there, said the same way, and of a table how much of it
+    /// stays. Empty: nothing is there.
     pub found: String,
+}
+
+/// A file to write that is a link.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Link {
+    pub arena: ArenaName,
+    pub file: PathBuf,
+    pub leads_to: PathBuf,
+    /// What becomes of both.
+    pub then: &'static str,
+}
+
+impl Link {
+    pub(crate) const CUT: &str =
+        "a file takes the place of the link, and what it leads to stays as it is";
+    pub(crate) const KEPT: &str = "the link stays, and the file it leads to is written";
+    /// It leads to the text of another harness, which may be written first.
+    const DEPENDS: &str = "the link stays if it shows the declared text once the file it leads to \
+                           is written; else a file takes its place";
+
+    /// The files of these rows that are links.
+    fn among(rows: &[Row]) -> Vec<Self> {
+        let mut links: Vec<Self> = Vec::new();
+        for row in rows {
+            let known = |link: &Self| link.arena == row.arena && link.file == row.file;
+            if !row.file.is_symlink() || links.iter().any(known) {
+                continue;
+            }
+            // One that leads nowhere has no row: it could not be looked at.
+            let Ok(leads_to) = row.file.canonicalize() else {
+                continue;
+            };
+            let is_it = |other: &Row| {
+                let file = (!other.file.is_symlink()).then(|| other.file.canonicalize());
+                file.is_some_and(|file| file.is_ok_and(|file| file == leads_to))
+            };
+            let then = match row.is_text {
+                false => Self::KEPT,
+                true if rows.iter().any(is_it) => Self::DEPENDS,
+                true => Self::CUT,
+            };
+            links.push(Self {
+                arena: row.arena.clone(),
+                file: row.file.clone(),
+                leads_to,
+                then,
+            });
+        }
+        links
+    }
 }
 
 /// The key that an adapter gives to the row of a text.
@@ -158,6 +214,8 @@ const ELSEWHERE: &str = "on another host nothing is written yet";
 pub struct Drifts {
     /// What `maykrd apply` writes. It writes nothing else.
     pub drift: Vec<Row>,
+    /// Those files of `drift` that are links.
+    pub links: Vec<Link>,
     /// What differs too and is not written, and why.
     pub left: Vec<(Row, &'static str)>,
     /// The keys of the hosts that somebody else writes, and who.
@@ -210,7 +268,7 @@ impl Drifts {
                 }
                 return;
             }
-            Differs::Changed { wanted, found } => ("changed", wanted, found),
+            Differs::Changed { wanted, found } => ("changed", wanted, without_text(found)),
             Differs::Missing => {
                 let (how, wanted) = missing(profile, is_text, &key);
                 (how, wanted, String::new())
@@ -220,6 +278,7 @@ impl Drifts {
             arena,
             harness,
             file,
+            is_text,
             key,
             how,
             declared: wanted,
@@ -251,7 +310,7 @@ impl Drifts {
             let [arena, file, key, how] = place(row);
             vec![arena, file, key, how, declared, found]
         };
-        table("drift", &columns, self.drift.iter().map(row))
+        table("drift", &columns, self.drift.iter().map(row)) + &links(&self.links)
     }
 
     fn not_written(&self) -> String {
@@ -304,6 +363,37 @@ fn place(row: &Row) -> [String; 4] {
         row.key.clone(),
         how,
     ]
+}
+
+/// The table of the files that are links. Empty without one.
+pub(crate) fn links(links: &[Link]) -> String {
+    if links.is_empty() {
+        return String::new();
+    }
+    let row = |link: &Link| {
+        vec![
+            link.arena.to_string(),
+            shown(&link.file),
+            shown(&link.leads_to),
+            link.then.to_owned(),
+        ]
+    };
+    let columns = ["arena", "file", "leads_to", "then"];
+    table("links", &columns, links.iter().map(row))
+}
+
+/// What was found, as an output may say it. Of a table, a list and a text
+/// an adapter says how much there is. Anything else it gives as it stands
+/// in the file, and a text there may be a login, whoever declared the key.
+fn without_text(found: String) -> String {
+    let sizes = ["a table of ", "a list of ", "a text of "];
+    let is_size = sizes.iter().any(|size| found.starts_with(size));
+    let is_plain = matches!(&*found, "true" | "false" | "null") || found.parse::<f64>().is_ok();
+    if is_size || is_plain {
+        found
+    } else {
+        "another text".to_owned()
+    }
 }
 
 pub(crate) fn shown(path: &Path) -> String {
@@ -397,8 +487,9 @@ fn hint(home: &Home, kind: Kind, declared: &ForHosts) -> Option<String> {
     let table: Vec<String> = table.map(|line| format!("  {line}")).collect();
     Some(format!(
         "{file} has no table [held]: nobody has said who else writes the settings of a host, so \
-         none is written. Add the table at the end of that file. This is the one maykr ships; an \
-         empty one says that nobody else writes them:\n{}",
+         none is written. Add the table at the end of that file, and run `maykrd drift` again \
+         before `maykrd apply`: an empty one says that nobody else writes them, and then all that \
+         stands under a declared key goes. This is the one maykr ships:\n{}",
         table.join("\n")
     ))
 }
@@ -429,6 +520,12 @@ impl Declared {
         }
         let arenas = arenas::load(home).map_err(|error| error.to_string())?;
         let arenas = arenas.ok_or_else(|| format!("{ARENAS} is not there: no host is declared"))?;
+        // Else every host would be as declared, and nobody has looked at one.
+        if arenas.list().is_empty() {
+            return Err(format!(
+                "{ARENAS} declares no arena: there is no host to look at"
+            ));
+        }
         if let Some(name) = only.filter(|name| arenas.get(name).is_none()) {
             return Err(format!("{ARENAS} declares no arena {name}"));
         }
@@ -467,6 +564,7 @@ impl Declared {
                 }
             }
         }
+        found.links = Link::among(&found.drift);
         found
     }
 
@@ -481,9 +579,10 @@ impl Declared {
     ) {
         let name = &arena.name;
         let dir = kind.dir(host);
-        // One the daemon is to run there and cannot is no quiet matter:
-        // the adapter says it.
-        if from(files).is_dir(&dir) == Ok(false) && !self.runs(arena, kind) {
+        // One the daemon is to run there and cannot is no quiet matter, and
+        // neither is one that something is in the way of, or that nobody may
+        // look at: the adapter says it.
+        if from(files).lacks(&dir) == Ok(true) && !self.runs(arena, kind) {
             found.not_set_up.push((name.clone(), kind, dir));
             return;
         }

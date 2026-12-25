@@ -12,6 +12,7 @@ use std::path::Path;
 use maykr_core::harness_config::Host;
 use maykr_daemon::arenas::Arenas;
 use maykr_daemon::{ArenaFiles, FilesError, Home, Programs, profiles};
+use maykr_harness_files::host::set_up;
 
 use crate::check::{Report, Status};
 use crate::drift::{Kind, from, reach, read_all, shown};
@@ -181,8 +182,8 @@ impl Look<'_> {
     fn declared(&self, home: &Home, source: &Path, text: &str, report: &mut Report) {
         let file = self.kind.instructions_file(self.host);
         let (there, from_file) = (self.tilde(&file), short(home, source));
-        let dir = self.kind.dir(self.host);
-        if from(self.files).is_dir(&dir) == Ok(false) {
+        let (dir, files) = (self.kind.dir(self.host), from(self.files));
+        if files.lacks(&dir) == Ok(true) {
             let message = format!(
                 "{} is not there: the harness has not been set up, and {from_file} goes nowhere",
                 self.tilde(&dir)
@@ -190,7 +191,8 @@ impl Look<'_> {
             report.add(Status::Note, self.name, message);
             return;
         }
-        let (status, message) = match from(self.files).text(&file) {
+        let found = set_up(files, &dir).and_then(|()| files.text(&file));
+        let (status, message) = match found {
             Ok(Some(found)) if found == text => {
                 let message = format!("{there} is {from_file}");
                 report.add(Status::Ok, self.name, message);
