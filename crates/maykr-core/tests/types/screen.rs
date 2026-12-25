@@ -79,6 +79,45 @@ fn a_plain_screen_has_no_escape_sequence_of_any_kind() {
 }
 
 #[test]
+fn what_the_cursor_steps_over_on_a_line_is_as_many_blanks() {
+    // A terminal says so of every place it was never told to draw in: the
+    // gap of a tab, between two columns, before what stands to the right.
+    let cases = [
+        ("one step", "a\x1b[Cb", "a b"),
+        ("seven steps", "a\x1b[7Cb", "a       b"),
+        ("no step, which is one", "a\x1b[0Cb", "a b"),
+        (
+            "at the beginning of a line",
+            "one\n\x1b[4Ctwo",
+            "one\n    two",
+        ),
+        (
+            "between two colours",
+            "\x1b[31mred\x1b[5C\x1b[0mgap",
+            "red     gap",
+        ),
+        ("one character for the beginning", "a\u{9b}2Cb", "a  b"),
+        // Any other movement says where to go, not how many blanks.
+        ("back", "ab\x1b[2Dc", "abc"),
+        ("up and down", "a\x1b[2Ab\x1b[2Bc", "abc"),
+        ("to a place", "a\x1b[2;5Hb", "ab"),
+        // And what holds more than a number is no step.
+        ("a mark of its own", "a\x1b[?7Cb", "ab"),
+        ("two numbers", "a\x1b[2;3Cb", "ab"),
+        ("a sign before its letter", "a\x1b[2 Cb", "ab"),
+        ("a step that does not end", "a\x1b[2\nCb", "a\nCb"),
+    ];
+    for (what, text, wanted) in cases {
+        assert_eq!(plain(text), wanted, "{what}");
+    }
+    // No line of a terminal is as long as that: a number alone makes no
+    // screen big.
+    let far = plain("a\x1b[99999999999999999999999Cb\x1b[1001Cc");
+    let most = " ".repeat(1000);
+    assert_eq!(far, format!("a{most}b{most}c"));
+}
+
+#[test]
 fn a_plain_screen_has_no_control_character_but_the_newline() {
     let all: String = (0..=0x9f).filter_map(char::from_u32).collect();
     // The escape character is not among them: it takes what follows along.
@@ -110,8 +149,8 @@ fn a_sequence_that_does_not_end_takes_no_more_than_its_line() {
 /// ends a sequence, and what is text.
 #[test]
 fn what_is_left_of_any_screen_steers_no_terminal_and_keeps_every_line() {
-    const PARTS: [char; 12] = [
-        '\x1b', '[', ']', 'P', '\\', '(', '3', '\x07', '\u{9b}', '\u{9c}', '\n', '\u{e9}',
+    const PARTS: [char; 13] = [
+        '\x1b', '[', ']', 'P', '\\', '(', '3', 'C', '\x07', '\u{9b}', '\u{9c}', '\n', '\u{e9}',
     ];
     let mut texts = vec![String::new()];
     let mut from = 0;
