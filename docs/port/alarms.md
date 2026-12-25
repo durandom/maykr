@@ -152,21 +152,24 @@ The Slayer gets a notice in the Inbox in three cases, each once:
 - When a service moves to another Project in the file, an open incident gets a second bead there.
   The first one closes too when it is over, but only while another service still goes to its
   Project. Else nobody reads there any more, and the Slayer closes it.
-- An account that others use too gives one notice for each of their services with an incident.
+- The daemon asks for every open incident of the account. In an account that others use too, each
+  of their services with an incident gives one notice. If that is too much, the question has to
+  name the services of the file. Then nobody hears that one is missing there.
 - The role text of the UAC names mail, a report, an answer and a landing as why it is woken. It does
   not name an alarm. The brief says it.
 - What the pager answers in the wrong region is not known. If it is an empty list, maykr takes it
   for quiet. The check whether a service is known comes back when a probe has shown it.
 - The time limit of a request does not hold for the lookup of the name. The daemon counts such a
   look as missed after 60 seconds.
-- To file one incident is about eight calls of the work store's tool, three of them writes. With
-  other builds on the machine it took 6 to 12 seconds. A request waits that long, for one incident
+- To file one incident is seven calls of the work store's tool, three of them writes. That took 2
+  seconds, and 6 to 12 with other builds on the machine. A request waits that long, for one incident
   and not for all of a storm.
 - The HTTPS rules stand twice now, in the mint and here. One shared crate is work for the merge.
 
 ## What needs the real world
 
 - A read-only key of the account, in a file on the daemon's host, and the address of its region.
+- Whether the account has services of others with open incidents. See "Open".
 - A test incident by the Slayer: it rings, is taken, is over. The real JSON goes against the reader.
   All that is known of its form comes from the vendor's reference.
 - Whether the time of an incident moves while it rings, as the reference says.
