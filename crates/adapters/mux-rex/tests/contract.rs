@@ -107,6 +107,18 @@ fn named(server: &PrivateServer, name: &str) -> usize {
     labels.iter().filter(|label| *label == name).count()
 }
 
+/// What the server calls the one block of a session.
+fn only_block(server: &PrivateServer, session_id: &str) -> String {
+    const ONLY_BLOCK: &str = r#"
+rex.call("session.attach_all", { event_scope = "session" })
+local listed = assert(rex.call("session.list_blocks", { session_id = rex.args.session }))
+assert(#listed.blocks == 1, "one block")
+return listed.blocks[1].block_id
+"#;
+    let block = server.script(ONLY_BLOCK, &serde_json::json!({ "session": session_id }));
+    block.as_str().expect("the id of a block").to_owned()
+}
+
 /// The mark the label of a terminal under `id` carries, and what follows
 /// it. One terminal is under the id.
 fn marked(bench: &Bench, server: &PrivateServer, id: &SummonId) -> (String, String) {
@@ -659,10 +671,13 @@ fn a_session_of_an_earlier_maykr_that_is_still_open_stops_every_look() {
     let session = format!("{}/7:r1-mail:uac@maykr maykr-1", bench.namespace);
     let terminal = format!("{} {}", bench.namespace, server.instance());
     let old = server.session_by_hand(&session, &terminal);
+    let block = only_block(server, &old);
 
     // Unseen, its agent would work on beside the one the daemon starts for
     // the same seat. So nothing is said or done until it is closed, and
-    // every refusal names it.
+    // every refusal names it: by its label and the label of its session,
+    // which a person reads, and by what the server calls the two, which
+    // names one terminal where two carry a label.
     for reason in every_look_stops(&mut bench, &id) {
         assert!(
             reason.contains("a session of an earlier maykr is still open, close it"),
@@ -672,6 +687,7 @@ fn a_session_of_an_earlier_maykr_that_is_still_open_stops_every_look() {
             reason.contains(&terminal) && reason.contains(&session),
             "{reason}"
         );
+        assert!(reason.contains(&block) && reason.contains(&old), "{reason}");
     }
     // Nothing was started, typed or stopped meanwhile.
     server.take_away(&old);
@@ -687,15 +703,16 @@ fn any_label_of_the_old_form_stops_the_look_whatever_instance_wrote_it() {
         return;
     }
     let server = &servers().0;
-    // Of a server that ran before this one, and of none at all: the form
-    // is the namespace and a blank. No label of today begins so.
-    for rest in [
+    // Of a server that ran before this one: the form is the namespace, a
+    // blank and the id of an instance, and nothing after it. No label of
+    // today is so.
+    for instance in [
         "01a2aa07-231b-710d-a798-d2c572ee7520",
-        "whatever stands here",
+        "87468b27-10f1-4707-8aad-603cee0951a6",
     ] {
         let mut bench = bench(&["cat"]);
         let (ganymede, id) = started(&mut bench);
-        let terminal = format!("{} {rest}", bench.namespace);
+        let terminal = format!("{} {instance}", bench.namespace);
         // In a session of its own or in the one of the Project.
         let old = server.session_by_hand(&format!("kept-{}", bench.namespace), &terminal);
 
@@ -705,6 +722,55 @@ fn any_label_of_the_old_form_stops_the_look_whatever_instance_wrote_it() {
         }
         server.take_away(&old);
         assert_eq!(bench.mux.state(&ganymede, &id), SessionState::Running);
+    }
+}
+
+#[test]
+fn a_label_that_only_begins_like_one_of_an_earlier_maykr_stops_nothing() {
+    if skipped().is_some() {
+        return;
+    }
+    let mut bench = bench(&["cat"]);
+    let (ganymede, id) = started(&mut bench);
+    let server = &servers().0;
+    let namespace = bench.namespace.clone();
+    // What a person, or an agent, might call a terminal of their own: the
+    // namespace is the name of the product, and a blank follows it in many
+    // a title. An earlier maykr wrote the id of an instance there, as the
+    // server spells it, and nothing else. Were every such label taken for
+    // one of its sessions, one tab with notes would stop every look at
+    // every Project on the server.
+    let theirs = [
+        format!("{namespace} notes"),
+        format!("{namespace} whatever stands here"),
+        format!("{namespace} 01a2aa07-231b-710d-a798-d2c572ee7520 and more"),
+        format!("{namespace} 01A2AA07-231B-710D-A798-D2C572EE7520"),
+        format!("{namespace} 01a2aa07231b710da798d2c572ee7520"),
+        format!("{namespace}  01a2aa07-231b-710d-a798-d2c572ee7520"),
+    ];
+    let kept = format!("kept-{namespace}");
+    let sessions: Vec<String> = theirs
+        .iter()
+        .map(|label| server.session_by_hand(&kept, label))
+        .collect();
+
+    // No look stops for them, none is listed, and none is closed.
+    let listed = bench.mux.list(&ganymede).expect("a list");
+    assert_eq!(listed.len(), 1, "{listed:?}");
+    assert_eq!(bench.mux.state(&ganymede, &id), SessionState::Running);
+    bench.mux.send(&ganymede, &id, "Anyone?").expect("a text");
+    bench.mux.stop(&ganymede, &id).expect("a stop");
+    bench.mux.forget(&ganymede, &id).expect("a forgetting");
+    assert_eq!(bench.mux.list(&ganymede), Ok(Vec::new()));
+
+    let left: Vec<String> = server
+        .tabs_of(&kept)
+        .into_iter()
+        .flat_map(|tab| tab.panes)
+        .collect();
+    assert_eq!(left, theirs);
+    for session in sessions {
+        server.take_away(&session);
     }
 }
 
@@ -770,7 +836,7 @@ fn what_is_no_terminal_is_none_of_ours_whatever_its_label() {
     // of the session that runs, one a label of the namespace that nobody
     // can read. A session of maykr's is a terminal: none of them is one.
     let mut theirs = [
-        format!("{namespace} files of an earlier time"),
+        format!("{namespace} 01a2aa07-231b-710d-a798-d2c572ee7520"),
         format!("{namespace}@{mark}/{tail}"),
         format!("{namespace}@files"),
     ];
@@ -2006,10 +2072,26 @@ fn a_terminal_in_the_namespace_that_the_mux_did_not_write_stops_the_list() {
         let mut bench = bench(&["cat"]);
         let (ganymede, id) = started(&mut bench);
         let stray = format!("{}@{stray}", bench.namespace);
-        let kept = server.session_by_hand(&format!("kept-{}", bench.namespace), &stray);
+        let session = format!("kept-{}", bench.namespace);
+        let kept = server.session_by_hand(&session, &stray);
+        let block = only_block(server, &kept);
 
         match bench.mux.list(&ganymede) {
-            Err(MuxError::Failed { reason, .. }) => assert!(reason.contains(&stray), "{reason}"),
+            Err(MuxError::Failed { reason, .. }) => {
+                // It is named so that a person finds the one terminal: by
+                // its label and its session, and by what the server calls
+                // the two. And the refusal says what ends it.
+                assert!(reason.contains(&stray), "{reason}");
+                assert!(reason.contains(&session), "{reason}");
+                assert!(
+                    reason.contains(&block) && reason.contains(&kept),
+                    "{reason}"
+                );
+                assert!(
+                    reason.contains("close it or give it another label"),
+                    "{reason}"
+                );
+            }
             other => panic!("{stray}: {other:?}"),
         }
         // One session can still be asked about.
@@ -2017,6 +2099,44 @@ fn a_terminal_in_the_namespace_that_the_mux_did_not_write_stops_the_list() {
         server.take_away(&kept);
         assert_eq!(bench.mux.list(&ganymede).map(|all| all.len()), Ok(1));
     }
+}
+
+#[test]
+fn a_mark_in_capital_letters_is_none_this_mux_wrote() {
+    if skipped().is_some() {
+        return;
+    }
+    let mut bench = bench(&["cat"]);
+    let (ganymede, id) = started(&mut bench);
+    let server = &servers().0;
+    // The mux writes its mark in small letters, and so only such a mark is
+    // one of its own. A terminal that carries the same eight signs in
+    // capitals, under the very id of a session, is not what an earlier
+    // server left of it: a start and a forgetting close what such a server
+    // left, and this one they leave alone.
+    let label = format!("{}@0A1B2C3D/{id} maykr-12", bench.namespace);
+    let session = format!("kept-{}", bench.namespace);
+    let kept = server.session_by_hand(&session, &label);
+
+    bench.mux.stop(&ganymede, &id).expect("a stop");
+    bench.mux.forget(&ganymede, &id).expect("a forgetting");
+    assert_eq!(
+        bench.mux.start(&ganymede, &id, &spec(&id)),
+        Ok(Started::New)
+    );
+    let left: Vec<String> = server
+        .tabs_of(&session)
+        .into_iter()
+        .flat_map(|tab| tab.panes)
+        .collect();
+    assert_eq!(left, std::slice::from_ref(&label));
+    // In the namespace and not readable: the list stops for it.
+    match bench.mux.list(&ganymede) {
+        Err(MuxError::Failed { reason, .. }) => assert!(reason.contains(&label), "{reason}"),
+        other => panic!("{other:?}"),
+    }
+    server.take_away(&kept);
+    assert_eq!(bench.mux.list(&ganymede).map(|all| all.len()), Ok(1));
 }
 
 // A server that is there and does not do it.

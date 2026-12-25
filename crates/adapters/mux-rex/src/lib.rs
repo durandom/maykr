@@ -78,10 +78,12 @@
 //! has ended, and left no code.
 //!
 //! An earlier maykr kept one session of rex for every session of its own,
-//! and marked the terminal with the namespace, a blank and the instance.
-//! Nothing here reads that form. A terminal that still carries it stops
-//! every look, by name: unseen, it would work on beside a second session for
-//! the same seat.
+//! and marked the terminal with the namespace, a blank and the id of the
+//! instance, and nothing else. Nothing here reads that form. A terminal that
+//! still carries it stops every look, and the refusal names it by its label,
+//! its session and what the server calls the two: unseen, it would work on
+//! beside a second session for the same seat. A label that only begins with
+//! the namespace and a blank is a person's, and stops nothing.
 //!
 //! A session is brought before a person by asking an app of rex to go to
 //! its window (`switch_to`). Which app is a setting of the mux
@@ -874,10 +876,45 @@ struct ShowAnswer {
 struct Survey {
     #[serde(deserialize_with = "list_or_empty_table")]
     sessions: Vec<Found>,
-    /// Labels that begin like one of the namespace and are none. Only a
-    /// survey of the whole namespace gives them.
+    /// Terminals whose labels begin like one of the namespace and are none.
+    /// Only a survey of the whole namespace gives them.
     #[serde(default, deserialize_with = "list_or_empty_table")]
-    strays: Vec<String>,
+    strays: Vec<Stray>,
+}
+
+/// A terminal in the namespace that this mux did not write, and where a
+/// person finds it.
+#[derive(Debug, Deserialize)]
+struct Stray {
+    label: String,
+    block_id: Option<String>,
+    /// The label of the session of rex it is in, and what the server calls
+    /// that session.
+    session: Option<String>,
+    session_id: Option<String>,
+}
+
+impl Stray {
+    fn place(&self) -> String {
+        place(&self.block_id, &self.session, &self.session_id)
+    }
+}
+
+/// Where a terminal is, for a person who has to find it: what the server
+/// calls it, and the session of rex it is in, by its label and by what the
+/// server calls that. Labels are not unique, the other two are.
+fn place(block: &Option<String>, session: &Option<String>, session_id: &Option<String>) -> String {
+    let mut place = String::new();
+    if let Some(block) = block {
+        place.push_str(&format!(" ({block})"));
+    }
+    if let Some(session) = session {
+        place.push_str(&format!(" in the session {session:?}"));
+    }
+    if let Some(session_id) = session_id {
+        place.push_str(&format!(" ({session_id})"));
+    }
+    place
 }
 
 /// A terminal of this mux that the script found.
@@ -893,6 +930,16 @@ struct Found {
     /// in the same run. They are what the check of a version looks at.
     session_id: Option<String>,
     window_id: Option<String>,
+    /// What the server calls the terminal, and the label of its session:
+    /// for a refusal that has to name it.
+    block_id: Option<String>,
+    session: Option<String>,
+}
+
+impl Found {
+    fn place(&self) -> String {
+        place(&self.block_id, &self.session, &self.session_id)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -1608,7 +1655,8 @@ mod tests {
                 {"label":"maykr@0a1b2c3d/a","tail":"a","session_id":"session:1","state":"running","block_id":"block:1","window_id":"window:1"},
                 {"label":"maykr@0a1b2c3d/b","tail":"b","session_id":"session:1","state":"exited","exit_code":7},
                 {"label":"maykr@99999999/d","tail":"d","session_id":"session:4","state":"lost"}
-            ],"strays":["maykr@notes"]}"#,
+            ],"strays":[{"label":"maykr@notes","block_id":"block:1","session":"kept",
+                "session_id":"session:1"}]}"#,
         )
         .unwrap();
         let states: Vec<_> = some
@@ -1624,7 +1672,12 @@ mod tests {
                 ("d", FoundState::Lost, None)
             ]
         );
-        assert_eq!(some.strays, ["maykr@notes"]);
+        assert_eq!(some.strays.len(), 1);
+        assert_eq!(some.strays[0].label, "maykr@notes");
+        assert_eq!(
+            some.strays[0].place(),
+            r#" (block:1) in the session "kept" (session:1)"#
+        );
 
         assert!(serde_json::from_str::<Survey>(r#"{"sessions":{"a":1}}"#).is_err());
         assert!(serde_json::from_str::<Survey>(r#"{"sessions":"none"}"#).is_err());

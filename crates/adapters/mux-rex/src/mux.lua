@@ -78,6 +78,14 @@ local function mark_of(instance)
   return string.format("%04x%04x", math.floor(sum / 65536), sum % 65536)
 end
 
+-- How a mark is spelled, and the id of an instance of the server: in small
+-- letters, as this script and the server write them. Another spelling is
+-- another hand's.
+local HEX = "[0-9a-f]"
+local MARK = "^" .. HEX:rep(8) .. "$"
+local INSTANCE = "^" .. HEX:rep(8) .. "%-" .. HEX:rep(4) .. "%-" .. HEX:rep(4) .. "%-"
+  .. HEX:rep(4) .. "%-" .. HEX:rep(12) .. "$"
+
 -- One look at the server: its sessions, and the terminals the adapter made
 -- there. With an id, the ones under that id; without, all in the namespace.
 --
@@ -86,8 +94,8 @@ end
 --   holds     by session id: a terminal of this namespace sits in it
 --   found     the terminals, each with its label, its tail, where it is,
 --             and how it stands
---   strays    without an id: labels that begin like one of the namespace
---             and are none
+--   strays    without an id: terminals whose labels begin like one of the
+--             namespace and are none, each with where it is
 --
 -- Every session is looked into, not only the Project's: a person may move a
 -- tab. A session or a terminal that goes while this looks is passed over.
@@ -95,8 +103,10 @@ end
 local function look(id)
   local head = a.namespace .. "@"
   -- A terminal of an earlier maykr carried the namespace, a blank and the
-  -- instance. Nothing here reads that form. One that is still open is a
-  -- session nobody would see, beside which a second one would be started.
+  -- id of its instance, and nothing else. Nothing here reads that form. One
+  -- that is still open is a session nobody would see, beside which a second
+  -- one would be started. A label that only begins so is a person's: the
+  -- namespace is a word, and a blank may follow a word.
   local old = a.namespace .. " "
   local under = id and (id .. " ") or ""
   local status, e0 = rex.call("server.status")
@@ -115,23 +125,34 @@ local function look(id)
     if blocks == nil and not gone(e2) then fail("session.list_blocks", e2) end
     for _, b in ipairs((blocks or {}).blocks or {}) do
       local label = b.label or ""
-      if b.flavor == SHELL and label:sub(1, #old) == old then
+      if b.flavor == SHELL and label:sub(1, #old) == old and label:sub(#old + 1):match(INSTANCE) then
+        -- By its label and its session for a person who reads, and by what
+        -- the server calls the two: labels are not unique.
         error("a session of an earlier maykr is still open, close it: the terminal labelled \""
-          .. label .. "\" in the session \"" .. tostring(s.label) .. "\"", 0)
+          .. label .. "\" (" .. tostring(b.block_id) .. ") in the session \"" .. tostring(s.label)
+          .. "\" (" .. tostring(s.session_id) .. ")", 0)
       end
       if b.flavor == SHELL and label:sub(1, #head) == head then
         seen.holds[s.session_id] = true
         local mark = label:sub(#head + 1, #head + 8)
         local tail = nil
-        if mark:match("^%x%x%x%x%x%x%x%x$") and label:sub(#head + 9, #head + 9) == "/" then
+        if mark:match(MARK) and label:sub(#head + 9, #head + 9) == "/" then
           tail = label:sub(#head + 10)
         end
         if tail == nil then
-          if id == nil then table.insert(seen.strays, label) end
+          if id == nil then
+            table.insert(seen.strays, {
+              label = label,
+              block_id = b.block_id,
+              session = s.label,
+              session_id = s.session_id,
+            })
+          end
         elseif tail:sub(1, #under) == under then
           local t = {
             label = label,
             tail = tail,
+            session = s.label,
             session_id = s.session_id,
             block_id = b.block_id,
             window_id = b.window_id,

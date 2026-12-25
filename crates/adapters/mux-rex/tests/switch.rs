@@ -249,7 +249,7 @@ fn the_apps_of_an_arena_are_told_for_a_check() {
     );
     // It says so when the server cannot be asked, and looks for no session:
     // one that an earlier maykr left open does not stop it.
-    let old = format!("{} left open", bench.namespace);
+    let old = format!("{} 01a2aa07-231b-710d-a798-d2c572ee7520", bench.namespace);
     let kept = server().session_by_hand(&format!("kept-{}", bench.namespace), &old);
     assert!(bench.mux.apps(&ganymede).is_ok());
     server().take_away(&kept);
