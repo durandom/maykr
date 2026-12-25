@@ -101,7 +101,7 @@ fn the_slayer_has_a_session_of_the_coordinating_role_opened() {
     let mux = w.projects.mux();
     assert_eq!(mux.started(), [(ganymede(), opened.summon.clone())]);
     let launched = mux.launched(&ganymede(), &opened.summon).expect("launched");
-    assert!(launched.run.opened);
+    assert!(launched.run.opened.is_some());
     assert_eq!(launched.bead, w.tracker);
     // Its token is the token of a session in that seat, under that id.
     let Ok(Reply::Home(home)) = w.call(&session, Verb::Home {}) else {
@@ -436,7 +436,7 @@ fn the_token_of_an_opened_session_dies_with_its_terminal() {
         assert_ne!(own, opened.summon);
         let mux = w.projects.mux();
         let launched = mux.launched(&ganymede(), &own).expect("launched");
-        assert!(!launched.run.opened);
+        assert_eq!(launched.run.opened, None);
     }
 }
 

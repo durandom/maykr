@@ -9,7 +9,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use maykr_api::{Minting, Seating};
-use maykr_core::harness::{Ask, May, Plan, PlanFile};
+use maykr_core::harness::{Ask, Choice, May, Plan, PlanFile};
 use maykr_core::harness_config::{
     Applied, ConfigError, Drift, Host, Profile, Rendered, Setting, Trusted, Value,
 };
@@ -17,7 +17,8 @@ use maykr_core::{
     ArenaName, Harness, HarnessConfig, HarnessError, LaunchSpec, Mux, MuxError, RoleName, Secret,
     SessionState, Started, SummonId, Switched, env,
 };
-use maykr_daemon::files::Yolo;
+use maykr_daemon::allowed::{Allowed, NotAllowed};
+use maykr_daemon::files::OpenByHand;
 use maykr_daemon::launch::{
     CONVERSATION, HOUSE, OPENED, OPENING, TOKEN as TOKEN_FILE, session_dir,
 };
@@ -46,20 +47,37 @@ fn spec(id: &SummonId) -> LaunchSpec {
     spec
 }
 
-fn role() -> RoleSetup {
+/// The configuration of a harness that declares one key.
+fn declares(key: &str, value: &str) -> Profile {
     let mut profile = Profile::default();
-    let managed = Setting::Managed(Value::String("off".to_owned()));
+    let managed = Setting::Managed(Value::String(value.to_owned()));
     profile
-        .declare("updates".parse().expect("a key"), managed)
+        .declare(key.parse().expect("a key"), managed)
         .expect("one key");
+    profile
+}
+
+/// The entry of a harness that may run.
+fn entry(harness: &str) -> Allowed {
+    harness.parse().expect("an entry")
+}
+
+fn choice(harness: &str, yolo: bool) -> Choice {
+    let harness = harness.to_owned();
+    Choice { harness, yolo }
+}
+
+fn role() -> RoleSetup {
     RoleSetup {
         prompt: "You are the test's sentinel.\n".to_owned(),
         harness: "fake".to_owned(),
         may: vec![May::Read, May::Shell],
         asks: false,
-        yolo: Yolo::Never,
+        open: None,
+        yolo_alone: Vec::new(),
         needs: Vec::new(),
-        profile,
+        profiles: BTreeMap::from([("fake".to_owned(), declares("updates", "off"))]),
+        harnesses: vec![Ok(entry("fake"))],
     }
 }
 
@@ -204,16 +222,19 @@ fn uac_id() -> SummonId {
     "7:opened:uac@maykr".parse().expect("a summon id")
 }
 
-/// A launcher whose UAC has this line for yolo in its role file, and the
-/// session it starts for the seat: the first message, and the file of the
-/// fake harness.
-fn uac_started(yolo: Yolo, opened: bool) -> (String, String) {
+/// What a UAC is started with whose role file lists these harnesses as ones
+/// it runs on without checks by itself: the first message, and the file of
+/// the fake harness.
+fn uac_started(yolo_alone: &[&str], opened: Option<Choice>) -> (String, String) {
     let scratch = Scratch::new("launch-opened");
     let mut setup = setup(&scratch);
     let uac = RoleSetup {
         prompt: "You are the test's UAC.\n".to_owned(),
         may: vec![May::Read],
-        yolo,
+        // What the Slayer is proposed when he opens it is for whoever asks
+        // him. Here it counts for nothing.
+        open: Some(OpenByHand { yolo: true }),
+        yolo_alone: yolo_alone.iter().map(|&name| name.to_owned()).collect(),
         ..role()
     };
     setup.roles.insert("uac".parse().expect("a role"), uac);
@@ -234,21 +255,55 @@ fn uac_started(yolo: Yolo, opened: bool) -> (String, String) {
 
 #[test]
 fn a_uac_the_daemon_starts_by_itself_runs_as_before() {
-    // Whatever its role file says of yolo: nobody sits at the window.
-    for yolo in [Yolo::Never, Yolo::Opened] {
-        let (first, file) = uac_started(yolo, false);
+    let (first, file) = uac_started(&[], None);
 
-        assert_eq!(file, "may: read\nunlisted: deny\nupdates = \"off\"\n");
-        assert!(
-            first.ends_with(&format!("You are the test's UAC.\n\n{OPENING}")),
-            "{first:?}"
-        );
+    assert_eq!(file, "may: read\nunlisted: deny\nupdates = \"off\"\n");
+    assert!(
+        first.ends_with(&format!("You are the test's UAC.\n\n{OPENING}")),
+        "{first:?}"
+    );
+}
+
+/// The one line of a role file that switches the checks off with nobody at
+/// the window. It names the harness: a role that goes to another one does
+/// not take it along.
+#[test]
+fn a_session_the_daemon_starts_by_itself_runs_without_checks_only_on_a_harness_its_role_file_lists()
+{
+    for (listed, unchecked) in [
+        (&["fake"][..], true),
+        (&["other", "fake"], true),
+        (&["other"], false),
+        (&["fak", "fake2"], false),
+        (&[], false),
+    ] {
+        let (first, file) = uac_started(listed, None);
+
+        assert_eq!(file.contains("checks: off\n"), unchecked, "{listed:?}");
+        // Nobody sits there all the same: nothing is asked, and it is told
+        // what every session is told that the daemon starts.
+        assert!(file.contains("unlisted: deny\n"), "{file}");
+        assert!(first.ends_with(OPENING), "{first:?}");
+    }
+}
+
+#[test]
+fn what_the_slayer_chose_decides_for_a_session_he_opened_whatever_the_list_says() {
+    for listed in [&["fake"][..], &["other"], &[]] {
+        for yolo in [true, false] {
+            let (first, file) = uac_started(listed, Some(choice("fake", yolo)));
+
+            assert_eq!(file.contains("checks: off\n"), yolo, "{listed:?} {yolo}");
+            // He sits at the window: what the role may not do he is asked.
+            assert!(file.contains("unlisted: ask\n"), "{file}");
+            assert!(first.ends_with(OPENED), "{first:?}");
+        }
     }
 }
 
 #[test]
 fn an_opened_session_is_told_who_sits_there_and_what_a_report_does_not_end() {
-    let (first, file) = uac_started(Yolo::Opened, true);
+    let (first, file) = uac_started(&[], Some(choice("fake", true)));
 
     // What every session is told, what the role file says, and then what
     // differs here.
@@ -273,7 +328,7 @@ fn an_opened_session_is_told_who_sits_there_and_what_a_report_does_not_end() {
         assert!(OPENED.contains(must), "it does not say {must:?}");
     }
     assert!(OPENED.lines().all(|line| line.len() <= 100));
-    // Its role file says yolo, and somebody sits at the window.
+    // The Slayer chose yolo, and sits at the window.
     assert_eq!(
         file,
         "may: read\nunlisted: ask\nchecks: off\nupdates = \"off\"\n"
@@ -282,12 +337,216 @@ fn an_opened_session_is_told_who_sits_there_and_what_a_report_does_not_end() {
 
 #[test]
 fn an_opened_session_without_yolo_asks_the_person_who_opened_it() {
-    let (first, file) = uac_started(Yolo::Never, true);
+    let (first, file) = uac_started(&[], Some(choice("fake", false)));
 
     // What the role may not do is asked of the Slayer, not denied in
     // silence, and no check is off.
     assert_eq!(file, "may: read\nunlisted: ask\nupdates = \"off\"\n");
     assert!(first.ends_with(OPENED), "{first:?}");
+}
+
+// Which harness runs a session, where a daemon has more than one.
+
+/// A launcher without a spare harness: `alpha` and `beta` are in ganymede,
+/// and nowhere else. The UAC names `alpha`, may run on both, and each has a
+/// configuration of its own.
+struct Two {
+    scratch: Scratch,
+    mux: FakeMux,
+    alpha: FakeHarness,
+    beta: FakeHarness,
+    /// The harness each place was asked for with.
+    placed: std::rc::Rc<std::cell::RefCell<Vec<Allowed>>>,
+    launching: Launching<FakeMux, FakeHarness>,
+}
+
+fn two() -> Two {
+    let scratch = Scratch::new("launch-two");
+    let mut setup = setup(&scratch);
+    let gamma = NotAllowed {
+        harness: "gamma".to_owned(),
+        message: "gamma may not run in the arena ganymede: nobody put it there".to_owned(),
+        fix: "put it there".to_owned(),
+    };
+    let uac = RoleSetup {
+        harness: "alpha".to_owned(),
+        profiles: BTreeMap::from([
+            ("alpha".to_owned(), declares("updates", "off")),
+            ("beta".to_owned(), declares("level", "high")),
+        ]),
+        harnesses: vec![Ok(entry("alpha")), Ok(entry("beta:north")), Err(gamma)],
+        ..role()
+    };
+    setup.roles.insert("uac".parse().expect("a role"), uac);
+    let mux = FakeMux::new();
+    let (alpha, beta) = (FakeHarness::new(), FakeHarness::new());
+    let placed = std::rc::Rc::default();
+    let placing = Noting(std::rc::Rc::clone(&placed));
+    let launching = Launching::by_name(mux.clone(), setup)
+        .placing(Box::new(placing))
+        .harness_on(ganymede(), "alpha", alpha.clone())
+        .harness_on(ganymede(), "beta", beta.clone());
+    Two {
+        scratch,
+        mux,
+        alpha,
+        beta,
+        placed,
+        launching,
+    }
+}
+
+/// Gives every session the same place and notes the harness it is for.
+struct Noting(std::rc::Rc<std::cell::RefCell<Vec<Allowed>>>);
+
+impl maykr_daemon::launch::Placing for Noting {
+    fn place(
+        &mut self,
+        _: &ArenaName,
+        _: &SummonId,
+        _: &LaunchSpec,
+        _: &Path,
+        harness: &Allowed,
+    ) -> Result<maykr_daemon::launch::Place, String> {
+        self.0.borrow_mut().push(harness.clone());
+        Ok(maykr_daemon::launch::Place {
+            work_dir: PathBuf::from("/work/maykr"),
+            host: host(),
+            env: BTreeMap::new(),
+            daemon: None,
+        })
+    }
+}
+
+impl Two {
+    /// Starts the UAC, on the model of a tier of its own harness.
+    fn start(&mut self, arena: &ArenaName, opened: Option<Choice>) -> Result<Started, MuxError> {
+        let id = uac_id();
+        let mut spec = LaunchSpec::for_summon(&id, &"maykr-1".parse().expect("a bead id"));
+        spec.run.opened = opened;
+        spec.run.model = Some("large".to_owned());
+        self.launching.start(arena, &id, &spec)
+    }
+
+    /// What the harness that planned the session wrote for it.
+    fn file(&self) -> String {
+        let sessions = self.scratch.path().join("state/projects/maykr/sessions");
+        let dir = session_dir(&sessions, &uac_id());
+        std::fs::read_to_string(dir.join(FakeHarness::FILE)).expect("a file")
+    }
+
+    /// How often `alpha` and `beta` were asked to trust a directory.
+    fn trusted(&self) -> (usize, usize) {
+        let times = |harness: &FakeHarness| harness.trusted(&host()).len();
+        (times(&self.alpha), times(&self.beta))
+    }
+
+    fn command(&self) -> Vec<String> {
+        let launched = self.mux.launched(&ganymede(), &uac_id());
+        launched.expect("a session").run.command
+    }
+}
+
+#[test]
+fn the_harness_named_at_the_start_plans_it() {
+    let mut two = two();
+
+    let started = two.start(&ganymede(), Some(choice("beta", false)));
+
+    assert_eq!(started, Ok(Started::New));
+    // It plans, it trusts, and it is run with what is declared for it, not
+    // with what is declared for the one in the role file.
+    assert_eq!(two.trusted(), (0, 1));
+    assert_eq!(
+        two.file(),
+        "may: read shell\nunlisted: ask\nlevel = \"high\"\n"
+    );
+    // Whoever makes the place hears which one it is, provider and all.
+    assert_eq!(*two.placed.borrow(), [entry("beta:north")]);
+}
+
+#[test]
+fn without_a_name_the_role_file_decides() {
+    let mut two = two();
+
+    assert_eq!(two.start(&ganymede(), None), Ok(Started::New));
+
+    assert_eq!(two.trusted(), (1, 0));
+    assert_eq!(
+        two.file(),
+        "may: read shell\nunlisted: deny\nupdates = \"off\"\n"
+    );
+    assert_eq!(*two.placed.borrow(), [entry("alpha")]);
+}
+
+#[test]
+fn a_harness_the_arena_does_not_have_starts_nothing() {
+    let reason = |arena: &ArenaName, harness: &str| {
+        let mut two = two();
+        let refused = two.start(arena, Some(choice(harness, true)));
+        let Err(MuxError::Failed { reason, .. }) = refused else {
+            panic!("{harness}: {refused:?}");
+        };
+        // Said before anything is made: no place, no file, no session.
+        assert_eq!(*two.placed.borrow(), []);
+        assert!(!two.scratch.path().join("state").exists(), "{harness}");
+        assert_eq!(two.trusted(), (0, 0));
+        assert_eq!(two.mux.started(), []);
+        reason
+    };
+
+    // Whoever read the files knows why, and it is said in those words.
+    let gamma = reason(&ganymede(), "gamma");
+    assert!(
+        gamma.contains("nobody put it there. Put it there."),
+        "{gamma}"
+    );
+    // One nobody has an adapter for.
+    let omega = reason(&ganymede(), "omega");
+    assert!(omega.contains("omega"), "{omega}");
+    assert!(omega.contains("no adapter"), "{omega}");
+    // It may run, and this launcher has it in another Arena only.
+    let elsewhere = reason(&triton(), "alpha");
+    assert!(elsewhere.contains("alpha"), "{elsewhere}");
+    assert!(elsewhere.contains("triton"), "{elsewhere}");
+}
+
+#[test]
+fn a_harness_that_may_run_and_has_no_configuration_starts_nothing() {
+    let scratch = Scratch::new("launch");
+    let mut setup = setup(&scratch);
+    for role in setup.roles.values_mut() {
+        role.profiles.clear();
+    }
+    let mux = FakeMux::new();
+    let mut launching = Launching::new(mux.clone(), FakeHarness::new(), setup);
+
+    let refused = launching.start(&triton(), &id(), &spec(&id()));
+
+    // It would run as if nothing were declared for it.
+    let Err(MuxError::Failed { reason, .. }) = &refused else {
+        panic!("{refused:?}");
+    };
+    assert!(reason.contains("harness/fake.toml"), "{reason}");
+    assert_eq!(mux.started(), []);
+}
+
+#[test]
+fn a_model_counts_only_for_the_harness_beside_it() {
+    for (opened, model) in [
+        (None, true),
+        (Some(choice("alpha", true)), true),
+        // The name of a model of the one says nothing to the other: that
+        // one takes its own default.
+        (Some(choice("beta", true)), false),
+    ] {
+        let mut two = two();
+        two.start(&ganymede(), opened.clone()).expect("it starts");
+        let command = two.command();
+        let named = command.windows(2).any(|pair| pair == ["--model", "large"]);
+        assert_eq!(named, model, "{opened:?}: {command:?}");
+        assert_eq!(command.iter().any(|word| word == "--model"), model);
+    }
 }
 
 #[test]
@@ -684,6 +943,7 @@ impl maykr_daemon::launch::Placing for PerSeat {
         id: &SummonId,
         spec: &LaunchSpec,
         session_dir: &Path,
+        _: &Allowed,
     ) -> Result<maykr_daemon::launch::Place, String> {
         let mut asked = self.asked.borrow_mut();
         asked.push((arena.clone(), id.clone(), session_dir.to_owned()));

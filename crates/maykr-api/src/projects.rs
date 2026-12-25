@@ -1,10 +1,13 @@
 //! The Projects of the factory: each with its own work store, ledger, rules
 //! and configuration, as the daemon's home holds them.
 
+use std::collections::BTreeMap;
+
 use maykr_core::rule::RuleSet;
 use maykr_core::steering::Steering;
 use maykr_core::{
-    ArenaName, BeadStore, Forge, Gate, Ledger, Mux, ProjectKey, Repository, Terminals, Worktrees,
+    ArenaName, BeadStore, Forge, Gate, Ledger, Mux, ProjectKey, Repository, RoleName, Terminals,
+    Worktrees,
 };
 use maykr_engine::Config;
 use serde::{Deserialize, Serialize};
@@ -31,6 +34,23 @@ pub struct ByHand {
     /// What the coordinating role is told when a session of it starts: the
     /// text of the role. Empty when it has none.
     pub prompt: String,
+}
+
+/// What the daemon's configuration says about a role the Slayer may have a
+/// session opened for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MayOpen {
+    /// The harness the role file names.
+    pub harness: String,
+    /// Every harness that may run the role in its Arena, the preferred one
+    /// first.
+    pub harnesses: Vec<String>,
+    /// Whether the role file proposes that the checks of the harness are
+    /// off (yolo).
+    pub yolo: bool,
+    /// The harnesses the daemon knows that may not run it, each with a text
+    /// that says why and what to change.
+    pub refused: BTreeMap<String, String>,
 }
 
 /// What `add` found.
@@ -186,14 +206,13 @@ pub trait Projects {
         None
     }
 
-    /// Whether a session the Slayer opens for the coordinating role of the
-    /// Project is started with the checks of its harness off (yolo): what
-    /// the file of that role says. Without a word of these Projects it is
-    /// not. It needs no hand on a terminal: the daemon starts such a
-    /// session itself.
-    fn opens_in_yolo(&self, project: &ProjectKey) -> bool {
+    /// The roles of the Project the Slayer may have a session opened for,
+    /// as their role files say it. Without a word of these Projects there
+    /// is none. No Arena is asked for it, and it needs no hand on a
+    /// terminal: the daemon starts such a session itself.
+    fn openings(&self, project: &ProjectKey) -> BTreeMap<RoleName, MayOpen> {
         let _ = project;
-        false
+        BTreeMap::new()
     }
 
     /// The clone of a Project in an Arena, with the worktrees its sessions

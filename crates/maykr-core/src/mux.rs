@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use thiserror::Error;
 
+use crate::harness::Choice;
 use crate::{ArenaName, BeadId, RoleName, SeatAddress, SummonId, env};
 
 /// What a session is started with: who it is, and how its program is run.
@@ -51,10 +52,11 @@ pub struct Run {
     pub token: Option<Secret>,
     /// Where the daemon listens, as the session's CLI reads it.
     pub daemon: Option<String>,
-    /// The Slayer opened the session and sits at its window: it is told
-    /// so, and it asks them. A session the daemon starts by itself is not
-    /// opened.
-    pub opened: bool,
+    /// `Some`: the Slayer opened the session and sits at its window, and
+    /// this is what they chose for it. It is told so, and it asks them.
+    /// `None`: the daemon starts it by itself, and its role file alone says
+    /// how it runs.
+    pub opened: Option<Choice>,
     /// The model the program is to run, as its harness names it. `None`
     /// leaves it to the harness. It is for whoever plans the command: the
     /// launcher of the daemon hands it to the harness, and hands a mux

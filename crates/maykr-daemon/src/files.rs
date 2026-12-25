@@ -3,6 +3,7 @@
 //!
 //! ```text
 //! <config>/arenas.toml       the Arenas and what each can do (see `arenas`)
+//! <config>/tools.toml        the program of each harness on each Arena (see `programs`)
 //! <config>/harness/           the configuration of each harness (see `profiles`)
 //! <config>/projects/<project>/
 //!     rules.toml           the rule file; without one, the default set
@@ -10,13 +11,16 @@
 //!     roles/<role>.toml    one file per role: what it needs of an Arena, its scope,
 //!                          whether it claims, and what a session of it is run with:
 //!                          the prompt, the harness, the model or its tier, what the
-//!                          role may do
+//!                          role may do, whether the Slayer may have one opened
 //!     harness/             the Project's and its roles' layers of a harness's
 //!                          configuration
 //! ```
 //!
 //! No function here takes the path of a repository: a rule, a role or a
 //! limit that an agent could change in a branch is never read.
+//!
+//! Which harness may run a role is asked here, once per role (see
+//! `allowed`), and the answer is kept with it.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -24,6 +28,7 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use maykr_api::MayOpen;
 use maykr_core::harness::May;
 use maykr_core::harness_config::Profile;
 use maykr_core::rule::{RuleSet, SeatScope};
@@ -34,7 +39,9 @@ use maykr_engine::{
 use serde::Deserialize;
 use thiserror::Error;
 
-use crate::{Home, arenas, profiles};
+use crate::allowed::{self, Allowed, Known, NotAllowed};
+use crate::arenas::{Arena, Reach};
+use crate::{Home, arenas, profiles, programs};
 
 /// The name of the rule file of a Project.
 pub const RULES: &str = "rules.toml";
@@ -69,13 +76,44 @@ pub struct ProjectFiles {
     pub setups: BTreeMap<RoleName, RoleSetup>,
 }
 
+impl ProjectFiles {
+    /// The roles the Slayer may have a session opened for: those whose file
+    /// has a table `[open]`. With each goes what may run it, and why the
+    /// others may not.
+    pub fn openings(&self) -> BTreeMap<RoleName, MayOpen> {
+        let mut openings = BTreeMap::new();
+        for (role, setup) in &self.setups {
+            let Some(open) = setup.open else {
+                continue;
+            };
+            let mut may = MayOpen {
+                harness: setup.harness.clone(),
+                harnesses: Vec::new(),
+                yolo: open.yolo,
+                refused: BTreeMap::new(),
+            };
+            for answer in &setup.harnesses {
+                match answer {
+                    Ok(allowed) => may.harnesses.push(allowed.harness.clone()),
+                    Err(not) => {
+                        may.refused.insert(not.harness.clone(), not.to_string());
+                    }
+                }
+            }
+            openings.insert(role.clone(), may);
+        }
+        openings
+    }
+}
+
 /// What a session of a role is run with.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RoleSetup {
     /// What the role is told about itself: what it is for, how it gets
     /// its work, how it hands it back, what it never does.
     pub prompt: String,
-    /// The harness that runs it, by the name of its adapter.
+    /// The harness that runs it, by the name of its adapter. The Slayer may
+    /// choose another for a session he opens.
     pub harness: String,
     /// What the role may do with the tools of its harness.
     pub may: Vec<May>,
@@ -83,42 +121,58 @@ pub struct RoleSetup {
     /// window. Unless the file says so it is denied without a question:
     /// as a rule nobody is there.
     pub asks: bool,
-    /// Which sessions of the role run with the checks of their harness
-    /// off.
-    pub yolo: Yolo,
+    /// The Slayer may have a session of the role opened, and this is what
+    /// he is proposed. `None`: nobody opens the role by hand.
+    pub open: Option<OpenByHand>,
+    /// The harnesses on which a session the daemon starts by itself runs
+    /// with the checks of the harness off (yolo): every tool call is made
+    /// without a question, whatever the role may do. A name nobody has an
+    /// adapter for counts for nothing.
+    pub yolo_alone: Vec<String>,
     /// What the role needs of an Arena: it runs in the first one declared
     /// that has all of it.
     pub needs: Vec<String>,
-    /// The configuration of its harness: the layers global, Project and
-    /// Role, laid over one another.
-    pub profile: Profile,
+    /// The configuration of each harness, by its name: the layers global,
+    /// Project and Role, laid over one another. One without the file of its
+    /// global layer has none.
+    pub profiles: BTreeMap<String, Profile>,
+    /// What may run the role in its Arena, and why the others may not: the
+    /// answer of `allowed::harnesses`, one for each harness the daemon
+    /// knows.
+    pub harnesses: Vec<Result<Allowed, NotAllowed>>,
 }
 
-/// Which sessions of a role run with the checks of their harness off
-/// (yolo): every tool call is made without a question, whatever the role
-/// may do. No word makes a session the daemon starts by itself run so.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum Yolo {
-    /// None. A role file without the line says the same.
-    #[default]
-    Never,
-    /// The one the Slayer opened, and no other.
-    Opened,
-}
-
-impl Yolo {
-    /// What a role file may say, for the refusal of anything else.
-    const WORDS: &'static str = "yolo is \"never\" or \"opened\"";
-}
-
-impl<'de> Deserialize<'de> for Yolo {
-    fn deserialize<D: serde::Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
-        match toml::Value::deserialize(from)?.as_str() {
-            Some("never") => Ok(Self::Never),
-            Some("opened") => Ok(Self::Opened),
-            _ => Err(serde::de::Error::custom(Self::WORDS)),
+impl RoleSetup {
+    /// The entry of a harness that may run the role, or why it may not.
+    pub fn allows(&self, harness: &str) -> Result<&Allowed, NotAllowed> {
+        let named = |answer: &Result<Allowed, NotAllowed>| match answer {
+            Ok(may) => may.harness == harness,
+            Err(not) => not.harness == harness,
+        };
+        match self.harnesses.iter().find(|&answer| named(answer)) {
+            Some(answer) => answer.as_ref().map_err(NotAllowed::clone),
+            // Each one that is known has its answer.
+            None => {
+                let known = self.harnesses.iter().map(|answer| match answer {
+                    Ok(may) => may.harness.as_str(),
+                    Err(not) => not.harness.as_str(),
+                });
+                Err(NotAllowed::no_adapter(harness, &known.collect::<Vec<_>>()))
+            }
         }
     }
+}
+
+/// The `[open]` table of a role file: the Slayer may have a session of the
+/// role opened, to sit at.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OpenByHand {
+    /// What he is proposed: a session with the checks of its harness off
+    /// (yolo), or one that asks him before what its role may not do. He may
+    /// choose otherwise each time.
+    #[serde(default)]
+    pub yolo: bool,
 }
 
 /// Why the configuration of a Project cannot be used. Nothing of a
@@ -165,10 +219,9 @@ struct Role {
     may: Vec<May>,
     #[serde(default)]
     asks: bool,
-    #[serde(default)]
-    yolo: Yolo,
     prompt: Option<String>,
     harness: Option<RoleHarness>,
+    open: Option<OpenByHand>,
 }
 
 /// The `[harness]` table of a role file.
@@ -181,6 +234,11 @@ struct RoleHarness {
     /// In its place: the tier, which the configuration of the harness has a
     /// model for.
     tier: Option<Tier>,
+    /// The harnesses on which the daemon starts the role without checks. It
+    /// names them and is no flag: a role that goes to another harness does
+    /// not take it along.
+    #[serde(default)]
+    yolo: Vec<String>,
 }
 
 impl Role {
@@ -198,8 +256,9 @@ impl Role {
     }
 
     /// What a session of the role is run with, when the file says so,
-    /// without the configuration of its harness. Prompt and harness come
-    /// together or not at all.
+    /// without what other files say: the configuration of the harnesses,
+    /// and which of them may run it. Prompt and harness come together or
+    /// not at all.
     fn setup(&mut self) -> Result<Option<RoleSetup>, &'static str> {
         let (prompt, harness) = match (self.prompt.take(), self.harness.take()) {
             (None, None) => return Ok(None),
@@ -218,9 +277,11 @@ impl Role {
             harness: harness.name,
             may: std::mem::take(&mut self.may),
             asks: self.asks,
-            yolo: self.yolo,
+            open: self.open,
+            yolo_alone: harness.yolo,
             needs: self.needs.clone(),
-            profile: Profile::default(),
+            profiles: BTreeMap::new(),
+            harnesses: Vec::new(),
         }))
     }
 }
@@ -247,7 +308,8 @@ fn invalid(path: &Path, reason: impl ToString) -> FilesError {
 /// role. A role on a tier needs that table, and a table needs every tier. An
 /// error prints what to add, and where.
 fn models(home: &Home, setup: &RoleSetup, model: &ModelChoice) -> Result<Option<Models>, String> {
-    let left_out = match (setup.profile.models(), model) {
+    let declared = setup.profiles.get(&setup.harness).map(Profile::models);
+    let left_out = match (declared.unwrap_or(Ok(None)), model) {
         (Ok(None), ModelChoice::Tier(_)) => Tier::ALL.to_vec(),
         (Ok(models), _) => return Ok(models),
         (Err(left_out), _) => left_out,
@@ -262,6 +324,45 @@ fn models(home: &Home, setup: &RoleSetup, model: &ModelChoice) -> Result<Option<
         profiles::global_file(home, &setup.harness).display(),
         lines.collect::<String>()
     ))
+}
+
+/// The configuration of each of these harnesses for the Sessions of a role,
+/// by its name: the layers laid over one another. One whose global layer has
+/// no file has none, whatever the other layers say: nobody set it up.
+fn declared_for<'n>(
+    home: &Home,
+    project: &ProjectKey,
+    role: &RoleName,
+    harnesses: impl Iterator<Item = &'n str>,
+) -> Result<BTreeMap<String, Profile>, FilesError> {
+    let mut found = BTreeMap::new();
+    for harness in harnesses {
+        if found.contains_key(harness) || !profiles::global_file(home, harness).exists() {
+            continue;
+        }
+        let layers = profiles::layers(home, project, role, harness)?;
+        let laid = layers.effective().map_err(|error| {
+            let what = format!(
+                "the layers of the configuration of {harness} do not lie over one another: {error}"
+            );
+            invalid(&home.project_config(project).join(profiles::HARNESS), what)
+        })?;
+        found.insert(harness.to_owned(), laid);
+    }
+    Ok(found)
+}
+
+/// An Arena no file describes: its name is all that is known.
+fn undescribed(name: ArenaName) -> Arena {
+    Arena {
+        name,
+        capabilities: Vec::new(),
+        home: None,
+        work: None,
+        mux: None,
+        reach: None,
+        daemon: None,
+    }
 }
 
 /// The Projects that have a directory in the configuration tree, in the
@@ -290,8 +391,16 @@ pub fn projects(home: &Home) -> Result<Vec<ProjectKey>, FilesError> {
     Ok(found)
 }
 
-/// Reads the configuration of one Project from the daemon's home.
-pub fn load(home: &Home, project: &ProjectKey) -> Result<ProjectFiles, FilesError> {
+/// Reads the configuration of one Project from the daemon's home. `known`
+/// are the harnesses the daemon has an adapter for.
+///
+/// A harness that may not run a role refuses nothing here: the answer is
+/// kept with the role, and whoever starts sessions goes by it.
+pub fn load(
+    home: &Home,
+    project: &ProjectKey,
+    known: &[Known],
+) -> Result<ProjectFiles, FilesError> {
     let dir = home.project_config(project);
     if !dir.is_dir() {
         return Err(FilesError::NoProject { path: dir });
@@ -313,6 +422,7 @@ pub fn load(home: &Home, project: &ProjectKey) -> Result<ProjectFiles, FilesErro
     let limits: Limits = toml::from_str(&text).map_err(|error| invalid(&path, error))?;
 
     let declared = arenas::load(home)?;
+    let programs = programs::load(home)?;
     let mut roles = BTreeMap::new();
     let mut setups = BTreeMap::new();
     let path = dir.join(ROLES);
@@ -341,25 +451,31 @@ pub fn load(home: &Home, project: &ProjectKey) -> Result<ProjectFiles, FilesErro
         };
         let mut role: Role = toml::from_str(&text).map_err(|error| invalid(&path, error))?;
         let model = role.model().map_err(|error| invalid(&path, error))?;
+        let setup = role.setup().map_err(|error| invalid(&path, error))?;
+        let arena = arenas::place(declared.as_ref(), &role.needs, role.arena.as_ref());
+        let arena = arena.map_err(|error| invalid(&path, error))?;
         let mut tiers = None;
-        if let Some(mut setup) = role.setup().map_err(|error| invalid(&path, error))? {
-            let layers = profiles::layers(home, project, &name, &setup.harness)?;
-            let laid = layers.effective();
-            setup.profile = laid.map_err(|error| {
-                let what = format!(
-                    "the layers of the configuration of {} do not lie over one another: {error}",
-                    setup.harness
-                );
-                invalid(&dir.join(profiles::HARNESS), what)
-            })?;
+        if let Some(mut setup) = setup {
+            let names = known.iter().map(|known| known.name.as_str());
+            let names = names.chain([setup.harness.as_str()]);
+            setup.profiles = declared_for(home, project, &name, names)?;
             tiers = models(home, &setup, &model).map_err(|error| invalid(&path, error))?;
+            let described = declared.as_ref().and_then(|arenas| arenas.get(&arena));
+            let described = described.cloned();
+            let described = described.unwrap_or_else(|| undescribed(arena.clone()));
+            let here = described.reached() == Some(Reach::Here);
+            let there = programs.as_ref().and_then(|all| all.on(&arena, here));
+            let there = there.map(|there| there.harness).unwrap_or_default();
+            // No file lists the harnesses of a Project yet.
+            let line = None;
+            setup.harnesses =
+                allowed::harnesses(known, &described, &there, &setup.profiles, project, line);
             setups.insert(name.clone(), setup);
         }
-        let arena = arenas::place(declared.as_ref(), &role.needs, role.arena.as_ref());
         roles.insert(
             name,
             RoleConfig {
-                arena: arena.map_err(|error| invalid(&path, error))?,
+                arena,
                 scope: role.scope,
                 claims: role.claims,
                 model,

@@ -1,9 +1,14 @@
 //! The mux in front of the mux that makes a launch spec complete: it asks
-//! the harness of the role how the session is started, writes the files
-//! of that plan into the session's own directory in the state tree, has
-//! the harness trust the directory the session works in, and hands the
-//! mux behind it the program, its environment, its directory and the
-//! address of the daemon.
+//! the harness how the session is started, writes the files of that plan
+//! into the session's own directory in the state tree, has the harness
+//! trust the directory the session works in, and hands the mux behind it
+//! the program, its environment, its directory and the address of the
+//! daemon.
+//!
+//! The harness is the one the Slayer chose for a session he opened, and
+//! the one of the role file for every other. That it may run the role is
+//! no question asked here: the answer came with the files of the Project
+//! (see `allowed`), and one that may not starts nothing.
 //!
 //! Every Session is started the same way: the harness's normal terminal
 //! program, with what the role is told and its first instruction as the
@@ -18,7 +23,8 @@
 //! forgotten.
 //!
 //! The model the engine chose goes no further either: it is the harness's
-//! to put into the command, and the mux behind is handed none.
+//! to put into the command, and the mux behind is handed none. It is a
+//! model of the harness the role file names: on another it says nothing.
 //!
 //! An Arena on another host has a ground of its own (`Placing::ground`):
 //! the files of its sessions, the one of the token too, are written there,
@@ -43,7 +49,9 @@ use maykr_core::{
 };
 
 use crate::ArenaFiles;
-use crate::files::{RoleSetup, Yolo};
+use crate::allowed::Allowed;
+use crate::files::RoleSetup;
+use crate::profiles;
 
 /// What every session is told, whatever its role, before the prompt of
 /// its role file: the CLI is the channel, the chat is not, and a hint of
@@ -139,13 +147,16 @@ pub struct Place {
 /// summon: it finds what it made.
 pub trait Placing {
     /// `session_dir` is the session's own directory in the state tree,
-    /// for what the place keeps per session. An error starts nothing.
+    /// for what the place keeps per session. `harness` is the one that
+    /// starts: its program has to be there, and no other's. An error starts
+    /// nothing.
     fn place(
         &mut self,
         arena: &ArenaName,
         id: &SummonId,
         spec: &LaunchSpec,
         session_dir: &Path,
+        harness: &Allowed,
     ) -> Result<Place, String>;
 
     /// Whether anything can be done on an Arena now. An error says that it
@@ -184,10 +195,12 @@ pub fn random() -> io::Result<u128> {
 /// See the head of this file.
 pub struct Launching<M, H> {
     inner: M,
-    harness: H,
-    /// The harness of an Arena that has another than `harness`: its
-    /// program lies elsewhere there, and so does what it trusts.
-    harnesses: BTreeMap<ArenaName, H>,
+    /// The harness for whatever `harnesses` does not have. A daemon has
+    /// none: it names each.
+    spare: Option<H>,
+    /// The harnesses of each Arena, by the names the role files use: the
+    /// program of one lies elsewhere on each, and so does what it trusts.
+    harnesses: BTreeMap<(ArenaName, String), H>,
     setup: Setup,
     placing: Option<Box<dyn Placing>>,
 }
@@ -228,10 +241,21 @@ fn write_private(path: &Path, text: &str) -> io::Result<()> {
 }
 
 impl<M: Mux, H: Harness + HarnessConfig> Launching<M, H> {
+    /// A launcher that starts whatever a role names with this one harness,
+    /// in every Arena: for a test.
     pub fn new(inner: M, harness: H, setup: Setup) -> Self {
         Self {
+            spare: Some(harness),
+            ..Self::by_name(inner, setup)
+        }
+    }
+
+    /// A launcher that has the harnesses it is given with `harness_on`, and
+    /// no other.
+    pub fn by_name(inner: M, setup: Setup) -> Self {
+        Self {
             inner,
-            harness,
+            spare: None,
             harnesses: BTreeMap::new(),
             setup,
             placing: None,
@@ -246,10 +270,10 @@ impl<M: Mux, H: Harness + HarnessConfig> Launching<M, H> {
         self
     }
 
-    /// The same launcher, with a harness of its own for one Arena.
+    /// The same launcher, with the harness of this name in one Arena.
     #[must_use]
-    pub fn harness_on(mut self, arena: ArenaName, harness: H) -> Self {
-        self.harnesses.insert(arena, harness);
+    pub fn harness_on(mut self, arena: ArenaName, name: &str, harness: H) -> Self {
+        self.harnesses.insert((arena, name.to_owned()), harness);
         self
     }
 
@@ -272,11 +296,34 @@ impl<M: Mux, H: Harness + HarnessConfig> Launching<M, H> {
                 spec.role
             ));
         };
+        // For a session the Slayer opened, what he chose counts and nothing
+        // else. For one the daemon starts by itself the role file alone
+        // decides, and it runs without checks (yolo) only on a harness that
+        // file lists.
+        let opened = spec.run.opened.as_ref();
+        let name = opened.map_or(role.harness.as_str(), |choice| choice.harness.as_str());
+        let yolo = match opened {
+            Some(choice) => choice.yolo,
+            None => role.yolo_alone.iter().any(|listed| listed == name),
+        };
+        // Which harness it is and what is declared for it is settled before
+        // anything is made for the session.
+        let allowed = role.allows(name).map_err(|not| not.to_string())?;
+        let Some(profile) = role.profiles.get(name) else {
+            return Err(format!(
+                "nothing is declared for {name}: {}/{name}.toml is not there",
+                profiles::HARNESS
+            ));
+        };
+        let key = (arena.clone(), name.to_owned());
+        let Some(harness) = self.harnesses.get(&key).or(self.spare.as_ref()) else {
+            return Err(format!("this daemon has no {name} in the arena {arena}"));
+        };
         let ground = self.ground(arena);
         let sessions = ground.as_ref().map(|ground| &ground.sessions);
         let dir = session_dir(sessions.unwrap_or(&self.setup.sessions), id);
         let place = match &mut self.placing {
-            Some(placing) => placing.place(arena, id, spec, &dir)?,
+            Some(placing) => placing.place(arena, id, spec, &dir, allowed)?,
             None => Place {
                 work_dir: self.setup.work_dir.clone(),
                 host: self.setup.host.clone(),
@@ -284,29 +331,28 @@ impl<M: Mux, H: Harness + HarnessConfig> Launching<M, H> {
                 daemon: None,
             },
         };
-        // The Slayer sits at the window of a session they opened: it asks
-        // them, and only such a session runs in yolo, when its role file
-        // says so. One the daemon starts by itself never does.
-        let opened = spec.run.opened;
         let mut spec = spec.clone();
+        // The name of a model is one harness's: another takes its own
+        // default.
+        let model = spec.run.model.take().filter(|_| name == role.harness);
         let ask = Ask {
             role: spec.role.clone(),
             seat: spec.seat.clone(),
             bead: spec.bead.clone(),
             brief: spec.brief.clone(),
             prompt: told(role),
-            opening: if opened { OPENED } else { OPENING }.to_owned(),
+            opening: opened.map_or(OPENING, |_| OPENED).to_owned(),
             may: role.may.clone(),
-            asks: role.asks || opened,
-            yolo: opened && role.yolo == Yolo::Opened,
-            model: spec.run.model.take(),
+            // The Slayer sits at the window of a session they opened.
+            asks: role.asks || opened.is_some(),
+            yolo,
+            model,
             conversation: Conversation::Fresh,
-            profile: role.profile.clone(),
+            profile: profile.clone(),
             session_dir: dir.clone(),
             work_dir: place.work_dir.clone(),
             salt: (self.setup.salt)(),
         };
-        let harness = self.harnesses.get(arena).unwrap_or(&self.harness);
         let mut plan = harness.plan(&ask).map_err(|error| error.to_string())?;
         // Out of the launch spec and into a file: see the head of this file.
         let mut token_file = None;

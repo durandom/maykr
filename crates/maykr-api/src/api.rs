@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
+use maykr_core::harness::Choice;
 use maykr_core::rule::RuleSet;
 use maykr_core::steering::{
     Guarded, PreviewToken, SteeringError, is_reserved_label, is_reserved_metadata,
@@ -864,6 +865,15 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
         let Some(arena) = parts.config.roles.get(&seat.role).map(|role| &role.arena) else {
             return refuse(ErrorCode::NoSeat, format!("there is no seat {seat}"));
         };
+        let Some(may) = self.projects.openings(project).remove(&seat.role) else {
+            let message = format!(
+                "the role {role} is not opened by hand: roles/{role}.toml of the project {project} \
+                 has no table [open]. Add one as its last table. It counts from the next start of \
+                 maykrd",
+                role = seat.role
+            );
+            return refuse(ErrorCode::NoSeat, message);
+        };
         let ledger = parts.ledger.load().map_err(EngineError::Ledger)?;
         let Some(tracker) = tracker(&parts.store)? else {
             let message = format!("the project {project} has no tracker bead");
@@ -873,7 +883,11 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
             return refuse(ErrorCode::Unavailable, "the name of an opened seat");
         };
         let id = SummonId::new(ledger.cursor, &rule, &seat);
-        let asked = if self.projects.opens_in_yolo(project) {
+        let choice = Choice {
+            harness: may.harness,
+            yolo: may.yolo,
+        };
+        let asked = if choice.yolo {
             OpenedAs::Yolo
         } else {
             OpenedAs::Asking
@@ -889,7 +903,7 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
         };
         let token = Secret::new(minted.token.clone());
         let done = open(&self.projects, &mut self.tokens, project)
-            .and_then(|mut shop| Ok(shop.engine.open_seat(&seat, opened, token, now)?));
+            .and_then(|mut shop| Ok(shop.engine.open_seat(&seat, opened, choice, token, now)?));
         let view = match done {
             Ok(Opened::New) => {
                 // A seat has one session: every older token of the seat is
@@ -912,6 +926,15 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
                     seat,
                     summon: open.id,
                     arena: open.arena,
+                    started: None,
+                }
+            }
+            Ok(Opened::Runs { id }) => {
+                let _ = self.tokens.kill(&minted.token);
+                SeatOpenedView {
+                    seat,
+                    summon: id,
+                    arena: arena.clone(),
                     started: None,
                 }
             }

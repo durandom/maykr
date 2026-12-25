@@ -42,3 +42,6 @@ name = "claude"
 # The model: what [tiers] in the configuration of the harness names for it.
 # A tier label on its bead wins: tier:flagship, tier:balanced or tier:budget.
 tier = "balanced"
+# On the harnesses named here the daemon starts the Sentinel with the checks of the harness
+# off (yolo), with nobody at the window. On every other harness they stay on.
+yolo = ["codex"]

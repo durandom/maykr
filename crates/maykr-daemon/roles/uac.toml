@@ -3,10 +3,6 @@
 scope = "project"
 needs = []
 may = ["read"]
-# A session of the UAC that the Slayer opens (`maykr seat open`) runs with the checks of
-# its harness off: it can do whatever the account it runs in can. With "never", or without
-# the line, it asks the Slayer instead. A session the daemon starts by itself never runs so.
-yolo = "opened"
 
 prompt = """
 You are the UAC of a maykr Project: you coordinate its work. You do not write code.
@@ -47,3 +43,11 @@ Never
 name = "claude"
 # The model: what [tiers] in the configuration of the harness names for it.
 tier = "flagship"
+
+# The Slayer may have a session of the UAC opened, and sit at it (`maykr seat open`).
+# This table is the last one of the file.
+[open]
+# Unless he chooses otherwise it runs with the checks of its harness off (yolo): it can do
+# whatever the account it runs in can. With false, or without the line, it asks him before
+# what the UAC may not do. A session the daemon starts by itself does not go by this line.
+yolo = true

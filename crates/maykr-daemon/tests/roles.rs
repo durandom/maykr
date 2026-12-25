@@ -3,15 +3,20 @@
 
 mod scratch;
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
+use maykr_api::MayOpen;
 use maykr_core::harness::May;
+use maykr_core::harness_config::{Setting, Value};
 use maykr_core::rule::SeatScope;
-use maykr_core::{ProjectKey, Tier, protocol, tier};
+use maykr_core::{ProjectKey, RoleName, Tier, protocol, tier};
+use maykr_daemon::allowed::Known;
 use maykr_daemon::arenas::ARENAS;
-use maykr_daemon::files::{self, DEFAULT_ROLES, FilesError, Yolo};
+use maykr_daemon::files::{self, DEFAULT_ROLES, FilesError, OpenByHand, ProjectFiles};
 use maykr_daemon::launch::{HOUSE, OPENED, told};
-use maykr_daemon::{CONFIG_ENV, Home, STATE_ENV, profiles};
+use maykr_daemon::programs::PROGRAMS;
+use maykr_daemon::{CONFIG_ENV, Home, RoleSetup, STATE_ENV, profiles};
 use maykr_engine::ModelChoice;
 use scratch::Scratch;
 
@@ -33,6 +38,25 @@ fn project() -> ProjectKey {
 fn write(path: &Path, text: &str) {
     std::fs::create_dir_all(path.parent().expect("a parent")).expect("a directory");
     std::fs::write(path, text).expect("a file");
+}
+
+/// The harnesses a daemon has an adapter for.
+fn known(names: &[&str]) -> Vec<Known> {
+    let known = |&name: &&str| Known {
+        name: name.to_owned(),
+        several: false,
+    };
+    names.iter().map(known).collect()
+}
+
+/// What a daemon reads there that has an adapter for the harness most
+/// roles here name.
+fn load(home: &Home) -> Result<ProjectFiles, FilesError> {
+    files::load(home, &project(), &known(&["some-agent"]))
+}
+
+fn setup<'f>(files: &'f ProjectFiles, role: &str) -> &'f RoleSetup {
+    &files.setups[&role.parse::<RoleName>().unwrap()]
 }
 
 const LIMITS: &str = "cap = 3\nreceipt_deadline = 60\nlease = 3600\nmax_starts = 3\n";
@@ -80,7 +104,7 @@ model = "large"
 "#;
     let home = with_roles(&scratch, &[("sentinel", file)]);
 
-    let files = files::load(&home, &project()).unwrap();
+    let files = load(&home).unwrap();
 
     let name = "sentinel".parse().unwrap();
     let engine = &files.config.roles[&name];
@@ -101,7 +125,7 @@ fn a_role_may_nothing_and_asks_nobody_unless_the_file_says_so() {
                 [harness]\nname = \"some-agent\"\n";
     let home = with_roles(&scratch, &[("uac", file)]);
 
-    let files = files::load(&home, &project()).unwrap();
+    let files = load(&home).unwrap();
 
     let uac = "uac".parse().unwrap();
     let setup = &files.setups[&uac];
@@ -118,62 +142,274 @@ fn with_line(more: &str) -> String {
     )
 }
 
-#[test]
-fn a_role_file_says_which_sessions_run_in_yolo_and_none_do_without_the_line() {
-    let yolo = |more: &str| {
-        let scratch = Scratch::new("roles");
-        let home = with_roles(&scratch, &[("uac", &with_line(more))]);
-        let files = files::load(&home, &project()).unwrap();
-        files.setups[&"uac".parse().unwrap()].yolo
-    };
+/// The same role file with more at its end: in its `[harness]`, or in a
+/// table of its own.
+fn with_end(more: &str) -> String {
+    format!("{}{more}", with_line(""))
+}
 
-    assert_eq!(yolo(""), Yolo::Never);
-    assert_eq!(yolo("yolo = \"never\"\n"), Yolo::Never);
-    // Only a session the Slayer opens: the launcher holds that.
-    assert_eq!(yolo("yolo = \"opened\"\n"), Yolo::Opened);
+/// What a role is run with whose file ends so.
+fn ending(more: &str) -> RoleSetup {
+    let scratch = Scratch::new("roles");
+    let home = with_roles(&scratch, &[("uac", &with_end(more))]);
+    let files = load(&home).unwrap_or_else(|refused| panic!("{more}: {refused}"));
+    setup(&files, "uac").clone()
+}
+
+/// Why this role file is refused. The refusal names the file.
+fn refusal(file: &str) -> String {
+    let scratch = Scratch::new("roles");
+    let home = with_roles(&scratch, &[("uac", file)]);
+    match load(&home) {
+        Err(FilesError::Invalid { path, reason }) => {
+            assert!(path.ends_with("roles/uac.toml"), "{path:?}");
+            reason
+        }
+        other => panic!("{file}: {other:?}"),
+    }
 }
 
 #[test]
-fn a_role_file_with_another_word_for_yolo_is_refused() {
-    // No word makes a session the daemon starts by itself run so.
-    for word in ["\"always\"", "\"yes\"", "\"Opened\"", "\"\"", "true", "1"] {
-        let scratch = Scratch::new("roles");
-        let file = with_line(&format!("yolo = {word}\n"));
-        let home = with_roles(&scratch, &[("uac", &file)]);
+fn a_role_file_says_whether_it_is_opened_by_hand_and_with_which_default() {
+    // Without the table the Slayer cannot open the role.
+    assert_eq!(ending("").open, None);
+    // With it he can, and is proposed a session that asks, unless the file
+    // proposes yolo.
+    let asking = Some(OpenByHand { yolo: false });
+    assert_eq!(ending("\n[open]\n").open, asking);
+    assert_eq!(ending("\n[open]\nyolo = false\n").open, asking);
+    let yolo = Some(OpenByHand { yolo: true });
+    assert_eq!(ending("\n[open]\nyolo = true\n").open, yolo);
+}
 
-        let refused = files::load(&home, &project()).unwrap_err();
+#[test]
+fn another_key_in_the_open_table_is_refused() {
+    for (key, said) in [
+        ("harness = \"some-agent\"\n", "unknown field `harness`"),
+        ("yolos = true\n", "unknown field `yolos`"),
+        // A yes or a no, and no word.
+        ("yolo = \"opened\"\n", "expected a boolean"),
+    ] {
+        let reason = refusal(&with_end(&format!("\n[open]\n{key}")));
+        assert!(reason.contains(said), "{key}: {reason}");
+    }
+}
 
-        let FilesError::Invalid { path, reason } = &refused else {
-            panic!("{word}: {refused:?}");
-        };
-        assert!(path.ends_with("roles/uac.toml"), "{path:?}");
-        // It names the two words there are.
-        assert!(reason.contains("\"never\""), "{word}: {reason}");
-        assert!(reason.contains("\"opened\""), "{word}: {reason}");
+/// The mode stood in a line of its own before there was a table for it. No
+/// code reads that line any more, and it is not passed over in silence.
+#[test]
+fn the_old_yolo_line_is_refused_by_name() {
+    for word in ["\"opened\"", "\"never\"", "true"] {
+        let reason = refusal(&with_line(&format!("yolo = {word}\n")));
+        assert!(reason.contains("line 3"), "{word}: {reason}");
+        assert!(reason.contains("unknown field `yolo`"), "{word}: {reason}");
     }
     // A role nothing says how to run is read all the same.
-    let scratch = Scratch::new("roles");
-    let bare = "arena = \"ganymede\"\nscope = \"project\"\nyolo = \"always\"\n";
-    let home = with_roles(&scratch, &[("uac", bare)]);
-    assert!(files::load(&home, &project()).is_err());
+    let bare = "arena = \"ganymede\"\nscope = \"project\"\nyolo = \"opened\"\n";
+    assert!(refusal(bare).contains("unknown field `yolo`"));
 }
 
 #[test]
-fn of_the_shipped_roles_only_the_uac_has_yolo_and_only_when_the_slayer_opens_it() {
+fn a_role_file_lists_the_harnesses_it_runs_on_without_checks_by_itself() {
+    assert_eq!(ending("").yolo_alone, Vec::<String>::new());
+    // A name nobody has an adapter for counts for nothing and refuses
+    // nothing: the line can stand there before the adapter does.
+    let listed = ending("yolo = [\"some-agent\", \"another\"]\n").yolo_alone;
+    assert_eq!(listed, ["some-agent", "another"]);
+
+    // A list and no flag: a role that goes to another harness does not take
+    // it along.
+    for flag in ["yolo = true\n", "yolo = \"some-agent\"\n"] {
+        let reason = refusal(&with_end(flag));
+        assert!(reason.contains("expected a sequence"), "{flag}: {reason}");
+    }
+}
+
+#[test]
+fn of_the_shipped_roles_the_slayer_opens_the_uac_and_is_proposed_yolo() {
     let files = shipped();
 
-    let yolo = |name: &str| files.setups[&name.parse().unwrap()].yolo;
-    assert_eq!(yolo("uac"), Yolo::Opened);
-    assert_eq!((yolo("pm"), yolo("sentinel")), (Yolo::Never, Yolo::Never));
-    // The PM and the Sentinel have no line for it at all.
-    for (name, text) in DEFAULT_ROLES {
-        assert_eq!(text.contains("\nyolo"), *name == "uac", "{name}");
-    }
+    let open = |name: &str| setup(&files, name).open;
+    assert_eq!(open("uac"), Some(OpenByHand { yolo: true }));
+    assert_eq!((open("pm"), open("sentinel")), (None, None));
+    // It is the last table of its file: what a later version adds to the
+    // others goes above it.
+    let (_, uac) = DEFAULT_ROLES
+        .iter()
+        .find(|(name, _)| *name == "uac")
+        .expect("the UAC's file");
+    let tables: Vec<&str> = uac.lines().filter(|line| line.starts_with('[')).collect();
+    assert_eq!(tables, ["[harness]", "[open]"]);
     // In yolo the UAC has a tool for everything: its file says no longer
     // that it has none, and still that it never changes a file.
-    let prompt = &files.setups[&"uac".parse().unwrap()].prompt;
+    let prompt = &setup(&files, "uac").prompt;
     assert!(!prompt.contains("You have no tool for it"), "{prompt}");
     assert!(prompt.contains("Never change files in a repository"));
+}
+
+#[test]
+fn no_shipped_role_runs_without_checks_by_itself_on_the_harness_it_names() {
+    let files = shipped();
+
+    for (name, setup) in &files.setups {
+        assert!(!setup.yolo_alone.contains(&setup.harness), "{name}");
+        // Only the Sentinel lists one at all.
+        let listed = usize::from(name.as_str() == "sentinel");
+        assert_eq!(setup.yolo_alone.len(), listed, "{name}");
+    }
+}
+
+/// One place makes of the role files what a surface is told and what the
+/// opener goes by.
+#[test]
+fn what_can_be_opened_is_told_with_the_reason_for_each_harness_that_may_not_run() {
+    let files = on_two_hosts("\n[open]\nyolo = true\n", "\n[open]\n");
+
+    let openings = files.openings();
+
+    let why = |role: &str, harness: &str| {
+        let refused = setup(&files, role).allows(harness);
+        (harness.to_owned(), refused.expect_err(harness).to_string())
+    };
+    let uac = MayOpen {
+        harness: "alpha".to_owned(),
+        harnesses: vec!["alpha".to_owned()],
+        yolo: true,
+        refused: BTreeMap::from([why("uac", "beta"), why("uac", "gamma")]),
+    };
+    // The one its file names may not run there: it is named all the same,
+    // and what can be chosen is another.
+    let pm = MayOpen {
+        harness: "alpha".to_owned(),
+        harnesses: vec!["beta".to_owned()],
+        yolo: false,
+        refused: BTreeMap::from([why("pm", "alpha"), why("pm", "gamma")]),
+    };
+    let role = |name: &str| name.parse::<RoleName>().unwrap();
+    let wanted = BTreeMap::from([(role("uac"), uac), (role("pm"), pm)]);
+    assert_eq!(openings, wanted);
+
+    // A role whose file has no table is not there.
+    assert_eq!(on_two_hosts("", "").openings(), BTreeMap::new());
+}
+
+/// The programs of the daemon's own host, and those of triton.
+const TWO_HOSTS: &str = r#"
+store = "/opt/maykr/bin/store-tool"
+mux = "/opt/maykr/bin/mux-tool"
+git = "/usr/bin/git"
+maykr = "/opt/maykr/bin/maykr"
+shim = "/opt/maykr/bin/maykr-shim"
+path = ["/usr/bin", "/bin"]
+
+[harness]
+alpha = "/opt/alpha"
+
+[arena.triton]
+git = "/usr/bin/git"
+maykr = "/opt/maykr/bin/maykr"
+shim = "/opt/maykr/bin/maykr-shim"
+path = ["/usr/bin", "/bin"]
+
+[arena.triton.harness]
+beta = "/opt/beta"
+"#;
+
+/// A UAC on the daemon's own host and a PM on another, and each names
+/// alpha: that one has its program on the first, and beta on the second. The
+/// files of the roles end so.
+fn on_two_hosts(uac: &str, pm: &str) -> ProjectFiles {
+    let scratch = Scratch::new("roles");
+    let role = |arena: &str, end: &str| {
+        let on_alpha = with_end(end).replace("some-agent", "alpha");
+        on_alpha.replace("ganymede", arena)
+    };
+    let home = with_roles(
+        &scratch,
+        &[("uac", &role("ganymede", uac)), ("pm", &role("triton", pm))],
+    );
+    let arenas = "[[arena]]\nname = \"ganymede\"\nmux = \"own\"\n\n\
+                  [[arena]]\nname = \"triton\"\nmux = \"own\"\nreach = \"ssh:second.example\"\n";
+    write(&home.config().join(ARENAS), arenas);
+    write(&home.config().join(PROGRAMS), TWO_HOSTS);
+    let level = |harness: &str| format!("[managed]\nlevel = \"of {harness}\"\n");
+    for harness in ["alpha", "beta"] {
+        write(&profiles::global_file(&home, harness), &level(harness));
+    }
+    let of_role = home
+        .project_config(&project())
+        .join("harness/beta/uac.toml");
+    write(&of_role, "[managed]\nupdates = \"off\"\n");
+    let known = known(&["alpha", "beta", "gamma"]);
+    files::load(&home, &project(), &known).unwrap()
+}
+
+#[test]
+fn what_may_run_a_role_is_asked_when_its_files_are_read_and_kept_with_it() {
+    let files = on_two_hosts("", "");
+
+    // Each harness by the programs of the Arena the role runs in.
+    let runs = |role: &str| {
+        let may = setup(&files, role).harnesses.iter().flatten();
+        may.map(ToString::to_string).collect::<Vec<_>>()
+    };
+    assert_eq!(
+        (runs("uac"), runs("pm")),
+        (vec!["alpha".to_owned()], vec!["beta".to_owned()])
+    );
+    let uac = setup(&files, "uac");
+    assert_eq!(uac.harnesses.len(), 3, "each that is known has an answer");
+    assert_eq!(
+        uac.allows("alpha").map(ToString::to_string),
+        Ok("alpha".to_owned())
+    );
+    let why = |harness: &str| uac.allows(harness).expect_err(harness).to_string();
+    assert!(
+        why("beta").contains("names no program for it"),
+        "{}",
+        why("beta")
+    );
+    // One nobody has an adapter for is not in the answer, and is refused
+    // all the same.
+    assert!(why("omega").contains("no adapter"), "{}", why("omega"));
+    assert!(
+        why("omega").contains("alpha, beta, gamma"),
+        "{}",
+        why("omega")
+    );
+
+    // The configuration of each that has one, in the layers of the role.
+    let profiles: Vec<&String> = uac.profiles.keys().collect();
+    assert_eq!(profiles, ["alpha", "beta"]);
+    let says = |role: &str, harness: &str, key: &str| {
+        let profile = &setup(&files, role).profiles[harness];
+        profile.get(&key.parse().unwrap()).cloned()
+    };
+    let managed = |text: &str| Some(Setting::Managed(Value::String(text.to_owned())));
+    assert_eq!(says("uac", "alpha", "level"), managed("of alpha"));
+    assert_eq!(says("uac", "beta", "level"), managed("of beta"));
+    assert_eq!(says("uac", "beta", "updates"), managed("off"));
+    assert_eq!(says("pm", "beta", "updates"), None);
+}
+
+#[test]
+fn a_home_without_programs_is_read_and_lets_no_harness_run() {
+    let scratch = Scratch::new("roles");
+    let home = with_roles(&scratch, &[("uac", &with_line(""))]);
+    write(&profiles::global_file(&home, "some-agent"), TIERS);
+
+    let files = load(&home).unwrap();
+
+    let refused = setup(&files, "uac").allows("some-agent").unwrap_err();
+    assert!(refused.message.contains(PROGRAMS), "{refused}");
+
+    // One that cannot be read is not one that names none.
+    write(&home.config().join(PROGRAMS), "store = 1\n");
+    let refused = load(&home).unwrap_err();
+    let FilesError::Invalid { path, .. } = &refused else {
+        panic!("{refused:?}");
+    };
+    assert!(path.ends_with(PROGRAMS), "{path:?}");
 }
 
 #[test]
@@ -182,7 +418,7 @@ fn a_role_without_a_prompt_and_a_harness_is_one_no_session_can_be_started_for() 
     let bare = "arena = \"ganymede\"\nscope = \"project\"\n";
     let home = with_roles(&scratch, &[("uac", bare)]);
 
-    let files = files::load(&home, &project()).unwrap();
+    let files = load(&home).unwrap();
 
     // The engine knows the role; nothing says how to run it.
     assert!(files.config.roles.contains_key(&"uac".parse().unwrap()));
@@ -223,7 +459,7 @@ fn half_a_setup_a_wrong_word_or_an_empty_prompt_refuses_the_configuration() {
     ] {
         let scratch = Scratch::new("roles");
         let home = with_roles(&scratch, &[("uac", &bad)]);
-        let refused = files::load(&home, &project()).unwrap_err();
+        let refused = load(&home).unwrap_err();
         let FilesError::Invalid { path, reason } = &refused else {
             panic!("{bad}: {refused:?}");
         };
@@ -266,7 +502,7 @@ fn a_role_names_a_model_or_a_tier_and_not_both() {
         let cheaper = "[tiers]\nbudget = \"tiny\"\n";
         write(&of_project.join("some-agent.toml"), cheaper);
 
-        let files = files::load(&home, &project()).unwrap();
+        let files = load(&home).unwrap();
 
         let role = &files.config.roles[&uac];
         assert_eq!(role.model, model);
@@ -287,7 +523,7 @@ fn a_role_names_a_model_or_a_tier_and_not_both() {
         let scratch = Scratch::new("roles");
         let home = with_roles(&scratch, &[("uac", &on(says))]);
         write(&profiles::global_file(&home, "some-agent"), TIERS);
-        let refused = files::load(&home, &project()).unwrap_err();
+        let refused = load(&home).unwrap_err();
         let FilesError::Invalid { path, reason } = &refused else {
             panic!("{says}: {refused:?}");
         };
@@ -302,7 +538,7 @@ fn a_tier_without_a_model_refuses_the_configuration_and_prints_the_table_to_add(
     let home = with_roles(&scratch, &[("uac", &on("tier = \"balanced\"\n"))]);
     let file = profiles::global_file(&home, "some-agent");
 
-    let refused = files::load(&home, &project()).unwrap_err();
+    let refused = load(&home).unwrap_err();
 
     let FilesError::Invalid { path, reason } = &refused else {
         panic!("{refused:?}");
@@ -315,7 +551,7 @@ fn a_tier_without_a_model_refuses_the_configuration_and_prints_the_table_to_add(
     let table = &reason[reason.find("[tiers]").expect("a table")..];
     assert_eq!(table.matches("\"<model>\"").count(), 3, "{table}");
     write(&file, &table.replace("<model>", "medium"));
-    let files = files::load(&home, &project()).unwrap();
+    let files = load(&home).unwrap();
     let role = &files.config.roles[&"uac".parse().unwrap()];
     assert_eq!(role.model, ModelChoice::Tier(Tier::Balanced));
 }
@@ -328,7 +564,7 @@ fn a_table_that_leaves_a_tier_out_is_refused_whatever_the_role_says() {
         let part = TIERS.replace("budget = \"small\"\n", "");
         write(&profiles::global_file(&home, "some-agent"), &part);
 
-        let refused = files::load(&home, &project()).unwrap_err().to_string();
+        let refused = load(&home).unwrap_err().to_string();
 
         // The line to add, and none that is there.
         assert!(refused.contains("budget = \"<model>\""), "{refused}");
@@ -341,7 +577,7 @@ fn a_harness_without_a_table_is_fine_for_a_role_that_names_no_tier() {
     let scratch = Scratch::new("roles");
     let home = with_roles(&scratch, &[("uac", &on("model = \"special\"\n"))]);
 
-    let files = files::load(&home, &project()).unwrap();
+    let files = load(&home).unwrap();
 
     assert_eq!(files.config.roles[&"uac".parse().unwrap()].tiers, None);
 }
@@ -360,7 +596,7 @@ fn a_role_runs_in_the_first_arena_that_has_everything_it_needs() {
     );
     write(&home.config().join(ARENAS), TWO_ARENAS);
 
-    let files = files::load(&home, &project()).unwrap();
+    let files = load(&home).unwrap();
 
     let arena = |role: &str| files.config.roles[&role.parse().unwrap()].arena.to_string();
     // Nothing needed: the first Arena declared.
@@ -376,7 +612,7 @@ fn a_role_no_arena_has_everything_for_refuses_the_configuration() {
     let home = with_roles(&scratch, &[("sentinel", role)]);
     write(&home.config().join(ARENAS), TWO_ARENAS);
 
-    let refused = files::load(&home, &project()).unwrap_err();
+    let refused = load(&home).unwrap_err();
 
     let FilesError::Invalid { path, reason } = &refused else {
         panic!("{refused:?}");
@@ -397,7 +633,7 @@ fn a_role_may_pin_its_arena_which_must_be_declared_and_have_what_it_needs() {
     let scratch = Scratch::new("roles");
     let home = with_roles(&scratch, &[("sentinel", &role("triton"))]);
     write(&home.config().join(ARENAS), both);
-    let files = files::load(&home, &project()).unwrap();
+    let files = load(&home).unwrap();
     let pinned = &files.config.roles[&"sentinel".parse().unwrap()].arena;
     assert_eq!(pinned.to_string(), "triton");
 
@@ -405,7 +641,7 @@ fn a_role_may_pin_its_arena_which_must_be_declared_and_have_what_it_needs() {
         let scratch = Scratch::new("roles");
         let home = with_roles(&scratch, &[("sentinel", &role(arena))]);
         write(&home.config().join(ARENAS), TWO_ARENAS);
-        let refused = files::load(&home, &project()).unwrap_err();
+        let refused = load(&home).unwrap_err();
         assert!(refused.to_string().contains(said), "{arena}: {refused}");
     }
 }
@@ -415,22 +651,25 @@ fn without_declared_arenas_a_role_must_name_its_arena() {
     let scratch = Scratch::new("roles");
     let home = with_roles(&scratch, &[("uac", "scope = \"project\"\n")]);
 
-    let refused = files::load(&home, &project()).unwrap_err();
+    let refused = load(&home).unwrap_err();
 
     assert!(refused.to_string().contains(ARENAS), "{refused}");
 }
 
 /// The shipped roles, loaded. Their harness has a model for every tier.
-fn shipped() -> files::ProjectFiles {
+fn shipped() -> ProjectFiles {
     let scratch = Scratch::new("roles");
     let home = with_roles(&scratch, DEFAULT_ROLES);
     write(&home.config().join(ARENAS), TWO_ARENAS);
+    let mut harnesses = Vec::new();
     for (role, text) in DEFAULT_ROLES {
         let file: toml::Table = text.parse().unwrap_or_else(|e| panic!("{role}: {e}"));
-        let harness = file["harness"]["name"].as_str().expect("a name");
-        write(&profiles::global_file(&home, harness), TIERS);
+        let harness = file["harness"]["name"].as_str().expect("a name").to_owned();
+        write(&profiles::global_file(&home, &harness), TIERS);
+        harnesses.push(harness);
     }
-    files::load(&home, &project()).unwrap()
+    let names: Vec<&str> = harnesses.iter().map(String::as_str).collect();
+    files::load(&home, &project(), &known(&names)).unwrap()
 }
 
 #[test]

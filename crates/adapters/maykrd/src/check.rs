@@ -24,13 +24,14 @@ use maykr_daemon::proof::{ALLOWED_SIGNERS, DEFAULT_IDENTITY};
 use maykr_daemon::tools::LocalExec;
 use maykr_daemon::{
     DAEMON_FILE, DaemonConfig, DirShipping, FileSecrets, Home, Programs, SECRETS, TARGET_MARK,
-    evidence, files, profiles, utc,
+    evidence, files, utc,
 };
 use maykr_forge_token_github::Allowlist;
 use maykr_harness_claude::NAME as HARNESS;
 
 use crate::arena_tools::{RELEASED, programs_on};
 use crate::compose::{backups_dir, mint_file, server, tokens_file};
+use crate::rest::known;
 use crate::run::clock;
 use crate::ways::is_here;
 use crate::{MINT, check_alarms, check_bell, check_there};
@@ -377,26 +378,9 @@ fn check_project(
 ) {
     let name = format!("project {project}");
     let before = report.problems();
-    match files::load(home, project) {
+    match files::load(home, project, &known()) {
         Err(error) => report.fix(Status::Wrong, &name, error, "correct the file it names"),
         Ok(files) => {
-            for (role, setup) in &files.setups {
-                if setup.harness != HARNESS {
-                    report.fix(
-                        Status::Wrong,
-                        &name,
-                        format!("the role {role} names the harness {}", setup.harness),
-                        format!("this daemon has only {HARNESS}: name that"),
-                    );
-                } else if programs.is_some_and(|p| !p.harness.contains_key(HARNESS)) {
-                    report.fix(
-                        Status::Missing,
-                        &name,
-                        format!("the role {role} runs with {HARNESS}, which {PROGRAMS} names no program for"),
-                        format!("add {HARNESS} = \"<path>\" under [harness] there"),
-                    );
-                }
-            }
             for (role, config) in &files.config.roles {
                 let complete = arenas
                     .and_then(|arenas| arenas.get(&config.arena))
@@ -410,19 +394,20 @@ fn check_project(
                         format!("the role {role} runs in the arena {}, which lacks a home, a work directory or a mux", config.arena),
                         format!("complete that arena in {ARENAS}"),
                     );
+                    // Until then nobody can say what may run there.
+                    continue;
                 }
-            }
-            let global = profiles::global_file(home, HARNESS);
-            if !files.setups.is_empty() && !global.is_file() {
-                report.fix(
-                    Status::Missing,
-                    &name,
-                    format!(
-                        "{} is not there: its sessions would run with nothing declared",
-                        global.display()
-                    ),
-                    "run `maykrd init`, which writes the shipped one, and look it over",
-                );
+                let setup = files.setups.get(role);
+                // Without that file no harness has a program, and that is
+                // said on a line of its own.
+                let Some(setup) = setup.filter(|_| programs.is_some()) else {
+                    continue;
+                };
+                // The daemon opens no Project with such a role.
+                if let Err(refused) = setup.allows(&setup.harness) {
+                    let message = format!("the role {role}: {}", refused.message);
+                    report.fix(Status::Wrong, &name, message, refused.fix);
+                }
             }
         }
     }
