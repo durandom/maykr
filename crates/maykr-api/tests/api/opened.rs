@@ -10,8 +10,8 @@ use std::collections::BTreeMap;
 
 use maykr_api::wire::{answer_of, written};
 use maykr_api::{
-    ApiError, Credentials, ErrorCode, Hint, Lookup, MayOpen, OpeningView, Reply, Request, Response,
-    SeatOpenedView, ShownView, TerminalClaim, Tokens, Verb, WhichSession,
+    ApiError, Credentials, ErrorCode, Hint, Lookup, MayOpen, OpeningView, Projects, Reply, Request,
+    Response, SeatOpenedView, ShownView, TerminalClaim, Tokens, Verb, WhichSession,
 };
 use maykr_core::harness::Choice;
 use maykr_core::steering::Action;
@@ -471,6 +471,38 @@ fn the_terminal_the_slayer_asked_from_reaches_the_mux() {
     assert_eq!(switched(&w), wanted);
 }
 
+/// It is a text the caller sends, and anybody who may ask can send any. The
+/// mux gets it as it was sent. Nothing is decided by it, nothing keeps it,
+/// and the answer does not repeat it.
+#[test]
+fn whatever_the_caller_says_of_his_terminal_is_a_hint_and_nothing_more() {
+    const MARK: &str = "MARK-OF-THE-CALLER";
+    let plain = open(&world()).expect("the seat is free");
+    for from in [
+        String::new(),
+        format!("\u{1b}]0;{MARK}\u{7}\n$(reboot) `reboot` '\"\\\0"),
+        format!("../../../{MARK}"),
+        format!("{MARK}{}", "x".repeat(1 << 20)),
+    ] {
+        let w = world();
+        let verb = Verb::SeatOpen {
+            role: parsed("uac"),
+            harness: None,
+            yolo: None,
+            asked_from: Some(from.clone()),
+        };
+
+        let opened = answered(&w, verb, 1).expect("the seat is free");
+
+        assert_eq!(opened, plain);
+        assert_eq!(switched(&w), [(opened.summon.clone(), Some(from))]);
+        let launched = w.projects.mux().launched(&ganymede(), &opened.summon);
+        let state = w.projects.ledger(&w.project).state();
+        let kept = format!("{launched:?} {state:?} {:?}", w.changes());
+        assert!(!kept.contains(MARK), "it was kept");
+    }
+}
+
 #[test]
 fn a_switch_that_fails_leaves_the_opening_open_and_says_why() {
     // No app is there, or the Arena is lost right after the start.
@@ -619,6 +651,49 @@ fn a_refused_or_failed_opening_leaves_no_token_and_no_seat() {
     assert_eq!(refused.code, ErrorCode::Unavailable);
     assert_eq!(w.tokens.sessions().unwrap(), []);
     assert_eq!(seated(&w, &w.project), []);
+}
+
+/// Two things go wrong, one after the other: the session is not started, and
+/// the ledger does not take back that it was to be. So the ledger says of a
+/// seat that it is filled, and nothing runs there.
+#[test]
+fn an_opening_that_could_not_be_taken_back_leaves_no_token_and_the_next_beat_frees_the_seat() {
+    let w = world();
+    w.projects.mux().starts_nothing(&ganymede(), true);
+    w.projects.ledger(&w.project).fail_on_save(2);
+
+    let refused = open(&w).expect_err("neither started nor taken back");
+
+    assert_eq!(refused.code, ErrorCode::Unavailable);
+    assert_eq!(w.tokens.sessions().unwrap(), []);
+    assert_eq!(seated(&w, &w.project), [uac()]);
+    w.projects.mux().starts_nothing(&ganymede(), false);
+    w.beat(t(3));
+    assert_eq!(seated(&w, &w.project), []);
+    assert!(open_at(&w, 4).is_ok());
+    assert_eq!(live(&w, &uac()), 1);
+}
+
+/// The session would have no bead that says what the Project is about.
+#[test]
+fn a_project_without_a_tracker_bead_opens_nothing_and_no_token_is_minted() {
+    let w = world();
+    // It was not added by the API, which makes the bead.
+    let bare: ProjectKey = parsed("bare");
+    let mut projects = w.projects.clone();
+    projects.add(&bare).expect("a second project");
+    let slayer = w.slayer();
+    let before = minted(&w);
+
+    let request = Request::new(opening("uac")).in_project(bare.clone());
+    let refused = w.api().handle(&request, &slayer, t(1)).into_result();
+
+    let refused = refused.expect_err("no tracker bead");
+    assert_eq!(refused.code, ErrorCode::NoTracker);
+    assert!(refused.message.contains("bare"), "{}", refused.message);
+    assert_eq!(minted(&w), before + 1);
+    assert_eq!(seated(&w, &bare), []);
+    assert_eq!(w.projects.mux().started(), []);
 }
 
 #[test]
