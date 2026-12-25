@@ -14,6 +14,7 @@ pub mod credential;
 pub mod hints;
 pub mod onboard;
 pub mod render;
+pub mod session;
 pub mod toon;
 
 use maykr_api::{Envelope, Reply, Request, Response, Transport, TransportError, Verb};

@@ -11,6 +11,7 @@ mod login;
 mod onboard;
 mod output;
 mod scenarios;
+mod session;
 mod usage;
 
 use std::cell::Cell;
@@ -468,6 +469,8 @@ impl Busy {
             vec!["steering", "explain", &one],
             vec!["rule", "explain", "3"],
             vec!["project", "list"],
+            vec!["session", "list"],
+            vec!["session", "show", &seat_two],
             vec!["tool", "list"],
             vec!["health"],
             vec!["login"],

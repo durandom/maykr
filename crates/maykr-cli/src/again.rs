@@ -39,6 +39,8 @@ pub fn after(verb: &Verb) -> After {
         | Verb::ExplainRule { .. }
         | Verb::ProjectList {}
         | Verb::WorktreeShow { .. }
+        | Verb::Sessions {}
+        | Verb::SessionShow { .. }
         | Verb::ToolList {}
         | Verb::ToolCheck { .. }
         // Fetching a brief twice gives the same brief.

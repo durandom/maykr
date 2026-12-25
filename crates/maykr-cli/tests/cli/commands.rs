@@ -4,7 +4,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use maykr_api::{Envelope, ErrorCode, Reply, Request, Response, Transport, TransportError, Verb};
+use maykr_api::{
+    Envelope, ErrorCode, Reply, Request, Response, Transport, TransportError, Verb, WhichSession,
+};
 use maykr_cli::commands::COMMANDS;
 use maykr_cli::{Env, PROJECT_ENV, TOKEN_ENV};
 use maykr_core::steering::Action;
@@ -359,6 +361,19 @@ fn the_arguments_and_flags_of_a_command_become_the_fields_of_its_verb() {
             },
         ),
         (vec!["ready"], Verb::Ready { limit: Some(100) }),
+        (vec!["session", "list"], Verb::Sessions {}),
+        (
+            vec!["session", "show", "uac@maykr"],
+            Verb::SessionShow {
+                session: WhichSession::Seat(parsed("uac@maykr")),
+            },
+        ),
+        (
+            vec!["session", "show", "41:r4-assign:sentinel@maykr/maykr-7"],
+            Verb::SessionShow {
+                session: WhichSession::Summon(parsed("41:r4-assign:sentinel@maykr/maykr-7")),
+            },
+        ),
         (
             vec!["changes"],
             Verb::Changes {

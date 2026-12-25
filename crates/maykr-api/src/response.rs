@@ -136,6 +136,9 @@ codes! {
     NoSummon => "no_summon",
     /// The session has fetched no brief, or its work has ended.
     NoSession => "no_session",
+    /// The Arena has no session of that seat or that summon, running or
+    /// ended.
+    NoSuchSession => "no_such_session",
     /// No session can be started for the seat a post is addressed to.
     NoSeat => "no_seat",
     /// The Project has no tracker bead.
@@ -308,6 +311,18 @@ pub enum Reply {
     Worktree(Box<WorktreeView>),
     WorktreeDiscarded {
         seat: SeatAddress,
+    },
+    Sessions {
+        /// Every Arena a role runs in, also one without a session and one
+        /// that does not answer.
+        arenas: Vec<ArenaRow>,
+        /// What waits for somebody first, and the longest before the
+        /// others; what has ended last, the newest first.
+        sessions: Vec<SessionRow>,
+    },
+    SessionShown {
+        session: Box<SessionRow>,
+        screen: ScreenView,
     },
     /// Every tool the daemon manages, on every Arena.
     Tools {
@@ -935,4 +950,151 @@ impl ToolUpgradeView {
         }
         view
     }
+}
+
+// The sessions, as whoever looks at them sees them.
+
+use maykr_core::{
+    Attached, BlockedOn, Dialog, DialogKind, Ending, InputBox, ProgramStatus, Session,
+    SessionState, SessionView, Source, Told,
+};
+
+/// An Arena in the list of the sessions.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ArenaRow {
+    pub arena: ArenaName,
+    /// How many of the sessions asked for run there. `None`: not known,
+    /// and `problem` says why.
+    pub running: Option<u32>,
+    /// How many of them have ended and are still there to look at.
+    pub ended: Option<u32>,
+    pub problem: Option<String>,
+}
+
+/// One statement about a session: what is said, who says it, and for how
+/// long it had held.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ToldView {
+    /// The word for it. `unknown`: nobody can tell. Never a guess.
+    pub what: String,
+    /// `tool`: the mux says so by itself. `bridge`: it was read off the
+    /// screen. `nobody`.
+    pub source: String,
+    /// In milliseconds. `None`: since when is not said. What was read off
+    /// the screen is as old as the look: zero.
+    pub age_ms: Option<u64>,
+}
+
+impl ToldView {
+    fn new<V: Copy>(told: &Told<V>, word: fn(V) -> &'static str) -> Self {
+        let source = match told.source {
+            Source::Tool => "tool",
+            Source::Bridge => "bridge",
+            Source::Nobody => "nobody",
+        };
+        Self {
+            what: word(told.what).to_owned(),
+            source: source.to_owned(),
+            age_ms: (told.age).map(|age| u64::try_from(age.as_millis()).unwrap_or(u64::MAX)),
+        }
+    }
+}
+
+/// A session: who it is, whether it runs, and what is said about it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionRow {
+    /// The summon it was started for: its name.
+    pub summon: SummonId,
+    pub seat: SeatAddress,
+    /// The bead it was woken for.
+    pub bead: BeadId,
+    pub arena: ArenaName,
+    /// `running`; `exited`: its program ended by itself; `stopped`: it was
+    /// stopped, and its terminal is closed; `absent`; or `unknown`.
+    pub state: String,
+    /// What a program that ended by itself left. `None`: nothing.
+    pub exit_code: Option<i32>,
+    /// It waits for somebody: its program says it is blocked or has
+    /// failed, or a dialog covers its screen.
+    pub waits: bool,
+    /// What its program says: `working`, `idle`, `done`, `error`,
+    /// `blocked`, `blocked_on_permission`, `blocked_on_question`,
+    /// `blocked_on_login` or `unknown`. Of a session that does not run
+    /// everything from here on is unknown.
+    pub status: ToldView,
+    /// The dialog on its screen: `none`, `trust`, `hook_review`, `update`,
+    /// `permission`, `question`, `unrecognized` or `unknown`.
+    pub dialog: ToldView,
+    /// What stands in its input box: `empty`, `draft` or `unknown`.
+    pub input: ToldView,
+    /// Whether a human looks at it: `yes`, `no` or `unknown`.
+    pub attached: ToldView,
+    /// Why nothing more is known about it.
+    pub problem: Option<String>,
+}
+
+impl SessionRow {
+    pub fn new(arena: ArenaName, session: Session, view: &SessionView, waits: bool) -> Self {
+        let (state, exit_code, problem) = match &view.state {
+            SessionState::Running => ("running", None, None),
+            SessionState::Ended(Ending::Exited { code }) => ("exited", *code, None),
+            SessionState::Ended(Ending::Stopped) => ("stopped", None, None),
+            SessionState::Absent => ("absent", None, None),
+            SessionState::Unknown { reason } => ("unknown", None, Some(reason.clone())),
+        };
+        Self {
+            summon: session.id,
+            seat: session.spec.seat,
+            bead: session.spec.bead,
+            arena,
+            state: state.to_owned(),
+            exit_code,
+            waits,
+            status: ToldView::new(&view.status, |status| match status {
+                ProgramStatus::Working => "working",
+                ProgramStatus::Idle => "idle",
+                ProgramStatus::Done => "done",
+                ProgramStatus::Blocked(BlockedOn::Permission) => "blocked_on_permission",
+                ProgramStatus::Blocked(BlockedOn::Question) => "blocked_on_question",
+                ProgramStatus::Blocked(BlockedOn::Login) => "blocked_on_login",
+                ProgramStatus::Blocked(BlockedOn::Unsaid) => "blocked",
+                ProgramStatus::Error => "error",
+                ProgramStatus::Unknown => "unknown",
+            }),
+            dialog: ToldView::new(&view.dialog, |dialog| match dialog {
+                Dialog::None => "none",
+                Dialog::Open(DialogKind::Trust) => "trust",
+                Dialog::Open(DialogKind::HookReview) => "hook_review",
+                Dialog::Open(DialogKind::Update) => "update",
+                Dialog::Open(DialogKind::Permission) => "permission",
+                Dialog::Open(DialogKind::Question) => "question",
+                Dialog::Open(DialogKind::Unrecognized) => "unrecognized",
+                Dialog::Unknown => "unknown",
+            }),
+            input: ToldView::new(&view.input, |input| match input {
+                InputBox::Empty => "empty",
+                InputBox::Draft => "draft",
+                InputBox::Unknown => "unknown",
+            }),
+            attached: ToldView::new(&view.attached, |attached| match attached {
+                Attached::Yes => "yes",
+                Attached::No => "no",
+                Attached::Unknown => "unknown",
+            }),
+            problem,
+        }
+    }
+}
+
+/// The screen of a session, or why there is none to show.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "is", rename_all = "snake_case")]
+pub enum ScreenView {
+    /// What its terminal shows: plain text, without any escape sequence.
+    Shown { text: String },
+    /// Its terminal is gone, with the session or with the mux it ran in.
+    /// There is nothing left to read, and no reading failed.
+    Gone {},
+    /// It could not be read. Nothing is known about it.
+    Unknown { reason: String },
 }

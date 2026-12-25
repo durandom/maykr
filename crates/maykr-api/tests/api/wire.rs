@@ -88,6 +88,8 @@ fn every_response_comes_through_the_wire_as_it_was_given() {
         "steering",
         "rules",
         "projects",
+        "sessions",
+        "session_shown",
         "project_added",
         "tools",
         "asked",

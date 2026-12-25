@@ -12,8 +12,8 @@ use maykr_core::{Actor, Change, InboxKind, Timestamp};
 
 use crate::again::{After, after};
 use crate::args::{Command, Parsed};
-use crate::commands;
 use crate::toon::{CLIP, Cell, Toon, clip, span, time};
+use crate::{commands, session};
 
 /// How much of a text a row of a table shows before it cuts.
 const ROW_CLIP: usize = 200;
@@ -32,7 +32,7 @@ pub struct Ctx<'a> {
 
 impl Ctx<'_> {
     /// A next step: `` Run `maykr <command>` <to what end> ``.
-    fn run(&self, command: &str, why: &str) -> String {
+    pub(crate) fn run(&self, command: &str, why: &str) -> String {
         match self.project {
             Some(project) => format!("Run `maykr {command} --project {project}` {why}"),
             None => format!("Run `maykr {command}` {why}"),
@@ -338,6 +338,12 @@ pub fn reply(reply: &Reply, ctx: &Ctx) -> String {
         Reply::Worktree(held) => worktree(&mut out, &mut hints, held, ctx),
         Reply::WorktreeDiscarded { seat } => {
             out.text(0, "discarded", format!("the worktree of {seat}"));
+        }
+        Reply::Sessions { arenas, sessions } => {
+            session::list(&mut out, &mut hints, arenas, sessions, ctx);
+        }
+        Reply::SessionShown { session, screen } => {
+            session::show(&mut out, &mut hints, session, screen, ctx);
         }
         Reply::Tools { tools } => self::tools(&mut out, &mut hints, tools),
         Reply::ToolChecks { checks } => tool_checks(&mut out, &mut hints, checks, ctx),
@@ -843,6 +849,7 @@ pub fn advice(error: &ApiError, ctx: Option<&Ctx>) -> Vec<String> {
         }
         ErrorCode::Held => vec![run("steering explain <bead>", "to see where the hold comes from")],
         ErrorCode::NoSession => vec![run("brief", "first: the brief is the receipt of the summon")],
+        ErrorCode::NoSuchSession => vec![run("session list", "to see the sessions there are")],
         ErrorCode::OpenChildren => vec![run("list --parent <bead> --state open", "to see what is open below")],
         ErrorCode::NoGreenVerdict => vec![run("show <bead>", "to see what the gate said")],
         ErrorCode::NoMail => vec![run("inbox", "to see the mail of the seat")],

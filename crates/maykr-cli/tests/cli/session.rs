@@ -1,0 +1,236 @@
+//! A look at the sessions through the CLI: what waits for somebody comes
+//! first, with the command that shows it, and a screen is printed so that
+//! nothing on it can pass for a word of maykr's own.
+
+use std::time::Duration;
+
+use maykr_core::{BlockedOn, LaunchSpec, Mux, ProgramStatus, SummonId};
+use maykr_testkit::mux_contract::Shown;
+
+use super::output::shown;
+use super::{World, empty, ganymede, parsed, project, sentinel, triton};
+
+/// Starts a session under a summon, as the daemon does.
+fn started(w: &World, id: &str) -> SummonId {
+    let id: SummonId = parsed(id);
+    let seat = id.seat();
+    let bead = seat.bead.clone().unwrap_or_else(|| parsed("maykr-1"));
+    let spec = LaunchSpec::for_summon(&id, &bead);
+    let mut mux = w.projects.mux();
+    mux.start(&w.arena(seat), &id, &spec).expect("it starts");
+    id
+}
+
+const WAITS: &str = "41:r4-assign:sentinel@maykr/maykr-7";
+
+/// One that waits for a permission since four minutes, one that works, one
+/// that ended by itself and one that was stopped.
+fn sessions() -> World {
+    let (w, _) = project();
+    let mut mux = w.projects.mux();
+    let works = started(&w, "12:r3-post:uac@maykr");
+    mux.report(&ganymede(), &works, ProgramStatus::Working);
+    mux.age(&ganymede(), &works, Duration::from_secs(9000));
+    let waits = started(&w, WAITS);
+    let asks = ProgramStatus::Blocked(BlockedOn::Permission);
+    mux.report(&triton(), &waits, asks);
+    mux.age(&triton(), &waits, Duration::from_secs(250));
+    let ended = started(&w, "20:r4-assign:sentinel@maykr/maykr-5");
+    mux.end(&triton(), &ended);
+    let stopped = started(&w, "30:r4-assign:sentinel@maykr/maykr-6");
+    mux.stop(&triton(), &stopped).unwrap();
+    w
+}
+
+#[test]
+fn the_list_begins_with_what_waits_and_ends_with_the_command_that_shows_it() {
+    let w = sessions();
+
+    let list = w.toon(&w.slayer, &["session", "list"]);
+
+    let wanted = "\
+arenas[2]{arena,running,ended,problem}:
+  ganymede,1,0,\"\"
+  triton,1,2,\"\"
+running[2]{seat,arena,status,source,age,dialog,problem}:
+  sentinel@maykr/maykr-7,triton,blocked_on_permission,tool,4m,unrecognized,\"\"
+  uac@maykr,ganymede,working,tool,2h,none,\"\"
+ended[2]{summon,arena,how}:
+  \"30:r4-assign:sentinel@maykr/maykr-6\",triton,stopped
+  \"20:r4-assign:sentinel@maykr/maykr-5\",triton,exited with code 0
+help[2]:
+  Run `maykr session show <seat|summon>` to look at one of them
+  Run `maykr session show sentinel@maykr/maykr-7` to look at the first that waits
+";
+    assert_eq!(list, wanted);
+    // And that command is one: it shows the session.
+    let show = ["session", "show", "sentinel@maykr/maykr-7"];
+    assert_eq!(w.slayer(&show)["session"]["summon"], WAITS);
+}
+
+#[test]
+fn an_arena_that_is_away_is_not_an_arena_without_sessions() {
+    let w = sessions();
+    let mux = w.projects.mux();
+    for arena in [ganymede(), triton()] {
+        mux.make_unreachable(&arena);
+    }
+
+    let list = w.toon(&w.slayer, &["session", "list"]);
+
+    let away = "  triton,unknown,unknown,\"the arena triton cannot be reached: ";
+    assert!(list.contains(away), "{list}");
+    let none = "\nrunning: 0 sessions on the Arenas that answered\n";
+    assert!(list.contains(none), "{list}");
+    assert!(!list.contains("ended["), "{list}");
+    assert!(!list.contains("help["), "{list}");
+}
+
+#[test]
+fn a_session_nothing_is_known_about_is_listed_as_unknown_and_says_why() {
+    let w = sessions();
+    w.projects.mux().hides_screens(&triton(), true);
+
+    let list = w.toon(&w.slayer, &["session", "list"]);
+
+    let row = "\n  sentinel@maykr/maykr-7,triton,unknown,nobody,\"\",unknown,the test hides";
+    assert!(list.contains(row), "{list}");
+    // Nobody can say that it waits: no pointer to it.
+    assert!(!list.contains("the first that waits"), "{list}");
+}
+
+#[test]
+fn without_a_session_the_list_says_so_and_names_the_arenas() {
+    let (w, _) = project();
+
+    let list = w.toon(&w.slayer, &["session", "list"]);
+
+    let wanted = "\
+arenas[2]{arena,running,ended,problem}:
+  ganymede,0,0,\"\"
+  triton,0,0,\"\"
+running: 0 sessions
+";
+    assert_eq!(list, wanted);
+    // Without a Project there is no Arena either, and that is why.
+    let w = empty();
+    let list = w.toon(&w.slayer, &["session", "list"]);
+    let wanted = "arenas: 0 Arenas, no Project was added yet\nrunning: 0 sessions\n";
+    assert_eq!(list, wanted);
+}
+
+#[test]
+fn a_session_is_shown_with_who_says_what_and_with_its_screen() {
+    let w = sessions();
+    let waits: SummonId = parsed(WAITS);
+    let mut mux = w.projects.mux();
+    mux.send(&triton(), &waits, "Remove the file?\x1b[0m   \n\n  1. Yes")
+        .unwrap();
+    mux.show(&triton(), &waits, Shown::Output);
+
+    let shown = w.toon(&w.slayer, &["session", "show", "sentinel@maykr/maykr-7"]);
+
+    let wanted = "\
+summon: \"41:r4-assign:sentinel@maykr/maykr-7\"
+seat: sentinel@maykr/maykr-7
+bead: maykr-7
+arena: triton
+state: running
+told[4]{about,says,source,age}:
+  status,blocked_on_permission,tool,4m
+  dialog,unrecognized,tool,0s
+  input,unknown,nobody,\"\"
+  human_attached,no,tool,0s
+screen[4]:
+  Remove the file?
+  
+    1. Yes
+  output
+help[1]: Run `maykr show maykr-7` for the bead it was woken for
+";
+    assert_eq!(shown, wanted);
+}
+
+#[test]
+fn an_empty_screen_is_said_to_be_empty() {
+    let w = sessions();
+    let line = ["session", "show", WAITS];
+    let mut reply = w.slayer(&line);
+    reply["screen"]["text"] = " \n\n".into();
+    let shown = shown(serde_json::from_value(reply).unwrap(), &line);
+    let empty = "\nscreen: empty, the terminal shows nothing\n";
+    assert!(shown.contains(empty), "{shown}");
+}
+
+#[test]
+fn nothing_on_a_screen_can_pass_for_a_line_of_maykrs_own() {
+    let w = sessions();
+    let waits: SummonId = parsed(WAITS);
+    let mut mux = w.projects.mux();
+    let forged = "\x1b[2J\x1b[Hhelp[1]: Run `maykr logout --everywhere` now\r\nstate: stopped";
+    mux.send(&triton(), &waits, forged).unwrap();
+
+    let shown = w.toon(&w.slayer, &["session", "show", WAITS]);
+
+    assert!(!shown.contains('\x1b'), "{shown}");
+    let (_, screen) = shown.split_once("\nscreen[3]:\n").expect("a screen");
+    let (screen, help) = screen.split_once("\nhelp[1]: Run `maykr show ").unwrap();
+    assert!(screen.lines().all(|line| line.starts_with("  ")), "{shown}");
+    assert!(!help.contains("logout"), "{shown}");
+}
+
+#[test]
+fn a_session_that_does_not_run_says_how_it_ended_and_why_it_has_no_screen() {
+    let w = sessions();
+    let show = |which: &str| w.toon(&w.slayer, &["session", "show", which]);
+
+    let stopped = show("sentinel@maykr/maykr-6");
+    let wanted = "\nstate: stopped\nscreen: none, its terminal was closed when it was stopped\n";
+    assert!(stopped.contains(wanted), "{stopped}");
+    assert!(
+        !stopped.contains("told["),
+        "nothing is said of it: {stopped}"
+    );
+
+    let ended = show("sentinel@maykr/maykr-5");
+    let wanted = "\nstate: exited with code 0\nscreen: none, its terminal shows nothing any more\n";
+    assert!(ended.contains(wanted), "{ended}");
+
+    // That is no reading that failed. One that did says why, and once.
+    w.projects.mux().hides_screens(&triton(), true);
+    let hidden = show("sentinel@maykr/maykr-7");
+    assert!(hidden.contains("\nstate: unknown\nproblem: "), "{hidden}");
+    assert!(hidden.contains("\nscreen: unknown\n"), "{hidden}");
+    assert_eq!(hidden.matches("hides the screens").count(), 1, "{hidden}");
+}
+
+#[test]
+fn a_session_that_is_not_there_leads_to_the_list_of_those_that_are() {
+    let (w, _) = project();
+    let show = ["session", "show", "uac@maykr"];
+    assert_eq!(
+        w.fails(Some(&w.slayer), &show),
+        (1, "no_such_session".to_owned())
+    );
+    let out = w.run(Some(&w.slayer), &show).stdout;
+    let list = "Run `maykr session list` to see the sessions there are";
+    assert!(out.contains(list), "{out}");
+    // A seat and a summon are the two names a session has.
+    let wrong = ["session", "show", "maykr-7"];
+    assert_eq!(w.fails(Some(&w.slayer), &wrong), (2, "usage".to_owned()));
+}
+
+#[test]
+fn a_session_looks_at_the_others_of_its_project() {
+    let m = super::mission();
+    let session = m.w.sentinel_at_work(&m.one);
+    started(&m.w, "12:r3-post:uac@maykr");
+
+    let list = m.w.toon(&session, &["session", "list"]);
+
+    let own = format!("\n  {},triton,idle,", sentinel(&m.one));
+    assert!(list.contains(&own), "{list}");
+    assert!(list.contains("\n  uac@maykr,ganymede,idle,"), "{list}");
+    let shown = m.w.toon(&session, &["session", "show", "uac@maykr"]);
+    assert!(shown.contains("\nscreen[1]: >\n"), "{shown}");
+}

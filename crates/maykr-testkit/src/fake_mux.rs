@@ -44,6 +44,18 @@ struct Inner {
     screens_hidden: BTreeSet<ArenaName>,
     /// Every change, in order: what a following reads from.
     changes: Vec<(ArenaName, SessionChange)>,
+    /// Every question that changes nothing, in order.
+    looks: Vec<Look>,
+}
+
+/// A question to a mux that changes nothing. To a real one each is a
+/// program of its own: a test counts them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Look {
+    List(ArenaName),
+    State(ArenaName, SummonId),
+    View(ArenaName, SummonId),
+    Screen(ArenaName, SummonId),
 }
 
 #[derive(Debug)]
@@ -53,6 +65,8 @@ struct FakeSession {
     ended: Option<Ending>,
     sent: Vec<String>,
     status: ProgramStatus,
+    /// How long the status has held.
+    age: Duration,
     attached: Attached,
     shown: Shown,
     /// Counts what changed the screen: what a view saw is its number.
@@ -167,6 +181,20 @@ impl Inner {
         self.changes.push((arena.clone(), change));
     }
 
+    fn state(&self, arena: &ArenaName, id: &SummonId) -> SessionState {
+        if let Err(error) = self.reach(arena) {
+            return SessionState::Unknown {
+                reason: error.to_string(),
+            };
+        }
+        match self.sessions.get(&key(arena, id)) {
+            None => SessionState::Absent,
+            Some(session) => session
+                .ended
+                .map_or(SessionState::Running, SessionState::Ended),
+        }
+    }
+
     /// The session, if it runs.
     fn running(&mut self, arena: &ArenaName, id: &SummonId) -> Option<&mut FakeSession> {
         let session = self.sessions.get_mut(&key(arena, id));
@@ -214,7 +242,15 @@ impl FakeMux {
         let mut inner = self.inner.borrow_mut();
         if let Some(session) = inner.running(arena, id) {
             session.status = status;
+            session.age = Duration::ZERO;
             inner.changed(arena, id, Changed::Status);
+        }
+    }
+
+    /// The program of the session reported its status so long ago.
+    pub fn age(&self, arena: &ArenaName, id: &SummonId, age: Duration) {
+        if let Some(session) = self.inner.borrow_mut().running(arena, id) {
+            session.age = age;
         }
     }
 
@@ -317,6 +353,12 @@ impl FakeMux {
         self.inner.borrow().stopped.clone()
     }
 
+    /// Every question that changes nothing the mux was asked, in order,
+    /// whether it could be answered or not.
+    pub fn looks(&self) -> Vec<Look> {
+        self.inner.borrow().looks.clone()
+    }
+
     /// The sessions that run, in every Arena, reachable or not: what is
     /// true, not what can be known.
     pub fn running(&self) -> Vec<(ArenaName, SummonId)> {
@@ -354,6 +396,7 @@ impl Mux for FakeMux {
                 ended: None,
                 sent: Vec::new(),
                 status: ProgramStatus::Idle,
+                age: Duration::ZERO,
                 attached: Attached::No,
                 shown: Shown::EmptyInput,
                 drawn: 0,
@@ -368,7 +411,8 @@ impl Mux for FakeMux {
     }
 
     fn list(&self, arena: &ArenaName) -> Result<Vec<Session>, MuxError> {
-        let inner = self.inner.borrow();
+        let mut inner = self.inner.borrow_mut();
+        inner.looks.push(Look::List(arena.clone()));
         inner.reach(arena)?;
         let here = inner.sessions.iter().filter(|((at, _), _)| at == arena);
         Ok(here
@@ -382,18 +426,9 @@ impl Mux for FakeMux {
     }
 
     fn state(&self, arena: &ArenaName, id: &SummonId) -> SessionState {
-        let inner = self.inner.borrow();
-        if let Err(error) = inner.reach(arena) {
-            return SessionState::Unknown {
-                reason: error.to_string(),
-            };
-        }
-        match inner.sessions.get(&key(arena, id)) {
-            None => SessionState::Absent,
-            Some(session) => session
-                .ended
-                .map_or(SessionState::Running, SessionState::Ended),
-        }
+        let mut inner = self.inner.borrow_mut();
+        inner.looks.push(Look::State(arena.clone(), id.clone()));
+        inner.state(arena, id)
     }
 
     fn send(&mut self, arena: &ArenaName, id: &SummonId, text: &str) -> Result<(), MuxError> {
@@ -439,10 +474,11 @@ impl Mux for FakeMux {
     }
 
     fn view(&self, arena: &ArenaName, id: &SummonId) -> SessionView {
-        let state = self.state(arena, id);
-        let inner = self.inner.borrow();
+        let mut inner = self.inner.borrow_mut();
+        inner.looks.push(Look::View(arena.clone(), id.clone()));
+        let state = inner.state(arena, id);
         if inner.screens_hidden.contains(arena) {
-            let reason = "the test hides the screens".to_owned();
+            let reason = HIDDEN.to_owned();
             return SessionView::unknown(SessionState::Unknown { reason });
         }
         let session = inner.sessions.get(&key(arena, id));
@@ -450,13 +486,14 @@ impl Mux for FakeMux {
             return SessionView::unknown(state);
         };
         // The fake is the program and the terminal at once: it knows, and
-        // what it knows holds since just now.
+        // what it knows holds since just now, unless a test says how long
+        // the status has held.
         let now = Some(Duration::ZERO);
         SessionView {
             state,
             status: match session.status {
                 ProgramStatus::Unknown => Told::by_nobody(ProgramStatus::Unknown),
-                status => Told::by_tool(status, now),
+                status => Told::by_tool(status, Some(session.age)),
             },
             attached: match session.attached {
                 Attached::Unknown => Told::by_nobody(Attached::Unknown),
@@ -473,7 +510,14 @@ impl Mux for FakeMux {
 
     fn screen(&self, arena: &ArenaName, id: &SummonId) -> Result<Screen, MuxError> {
         let mut inner = self.inner.borrow_mut();
+        inner.looks.push(Look::Screen(arena.clone(), id.clone()));
         inner.reach(arena)?;
+        if inner.screens_hidden.contains(arena) {
+            return Err(MuxError::Failed {
+                arena: arena.clone(),
+                reason: HIDDEN.to_owned(),
+            });
+        }
         match inner.running(arena, id) {
             Some(session) => Ok(Screen {
                 text: session.text(),
@@ -534,6 +578,9 @@ impl Mux for FakeMux {
         }))
     }
 }
+
+/// What an Arena says that answers no look at a session.
+const HIDDEN: &str = "the test hides the screens";
 
 /// What a mux says of a call that was cut off.
 fn garbled_call(arena: &ArenaName) -> MuxError {

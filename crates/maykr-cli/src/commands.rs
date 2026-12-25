@@ -625,6 +625,31 @@ pub static COMMANDS: &[Command] = &[
         build: |_| Ok(Verb::ProjectList {}),
     },
     Command {
+        path: &["session", "list"],
+        who: For::Both,
+        does: "List the sessions on every Arena: what waits for somebody first, what has ended last",
+        args: &[],
+        flags: &[],
+        examples: &["maykr session list"],
+        build: |_| Ok(Verb::Sessions {}),
+    },
+    Command {
+        path: &["session", "show"],
+        who: For::Both,
+        does: "Show what a session says and its screen; of a seat the one that runs, else the last that ended",
+        args: &[("seat|summon", true)],
+        flags: &[],
+        examples: &[
+            "maykr session show sentinel@maykr/maykr-7",
+            "maykr session show 41:r4-assign:sentinel@maykr/maykr-7",
+        ],
+        build: |p| {
+            Ok(Verb::SessionShow {
+                session: p.typed(0)?,
+            })
+        },
+    },
+    Command {
         path: &["tool", "list"],
         who: For::Both,
         does: "List the tools the daemon drives: the version in use and the one that could be installed",

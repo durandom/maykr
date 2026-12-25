@@ -443,6 +443,8 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
             }
             Verb::WorktreeShow { seat } => self.worktree(seat, None),
             Verb::WorktreeDiscard { seat, token } => self.worktree(seat, Some(token)),
+            Verb::Sessions {} => self.sessions(request, &caller),
+            Verb::SessionShow { session } => self.session_show(request, session, &caller),
             Verb::ForgeCredential { repository } => {
                 let project = self.project_of(request, &caller)?;
                 self.forge_credential(&project, repository, now)
@@ -1287,6 +1289,8 @@ fn in_project<P: Projects, T: Tokens>(
         | Verb::ProjectList {}
         | Verb::WorktreeShow { .. }
         | Verb::WorktreeDiscard { .. }
+        | Verb::Sessions {}
+        | Verb::SessionShow { .. }
         | Verb::ToolList {}
         | Verb::ToolCheck { .. }
         | Verb::ToolUpgrade { .. } => {
@@ -1552,3 +1556,6 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
 
 // The hints of a Session: what the daemon adds to its answers.
 mod hints;
+
+// A look at the sessions.
+mod look;
