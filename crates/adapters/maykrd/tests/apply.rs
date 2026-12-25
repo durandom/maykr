@@ -74,7 +74,7 @@ impl Site {
         for harness in [".claude", ".codex", ".pi/agent"] {
             fs::create_dir_all(site.path(user).join(harness)).unwrap();
         }
-        let here = arena("ganymede", &site.path(user), "");
+        let here = arena("orchard", &site.path(user), "");
         site.write("config/arenas.toml", &here);
         init(&site.home(), None).unwrap();
         site
@@ -377,14 +377,14 @@ fn a_row_that_takes_hooks_away_says_how_many_and_so_does_the_write() {
     let done = site.apply();
 
     let text = said(&done);
-    let row = format!("  ganymede,claude,hooks,set,{goes}\n");
+    let row = format!("  orchard,claude,hooks,set,{goes}\n");
     assert!(text.contains(&row), "{text}");
     assert!(
         text.contains("keys[2]{arena,harness,key,how,found}:\n"),
         "{text}"
     );
     // A key that was not there took nothing away.
-    let new = "  ganymede,claude,env.DISABLE_AUTOUPDATER,set,\"\"\n";
+    let new = "  orchard,claude,env.DISABLE_AUTOUPDATER,set,\"\"\n";
     assert!(text.contains(new), "{text}");
     assert_eq!(site.json(SETTINGS)["hooks"], json!({}));
     let kept = site.json("user/.claude/settings.json.maykr-bak");
@@ -483,7 +483,7 @@ fn a_file_that_is_a_link_is_named_with_where_it_leads_and_what_becomes_of_it() {
     let row = |file: &str, own: &str, what: &str| {
         let (file, own) = (site.path(file), site.path(own));
         format!(
-            "  ganymede,{},{},\"{what}\"\n",
+            "  orchard,{},{},\"{what}\"\n",
             file.display(),
             own.display()
         )
@@ -604,7 +604,7 @@ fn a_link_that_went_before_the_harness_failed_is_told() {
         text.contains("links[1]{arena,file,leads_to,then}:\n"),
         "{text}"
     );
-    assert!(text.contains(&format!("  ganymede,{row},")), "{text}");
+    assert!(text.contains(&format!("  orchard,{row},")), "{text}");
 }
 
 /// Without an Arena nobody was looked at, and "as declared" would be said of
@@ -1074,7 +1074,7 @@ fn no_source_is_offered_two_texts_and_one_arena_can_be_written_alone() {
         .iter()
         .map(|line| (line.name.as_str(), line.fix.as_str()))
         .collect();
-    let first = "instructions claude@ganymede";
+    let first = "instructions claude@orchard";
     let [(name, common), (_, two), (_, one), (_, three)] = fixes[..] else {
         panic!("{found:?}");
     };
@@ -1144,7 +1144,7 @@ fn a_harness_nobody_has_set_up_is_named_and_nothing_is_made_up_for_it() {
     // And a home that is not there is no harness that is not set up.
     site.write(
         "config/arenas.toml",
-        &arena("ganymede", &site.path("elsewhere"), ""),
+        &arena("orchard", &site.path("elsewhere"), ""),
     );
     let shown = site.drift();
     let [(_, None, why)] = &shown.not_looked_at[..] else {
@@ -1269,7 +1269,7 @@ fn another_host_is_looked_at_and_nothing_is_written_there() {
     assert_eq!(there, ["instructions codex@triton"]);
 
     // One Arena alone, and nothing is left to do on it.
-    let one = apply(&site.home(), Some(&"ganymede".parse().unwrap())).unwrap();
+    let one = apply(&site.home(), Some(&"orchard".parse().unwrap())).unwrap();
     assert!(one.whole() && one.written.is_empty(), "{one}");
 }
 
@@ -1361,7 +1361,7 @@ fn a_file_without_a_source_is_named_with_the_command_that_makes_it_one() {
     let found = site.checked();
 
     let names: Vec<&str> = found.iter().map(|line| line.name.as_str()).collect();
-    let all = ["claude", "codex", "pi"].map(|harness| format!("instructions {harness}@ganymede"));
+    let all = ["claude", "codex", "pi"].map(|harness| format!("instructions {harness}@orchard"));
     assert_eq!(names, all);
     assert!(found.iter().all(|line| line.status == Status::Note));
     assert!(
@@ -1442,7 +1442,7 @@ fn a_command_as_it_is_printed_makes_one_copy_whatever_the_paths_are_called() {
 
         let (_, text) = site.maykrd(&["check"], &[]);
 
-        let command = pasted(&text, "instructions claude@ganymede");
+        let command = pasted(&text, "instructions claude@orchard");
         let before = site.files();
         for shell in ["bash", "zsh"] {
             let mut run = Command::new(shell);
@@ -1569,13 +1569,13 @@ fn a_person_starts_it_and_no_session_does() {
         assert_eq!(code, Some(1), "{text}");
         assert!(text.contains("this is a session"), "{text}");
     }
-    let (code, text) = site.maykrd(&["drift", "--arena", "ganymede"], &[]);
+    let (code, text) = site.maykrd(&["drift", "--arena", "orchard"], &[]);
     assert_eq!(code, Some(0), "{text}");
-    let next = "`maykrd apply --arena ganymede` writes the rows of `drift`, and no other key\n";
+    let next = "`maykrd apply --arena orchard` writes the rows of `drift`, and no other key\n";
     assert!(text.ends_with(next), "{text}");
     assert_eq!(site.files(), before);
 
-    let (code, text) = site.maykrd(&["apply", "--arena", "ganymede"], &[]);
+    let (code, text) = site.maykrd(&["apply", "--arena", "orchard"], &[]);
     assert_eq!(code, Some(0), "{text}");
     assert!(
         text.starts_with("written[4]{arena,harness,file}:\n"),

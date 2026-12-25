@@ -679,7 +679,7 @@ mod tests {
         };
         let setting = row(".codex/config.toml", "model");
         let other = row(".codex/AGENTS.override.md", "instructions");
-        let (arena, host) = ("ganymede".parse().unwrap(), Host { home: home.clone() });
+        let (arena, host) = ("orchard".parse().unwrap(), Host { home: home.clone() });
         let mut declared = ForHosts::default();
         declared.profile.set_host_text("Be brief.\n");
 
