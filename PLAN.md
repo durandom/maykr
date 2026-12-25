@@ -3261,6 +3261,13 @@ Project, spend metering, Arena fail-over, role memory, Keycard as a block.
       wake a seat or tell the Slayer; four rules more in the default set).
       Decided at the merge: the four new rules stand before `alarm`, then `gate`, and
       `landing` stays last. A closed decision is no longer in the Inbox, so it does not ring.
+      Found by the rehearsal at the merge and mended: a session that asked a question and
+      then reported that it waits for the answer was refused when the Slayer had answered a
+      moment before (a wait for a closed bead), so it never ended. Such a wait is taken while
+      the answer has not reached the seat.
+      Open: the same moment with `maykr report waiting --slayer` is taken, and still tells the
+      Slayer that nothing of it is in the Inbox; `maykr ask` hints `--bead <decision>` where
+      the role files say `--slayer`.
       Open: the notices and `maykr waits` do not name `maykr session show <seat>`; history
       by a seat does not show that seat's silence (the timer carries no seat).
       Open: nothing of this bundle ran with a real phone, the host's real job runner or the
