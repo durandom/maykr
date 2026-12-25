@@ -1,9 +1,9 @@
 # A fast check
 
 What the branch `b-fast` builds, so that a change is tested in about a minute. Written for
-`PLAN.md`, which this branch does not touch: the wording proposed for it stands at the end. The
-branch was then brought up to `main` `833d26d`, attacked and mended by a reviewer; where a number
-is his, it says so.
+`PLAN.md`, which this branch does not touch: the wording proposed for it stands at the end, after
+the rules for builders. The branch was then brought up to `main` `833d26d`, attacked and mended by
+a reviewer, and later brought up to `main` `ee1b206`; where a number is his, it says so.
 
 ## 1. Two tiers
 
@@ -86,19 +86,20 @@ No test asserts anything else than before.
 ## 4. The numbers
 
 Measured on a Mac with 4 fast and 6 slow cores, on 2026-12-25, with other builds running. The load
-is that of one minute. The review measured `35d455e`, with the tests `main` had got by then.
+is that of one minute. The review measured `35d455e`, with the tests `main` had got by then, and
+`559754f`, after the merge with `main` `ee1b206`. That time the machine was about twice as busy.
 
-| | Before | After, by the builder | The review |
-| --- | --- | --- | --- |
-| tests, and how many are marked | 3276 | 3277, 528 (and one crate left out) | 3506, 590 |
-| everyday check, warm | 12 min 39 s (it was the full one) | 49 s and 60 s, load 10 to 12 | 57 s, load 8 to 11 |
-| the same after a rebuild of lints and tests | | 2 min 21 s | |
-| full check | 12 min 39 s | 12 min 24 s alone, load 13 to 39; about 9 min beside both rehearsals, load 9 to 26 | 11 min 7 s alone, load 7 to 30; 11 min 37 s beside both rehearsals, load 12 to 43 |
-| sum over its test programs | 690 s; 2184 s in a run at a high load, stopped before its end | 676 s and 526 s | 611 s |
-| store tests, 132 | 326 s; 803 s at the high load | 147 s and 115 s in the full check; alone 105 s at load 6 to 22, 134 s and 143 s at load 22 to 39 | 85 s in the full check |
+| | Before | After, by the builder | The review | After the last merge |
+| --- | --- | --- | --- | --- |
+| tests, and how many are marked | 3276 | 3277, 528 (and one crate left out) | 3506, 590 | 3691, 643 |
+| everyday check, warm | 12 min 39 s (it was the full one) | 49 s and 60 s, load 10 to 12 | 57 s, load 8 to 11 | 1 min 24 s, load 14 to 31 |
+| the same after a rebuild of lints and tests | | 2 min 21 s | | |
+| full check | 12 min 39 s | 12 min 24 s alone, load 13 to 39; about 9 min beside both rehearsals, load 9 to 26 | 11 min 7 s alone, load 7 to 30; 11 min 37 s beside both rehearsals, load 12 to 43 | 12 min 56 s alone, load 15 to 56 |
+| sum over its test programs | 690 s; 2184 s in a run at a high load, stopped before its end | 676 s and 526 s | 611 s | 745 s |
+| store tests, 132 | 326 s; 803 s at the high load | 147 s and 115 s in the full check; alone 105 s at load 6 to 22, 134 s and 143 s at load 22 to 39 | 85 s in the full check | 175 s in the full check |
 
 The time of the full check hangs on the load more than on anything else, so before and after are
-no clean comparison. The store tests are two to three times faster. The tests of the worktree tool
+no clean comparison. The store tests are about two to four times faster. Those of the worktree tool
 took 58 s before and 89 to 91 s after, those of git and of another host 30 s before and 40 to 58 s
 after; that is the load and not the memory: alone, the 49 contract tests of the worktree tool took
 65 and 79 s in memory and, between the two, 380 s on the disk.
@@ -107,15 +108,15 @@ The store tests miss the target of 60 s. They start the tool about 2330 times an
 510 s of processor time. On ten cores that is 47 s with nothing else running and every core as
 good as the best. What is left is the tool's own work, not waiting.
 
-The everyday check runs 2916 tests and shows 590 as ignored. It spends 43 to 55 s in the tests:
-`release.rs` 9 s, `recursion.rs` 6 s, the token adapter 4 s, `daemon.rs` 3 s, the rest is starting
-programs.
+The everyday check runs 3048 tests and shows 643 as ignored. In the first runs of the review it
+spent 43 to 55 s in the tests, in the last one, on the busier machine, 67 s: `recursion.rs` 15 s,
+`release.rs` 10 s, the token adapter 6 s, `daemon.rs` 3 s, the rest is starting programs.
 
-Nothing is lost: `main` `833d26d` has 3505 tests, and the full check of the review ran every one of
-them, compared name by name, and one new one, which tests `not_run`. It started all 140 test
-programs of the build and ignored no test. 90 of the 3506 did nothing there, as on `main`: 6 play
-the rehearsal, the others wait for a second host, a browser, a real harness or an older store tool.
-The check names them at its end.
+Nothing is lost: `main` `ee1b206` has 3690 tests, and the full check ran every one of them, compared
+name by name, and one new one, which tests `not_run`. 3047 of them run in the everyday check too. So
+no test is run by neither. The full check started all 144 test programs of the build and ignored no
+test. 90 of the 3691 did nothing there, as on `main`: 6 play the rehearsal, the others wait for a
+second host, a browser, a real harness or an older store tool. The check names them at its end.
 
 ## 5. Tests that start many processes
 
@@ -211,7 +212,8 @@ library in our own programs noted what they start and whom they connect to. The 
 passed, that program was never called, no such tool was started by its path either, and nobody was
 connected to but 127.0.0.1 and socket files. Before that it had found three tests that ran the
 host's git without a mark: two are marked now, the third has no git to find. And two that need no
-tool were marked: they run every day again.
+tool were marked: they run every day again. Repeated after the last merge, it found two of `main`'s
+new tests that reading them had missed: they make a git repository through a helper.
 
 **A 0 that meant nothing.** With a trap for its end, the `sh` of macOS (bash 3.2) gives 0 where a
 script breaks off at a variable that is not set (`set -u`); newer versions of bash and dash do
@@ -227,8 +229,9 @@ off as soon as its parts are started.
 
 ## 8. Fewer test programs
 
-The workspace links 140 test programs, 106 of them from files under `tests/`. Joining those of one
-crate into one was tried on `maykr-daemon` (24 programs, 459 tests) in a copy that is thrown away:
+The workspace links 144 test programs, 110 of them from files under `tests/`. Joining those of one
+crate into one was tried on `maykr-daemon` (24 programs and 459 tests then) in a copy that is thrown
+away:
 
 | `maykr-daemon` | 24 programs | 1 program |
 | --- | --- | --- |
@@ -240,10 +243,10 @@ All 458 tests that run there passed joined as well. So about 25 s of processor t
 
 ## 9. Decided, and confirmed by the review
 
-- `git` is a real tool: its 174 tests are in the full check alone. Together they took 1511 s in the
-  review's full check, more than five times what all everyday tests took (264 s; many run at the
-  same time). The price: of the 84 tests of `maykr-forge-git` two run every day, so whoever changes
-  that crate runs its marked tests himself.
+- `git` is a real tool: its 176 tests are in the full check alone. Together they took 1643 s in the
+  last full check, more than five times what all everyday tests took (286 s; many run at the same
+  time). The price: of the 84 tests of `maykr-forge-git` two run every day, so whoever changes that
+  crate runs its marked tests himself.
 - The full check goes on after a red test program. It ends with 101 all the same.
 - The rehearsals keep their files on the disk, until the false alarm below is mended.
 
@@ -282,12 +285,54 @@ The everyday check leaves no crate out any more.
 
 1. Mend the false alarm and put the rehearsals into memory: a small change, about 20 minutes per
    gate.
-2. Join the test programs per crate, `maykr-daemon` (24) and `maykr-testkit` (17) first: work by
+2. Join the test programs per crate, `maykr-daemon` (25) and `maykr-testkit` (17) first: work by
    hand but simple, seconds on every build.
-3. `release.rs` and `recursion.rs`: 15 s of the everyday check's minute.
+3. `release.rs` and `recursion.rs`: 15 s of the everyday check's minute, 25 s on a busy machine.
 4. The store tests: fewer calls of the tool per test. Most effort, and the only way below 60 s.
 
-## 12. Proposed for the rules of the build in `PLAN.md`
+Not faster but safer: **no check notices a mark that was forgotten.** Such a test is green wherever
+the tool is there. The review looked for them by leading every switch, and every name of a real tool
+on the `PATH`, to a program that fails; a test that calls one is red then, and the everyday tests of
+today pass. `check.sh` could do the same without `--full`.
+
+## 12. Rules for builders
+
+**A new test.** Mark it when it runs a real tool, waits for seconds of real time, or starts hundreds
+of processes. Mark no other. The mark stands under `#[test]`:
+
+    #[ignore = "full check: needs the real git"]
+
+- The reasons in use: `needs the real git` (`bd`, `rex`, `wt`), `waits for seconds of real time`
+  (those that carry it take 2.4 s and more), `starts hundreds of processes`. Where the test does
+  something only when a switch asks for it, add `, and only when asked`.
+- A tool behind a helper counts too: `far()` in the tests of `maykrd` makes a git repository.
+- A contract takes the mark as its first words:
+  `forge_contract!(#[ignore = "full check: ..."] || ...)`.
+- A test that finds its tool switched off says so: `return maykr_testkit::not_run(&why)`. After a
+  bare `return` or an `eprintln!` it counts as passed, and nobody hears that it did nothing.
+- Where a comment or a document says how to run a marked test, the call ends with
+  `-- --include-ignored`.
+
+**A new script.** `check.sh` calls its `scripts/<name>.test.sh`; the check is red for one that
+nobody calls. A script with a trap for its end sets its failure code itself: see "What went wrong".
+
+**A branch from before the marks.** Where a merge with `main` meets in a test, keep the branch's
+name and body and `main`'s mark. Then mark the tests the branch brings, and turn its
+`if skipped().is_some() { return; }` into `not_run`.
+
+**Before you hand over.** `sh scripts/check.sh`. After a change to an adapter its marked tests too,
+with the switch of its tool set:
+
+    sh scripts/in-memory-tmp.sh cargo test -p <crate> -- --include-ignored
+
+After a change to a contract or a port: `sh scripts/check.sh --full`, because the adapters that keep
+it are tried with their real tools there alone.
+
+**Before `main` takes a tree.** `sh scripts/gate.sh`, one at a time in a worktree, with the store
+tool and the worktree tool named by absolute paths. Leave the tree alone until it has ended, and
+take the tree only when it ended with 0.
+
+## 13. Proposed for the rules of the build in `PLAN.md`
 
 > - The everyday check is `sh scripts/check.sh`: no real tool, no waiting on a clock, about a
 >   minute. A test that needs either carries `#[ignore = "full check: <why>"]`, and nothing else
