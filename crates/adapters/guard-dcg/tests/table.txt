@@ -205,6 +205,12 @@ core.filesystem:rm-rf-general | find . -name x -exec rm -rf {} +
 core.filesystem:rm-rf-general | echo src | xargs rm -rf
 core.filesystem:rm-rf-root-home | ssh host 'rm -rf /srv/x'
 core.filesystem:rm-glob-home | rm ~/*
+core.filesystem:rm-bare-glob | rm -f *
+core.filesystem:rm-bare-glob-root | rm /*
+core.filesystem:rm-recursive-unverified | "$RM" -rf src
+core.filesystem:rm-protected-file | rm ~/.ssh/config
+core.filesystem:rm-protected-file | rm -f .git/index.lock
+core.filesystem:powershell-remove-item-recursive | pwsh -c 'Remove-Item -Recurse src'
 core.filesystem:mv-sensitive-source-root-home | mv /home/x/src /tmp/gone-src
 core.filesystem:truncate-zero-general | truncate -s 0 a.txt
 core.filesystem:shred-general | shred -u a.txt

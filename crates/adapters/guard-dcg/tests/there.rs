@@ -107,18 +107,35 @@ fn rules(packs: &[&str], names: &[&str]) -> GuardRules {
     }
 }
 
+/// A script that lists its rules. Two of its groups are always on.
+const LISTS: &str = r#"case "$*" in
+"--robot packs") echo '{"packs":[{"id":"core.git","enabled":true},{"id":"core.filesystem","enabled":true},
+    {"id":"strict_git","enabled":false},{"id":"system.processes","enabled":false}]}';;
+"--robot pack info core.git --json") echo '{"destructive_patterns":[{"name":"reset-hard"}]}';;
+"--robot pack info core.filesystem --json") echo '{"destructive_patterns":[]}';;
+"--robot pack info strict_git --json") echo '{"destructive_patterns":[{"name":"rebase"}]}';;
+*) exit 1;;
+esac"#;
+
+#[test]
+fn a_rule_of_a_group_that_is_not_on_is_told() {
+    let scratch = Scratch::new("guard-off");
+    let tool = stand_in(scratch.path(), LISTS);
+    let mut run = on_an_arena(&scratch.path().join("home"));
+    let mut told = |rules: &GuardRules| unknown(rules, text(&tool), &mut run);
+
+    // The tool would take it in silence, and stop nothing.
+    let off = rules(&[], &["core.git:reset-hard", "strict_git:rebase"]);
+    let said = "strict_git:rebase counts for nothing: its group is not on".to_owned();
+    assert_eq!(told(&off), Ok(vec![said]));
+    let on = rules(&["strict_git"], &["strict_git:rebase"]);
+    assert_eq!(told(&on), Ok(Vec::new()));
+}
+
 #[test]
 fn names_the_tool_does_not_know_are_told() {
     let scratch = Scratch::new("guard-names");
-    let tool = stand_in(
-        scratch.path(),
-        r#"case "$*" in
-"--robot packs") echo '{"packs":[{"id":"core.git"},{"id":"core.filesystem"},{"id":"system.processes"}]}';;
-"--robot pack info core.git --json") echo '{"id":"core.git","destructive_patterns":[{"name":"reset-hard"}]}';;
-"--robot pack info core.filesystem --json") echo '{"id":"core.filesystem","destructive_patterns":[]}';;
-*) exit 1;;
-esac"#,
-    );
+    let tool = stand_in(scratch.path(), LISTS);
     let mut run = on_an_arena(&scratch.path().join("home"));
     let mut told = |rules: &GuardRules| unknown(rules, text(&tool), &mut run);
 
@@ -126,8 +143,9 @@ esac"#,
         &["system.processes"],
         &[
             "core.git:reset-hard",
-            // It answers with this one and does not list it.
+            // It answers with these and does not list them.
             "core.filesystem:rm-recursive-general",
+            "core.filesystem:rm-bare-glob",
             // It lists none about the scripts of other languages.
             "heredoc.python:os_remove",
         ],
@@ -136,7 +154,13 @@ esac"#,
 
     let slips = rules(
         &["system.proceses", "containers"],
-        &["core.git:reset-hrad", "core.gti:reset-hard", "reset-hard"],
+        &[
+            "core.git:reset-hrad",
+            "core.gti:reset-hard",
+            "reset-hard",
+            "heredoc.pythn:os_remove",
+            "heredoc.python",
+        ],
     );
     assert_eq!(
         told(&slips),
@@ -145,6 +169,8 @@ esac"#,
             "no group of rules is called system.proceses".to_owned(),
             "no rule is called core.git:reset-hrad".to_owned(),
             "no rule is called core.gti:reset-hard".to_owned(),
+            "no rule is called heredoc.pythn:os_remove".to_owned(),
+            "no rule is called heredoc.python".to_owned(),
             "no rule is called reset-hard".to_owned(),
         ])
     );
@@ -155,7 +181,9 @@ fn a_list_nobody_can_read_is_said_and_is_no_empty_list() {
     let scratch = Scratch::new("guard-lists");
     let mut run = on_an_arena(&scratch.path().join("home"));
     let failed = r#"echo '{"packs":[]}'; exit 3"#;
-    for body in ["echo ok", "echo '{}'", "exit 3", failed] {
+    // Whether its groups are on, it does not say.
+    let half = r#"echo '{"packs":[{"id":"core.git"}]}'"#;
+    for body in ["echo ok", "echo '{}'", "exit 3", failed, half] {
         let tool = stand_in(scratch.path(), body);
         let error = unknown(&shipped(), text(&tool), &mut run).expect_err(body);
         assert!(error.contains("groups"), "{error}");
@@ -193,14 +221,15 @@ fn the_tool_itself_knows_every_name_of_the_shipped_rules_and_of_the_table() {
     assert_eq!(unknown(&rules, text(&tool), &mut run), Ok(Vec::new()));
 
     rules.packs.insert("containers.dockr".to_owned());
-    rules
-        .rules
-        .insert("core.git:branch-delet".to_owned(), Stance::Let);
+    for slip in ["core.git:branch-delet", "strict_git:rebase"] {
+        rules.rules.insert(slip.to_owned(), Stance::Stop);
+    }
     assert_eq!(
         unknown(&rules, text(&tool), &mut run),
         Ok(vec![
             "no group of rules is called containers.dockr".to_owned(),
             "no rule is called core.git:branch-delet".to_owned(),
+            "strict_git:rebase counts for nothing: its group is not on".to_owned(),
         ])
     );
 }

@@ -1,5 +1,5 @@
 //! The tool asked on an Arena, by commands that only look: whether it is a
-//! guard at all, and whether it knows the names a configuration uses.
+//! guard at all, and whether what a configuration says counts for it.
 //!
 //! It is asked without a rules file and without a home, so nothing has to be
 //! written there first, and nothing that lies there has a say.
@@ -27,12 +27,30 @@ const NO_RULES: &str = "/dev/null";
 
 /// Rules the tool answers with and does not list.
 const UNLISTED: &[&str] = &[
+    "core.filesystem:powershell-remove-item-recursive",
+    "core.filesystem:rm-bare-glob",
+    "core.filesystem:rm-bare-glob-root",
+    "core.filesystem:rm-protected-file",
     "core.filesystem:rm-recursive-general",
     "core.filesystem:rm-recursive-root-home",
+    "core.filesystem:rm-recursive-unverified",
 ];
 
-/// The groups about scripts in other languages. The tool lists none of them.
-const SCRIPTS: &str = "heredoc.";
+/// The groups about scripts that stand in a command, by their language. The
+/// tool lists neither them nor their rules.
+const SCRIPTS: &[&str] = &[
+    "heredoc.bash",
+    "heredoc.go",
+    "heredoc.javascript",
+    "heredoc.perl",
+    "heredoc.php",
+    "heredoc.posix",
+    "heredoc.powershell",
+    "heredoc.python",
+    "heredoc.ruby",
+    "heredoc.shell",
+    "heredoc.typescript",
+];
 
 /// The tool with these words, and with nothing of the environment there.
 fn call(tool: &str, words: &[&str]) -> Call {
@@ -81,46 +99,65 @@ pub(crate) fn judged(
     }
 }
 
-/// The names in the rules the tool does not know, each in a sentence: the
-/// tool itself takes them in silence, and a group with a slip in its name
-/// protects nothing. An error says why the tool could not be asked.
+/// What the rules say in vain, each in a sentence: the names the tool does
+/// not know, and the rules of a group that is not on. The tool itself takes
+/// both in silence, and they protect nothing. An error says why the tool could
+/// not be asked.
 ///
-/// The rules about scripts in other languages are taken as they stand, since
-/// the tool names none of them.
+/// Ask about the rules a Session will have, with those of its Project laid
+/// over: a Project may speak of a group that is on for all. Of a rule about
+/// scripts the group is looked at alone, since the tool names none of them.
 pub fn unknown(rules: &GuardRules, tool: &str, run: &mut Run<'_>) -> Result<Vec<String>, String> {
+    let name = |entry: &Value, key: &str| entry.get(key)?.as_str().map(str::to_owned);
+    // Each group, and whether it is on without being named.
     let ran = run(&call(tool, &["--robot", "packs"]))?;
-    let groups = names(&ran, "packs", "id").ok_or("the tool does not name its groups of rules")?;
-    let missing = rules.packs.iter().filter(|pack| !groups.contains(*pack));
+    let groups: BTreeMap<String, bool> = entries(&ran, "packs", |group| {
+        Some((name(group, "id")?, group.get("enabled")?.as_bool()?))
+    })
+    .ok_or("the tool does not name its groups of rules")?;
+    let missing = rules
+        .packs
+        .iter()
+        .filter(|pack| !groups.contains_key(*pack));
     let mut told: Vec<String> = missing
         .map(|pack| format!("no group of rules is called {pack}"))
         .collect();
 
     let mut listed: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
     for rule in rules.rules.keys() {
-        if rule.starts_with(SCRIPTS) || UNLISTED.contains(&rule.as_str()) {
+        let (group, title) = rule.split_once(':').unwrap_or((rule, ""));
+        let of_a_script = SCRIPTS.contains(&group) && !title.is_empty();
+        if of_a_script || UNLISTED.contains(&rule.as_str()) {
             continue;
         }
-        let (group, name) = rule.split_once(':').unwrap_or((rule, ""));
-        if groups.contains(group) && !listed.contains_key(group) {
+        if groups.contains_key(group) && !listed.contains_key(group) {
             let ran = run(&call(tool, &["--robot", "pack", "info", group, "--json"]))?;
-            let names = names(&ran, "destructive_patterns", "name");
-            let names =
-                names.ok_or_else(|| format!("the tool does not name the rules of {group}"))?;
-            listed.insert(group, names);
+            let titles = entries(&ran, "destructive_patterns", |rule| name(rule, "name"));
+            let titles =
+                titles.ok_or_else(|| format!("the tool does not name the rules of {group}"))?;
+            listed.insert(group, titles);
         }
-        if !listed.get(group).is_some_and(|names| names.contains(name)) {
+        if !listed
+            .get(group)
+            .is_some_and(|titles| titles.contains(title))
+        {
             told.push(format!("no rule is called {rule}"));
+        } else if !groups[group] && !rules.packs.contains(group) {
+            told.push(format!("{rule} counts for nothing: its group is not on"));
         }
     }
     Ok(told)
 }
 
-/// The names in a list the tool printed: `{"<list>": [{"<key>": "<name>"}]}`.
-fn names(ran: &Ran, list: &str, key: &str) -> Option<BTreeSet<String>> {
+/// The entries of a list the tool printed, `{"<list>": [<entry>, …]}`. `None`
+/// when it is no such list or one of them cannot be read.
+fn entries<T, All: FromIterator<T>>(
+    ran: &Ran,
+    list: &str,
+    read: impl Fn(&Value) -> Option<T>,
+) -> Option<All> {
     let said: Value = serde_json::from_str(&ran.stdout)
         .ok()
         .filter(|_| ran.ok())?;
-    let entries = said.get(list)?.as_array()?;
-    let name = |entry: &Value| entry.get(key)?.as_str().map(str::to_owned);
-    entries.iter().map(name).collect()
+    said.get(list)?.as_array()?.iter().map(read).collect()
 }

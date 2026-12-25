@@ -127,6 +127,20 @@ const LINES: &[Line] = &[
     ),
     Line(
         &[
+            "core.filesystem:rm-bare-glob",
+            "core.filesystem:rm-bare-glob-root",
+            "core.filesystem:rm-glob-home",
+        ],
+        "it deletes every file the shell finds there, for good and without naming one",
+        &["ls", "rm <file>"],
+    ),
+    Line(
+        &["core.filesystem:rm-protected-file"],
+        "it deletes a file that git keeps for itself, one that holds a key, or one a shell reads at its start. A lock of git goes when the git that holds it is done",
+        &[],
+    ),
+    Line(
+        &[
             "heredoc.python:os_remove",
             "heredoc.python:os_unlink",
             "heredoc.python:pathlib_unlink",
