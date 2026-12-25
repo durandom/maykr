@@ -663,6 +663,10 @@ core.git:reset-hard | cat <<'EOT' | (cd src && bash)\ngit reset --hard\nEOT
 core.git:reset-hard | cat <<'EOT' | {\ngit reset --hard\nEOT\n  cd src\n  bash\n}
 core.git:checkout-discard | cat <<'EOT' | (\ngit checkout src/a.rs\nEOT\n  sh\n)
 core.git:reset-hard | echo 'git reset --hard' | (cd src && bash)
+core.git:reset-hard | echo 'git reset --hard' | tee a.sh | (bash)
+core.git:reset-hard | echo 'A=$(date) git reset --hard' | cat | bash
+core.git:checkout-discard | git ls-files src | grep a | sort | while read -r f; do git checkout "$f"; done
+core.git:checkout-discard | git checkout $(ls src/*.rs)
 core.git:checkout-discard | echo "git checkout src/a.rs" | { sh; }
 core.filesystem:rm-rf-general | f() { ssh h bash; }; echo 'rm -rf src' | f
 core.git:checkout-discard | (cd src; bash) <<< 'git checkout src/a.rs'
@@ -738,11 +742,22 @@ go | cat > a.md <<EOT\nIt's `git status`, not \\`git checkout src/a.rs\\`\nEOT
 go | cat > a.md <<'A' && cat > b.md <<'B'\n1\nA\n2\nB\ngit add a.md b.md\n
 go | cat > a.md <<'EOT' || {\ngit reset --hard\nEOT\n  exit 1\n}\ngit add a.md
 go | echo 'cargo test' | (cd src && bash)
+go | git branch | grep topic | while read -r b; do git checkout "$b"; done
 go | if ! rm src/a.rs; then ls; fi
 go | T=$(mktemp -d); ls || { rm -rf "$T"; exit 1; }
 go | f() { local t; t=$(mktemp -d); ls "$t"; rm -rf "$t"; }; f
 go | a=("it's done"); kill $!; rg pkill src
 go | bash --version && echo "git reset --hard is stopped here"
+go | which zsh && git commit -m 'Say why git reset --hard is refused'
+go | command -v bash > /dev/null; echo 'git reset --hard is refused'
+go | git commit -m "Refuse rm -rf src" && ls -l /bin/bash
+go | which bash; cat > a.md <<'EOT'\nNever run git reset --hard.\nEOT
+go | cat > a.md <<'EOT' && which bash\nNever run git reset --hard.\nEOT
+go | (cd src && ls) && cat > a.md <<'EOT'; which sh\nNever run git reset --hard.\nEOT
+go | cat > a.md <<'EOT' && ps aux | grep ssh\nNever run git reset --hard.\nEOT
+go | ssh -V; trap -l; git commit -m 'Refuse git reset --hard'
+go | f() { ls; }; f; cat > a.md <<'EOT'\n# Never\n\n    rm -rf src\nEOT
+go | [ -f a.rs ] && ls; git commit -m "$(cat <<'EOT'\nRefuse git reset --hard\nEOT\n)"
 go | bash < x.sh && echo "git reset --hard is stopped there"
 go | bash <<EOT\nfor f in \\$(ls); do echo "\\$f"; done\ngit status\nEOT
 go | (cat <<'EOT') && ls\ngit reset --hard\nEOT

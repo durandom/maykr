@@ -53,14 +53,37 @@ pub(crate) fn shell(words: &[&str]) -> Option<usize> {
 /// or the one that says so.
 pub(crate) fn reads_its_input(words: &[&str]) -> bool {
     let is_flag = |word: &&str| word.starts_with('-') && !["--version", "--help"].contains(word);
-    words.iter().rposition(is_shell).is_some_and(|shell| {
+    let reads = |word: &&str| READ_A_SCRIPT.iter().any(|shell| is(word, shell));
+    words.iter().rposition(reads).is_some_and(|shell| {
         let behind = &words[shell + 1..];
         behind.contains(&"-s") || behind.iter().all(is_flag)
     })
 }
 
+/// Whether a command starts a shell. Others name one, as in `which bash`.
+pub(crate) fn starts_a_shell(words: &[&str]) -> bool {
+    program(words).is_some_and(is_shell)
+}
+
+/// The program that a command starts, behind some that only start another.
+fn program<'a, 'b>(words: &'b [&'a str]) -> Option<&'b &'a str> {
+    let starters = ["env", "exec", "nohup", "sudo"];
+    let starts = |word: &&str| starters.iter().any(|name| is(word, name));
+    let mut words = words[begin(words)..].iter();
+    words.find(|word| !starts(word) && !is_assignment(word))
+}
+
+/// Whether a command can run a text that another one writes: by a shell, or by
+/// its path.
+pub(crate) fn may_run_a_text(words: &[&str]) -> bool {
+    let is_path = |word: &&str| word.trim_start_matches(['\'', '"']).starts_with("./");
+    let runs = |word: &&str| is_shell(word) || is_path(word) || *word == ".";
+    words.iter().any(runs) || program(words).is_some_and(|program| program.contains('/'))
+}
+
 fn is_shell(program: &&str) -> bool {
-    SHELLS.iter().any(|shell| is(program, shell))
+    let mut shells = READ_A_SCRIPT.iter().chain(TAKE_A_SCRIPT);
+    shells.any(|shell| is(program, shell))
 }
 
 /// Whether a program types its words in another terminal, or opens one with
@@ -75,26 +98,30 @@ pub(crate) fn quoted(words: &[&str]) -> impl Iterator<Item = String> {
     quoted.map(|word| unquoted(word))
 }
 
-/// The programs that read a script, in one of their words or as their input.
-const SHELLS: &[&str] = &[
+/// The programs that read a script as their input, or in one of their words.
+const READ_A_SCRIPT: &[&str] = &[
     "bash",
     "csh",
     "dash",
-    "eval",
     "fish",
-    "flock",
-    "hyperfine",
     "ksh",
     "nix-shell",
     "parallel",
     "sh",
-    "source",
-    "ssh",
     "su",
     "tcsh",
+    "zsh",
+];
+
+/// Those that take one in their words alone.
+const TAKE_A_SCRIPT: &[&str] = &[
+    "eval",
+    "flock",
+    "hyperfine",
+    "source",
+    "ssh",
     "trap",
     "watch",
-    "zsh",
 ];
 
 /// A word as the shell hands it over.
@@ -423,6 +450,37 @@ mod tests {
             &[],
         ] {
             assert!(!reads_its_input(words), "{words:?}");
+        }
+        for (command, starts) in [
+            ("sh", true),
+            ("A=1 /bin/sh a", true),
+            ("if ! sudo exec env A=1 sh", true),
+            ("ssh a sh", true),
+            // They name it.
+            ("a sh", false),
+            ("command -v sh", false),
+            ("sudo a sh", false),
+            ("env", false),
+            ("", false),
+        ] {
+            let words: Vec<&str> = command.split_whitespace().collect();
+            assert_eq!(starts_a_shell(&words), starts, "{command}");
+        }
+        for (command, may) in [
+            ("sh a", true),
+            ("a b ssh c", true),
+            (". a", true),
+            ("chmod +x a && ./a", true),
+            ("time \"./a\" b", true),
+            ("\"$A/b\" c", true),
+            ("sudo env A=1 a/b", true),
+            // A path that no program is.
+            ("a b/c /d", false),
+            ("a sh.md .b", false),
+            ("", false),
+        ] {
+            let words: Vec<&str> = command.split_whitespace().collect();
+            assert_eq!(may_run_a_text(&words), may, "{command}");
         }
         let said = |words: &[&str]| quoted(words).collect::<Vec<_>>();
         assert_eq!(said(&["a", "-c", "\"a \\\"b\\\"\"", "c"]), ["a \"b\""]);

@@ -155,6 +155,7 @@ const LISTS: &[&str] = &[
     "git status ",
     "$(find ",
     "$(grep ",
+    "$(ls ",
 ];
 
 /// The name of the variable behind a `$`, and what stands behind it. What is
