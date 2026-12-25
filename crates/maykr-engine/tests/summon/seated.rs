@@ -477,9 +477,15 @@ fn only_the_seat_of_the_coordinating_role_of_the_project_is_taken() {
     assert!(w.ledger.state().seated.is_empty());
 }
 
-// SCRATCH, not to be committed: the watch and a seat taken by hand.
+// The watch.
+
+/// The watch leaves the session of a taken seat alone: the Slayer sits at
+/// it. It has fetched a brief and stands at rest without a report, long past
+/// the time after which a session the daemon started by itself is reminded.
+/// Nothing but the pointer is typed into the terminal, nothing of it is
+/// watched, nobody is told, and its summon stays received.
 #[test]
-fn scratch_the_watch_leaves_the_session_of_a_taken_seat_alone() {
+fn the_watch_leaves_the_session_of_a_taken_seat_alone() {
     let mut w = world();
     w.config.silent_after = std::time::Duration::from_secs(120);
     let (carrier, _) = taken(&w);
@@ -501,10 +507,11 @@ fn scratch_the_watch_leaves_the_session_of_a_taken_seat_alone() {
     assert!(w.intent(&id).receipt.is_some());
 }
 
-// SCRATCH: the same scene with a session the daemon started by itself is
-// reminded, so the scene above would show a watch.
+/// The control: in the same scene a session the daemon started by itself is
+/// reminded. So the scene above would show a watch, and so would the one of
+/// an opened session (`opened.rs`).
 #[test]
-fn scratch_control_a_session_of_the_daemon_in_the_same_scene_is_reminded() {
+fn control_a_session_of_the_daemon_in_the_same_scene_is_reminded() {
     let mut w = world();
     w.config.silent_after = std::time::Duration::from_secs(120);
     let carrier = w.coordinating("s-1");

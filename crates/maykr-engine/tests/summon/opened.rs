@@ -622,9 +622,14 @@ fn a_session_the_daemon_started_by_itself_is_still_typed_into_without_an_input_b
     assert_eq!(typed(&w, &carrier), [pointer(&id)]);
 }
 
-// SCRATCH, not to be committed: the watch and a seat the daemon opened.
+// The watch.
+
+/// The watch leaves an opened session alone: the Slayer sits at it. It has
+/// fetched a brief and stands at rest without a report, long past the time
+/// after which a session the daemon started by itself is reminded. Nothing
+/// more is typed into it, nothing of it is watched, and nobody is told.
 #[test]
-fn scratch_the_watch_leaves_an_opened_session_alone() {
+fn the_watch_leaves_an_opened_session_alone() {
     let mut w = world();
     w.config.silent_after = std::time::Duration::from_secs(120);
     let (carrier, _) = opened(&w);
