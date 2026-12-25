@@ -67,9 +67,10 @@ pub struct Incident {
     /// The number the pager shows beside the title, on a phone too.
     pub number: u64,
     pub status: IncidentStatus,
-    /// Since when it stands so, in the pager's own form. It is compared and
-    /// never reckoned with: another text is another time.
-    pub since: String,
+    /// When it last changed, in the pager's own form. For one that is taken
+    /// or over that is since when it is so. For one that rings it may be any
+    /// change: another time is not another ring.
+    pub changed: String,
     pub title: String,
     pub service: ServiceId,
     /// What the pager calls the service.

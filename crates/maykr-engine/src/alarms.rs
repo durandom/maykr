@@ -7,10 +7,11 @@
 //! beginning of its title.
 //!
 //! - An incident rings when it is seen for the first time, however it
-//!   stands then, and when the pager says that it rings since another
-//!   time. A ring is one entry, written last, and a rule wakes the
+//!   stands then, and when it is triggered again after it was taken or
+//!   over. A ring is one entry, written last, and a rule wakes the
 //!   coordinating role on it. A closed bead opens before.
-//! - Every other change is written down and wakes nobody.
+//! - That it was taken or is over is written down and wakes nobody. What
+//!   else changes at the pager is no news.
 //! - When the pager says that the incident is over, the bead closes once
 //!   nobody has it in hand.
 
@@ -26,11 +27,10 @@ use crate::{Engine, EngineError};
 /// The entry that holds the id of the incident.
 const ID: &str = "alarm.id";
 
-/// The entry that says how the incident stands, and since when.
+/// The entry that says how the incident stands, and as of when.
 const STATUS: &str = "alarm.status";
 
-/// The entry that says since when it rings, as of its last ring. The rule
-/// `alarm` reacts to it.
+/// The entry that says when it last rang. The rule `alarm` reacts to it.
 const RANG: &str = "alarm.rang";
 
 /// What the title of the bead of an incident begins with. The id of the
@@ -72,29 +72,29 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
         let bead = held.id.clone();
         let entry = |key: &str| held.metadata.get(key).map(String::as_str);
 
-        let since = clean(&incident.since, 80);
+        let stood = entry(STATUS).and_then(|status| status.split(' ').next());
+        let news = stood != Some(incident.status.as_str());
         let rings = match incident.status {
-            IncidentStatus::Triggered => entry(RANG) != Some(&since),
+            IncidentStatus::Triggered => news,
+            // Somebody took it at the pager before it was ever seen here.
             IncidentStatus::Acknowledged => entry(RANG).is_none(),
             IncidentStatus::Resolved => false,
         };
-        let status = format!("{} since {since}", incident.status);
-        let new = entry(ID).is_none();
-        let news = new || rings || entry(STATUS) != Some(&status);
-        if new {
+        if entry(ID).is_none() {
             self.store.add_label(&daemon, &bead, ALARM, now)?;
         }
         if rings && held.state == BeadState::Closed {
             self.store.reopen(&daemon, &bead, now)?;
         }
-        if news {
+        if news || rings {
             // One write, and the last of a ring: whoever is woken by it
             // finds the bead whole and open.
+            let at = clean(&incident.changed, 80);
             let mut update = BeadUpdate::new()
                 .set_metadata(ID, incident.id.as_str())
-                .set_metadata(STATUS, status);
+                .set_metadata(STATUS, format!("{} as of {at}", incident.status));
             if rings {
-                update = update.set_metadata(RANG, since);
+                update = update.set_metadata(RANG, at);
             }
             self.store.update(&daemon, &bead, update, now)?;
         }

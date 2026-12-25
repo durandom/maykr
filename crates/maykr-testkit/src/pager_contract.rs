@@ -121,7 +121,7 @@ fn an_incident_is_found_by_its_id_when_it_is_over_too(bench: &mut dyn PagerBench
     assert_eq!(bench.pager().incident(&id(1)), Ok(Some(rings)));
 
     let over = Incident {
-        since: "2026-12-24T21:00:00Z".to_owned(),
+        changed: "2026-12-24T21:00:00Z".to_owned(),
         ..incident(1, IncidentStatus::Resolved)
     };
     bench.put(over.clone());

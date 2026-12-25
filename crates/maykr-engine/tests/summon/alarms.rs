@@ -19,10 +19,10 @@ const ACKNOWLEDGED: IncidentStatus = IncidentStatus::Acknowledged;
 const RESOLVED: IncidentStatus = IncidentStatus::Resolved;
 const TRIGGERED: IncidentStatus = IncidentStatus::Triggered;
 
-/// The incident `QTEST01`, standing so since a time of the evening.
-fn incident(status: IncidentStatus, since: &str) -> Incident {
+/// The incident `QTEST01`, as the pager had it at a time of the evening.
+fn incident(status: IncidentStatus, changed: &str) -> Incident {
     Incident {
-        since: since.to_owned(),
+        changed: changed.to_owned(),
         ..FakePager::sample("QTEST01", status)
     }
 }
@@ -100,7 +100,7 @@ fn an_incident_gets_one_bead_however_often_it_is_seen() {
     assert_eq!(bead.labels, BTreeSet::from([ALARM.to_owned()]));
     let entries = metadata([
         ("alarm.id", "QTEST01"),
-        ("alarm.status", "triggered since 20:11"),
+        ("alarm.status", "triggered as of 20:11"),
         ("alarm.rang", "20:11"),
     ]);
     assert_eq!(bead.metadata, entries);
@@ -156,7 +156,7 @@ fn what_the_pager_writes_is_cleaned_bounded_and_named_as_data() {
     );
     let text = || nasty.clone();
     let incident = Incident {
-        since: text(),
+        changed: text(),
         title: text(),
         service_name: text(),
         urgency: text(),
@@ -274,9 +274,9 @@ fn an_incident_first_seen_acknowledged_wakes_the_coordinating_role_too() {
 
     assert!(matches!(first, Alarmed::Rang { .. }), "{first:?}");
     let bead = bead_of(&w);
-    assert_eq!(bead.metadata["alarm.status"], "acknowledged since 20:15");
+    assert_eq!(bead.metadata["alarm.status"], "acknowledged as of 20:15");
     assert_eq!(woken(&w.engine().pump(t(6)).unwrap()), by_the_alarm());
-    // Nobody rang since: nothing more to say.
+    // It did not ring again: nothing more to say.
     assert_eq!(
         seen(&w, &incident(ACKNOWLEDGED, "20:15"), 7),
         Alarmed::Unchanged
@@ -296,7 +296,7 @@ fn an_acknowledged_incident_wakes_nobody_and_one_that_rings_again_does() {
     assert_eq!(taken, Alarmed::Noted { bead: bead() });
     assert_eq!(
         bead_of(&w).metadata["alarm.status"],
-        "acknowledged since 20:15"
+        "acknowledged as of 20:15"
     );
     assert_eq!(woken(&w.engine().pump(t(8)).unwrap()), []);
 
@@ -305,7 +305,7 @@ fn an_acknowledged_incident_wakes_nobody_and_one_that_rings_again_does() {
     assert_eq!(again, Alarmed::Rang { bead: bead() });
     assert_eq!(
         bead_of(&w).metadata["alarm.status"],
-        "triggered since 20:45"
+        "triggered as of 20:45"
     );
     assert_eq!(woken(&w.engine().pump(t(10)).unwrap()), by_the_alarm());
     // One ring, one wake, however often it is seen.
@@ -317,13 +317,29 @@ fn an_acknowledged_incident_wakes_nobody_and_one_that_rings_again_does() {
 }
 
 #[test]
+fn a_change_at_the_pager_that_is_no_ring_is_no_news() {
+    // While an incident rings the pager gives it another time with every
+    // change: it is handed to the next person, one more alert joins it.
+    let (w, bead) = rang_and_looked_at();
+    let changed = |second| seen(&w, &incident(TRIGGERED, "20:41"), second);
+    let before = w.last_change();
+    assert_eq!(changed(10), Alarmed::Unchanged);
+    assert_eq!(w.last_change(), before);
+    // The Slayer is done with it here, and it rings on out there.
+    w.store().close(&Actor::Slayer, &bead, t(11)).unwrap();
+    assert_eq!(changed(12), Alarmed::Unchanged);
+    assert!(w.is_closed(&bead));
+    assert_eq!(woken(&w.engine().pump(t(13)).unwrap()), []);
+}
+
+#[test]
 fn an_incident_that_rings_again_opens_its_closed_bead() {
     let (w, bead) = rang_and_looked_at();
     let over = seen(&w, &incident(RESOLVED, "21:00"), 10);
     assert_eq!(over, Alarmed::Closed { bead: bead.clone() });
     assert_eq!(
         w.store.show(&bead).unwrap().metadata["alarm.status"],
-        "resolved since 21:00"
+        "resolved as of 21:00"
     );
     assert_eq!(woken(&w.engine().pump(t(11)).unwrap()), []);
 
@@ -342,12 +358,13 @@ fn a_hold_silences_the_bead_of_an_alarm_and_its_clearing_wakes_nobody() {
     w.engine().pump(t(10)).unwrap();
 
     // It rings again twice under the hold, and its bead says so.
-    for (since, second) in [("21:00", 11), ("22:00", 13)] {
-        let rang = seen(&w, &incident(TRIGGERED, since), second);
+    for (changed, second) in [("21:00", 11), ("22:00", 14)] {
+        seen(&w, &incident(ACKNOWLEDGED, "20:50"), second);
+        let rang = seen(&w, &incident(TRIGGERED, changed), second + 1);
         assert_eq!(rang, Alarmed::Rang { bead: bead.clone() });
         let mut engine = w.engine();
-        assert_eq!(woken(&engine.pump(t(second + 1)).unwrap()), []);
-        engine.tick(t(second + 1)).unwrap();
+        assert_eq!(woken(&engine.pump(t(second + 2)).unwrap()), []);
+        engine.tick(t(second + 2)).unwrap();
     }
     assert_eq!(bead_of(&w).metadata["alarm.rang"], "22:00");
 
@@ -360,8 +377,9 @@ fn a_hold_silences_the_bead_of_an_alarm_and_its_clearing_wakes_nobody() {
     assert_eq!(w.mux.started().len(), 1, "only the first ring woke anyone");
 
     // From then on it wakes again.
-    seen(&w, &incident(TRIGGERED, "23:00"), 501);
-    assert_eq!(woken(&w.engine().pump(t(502)).unwrap()), by_the_alarm());
+    seen(&w, &incident(ACKNOWLEDGED, "22:30"), 501);
+    seen(&w, &incident(TRIGGERED, "23:00"), 502);
+    assert_eq!(woken(&w.engine().pump(t(503)).unwrap()), by_the_alarm());
 }
 
 // When it is over.
@@ -534,7 +552,7 @@ fn a_daemon_killed_after_any_write_of_an_alarm_leaves_one_bead_and_one_wake() {
         assert_eq!(bead.labels, BTreeSet::from([ALARM.to_owned()]));
         let entries = metadata([
             ("alarm.id", "QTEST01"),
-            ("alarm.status", "triggered since 20:11"),
+            ("alarm.status", "triggered as of 20:11"),
             ("alarm.rang", "20:11"),
         ]);
         assert_eq!(bead.metadata, entries);

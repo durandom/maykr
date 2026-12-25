@@ -37,7 +37,7 @@ impl FakePager {
             id: id.parse().expect("an incident id"),
             number: 43,
             status,
-            since: "2026-12-24T20:11:05Z".to_owned(),
+            changed: "2026-12-24T20:11:05Z".to_owned(),
             title: "disk full".to_owned(),
             service: "PTEST01".parse().expect("a service id"),
             service_name: "Example Service".to_owned(),
