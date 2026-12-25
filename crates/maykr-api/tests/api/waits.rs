@@ -339,6 +339,26 @@ fn a_summon_that_is_not_carried_out_says_why() {
 }
 
 #[test]
+fn a_seat_that_is_woken_twice_on_one_bead_is_one_row_since_the_first() {
+    let w = world();
+    let seat = sentinel(&w.one);
+    w.steer(&w.slayer(), Action::Hold, &w.one);
+    for (text, at) in [("Look at this.", 10), ("And at that.", 20)] {
+        let post = Verb::Post {
+            to: seat.clone(),
+            about: Some(w.one.clone()),
+            text: text.to_owned(),
+        };
+        w.call_at(&w.slayer(), post, t(at)).unwrap();
+        w.beat(t(at));
+    }
+    let why = format!("a hold on {}", w.one);
+    let explain = format!("maykr steering explain {}", w.one);
+    let wanted = row(&w.one, &seat, ("slayer", 10), &why, &explain);
+    assert_eq!(rows(&w), [wanted]);
+}
+
+#[test]
 fn a_summon_that_reaches_a_running_session_has_its_time_too() {
     let w = world();
     let session = w.sentinel_at_work(&w.one);

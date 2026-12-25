@@ -119,8 +119,8 @@ pub(crate) fn later(at: Timestamp, by: Duration) -> Timestamp {
 }
 
 /// Puts a notice for the Slayer about a bead into the state, and gives the
-/// reaction it is. The same change read twice gives the same notice: the one
-/// that is there already stays as it is.
+/// reaction it is. Read twice, a change gives it twice, and the Inbox has it
+/// once: `put_note` knows a note by its words.
 pub(crate) fn tell(
     state: &mut LedgerState,
     change: ChangeSeq,
@@ -132,13 +132,8 @@ pub(crate) fn tell(
         bead: bead.clone(),
         kind: InboxKind::Notice,
     };
-    let known = |held: &ReactionIntent| {
-        held.change == change && held.reaction == notice && held.reason == told
-    };
-    if !state.reactions.iter().any(known) {
-        let intent = ReactionIntent::new(change, notice.clone(), told, now);
-        state.reactions.push(intent);
-    }
+    let intent = ReactionIntent::new(change, notice.clone(), told, now);
+    state.reactions.push(intent);
     notice
 }
 

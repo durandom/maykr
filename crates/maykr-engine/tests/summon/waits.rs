@@ -2,10 +2,10 @@
 //! closed, once, and a wait that could never end is refused. Work that was
 //! assigned before its go starts with the go.
 
-use maykr_core::steering::Action;
+use maykr_core::steering::{Action, STEER_GO};
 use maykr_core::{
-    Actor, BeadError, BeadId, BeadKind, BeadStore, BeadUpdate, ChangeKind, ClaimNumber, InboxKind,
-    Report, SeatAddress, SessionId, WaitingOn,
+    Actor, BeadError, BeadId, BeadKind, BeadStore, BeadUpdate, ChangeKind, ClaimNumber, Fact,
+    FactIntent, InboxKind, Report, SeatAddress, SessionId, WaitingOn,
 };
 use maykr_engine::{EngineError, NoSeat, Step, WAITING_ON};
 use maykr_testkit::Crash;
@@ -348,6 +348,24 @@ fn the_question_of_another_seat_does_not_speak_for_who_waits() {
     the_notice(&w, &w.one, &["waits for the Slayer"]);
 }
 
+#[test]
+fn a_bead_that_waited_for_two_is_ready_once_when_both_close_together() {
+    let w = world();
+    let third = w.add(BeadKind::Task, "Release it", Some(&w.mission));
+    w.assign(&third);
+    let mut store = w.store();
+    for on in [&w.one, &w.two] {
+        (store.add_dependency(&Actor::Slayer, &third, on, t(1))).unwrap();
+    }
+    // The daemon reads both closes at once.
+    for on in [&w.one, &w.two] {
+        store.close(&Actor::Slayer, on, t(2)).unwrap();
+    }
+    beat(&w, 3, 3);
+    assert_eq!(ready(&w, &third), 1);
+    assert_eq!(started(&w), [sentinel(&third)]);
+}
+
 // The go that comes after the assignment.
 
 /// An epic without a go, with one task below it that is assigned.
@@ -423,6 +441,58 @@ fn a_go_given_anew_after_a_change_starts_what_was_assigned_meanwhile() {
 
     assert_eq!(started(&w), [uac(), sentinel(&task)]);
     assert_eq!(ready(&w, &task), 1);
+}
+
+#[test]
+fn a_go_puts_down_no_second_fact_beside_one_that_is_not_recorded_yet() {
+    let w = world();
+    let (epic, task) = assigned_without_go(&w);
+    // What it waited for closed, and the daemon had no time to write it down.
+    let mut state = w.ledger.state();
+    state.facts.push(FactIntent {
+        bead: task.clone(),
+        fact: Fact::BecameReady,
+        at: t(1),
+        after: state.cursor,
+    });
+    w.ledger.set(state);
+    w.steer(Action::Go, &epic);
+    beat(&w, 2, 3);
+    assert_eq!(ready(&w, &task), 1);
+}
+
+#[test]
+fn a_go_that_is_taken_back_before_the_daemon_looks_starts_nothing() {
+    let w = world();
+    let (epic, task) = assigned_without_go(&w);
+    w.steer(Action::Go, &epic);
+    w.steer(Action::ClearGo, &epic);
+    beat(&w, 2, 3);
+    assert_eq!(ready(&w, &task), 0);
+    assert_eq!(started(&w), []);
+}
+
+#[test]
+fn a_go_by_an_agent_starts_nothing() {
+    // It went around the daemon and wrote what the Slayer would have.
+    let w = world();
+    let (epic, task) = assigned_without_go(&w);
+    let agent = Actor::Seat {
+        seat: uac(),
+        session: None,
+    };
+    let mut store = w.store();
+    let held = store.show(&epic).unwrap();
+    let record = BeadUpdate::new()
+        .set_metadata("steer:go.kind", held.kind.as_str())
+        .set_metadata("steer:go.title", held.title)
+        .set_metadata("steer:go.description", held.description)
+        .set_metadata("steer:go.acceptance", held.acceptance);
+    store.update(&agent, &epic, record, t(2)).unwrap();
+    store.add_label(&agent, &epic, STEER_GO, t(2)).unwrap();
+    beat(&w, 2, 3);
+    assert_eq!(ready(&w, &task), 0);
+    assert_eq!(started(&w), []);
 }
 
 #[test]

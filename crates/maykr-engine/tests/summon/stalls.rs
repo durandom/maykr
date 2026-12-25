@@ -1,6 +1,7 @@
 //! What stands still is told: every stall of a summon gives the Slayer one
 //! notice on the bead it is about, and no more than one.
 
+use maykr_core::rule::RuleSet;
 use maykr_core::{Actor, BeadStore, SeatAddress, Stall, Stalled, SummonId};
 use maykr_engine::{NoSeat, Pending, Step};
 use maykr_testkit::Crash;
@@ -96,6 +97,55 @@ fn a_summon_for_a_seat_nobody_can_fill_is_told_to_the_slayer() {
     let said = ["r4-assign", "no such role is configured"];
     the_notice(&w, &w.one, &[&ghost.to_string(), said[0], said[1]]);
     dismissed_for_good(&w, &w.one, 10);
+}
+
+/// Wakes the seat a bead is assigned to.
+const WAKES: &str = r#"
+[[rule]]
+id = "wakes"
+on = { change = "assigned" }
+by = ["human"]
+reaction = "summon"
+target = { to = "addressee" }
+reason = "Do the work."
+bound = { max = 3, then = "notify_slayer" }
+"#;
+
+/// Tells the Slayer of the same change.
+const TELLS: &str = r#"
+[[rule]]
+id = "tells"
+on = { change = "assigned" }
+by = ["human"]
+reaction = "notify_slayer"
+reason = "A seat got work."
+"#;
+
+#[test]
+fn what_a_rule_tells_of_the_same_change_is_told_beside_it() {
+    for rules in [[WAKES, TELLS], [TELLS, WAKES]] {
+        let mut w = world();
+        let file = format!("coordinator = \"uac\"\n{}", rules.concat());
+        w.rules = RuleSet::parse(&file).unwrap();
+        let behind = w.ledger.state().cursor;
+        let ghost: SeatAddress = parsed(&format!("ghost@maykr/{}", w.one));
+        w.store()
+            .assign(&Actor::Slayer, &w.one, &ghost, t(0))
+            .unwrap();
+        beat(&w, 1, 2);
+        let told = notices(&w);
+        let says = |words: &str| told.iter().filter(|(_, text)| text.contains(words)).count();
+        assert_eq!(told.len(), 2, "{told:?}");
+        assert_eq!(says("A seat got work."), 1);
+        assert_eq!(says("no such role is configured"), 1);
+
+        // The change is read a second time: the same two.
+        let mut state = w.ledger.state();
+        state.cursor = behind;
+        w.ledger.set(state);
+        beat(&w, 3, 2);
+        assert_eq!(notices(&w), told);
+    }
 }
 
 #[test]
