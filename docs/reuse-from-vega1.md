@@ -228,5 +228,7 @@ said otherwise. Where only a design doc or a module header was read, the section
   about the tool were taken, no code (`docs/port/browser.md`): a launch knows whose browser it is,
   and 1.0 had to find out. The shared signed-in browser with its relay (`dev/proxy.rs`,
   `dev/shared.rs`, `dev/wire.rs`) waits for an Arena with a desktop.
+- `vega/src/statusline.rs` (1250, 5 tests): the line of a Session in 3 ms, with no child process.
+  **Adapt**: names, bar and branch by hand, the branch reader's test as it is; the rest stays there.
 - **Leave**: `plugins/bd`, `crates/vega-bd-sync`, NATS post and registry, lanista, capacity,
-  janitor, theme, statusline, uber, Windows.
+  janitor, theme, uber, Windows.

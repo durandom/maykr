@@ -1,0 +1,25 @@
+[package]
+name = "maykr-statusline"
+description = "The status line of a Session, as the program the harness runs for it: model, effort, context and branch, and in a Session its role and its bead. It asks no daemon and starts no process."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+name = "maykr_statusline"
+
+[[bin]]
+name = "maykr-statusline"
+path = "src/main.rs"
+
+[dependencies]
+# Reads what the harness says.
+serde_json = "1"
+# How many columns a character takes.
+unicode-width = "0.2"
+# The names of the variables a Session is told its role and its bead by.
+maykr-core = { path = "../../maykr-core" }
+
+[dev-dependencies]
+maykr-git-lab = { path = "../git-lab" }

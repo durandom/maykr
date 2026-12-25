@@ -37,8 +37,14 @@ pub const RELEASED: &[&str] = &[MAYKR, wt::TOOL_NAME];
 
 const SHIM: &str = "maykr-shim";
 
-/// The CLI of the sessions and the program behind their shims: built
-/// together, placed together, checked together.
+/// The program the harness runs for the status line of a session. It finds
+/// it by this name, beside the CLI on the session's PATH.
+const STATUS_LINE: &str = "maykr-statusline";
+
+/// The CLI of the sessions, the program behind their shims and the one
+/// behind their status line: built together, placed together. The check is
+/// of the first two: without the third a session has no status line, and
+/// works.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct MaykrRelease;
 
@@ -48,7 +54,7 @@ impl Recipe for MaykrRelease {
     }
 
     fn files(&self) -> Vec<&str> {
-        vec![MAYKR, SHIM]
+        vec![MAYKR, SHIM, STATUS_LINE]
     }
 
     fn version_call(&self, binary: &str) -> Call {

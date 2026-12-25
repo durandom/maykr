@@ -14,6 +14,7 @@ members = [
     "crates/adapters/old-store",
     "crates/adapters/pager-pagerduty",
     "crates/adapters/shims",
+    "crates/adapters/statusline",
     "crates/adapters/terminal",
     "crates/adapters/maykrd",
     "crates/adapters/worktree-wt",
