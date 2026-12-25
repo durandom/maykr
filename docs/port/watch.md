@@ -55,10 +55,11 @@ help[1]: Run `maykr show maykr-7` for the bead it was woken for
   `{"seat": ..}` or `{"summon": ..}`. Both only read. The code `no_such_session`.
   (`maykr-api/src/api/look.rs`)
 - **Core.** `Screen::plain` gives the text of a screen without any escape sequence and without any
-  control character but the newline. `Session` in the list of a mux says how a session ended.
+  control character but the newline. Where the cursor steps forward it leaves as many blanks.
+  `Session` in the list of a mux says how a session ended.
 - **CLI.** `maykr session list` and `maykr session show <seat|summon>`.
 - **Engine.** The two notices about a session that cannot be pointed to its summon end with
-  `maykr session show <seat>`. A test follows that command from the Inbox to the screen.
+  `maykr session show <seat>`. A test follows that command from the full Inbox to the screen.
 - **Mux**, the last commit of the branch. The last screen of a session that ended by itself can be
   read.
 
@@ -86,6 +87,10 @@ help[1]: Run `maykr show maykr-7` for the bead it was woken for
   name another one with `--project`.
 - The cleaner drops tabs too: a terminal has no tabs on its screen. A sequence that does not end
   takes no more than its line, so a program cannot hide the rest of its screen.
+- One sequence leaves something behind. The terminal of the mux writes down what a program left
+  blank as a step forward of the cursor, not as blanks: the gap of a tab, the room between two
+  columns. The cleaner leaves as many blanks there, a thousand at most for one step. Without them
+  `left` and `right` in two columns read `leftright`. Every other movement leaves nothing.
 - Every line of a screen is printed indented or behind its key. None can pass for a line of
   maykr's own.
 - `waits` stands only in the JSON. It is true when a session is seen to wait. It is false, too,
@@ -118,8 +123,11 @@ help[1]: Run `maykr show maykr-7` for the bead it was woken for
   facade, so it is not built.
 - No role file names the commands yet. Until one does, the Slayer uses them, and an agent that
   reads the help.
-- `maykr inbox` cuts a text after 200 characters. With a long seat the command at the end of a
-  notice is cut off there. The list then says that `--full` shows the whole text.
+- `maykr inbox` cuts a text after 200 characters, and a notice about a stalled session is longer:
+  about 250 with a short seat of a task. So the command at its end is cut off there, for every
+  such seat, as it is in the notice about a worktree that is kept. The list then says that
+  `--full` shows the whole text, and there the command stands. Whether the command comes first in
+  the text, or the Inbox cuts elsewhere, is not decided.
 - The transcript is the next step, a branch of its own: a facade for the harness's log, its reader
   in the adapter of the harness, `maykr session transcript`.
 - A view of the sessions in `maykr-hud` comes later: after a look was measured on both Arenas and
@@ -132,13 +140,21 @@ help[1]: Run `maykr show maykr-7` for the bead it was woken for
   server, and the tests with two hosts were not run.
 - A real program of the harness: what it reports, which dialogs it shows, and what stands on its
   terminal after it ended by itself.
+- The screen of a real program of the harness without its styling. The gaps were read back from a
+  tab, a column and a step that a shell drew on a private server, not from a real harness.
 
 ## Tested
 
-- 32 new tests and two new cases of the Mux contract. The cases run over the fake and over the
+- 38 new tests and two new cases of the Mux contract. The cases run over the fake and over the
   real adapter on private servers.
 - 32 faults were put into the code on purpose. The tests noticed all but one, and that one changes
   nothing anybody can see: which of two Projects asks an Arena that both share.
+- A second pair of eyes put in 106 more, one at a time. Eight went unseen. Six of them have a test
+  now: a session that goes while it is looked at, a terminal that goes before its screen is read,
+  the word for what a bridge read, the fake's record of a look at a screen. Two are left, and
+  neither changes what anybody sees today: the age of a dialog in the order of the list, which no
+  mux tells, and which of two sessions under one summon gives the last screen, which no mux has.
+- The same look found the gaps: a screen read from a private server had its words in a row.
 - Both commands ran once against a real daemon on the stage of the rehearsal, with stand-in
   sessions: one that ran, one that was stopped, one whose program was killed. That was a
   scratch test. It is not in the repository.
