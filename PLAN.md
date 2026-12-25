@@ -27,7 +27,14 @@ No human types into a session in any of them.
 - A backend name outside its adapter fails the check.
 - Code may be copied from vega 1.0 (`../vega`) when it fits a contract here; it arrives with
   its tests or gets them first.
-- One step at a time. A step is done when its exit test passes and `check` is green.
+- The everyday check is `sh scripts/check.sh`: no real tool, no waiting on a clock, about a
+  minute. A test that needs either carries `#[ignore = "full check: <why>"]`, and nothing else
+  does.
+- Whoever changes an adapter runs its marked tests too, before he hands over:
+  `sh scripts/in-memory-tmp.sh cargo test -p <crate> -- --include-ignored`.
+- `main` takes only a tree whose `sh scripts/gate.sh` ended with 0: the full check, and the
+  rehearsal with plain git's worktrees and with those of the worktree tool.
+- One step at a time. A step is done when its exit test passes and the gate is green.
 
 ## Steps
 
@@ -3465,6 +3472,19 @@ Project, spend metering, Arena fail-over, role memory, Keycard as a block.
       adapter of claude no longer trusts a repository that lies around the home.
       Open: a role without `web` on codex still reaches the network; other variables of a
       session can be set by `~/.codex/.env`; the servers and rules a repository brings load.
+      Done, package `fast`: the check has two tiers and a gate (the Slayer, 2026-12-25: the
+      tests must be fast). `sh scripts/check.sh` is the everyday check, `--full` runs every
+      test and is what CI runs, `sh scripts/gate.sh` runs the full check and both rehearsals at
+      once. The files of the tests lie on a volume in memory. Notes: `docs/build/fast.md`.
+      Decided: one mark, `#[ignore = "full check: <why>"]`, and only on a test that runs a real
+      tool, waits for seconds or starts hundreds of processes. The check names at its end every
+      test that did nothing because its tool is switched off.
+      This overtakes three calls named in earlier steps: "the check is `sh scripts/check.sh`"
+      is the everyday check now; the run on a second host (`MAYKR_TEST_REX_SSH`) needs
+      `--full`; `cargo test -p maykr-exec-ssh --test real` needs `-- --include-ignored`.
+      Open: nothing of the volume in memory ran on Linux before the CI. No check notices a
+      mark that was forgotten. `maykrd check` calls a backup "shipped never" while its first
+      copy is still on its way, so the rehearsals stay on the disk.
 ## Prerequisites
 
 Needed by step 11 unless noted. All are the Slayer's to grant or do.
