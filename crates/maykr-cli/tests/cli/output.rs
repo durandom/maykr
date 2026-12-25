@@ -700,6 +700,24 @@ fn every_wait_is_a_row_with_its_age_and_what_to_do() {
 }
 
 #[test]
+fn a_long_question_is_cut_in_the_row_of_its_wait_and_the_row_names_the_whole() {
+    let m = mission();
+    let w = &m.w;
+    let session = w.sentinel_at_work(&m.one);
+    let question = "why ".repeat(100);
+    let ask = ["ask", m.one.as_str(), question.trim(), "--option", "left"];
+    let decision = text(&w.ok(&session, &ask)["decision"]).to_owned();
+    w.ok(&session, &["report", "waiting", "--slayer"]);
+    let waits = w.toon(&w.slayer, &["waits"]);
+    assert!(!waits.contains(question.trim()), "{waits}");
+    assert!(
+        waits.contains("... (truncated, 399 chars total)"),
+        "{waits}"
+    );
+    assert!(waits.contains(&format!("maykr show {decision}")), "{waits}");
+}
+
+#[test]
 fn that_nothing_waits_is_said_and_an_arena_nobody_could_ask_is_named() {
     let m = mission();
     let w = &m.w;
