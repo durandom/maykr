@@ -90,6 +90,9 @@ No dependency came in from outside, and no configuration.
   when the go on that parent is a narrow one. That refuses more than it has to.
 - A blank title, an empty label or one with a blank at an end is refused, and the bead is named.
   The tool's import would take what its other commands refuse.
+- An id with a dash in front is refused the same way. The tool reads it as an option in every
+  later call. On a bead with the id `-h` a comment, a label and a closing all came back as done,
+  and nothing was written.
 - Every error before the import in earnest says that no old bead was written. One after it says
   how many came over and that the same command brings the rest.
 - When a Project was added and its old beads fail, the Project stays, and the error says both.
@@ -149,6 +152,13 @@ All with version 1.4.2, in throwaway directories, with made-up beads.
   the store. The adapter gives it for every bead with a parent.
 - An import says on one stream how far it is and on the other why it failed. The adapter took the
   first line of the wrong one, and says the reason now.
+- An id may be 255 characters long. A longer one fails in the rehearsal, and nothing is written.
+- Two ids that differ only in upper and lower case are two beads.
+- A bead whose id has dots comes over without a parent when its line names none, whether the bead
+  above is there or not.
+- A bead whose id is the word `list` or `add` takes no comment afterwards, and one with a `=` in
+  its id no label and no closing. The call fails and says so. Such an id is not refused: the tool
+  makes none.
 
 How long one adoption takes, from the command to its answer: the CLI over a real socket, the API
 and the store adapter, with made-up beads of about 1.5 KB. Several builds ran on the machine, so a

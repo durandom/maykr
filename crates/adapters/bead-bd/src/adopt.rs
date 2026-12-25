@@ -102,9 +102,12 @@ impl BdStore {
     }
 }
 
-/// Whether the tool keeps what an old bead says as it says it. An import
-/// asks less than the other calls do.
+/// Whether the tool keeps what an old bead says as it says it, and takes
+/// its id in every later call. An import asks less than the other calls do.
 fn as_given(bead: &OldBead) -> Result<(), String> {
+    if bead.id.as_str().starts_with('-') {
+        return Err("the tool reads an id with a dash in front as an option".to_owned());
+    }
     check_title(&bead.title).map_err(why)?;
     let mut labels = bead.labels.iter();
     labels.try_for_each(|label| check_label(label).map_err(why))

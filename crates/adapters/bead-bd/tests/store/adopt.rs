@@ -324,6 +324,23 @@ fn an_old_bead_the_tool_would_not_keep_as_given_is_named_and_none_comes_over() {
     assert_eq!(all_changes(&*store), []);
 }
 
+/// The tool reads a word with a dash in front as an option of the call. An
+/// import takes such an id, and every later call on the bead goes wrong:
+/// `-h` is answered with the help, and that counts as done.
+#[test]
+fn an_old_id_the_tool_would_read_as_an_option_is_named_and_none_comes_over() {
+    if skipped().is_some() {
+        return;
+    }
+    let mut store = new_store();
+    for odd in ["-h", "--json", "-shop-1"] {
+        let said = reason(store.adopt(&[old("shop-1"), old(odd)], t(1)));
+        let why = "the tool reads an id with a dash in front as an option";
+        assert_eq!(said, format!("no old bead was written: {odd}: {why}"));
+    }
+    assert_eq!(all_changes(&*store), []);
+}
+
 /// The tool counts a ring over parents and dependencies as one, and the
 /// facade does not. It leaves such a link out without failing, and the
 /// journal tells.
