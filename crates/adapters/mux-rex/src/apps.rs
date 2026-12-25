@@ -19,8 +19,8 @@
 use maykr_core::{ArenaName, Switched};
 use serde::Deserialize;
 
-/// The most signs the label of an app may have to be named in a setting.
-pub(crate) const LABEL_MAX: usize = 128;
+/// The most bytes rex takes for the label of a client.
+pub(crate) const LABEL_MAX: usize = 64;
 
 /// What a client that is an app says it is.
 const APP: &str = "app";
@@ -44,12 +44,15 @@ pub(crate) enum Setting {
 
 impl Setting {
     /// The setting that names these labels. A label is the text a person
-    /// gave the app, sign for sign.
+    /// gave the app, sign for sign, as the server keeps it: without the
+    /// blanks at its ends, which the server takes off. One that no app can
+    /// carry is refused, because it would never be found: an empty one, one
+    /// with a control character, one longer than the server takes.
     pub(crate) fn named<S: AsRef<str>>(labels: &[S]) -> Result<Self, String> {
         let mut named: Vec<String> = Vec::new();
         for label in labels {
-            let label = label.as_ref();
-            if label.trim().is_empty() {
+            let label = label.as_ref().trim();
+            if label.is_empty() {
                 return Err("the label of an app is empty".to_owned());
             }
             if label.chars().any(char::is_control) {
@@ -57,10 +60,11 @@ impl Setting {
                     "the label {label:?} of an app holds a control character"
                 ));
             }
-            let length = label.chars().count();
-            if length > LABEL_MAX {
+            if label.len() > LABEL_MAX {
                 return Err(format!(
-                    "the label of an app is {length} characters long, more than {LABEL_MAX}"
+                    "the label {label:?} of an app is {} bytes long, more than the {LABEL_MAX} an \
+                     app can carry",
+                    label.len()
                 ));
             }
             // Each once: an app is asked once.
@@ -485,27 +489,34 @@ mod tests {
     }
 
     #[test]
-    fn a_setting_takes_labels_as_a_person_gave_them_and_each_once() {
+    fn a_setting_takes_labels_as_the_server_keeps_them_and_each_once() {
+        // The server takes the blanks off both ends of a label, so no app
+        // carries one with them.
         assert_eq!(
-            Setting::named(&["laptop", "the one upstairs", "laptop"]),
+            Setting::named(&["laptop", " the one upstairs  ", "laptop", "laptop\t"]),
             Ok(Setting::Named(vec![
                 "laptop".to_owned(),
                 "the one upstairs".to_owned()
             ]))
         );
         assert_eq!(Setting::named::<&str>(&[]), Ok(Setting::Named(Vec::new())));
+        // A label no app can carry is refused: it would never be found. The
+        // most the server takes is counted in bytes.
         let long = "x".repeat(LABEL_MAX + 1);
+        let wide = "ü".repeat(LABEL_MAX / 2 + 1);
         for (label, word) in [
             ("", "empty"),
             ("  ", "empty"),
             ("a\nb", "control"),
             ("a\u{1b}[0m", "control"),
-            (long.as_str(), "128"),
+            (long.as_str(), "65 bytes long, more than the 64"),
+            (wide.as_str(), "66 bytes long, more than the 64"),
         ] {
             let refused = Setting::named(&[label]).unwrap_err();
             assert!(refused.contains(word), "{label:?}: {refused}");
         }
         assert!(Setting::named(&["x".repeat(LABEL_MAX)]).is_ok());
+        assert!(Setting::named(&["ü".repeat(LABEL_MAX / 2)]).is_ok());
     }
 
     fn went(app: &App) -> Outcome {

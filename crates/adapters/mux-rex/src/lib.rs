@@ -319,8 +319,10 @@ impl RexMux {
 
     /// The same mux, showing a session only in the apps that carry one of
     /// these labels, and in no other. A label is the name a person gave the
-    /// app, sign for sign. A mux that is told nothing shows a session in
-    /// every app that is connected; one that is told no label, in none.
+    /// app, sign for sign; blanks at its ends do not count, rex keeps none.
+    /// A label no app can carry is refused. A mux that is told nothing
+    /// shows a session in every app that is connected; one that is told no
+    /// label, in none.
     pub fn with_apps<S: AsRef<str>>(mut self, labels: &[S]) -> Result<Self, ConfigError> {
         self.apps = apps::Setting::named(labels).map_err(ConfigError::BadApp)?;
         Ok(self)
