@@ -146,6 +146,9 @@ pub struct Row {
     pub found: String,
 }
 
+/// The key that an adapter gives to the row of a text.
+const TEXT: &str = "instructions";
+
 /// Why a row is not written.
 const NO_TABLE: &str = "the profile has no [held]";
 const ELSEWHERE: &str = "on another host nothing is written yet";
@@ -181,6 +184,54 @@ impl Drifts {
     /// Whether every host is as declared.
     pub fn as_declared(&self) -> bool {
         self.whole() && self.drift.is_empty() && self.left.is_empty()
+    }
+
+    /// Puts one difference into the table it belongs to. `here`: the host is
+    /// this one.
+    fn add(
+        &mut self,
+        arena: &ArenaName,
+        harness: Kind,
+        host: &Host,
+        here: bool,
+        declared: &ForHosts,
+        Drift { file, key, how }: Drift,
+    ) {
+        let arena = arena.clone();
+        let profile = &declared.profile;
+        let is_text = file == harness.instructions_file(host);
+        let (how, wanted, found) = match how {
+            Differs::Undeclared => {
+                // Without a profile every setting would be one nobody
+                // declared. A text is no setting: that one is read in place
+                // of the declared one.
+                if declared.has_profile || key == TEXT {
+                    self.undeclared.push((arena, file, key));
+                }
+                return;
+            }
+            Differs::Changed { wanted, found } => ("changed", wanted, found),
+            Differs::Missing => {
+                let (how, wanted) = missing(profile, is_text, &key);
+                (how, wanted, String::new())
+            }
+        };
+        let row = Row {
+            arena,
+            harness,
+            file,
+            key,
+            how,
+            declared: wanted,
+            found,
+        };
+        if !here {
+            self.left.push((row, ELSEWHERE));
+        } else if !is_text && profile.held().is_none() {
+            self.left.push((row, NO_TABLE));
+        } else {
+            self.drift.push(row);
+        }
     }
 
     /// The tables about what is not as declared, without the empty ones,
@@ -436,46 +487,15 @@ impl Declared {
             found.not_set_up.push((name.clone(), kind, dir));
             return;
         }
-        let profile = &declared.profile;
-        let drift = match kind.drift(files, profile, host) {
-            Ok(drift) => drift,
+        match kind.drift(files, &declared.profile, host) {
+            Ok(rows) => {
+                for row in rows {
+                    found.add(name, kind, host, files.is_none(), declared, row);
+                }
+            }
             Err(why) => {
                 let why = why.to_string();
                 found.not_looked_at.push((name.clone(), Some(kind), why));
-                return;
-            }
-        };
-        let text = kind.instructions_file(host);
-        for Drift { file, key, how } in drift {
-            let is_text = file == text;
-            let (how, declared_as, there) = match how {
-                // Without a profile every key would be one nobody declared.
-                Differs::Undeclared if !declared.has_profile => continue,
-                Differs::Undeclared => {
-                    found.undeclared.push((name.clone(), file, key));
-                    continue;
-                }
-                Differs::Changed { wanted, found } => ("changed", wanted, found),
-                Differs::Missing => {
-                    let (how, declared_as) = missing(profile, is_text, &key);
-                    (how, declared_as, String::new())
-                }
-            };
-            let row = Row {
-                arena: name.clone(),
-                harness: kind,
-                file,
-                key,
-                how,
-                declared: declared_as,
-                found: there,
-            };
-            if files.is_some() {
-                found.left.push((row, ELSEWHERE));
-            } else if !is_text && profile.held().is_none() {
-                found.left.push((row, NO_TABLE));
-            } else {
-                found.drift.push(row);
             }
         }
     }
@@ -546,4 +566,34 @@ pub(crate) fn reach(
 /// is declared for the hosts.
 pub fn drift(home: &Home, only: Option<&ArenaName>) -> Result<Drifts, String> {
     Ok(Declared::read(home, only)?.look())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// codex reads such a file in place of the one that is written, and the
+    /// text reaches no session. Its settings nobody declared either.
+    #[test]
+    fn a_file_that_is_read_in_place_of_a_text_is_named_without_a_profile_too() {
+        let home = PathBuf::from("/home/agent");
+        let row = |file: &str, key: &str| Drift {
+            file: home.join(file),
+            key: key.to_owned(),
+            how: Differs::Undeclared,
+        };
+        let setting = row(".codex/config.toml", "model");
+        let other = row(".codex/AGENTS.override.md", "instructions");
+        let (arena, host) = ("ganymede".parse().unwrap(), Host { home: home.clone() });
+        let mut declared = ForHosts::default();
+        declared.profile.set_host_text("Be brief.\n");
+
+        let mut found = Drifts::default();
+        for row in [setting, other.clone()] {
+            found.add(&arena, Kind::Codex, &host, true, &declared, row);
+        }
+
+        assert_eq!(found.undeclared, [(arena, other.file, other.key)]);
+        assert!(found.as_declared(), "what is declared is there");
+    }
 }
