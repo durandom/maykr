@@ -295,6 +295,19 @@ fn what_the_program_writes_in_between_is_never_lost() {
 }
 
 #[test]
+fn trust_that_the_last_try_brings_is_seen() {
+    let stage = Stage::new();
+    let dir = stage.dir("work");
+    let busy = Busy(stage.far.clone(), stage.state_there(), 2.into());
+    let files = ArenaFiles::new(Rc::new(busy), triton());
+
+    let trusted = ArenaHarness::on(harness(), files).trust(&stage.host, &dir);
+
+    assert_eq!(trusted, Ok(Trusted::New));
+    assert!(stage.trusted(&dir));
+}
+
+#[test]
 fn a_lock_the_program_holds_there_is_not_broken() {
     let stage = Stage::new();
     let dir = stage.dir("work");
