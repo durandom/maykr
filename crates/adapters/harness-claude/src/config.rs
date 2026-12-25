@@ -50,8 +50,8 @@ use maykr_core::harness_config::{
 use maykr_harness_files::host::{
     From, Lock, changed, object_of, refused, rewrite, set_up, text_of, unreadable,
 };
-use maykr_harness_files::instructions;
 use maykr_harness_files::json_text::Change;
+use maykr_harness_files::{instructions, shown};
 use serde_json::{Map, Value as Json, json};
 
 use crate::trust::{never_ran, state_file};
@@ -324,16 +324,6 @@ pub(crate) const fn permission_mode(ask: &Ask) -> &'static str {
     }
 }
 
-/// A value for a report. A table or a list is not shown: it may hold
-/// what nobody declared, a login among it.
-fn shown(value: &Json) -> String {
-    match value {
-        Json::Object(members) => format!("a table of {}", members.len()),
-        Json::Array(items) => format!("a list of {}", items.len()),
-        scalar => scalar.to_string(),
-    }
-}
-
 /// How one file of a host stands against the profile.
 struct Merge {
     /// The file after the merge.
@@ -379,8 +369,8 @@ fn merge(
                 let how = match there {
                     None => Differs::Missing,
                     Some(there) => Differs::Changed {
-                        wanted: shown(&wanted),
-                        found: shown(there),
+                        wanted: shown::declared(&wanted),
+                        found: shown::found(there, &wanted),
                     },
                 };
                 merge.drift.push((key.to_string(), how));
