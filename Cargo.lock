@@ -810,7 +810,18 @@ dependencies = [
  "maykr-core",
  "maykr-daemon",
  "maykr-engine",
+ "maykr-harness-files",
  "maykr-mux-rex",
+ "maykr-testkit",
+ "serde_json",
+]
+
+[[package]]
+name = "maykr-harness-files"
+version = "0.0.0"
+dependencies = [
+ "maykr-core",
+ "maykr-daemon",
  "maykr-testkit",
  "serde_json",
 ]

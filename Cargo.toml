@@ -9,6 +9,7 @@ members = [
     "crates/adapters/gate-local",
     "crates/adapters/git-lab",
     "crates/adapters/harness-claude",
+    "crates/adapters/harness-files",
     "crates/adapters/mux-rex",
     "crates/adapters/old-store",
     "crates/adapters/pager-pagerduty",

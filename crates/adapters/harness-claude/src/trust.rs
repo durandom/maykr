@@ -27,53 +27,24 @@
 
 use std::path::{Path, PathBuf};
 
-use maykr_core::Call;
 use maykr_core::harness_config::{ConfigError, Host, Trusted};
 use maykr_daemon::ArenaFiles;
+use maykr_harness_files::checkout::{self, Spot};
+// The tests below are older than the crate these two went to.
+#[cfg(test)]
+use maykr_harness_files::checkout::{cksum, main_checkout};
+use maykr_harness_files::json_text::Change;
 use serde_json::{Map, Value, json};
 
-use crate::host::{From, Lock, changed, object_of, read_object, replace, unreadable};
-use crate::json_text::Change;
+use crate::host::{
+    From, Lock, changed, not_written, object_of, read_object, refused, replace, unreadable,
+};
 
 /// The state file of the program, in the home of its user.
 pub const STATE: &str = ".claude.json";
 
 pub fn state_file(host: &Host) -> PathBuf {
     host.home.join(STATE)
-}
-
-/// The path with its links followed, as the program keys it (`/tmp` is
-/// `/private/tmp` on a Mac). A path that is not there stays as it is.
-fn real(path: &Path) -> PathBuf {
-    path.canonicalize().unwrap_or_else(|_| path.to_owned())
-}
-
-/// The top of the working tree `dir` lies in: the nearest directory with
-/// a `.git`. Outside a repository it is `dir`.
-fn toplevel(dir: &Path) -> &Path {
-    let top = dir.ancestors().find(|at| at.join(".git").exists());
-    top.unwrap_or(dir)
-}
-
-/// The root of the main checkout, when `top` is a worktree of a normal
-/// clone: its `.git` is a file that points into `<root>/.git/worktrees/`.
-fn main_checkout(top: &Path) -> Option<PathBuf> {
-    // A directory cannot be read as a text: a main checkout gives none.
-    let text = std::fs::read_to_string(top.join(".git")).ok()?;
-    main_root(top, &text).map(|main| real(&main))
-}
-
-/// The root of the main checkout, as the text of a worktree's `.git`
-/// names it.
-fn main_root(top: &Path, text: &str) -> Option<PathBuf> {
-    let named = text.lines().find_map(|line| line.strip_prefix("gitdir:"))?;
-    let gitdir = top.join(named.trim());
-    let worktrees = gitdir.parent()?;
-    let common = worktrees.parent()?;
-    if worktrees.file_name()? != "worktrees" || common.file_name()? != ".git" {
-        return None;
-    }
-    common.parent().map(Path::to_owned)
 }
 
 /// Whether the state says the path is trusted. The program looks the
@@ -96,35 +67,6 @@ fn set_trust(state: &mut Map<String, Value>, path: &str) -> bool {
     };
     project.insert("hasTrustDialogAccepted".to_owned(), json!(true));
     true
-}
-
-fn refused(reason: String) -> ConfigError {
-    ConfigError::Refused { reason }
-}
-
-/// A directory a session works in, as its host sees it. Every path has
-/// its links followed.
-struct Spot {
-    dir: PathBuf,
-    /// The top of the working tree it lies in.
-    top: PathBuf,
-    /// The main checkout, when `top` is a worktree of a normal clone.
-    main: Option<PathBuf>,
-    home: PathBuf,
-}
-
-impl Spot {
-    /// The spot on this host.
-    fn here(dir: &Path, home: &Path) -> Self {
-        let dir = real(dir);
-        let top = toplevel(&dir).to_owned();
-        Self {
-            main: main_checkout(&top),
-            home: real(home),
-            dir,
-            top,
-        }
-    }
 }
 
 /// The paths to write so that the program started at `spot` does not ask,
@@ -221,73 +163,9 @@ pub fn trust(file: &Path, dir: &Path, home: &Path) -> Result<Trusted, ConfigErro
     let state = read(file)?;
     if let Some(lost) = written.iter().find(|path| !trusts(&state, path)) {
         let why = format!("the trust for {lost} was lost again: another program wrote the file");
-        return Err(crate::host::not_written(file, why));
+        return Err(not_written(file, why));
     }
     Ok(Trusted::New)
-}
-
-/// Says where a directory lies and gives the state file: `$1` is the
-/// home, `$2` the directory, `$3` the state file. One line each: the home
-/// and the directory with their links followed, the top of the working
-/// tree, what its `.git` points to, the checksum of the state file; then
-/// the state file. The checksum is taken first: a file that is changed
-/// while it is read is noticed when it is replaced.
-const LOOK: &str = r#"set -eu
-follow() { if [ -d "$1" ]; then (cd -- "$1" && pwd -P); else printf '%s\n' "$1"; fi; }
-[ -f "$3" ] || exit 3
-follow "$1"
-dir=$(follow "$2")
-printf '%s\n' "$dir"
-top=$dir
-while [ ! -e "$top/.git" ] && [ "$top" != / ]; do top=$(dirname -- "$top"); done
-[ -e "$top/.git" ] || top=$dir
-printf '%s\n' "$top"
-if [ -f "$top/.git" ]; then sed -n '/^gitdir:/{p;q;}' "$top/.git" | tr -d '\n'; fi
-echo
-cksum < "$3"
-cat "$3""#;
-
-/// Follows the links of the directory `$1`.
-const FOLLOW: &str = r#"if [ -d "$1" ]; then cd -- "$1" && pwd -P; else printf '%s\n' "$1"; fi"#;
-
-/// Puts the text on the standard input in place of the state file `$1` in
-/// one step, under the program's own lock, when the file still has the
-/// checksum `$2`. `$3` is how many bytes the text has. A lock is waited
-/// for, five seconds, and one older than a minute was left behind.
-const PUT: &str = r#"set -eu
-umask 077
-file=$1; lock=$1.lock; new=$1.tmp.maykr.$$
-trap 'rm -f "$new"' EXIT
-trap 'exit 1' HUP INT TERM
-rm -f "$new"
-cat > "$new"
-if [ "$(wc -c < "$new" | tr -d ' ')" != "$3" ]; then echo "the text did not arrive whole" >&2; exit 1; fi
-tries=0
-until mkdir "$lock" 2>/dev/null; do
-    if [ -n "$(find "$lock" -prune -mmin +1 2>/dev/null)" ] && rmdir "$lock" 2>/dev/null; then continue; fi
-    tries=$((tries + 1))
-    if [ "$tries" -gt 5 ]; then echo "another program holds its lock" >&2; exit 1; fi
-    sleep 1
-done
-trap 'rm -f "$new"; rmdir "$lock"' EXIT
-[ "$(cksum < "$file")" = "$2" ] || exit 5
-mv -f "$new" "$file""#;
-
-/// The checksum as `cksum` prints it (POSIX): of what arrived here, to
-/// compare it with what the file holds there.
-fn cksum(bytes: &[u8]) -> String {
-    let mut length = bytes.len();
-    let mut tail = Vec::new();
-    while length > 0 {
-        tail.push(length.to_le_bytes()[0]);
-        length >>= 8;
-    }
-    let crc = bytes.iter().chain(&tail).fold(0_u32, |crc, byte| {
-        (0..8).fold(crc ^ (u32::from(*byte) << 24), |crc, _| {
-            (crc << 1) ^ if crc >> 31 == 1 { 0x04c1_1db7 } else { 0 }
-        })
-    });
-    format!("{} {}", !crc, bytes.len())
 }
 
 /// How often a file that changes under the daemon's hands is tried again.
@@ -303,48 +181,16 @@ pub fn trust_on(
     dir: &Path,
     home: &Path,
 ) -> Result<Trusted, ConfigError> {
-    let text = |path: &Path| match path.to_str() {
-        Some(text) if path.is_absolute() => Ok(text.to_owned()),
-        _ => Err(refused(format!(
-            "{} is not an absolute path in text",
-            path.display()
-        ))),
-    };
-    let (file_text, dir, home) = (text(file)?, text(dir)?, text(home)?);
-    let failed = |error: String| crate::host::not_written(file, error);
-    let look = || -> Result<(Spot, String, String), ConfigError> {
-        let call = Call::sh(LOOK, &[&home, &dir, &file_text]);
-        let ran = files.run(&call).map_err(|error| unreadable(file, error))?;
-        match ran.code {
-            Some(0) => {}
-            Some(3) => return Err(never_ran(file)),
-            _ => return Err(unreadable(file, ran.said())),
-        }
-        let mut parts = ran.stdout.splitn(6, '\n');
-        let mut line = || parts.next().unwrap_or_default().to_owned();
-        let (home, dir, top) = (line().into(), line().into(), PathBuf::from(line()));
-        let (git, sum, state) = (line(), line(), line());
-        let main = match main_root(&top, &git) {
-            None => None,
-            Some(main) => {
-                let said = files.must("following a link", &Call::sh(FOLLOW, &[text(&main)?]));
-                let said = said.map_err(|error| unreadable(file, error))?;
-                Some(PathBuf::from(said.trim_end_matches('\n')))
-            }
-        };
-        let spot = Spot {
-            dir,
-            top,
-            main,
-            home,
-        };
-        Ok((spot, sum, state))
+    let look = || {
+        let (spot, found) = checkout::look(files, file, dir, home)?;
+        let found = found.ok_or_else(|| never_ran(file))?;
+        Ok::<_, ConfigError>((spot, found))
     };
 
     let mut whole = true;
     for tried in 0..TRIES {
-        let (spot, sum, text) = look()?;
-        let state = object_of(file, &text)?;
+        let (spot, found) = look()?;
+        let state = object_of(file, &found.text)?;
         let paths = wanted(&state, &spot)?;
         if paths.is_empty() {
             // Seen on a fresh read: after a change of ours, or before any.
@@ -354,21 +200,16 @@ pub fn trust_on(
                 Trusted::New
             });
         }
-        // A byte that is no text comes here as another character, and a
-        // file may change while it is read: such a text is not sent back.
-        whole = cksum(text.as_bytes()) == sum;
+        whole = found.whole();
         if !whole {
             continue;
         }
-        let new = with_trust(file, &text, state, &paths)?;
-        let call = Call::sh(PUT, &[&file_text, &sum, &new.len().to_string()]);
-        let ran = files.run(&call.stdin(&new)).map_err(failed)?;
-        if !matches!(ran.code, Some(0 | 5)) {
-            return Err(failed(ran.said()));
-        }
+        let new = with_trust(file, &found.text, state, &paths)?;
+        // Put there or not: the next look says what the file holds now.
+        checkout::put(files, file, &found, &new)?;
     }
-    let (spot, _, text) = look()?;
-    if wanted(&object_of(file, &text)?, &spot)?.is_empty() {
+    let (spot, found) = look()?;
+    if wanted(&object_of(file, &found.text)?, &spot)?.is_empty() {
         return Ok(Trusted::New);
     }
     if !whole {
@@ -376,9 +217,8 @@ pub fn trust_on(
                    UTF-8, or another program keeps writing it";
         return Err(unreadable(file, why));
     }
-    Err(failed(
-        "another program keeps writing the file, and the trust was lost each time".to_owned(),
-    ))
+    let why = "another program keeps writing the file, and the trust was lost each time";
+    Err(not_written(file, why))
 }
 
 #[cfg(test)]

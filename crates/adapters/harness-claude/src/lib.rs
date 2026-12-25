@@ -62,11 +62,13 @@
 //!
 //! What stops a start with a question, and how each is avoided, is listed
 //! in `PLAN.md` under step 9, "Rework 2026-12-23".
+//!
+//! How a file of a host is owned, locked, replaced and changed is shared
+//! with the other harnesses (`maykr_harness_files`). Which files, which
+//! keys and what they mean is here.
 
 mod arena;
 pub mod config;
-mod host;
-mod json_text;
 pub mod provision;
 pub mod trust;
 
@@ -76,6 +78,7 @@ use std::path::{Path, PathBuf};
 use maykr_core::harness::{Ask, Conversation, ConversationId, Plan, PlanFile};
 use maykr_core::harness_config::{Applied, ConfigError, Drift, Host, Profile, Rendered, Trusted};
 use maykr_core::{Harness, HarnessConfig, HarnessError};
+use maykr_harness_files::host;
 
 pub use arena::ArenaHarness;
 pub use host::BACKUP;

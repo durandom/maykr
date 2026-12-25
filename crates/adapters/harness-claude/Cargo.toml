@@ -11,6 +11,8 @@ serde_json = "1"
 maykr-core = { path = "../../maykr-core" }
 # The steps that put a tool on a host: fetch, run the installer, switch.
 maykr-daemon = { path = "../../maykr-daemon" }
+# How a file of a host is owned, which every harness adapter does alike.
+maykr-harness-files = { path = "../harness-files" }
 
 [dev-dependencies]
 maykr-api = { path = "../../maykr-api" }

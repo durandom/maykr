@@ -2,8 +2,10 @@
 //! time: under a lock, as a new file put in place of the old one.
 //!
 //! Adapted from vega 1.0 (`crates/vega-herdr/src/launch.rs`): the lock is
-//! the directory `<file>.lock`, as the program's own lock library makes
-//! it, so the two keep out of each other's way.
+//! the directory `<file>.lock`. claude's own lock library makes the same
+//! one for its state file, so the two keep out of each other's way. A
+//! program that takes no lock can still write between our read and our
+//! write.
 
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
@@ -22,7 +24,7 @@ use crate::json_text::{Change, set, value_of};
 pub const BACKUP: &str = ".maykr-bak";
 
 /// A lock older than this was left behind by a program that is gone: the
-/// stale time of the program's lock library.
+/// stale time of that library.
 const STALE: Duration = Duration::from_secs(10);
 
 /// How long a lock is waited for.
@@ -88,6 +90,10 @@ pub fn unreadable(path: &Path, reason: impl ToString) -> ConfigError {
         path: path.to_owned(),
         reason: reason.to_string(),
     }
+}
+
+pub fn refused(reason: String) -> ConfigError {
+    ConfigError::Refused { reason }
 }
 
 /// A new file for its owner alone. It fails when the file is there.
