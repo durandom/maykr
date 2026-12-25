@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use maykr_core::{
@@ -18,6 +18,8 @@ use crate::{Crash, FakeBeadStore};
 pub struct SharedBeadStore {
     store: Rc<RefCell<FakeBeadStore>>,
     crash: Crash,
+    /// How many `show`s from now the one that fails is: 1 is the next.
+    fail_in: Rc<Cell<Option<u64>>>,
 }
 
 impl SharedBeadStore {
@@ -31,6 +33,19 @@ impl SharedBeadStore {
     pub fn crashing(mut self, crash: &Crash) -> Self {
         self.crash = crash.clone();
         self
+    }
+
+    /// The `n`-th `show` from now fails, as of a store that cannot be asked
+    /// just then; 1 is the next one. The ones before and after it go
+    /// through, on every handle.
+    pub fn fail_on_show(&self, n: u64) {
+        assert!(n > 0, "shows are counted from one");
+        self.fail_in.set(Some(n));
+    }
+
+    /// Whether the `show` that is to fail is still to come.
+    pub fn will_fail_a_show(&self) -> bool {
+        self.fail_in.get().is_some()
     }
 
     fn write<T>(
@@ -51,6 +66,16 @@ impl BeadStore for SharedBeadStore {
     }
 
     fn show(&self, id: &BeadId) -> Result<Bead, BeadError> {
+        match self.fail_in.get() {
+            Some(1) => {
+                self.fail_in.set(None);
+                return Err(BeadError::Unavailable {
+                    reason: "the test made this show fail".to_owned(),
+                });
+            }
+            Some(n) => self.fail_in.set(Some(n - 1)),
+            None => {}
+        }
         self.store.borrow().show(id)
     }
 

@@ -276,6 +276,42 @@ fn a_tier_label_starts_nothing_where_the_harness_has_no_model_for_a_tier() {
 }
 
 #[test]
+fn a_work_store_that_cannot_be_asked_starts_no_session_on_a_guess() {
+    // Each time another question of the beat goes unanswered. Whatever is
+    // started then runs on what the label says: never on what the role
+    // would say of a bead whose labels nobody could read.
+    let mut stopped = 0;
+    for question in 1.. {
+        let mut w = sentinels_run(ModelChoice::Tier(Tier::Balanced));
+        w.label(&w.one, "tier:budget");
+        let id = w.assign(&w.one);
+        // The summon stands in the ledger and waits for a place.
+        w.config.cap = 0;
+        w.engine().pump(t(1)).unwrap();
+        w.config.cap = 3;
+
+        w.store.fail_on_show(question);
+        let _ = w.engine().tick(t(2));
+
+        let all_answered = w.store.will_fail_a_show();
+        if w.mux.started().is_empty() {
+            assert!(!all_answered, "nothing stood in the way");
+            // Unknown stops, and uses no start up.
+            let intent = w.intent(&id);
+            assert_eq!((intent.starts, intent.fired_at), (0, None));
+            stopped += 1;
+        } else {
+            assert_eq!(w.model_of(&id).as_deref(), Some("small"), "{question}");
+        }
+        if all_answered {
+            break;
+        }
+    }
+    // What the bead of the seat carries is one of the questions.
+    assert!(stopped > 0);
+}
+
+#[test]
 fn a_summon_that_waits_is_not_asked_what_it_would_run_on() {
     let mut w = sentinels_run(ModelChoice::Tier(Tier::Balanced));
     w.config.cap = 0;
