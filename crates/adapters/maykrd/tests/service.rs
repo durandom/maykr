@@ -373,8 +373,9 @@ fn the_log_of_a_daemon_that_runs_is_not_moved_away_under_it() {
 }
 
 /// The words of a panic go to the standard error, which nobody reads.
+/// This is the hook alone: no test makes the daemon itself break.
 #[test]
-fn a_daemon_that_breaks_says_so_in_its_log() {
+fn a_panic_of_the_process_becomes_a_line_of_the_log() {
     let place = Place::new();
     let log = fs::File::create(place.write("s/maykrd.log", "")).unwrap();
     maykrd::service::log_panics(log);
@@ -418,7 +419,7 @@ fn an_install_puts_the_definition_there_and_starts_nothing() {
 
 /// Every word of it, for a user who moved neither tree.
 #[test]
-fn the_definition_starts_the_daemon_at_login_and_again_after_a_failure_alone() {
+fn the_definition_asks_for_a_start_at_login_and_again_after_a_failed_end_alone() {
     let place = Place::new();
     let job = place.managed(place.home(false));
     let program = place.program("maykrd", "");
@@ -1143,7 +1144,7 @@ fn a_stop_ends_the_daemon_whoever_started_it_and_comes_back_when_it_is_gone() {
 
 /// A job whose starts fail brings a daemon back as soon as one succeeds.
 #[test]
-fn a_stop_ends_the_tries_of_launchd() {
+fn a_stop_asks_launchd_to_let_go_of_a_job_whose_starts_fail() {
     let place = Place::new();
     let job = place.job();
     job.install(Path::new(MAYKRD)).unwrap();
