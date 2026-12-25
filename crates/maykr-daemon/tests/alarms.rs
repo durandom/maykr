@@ -383,6 +383,9 @@ fn an_incident_of_a_service_without_a_project_is_told_once() {
         let about = told.iter().filter(|text| text.contains(service));
         assert_eq!(about.count(), 1, "{told:?}");
     }
+    // What helps depends on which of the two it is.
+    let helps = |text: &String| text.contains(ALARMS) && text.contains("maykr project add");
+    assert!(told.iter().all(helps), "{told:?}");
     // Which incident it was is not said: the same text twice is no news.
     assert!(!told.iter().any(|text| text.contains("QTEST")), "{told:?}");
     for project in ["factory", "gadget", "widget"] {

@@ -65,8 +65,8 @@ const KEY_REFUSED: &str = "The daemon has no key that the pager takes: it is ref
 fn no_project(service: &ServiceId) -> String {
     format!(
         "The pager has an incident of the service {service}, and no Project is there for it. It \
-         gets no bead and wakes nobody here. Name a Project for the service in alarms.toml and \
-         start the daemon again."
+         gets no bead and wakes nobody here. If alarms.toml names none for the service, name one \
+         and start the daemon again. If the one it names is not there, add it: `maykr project add`."
     )
 }
 
