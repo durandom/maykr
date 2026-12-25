@@ -392,7 +392,9 @@ fn onboard_names_the_flag_where_the_checkout_has_an_old_store() {
         along,
         [
             "Show this to the Slayer. On their yes run `maykr onboard --key shop --remote \
-             git@forge.example:acme/shop.git --base main --check true --adopt ../old.jsonl --apply`"
+             git@forge.example:acme/shop.git --base main --check true --adopt ../old.jsonl --apply`",
+            // The last next step of every preview.
+            "Run `maykr guide onboard` for the whole way, from here to the first bead"
         ]
     );
 }
