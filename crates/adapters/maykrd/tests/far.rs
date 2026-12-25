@@ -308,7 +308,7 @@ fn work_that_is_nowhere_else_is_never_removed() {
     assert!(tree.join("work.txt").is_file());
 }
 
-/// The archive a person built for triton: the programs of maykr as
+/// The archive a person built for a second Arena: the programs of maykr as
 /// scripts, in the directory the Slayer fills, and the table that names it.
 fn release(site: &Site, version: &str) -> String {
     let build = site.lab.dir(&format!("daemon/build-{version}"));
