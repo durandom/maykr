@@ -164,6 +164,17 @@ local function look(id)
   return seen
 end
 
+-- The look of a verb about one session, which names it. Without an id a
+-- look is of every terminal in the namespace: a stop would end the agents
+-- of every Project on the server, a forgetting would take every record
+-- away, and a text would go to whichever terminal comes first.
+local function look_at_one()
+  if type(a.id) ~= "string" or a.id == "" then
+    fail(tostring(a.op), "it names no session")
+  end
+  return look(a.id)
+end
+
 -- The first of the terminals found that stands so. One id has one session.
 -- Should the server hold two all the same, because a start that was cut off
 -- went through and was made again, every verb means the first that runs, and
@@ -440,7 +451,7 @@ if a.op == "show" then
 end
 
 if a.op == "view" then
-  local found = look(a.id).found
+  local found = look_at_one().found
   local live = first(found, "running")
   if live == nil then
     -- The terminal of a program that ended by itself still shows its last
@@ -457,7 +468,7 @@ if a.op == "view" then
 end
 
 if a.op == "start" then
-  local seen = look(a.id)
+  local seen = look_at_one()
   if first(seen.found, "running") then return { started = false } end
   -- The session of the Project is the one whose label is its name, sign for
   -- sign: one that only resembles it is another's. A person may have made
@@ -511,7 +522,7 @@ end
 if a.op == "send" then
   -- Only into a terminal whose program has not ended: one that has takes
   -- what is written to it without a word, and drops it.
-  local t = first(look(a.id).found, "running")
+  local t = first(look_at_one().found, "running")
   if t == nil then return { sent = false } end
   if a.seen ~= nil then
     -- The look and the typing are two requests on one connection. In
@@ -527,7 +538,7 @@ end
 
 if a.op == "stop" then
   local stopped = 0
-  for _, t in ipairs(look(a.id).found) do
+  for _, t in ipairs(look_at_one().found) do
     -- Nothing is kept of a session that was stopped. One whose program ended
     -- by itself is the record of how it ended, and stays.
     if t.state == "running" then
@@ -539,7 +550,7 @@ if a.op == "stop" then
 end
 
 if a.op == "forget" then
-  local found = look(a.id).found
+  local found = look_at_one().found
   -- A session that runs is not one to forget, and what an earlier one left
   -- under its id goes with the next start.
   if first(found, "running") then return { forgotten = 0 } end

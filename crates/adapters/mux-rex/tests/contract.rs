@@ -802,6 +802,109 @@ fn what_is_no_terminal_is_none_of_ours_whatever_its_label() {
     }
 }
 
+// The script, asked past the adapter: what it does for a caller that leaves
+// something out. The adapter names a session in every verb about one, and
+// the script does not rely on that.
+
+/// Runs the script of the adapter on the server with `arguments`, and gives
+/// how the tool ended.
+fn asked_past_the_adapter(
+    server: &PrivateServer,
+    arguments: &serde_json::Value,
+) -> std::process::Output {
+    let arguments = arguments.to_string();
+    server.tool(
+        &["do", "-", "--args", &arguments],
+        Some(support::MUX_SCRIPT),
+    )
+}
+
+/// What a caller might hand in where the id of a session belongs, and is
+/// none: nothing, the null of JSON, an empty text.
+fn no_ids(arguments: &serde_json::Value) -> Vec<serde_json::Value> {
+    let mut without = arguments.clone();
+    without.as_object_mut().expect("arguments").remove("id");
+    let mut null = arguments.clone();
+    null["id"] = serde_json::Value::Null;
+    let mut empty = arguments.clone();
+    empty["id"] = serde_json::json!("");
+    vec![without, null, empty]
+}
+
+#[test]
+fn a_stop_that_names_no_session_ends_none() {
+    if skipped().is_some() {
+        return;
+    }
+    let mut bench = bench(&["cat"]);
+    let (ganymede, project) = (arena("ganymede"), project());
+    let (uac, sentinel) = (uac(&project), sentinel(&project, 1));
+    let server = &servers().0;
+    start(&mut bench, &uac);
+    start(&mut bench, &sentinel);
+
+    // Without an id the look is of every terminal in the namespace: a stop
+    // that names no session would end every agent of every Project on the
+    // server, and a text would be typed to whichever comes first.
+    for op in ["stop", "send", "view"] {
+        let arguments = serde_json::json!({
+            "op": op, "namespace": bench.namespace, "text": "Anyone?",
+        });
+        for arguments in no_ids(&arguments) {
+            let output = asked_past_the_adapter(server, &arguments);
+            let said = String::from_utf8_lossy(&output.stderr);
+            assert!(!output.status.success(), "{arguments}: it went through");
+            assert!(said.contains("it names no session"), "{arguments}: {said}");
+        }
+    }
+
+    for id in [&uac, &sentinel] {
+        assert_eq!(bench.mux.state(&ganymede, id), SessionState::Running);
+        let received = server.screen(&bench.prefix(id));
+        assert!(!received.contains("Anyone?"), "{received}");
+    }
+    server.take_away(&server.tabs_of(&project)[0].session_id);
+}
+
+#[test]
+fn a_forgetting_or_a_start_that_names_no_session_takes_no_record_away() {
+    if skipped().is_some() {
+        return;
+    }
+    let mut bench = bench(&["sh", "-c", "exit 3"]);
+    let (ganymede, project) = (arena("ganymede"), project());
+    let (uac, sentinel) = (uac(&project), sentinel(&project, 1));
+    let server = &servers().0;
+    start(&mut bench, &uac);
+    start(&mut bench, &sentinel);
+    let over = |bench: &Bench| {
+        let listed = bench.mux.list(&ganymede).expect("a list");
+        listed.iter().filter(|session| !session.running).count()
+    };
+    wait_until("both programs to end", || over(&bench) == 2);
+
+    // Each terminal is the record of how its program ended. Without an id
+    // a forgetting would take every record in the namespace away, and so
+    // would a start, which makes room under its id once it has started.
+    let forget = serde_json::json!({ "op": "forget", "namespace": bench.namespace });
+    let start = serde_json::json!({
+        "op": "start", "namespace": bench.namespace,
+        "tail": format!("{uac} {project}-9"), "project": project, "window": "uac",
+        "command": ["cat"], "env": {},
+    });
+    for arguments in no_ids(&forget).iter().chain(&no_ids(&start)) {
+        let output = asked_past_the_adapter(server, arguments);
+        let said = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "{arguments}: it went through");
+        assert!(said.contains("it names no session"), "{arguments}: {said}");
+    }
+
+    // Both records stand, and nothing was started beside them.
+    assert_eq!(over(&bench), 2);
+    assert_eq!(server.terminals(&bench.all()).len(), 2);
+    server.take_away(&server.tabs_of(&project)[0].session_id);
+}
+
 #[test]
 fn nothing_is_typed_into_a_program_that_is_over() {
     if skipped().is_some() {
