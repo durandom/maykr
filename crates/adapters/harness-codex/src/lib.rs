@@ -42,6 +42,7 @@
 
 pub mod config;
 pub mod toml_text;
+mod trust;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -110,14 +111,14 @@ impl HarnessConfig for CodexHarness {
         Err(not_yet())
     }
 
-    fn trust(&self, _host: &Host, _dir: &Path) -> Result<Trusted, ConfigError> {
-        Err(not_yet())
+    fn trust(&self, host: &Host, dir: &Path) -> Result<Trusted, ConfigError> {
+        trust::trust(host, dir)
     }
 }
 
-/// The files of a host come in the next steps.
+/// The settings of a host come in the next step.
 fn not_yet() -> ConfigError {
-    refused("the files of a host are not read yet".to_owned())
+    refused("the settings of a host are not compared yet".to_owned())
 }
 
 impl Harness for CodexHarness {

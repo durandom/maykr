@@ -20,14 +20,21 @@
 //!   `AGENTS.override.md` beside it, when it is not empty, is read in its
 //!   place.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use maykr_core::harness::{Ask, May};
-use maykr_core::harness_config::{ConfigError, Key, Leak, Profile, Table, Value};
-use maykr_harness_files::host::refused;
+use maykr_core::harness_config::{ConfigError, Host, Key, Leak, Profile, Table, Value};
+use maykr_harness_files::host::{Lock, not_written, refused, unreadable, with_suffix};
 
-use crate::toml_text::printed;
+use crate::toml_text::{printed, table_of};
 use crate::{CodexHarness, absolute};
+
+/// The directory of the program in the home of its user.
+pub const DIR: &str = ".codex";
+
+pub fn settings_file(host: &Host) -> PathBuf {
+    host.home.join(DIR).join("config.toml")
+}
 
 /// What the role decides, and so no profile: what runs without a question,
 /// who answers one, and whether the web is there.
@@ -302,4 +309,19 @@ fn files_of_a_bare_role(harness: &CodexHarness, ask: &Ask) -> Result<Value, Conf
 pub(crate) fn path(harness: &CodexHarness) -> Result<String, ConfigError> {
     let dirs = harness.path.iter().map(|dir| absolute(dir));
     Ok(dirs.collect::<Result<Vec<_>, _>>()?.join(":"))
+}
+
+/// The table the settings of a host hold. A file that is not there holds
+/// nothing.
+pub(crate) fn table_in(file: &Path, text: Option<&str>) -> Result<Table, ConfigError> {
+    table_of(text.unwrap_or_default()).map_err(|why| unreadable(file, why))
+}
+
+/// The lock vega 1.0 takes on the settings: `config.toml.vega.lock`. An
+/// error is about the settings, which are what nobody could write.
+pub(crate) fn lock(file: &Path) -> Result<Lock, ConfigError> {
+    Lock::take(&with_suffix(file, ".vega")).map_err(|error| match error {
+        ConfigError::NotWritten { reason, .. } => not_written(file, reason),
+        other => other,
+    })
 }
