@@ -1,5 +1,6 @@
 #!/bin/sh
-# Tests for how maykr is built: what the scripts tell cargo.
+# Tests for how maykr is built: what the scripts tell cargo, what check.sh lets
+# a build leave behind, and what the profile in Cargo.toml comes to.
 set -eu
 
 here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
@@ -69,6 +70,36 @@ builds_here check.sh
 builds_here demo.sh
 builds_here rehearsal.sh
 builds_here release.sh "$tmp/archive"
+
+check() { run "$otherwise" "$1" check.sh; }
+check :
+holds "a check that cannot look at what the build left is red" test "$code" -ne 0
+check 'mkdir -p "$CARGO_TARGET_DIR/debug/deps"'
+holds "a build that leaves no loose object passes" test "$code" -eq 0
+check ': >"$CARGO_TARGET_DIR/debug/deps/maykr-0a1b.x.rcgu.o"'
+holds "a loose object fails the check" test "$code" -eq 1
+holds "the failure names the object" grep -q 'maykr-0a1b.x.rcgu.o' "$tmp/out"
+holds "the failure names the command that clears this directory and no other" \
+    grep -q 'cargo clean --target-dir target' "$tmp/out"
+
+# The profile alone, with the real cargo, on a host that sets nothing itself.
+mkdir -p "$tmp/probe/src"
+cd "$tmp/probe"
+cp "$here/../rust-toolchain.toml" .
+{
+    printf '[package]\nname = "probe"\nedition = "2024"\n\n'
+    sed -n '/^\[profile\./,$p' "$here/../Cargo.toml"
+} >Cargo.toml
+printf 'fn main() {\n    panic!("as asked");\n}\n' >src/main.rs
+build() {
+    env -u CARGO_INCREMENTAL -u CARGO_TARGET_DIR CARGO_HOME="$tmp/home" \
+        cargo build --quiet --offline >"$tmp/out" 2>&1
+}
+holds "cargo builds a program with the profile" build
+holds "a build leaves no loose object" test -z "$(find target/debug -name '*.o')"
+holds "a build leaves nothing incremental" test -z "$(ls -A target/debug/incremental)"
+RUST_BACKTRACE=1 target/debug/probe >"$tmp/out" 2>&1 || :
+holds "the backtrace of a panic still names our lines" grep -q ' at ./src/main.rs:2' "$tmp/out"
 
 if [ "$failed" -ne 0 ]; then
     echo "build-settings.test.sh: FAILED"
