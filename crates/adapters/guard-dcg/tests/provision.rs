@@ -65,6 +65,20 @@ fn the_release_names_an_archive_and_a_checksum_for_every_platform() {
     );
 }
 
+#[test]
+fn the_workflow_asks_the_version_that_is_placed() {
+    // The runner has the tool for these tests by a step of its own.
+    let workflow = include_str!("../../../../.github/workflows/check.yml");
+    let release = release();
+    let archive = file(&release, "linux-x64");
+    let Origin::Address(address) = &release.from else {
+        panic!("it is fetched from the release: {:?}", release.from);
+    };
+    for part in [address, &archive.file, &archive.sha256, support::TOOL_ENV] {
+        assert!(workflow.contains(part), "{part} is not in the workflow");
+    }
+}
+
 /// A host with a directory for archives, and the tool's place on it.
 struct Host {
     scratch: Scratch,
