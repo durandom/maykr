@@ -650,6 +650,38 @@ fn a_go_by_an_agent_starts_nothing() {
 }
 
 #[test]
+fn a_ready_fact_that_an_agent_wrote_does_not_stand_for_the_one_of_the_go() {
+    // It went around the daemon and wrote what the daemon would have, right
+    // behind the go. That wakes nobody, and the go starts the work all the same.
+    let w = world();
+    let (epic, task) = assigned_without_go(&w);
+    w.steer(Action::Go, &epic);
+    let agent = Actor::Seat {
+        seat: uac(),
+        session: None,
+    };
+    (w.store())
+        .record_fact(&agent, &task, Fact::BecameReady, t(2))
+        .unwrap();
+    beat(&w, 2, 3);
+    assert_eq!(ready(&w, &task), 1);
+    assert_eq!(started(&w), [uac(), sentinel(&task)]);
+}
+
+#[test]
+fn another_fact_of_the_daemon_behind_the_go_does_not_stand_for_the_ready_fact() {
+    let w = world();
+    let (epic, task) = assigned_without_go(&w);
+    w.steer(Action::Go, &epic);
+    (w.store())
+        .record_fact(&Actor::Daemon, &task, Fact::TimerFired, t(2))
+        .unwrap();
+    beat(&w, 2, 3);
+    assert_eq!(ready(&w, &task), 1);
+    assert!(started(&w).contains(&sentinel(&task)), "{:?}", started(&w));
+}
+
+#[test]
 fn an_owner_whose_wait_ended_without_a_go_is_woken_by_the_next_go() {
     let w = world();
     waits_on(&w, on_bead(&w.two));

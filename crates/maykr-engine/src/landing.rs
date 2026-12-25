@@ -82,10 +82,25 @@ fn uncovers(change: &Change) -> bool {
     gone && change.actor == Actor::Slayer
 }
 
-/// Puts down the fact that a bead became ready, unless it is there already.
-fn became_ready(state: &mut LedgerState, bead: &Bead, after: ChangeSeq, now: Timestamp) {
+/// Puts down the fact that a bead became ready, unless it is there already:
+/// put down and not recorded yet, or recorded behind the change that made
+/// the bead ready and yet to be read. A pump that has no time for all its
+/// changes reads a go, or two beads that closed together, in parts, and the
+/// fact of the first part is recorded by then (`changes` are those of this
+/// pump).
+fn became_ready(
+    state: &mut LedgerState,
+    bead: &Bead,
+    after: ChangeSeq,
+    changes: &[Change],
+    now: Timestamp,
+) {
     let there = |fact: &FactIntent| fact.bead == bead.id && fact.fact == Fact::BecameReady;
-    if !state.facts.iter().any(there) {
+    let recorded = |later: &Change| {
+        let fact = later.what == ChangeKind::BecameReady && later.actor == Actor::Daemon;
+        fact && later.bead == bead.id && later.seq > after
+    };
+    if !state.facts.iter().any(there) && !changes.iter().any(recorded) {
         state.facts.push(FactIntent {
             bead: bead.id.clone(),
             fact: Fact::BecameReady,
@@ -508,6 +523,7 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
         &self,
         state: &mut LedgerState,
         closed: &Change,
+        changes: &[Change],
         now: Timestamp,
     ) -> Result<(), BeadError> {
         let all = self.store.list(&BeadFilter::default())?;
@@ -528,7 +544,7 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
             bead.state != BeadState::Closed && over
         };
         for bead in all.iter().filter(waited) {
-            became_ready(state, bead, closed.seq, now);
+            became_ready(state, bead, closed.seq, changes, now);
         }
         Ok(())
     }
@@ -581,7 +597,7 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
             let explained = self.store.steering().explain(&self.store, &bead.id)?;
             let free = bead.owner.is_some() || explained.ready();
             if free && explained.steering.go_in_effect() {
-                became_ready(state, bead, go.seq, now);
+                became_ready(state, bead, go.seq, changes, now);
             }
         }
         Ok(())
