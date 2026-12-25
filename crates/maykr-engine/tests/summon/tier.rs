@@ -251,6 +251,10 @@ fn a_label_nobody_can_read_keeps_no_other_bead_from_starting() {
     };
     assert_eq!((first, second), (&one, &two));
     assert_eq!(w.model_of(&two).as_deref(), Some("medium"));
+    // The save of the start that was made holds nothing of the other: only
+    // the seat that got a session has a worktree to look after.
+    let kept: Vec<_> = w.ledger.state().worktrees.into_keys().collect();
+    assert_eq!(kept, [sentinel(&w.two)]);
 }
 
 #[test]
