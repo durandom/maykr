@@ -330,20 +330,26 @@ fn a_role_file_lists_the_harnesses_it_runs_on_without_checks_by_itself() {
 }
 
 #[test]
-fn of_the_shipped_roles_the_slayer_opens_the_uac_and_is_proposed_yolo() {
+fn of_the_shipped_roles_uac_and_pm_are_opened_by_hand_and_only_the_uac_in_yolo() {
     let files = shipped();
 
     let open = |name: &str| setup(&files, name).open;
     assert_eq!(open("uac"), Some(OpenByHand { yolo: true }));
-    assert_eq!((open("pm"), open("sentinel")), (None, None));
-    // It is the last table of its file: what a later version adds to the
+    assert_eq!(open("pm"), Some(OpenByHand { yolo: false }));
+    assert_eq!(open("sentinel"), None);
+    // It is the last table of a file: what a later version adds to the
     // others goes above it.
-    let (_, uac) = DEFAULT_ROLES
-        .iter()
-        .find(|(name, _)| *name == "uac")
-        .expect("the UAC's file");
-    let tables: Vec<&str> = uac.lines().filter(|line| line.starts_with('[')).collect();
-    assert_eq!(tables, ["[harness]", "[open]"]);
+    for (name, last) in [
+        ("uac", "[open]"),
+        ("pm", "[open]"),
+        ("sentinel", "[harness]"),
+    ] {
+        let mut shipped = DEFAULT_ROLES.iter();
+        let (_, text) = shipped.find(|(role, _)| *role == name).expect(name);
+        let tables: Vec<&str> = text.lines().filter(|line| line.starts_with('[')).collect();
+        assert_eq!(tables.last(), Some(&last), "{name}");
+        assert_eq!(tables[0], "[harness]", "{name}");
+    }
     // In yolo the UAC has a tool for everything: its file says no longer
     // that it has none, and still that it never changes a file.
     let prompt = &setup(&files, "uac").prompt;

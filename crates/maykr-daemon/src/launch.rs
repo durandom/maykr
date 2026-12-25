@@ -90,8 +90,8 @@ pub const OPENED: &str = "\
 The Slayer opened this Session and talks to you here. This differs from what stands above:
 
 - A report finishes what you were woken for. It ends neither this Session nor your seat.
-- It may be that no tool is held back from you. That is no order: you write no code, change
-  no file in a repository, and stay out of the Slayer's checkouts.
+- It may be that no tool is held back from you. That widens nothing: what your role never does
+  you do not do here either, and you stay out of the Slayer's checkouts.
 - Nothing lands but through `maykr land`. Push nothing to a main line.
 - Call `maykr` as you were started, never as somebody else. Go, hold and answers are the
   Slayer's.

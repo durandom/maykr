@@ -321,10 +321,14 @@ fn an_opened_session_is_told_who_sits_there_and_what_a_report_does_not_end() {
         first.ends_with(&format!("You are the test's UAC.\n\n{OPENED}")),
         "{first:?}"
     );
+    let words: Vec<&str> = OPENED.split_whitespace().collect();
+    let said = words.join(" ");
     for must in [
         "The Slayer opened this Session and talks to you here",
         "It ends neither this Session nor your seat",
-        "you write no code",
+        // Whatever its role: the role file has said what it does and what it
+        // never does.
+        "what your role never does you do not do here either",
         "stay out of the Slayer's checkouts",
         "Nothing lands but through `maykr land`",
         "Push nothing to a main line",
@@ -334,7 +338,10 @@ fn an_opened_session_is_told_who_sits_there_and_what_a_report_does_not_end() {
         "`maykr briefing`",
         "then wait",
     ] {
-        assert!(OPENED.contains(must), "it does not say {must:?}");
+        assert!(said.contains(must), "it does not say {must:?}");
+    }
+    for of_one_role in ["write no code", "change no file"] {
+        assert!(!said.contains(of_one_role), "{of_one_role:?}");
     }
     assert!(OPENED.lines().all(|line| line.len() <= 100));
     // The Slayer chose yolo, and sits at the window.
