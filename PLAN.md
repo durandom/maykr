@@ -3296,6 +3296,8 @@ Project, spend metering, Arena fail-over, role memory, Keycard as a block.
       three lines at its end, and `statusLine` inside `[managed]`, between the stop of the
       old daemon and the start of the new one (`docs/port/tiers.md`, `docs/port/config.md`).
       Without the table `maykr onboard` answers `unavailable` and names the file.
+      `[held]` as it is in the shipped file comes with them, before anything is written on a
+      host. Without that table maykr writes no settings there.
       Open: the look for loose object files is red after a build that was killed in the
       middle, until `cargo clean`; nothing of `build-settings` ran on Linux before the CI.
       Open: `ci` (the Gate asks the forge's own checks) is built and not in: two things it
@@ -3348,6 +3350,27 @@ Project, spend metering, Arena fail-over, role memory, Keycard as a block.
       installed before it is in.
       Open: `daemon` removes that directory at the stop, and the name of the conversation with
       it. A session that is to resume one needs the name kept per seat.
+      Done, package `held`: a profile names the keys that others hold. maykr and vega 1.0
+      share the settings files of the harnesses, split by keys. `[held]` in the global profile
+      names the keys of the others, by owner; such a key is neither written nor drift on a
+      host, and a Session still gets what is declared for it. A key has one owner and lies
+      neither above nor below a declared one. maykr writes no settings of a host whose
+      profile does not have the table; an empty one says that nobody else writes. The shipped
+      profile names nine keys: eight of vega 1.0, and `hooks`. Notes: `docs/build/held.md`.
+      Decided: the text of a host's instruction file is apart from the instructions of a
+      Session: it is in no profile file and reaches no Session, and the `instructions` of a
+      profile reach no host. The file is owned whole once a text for the host is declared, and
+      left alone otherwise. The first write leaves what was there as `<file>.before-maykr`
+      for good, an empty file where there was nothing.
+      Decided: drift is every managed key that is missing or changed, every default that is
+      not set, and every key no layer declares and nobody holds, named without its value.
+      Decided: a link that leads nowhere in place of such a file is an error and stays. A
+      link in place of a file that others write into stays, and the file it leads to is
+      written. Before the first write everything is read and the lock is taken.
+      This overtakes what step 9 says of the take-over, of drift and of hooks nobody declared;
+      the contract of the configuration has 23 cases.
+      Open: whoever deletes `.before-maykr` gets a new one at the next write, and that can
+      hold maykr's text. On another host a link is still replaced by a file.
 ## Prerequisites
 
 Needed by step 11 unless noted. All are the Slayer's to grant or do.

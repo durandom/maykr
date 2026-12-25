@@ -104,8 +104,8 @@ All of it was so before the code moved. Each has a test that was red.
 - The fake harness (`maykr-testkit/src/fake_harness.rs`) was not in the list of files. It still
   composes the first message by itself and could call `Ask::first_message`. And it always asks for
   trust: a harness that asks nobody is played by a wrapper in the tests of the contract.
-- A file that is a link is replaced by a file. What it pointed to stays as it was. That was so before,
-  and in vega 1.0.
+- A file that is a link was replaced by a file, whoever else writes into it. vega 1.0 does that only
+  with files it owns whole. Mended with `held` (`docs/build/held.md`), but not yet on another host.
 
 ## Tested
 
