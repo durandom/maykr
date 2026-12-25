@@ -5,7 +5,7 @@
 use std::io::{Read, Write};
 use std::process::ExitCode;
 
-use maykr_cli::{Env, VERSION, connect, credential, onboard, seat, secret};
+use maykr_cli::{Env, OldStore, VERSION, connect, credential, onboard, seat, secret};
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -20,7 +20,8 @@ fn main() -> ExitCode {
     if args.iter().any(|word| word == "login") {
         env = env.on_this_host();
     }
-    if args.first().is_some_and(|word| word == onboard::WORD) {
+    let onboards = args.first().is_some_and(|word| word == onboard::WORD);
+    if onboards {
         env = env.in_this_directory();
     }
     // In a terminal of the mux, a seat taken by hand there has a token of
@@ -36,6 +37,12 @@ fn main() -> ExitCode {
     if secret::wants_a_value(&args) {
         env = env.with_stdin();
     }
+    let has_old_store = |dir: std::path::PathBuf| maykr_old_store::is_there(&dir);
+    env = env.with_old_store(OldStore {
+        read: maykr_old_store::read_file,
+        how: maykr_old_store::HOW,
+        here: onboards && std::env::current_dir().is_ok_and(has_old_store),
+    });
     let mut transport = connect(&env);
     // `git` asks for a credential: its question is on stdin.
     let output = if args.first().is_some_and(|word| word == credential::WORD) {

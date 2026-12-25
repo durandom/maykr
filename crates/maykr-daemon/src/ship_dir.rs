@@ -96,7 +96,7 @@ pub(crate) fn sync_dir(dir: &Path) -> io::Result<()> {
 /// Copies the tree `from` to `to`, which must not be there yet, and brings
 /// it to the disk. Only files and directories are copied: anything else in
 /// a copy of the work is nothing a store wrote.
-pub(crate) fn copy_tree(from: &Path, to: &Path) -> io::Result<()> {
+pub fn copy_tree(from: &Path, to: &Path) -> io::Result<()> {
     make_dir(to)?;
     for entry in fs::read_dir(from)? {
         let entry = entry?;

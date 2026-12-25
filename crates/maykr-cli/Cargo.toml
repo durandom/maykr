@@ -20,6 +20,8 @@ maykr-api = { path = "../maykr-api" }
 maykr-client = { path = "../maykr-client" }
 maykr-core = { path = "../maykr-core" }
 maykr-daemon = { path = "../maykr-daemon" }
+# Reads old beads. Only `main.rs` uses it.
+maykr-old-store = { path = "../adapters/old-store" }
 # The terminal the binary runs in. Only `src/main.rs` asks it and hands
 # the answer to the library as a value: the library knows no mux.
 maykr-terminal = { path = "../adapters/terminal" }

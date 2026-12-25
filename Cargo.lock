@@ -658,6 +658,7 @@ dependencies = [
  "maykr-core",
  "maykr-daemon",
  "maykr-engine",
+ "maykr-old-store",
  "maykr-testkit",
  "serde",
  "serde_json",
@@ -686,6 +687,7 @@ dependencies = [
  "maykr-daemon",
  "maykr-engine",
  "maykr-git-lab",
+ "maykr-old-store",
  "maykr-shims",
  "maykr-terminal",
  "maykr-testkit",
@@ -840,6 +842,15 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror",
+]
+
+[[package]]
+name = "maykr-old-store"
+version = "0.0.0"
+dependencies = [
+ "maykr-core",
+ "serde_json",
+ "time",
 ]
 
 [[package]]

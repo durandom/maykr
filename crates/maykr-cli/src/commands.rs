@@ -880,6 +880,22 @@ pub static COMMANDS: &[Command] = &[
         },
     },
     Command {
+        path: &["project", "adopt"],
+        who: For::Slayer,
+        does: "Show the old beads a Project would get, from the file the tool of its old store exported; with --apply the daemon copies them",
+        args: &[("project", true), ("file", false)],
+        flags: &[Flag::switch(
+            "apply",
+            "Copy them. Nothing starts by it, and no bead comes twice",
+        )],
+        examples: &[
+            "maykr project adopt widget <file>",
+            "maykr project adopt widget ../old.jsonl --apply",
+        ],
+        // Made in `adopt::plan`: it needs what reads the file, too.
+        build: |_| Err("old beads are read from a file".to_owned()),
+    },
+    Command {
         path: &["onboard"],
         who: For::Slayer,
         does: "Show the new Project the checkout it is run in would be; with --apply the daemon writes it down and adds it",
@@ -910,10 +926,16 @@ pub static COMMANDS: &[Command] = &[
                 "seconds",
                 "How long the check may take (default 1800)",
             ),
+            Flag::value(
+                "adopt",
+                "file",
+                "Bring its old beads along, from the file the tool of its old store exported",
+            ),
             Flag::switch("apply", "Write it down and add the Project"),
         ],
         examples: &[
             "maykr onboard --check \"<command>\"",
+            "maykr onboard --check \"<command>\" --adopt <file>",
             "maykr onboard --key widget --remote git@forge.example:acme/widget.git --check \"mise run check\" --apply",
         ],
         // Made in `onboard::plan`: it needs the checkout, too.

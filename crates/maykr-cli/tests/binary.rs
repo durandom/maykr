@@ -817,3 +817,36 @@ mod secrets {
         }
     }
 }
+
+/// What the file looks like is the business of its reader. Here only that
+/// the binary has the reader, and looks for an old store where it onboards.
+#[test]
+fn the_binary_reads_old_beads_and_knows_how_their_file_is_made() {
+    let scratch = Scratch::new("adopt");
+    let file = scratch.0.join("old.jsonl");
+    let bead = r#"{"_type":"issue","id":"shop-1","title":"Say hello","issue_type":"task",
+        "status":"open","created_at":"2026-01-02T08:00:00Z","updated_at":"2026-01-02T08:00:00Z"}"#;
+    fs::write(&file, bead.replace('\n', "")).unwrap();
+
+    let out = maykr(&["project", "adopt", "shop", file.to_str().unwrap()], &[]);
+    assert!(out.status.success(), "{}", stdout(&out));
+    let row = "open[1]{bead,kind,title}:\n  shop-1,task,Say hello\n";
+    assert!(stdout(&out).contains(row), "{}", stdout(&out));
+    let out = maykr(&["project", "adopt", "shop"], &[]);
+    assert_eq!(out.status.code(), Some(2));
+    let how = maykr_old_store::HOW;
+    assert!(stdout(&out).contains(how), "{}", stdout(&out));
+
+    let onboard = || {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_maykr"));
+        command.arg("onboard").current_dir(&scratch.0).env_clear();
+        stdout(&command.output().expect("the binary runs"))
+    };
+    // The top of a checkout: above it nobody looks.
+    fs::create_dir(scratch.0.join(".git")).unwrap();
+    let said = onboard();
+    assert!(!said.contains(how), "{said}");
+    fs::create_dir(scratch.0.join(".beads")).unwrap();
+    let said = onboard();
+    assert!(said.contains(how), "{said}");
+}

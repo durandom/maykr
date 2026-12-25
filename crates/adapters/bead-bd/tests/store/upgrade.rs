@@ -521,6 +521,31 @@ fn a_project_that_is_added_after_an_upgrade_gets_its_store_from_the_new_version(
     assert!(bench.calls_to_the_store(NEXT) > 0);
 }
 
+/// What an import does is the tool's to say, and old beads come in by one.
+#[test]
+fn a_version_that_takes_no_old_beads_is_not_taken_into_use() {
+    if skipped().is_some() {
+        return;
+    }
+    let bench = Bench::new();
+    bench.with_real_in_use();
+    bench.publish_stand_in(NEXT, Some(Broken::Command("import")));
+
+    let refused = bench.upgrade(&[REAL, NEXT]);
+
+    let Upgrade::CheckFailed { failed, .. } = &refused else {
+        panic!("the check fails: {refused:?}");
+    };
+    let [case] = &failed[..] else {
+        panic!("one case fails: {failed:?}");
+    };
+    // The journal and the backup are checked with an old bead in the store.
+    assert_eq!(case.name, SMOKE_CASES[4]);
+    assert_eq!(SMOKE_CASES.len(), 7);
+    let why = case.failure.as_deref().unwrap_or_default();
+    assert!(why.contains("import is broken in this build"), "{why}");
+}
+
 #[test]
 fn a_version_that_fails_at_a_verb_the_adapter_uses_is_not_taken_into_use() {
     if skipped().is_some() {

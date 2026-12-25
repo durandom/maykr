@@ -3,6 +3,7 @@
 //! scenarios make is a command line here, and no command line makes its
 //! caller the Slayer or a seat without the token that says so.
 
+mod adopt;
 mod commands;
 mod credential;
 mod guide;
@@ -41,9 +42,10 @@ const T0: Timestamp = Timestamp::from_unix_millis(1_798_000_000_000);
 const BIN: &str = "~/.local/bin/maykr";
 
 /// An environment in which every command has what it needs: something is
-/// piped in, which `secret set` alone reads.
+/// piped in, which `secret set` alone reads, and old beads can be read,
+/// which `project adopt` needs.
 fn piped() -> Env {
-    Env::new(BIN).with_piped(Secret::new("a value of the test"))
+    adopt::env().with_piped(Secret::new("a value of the test"))
 }
 
 /// Parses a value the test takes for granted.
@@ -504,6 +506,7 @@ impl Busy {
             vec!["notify", "list"],
             vec!["secret", "set", "catalog"],
             vec!["project", "add", "other"],
+            vec!["project", "adopt", "maykr", "../old.jsonl", "--apply"],
             vec![
                 "onboard",
                 "--key",

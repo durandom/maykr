@@ -11,8 +11,8 @@ use maykr_core::rule::{Explanation as RuleExplanation, MatchContext, Outcome};
 use maykr_core::steering::{Action, Effective, Explanation, Preview};
 use maykr_core::{
     Actor, Bead, BeadId, BeadKind, BeadState, Change, ChangeSeq, ClaimNumber, CommitId, InboxKind,
-    ProjectKey, Reaction, Repository, RuleId, SeatAddress, SecretName, SessionId, SummonId,
-    Timestamp, VariableName,
+    LeftOut, Link, ProjectKey, Reaction, Repository, RuleId, SeatAddress, SecretName, SessionId,
+    SummonId, Timestamp, VariableName,
 };
 use maykr_engine::{Brief, InboxItem, Mail};
 use serde::{Deserialize, Serialize};
@@ -331,6 +331,19 @@ pub enum Reply {
         tracker: BeadId,
         /// Every file of its configuration the declaration is for.
         files: Vec<Placed>,
+        /// What came of its old beads, when some were handed in.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        adopted: Option<AdoptedView>,
+        /// What of the old store stays behind, as it was handed in.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        left_out: Vec<LeftOut>,
+    },
+    /// The beads of an old store were copied into the Project.
+    ProjectAdopted {
+        project: ProjectKey,
+        adopted: AdoptedView,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        left_out: Vec<LeftOut>,
     },
     Projects {
         projects: Vec<ProjectKey>,
@@ -410,6 +423,22 @@ pub struct SummonView {
     pub reason: String,
     /// The session has fetched its brief, and has not reported since.
     pub received: bool,
+}
+
+/// What came of the old beads that were handed in.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AdoptedView {
+    /// So many came over now and are open.
+    pub open: u32,
+    /// So many came over now and are closed.
+    pub closed: u32,
+    /// So many had come over before. They were not touched.
+    pub there: u32,
+    /// The ones that stay behind because another bead here has their id.
+    pub taken: Vec<BeadId>,
+    /// The links that were not made: the other end did not come over, or a
+    /// bead would lie below itself or wait for itself.
+    pub dropped: Vec<Link>,
 }
 
 /// A bead that is not closed on a report, because its head has not landed.

@@ -176,6 +176,7 @@ pub fn new_store() -> Scratched {
 /// settings for the journal.
 pub fn around(dir: &Path, actor: &str, args: &[&str]) -> String {
     let home = home();
+    std::fs::create_dir_all(home.join("tmp")).expect("the home of the tool");
     let output = Command::new(program())
         .args(args)
         .current_dir(&home)

@@ -1,0 +1,13 @@
+[package]
+name = "maykr-old-store"
+description = "Reads the beads of an old store, one that maykr did not make, from a file its tool exported. It never opens the store itself."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde_json = "1"
+# Reads the times in an export.
+time = { version = "0.3", features = ["parsing"] }
+maykr-core = { path = "../../maykr-core" }

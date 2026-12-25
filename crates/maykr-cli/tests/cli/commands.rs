@@ -11,7 +11,7 @@ use maykr_cli::{Env, PROJECT_ENV, TOKEN_ENV};
 use maykr_core::steering::Action;
 use maykr_core::{BeadKind, BeadState, ChangeSeq, ClaimNumber, InboxKind, Report, WaitingOn};
 
-use super::{BIN, asking, busy, command_of, parsed};
+use super::{BIN, adopt, asking, busy, command_of, parsed};
 
 /// A daemon that keeps what it is sent and says the same to everything.
 #[derive(Default)]
@@ -74,8 +74,7 @@ fn every_example_of_the_help_is_a_command_line_that_makes_one_request() {
                 continue;
             }
             let line: Vec<&str> = words.iter().map(String::as_str).collect();
-            let env = Env::new(BIN);
-            let made = sent_in(&env, &line).request.verb;
+            let made = sent_in(&adopt::env(), &line).request.verb;
             let own = (command.build)(&Default::default()).map(|verb| verb.name());
             if let Ok(own) = own {
                 assert_eq!(made.name(), own, "{example}");

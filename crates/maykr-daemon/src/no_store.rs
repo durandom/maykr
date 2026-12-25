@@ -4,8 +4,8 @@
 //! says that it holds no work, and unknown stops.
 
 use maykr_core::{
-    Actor, Bead, BeadError, BeadFilter, BeadId, BeadStore, BeadUpdate, Change, ChangeSeq,
-    ClaimNumber, Fact, NewBead, SeatAddress, Timestamp,
+    Actor, Adopted, Bead, BeadError, BeadFilter, BeadId, BeadStore, BeadUpdate, Change, ChangeSeq,
+    ClaimNumber, Fact, NewBead, OldBead, SeatAddress, Timestamp,
 };
 
 /// See the head of this file.
@@ -149,6 +149,10 @@ impl BeadStore for NoStore {
         _: Fact,
         _: Timestamp,
     ) -> Result<(), BeadError> {
+        none()
+    }
+
+    fn adopt(&mut self, _: &[OldBead], _: Timestamp) -> Result<Adopted, BeadError> {
         none()
     }
 

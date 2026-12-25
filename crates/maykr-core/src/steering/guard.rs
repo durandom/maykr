@@ -2,14 +2,16 @@
 //! work store. Agents never steer, and neither does the daemon; a fact from
 //! evidence is the daemon's alone to record.
 
+use std::collections::BTreeSet;
+
 use thiserror::Error;
 
 use super::effective::{judge, path};
 use super::{Go, STEER_GO, Steering, is_reserved_label, is_reserved_metadata};
 use crate::protocol::{ALARM, ALARM_ENTRY, INBOX, INBOX_ENTRY, REPLY_TO, WAITING_ON};
 use crate::{
-    Actor, Bead, BeadError, BeadFilter, BeadId, BeadStore, BeadUpdate, Change, ChangeSeq,
-    ClaimNumber, Fact, NewBead, SeatAddress, Timestamp, field,
+    Actor, Adopted, Adoption, Bead, BeadError, BeadFilter, BeadId, BeadStore, BeadUpdate, Change,
+    ChangeSeq, ClaimNumber, Fact, NewBead, OldBead, SeatAddress, Timestamp, field,
 };
 
 /// A write someone intends to make: one per writing verb of the Bead facade,
@@ -65,6 +67,10 @@ pub enum Write<'a> {
     RecordFact {
         bead: &'a BeadId,
     },
+    /// Judged as the daemon's: the verb takes no actor.
+    Adopt {
+        beads: &'a [OldBead],
+    },
 }
 
 /// Why the guard refused a write: it would have been steering by an actor
@@ -115,6 +121,21 @@ pub enum Refusal {
     #[error("an agent writes no entry of the Inbox: the metadata entry {key} is the daemon's")]
     InboxEntry { key: String },
 
+    /// An old bead that would come to lie below a bead that came over before
+    /// and that a go lets be worked on: the go would cover what the Slayer
+    /// has not seen here.
+    #[error(
+        "old bead {bead} would come to lie below {parent}, where the go on {carrier} lets work \
+         begin: put a hold on {parent} or clear that go, adopt, look at what came, and lift the \
+         hold then"
+    )]
+    OldBeadBelowGo {
+        bead: BeadId,
+        parent: BeadId,
+        /// The bead that carries the go.
+        carrier: BeadId,
+    },
+
     /// The seat a decision wakes, changed or removed after it was set.
     #[error("the seat that the answer to {bead} wakes is set once: only the Slayer changes it")]
     ReplyTo { bead: BeadId },
@@ -163,7 +184,9 @@ impl Steering {
     ///   of the Inbox, an agent writes no reply or notice there, the seat a
     ///   decision wakes is set once, what an owner waits on is said by the
     ///   seat that owns the bead or by the daemon, and no agent says what
-    ///   the pager says.
+    ///   the pager says;
+    /// - old beads bring no label of the reserved namespace, and none comes
+    ///   to lie where a go lets work begin. One that would refuses them all.
     pub fn check(
         &self,
         store: &dyn BeadStore,
@@ -218,6 +241,13 @@ impl Steering {
                     on: on.clone(),
                 })
             }
+            Write::Adopt { beads } => {
+                let mut labels = beads.iter().flat_map(|bead| &bead.labels);
+                match labels.find_map(|label| reserved_label(label)) {
+                    Some(refusal) => Some(refusal),
+                    None => self.below_go(store, beads)?,
+                }
+            }
             Write::Close { bead } if is_agent => {
                 let work = store.show(bead)?.kind.is_work();
                 work.then(|| Refusal::CloseByAgent { bead: bead.clone() })
@@ -240,6 +270,35 @@ impl Steering {
             Some(refusal) => Err(BeadError::Refused(refusal)),
             None => Ok(()),
         }
+    }
+
+    /// The first old bead that would come to lie below a bead of the store
+    /// that may be worked on. A new bead links to nothing but new beads and
+    /// adopted ones, and below a new one it is that one's parent that
+    /// counts.
+    fn below_go(
+        &self,
+        store: &dyn BeadStore,
+        beads: &[OldBead],
+    ) -> Result<Option<Refusal>, BeadError> {
+        let adoption = Adoption::of(&store.list(&BeadFilter::default())?, beads)?;
+        let new: BTreeSet<&BeadId> = adoption.new.iter().map(|bead| &bead.id).collect();
+        for bead in &adoption.new {
+            let Some(parent) = bead.parent.as_ref().filter(|id| !new.contains(id)) else {
+                continue;
+            };
+            let found = self.effective(store, parent)?;
+            if found.may_work()
+                && let Go::InEffect { source } = found.go
+            {
+                return Ok(Some(Refusal::OldBeadBelowGo {
+                    bead: bead.id.clone(),
+                    parent: parent.clone(),
+                    carrier: source,
+                }));
+            }
+        }
+        Ok(None)
     }
 }
 
@@ -520,6 +579,11 @@ impl<S: BeadStore> BeadStore for Guarded<S> {
     ) -> Result<(), BeadError> {
         self.check(actor, Write::RecordFact { bead: id })?;
         self.store.record_fact(actor, id, fact, at)
+    }
+
+    fn adopt(&mut self, beads: &[OldBead], at: Timestamp) -> Result<Adopted, BeadError> {
+        self.check(&Actor::Daemon, Write::Adopt { beads })?;
+        self.store.adopt(beads, at)
     }
 
     fn changes_since(&self, cursor: ChangeSeq) -> Result<Vec<Change>, BeadError> {

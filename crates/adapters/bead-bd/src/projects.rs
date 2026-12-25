@@ -19,9 +19,9 @@ use std::rc::Rc;
 
 use maykr_api::{Added, ByHand, Declaration, Parts, Placed, ProjectError, Projects};
 use maykr_core::{
-    Actor, ArenaName, Bead, BeadError, BeadFilter, BeadId, BeadStore, BeadUpdate, Change,
-    ChangeSeq, ClaimNumber, Fact, NewBead, ProjectKey, SeatAddress, Timestamp, ToolVersion,
-    Worktrees,
+    Actor, Adopted, ArenaName, Bead, BeadError, BeadFilter, BeadId, BeadStore, BeadUpdate, Change,
+    ChangeSeq, ClaimNumber, Fact, NewBead, OldBead, ProjectKey, SeatAddress, Timestamp,
+    ToolVersion, Worktrees,
 };
 use maykr_daemon::store_switch::{Opener, recover};
 use maykr_daemon::tools::Site;
@@ -422,6 +422,10 @@ impl BeadStore for OpenStore {
 
     fn record_fact(&mut self, actor: &Actor, id: &BeadId, fact: Fact, at: Timestamp) -> Done {
         self.0.borrow_mut().record_fact(actor, id, fact, at)
+    }
+
+    fn adopt(&mut self, beads: &[OldBead], at: Timestamp) -> Done<Adopted> {
+        self.0.borrow_mut().adopt(beads, at)
     }
 
     fn changes_since(&self, cursor: ChangeSeq) -> Done<Vec<Change>> {

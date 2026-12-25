@@ -31,3 +31,9 @@ pub const ALARM: &str = "alarm";
 /// stands at the pager. The daemon writes them, and a rule wakes the
 /// coordinating role on one of them; an agent neither sets nor removes one.
 pub const ALARM_ENTRY: &str = "alarm.";
+
+/// The label and the metadata entry of a bead that was copied from an old
+/// store. The label is for finding such beads, and anyone may take it off.
+/// The entry is the mark: a later adoption knows the bead by it. Its text
+/// says for people what the bead was over there.
+pub const ADOPTED: &str = "adopted";

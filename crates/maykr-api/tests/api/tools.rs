@@ -6,7 +6,10 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use maykr_api::{Api, Credentials, ErrorCode, Reply, Request, Settings, TerminalClaim, Verb};
-use maykr_core::{ArenaName, Mux, Tool, ToolName, ToolVersion, Wanted};
+use maykr_core::{
+    ArenaName, Backlog, BeadId, BeadKind, BeadStore, Mux, OldBead, Tool, ToolName, ToolVersion,
+    Wanted,
+};
 use maykr_engine::{HeldWork, ManagedTool, Tools};
 use maykr_testkit::{FakeBackup, FakeTool};
 
@@ -352,6 +355,55 @@ fn an_upgrade_in_pieces_answers_between_them_and_closes_the_work_while_it_is_cop
     assert_eq!(upgrades[0].outcome, "upgraded");
     assert_eq!(api.upgrading(), None);
     assert!(ask(&mut api, &slayer, write()).is_ok());
+}
+
+/// An adoption tries its import on a copy beside the store, under the name
+/// an upgrade gives its own copies. While an upgrade copies the work the
+/// adoption is refused, so the two never meet.
+#[test]
+fn old_beads_are_not_adopted_while_an_upgrade_copies_the_work() {
+    let w = world();
+    let shelf = Shelf::new();
+    shelf.backup.in_pieces(2);
+    let slayer = w.slayer();
+    let holding = Box::new(Held(Rc::new(Cell::new(0))));
+    let tools = shelf.tools().holding(name("work-store"), holding);
+    let mut api = shelf.api(&w).with_tools(tools);
+    let now = super::t(1);
+    let old: BeadId = parsed("shop-1");
+    let adopt = || {
+        let backlog = Backlog {
+            beads: vec![OldBead::new(old.clone(), BeadKind::Task, "An old bead")],
+            left_out: Vec::new(),
+        };
+        maykr_api::Request::new(Verb::ProjectAdopt {
+            project: w.project.clone(),
+            backlog,
+        })
+    };
+    let wanted = maykr_api::Request::new(upgrade("work-store"));
+    assert_eq!(api.begin_upgrade(&wanted, &slayer), Some(()));
+
+    let mut answers = Vec::new();
+    loop {
+        let step = api.upgrading().expect("an upgrade is under way");
+        if step.ends_with("backup") || step.ends_with("reopen") {
+            let answer = api.handle(&adopt(), &slayer, now).into_result();
+            answers.push(answer.map_err(|error| error.code));
+        }
+        if api.upgrade_piece(now).is_some() {
+            break;
+        }
+    }
+
+    assert_eq!(answers.len(), 6, "{answers:?}");
+    let refused = |answer: &Result<Reply, ErrorCode>| *answer == Err(ErrorCode::Unavailable);
+    assert!(answers.iter().all(refused), "{answers:?}");
+    assert!(w.store().show(&old).is_err());
+    // When the upgrade is over the same request brings them.
+    let answer = api.handle(&adopt(), &slayer, now).into_result();
+    assert!(answer.is_ok(), "{answer:?}");
+    assert!(w.store().show(&old).is_ok());
 }
 
 #[test]

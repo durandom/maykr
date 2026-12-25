@@ -6,6 +6,7 @@
 //! leaves these tests out, for a machine without one. Without the variable
 //! they fail and say so.
 
+mod adopt;
 mod backup;
 mod journal;
 mod projects;

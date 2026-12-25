@@ -7,8 +7,8 @@ use thiserror::Error;
 
 use crate::steering::Refusal;
 use crate::{
-    Actor, BeadId, BeadKind, BeadState, Change, ChangeSeq, ClaimNumber, Fact, SeatAddress,
-    Timestamp,
+    Actor, Adopted, BeadId, BeadKind, BeadState, Change, ChangeSeq, ClaimNumber, Fact, OldBead,
+    SeatAddress, Timestamp,
 };
 
 /// The names a `FieldSet` change gives the fields of a bead.
@@ -30,7 +30,7 @@ pub mod field {
 /// A unit of work, as the work store holds it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Bead {
-    /// Given by the store at creation.
+    /// Given by the store at creation. An adopted bead keeps the one it had.
     pub id: BeadId,
     /// Set at creation, never changed.
     pub kind: BeadKind,
@@ -208,6 +208,10 @@ pub enum BeadError {
     #[error("bead {id} cannot depend on {on}: it would wait for itself")]
     DependencyCycle { id: BeadId, on: BeadId },
 
+    /// A tracker among old beads: a Project has one, and it is not old.
+    #[error("old bead {id} is a tracker: a Project has one, and the daemon made it")]
+    SecondTracker { id: BeadId },
+
     /// The write guard in front of the store refused the write: the actor
     /// may not make it. A store without the guard never gives this.
     #[error(transparent)]
@@ -379,6 +383,23 @@ pub trait BeadStore {
         fact: Fact,
         at: Timestamp,
     ) -> Result<(), BeadError>;
+
+    /// Copies beads of an old store into this one. `Adoption::of` says which
+    /// of them come over and which of their links are made.
+    ///
+    /// A new bead keeps its id and says what it said. It gets the label and
+    /// the metadata entry `protocol::ADOPTED`, has no owner and was handed
+    /// to nobody. A closed one is closed from the start, also above one that
+    /// is not. A bead that is there already is never touched.
+    ///
+    /// It takes no actor: the changes are the daemon's, all of the time
+    /// `at`, but for a comment, which keeps the time it was written at. The
+    /// new beads stand behind all others in the order of creation, and in
+    /// no order among themselves.
+    ///
+    /// An error may leave some of the new beads here. The same beads handed
+    /// in again bring the rest.
+    fn adopt(&mut self, beads: &[OldBead], at: Timestamp) -> Result<Adopted, BeadError>;
 
     /// The changes with a number greater than `cursor`, in order. Numbers
     /// start above zero, so `ChangeSeq(0)` gives every change there is.

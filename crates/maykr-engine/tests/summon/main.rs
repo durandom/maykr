@@ -2,6 +2,7 @@
 //! receipt, the reconciling tick and the cap, and all of it again with the
 //! engine killed after every side effect.
 
+mod adopt;
 mod alarms;
 mod brief;
 mod closing;

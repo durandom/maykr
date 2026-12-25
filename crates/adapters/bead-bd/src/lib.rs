@@ -16,6 +16,7 @@
 //! The adapter runs the binary it is told to run, in the home it is told
 //! to use, on the directory it is told to use, and never one it found.
 
+mod adopt;
 mod envelope;
 mod journal;
 mod projects;
@@ -27,8 +28,8 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use maykr_core::{
-    Actor, Bead, BeadError, BeadFilter, BeadId, BeadState, BeadStore, BeadUpdate, Change,
-    ChangeKind, ChangeSeq, ClaimNumber, Fact, NewBead, ProjectKey, SeatAddress, Timestamp,
+    Actor, Adopted, Bead, BeadError, BeadFilter, BeadId, BeadState, BeadStore, BeadUpdate, Change,
+    ChangeKind, ChangeSeq, ClaimNumber, Fact, NewBead, OldBead, ProjectKey, SeatAddress, Timestamp,
 };
 use thiserror::Error;
 
@@ -354,7 +355,8 @@ fn is_store(dir: &Path) -> bool {
 }
 
 /// Takes away what a restore that failed made: nothing was there before,
-/// and an empty store must not pass for the restored one.
+/// and an empty store must not pass for the restored one. A copy that was
+/// only made to try something goes the same way.
 fn forget(dir: &Path) {
     let _ = std::fs::remove_dir_all(dir);
     for beside in [".gate.lock", ".gate.lock.info"] {
@@ -580,6 +582,9 @@ impl BeadStore for BdStore {
         }
         if let Some(parent) = &new.parent {
             args.push(format!("--parent={parent}"));
+            // A child gets the prefix of its parent, and an adopted parent
+            // may have another one than the store.
+            args.push("--force".to_owned());
         }
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
         let said = self.write(Envelope::new(actor, at), &args, None)?;
@@ -934,6 +939,10 @@ impl BeadStore for BdStore {
         kept.fact = Some(KeptFact { n, what });
         let flags = [format!("--metadata={}", kept.metadata())];
         self.update_issue(actor, at, id, &flags)
+    }
+
+    fn adopt(&mut self, beads: &[OldBead], at: Timestamp) -> Result<Adopted, BeadError> {
+        self.bring(beads, at)
     }
 
     fn changes_since(&self, cursor: ChangeSeq) -> Result<Vec<Change>, BeadError> {

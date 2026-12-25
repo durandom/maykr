@@ -11,10 +11,14 @@
 //! The expression is called once per case and must give a new, empty store
 //! each time.
 
+use std::collections::{BTreeMap, BTreeSet};
+
+use maykr_core::protocol::ADOPTED;
 use maykr_core::{
-    Actor, Bead, BeadError, BeadFilter, BeadId, BeadKind, BeadState, BeadStore, BeadUpdate, Change,
-    ChangeKind, ChangeSeq, ClaimNumber, Comment, Fact, LandingResult, NewBead, Owner, Report,
-    SeatAddress, SessionEnd, Timestamp, Verdict, field,
+    Actor, Adopted, Bead, BeadError, BeadFilter, BeadId, BeadKind, BeadState, BeadStore,
+    BeadUpdate, Change, ChangeKind, ChangeSeq, ClaimNumber, Comment, Fact, LandingResult, Link,
+    NewBead, OldBead, OldComment, Owner, Report, SeatAddress, SessionEnd, Timestamp, Verdict,
+    field,
 };
 
 /// Lists the cases once. From the list come `CASES` and the tests that
@@ -124,6 +128,17 @@ cases![
     record_fact_leaves_the_bead_as_it_is,
     the_same_fact_recorded_twice_is_two_changes,
     a_fact_is_stored_from_any_actor,
+    an_adopted_bead_keeps_its_id_and_everything_it_says,
+    an_adopted_bead_is_marked_and_has_neither_owner_nor_seat,
+    a_closed_bead_comes_over_closed_also_above_an_open_one,
+    an_old_comment_keeps_its_time_and_is_the_daemons,
+    adopting_again_brings_only_what_is_not_there_and_touches_nothing,
+    an_id_that_is_in_use_is_left_alone_and_named,
+    a_link_to_a_bead_that_did_not_come_over_is_dropped_and_named,
+    a_link_to_an_id_in_use_is_dropped_and_named,
+    a_link_the_store_would_refuse_is_dropped_and_named,
+    an_adopted_bead_takes_every_later_write_and_a_child,
+    a_tracker_is_never_adopted,
     every_verb_refuses_an_unknown_id,
     every_writing_verb_records_its_changes_in_rising_order,
     changes_are_numbered_in_strictly_rising_order,
@@ -1838,6 +1853,467 @@ fn a_fact_is_stored_from_any_actor(store: &mut dyn BeadStore) {
     let changes = changes_after(store, before);
     let by: Vec<&Actor> = changes.iter().map(|c| &c.actor).collect();
     assert_eq!(by, actors.iter().collect::<Vec<_>>());
+}
+
+// adopt
+
+fn id(text: &str) -> BeadId {
+    text.parse().expect("a bead id")
+}
+
+/// An old task, open, that says nothing but its title.
+fn old(text: &str) -> OldBead {
+    OldBead::new(id(text), BeadKind::Task, format!("Old {text}"))
+}
+
+/// An old task that lies below another bead.
+fn old_below(text: &str, parent: &str) -> OldBead {
+    OldBead {
+        parent: Some(id(parent)),
+        ..old(text)
+    }
+}
+
+/// An old task that waits for other beads.
+fn old_waiting(text: &str, on: &[&str]) -> OldBead {
+    OldBead {
+        dependencies: on.iter().copied().map(id).collect(),
+        ..old(text)
+    }
+}
+
+fn link(from: &str, to: &str) -> Link {
+    Link {
+        from: id(from),
+        to: id(to),
+    }
+}
+
+/// What an adoption gives that made these beads and left nothing.
+fn all_new(made: &[&str]) -> Adopted {
+    Adopted {
+        new: made.iter().copied().map(id).collect(),
+        ..Adopted::default()
+    }
+}
+
+fn an_adopted_bead_keeps_its_id_and_everything_it_says(store: &mut dyn BeadStore) {
+    let here = task(store, "Made here before");
+    let epic = OldBead::new(id("shop-7qd"), BeadKind::Epic, "Open the shop");
+    let first = old_below("shop-7qd.1", "shop-7qd");
+    let bug = OldBead {
+        description: "Two rows, one shown.\n\n- a line that starts with a dash".to_owned(),
+        acceptance: "Both rows are \"there\".".to_owned(),
+        parent: Some(id("shop-7qd")),
+        dependencies: BTreeSet::from([id("shop-7qd.1"), id("shop-old_idea")]),
+        labels: BTreeSet::from(["risky".to_owned(), "cart, and more".to_owned()]),
+        was: "bug, open, priority 1".to_owned(),
+        ..OldBead::new(
+            id("shop-7qd.2"),
+            BeadKind::Bug,
+            "The cart loses a row, \u{fc}ber Nacht",
+        )
+    };
+    let idea = OldBead::new(id("shop-old_idea"), BeadKind::Idea, "Sell on Sundays");
+    let before = cursor(store);
+
+    let done = store.adopt(&[bug, epic, first, idea], t(5)).unwrap();
+
+    // The new ones are named in the order they were given.
+    let made = ["shop-7qd.2", "shop-7qd", "shop-7qd.1", "shop-old_idea"];
+    assert_eq!(done, all_new(&made));
+    let expected = Bead {
+        id: id("shop-7qd.2"),
+        kind: BeadKind::Bug,
+        state: BeadState::Open,
+        title: "The cart loses a row, \u{fc}ber Nacht".to_owned(),
+        description: "Two rows, one shown.\n\n- a line that starts with a dash".to_owned(),
+        acceptance: "Both rows are \"there\".".to_owned(),
+        parent: Some(id("shop-7qd")),
+        labels: [ADOPTED, "cart, and more", "risky"]
+            .map(str::to_owned)
+            .into(),
+        metadata: BTreeMap::from([(ADOPTED.to_owned(), "bug, open, priority 1".to_owned())]),
+        dependencies: BTreeSet::from([id("shop-7qd.1"), id("shop-old_idea")]),
+        assigned: None,
+        owner: None,
+        comments: Vec::new(),
+    };
+    assert_eq!(store.show(&id("shop-7qd.2")), Ok(expected));
+    let epic = store.show(&id("shop-7qd")).unwrap();
+    assert_eq!((epic.kind, epic.parent), (BeadKind::Epic, None));
+    assert_eq!(
+        store.show(&id("shop-old_idea")).unwrap().kind,
+        BeadKind::Idea
+    );
+
+    // They stand after what was here, each once, and each was created once.
+    let listed = listed(store, BeadFilter::default());
+    assert_eq!((listed.len(), &listed[0]), (5, &here));
+    let changes = changes_after(store, before);
+    let created = |change: &&Change| matches!(change.what, ChangeKind::Created { .. });
+    let created: BTreeSet<&BeadId> = changes.iter().filter(created).map(|c| &c.bead).collect();
+    assert_eq!(created, done.new.iter().collect());
+    assert_rising(&changes);
+}
+
+fn an_adopted_bead_is_marked_and_has_neither_owner_nor_seat(store: &mut dyn BeadStore) {
+    task(store, "Made here");
+    let before = cursor(store);
+    let bead = OldBead {
+        labels: BTreeSet::from(["docs".to_owned()]),
+        was: "feature, in progress".to_owned(),
+        ..old("shop-1")
+    };
+
+    store.adopt(&[bead], t(3)).unwrap();
+
+    let bead = store.show(&id("shop-1")).unwrap();
+    assert_eq!(bead.labels, [ADOPTED, "docs"].map(str::to_owned).into());
+    assert_eq!(bead.metadata[ADOPTED], "feature, in progress");
+    assert_eq!(bead.metadata.len(), 1);
+    assert_eq!((bead.owner, bead.assigned), (None, None));
+    let adopted = BeadFilter {
+        label: Some(ADOPTED.to_owned()),
+        ..BeadFilter::default()
+    };
+    assert_eq!(listed(store, adopted), [id("shop-1")]);
+
+    // Every change is the daemon's, at the time it was handed.
+    let changes = changes_after(store, before);
+    for change in &changes {
+        assert_eq!((&change.actor, change.at), (&Actor::Daemon, t(3)));
+        assert_eq!(change.bead, id("shop-1"));
+    }
+    let done: Vec<ChangeKind> = changes.into_iter().map(|change| change.what).collect();
+    assert_eq!(
+        done,
+        [
+            ChangeKind::Created {
+                kind: BeadKind::Task
+            },
+            field_set(field::metadata(ADOPTED), None, Some("feature, in progress")),
+            label_added(ADOPTED),
+            label_added("docs"),
+        ]
+    );
+}
+
+/// `close` refuses this and an old store may hold it all the same: what was
+/// closed there does not come back as work.
+fn a_closed_bead_comes_over_closed_also_above_an_open_one(store: &mut dyn BeadStore) {
+    let closed = |bead: OldBead| OldBead {
+        closed: true,
+        ..bead
+    };
+    let beads = [
+        closed(old("shop-1")),
+        old_below("shop-1.1", "shop-1"),
+        closed(old_waiting("shop-2", &["shop-1.1"])),
+        old_waiting("shop-3", &["shop-2"]),
+    ];
+    let before = cursor(store);
+
+    store.adopt(&beads, t(1)).unwrap();
+
+    let state = |text: &str| store.show(&id(text)).unwrap().state;
+    assert_eq!(state("shop-1"), BeadState::Closed);
+    assert_eq!(state("shop-1.1"), BeadState::Open);
+    assert_eq!(state("shop-2"), BeadState::Closed);
+    // The open ones could be worked on: what they wait for is closed.
+    let ready: BTreeSet<BeadId> = ready(store).into_iter().collect();
+    assert_eq!(ready, BTreeSet::from([id("shop-1.1"), id("shop-3")]));
+    let changes = changes_after(store, before);
+    let closed = |change: &&Change| change.what == ChangeKind::Closed;
+    let closed: BTreeSet<&BeadId> = changes.iter().filter(closed).map(|c| &c.bead).collect();
+    assert_eq!(closed, BTreeSet::from([&id("shop-1"), &id("shop-2")]));
+}
+
+/// Nobody can say here who the old author was to maykr. The daemon brings
+/// the text, and the time is the one it was written at.
+fn an_old_comment_keeps_its_time_and_is_the_daemons(store: &mut dyn BeadStore) {
+    let written = |seconds: u64, text: &str| OldComment {
+        at: Timestamp::from_unix_millis(1_700_000_000_123 + seconds * 1000),
+        text: text.to_owned(),
+    };
+    let comments = vec![
+        written(0, "ada: Which rows?"),
+        written(60, "- bob: \"Both\",\nand the third."),
+        // Two at the same time stay in their order.
+        written(60, "ada: Seen."),
+    ];
+    let bead = OldBead {
+        comments: comments.clone(),
+        ..old("shop-1")
+    };
+
+    store.adopt(&[bead], t(9)).unwrap();
+
+    let held = store.show(&id("shop-1")).unwrap().comments;
+    assert_eq!(held.len(), 3, "{held:?}");
+    for (held, given) in held.iter().zip(&comments) {
+        assert_eq!((&held.text, held.at), (&given.text, given.at));
+        assert_eq!((&held.author, &held.to), (&Actor::Daemon, &None));
+    }
+    assert!(held[0].seq < held[1].seq && held[1].seq < held[2].seq);
+    // The change of a comment has the number and the time of the comment.
+    let changes = all_changes(store);
+    for comment in &held {
+        let change = changes.iter().find(|change| change.seq == comment.seq);
+        let change = change.expect("the change that added the comment");
+        assert_eq!(change.what, ChangeKind::CommentAdded { to: None });
+        assert_eq!((&change.actor, change.at), (&Actor::Daemon, comment.at));
+    }
+}
+
+fn adopting_again_brings_only_what_is_not_there_and_touches_nothing(store: &mut dyn BeadStore) {
+    store.adopt(&[old("shop-1"), old("shop-2")], t(1)).unwrap();
+    // Since then one was rewritten and lost its label, the other was closed.
+    let update = BeadUpdate::new().title("Rewritten here");
+    store
+        .update(&agent("uac@maykr"), &id("shop-1"), update, t(2))
+        .unwrap();
+    store
+        .remove_label(&Actor::Slayer, &id("shop-1"), ADOPTED, t(3))
+        .unwrap();
+    store.close(&Actor::Daemon, &id("shop-2"), t(4)).unwrap();
+    let held = [id("shop-1"), id("shop-2")].map(|id| store.show(&id).unwrap());
+    let before = cursor(store);
+
+    // The old store went on: another title, a comment, a link, two more.
+    let changed = OldBead {
+        title: "Another title over there".to_owned(),
+        comments: vec![OldComment {
+            at: t(0),
+            text: "ada: More.".to_owned(),
+        }],
+        ..old_waiting("shop-1", &["shop-3"])
+    };
+    let later = [
+        changed,
+        old("shop-2"),
+        old_below("shop-3", "shop-1"),
+        // A link to a bead that came over before is made.
+        old_waiting("shop-4", &["shop-2"]),
+    ];
+    let done = store.adopt(&later, t(5)).unwrap();
+
+    let there = Adopted {
+        there: vec![id("shop-1"), id("shop-2")],
+        ..all_new(&["shop-3", "shop-4"])
+    };
+    assert_eq!(done, there);
+    for bead in &held {
+        assert_eq!(store.show(&bead.id).as_ref(), Ok(bead));
+    }
+    let three = store.show(&id("shop-3")).unwrap();
+    assert_eq!(three.parent, Some(id("shop-1")));
+    let four = store.show(&id("shop-4")).unwrap();
+    assert_eq!(four.dependencies, BTreeSet::from([id("shop-2")]));
+    let changes = changes_after(store, before);
+    let touched: BTreeSet<&BeadId> = changes.iter().map(|change| &change.bead).collect();
+    assert_eq!(touched, BTreeSet::from([&id("shop-3"), &id("shop-4")]));
+
+    // Once more, and with nothing at all: nothing is written.
+    let before = cursor(store);
+    let done = store.adopt(&later, t(6)).unwrap();
+    let all = ["shop-1", "shop-2", "shop-3", "shop-4"].map(id);
+    assert_eq!((done.new, done.there), (vec![], all.to_vec()));
+    assert_eq!(store.adopt(&[], t(7)), Ok(Adopted::default()));
+    assert_eq!(changes_after(store, before), []);
+}
+
+fn an_id_that_is_in_use_is_left_alone_and_named(store: &mut dyn BeadStore) {
+    let here = task(store, "Made here");
+    let held = store.show(&here).unwrap();
+    let before = cursor(store);
+    let same = OldBead::new(here.clone(), BeadKind::Bug, "Another bead of that id");
+    let twice = OldBead::new(id("shop-1"), BeadKind::Bug, "The same id a second time");
+
+    let done = store.adopt(&[same, old("shop-1"), twice], t(1)).unwrap();
+
+    let expected = Adopted {
+        taken: vec![here.clone(), id("shop-1")],
+        ..all_new(&["shop-1"])
+    };
+    assert_eq!(done, expected);
+    assert_eq!(store.show(&here), Ok(held));
+    assert_eq!(store.show(&id("shop-1")).unwrap().title, "Old shop-1");
+    let changes = changes_after(store, before);
+    assert!(changes.iter().all(|change| change.bead == id("shop-1")));
+}
+
+fn a_link_to_a_bead_that_did_not_come_over_is_dropped_and_named(store: &mut dyn BeadStore) {
+    let both = OldBead {
+        parent: Some(id("shop-gone")),
+        ..old_waiting("shop-1", &["shop-2", "shop-mail"])
+    };
+
+    let done = store.adopt(&[both, old("shop-2")], t(1)).unwrap();
+
+    // The parents are judged first, then what a bead waits for.
+    let expected = Adopted {
+        dropped: vec![link("shop-1", "shop-gone"), link("shop-1", "shop-mail")],
+        ..all_new(&["shop-1", "shop-2"])
+    };
+    assert_eq!(done, expected);
+    let bead = store.show(&id("shop-1")).unwrap();
+    assert_eq!(bead.parent, None);
+    assert_eq!(bead.dependencies, BTreeSet::from([id("shop-2")]));
+}
+
+/// The bead of that id is another one. A link to it would tie old work to
+/// work it never had to do with.
+fn a_link_to_an_id_in_use_is_dropped_and_named(store: &mut dyn BeadStore) {
+    let here = add(store, BeadKind::Epic, "Made here");
+    let same = OldBead::new(here.clone(), BeadKind::Epic, "The old epic");
+    let beads = [
+        same,
+        old_below("shop-1", here.as_str()),
+        old_waiting("shop-2", &[here.as_str()]),
+    ];
+
+    let done = store.adopt(&beads, t(1)).unwrap();
+
+    let expected = Adopted {
+        taken: vec![here.clone()],
+        dropped: vec![link("shop-1", here.as_str()), link("shop-2", here.as_str())],
+        ..all_new(&["shop-1", "shop-2"])
+    };
+    assert_eq!(done, expected);
+    assert_eq!(store.show(&id("shop-1")).unwrap().parent, None);
+    assert!(store.show(&id("shop-2")).unwrap().dependencies.is_empty());
+}
+
+/// An old store may hold links this one lets nobody make: a bead that waits
+/// for itself, for the bead above it or for one below it, a ring, a bead
+/// below itself. The rest of the bead comes over.
+fn a_link_the_store_would_refuse_is_dropped_and_named(store: &mut dyn BeadStore) {
+    let both = |text: &str, parent: &str, on: &[&str]| OldBead {
+        parent: Some(id(parent)),
+        ..old_waiting(text, on)
+    };
+    let beads = [
+        // Itself, twice over.
+        both("shop-1", "shop-1", &["shop-1"]),
+        // Two beads that lie below each other: the first link stands.
+        old_below("shop-2", "shop-3"),
+        old_below("shop-3", "shop-2"),
+        // A ring over three beads: the link that closes it goes.
+        old_waiting("shop-4", &["shop-5"]),
+        old_waiting("shop-5", &["shop-6"]),
+        old_waiting("shop-6", &["shop-4"]),
+        // Below shop-8 and shop-9: it waits for both, and the upper for it.
+        both("shop-7", "shop-8", &["shop-8", "shop-9"]),
+        old_below("shop-8", "shop-9"),
+        old_waiting("shop-9", &["shop-7"]),
+    ];
+
+    let done = store.adopt(&beads, t(1)).unwrap();
+
+    let all = [1, 2, 3, 4, 5, 6, 7, 8, 9].map(|n| format!("shop-{n}"));
+    let expected = Adopted {
+        dropped: vec![
+            link("shop-1", "shop-1"),
+            link("shop-3", "shop-2"),
+            link("shop-1", "shop-1"),
+            link("shop-6", "shop-4"),
+            link("shop-7", "shop-8"),
+            link("shop-7", "shop-9"),
+            link("shop-9", "shop-7"),
+        ],
+        ..all_new(&all.each_ref().map(String::as_str))
+    };
+    assert_eq!(done, expected);
+    let shown = |text: &str| store.show(&id(text)).unwrap();
+    let parents = all.each_ref().map(|text| shown(text).parent);
+    let mut wanted = [const { None }; 9];
+    wanted[1] = Some(id("shop-3"));
+    wanted[6] = Some(id("shop-8"));
+    wanted[7] = Some(id("shop-9"));
+    assert_eq!(parents, wanted);
+    let waits = all.each_ref().map(|text| shown(text).dependencies);
+    let mut wanted = [const { BTreeSet::new() }; 9];
+    wanted[3] = BTreeSet::from([id("shop-5")]);
+    wanted[4] = BTreeSet::from([id("shop-6")]);
+    assert_eq!(waits, wanted);
+}
+
+/// Nothing sets an adopted bead apart from one made here but its mark.
+fn an_adopted_bead_takes_every_later_write_and_a_child(store: &mut dyn BeadStore) {
+    let beads = [
+        old("shop-7qd"),
+        old_below("shop-7qd.1", "shop-7qd"),
+        old("shop-2"),
+    ];
+    store.adopt(&beads, t(1)).unwrap();
+    let here = task(store, "Made here");
+    let (parent, one, two) = (id("shop-7qd"), id("shop-7qd.1"), id("shop-2"));
+    let uac = agent("uac@maykr");
+    let sentinel = agent(SENTINEL);
+    let before = cursor(store);
+
+    // A child made here gets an id nobody has, also beside an old child.
+    let new = NewBead::new(BeadKind::Task, "A new child").parent(parent.clone());
+    let child = store.create(&uac, new, t(2)).unwrap();
+    assert!(![&parent, &one, &two, &here].contains(&&child), "{child}");
+    assert_eq!(store.show(&child).unwrap().parent, Some(parent.clone()));
+    let below = BeadFilter {
+        parent: Some(parent.clone()),
+        ..BeadFilter::default()
+    };
+    assert_eq!(listed(store, below), [one.clone(), child.clone()]);
+
+    let update = BeadUpdate::new()
+        .title("Another title")
+        .set_metadata("head", "abc");
+    store.update(&uac, &one, update, t(3)).unwrap();
+    store.comment(&uac, &one, None, "Mind it.", t(4)).unwrap();
+    store.add_label(&uac, &one, "docs", t(5)).unwrap();
+    store.remove_label(&uac, &one, "docs", t(6)).unwrap();
+    store.add_dependency(&uac, &one, &two, t(7)).unwrap();
+    store.add_dependency(&uac, &here, &two, t(8)).unwrap();
+    store.remove_dependency(&uac, &one, &two, t(9)).unwrap();
+    store.assign(&uac, &one, &seat(SENTINEL), t(10)).unwrap();
+    let number = store
+        .claim(&sentinel, &one, &seat(SENTINEL), LEASE, t(11))
+        .unwrap();
+    store.renew(&sentinel, &one, number, t(900), t(12)).unwrap();
+    store.release(&sentinel, &one, number, t(13)).unwrap();
+    store
+        .record_fact(&Actor::Daemon, &one, Fact::TimerFired, t(14))
+        .unwrap();
+    store.close(&Actor::Daemon, &one, t(15)).unwrap();
+    store.reopen(&Actor::Slayer, &one, t(16)).unwrap();
+
+    let bead = store.show(&one).unwrap();
+    assert_eq!(bead.title, "Another title");
+    assert_eq!(bead.metadata["head"], "abc");
+    // The mark stays beside what was set since.
+    assert!(bead.metadata.contains_key(ADOPTED));
+    assert_eq!(bead.assigned, Some(seat(SENTINEL)));
+    assert_eq!((bead.owner, bead.state), (None, BeadState::Open));
+    assert_eq!(bead.comments.len(), 1);
+    let on_one = changes_after(store, before);
+    let on_one = on_one.iter().filter(|change| change.bead == one);
+    // The title, the entry, and one change for each verb after them.
+    assert_eq!(on_one.count(), 14);
+}
+
+/// A Project has one tracker, and the daemon made it. The reader brings the
+/// old one as a task; one that comes as a tracker is a mistake, and nothing
+/// of the adoption is written.
+fn a_tracker_is_never_adopted(store: &mut dyn BeadStore) {
+    task(store, "Made here");
+    let before = cursor(store);
+    let tracker = OldBead::new(id("shop-0"), BeadKind::Tracker, "shop");
+
+    let refused = store.adopt(&[old("shop-1"), tracker], t(1));
+
+    let why = BeadError::SecondTracker { id: id("shop-0") };
+    assert_eq!(refused, Err(why));
+    assert_eq!(changes_after(store, before), []);
+    assert_eq!(store.show(&id("shop-1")), Err(not_found(&id("shop-1"))));
 }
 
 // unknown ids

@@ -14,8 +14,10 @@ pub mod seat;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::io::{IsTerminal, Read};
+use std::path::Path;
 
 use maykr_api::{Envelope, Response, Transport, TransportError};
+use maykr_core::Backlog;
 use maykr_core::Secret;
 use maykr_daemon::{CONFIG_ENV, DAEMON_ENV, Endpoint, Home, STATE_ENV, SocketTransport};
 
@@ -40,8 +42,21 @@ pub const TOKEN_FILE_ENV: &str = maykr_core::env::TOKEN_FILE;
 /// The environment variable that names the Project meant.
 pub const PROJECT_ENV: &str = maykr_core::env::PROJECT;
 
+/// How a client reads the beads a project had before it came to maykr. What
+/// their file looks like only an adapter knows, and only the binary knows
+/// the adapter: the client is given this.
+#[derive(Debug, Clone, Copy)]
+pub struct OldStore {
+    /// Reads the file the old beads were exported to.
+    pub read: fn(&Path) -> Result<Backlog, String>,
+    /// How such a file is made, for whoever has none.
+    pub how: &'static str,
+    /// Whether the directory the client runs in has an old store.
+    pub here: bool,
+}
+
 /// What a client reads of its surroundings.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default)]
 pub struct Env {
     /// The path of the executable, the home directory written as `~`.
     pub bin: String,
@@ -62,6 +77,8 @@ pub struct Env {
     seats: Option<std::path::PathBuf>,
     /// What was piped in, when it was asked for.
     piped: Option<Secret>,
+    /// What reads old beads. `None`: this client reads none.
+    old_store: Option<OldStore>,
 }
 
 /// Whose token a call goes with.
@@ -88,6 +105,7 @@ impl Env {
             above: Vec::new(),
             seats: None,
             piped: None,
+            old_store: None,
         }
     }
 
@@ -189,6 +207,18 @@ impl Env {
     /// The checkout the client runs in, when it was asked for and is one.
     pub fn checkout(&self) -> Option<&checkout::Checkout> {
         self.checkout.as_ref()
+    }
+
+    /// The same environment, with what reads old beads.
+    #[must_use]
+    pub fn with_old_store(mut self, store: OldStore) -> Self {
+        self.old_store = Some(store);
+        self
+    }
+
+    /// What reads old beads, when this client can.
+    pub fn old_store(&self) -> Option<OldStore> {
+        self.old_store
     }
 
     /// The same environment, on a device of this name.
@@ -318,6 +348,7 @@ impl Env {
             above: Vec::new(),
             seats,
             piped: None,
+            old_store: None,
         }
     }
 

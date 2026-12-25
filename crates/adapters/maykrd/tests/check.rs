@@ -746,6 +746,7 @@ fn the_daemon_writes_a_declared_project_into_its_own_configuration() {
     let request = Request::new(Verb::ProjectDeclare {
         project: project.clone(),
         declaration: declared(),
+        backlog: None,
     });
     let now = Timestamp::from_unix_millis(1_798_000_000_000);
 

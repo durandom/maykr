@@ -2,6 +2,7 @@
 //! calling is decided by the daemon alone, and every entry point of the
 //! engine can be reached by the one who may reach it.
 
+mod adopt;
 mod alarms;
 mod beads;
 mod forge;
@@ -30,8 +31,9 @@ use maykr_api::{
 use maykr_core::rule::SeatScope;
 use maykr_core::steering::Action;
 use maykr_core::{
-    Actor, ArenaName, BeadId, BeadKind, BeadStore, Change, ChangeSeq, ClaimNumber, InboxKind,
-    LedgerState, Mux, NewBead, ParseError, ProjectKey, Report, SeatAddress, SummonId, Timestamp,
+    Actor, ArenaName, Backlog, BeadId, BeadKind, BeadStore, Change, ChangeSeq, ClaimNumber,
+    InboxKind, LedgerState, Mux, NewBead, OldBead, ParseError, ProjectKey, Report, SeatAddress,
+    SummonId, Timestamp,
 };
 use maykr_engine::{Config, DEFAULT_MAX_HOPS, RoleConfig};
 use maykr_testkit::{FakeProjects, FakeProof, FakeTokens};
@@ -440,6 +442,14 @@ fn every_verb(w: &World) -> Vec<Verb> {
         Verb::ProjectDeclare {
             project: parsed("another"),
             declaration: declaration(),
+            backlog: Some(Backlog::default()),
+        },
+        Verb::ProjectAdopt {
+            project: w.project.clone(),
+            backlog: Backlog {
+                beads: vec![OldBead::new(parsed("old-1"), BeadKind::Task, "Old")],
+                left_out: Vec::new(),
+            },
         },
         Verb::ProjectList {},
         Verb::WorktreeShow {

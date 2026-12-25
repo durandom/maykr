@@ -22,4 +22,6 @@ maykr-daemon = { path = "../../maykr-daemon" }
 # The manager of the tools: the upgrade of the work store's tool is tested
 # through it.
 maykr-engine = { path = "../../maykr-engine" }
+# Reads the export of an old store, on its way into a real one.
+maykr-old-store = { path = "../old-store" }
 maykr-testkit = { path = "../../maykr-testkit" }

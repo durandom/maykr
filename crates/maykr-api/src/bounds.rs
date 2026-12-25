@@ -25,7 +25,10 @@
 use std::time::Duration;
 
 /// How long one call of the tool that keeps the work may take before it is
-/// killed. The slowest one measured took five seconds.
+/// killed. The slowest one measured took five seconds. The import of old
+/// beads is slower: three thousand of them took twenty-five, and it is done
+/// twice, on a copy first. So an adoption is the one job that may outlast
+/// `JOB`.
 pub const STORE_CALL: Duration = Duration::from_secs(45);
 
 /// How long one command may take at most that is no call of that tool: on

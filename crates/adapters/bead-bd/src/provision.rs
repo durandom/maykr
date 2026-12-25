@@ -21,9 +21,9 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use maykr_core::{
-    Actor, Backup, BackupError, Bead, BeadError, BeadFilter, BeadKind, BeadState, BeadStore,
-    BeadUpdate, Call, Change, ChangeSeq, CheckReport, Fact, NewBead, ProjectKey, SeatAddress,
-    Timestamp, ToolError, ToolVersion,
+    Actor, Backup, BackupError, Bead, BeadError, BeadFilter, BeadId, BeadKind, BeadState,
+    BeadStore, BeadUpdate, Call, Change, ChangeSeq, CheckReport, Fact, NewBead, OldBead,
+    OldComment, ProjectKey, SeatAddress, Timestamp, ToolError, ToolVersion,
 };
 use maykr_daemon::backups::Copies;
 use maykr_daemon::tools::{Arch, ArchiveSource, Download, Os, Platform, Recipe, Site};
@@ -204,12 +204,13 @@ const CREATE: &str = "a store is created and opened";
 const WRITE: &str = "beads are created, changed, labelled, linked and commented";
 const CLAIM: &str = "a claim is taken, renewed and released, and an old claim number is refused";
 const CLOSE: &str = "a bead is closed and opened again, and a fact is recorded";
+const ADOPT: &str = "old beads come over with their ids, links and comments, and take a child";
 const JOURNAL: &str = "the journal gives every change, and the store opened again reads the same";
 const BACKUP: &str = "a backup restores into a new directory with every bead and the whole journal";
 
 /// The cases of the check, in the order they are run. A case that fails
 /// ends the check: the ones after it build on it.
-pub const SMOKE_CASES: &[&str] = &[CREATE, WRITE, CLAIM, CLOSE, JOURNAL, BACKUP];
+pub const SMOKE_CASES: &[&str] = &[CREATE, WRITE, CLAIM, CLOSE, ADOPT, JOURNAL, BACKUP];
 
 /// A time in the throwaway store.
 const fn t(seconds: u64) -> Timestamp {
@@ -266,6 +267,9 @@ pub fn smoke(tool: &Tool, dir: &Path) -> CheckReport {
     if !run(&mut report, close(&mut store, &epic, &task)) {
         return report;
     }
+    if !run(&mut report, adopt(&mut store)) {
+        return report;
+    }
     if !run(&mut report, journal(tool, &store)) {
         return report;
     }
@@ -286,7 +290,7 @@ fn agent() -> Actor {
     }
 }
 
-fn write(store: &mut BdStore) -> Step<(maykr_core::BeadId, maykr_core::BeadId)> {
+fn write(store: &mut BdStore) -> Step<(BeadId, BeadId)> {
     let slayer = Actor::Slayer;
     let new = NewBead::new(BeadKind::Epic, "Epic");
     let epic = store.create(&slayer, new, t(1)).map_err(said)?;
@@ -336,7 +340,7 @@ fn write(store: &mut BdStore) -> Step<(maykr_core::BeadId, maykr_core::BeadId)> 
     Ok((epic, task))
 }
 
-fn claim(store: &mut BdStore, task: &maykr_core::BeadId) -> Step {
+fn claim(store: &mut BdStore, task: &BeadId) -> Step {
     let number = store
         .claim(&agent(), task, &seat(), t(600), t(12))
         .map_err(said)?;
@@ -361,7 +365,7 @@ fn claim(store: &mut BdStore, task: &maykr_core::BeadId) -> Step {
     store.release(&agent(), task, next, t(18)).map_err(said)
 }
 
-fn close(store: &mut BdStore, epic: &maykr_core::BeadId, task: &maykr_core::BeadId) -> Step {
+fn close(store: &mut BdStore, epic: &BeadId, task: &BeadId) -> Step {
     let open = store.close(&Actor::Slayer, epic, t(19));
     must(
         matches!(open, Err(BeadError::OpenChildren { .. })),
@@ -374,6 +378,48 @@ fn close(store: &mut BdStore, epic: &maykr_core::BeadId, task: &maykr_core::Bead
     store.reopen(&Actor::Slayer, task, t(22)).map_err(said)?;
     let held = store.show(task).map_err(said)?;
     must(held.state != BeadState::Closed, "the bead stayed closed")
+}
+
+/// The ids begin with another prefix than the store's, as old ones do.
+fn adopt(store: &mut BdStore) -> Step {
+    let id = |text: &str| text.parse::<BeadId>().expect("a bead id");
+    let comment = OldComment {
+        at: t(1),
+        text: "Said before.".to_owned(),
+    };
+    let done = OldBead {
+        closed: true,
+        parent: Some(id("old-1")),
+        comments: vec![comment.clone()],
+        ..OldBead::new(id("old-1.1"), BeadKind::Task, "Old, done")
+    };
+    let open = OldBead {
+        dependencies: [id("old-1.1")].into(),
+        ..OldBead::new(id("old-2"), BeadKind::Bug, "Old, open")
+    };
+    let epic = OldBead::new(id("old-1"), BeadKind::Epic, "Old epic");
+    let came = store.adopt(&[epic, done, open], t(23)).map_err(said)?;
+    must(
+        came.new.len() == 3 && came.dropped.is_empty(),
+        "not every old bead and link came over",
+    )?;
+    let held = store.show(&id("old-1.1")).map_err(said)?;
+    must(
+        held.state == BeadState::Closed && held.parent == Some(id("old-1")),
+        "an old bead is not what it was",
+    )?;
+    must(
+        matches!(&held.comments[..], [one] if one.at == comment.at && one.text == comment.text),
+        "an old comment is not what it was",
+    )?;
+    let held = store.show(&id("old-2")).map_err(said)?;
+    must(
+        held.dependencies.contains(&id("old-1.1")),
+        "an old dependency is lost",
+    )?;
+    let new = NewBead::new(BeadKind::Task, "New below old").parent(id("old-1"));
+    store.create(&Actor::Slayer, new, t(24)).map_err(said)?;
+    Ok(())
 }
 
 fn journal(tool: &Tool, store: &BdStore) -> Step {

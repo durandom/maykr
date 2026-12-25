@@ -2,6 +2,7 @@
 //! to find out what became of it by a command that is safe to ask again.
 
 use maykr_api::Verb;
+use maykr_core::protocol::ADOPTED;
 
 /// What became of a request nobody answered.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -13,6 +14,9 @@ pub enum After {
     /// Nothing shows whether it was done, and it need not be known: done
     /// twice, it comes to the same.
     Twice { comes_to: String },
+    /// This command shows how far it came, and the same command again does
+    /// the rest: it does nothing twice.
+    GoOn { command: String, shows: String },
 }
 
 fn look(command: impl Into<String>, shows: &str) -> After {
@@ -82,6 +86,15 @@ pub fn after(verb: &Verb) -> After {
         Verb::SecretSet { .. } => look("secret list", "when its value was set"),
         Verb::Create { .. } => look("list", "the bead, if it was made"),
         Verb::Apply { .. } => look("changes", "the change, if it was made"),
+        Verb::ProjectDeclare {
+            project,
+            backlog: Some(_),
+            ..
+        }
+        | Verb::ProjectAdopt { project, .. } => After::GoOn {
+            command: format!("list --label {ADOPTED} --project {project}"),
+            shows: "the old beads that came over".to_owned(),
+        },
         Verb::ProjectAdd { .. } | Verb::ProjectDeclare { .. } => {
             look("project list", "the Project, if it was added")
         }
