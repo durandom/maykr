@@ -1,14 +1,18 @@
 //! `maykrd`: the daemon of maykr.
 
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use maykr_client::Env;
 use maykr_daemon::Home;
 use maykr_daemon::process::stop_on_signals;
+use maykrd::service::Service;
 
 const HELP: &str = "\
 maykrd: the daemon of maykr
 
   maykrd                      run the daemon over its home until it is told to stop
+  maykrd --service            the same, with its log in maykrd.log of the state directory
   maykrd check                read the whole configuration and say what is missing or wrong;
                              writes nothing, starts nothing; exit 1 if something is
   maykrd init                 write the shipped harness configuration where none is
@@ -18,6 +22,15 @@ maykrd: the daemon of maykr
                              not be looked at
   maykrd ring                 ring the Slayer once with the program of bell.toml, whatever
                              the time; exit 1 if it did not take the ring
+  maykrd service install [--program <path>]
+                             write the definition by which launchd starts the daemon at every
+                             login and again after a failure; starts nothing
+  maykrd service start        have launchd start the daemon, and wait until it listens; refused
+                             while one runs that launchd did not start
+  maykrd service stop         end the daemon over this home, whoever started it, after the job
+                             it has in hand; it stays down until the next login
+  maykrd service status       definition, job, daemon, log and what to do next
+  maykrd service remove       take the definition away; ends nothing
   maykrd --version
   maykrd --help
 
@@ -31,6 +44,24 @@ fn home() -> Result<Home, String> {
     Home::from_env(|name| std::env::var(name).ok()).map_err(|error| error.to_string())
 }
 
+/// The daemon as a job of this user. launchd reads the definition below
+/// their home directory, and nowhere else.
+fn job() -> Result<Service, String> {
+    let user = std::env::var("HOME").map_err(|error| format!("HOME cannot be told: {error}"))?;
+    if !Path::new(&user).is_absolute() {
+        return Err(format!("HOME is {user:?}, which is not an absolute path"));
+    }
+    Ok(Service::new(home()?, Path::new(&user)))
+}
+
+/// The same, for whoever may have a hand in it: no session.
+fn service() -> Result<Service, String> {
+    if Env::from_process().in_session() {
+        return Err("this is a session: the daemon's service is for the Slayer".to_owned());
+    }
+    job()
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
@@ -39,8 +70,10 @@ fn main() -> ExitCode {
             let stop = stop_on_signals().map_err(|error| error.to_string())?;
             maykrd::run::run(&home, &stop, &mut std::io::stderr())
         }),
+        ["--service"] => home().and_then(|home| maykrd::service::run(&home)),
         ["check"] => home().map(|home| {
-            let report = maykrd::check::check(&home);
+            let mut report = maykrd::check::check(&home);
+            report.0.extend(job().ok().map(|job| job.finding()));
             println!("{report}");
             if report.problems() > 0 {
                 std::process::exit(1);
@@ -77,6 +110,29 @@ fn main() -> ExitCode {
         }),
         ["ring"] => home().and_then(|home| {
             println!("{}", maykrd::ring::ring(&home)?);
+            Ok(())
+        }),
+        ["service", "install"] | ["service", "install", "--program", _] => {
+            service().and_then(|service| {
+                let program = match args.get(3) {
+                    Some(named) => PathBuf::from(named),
+                    None => std::env::current_exe().map_err(|error| error.to_string())?,
+                };
+                println!("{}", service.install(&program)?);
+                Ok(())
+            })
+        }
+        [
+            "service",
+            command @ ("start" | "stop" | "status" | "remove"),
+        ] => service().and_then(|service| {
+            let said = match *command {
+                "start" => service.start(),
+                "stop" => service.stop(),
+                "status" => service.status(),
+                _ => service.remove(),
+            };
+            println!("{}", said?);
             Ok(())
         }),
         ["--version"] => {

@@ -18,6 +18,7 @@
 //!   Slayer's configuration has none.
 //! - [`ring`]: `maykrd ring`, which rings the Slayer once by hand.
 //! - [`run`]: the process.
+//! - [`service`]: the process as a job of its host.
 
 pub mod arena_tools;
 pub mod check;
@@ -32,6 +33,7 @@ pub mod rest;
 pub mod ring;
 pub mod run;
 pub mod seats;
+pub mod service;
 pub mod ways;
 
 /// The file of the mint in the configuration tree: which Project gets a
