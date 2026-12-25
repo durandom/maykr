@@ -104,6 +104,10 @@ impl FakeProjects {
     pub fn make_unavailable(&self, project: &ProjectKey) {
         self.with(project, |held| held.unavailable = true);
     }
+
+    pub fn make_available(&self, project: &ProjectKey) {
+        self.with(project, |held| held.unavailable = false);
+    }
 }
 
 impl FakeProjects {

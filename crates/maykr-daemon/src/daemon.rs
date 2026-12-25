@@ -26,6 +26,7 @@ use maykr_engine::Step;
 
 use crate::away::Contacts;
 use crate::backups::{About, Backups};
+use crate::bell::{Ringing, Rung};
 
 /// How long a Project waits for its next beat when nobody writes to it,
 /// unless the daemon's own file says otherwise.
@@ -54,6 +55,8 @@ pub struct Daemon<P, T, V> {
     /// When the Slayer was last to be told something and could not be.
     not_told: Option<Timestamp>,
     chore: Option<Box<dyn Chore>>,
+    /// What rings the Slayer, when something does.
+    bell: Option<Ringing>,
 }
 
 /// How long the daemon waits before it tries again to tell the Slayer
@@ -85,6 +88,7 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Daemon<P, T, V> {
             contacts: None,
             not_told: None,
             chore: None,
+            bell: None,
         }
     }
 
@@ -192,6 +196,37 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Daemon<P, T, V> {
             }
         }
         (!lines.is_empty()).then(|| lines.join("; "))
+    }
+
+    /// The same daemon, ringing the Slayer for the decisions that wait.
+    #[must_use]
+    pub fn with_bell(mut self, bell: Ringing) -> Self {
+        self.bell = Some(bell);
+        self
+    }
+
+    /// One piece of the ringing, if one is due (`Ringing`): a word to the
+    /// Slayer that nothing rings, a look into one Inbox, or whether a ring
+    /// arrived. Nothing that goes wrong here stops the daemon or a beat.
+    pub fn ring(&mut self, now: Timestamp) -> Rung {
+        let tells = !self.tells_later(now);
+        let Some(bell) = &mut self.bell else {
+            return Rung::Nothing;
+        };
+        let _job = Job::begin(JOB);
+        if tells && let Some(text) = bell.untold() {
+            return Rung::Did(match self.api.tell(None, &text, now) {
+                Ok(()) => bell.told(format!("the Slayer was told: {text}")),
+                Err(error) => {
+                    self.not_told = Some(now);
+                    let why = error.message;
+                    Some(format!("the Slayer cannot be told: {why}: {text}"))
+                }
+            });
+        }
+        // Projects that cannot be listed now are listed the next time.
+        let projects = self.api.projects().unwrap_or_default();
+        bell.turn(now, &projects, |project| self.api.waiting(project))
     }
 
     /// Begins the upgrade a request asks for, when it is one and whoever

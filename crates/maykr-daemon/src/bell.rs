@@ -17,20 +17,53 @@
 //!
 //! Without the file nobody is rung. The arguments may hold a secret: they
 //! are in no error, no log and no Inbox.
+//!
+//! - A bead does not say when it was made. So the time of a decision begins
+//!   when the daemon first sees it in the Inbox: a ring may come late, and
+//!   never early.
+//! - The Inbox of every Project is read once a minute, one per turn of the
+//!   daemon, and again before every ring. Only decisions ring: an agent can
+//!   write a notice and a reply as it likes.
+//! - Quiet hours hold a ring. At their end a decision rings once, however
+//!   many of its two rings they held.
+//! - What rings does so on a thread of its own: a channel that hangs costs
+//!   nobody else a moment.
+//! - A ring that did not arrive is no ring. It is tried again with every
+//!   look, and the Slayer is told once.
+//! - An unknown state answers nothing: an Inbox that cannot be read is no
+//!   empty one, and while nobody says what time it is, it is quiet.
+//!
+//! When a decision was first seen and when it rang is written down in
+//! `<state>/bell.json`. The Inbox alone says what waits. So the file may be
+//! lost at any time: every decision that waits is new then.
 
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::fmt;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::PathBuf;
 use std::process::Command;
+use std::rc::Rc;
+use std::sync::mpsc::{self, TryRecvError};
+use std::thread;
 use std::time::Duration;
 
+use maykr_api::{ApiError, InboxView};
 use maykr_bounded::Limit;
-use serde::Deserialize;
+use maykr_core::{BeadId, Bell, BellError, InboxKind, ProjectKey, Ring, Timestamp};
+use serde::{Deserialize, Serialize};
 
-use crate::{FilesError, Home};
+use crate::backups::{Trouble, passed};
+use crate::{FilesError, Home, private};
 
 /// The name of the file in the configuration tree.
 pub const BELL: &str = "bell.toml";
+
+/// The name of the file in the state tree.
+pub const RECORD: &str = "bell.json";
+
+/// How long after a look into every Inbox the next one begins.
+const EVERY: Duration = Duration::from_secs(60);
 
 /// How long one ring may take unless the file says otherwise.
 const PATIENCE: Duration = Duration::from_secs(60);
@@ -210,6 +243,420 @@ pub fn local_minute() -> Option<u16> {
     (ran.code == Some(0)).then(|| minutes(&ran.stdout))?
 }
 
+/// What is known of a decision that waits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+struct Seen {
+    /// When the daemon first saw it.
+    first: Timestamp,
+    /// When it rang last.
+    rang: Option<Timestamp>,
+}
+
+impl Plan {
+    /// Whether a decision rings now, quiet or not. One that rang when its
+    /// second ring was due already has had its last one.
+    fn is_due(&self, seen: &Seen, now: Timestamp) -> bool {
+        let since = |at: Timestamp| {
+            let gone = at.unix_millis().saturating_sub(seen.first.unix_millis());
+            Duration::from_millis(gone)
+        };
+        match seen.rang {
+            None => since(now) >= self.after,
+            Some(last) => since(last) < self.remind && since(now) >= self.remind,
+        }
+    }
+}
+
+/// The decisions that wait in one Project.
+type Waiting = BTreeMap<BeadId, Seen>;
+
+/// `<state>/bell.json`.
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct Record {
+    projects: BTreeMap<ProjectKey, Waiting>,
+    /// Why nothing rings, from the first ring that did not arrive to the
+    /// next one that does.
+    trouble: Option<Trouble>,
+}
+
+/// What the daemon did about the bell in one turn.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Rung {
+    /// Nothing is due.
+    Nothing,
+    /// A ring is out, and whether it arrived is not known yet.
+    Waits,
+    /// One piece was done, with a line for the log when there is something
+    /// to say. No line holds a text of the work.
+    Did(Option<String>),
+}
+
+/// The bell, and what it has to ring for. See the head of this file.
+pub struct Ringing {
+    path: PathBuf,
+    plan: Plan,
+    minute: Box<dyn Fn() -> Option<u16>>,
+    channel: String,
+    rings: mpsc::Sender<Ring>,
+    answers: mpsc::Receiver<Result<(), BellError>>,
+    record: Record,
+    /// When the last look into every Inbox was over.
+    looked: Option<Timestamp>,
+    /// The Projects this look still has to read, the one in hand first.
+    left: VecDeque<ProjectKey>,
+    /// The decisions of that one whose ring did not arrive in this look.
+    missed: BTreeSet<BeadId>,
+    /// The decision a ring is out for.
+    out: Option<(ProjectKey, BeadId)>,
+    /// Told after every change on the disk.
+    step: Rc<dyn Fn()>,
+}
+
+impl fmt::Debug for Ringing {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Ringing")
+            .field("channel", &self.channel)
+            .field("plan", &self.plan)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Ringing {
+    /// Rings `bell` by this plan, on a thread that ends when this value goes
+    /// and the ring in hand is over. `minute` says which minute of the day
+    /// it is here (`local_minute`): it is asked when a ring is due.
+    pub fn new(
+        home: &Home,
+        plan: Plan,
+        mut bell: Box<dyn Bell>,
+        minute: Box<dyn Fn() -> Option<u16>>,
+    ) -> Self {
+        let path = home.state().join(RECORD);
+        let held = fs::read_to_string(&path).ok();
+        let record = held.and_then(|text| serde_json::from_str(&text).ok());
+        let channel = bell.channel();
+        let (rings, queue) = mpsc::channel::<Ring>();
+        let (tell, answers) = mpsc::channel();
+        thread::spawn(move || {
+            for ring in queue {
+                if tell.send(bell.ring(&ring)).is_err() {
+                    return;
+                }
+            }
+        });
+        Self {
+            path,
+            plan,
+            minute,
+            channel,
+            rings,
+            answers,
+            record: record.unwrap_or_default(),
+            looked: None,
+            left: VecDeque::new(),
+            missed: BTreeSet::new(),
+            out: None,
+            step: Rc::new(|| {}),
+        }
+    }
+
+    /// The same, telling `step` after every change on the disk.
+    #[must_use]
+    pub fn telling(mut self, step: Rc<dyn Fn()>) -> Self {
+        self.step = step;
+        self
+    }
+
+    /// Writes the record, and says why not in the line of the log. What is
+    /// held in memory goes on being right.
+    fn saved(&self, line: Option<String>) -> Option<String> {
+        let text = serde_json::to_vec(&self.record).map_err(std::io::Error::from);
+        // A loss of the machine may cost the last ring: it rings once more.
+        let written = text.and_then(|text| private::replace(&self.path, &text, false));
+        (self.step)();
+        let Err(error) = written else {
+            return line;
+        };
+        let why = format!("{} cannot be written: {error}", self.path.display());
+        Some(match line {
+            Some(line) => format!("{line}; {why}"),
+            None => why,
+        })
+    }
+
+    /// Does one piece, if one is due: takes in whether a ring arrived, or
+    /// reads one Inbox (`read`) and rings for the first decision in it that
+    /// is due.
+    pub(crate) fn turn(
+        &mut self,
+        now: Timestamp,
+        projects: &[ProjectKey],
+        read: impl FnOnce(&ProjectKey) -> Result<Vec<InboxView>, ApiError>,
+    ) -> Rung {
+        if let Some(out) = self.out.take() {
+            let answer = match self.answers.try_recv() {
+                Ok(answer) => answer,
+                Err(TryRecvError::Empty) => {
+                    self.out = Some(out);
+                    return Rung::Waits;
+                }
+                Err(TryRecvError::Disconnected) => Err(BellError::Unreachable {
+                    reason: "what rings has died: start the daemon again".to_owned(),
+                }),
+            };
+            return Rung::Did(self.came_back(out, answer, now));
+        }
+        if self.left.is_empty() {
+            if self.looked.is_some_and(|at| !passed(at, now, EVERY)) {
+                return Rung::Nothing;
+            }
+            self.left.extend(projects.iter().cloned());
+        }
+        let Some(project) = self.left.front().cloned() else {
+            self.looked = Some(now);
+            return Rung::Nothing;
+        };
+        let line = match read(&project) {
+            Ok(items) => self.take_in(&project, &items, now),
+            Err(error) => {
+                let why = error.message;
+                Some(format!(
+                    "the inbox of project {project} cannot be read: {why}"
+                ))
+            }
+        };
+        // While a ring is out the Project stays in hand: its Inbox is read
+        // again before the next one.
+        if self.out.is_none() {
+            self.left.pop_front();
+            self.missed.clear();
+            if self.left.is_empty() {
+                self.looked = Some(now);
+            }
+        }
+        Rung::Did(line)
+    }
+
+    /// Notes which decisions wait in a Project, forgets those that do not
+    /// any more, and sends the ring of the first one that is due.
+    fn take_in(
+        &mut self,
+        project: &ProjectKey,
+        items: &[InboxView],
+        now: Timestamp,
+    ) -> Option<String> {
+        let decides = |item: &&InboxView| item.kind == InboxKind::Decision;
+        let before = self.record.projects.remove(project).unwrap_or_default();
+        let mut waiting = Waiting::new();
+        for item in items.iter().filter(decides) {
+            let new = Seen {
+                first: now,
+                rang: None,
+            };
+            let mut seen = before.get(&item.bead).copied().unwrap_or(new);
+            // A time to come is a clock that was set back.
+            seen.first = seen.first.min(now);
+            waiting.insert(item.bead.clone(), seen);
+        }
+        let due = items.iter().filter(decides).find(|item| {
+            !self.missed.contains(&item.bead) && self.plan.is_due(&waiting[&item.bead], now)
+        });
+        let ring = due.map(|item| (item.bead.clone(), wording(item, waiting[&item.bead].rang)));
+        let changed = waiting != before;
+        if !waiting.is_empty() {
+            self.record.projects.insert(project.clone(), waiting);
+        }
+        let line = if changed { self.saved(None) } else { None };
+        let Some((bead, ring)) = ring else {
+            return line;
+        };
+        match (self.minute)() {
+            Some(minute) if self.plan.quiet.holds(minute) => line,
+            Some(_) => {
+                // A thread that is gone says so when it is asked.
+                let _ = self.rings.send(ring);
+                self.out = Some((project.clone(), bead));
+                line
+            }
+            None => {
+                let why = "the system does not say what time it is".to_owned();
+                self.trouble("no ring", why, now).or(line)
+            }
+        }
+    }
+
+    /// Takes in what came of the ring for a decision.
+    fn came_back(
+        &mut self,
+        (project, bead): (ProjectKey, BeadId),
+        answer: Result<(), BellError>,
+        now: Timestamp,
+    ) -> Option<String> {
+        match answer {
+            Ok(()) => {
+                let held = self.record.projects.get_mut(&project);
+                let seen = held.and_then(|held| held.get_mut(&bead));
+                let again = seen.and_then(|seen| seen.rang.replace(now)).is_some();
+                self.record.trouble = None;
+                let rang = if again { "rang again" } else { "rang" };
+                self.saved(Some(format!("{rang} for {bead} of project {project}")))
+            }
+            Err(error) => {
+                let what = format!("no ring for {bead} of project {project}");
+                self.missed.insert(bead);
+                self.trouble(&what, format!("{}: {error}", self.channel), now)
+            }
+        }
+    }
+
+    /// Notes why nothing rings. Gives a line for the log when that is news.
+    fn trouble(&mut self, what: &str, why: String, now: Timestamp) -> Option<String> {
+        let line = format!("{what}: {why}");
+        match &mut self.record.trouble {
+            Some(trouble) if trouble.text == why => return None,
+            Some(trouble) => trouble.text = why,
+            none => {
+                *none = Some(Trouble {
+                    since: now,
+                    text: why,
+                    told: false,
+                });
+            }
+        }
+        self.saved(Some(line))
+    }
+
+    /// What the Slayer has to hear and did not yet.
+    pub(crate) fn untold(&self) -> Option<String> {
+        let trouble = self.record.trouble.as_ref();
+        let why = &trouble.filter(|trouble| !trouble.told)?.text;
+        Some(format!(
+            "The bell does not ring: {why}. Until it does, decisions wait here and nobody calls \
+             you. The daemon tries again every minute. `maykrd ring` on its host tries the bell \
+             by hand."
+        ))
+    }
+
+    /// The Slayer was told. Gives the line for the log.
+    pub(crate) fn told(&mut self, line: String) -> Option<String> {
+        if let Some(trouble) = &mut self.record.trouble {
+            trouble.told = true;
+        }
+        self.saved(Some(line))
+    }
+}
+
+/// How much of a question a ring holds, in characters.
+const QUESTION: usize = 500;
+
+/// How much of one option, and of a recommendation.
+const OPTION: usize = 100;
+
+/// How many options it lists.
+const OPTIONS: usize = 9;
+
+/// What the Slayer reads of a decision. What an agent wrote stays on the
+/// line it is put on: no line of its own can look like one of the daemon's.
+/// The text says everything without the command, which is the last line.
+///
+/// The command carries what is recommended, when the daemon would take that
+/// for an answer and the Slayer sees all of it above. Else it carries no
+/// option, in the way the help of the CLI writes it: a shell does not run
+/// that by mistake.
+fn wording(item: &InboxView, rang: Option<Timestamp>) -> Ring {
+    let bead = &item.bead;
+    let mut lines = vec![format!("{bead}: {}", line_of(&item.text, QUESTION))];
+    for (n, option) in (1..).zip(item.options.iter().take(OPTIONS)) {
+        lines.push(format!("{n}. {}", line_of(option, OPTION)));
+    }
+    if let Some(more) = item.options.len().checked_sub(OPTIONS + 1) {
+        lines.push(format!("and {} more", more + 1));
+    }
+    let recommended = item.recommendation.as_deref();
+    if let Some(text) = recommended {
+        lines.push(format!("Recommended: {}", line_of(text, OPTION)));
+    }
+    if let Some(seat) = &item.asked_by {
+        lines.push(format!("Asked by {seat}."));
+    }
+    let ready = recommended.filter(|text| {
+        let options = &item.options;
+        options.iter().any(|option| option == text) && line_of(text, OPTION) == *text
+    });
+    let answer = match ready {
+        Some(option) => format!("--option {}", word(option)),
+        None if item.options.is_empty() => "--text <text>".to_owned(),
+        None => "--option <option>".to_owned(),
+    };
+    let project = &item.project;
+    lines.push(String::new());
+    lines.push(format!(
+        "maykr answer {bead} --project {project} {answer}\n"
+    ));
+    let still = if rang.is_some() { "still " } else { "" };
+    Ring {
+        title: format!("A decision {still}waits: {bead}"),
+        text: lines.join("\n"),
+    }
+}
+
+/// A text of the work as part of one line, cut when it is longer than that
+/// many characters.
+fn line_of(text: &str, most: usize) -> String {
+    let clean = strip_controls(text);
+    let line = clean.split_whitespace().collect::<Vec<_>>().join(" ");
+    if line.chars().count() <= most {
+        return line;
+    }
+    let cut: String = line.chars().take(most - 1).collect();
+    format!("{cut}…")
+}
+
+/// A word as a POSIX shell reads it back unchanged.
+fn word(text: &str) -> String {
+    let plain = |c: char| c.is_ascii_alphanumeric() || "-_./:@=+,".contains(c);
+    if !text.is_empty() && text.chars().all(plain) {
+        return text.to_owned();
+    }
+    format!("'{}'", text.replace('\'', r"'\''"))
+}
+
+/// Strips what a terminal would act on: escape sequences whole, and every
+/// other control character. A line break becomes a blank. From vega 1.0.
+fn strip_controls(text: &str) -> String {
+    let mut out = String::new();
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\u{1b}' {
+            match chars.next() {
+                Some('[') => {
+                    for x in chars.by_ref() {
+                        if ('@'..='~').contains(&x) {
+                            break;
+                        }
+                    }
+                }
+                Some(']') => {
+                    while let Some(x) = chars.next() {
+                        if x == '\u{7}' || (x == '\u{1b}' && chars.peek() == Some(&'\\')) {
+                            if x == '\u{1b}' {
+                                chars.next();
+                            }
+                            break;
+                        }
+                    }
+                }
+                _ => {}
+            }
+        } else if c.is_whitespace() {
+            out.push(' ');
+        } else if !c.is_control() {
+            out.push(c);
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -256,6 +703,23 @@ mod tests {
         ] {
             let minute = minutes(time).unwrap();
             assert_eq!(lunch.holds(minute), holds, "{time}");
+        }
+    }
+
+    #[test]
+    fn what_a_terminal_would_act_on_is_taken_out_of_a_text() {
+        for (text, clean) in [
+            ("a\u{1b}[31mred\u{1b}[0m\n\u{1b}]0;title\u{7}b", "ared b"),
+            (
+                "a\u{1b}]8;;https://x.example\u{1b}\\link\u{1b}]8;;\u{1b}\\b",
+                "alinkb",
+            ),
+            ("a\u{7}\u{8}\u{9b}\tb\r\nc", "a b  c"),
+            // Cut off in the middle of a sequence.
+            ("a\u{1b}[31", "a"),
+            ("a\u{1b}", "a"),
+        ] {
+            assert_eq!(strip_controls(text), clean, "{text:?}");
         }
     }
 }
