@@ -175,6 +175,12 @@ verbs and commands of `maykr` for the Bell.
 - The first ring comes up to two looks after the 15 minutes: one to see the decision, one to find
   that it is due.
 - The text is written for a phone and was read on none.
+- Nothing bounds how many decisions a Session asks. So nothing bounds how often the phone rings:
+  twice for each of them.
+- The command of a ring holds the id of the bead as the work store gave it, not quoted. Its ids are
+  letters, digits, dashes and dots. The type of an id would let through what a shell acts on.
+- A Project that was taken out of the home by hand stays in `bell.json`. Its decisions count as due
+  from then on. So a trouble the Slayer was told of ends only when a ring arrives.
 
 ## What needs the real world
 
