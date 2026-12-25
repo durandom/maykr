@@ -472,7 +472,7 @@ pub enum MuxError {
     Unreachable { arena: ArenaName, reason: String },
 
     /// The Arena that was asked has no running session of this id to send
-    /// to.
+    /// to, and no terminal of it to read.
     #[error("no session runs under {id}")]
     NotRunning { id: SummonId },
 
@@ -524,7 +524,9 @@ pub trait Mux {
         SessionView::unknown(self.state(arena, id))
     }
 
-    /// What the terminal of a running session shows.
+    /// What the terminal of a session shows, and of one whose program
+    /// ended by itself what it showed last. A session that was stopped or
+    /// forgotten has no terminal any more: `MuxError::NotRunning`.
     fn screen(&self, arena: &ArenaName, id: &SummonId) -> Result<Screen, MuxError> {
         let _ = id;
         Err(MuxError::Failed {

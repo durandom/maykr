@@ -18,7 +18,7 @@ running[2]{seat,arena,status,source,age,dialog,problem}:
   sentinel@maykr/maykr-7,far,blocked_on_permission,tool,4m,permission,""
   uac@maykr,near,working,tool,2h,none,""
 ended[2]{summon,arena,how}:
-  "30:r4-assign:sentinel@maykr/maykr-6",far,stopped
+  "30:r4-assign:sentinel@maykr/maykr-6",far,stopped and its terminal closed
   "20:r4-assign:sentinel@maykr/maykr-5",far,exited with code 1
 help[2]:
   Run `maykr session show <seat|summon>` to look at one of them
@@ -59,6 +59,8 @@ help[1]: Run `maykr show maykr-7` for the bead it was woken for
 - **CLI.** `maykr session list` and `maykr session show <seat|summon>`.
 - **Engine.** The two notices about a session that cannot be pointed to its summon end with
   `maykr session show <seat>`. A test follows that command from the Inbox to the screen.
+- **Mux**, the last commit of the branch. The last screen of a session that ended by itself can be
+  read.
 
 ## Decided
 
@@ -71,8 +73,10 @@ help[1]: Run `maykr show maykr-7` for the bead it was woken for
 - What waits for somebody comes first: blocked, failed, or with a dialog on the screen. An error
   counts as waiting: nobody goes on by itself after it. The longest comes before the others. Then
   come the other sessions that run, and at last what has ended, the newest first.
-- A session that was stopped has no terminal any more. The show says so, and does not say that a
-  reading failed. A reading that failed says `unknown` and why.
+- A session that was stopped has no terminal any more. The list and the show say so, and do not
+  say that a reading failed. A reading that failed says `unknown` and why.
+- A session that went with its mux when that was started again is listed as "exited and left no
+  code". It has no last screen: another program sits in its terminal.
 - The seat names the Project for `session_show`. The Slayer needs no `--project` for it.
 - Only the Arena the role runs in now is asked. A session from before the role was moved to
   another Arena is not found.
@@ -94,6 +98,9 @@ help[1]: Run `maykr show maykr-7` for the bead it was woken for
 1. **Who may look.** Any session, as in 1.0, but only in its own Project. The Slayer everywhere.
    Nothing is masked: a screen can show a secret, and then every session of the Project can read
    it.
+2. **The last screen of a session that ended by itself is shown.** It may be all that says why the
+   session ended. The contract of the mux said `NotRunning` there; one case changed. It can show a
+   secret as any screen can, until the session is forgotten: the newest eight that ended are kept.
 
 ## Open
 
@@ -121,12 +128,17 @@ help[1]: Run `maykr show maykr-7` for the bead it was woken for
 ## Needs the real world
 
 - One look on the daemon's host and one on a second Arena, with the time each takes.
-- A real program of the harness: what it reports and which dialogs it shows.
+- The last screen on a second Arena. It was read on private servers on one machine. CI has no such
+  server, and the tests with two hosts were not run.
+- A real program of the harness: what it reports, which dialogs it shows, and what stands on its
+  terminal after it ended by itself.
 
 ## Tested
 
-- 31 new tests and a new case of the Mux contract. The case runs over the fake and over the real
-  adapter on private servers.
+- 32 new tests and two new cases of the Mux contract. The cases run over the fake and over the
+  real adapter on private servers.
+- 32 faults were put into the code on purpose. The tests noticed all but one, and that one changes
+  nothing anybody can see: which of two Projects asks an Arena that both share.
 - Both commands ran once against a real daemon on the stage of the rehearsal, with stand-in
   sessions: one that ran, one that was stopped, one whose program was killed. That was a
   scratch test. It is not in the repository.
@@ -134,6 +146,10 @@ help[1]: Run `maykr show maykr-7` for the bead it was woken for
 ## For whoever merges this
 
 - `Session` in the core has a new field, `ended`. A branch that builds a `Session` must fill it.
+- `the_screen_is_read_as_it_stands` in the contract asks a stopped session now, not an ended one.
+  `the_last_screen_of_a_session_that_ended_by_itself_is_still_read` is new.
+- The last commit, "Show the last screen of a session that ended by itself", is the only one that
+  touches the script of the mux adapter. No other needs it, so it can land later.
 - `look.rs` opens the mux as the sweep of the tokens does, through `Projects::open(..).mux`. When a
   seat can be filled in another way, `look.rs` must learn that way too.
 - Every verb and command stands in the usual lists: `request.rs`, `api.rs`, `again.rs`,

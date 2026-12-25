@@ -518,12 +518,13 @@ impl Mux for FakeMux {
                 reason: HIDDEN.to_owned(),
             });
         }
-        match inner.running(arena, id) {
-            Some(session) => Ok(Screen {
+        match inner.sessions.get(&key(arena, id)) {
+            // A stop closes the terminal; a program that ends leaves it.
+            Some(session) if session.ended != Some(Ending::Stopped) => Ok(Screen {
                 text: session.text(),
                 styled: false,
             }),
-            None => Err(MuxError::NotRunning { id: id.clone() }),
+            _ => Err(MuxError::NotRunning { id: id.clone() }),
         }
     }
 

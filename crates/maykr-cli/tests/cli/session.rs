@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use maykr_core::{BlockedOn, LaunchSpec, Mux, ProgramStatus, SummonId};
 use maykr_testkit::mux_contract::Shown;
+use serde_json::{Value, json};
 
 use super::output::shown;
 use super::{World, empty, ganymede, mission, parsed, project, sentinel, triton};
@@ -56,7 +57,7 @@ running[2]{seat,arena,status,source,age,dialog,problem}:
   sentinel@maykr/maykr-7,triton,blocked_on_permission,tool,4m,unrecognized,\"\"
   uac@maykr,ganymede,working,tool,2h,none,\"\"
 ended[2]{summon,arena,how}:
-  \"30:r4-assign:sentinel@maykr/maykr-6\",triton,stopped
+  \"30:r4-assign:sentinel@maykr/maykr-6\",triton,stopped and its terminal closed
   \"20:r4-assign:sentinel@maykr/maykr-5\",triton,exited with code 0
 help[2]:
   Run `maykr session show <seat|summon>` to look at one of them
@@ -180,21 +181,31 @@ fn nothing_on_a_screen_can_pass_for_a_line_of_maykrs_own() {
 }
 
 #[test]
-fn a_session_that_does_not_run_says_how_it_ended_and_why_it_has_no_screen() {
+fn a_session_that_does_not_run_says_how_it_ended_and_shows_what_is_left_of_it() {
     let w = sessions();
     let show = |which: &str| w.toon(&w.slayer, &["session", "show", which]);
 
     let stopped = show("sentinel@maykr/maykr-6");
-    let wanted = "\nstate: stopped\nscreen: none, its terminal was closed when it was stopped\n";
+    let wanted = "\nstate: stopped and its terminal closed\nscreen: none, its terminal is gone\n";
     assert!(stopped.contains(wanted), "{stopped}");
     assert!(
         !stopped.contains("told["),
         "nothing is said of it: {stopped}"
     );
 
+    // The terminal of one that ended by itself still shows its last screen.
     let ended = show("sentinel@maykr/maykr-5");
-    let wanted = "\nstate: exited with code 0\nscreen: none, its terminal shows nothing any more\n";
+    let wanted = "\nstate: exited with code 0\nscreen[1]: >\n";
     assert!(ended.contains(wanted), "{ended}");
+
+    // One that went with its mux left neither a code nor a terminal.
+    let line = ["session", "show", "sentinel@maykr/maykr-5"];
+    let mut lost = w.slayer(&line);
+    lost["session"]["exit_code"] = Value::Null;
+    lost["screen"] = json!({ "is": "gone" });
+    let lost = shown(serde_json::from_value(lost).unwrap(), &line);
+    let wanted = "\nstate: exited and left no code\nscreen: none, its terminal is gone\n";
+    assert!(lost.contains(wanted), "{lost}");
 
     // That is no reading that failed. One that did says why, and once.
     w.projects.mux().hides_screens(&triton(), true);

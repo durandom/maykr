@@ -14,11 +14,13 @@ fn age(told: &ToldView) -> Cell {
     Cell::maybe(told.age_ms.map(span))
 }
 
-/// The state of a session in words: how one that ended did.
+/// The state of a session in words: how one that ended did, and that one
+/// that was stopped has no terminal left to look at.
 fn state(session: &SessionRow) -> String {
     match (session.state.as_str(), session.exit_code) {
         ("exited", Some(code)) => format!("exited with code {code}"),
         ("exited", None) => "exited and left no code".to_owned(),
+        ("stopped", _) => "stopped and its terminal closed".to_owned(),
         (state, _) => state.to_owned(),
     }
 }
@@ -143,15 +145,8 @@ pub fn show(
                 out.lines("screen", &lines);
             }
         }
-        ScreenView::Gone {} if session.state == "stopped" => {
-            out.plain(
-                0,
-                "screen",
-                "none, its terminal was closed when it was stopped",
-            );
-        }
         ScreenView::Gone {} => {
-            out.plain(0, "screen", "none, its terminal shows nothing any more");
+            out.plain(0, "screen", "none, its terminal is gone");
         }
         // Said already.
         ScreenView::Unknown { reason } if session.problem.as_ref() == Some(reason) => {

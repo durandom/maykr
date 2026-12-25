@@ -13,7 +13,8 @@
 //! stop    close the terminal; the session stays, empty
 //! view    state, the status the program reports, who is attached, and what
 //!         the screen shows: input box and dialog
-//! screen  the lines the terminal shows, with their styling
+//! screen  the lines the terminal shows, with their styling; of a program
+//!         that ended by itself, the last it showed
 //! forget  destroy what an ended session left
 //! follow  one long run of `rex events`: a hint for every change
 //! ```
@@ -35,9 +36,10 @@
 //!
 //! rex has no record of how a session ended. The adapter makes the session
 //! itself the record. The terminal is told to stay when its program is over,
-//! and then holds the exit code: the session exited. `stop` closes only the
-//! terminal and leaves the session: a session without its terminal was
-//! stopped. The next `start` under the id clears either away.
+//! and then holds the exit code and the last screen: the session exited.
+//! `stop` closes only the terminal and leaves the session: a session without
+//! its terminal was stopped. The next `start` under the id clears either
+//! away.
 //!
 //! A rex server that is started again restores its sessions, each terminal
 //! with a shell in place of the program it ran. So the terminal's label
@@ -268,7 +270,8 @@ impl RexMux {
     }
 
     /// One look at the session under `id`: what the server has under the
-    /// id and, when a session runs, what it says and shows.
+    /// id and, when a session runs, what it says and shows. Of one whose
+    /// program ended by itself, what it showed last.
     fn look(&self, arena: &ArenaName, id: &SummonId) -> Result<ViewAnswer, MuxError> {
         let arguments = json!({
             "op": "view",
@@ -597,8 +600,8 @@ struct ViewAnswer {
     look: Option<Look>,
 }
 
-/// What a running session says and shows. A part that could not be asked
-/// for is left out.
+/// What a session says and shows. A part that could not be asked for is
+/// left out, and so is all but the screen when its program is over.
 #[derive(Debug, Deserialize)]
 struct Look {
     #[serde(default, deserialize_with = "some_list")]

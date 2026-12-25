@@ -553,6 +553,33 @@ fn a_session_that_was_stopped_has_no_screen_and_that_is_no_failed_read() {
 }
 
 #[test]
+fn a_session_that_ended_by_itself_is_shown_with_its_last_screen() {
+    let w = world();
+    let mut mux = w.projects.mux();
+    let id = started(&w, &ganymede(), "3:r3-post:uac@maykr");
+    let last_words = "\x1b[31mThe limit is reached.\x1b[0m";
+    mux.send(&ganymede(), &id, last_words).unwrap();
+    mux.end(&ganymede(), &id);
+
+    let (row, screen) = show(&w, &w.slayer(), &seat(&uac()));
+
+    assert_eq!((row.state.as_str(), row.exit_code), ("exited", Some(0)));
+    let text = "The limit is reached.\n> ".to_owned();
+    assert_eq!(screen, ScreenView::Shown { text });
+    // What it said while it ran says nothing about it now.
+    assert_eq!(told(&row.status), ("unknown", "nobody", None));
+
+    // One that cannot be read is not one that is gone.
+    mux.hides_screens(&ganymede(), true);
+    let (row, screen) = show(&w, &w.slayer(), &seat(&uac()));
+    assert_eq!(row.state, "exited");
+    let ScreenView::Unknown { reason } = screen else {
+        panic!("it was not read: {screen:?}");
+    };
+    assert!(reason.contains("hides"), "{reason}");
+}
+
+#[test]
 fn looking_changes_nothing() {
     let w = world();
     let session = w.sentinel_at_work(&w.one);
