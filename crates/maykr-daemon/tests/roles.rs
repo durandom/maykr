@@ -160,11 +160,7 @@ fn a_role_file_with_another_word_for_yolo_is_refused() {
 
 #[test]
 fn of_the_shipped_roles_only_the_uac_has_yolo_and_only_when_the_slayer_opens_it() {
-    let scratch = Scratch::new("roles");
-    let home = with_roles(&scratch, DEFAULT_ROLES);
-    write(&home.config().join(ARENAS), TWO_ARENAS);
-
-    let files = files::load(&home, &project()).unwrap();
+    let files = shipped();
 
     let yolo = |name: &str| files.setups[&name.parse().unwrap()].yolo;
     assert_eq!(yolo("uac"), Yolo::Opened);
@@ -524,10 +520,7 @@ fn maykr_ships_a_role_file_for_pm_uac_and_sentinel_that_the_daemon_loads() {
 
 #[test]
 fn a_role_is_told_what_every_session_is_told_and_then_what_its_file_says() {
-    let scratch = Scratch::new("roles");
-    let home = with_roles(&scratch, DEFAULT_ROLES);
-    write(&home.config().join(ARENAS), TWO_ARENAS);
-    let files = files::load(&home, &project()).unwrap();
+    let files = shipped();
     let uac = &files.setups[files.rules.coordinator()];
 
     let text = told(uac);

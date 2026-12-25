@@ -177,7 +177,7 @@ No secret is needed.
 - `orchestration`: a summon that cannot start because of its label leaves no mark in the ledger. The
   view `maykr waits` does not show it.
 - `config`: `Profile::parse` has one more arm, and its message lists `[tiers]` among the parts.
-- Whoever adds to the prompt of the UAC: it has 31 of its 40 lines now.
+- Whoever adds to the prompt of the UAC: it has 32 of its 40 lines now.
 - `browser` changes the last two lines of `docs/reuse-from-vega1.md` too.
 
 ## For MANIFEST.md and PLAN.md
@@ -243,5 +243,6 @@ Small, and not changed:
   prints them as they are. The CLI shows one quoted text with `\n` in it. `maykrd check` puts
   it on one line and turns `"` into `'`. The table is still easy to read in both.
 
-For whoever lands this: `main` gave the shared fake store a way to refuse comments. The failing
-`show` stands apart from it in the file, and the two merge without a hand.
+For whoever lands this: `main` gave the shared fake store a way to refuse comments, and later one
+to be unavailable as a whole. The failing `show` met the second at the merge and needed a hand: a
+store that is unavailable says so first, and that `show` is not counted.
