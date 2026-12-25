@@ -377,28 +377,34 @@ fn tiers(home: &Home, setup: &RoleSetup, model: &ModelChoice) -> Result<Tiers, S
     for (harness, profile) in &setup.profiles {
         match profile.models() {
             Ok(table) => models.extend(table.map(|table| (harness.clone(), table))),
-            Err(left_out) => return Err(no_model(home, harness, &left_out)),
+            Err(left_out) => return Err(no_model(home, harness, &left_out, true)),
         }
     }
     let harness = setup.harness.clone();
     if matches!(model, ModelChoice::Tier(_)) && !models.contains_key(&harness) {
-        return Err(no_model(home, &harness, Tier::ALL));
+        return Err(no_model(home, &harness, Tier::ALL, false));
     }
     Ok(Tiers { harness, models })
 }
 
-/// These tiers have no model in the configuration of a harness: the lines to
-/// add, and their file.
-fn no_model(home: &Home, harness: &str, left_out: &[Tier]) -> String {
+/// These tiers have no model in the configuration of a harness: what to add,
+/// and in which file. It is one line, for `maykrd check` prints one: what
+/// stands at its end is typed as it is, but for the names of the models. With
+/// `table` there is one that leaves these out, and a second is no TOML.
+fn no_model(home: &Home, harness: &str, left_out: &[Tier], table: bool) -> String {
     let names: Vec<&str> = left_out.iter().map(|tier| tier.as_str()).collect();
-    let lines = names.iter().map(|tier| format!("{tier} = \"<model>\"\n"));
+    let models = names.iter().map(|tier| format!("{tier} = \"<model>\""));
+    let models = models.collect::<Vec<_>>().join(", ");
+    let add = if table {
+        format!("the table [tiers] is to have, each on its own line: {models}")
+    } else {
+        format!("its first line is to be: tiers = {{ {models} }}")
+    };
     format!(
         "the configuration of {harness} has no model for {}, and any tier may be asked for. \
-         `maykrd init` writes {} where it is missing; otherwise this is to stand in it:\n\n\
-         [tiers]\n{}",
+         `maykrd init` writes {} where it is missing; otherwise {add}",
         names.join(", "),
         profiles::global_file(home, harness).display(),
-        lines.collect::<String>()
     )
 }
 

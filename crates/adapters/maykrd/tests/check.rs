@@ -435,6 +435,31 @@ fn a_role_on_a_harness_that_may_not_run_is_said_with_what_to_do() {
     }
 }
 
+/// A finding is one line, and what is missing is a table with three. What
+/// the line shows is typed into the file as it stands there, but for the
+/// names of the models.
+#[test]
+fn a_table_that_is_missing_can_be_typed_from_the_line_of_the_check() {
+    let scratch = complete();
+    let file = scratch.path("config/harness/claude.toml");
+    let shipped = fs::read_to_string(&file).unwrap();
+    let (above, below) = shipped.split_once("\n[tiers]\n").unwrap();
+    let (_, below) = below.split_once("\n\n").unwrap();
+    let bare = format!("{above}\n{below}");
+    fs::write(&file, &bare).unwrap();
+
+    let text = check(&scratch.home()).to_string();
+
+    let mut lines = text.lines();
+    let line = lines.find(|line| line.contains("has no model for"));
+    let line = line.unwrap_or_else(|| panic!("{text}"));
+    let from = line.find("tiers = {").unwrap_or_else(|| panic!("{line}"));
+    let to = from + line[from..].find('}').unwrap();
+    let typed = line[from..=to].replace("<model>", "medium");
+    fs::write(&file, format!("{typed}\n{bare}")).unwrap();
+    assert_eq!(problems(&check(&scratch.home())), [""; 0], "{typed}");
+}
+
 /// The lines of the check about the Project that begin like this.
 fn of_widget(scratch: &Scratch, begins: &str) -> Vec<Finding> {
     let Report(all) = check(&scratch.home());

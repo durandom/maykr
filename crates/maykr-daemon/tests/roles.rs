@@ -734,9 +734,11 @@ fn a_tier_without_a_model_refuses_the_configuration_and_prints_the_table_to_add(
     // Where it belongs, and who writes that file when it is not there.
     assert!(reason.contains(file.to_str().unwrap()), "{reason}");
     assert!(reason.contains("`maykrd init`"), "{reason}");
-    // What it prints is all that was missing, but for the names.
-    let table = &reason[reason.find("[tiers]").expect("a table")..];
+    // What it prints is all that was missing, but for the names, and it is
+    // one line: so it can be typed from wherever it is shown.
+    let table = &reason[reason.find("tiers = {").expect("a table")..];
     assert_eq!(table.matches("\"<model>\"").count(), 3, "{table}");
+    assert!(!reason.contains('\n'), "{reason}");
     write(&file, &table.replace("<model>", "medium"));
     let files = load(&home).unwrap();
     let role = &files.config.roles[&"uac".parse().unwrap()];
@@ -753,9 +755,12 @@ fn a_table_that_leaves_a_tier_out_is_refused_whatever_the_role_says() {
 
         let refused = load(&home).unwrap_err().to_string();
 
-        // The line to add, and none that is there.
+        // The line to add, and none that is there. A second table would be
+        // no TOML: the one there is has to get it.
         assert!(refused.contains("budget = \"<model>\""), "{refused}");
         assert!(!refused.contains("balanced = "), "{refused}");
+        assert!(refused.contains("the table [tiers]"), "{refused}");
+        assert!(!refused.contains('\n'), "{refused}");
     }
 }
 
