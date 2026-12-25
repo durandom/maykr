@@ -97,7 +97,7 @@ fn a_declared_text_takes_the_whole_file_and_what_was_there_stays_beside_it() {
 
     instructions::apply(&file, Some("Ours.\n")).unwrap();
 
-    assert_eq!((&*read(&file), mode(&file)), ("Ours.\n", 0o600));
+    assert_eq!((&*read(&file), mode(&file)), ("Ours.\n", 0o644));
     let beside = ["RULES.md.before-maykr", "RULES.md.maykr-bak"];
     for name in beside {
         assert_eq!(read(&root.here(&format!("home/{name}"))), "Theirs.\n");
@@ -121,13 +121,17 @@ fn what_the_first_write_found_is_kept_for_good() {
         assert_eq!(written.as_ref(), Ok(&Some(file.clone())));
         // The usual copy is the last text, this one the first.
         assert_eq!((&*read(&file), read(&backup)), (text, before));
+        assert_eq!(mode(&file), 0o444, "it stays locked");
         assert_eq!(
             (&*read(&first), mode(&first)),
             ("Theirs, from before.\n", 0o444)
         );
-        // A hand writes into the file: the next write takes that away.
+        // A hand unlocks the file and writes into it: the next write takes
+        // that away.
+        set_permissions(&file, PermissionsExt::from_mode(0o644)).unwrap();
         before = format!("{text}By hand.\n");
         root.write("home/RULES.md", &before);
+        set_permissions(&file, PermissionsExt::from_mode(0o444)).unwrap();
     }
 
     let names = ["RULES.md", "RULES.md.before-maykr", "RULES.md.maykr-bak"];

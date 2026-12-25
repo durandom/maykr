@@ -50,8 +50,8 @@ use maykr_core::harness_config::{
 use maykr_harness_files::host::{
     From, Lock, changed, object_of, refused, rewrite, set_up, text_of, unreadable,
 };
-use maykr_harness_files::instructions;
 use maykr_harness_files::json_text::Change;
+use maykr_harness_files::{instructions, shown};
 use serde_json::{Map, Value as Json, json};
 
 use crate::trust::{never_ran, state_file};
@@ -324,16 +324,6 @@ pub(crate) const fn permission_mode(ask: &Ask) -> &'static str {
     }
 }
 
-/// A value for a report. A table or a list is not shown: it may hold
-/// what nobody declared, a login among it.
-fn shown(value: &Json) -> String {
-    match value {
-        Json::Object(members) => format!("a table of {}", members.len()),
-        Json::Array(items) => format!("a list of {}", items.len()),
-        scalar => scalar.to_string(),
-    }
-}
-
 /// How one file of a host stands against the profile.
 struct Merge {
     /// The file after the merge.
@@ -379,8 +369,8 @@ fn merge(
                 let how = match there {
                     None => Differs::Missing,
                     Some(there) => Differs::Changed {
-                        wanted: shown(&wanted),
-                        found: shown(there),
+                        wanted: shown::declared(&wanted),
+                        found: shown::found(there, &wanted),
                     },
                 };
                 merge.drift.push((key.to_string(), how));
@@ -485,7 +475,8 @@ fn lay_state(file: &Path, text: Option<&str>, profile: &Profile) -> Result<Laid,
 }
 
 /// What of a host differs from the profile. Nothing is written, there or
-/// here.
+/// here. It is worked out as `apply` does it: a file that cannot be written
+/// into has no row that says it will be.
 pub(crate) fn drift(
     from: From<'_>,
     profile: &Profile,
@@ -494,10 +485,9 @@ pub(crate) fn drift(
     set_up(from, &host.home.join(DIR))?;
     let mut all = Vec::new();
     let file = settings_file(host);
-    let found = from.object(&file)?.unwrap_or_default();
+    let (_, merged) = lay_settings(&file, from.text(&file)?.as_deref(), profile)?;
     let mut strays = Vec::new();
-    undeclared(&found, profile, &[], &mut strays);
-    let merged = merge(&file, found, profile, |key| !in_state_file(key))?;
+    undeclared(&merged.object, profile, &[], &mut strays);
     let strays = strays.into_iter().map(|key| (key, Differs::Undeclared));
     for (key, how) in merged.drift.into_iter().chain(strays) {
         all.push(Drift {
@@ -512,8 +502,7 @@ pub(crate) fn drift(
         // The rest of the state file is the program's own bookkeeping:
         // only the declared keys are looked at.
         let file = state_file(host);
-        let found = from.object(&file)?.ok_or_else(|| never_ran(&file))?;
-        let merged = merge(&file, found, profile, in_state_file)?;
+        let (_, merged) = lay_state(&file, from.text(&file)?.as_deref(), profile)?;
         for (key, how) in merged.drift {
             all.push(Drift {
                 file: file.clone(),

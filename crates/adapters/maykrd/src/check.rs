@@ -24,7 +24,7 @@ use maykr_daemon::proof::{ALLOWED_SIGNERS, DEFAULT_IDENTITY};
 use maykr_daemon::tools::LocalExec;
 use maykr_daemon::{
     DAEMON_FILE, DaemonConfig, DirShipping, FileSecrets, Home, Programs, SECRETS, TARGET_MARK,
-    evidence, files, utc,
+    evidence, files, profiles, utc,
 };
 use maykr_forge_token_github::Allowlist;
 use maykr_harness_claude::NAME as HARNESS;
@@ -116,13 +116,23 @@ impl Report {
 }
 
 /// A text as one cell of a line: no comma and no line break ends it early.
+/// A character that moves the cursor, or that nobody sees, is written out:
+/// a name from a file could show a line that is none.
 pub(crate) fn cell(text: &str) -> String {
-    let plain = !text.contains([',', '"', '\n']) && !text.is_empty();
-    if plain {
-        return text.to_owned();
+    let mut flat = String::new();
+    for c in text.chars() {
+        match c {
+            '\n' => flat.push(' '),
+            '"' => flat.push('\''),
+            '\u{2028}' | '\u{2029}' => flat.extend(c.escape_unicode()),
+            c if c.is_control() || profiles::unseen(c) => flat.extend(c.escape_unicode()),
+            c => flat.push(c),
+        }
     }
-    let flat = text.replace('\n', " ").replace('"', "'");
-    format!("\"{flat}\"")
+    if text.contains([',', '"', '\n']) || text.is_empty() {
+        flat = format!("\"{flat}\"");
+    }
+    flat
 }
 
 impl fmt::Display for Report {
@@ -703,6 +713,9 @@ pub fn check_at(home: &Home, now: Timestamp) -> Report {
         }
         check_releases(programs, &mut report);
         check_there::check(home, arenas, programs, &mut report);
+    }
+    if let Some(arenas) = &arenas {
+        crate::check_texts::check(home, arenas, programs.as_ref(), &mut report);
     }
 
     // Who the Slayer is.
