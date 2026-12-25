@@ -223,8 +223,8 @@ What a person must provide on a second host:
 
 Then, in this order:
 
-1. `MAYKR_TEST_SSH=<user>@<host> cargo test -p maykr-exec-ssh --test real`
-2. `MAYKR_TEST_REX_SSH=<user>@<host>:<path> cargo test -p maykr-mux-rex --test two_hosts`
+1. `MAYKR_TEST_SSH=<user>@<host> cargo test -p maykr-exec-ssh --test real -- --include-ignored`
+2. `MAYKR_TEST_REX_SSH=<user>@<host>:<path> cargo test -p maykr-mux-rex --test two_hosts -- --include-ignored`
 3. `maykrd check`, once more while the daemon runs.
 
 To be measured there: how long one login takes, and one launch. The whole scenario 10 sends about

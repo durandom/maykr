@@ -15,7 +15,7 @@ case $#:${1:-} in
 # The tests of the gate's adapter carry no marks yet, and start hundreds of
 # processes with the real git: the whole crate waits for the full check.
 0:) set -- --exclude maykr-gate-local ;;
-1:--full) set -- -- --include-ignored ;;
+1:--full) set -- --no-fail-fast -- --include-ignored ;;
 *)
     echo "usage: check.sh [--full]" >&2
     exit 2

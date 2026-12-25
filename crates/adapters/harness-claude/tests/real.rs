@@ -6,7 +6,7 @@
 //! state file.
 //!
 //! ```text
-//! MAYKR_TEST_CLAUDE=1 cargo test -p maykr-harness-claude --test real -- --nocapture
+//! MAYKR_TEST_CLAUDE=1 cargo test -p maykr-harness-claude --test real -- --include-ignored --nocapture
 //! ```
 //!
 //! What it shows that no fake can: that the installed program, started

@@ -4,7 +4,7 @@
 //!
 //! ```text
 //! MAYKR_TEST_AGENT_BROWSER=/opt/maykr/bin/agent-browser \
-//!     cargo test -p maykr-browser-ab --test real
+//!     cargo test -p maykr-browser-ab --test real -- --include-ignored
 //! ```
 //!
 //! Every case has a home of its own, so the tool neither sees nor touches a

@@ -9,7 +9,7 @@
 //!
 //! ```text
 //! MAYKR_TEST_REX_SSH=builder@second.example:/home/builder/.local/bin/rex \
-//!     cargo test -p maykr-mux-rex --test two_hosts
+//!     cargo test -p maykr-mux-rex --test two_hosts -- --include-ignored
 //! ```
 //!
 //! The Arena on this host is a rex server private to the test process. On
