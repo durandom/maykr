@@ -137,6 +137,8 @@ pub struct Session {
     pub spec: LaunchSpec,
     /// Whether it runs. A session that ended is still listed.
     pub running: bool,
+    /// How it ended, as `Mux::state` says it: nothing while it runs.
+    pub ended: Option<Ending>,
 }
 
 /// How a session ended, as far as a mux sees it. Whether the session
@@ -501,7 +503,7 @@ pub trait Mux {
     ) -> Result<Started, MuxError>;
 
     /// The sessions of the Arena, running and ended, in no promised order,
-    /// each with who it is (`LaunchSpec::who`).
+    /// each with who it is (`LaunchSpec::who`) and how it ended.
     fn list(&self, arena: &ArenaName) -> Result<Vec<Session>, MuxError>;
 
     /// What is known about one session.

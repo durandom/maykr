@@ -116,6 +116,7 @@ cases![
     a_session_lives_in_the_arena_it_was_started_in,
     an_id_never_started_is_certainly_absent,
     a_session_that_ended_is_ended_and_still_listed,
+    the_list_says_how_a_session_ended_as_its_state_does,
     start_after_the_session_ended_starts_a_new_one,
     send_reaches_a_running_session,
     send_to_a_session_that_does_not_run_is_refused,
@@ -255,11 +256,13 @@ fn list_gives_the_sessions_of_the_arena_with_what_they_were_started_with(bench: 
             id: first.clone(),
             spec: uac.clone(),
             running: true,
+            ended: None,
         },
         Session {
             id: second,
             spec: sentinel,
             running: true,
+            ended: None,
         },
     ];
     assert_eq!(listed(bench, &arena), wanted);
@@ -341,6 +344,31 @@ fn a_session_that_ended_is_ended_and_still_listed(bench: &mut dyn MuxBench) {
         .map(|session| (session.id, session.running))
         .collect();
     assert_eq!(running, [(stays, true), (id, false)]);
+}
+
+fn the_list_says_how_a_session_ended_as_its_state_does(bench: &mut dyn MuxBench) {
+    let arena = bench.arena();
+    let runs = summon(7, UAC);
+    let ended = summon(42, SENTINEL);
+    let stopped = summon(43, SENTINEL);
+    for id in [&runs, &ended, &stopped] {
+        started(bench, &arena, id);
+    }
+    bench.end(&arena, &ended);
+    bench.mux().stop(&arena, &stopped).unwrap();
+
+    let sessions = listed(bench, &arena);
+
+    let ids: Vec<&SummonId> = sessions.iter().map(|session| &session.id).collect();
+    assert_eq!(ids, [&runs, &ended, &stopped]);
+    for session in &sessions {
+        let told = session
+            .ended
+            .map_or(SessionState::Running, SessionState::Ended);
+        assert_eq!(told, bench.mux().state(&arena, &session.id), "{session:?}");
+        assert_eq!(session.running, session.ended.is_none(), "{session:?}");
+    }
+    assert_eq!(sessions[2].ended, Some(Ending::Stopped));
 }
 
 fn start_after_the_session_ended_starts_a_new_one(bench: &mut dyn MuxBench) {

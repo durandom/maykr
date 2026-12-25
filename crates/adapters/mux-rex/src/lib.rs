@@ -364,6 +364,7 @@ impl Mux for RexMux {
                     id: id.clone(),
                     spec,
                     running,
+                    ended: found.ended(),
                 };
                 sessions.insert(id, session);
             }
@@ -572,17 +573,9 @@ fn state_of(found: &[Found]) -> SessionState {
         .find(|found| found.state == FoundState::Running);
     match running.or(found.first()) {
         None => SessionState::Absent,
-        Some(found) => match found.state {
-            FoundState::Running => SessionState::Running,
-            FoundState::Exited => SessionState::Ended(Ending::Exited {
-                // rex gives -1 for a program that left no code.
-                code: found.exit_code.filter(|code| *code >= 0),
-            }),
-            // The program went with the server that ran it, and left
-            // no code.
-            FoundState::Lost => SessionState::Ended(Ending::Exited { code: None }),
-            FoundState::Stopped => SessionState::Ended(Ending::Stopped),
-        },
+        Some(found) => found
+            .ended()
+            .map_or(SessionState::Running, SessionState::Ended),
     }
 }
 
@@ -662,6 +655,23 @@ enum FoundState {
     /// Its terminal is from an earlier instance of the server.
     Lost,
     Stopped,
+}
+
+impl Found {
+    /// How the session ended; nothing while it runs.
+    fn ended(&self) -> Option<Ending> {
+        match self.state {
+            FoundState::Running => None,
+            FoundState::Exited => Some(Ending::Exited {
+                // rex gives -1 for a program that left no code.
+                code: self.exit_code.filter(|code| *code >= 0),
+            }),
+            // The program went with the server that ran it, and left
+            // no code.
+            FoundState::Lost => Some(Ending::Exited { code: None }),
+            FoundState::Stopped => Some(Ending::Stopped),
+        }
+    }
 }
 
 #[derive(Debug, Deserialize)]

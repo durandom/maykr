@@ -376,6 +376,7 @@ impl Mux for FakeMux {
                 id: id.clone(),
                 spec: session.spec.who(),
                 running: session.running(),
+                ended: session.ended,
             })
             .collect())
     }
