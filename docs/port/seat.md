@@ -170,6 +170,10 @@ login.
   this port did not touch.
 - `maykr seat leave <seat>`, typed in the terminal that holds that seat, gives the seat back and
   keeps the file. That terminal answers `dead_token` until `maykr seat leave` is typed there.
+- `maykr logout` in a taken terminal ends the token of the seat, and the ledger keeps the seat
+  taken. The daemon starts no session of its own for it, and types its pointers to a session
+  that cannot fetch them, until `maykr seat take` or `maykr seat leave` is typed. The refusal
+  there says that the seat is not held any more. That is not so yet.
 
 ## What needs the real world
 
@@ -206,16 +210,20 @@ engine, eleven of the API, fifteen of the client and the CLI, and three seams (t
 program in front in the Rex script, the name of the variable, the wiring in the binary). Every
 one was caught by a test.
 
-A second pair of eyes did the same again, with 77 single mutations over the engine, the API,
-`Seating`, the Rex side, the client and the CLI. 22 of them were held by no test:
+A second pair of eyes did the same again, with 105 single mutations over the engine, the API,
+`Seating`, the Rex side, the ledger file, the client, the CLI and the binary. 28 of them were
+held by no test:
 
-- 15 have a test now. Among them: nothing is typed once another program is in front, also where
-  the screen still stands as it was seen. The contract case passed without that check in the
-  Rex script, because the screen changes when the program leaves.
+- 20 have a test now. Two of them matter most. Nothing is typed once another program is in
+  front, also where the screen still stands as it was seen: the contract case passed without
+  that check in the Rex script, because the screen changes when the program leaves. And the
+  binary hands a take the processes above it and its checkout: without them no take finds its
+  terminal, and the test of the binary looked at the name of the terminal alone.
 - One was a condition that decided nothing. It is gone.
-- Five are one of several checks for one thing. Only all of them taken out turn a test red: the
-  full name of a terminal (three checks), the look only while the program is in front (two),
-  the file of a seat never read for a session of the daemon (two).
+- Six cannot turn a test red alone. Five are one of several checks for one thing, and only all
+  of them taken out do: the full name of a terminal (three checks), the look only while the
+  program is in front (two), the file of a seat never read for a session of the daemon (two).
+  The sixth is `Seating` at the sweep: a token by hand is passed over before the mux is asked.
 - One has no test: a block of the mux that is no terminal. The bench opens none.
 
 It found one defect. `maykr seat leave` with a file that cannot be used went to the daemon
