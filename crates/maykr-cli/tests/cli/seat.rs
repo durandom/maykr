@@ -11,8 +11,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use maykr_api::{
-    Api, Credentials, Envelope, InMemory, Request, Response, Settings, Transport, TransportError,
-    Trust,
+    Api, ApiError, Credentials, Envelope, ErrorCode, InMemory, Request, Response, Settings,
+    Transport, TransportError, Trust,
 };
 use maykr_cli::{Env, Output, TOKEN_ENV, login};
 use maykr_client::checkout::Checkout;
@@ -387,6 +387,30 @@ fn a_token_that_cannot_be_kept_gives_the_seat_back() {
     assert_eq!(actor(&w, &terminal)["type"], "slayer");
 }
 
+#[test]
+fn where_there_is_no_place_to_keep_the_token_the_seat_is_given_back_too() {
+    let (w, _) = project();
+    let desk = Desk::of(&w);
+    opened(&w, &desk);
+    // The device has no directory for the files of the seats.
+    let nowhere = Env::new(BIN)
+        .with_login_file(desk.login())
+        .in_terminal(NAME)
+        .run_under(vec![PROGRAM]);
+
+    let out = w.run_in(&nowhere, &["seat", "take", "--json"]);
+
+    assert_eq!(
+        (out.code, code(&out).as_str()),
+        (1, "seat_file"),
+        "{}",
+        out.stdout
+    );
+    let help = help(&out);
+    assert!(help.contains("The seat was given back"), "{help}");
+    assert_eq!(seated(&w.projects, "maykr"), [""; 0]);
+}
+
 /// A daemon that gives the seat and cannot be reached afterwards.
 struct Once(u32);
 
@@ -453,6 +477,33 @@ fn a_seat_the_daemon_fills_is_not_taken_and_the_refusal_says_what_frees_it() {
     let help = help(&out);
     assert!(help.contains("once it has reported"), "{help}");
     assert!(help.contains("`maykr seat leave <seat>`"), "{help}");
+}
+
+#[test]
+fn what_frees_a_seat_is_said_to_a_take_and_to_no_other_command_that_is_refused_so() {
+    /// A daemon that finds what it is asked for in use.
+    struct InUse;
+    impl Transport for InUse {
+        fn call(&mut self, _: &Envelope) -> Result<Response, TransportError> {
+            let error = ApiError::new(ErrorCode::InUse, "a session works there");
+            Ok(Response::Refused(error))
+        }
+    }
+    let env = Env::new(BIN).with(TOKEN_ENV, "a-token");
+    let run = |line: &[&str]| {
+        let args: Vec<String> = line.iter().map(|arg| (*arg).to_owned()).collect();
+        maykr_cli::run(&args, &env, &mut InUse)
+    };
+
+    let take = run(&["seat", "take", "--json"]);
+    let seat = "sentinel@maykr/maykr-7";
+    let discard = run(&["worktree", "discard", seat, "00c0ffee00c0ffee", "--json"]);
+
+    assert_eq!((take.code, code(&take).as_str()), (1, "in_use"));
+    assert!(help(&take).contains("`maykr seat leave <seat>`"));
+    // A worktree in use is no seat to give back.
+    assert_eq!((discard.code, code(&discard).as_str()), (1, "in_use"));
+    assert_eq!(help(&discard), "");
 }
 
 #[test]
