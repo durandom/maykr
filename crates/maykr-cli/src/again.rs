@@ -52,6 +52,7 @@ pub fn after(verb: &Verb) -> After {
         | Verb::WorktreeShow { .. }
         | Verb::Sessions {}
         | Verb::SessionShow { .. }
+        | Verb::SessionSwitch { .. }
         | Verb::ToolList {}
         | Verb::ToolCheck { .. }
         // Fetching a brief twice gives the same brief.

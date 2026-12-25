@@ -6,7 +6,7 @@ use std::fmt::Display;
 use maykr_api::{
     AdoptedView, ApiError, BeadRow, BeadView, BriefView, BriefingView, EntryView, ErrorCode, Home,
     InboxView, MailView, OpenedAs, PreviewView, Reply, RuleView, RulesView, SeatOpenedView,
-    SecretView, StaysOpen, SteeringView, SummonView, Verb, WaitView, WorktreeView,
+    SecretView, ShownView, StaysOpen, SteeringView, SummonView, Verb, WaitView, WorktreeView,
 };
 use maykr_core::protocol::ADOPTED;
 use maykr_core::rule::WhyNot;
@@ -421,6 +421,17 @@ pub fn reply(reply: &Reply, ctx: &Ctx) -> String {
         }
         Reply::SessionShown { session, screen } => {
             session::show(&mut out, &mut hints, session, screen, ctx);
+        }
+        // No command asks for it yet.
+        Reply::SessionSwitched(switched) => {
+            out.text(0, "seat", &switched.seat);
+            out.text(0, "arena", &switched.arena);
+            out.text(0, "session", &switched.summon);
+            let shown = match &switched.shown {
+                ShownView::Yes { apps } => apps.join(", "),
+                ShownView::No { why } => format!("no: {why}"),
+            };
+            out.text(0, "shown", shown);
         }
         Reply::Tools { tools } => self::tools(&mut out, &mut hints, tools),
         Reply::ToolChecks { checks } => tool_checks(&mut out, &mut hints, checks, ctx),

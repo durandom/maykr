@@ -18,6 +18,7 @@ mod seats;
 mod secrets;
 mod sessions;
 mod steering;
+mod switch;
 mod tools;
 mod trust;
 mod waits;
@@ -475,6 +476,10 @@ fn every_verb(w: &World) -> Vec<Verb> {
         Verb::Sessions {},
         Verb::SessionShow {
             session: WhichSession::Seat(sentinel(&w.one)),
+        },
+        Verb::SessionSwitch {
+            session: WhichSession::Seat(sentinel(&w.one)),
+            asked_from: Some("terminal:1".to_owned()),
         },
         Verb::ToolList {},
         Verb::ToolCheck {

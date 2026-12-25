@@ -38,6 +38,8 @@ struct Inner {
     stopped: Vec<(ArenaName, SummonId)>,
     /// The Arenas that go away between a look and a start.
     starts_nothing: BTreeSet<ArenaName>,
+    /// The Arenas that go away before a switch.
+    switches_nothing: BTreeSet<ArenaName>,
     /// The Arenas that answer and stop nothing.
     stops_nothing: BTreeSet<ArenaName>,
     /// The Arenas whose sessions are listed and cannot be looked at.
@@ -313,6 +315,18 @@ impl FakeMux {
             inner.starts_nothing.insert(arena.clone());
         } else {
             inner.starts_nothing.remove(arena);
+        }
+    }
+
+    /// From now on, or no longer, the Arena is lost right before a switch:
+    /// what was started or found there runs on, and nobody is brought to
+    /// it.
+    pub fn switches_nothing(&self, arena: &ArenaName, lost: bool) {
+        let mut inner = self.inner.borrow_mut();
+        if lost {
+            inner.switches_nothing.insert(arena.clone());
+        } else {
+            inner.switches_nothing.remove(arena);
         }
     }
 
@@ -593,6 +607,12 @@ impl Mux for FakeMux {
         let from = from.map(str::to_owned);
         inner.switched.push((arena.clone(), id.clone(), from));
         inner.reach(arena)?;
+        if inner.switches_nothing.contains(arena) {
+            return Err(MuxError::Unreachable {
+                arena: arena.clone(),
+                reason: "the test took it away before the switch".to_owned(),
+            });
+        }
         if !inner.sessions.contains_key(&key(arena, id)) {
             let why = format!("the arena {arena} has no session {id}");
             return Ok(Switched::No { why });

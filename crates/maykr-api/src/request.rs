@@ -436,6 +436,18 @@ pub enum Verb {
     SessionShow {
         session: WhichSession,
     },
+    /// Brings a session before the Slayer, in the apps that are connected
+    /// to the mux of its Arena. Whether one shows it is an answer and no
+    /// error, and nothing about the session is changed. It is for a key
+    /// the Slayer just pressed, and never for a timer.
+    SessionSwitch {
+        session: WhichSession,
+        /// What the mux calls the terminal the caller runs in, as the
+        /// environment of the caller has it: a hint which app is meant. It
+        /// proves nothing, and nothing is decided by it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        asked_from: Option<String>,
+    },
 
     /// The tools the daemon's adapters drive, on every Arena: the version
     /// in use and the one that could be installed. Nothing is run.
@@ -563,6 +575,7 @@ impl Verb {
         "worktree_discard",
         "sessions",
         "session_show",
+        "session_switch",
         "tool_list",
         "tool_check",
         "tool_upgrade",
@@ -627,6 +640,7 @@ impl Verb {
             Self::WorktreeDiscard { .. } => "worktree_discard",
             Self::Sessions {} => "sessions",
             Self::SessionShow { .. } => "session_show",
+            Self::SessionSwitch { .. } => "session_switch",
             Self::ToolList {} => "tool_list",
             Self::ToolCheck { .. } => "tool_check",
             Self::ToolUpgrade { .. } => "tool_upgrade",
@@ -669,6 +683,7 @@ impl Verb {
             | Self::WorktreeShow { .. }
             | Self::Sessions {}
             | Self::SessionShow { .. }
+            | Self::SessionSwitch { .. }
             | Self::ToolList {}
             | Self::ToolCheck { .. }
             | Self::ToolUpgrade { .. } => false,
@@ -732,6 +747,7 @@ impl Verb {
             | Self::WorktreeDiscard { .. }
             | Self::ToolCheck { .. }
             | Self::ToolUpgrade { .. }
+            | Self::SessionSwitch { .. }
             | Self::SeatTake { .. }
             | Self::SeatOpen {} => Who::Slayer,
             Self::Logout {}

@@ -11,8 +11,8 @@ use maykr_core::rule::{Explanation as RuleExplanation, MatchContext, Outcome};
 use maykr_core::steering::{Action, Effective, Explanation, Preview};
 use maykr_core::{
     Actor, Bead, BeadId, BeadKind, BeadState, Change, ChangeSeq, ClaimNumber, CommitId, InboxKind,
-    LeftOut, Link, ProjectKey, Reaction, Repository, RuleId, SeatAddress, SecretName, SessionId,
-    SummonId, Timestamp, VariableName,
+    LeftOut, Link, MuxError, ProjectKey, Reaction, Repository, RuleId, SeatAddress, SecretName,
+    SessionId, SummonId, Switched, Timestamp, VariableName,
 };
 use maykr_engine::{Brief, InboxItem, Mail, Wait};
 use serde::{Deserialize, Serialize};
@@ -379,6 +379,9 @@ pub enum Reply {
         session: Box<SessionRow>,
         screen: ScreenView,
     },
+    /// Which session was to be brought before the Slayer, and whether an
+    /// app shows it.
+    SessionSwitched(Box<SwitchedView>),
     /// Every tool the daemon manages, on every Arena.
     Tools {
         tools: Vec<ToolView>,
@@ -464,6 +467,43 @@ pub enum OpenedAs {
     Yolo,
     /// It asks the Slayer before what its role may not do.
     Asking,
+}
+
+/// A session the Slayer was to be brought to.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SwitchedView {
+    pub seat: SeatAddress,
+    /// The id the mux lists it by.
+    pub summon: SummonId,
+    /// The Arena whose mux it is in.
+    pub arena: ArenaName,
+    pub shown: ShownView,
+}
+
+/// Whether an app shows a session to the Slayer. That none does is no
+/// failure: the session is as it was.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "is", rename_all = "snake_case")]
+pub enum ShownView {
+    /// These apps said that they show it now.
+    Yes { apps: Vec<String> },
+    /// None does: none is connected, none did it, the terminal is his own,
+    /// or the Arena could not be asked.
+    No { why: String },
+}
+
+impl ShownView {
+    /// What came of a switch, as the mux says it. One that failed is an
+    /// answer too: it takes nothing back.
+    pub(crate) fn of(switched: Result<Switched, MuxError>) -> Self {
+        match switched {
+            Ok(Switched::Yes { apps }) => Self::Yes { apps },
+            Ok(Switched::No { why }) => Self::No { why },
+            Err(error) => Self::No {
+                why: error.to_string(),
+            },
+        }
+    }
 }
 
 /// One summon that waits for a seat or is in its work.

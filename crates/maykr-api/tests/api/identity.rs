@@ -261,6 +261,7 @@ fn a_session_is_refused_every_verb_of_the_slayer() {
         "project_adopt",
         "worktree_show",
         "worktree_discard",
+        "session_switch",
         "tool_check",
         "tool_upgrade",
         "seat_take",

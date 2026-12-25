@@ -498,6 +498,10 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
             }
             Verb::Sessions {} => self.sessions(request, &caller),
             Verb::SessionShow { session } => self.session_show(request, session, &caller),
+            Verb::SessionSwitch {
+                session,
+                asked_from,
+            } => self.session_switch(request, session, asked_from.as_deref(), &caller),
             Verb::ForgeCredential { repository } => {
                 let project = self.project_of(request, &caller)?;
                 self.forge_credential(&project, repository, now)
@@ -1735,6 +1739,7 @@ fn in_project<P: Projects, T: Tokens>(
         | Verb::WorktreeDiscard { .. }
         | Verb::Sessions {}
         | Verb::SessionShow { .. }
+        | Verb::SessionSwitch { .. }
         | Verb::ToolList {}
         | Verb::ToolCheck { .. }
         | Verb::ToolUpgrade { .. }

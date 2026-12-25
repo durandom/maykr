@@ -913,6 +913,31 @@ pub fn shown(reply: maykr_api::Reply, line: &[&str]) -> String {
     out.stdout
 }
 
+/// This answer belongs to a verb no command makes yet. Nothing of one that
+/// comes all the same is lost.
+#[test]
+fn an_answer_no_command_asks_for_is_printed_as_it_came() {
+    let switched = |shown| maykr_api::SwitchedView {
+        seat: super::parsed("uac@maykr"),
+        summon: super::parsed("7:opened:uac@maykr"),
+        arena: super::parsed("ganymede"),
+        shown,
+    };
+    let yes = maykr_api::ShownView::Yes {
+        apps: vec!["laptop".to_owned(), "desk".to_owned()],
+    };
+    let no = maykr_api::ShownView::No {
+        why: "no app is connected".to_owned(),
+    };
+    for (view, says) in [(yes, "laptop, desk"), (no, "no app is connected")] {
+        let reply = maykr_api::Reply::SessionSwitched(Box::new(switched(view)));
+        let out = shown(reply, &["health"]);
+        for part in ["uac@maykr", "7:opened:uac@maykr", "ganymede", says] {
+            assert!(out.contains(part), "{out}");
+        }
+    }
+}
+
 #[test]
 fn a_wait_on_a_bead_that_nobody_owns_says_that_nobody_waits_there() {
     let head = "a".repeat(40);

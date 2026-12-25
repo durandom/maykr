@@ -1,7 +1,8 @@
 //! A look at the sessions: which there are, what the program of each says
-//! and what its terminal shows.
+//! and what its terminal shows. And the way to one: it changes what an app
+//! shows the Slayer, and nothing of the session.
 //!
-//! Everything here asks and changes nothing. A question to a mux may take
+//! Everything else here asks and changes nothing. A question to a mux may take
 //! seconds, and every other request waits for it. So an Arena is listed
 //! once, a session that has ended is not looked at, and when the time of a
 //! beat is over no further look begins. What was not found out is unknown
@@ -13,11 +14,13 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use maykr_core::{
-    ArenaName, ChangeSeq, Dialog, Mux, MuxError, ProgramStatus, Session, SessionState, SessionView,
+    ArenaName, ChangeSeq, Dialog, Ledger, Mux, MuxError, ProgramStatus, Session, SessionState,
+    SessionView,
 };
+use maykr_engine::{Config, EngineError};
 
-use super::{Api, Caller, count, refuse};
-use crate::response::{ArenaRow, ScreenView, SessionRow};
+use super::{Api, Caller, count, refuse, seating};
+use crate::response::{ArenaRow, ScreenView, SessionRow, ShownView, SwitchedView};
 use crate::{ApiError, ErrorCode, Projects, Reply, Request, SlayerProof, Tokens, WhichSession};
 
 /// Why a look was not begun.
@@ -67,6 +70,38 @@ fn waits(view: &SessionView) -> bool {
         view.status.what,
         ProgramStatus::Blocked(_) | ProgramStatus::Error
     ) || matches!(view.dialog.what, Dialog::Open(_))
+}
+
+/// The session that is meant, as the mux lists it in the Arena of its role:
+/// the one that runs, or else the newest of those that ended by themselves.
+fn meant<M: Mux>(
+    mux: &M,
+    config: &Config,
+    which: &WhichSession,
+) -> Result<(ArenaName, Session), ApiError> {
+    let seat = which.seat();
+    let Some(role) = config.roles.get(&seat.role) else {
+        return refuse(ErrorCode::NoSeat, format!("there is no seat {seat}"));
+    };
+    let arena = &role.arena;
+    let sessions = match mux.list(arena) {
+        Ok(sessions) => sessions.into_iter(),
+        Err(error) => return refuse(ErrorCode::Unavailable, error.to_string()),
+    };
+    let found = sessions
+        .filter(|session| match which {
+            WhichSession::Seat(seat) => session.spec.seat == *seat,
+            WhichSession::Summon(summon) => session.id == *summon,
+        })
+        .max_by_key(|session| (session.running, session.id.seq()));
+    let Some(session) = found else {
+        let message = format!(
+            "the arena {arena} has no session of {which}: none runs, and none that ended by \
+             itself is kept"
+        );
+        return refuse(ErrorCode::NoSuchSession, message);
+    };
+    Ok((arena.clone(), session))
 }
 
 impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
@@ -142,37 +177,45 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
         caller: &Caller,
     ) -> Result<Reply, ApiError> {
         // The seat says which Project this is about.
-        let seat = which.seat();
-        let about = request.clone().in_project(seat.project.clone());
+        let about = request.clone().in_project(which.seat().project.clone());
         let parts = self.projects.open(&self.project_of(&about, caller)?)?;
-        let Some(role) = parts.config.roles.get(&seat.role) else {
-            return refuse(ErrorCode::NoSeat, format!("there is no seat {seat}"));
-        };
-        let arena = &role.arena;
-        let sessions = match parts.mux.list(arena) {
-            Ok(sessions) => sessions.into_iter(),
-            Err(error) => return refuse(ErrorCode::Unavailable, error.to_string()),
-        };
-        let found = sessions
-            .filter(|session| match which {
-                WhichSession::Seat(seat) => session.spec.seat == *seat,
-                WhichSession::Summon(summon) => session.id == *summon,
-            })
-            .max_by_key(|session| (session.running, session.id.seq()));
-        let Some(session) = found else {
-            let message = format!(
-                "the arena {arena} has no session of {which}: none runs, and none that ended by \
-                 itself is kept"
-            );
-            return refuse(ErrorCode::NoSuchSession, message);
-        };
+        let (arena, session) = meant(&parts.mux, &parts.config, which)?;
 
-        let seen = self.look(&parts.mux, arena, session);
+        let seen = self.look(&parts.mux, &arena, session);
         let screen = self.screen(&parts.mux, &seen);
         Ok(Reply::SessionShown {
             session: Box::new(seen.row()),
             screen,
         })
+    }
+
+    /// Brings a session before the Slayer, in the apps connected to the mux
+    /// of its Arena. `from` names the terminal he asks from.
+    ///
+    /// A seat he took by hand is found, too, and he is not brought there:
+    /// where he sits he knows himself.
+    pub(super) fn session_switch(
+        &self,
+        request: &Request,
+        which: &WhichSession,
+        from: Option<&str>,
+        caller: &Caller,
+    ) -> Result<Reply, ApiError> {
+        // The seat says which Project this is about.
+        let about = request.clone().in_project(which.seat().project.clone());
+        let project = self.project_of(&about, caller)?;
+        let parts = self.projects.open(&project)?;
+        let ledger = parts.ledger.load().map_err(EngineError::Ledger)?;
+        let mut mux = seating(&self.projects, &project, parts.mux, Some(&ledger));
+        let (arena, session) = meant(&mux, &parts.config, which)?;
+
+        let shown = ShownView::of(mux.switch_to(&arena, &session.id, from));
+        Ok(Reply::SessionSwitched(Box::new(SwitchedView {
+            seat: session.spec.seat,
+            summon: session.id,
+            arena,
+            shown,
+        })))
     }
 
     /// Looks at a session, when it runs and there is time. How one ended

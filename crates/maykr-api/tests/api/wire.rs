@@ -3,10 +3,11 @@
 
 use maykr_api::wire::{answer_line, read_line, request_line, response_of};
 use maykr_api::{
-    CameFrom, Credentials, Envelope, ErrorCode, InMemory, Reply, Request, Response, Transport, Verb,
+    CameFrom, Credentials, Envelope, ErrorCode, InMemory, Reply, Request, Response, ShownView,
+    SwitchedView, Transport, Verb, WhichSession,
 };
 
-use super::{World, every_verb, t, world};
+use super::{World, every_verb, parsed, sentinel, t, uac, world};
 
 #[test]
 fn every_request_has_one_line_that_reads_back() {
@@ -91,6 +92,7 @@ fn every_response_comes_through_the_wire_as_it_was_given() {
         "projects",
         "sessions",
         "session_shown",
+        "session_switched",
         "project_added",
         "tools",
         "asked",
@@ -131,6 +133,59 @@ fn a_line_that_is_no_request_is_refused_as_a_bad_request() {
             panic!("was answered: {line}");
         };
         assert_eq!(error.code, ErrorCode::BadRequest, "{line}");
+    }
+}
+
+/// What the switch says on the wire, in letters: a surface of another
+/// version than the daemon's reads these lines.
+#[test]
+fn the_new_verbs_and_answers_read_back_as_written() {
+    let requests = [
+        (
+            Request::new(Verb::SessionSwitch {
+                session: WhichSession::Seat(sentinel(&parsed("maykr-7"))),
+                asked_from: Some("terminal:1".to_owned()),
+            }),
+            r#"{"verb":{"type":"session_switch","session":{"seat":"sentinel@maykr/maykr-7"},"asked_from":"terminal:1"}}"#,
+        ),
+        (
+            Request::new(Verb::SessionSwitch {
+                session: WhichSession::Summon(parsed("7:opened:uac@maykr")),
+                asked_from: None,
+            }),
+            r#"{"verb":{"type":"session_switch","session":{"summon":"7:opened:uac@maykr"}}}"#,
+        ),
+    ];
+    for (request, line) in requests {
+        assert_eq!(serde_json::to_string(&request).unwrap(), line);
+        assert_eq!(serde_json::from_str::<Request>(line).unwrap(), request);
+    }
+
+    let switched = |shown| {
+        Reply::SessionSwitched(Box::new(SwitchedView {
+            seat: uac(),
+            summon: parsed("7:opened:uac@maykr"),
+            arena: parsed("ganymede"),
+            shown,
+        }))
+    };
+    let replies = [
+        (
+            switched(ShownView::Yes {
+                apps: vec!["laptop".to_owned()],
+            }),
+            r#"{"type":"session_switched","seat":"uac@maykr","summon":"7:opened:uac@maykr","arena":"ganymede","shown":{"is":"yes","apps":["laptop"]}}"#,
+        ),
+        (
+            switched(ShownView::No {
+                why: "no app is connected".to_owned(),
+            }),
+            r#"{"type":"session_switched","seat":"uac@maykr","summon":"7:opened:uac@maykr","arena":"ganymede","shown":{"is":"no","why":"no app is connected"}}"#,
+        ),
+    ];
+    for (reply, line) in replies {
+        assert_eq!(serde_json::to_string(&reply).unwrap(), line);
+        assert_eq!(serde_json::from_str::<Reply>(line).unwrap(), reply);
     }
 }
 
