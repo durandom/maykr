@@ -260,6 +260,109 @@ fn the_slayer_steers_one_mission_from_the_browser() {
     stage.close_the_forge();
 }
 
+/// The Slayer has a session of the coordinating role opened from the
+/// browser. The real daemon starts it through the real mux in the mode the
+/// shipped role file names, types what comes for the seat into its empty
+/// input box, and lets it be after its reports. It ends when the Slayer
+/// leaves the seat, and the session the daemon then starts for the next
+/// mail runs as every session of its own does.
+#[test]
+fn the_slayer_opens_the_uac_from_the_browser_and_mail_reaches_it() {
+    if let Some(why) = skipped() {
+        println!("rehearsal skipped: {why}");
+        return;
+    }
+    let mut stage = Stage::new("open", Play::One);
+    stage.start_daemon();
+    let slayer = stage.login();
+    slayer.ok(&["project", "add", "widget"]);
+    let seat = "uac@widget";
+    let minutes = |n: u64| Duration::from_secs(n * 60);
+    // How many lines of the sessions of the seat begin so.
+    let of = |what: &str| {
+        let log = stage.standin();
+        let said = log.iter().filter(|line| line.seat == seat);
+        said.filter(|line| line.what.starts_with(what)).count()
+    };
+
+    // 1. `u` says what it does and asks nothing of the daemon; `y` opens
+    //    the session, and the answer names what to switch to.
+    let mut browser = Browser::open(stage.client_env());
+    browser.wait(&stage, "No Briefing is written yet", minutes(1));
+    let review = browser.press('u');
+    assert!(review.contains("Open a session of the UAC in widget"));
+    assert!(review.contains("Shall it be opened?"), "{review}");
+    assert_eq!(stage.calls("seat_open"), 0);
+    let open = browser.press('y');
+    assert!(open.contains("The UAC of widget is open."), "{open}");
+    assert!(open.contains("started with yolo"), "{open}");
+    // Asked once more, at the shell: the same session, and none is started.
+    let again = slayer.ok(&["seat", "open"]);
+    assert!(again.get("started").is_none(), "{again}");
+    let id = stage::text(&again["summon"]);
+    assert!(id.ends_with(":opened:uac@widget"), "{id}");
+    assert!(open.contains(&format!("{seat}  ({id})")), "{open}");
+
+    // 2. The daemon started it through the mux, told that the Slayer
+    //    opened it, with the checks of its harness off as the shipped role
+    //    file says. It saw what waits for its seat: nothing.
+    stage.wait("the opened session to see what waits", minutes(1), || {
+        (of("0 summons wait for the seat") == 1).then_some(())
+    });
+    assert_eq!(of("started in "), 1);
+    assert_eq!(of("the Slayer opened this session"), 1);
+    assert_eq!(of("permission mode bypassPermissions"), 1);
+
+    // 3. Mail for the seat is typed into its empty input box as a pointer
+    //    and fetched there.
+    slayer.ok(&["post", seat, "Where does the widget stand?"]);
+    stage.wait("the mail to be handled in the session", minutes(2), || {
+        (of("saw the answer to its report") == 1).then_some(())
+    });
+    assert_eq!(of("fetched its brief: 1 mail"), 1);
+
+    // 4. Its report ended neither the session nor the seat. Long after the
+    //    daemon stops a session of its own, the next mail goes into it too.
+    std::thread::sleep(Duration::from_secs(8));
+    assert!(stage.plays(seat), "it was stopped after its report");
+    slayer.ok(&["post", seat, "And its view?"]);
+    stage.wait("the next mail to be handled there too", minutes(2), || {
+        (of("saw the answer to its report") == 2).then_some(())
+    });
+    assert_eq!(of("fetched its brief: 1 mail"), 2);
+    assert_eq!(of("started in "), 1, "one session for all of it");
+    // Every brief told it what it never does, whatever its harness lets it.
+    let briefs = of("maykr brief");
+    assert!(briefs >= 3, "what waits, and two briefs: {briefs}");
+    let reminded = of("stderr of maykr: hint: this session never steers");
+    assert_eq!(reminded, briefs);
+
+    // 5. The Slayer leaves the seat: the daemon stops the program.
+    let left = slayer.ok(&["seat", "leave", seat]);
+    assert_eq!(left["stops"], true, "{left}");
+    stage.wait("the opened session to be stopped", minutes(1), || {
+        (!stage.plays(seat)).then_some(())
+    });
+
+    // 6. The next mail finds the seat free. The daemon starts a session of
+    //    its own, and that one never runs with the checks off.
+    slayer.ok(&["post", seat, "And the wiring?"]);
+    stage.wait(
+        "a session of the daemon for the next mail",
+        minutes(2),
+        || (stage.sessions_reported(seat) == 3).then_some(()),
+    );
+    assert_eq!(of("started in "), 2);
+    assert_eq!(of("the Slayer opened this session"), 1);
+    assert_eq!(of("permission mode bypassPermissions"), 1);
+    assert_eq!(of("permission mode dontAsk"), 1);
+    stage.every_report_was_answered(0);
+    stage.no_secret_in_any_output();
+
+    stage.stop_daemon();
+    stage.close_the_forge();
+}
+
 /// Scenario 10, as far as one host allows: the coordinating role in one
 /// Arena, the Sentinel in a second one with its own mux server, and the
 /// daemon reached over TCP. The second Arena is declared as another host:
