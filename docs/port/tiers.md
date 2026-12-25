@@ -208,3 +208,40 @@ configuration (3), the launcher (2), the files (5), the API (6), the core (7) an
 
 The dress rehearsal and the demo passed on this code, on one host. There `maykrd init` writes the
 table, and the shipped roles start their Sessions through the real daemon and a private mux server.
+
+## Second look
+
+A second pair of eyes read the branch against the cut and its list of errors, and tried to break
+it. Nothing is built that the cut dropped. Nothing of the cut is missing. No error of the list is
+repeated. No code of the port was changed: only tests, and one fake of the testkit.
+
+49 more mutations were put in, one at a time: in the engine and its configuration (16), the core
+(12), the launcher and the files (8), the API (7) and the shipped files (6). 45 turned a test red.
+Four did not. Each of the four has a test now, and turns it red:
+
+- The engine noted the worktree of a seat before it chose the model. The note stayed in memory
+  until another summon of the same beat saved the ledger. One test now reads the ledger after
+  such a beat.
+- The engine passed over a work store that could not be asked for the bead of the seat, and
+  started the Session on what the role says. No fake store could fail a read. The shared fake
+  store now fails one `show` when a test says so (`fail_on_show`). One test lets every question
+  of a beat go unanswered in turn: nothing starts on a guess, and no start is used up.
+- The engine asked for the model before it pointed a Session that runs to new mail. With a label
+  nobody can read, the mail would have waited. One test holds that it is delivered.
+- The refusal of an unknown part of a profile did not list `[tiers]` among the parts.
+
+Read on 2026-12-25 on the public page of the harness about its models: the three names of the
+shipped table are names it takes. The largest model may ask for consent to usage credits in a
+terminal Session. After five minutes it ends the turn and sends nothing. So decision 7 stands.
+
+Small, and not changed:
+
+- A model in `[tiers]` with a blank before or after it is taken as it is, and reaches the command
+  line. Only a name of blanks alone is refused. `[harness] model` in a role file had no check
+  before this port and has none now.
+- The refusal of a tier without a model has several lines, for the table. The log of the daemon
+  prints them as they are. The CLI shows one quoted text with `\n` in it. `maykrd check` puts
+  it on one line and turns `"` into `'`. The table is still easy to read in both.
+
+For whoever lands this: `main` gave the shared fake store a way to refuse comments. The failing
+`show` stands apart from it in the file, and the two merge without a hand.
