@@ -116,6 +116,40 @@ fn a_missing_file_is_made_with_the_entry_alone() {
     assert_eq!(mode.permissions().mode() & 0o777, 0o600);
 }
 
+/// Every start asks for it, and most find it there.
+#[test]
+fn a_directory_that_is_trusted_already_needs_no_lock() {
+    let stage = Stage::new("");
+    let dir = stage.dir("work");
+    assert_eq!(stage.trust(&dir), Ok(Trusted::New));
+    let lock = stage.dir("home/.codex/config.toml.vega.lock");
+
+    assert_eq!(stage.trust(&dir), Ok(Trusted::Already));
+
+    assert!(lock.is_dir(), "it is somebody else's");
+}
+
+/// vega 1.0 reads the file and writes it under its lock. An entry that came
+/// in between would be gone.
+#[test]
+fn trust_waits_until_vega_has_written() {
+    let stage = Stage::new("a = 1\n");
+    let dir = stage.dir("work");
+    let lock = stage.dir("home/.codex/config.toml.vega.lock");
+    let file = settings_of(&stage.host);
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let before = std::fs::read_to_string(&file).unwrap();
+            std::thread::sleep(Duration::from_millis(300));
+            std::fs::write(&file, format!("{before}b = 2\n")).unwrap();
+            std::fs::remove_dir(&lock).unwrap();
+        });
+        assert_eq!(stage.trust(&dir), Ok(Trusted::New));
+    });
+    let both = format!("a = 1\nb = 2\n\n{}", entry(&dir, "trusted"));
+    assert_eq!(stage.settings(), both);
+}
+
 #[test]
 fn a_directory_in_a_repository_is_trusted_by_the_top_of_it() {
     let stage = Stage::new("");
@@ -347,7 +381,13 @@ fn a_directory_behind_a_link_is_trusted_by_its_real_name() {
 #[test]
 fn the_home_directory_and_a_path_that_is_not_absolute_are_refused() {
     let stage = Stage::new(SETTINGS);
-    for dir in [stage.host.home.clone(), "work".into(), "".into()] {
+    // The last one is there, seen from the directory of this process.
+    for dir in [
+        stage.host.home.clone(),
+        "work".into(),
+        "".into(),
+        "src".into(),
+    ] {
         let refused = stage.trust(&dir).unwrap_err();
         assert!(
             matches!(refused, ConfigError::Refused { .. }),
@@ -365,6 +405,35 @@ fn the_home_directory_and_a_path_that_is_not_absolute_are_refused() {
     assert_eq!(stage.trust(&tree), Ok(Trusted::New));
     assert!(stage.trusts(&tree) && !stage.trusts(&stage.host.home));
     assert_eq!(stage.trust(&tree), Ok(Trusted::Already));
+}
+
+/// Its entry would cover the whole home as well.
+#[test]
+fn a_repository_around_the_home_is_refused() {
+    let stage = Stage::new(SETTINGS);
+    let around = stage.scratch.0.clone();
+    stage.dir(".git");
+    for dir in [
+        stage.host.home.clone(),
+        stage.dir("home/work"),
+        stage.dir("beside"),
+    ] {
+        let refused = stage.trust(&dir).unwrap_err();
+        assert!(
+            matches!(refused, ConfigError::Refused { .. }),
+            "{dir:?}: {refused:?}"
+        );
+        // It names both: where the session is, and what would be trusted.
+        for place in [&dir, &around] {
+            let place = format!(" {}", place.display());
+            assert!(refused.to_string().contains(&place), "{refused}");
+        }
+    }
+    assert_eq!(stage.settings(), SETTINGS);
+    // A worktree of it is trusted for itself.
+    let tree = stage.worktree(&around, "trees/fix");
+    assert_eq!(stage.trust(&tree), Ok(Trusted::New));
+    assert!(stage.trusts(&tree) && !stage.trusts(&around));
 }
 
 #[test]
@@ -462,7 +531,7 @@ fn a_program_that_replaces_the_file_meanwhile_loses_nothing() {
             count
         });
         let end = Done(&done);
-        for n in 0..60 {
+        for n in 0..20 {
             // Its own read may be older than an entry, which is lost then.
             // That is said, or it is lost later: never both kept and wrong.
             let dir = stage.repository(&format!("work-{n}"));

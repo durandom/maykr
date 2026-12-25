@@ -7,6 +7,7 @@ use std::cell::Cell;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::time::{Duration, SystemTime};
 
 use maykr_core::harness_config::{ConfigError, Differs, Host, Profile, Trusted};
 use maykr_core::{ArenaExec, ArenaName, Call, ExecError, HarnessConfig, Ran};
@@ -280,6 +281,20 @@ fn a_lock_vega_holds_there_is_not_broken() {
 
     assert!(refused.contains("holds its lock"), "{refused}");
     assert!(lock.is_dir() && stage.settings().is_empty());
+
+    // One older than a minute was left behind by a program that is gone.
+    let long_ago = SystemTime::now() - Duration::from_secs(180);
+    std::fs::File::open(&lock)
+        .unwrap()
+        .set_modified(long_ago)
+        .unwrap();
+    assert_eq!(stage.trust(&dir), Ok(Trusted::New));
+    assert!(!lock.exists());
+
+    // Who is trusted already needs none.
+    std::fs::create_dir(&lock).unwrap();
+    assert_eq!(stage.trust(&dir), Ok(Trusted::Already));
+    assert!(lock.is_dir());
 }
 
 #[test]

@@ -54,12 +54,18 @@ const TRIES: usize = 3;
 /// The directory whose entry is missing, so that a start in `spot` would
 /// ask. `None`: a start there does not ask.
 fn missing(file: &Path, found: &Table, spot: &Spot) -> Result<Option<String>, ConfigError> {
-    let (dir, top, home) = (&*spot.dir, &*spot.top, &*spot.home);
-    if dir == home || top == home {
-        let why = "a whole home is not trusted: a session works in a directory below it";
-        return Err(refused(format!("{}: {why}", dir.display())));
+    let (dir, top) = (&*spot.dir, &*spot.top);
+    // An entry covers everything below its directory.
+    let holds_the_home = |place: &Path| spot.home.starts_with(place);
+    if holds_the_home(top) {
+        return Err(refused(format!(
+            "a session in {} needs trust for {}, and that would cover the whole home: it works in a \
+             directory below the home, and in no repository around it",
+            dir.display(),
+            top.display()
+        )));
     }
-    let main = spot.main.as_deref().filter(|main| *main != home);
+    let main = spot.main.as_deref().filter(|main| !holds_the_home(main));
     for place in [Some(dir), Some(top), main].into_iter().flatten() {
         let place = absolute(place)?;
         let entry = [PROJECTS, &place, LEVEL].map(str::to_owned);
@@ -361,6 +367,7 @@ mod tests {
         moment: Moment,
         /// How often it happens.
         times: Cell<usize>,
+        written: Cell<usize>,
         taken_back: Cell<usize>,
     }
 
@@ -370,6 +377,7 @@ mod tests {
         }
 
         fn append(&self, was: &str, entry: &str) -> Result<(), ConfigError> {
+            self.written.set(self.written.get() + 1);
             if self.times.get() == 0 {
                 return self.here.append(was, entry);
             }
@@ -394,22 +402,23 @@ mod tests {
     }
 
     /// Trusts `work` while somebody else writes. How often an entry was
-    /// taken back is told too.
+    /// written, and how often one was taken back, is told too.
     fn settled(
         scratch: &Scratch,
         moment: Moment,
         times: usize,
-    ) -> (Result<Trusted, ConfigError>, usize) {
+    ) -> (Result<Trusted, ConfigError>, (usize, usize)) {
         let file = &scratch.file();
         let spot = Spot::here(&scratch.0.join("work"), &scratch.0.join("home"));
         let busy = Busy {
             here: Here { file, spot },
             moment,
             times: times.into(),
+            written: 0.into(),
             taken_back: 0.into(),
         };
         let said = settle(file, &busy);
-        (said, busy.taken_back.get())
+        (said, (busy.written.get(), busy.taken_back.get()))
     }
 
     #[test]
@@ -417,9 +426,9 @@ mod tests {
         let scratch = Scratch::new("a = 1\n");
         let theirs = format!("a = 2\n\n{}", scratch.entry());
 
-        let (said, taken_back) = settled(&scratch, Moment::Before(theirs.clone()), 1);
+        let settled = settled(&scratch, Moment::Before(theirs.clone()), 1);
 
-        assert_eq!((said, taken_back), (Ok(Trusted::New), 1));
+        assert_eq!(settled, (Ok(Trusted::New), (1, 1)));
         assert_eq!(scratch.text(), theirs);
     }
 
@@ -428,10 +437,10 @@ mod tests {
         let scratch = Scratch::new("a = 1\n");
         let theirs = scratch.entry().replace("trusted", "untrusted");
 
-        let (said, taken_back) = settled(&scratch, Moment::Before(theirs.clone()), 1);
+        let (said, times) = settled(&scratch, Moment::Before(theirs.clone()), 1);
 
         assert!(matches!(said, Err(ConfigError::Refused { .. })), "{said:?}");
-        assert_eq!(taken_back, 1);
+        assert_eq!(times, (1, 1));
         assert_eq!(scratch.text(), theirs);
     }
 
@@ -439,13 +448,13 @@ mod tests {
     fn a_file_somebody_else_broke_is_left_as_it_is() {
         let scratch = Scratch::new("a = 1\n");
 
-        let (said, taken_back) = settled(&scratch, Moment::After("a = \n".to_owned()), 1);
+        let (said, times) = settled(&scratch, Moment::After("a = \n".to_owned()), 1);
 
         assert!(
             matches!(said, Err(ConfigError::Unreadable { .. })),
             "{said:?}"
         );
-        assert_eq!(taken_back, 0);
+        assert_eq!(times, (1, 0));
         assert_eq!(scratch.text(), "a = \n");
     }
 
@@ -454,16 +463,18 @@ mod tests {
         let scratch = Scratch::new("a = 1\n");
         let lost = || Moment::After("a = 2\n".to_owned());
 
-        let (said, _) = settled(&scratch, lost(), TRIES - 1);
-        assert_eq!(said, Ok(Trusted::New));
+        let (said, times) = settled(&scratch, lost(), TRIES - 1);
+        assert_eq!((said, times), (Ok(Trusted::New), (TRIES, 0)));
         assert_eq!(scratch.text(), format!("a = 2\n\n{}", scratch.entry()));
 
         let scratch = Scratch::new("a = 1\n");
-        let (said, _) = settled(&scratch, lost(), usize::MAX);
+        let (said, times) = settled(&scratch, lost(), usize::MAX);
         let Err(ConfigError::NotWritten { reason, .. }) = &said else {
             panic!("{said:?}");
         };
         assert!(reason.contains("keeps writing"), "{reason}");
+        // Nothing is written that nobody looks for afterwards.
+        assert_eq!(times, (TRIES, 0));
         assert_eq!(scratch.text(), "a = 2\n");
     }
 
