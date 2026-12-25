@@ -4,8 +4,8 @@
 //! The CLI decides nothing and holds nothing. It turns a command line into
 //! one request, sends it with the token of its environment, and prints the
 //! response. Who is calling is for the daemon to say: no command has a way
-//! to name an actor. All of it is the function `run`; the binary is a thin
-//! shell around it.
+//! to name its caller. All of it is the function `run`; the binary is a
+//! thin shell around it.
 
 pub mod adopt;
 pub mod again;
@@ -14,6 +14,7 @@ pub mod commands;
 pub mod credential;
 pub mod guide;
 pub mod hints;
+pub mod history;
 pub mod onboard;
 pub mod render;
 pub mod seat;

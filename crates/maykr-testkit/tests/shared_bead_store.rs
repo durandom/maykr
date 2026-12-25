@@ -1,7 +1,7 @@
 //! The shared handle to the in-memory work store passes the contract of the
 //! Bead facade, and its clones are one store.
 
-use maykr_core::{Actor, BeadKind, BeadStore, ChangeSeq, NewBead, Timestamp};
+use maykr_core::{Actor, BeadError, BeadKind, BeadStore, ChangeSeq, NewBead, Timestamp};
 use maykr_testkit::{Crash, SharedBeadStore};
 
 maykr_testkit::bead_store_contract!(|| Box::new(SharedBeadStore::new()));
@@ -56,4 +56,18 @@ fn a_refused_write_is_no_side_effect() {
     let unknown = "no-such-bead".parse().unwrap();
     assert!(store.close(&Actor::Slayer, &unknown, T0).is_err());
     assert_eq!(crash.effects(), 0);
+}
+
+#[test]
+fn a_store_that_was_made_unavailable_is_neither_read_nor_written() {
+    let mut store = SharedBeadStore::new();
+    let id = task(&mut store, "Task");
+    store.clone().make_unavailable();
+
+    let gone = |error| matches!(error, BeadError::Unavailable { .. });
+    assert!(store.show(&id).is_err_and(gone));
+    assert!(store.list(&Default::default()).is_err_and(gone));
+    assert!(store.ready().is_err_and(gone));
+    assert!(store.changes_since(ChangeSeq(0)).is_err_and(gone));
+    assert!(store.close(&Actor::Slayer, &id, T0).is_err_and(gone));
 }

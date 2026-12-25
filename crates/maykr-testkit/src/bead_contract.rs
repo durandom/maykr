@@ -329,6 +329,10 @@ fn list_returns_every_bead_in_creation_order(store: &mut dyn BeadStore) {
     for bead in &beads {
         assert_eq!(Ok(bead), store.show(&bead.id).as_ref());
     }
+
+    // Every bead: a closed one too.
+    store.close(&Actor::Daemon, &made[3], t(1)).unwrap();
+    assert_eq!(listed(store, BeadFilter::default()), made);
 }
 
 fn list_filters_by_kind(store: &mut dyn BeadStore) {

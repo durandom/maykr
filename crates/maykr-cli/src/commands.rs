@@ -10,6 +10,7 @@ use maykr_core::steering::Action;
 use maykr_core::{ChangeSeq, ClaimNumber, InboxKind, Report, WaitingOn};
 
 use crate::args::{Command, Flag, For, Parsed};
+use crate::history;
 
 /// How many beads a list gives when no limit is named.
 pub const DEFAULT_LIMIT: u32 = 100;
@@ -364,12 +365,16 @@ pub static COMMANDS: &[Command] = &[
     Command {
         path: &["changes"],
         who: For::Both,
-        does: "List what happened in the work store, oldest first",
+        does: "Follow what happens in one Project by number, oldest first (`maykr history` looks back by time)",
         args: &[],
         flags: &[
             Flag::value("since", "n", "Only changes after this number (default 0)"),
-            Flag::value("bead", "bead", "Only the changes of this bead: its history"),
-            LIMIT,
+            Flag::value(
+                "bead",
+                "bead",
+                "Only the changes of this bead, without what lies below it",
+            ),
+            Flag::value("limit", "n", "The most to show, the oldest (default 100)"),
         ],
         examples: &["maykr changes --since 120", "maykr changes --bead maykr-7"],
         build: |p| {
@@ -380,6 +385,41 @@ pub static COMMANDS: &[Command] = &[
             Ok(Verb::Changes {
                 since: ChangeSeq(since),
                 bead: p.typed_opt("bead")?,
+                limit: limit(p)?,
+            })
+        },
+    },
+    Command {
+        path: &["history"],
+        who: For::Both,
+        does: "Look back by time over who did what, for the Slayer in every Project (`maykr changes` follows one by number)",
+        args: &[],
+        flags: &[
+            Flag::value("bead", "bead", "Only this bead and everything below it"),
+            Flag::value(
+                "who",
+                "actor",
+                "Only what slayer, maykrd or a seat did; with a seat also the mail to it and what else names it",
+            ),
+            Flag::value(
+                "since",
+                "time",
+                "Only from then on: a span (30m, 2h, 7d) or a time in UTC (2026-12-23T04:26:40Z)",
+            ),
+            Flag::value("limit", "n", "The most to show, the newest (default 100)"),
+            FULL,
+        ],
+        examples: &[
+            "maykr history --since 2h",
+            "maykr history --bead maykr-1 --who slayer",
+            "maykr history --who uac@maykr --since 1d --full",
+            "maykr history --limit <total> --json",
+        ],
+        build: |p| {
+            Ok(Verb::History {
+                bead: p.typed_opt("bead")?,
+                who: p.opt("who").map(history::who).transpose()?,
+                since: p.opt("since").map(history::since).transpose()?,
                 limit: limit(p)?,
             })
         },

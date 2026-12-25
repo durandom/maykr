@@ -276,6 +276,12 @@ pub enum Reply {
         last: ChangeSeq,
         changes: Vec<Change>,
     },
+    History {
+        /// How many changes meet every filter, whatever the limit.
+        total: u32,
+        /// The newest of them, the oldest of those first.
+        entries: Vec<EntryView>,
+    },
     Briefing(Box<BriefingView>),
     Created {
         bead: BeadId,
@@ -911,6 +917,17 @@ impl RulesView {
             rules,
         }
     }
+}
+
+/// One change in the history.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EntryView {
+    /// The Project it was made in: a number is of one Project alone.
+    pub project: ProjectKey,
+    pub change: Change,
+    /// The words that came with the change and that it does not hold
+    /// itself: the text of a comment, the title a bead was made with.
+    pub text: Option<String>,
 }
 
 /// The status card of a Project.

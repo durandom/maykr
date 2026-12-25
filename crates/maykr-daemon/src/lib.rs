@@ -76,7 +76,7 @@ mod utc;
 
 pub use backups::{Backups, BeforeAnUpgrade};
 pub use ship_dir::{DirShipping, MARK as TARGET_MARK, copy_tree};
-pub use utc::utc;
+pub use utc::{parse_utc, utc};
 
 // The incidents at the pager, on their way to the Projects they are for.
 pub mod alarms;

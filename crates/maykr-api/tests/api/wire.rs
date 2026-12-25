@@ -81,6 +81,7 @@ fn every_response_comes_through_the_wire_as_it_was_given() {
         "bead",
         "beads",
         "changes",
+        "history",
         "briefing",
         "created",
         "written",
@@ -117,6 +118,10 @@ fn a_line_that_is_no_request_is_refused_as_a_bad_request() {
         r#"{"request":{"verb":{"type":"health"}},"extra":1}"#,
         r#"{"request":{"verb":{"type":"health","extra":1}}}"#,
         r#"{"request":{"project":"Not A Key","verb":{"type":"health"}}}"#,
+        // Not a time by itself: a span or a moment says which it is.
+        r#"{"request":{"verb":{"type":"history","since":"2h"}}}"#,
+        r#"{"request":{"verb":{"type":"history","since":{"type":"span","millis":-1}}}}"#,
+        r#"{"request":{"verb":{"type":"history","since":{"type":"moment","at":1,"zone":1}}}}"#,
     ];
     for line in lines {
         let answer = answer_line(line, |request: &Request, who: &Credentials| {
