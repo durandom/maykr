@@ -129,6 +129,20 @@ fn an_open_incident_older_than_a_month_is_asked_for() {
 }
 
 #[test]
+fn the_list_is_asked_for_what_rings_and_what_is_taken_and_not_for_what_is_over() {
+    let b = Bench::new();
+    b.standin.put(&rings(1));
+    b.pager.open().unwrap();
+    let asked = b.standin.asked();
+    // Unasked, the pager gives what is over too: all of it, of every year.
+    assert_eq!(asked[0].values("statuses[]"), ["triggered", "acknowledged"]);
+    assert_eq!(asked[0].values("date_range"), ["all"]);
+    assert_eq!(asked[0].values("limit"), ["100"]);
+    assert_eq!(asked[0].values("offset"), ["0"]);
+    assert_eq!(asked[0].query.len(), 5, "and for nothing else");
+}
+
+#[test]
 fn a_list_in_pages_is_read_to_its_end_or_refused() {
     let b = Bench::new();
     for number in 0..250 {
@@ -265,10 +279,12 @@ fn an_answer_that_is_no_list_is_not_taken_for_an_empty_one() {
     b.says(200, json!({ "incident": whole }).to_string());
     let one = b.pager.incident(&rings(2).id);
     assert!(is_incomplete(&one), "{one:?}");
-    // Longer than any page is.
-    b.says(200, " ".repeat(5 * 1024 * 1024));
-    let open = b.pager.open();
-    assert!(is_incomplete(&open), "{open:?}");
+    // Longer than any page is, and whole all the same: it is not read to
+    // its end, so nobody knows what it would have said.
+    let empty = json!({ "incidents": [], "more": false });
+    b.says(200, format!("{empty}{}", " ".repeat(5 * 1024 * 1024)));
+    let reason = "it is too long".to_owned();
+    assert_eq!(b.pager.open(), Err(PagerError::Incomplete { reason }));
 }
 
 #[test]
