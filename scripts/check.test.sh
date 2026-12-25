@@ -43,7 +43,11 @@ echo "$*" >>"$asked"
 if [ "$1" = test ]; then
     echo "not run: far::a_test: no tool" >>"$MAYKR_TEST_NOT_RUN"
     echo "not run: contract::left_out: this test says so" >>"$MAYKR_TEST_NOT_RUN"
-    [ -z "$waits" ] || exec sleep 20
+    if [ -n "$waits" ]; then
+        trap 'sleep 0.5; echo "cleaned up" >>"$asked"; exit 1' INT TERM
+        sleep 20 &
+        wait
+    fi
 fi
 [ "$red" != "$1" ] || exit 101
 END
@@ -103,13 +107,17 @@ MAYKR_TEST_BD="$tmp/bin/git" MAYKR_BUILT="$tmp/built" sh "$root/scripts/rehearsa
 holds "the rehearsal leaves out no scenario, not even one that is marked" \
     grep -qx 'played with: .* --include-ignored' "$tmp/out"
 
-waits=1
-start --full
-until [ -n "$(tests)" ]; do sleep 0.1; done
-kill -INT "-$group"
-finish
-holds "Ctrl-C ends it" test "$code" -eq 130
-holds "it leaves no file behind, after Ctrl-C or else" test -z "$(ls "$tmp/tmp")"
+# INT is what Ctrl-C sends, TERM what the gate does, both to the whole group.
+for signal in INT TERM; do
+    waits=1
+    start --full
+    until [ -n "$(tests)" ]; do sleep 0.1; done
+    kill -$signal "-$group"
+    finish
+    holds "a red code says that it was ended: $signal" test "$code" -ge 130
+    holds "it ends after what runs below it has cleaned up: $signal" grep -qx 'cleaned up' "$tmp/asked"
+done
+holds "it leaves no file behind" test -z "$(ls "$tmp/tmp")"
 
 # With a trap for its end, the sh of macOS gives 0 when it breaks off at a
 # variable that is not set.
