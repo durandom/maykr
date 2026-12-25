@@ -16,7 +16,7 @@ use maykr_bounded::{Failure, Limit, Ran};
 use maykr_daemon::process::{LOCK, stop_on_signals};
 use maykr_daemon::{CONFIG_ENV, Home, STATE_ENV};
 
-use crate::check::is_program;
+use crate::check::{Finding, Status, is_program};
 use crate::init::place;
 use crate::run::stamp;
 
@@ -180,6 +180,19 @@ enum Definition {
     Other,
 }
 
+impl Definition {
+    /// What a person does about one that does not start the daemon.
+    fn mend(&self) -> Option<&'static str> {
+        match self {
+            Self::None => Some("maykrd service install, then maykrd service start"),
+            Self::Other => Some("look at it, and take it away by hand if nobody needs it"),
+            Self::Ours(program) => is_program(program)
+                .err()
+                .map(|_| "put the program there, or maykrd service remove and then install"),
+        }
+    }
+}
+
 /// A text as it stands in the definition, and back.
 fn xml(text: &str) -> String {
     let text = text.replace('&', "&amp;");
@@ -292,12 +305,58 @@ impl Service {
         })
     }
 
-    fn not_ours(&self) -> String {
-        format!(
-            "{} is there and is not what `maykrd service install` writes for this home: look at \
-             it, and take it away by hand if nobody needs it",
-            self.file().display()
-        )
+    /// What lies where the definition belongs, in words.
+    fn defined(&self, definition: &Definition) -> String {
+        let file = self.file();
+        let file = file.display();
+        match definition {
+            Definition::None => format!("nothing is at {file}"),
+            Definition::Other => {
+                format!("{file} is not what `maykrd service install` writes for this home")
+            }
+            Definition::Ours(program) => {
+                let gone = is_program(program).err();
+                let gone = gone.map_or(String::new(), |why| format!(", which {why}"));
+                format!("{file} starts {}{gone}", program.display())
+            }
+        }
+    }
+
+    /// Why nothing is done by a definition, and what to do about it.
+    fn refused(&self, definition: &Definition) -> String {
+        let mend = definition.mend().unwrap_or_default();
+        format!("{}: {mend}", self.defined(definition))
+    }
+
+    /// The line of `maykrd check` about the service. The daemon runs without
+    /// one as well, so only a start that would fail is a problem.
+    pub fn finding(&self) -> Finding {
+        let found = |status, message, fix: &str| Finding {
+            status,
+            name: "service".to_owned(),
+            message,
+            fix: fix.to_owned(),
+        };
+        let lost = "so a reboot ends the daemon";
+        if !self.manager.is_file() {
+            let message = format!("this host has no launchd, {lost}");
+            let fix = "have maykrd started by what starts the programs of this host";
+            return found(Status::Note, message, fix);
+        }
+        let definition = match self.definition() {
+            Ok(definition) => definition,
+            Err(why) => return found(Status::Wrong, why, "make it readable"),
+        };
+        let fix = definition.mend().unwrap_or_default();
+        let said = self.defined(&definition);
+        match definition {
+            Definition::None => found(Status::Note, format!("{said}, {lost}"), fix),
+            Definition::Other => found(Status::Note, said, fix),
+            Definition::Ours(_) if fix.is_empty() => {
+                found(Status::Ok, format!("{said} at every login"), fix)
+            }
+            Definition::Ours(_) => found(Status::Missing, said, fix),
+        }
     }
 
     /// Runs a program to its end. An exit code that says no is an answer.
@@ -368,19 +427,6 @@ impl Service {
         let ended = (last.as_ref()).is_some_and(|line| line.ends_with(" maykrd stops"));
         let tries = is_loaded && !served && !ended;
 
-        let file = self.file();
-        let file = file.display();
-        let defined = match &definition {
-            Definition::None => format!("none at {file}"),
-            Definition::Other => {
-                format!("{file} is not what `maykrd service install` writes for this home")
-            }
-            Definition::Ours(program) => {
-                let gone = is_program(program).err();
-                let gone = gone.map_or(String::new(), |why| format!(", which {why}"));
-                format!("{file} starts {}{gone}", program.display())
-            }
-        };
         let held = match &loaded {
             Loaded::Yes => "yes".to_owned(),
             Loaded::No => "no".to_owned(),
@@ -406,12 +452,8 @@ impl Service {
         } else {
             ""
         };
-        let next = match (&definition, &loaded) {
-            (Definition::None, _) => "maykrd service install: until then a reboot ends the daemon",
-            (Definition::Other, _) => "look at the definition, and take it away by hand",
-            (Definition::Ours(program), _) if is_program(program).is_err() => {
-                "put the program there, or maykrd service remove and then install"
-            }
+        let next = match (definition.mend(), &loaded) {
+            (Some(mend), _) => mend,
             (_, Loaded::Unknown(_)) => "maykrd service status, until launchd answers",
             (_, Loaded::NoLogin) => "log in at the screen: launchd starts the daemon then",
             _ if served => "",
@@ -423,7 +465,7 @@ impl Service {
             _ => "maykrd service start",
         };
         let mut lines = vec![
-            format!("definition: {defined}"),
+            format!("definition: {}", self.defined(&definition)),
             format!("loaded: {held}"),
             format!("daemon: {runs}{tried}"),
             format!("log: {}", log_file(&self.home).display()),
@@ -464,7 +506,8 @@ impl Service {
                     there.display()
                 ));
             }
-            _ => return Err(self.not_ours()),
+            // Something is there, if only a link to nothing.
+            _ => return Err(self.refused(&Definition::Other)),
         };
         Ok(format!(
             "{how} {at}\n\
@@ -508,19 +551,10 @@ impl Service {
 
     /// Has launchd start the daemon, by the definition that lies there.
     pub fn start(&self) -> Result<String, String> {
-        let file = self.file();
-        let at = file.display();
-        let program = match self.definition()? {
-            Definition::Ours(program) => program,
-            Definition::Other => return Err(self.not_ours()),
-            Definition::None => {
-                return Err(format!(
-                    "no definition is at {at}: run maykrd service install first"
-                ));
-            }
-        };
-        is_program(&program)
-            .map_err(|why| format!("{at} starts {}, which {why}", program.display()))?;
+        let definition = self.definition()?;
+        if definition.mend().is_some() {
+            return Err(self.refused(&definition));
+        }
         let is_loaded = match self.loaded() {
             Loaded::Yes => true,
             Loaded::No => false,
@@ -554,7 +588,8 @@ impl Service {
             self.unload()?;
         }
         let since = stamp();
-        let given = ["bootstrap", &self.domain()?, &at.to_string()];
+        let file = self.file().display().to_string();
+        let given = ["bootstrap", &self.domain()?, &file];
         let taken = self.ask(&self.manager, &given)?;
         if taken.code != Some(0) {
             return Err(format!("launchd does not take the job: {}", words(&taken)));
@@ -646,8 +681,8 @@ impl Service {
         let at = file.display();
         match self.definition()? {
             Definition::Ours(_) => {}
-            Definition::Other => return Err(self.not_ours()),
-            Definition::None => return Ok(format!("no definition is at {at}: nothing to remove")),
+            Definition::Other => return Err(self.refused(&Definition::Other)),
+            none => return Ok(format!("{}, and so it stays", self.defined(&none))),
         }
         fs::remove_file(&file).map_err(|error| format!("{at} cannot be removed: {error}"))?;
         Ok(format!(

@@ -42,13 +42,18 @@ fn home() -> Result<Home, String> {
     Home::from_env(|name| std::env::var(name).ok()).map_err(|error| error.to_string())
 }
 
-/// The daemon as a job of this user. No session has a hand in it.
+/// The daemon as a job of this user.
+fn job() -> Result<Service, String> {
+    let user = std::env::var("HOME").map_err(|error| format!("HOME cannot be told: {error}"))?;
+    Ok(Service::new(home()?, Path::new(&user)))
+}
+
+/// The same, for whoever may have a hand in it: no session.
 fn service() -> Result<Service, String> {
     if Env::from_process().in_session() {
         return Err("this is a session: the daemon's service is for the Slayer".to_owned());
     }
-    let user = std::env::var("HOME").map_err(|error| format!("HOME cannot be told: {error}"))?;
-    Ok(Service::new(home()?, Path::new(&user)))
+    job()
 }
 
 fn main() -> ExitCode {
@@ -61,7 +66,8 @@ fn main() -> ExitCode {
         }),
         ["--service"] => home().and_then(|home| maykrd::service::run(&home)),
         ["check"] => home().map(|home| {
-            let report = maykrd::check::check(&home);
+            let mut report = maykrd::check::check(&home);
+            report.0.extend(job().ok().map(|job| job.finding()));
             println!("{report}");
             if report.problems() > 0 {
                 std::process::exit(1);

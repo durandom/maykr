@@ -17,6 +17,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use maykr_daemon::Home;
+use maykrd::check::Status;
 use maykrd::service::Service;
 
 const MAYKRD: &str = env!("CARGO_BIN_EXE_maykrd");
@@ -545,6 +546,12 @@ fn another_definition_is_never_written_over() {
         assert!(refused.contains(way_out), "{refused}");
         assert_eq!(fs::read_to_string(&file).unwrap(), text);
     }
+    // A link to nothing: there is nothing to read, and still it is there.
+    fs::remove_file(&file).unwrap();
+    std::os::unix::fs::symlink(place.path("nowhere"), &file).unwrap();
+    let refused = place.job().install(&program).unwrap_err();
+    assert!(refused.contains("by hand"), "{refused}");
+    assert!(!place.path("nowhere").exists());
 }
 
 #[test]
@@ -589,7 +596,7 @@ fn a_removed_definition_leaves_what_runs_alone() {
     drop(daemon);
     // Nothing there is nothing to do.
     let again = place.job().remove().unwrap();
-    assert!(again.contains("no definition"), "{again}");
+    assert!(again.starts_with("nothing is at "), "{again}");
 }
 
 #[test]
@@ -693,7 +700,7 @@ fn the_status_says_what_is_there_who_runs_and_what_to_do_next() {
     // Nothing yet.
     let status = job.status().unwrap();
     let line = |name: &str| told(&status, name).unwrap();
-    assert_eq!(line("definition"), format!("none at {file}"));
+    assert_eq!(line("definition"), format!("nothing is at {file}"));
     assert_eq!(line("loaded"), "no");
     assert_eq!(line("daemon"), "none");
     let log = place.path("s/maykrd.log").display().to_string();
@@ -1116,4 +1123,58 @@ fn a_stop_says_when_launchd_may_still_hold_the_job() {
     // The daemon has ended all the same.
     assert!(unsure.contains("has ended"), "{unsure}");
     assert_eq!(daemon.ended(), Some(0));
+}
+
+/// What `maykrd check` prints about the service, and nothing else of it.
+fn checked(place: &Place) -> String {
+    let ran = output(place.maykrd(&["check"]));
+    let text = String::from_utf8(ran.stdout).unwrap();
+    let mut lines = text.lines().map(str::trim);
+    let line = lines.find(|line| line.split(',').nth(1) == Some("service"));
+    line.unwrap_or_else(|| panic!("{text}")).to_owned()
+}
+
+#[test]
+fn the_check_says_that_a_reboot_ends_the_daemon() {
+    let place = Place::configured();
+    let line = checked(&place);
+    assert!(line.starts_with("note,"), "{line}");
+    assert!(line.contains("a reboot ends the daemon"), "{line}");
+    let job = place.job();
+    let found = job.finding();
+    assert_eq!(found.status, Status::Note);
+    assert!(found.fix.starts_with("maykrd service install"), "{found:?}");
+    // A host whose jobs maykr knows nothing about.
+    let other = Service::new(place.home(true), &place.path("u"));
+    let found = other.with_manager(&place.path("nowhere")).finding();
+    assert_eq!(found.status, Status::Note);
+    assert!(found.message.contains("no launchd"), "{found:?}");
+    assert!(found.message.contains("a reboot ends the daemon"));
+    // The check asks launchd nothing.
+    assert_eq!(place.calls(), Vec::<String>::new());
+}
+
+#[test]
+fn the_check_says_what_launchd_starts_at_a_login() {
+    let place = Place::configured();
+    let job = place.job();
+    let program = place.program("maykrd", "");
+    job.install(&program).unwrap();
+    let found = job.finding();
+    assert_eq!(found.status, Status::Ok);
+    let named = program.display().to_string();
+    assert!(found.message.contains(&named), "{found:?}");
+    assert_eq!(found.fix, "");
+    // It would fail at the next login.
+    fs::remove_file(program).unwrap();
+    let found = job.finding();
+    assert_eq!(found.status, Status::Missing);
+    assert!(found.message.contains(&named), "{found:?}");
+    assert!(found.fix.contains("maykrd service remove"), "{found:?}");
+    // Nobody here knows what this one starts.
+    place.write("u/Library/LaunchAgents/maykrd.plist", "<plist/>\n");
+    let found = job.finding();
+    assert_eq!(found.status, Status::Note);
+    assert!(found.message.contains("is not what"), "{found:?}");
+    assert!(found.fix.contains("by hand"), "{found:?}");
 }
