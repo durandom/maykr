@@ -6,8 +6,8 @@
 //!   of a `case`.
 //! - It sees no command of git behind `A=$(date) `, and none of those above
 //!   behind `A=(b)`.
-//! - It lets everything go behind a program it does not know. Many of those
-//!   take the command they start behind `--`.
+//! - Behind a program it does not know it lets everything go that stands
+//!   behind a `--`, and every command of git.
 //! - It knows the tools of GNU by the names they have on Linux.
 //! - It takes `git checkout <file>` for a branch, unless a `--` says that
 //!   files follow. It is the same without one.
@@ -16,7 +16,7 @@
 
 use std::iter::{once, successors};
 
-use crate::checkout::{Here, files_checked_out};
+use crate::checkout::{Here, command_of_git, files_checked_out};
 
 /// How many programs are looked for that start each other.
 const MOST_STARTED: usize = 4;
@@ -109,14 +109,38 @@ pub(crate) fn unquoted(word: &str) -> String {
     text
 }
 
-/// The words behind the first `--` with something behind it that may be a
-/// program. A flag is none, and behind the `--` of git stand files.
+/// The words another program starts: behind the first `--` with something
+/// behind it that may be a program, or from a command of git on that may lose
+/// something.
 fn started<'a, 'b>(words: &'b [&'a str]) -> Option<&'b [&'a str]> {
     let is_name = |c: char| c.is_alphanumeric() || "/.~$\\".contains(c);
-    let mut pairs = words.windows(2);
-    let dashes = pairs.position(|pair| pair[0] == "--" && pair[1].starts_with(is_name))?;
-    let of_git = words[..dashes].iter().any(|word| is(word, "git"));
-    (!of_git).then_some(&words[dashes + 1..])
+    let begins = |at: &usize| {
+        let named = words[at - 1] == "--" && words[*at].starts_with(is_name);
+        named || may_lose(&words[*at..])
+    };
+    let at = (begin(words) + 1..words.len()).find(begins)?;
+    // Behind the `--` of git stand files, and these two only say the words.
+    let starts_none = |word: &&str| ["git", "echo", "printf"].iter().any(|name| is(word, name));
+    (!words[..at].iter().any(starts_none)).then_some(&words[at..])
+}
+
+/// Where the name of the program stands in a command: behind its variables,
+/// and behind words of the shell.
+pub(crate) fn begin(words: &[&str]) -> usize {
+    let begins = |word: &&str| !BEFORE_A_COMMAND.contains(word) && !is_assignment(word);
+    words.iter().position(begins).unwrap_or(words.len())
+}
+
+const BEFORE_A_COMMAND: &[&str] = &[
+    "!", "builtin", "command", "do", "elif", "else", "if", "then", "time", "until", "while",
+];
+
+/// Whether this is a command of git that loses something in one of its forms.
+fn may_lose(words: &[&str]) -> bool {
+    let commands = [
+        "branch", "checkout", "clean", "push", "reset", "restore", "stash", "switch",
+    ];
+    is(words[0], "git") && command_of_git(words).is_some_and(|at| commands.contains(&words[at]))
 }
 
 /// A command in words the tool knows. `None` where it reads the command as
@@ -254,6 +278,18 @@ mod tests {
             "git",
             "git -C",
             "git log checkout a b",
+            // No other program starts it, or nothing is lost.
+            "A=1 git reset a",
+            "do git reset a",
+            "git a git reset b",
+            "a git log reset",
+            "a git -C reset",
+            "a git",
+            "a git -c",
+            // It is said, and not done.
+            "echo git reset a",
+            "/bin/echo a git reset b",
+            "printf git reset a",
         ] {
             assert_eq!(asked(command), "", "{command}");
         }
@@ -278,15 +314,27 @@ mod tests {
             ("a -- git log -- b", "git log -- b"),
             ("a -- b -- c d", "b -- c d\nc d"),
             ("a -- -b -- c", "c"),
+            // Behind any other, where git may lose something.
+            ("a b git reset c", "git reset c"),
+            (
+                "a -b '/c/git' -C d -c e=f --no-pager clean",
+                "'/c/git' -C d -c e=f --no-pager clean",
+            ),
+            ("A=1 a git push", "git push"),
+            ("a git branch b git push", "git branch b git push"),
+            ("a -- b git stash", "b git stash\ngit stash"),
+            ("a git switch b", "git switch b"),
+            ("a git restore b", "git restore b"),
+            ("a git checkout b", "git checkout b"),
             // Under the names of another system.
             ("gtimeout 5 a", "timeout 5 a"),
             ("gtime -v a", "time -v a"),
             ("sudo grm -rf a", "sudo rm -rf a"),
             // With words of `xargs`.
-            ("xargs git restore", "xargs git restore x"),
+            ("xargs git restore", "xargs git restore x\ngit restore"),
             ("/a/xargs b", "/a/xargs b x"),
             ("/a/gxargs b", "xargs b x"),
-            ("parallel git restore", "parallel git restore x"),
+            ("parallel git rm", "parallel git rm x"),
         ] {
             assert_eq!(asked(command), text, "{command}");
         }

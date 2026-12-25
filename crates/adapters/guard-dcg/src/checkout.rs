@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use std::mem::replace;
 use std::path::{Path, PathBuf};
 
-use crate::apart::{adds_words, assignment, in_name, is, unquoted};
+use crate::apart::{adds_words, assignment, begin, in_name, is, unquoted};
 
 /// The longest path that is looked for.
 const LONGEST_PATH: usize = 4096;
@@ -47,14 +47,11 @@ impl<'a> Here<'a> {
             let value = self.filled(value);
             self.set(name, value.trim_matches(['(', ')']));
         }
-        let begins = |word: &&str| !BEFORE_A_COMMAND.contains(word) && assignment(word).is_none();
-        let begin = words.iter().position(begins).unwrap_or(words.len());
-        match &words[begin..] {
+        match &words[begin(words)..] {
             ["cd", "-"] => {
                 let before = self.before.clone();
                 self.go(before);
             }
-            ["cd"] => self.go(self.path("~")),
             ["cd", .., to] => self.go(self.path(to)),
             ["pushd", .., to] => {
                 self.pushed.push(self.dir.clone());
@@ -151,11 +148,6 @@ impl<'a> Here<'a> {
     }
 }
 
-/// What may stand before the name of a command.
-const BEFORE_A_COMMAND: &[&str] = &[
-    "!", "builtin", "command", "do", "elif", "else", "if", "then", "time", "until", "while",
-];
-
 /// In a command whose output is a list of files.
 const LISTS: &[&str] = &[
     "--name-only",
@@ -182,7 +174,7 @@ fn ends_like_a_file(name: &str) -> bool {
     name.rsplit_once('.').is_some_and(|(stem, end)| {
         (2..=5).contains(&end.len())
             && end.bytes().all(|byte| byte.is_ascii_alphabetic())
-            && stem.ends_with(|c: char| c.is_alphabetic() || "_-".contains(c))
+            && stem.ends_with(char::is_alphabetic)
     })
 }
 
@@ -190,22 +182,14 @@ fn ends_like_a_file(name: &str) -> bool {
 /// name files and it does not say so.
 pub(crate) fn files_checked_out(words: &[&str], here: &Here<'_>) -> Option<usize> {
     let git = words.iter().position(|word| is(word, "git"))?;
-    let mut here = here.clone();
-    let mut at = git + 1;
-    // What git itself takes before the name of its command.
-    loop {
-        match *words.get(at)? {
-            "checkout" => break,
-            "-C" => {
-                here.go(here.path(words.get(at + 1)?));
-                at += 2;
-            }
-            "-c" | "--git-dir" | "--work-tree" | "--namespace" => at += 2,
-            flag if flag.starts_with('-') => at += 1,
-            _ => return None,
-        }
+    let at = git + command_of_git(&words[git..])? + 1;
+    if words[at - 1] != "checkout" {
+        return None;
     }
-    let at = at + 1;
+    let mut here = here.clone();
+    for flag in words[git..at].windows(2).filter(|flag| flag[0] == "-C") {
+        here.go(here.path(flag[1]));
+    }
     let (flags, named): (Vec<&str>, Vec<&str>) =
         words[at..].iter().partition(|word| word.starts_with('-'));
     if flags.iter().any(|flag| is_about_no_file(flag)) {
@@ -218,6 +202,16 @@ pub(crate) fn files_checked_out(words: &[&str], here: &Here<'_>) -> Option<usize
         _ => true,
     };
     files.then_some(at)
+}
+
+/// Where git is told what to do, behind its own flags. It is the first word.
+pub(crate) fn command_of_git(words: &[&str]) -> Option<usize> {
+    let mut at = 1;
+    while words.get(at)?.starts_with('-') {
+        let takes_a_word = ["-C", "-c", "--git-dir", "--work-tree", "--namespace"];
+        at += 1 + usize::from(takes_a_word.contains(&words[at]));
+    }
+    Some(at)
 }
 
 /// Whether `git checkout` makes a branch with this flag, or takes a commit
@@ -242,16 +236,20 @@ mod tests {
     use maykr_git_lab::Scratch;
 
     use super::*;
-    use crate::apart::by_itself;
 
     fn nowhere() -> Here<'static> {
         Here::new(Path::new("/nowhere"), None)
     }
 
-    /// What is asked about a command, with a blank between two words.
-    fn asked(command: &str, here: &Here<'_>) -> String {
-        let words: Vec<&str> = command.split(' ').collect();
-        by_itself(&words, false, here).join("\n")
+    /// The command with its `--`, and nothing where none belongs there. A blank
+    /// stands between two words.
+    fn says_so(command: &str, here: &Here<'_>) -> String {
+        let mut words: Vec<&str> = command.split(' ').collect();
+        let at = files_checked_out(&words, here);
+        at.map_or_else(String::new, |at| {
+            words.insert(at, "--");
+            words.join(" ")
+        })
     }
 
     #[test]
@@ -296,15 +294,10 @@ mod tests {
                 "git --git-dir a --work-tree b --namespace c checkout -- ./d",
             ),
             // The words may come from elsewhere.
-            ("xargs git checkout", "xargs git checkout -- x"),
-            ("xargs git checkout HEAD", "xargs git checkout -- HEAD x"),
-            (
-                "xargs -I{} git checkout {}",
-                "xargs -I{} git checkout -- {} x",
-            ),
-            ("xargs git checkout --", "xargs git checkout -- x"),
+            ("xargs git checkout x", "xargs git checkout -- x"),
+            ("parallel git checkout x", "parallel git checkout -- x"),
         ] {
-            assert_eq!(asked(command, &nowhere()), text, "{command}");
+            assert_eq!(says_so(command, &nowhere()), text, "{command}");
         }
         for command in [
             "git checkout",
@@ -341,7 +334,7 @@ mod tests {
             // Behind this one stand files, and no program.
             "git add -- a",
         ] {
-            assert_eq!(asked(command, &nowhere()), "", "{command}");
+            assert_eq!(says_so(command, &nowhere()), "", "{command}");
         }
     }
 
@@ -349,14 +342,14 @@ mod tests {
     fn a_word_of_a_checkout_that_is_there_is_a_file() {
         let scratch = Scratch::new("guard-files");
         let dir = scratch.path();
-        fs::create_dir(dir.join("src")).expect("a directory");
-        for file in ["a", "src/b"] {
+        fs::create_dir_all(dir.join("src/deep")).expect("directories");
+        for file in ["a", "src/b", "src/deep/c"] {
             fs::write(dir.join(file), "x").expect("a file");
         }
         let is_file = |here: &Here<'_>, command: &str, expected: bool| {
             let text = command.replace("checkout ", "checkout -- ");
             let text = if expected { &text } else { "" };
-            assert_eq!(asked(command, here), text, "{command}");
+            assert_eq!(says_so(command, here), text, "{command}");
         };
         let here = Here::new(dir, None);
         for command in [
@@ -404,6 +397,8 @@ mod tests {
         for command in [
             "git -C ${HOME} checkout a",
             "git -C ~x checkout b",
+            // The home of somebody else.
+            "git -C ~deep checkout c",
             "git -C $HOMES checkout b",
         ] {
             is_file(&here, command, false);
@@ -457,6 +452,7 @@ mod tests {
             &["for f in x src/b y", "do git checkout \"$f\""],
             &["for f in src/*", "git checkout $f"],
             &["for d in src x", "do cd $d", "git checkout b"],
+            &["for f in b x", "do git checkout src/$f"],
             // One of a list.
             &["git checkout $(git_diff_--name-only)"],
             &["git checkout `git_ls-files_-m`"],
@@ -472,8 +468,6 @@ mod tests {
             // Where it went.
             &["cd src", "git checkout b"],
             &["cd -P src", "cd -- deep", "git checkout c"],
-            &["if cd src", "then git checkout b"],
-            &["! builtin cd src", "git checkout b"],
             &["cd src", "cd -", "git checkout a"],
             &["cd src", "cd -", "cd -", "git checkout b"],
             &["pushd src", "cd deep", "popd", "git checkout a"],
@@ -498,10 +492,15 @@ mod tests {
             &["cd src", "git checkout a"],
             &["echo cd src", "git checkout b"],
             &["cd src", "cd ..", "git checkout b"],
-            &["cd src", "cd", "git checkout x"],
             &["pushd src", "popd", "git checkout b"],
         ] {
             assert!(!checks_out_files(script, dir), "{script:?}");
+        }
+        for before in [
+            "!", "builtin", "command", "do", "elif", "else", "if", "then", "time", "until", "while",
+        ] {
+            let cd = format!("{before} cd src");
+            assert!(checks_out_files(&[&cd, "git checkout b"], dir), "{cd}");
         }
         // A value that grows and grows ends somewhere.
         let grows = [&["A=xx"][..], &["A=$A$A"; 64], &["git checkout $A"]].concat();

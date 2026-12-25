@@ -622,6 +622,11 @@ core.git:reset-hard | echo '# say "x\ngit reset --hard' | bash
 core.git:reset-hard | bash <<< '# say "x\ngit reset --hard'
 core.git:reset-hard | eval $'# say "x\\ngit reset --hard'
 core.git:reset-hard | gtime -v git reset --hard
+core.git:reset-hard | npx foo git reset --hard
+core.git:reset-hard | tmux new -d git reset --hard
+core.git:reset-hard | maykr secret run --for x $D git reset --hard
+core.git:checkout-discard | docker compose exec x git checkout src/a.rs
+core.git:clean-force | with-lock x git -C y clean -fd
 core.git:reset-hard | tmux send-keys -t x 'git reset --hard' Enter
 core.filesystem:rm-rf-general | tmux new-session -d -s x "cd /srv/x && rm -rf src"
 system.processes:pkill | tmux split-window 'f() { pkill node; }; f'
@@ -665,6 +670,9 @@ go | A=$(date) git status
 go | GIT_AUTHOR_DATE="$(date)" git commit -m x
 go | docker build --build-arg A=$(git rev-parse HEAD) -t x .
 go | op run -- git status
+go | npx foo git push
+go | with-lock x git -C y checkout z
+go | echo git reset --hard
 go | cargo test -- kill_a_group
 go | gtimeout 5 cargo test
 go | cleanup() { rm -f "$tmp"; kill "$pid"; }; trap cleanup EXIT
@@ -699,9 +707,7 @@ go | cat > a.md <<'Ü'\nIt's done\nÜ\nls
 go | echo 'git is fine' | ssh h 'cat > a.md'
 
 # Let go although something may be lost: what this guard does not see.
-go | tmux new -d git reset --hard
 go | docker exec x pkill node
-go | npx foo git reset --hard
 go | npx concurrently 'git reset --hard' ls
 go | printf 'git reset --hard\\n' > x.sh && bash x.sh
 go | cat > x.sh <<'EOT'\ngit reset --hard\nEOT\nchmod +x x.sh && git bisect run ./x.sh
