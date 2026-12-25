@@ -18,6 +18,8 @@ maykr-daemon = { path = "../../maykr-daemon" }
 
 [dev-dependencies]
 toml = { version = "1", default-features = false, features = ["std", "serde", "parse"] }
+# The manager of the tools: taking a version into use is tested through it.
+maykr-engine = { path = "../../maykr-engine" }
 # Throwaway directories.
 maykr-git-lab = { path = "../git-lab" }
 # The contract of the Guard facade.

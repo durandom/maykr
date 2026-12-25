@@ -25,6 +25,7 @@
 //! anything else gives `NoAnswer`.
 
 mod instead;
+pub mod provision;
 mod rules;
 mod there;
 
