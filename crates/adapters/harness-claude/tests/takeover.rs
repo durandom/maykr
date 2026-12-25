@@ -108,10 +108,16 @@ fn the_settings_of_a_host_that_has_none_are_made_and_a_host_without_the_harness_
 
     let applied = harness().apply(&shipped, &host).unwrap();
 
-    assert_eq!(applied.set, ["env.DISABLE_AUTOUPDATER", "hooks"]);
+    let managed = ["env.DISABLE_AUTOUPDATER", "hooks", "statusLine"];
+    assert_eq!(applied.set, managed);
     assert_eq!(applied.defaulted, ["theme"]);
     let settings = object(&settings_file(&host));
-    let expected = json!({ "env": { "DISABLE_AUTOUPDATER": "1" }, "hooks": {}, "theme": "dark" });
+    let expected = json!({
+        "env": { "DISABLE_AUTOUPDATER": "1" },
+        "hooks": {},
+        "statusLine": { "type": "command", "command": "maykr-statusline" },
+        "theme": "dark",
+    });
     assert_eq!(serde_json::Value::Object(settings), expected);
     assert_eq!(harness().drift(&shipped, &host).unwrap(), []);
     // No copy is kept of a file that was not there.
@@ -234,6 +240,27 @@ fn a_state_file_that_is_missing_stops_before_anything_is_written() {
         "{refused:?}"
     );
     assert!(!settings_file(&host).exists(), "nothing was written");
+}
+
+#[test]
+fn instructions_that_cannot_be_read_stop_before_anything_is_written() {
+    let scratch = Scratch::new("takeover");
+    let host = scratch.host("home");
+    let file = instructions_file(&host);
+    // Not text: nobody can say what of it differs.
+    std::fs::write(&file, b"\xff").unwrap();
+    let profile =
+        profile("instructions = \"Ours.\"\n[managed]\ncopyOnSelect = false\ntheme = \"dark\"\n");
+
+    let refused = harness().apply(&profile, &host).unwrap_err();
+
+    assert!(
+        matches!(&refused, ConfigError::Unreadable { path, .. } if *path == file),
+        "{refused:?}"
+    );
+    assert_eq!(std::fs::read(&file).unwrap(), b"\xff");
+    assert!(!settings_file(&host).exists(), "nothing was written");
+    assert!(!object(&state_file(&host)).contains_key("copyOnSelect"));
 }
 
 #[test]

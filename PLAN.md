@@ -3272,6 +3272,82 @@ Project, spend metering, Arena fail-over, role memory, Keycard as a block.
       by a seat does not show that seat's silence (the timer carries no seat).
       Open: nothing of this bundle ran with a real phone, the host's real job runner or the
       real mux. The points under "Decided (please confirm)" of each piece wait for the Slayer.
+- [x] 15. **Port from vega 1.0, third bundle, and the shared file code.** In this bundle:
+      `build-settings` (no build is incremental, debug information is packed, and the check
+      looks for loose object files, so a full build in many worktrees does not fill the disk),
+      `config` (`maykr-statusline`: one line for the foot of the terminal, a third program in
+      every release, named by the shipped harness configuration; details and what was left
+      out in `docs/port/config.md`),
+      `tiers` (a role names a tier, flagship, balanced or budget, or a model; the harness
+      profile says in `[tiers]` which model each tier is; a `tier:` label on the bead of the
+      seat wins; details in `docs/port/tiers.md`),
+      `files` (`crates/adapters/harness-files` holds what every harness adapter does alike
+      with a file of a host: lock, replace in one step, set a key and change no other byte,
+      own an instruction file whole, find the checkout of a directory; `harness-codex` and
+      `harness-pi` are there as shells that refuse every plan, and the names check knows
+      `codex` and `pi`; details in `docs/build/files.md`).
+      Decided at the merge: a session the Slayer opens starts on the model its role names, as
+      a summoned one does. A summon that stood at the cap and is then stopped by its tier
+      label no longer counts as waiting for a place.
+      Decided at the merge: the test that a stopped check leaves no process behind waits up
+      to thirty seconds for the system to take the killed ones away. At a load above twenty
+      the full check was red twice on a sound tree.
+      Needs a hand on a home set up before: `harness/claude.toml` gets `[tiers]` with all
+      three lines at its end, and `statusLine` inside `[managed]`, between the stop of the
+      old daemon and the start of the new one (`docs/port/tiers.md`, `docs/port/config.md`).
+      Without the table `maykr onboard` answers `unavailable` and names the file.
+      Open: the look for loose object files is red after a build that was killed in the
+      middle, until `cargo clean`; nothing of `build-settings` ran on Linux before the CI.
+      Open: `ci` (the Gate asks the forge's own checks) is built and not in: two things it
+      takes for granted are not yet read off a real answer of the forge.
+      Not built, by the Slayer's word: `janitor` (a repository of its own), `review`.
+      Open: nothing of this bundle ran with a real model on a tier or the real harness.
+- [ ] 16. **Tabs, any harness, and the HUD as the place to steer from.** The Slayer,
+      2026-12-25. What is decided, before the first piece is in:
+      1. A Project is one session of the mux and every agent of it is a tab there.
+      2. The mux shows another session only when the Slayer asks for it. Which of the
+         Slayer's apps follows is a setting; without it all do.
+      3. One opener for any role replaces `maykr seat open`. By hand: `uac` and `pm`.
+      4. The harness and yolo are chosen at the opening, with defaults from the role file.
+      5. The HUD shows every session the daemon knows and is where the Slayer goes from one
+         to the other. A short choice is a floating box, long reading a page of its own.
+      6. A codex Sentinel runs without the harness's own brakes, as in vega 1.0.
+      7. The daemon knows per host and per Project which harness, and for pi which
+         provider, may run. Both must allow it.
+      8. pi has no permission system of its own. That weaker limit is accepted.
+      9. The guard against destructive commands of vega 1.0 is built in, with its tool. The
+         Slayer decided this knowing the rider of the tool's licence.
+      10. The instruction files of a host name neither vega nor maykr, and the daemon
+          manages them. Now, not when 1.0 ends: both programs run side by side, and vega 1.0
+          is changed where that needs it. This overtakes point 1 under "Left out" in
+          `docs/port/config.md`.
+      11. A settings file two programs write is shared by keys: each owns its keys and
+          leaves the others.
+      12. How hard a model thinks stands in the tiers table beside the model.
+      13. The tests must be fast: a quick check for every change, and the slow runs against
+          real tools only before a landing.
+      14. What the Slayer asks for is begun at once, beside what is still landing.
+      The order of the pieces: `held`, `codex`, `core`, `rules`, `iface`; then `mux`,
+      `daemon`, `surfaces` and a rehearsal, then the first install with tabs; then `guard`,
+      `room`, `effort`, `allowed`, `pi`.
+      Done, package `core`: the Mux facade the rest builds against, its contract (34 cases), its
+      fake, and today's adapter keeping to it. Notes: `docs/build/core.md`.
+      Decided: a stopped session is absent at once and in no list. The mux keeps no record that
+      it was stopped; the daemon knows. What is listed as ended ended by itself, and only of
+      that the tick keeps the newest 8. This overtakes what steps 6 and 8 say of a stopped
+      session and of how a session ended.
+      Decided: `Mux::switch_to` brings a session before the human. It is for an action a person
+      just took and is called by no rule and no tick. `Yes` names the apps that show it, `No`
+      says why none does; neither changes the session. `No` comes within two seconds and is no
+      error, so an app that does not react never makes an Arena count as away.
+      Decided: a seat the Slayer took by hand is not gone to.
+      Decided: the name of a seat for people is `SeatAddress::title`: `uac`, `sentinel tb-12`.
+      Decided: no verb closes a terminal that a person opened beside a session. What is left to
+      them loses the label, so one id has one session on the server too.
+      Open: until package `daemon` a stopped session leaves its directory for good. So nothing is
+      installed before it is in.
+      Open: `daemon` removes that directory at the stop, and the name of the conversation with
+      it. A session that is to resume one needs the name kept per seat.
 ## Prerequisites
 
 Needed by step 11 unless noted. All are the Slayer's to grant or do.

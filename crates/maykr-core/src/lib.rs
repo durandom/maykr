@@ -31,6 +31,7 @@ mod seat;
 pub mod steering;
 mod summon;
 mod terminals;
+pub mod tier;
 mod worktree;
 
 pub use actor::{Actor, ActorKind};
@@ -56,7 +57,7 @@ pub use ledger::{
 pub use mux::{
     Attached, BlockedOn, Changed, Dialog, DialogKind, Ending, Following, InputBox, LaunchSpec, Mux,
     MuxError, ProgramStatus, Run, Screen, Secret, Seen, Sent, Session, SessionChange, SessionState,
-    SessionView, Source, Started, Told,
+    SessionView, Source, Started, Switched, Told,
 };
 pub use old_bead::{Adopted, Adoption, Backlog, LeftOut, Link, OldBead, OldComment};
 pub use reaction::{InboxKind, Reaction, ReactionName};
@@ -64,6 +65,7 @@ pub use report::{Report, WaitingOn};
 pub use seat::SeatAddress;
 pub use summon::SummonId;
 pub use terminals::{Program, TerminalError, TerminalId, Terminals};
+pub use tier::{Models, Tier};
 pub use worktree::{LoneCommit, Unpublished, Worktree, WorktreeError, Worktrees};
 
 // The tools an adapter drives, and the commands that put them on a host.

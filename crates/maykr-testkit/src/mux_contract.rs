@@ -19,12 +19,17 @@ use std::path::PathBuf;
 
 use maykr_core::{ArenaName, BeadId, Ending, LaunchSpec, Mux, MuxError, Session, SessionState};
 use maykr_core::{Attached, BlockedOn, Changed, Dialog, DialogKind, InputBox, ProgramStatus, Sent};
-use maykr_core::{Run, SeatAddress, Secret, Source, Started, SummonId};
+use maykr_core::{Run, SeatAddress, Secret, Source, Started, SummonId, Switched};
 
 /// How long a mux may take to say that an Arena cannot be reached. The
 /// daemon asks every Arena on every tick: an answer may be "unknown", it may
 /// not be a wait without end.
 pub const UNREACHABLE_WITHIN: Duration = Duration::from_secs(10);
+
+/// How long a mux may take to say whether a session is shown now. A person
+/// just pressed a key and waits for it, and so does everybody else who asks
+/// the daemon something.
+pub const SWITCHED_WITHIN: Duration = Duration::from_secs(2);
 
 /// What the contract needs besides the mux itself.
 pub trait MuxBench {
@@ -53,6 +58,15 @@ pub trait MuxBench {
     /// Whether the program of the session was handed `text` as a line of
     /// its input.
     fn received(&mut self, arena: &ArenaName, id: &SummonId, text: &str) -> bool;
+
+    /// Makes a person open terminals of their own beside that of the
+    /// session, in every way the mux lets them: next to it in the same
+    /// window, and in a window of their own. A mux that holds nothing but
+    /// its sessions has no such way.
+    fn open_beside(&mut self, arena: &ArenaName, id: &SummonId);
+
+    /// Whether every terminal that was opened so is still open.
+    fn beside_is_open(&mut self) -> bool;
 
     /// Whether the mux follows what changes in this Arena. It may leave
     /// that to whoever asks, and then has to say so.
@@ -139,6 +153,9 @@ cases![
     send_to_a_session_that_does_not_run_is_refused,
     stop_ends_a_running_session,
     stop_is_safe_to_repeat,
+    a_stopped_session_is_absent_and_no_longer_listed,
+    stopping_one_session_of_a_project_leaves_the_others_running,
+    what_a_person_opened_beside_a_session_is_theirs_and_no_session,
     an_arena_that_cannot_be_reached_is_unknown_not_absent,
     nothing_is_done_in_an_arena_that_cannot_be_reached,
     a_view_gives_the_status_the_program_reports_and_who_says_so,
@@ -151,6 +168,9 @@ cases![
     the_screen_is_read_as_it_stands,
     the_last_screen_of_a_session_that_ended_by_itself_is_still_read,
     a_typing_that_depends_on_the_screen_is_refused_when_the_screen_changed,
+    where_no_app_is_a_switch_says_why_and_is_no_error,
+    a_switch_to_a_session_that_is_not_there_says_so,
+    a_switch_changes_nothing_about_a_session,
     forget_takes_an_ended_session_away_and_leaves_a_running_one,
     following_tells_of_a_start_a_status_an_end_and_a_forgetting,
     an_arena_that_cannot_be_reached_is_neither_viewed_nor_followed,
@@ -202,6 +222,12 @@ fn listed(bench: &mut dyn MuxBench, arena: &ArenaName) -> Vec<Session> {
     sessions
 }
 
+/// The ids of the sessions of an Arena, in their order.
+fn listed_ids(bench: &mut dyn MuxBench, arena: &ArenaName) -> Vec<SummonId> {
+    let sessions = listed(bench, arena);
+    sessions.into_iter().map(|session| session.id).collect()
+}
+
 fn unreachable(result: Result<impl std::fmt::Debug, MuxError>, arena: &ArenaName) {
     match result {
         Err(MuxError::Unreachable { arena: named, .. }) => assert_eq!(&named, arena),
@@ -220,6 +246,18 @@ fn in_time<T>(ask: impl FnOnce() -> T) -> T {
         "the answer took {took:?}, more than {UNREACHABLE_WITHIN:?}"
     );
     answer
+}
+
+/// Waits until the program of the session was handed the text.
+fn arrives(bench: &mut dyn MuxBench, arena: &ArenaName, id: &SummonId, text: &str) {
+    let asked = Instant::now();
+    while !bench.received(arena, id, text) {
+        assert!(
+            asked.elapsed() < Duration::from_secs(10),
+            "it never arrived: {text}"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }
 
 /// The session ended by itself; with which exit code is the bench's affair.
@@ -303,6 +341,8 @@ pub fn full_spec(id: &SummonId, on: &str) -> LaunchSpec {
         token: Some(Secret::new(TOKEN)),
         daemon: Some("tcp:ganymede:7411".to_owned()),
         opened: false,
+        // A mux is handed none (see `Run::model`).
+        model: None,
     };
     spec
 }
@@ -379,8 +419,9 @@ fn the_list_says_how_a_session_ended_as_its_state_does(bench: &mut dyn MuxBench)
 
     let sessions = listed(bench, &arena);
 
+    // One that was stopped is not among them: it is absent.
     let ids: Vec<&SummonId> = sessions.iter().map(|session| &session.id).collect();
-    assert_eq!(ids, [&runs, &ended, &stopped]);
+    assert_eq!(ids, [&runs, &ended]);
     for session in &sessions {
         let told = session
             .ended
@@ -388,7 +429,7 @@ fn the_list_says_how_a_session_ended_as_its_state_does(bench: &mut dyn MuxBench)
         assert_eq!(told, bench.mux().state(&arena, &session.id), "{session:?}");
         assert_eq!(session.running, session.ended.is_none(), "{session:?}");
     }
-    assert_eq!(sessions[2].ended, Some(Ending::Stopped));
+    assert!(sessions[1].ended.is_some(), "{sessions:?}");
 }
 
 fn start_after_the_session_ended_starts_a_new_one(bench: &mut dyn MuxBench) {
@@ -440,8 +481,7 @@ fn stop_ends_a_running_session(bench: &mut dyn MuxBench) {
 
     assert_eq!(bench.mux().stop(&arena, &id), Ok(()));
 
-    let stopped = SessionState::Ended(Ending::Stopped);
-    assert_eq!(bench.mux().state(&arena, &id), stopped);
+    assert_eq!(bench.mux().state(&arena, &id), SessionState::Absent);
     assert_eq!(bench.mux().state(&arena, &stays), SessionState::Running);
 }
 
@@ -453,11 +493,10 @@ fn stop_is_safe_to_repeat(bench: &mut dyn MuxBench) {
     for _ in 0..3 {
         assert_eq!(bench.mux().stop(&arena, &id), Ok(()));
     }
-    let stopped = SessionState::Ended(Ending::Stopped);
-    assert_eq!(bench.mux().state(&arena, &id), stopped);
+    assert_eq!(bench.mux().state(&arena, &id), SessionState::Absent);
 
     // A session that ended by itself, and one that never was. A stop after
-    // the end does not change how it ended.
+    // the end takes nothing away: how it ended is still there to read.
     let ended = summon(43, SENTINEL);
     started(bench, &arena, &ended);
     bench.end(&arena, &ended);
@@ -467,6 +506,117 @@ fn stop_is_safe_to_repeat(bench: &mut dyn MuxBench) {
     let never = summon(44, SENTINEL);
     assert_eq!(bench.mux().stop(&arena, &never), Ok(()));
     assert_eq!(bench.mux().state(&arena, &never), SessionState::Absent);
+}
+
+fn a_stopped_session_is_absent_and_no_longer_listed(bench: &mut dyn MuxBench) {
+    let arena = bench.arena();
+    let id = summon(42, SENTINEL);
+    let stays = summon(7, UAC);
+    started(bench, &arena, &id);
+    started(bench, &arena, &stays);
+
+    bench.mux().stop(&arena, &id).unwrap();
+
+    // Nothing of it is left to ask about. That it was stopped, and why, is
+    // for whoever stopped it to keep.
+    assert_eq!(bench.mux().state(&arena, &id), SessionState::Absent);
+    assert_eq!(bench.mux().view(&arena, &id).state, SessionState::Absent);
+    assert_eq!(listed_ids(bench, &arena), [stays]);
+    assert_eq!(
+        bench.mux().send(&arena, &id, "Anyone?"),
+        Err(MuxError::NotRunning { id: id.clone() })
+    );
+    // Its id is free: a start under it is a new session.
+    started(bench, &arena, &id);
+    assert_eq!(bench.mux().state(&arena, &id), SessionState::Running);
+}
+
+/// A mux may keep the sessions of a Project together in one place. A stop
+/// takes one of them out and leaves the place to the others.
+fn stopping_one_session_of_a_project_leaves_the_others_running(bench: &mut dyn MuxBench) {
+    let arena = bench.arena();
+    // The name of the one that is stopped is how the name of another begins.
+    let stopped = summon(42, "sentinel@maykr/maykr-1");
+    let (uac, sentinel) = (summon(7, UAC), summon(42, SENTINEL));
+    let ended = summon(43, SENTINEL);
+    for id in [&stopped, &uac, &sentinel, &ended] {
+        started(bench, &arena, id);
+    }
+    bench.end(&arena, &ended);
+
+    bench.mux().stop(&arena, &stopped).unwrap();
+
+    let left = [uac.clone(), sentinel.clone(), ended.clone()];
+    assert_eq!(listed_ids(bench, &arena), left);
+    for id in [&uac, &sentinel] {
+        assert_eq!(bench.mux().state(&arena, id), SessionState::Running);
+        // Its program is there, and still does what it is told.
+        bench.report(&arena, id, ProgramStatus::Working);
+        let status = bench.mux().view(&arena, id).status;
+        assert_eq!(status.what, ProgramStatus::Working, "{id}");
+    }
+    // How another one ended is still known.
+    let state = bench.mux().state(&arena, &ended);
+    assert!(exited(&state), "it ended by itself, got: {state:?}");
+
+    // One after the other, to the last that runs.
+    for id in [&uac, &sentinel] {
+        bench.mux().stop(&arena, id).unwrap();
+    }
+    assert_eq!(listed_ids(bench, &arena), [ended]);
+    started(bench, &arena, &stopped);
+    assert_eq!(bench.mux().state(&arena, &stopped), SessionState::Running);
+}
+
+/// A person may open a terminal where the mux keeps a session. It is
+/// theirs: nothing that is done under the id closes it, and it is never
+/// taken for the session. So one id has one session, whatever is left of
+/// the ones before it.
+fn what_a_person_opened_beside_a_session_is_theirs_and_no_session(bench: &mut dyn MuxBench) {
+    let (arena, id) = (bench.arena(), summon(42, SENTINEL));
+    let alone = std::slice::from_ref(&id);
+    started(bench, &arena, &id);
+    bench.open_beside(&arena, &id);
+    assert_eq!(listed_ids(bench, &arena), alone);
+
+    // Stopped, it is absent, though something runs where it was.
+    for _ in 0..2 {
+        bench.mux().stop(&arena, &id).unwrap();
+        assert_eq!(bench.mux().state(&arena, &id), SessionState::Absent);
+        assert_eq!(listed(bench, &arena), []);
+        assert!(bench.beside_is_open(), "a stop closed what a person opened");
+    }
+
+    // Started again, it is the only one of its id: what is sent goes to it.
+    started(bench, &arena, &id);
+    let again = bench.mux().start(&arena, &id, &spec(&id, "maykr-12"));
+    assert_eq!(again, Ok(Started::AlreadyExists));
+    assert_eq!(listed_ids(bench, &arena), alone);
+    bench.mux().send(&arena, &id, "Look at maykr-12.").unwrap();
+    arrives(bench, &arena, &id, "Look at maykr-12.");
+
+    // Its end is its own, and the next start takes only its place.
+    bench.open_beside(&arena, &id);
+    bench.end(&arena, &id);
+    let state = bench.mux().state(&arena, &id);
+    assert!(exited(&state), "it ended by itself, got: {state:?}");
+    started(bench, &arena, &id);
+    assert_eq!(listed_ids(bench, &arena), alone);
+    assert!(
+        bench.beside_is_open(),
+        "a start closed what a person opened"
+    );
+
+    // So does a forgetting.
+    bench.open_beside(&arena, &id);
+    bench.end(&arena, &id);
+    bench.mux().forget(&arena, &id).unwrap();
+    assert_eq!(bench.mux().state(&arena, &id), SessionState::Absent);
+    assert_eq!(listed(bench, &arena), []);
+    assert!(
+        bench.beside_is_open(),
+        "a forgetting closed what a person opened"
+    );
 }
 
 // an Arena that cannot be reached
@@ -490,6 +640,11 @@ fn nothing_is_done_in_an_arena_that_cannot_be_reached(bench: &mut dyn MuxBench) 
     unreachable(in_time(|| bench.mux().start(&gone, &id, &launch)), &gone);
     unreachable(in_time(|| bench.mux().send(&gone, &id, "Anyone?")), &gone);
     unreachable(in_time(|| bench.mux().stop(&gone, &id)), &gone);
+    // A mux that shows no session at all says that instead.
+    match in_time(|| bench.mux().switch_to(&gone, &id, None)) {
+        Ok(Switched::No { why }) => assert!(!why.is_empty(), "it says why"),
+        answer => unreachable(answer, &gone),
+    }
 
     // The Arenas that can be reached are not touched by it.
     assert_eq!(listed(bench, &arena), []);
@@ -754,14 +909,7 @@ fn a_typing_that_depends_on_the_screen_is_refused_when_the_screen_changed(
         .mux()
         .send_if_unchanged(&arena, &id, "You have mail.", &seen);
     assert_eq!(typed, Ok(Sent::Typed));
-    let asked = Instant::now();
-    while !bench.received(&arena, &id, "You have mail.") {
-        assert!(
-            asked.elapsed() < Duration::from_secs(10),
-            "it never arrived"
-        );
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    arrives(bench, &arena, &id, "You have mail.");
 
     // To a session that does not run nothing is typed, whatever was seen.
     bench.end(&arena, &id);
@@ -769,6 +917,105 @@ fn a_typing_that_depends_on_the_screen_is_refused_when_the_screen_changed(
         bench.mux().send_if_unchanged(&arena, &id, "Anyone?", &seen),
         Err(MuxError::NotRunning { id: id.clone() })
     );
+}
+
+// switch
+
+/// The terminals a person may ask from: none that is known, and one this
+/// mux never heard of.
+const ASKED_FROM: [Option<&str>; 2] = [None, Some("a-terminal-of-another-mux")];
+
+/// Asks for the session to be shown, on a bench where no app is connected
+/// that could: the answer is no, says why, and comes in time. The quicker of
+/// two answers counts: a mux that waits for an app is slow every time, a
+/// host with much to do only now and then.
+fn is_not_shown(bench: &mut dyn MuxBench, arena: &ArenaName, id: &SummonId) {
+    let mut quicker = Duration::MAX;
+    for from in ASKED_FROM {
+        let asked = Instant::now();
+        let answer = bench.mux().switch_to(arena, id, from);
+        quicker = quicker.min(asked.elapsed());
+        match answer {
+            Ok(Switched::No { why }) => assert!(!why.trim().is_empty(), "{id}: it says why"),
+            other => panic!("nothing shows {id} in {arena}, got: {other:?}"),
+        }
+    }
+    assert!(
+        quicker <= SWITCHED_WITHIN,
+        "the answer took {quicker:?}, more than {SWITCHED_WITHIN:?}"
+    );
+}
+
+fn where_no_app_is_a_switch_says_why_and_is_no_error(bench: &mut dyn MuxBench) {
+    let arena = bench.arena();
+    let (runs, ended) = (summon(7, UAC), summon(42, SENTINEL));
+    started(bench, &arena, &runs);
+    started(bench, &arena, &ended);
+    bench.end(&arena, &ended);
+
+    // The terminal of one that ended by itself is there to be shown, too.
+    for id in [&runs, &ended] {
+        is_not_shown(bench, &arena, id);
+    }
+}
+
+fn a_switch_to_a_session_that_is_not_there_says_so(bench: &mut dyn MuxBench) {
+    let (arena, other) = (bench.arena(), bench.other_arena());
+    let runs = summon(7, UAC);
+    let (never, stopped) = (summon(42, SENTINEL), summon(43, SENTINEL));
+    started(bench, &arena, &runs);
+    started(bench, &arena, &stopped);
+    bench.mux().stop(&arena, &stopped).unwrap();
+
+    for id in [&never, &stopped] {
+        is_not_shown(bench, &arena, id);
+        // Nor is it started to have something to show.
+        assert_eq!(bench.mux().state(&arena, id), SessionState::Absent);
+    }
+    assert_eq!(listed_ids(bench, &arena), std::slice::from_ref(&runs));
+    // One that runs is not there for an Arena it does not run in.
+    is_not_shown(bench, &other, &runs);
+    assert_eq!(listed(bench, &other), []);
+}
+
+/// Bringing a session before a person takes nothing from it, whatever came
+/// of it: what was known of it before still holds.
+fn a_switch_changes_nothing_about_a_session(bench: &mut dyn MuxBench) {
+    let arena = bench.arena();
+    let (runs, ended) = (summon(7, UAC), summon(42, SENTINEL));
+    started(bench, &arena, &runs);
+    started(bench, &arena, &ended);
+    bench.report(&arena, &runs, ProgramStatus::Idle);
+    bench.show(&arena, &runs, Shown::EmptyInput);
+    bench.show(&arena, &ended, Shown::Output);
+    bench.end(&arena, &ended);
+    // What it is and what it says. Not how old that is, and not who looks
+    // at it: that a switch may change.
+    let known = |bench: &mut dyn MuxBench, id: &SummonId| {
+        let view = bench.mux().view(&arena, id);
+        let said = (view.status.what, view.status.stamp);
+        let shown = (view.input.what, view.dialog.what, view.seen);
+        (view.state, said, shown, bench.mux().screen(&arena, id))
+    };
+    let sessions = listed(bench, &arena);
+    let before = [known(bench, &runs), known(bench, &ended)];
+
+    for id in [&runs, &ended] {
+        for from in ASKED_FROM {
+            let answer = bench.mux().switch_to(&arena, id, from);
+            assert!(answer.is_ok(), "it is an answer: {answer:?}");
+        }
+    }
+
+    assert_eq!(listed(bench, &arena), sessions);
+    assert_eq!([known(bench, &runs), known(bench, &ended)], before);
+    // So a text that depends on what was seen before is typed still.
+    let seen = before[0].2.2.clone().expect("the screen");
+    let typed = bench
+        .mux()
+        .send_if_unchanged(&arena, &runs, "You have mail.", &seen);
+    assert_eq!(typed, Ok(Sent::Typed));
+    arrives(bench, &arena, &runs, "You have mail.");
 }
 
 // forget
@@ -783,10 +1030,11 @@ fn forget_takes_an_ended_session_away_and_leaves_a_running_one(bench: &mut dyn M
     }
     bench.end(&arena, &ended);
     bench.mux().stop(&arena, &stopped).unwrap();
-    assert_eq!(listed(bench, &arena).len(), 3);
+    // The stop took that one away itself.
+    assert_eq!(listed_ids(bench, &arena), [runs.clone(), ended.clone()]);
 
     for id in [&ended, &stopped, &runs] {
-        // Safe to repeat.
+        // Safe to repeat, and nothing to do for one that was stopped.
         assert_eq!(bench.mux().forget(&arena, id), Ok(()));
         assert_eq!(bench.mux().forget(&arena, id), Ok(()));
     }
@@ -795,8 +1043,7 @@ fn forget_takes_an_ended_session_away_and_leaves_a_running_one(bench: &mut dyn M
     assert_eq!(bench.mux().state(&arena, &stopped), SessionState::Absent);
     // A session that runs is not one to forget.
     assert_eq!(bench.mux().state(&arena, &runs), SessionState::Running);
-    let left: Vec<SummonId> = listed(bench, &arena).into_iter().map(|s| s.id).collect();
-    assert_eq!(left, [runs]);
+    assert_eq!(listed_ids(bench, &arena), [runs]);
     // One the Arena never had is fine, and a forgotten id starts anew.
     assert_eq!(bench.mux().forget(&arena, &summon(44, SENTINEL)), Ok(()));
     started(bench, &arena, &ended);

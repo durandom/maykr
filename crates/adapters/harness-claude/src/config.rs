@@ -23,13 +23,16 @@
 //!
 //! - `settings.json` and the state file are merged key by key: a managed
 //!   key is written, a fleeting key is written only where it is missing,
-//!   everything else stays as it is, byte for byte (`json_text`).
+//!   everything else stays as it is, byte for byte.
 //! - `CLAUDE.md` is owned whole, once a layer declares instructions.
 //! - A file that is not what the program writes is an error and stays
 //!   untouched; a file is written in one step, and what it held before
 //!   stays beside it as `<file>.maykr-bak`.
 //! - A host whose `~/.claude` is not there has no harness to configure:
 //!   nothing is made up.
+//!
+//! How a file is written that way is shared with the other harnesses
+//! (`maykr_harness_files`).
 
 use std::path::{Path, PathBuf};
 
@@ -37,10 +40,13 @@ use maykr_core::harness::{Ask, CLI, May};
 use maykr_core::harness_config::{
     Applied, ConfigError, Differs, Drift, Host, Key, Leak, Profile, Setting, Value,
 };
+use maykr_harness_files::host::{
+    From, Lock, changed, object_of, refused, replace, text_of, unreadable,
+};
+use maykr_harness_files::instructions;
+use maykr_harness_files::json_text::Change;
 use serde_json::{Map, Value as Json, json};
 
-use crate::host::{From, Lock, changed, object_of, replace, text_of, unreadable};
-use crate::json_text::Change;
 use crate::trust::state_file;
 
 /// The directory of the program in the home of its user.
@@ -201,10 +207,6 @@ fn put(object: &mut Map<String, Json>, key: &Key, value: Json) -> Result<(), Str
     }
     object.insert(last.clone(), value);
     Ok(())
-}
-
-fn refused(reason: String) -> ConfigError {
-    ConfigError::Refused { reason }
 }
 
 /// The settings of one Session and what of the host still reaches it.
@@ -441,34 +443,6 @@ fn set_up(from: From<'_>, host: &Host) -> Result<(), ConfigError> {
     Err(unreadable(&dir, why))
 }
 
-/// How the instructions of the host stand against the declared ones.
-/// `None`: as declared, or none are declared and the file is the user's.
-fn instructions(
-    from: From<'_>,
-    profile: &Profile,
-    host: &Host,
-) -> Result<Option<(String, Differs)>, ConfigError> {
-    let wanted = profile.instructions();
-    if wanted.is_empty() {
-        return Ok(None);
-    }
-    let file = instructions_file(host);
-    let Some(found) = from.text(&file)? else {
-        return Ok(Some((wanted, Differs::Missing)));
-    };
-    if found == wanted {
-        return Ok(None);
-    }
-    // The texts are not put into a report: the file is the user's own
-    // until it is replaced.
-    let lines = |text: &str| format!("a text of {} lines", text.lines().count());
-    let how = Differs::Changed {
-        wanted: lines(&wanted),
-        found: lines(&found),
-    };
-    Ok(Some((wanted, how)))
-}
-
 /// Whether a layer declares a key the program keeps in its state file.
 fn declares_state(profile: &Profile) -> bool {
     profile.settings().any(|(key, _)| in_state_file(key))
@@ -510,13 +484,12 @@ pub(crate) fn drift(
             how,
         });
     }
-    if let Some((_, how)) = instructions(from, profile, host)? {
-        all.push(Drift {
-            file: instructions_file(host),
-            key: "instructions".to_owned(),
-            how,
-        });
-    }
+    let wanted = profile.instructions();
+    all.extend(instructions::drift(
+        from,
+        &instructions_file(host),
+        &wanted,
+    )?);
     if declares_state(profile) {
         // The rest of the state file is the program's own bookkeeping:
         // only the declared keys are looked at.
@@ -550,7 +523,8 @@ pub(crate) fn apply(profile: &Profile, host: &Host) -> Result<Applied, ConfigErr
         // A file that was not there has no other bytes.
         None => text_of(&settings.object),
     };
-    let wanted = instructions(from, profile, host)?;
+    let wanted = profile.instructions();
+    let differs = instructions::drift(from, &instructions_file(host), &wanted)?;
     let state = state_file(host);
     if declares_state(profile) {
         merge_state(&state, profile)?;
@@ -562,9 +536,8 @@ pub(crate) fn apply(profile: &Profile, host: &Host) -> Result<Applied, ConfigErr
         applied.set.extend(settings.set);
         applied.defaulted.extend(settings.defaulted);
     }
-    if let Some((text, _)) = wanted {
-        let file = instructions_file(host);
-        replace(&file, &text, true)?;
+    if let Some(Drift { file, .. }) = differs {
+        instructions::write(&file, &wanted)?;
         applied.written.push(file);
     }
     if declares_state(profile) {

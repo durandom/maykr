@@ -253,15 +253,13 @@ fn an_ended_session_is_listed_and_not_viewed() {
 
     let (arenas, sessions) = list(&w, &w.slayer());
 
-    // Which one ended by itself and which one was stopped stands there: no
-    // more than the two lists were asked for.
-    assert_eq!(ids(&sessions), [&stopped, &ended]);
-    let states: Vec<(&str, Option<i32>)> = sessions
-        .iter()
-        .map(|row| (row.state.as_str(), row.exit_code))
-        .collect();
-    assert_eq!(states, [("stopped", None), ("exited", Some(0))]);
-    assert_eq!((arenas[1].running, arenas[1].ended), (Some(0), Some(2)));
+    // How the one that ended by itself did stands in the list, and the one
+    // that was stopped is not there: no more than the two lists were asked
+    // for.
+    assert_eq!(ids(&sessions), [&ended]);
+    let row = &sessions[0];
+    assert_eq!((row.state.as_str(), row.exit_code), ("exited", Some(0)));
+    assert_eq!((arenas[1].running, arenas[1].ended), (Some(0), Some(1)));
     let looks = [Look::List(ganymede()), Look::List(triton())];
     assert_eq!(mux.looks()[before..], looks);
 }
@@ -552,7 +550,7 @@ fn a_screen_comes_without_escape_sequences() {
 }
 
 #[test]
-fn a_session_that_was_stopped_has_no_screen_and_that_is_no_failed_read() {
+fn a_session_that_was_stopped_is_none_any_more_and_that_is_no_failed_read() {
     let w = world();
     let slayer = w.slayer();
     let mut mux = w.projects.mux();
@@ -560,12 +558,14 @@ fn a_session_that_was_stopped_has_no_screen_and_that_is_no_failed_read() {
     mux.stop(&ganymede(), &id).unwrap();
     let before = mux.looks().len();
 
-    let (row, screen) = show(&w, &slayer, &seat(&uac()));
-
-    assert_eq!((row.state.as_str(), row.problem), ("stopped", None));
-    assert_eq!(screen, ScreenView::Gone {});
-    // Its terminal went when it was stopped: there is nothing to ask for.
-    assert_eq!(mux.looks()[before..], [Look::List(ganymede())]);
+    // By its seat or by its summon: the Arena answered, and has none.
+    for session in [seat(&uac()), WhichSession::Summon(id)] {
+        let refused = w.refused(&slayer, Verb::SessionShow { session });
+        assert_eq!(refused, ErrorCode::NoSuchSession);
+    }
+    // Nothing was asked for beyond the list.
+    let looks = [Look::List(ganymede()), Look::List(ganymede())];
+    assert_eq!(mux.looks()[before..], looks);
 
     // A session that runs and whose screen cannot be read is another
     // thing, and says why.

@@ -31,3 +31,5 @@ Never
 
 [harness]
 name = "claude"
+# The model: what [tiers] in the configuration of the harness names for it.
+tier = "flagship"

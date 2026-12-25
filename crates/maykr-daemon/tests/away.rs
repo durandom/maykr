@@ -8,7 +8,9 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use maykr_api::{ASK, AWAY, ONE_CALL};
-use maykr_core::{ArenaExec, ArenaName, Call, ExecError, Mux, MuxError, Ran, SessionState};
+use maykr_core::{
+    ArenaExec, ArenaName, Call, ExecError, Mux, MuxError, Ran, SessionState, SummonId, Switched,
+};
 use maykr_daemon::{Contacts, Watched};
 use maykr_engine::{ManagedTool, MuxSessions, Tools, Upgrade};
 use maykr_testkit::{FakeMux, FakeTool, StepLog};
@@ -309,8 +311,8 @@ fn an_arena_is_tidied_at_the_first_contact_and_once_more_when_what_was_cut_off_i
     assert_eq!(b.calls(), ["ask", "tidy"]);
 }
 
-/// A mux that takes its time before it fails, as the real one does when
-/// its server does not answer.
+/// A mux that takes its time before it answers or fails, as the real one
+/// does when its server does not answer.
 struct Slow {
     inner: FakeMux,
     clock: Rc<Cell<Duration>>,
@@ -345,6 +347,16 @@ impl Mux for Slow {
     }
     fn stop(&mut self, arena: &ArenaName, id: &maykr_core::SummonId) -> Result<(), MuxError> {
         self.inner.stop(arena, id)
+    }
+    fn switch_to(
+        &mut self,
+        arena: &ArenaName,
+        id: &SummonId,
+        from: Option<&str>,
+    ) -> Result<Switched, MuxError> {
+        self.asked.set(self.asked.get() + 1);
+        self.clock.set(self.clock.get() + self.takes.get());
+        self.inner.switch_to(arena, id, from)
     }
 }
 
@@ -449,4 +461,36 @@ fn a_mux_that_hangs_on_a_host_that_is_there_costs_one_call_in_a_rest() {
     assert!(mux.list(&triton()).is_ok());
     let said = b.settle().join("; ");
     assert!(said.contains("it answers again"), "{said}");
+}
+
+/// That no app shows a session says nothing against its Arena: the mux was
+/// there to say so, however long it took. One that failed after as long did
+/// not answer, and is left alone for a while like any other.
+#[test]
+fn a_switch_nobody_answered_does_not_make_the_arena_away() {
+    let b = Bench::new();
+    let fake = FakeMux::new();
+    let (takes, asked) = (Rc::new(Cell::new(s(9))), Rc::new(Cell::new(0)));
+    let slow = Slow {
+        inner: fake.clone(),
+        clock: Rc::clone(&b.clock),
+        takes: Rc::clone(&takes),
+        asked: Rc::clone(&asked),
+    };
+    let mut mux = Watched::new(slow, b.contacts.clone());
+    let id: SummonId = "1:r4:uac@maykr".parse().unwrap();
+
+    for _ in 0..3 {
+        let answer = mux.switch_to(&triton(), &id, None);
+        assert!(matches!(answer, Ok(Switched::No { .. })), "{answer:?}");
+    }
+    assert_eq!(mux.list(&triton()), Ok(Vec::new()));
+    assert_eq!(asked.replace(0), 4, "it is asked every time");
+
+    fake.make_unreachable(&triton());
+    for _ in 0..3 {
+        assert!(mux.switch_to(&triton(), &id, None).is_err());
+    }
+    assert!(mux.list(&triton()).is_err());
+    assert_eq!(asked.replace(0), 1, "one that is away is not asked");
 }

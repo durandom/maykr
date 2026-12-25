@@ -13,7 +13,7 @@
 # a moment they are not there. So the rehearsals are played with copies.
 set -eu
 cd "$(dirname "$0")/.."
-export CARGO_TARGET_DIR="$PWD/target"
+export CARGO_TARGET_DIR="$PWD/target" CARGO_INCREMENTAL=0
 for tool in "${MAYKR_TEST_BD:-}" "${MAYKR_TEST_WT:-}"; do
     [ -x "$tool" ] || {
         echo "gate: set MAYKR_TEST_BD and MAYKR_TEST_WT to the work store tool and the worktree tool" >&2

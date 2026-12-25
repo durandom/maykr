@@ -12,13 +12,12 @@ could not look. Now the notice names a command, and the command shows the sessio
 ```text
 $ maykr session list
 arenas[2]{arena,running,ended,problem}:
-  far,1,2,""
+  far,1,1,""
   near,1,0,""
 running[2]{seat,arena,status,source,age,dialog,problem}:
   sentinel@maykr/maykr-7,far,blocked_on_permission,tool,4m,permission,""
   uac@maykr,near,working,tool,2h,none,""
-ended[2]{summon,arena,how}:
-  "30:r4-assign:sentinel@maykr/maykr-6",far,stopped and its terminal closed
+ended[1]{summon,arena,how}:
   "20:r4-assign:sentinel@maykr/maykr-5",far,exited with code 1
 help[2]:
   Run `maykr session show <seat|summon>` to look at one of them
@@ -46,7 +45,9 @@ help[1]: Run `maykr show maykr-7` for the bead it was woken for
 
 - `source` is who says it. `tool`: the mux by itself. `bridge`: it was read off the screen just
   now. `nobody`: it is unknown.
-- A seat means the session that runs in it, or the newest that ended. A summon means one session.
+- A seat means the session that runs in it, or the newest that ended by itself. A summon means one
+  session. One that was stopped, as every session is after its report, is not there any more
+  (`docs/build/core.md`).
 - With `--json` both commands print the whole reply.
 
 ## Done
@@ -73,8 +74,9 @@ help[1]: Run `maykr show maykr-7` for the bead it was woken for
 - What waits for somebody comes first: blocked, failed, or with a dialog on the screen. An error
   counts as waiting: nobody goes on by itself after it. The longest comes before the others. Then
   come the other sessions that run, and at last what has ended, the newest first.
-- A session that was stopped has no terminal any more. The list and the show say so, and do not
-  say that a reading failed. A reading that failed says `unknown` and why.
+- A session that was stopped is in no list, and `session show` answers `no_such_session`. One that
+  goes while it is looked at is `absent`, and its terminal with it: that is not said to be a
+  reading that failed. A reading that failed says `unknown` and why.
 - A session that went with its mux when that was started again is listed as "exited and left no
   code". It has no last screen: another program sits in its terminal.
 - The seat names the Project for `session_show`. The Slayer needs no `--project` for it.

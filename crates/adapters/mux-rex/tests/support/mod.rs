@@ -175,6 +175,12 @@ impl Reached {
         serde_json::from_str(&text).expect("the script returns JSON")
     }
 
+    /// Runs a script for what it does, on a server that may be gone.
+    fn try_script(&self, script: &str, arguments: &serde_json::Value) {
+        let arguments = arguments.to_string();
+        let _ = self.tool(&["do", "-", "--args", &arguments], Some(script));
+    }
+
     /// The labels of all sessions on the server.
     pub fn labels(&self) -> Vec<String> {
         let listed = self.script(LABELS, &serde_json::json!({}));
@@ -199,6 +205,14 @@ impl Reached {
     pub fn end_input(&self, prefix: &str) {
         let script = format!("{EACH_TERMINAL}{END_INPUT}");
         self.script(&script, &serde_json::json!({ "prefix": prefix }));
+    }
+
+    /// In how many sessions whose label starts with `prefix` the program is
+    /// over.
+    pub fn ended(&self, prefix: &str) -> u64 {
+        let script = format!("{EACH_TERMINAL}{ENDED}");
+        let count = self.script(&script, &serde_json::json!({ "prefix": prefix }));
+        count.as_u64().expect("a number")
     }
 
     /// Types a line into the terminal of every session whose label starts
@@ -435,6 +449,15 @@ end)
 return { text = text }
 "#;
 
+const ENDED: &str = r#"
+local ended = 0
+each_terminal(function(at)
+  at.method = "process"
+  if assert(rex.call("block.method", at)).last_exit ~= nil then ended = ended + 1 end
+end)
+return ended
+"#;
+
 /// A new line, then the end-of-input key.
 const END_INPUT: &str = r#"
 each_terminal(function(at)
@@ -450,6 +473,60 @@ each_terminal(function(at)
   at.args = { data = rex.args.line .. "\n" }
   assert(rex.call("block.method", at))
 end)
+"#;
+
+/// Opens two terminals that run `cat` beside each: one next to it in its
+/// window, one in a window of its own. Their label says where they come
+/// from, should a test leave them behind. Gives what the server calls them.
+const OPEN_BESIDE: &str = r#"
+local opened = {}
+each_terminal(function(at)
+  local layout = rex.layout.block{
+    flavor = "com.superlogical.terminal.shell",
+    label = "beside " .. rex.args.prefix,
+    options = { shell = "none", command = { "cat" } },
+  }
+  local made = {
+    assert(rex.call("session.new_split", {
+      session_id = at.session_id,
+      anchor_id = at.block_id,
+      direction = "horizontal",
+      side = "after",
+      layout = layout,
+    })),
+    assert(rex.call("session.new_window", { session_id = at.session_id, layout = layout })),
+  }
+  for _, new in ipairs(made) do
+    for _, block_id in ipairs(new.block_ids) do table.insert(opened, block_id) end
+  end
+end)
+return { opened = opened }
+"#;
+
+/// Lua: how many of the terminals `rex.args.blocks` are open, in whatever
+/// session they are.
+const STILL_OPEN: &str = r#"
+local open = 0
+local found = assert(rex.call("target.resolve", { kinds = { "block" }, queries = rex.args.blocks }))
+for _, result in ipairs(found.results) do
+  if result.status == "resolved" then open = open + 1 end
+end
+return open
+"#;
+
+/// Lua: closes the terminals `rex.args.blocks`, and takes the session away
+/// that has none left.
+const CLOSE_BLOCKS: &str = r#"
+local found = assert(rex.call("target.resolve", { kinds = { "block" }, queries = rex.args.blocks }))
+for i, result in ipairs(found.results) do
+  if result.status == "resolved" then
+    local at = { session_id = result.target.session_id }
+    assert(rex.call("session.attach", at))
+    rex.call("block.close", { session_id = at.session_id, block_id = rex.args.blocks[i] })
+    local left = rex.call("session.list_blocks", at)
+    if left ~= nil and #(left.blocks or {}) == 0 then rex.call("session.destroy", at) end
+  end
+end
 "#;
 
 /// A stand-in for a harness, as the program of a session: a shell script
@@ -539,6 +616,9 @@ pub struct Bench {
     pub namespace: String,
     arenas: [(ArenaName, Reached); 2],
     gone: Reached,
+    /// The terminals a person opened beside a session, by what the server
+    /// of the Arena calls them.
+    beside: Vec<(ArenaName, String)>,
 }
 
 impl Bench {
@@ -565,6 +645,7 @@ impl Bench {
                 (arena("triton"), triton.clone()),
             ],
             gone,
+            beside: Vec::new(),
         }
     }
 
@@ -583,6 +664,25 @@ impl Bench {
     fn at(&self, arena: &ArenaName) -> &Reached {
         let found = self.arenas.iter().find(|(name, _)| name == arena);
         found.map_or(&self.gone, |(_, server)| server)
+    }
+
+    /// The terminals a person opened in an Arena, as an argument of a
+    /// script. Nothing when there is none.
+    fn beside_in(&self, arena: &ArenaName) -> Option<serde_json::Value> {
+        let here = self.beside.iter().filter(|(at, _)| at == arena);
+        let blocks: Vec<&str> = here.map(|(_, block)| block.as_str()).collect();
+        (!blocks.is_empty()).then(|| serde_json::json!({ "blocks": blocks }))
+    }
+
+    /// The person closes what they opened. A server that is gone has
+    /// nothing left to close.
+    pub fn close_beside(&mut self) {
+        for (arena, server) in &self.arenas {
+            if let Some(blocks) = self.beside_in(arena) {
+                server.try_script(CLOSE_BLOCKS, &blocks);
+            }
+        }
+        self.beside.clear();
     }
 }
 
@@ -646,6 +746,27 @@ impl MuxBench for Bench {
         self.at(arena).screen(&self.prefix(id)).contains(&line)
     }
 
+    fn open_beside(&mut self, arena: &ArenaName, id: &SummonId) {
+        let script = format!("{EACH_TERMINAL}{OPEN_BESIDE}");
+        let prefix = serde_json::json!({ "prefix": self.prefix(id) });
+        let made = self.at(arena).script(&script, &prefix);
+        let opened: Vec<String> =
+            serde_json::from_value(made["opened"].clone()).expect("what was opened");
+        assert_eq!(opened.len(), 2, "beside one terminal of {id}");
+        let opened = opened.into_iter().map(|block| (arena.clone(), block));
+        self.beside.extend(opened);
+    }
+
+    fn beside_is_open(&mut self) -> bool {
+        let mut open = 0;
+        for (arena, server) in &self.arenas {
+            if let Some(blocks) = self.beside_in(arena) {
+                open += server.script(STILL_OPEN, &blocks).as_u64().unwrap_or(0);
+            }
+        }
+        open == self.beside.len() as u64
+    }
+
     /// Only a server the daemon's host can listen to.
     fn follows(&self, arena: &ArenaName) -> bool {
         self.at(arena).there.is_none()
@@ -654,14 +775,13 @@ impl MuxBench for Bench {
 
 impl Drop for Bench {
     fn drop(&mut self) {
-        // Only what lies in this bench's namespace. A server that is gone
-        // has nothing left to clear.
+        // Only what lies in this bench's namespace, and what it opened as
+        // a person beside that. A server that is gone has nothing left to
+        // clear.
+        self.close_beside();
         let arguments = serde_json::json!({ "prefix": format!("{}/", self.namespace) });
         for (_, server) in &self.arenas {
-            let _ = server.tool(
-                &["do", "-", "--args", &arguments.to_string()],
-                Some(DESTROY),
-            );
+            server.try_script(DESTROY, &arguments);
         }
     }
 }

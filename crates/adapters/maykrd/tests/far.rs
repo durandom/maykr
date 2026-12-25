@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use maykr_api::Projects;
+use maykr_core::harness_config::{Profile, Setting};
 use maykr_core::steering::{Action, Guarded, Steering};
 use maykr_core::{
     Actor, ArenaExec, ArenaName, BeadId, BeadKind, BeadState, BeadStore, Call, ChangeSeq,
@@ -21,14 +22,15 @@ use maykr_core::{
 };
 use maykr_daemon::launch::{TOKEN as TOKEN_FILE, session_dir, told};
 use maykr_daemon::programs::ArenaPrograms;
-use maykr_daemon::tools::{LocalExec, Site as ToolSite};
+use maykr_daemon::tools::{LocalExec, Recipe, Site as ToolSite};
 use maykr_daemon::{Chore, DaemonConfig, Home, Programs, arenas, files, programs};
 use maykr_engine::{
     Cleared, Engine, LANDED_KEPT, ManagedTool, Running, Sessions, ToolState, Tools, Upgrade,
 };
 use maykr_git_lab::Lab;
-use maykr_harness_claude::ArenaHarness;
+use maykr_harness_claude::{ArenaHarness, PROFILE};
 use maykr_testkit::{FakeForge, FakeGate, FakeLedger, FakeMux, FarArena, SharedBeadStore};
+use maykrd::arena_tools::MaykrRelease;
 use maykrd::check::{Report, Status, check};
 use maykrd::compose;
 use maykrd::dropped::{DROPPED_KEPT, Dropped, Held, NOTE};
@@ -422,7 +424,7 @@ fn a_session_the_slayer_opens_runs_in_yolo_only_when_the_role_file_says_so() {
     assert!(!again.opens_in_yolo(&project));
 }
 
-/// The archive a person built for triton: the two programs of maykr as
+/// The archive a person built for a second Arena: the programs of maykr as
 /// scripts, in the directory the Slayer fills, and the table that names it.
 fn release(site: &Site, version: &str) -> String {
     let build = site.lab.dir(&format!("daemon/build-{version}"));
@@ -434,6 +436,7 @@ fn release(site: &Site, version: &str) -> String {
         &build.join("maykr-shim"),
         "#!/bin/sh\necho 'one of bd, git' >&2\nexit 2\n",
     );
+    program(&build.join("maykr-statusline"), "#!/bin/sh\necho a line\n");
     let releases = site.lab.dir("daemon/releases");
     fs::create_dir_all(&releases).unwrap();
     let file = format!("maykr-{version}.tar.gz");
@@ -442,7 +445,7 @@ fn release(site: &Site, version: &str) -> String {
         .arg(releases.join(&file))
         .arg("-C")
         .arg(&build)
-        .args(["maykr", "maykr-shim"])
+        .args(["maykr", "maykr-shim", "maykr-statusline"])
         .status()
         .unwrap();
     assert!(packed.success());
@@ -546,6 +549,8 @@ fn a_managed_program_is_placed_there_and_a_session_then_runs_it_by_a_path_that_s
     let dir = session_dir(&it.far.path("work/widget/sessions"), &id);
     let link = fs::read_link(it.far.real(&dir).join("shims/git")).unwrap();
     assert!(link.ends_with("work/.maykr/tools/use/maykr/maykr-shim"));
+    // Beside the CLI, where the PATH of the session finds it by its name.
+    assert!(it.far.real(&used).join("maykr-statusline").is_file());
 
     // The next version: the path is the same, the program another.
     let next = release(&it.site, "1.1.0");
@@ -566,6 +571,27 @@ fn a_managed_program_is_placed_there_and_a_session_then_runs_it_by_a_path_that_s
         .collect();
     assert_eq!(after, before);
     assert!(!it.far.leaked());
+}
+
+/// The harness finds the program of the shipped status line by its name,
+/// so it lies beside the CLI. The script packs what the daemon looks for in
+/// an archive: one that lacks a program is refused.
+#[test]
+fn a_release_has_the_status_line_beside_the_cli() {
+    let programs = MaykrRelease.files();
+    let shipped = Profile::parse(PROFILE).unwrap();
+    let line = shipped.get(&"statusLine".parse().unwrap());
+    let line = line.and_then(Setting::value).expect("a status line");
+    let program = line["command"].as_str().expect("a command");
+    assert!(programs.contains(&program), "{program}: {programs:?}");
+
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../scripts/release.sh");
+    let script = fs::read_to_string(script).unwrap();
+    let call = |of: &str| script.lines().find(|line| line.starts_with(of)).unwrap();
+    let built = call("cargo build ").split(" --bin ").skip(1);
+    assert_eq!(built.collect::<Vec<_>>(), programs);
+    let (_, packed) = call("tar ").split_once("/release\" ").unwrap();
+    assert_eq!(packed.split(' ').collect::<Vec<_>>(), programs);
 }
 
 #[test]

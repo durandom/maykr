@@ -1,0 +1,17 @@
+# The configuration of the harness, global layer: for every host, for the
+# Sessions the daemon starts and for the Slayer's own use alike. It is a
+# start for <config>/harness/codex.toml; a Project and a Role may lay
+# their own file over it, and the narrower one wins.
+#
+# A key is the harness's own name for a setting in its config.toml.
+
+# Secret: whole tables, since they may hold tokens. They have no value here,
+# are never written and never shown.
+secret = ["mcp_servers", "model_providers"]
+
+# Managed: the daemon writes it. A change by hand is drift, which is
+# reported and put right.
+[managed]
+# The daemon decides when a tool is upgraded: no look for a new version at
+# the start.
+check_for_update_on_startup = false

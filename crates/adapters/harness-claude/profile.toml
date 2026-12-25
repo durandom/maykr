@@ -25,7 +25,20 @@ secret = [
 # a program, and the program reports its status to the mux by itself. A hook
 # nobody declared here is drift.
 hooks = {}
+# The line at the foot of the terminal: model, effort, context and branch,
+# and in a Session its role and its bead. The program is a part of maykr.
+# It is found by its name: it lies beside the CLI, which is on the PATH of
+# every Session. Where it is not found, there is no line.
+statusLine = { type = "command", command = "maykr-statusline" }
 
 # Fleeting: the daemon sets this default once and leaves the key alone.
 [fleeting]
 theme = "dark"
+
+# The model each tier stands for. It is no setting: the daemon reads it when
+# it starts a Session, for the tier of the role or of a label on the bead.
+# These names follow the newest model of their kind; an exact name keeps one.
+[tiers]
+flagship = "opus"
+balanced = "sonnet"
+budget = "haiku"

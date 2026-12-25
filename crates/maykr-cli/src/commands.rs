@@ -710,7 +710,7 @@ pub static COMMANDS: &[Command] = &[
     Command {
         path: &["session", "show"],
         who: For::Both,
-        does: "Show what a session says and its screen; of a seat the one that runs, else the last that ended",
+        does: "Show what a session says and its screen; of a seat the one that runs, else the last that ended by itself",
         args: &[("seat|summon", true)],
         flags: &[],
         examples: &[

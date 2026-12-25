@@ -33,7 +33,7 @@ use maykr_api::{ASK, AWAY};
 use maykr_bounded::Job;
 use maykr_core::{
     ArenaExec, ArenaName, Call, ExecError, Following, LaunchSpec, Mux, MuxError, ProgramStatus,
-    Ran, Screen, Seen, Sent, Session, SessionState, SessionView, Started, SummonId,
+    Ran, Screen, Seen, Sent, Session, SessionState, SessionView, Started, SummonId, Switched,
 };
 
 /// An Arena that was heard from so short a time ago is not asked again
@@ -473,6 +473,16 @@ impl<M: Mux> Mux for Watched<M> {
         seen: &Seen,
     ) -> Result<Sent, MuxError> {
         self.act(arena, |mux| mux.send_if_unchanged(arena, id, text, seen))
+    }
+
+    // That no app showed it is an answer of the mux, and not its absence.
+    fn switch_to(
+        &mut self,
+        arena: &ArenaName,
+        id: &SummonId,
+        from: Option<&str>,
+    ) -> Result<Switched, MuxError> {
+        self.act(arena, |mux| mux.switch_to(arena, id, from))
     }
 
     fn forget(&mut self, arena: &ArenaName, id: &SummonId) -> Result<(), MuxError> {

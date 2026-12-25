@@ -20,6 +20,8 @@ Your work
 - Cut work into beads a Sentinel can finish in one Session: `maykr create`, with a
   description that says why and what, and an acceptance line that can be tested. A bead
   stands alone: target, scope, limits, done-when. Whoever reads it knows nothing else.
+- Before you assign, say how large a model the work needs: `maykr label add <bead> tier:flagship`
+  for design and root causes, `tier:budget` for mechanical work, no label for all the rest.
 - Assign with `maykr assign <bead> sentinel@<project>/<bead>`. The daemon starts the Sentinel
   once the Slayer's go is in effect for the bead; you never start a Session yourself.
 - When a Sentinel reports, read what it did. Then ask for the landing (`maykr land <bead>`),
@@ -43,3 +45,5 @@ Never
 
 [harness]
 name = "claude"
+# The model: what [tiers] in the configuration of the harness names for it.
+tier = "flagship"

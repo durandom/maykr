@@ -17,8 +17,9 @@
 //! as the daemon asks it: no other test shows that the rex there finds it.
 //! They start sessions that run a shell script (the stand-in of `support`,
 //! which writes to its terminal alone) in a namespace of their own
-//! (`t<pid>-<salt>-<n>`), destroy only what lies in it when a case is over,
-//! and neither stop nor restart nor configure the server.
+//! (`t<pid>-<salt>-<n>`), and as a person beside them. They take away only
+//! what they made when a case is over, and neither stop nor restart nor
+//! configure the server.
 
 mod support;
 

@@ -272,6 +272,8 @@ mod between_two_hosts {
             arena: "triton".parse().unwrap(),
             scope: SeatScope::Project,
             claims: false,
+            model: Default::default(),
+            tiers: None,
         };
         Config {
             project: "maykr".parse().unwrap(),

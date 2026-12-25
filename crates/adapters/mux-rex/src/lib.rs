@@ -8,14 +8,15 @@
 //! ```text
 //! start   look for the label; nothing runs under it: create the session
 //! list    the sessions whose label lies in the namespace
-//! state   running: the program is not over; ended: see below; absent: no label
+//! state   running: the program is not over; ended: see below; absent: no
+//!         label, or no terminal of ours in the session that has it
 //! send    paste the text into the terminal, then Enter
-//! stop    close the terminal; the session stays, empty
+//! stop    close the terminal, then take away the session it leaves empty
 //! view    state, the status the program reports, who is attached, and what
 //!         the screen shows: input box and dialog
 //! screen  the lines the terminal shows, with their styling; of a program
 //!         that ended by itself, the last it showed
-//! forget  destroy what an ended session left
+//! forget  as stop, for a session that ended by itself
 //! follow  one long run of `rex events`: a hint for every change
 //! ```
 //!
@@ -34,12 +35,18 @@
 //!           blocked or says nothing.
 //! ```
 //!
-//! rex has no record of how a session ended. The adapter makes the session
-//! itself the record. The terminal is told to stay when its program is over,
-//! and then holds the exit code and the last screen: the session exited.
-//! `stop` closes only the terminal and leaves the session: a session without
-//! its terminal was stopped. The next `start` under the id clears either
-//! away.
+//! rex has no record of how a session ended. The adapter makes the terminal
+//! the record: it is told to stay when its program is over, and then holds
+//! the exit code and the last screen. The next `start` under the id clears
+//! it away. A session that was stopped leaves no record: it is absent. So is
+//! one whose terminal a person closed, though rex keeps the session it was
+//! in.
+//!
+//! A person can open a terminal of their own in the session of a program.
+//! No verb closes it: a stop, a forgetting and the next start close the
+//! terminal of the program and no other. The session of rex is theirs then,
+//! and loses the label for the one that rex chooses. So under one id the
+//! server holds the session and nothing else.
 //!
 //! A rex server that is started again restores its sessions, each terminal
 //! with a shell in place of the program it ran. So the terminal's label
@@ -407,7 +414,13 @@ impl Mux for RexMux {
                     ),
                 });
             };
-            let running = found.state == FoundState::Running;
+            let ended = match found.stands() {
+                SessionState::Running => None,
+                SessionState::Ended(how) => Some(how),
+                // Only its label is left: it is no session any more.
+                _ => continue,
+            };
+            let running = ended.is_none();
             // One session under one id: should the server hold two, the one
             // that runs is the session.
             if running || !sessions.contains_key(&id) {
@@ -415,7 +428,7 @@ impl Mux for RexMux {
                     id: id.clone(),
                     spec,
                     running,
-                    ended: found.ended(),
+                    ended,
                 };
                 sessions.insert(id, session);
             }
@@ -586,15 +599,12 @@ pub fn report_command(status: ProgramStatus) -> String {
 /// One session under one id: should the server hold two, the one that runs
 /// is the session.
 fn state_of(found: &[Found]) -> SessionState {
-    let running = found
-        .iter()
-        .find(|found| found.state == FoundState::Running);
-    match running.or(found.first()) {
-        None => SessionState::Absent,
-        Some(found) => found
-            .ended()
-            .map_or(SessionState::Running, SessionState::Ended),
+    let states = || found.iter().map(Found::stands);
+    if states().any(|state| state == SessionState::Running) {
+        return SessionState::Running;
     }
+    let ended = states().find(|state| *state != SessionState::Absent);
+    ended.unwrap_or(SessionState::Absent)
 }
 
 /// What a look saw of the input box, for a typing that depends on it: how
@@ -713,22 +723,23 @@ enum FoundState {
     Exited,
     /// Its terminal is from an earlier instance of the server.
     Lost,
-    Stopped,
+    /// Its terminal is gone: someone closed it, or a stop was cut off.
+    Closed,
 }
 
 impl Found {
-    /// How the session ended; nothing while it runs.
-    fn ended(&self) -> Option<Ending> {
+    /// How the session stands: it runs, it has ended, or it is none any
+    /// more.
+    fn stands(&self) -> SessionState {
+        let exited = |code| SessionState::Ended(Ending::Exited { code });
         match self.state {
-            FoundState::Running => None,
-            FoundState::Exited => Some(Ending::Exited {
-                // rex gives -1 for a program that left no code.
-                code: self.exit_code.filter(|code| *code >= 0),
-            }),
-            // The program went with the server that ran it, and left
-            // no code.
-            FoundState::Lost => Some(Ending::Exited { code: None }),
-            FoundState::Stopped => Some(Ending::Stopped),
+            FoundState::Running => SessionState::Running,
+            // rex gives -1 for a program that left no code.
+            FoundState::Exited => exited(self.exit_code.filter(|code| *code >= 0)),
+            // The program went with the server that ran it, and left no
+            // code.
+            FoundState::Lost => exited(None),
+            FoundState::Closed => SessionState::Absent,
         }
     }
 }
@@ -1058,6 +1069,31 @@ mod tests {
         assert_eq!(look.lines_error.as_deref(), Some("too large"));
     }
 
+    /// Without a server, so it also runs where the tool is not installed.
+    #[test]
+    fn a_session_whose_terminal_is_closed_is_none_and_the_one_that_runs_is_the_session() {
+        let found = |states: &[(&str, i32)]| -> Vec<Found> {
+            let one = |(state, code): &(&str, i32)| {
+                let found = json!({ "label": "maykr/a", "state": state, "exit_code": code });
+                serde_json::from_value(found).unwrap()
+            };
+            states.iter().map(one).collect()
+        };
+        let ended = |code| SessionState::Ended(Ending::Exited { code });
+        for (states, wanted) in [
+            (vec![], SessionState::Absent),
+            (vec![("closed", 0)], SessionState::Absent),
+            (vec![("exited", 7)], ended(Some(7))),
+            // A program that a signal ended.
+            (vec![("exited", -1)], ended(None)),
+            (vec![("lost", 0)], ended(None)),
+            (vec![("closed", 0), ("exited", 7)], ended(Some(7))),
+            (vec![("exited", 7), ("running", 0)], SessionState::Running),
+        ] {
+            assert_eq!(state_of(&found(&states)), wanted, "{states:?}");
+        }
+    }
+
     #[test]
     fn a_survey_reads_a_list_and_the_empty_table_of_a_script() {
         let none: Survey = serde_json::from_str(r#"{"sessions":{}}"#).unwrap();
@@ -1067,7 +1103,7 @@ mod tests {
             r#"{"sessions":[
                 {"label":"maykr/a","session_id":"session:1","state":"running","block_id":"block:1"},
                 {"label":"maykr/b","session_id":"session:2","state":"exited","exit_code":7},
-                {"label":"maykr/c","session_id":"session:3","state":"stopped"},
+                {"label":"maykr/c","session_id":"session:3","state":"closed"},
                 {"label":"maykr/d","session_id":"session:4","state":"lost"}
             ]}"#,
         )
@@ -1082,7 +1118,7 @@ mod tests {
             [
                 (FoundState::Running, None),
                 (FoundState::Exited, Some(7)),
-                (FoundState::Stopped, None),
+                (FoundState::Closed, None),
                 (FoundState::Lost, None)
             ]
         );

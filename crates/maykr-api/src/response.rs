@@ -1209,8 +1209,9 @@ pub struct SessionRow {
     /// The bead it was woken for.
     pub bead: BeadId,
     pub arena: ArenaName,
-    /// `running`; `exited`: its program ended by itself; `stopped`: it was
-    /// stopped, and its terminal is closed; `absent`; or `unknown`.
+    /// `running`; `exited`: its program ended by itself; `absent`: it was
+    /// listed, and gone when it was looked at; or `unknown`. A session that
+    /// was stopped is in no list.
     pub state: String,
     /// What a program that ended by itself left. `None`: nothing.
     pub exit_code: Option<i32>,
@@ -1239,7 +1240,6 @@ impl SessionRow {
         let (state, exit_code, problem) = match &view.state {
             SessionState::Running => ("running", None, None),
             SessionState::Ended(Ending::Exited { code }) => ("exited", *code, None),
-            SessionState::Ended(Ending::Stopped) => ("stopped", None, None),
             SessionState::Absent => ("absent", None, None),
             SessionState::Unknown { reason } => ("unknown", None, Some(reason.clone())),
         };

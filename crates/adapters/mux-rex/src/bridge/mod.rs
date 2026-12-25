@@ -94,6 +94,45 @@ mod tests {
         assert_eq!(boxed.lines, ["❯ half a sentence", RULE]);
     }
 
+    /// The foot of a screen as the mux gave it on 2026-12-25, with the
+    /// harness in its version 2.1.358: the empty box, the line of
+    /// `maykr-statusline`, and the harness's own.
+    const CAUGHT: [&str; 5] = [
+        "\x1b[0m\x1b[38;2;136;136;136m\
+         ────────────────────────────────────────────────────────────────────────────────\x1b[0m",
+        "❯\u{a0}\x1b[0m\x1b[7m \x1b[0m",
+        "\x1b[0m\x1b[38;2;136;136;136m\
+         ────────────────────────────────────────────────────────────────────────────────\x1b[0m",
+        "\x1b[2C\x1b[0m\x1b[1m\x1b[38;2;168;168;168mopus-5.6\x1b[0m\x1b[38;2;168;168;168m \
+         \x1b[0m\x1b[38;5;6mmed\x1b[0m\x1b[2m\x1b[38;2;168;168;168m · \x1b[0m\
+         \x1b[38;5;3m━━━━━━\x1b[0m\x1b[2m\x1b[38;2;168;168;168m──\x1b[0m\
+         \x1b[38;2;168;168;168m \x1b[0m\x1b[38;5;3m78%\x1b[0m\
+         \x1b[2m\x1b[38;2;168;168;168m/1M · \x1b[0m\
+         \x1b[38;5;5mmaykr/sentinel/maykr-12\x1b[0m\x1b[2m\x1b[38;2;168;168;168m · \x1b[0m\
+         \x1b[38;2;168;168;168msentinel \x1b[0m\x1b[38;5;6mmaykr-12\x1b[0m",
+        "\x1b[2C\x1b[0m\x1b[38;2;255;107;128m⏵⏵\x1b[1Cdon't\x1b[1Cask\x1b[1Con\x1b[0m\
+         \x1b[38;2;168;168;168m (shift+tab\x1b[1Cto\x1b[1Ccycle)\x1b[0m",
+    ];
+
+    #[test]
+    fn a_status_line_below_the_input_box_is_no_part_of_it() {
+        let mut screen = CAUGHT.map(str::to_owned).to_vec();
+
+        let empty = read(&screen, ProgramStatus::Unknown);
+
+        assert_eq!(empty.input, InputBox::Empty);
+        assert_eq!(empty.dialog, Dialog::None);
+        let boxed = empty.input_box.expect("the box");
+        assert_eq!(boxed.from_bottom, 4);
+        assert_eq!(boxed.lines, CAUGHT[1..3]);
+
+        // Somebody has begun to write.
+        screen[1] = "❯\u{a0}half a sentence\x1b[7m \x1b[0m".to_owned();
+        let draft = read(&screen, ProgramStatus::Unknown);
+        assert_eq!(draft.input, InputBox::Draft);
+        assert_eq!(draft.input_box.expect("the box").from_bottom, 4);
+    }
+
     #[test]
     fn what_the_harness_suggests_dimmed_is_no_draft_and_plain_it_is_one() {
         let dimmed = format!("{RULE}\n❯ \x1b[0m\x1b[2mTry \"fix lint errors\"\x1b[0m\n{RULE}");

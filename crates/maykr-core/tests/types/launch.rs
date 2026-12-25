@@ -60,6 +60,7 @@ fn token_and_daemon_are_handed_over_in_the_environment_and_win_over_a_variable_o
         token: Some(Secret::new("session-token-0042")),
         daemon: Some("tcp:ganymede:7411".to_owned()),
         opened: false,
+        model: Some("large".to_owned()),
     };
 
     let env = spec.environment();
@@ -68,6 +69,7 @@ fn token_and_daemon_are_handed_over_in_the_environment_and_win_over_a_variable_o
     assert_eq!(env[env::DAEMON], "tcp:ganymede:7411");
     assert_eq!(env[env::SEAT], "sentinel@maykr/maykr-12");
     assert_eq!(env["PATH"], "/opt/maykr/bin:/usr/bin");
+    // Nothing else: the model is for whoever plans the program.
     assert_eq!(env.len(), 7);
 }
 

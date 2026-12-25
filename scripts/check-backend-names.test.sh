@@ -55,7 +55,7 @@ printf '[package]\nname = "maykr-bd"\n' >"$root/crates/adapters/x/Cargo.toml"
 expect 0 "bd inside crates/adapters/ passes"
 
 clean_tree contained
-printf '// regex bdd rexx sigh claudette donats\n' >"$root/crates/maykr-core/src/lib.rs"
+printf '// regex bdd rexx sigh claudette donats codexes pipe api spin\n' >"$root/crates/maykr-core/src/lib.rs"
 expect 0 "a word that only contains a name passes"
 
 clean_tree mixed_case
@@ -83,7 +83,7 @@ clean_tree other_files
 printf 'bd dolt rex\n' >"$root/crates/maykr-core/notes.md"
 expect 0 "files other than .rs, Cargo.toml and guides are not checked"
 
-for name in bd dolt rex gh github claude herdr nats pagerduty; do
+for name in bd dolt rex gh github claude codex pi herdr nats pagerduty; do
     clean_tree "name_$name"
     printf '// uses %s here\n' "$name" >"$root/crates/maykr-core/src/lib.rs"
     expect 1 "$name in the core fails"

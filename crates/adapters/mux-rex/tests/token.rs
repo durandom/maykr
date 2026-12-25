@@ -108,7 +108,6 @@ fn the_server_keeps_the_environment_of_a_session_for_good_and_never_its_token() 
             RoleSetup {
                 prompt: "You are the test's sentinel.\n".to_owned(),
                 harness: "fake".to_owned(),
-                model: None,
                 may: Vec::new(),
                 asks: false,
                 yolo: maykr_daemon::files::Yolo::Never,

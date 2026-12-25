@@ -3,7 +3,7 @@
 use maykr_core::{
     ArenaName, LaunchSpec, Mux, MuxError, Secret, Session, SessionState, Started, SummonId,
 };
-use maykr_core::{Following, ProgramStatus, Screen, Seen, Sent, SessionView};
+use maykr_core::{Following, ProgramStatus, Screen, Seen, Sent, SessionView, Switched};
 
 use crate::Tokens;
 
@@ -103,6 +103,15 @@ impl<M: Mux, T: Tokens> Mux for Minting<'_, M, T> {
         seen: &Seen,
     ) -> Result<Sent, MuxError> {
         self.inner.send_if_unchanged(arena, id, text, seen)
+    }
+
+    fn switch_to(
+        &mut self,
+        arena: &ArenaName,
+        id: &SummonId,
+        from: Option<&str>,
+    ) -> Result<Switched, MuxError> {
+        self.inner.switch_to(arena, id, from)
     }
 
     fn forget(&mut self, arena: &ArenaName, id: &SummonId) -> Result<(), MuxError> {

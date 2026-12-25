@@ -6,8 +6,8 @@ use maykr_core::harness::{Ask, Plan};
 use maykr_core::harness_config::{Applied, ConfigError, Drift, Host, Profile, Rendered, Trusted};
 use maykr_core::{Harness, HarnessConfig, HarnessError};
 use maykr_daemon::ArenaFiles;
+use maykr_harness_files::host::From;
 
-use crate::host::From;
 use crate::{ClaudeHarness, config, trust};
 
 /// The harness as one Arena has it. Its program and the `PATH` of its

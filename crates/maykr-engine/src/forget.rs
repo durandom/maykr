@@ -1,11 +1,11 @@
 //! Ended sessions do not pile up.
 //!
-//! A mux lists a session that ended until it is forgotten, and holds only
-//! so many sessions in all: every ended one takes a place a new one may
-//! need. The engine asks a mux about a session only while it runs (`list`
-//! and `running`), so an ended one is kept for the Slayer to look at, not
-//! for the daemon. The tick keeps the newest few of the Project in every
-//! Arena and forgets the rest.
+//! A mux lists a session that ended by itself until it is forgotten, and
+//! holds only so many sessions in all: every ended one takes a place a new
+//! one may need. The engine asks a mux about a session only while it runs
+//! (`list` and `running`), so an ended one is kept for the Slayer to look
+//! at, not for the daemon. The tick keeps the newest few of the Project in
+//! every Arena and forgets the rest.
 //!
 //! Nothing of this is in the ledger: what is to be forgotten is read from
 //! the mux at every tick, so a daemon that died in the middle goes on with

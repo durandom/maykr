@@ -44,7 +44,7 @@ fi
 
 # MAYKR_BUILT names a directory with the programs, built already.
 if [ -z "${MAYKR_BUILT:-}" ]; then
-    export CARGO_TARGET_DIR="$PWD/target"
+    export CARGO_TARGET_DIR="$PWD/target" CARGO_INCREMENTAL=0
     cargo build --offline --quiet --workspace --bins --examples
     MAYKR_BUILT="$CARGO_TARGET_DIR/debug"
 fi
