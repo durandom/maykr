@@ -93,3 +93,8 @@ pub use secrets::{
 mod pager;
 
 pub use pager::{Incident, IncidentId, IncidentStatus, Pager, PagerError, ServiceId};
+
+// Whether a command may run that a harness is about to run.
+pub mod guard;
+
+pub use guard::{Guard, GuardCall, GuardRules};
