@@ -13,7 +13,7 @@ use maykr_core::{
 };
 use maykr_engine::{EngineError, HeldBy, MAIL_RULE, NoWork, Pending, SeatError, Step, pointer};
 
-use super::{World, ganymede, parsed, summon, t, uac, world};
+use super::{World, ganymede, parsed, summon, t, triton, uac, world};
 
 /// What the daemon calls the session in the Slayer's terminal.
 fn by_hand() -> SessionId {
@@ -466,5 +466,13 @@ fn only_the_seat_of_the_coordinating_role_of_the_project_is_taken() {
         let refused = (w.engine()).take_seat(&parsed(seat), by_hand.clone(), t(1));
         assert_eq!(refused, Err(SeatError::NoSuchSeat), "{seat}");
     }
+    // Nor is its own seat, from a terminal in another Arena than the
+    // role's: the daemon looks for the session of a seat there alone.
+    let elsewhere = Seated {
+        arena: triton(),
+        ..by_hand
+    };
+    let refused = w.engine().take_seat(&uac(), elsewhere, t(1));
+    assert_eq!(refused, Err(SeatError::NoSuchSeat));
     assert!(w.ledger.state().seated.is_empty());
 }
