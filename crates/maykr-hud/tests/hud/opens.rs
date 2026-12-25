@@ -281,6 +281,65 @@ fn while_the_daemon_cannot_be_reached_nothing_is_sent() {
     assert!(!screen.contains("Open a session of the UAC"), "{screen}");
 }
 
+/// With the checks off the session can do whatever its account can: what
+/// that means is on the screen to its end before a yes opens one.
+#[test]
+fn what_an_opening_means_is_read_to_its_end_before_a_yes_opens_one() {
+    let mut m = mission();
+    let factory = m.desk.factory.clone();
+    m.desk.size = (60, 9);
+
+    let screen = m.desk.press("u");
+
+    assert!(screen.contains("read to the end"), "{screen}");
+    assert!(!screen.contains("y open"), "{screen}");
+    m.desk.press("y");
+    assert_eq!(asked(&factory), 0);
+    for _ in 0..30 {
+        m.desk.key(KeyCode::Down);
+    }
+    let screen = m.desk.screen();
+    assert!(screen.contains("y open"), "{screen}");
+    m.desk.press("y");
+    assert_eq!(asked(&factory), 1);
+    assert!(running(&factory, &uac()).is_some());
+}
+
+/// What the daemon says of an opening is taken by the screen that waits for
+/// it, and by no other.
+#[test]
+fn an_answer_nobody_waits_for_changes_no_screen() {
+    let mut m = mission();
+    let factory = m.desk.factory.clone();
+    let token = m.desk.login.borrow().clone().unwrap();
+    factory.add_project(&token, "other");
+    m.desk.pass(1);
+    // The Slayer reads what an opening means, and has not said yes.
+    let review = m.desk.press("u");
+    assert!(review.contains("Shall it be opened?"), "{review}");
+    let unasked = m.desk.source.answer(Ask::Open(parsed("maykr")));
+
+    m.desk.hud.told(unasked);
+
+    let screen = m.desk.screen();
+    assert!(screen.contains("Shall it be opened?"), "{screen}");
+    assert!(!screen.contains("switch to"), "{screen}");
+
+    // He says yes, and what comes first is about another Project.
+    m.desk.hud.key(KeyCode::Char('y'));
+    let ask = m.desk.hud.write().expect("something to send");
+    let other = m.desk.source.answer(Ask::Open(parsed("other")));
+    m.desk.hud.told(other);
+    let screen = m.desk.screen();
+    assert!(screen.contains("On its way to the daemon"), "{screen}");
+    assert!(!screen.contains("switch to"), "{screen}");
+    // The answer to his own is the one he is shown.
+    let told = m.desk.source.answer(ask);
+    m.desk.hud.told(told);
+    let screen = m.desk.settle();
+    assert!(screen.contains("switch to  uac@maykr"), "{screen}");
+}
+
 /// No size of the terminal breaks the drawing of it, at no step.
 #[test]
 fn any_size_can_be_drawn() {
