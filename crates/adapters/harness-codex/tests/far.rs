@@ -17,8 +17,8 @@ use maykr_harness_files::checkout::cksum;
 use maykr_testkit::FarArena;
 use support::{SETTINGS, Scratch, at, harness, settings_of, table, trusts};
 
-fn triton() -> ArenaName {
-    "triton".parse().unwrap()
+fn elsewhere() -> ArenaName {
+    "elsewhere".parse().unwrap()
 }
 
 struct Stage {
@@ -33,13 +33,13 @@ impl Stage {
     fn new(settings: &str) -> Self {
         let scratch = Scratch::new("far");
         let root = scratch.dir("far");
-        let exec = LocalExec::new(triton(), scratch.dir("far/home/agent"));
+        let exec = LocalExec::new(elsewhere(), scratch.dir("far/home/agent"));
         let prefix = format!("/maykr-far-x-{}", std::process::id());
         let far = FarArena::new(Rc::new(exec), &root, &prefix).forbid(&scratch.dir("daemon"));
         let host = Host {
             home: far.path("home/agent"),
         };
-        let files = ArenaFiles::new(Rc::new(far.clone()), triton());
+        let files = ArenaFiles::new(Rc::new(far.clone()), elsewhere());
         let stage = Self {
             _scratch: scratch,
             far,
@@ -81,7 +81,7 @@ impl Stage {
         busy: impl ArenaExec + 'static,
         dir: &Path,
     ) -> Result<Trusted, ConfigError> {
-        let files = ArenaFiles::new(Rc::new(busy), triton());
+        let files = ArenaFiles::new(Rc::new(busy), elsewhere());
         ArenaHarness::on(harness(), files).trust(&self.host, dir)
     }
 
@@ -340,7 +340,7 @@ fn what_differs_there_is_told_and_nothing_is_written_there() {
     assert!(asked.iter().all(|call| call.stdin.is_none()));
     // Written it is not, and that is said.
     let refused = stage.harness.apply(&profile, &stage.host).unwrap_err();
-    assert!(refused.to_string().contains("triton"), "{refused}");
+    assert!(refused.to_string().contains("elsewhere"), "{refused}");
     assert_eq!(stage.beside(), 1);
 }
 

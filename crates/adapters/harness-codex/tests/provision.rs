@@ -73,7 +73,7 @@ const MODELS: &str = r#"{"models": [
 ]}"#;
 
 fn arena() -> ArenaName {
-    "triton".parse().expect("an arena name")
+    "elsewhere".parse().expect("an arena name")
 }
 
 fn version(text: &str) -> ToolVersion {
