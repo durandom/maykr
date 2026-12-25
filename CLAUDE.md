@@ -50,8 +50,9 @@ this repository itself; a bare `cargo` call outside it must set it too.
 - When you change an adapter: its marked tests too, with
   `cargo test -p <crate> -- --include-ignored`. In front of it,
   `sh scripts/in-memory-tmp.sh` keeps their files in memory: many times faster.
-- Before `main` takes a tree: `sh scripts/gate.sh`. It runs the full check and both
-  rehearsals at once, and ends with 0 when all three did.
+- Before `main` takes a tree: `sh scripts/gate.sh`, with `MAYKR_TEST_BD` and `MAYKR_TEST_WT`
+  naming the two tools by absolute paths. It runs the full check and both rehearsals at once,
+  and ends with 0 when all three did. Until then leave the tree alone.
 - Mark a new test when it runs a real tool (git too), waits for seconds of real time, or
   starts hundreds of processes: `#[ignore = "full check: needs the real git"]`. No other test
   is marked. A contract takes the mark as its first words:
