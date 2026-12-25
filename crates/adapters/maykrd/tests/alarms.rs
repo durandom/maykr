@@ -58,7 +58,7 @@ impl Site {
         site.write("config/daemon.toml", "trust = \"none\"\n", 0o600);
         fs::create_dir_all(site.path("arena")).unwrap();
         let arena = format!(
-            "[[arena]]\nname = \"ganymede\"\ncapabilities = [\"daemon\", \"build\"]\nhome = \"{}\"\nwork = \"{}\"\nmux = \"socket:{}\"\n",
+            "[[arena]]\nname = \"workshop\"\ncapabilities = [\"daemon\", \"build\"]\nhome = \"{}\"\nwork = \"{}\"\nmux = \"socket:{}\"\n",
             at("arena"),
             at("work"),
             at("no-mux.sock")

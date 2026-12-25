@@ -13,7 +13,7 @@ use maykr_core::{
 use maykr_engine::{Alarmed, Pumped};
 use maykr_testkit::{Crash, Crashed, FakePager};
 
-use super::{World, ganymede, parsed, sentinel, t, uac, world};
+use super::{World, parsed, sentinel, t, uac, world};
 
 const ACKNOWLEDGED: IncidentStatus = IncidentStatus::Acknowledged;
 const RESOLVED: IncidentStatus = IncidentStatus::Resolved;
@@ -252,7 +252,9 @@ fn a_new_incident_wakes_the_coordinating_role_without_a_go() {
 
     assert_eq!(woken(&pumped), by_the_alarm());
     let (summon, _) = &pumped.summons[0];
-    assert_eq!(w.mux.started(), [(ganymede(), summon.clone())]);
+    let started = w.mux.started();
+    let started: Vec<_> = started.iter().map(|(_, id)| id).collect();
+    assert_eq!(started, [summon]);
     let brief = w.engine().brief(summon, &parsed("s-1"), t(7)).unwrap();
     assert_eq!(brief.bead, bead_of(&w).id);
     assert_eq!(

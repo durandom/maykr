@@ -45,7 +45,7 @@ where
 
 fn config() -> Config {
     let role = || RoleConfig {
-        arena: parsed("ganymede"),
+        arena: parsed("workshop"),
         scope: SeatScope::Project,
         claims: false,
     };
@@ -233,7 +233,7 @@ fn an_incident_is_filed_in_the_project_of_its_service_and_the_next_beat_wakes_it
     let beats: Vec<_> = std::iter::from_fn(|| b.daemon.turn(t(1))).collect();
     let beaten: Vec<&str> = beats.iter().map(|beat| beat.project.as_str()).collect();
     assert_eq!(beaten, ["gadget", "widget"]);
-    let sessions = b.projects.mux().list(&parsed("ganymede")).unwrap();
+    let sessions = b.projects.mux().list(&parsed("workshop")).unwrap();
     let woken = sessions
         .iter()
         .map(|session| (session.spec.seat.to_string(), session.id.rule().to_string()));
