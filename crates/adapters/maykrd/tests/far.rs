@@ -287,7 +287,9 @@ fn every_session_is_given_a_browser_of_its_own_and_nothing_is_made_for_it() {
     for arena in arenas.list().iter().map(|arena| &arena.name) {
         let mut names = Vec::new();
         for seq in [1, 2] {
-            let (id, spec) = summon(seq);
+            let (id, mut spec) = summon(seq);
+            // The name is the Session's, whichever brief it fetches.
+            spec.brief = summon(1).0;
             it.launching.start(arena, &id, &spec).unwrap();
             let env = it.mux.launched(arena, &id).unwrap().run.env;
             for (name, value) in maykr_browser_ab::session_env(&id) {
