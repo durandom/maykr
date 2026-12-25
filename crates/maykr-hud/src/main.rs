@@ -11,8 +11,9 @@ const HELP: &str = "\
 usage: maykr-hud [--project <key>]
 
 The Slayer's browser of the work: Projects, beads, work and steering, the
-Inbox and the Briefing. It asks the daemon and nobody else, with the login
-of this device (`maykr login`).
+Inbox, the Briefing, and the sessions of all Projects. It opens a session and
+goes to one. It asks the daemon and nobody else, with the login of this
+device (`maykr login`).
 
 flags:
   --project <key>  The Project to open (default: $MAYKR_PROJECT)

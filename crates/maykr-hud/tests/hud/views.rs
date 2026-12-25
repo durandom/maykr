@@ -132,6 +132,30 @@ fn the_inbox_is_over_all_projects() {
     assert!(m.desk.screen().contains("another"));
 }
 
+/// It is of all Projects and needs none that is open: reading them anew
+/// does not take it off the screen.
+#[test]
+fn the_inbox_stays_though_no_project_is_open() {
+    let m = mission();
+    let factory = m.desk.factory.clone();
+    let token = m.desk.login.borrow().clone();
+    factory.add_project(token.as_deref().unwrap(), "another");
+    let mut api = factory.api();
+    api.tell(
+        Some(&parsed("maykr")),
+        "A tool was not upgraded.",
+        factory.now(),
+    )
+    .unwrap();
+    let mut desk = Desk::over(factory, token, None);
+    desk.settle();
+    desk.press("i");
+
+    let screen = desk.press("r");
+
+    assert!(screen.contains("A tool was not upgraded."), "{screen}");
+}
+
 /// The place is kept by what is selected, not by its number: a new line
 /// above does not move the keys to another bead.
 #[test]

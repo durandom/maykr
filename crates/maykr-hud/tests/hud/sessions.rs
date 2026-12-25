@@ -444,6 +444,57 @@ fn sessions_are_asked_for_on_entry_after_an_opening_and_with_r_and_never_on_a_ti
     assert_eq!(asked(&factory), 5);
 }
 
+/// The view is of all Projects and needs none that is open: nothing the
+/// browser hears of the Projects takes it off the screen.
+#[test]
+fn the_view_stays_though_no_project_is_open() {
+    let (m, board) = board();
+    let factory = m.desk.factory.clone();
+    let token = m.desk.login.borrow().clone();
+    // There are two Projects, and he named none. He is faster than the
+    // daemon, too.
+    let mut desk = Desk::over(factory.clone(), token, None);
+    desk.hud.key(KeyCode::Char('S'));
+    let screen = desk.settle();
+    assert!(pane(&screen)[1].contains("sentinel bead-4"), "{screen}");
+
+    let screen = desk.press("r");
+    assert!(pane(&screen)[1].contains("sentinel bead-4"), "{screen}");
+
+    factory.fault.set(Some(Fault::Gone));
+    desk.press("r");
+    factory.fault.set(None);
+    let screen = desk.pass(5);
+    assert!(pane(&screen)[1].contains("sentinel bead-4"), "{screen}");
+    desk.enter();
+    went(&factory, &[&board.asks]);
+
+    // The one he named is not there: that is said, and the view stays.
+    let token = m.desk.login.borrow().clone();
+    let mut desk = Desk::over(factory, token, Some("nowhere"));
+    desk.hud.key(KeyCode::Char('S'));
+    let screen = desk.settle();
+    assert_eq!(foot(&screen), "There is no Project nowhere.", "{screen}");
+    assert!(pane(&screen)[1].contains("sentinel bead-4"), "{screen}");
+}
+
+/// Where there is one Project only, that one is open all the same.
+#[test]
+fn the_only_project_is_opened_beneath_the_view() {
+    let m = mission();
+    let token = m.desk.login.borrow().clone();
+    let mut desk = Desk::over(m.desk.factory.clone(), token, None);
+    desk.hud.key(KeyCode::Char('S'));
+    let screen = desk.settle();
+    assert_eq!(
+        pane(&screen)[1].trim_matches(['│', ' ']),
+        "No session is open."
+    );
+
+    let screen = desk.press("b");
+    assert!(screen.contains("Ship the skeleton"), "{screen}");
+}
+
 /// The browser asks one thing at a time, and the look may take a while. An
 /// opening goes past it.
 #[test]

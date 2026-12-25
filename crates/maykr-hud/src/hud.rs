@@ -508,6 +508,8 @@ impl Hud {
             at.map_or_else(|| Known::new(key), |at| before.swap_remove(at))
         };
         self.projects = keys.into_iter().map(known).collect();
+        // What is of all Projects needs none that is open: it stays.
+        let of_all = matches!(self.view, View::Inbox | View::Sessions).then_some(self.view);
         match self.open.take() {
             Some(open) if self.projects.iter().any(|known| known.key == open) => {
                 self.open = Some(open);
@@ -522,6 +524,7 @@ impl Hud {
                 _ => self.view = View::Projects,
             },
         }
+        self.view = of_all.unwrap_or(self.view);
         self.project_at = self.project_at.min(self.projects.len().saturating_sub(1));
     }
 
