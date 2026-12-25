@@ -15,7 +15,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use maykr_api::{Credentials, Request, Response, Verb};
+use maykr_api::{CameFrom, Credentials, Request, Response, Verb};
 use maykr_core::BeadKind;
 use maykr_daemon::Home;
 use maykr_daemon::bell::{BELL, RECORD, Rung, local_minute};
@@ -309,9 +309,12 @@ fn a_decision_waits(ahead: u16, long: u16) -> Option<(Lab, Site, String)> {
     let mut composed = compose(&site.home()).expect("a daemon");
     let mut ask = |verb: Verb| {
         let request = Request::new(verb).in_project("widget".parse().unwrap());
-        let answer = composed
-            .daemon
-            .answer(&request, &Credentials::none(), clock());
+        // The call comes by the socket in the daemon's home.
+        let by_the_socket = Credentials {
+            from: CameFrom::Socket,
+            ..Credentials::none()
+        };
+        let answer = composed.daemon.answer(&request, &by_the_socket, clock());
         match answer.response {
             Response::Done(reply) => serde_json::to_value(reply).unwrap(),
             Response::Refused(error) => panic!("refused: {error:?}"),

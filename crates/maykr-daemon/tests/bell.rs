@@ -18,7 +18,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use maykr_api::wire::request_line;
-use maykr_api::{Api, Credentials, Envelope, Reply, Request, Response, Settings, Tokens, Verb};
+use maykr_api::{
+    Api, CameFrom, Credentials, Envelope, Reply, Request, Response, Settings, Tokens, Verb,
+};
 use maykr_core::rule::SeatScope;
 use maykr_core::{
     BeadId, Bell, BellError, InboxKind, Mux, ParseError, ProjectKey, Ring, Timestamp,
@@ -1014,6 +1016,7 @@ fn the_inboxes_are_read_in_jobs_with_requests_and_beats_in_between() {
                 let arrived = Instant::now();
                 let call = Call {
                     line,
+                    from: CameFrom::Socket,
                     arrived,
                     reply,
                 };
@@ -1076,6 +1079,7 @@ fn a_channel_that_hangs_holds_up_no_request_and_no_beat() {
             let arrived = Instant::now();
             let call = Call {
                 line,
+                from: CameFrom::Socket,
                 arrived,
                 reply,
             };
