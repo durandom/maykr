@@ -524,6 +524,7 @@ fn what_cannot_be_kept_out_is_named() {
     for must in [
         "~/.codex/AGENTS.md",
         "~/.codex/config.toml",
+        "~/.codex/.env",
         "~/.codex/rules",
         "the .codex directory of a trusted repository",
         "~/.zshenv",
@@ -538,6 +539,7 @@ fn what_cannot_be_kept_out_is_named() {
     };
     assert!(why("~/.codex/config.toml").contains("mcp_servers"));
     assert!(why("~/.codex/config.toml").contains("model_providers"));
+    assert!(why("~/.codex/.env").contains("PATH"));
     let theirs = why("the .codex directory of a trusted repository");
     assert!(theirs.contains("permissions"), "{theirs}");
     assert!(why("the environment of the mux server").contains("CODEX_HOME"));

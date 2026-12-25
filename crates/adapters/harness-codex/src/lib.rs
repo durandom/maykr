@@ -42,6 +42,7 @@
 
 mod arena;
 pub mod config;
+pub mod provision;
 pub mod toml_text;
 mod trust;
 

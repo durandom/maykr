@@ -114,6 +114,12 @@ const LEAKS: &[(&str, &str)] = &[
          shell_environment_policy, whose filters may keep a variable from the commands",
     ),
     (
+        "~/.codex/.env",
+        "the program sets the variables in it over its own before it does anything else, a PATH \
+         too, which would put other directories before the shims. Those whose names begin with \
+         CODEX_ it leaves out",
+    ),
+    (
         "~/.codex/rules",
         "a rule of the Arena user may let a command out of the sandbox without a question",
     ),
