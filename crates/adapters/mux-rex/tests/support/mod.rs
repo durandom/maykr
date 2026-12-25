@@ -383,6 +383,14 @@ impl Reached {
     /// session is ever found by its label to be taken away: labels are not
     /// unique, and the session of a Project is shared.
     pub fn take_away(&self, session_id: &str) {
+        // Only on a server the tests started. On one a person works on, an
+        // id may be of a session of theirs: a test looks sessions up by
+        // their labels, which are not unique, and a session goes with every
+        // tab in it.
+        assert!(
+            !self.theirs,
+            "a test takes no session away on a server that is someone else's"
+        );
         assert!(
             session_id.starts_with("session:"),
             "{session_id:?} is no id"

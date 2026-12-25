@@ -144,6 +144,30 @@ fn not_shown(bench: &mut Bench, id: &SummonId) -> String {
 }
 
 #[test]
+fn no_test_takes_a_session_away_on_a_server_that_is_someone_elses() {
+    if let Some(reason) = skipped() {
+        eprintln!("not run: {reason}");
+        return;
+    }
+    let theirs = PrivateServer::start("kept", &UNLIMITED);
+    // A person works there, and a test has the id of a session of theirs:
+    // it looked one up by the name of a Project, and theirs has that name.
+    let session = theirs.session_by_hand("maykr", "notes of a person");
+    let before = theirs.tabs();
+
+    // The helper that takes a session away is for the servers the tests
+    // start. On any other it refuses, whatever it is handed: a session
+    // there goes with every tab in it, and none comes back.
+    let reached = someone_elses(&theirs);
+    let taken = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        reached.take_away(&session);
+    }));
+    assert!(taken.is_err(), "it took a session of someone else's away");
+    assert_eq!(theirs.labels(), ["maykr"]);
+    assert_eq!(theirs.tabs(), before);
+}
+
+#[test]
 fn a_bench_on_a_server_it_does_not_own_uses_a_project_of_its_own_and_takes_its_session_away() {
     if let Some(reason) = skipped() {
         eprintln!("not run: {reason}");
