@@ -12,7 +12,8 @@ Ported from the pager intake of vega 1.0. Built 2026-12-25 on the branch `p-alar
   knows, and a question in the Inbox.
 - **So the service stays in 1.0's file as well.** maykr only reads, so both can run. Both UACs
   hear of an incident then.
-- **The pager still calls.** maykr sends nothing to a phone and reminds nobody.
+- **The pager still calls.** The alarm intake sends nothing to a phone and reminds nobody. What
+  rings a phone is a decision that waits (`notify.md`).
 - **It looks every five minutes.** An incident that begins and ends between two looks leaves no
   bead.
 

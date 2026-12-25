@@ -3248,6 +3248,23 @@ Project, spend metering, Arena fail-over, role memory, Keycard as a block.
       the commands of this bundle; an adopted bead may bring the label `alarm`.
       Open: nothing of this bundle ran with the real harness, a second host or a real secret.
       The points under "Decided (please confirm)" of each piece wait for the Slayer.
+- [x] 14. **Port from vega 1.0, second bundle.** Built and attacked as the first; the notes are
+      in `docs/port/<piece>.md`. In this bundle:
+      `history` (look back at what was done, by Project, bead or seat),
+      `notify` (the Bell: a decision that waits and that nobody answers rings the Slayer's
+      phone through a program the Slayer names, twice at most, never in the quiet hours;
+      `maykrd ring` tries it),
+      `service` (`maykrd service`: the host's own job runner starts the daemon at login and
+      again after a failure),
+      `orchestration` (`maykr waits` and the watch: a session that went silent, an owner who
+      waits for a bead long closed, work that was given up and a brief nobody fetched now
+      wake a seat or tell the Slayer; four rules more in the default set).
+      Decided at the merge: the four new rules stand before `alarm`, then `gate`, and
+      `landing` stays last. A closed decision is no longer in the Inbox, so it does not ring.
+      Open: the notices and `maykr waits` do not name `maykr session show <seat>`; history
+      by a seat does not show that seat's silence (the timer carries no seat).
+      Open: nothing of this bundle ran with a real phone, the host's real job runner or the
+      real mux. The points under "Decided (please confirm)" of each piece wait for the Slayer.
 ## Prerequisites
 
 Needed by step 11 unless noted. All are the Slayer's to grant or do.

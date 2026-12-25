@@ -169,8 +169,8 @@ verbs and commands of `maykr` for the Bell.
   `maykrd ring` do. Who dismisses the notice while a decision still waits is not told of it again.
 - A ring that takes longer than its `patience` counts as not arrived, though it may have. Then the
   phone rings again.
-- A decision that was closed by hand, and not answered or dismissed, still lies in the Inbox. So it
-  rings.
+- A decision that was closed by hand, and not answered or dismissed, no longer rings: since the
+  merge with `orchestration` the Inbox does not list a closed decision. No test pins this.
 - With `trust = "login"` the command of a ring needs the Slayer's login where it is pasted. With
   `trust = "none"` it does not.
 - A daemon that is told to stop does not wait for the ring that is out. It rings once more after the
