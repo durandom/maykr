@@ -637,7 +637,7 @@ fn the_changes_and_what_the_rules_make_of_one() {
         why.contains("\nbead_now:\n  go: true\n  hold: false\n  ready: true\n"),
         "{why}"
     );
-    assert!(why.contains("\nfired: 1 of 18 rules\n"), "{why}");
+    assert!(why.contains("\nfired: 1 of 19 rules\n"), "{why}");
     // Only the rules that react to this kind of change, and the way to the rest.
     assert!(
         why.contains("\nrules[1]{rule,outcome,reaction,why}:\n  r4-assign,fired,"),
@@ -649,7 +649,7 @@ fn the_changes_and_what_the_rules_make_of_one() {
     );
     let all = w.toon(&w.slayer, &["rule", "explain", &last.to_string(), "--full"]);
     assert!(
-        all.contains("\nrules[18]{rule,outcome,reaction,why}:\n"),
+        all.contains("\nrules[19]{rule,outcome,reaction,why}:\n"),
         "{all}"
     );
     assert!(!all.contains("help["), "{all}");

@@ -220,6 +220,7 @@ fn every_kind_of_change() -> Vec<ChangeKind> {
         },
         field_set("title"),
         field_set("metadata.answer"),
+        field_set("metadata.alarm.rang"),
         label_added("steer:go"),
         label_added("steer:hold"),
         label_added("urgent"),
