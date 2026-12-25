@@ -28,7 +28,8 @@ they should get is at the end.
   itself, and its role file alone says how.
 - **The final role file** (`maykr-daemon/src/files.rs`, `roles/uac.toml`, `roles/sentinel.toml`).
   A table `[open]` lets the Slayer open the role. A list `yolo` under `[harness]` names the
-  harnesses on which the daemon starts the role without checks. The old line is refused by name.
+  harnesses on which the daemon starts the role without checks. The old line is refused by name,
+  and the refusal says what to write instead.
 - **The seam** (`maykr-daemon/src/allowed.rs`): one function says which harness may run a role in
   its Arena, and why another may not. It is asked once per role, when the files of a Project are
   read, and the answer is kept with the role.
@@ -104,7 +105,7 @@ pub struct MayOpen {
     pub refused: BTreeMap<String, String>, // by harness: why it may not run, and what to change
 }
 pub trait Projects {
-    // default: none
+    // no default: whoever wraps Projects has to pass it on
     fn openings(&self, project: &ProjectKey) -> BTreeMap<RoleName, MayOpen>;
 }
 
@@ -180,6 +181,8 @@ yolo = true        # without the line: false
 What is refused, and when:
 
 ```text
+bad_request      seat_open names no role. The text says that the program that asked may be of
+                 another version, and to start it again
 not_slayer       a session asks, also the one the Slayer sits at. No token at all: no_token
 no_seat          seat_open: the role is not the one that coordinates the Project, or its file
                  has no table [open]. The text names the role that can be opened, or the table.
@@ -193,6 +196,38 @@ in_use           seat_open: as before, and so is no_tracker
 
 `no_seat` for a role and `no_harness` come before a token is minted and before the ledger is
 read. That no app shows a session is in the answer and never a refusal.
+
+A role file is refused with the file and the line. Where it shows what was meant, the refusal
+says what to write, in words, since `maykrd check` prints all of it on one line:
+
+```text
+yolo = "opened"              Take the line `yolo` out, and write two lines at the end of the
+                             file: `[open]`, and below it `yolo = true`. ("never": false)
+a key of the role in [open]  Move [open] with its own line to the end of the file: a table takes
+                             every line below it.
+[harness] yolo = true        There it is a list of harnesses. The Slayer's stands below [open].
+[open], scope = "bead"       It is for a role with one seat per Project.
+[open], no prompt            Nothing says how to run what is opened.
+```
+
+## An older surface, a newer daemon, and the other way round
+
+The command line was tried both ways, the one of `0ed3170` and the one of this branch, against a
+socket with the real API over the fakes: `health`, `session list`, `project list`, `seat leave`,
+`list`, `inbox`, `waits`, `tool list` and `seat open`. The browser was read and not run. `u` sends
+the same request as `seat open`, and shows the text of a refusal.
+
+| Asks | Answers | What works |
+|---|---|---|
+| old `maykr` | new daemon | everything but `maykr seat open`: `bad_request`, "missing field `role` [...] It may come from a program of another version than this daemon: start it again, from the same install" |
+| new `maykr` | old daemon | everything but `maykr seat open`: `bad_request`, "unknown field `role`" |
+
+No old surface can get an answer it cannot read. `started` was a word and is an object now, and
+`no_harness` is a new code: the types of `0ed3170` read neither. But both come only after an opening,
+and the old request for one is refused before. The list of the sessions has `problems` only when
+there are some, and the old types pass over the field. So nothing has to be installed on every host
+at one moment. **A browser that is open while maykr is installed has to be started again** before
+`u` works.
 
 ## Decided
 
@@ -222,37 +257,124 @@ read. That no app shows a session is in the answer and never a refusal.
 - One harness has one entry in the answer of the seam. Those that may run come first.
 - A refusal of the seam says what is so, where that is said, and what to change.
 
-## Decided, please confirm
+## Ruled in review
 
-1. **`MayOpen.refused` is filled already.** The plan says "empty until `allowed`". The seam has the
-   reasons now, and without them a home that lacks `harness/<name>.toml` would hear `no_harness`
+The seven points the builder asked about.
+
+1. **`MayOpen.refused` is filled already** (the plan: "empty until `allowed`"). Stands. The seam has
+   the reasons now, and without them a home that lacks `harness/<name>.toml` would hear `no_harness`
    and not why.
-2. **A Project with a role whose own harness may not run is not opened.** The daemon refused a
-   harness it has no adapter for before. Now a missing program and a missing profile count, too.
-   Else every start of that role would fail later, one after the other.
-3. **A harness without its global file has no configuration**, also when the Project has a layer
-   of its own for it. That follows from the plan's rule for `profiles`. A home without the file ran
-   before, with nothing declared. Now its Projects are not opened until `maykrd init` has written
-   it (point 2).
+2. **A Project with a role whose own harness may not run is not opened.** Stands. The other way
+   would be to refuse that role alone and to open the rest.
+   - The plan decided it in these words: "A role whose harness may not run refuses its Project, as a
+     foreign harness does today" (`allowed`). It is no new kind of refusal. A harness without an
+     adapter, a program that is not named, and an Arena without a home, a work directory or a mux
+     each closed the whole Project before. New is only the missing `harness/<name>.toml`, and that
+     only for a role that names no tier.
+   - It comes while the Slayer is there. These files are read when the daemon starts and when a
+     Project is added, never in between. `maykrd check` says the same with the fix before he starts,
+     and the daemon says it in its first lines.
+   - A Project that is half open looks sound. Its UAC plans and assigns, and nobody works. He would
+     learn it from one notice for each bead.
+   - The price, for one line in one file: the UAC is locked out, too, though its own harness is there.
+     A session of that Project that still runs cannot report until the line is mended. And two verbs
+     fail for every other Project as well, see "Open".
+   - To refuse the role alone is not dear, should the Slayer want it. The engine has the wait already:
+     a summon for a seat that cannot be started costs no start, gives one notice, and `waits` names
+     the reason (`Stall::NoSeat`). Missing are a reason of its own in `maykr_engine::NoSeat`, a mark on
+     the role (left out of `Config::roles`, its sessions that still run would be out of sight), and
+     `Shared::seats` and `launching` in `rest.rs`, which ask every Arena of the Project for the one
+     harness. **The moment to ask him is `room`**: with several harnesses it becomes likely that one
+     of them is missing.
+3. **A harness without its global file has no configuration**, also when the Project has a layer of
+   its own for it. Stands. Whoever has not set a harness up has not decided what it may do. A role
+   on a tier, as each shipped one is, was refused without that file already.
 4. **A `tools.toml` that cannot be read refuses the files of every Project**, as `arenas.toml` does.
-   Read as "no program" it would send the Slayer to add a line that is there.
+   Stands. The daemon does not start with such a file at all, so only `maykrd check` and a Project
+   that is added later ever see it.
 5. **A line that lists harnesses is honoured by its names** when somebody hands one to the seam. No
-   file has one yet. An argument that is passed over would let run what the line leaves out.
+   file has one yet. Stands: an argument that is passed over would let run what the line leaves
+   out.
 6. **`maykrd check` prints the refusal of the harness a role names, and calls it wrong.** The plan
-   wants it to print the whole answer. With one harness that is the same. `allowed` prints the
-   rest. An Arena that lacks a home, a work directory or a mux has its one line, and none about
-   the harness until it is complete.
+   wants it to print the whole answer. Stands while there is one harness: it is the same then.
+   `allowed` prints the rest. An Arena that lacks a home, a work directory or a mux has its one
+   line, and none about the harness until it is complete.
 7. **`openings` tells every role that has the table**, also one that `seat_open` still refuses.
-   Only a file the Slayer wrote himself has it. `daemon` lets such a role be opened.
+   Stands: only a file the Slayer wrote himself has it, and `daemon` lets such a role be opened. But
+   it told a role with a seat per bead, too, with the address of a seat that cannot be. Such a file
+   is refused now.
+
+## Mended in review
+
+Each has a test that was red. The second of the two wrappers was found by the compiler.
+
+- **The refusal of the old line did not say what to write.** It named the line and listed the keys
+  there are. Every home that was set up before meets it. Now it says the two lines that take its
+  place, and that they go to the end of the file. So do the two mistakes that are near: `[open]`
+  above the prompt, and `yolo = true` below `[harness]` (`maykr-daemon/src/files.rs`, `instead`).
+- **`[open]` was taken on a role that cannot be opened.** On one with a seat per bead, `openings`
+  offered a seat that cannot be. On one without a prompt and a harness, `seat_open` said "has no
+  table [open]". Both files are refused now (`files.rs`, `Role::setup`). The plan had left this to
+  `daemon`.
+- **An Arena that names no mux was blamed on `tools.toml`** (`maykr-daemon/src/allowed.rs`). Of such
+  an Arena nobody knows whether it is the daemon's own host. The advice was to add a table that helps
+  nobody. Before the seam the daemon named the mux that is missing, and it does again.
+- **For another host without any program the advice stopped the daemon.** `[arena.<name>.harness]`
+  alone is no table of an Arena: the daemon refuses the whole file and does not start. The answer
+  names the table above it, too.
+- **Two more wrappers of `Projects` did not pass `openings` on**, both in tests
+  (`maykr-daemon/tests/daemon.rs`, `serve.rs`). The default of the trait hid it. It is gone, so the
+  compiler names the next one.
+- **A request of another version was refused with the name of a field and nothing else**
+  (`maykr-api/src/wire.rs`, `read_line`).
+
+What was attacked and held, with new tests where there was none:
+
+- No session runs without checks that nobody chose. `Run::opened` is set in `Engine::open_seat` and
+  nowhere else, it is written into no ledger and no label, and every other start goes through
+  `LaunchSpec::for_summon`, which leaves it empty. So nothing survives a restart, a second start of
+  the seat or an old ledger. No profile of a harness can switch the checks off: the adapter refuses
+  the four keys that would.
+- A session gets none of the three verbs, and neither does a caller without a token over the
+  network, under `trust = "none"` too. There a caller without a token on the daemon's own socket is
+  the Slayer, as everywhere (see "Open").
+- No way out of `seat_open` leaves a token for a session that does not run. New are: the start fails
+  and the ledger does not take the seat back, a Project without a tracker bead, and a daemon that
+  dies after each of the side effects of an opening.
+- `asked_from` with escape sequences, quotes or a megabyte of letters reaches the mux as it was
+  sent. It is in no ledger, no bead, no launch and no answer. A line of more than 4 MiB ends that
+  one connection.
 
 ## Open
 
 - **A home that was set up before needs a hand**, between the stop of the old daemon and the start
-  of the new one. In `roles/uac.toml` of each Project the line `yolo = "opened"` goes, and at the
-  end of the file come `[open]` and `yolo = true`. In `roles/sentinel.toml` `yolo = ["codex"]` may
-  come under `[harness]`. Until then the daemon does not open the Project, and `maykrd check`
-  names the file, the line and the word. A home that lacks `harness/claude.toml` needs `maykrd
-  init` once more; it writes what is missing and touches nothing that is there.
+  of the new one. Each of the two refuses the file of the other.
+  1. In `projects/<project>/roles/uac.toml` of each Project the line `yolo = "opened"` goes, with the
+     three lines of comment above it, and the last two lines of the file become:
+
+     ```toml
+     [open]
+     yolo = true
+     ```
+
+     A file that never had the line needs these two as well, or `maykr seat open` answers `no_seat`.
+  2. In `roles/sentinel.toml` `yolo = ["codex"]` may come below `[harness]`, under `tier`. Nothing
+     needs it before codex is there.
+  3. `roles/pm.toml` stays as it is until `daemon`.
+  4. `harness/claude.toml` has to be there. `maykrd init` writes it where it is missing and touches
+     nothing that is there. One that `init` wrote before has no table `[held]`. A Project opens
+     without it, and a session runs the same. Only the settings of a host are not written then
+     (`docs/build/held.md`), and nothing writes them before `rules`. Whoever wants the table copies it
+     from the end of the shipped file, `adapters/harness-claude/profile.toml`.
+  5. `maykrd check` with the new program, then the start. A browser that is open is started again.
+
+  The ledger is the same, so a session that is open may stay open for this package. That the plan
+  wants every seat left before the first install is because of `mux`.
+- **Whoever may ask as the Slayer chooses the checks.** Before, `yolo = "never"` was a bound: no
+  request could go past it. Now `[open] yolo = false` is a proposal. Under `trust = "none"` a session
+  that drops its token is the Slayer (`docs/port/open.md`, point 14), so it could open one without
+  checks whatever the file says. Only a file without `[open]` is a bound. That is what the plan
+  says ("request > role file"), and it belongs into the manifest.
 - **A Project whose rules call its coordinating role something else than `uac`** cannot be opened
   by `maykr seat open` or `u`: they send the fixed name now, as the plan says. The refusal names
   the right one. Until this package the daemon filled it in. `surfaces` brings an argument.
@@ -264,8 +386,13 @@ read. That no app shows a session is in the answer and never a refusal.
 - No test covers the line of `maykr-hud/src/main.rs` that asks for the name of the terminal: the
   binary needs a real one. What the library does with the name is tested.
 - `Known::several` is not read. To refuse a harness that has several providers is `allowed`'s.
-- A table `[open]` is taken on a role with a bead of its own, and on one without a prompt. Neither
-  can be opened. `daemon` refuses both in the file.
+- One Project that is refused takes two verbs with it for all others: the list of the sessions
+  without `--project` (`maykr-api/src/api/look.rs`, `sessions`), and taking a seat by hand
+  (`api.rs`, `seat_take`, where it reads the ledger of each). Both were so before. For the first
+  `problems` is the place, and `daemon` fills it. `seat_open` asks no other Project.
+- What `files::load` says of a role on a tier without a model is several lines, with a table to copy
+  (`maykr-daemon/src/files.rs`, `models`, from `tiers`). `maykrd check` prints it on one line, and
+  what one copies from there is no TOML. The refusals of this package are worded for one line.
 - `docs/port/open.md` still tells of `yolo = "opened"`, as the note of its time.
 
 ## Where the plan and the code disagreed
@@ -278,9 +405,11 @@ The plan was written before `tiers` and `core` were in. What had landed stayed.
 - `[harness]` has `model` or `tier` already. `yolo` stands beside them.
 - `RoleConfig::tiers` is one table, the one of the role's own harness. It is read from that entry
   of `profiles`. The table by harness is `daemon`'s.
-- `BdProjects`, `Rest` and the Projects of a test all have to pass `openings` on. The default of
-  the trait is "none", so a wrapper that forgets it refuses every opening. One test did, and was
-  mended.
+- `BdProjects`, `Rest` and the Projects of a test all have to pass `openings` on. The plan gives the
+  trait a default, "none", and a wrapper that forgets then refuses every opening. Three of the six
+  forgot, all in tests. So there is no default.
+- "No code reads the old line": one place does, `instead` in `files.rs`, and only when the file is
+  refused already. It takes from the line what to say instead.
 - The plan has `files::load` keep the answer and `Rest` make `MayOpen` of it. That second step is
   `ProjectFiles::openings`, so that whoever reads the files says the same.
 
@@ -320,15 +449,18 @@ The plan was written before `tiers` and `core` were in. What had landed stayed.
 - `maykr-testkit/src/mux_contract.rs`: one literal of `Run`. `fake_mux.rs`: `switches_nothing`. An
   Arena that is away stops the start, too, so a test could not have it go away between the two.
 - `adapters/terminal/src/lib.rs`: its head said that only `maykr` asks there.
-- `adapters/mux-rex/tests/contract.rs` and `token.rs`: one literal of `Run` and one of `RoleSetup`,
-  which the plan's list names for all tests. **Nothing else in that crate was touched**, but `mux`
-  works on it at the same time and meets these two places at the merge.
+- `adapters/mux-rex/tests/contract.rs` (in `shown`: `opened: None`) and `token.rs` (the `RoleSetup` of
+  its one test): one literal each, which the plan's list names for all tests. **Nothing else in that
+  crate was touched**, but `mux` works on it at the same time and meets these two places at the
+  merge.
+- `maykr-api/src/wire.rs`: the text of a request that cannot be read (from the review).
+- `maykr-daemon/tests/daemon.rs` and `serve.rs`: their Projects pass `openings` on.
 - `adapters/harness-claude/tests/exit.rs`: its home names the programs of its two Arenas now, and
   its Projects pass on what can be opened. It also holds that the shipped UAC starts in yolo.
 
 ## Wording for PLAN.md
 
-Two entries say something else now.
+Two entries say something else now. The lines are those of `833d26d`.
 
 - Line 1471, on the mode that skips permissions. For "a session the Slayer opens on a seat whose
   role file says `yolo = "opened"`; see `docs/port/open.md`" write: "a session the Slayer opens
@@ -348,7 +480,8 @@ And the entry of the package, under step 16:
       role file lists by name (`[harness] yolo`). The shipped Sentinel lists codex, no other role
       lists one.
       Decided: a role can be opened by hand when its file has the table `[open]`. Shipped is the
-      UAC's. The old line `yolo = "opened"` is refused by name.
+      UAC's. The old line `yolo = "opened"` is refused by name, and the refusal says what to
+      write instead. The table is refused on a role with a seat per bead.
       Decided: `openings` says what can be opened and asks no mux. `session_switch` goes to a
       session and changes nothing about it. An opening goes there by itself. That no app shows
       it is part of the answer and no error.
@@ -366,7 +499,9 @@ And the entry of the package, under step 16:
 
 - Threat model: "A role file may name harnesses on which the daemon starts the role with their
   checks off (`yolo`), and may propose it for a session the Slayer opens. Then the text of the role
-  holds the Session, and what the daemon and the forge refuse."
+  holds the Session, and what the daemon and the forge refuse. A role file is no bound for what the
+  Slayer opens: whoever may ask as the Slayer may switch the checks off. Under `trust = "none"` that
+  is whoever comes by the daemon's socket without a token."
 - Row "Harness" of the contracts: nothing. Row "Mux": nothing, `core` has it.
 
 ## For the packages that come next
@@ -381,12 +516,20 @@ And the entry of the package, under step 16:
   the model out on a harness the role file does not name.** That goes in the same step, or the model
   you picked for the chosen harness never arrives. The engine then has to know which harness the
   role file names, for `[harness] model` counts there alone.
-- `roles/pm.toml` gets `[open]` as its last table. Refuse the table on a role that is scoped to a
-  bead, and on one without prompt and harness.
+- `roles/pm.toml` gets `[open]` as its last table. That the table is refused on a role with a seat
+  per bead, and on one without prompt or harness, is done (`files.rs`, `Role::setup`).
 - `Rest::open` refuses a Project for a role whose harness may not run. `problems` in the answer
-  `sessions` is the place to name such a Project beside the others.
+  `sessions` is the place to name such a Project beside the others. Until it is filled, one such
+  Project ends the whole answer (`api/look.rs`, `sessions`). `seat_take` in `api.rs` has the same
+  weakness and no place in any answer yet.
+- What the Slayer chose is held nowhere once the session runs: `Seated` in the ledger has neither the
+  harness nor yolo. An opening that finds one open leaves `started` out for that reason. To say how
+  that one runs, the ledger has to hold it, and an old one has to be read without.
 - `Seats::place` asks another host for the one program. The daemon's own host is asked for none.
 - What the check says of `yolo` and of `[open]` is yours: `yolo_alone`, `open` and `allows` have it.
+  Nothing names a typo in the list of `[harness] yolo` before. It only takes yolo away.
+- The check prints a finding on one line. Word a refusal with a table in it so that it can be typed
+  from there.
 - The first sentence of `launch::OPENED` is what the stand-in of the rehearsal looks for.
 
 `surfaces`
@@ -400,6 +543,9 @@ And the entry of the package, under step 16:
   table, the first is another role. So look at the role before you put the first one in the place of
   the two constants `COORDINATES`.
 - A harness the role file names and that may not run is in `harness` and not in `harnesses`.
+- `started` is missing when a session was open already. Then the choice of the opener counted for
+  nothing, and nobody can say how that session runs. Do not show the choice as if it had been taken.
+- What `[open] yolo` proposes is a default and no limit. The opener may offer both, always.
 
 `mux`
 - `asked_from` arrives as the caller sent it: no length, no letters are checked. Do that where you
@@ -417,13 +563,41 @@ And the entry of the package, under step 16:
   the launcher with `harness_on(arena, name, harness)`.
 - A role can be opened on a second harness as soon as `known`, `tools.toml` and its global file
   have it. Nothing in the API or the launcher changes for that.
+- `Shared::seats` asks every Arena of a Project for the program of the one harness, and `launching`
+  gives the launcher that one (`rest.rs`). With several, an Arena needs those that may run there and
+  no other.
+- `files::load` lays the layers of every known harness for every role (`declared_for`). So one
+  `harness/<name>.toml` that cannot be read refuses every Project, also those that never use it. With
+  one harness that is right. With three it is a decision.
+- `files::load` reads `tools.toml` and `arenas.toml` as they are now, `Shared` has them as they were
+  when the daemon started. A Project that is added in between can hear that its harness may run, and
+  then that no program is named for it. It is refused either way, and the text is odd.
+- Whether one missing harness closes the whole Project is to be asked again here: "Ruled in
+  review", 2.
 
 `allowed`
 - The body of `harnesses` is yours, its callers stay. `files::load` hands it `line: None` today.
 - `Allowed::provider` reaches `Placing::place` with the entry. `Ask` has no field for it yet.
 - `FakeProjects::configure_openings` sets `refused`. `refuse_harness` can be built on it.
+- Two answers of the seam are about an Arena and not about a harness: one that names no mux, and
+  another host that `tools.toml` has no table for. Keep them before your list. A list cannot mend
+  either, and "add a program" would send the reader to the wrong file.
+- A refusal says what is so and what to change in one sentence each. `maykrd check`, the daemon's
+  first lines and `no_harness` print the same two.
+- Whoever wraps `Projects` has to pass `openings` on. The trait has no default.
 
 `guard2`, `effort`
 - `Ask` is made in one place, `Launching::prepare`. The entry, the choice and the profile of the
   harness that starts are at hand there. How hard a model thinks belongs to the model: what becomes
   of the one on another harness becomes of the other.
+
+`guard2`
+- `Ask::yolo` is the only word on whether the checks are off. It comes from two sides: the Slayer's
+  choice, and the list of the role file for a session the daemon starts by itself. `Run::opened` alone
+  does not tell: a Sentinel on codex has none and runs without checks.
+- `[open] yolo = false` in a role file keeps nobody from a session without checks. The request wins.
+- **A guard that does not answer must not cost a start.** What stops `prepare` comes out as
+  `MuxError::Failed`, and the engine has counted the start by then. After three of them each summon
+  lies in the Inbox as "was started 3 times". Only for `MuxError::Unreachable` the count is taken
+  back (`maykr-engine/src/engine.rs`, `fire`). So answer with that one, or ask the guard when the
+  Project is opened.
