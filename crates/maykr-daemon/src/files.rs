@@ -260,7 +260,16 @@ impl Role {
     /// and which of them may run it. Prompt and harness come together or
     /// not at all.
     fn setup(&mut self) -> Result<Option<RoleSetup>, &'static str> {
+        if self.open.is_some() && self.scope != SeatScope::Project {
+            return Err("[open] is for a role with one seat per Project, and its scope is another");
+        }
         let (prompt, harness) = match (self.prompt.take(), self.harness.take()) {
+            (None, None) if self.open.is_some() => {
+                return Err(
+                    "it has a table [open], and nothing says how to run what is opened: \
+                     it has no prompt and no [harness]",
+                );
+            }
             (None, None) => return Ok(None),
             (Some(_), None) => return Err("it has a prompt and no [harness] to run it"),
             (None, Some(_)) => return Err("it has a [harness] and no prompt"),
@@ -284,6 +293,60 @@ impl Role {
             harnesses: Vec::new(),
         }))
     }
+}
+
+/// Reads a role file. Where a file that is refused shows what was meant, the
+/// refusal says what to write instead: in words, for `maykrd check` prints
+/// all of it on one line.
+fn role(text: &str) -> Result<Role, String> {
+    toml::from_str(text).map_err(|refused: toml::de::Error| {
+        let said = refused.to_string();
+        match text.parse().ok().and_then(|file| instead(&file)) {
+            Some(instead) => format!("{}. {instead}", said.trim_end()),
+            None => said,
+        }
+    })
+}
+
+/// The keys of a role file that belong to no table.
+const KEYS: [&str; 7] = ["arena", "scope", "claims", "needs", "may", "asks", "prompt"];
+
+/// What is to stand in a role file in place of what it is refused for.
+///
+/// Whether a session the Slayer opens has the checks of its harness off was a
+/// line above the tables once (`yolo = "opened"`), and a home that was set up
+/// then has it still. Here is the only code that knows of it.
+fn instead(file: &toml::Table) -> Option<String> {
+    let text = |key: &str| file.get(key).and_then(toml::Value::as_str);
+    let table = |key: &str| file.get(key).and_then(toml::Value::as_table);
+
+    if let Some(old) = file.get("yolo") {
+        let out = "Take the line `yolo` out";
+        let can_be_opened = text("scope") == Some("project") && file.contains_key("harness");
+        if file.contains_key("open") || !can_be_opened {
+            return Some(format!("{out}."));
+        }
+        let yolo = old.as_str() == Some("opened") || old.as_bool() == Some(true);
+        return Some(format!(
+            "{out}, and write two lines at the end of the file: `[open]`, and below it \
+             `yolo = {yolo}`."
+        ));
+    }
+    let of_the_role = |key: &String| KEYS.contains(&key.as_str());
+    if table("open").is_some_and(|open| open.keys().any(of_the_role)) {
+        let why = "A table takes every line below it, up to the next table.";
+        let how = "Move [open] with its own line to the end of the file.";
+        return Some(format!("{why} {how}"));
+    }
+    let listed = table("harness").and_then(|harness| harness.get("yolo"));
+    if listed.is_some_and(|listed| !listed.is_array()) {
+        let what = "Below [harness] `yolo` lists the harnesses on which the daemon starts the \
+                    role without checks by itself.";
+        let other = "What the Slayer is proposed when he opens the role is `yolo = true` or \
+                     `yolo = false` below [open], the last table of the file.";
+        return Some(format!("{what} {other}"));
+    }
+    None
 }
 
 fn read(path: &Path) -> Result<Option<String>, FilesError> {
@@ -449,7 +512,7 @@ pub fn load(
         let Some(text) = read(&path)? else {
             continue;
         };
-        let mut role: Role = toml::from_str(&text).map_err(|error| invalid(&path, error))?;
+        let mut role = role(&text).map_err(|error| invalid(&path, error))?;
         let model = role.model().map_err(|error| invalid(&path, error))?;
         let setup = role.setup().map_err(|error| invalid(&path, error))?;
         let arena = arenas::place(declared.as_ref(), &role.needs, role.arena.as_ref());

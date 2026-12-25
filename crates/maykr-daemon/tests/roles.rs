@@ -209,6 +209,110 @@ fn the_old_yolo_line_is_refused_by_name() {
     assert!(refusal(bare).contains("unknown field `yolo`"));
 }
 
+/// Every home that was set up before has that line, and the refusal is what
+/// its Slayer reads. So it says what comes in its place, in words: `maykrd
+/// check` prints it all on one line. Whoever does what it says has a role
+/// file again, and one that says what the old one said.
+#[test]
+fn the_refusal_of_the_old_yolo_line_prints_what_to_write_instead() {
+    for (word, yolo) in [
+        ("\"opened\"", true),
+        ("true", true),
+        ("\"never\"", false),
+        ("false", false),
+    ] {
+        let line = format!("yolo = {word}\n");
+        let old = with_line(&line);
+
+        let reason = refusal(&old);
+
+        let told = "Take the line `yolo` out, and write two lines at the end of the file: ";
+        let (_, lines) = reason.split_once(told).unwrap_or_else(|| {
+            panic!("{word}: it does not say what to write, and where: {reason}");
+        });
+        let lines: Vec<&str> = lines.split('`').skip(1).step_by(2).collect();
+        assert_eq!(lines.len(), 2, "{word}: {reason}");
+        let new = format!("{}{}\n", old.replace(&line, ""), lines.join("\n"));
+        let scratch = Scratch::new("roles");
+        let home = with_roles(&scratch, &[("uac", &new)]);
+        let files = load(&home).unwrap_or_else(|refused| panic!("{new}: {refused}"));
+        let open = setup(&files, "uac").open;
+        assert_eq!(open, Some(OpenByHand { yolo }), "{word}");
+    }
+
+    // The table is there already, or the role is none that can be opened:
+    // only the line goes.
+    let old = with_line("yolo = \"opened\"\n");
+    let bare = "arena = \"ganymede\"\nscope = \"project\"\nyolo = \"opened\"\n";
+    for file in [
+        format!("{old}\n[open]\nyolo = true\n"),
+        old.replace("\"project\"", "\"bead\""),
+        bare.to_owned(),
+    ] {
+        let reason = refusal(&file);
+        assert!(reason.ends_with("Take the line `yolo` out."), "{reason}");
+    }
+}
+
+/// A table takes every key that stands below it. So a line that is right by
+/// itself can stand in the wrong one, and then the refusal says where the
+/// other goes.
+#[test]
+fn a_key_that_fell_into_the_wrong_table_is_refused_and_told_where_it_goes() {
+    // The table was put in the place of the old line, above the prompt.
+    let above = "arena = \"ganymede\"\nscope = \"project\"\n\n[open]\nyolo = true\n\n\
+                 prompt = \"Coordinate.\"\n\n[harness]\nname = \"some-agent\"\n";
+    let reason = refusal(above);
+    assert!(reason.contains("line 7"), "{reason}");
+    assert!(reason.contains("unknown field `prompt`"), "{reason}");
+    assert!(
+        reason.contains("Move [open] with its own line to the end of the file."),
+        "{reason}"
+    );
+
+    // The line went to the end of the file without its table.
+    for word in ["true", "\"opened\""] {
+        let reason = refusal(&with_end(&format!("yolo = {word}\n")));
+        assert!(reason.contains("expected a sequence"), "{word}: {reason}");
+        assert!(
+            reason.contains("Below [harness] `yolo` lists the harnesses"),
+            "{word}: {reason}"
+        );
+        assert!(reason.contains("below [open]"), "{word}: {reason}");
+    }
+
+    // What is merely wrong gets no advice about tables.
+    for file in [
+        with_line("yolos = true\n"),
+        with_end("\n[open]\nyolos = true\n"),
+        with_end("yolo = [1]\n"),
+        "scope = \n".to_owned(),
+    ] {
+        let reason = refusal(&file);
+        assert!(!reason.contains("[open]"), "{file}: {reason}");
+    }
+}
+
+/// What can be opened is one seat of the Project, and something says how to
+/// run it. A table that promises more would be offered to the Slayer and
+/// then refused, with a text that says there is none.
+#[test]
+fn the_open_table_is_refused_on_a_role_that_cannot_be_opened() {
+    let of_a_bead = with_end("\n[open]\n").replace("\"project\"", "\"bead\"");
+    let reason = refusal(&of_a_bead);
+    assert!(
+        reason.contains("[open] is for a role with one seat per Project"),
+        "{reason}"
+    );
+
+    let bare = "arena = \"ganymede\"\nscope = \"project\"\n\n[open]\nyolo = true\n";
+    let reason = refusal(bare);
+    assert!(
+        reason.contains("nothing says how to run what is opened"),
+        "{reason}"
+    );
+}
+
 #[test]
 fn a_role_file_lists_the_harnesses_it_runs_on_without_checks_by_itself() {
     assert_eq!(ending("").yolo_alone, Vec::<String>::new());
