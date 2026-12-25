@@ -321,6 +321,10 @@ impl<P: Projects> Projects for BdProjects<P> {
         self.rest.by_hand(project)
     }
 
+    fn opens_in_yolo(&self, project: &ProjectKey) -> bool {
+        self.rest.opens_in_yolo(project)
+    }
+
     fn worktrees(&self, project: &ProjectKey, arena: &ArenaName) -> Option<Box<dyn Worktrees>> {
         self.rest.worktrees(project, arena)
     }

@@ -215,6 +215,25 @@ fn a_seat_taken_by_hand_gets_what_the_projects_behind_the_stores_give() {
 }
 
 #[test]
+fn the_mode_of_an_opened_session_is_what_the_projects_behind_the_stores_say() {
+    if let Some(why) = skipped() {
+        eprintln!("not run: {why}");
+        return;
+    }
+    let scratch = Scratch::new("opened-mode");
+    let home = home(&scratch);
+    let behind = rest();
+    let mut projects = BdProjects::start(&home, tool(), behind.clone()).expect("the projects");
+    let maykr = key("maykr");
+    projects.add(&maykr).expect("added");
+    assert!(!projects.opens_in_yolo(&maykr));
+
+    behind.open_in_yolo(&maykr);
+
+    assert!(projects.opens_in_yolo(&maykr));
+}
+
+#[test]
 fn adding_reports_new_only_for_a_store_it_made() {
     if let Some(why) = skipped() {
         eprintln!("not run: {why}");

@@ -33,6 +33,10 @@ pub enum Hint {
     },
     /// Mail waits for its seat.
     Mail { waiting: u32 },
+    /// The Slayer sits at this Session, and it may be that no tool is held
+    /// back from it: what it never does all the same. Said with every
+    /// brief, since the text of its role may be long gone from its view.
+    Limits {},
 }
 
 /// What goes back over the wire for one call: the response, and the hints

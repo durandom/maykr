@@ -5,8 +5,8 @@ use std::fmt::Display;
 
 use maykr_api::{
     ApiError, BeadRow, BeadView, BriefView, BriefingView, ErrorCode, Home, InboxView, MailView,
-    PreviewView, Reply, RuleView, RulesView, StaysOpen, SteeringView, SummonView, Verb,
-    WorktreeView,
+    OpenedAs, PreviewView, Reply, RuleView, RulesView, SeatOpenedView, StaysOpen, SteeringView,
+    SummonView, Verb, WorktreeView,
 };
 use maykr_core::rule::WhyNot;
 use maykr_core::{Actor, Change, InboxKind, Timestamp};
@@ -189,9 +189,13 @@ pub fn reply(reply: &Reply, ctx: &Ctx) -> String {
                     ),
                 );
             }
-            if *goes_on {
+            if *goes_on && ctx.by_hand {
                 out.plain(0, "session", "goes on, the seat stays taken by hand");
                 hints.push(ctx.run("seat leave", "to give the seat back"));
+            } else if *goes_on {
+                // A leave would end the session that reads this.
+                let stays = "goes on, the Slayer opened it and it stays until he leaves the seat";
+                out.plain(0, "session", stays);
             } else {
                 out.plain(0, "session", "ended, its token is dead");
             }
@@ -375,16 +379,26 @@ pub fn reply(reply: &Reply, ctx: &Ctx) -> String {
             hints.push(ctx.run("brief", "to see the summons that wait"));
             hints.push(ctx.run("seat leave", "to give the seat back"));
         }
-        Reply::SeatLeft { seat, was_taken } => {
+        Reply::SeatOpened(opened) => seat_opened(&mut out, &mut hints, opened, ctx),
+        Reply::SeatLeft {
+            seat,
+            was_taken,
+            stops,
+        } => {
             out.text(0, "seat", seat);
             if *was_taken {
                 out.plain(0, "left", "true");
+                if *stops {
+                    let ends = "ends, the daemon stops its program in a moment";
+                    out.plain(0, "session", ends);
+                }
                 hints.push(
                     "The daemon starts a session of its own for the seat when work comes for it"
                         .to_owned(),
                 );
             } else {
-                out.plain(0, "left", "false (no-op: it was not taken by hand)");
+                let unfilled = "false (no-op: it was neither taken by hand nor opened)";
+                out.plain(0, "left", unfilled);
             }
         }
         Reply::Summons { summons } => self::summons(&mut out, &mut hints, summons, ctx),
@@ -393,7 +407,55 @@ pub fn reply(reply: &Reply, ctx: &Ctx) -> String {
     out.finish()
 }
 
-/// The summons that wait for a seat taken by hand.
+/// A session the daemon opened for the Slayer: where to switch to, how it
+/// was asked to start, and what ends it. The mode is what was asked for:
+/// what the harness made of it shows in the session alone, and the answer
+/// says where.
+fn seat_opened(out: &mut Toon, hints: &mut Vec<String>, opened: &SeatOpenedView, ctx: &Ctx) {
+    let SeatOpenedView {
+        seat,
+        summon,
+        arena,
+        started,
+    } = opened;
+    out.text(0, "seat", seat);
+    out.text(0, "arena", arena);
+    out.text(0, "session", summon);
+    hints.push(format!(
+        "Switch to the window {seat} in the mux of the Arena {arena} to talk to it"
+    ));
+    match started {
+        Some(OpenedAs::Yolo) => {
+            out.plain(0, "opened", "true");
+            out.plain(0, "mode", "started with yolo");
+            hints.push(
+                "Its status line says `bypass permissions on` when the checks of its harness \
+                 are off: the daemon asked for that and cannot see it"
+                    .to_owned(),
+            );
+        }
+        Some(OpenedAs::Asking) => {
+            out.plain(0, "opened", "true");
+            out.plain(0, "mode", "started asking");
+            hints.push(format!(
+                "It asks you before what its role may not do; `yolo = \"opened\"` in \
+                 roles/{}.toml of the Project switches the checks of its harness off, from the \
+                 next start of the daemon",
+                seat.role
+            ));
+        }
+        // How that one runs is not said: its role file may have changed.
+        None => {
+            out.plain(0, "opened", "false (no-op: one was open already)");
+        }
+    }
+    hints.push(ctx.run(
+        &format!("seat leave {seat}"),
+        "to end it; it ends too when you quit its program",
+    ));
+}
+
+/// The summons that wait for a seat the Slayer filled.
 fn summons(out: &mut Toon, hints: &mut Vec<String>, summons: &[SummonView], ctx: &Ctx) {
     if summons.is_empty() {
         out.plain(0, "summons", "0 wait for this seat");
@@ -906,9 +968,9 @@ pub fn advice(error: &ApiError, ctx: Option<&Ctx>) -> Vec<String> {
             "This terminal holds a seat taken by hand: its commands are the seat's, and only the Slayer does this".to_owned(),
             run("seat leave", "first, or ask from another terminal"),
         ],
-        ErrorCode::InUse if ctx.is_some_and(|ctx| ctx.is(&seat::TAKE)) => vec![
+        ErrorCode::InUse if ctx.is_some_and(|ctx| ctx.is(&seat::TAKE) || ctx.is(&seat::OPEN)) => vec![
             "A session of the daemon gives the seat back once it has reported and its program is gone: ask again then".to_owned(),
-            run("seat leave <seat>", "to give back a seat that another terminal holds"),
+            run("seat leave <seat>", "to give back a seat that another terminal holds, or to end a session the daemon opened for it"),
         ],
         ErrorCode::NoTerminal => vec![
             "A seat is taken from inside the session that fills it: have the agent you started in a terminal of the mux run `maykr seat take`".to_owned(),

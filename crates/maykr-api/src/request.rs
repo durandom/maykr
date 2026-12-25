@@ -331,15 +331,24 @@ pub enum Verb {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         terminal: Option<TerminalClaim>,
     },
-    /// Gives a seat back that was taken by hand. The token of its session
-    /// is dead afterwards, and nothing is stopped. A session leaves its
-    /// own seat and names none; the Slayer may name any, and without a
-    /// name it is the coordinating role's seat of the Project. A seat that
-    /// was not taken is left as it is, and the answer says so.
+    /// Gives a seat back that the Slayer filled: one taken by hand, or one
+    /// the daemon opened a session for. The token of its session is dead
+    /// afterwards. A terminal of the Slayer's is left alone; a session the
+    /// daemon opened is ended by it, and the answer says so. A session
+    /// leaves its own seat and names none; the Slayer may name any, and
+    /// without a name it is the coordinating role's seat of the Project. A
+    /// seat he had not filled is left as it is, and the answer says so.
     SeatLeave {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         seat: Option<SeatAddress>,
     },
+    /// Has the daemon open a session of the coordinating role of the
+    /// Project, for the Slayer to sit at: it is started through the mux of
+    /// the role's Arena, as every session the daemon starts, and holds its
+    /// seat until he leaves it or it is gone. A report does not end it.
+    /// The answer says where it is, and holds no token. When one is open
+    /// already nothing is started, and the answer says where that one is.
+    SeatOpen {},
 }
 
 /// Where a command says it runs: a terminal of the mux, and below what.
@@ -413,6 +422,7 @@ impl Verb {
         "tool_upgrade",
         "seat_take",
         "seat_leave",
+        "seat_open",
     ];
 
     pub const fn name(&self) -> &'static str {
@@ -468,6 +478,7 @@ impl Verb {
             Self::ToolUpgrade { .. } => "tool_upgrade",
             Self::SeatTake { .. } => "seat_take",
             Self::SeatLeave { .. } => "seat_leave",
+            Self::SeatOpen {} => "seat_open",
         }
     }
 
@@ -527,7 +538,8 @@ impl Verb {
             | Self::Reopen { .. }
             | Self::Land { .. }
             | Self::SeatTake { .. }
-            | Self::SeatLeave { .. } => true,
+            | Self::SeatLeave { .. }
+            | Self::SeatOpen {} => true,
         }
     }
 
@@ -556,7 +568,8 @@ impl Verb {
             | Self::WorktreeDiscard { .. }
             | Self::ToolCheck { .. }
             | Self::ToolUpgrade { .. }
-            | Self::SeatTake { .. } => Who::Slayer,
+            | Self::SeatTake { .. }
+            | Self::SeatOpen {} => Who::Slayer,
             Self::Logout {}
             | Self::Home {}
             | Self::Post { .. }

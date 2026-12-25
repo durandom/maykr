@@ -703,10 +703,11 @@ fn a_daemon_that_does_not_answer_in_time_may_still_be_at_it_and_every_command_sa
         let asked = silent.0.expect("a request");
         // The command it names is one that only reads. Where it names
         // none, the request itself did, or it comes to the same when it
-        // is done twice: there is no list of the seats taken by hand.
+        // is done twice: there is no list of the seats the Slayer filled.
         let Some((_, named)) = said.split_once("Run `maykr ") else {
             assert!(said.contains("safe to ask again"), "{said}");
-            let twice = ["brief", "seat_take", "seat_leave"].contains(&asked.name());
+            let twice = ["brief", "seat_take", "seat_leave", "seat_open"];
+            let twice = twice.contains(&asked.name());
             let read = !asked.writes() || twice;
             assert!(read && asked.name() != "tool_upgrade", "{line:?}: {said}");
             assert_eq!(

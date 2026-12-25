@@ -186,6 +186,16 @@ pub trait Projects {
         None
     }
 
+    /// Whether a session the Slayer opens for the coordinating role of the
+    /// Project is started with the checks of its harness off (yolo): what
+    /// the file of that role says. Without a word of these Projects it is
+    /// not. It needs no hand on a terminal: the daemon starts such a
+    /// session itself.
+    fn opens_in_yolo(&self, project: &ProjectKey) -> bool {
+        let _ = project;
+        false
+    }
+
     /// The clone of a Project in an Arena, with the worktrees its sessions
     /// work in. `None` when the daemon has no hand on it, or the Project or
     /// the Arena is not there: then no worktree is removed there.

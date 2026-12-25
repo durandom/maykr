@@ -597,7 +597,11 @@ fn a_closed_terminal_gives_the_seat_back_and_its_token_dies() {
 
 fn left(w: &World, who: &Credentials, seat: Option<SeatAddress>) -> (SeatAddress, bool) {
     match w.call(who, Verb::SeatLeave { seat }) {
-        Ok(Reply::SeatLeft { seat, was_taken }) => (seat, was_taken),
+        Ok(Reply::SeatLeft {
+            seat,
+            was_taken,
+            stops: false,
+        }) => (seat, was_taken),
         other => panic!("not left: {other:?}"),
     }
 }
