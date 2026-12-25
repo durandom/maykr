@@ -12,6 +12,7 @@
 //! - It takes `git checkout <file>` for a branch, unless a `--` says that
 //!   files follow. It is the same without one.
 //! - In `xargs git checkout --` it finds no file.
+//! - What is typed in another terminal it takes for text.
 
 use std::iter::{once, successors};
 use std::path::{Path, PathBuf};
@@ -56,7 +57,14 @@ pub(crate) fn by_itself(words: &[&str], hidden: bool, here: &Here<'_>) -> Vec<St
 /// Where in a command a shell is named, which runs what it is handed.
 pub(crate) fn shell(words: &[&str]) -> Option<usize> {
     let is_shell = |word: &&str| SHELLS.iter().any(|shell| is(word, shell));
-    words.iter().position(is_shell)
+    let mut places = words.iter();
+    places.position(|word| is_shell(word) || is_terminal(word))
+}
+
+/// Whether a program types its words in another terminal, or opens one with
+/// them.
+pub(crate) fn is_terminal(program: &&str) -> bool {
+    is(program, "tmux") || is(program, "screen")
 }
 
 /// What the words in quotes say.
@@ -79,6 +87,7 @@ pub(crate) fn unquoted(word: &str) -> String {
         match (quote, c) {
             (Some(open), _) if c == open => quote = None,
             (Some('\''), _) => text.push(c),
+            (None, '$') if chars.as_str().starts_with(['\'', '"']) => {}
             (None, '\'' | '"') => quote = Some(c),
             (_, '\\') => match chars.next() {
                 // In double quotes it escapes these alone.
@@ -142,6 +151,7 @@ const GNU: &[&str] = &[
     "grm",
     "gshred",
     "gstdbuf",
+    "gtime",
     "gtimeout",
     "gtruncate",
     "gxargs",
@@ -325,6 +335,7 @@ mod tests {
             ("a -- -b -- c", "c"),
             // Under the names of another system.
             ("gtimeout 5 a", "timeout 5 a"),
+            ("gtime -v a", "time -v a"),
             ("sudo grm -rf a", "sudo rm -rf a"),
             // With words of `xargs`.
             ("xargs git restore", "xargs git restore x"),
@@ -456,6 +467,7 @@ mod tests {
             (&["'eval'", "a"], Some(0)),
             (&["git", "commit", "-m", "'a sh'"], None),
             (&["push", "bash.rs", "a/sh/b"], None),
+            (&["a", "tmux", "b"], Some(1)),
             (&[], None),
         ] {
             assert_eq!(shell(words), at, "{words:?}");
@@ -477,6 +489,9 @@ mod tests {
             ("\"a'b\\\"\\$\\`\\\\\\n\"", "a'b\"$`\\\\n"),
             ("a\\", "a"),
             ("'a", "a"),
+            ("$'a b'", "a b"),
+            ("a$\"b\"", "ab"),
+            ("$a\"$'b'$\"", "$a$'b'$"),
         ] {
             assert_eq!(unquoted(word), text, "{word}");
         }

@@ -7,7 +7,7 @@
 //!   `git reset --hard` of the next line, and takes a harmless
 //!   `git switch -c x` there for a program it cannot look into.
 //! - An apostrophe in a comment opens a quote for it, and what follows is
-//!   only text. So does the escaped quote in `$'it\'s'`.
+//!   only text. So does the escaped one in `$'it\'s'`.
 //! - So does, now and then, an apostrophe in a text behind `<<`, and one in
 //!   quotes that stand in other quotes.
 //! - Some commands it knows only at some places, or in some words (`apart`).
@@ -15,7 +15,7 @@
 use std::ops::Range;
 use std::path::Path;
 
-use crate::apart::{Here, by_itself, quoted, shell};
+use crate::apart::{Here, by_itself, is_terminal, quoted, shell};
 use crate::rules::LONGEST;
 
 /// The texts to ask about. The command may run when all of them may. `dir`
@@ -61,8 +61,8 @@ pub(crate) fn texts(command: &str, dir: &Path, home: Option<&Path>) -> Vec<Strin
 ///
 /// What a shell is handed is a script as well: behind `<<`, in quotes, and in
 /// quotes by the command that is piped into it. One in quotes stands there
-/// once more without its comments. `inside` says how many scripts are around
-/// this one.
+/// once more without its comments, and one that is typed in another terminal
+/// in any case. `inside` says how many scripts are around this one.
 fn misread(script: &Script, here: Here<'_>, inside: usize, lines: &mut String) {
     // The directories it went to, and in how many brackets.
     let mut went = vec![(0, here)];
@@ -82,10 +82,11 @@ fn misread(script: &Script, here: Here<'_>, inside: usize, lines: &mut String) {
         }
         if let Some(shell) = shell(&words).filter(|_| inside < DEEPEST) {
             let piped = if command.fed { &before[..] } else { &[] };
+            let typed = words[shell..].iter().any(is_terminal);
             for text in quoted(&words[shell..]).chain(quoted(piped)) {
                 let script = read(&text, true, 0);
                 misread(&script, here.clone(), inside + 1, lines);
-                if script.whole && script.text != text {
+                if script.whole && (typed || script.text != text) {
                     lines.push_str(&script.text);
                     lines.push('\n');
                 }
@@ -406,14 +407,17 @@ impl Reader<'_> {
         (self.before, self.rest) = ('\'', rest);
     }
 
-    /// `$'…'` from its quote on, without what is escaped in it.
+    /// `$'…'` from its quote on, without what is escaped in it. The end of a
+    /// line stays one.
     fn text_with_escapes(&mut self) {
         let mut inside = self.rest[1..].chars();
         self.read.push('\'');
         let mut ended = false;
         while let Some(c) = inside.next() {
             if c == '\\' {
-                inside.next();
+                if inside.next() == Some('n') {
+                    self.read.push('\n');
+                }
                 continue;
             }
             self.read.push(c);
@@ -770,6 +774,7 @@ mod tests {
             "echo $'its' && ls ",
         );
         two("echo $'\\\\' # x'", "echo $'\\\\' # x'", "echo $'' ");
+        two("echo $'a\\nb\\tc'", "echo $'a\\nb\\tc'", "echo $'a\nbc'");
         // In plain quotes, and behind an escaped dollar, a backslash is one.
         two("echo 'a\\' # b'", "echo 'a\\' # b'", "echo 'a\\' ");
         two("echo \\$'a\\' # b'", "echo \\$'a\\' # b'", "echo \\$'a\\' ");
@@ -977,6 +982,12 @@ mod tests {
             ("echo 'a # b' | sh", "a "),
             // Where they are none, they stay.
             ("sh -c \"a # it's\" \"it's # b\"", "a "),
+            // What is typed in another terminal stands there in any case.
+            ("tmux send-keys -t a 'b c' Enter", "b c"),
+            (
+                "a tmux new \"sh -c 'gfind b'\" 'c'",
+                "find b\nsh -c 'gfind b'\nc",
+            ),
         ] {
             apart(command, text);
         }

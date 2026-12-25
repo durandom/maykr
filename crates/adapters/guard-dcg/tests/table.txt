@@ -595,6 +595,13 @@ core.git:reset-hard | cat <<'EOT' | ssh h bash\nA=$(date) git reset --hard\nEOT
 system.processes:pkill | ssh h <<'EOT'\nstop() { pkill node; }\nstop\nEOT
 core.git:reset-hard | echo '# say "x\ngit reset --hard' | bash
 core.git:reset-hard | bash <<< '# say "x\ngit reset --hard'
+core.git:reset-hard | eval $'# say "x\\ngit reset --hard'
+core.git:reset-hard | gtime -v git reset --hard
+core.git:reset-hard | tmux send-keys -t x 'git reset --hard' Enter
+core.filesystem:rm-rf-general | tmux new-session -d -s x "cd /srv/x && rm -rf src"
+system.processes:pkill | tmux split-window 'f() { pkill node; }; f'
+core.git:reset-hard | ssh h "tmux send-keys -t x 'git reset --hard' Enter"
+core.git:reset-hard | screen -S x -X stuff $'git reset --hard\\n'
 
 # An apostrophe in a text behind `<<`, in a comment there, and in quotes that
 # stand in other quotes.
@@ -621,6 +628,9 @@ go | git ls-files -m | xargs git add
 go | bash -lc 'cd src && git checkout x'
 go | ssh h bash <<'EOT'\ncd x # it's there\ngit checkout x\nEOT
 go | echo '# say "x\ngit status' | bash
+go | tmux send-keys -t x 'cargo test' Enter
+go | tmux send-keys -t x "it's not git reset --hard" Enter
+go | tmux display-message -p '#{pane_id}' && git status
 go | cd src && git checkout src
 go | (cd ~ && ls) && git checkout notes.txt
 go | eval "# it's fine\ngit status"
@@ -629,7 +639,7 @@ go | git commit -m "$(cat <<'EOT'\nIt's done: git checkout src/a.rs\n# Don't\nEO
 go | cat > a.sh <<'EOT'\nf() { pkill node; }\ngit checkout src/a.rs\nEOT
 
 # Let go although something may be lost: what this guard does not see.
-go | tmux send-keys -t x 'git reset --hard' Enter
+go | tmux new -d git reset --hard
 go | docker exec x pkill node
 go | npx foo git reset --hard
 go | for f in $(git diff --name-only); do git checkout $f; done
