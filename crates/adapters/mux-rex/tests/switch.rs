@@ -245,7 +245,9 @@ fn the_apps_of_an_arena_are_told_for_a_check() {
     assert_eq!(seen.missing, ["laptop", "tablet"]);
     assert_eq!(
         seen.lines(),
-        ["to show a session, the apps named are asked: laptop (not connected), tablet (not connected)"]
+        [
+            "to show a session, the apps named are asked: laptop (not connected), tablet (not connected)"
+        ]
     );
     // It says so when the server cannot be asked, and looks for no session:
     // one that an earlier maykr left open does not stop it.

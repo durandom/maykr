@@ -1966,6 +1966,45 @@ mod tests {
     }
 
     #[test]
+    fn a_look_takes_only_terminals_and_a_start_makes_room_last() {
+        // Two rules of the look read a label: the one that stops for a
+        // session of an earlier maykr, and the one that takes a terminal
+        // for one of this mux. Both begin with what the block is. Without
+        // that, a view of files that a person labelled would stop every
+        // look, or be closed as a session. One test on a server shows each
+        // (`what_is_no_terminal_is_none_of_ours_whatever_its_label`); this
+        // is the second thread.
+        let reads: Vec<&str> = SCRIPT
+            .lines()
+            .map(str::trim)
+            .filter(|line| line.contains("== old") || line.contains("== head"))
+            .collect();
+        assert_eq!(reads.len(), 2, "{reads:?}");
+        for line in reads {
+            assert!(line.starts_with("if b.flavor == SHELL and "), "{line}");
+        }
+
+        // A start closes what an earlier session left under the id when
+        // the new terminal is there, and not before: one that fails has
+        // taken no record away. On a server
+        // `a_start_that_fails_leaves_the_record_of_how_the_one_before_ended`
+        // shows it.
+        let start = SCRIPT.split(r#"if a.op == "start" then"#).nth(1);
+        let start = start.and_then(|text| text.split("\nend\n").next());
+        let start = start.expect("the verb in the script");
+        let at = |what: &str| start.find(what).unwrap_or_else(|| panic!("no {what}"));
+        let made = [
+            at(r#"rex.call("session.create""#),
+            at(r#"rex.call("session.new_window""#),
+        ];
+        let closes = at("close(t)");
+        assert!(made.iter().all(|made| *made < closes), "{start}");
+        assert_eq!(start.matches("close(t)").count(), 1, "{start}");
+        // Either way of making it fails the verb where it stands.
+        assert_eq!(start.matches("if made == nil then fail(").count(), 2);
+    }
+
+    #[test]
     fn the_check_of_the_script_sees_a_request_in_any_disguise() {
         // The check reads the text. So whatever reaches the server has to
         // stand in the text as what it is: each of these lines would let a
