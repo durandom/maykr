@@ -31,7 +31,7 @@ use maykr_daemon::tools::{
     Site, fetch_call,
 };
 
-use crate::{RexMux, Server};
+use crate::{Found, RexMux, Server};
 
 /// The name of the tool, as the daemon lists it.
 pub const TOOL_NAME: &str = "rex";
@@ -284,11 +284,12 @@ const SERVER: &str = "a server of its own starts and answers";
 const START: &str = "a session is started, and starting it again makes no second one";
 const SEE: &str = "the session is listed and runs";
 const SEND: &str = "text is delivered to the session";
+const SHARE: &str = "two agents of a Project share its session, and stopping one leaves the other";
 const STOP: &str = "the session is stopped and gone";
 
 /// The cases of the check, in the order they are run. A case that fails
 /// ends the check.
-pub const SMOKE_CASES: &[&str] = &[SERVER, START, SEE, SEND, STOP];
+pub const SMOKE_CASES: &[&str] = &[SERVER, START, SEE, SEND, SHARE, STOP];
 
 /// Starts the server, waits until whoever started this is gone, then ends
 /// the server. `$1` is the binary, `$2` the directory, `$3` the address.
@@ -359,13 +360,35 @@ fn must(holds: bool, what: &str) -> Result<(), String> {
     if holds { Ok(()) } else { Err(what.to_owned()) }
 }
 
+/// Whether the terminals the server holds are two agents of one Project as
+/// they should sit: in one session of the server, each in a window of its
+/// own. A terminal the server does not place counts as wrong.
+fn share_a_session(found: &[Found]) -> Result<(), String> {
+    let [one, two] = found else {
+        return Err(format!(
+            "the server holds {} terminals of the check, not the two agents",
+            found.len()
+        ));
+    };
+    must(
+        one.session_id.is_some() && one.session_id == two.session_id,
+        "the two agents of the Project are not in one session of the server",
+    )?;
+    must(
+        one.window_id.is_some() && two.window_id.is_some() && one.window_id != two.window_id,
+        "the two agents of the Project do not have a tab each",
+    )
+}
+
 /// The verbs of the Mux facade against a server started from `binary` in
 /// a new directory below `scratch`, which goes when the check ends. The
 /// server is given `comes_up` to answer for the first time.
 ///
 /// What it does not cover: a server on another host, sessions that
 /// outlive a restart of the server, the service the install script sets
-/// up, and what a program in a session shows.
+/// up, what a program in a session shows, and that an app goes to a
+/// session it is asked to show: no app is connected to a server of the
+/// check's own.
 pub fn smoke(binary: &Path, scratch: &Path, comes_up: Duration) -> CheckReport {
     let mut report = CheckReport::new();
     let mut steps = SMOKE_CASES.iter();
@@ -422,17 +445,42 @@ pub fn smoke(binary: &Path, scratch: &Path, comes_up: Duration) -> CheckReport {
     if !run(&mut report, mux.send(&arena, &id, "hello").map_err(said)) {
         return report;
     }
+    // A second agent of the same Project: a tab beside the first one.
+    let other: SummonId = "2:r4-assign:sentinel@check/check-2"
+        .parse()
+        .expect("a summon id");
+    let other_bead = "check-2".parse().expect("a bead id");
+    let other_spec = LaunchSpec::for_summon(&other, &other_bead);
+    let shared = (|| {
+        let second = mux.start(&arena, &other, &other_spec).map_err(said)?;
+        must(
+            second == Started::New,
+            "the second agent of the Project was not started",
+        )?;
+        let found = mux.survey(&arena, None).map_err(said)?.sessions;
+        share_a_session(&found)?;
+        mux.stop(&arena, &other).map_err(said)?;
+        must(
+            mux.state(&arena, &other) == SessionState::Absent,
+            "the agent that was stopped is still there",
+        )?;
+        must(
+            mux.state(&arena, &id) == SessionState::Running,
+            "stopping one agent of the Project did not leave the other running",
+        )
+    })();
+    if !run(&mut report, shared) {
+        return report;
+    }
     let stopped = (|| {
         mux.stop(&arena, &id).map_err(said)?;
+        // Nothing is kept of a session that was stopped.
         must(
-            mux.state(&arena, &id) != SessionState::Running,
-            "the session still runs",
+            mux.state(&arena, &id) == SessionState::Absent,
+            "the session is still there",
         )?;
         let listed = mux.list(&arena).map_err(said)?;
-        must(
-            listed.iter().all(|session| !session.running),
-            "the list still holds a running session",
-        )
+        must(listed.is_empty(), "the list still holds a session")
     })();
     run(&mut report, stopped);
     report
@@ -552,6 +600,54 @@ mod tests {
         assert_eq!(read_version("rex 1.0.1 extra\n"), None);
         assert_eq!(read_version("Error: unknown command\n"), None);
         assert_eq!(read_version(""), None);
+    }
+
+    #[test]
+    fn two_agents_share_a_session_when_they_are_in_one_and_have_a_window_each() {
+        let found = |json: serde_json::Value| -> Vec<Found> {
+            let terminals = json.as_array().expect("a list").iter();
+            let terminals = terminals.map(|at| {
+                serde_json::json!({
+                    "label": "", "tail": "", "state": "running",
+                    "session_id": at[0], "window_id": at[1],
+                })
+            });
+            serde_json::from_value(terminals.collect()).expect("terminals")
+        };
+        let json = |text: &str| serde_json::from_str::<serde_json::Value>(text).expect("json");
+        let said = |text: &str| share_a_session(&found(json(text))).unwrap_err();
+
+        assert_eq!(
+            share_a_session(&found(json(r#"[["s1","w1"],["s1","w2"]]"#))),
+            Ok(())
+        );
+        // One session of the server each, as an earlier maykr kept them.
+        assert_eq!(
+            said(r#"[["s1","w1"],["s2","w1"]]"#),
+            "the two agents of the Project are not in one session of the server"
+        );
+        // Both in one window: one tab, split.
+        assert_eq!(
+            said(r#"[["s1","w1"],["s1","w1"]]"#),
+            "the two agents of the Project do not have a tab each"
+        );
+        // A server that does not say where a terminal is proves nothing.
+        assert_eq!(
+            said(r#"[[null,"w1"],[null,"w2"]]"#),
+            "the two agents of the Project are not in one session of the server"
+        );
+        assert_eq!(
+            said(r#"[["s1",null],["s1",null]]"#),
+            "the two agents of the Project do not have a tab each"
+        );
+        assert_eq!(
+            said(r#"[["s1","w1"]]"#),
+            "the server holds 1 terminals of the check, not the two agents"
+        );
+        assert_eq!(
+            said(r#"[["s1","w1"],["s1","w2"],["s1","w3"]]"#),
+            "the server holds 3 terminals of the check, not the two agents"
+        );
     }
 
     #[test]

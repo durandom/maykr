@@ -883,6 +883,11 @@ struct Found {
     tail: String,
     state: FoundState,
     exit_code: Option<i32>,
+    /// What the server calls the session of rex the terminal is in, and its
+    /// window there. No verb needs them: the script acts on what it finds
+    /// in the same run. They are what the check of a version looks at.
+    session_id: Option<String>,
+    window_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
