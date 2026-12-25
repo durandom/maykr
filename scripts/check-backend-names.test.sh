@@ -75,7 +75,7 @@ clean_tree other_files
 printf 'bd dolt rex\n' >"$root/crates/maykr-core/notes.md"
 expect 0 "files other than .rs and Cargo.toml are not checked"
 
-for name in bd dolt rex gh github claude herdr nats; do
+for name in bd dolt rex gh github claude herdr nats pagerduty; do
     clean_tree "name_$name"
     printf '// uses %s here\n' "$name" >"$root/crates/maykr-core/src/lib.rs"
     expect 1 "$name in the core fails"
