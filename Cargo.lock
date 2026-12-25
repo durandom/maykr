@@ -871,6 +871,7 @@ dependencies = [
  "maykr-client",
  "maykr-core",
  "maykr-engine",
+ "maykr-terminal",
  "maykr-testkit",
  "ratatui",
  "serde_json",

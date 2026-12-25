@@ -265,6 +265,7 @@ fn a_session_is_refused_every_verb_of_the_slayer() {
         "tool_check",
         "tool_upgrade",
         "seat_take",
+        "openings",
         "seat_open",
     ];
     assert_eq!(refused, only_the_slayer);

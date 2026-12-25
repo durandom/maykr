@@ -913,7 +913,7 @@ pub fn shown(reply: maykr_api::Reply, line: &[&str]) -> String {
     out.stdout
 }
 
-/// This answer belongs to a verb no command makes yet. Nothing of one that
+/// Two answers belong to verbs no command makes yet. Nothing of one that
 /// comes all the same is lost.
 #[test]
 fn an_answer_no_command_asks_for_is_printed_as_it_came() {
@@ -936,6 +936,22 @@ fn an_answer_no_command_asks_for_is_printed_as_it_came() {
             assert!(out.contains(part), "{out}");
         }
     }
+
+    let opening = maykr_api::OpeningView {
+        role: super::parsed("uac"),
+        seat: super::parsed("uac@maykr"),
+        arena: super::parsed("ganymede"),
+        harness: "alpha".to_owned(),
+        harnesses: vec!["alpha".to_owned(), "beta".to_owned()],
+        yolo: true,
+    };
+    let openings = vec![opening];
+    let out = shown(maykr_api::Reply::Openings { openings }, &["health"]);
+    let row = "openings[1]{seat,arena,harness,harnesses,yolo}:\n  uac@maykr,ganymede,alpha,alpha beta,true\n";
+    assert!(out.contains(row), "{out}");
+    let none = maykr_api::Reply::Openings { openings: vec![] };
+    let out = shown(none, &["health"]);
+    assert!(out.contains("0 roles"), "{out}");
 }
 
 /// The sessions of a Project that cannot be opened are missing in the list:

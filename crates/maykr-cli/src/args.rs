@@ -213,7 +213,8 @@ impl Parsed {
     }
 }
 
-fn typed<T>(text: &str) -> Result<T, String>
+/// A text as a value of a type, or what is wrong with it.
+pub fn typed<T>(text: &str) -> Result<T, String>
 where
     T: FromStr,
     T::Err: Display,

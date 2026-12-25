@@ -1,25 +1,35 @@
 //! A seat the daemon opened: the Slayer asks for a session of the
 //! coordinating role, and the daemon starts it through the mux, for him to
-//! sit at. It holds its seat until he leaves it or it is gone. The answer
-//! says where it is and in which mode it was asked to start, and holds no
-//! token: the session gets its own at its launch, as every session does.
+//! sit at. It holds its seat until he leaves it or it is gone. What can be
+//! opened, and on which harness, the daemon's configuration says. The answer
+//! says where the session is, how it was asked to start and whether an app
+//! shows it, and holds no token: the session gets its own at its launch, as
+//! every session does.
+
+use std::collections::BTreeMap;
 
 use maykr_api::wire::{answer_of, written};
 use maykr_api::{
-    ApiError, Credentials, ErrorCode, Hint, Lookup, OpenedAs, Reply, Request, Response,
-    SeatOpenedView, TerminalClaim, Tokens, Verb,
+    ApiError, Credentials, ErrorCode, Hint, Lookup, MayOpen, OpeningView, Reply, Request, Response,
+    SeatOpenedView, ShownView, TerminalClaim, Tokens, Verb, WhichSession,
 };
+use maykr_core::harness::Choice;
 use maykr_core::steering::Action;
 use maykr_core::{Actor, Mux, ProjectKey, Report, SeatAddress, SessionState, SummonId};
 use maykr_engine::pointer;
+use maykr_testkit::FakeProjects;
 
-use super::{World, ganymede, parsed, t, uac, world};
+use super::{World, ganymede, opening, parsed, t, uac, world};
 
-fn open_at(w: &World, second: u64) -> Result<SeatOpenedView, ApiError> {
-    match w.call_at(&w.slayer(), Verb::SeatOpen {}, t(second))? {
+fn answered(w: &World, verb: Verb, second: u64) -> Result<SeatOpenedView, ApiError> {
+    match w.call_at(&w.slayer(), verb, t(second))? {
         Reply::SeatOpened(opened) => Ok(*opened),
         other => panic!("no opened seat: {other:?}"),
     }
+}
+
+fn open_at(w: &World, second: u64) -> Result<SeatOpenedView, ApiError> {
+    answered(w, opening("uac"), second)
 }
 
 fn open(w: &World) -> Result<SeatOpenedView, ApiError> {
@@ -85,6 +95,90 @@ fn typed(w: &World, summon: &SummonId) -> Vec<String> {
     w.projects.mux().sent(&ganymede(), summon)
 }
 
+fn choice(harness: &str, yolo: bool) -> Choice {
+    let harness = harness.to_owned();
+    Choice { harness, yolo }
+}
+
+/// From now on the Slayer may open this role, on one of these harnesses:
+/// its role file names the first.
+fn lets_open(w: &World, role: &str, harnesses: &[&str], yolo: bool) {
+    let may = MayOpen {
+        harness: harnesses[0].to_owned(),
+        harnesses: harnesses.iter().map(|&name| name.to_owned()).collect(),
+        yolo,
+        refused: BTreeMap::new(),
+    };
+    (w.projects).configure_openings(&w.project, |openings| {
+        openings.insert(parsed(role), may);
+    });
+}
+
+/// How many tokens were minted so far. The fake counts them, and one more
+/// is minted to read the number.
+fn minted(w: &World) -> u64 {
+    let mut tokens = w.tokens.clone();
+    let summon = parsed("1:r1-mail:pm@maykr");
+    let minted = tokens.mint_session(&parsed("pm@maykr"), &summon);
+    let token = minted.expect("the token store").token;
+    tokens.kill(&token).expect("the token store");
+    let number = token.rsplit('-').next().and_then(|n| n.parse().ok());
+    number.expect("the fake numbers its tokens")
+}
+
+// What can be opened.
+
+fn openings(w: &World) -> Vec<OpeningView> {
+    match w.call(&w.slayer(), Verb::Openings {}) {
+        Ok(Reply::Openings { openings }) => openings,
+        other => panic!("no openings: {other:?}"),
+    }
+}
+
+#[test]
+fn what_can_be_opened_is_told_with_its_harnesses_and_the_coordinating_role_first() {
+    let w = world();
+    lets_open(&w, "pm", &["beta"], false);
+    lets_open(&w, "uac", &["alpha", "beta"], true);
+    // A role the Project does not have is none to open.
+    lets_open(&w, "herald", &["alpha"], false);
+
+    let told = openings(&w);
+
+    let view = |role: &str, harnesses: &[&str], yolo| OpeningView {
+        role: parsed(role),
+        seat: parsed(&format!("{role}@maykr")),
+        arena: ganymede(),
+        harness: harnesses[0].to_owned(),
+        harnesses: harnesses.iter().map(|&name| name.to_owned()).collect(),
+        yolo,
+    };
+    let wanted = [
+        view("uac", &["alpha", "beta"], true),
+        view("pm", &["beta"], false),
+    ];
+    assert_eq!(told, wanted);
+    // Where no role file lets a role be opened there is none.
+    (w.projects).configure_openings(&w.project, BTreeMap::clear);
+    assert_eq!(openings(&w), []);
+}
+
+/// A surface asks for them before the Slayer has decided anything: that an
+/// Arena is away is for the opening to say.
+#[test]
+fn openings_ask_no_mux() {
+    let w = world();
+    let mux = w.projects.mux();
+    let there = openings(&w);
+    assert_eq!(there.len(), 1);
+
+    mux.make_unreachable(&ganymede());
+
+    assert_eq!(openings(&w), there);
+    assert_eq!(mux.looks(), []);
+    assert_eq!(w.projects.asked_for_a_hand(), 0);
+}
+
 // Opening.
 
 #[test]
@@ -101,8 +195,11 @@ fn the_slayer_has_a_session_of_the_coordinating_role_opened() {
     let mux = w.projects.mux();
     assert_eq!(mux.started(), [(ganymede(), opened.summon.clone())]);
     let launched = mux.launched(&ganymede(), &opened.summon).expect("launched");
-    assert!(launched.run.opened.is_some());
+    assert_eq!(launched.run.opened, opened.started);
+    assert!(opened.started.is_some());
     assert_eq!(launched.bead, w.tracker);
+    // It is his until he leaves it.
+    assert!(opened.stays);
     // Its token is the token of a session in that seat, under that id.
     let Ok(Reply::Home(home)) = w.call(&session, Verb::Home {}) else {
         panic!("the token opens nothing");
@@ -122,23 +219,69 @@ fn the_slayer_has_a_session_of_the_coordinating_role_opened() {
     assert_eq!(asked, Ok(Reply::Summons { summons: vec![] }));
 }
 
-#[test]
-fn the_answer_says_in_which_mode_the_session_was_asked_to_start() {
-    // Without a word of the role file the session asks.
-    let w = world();
-    assert_eq!(open(&w).unwrap().started, Some(OpenedAs::Asking));
+/// What the session was started with that was opened by this verb, as the
+/// answer says it and as whoever plans its program is told.
+fn started(w: &World, verb: Verb) -> Choice {
+    let opened = answered(w, verb, 1).expect("the seat is free");
+    let mux = w.projects.mux();
+    let launched = mux.launched(&ganymede(), &opened.summon).expect("launched");
+    assert_eq!(launched.run.opened, opened.started);
+    opened.started.expect("it was started just now")
+}
 
-    // With it the checks of its harness are off.
+#[test]
+fn without_a_choice_the_role_file_decides() {
+    let w = world();
+    assert_eq!(
+        started(&w, opening("uac")),
+        choice(FakeProjects::HARNESS, false)
+    );
+
     let w = world();
     w.projects.open_in_yolo(&w.project);
-    assert_eq!(open(&w).unwrap().started, Some(OpenedAs::Yolo));
+    assert_eq!(
+        started(&w, opening("uac")),
+        choice(FakeProjects::HARNESS, true)
+    );
+
+    let w = world();
+    lets_open(&w, "uac", &["beta", "alpha"], true);
+    assert_eq!(started(&w, opening("uac")), choice("beta", true));
+}
+
+#[test]
+fn what_the_request_chooses_wins_over_the_role_file_each_by_itself() {
+    for (harness, yolo, wanted) in [
+        (Some("beta"), None, choice("beta", true)),
+        (None, Some(false), choice("alpha", false)),
+        (Some("beta"), Some(false), choice("beta", false)),
+    ] {
+        let w = world();
+        lets_open(&w, "uac", &["alpha", "beta"], true);
+        let verb = Verb::SeatOpen {
+            role: parsed("uac"),
+            harness: harness.map(str::to_owned),
+            yolo,
+            asked_from: None,
+        };
+        assert_eq!(started(&w, verb), wanted, "{harness:?} {yolo:?}");
+    }
+    // And the other way round: the file says no, and the request yes.
+    let w = world();
+    let verb = Verb::SeatOpen {
+        role: parsed("uac"),
+        harness: None,
+        yolo: Some(true),
+        asked_from: None,
+    };
+    assert_eq!(started(&w, verb), choice(FakeProjects::HARNESS, true));
 }
 
 #[test]
 fn the_answer_to_an_opening_holds_no_token() {
     let w = world();
 
-    let reply = w.call(&w.slayer(), Verb::SeatOpen {}).expect("opened");
+    let reply = w.call(&w.slayer(), opening("uac")).expect("opened");
 
     let Reply::SeatOpened(opened) = &reply else {
         panic!("no opened seat: {reply:?}");
@@ -156,25 +299,39 @@ fn the_answer_to_an_opening_holds_no_token() {
 }
 
 #[test]
-fn only_the_slayer_opens_a_seat() {
+fn only_the_slayer_opens_goes_to_a_session_and_sees_what_can_be_opened() {
     let w = world();
     let sentinel = w.sentinel_at_work(&w.one);
-    let started = w.projects.mux().started();
+    let mux = w.projects.mux();
+    let started = mux.started();
+    let session = WhichSession::Seat(super::sentinel(&w.one));
+    let of_the_slayer = [
+        opening("uac"),
+        Verb::Openings {},
+        // Not even to where it runs itself.
+        Verb::SessionSwitch {
+            session,
+            asked_from: None,
+        },
+    ];
 
     // A session of the daemon, and nobody.
-    assert_eq!(
-        w.refused(&sentinel, Verb::SeatOpen {}),
-        ErrorCode::NotSlayer
-    );
-    let nobody = Credentials::none();
-    assert_eq!(w.refused(&nobody, Verb::SeatOpen {}), ErrorCode::NoToken);
+    for verb in &of_the_slayer {
+        assert_eq!(w.refused(&sentinel, verb.clone()), ErrorCode::NotSlayer);
+        let nobody = Credentials::none();
+        assert_eq!(w.refused(&nobody, verb.clone()), ErrorCode::NoToken);
+    }
     assert_eq!(seated(&w, &w.project), []);
-    assert_eq!(w.projects.mux().started(), started);
+    assert_eq!((mux.started(), mux.switched()), (started.clone(), vec![]));
 
-    // Nor does the opened session open another.
+    // Nor may the opened session, though the Slayer sits at it.
     let (_, session) = opened(&w);
-    assert_eq!(w.refused(&session, Verb::SeatOpen {}), ErrorCode::NotSlayer);
-    assert_eq!(w.projects.mux().started().len(), started.len() + 1);
+    let switched = mux.switched();
+    for verb in of_the_slayer {
+        assert_eq!(w.refused(&session, verb), ErrorCode::NotSlayer);
+    }
+    assert_eq!(mux.started().len(), started.len() + 1);
+    assert_eq!(mux.switched(), switched);
 }
 
 #[test]
@@ -191,7 +348,8 @@ fn a_seat_opened_twice_has_one_session_and_the_answer_says_so() {
     assert_eq!(second.summon, first.summon);
     assert_eq!(second.arena, first.arena);
     // Nothing was started: the answer does not say how the session runs.
-    assert_eq!(second.started, None);
+    // It is the Slayer's all the same.
+    assert_eq!((second.started, second.stays), (None, true));
     assert_eq!(w.projects.mux().started().len(), 1);
     // One token lives for the seat, and it is the one the session has.
     assert_eq!(live(&w, &uac()), 1);
@@ -217,11 +375,11 @@ fn with_two_projects_the_slayer_says_which_one() {
     };
     w.call(&w.slayer(), add).expect("a second project");
 
-    assert_eq!(
-        w.refused(&w.slayer(), Verb::SeatOpen {}),
-        ErrorCode::ProjectRequired
-    );
-    let request = Request::new(Verb::SeatOpen {}).in_project(other.clone());
+    for verb in [opening("uac"), Verb::Openings {}] {
+        let refused = w.refused(&w.slayer(), verb);
+        assert_eq!(refused, ErrorCode::ProjectRequired);
+    }
+    let request = Request::new(opening("uac")).in_project(other.clone());
     let opened = (w.api().handle(&request, &w.slayer(), t(1))).into_result();
 
     let Ok(Reply::SeatOpened(opened)) = opened else {
@@ -262,7 +420,155 @@ fn an_opened_seat_needs_no_hand_on_foreign_terminals() {
     assert_eq!(w.projects.asked_for_a_hand(), 0);
 }
 
+// Going there.
+
+/// What the mux was asked to show, and from which terminal.
+fn switched(w: &World) -> Vec<(SummonId, Option<String>)> {
+    let switched = w.projects.mux().switched().into_iter();
+    switched.map(|(_, id, from)| (id, from)).collect()
+}
+
+#[test]
+fn an_opening_goes_there_and_says_so() {
+    let w = world();
+    w.projects.mux().shows(&ganymede(), &["laptop"]);
+
+    let first = open(&w).expect("the seat is free");
+
+    let apps = vec!["laptop".to_owned()];
+    assert_eq!(first.shown, ShownView::Yes { apps });
+    // One that is open already is gone to as well: whoever asks for it
+    // wants to be there.
+    let second = open_at(&w, 2).expect("it is open");
+    assert_eq!((second.started, second.shown), (None, first.shown));
+    let there = (first.summon, None);
+    assert_eq!(switched(&w), [there.clone(), there]);
+}
+
+#[test]
+fn the_terminal_the_slayer_asked_from_reaches_the_mux() {
+    let w = world();
+    let from = |name: &str| Some(name.to_owned());
+    let verb = Verb::SeatOpen {
+        role: parsed("uac"),
+        harness: None,
+        yolo: None,
+        asked_from: from("terminal:1"),
+    };
+    let opened = answered(&w, verb, 1).expect("the seat is free");
+    let switch = Verb::SessionSwitch {
+        session: WhichSession::Seat(uac()),
+        asked_from: from("terminal:2"),
+    };
+    w.call(&w.slayer(), switch).expect("an answer");
+
+    let wanted = [
+        (opened.summon.clone(), from("terminal:1")),
+        (opened.summon, from("terminal:2")),
+    ];
+    assert_eq!(switched(&w), wanted);
+}
+
+#[test]
+fn a_switch_that_fails_leaves_the_opening_open_and_says_why() {
+    // No app is there, or the Arena is lost right after the start.
+    for (lost, said) in [(false, "no app is connected"), (true, "cannot be reached")] {
+        let w = world();
+        w.projects.mux().switches_nothing(&ganymede(), lost);
+
+        let (opened, session) = opened(&w);
+
+        let ShownView::No { why } = &opened.shown else {
+            panic!("nobody shows it: {opened:?}");
+        };
+        assert!(why.contains(said), "{why}");
+        assert!(opened.started.is_some());
+        // It runs, it holds the seat, and its token is good.
+        assert_eq!(w.running(&uac()), Some(opened.summon));
+        assert_eq!(seated(&w, &w.project), [uac()]);
+        assert!(w.call(&session, Verb::Home {}).is_ok());
+    }
+}
+
 // What does not open.
+
+#[test]
+fn a_role_that_is_not_opened_by_hand_is_refused_and_the_refusal_names_the_one_that_is() {
+    let w = world();
+    let slayer = w.slayer();
+    // Whatever its role file says: the daemon opens the coordinating role
+    // and no other yet.
+    lets_open(&w, "pm", &["alpha"], false);
+    let before = minted(&w);
+
+    for role in ["pm", "sentinel", "herald"] {
+        let refused = w.call(&slayer, opening(role)).expect_err(role);
+        assert_eq!(refused.code, ErrorCode::NoSeat, "{role}");
+        let message = refused.message;
+        assert!(message.contains(role), "{message}");
+        assert!(message.contains("uac"), "{message}");
+    }
+
+    // And that one only while its role file says so: the refusal names
+    // what is to stand there.
+    (w.projects).configure_openings(&w.project, BTreeMap::clear);
+    let refused = w.call(&slayer, opening("uac")).expect_err("no table");
+    assert_eq!(refused.code, ErrorCode::NoSeat);
+    assert!(refused.message.contains("[open]"), "{}", refused.message);
+    assert!(refused.message.contains("roles/uac.toml"));
+
+    assert_eq!(w.projects.mux().started(), []);
+    assert_eq!(seated(&w, &w.project), []);
+    assert_eq!(minted(&w), before + 1);
+}
+
+#[test]
+fn a_harness_that_is_not_there_is_refused_before_a_token_is_minted() {
+    let w = world();
+    let slayer = w.slayer();
+    lets_open(&w, "uac", &["alpha", "gamma"], false);
+    let why = "beta may not run: harness/beta.toml is not there.";
+    (w.projects).configure_openings(&w.project, |openings| {
+        let uac = openings.get_mut(&parsed("uac")).expect("the opening");
+        uac.refused.insert("beta".to_owned(), why.to_owned());
+    });
+    let before = minted(&w);
+    // Nor is the ledger looked at: that it cannot be read is not said.
+    w.projects.ledger(&w.project).fail_on_load();
+    let refused = |harness: &str| {
+        let verb = Verb::SeatOpen {
+            role: parsed("uac"),
+            harness: Some(harness.to_owned()),
+            yolo: None,
+            asked_from: None,
+        };
+        let refused = w.call(&slayer, verb).expect_err(harness);
+        assert_eq!(refused.code, ErrorCode::NoHarness, "{harness}");
+        assert!(refused.message.contains(harness), "{}", refused.message);
+        refused.message
+    };
+
+    // It says why this one may not run, as far as the daemon knows it, and
+    // which may.
+    for (harness, says) in [("beta", why), ("delta", "no adapter")] {
+        let message = refused(harness);
+        assert!(message.contains(says), "{message}");
+        assert!(message.contains("alpha, gamma"), "{message}");
+    }
+
+    // The role file names one that may not run, and nobody chose another.
+    (w.projects).configure_openings(&w.project, |openings| {
+        let uac = openings.get_mut(&parsed("uac")).expect("the opening");
+        uac.harness = "beta".to_owned();
+        uac.harnesses.clear();
+    });
+    let refused = w.call(&slayer, opening("uac")).expect_err("beta");
+    assert_eq!(refused.code, ErrorCode::NoHarness);
+    assert!(refused.message.contains(why), "{}", refused.message);
+
+    assert_eq!(minted(&w), before + 1);
+    assert_eq!(w.projects.mux().started(), []);
+}
 
 #[test]
 fn a_refused_or_failed_opening_leaves_no_token_and_no_seat() {
@@ -477,7 +783,7 @@ fn a_seat_whose_session_was_quit_is_opened_again_at_once_and_the_token_before_is
 
     // The mux starts a new session in the place of the one that ended.
     assert_eq!(second.summon, first.summon);
-    assert_eq!(second.started, Some(OpenedAs::Asking));
+    assert!(second.started.is_some());
     assert_eq!(w.projects.mux().started().len(), 2);
     // A seat has one session: the token before is dead with the new start,
     // and no beat is needed for that.

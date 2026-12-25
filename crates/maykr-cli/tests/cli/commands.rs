@@ -101,8 +101,10 @@ fn every_verb_of_the_api_has_a_command() {
     // So is the logout from every device.
     let everywhere = ["logout", "--everywhere"];
     made.insert(sent_in(&env, &everywhere).request.verb.name());
-    // One has none yet. Whoever gives it one takes these lines out.
-    assert!(made.insert("session_switch"), "it has a command by now");
+    // Two have none yet. Whoever gives them one takes them off this list.
+    for later in ["openings", "session_switch"] {
+        assert!(made.insert(later), "{later} has a command: say so here");
+    }
     let verbs: BTreeSet<&str> = Verb::NAMES.iter().copied().collect();
     assert_eq!(made, verbs);
     // And the lines of the tests are one per command.

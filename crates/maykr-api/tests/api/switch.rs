@@ -8,7 +8,7 @@ use maykr_api::{
 };
 use maykr_core::{ArenaName, LaunchSpec, Mux, SeatAddress, SummonId};
 
-use super::{World, ganymede, parsed, sentinel, t, triton, uac, world};
+use super::{World, ganymede, opening, parsed, sentinel, t, triton, uac, world};
 
 /// Starts a session under a summon, as the daemon does.
 fn started(w: &World, arena: &ArenaName, id: &str) -> SummonId {
@@ -202,7 +202,7 @@ fn the_seat_says_which_project_a_switch_is_about() {
 fn going_there_changes_nothing() {
     let w = world();
     w.sentinel_at_work(&w.one);
-    w.call(&w.slayer(), Verb::SeatOpen {}).expect("opened");
+    w.call(&w.slayer(), opening("uac")).expect("opened");
     let mux = w.projects.mux();
     mux.shows(&ganymede(), &["laptop"]);
     let sessions = || (mux.started(), mux.stopped(), mux.running());

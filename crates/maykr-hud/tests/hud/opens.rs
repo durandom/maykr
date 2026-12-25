@@ -4,7 +4,7 @@
 
 use maykr_api::Verb;
 use maykr_core::{Mux, ProjectKey, SeatAddress};
-use maykr_hud::Ask;
+use maykr_hud::{Ask, Daemon, Source};
 use ratatui::crossterm::event::KeyCode;
 
 use super::{Factory, Fault, mission, parsed, uac};
@@ -38,6 +38,7 @@ fn u_says_what_it_does_and_only_y_opens_one() {
         "The daemon opens a terminal in the mux of the UAC's Arena",
         "It stays until you leave it.",
         "The mail and the reports for the seat go to it too",
+        "With yolo = true under [open] in the role file of the UAC",
         "its harness checks nothing",
         "also while nobody looks",
         "Without that line it asks you first",
@@ -127,6 +128,25 @@ fn without_yolo_in_the_role_file_the_screen_says_that_the_session_asks() {
     // daemon reads a role file when it starts, and the screen says so.
     let counts = "A line added to the role file counts from the next start of the daemon.";
     assert!(screen.contains(counts), "{screen}");
+}
+
+/// The mux asks the app of that terminal, where it knows one, to show the
+/// session. Outside of a terminal nothing is said of one.
+#[test]
+fn the_terminal_the_slayer_asked_from_reaches_the_mux() {
+    for terminal in [None, Some("terminal:1".to_owned())] {
+        let m = mission();
+        let factory = m.desk.factory.clone();
+        let login = m.desk.login.borrow().clone();
+        let mut source = Daemon::new(factory.clone(), move || Ok(login.clone()));
+        source = source.asked_from(terminal.clone());
+
+        source.answer(Ask::Open(parsed("maykr")));
+
+        let id = running(&factory, &uac()).expect("a session");
+        let switched = factory.projects.mux().switched();
+        assert_eq!(switched, [(parsed("ganymede"), parsed(&id), terminal)]);
+    }
 }
 
 #[test]
