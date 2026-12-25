@@ -73,14 +73,14 @@ pub mod secrets_contract;
 
 pub use fake_secrets::{FakeSecrets, FakeSecretsBench};
 
-// Which incidents there are outside.
-mod fake_pager;
-pub mod pager_contract;
-
-pub use fake_pager::{FakePager, FakePagerBench};
-
 // Whether a command may run that a harness is about to run.
 mod fake_guard;
 pub mod guard_contract;
 
 pub use fake_guard::{FakeGuard, FakeGuardBench};
+
+// Which incidents there are outside.
+mod fake_pager;
+pub mod pager_contract;
+
+pub use fake_pager::{FakePager, FakePagerBench};

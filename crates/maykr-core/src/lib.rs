@@ -89,12 +89,12 @@ pub use secrets::{
     VariableName, secrets_for,
 };
 
-// Which incidents there are outside, as the pager knows them.
-mod pager;
-
-pub use pager::{Incident, IncidentId, IncidentStatus, Pager, PagerError, ServiceId};
-
 // Whether a command may run that a harness is about to run.
 pub mod guard;
 
 pub use guard::{Guard, GuardCall, GuardRules};
+
+// Which incidents there are outside, as the pager knows them.
+mod pager;
+
+pub use pager::{Incident, IncidentId, IncidentStatus, Pager, PagerError, ServiceId};
