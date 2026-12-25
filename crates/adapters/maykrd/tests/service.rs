@@ -1435,6 +1435,7 @@ fn a_daemon_started_again_after_a_kill_has_the_work_it_had() {
             check: vec!["/usr/bin/true".to_owned()],
             time_limit: 60,
         },
+        backlog: None,
     }));
     let create = Request::new(Verb::Create {
         kind: BeadKind::Task,
