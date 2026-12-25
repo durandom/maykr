@@ -366,6 +366,21 @@ fn a_bead_that_waited_for_two_is_ready_once_when_both_close_together() {
     assert_eq!(started(&w), [sentinel(&third)]);
 }
 
+#[test]
+fn every_bead_that_waited_for_the_one_that_closes_is_ready() {
+    let w = world();
+    let third = w.add(BeadKind::Task, "Release it", Some(&w.mission));
+    let mut store = w.store();
+    for bead in [&w.two, &third] {
+        w.assign(bead);
+        (store.add_dependency(&Actor::Slayer, bead, &w.one, t(1))).unwrap();
+    }
+    store.close(&Actor::Slayer, &w.one, t(2)).unwrap();
+    beat(&w, 3, 3);
+    assert_eq!((ready(&w, &w.two), ready(&w, &third)), (1, 1));
+    assert_eq!(started(&w), [sentinel(&w.two), sentinel(&third)]);
+}
+
 // The go that comes after the assignment.
 
 /// An epic without a go, with one task below it that is assigned.
@@ -441,6 +456,20 @@ fn a_go_given_anew_after_a_change_starts_what_was_assigned_meanwhile() {
 
     assert_eq!(started(&w), [uac(), sentinel(&task)]);
     assert_eq!(ready(&w, &task), 1);
+}
+
+#[test]
+fn a_go_that_is_read_with_what_came_after_it_starts_the_work_too() {
+    let w = world();
+    let (epic, task) = assigned_without_go(&w);
+    let second = w.add(BeadKind::Task, "Its second task", Some(&epic));
+    w.steer(Action::Go, &epic);
+    w.assign(&second);
+    beat(&w, 2, 3);
+    // The second was assigned after the go, and that starts it.
+    assert_eq!((ready(&w, &task), ready(&w, &second)), (1, 0));
+    let started = started(&w);
+    assert!(started.contains(&sentinel(&task)) && started.contains(&sentinel(&second)));
 }
 
 #[test]
@@ -555,15 +584,37 @@ fn an_owner_whose_wait_ended_without_a_go_is_woken_by_the_next_go() {
 
 #[test]
 fn a_go_wakes_no_owner_that_still_waits() {
+    let waits: [fn(&World) -> WaitingOn; 3] = [
+        |w| on_bead(&w.two),
+        |_| on_seat(uac()),
+        |_| WaitingOn::Slayer,
+    ];
+    for on in waits {
+        let w = world();
+        waits_on(&w, on(&w));
+        w.steer(Action::ClearGo, &w.mission);
+        beat(&w, 10, 1);
+
+        w.steer(Action::Go, &w.mission);
+        beat(&w, 20, 3);
+
+        assert_eq!(started(&w), [sentinel(&w.one), uac()], "{:?}", on(&w));
+        assert_eq!(ready(&w, &w.one), 0);
+    }
+}
+
+#[test]
+fn a_go_wakes_no_owner_that_waits_for_nothing() {
     let w = world();
-    waits_on(&w, on_bead(&w.two));
-    w.steer(Action::ClearGo, &w.mission);
-    beat(&w, 10, 1);
-
-    w.steer(Action::Go, &w.mission);
-    beat(&w, 20, 3);
-
-    assert_eq!(started(&w), [sentinel(&w.one), uac()]);
+    w.at_work(&w.one, "s-1");
+    let gave_up = Report::GaveUp {
+        reason: "The test host is gone.".to_owned(),
+    };
+    w.engine().report(&s1(), gave_up, t(3)).unwrap();
+    w.exit(&sentinel(&w.one));
+    beat(&w, 4, 2);
+    w.steer(Action::Go, &w.one);
+    beat(&w, 6, 3);
     assert_eq!(ready(&w, &w.one), 0);
 }
 
@@ -591,6 +642,14 @@ fn a_seat_that_is_woken_anyway_is_not_woken_by_the_go_a_second_time() {
     beat(&w, 1, 3);
     assert_eq!(ready(&w, &task), 0);
     assert!(w.intent(&assigned).starts == 1);
+
+    // One whose session was started and has not fetched its brief yet.
+    let w = world();
+    w.assign(&w.one);
+    beat(&w, 1, 1);
+    w.steer(Action::Go, &w.one);
+    beat(&w, 2, 3);
+    assert_eq!(ready(&w, &w.one), 0);
 }
 
 #[test]

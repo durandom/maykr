@@ -252,6 +252,10 @@ fn a_silent_session_whose_bead_is_not_its_own_is_told_to_the_slayer() {
     beats(&w, 10, 270);
     the_notice(&w, &w.one, &[&seat.to_string(), "did not go on"]);
     assert_eq!(fell_silent(&w, &w.one), 0);
+    // The view has it on the bead the seat was woken for, as the notice.
+    let rows = w.engine().waits().unwrap().waits;
+    let rows: Vec<_> = rows.iter().map(|row| (&row.bead, &row.who)).collect();
+    assert_eq!(rows, [(&w.one, &Some(seat))]);
 }
 
 #[test]

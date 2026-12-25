@@ -174,6 +174,30 @@ fn a_seat_that_asked_and_waits_is_one_row() {
 }
 
 #[test]
+fn the_question_of_one_seat_is_not_shown_for_another_that_waits_for_the_slayer() {
+    let w = world();
+    let session = w.sentinel_at_work(&w.one);
+    w.call(&session, Verb::Brief { summon: None }).unwrap();
+    let ask = Verb::Ask {
+        about: w.one.clone(),
+        question: "Keep the old API?".to_owned(),
+        options: vec!["keep".to_owned()],
+        recommendation: None,
+    };
+    w.call(&session, ask).unwrap();
+    let on = WaitingOn::Slayer;
+    let report = Report::Waiting { on };
+    (w.call_at(&session, Verb::Report { report }, t(10))).unwrap();
+    w.exit(&sentinel(&w.one));
+    waits_on(&w, &w.two, WaitingOn::Slayer, 20);
+
+    let rows = rows(&w).into_iter().map(|row| (row.bead, row.why));
+    let asked = (w.one.clone(), "Keep the old API?".to_owned());
+    let did_not = (w.two.clone(), "it asked nothing".to_owned());
+    assert_eq!(rows.collect::<Vec<_>>(), [asked, did_not]);
+}
+
+#[test]
 fn who_left_a_note_and_waits_for_the_slayer_shows_the_note() {
     let w = world();
     let session = w.sentinel_at_work(&w.one);
