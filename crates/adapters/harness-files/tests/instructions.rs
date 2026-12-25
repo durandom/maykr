@@ -93,7 +93,7 @@ fn a_declared_text_takes_the_whole_file_and_what_was_there_stays_beside_it() {
     let root = Root::new("write");
     let file = root.write("home/RULES.md", "Theirs.\n");
 
-    instructions::write(&file, "Ours.\n").unwrap();
+    instructions::apply(&file, Some("Ours.\n")).unwrap();
 
     assert_eq!((&*read(&file), mode(&file)), ("Ours.\n", 0o600));
     let beside = ["RULES.md.before-maykr", "RULES.md.maykr-bak"];
@@ -120,7 +120,8 @@ fn what_the_first_write_found_is_kept_for_good() {
 
     let mut before = "Theirs, from before.\n".to_owned();
     for text in ["Ours.\n", "Ours, and more.\n", ""] {
-        instructions::write(&file, text).unwrap();
+        let written = instructions::apply(&file, Some(text));
+        assert_eq!(written.as_ref(), Ok(&Some(file.clone())));
         // The usual copy is the last text, this one the first.
         assert_eq!((&*read(&file), read(&backup)), (text, before));
         assert_eq!(
@@ -137,10 +138,23 @@ fn what_the_first_write_found_is_kept_for_good() {
 }
 
 #[test]
+fn a_file_that_is_as_declared_or_the_users_is_not_written() {
+    let root = Root::new("same");
+    let file = root.write("home/RULES.md", "Theirs.\n");
+    for wanted in [Some("Theirs.\n"), None] {
+        assert_eq!(instructions::apply(&file, wanted), Ok(None));
+        // It is the same file, for everybody to read, and without a copy.
+        assert_eq!((&*read(&file), mode(&file)), ("Theirs.\n", 0o644));
+        assert_eq!(root.list("home"), ["RULES.md"]);
+    }
+}
+
+#[test]
 fn a_file_that_was_not_there_has_no_first_copy() {
     let root = Root::new("none");
     root.dir("home");
-    instructions::write(&root.here("home/RULES.md"), "Ours.\n").unwrap();
+    let file = root.here("home/RULES.md");
+    assert_eq!(instructions::apply(&file, Some("Ours.\n")), Ok(Some(file)));
     assert_eq!(root.list("home"), ["RULES.md"]);
 }
 
@@ -152,7 +166,7 @@ fn without_a_first_copy_the_file_is_not_replaced() {
     let first = with_suffix(&file, FIRST);
     // Something else has the name of the copy.
     let refused = || {
-        let refused = instructions::write(&file, "Ours.\n").unwrap_err();
+        let refused = instructions::apply(&file, Some("Ours.\n")).unwrap_err();
         assert!(
             matches!(&refused, ConfigError::NotWritten { path, .. } if *path == first),
             "{refused:?}"
@@ -172,6 +186,6 @@ fn without_a_first_copy_the_file_is_not_replaced() {
 
     // One that somebody put elsewhere and linked is a copy.
     root.write("away", "The first.\n");
-    instructions::write(&file, "Ours.\n").unwrap();
+    instructions::apply(&file, Some("Ours.\n")).unwrap();
     assert_eq!((&*read(&file), &*read(&first)), ("Ours.\n", "The first.\n"));
 }

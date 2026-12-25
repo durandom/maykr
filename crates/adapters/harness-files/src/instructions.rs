@@ -2,7 +2,7 @@
 //! of a host that is owned whole. It is as declared, or it is replaced.
 
 use std::fs::{self, File};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use maykr_core::harness_config::{ConfigError, Differs, Drift};
 
@@ -43,13 +43,19 @@ pub fn drift(
     }))
 }
 
-/// Puts the declared text in place of the file. What it held before stays
-/// beside it until the next time (`host::BACKUP`), and what the first of
-/// all writes found there stays for good (`FIRST`).
-pub fn write(file: &Path, text: &str) -> Result<(), ConfigError> {
+/// Puts the declared text in place of the file, unless it is there. Gives
+/// the file when it was written. What it held before stays beside it until
+/// the next time (`host::BACKUP`), and what the first of all writes found
+/// there stays for good (`FIRST`).
+pub fn apply(file: &Path, wanted: Option<&str>) -> Result<Option<PathBuf>, ConfigError> {
+    let differs = drift(From::Here, file, wanted)?;
+    let (Some(text), Some(_)) = (wanted, differs) else {
+        return Ok(None);
+    };
     // First of all: replacing takes the copy from last time away.
     keep_first(file)?;
-    replace(file, text, true)
+    replace(file, text, true)?;
+    Ok(Some(file.to_owned()))
 }
 
 /// Copies the file to `<file>.before-maykr`, unless that is there or there

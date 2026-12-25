@@ -46,7 +46,7 @@ use maykr_core::harness_config::{
     Applied, ConfigError, Differs, Drift, Host, Key, Leak, Profile, Setting, Value,
 };
 use maykr_harness_files::host::{
-    From, Lock, changed, object_of, refused, replace, text_of, unreadable,
+    From, Lock, changed, object_of, refused, replace, set_up, text_of, unreadable,
 };
 use maykr_harness_files::instructions;
 use maykr_harness_files::json_text::Change;
@@ -444,16 +444,6 @@ fn undeclared(
     }
 }
 
-/// The host has a harness: its directory is there.
-fn set_up(from: From<'_>, host: &Host) -> Result<(), ConfigError> {
-    let dir = host.home.join(DIR);
-    if from.is_dir(&dir)? {
-        return Ok(());
-    }
-    let why = "it is not there: the harness has not been set up for this user";
-    Err(unreadable(&dir, why))
-}
-
 /// Whether the profile has a key for a host that the program keeps in its
 /// state file.
 fn declares_state(profile: &Profile) -> bool {
@@ -496,7 +486,7 @@ pub(crate) fn drift(
     profile: &Profile,
     host: &Host,
 ) -> Result<Vec<Drift>, ConfigError> {
-    set_up(from, host)?;
+    set_up(from, &host.home.join(DIR))?;
     let mut all = Vec::new();
     let file = settings_file(host);
     let found = from.object(&file)?.unwrap_or_default();
@@ -531,7 +521,7 @@ pub(crate) fn drift(
 }
 
 pub(crate) fn apply(profile: &Profile, host: &Host) -> Result<Applied, ConfigError> {
-    set_up(From::Here, host)?;
+    set_up(From::Here, &host.home.join(DIR))?;
     // Everything is read before anything is written: a file that cannot
     // be read stops the whole of it.
     let (settings, state) = (settings_file(host), state_file(host));
@@ -539,16 +529,13 @@ pub(crate) fn apply(profile: &Profile, host: &Host) -> Result<Applied, ConfigErr
     if declares_state(profile) {
         merged.push(merge_state(&state, profile)?.0);
     }
-    let text = profile.host_text();
-    let differs = instructions::drift(From::Here, &instructions_file(host), text)?;
-
-    let mut applied = Applied::default();
-    // The text goes first: it can still be refused, when what it replaces
-    // cannot be kept.
-    if let (Some(text), Some(Drift { file, .. })) = (text, differs) {
-        instructions::write(&file, text)?;
-        applied.written.push(file);
-    }
+    // The text goes first: it can still be refused, when its file cannot be
+    // read or what it replaces cannot be kept.
+    let written = instructions::apply(&instructions_file(host), profile.host_text())?;
+    let mut applied = Applied {
+        written: Vec::from_iter(written),
+        ..Applied::default()
+    };
     if profile.held().is_none() {
         // Nobody has said who else writes there, so any of these keys may
         // be somebody else's.

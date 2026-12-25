@@ -161,6 +161,16 @@ impl From<'_> {
     }
 }
 
+/// The harness is set up for the user: its directory is there. Where it
+/// is not, nothing is made up.
+pub fn set_up(from: From<'_>, dir: &Path) -> Result<(), ConfigError> {
+    if from.is_dir(dir)? {
+        return Ok(());
+    }
+    let why = "it is not there: the harness has not been set up for this user";
+    Err(unreadable(dir, why))
+}
+
 /// The JSON object a file holds. `None`: the file is not there. A file
 /// that holds anything else is not what the program writes.
 pub fn read_object(file: &Path) -> Result<Option<Map<String, Value>>, ConfigError> {

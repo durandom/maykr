@@ -10,7 +10,7 @@ use std::thread::{sleep, spawn};
 use std::time::{Duration, SystemTime};
 
 use maykr_core::harness_config::ConfigError;
-use maykr_harness_files::host::{BACKUP, From, Lock, changed, replace, with_suffix};
+use maykr_harness_files::host::{BACKUP, From, Lock, changed, replace, set_up, with_suffix};
 use maykr_harness_files::json_text::Change;
 use serde_json::json;
 use support::{Root, mode, read};
@@ -187,9 +187,21 @@ fn a_file_reads_the_same_here_and_on_another_host() {
         assert_eq!(from.is_dir(&at("home/dir")), Ok(true));
         assert_eq!(from.is_dir(&at("home/list")), Ok(false));
         assert_eq!(from.is_dir(&at("home/none")), Ok(false));
+        // A harness is set up where its directory is, and nowhere else.
+        assert_eq!(set_up(from, &at("home/dir")), Ok(()));
+        for nobody in ["home/none", "home/list"] {
+            let refused = set_up(from, &at(nobody)).unwrap_err();
+            let ConfigError::Unreadable { path, reason } = &refused else {
+                panic!("{refused:?}");
+            };
+            assert_eq!(*path, at(nobody));
+            assert!(reason.contains("not been set up"), "{reason}");
+        }
     }
     root.far.away(true);
     let from = From::There(&root.files);
     assert!(from.text(&root.there("home/none")).is_err());
     assert!(from.is_dir(&root.there("home/none")).is_err());
+    let away = set_up(from, &root.there("home/none")).unwrap_err();
+    assert!(!away.to_string().contains("not been set up"), "{away}");
 }
