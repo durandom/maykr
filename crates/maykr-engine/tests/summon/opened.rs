@@ -538,6 +538,47 @@ fn an_opened_session_that_ended_with_nothing_received_frees_the_seat_without_a_c
     assert!(w.ledger.state().seated.is_empty());
 }
 
+#[test]
+fn a_seat_opened_again_after_its_session_was_quit_takes_what_that_one_held_for_a_crash() {
+    let w = world();
+    let (carrier, tracker) = opened(&w);
+    let id = mail(&w, 1);
+    w.engine().pump(t(2)).expect("pump");
+    w.engine().brief(&id, &session(), t(3)).expect("a brief");
+    w.engine().ack(&uac(), id.seq(), t(3)).expect("handled");
+    // The Slayer quits the program and has the seat opened again, before a
+    // tick has looked.
+    w.mux.end(&ganymede(), &carrier);
+    let again = opening(&w, &tracker, "o-2");
+
+    let done = w.engine().open_seat(&uac(), again.clone(), token(), t(4));
+
+    assert_eq!(done, Ok(Opened::New));
+    // What the session before had received and not reported is a crash, as
+    // when a tick finds that it ended.
+    let crashed = ChangeKind::SessionEnded {
+        seat: uac(),
+        end: SessionEnd::Crashed,
+    };
+    assert_eq!(w.facts(&tracker), [crashed]);
+    let state = w.ledger.state();
+    assert!(!state.intents.contains_key(&id));
+    assert_eq!(state.seated[&uac()], again);
+    assert!(state.ending.is_empty());
+    assert_eq!(running(&w), std::slice::from_ref(&again.id));
+    // The rule for a seat that crashed wakes it, and the wake goes to the
+    // session that sits there now: no third one is started.
+    let fact = w.last_change_of(&Actor::Daemon);
+    let wake = summon(fact, "r7-seat", &uac());
+    let pumped = w.engine().pump(t(5)).expect("pump");
+    let delivered = Step::Delivered {
+        to: again.id.clone(),
+    };
+    assert_eq!(pumped.summons, [(wake.clone(), delivered)]);
+    assert_eq!(typed(&w, &again.id), [pointer(&wake)]);
+    assert_eq!(w.mux.started().len(), 2);
+}
+
 // Typing.
 
 #[test]
