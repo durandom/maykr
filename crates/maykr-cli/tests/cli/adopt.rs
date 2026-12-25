@@ -272,17 +272,20 @@ fn a_session_adopts_nothing() {
     assert_eq!(json_of(&out)["error"]["code"], "not_slayer");
 }
 
+/// A daemon that took the request and does not answer.
+struct Silent;
+
+impl Transport for Silent {
+    fn call(&mut self, _: &Envelope) -> Result<Response, TransportError> {
+        let waited = std::time::Duration::from_secs(110);
+        Err(TransportError::NoAnswer { waited })
+    }
+}
+
 /// The daemon may still be at it, and it does one request after the other:
 /// the second finds what the first brought.
 #[test]
 fn after_no_answer_the_same_command_may_be_run_again() {
-    struct Silent;
-    impl Transport for Silent {
-        fn call(&mut self, _: &Envelope) -> Result<Response, TransportError> {
-            let waited = std::time::Duration::from_secs(110);
-            Err(TransportError::NoAnswer { waited })
-        }
-    }
     let adopt: &[&str] = &["project", "adopt", "shop", "../old.jsonl", "--apply"];
     let onboard: &[&str] = &[
         "onboard",
@@ -307,6 +310,30 @@ fn after_no_answer_the_same_command_may_be_run_again() {
         assert!(out.stdout.contains(again), "{}", out.stdout);
         assert!(!out.stdout.contains("Do not repeat it blindly"));
     }
+}
+
+/// Without old beads there is nothing that comes over: what became of the
+/// Project is looked up, and nobody is sent to look for old beads.
+#[test]
+fn after_no_answer_an_onboarding_without_old_beads_is_looked_up_and_not_repeated() {
+    let line = [
+        "onboard",
+        "--key",
+        "shop",
+        "--remote",
+        "/srv/shop.git",
+        "--check",
+        "true",
+        "--apply",
+    ];
+    let args: Vec<String> = line.iter().map(|arg| (*arg).to_owned()).collect();
+    let out = maykr_cli::run(&args, &env(), &mut Silent);
+    assert_eq!(out.code, 1);
+    let look = "Do not repeat it blindly. Run `maykr project list` to see the Project, if it was \
+                added";
+    assert!(out.stdout.contains(look), "{}", out.stdout);
+    assert!(!out.stdout.contains("old beads"), "{}", out.stdout);
+    assert!(!out.stdout.contains("run the same command again"));
 }
 
 #[test]
