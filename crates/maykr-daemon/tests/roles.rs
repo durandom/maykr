@@ -541,10 +541,24 @@ fn a_home_without_programs_is_read_and_lets_no_harness_run() {
     let home = with_roles(&scratch, &[("uac", &with_line(""))]);
     write(&profiles::global_file(&home, "some-agent"), TIERS);
 
-    let files = load(&home).unwrap();
-
-    let refused = setup(&files, "uac").allows("some-agent").unwrap_err();
-    assert!(refused.message.contains(PROGRAMS), "{refused}");
+    // Nor does one without Arenas: what is not there is named, one after the
+    // other.
+    let refused = |home: &Home| {
+        let files = load(home).unwrap();
+        setup(&files, "uac").allows("some-agent").unwrap_err()
+    };
+    assert!(
+        refused(&home).message.contains(ARENAS),
+        "{}",
+        refused(&home)
+    );
+    let here = "[[arena]]\nname = \"ganymede\"\nmux = \"own\"\n";
+    write(&home.config().join(ARENAS), here);
+    assert!(
+        refused(&home).message.contains(PROGRAMS),
+        "{}",
+        refused(&home)
+    );
 
     // One that cannot be read is not one that names none.
     write(&home.config().join(PROGRAMS), "store = 1\n");

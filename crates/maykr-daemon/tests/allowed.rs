@@ -98,7 +98,7 @@ fn a_refusal_says_what_and_where_and_how_to_change_it() {
     // The programs of another host have a table of their own; those of the
     // daemon's host need none.
     assert_eq!(
-        refused(&far, &[], &[]),
+        refused(&far, &["beta"], &[]),
         "alpha may not run in the arena triton: tools.toml names no program for it there. Add \
          alpha under [arena.triton.harness]. It counts from the next start of maykrd."
     );
@@ -115,13 +115,42 @@ fn a_refusal_says_what_and_where_and_how_to_change_it() {
     );
 }
 
+/// Whoever does what a refusal says is a step further, and not at the next
+/// error. A table of the harness alone would stop the whole daemon: the table
+/// of an Arena names more than that.
+#[test]
+fn where_nothing_of_an_arena_is_known_the_refusal_says_that_first() {
+    let refused = |arena: &Arena| {
+        let (known, none) = (known(&["alpha"]), BTreeMap::new());
+        let profiles = profiles(&["alpha"]);
+        let mut all = harnesses(&known, arena, &none, &profiles, &project(), None);
+        all.remove(0).expect_err("it may not run").to_string()
+    };
+
+    // Another host of which no program is named at all.
+    assert_eq!(
+        refused(&arena("mux = \"own\"\nreach = \"ssh:second.example\"\n")),
+        "alpha may not run in the arena triton: tools.toml names no program for it there. Add \
+         alpha under [arena.triton.harness], and above it [arena.triton] with the other programs \
+         of that host, if that table is not there. It counts from the next start of maykrd."
+    );
+    // No mux and no way: it may be the daemon's own host or another, so
+    // nobody can say whose programs are meant.
+    assert_eq!(
+        refused(&arena("")),
+        "alpha may not run in the arena triton: arenas.toml names no mux for it, and nobody can \
+         say which programs are there. Name its mux in arenas.toml, and its reach if it is \
+         another host. It counts from the next start of maykrd."
+    );
+}
+
 /// No file has such a line yet. Whoever reads one hands it in here, and it
 /// takes away and never brings one in.
 #[test]
 fn a_line_of_the_project_takes_away_and_says_which_comes_first() {
     let answers = harnesses(
         &known(&["alpha", "beta", "gamma"]),
-        &arena(""),
+        &arena("mux = \"own\"\n"),
         &programs(&["alpha", "beta", "omega"]),
         &profiles(&["alpha", "beta", "gamma", "omega"]),
         &project(),

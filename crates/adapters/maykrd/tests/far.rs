@@ -479,6 +479,11 @@ fn a_role_on_a_harness_that_may_not_run_refuses_the_project_and_says_which() {
     ] {
         assert!(nowhere.contains(part), "{nowhere}");
     }
+    // An Arena that is not described to the end is not blamed on the
+    // programs: the first of the site is the one the UAC runs in.
+    let vague = refused(|site| site.edit("arenas.toml", "mux = \"own\"\n", ""));
+    assert!(vague.contains("arenas.toml names no mux"), "{vague}");
+    assert!(!vague.contains("tools.toml"), "{vague}");
 }
 
 /// The archive a person built for a second Arena: the programs of maykr as

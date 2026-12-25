@@ -23,7 +23,7 @@ use std::str::FromStr;
 use maykr_core::ProjectKey;
 use maykr_core::harness_config::Profile;
 
-use crate::arenas::{Arena, Reach};
+use crate::arenas::{ARENAS, Arena, Reach};
 use crate::files::LIMITS;
 use crate::profiles::is_harness_name;
 use crate::programs::PROGRAMS;
@@ -150,12 +150,28 @@ pub fn harnesses(
         if !programs.contains_key(name) {
             let arena_name = &arena.name;
             let own = format!("[arena.{arena_name}.harness]");
-            // The daemon's own host needs no table, and may have one.
             let table = match arena.reached() {
+                // The daemon's own host or another: the file does not say.
+                None => {
+                    return refused(
+                        format!(
+                            " in the arena {arena_name}: {ARENAS} names no mux for it, and nobody \
+                             can say which programs are there"
+                        ),
+                        format!("name its mux in {ARENAS}, and its reach if it is another host"),
+                    );
+                }
+                // The daemon's own host needs no table, and may have one.
                 Some(Reach::Here) => {
                     format!("[harness], or under {own} if that arena has a table of its own")
                 }
-                _ => own,
+                // Another host needs one, and it is no table of harnesses
+                // alone.
+                Some(_) if programs.is_empty() => format!(
+                    "{own}, and above it [arena.{arena_name}] with the other programs of that \
+                     host, if that table is not there"
+                ),
+                Some(_) => own,
             };
             return refused(
                 format!(" in the arena {arena_name}: {PROGRAMS} names no program for it there"),
