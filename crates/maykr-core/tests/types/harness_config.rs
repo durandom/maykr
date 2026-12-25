@@ -296,3 +296,20 @@ fn a_tier_nobody_knows_and_one_that_names_no_model_are_refused_without_the_value
         assert!(!refused.to_string().contains("hunter"), "{refused}");
     }
 }
+
+#[test]
+fn a_part_nobody_knows_is_refused_with_the_parts_there_are() {
+    let refused = Profile::parse("[pinned]\ntheme = \"dark\"\n").unwrap_err();
+    let said = refused.to_string();
+    for part in [
+        "instructions",
+        "skills",
+        "plugins",
+        "secret",
+        "[managed]",
+        "[fleeting]",
+        "[tiers]",
+    ] {
+        assert!(said.contains(part), "{part}: {said}");
+    }
+}
