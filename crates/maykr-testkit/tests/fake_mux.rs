@@ -4,6 +4,7 @@
 use maykr_core::SummonId;
 use maykr_core::{ArenaName, BeadId, Ending, LaunchSpec, Mux, MuxError, SessionState, Started};
 use maykr_core::{Attached, BlockedOn, Dialog, DialogKind, InputBox, ProgramStatus, Sent, Source};
+use maykr_core::{SessionView, Switched};
 use maykr_testkit::mux_contract::Shown;
 use maykr_testkit::{Crash, FakeMux, FakeMuxBench, Interference};
 
@@ -268,6 +269,79 @@ fn a_test_sees_what_was_stopped_though_the_mux_has_it_no_more() {
 }
 
 #[test]
+fn the_fake_keeps_what_it_was_asked_to_show_and_from_where() {
+    let (mut mux, triton, id) = running();
+    assert_eq!(mux.switched(), []);
+
+    // No app is there until a test says so. What was asked is kept, shown
+    // or not, and also where nobody could be asked.
+    let no = mux.switch_to(&triton, &id, Some("block-7"));
+    assert!(matches!(no, Ok(Switched::No { .. })), "{no:?}");
+    mux.shows(&triton, &["laptop", "desk"]);
+    let apps = vec!["laptop".to_owned(), "desk".to_owned()];
+    let yes = mux.switch_to(&triton, &id, None);
+    assert_eq!(yes, Ok(Switched::Yes { apps }));
+    mux.make_unreachable(&triton);
+    let away = mux.switch_to(&triton, &id, Some("block-8"));
+    assert!(
+        matches!(away, Err(MuxError::Unreachable { .. })),
+        "{away:?}"
+    );
+
+    let asked = |from: Option<&str>| (triton.clone(), id.clone(), from.map(str::to_owned));
+    let wanted = [asked(Some("block-7")), asked(None), asked(Some("block-8"))];
+    assert_eq!(mux.switched(), wanted);
+}
+
+#[test]
+fn an_app_shows_every_session_that_has_a_terminal_and_no_other() {
+    let (mut mux, triton, id) = running();
+    let (ended, stopped) = (summon("7:r3-post:uac@maykr"), summon("8:r3-post:pm@maykr"));
+    for id in [&ended, &stopped] {
+        mux.start(&triton, id, &spec(id)).unwrap();
+    }
+    mux.end(&triton, &ended);
+    mux.stop(&triton, &stopped).unwrap();
+    mux.shows(&triton, &["laptop"]);
+    let known = |mux: &FakeMux| -> (Vec<SessionView>, usize) {
+        let views = [&id, &ended, &stopped].map(|id| mux.view(&triton, id));
+        (views.to_vec(), mux.list(&triton).unwrap().len())
+    };
+    let before = known(&mux);
+
+    for id in [&id, &ended] {
+        let apps = vec!["laptop".to_owned()];
+        let shown = mux.switch_to(&triton, id, None);
+        assert_eq!(shown, Ok(Switched::Yes { apps }), "{id}");
+    }
+    // That one is shown changes nothing about it.
+    assert_eq!(known(&mux), before);
+
+    // The reason says which it is: no such session, or no app.
+    let why = |mux: &mut FakeMux, arena: &ArenaName, id: &SummonId| {
+        let answer = mux.switch_to(arena, id, None);
+        let Ok(Switched::No { why }) = answer else {
+            panic!("{id} is not shown in {arena}, got: {answer:?}");
+        };
+        why
+    };
+    let ganymede = arena("ganymede");
+    assert!(why(&mut mux, &triton, &stopped).contains(&stopped.to_string()));
+    mux.shows(&ganymede, &["desk"]);
+    assert!(why(&mut mux, &ganymede, &id).contains(&id.to_string()));
+    // The apps go again: those of one Arena, not of the other.
+    mux.shows(&triton, &[]);
+    let nobody = why(&mut mux, &triton, &id);
+    assert!(
+        nobody.contains("no app") && nobody.contains("triton"),
+        "{nobody}"
+    );
+    mux.start(&ganymede, &id, &spec(&id)).unwrap();
+    let there = mux.switch_to(&ganymede, &id, None);
+    assert!(matches!(there, Ok(Switched::Yes { .. })), "{there:?}");
+}
+
+#[test]
 fn the_sessions_outlive_the_handle_that_started_them() {
     let kept = FakeMux::new();
     let mut given = kept.clone();
@@ -315,6 +389,10 @@ fn what_changes_nothing_is_no_side_effect() {
     mux.view(&triton, &id);
     mux.screen(&triton, &id).unwrap();
     mux.follow(&triton).map(drop).unwrap();
+    // Nor does showing one, whether an app is there for it or not.
+    mux.switch_to(&triton, &id, None).unwrap();
+    mux.shows(&triton, &["laptop"]);
+    mux.switch_to(&triton, &id, None).unwrap();
     // A running session is not forgotten, and a late look types nothing.
     mux.forget(&triton, &id).unwrap();
     let seen = mux.view(&triton, &id).seen.unwrap();

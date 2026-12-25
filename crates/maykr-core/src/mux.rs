@@ -476,6 +476,16 @@ pub enum Sent {
     Changed,
 }
 
+/// What came of bringing a session before the human.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Switched {
+    /// These apps said they show it now, by the names they are connected
+    /// under. Never empty.
+    Yes { apps: Vec<String> },
+    /// None did, and why. Nothing about the session changed.
+    No { why: String },
+}
+
 /// Something about a session changed. It is a hint to look again, with
 /// `Mux::view`; it is not the new state.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -599,6 +609,28 @@ pub trait Mux {
         Err(MuxError::Failed {
             arena: arena.clone(),
             reason: "this mux cannot look at a screen before it types".to_owned(),
+        })
+    }
+
+    /// Brings the terminal of a session before the human, in an app they
+    /// look at this mux with. It works while there is a terminal: of a
+    /// session that runs, and of one that ended by itself. `from` is the
+    /// terminal the human sits at, by the name their mux gave it, where it
+    /// is known. It can tell a mux which app they look with; one that does
+    /// not know it goes on without.
+    ///
+    /// Only for an action a person just took. Not shown is an answer, no
+    /// error, and comes within two seconds: no app is there, none did it,
+    /// or the Arena has no such session.
+    fn switch_to(
+        &mut self,
+        arena: &ArenaName,
+        id: &SummonId,
+        from: Option<&str>,
+    ) -> Result<Switched, MuxError> {
+        let _ = (arena, id, from);
+        Ok(Switched::No {
+            why: "this mux shows no session by itself".to_owned(),
         })
     }
 

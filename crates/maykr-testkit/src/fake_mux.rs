@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use maykr_core::SummonId;
 use maykr_core::{ArenaName, Ending, LaunchSpec, Mux, MuxError, Session, SessionState, Started};
-use maykr_core::{Attached, Changed, Dialog, DialogKind, Following, InputBox};
+use maykr_core::{Attached, Changed, Dialog, DialogKind, Following, InputBox, Switched};
 use maykr_core::{ProgramStatus, Screen, Seen, Sent, SessionChange, SessionView, Told};
 
 use crate::Crash;
@@ -46,6 +46,11 @@ struct Inner {
     changes: Vec<(ArenaName, SessionChange)>,
     /// Every question that changes nothing, in order.
     looks: Vec<Look>,
+    /// Every switch to a session, in order, with where it was asked from.
+    switched: Vec<(ArenaName, SummonId, Option<String>)>,
+    /// The apps that show what they are asked to, by the Arena whose mux
+    /// they are connected to.
+    apps: BTreeMap<ArenaName, Vec<String>>,
 }
 
 /// A question to a mux that changes nothing. To a real one each is a
@@ -322,6 +327,14 @@ impl FakeMux {
         }
     }
 
+    /// From now on these apps, and no others, are connected to the mux of
+    /// the Arena, and each shows the session it is asked to show. At the
+    /// beginning there is none.
+    pub fn shows(&self, arena: &ArenaName, apps: &[&str]) {
+        let apps = apps.iter().map(|&app| app.to_owned()).collect();
+        self.inner.borrow_mut().apps.insert(arena.clone(), apps);
+    }
+
     /// Brings the Arena back.
     pub fn make_reachable(&self, arena: &ArenaName) {
         self.inner.borrow_mut().unreachable.remove(arena);
@@ -354,6 +367,13 @@ impl FakeMux {
     /// ended by itself is not among them.
     pub fn stopped(&self) -> Vec<(ArenaName, SummonId)> {
         self.inner.borrow().stopped.clone()
+    }
+
+    /// Every switch to a session the mux was asked for, in order, with the
+    /// terminal it was asked from: whether the session was shown or not,
+    /// and whether it could be asked for or not.
+    pub fn switched(&self) -> Vec<(ArenaName, SummonId, Option<String>)> {
+        self.inner.borrow().switched.clone()
     }
 
     /// Every question that changes nothing the mux was asked, in order,
@@ -558,6 +578,31 @@ impl Mux for FakeMux {
         }
         self.crash.effect();
         Ok(Sent::Typed)
+    }
+
+    /// No side effect: it changes nothing a daemon that died in the middle
+    /// would have to find again. Who looks at the session stays what the
+    /// test said with `attach`.
+    fn switch_to(
+        &mut self,
+        arena: &ArenaName,
+        id: &SummonId,
+        from: Option<&str>,
+    ) -> Result<Switched, MuxError> {
+        let mut inner = self.inner.borrow_mut();
+        let from = from.map(str::to_owned);
+        inner.switched.push((arena.clone(), id.clone(), from));
+        inner.reach(arena)?;
+        if !inner.sessions.contains_key(&key(arena, id)) {
+            let why = format!("the arena {arena} has no session {id}");
+            return Ok(Switched::No { why });
+        }
+        let apps = inner.apps.get(arena).cloned().unwrap_or_default();
+        if apps.is_empty() {
+            let why = format!("no app is connected to the mux of {arena}");
+            return Ok(Switched::No { why });
+        }
+        Ok(Switched::Yes { apps })
     }
 
     fn forget(&mut self, arena: &ArenaName, id: &SummonId) -> Result<(), MuxError> {
