@@ -1072,11 +1072,13 @@ fn a_stop_leaves_a_job_alone_that_no_definition_names_for_this_home() {
     assert_eq!(daemon.ended(), Some(0));
     assert!(said.contains("has ended"), "{said}");
     assert!(said.contains("left alone"), "{said}");
-    // Nor does it know whose job it is when the definition was removed.
+    // Nor does it know whose job it is when the definition was removed. If
+    // that one fails again and again, somebody wants to be rid of it.
     theirs.remove().unwrap();
     let said = place.job().stop().unwrap();
     assert!(said.contains("no daemon runs"), "{said}");
     assert!(said.contains("left alone"), "{said}");
+    assert!(said.contains("maykrd service install"), "{said}");
     assert_eq!(place.changes(), Vec::<String>::new());
     fs::remove_file(place.path("loaded")).unwrap();
     let said = place.job().stop().unwrap();

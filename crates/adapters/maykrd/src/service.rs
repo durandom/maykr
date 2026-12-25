@@ -1,5 +1,6 @@
 //! The daemon as a job of its host's launchd. `maykrd service` writes the
-//! definition of that job and takes it away. What the job runs is
+//! definition of that job, starts and stops the daemon by it, says how it
+//! stands and takes the definition away. What the job runs is
 //! `maykrd --service`: launchd starts it at every login, and again after a
 //! failure. An end that was asked for stays one.
 
@@ -37,8 +38,9 @@ const NO_LOGIN: i32 = 112;
 /// How long a program that is asked something may take.
 const ANSWER: Duration = Duration::from_secs(10);
 
-/// How long a daemon may take to come up or to end. An upgrade it has in
-/// hand is longer than launchd waits for it (`ExitTimeOut`).
+/// How long a daemon may take to come up, or to finish the job it has in
+/// hand and end. That is longer than launchd waits (`ExitTimeOut`), and
+/// after it nothing is killed.
 const PATIENCE: Duration = Duration::from_secs(90);
 
 /// A log above this size is moved aside at the next start.
@@ -656,7 +658,8 @@ impl Service {
             Loaded::Yes => {
                 return Ok(format!(
                     "{ended}\nlaunchd holds a job {LABEL} that no definition names for this home: \
-                     it is left alone, and lives until the next logout"
+                     it is left alone, and lives until the next logout. If it is the one of this \
+                     home, maykrd service install and then stop takes it out"
                 ));
             }
             Loaded::Unknown(why) if ours => {
