@@ -106,6 +106,18 @@ fn every_command_has_a_help_of_its_own_with_usage_flags_and_examples() {
     }
 }
 
+/// Nobody here knows by which service the Slayer's phone rings.
+#[test]
+fn whoever_asks_the_slayer_is_told_that_the_question_may_leave_the_host() {
+    let out = maykr(&["ask", "--help"]);
+    let does = out.stdout.lines().find(|line| line.starts_with("does: "));
+    let does = does.expect("what it does");
+    assert!(
+        does.contains("phone") && does.contains("no secret"),
+        "{does}"
+    );
+}
+
 #[test]
 fn the_first_word_of_two_gives_the_help_of_its_commands() {
     let out = maykr(&["dep", "--help"]);
