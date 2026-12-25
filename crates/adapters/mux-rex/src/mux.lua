@@ -270,7 +270,7 @@ local function looked_at(s)
   if clients ~= nil then
     said.clients = {}
     for _, c in ipairs(clients.clients or {}) do
-      table.insert(said.clients, { kind = (c.info or {}).kind, since = c.connected_at })
+      table.insert(said.clients, { kind = (c.info or {}).kind })
     end
   else
     said.clients_error = tostring(e2)

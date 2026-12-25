@@ -42,8 +42,10 @@
 //! status    rex: the program reports it to its terminal (OSC 7501), and the
 //!           terminal keeps the report; `report_command` is what a program,
 //!           or a hook of it, runs to report. No report: unknown.
-//! attached  rex: the clients attached to the session and what sort each is.
-//!           An app is a person; a command line client is a script.
+//! attached  rex: the clients attached to the session of rex the terminal
+//!           is in, and what sort each is. Scripts alone: nobody looks. An
+//!           app among them: nobody can tell, an app is attached to every
+//!           session of its server whatever it shows.
 //! input     a bridge: the screen is read for the input box of the harness
 //!           (`bridge::draft`, from vega 1.0). rex says nothing about it.
 //! dialog    a bridge: the screen is read for the dialogs of the harness
@@ -805,7 +807,7 @@ impl Look {
             None => Told::by_nobody(ProgramStatus::Unknown),
         };
         let attached = match &self.clients {
-            Some(clients) => told::attached(clients, now),
+            Some(clients) => told::attached(clients),
             None => Told::by_nobody(Attached::Unknown),
         };
         let Some(lines) = &self.lines else {
