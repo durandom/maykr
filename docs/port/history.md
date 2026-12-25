@@ -100,7 +100,7 @@ helps name the other command.
 3. **The flag is called `--who`.** A test of the CLI forbade a flag of that name for every command,
    so that nobody can say who is calling. It allows it on `history` alone now, and shows that it
    says nothing about the caller: a session that names the Slayer there stays in its own Project,
-   and without a token nobody is let in.
+   and a call without a token is let in by it no more than without it.
 
 ## Open
 
@@ -119,6 +119,8 @@ helps name the other command.
 - A time on the command line is to the second, and `--since` is inclusive. So an export that goes on
   where the last one ended has the changes of that second twice. `project` and `seq` together tell
   a change apart.
+- An upgrade that went well is no change either: `maykr tool list` shows the version in use, and the
+  daemon's log has every piece. One that went wrong is told to the Slayer, so it is in the history.
 - No role file names the command, and the HUD has no view of it.
 
 ## Later
@@ -133,8 +135,8 @@ helps name the other command.
 ## Needs the real world
 
 - How long a look takes over the real Projects. The daemon answers one request after the other, so
-  everybody else waits as long. It reads every change of a Project each time, with one call of the
-  store's tool.
+  everybody else waits as long. For each Project it asks the store's tool once for what is new, and
+  goes over all the changes, which the adapter holds in memory.
 - What was seen so far, on one machine with other builds on it: 0.25 to 0.4 s for each Project over
   real work stores in a throwaway home. That did not grow up to 309 changes. More was not tried.
   Against a real `maykrd` with one small Project the command took 0.6 to 1.1 s, and once 5 s. Why
@@ -147,6 +149,8 @@ helps name the other command.
 
 - 23 new tests. The tests every command goes through cover it too: no token, a dead token, the help
   and its examples, a daemon that does not answer.
+- The whole workspace, with the real tool of the work store: 2463 tests passed, none failed. The
+  four scenarios of the rehearsal run only when asked for, and were not run.
 - The span parser of `vega post log` was put in first as it is in 1.0. The tests caught both of its
   faults, each on its own: the panic on a last character that is not ASCII, and the overflow.
 - 52 faults were put into the code on purpose, one at a time. Four went unseen and have a test now:
