@@ -85,7 +85,7 @@ The time of the full check hangs on the load more than on anything else, so befo
 no clean comparison. The store tests are two to three times faster. The tests of the worktree tool
 took 58 s before and 89 to 91 s after, those of git and of another host 30 s before and 40 to 58 s
 after; that is the load and not the memory: alone, the 49 contract tests of the worktree tool took
-65 and 79 s in memory, and on the disk, right after, they were not done after 4 min 30 s.
+65 and 79 s in memory and, between the two, 380 s on the disk.
 
 The store tests miss the target of 60 s. They start the tool about 2330 times and take 470 to
 510 s of processor time. On ten cores that is 47 s with nothing else running and every core as
