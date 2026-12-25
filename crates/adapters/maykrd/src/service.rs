@@ -652,7 +652,9 @@ impl Service {
         // After an end like this one launchd starts none. After a failure it
         // does, so a job whose starts fail goes too, if it is known to be
         // the one of this home.
-        let ours = matches!(self.definition()?, Definition::Ours(_));
+        let definition = self.definition();
+        let definition = definition.map_err(|why| format!("{ended}, but {why}"))?;
+        let ours = matches!(definition, Definition::Ours(_));
         match self.loaded() {
             Loaded::Yes if ours => self.unload().map_err(|why| format!("{ended}, but {why}"))?,
             Loaded::Yes => {

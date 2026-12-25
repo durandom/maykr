@@ -1229,6 +1229,20 @@ fn a_stop_says_when_launchd_may_still_hold_the_job() {
     assert_eq!(daemon.ended(), Some(0));
 }
 
+/// Whose job launchd holds is not known then. That the daemon has ended is.
+#[test]
+fn a_stop_says_that_the_daemon_has_ended_when_the_definition_cannot_be_read() {
+    let place = Place::configured();
+    fs::create_dir_all(place.definition()).unwrap();
+    let mut daemon = Running(place.maykrd(&[]).spawn().unwrap());
+    place.wait_for_the_daemon();
+    let unsure = place.job().stop().unwrap_err();
+    assert!(unsure.contains("cannot be read"), "{unsure}");
+    assert!(unsure.contains("has ended"), "{unsure}");
+    assert_eq!(daemon.ended(), Some(0));
+    assert_eq!(place.changes(), Vec::<String>::new());
+}
+
 /// What `maykrd check` prints about the service, and nothing else of it.
 fn checked(place: &Place) -> String {
     let ran = output(place.maykrd(&["check"]));
