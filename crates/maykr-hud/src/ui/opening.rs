@@ -192,7 +192,7 @@ fn told(name: &str, says: &str, width: u16) -> Vec<Line<'static>> {
 }
 
 /// What the daemon said of a session it opened, or of one that was open:
-/// why no app shows it, and all it takes to find it by hand.
+/// why no app was asked to show it, and all it takes to find it by hand.
 ///
 /// The mode is what was asked for: what the harness made of it, only the
 /// session itself shows. How one runs that was open already nobody says:

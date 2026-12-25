@@ -63,7 +63,7 @@ fn names(names: &[String]) -> String {
     }
 }
 
-/// Whether an app shows a session now. One that was asked is said to be
+/// Whether an app was asked to show a session. One that was is said to be
 /// asked: that it did as it was asked, nobody can see. The reason why none
 /// was is said whole, in one line.
 fn shown(shown: &ShownView) -> String {

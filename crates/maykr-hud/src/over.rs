@@ -359,9 +359,9 @@ pub enum Opens {
     Pick(Pick),
     /// It is on its way.
     Sent(Pick),
-    /// What the daemon said, when no app shows the session. It stays on the
-    /// screen until the Slayer leaves it, for where the session is stands
-    /// in it.
+    /// What the daemon said, when no app was asked to show the session. It
+    /// stays on the screen until the Slayer leaves it, for where the session
+    /// is stands in it.
     Open(Box<SeatOpenedView>),
     /// It was refused, or nobody knows.
     Failed(Pick, Trouble),
