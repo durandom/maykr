@@ -28,6 +28,8 @@ fn config() -> Config {
         arena,
         scope,
         claims,
+        model: Default::default(),
+        tiers: None,
     };
     let name = |text: &str| text.parse().expect("a role name");
     Config {

@@ -108,6 +108,7 @@ cases![
     a_managed_key_and_a_fleeting_default_are_rendered_and_a_secret_is_not,
     what_is_rendered_lies_in_the_session_directory_and_is_the_same_each_time,
     the_standing_instructions_are_rendered,
+    the_models_of_the_tiers_reach_no_file_and_never_differ,
     a_fresh_host_lacks_every_managed_key_and_looking_writes_nothing,
     apply_puts_the_host_right_and_is_safe_to_repeat,
     a_change_by_hand_is_drift_and_is_put_right,
@@ -229,6 +230,25 @@ fn the_standing_instructions_are_rendered(bench: &mut dyn ConfigBench) {
     let rendered = bench.config().render(&ask).expect("it renders");
 
     assert_eq!(rendered.instructions, STANDING);
+}
+
+fn the_models_of_the_tiers_reach_no_file_and_never_differ(bench: &mut dyn ConfigBench) {
+    let plain = profile(&bench.keys());
+    let host = bench.host();
+    let tiers = "[tiers]\nflagship = \"large\"\nbalanced = \"medium\"\nbudget = \"small\"\n";
+    let tiers = Profile::parse(tiers).expect("a table of models");
+    let with = tiers.over(&plain).expect("a tier touches no key");
+    let mut ask = ask_in(bench.session_dir());
+
+    ask.profile = plain.clone();
+    let rendered = bench.config().render(&ask).expect("it renders");
+    ask.profile = with.clone();
+    assert_eq!(bench.config().render(&ask).as_ref(), Ok(&rendered));
+
+    assert_eq!(drift(bench, &with, &host), drift(bench, &plain, &host));
+    apply(bench, &plain, &host);
+    assert_eq!(drift(bench, &with, &host), []);
+    assert!(apply(bench, &with, &host).is_nothing());
 }
 
 fn a_fresh_host_lacks_every_managed_key_and_looking_writes_nothing(bench: &mut dyn ConfigBench) {

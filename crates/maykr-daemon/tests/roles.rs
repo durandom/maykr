@@ -5,13 +5,14 @@ mod scratch;
 
 use std::path::Path;
 
-use maykr_core::ProjectKey;
 use maykr_core::harness::May;
 use maykr_core::rule::SeatScope;
+use maykr_core::{ProjectKey, Tier, protocol, tier};
 use maykr_daemon::arenas::ARENAS;
 use maykr_daemon::files::{self, DEFAULT_ROLES, FilesError, Yolo};
 use maykr_daemon::launch::{HOUSE, OPENED, told};
-use maykr_daemon::{CONFIG_ENV, Home, STATE_ENV};
+use maykr_daemon::{CONFIG_ENV, Home, STATE_ENV, profiles};
+use maykr_engine::ModelChoice;
 use scratch::Scratch;
 
 fn home(scratch: &Scratch) -> Home {
@@ -84,13 +85,13 @@ model = "large"
     let name = "sentinel".parse().unwrap();
     let engine = &files.config.roles[&name];
     assert_eq!((engine.scope, engine.claims), (SeatScope::Bead, true));
+    assert_eq!(engine.model, ModelChoice::Named("large".to_owned()));
     let setup = &files.setups[&name];
     assert_eq!(setup.prompt, "You are the test's role.\nDo one thing.\n");
     assert_eq!(setup.needs, ["build", "gpu"]);
     assert_eq!(setup.may, [May::Read, May::Shell]);
     assert!(setup.asks);
     assert_eq!(setup.harness, "some-agent");
-    assert_eq!(setup.model.as_deref(), Some("large"));
 }
 
 #[test]
@@ -102,12 +103,11 @@ fn a_role_may_nothing_and_asks_nobody_unless_the_file_says_so() {
 
     let files = files::load(&home, &project()).unwrap();
 
-    let setup = &files.setups[&"uac".parse().unwrap()];
+    let uac = "uac".parse().unwrap();
+    let setup = &files.setups[&uac];
     assert!(!setup.asks);
-    assert_eq!(
-        (setup.may.len(), setup.needs.len(), &setup.model),
-        (0, 0, &None)
-    );
+    assert_eq!((setup.may.len(), setup.needs.len()), (0, 0));
+    assert_eq!(files.config.roles[&uac].model, ModelChoice::Harness);
 }
 
 /// A role file that says how its role is run, with one more line.
@@ -236,6 +236,120 @@ fn half_a_setup_a_wrong_word_or_an_empty_prompt_refuses_the_configuration() {
     }
 }
 
+/// The role file of a coordinator whose `[harness]` says this about the
+/// model.
+fn on(says: &str) -> String {
+    format!(
+        "arena = \"some-arena\"\nscope = \"project\"\nprompt = \"Coordinate.\"\n\n\
+         [harness]\nname = \"some-agent\"\n{says}"
+    )
+}
+
+const TIERS: &str = "\
+[tiers]
+flagship = \"large\"
+balanced = \"medium\"
+budget = \"small\"
+";
+
+#[test]
+fn a_role_names_a_model_or_a_tier_and_not_both() {
+    let uac = "uac".parse().unwrap();
+    for (says, model) in [
+        ("tier = \"balanced\"\n", ModelChoice::Tier(Tier::Balanced)),
+        (
+            "model = \"special\"\n",
+            ModelChoice::Named("special".to_owned()),
+        ),
+        ("", ModelChoice::Harness),
+    ] {
+        let scratch = Scratch::new("roles");
+        let home = with_roles(&scratch, &[("uac", &on(says))]);
+        write(&profiles::global_file(&home, "some-agent"), TIERS);
+        let of_project = home.project_config(&project()).join("harness");
+        let cheaper = "[tiers]\nbudget = \"tiny\"\n";
+        write(&of_project.join("some-agent.toml"), cheaper);
+
+        let files = files::load(&home, &project()).unwrap();
+
+        let role = &files.config.roles[&uac];
+        assert_eq!(role.model, model);
+        // The table is there whatever the role says: a label may ask for a
+        // tier. The narrower layer wins.
+        let models = role.tiers.as_ref().expect("a table");
+        assert_eq!(models.of(Tier::Flagship), "large");
+        assert_eq!(models.of(Tier::Budget), "tiny");
+    }
+
+    for (says, said) in [
+        (
+            "model = \"special\"\ntier = \"balanced\"\n",
+            "a model and a tier",
+        ),
+        ("tier = \"huge\"\n", "\"huge\" is not a tier"),
+    ] {
+        let scratch = Scratch::new("roles");
+        let home = with_roles(&scratch, &[("uac", &on(says))]);
+        write(&profiles::global_file(&home, "some-agent"), TIERS);
+        let refused = files::load(&home, &project()).unwrap_err();
+        let FilesError::Invalid { path, reason } = &refused else {
+            panic!("{says}: {refused:?}");
+        };
+        assert!(path.ends_with("roles/uac.toml"), "{path:?}");
+        assert!(reason.contains(said), "{says}: {reason}");
+    }
+}
+
+#[test]
+fn a_tier_without_a_model_refuses_the_configuration_and_prints_the_table_to_add() {
+    let scratch = Scratch::new("roles");
+    let home = with_roles(&scratch, &[("uac", &on("tier = \"balanced\"\n"))]);
+    let file = profiles::global_file(&home, "some-agent");
+
+    let refused = files::load(&home, &project()).unwrap_err();
+
+    let FilesError::Invalid { path, reason } = &refused else {
+        panic!("{refused:?}");
+    };
+    assert!(path.ends_with("roles/uac.toml"), "{path:?}");
+    // Where it belongs, and who writes that file when it is not there.
+    assert!(reason.contains(file.to_str().unwrap()), "{reason}");
+    assert!(reason.contains("`maykrd init`"), "{reason}");
+    // What it prints is all that was missing, but for the names.
+    let table = &reason[reason.find("[tiers]").expect("a table")..];
+    assert_eq!(table.matches("\"<model>\"").count(), 3, "{table}");
+    write(&file, &table.replace("<model>", "medium"));
+    let files = files::load(&home, &project()).unwrap();
+    let role = &files.config.roles[&"uac".parse().unwrap()];
+    assert_eq!(role.model, ModelChoice::Tier(Tier::Balanced));
+}
+
+#[test]
+fn a_table_that_leaves_a_tier_out_is_refused_whatever_the_role_says() {
+    for says in ["tier = \"balanced\"\n", "model = \"special\"\n", ""] {
+        let scratch = Scratch::new("roles");
+        let home = with_roles(&scratch, &[("uac", &on(says))]);
+        let part = TIERS.replace("budget = \"small\"\n", "");
+        write(&profiles::global_file(&home, "some-agent"), &part);
+
+        let refused = files::load(&home, &project()).unwrap_err().to_string();
+
+        // The line to add, and none that is there.
+        assert!(refused.contains("budget = \"<model>\""), "{refused}");
+        assert!(!refused.contains("balanced = "), "{refused}");
+    }
+}
+
+#[test]
+fn a_harness_without_a_table_is_fine_for_a_role_that_names_no_tier() {
+    let scratch = Scratch::new("roles");
+    let home = with_roles(&scratch, &[("uac", &on("model = \"special\"\n"))]);
+
+    let files = files::load(&home, &project()).unwrap();
+
+    assert_eq!(files.config.roles[&"uac".parse().unwrap()].tiers, None);
+}
+
 #[test]
 fn a_role_runs_in_the_first_arena_that_has_everything_it_needs() {
     let scratch = Scratch::new("roles");
@@ -310,15 +424,50 @@ fn without_declared_arenas_a_role_must_name_its_arena() {
     assert!(refused.to_string().contains(ARENAS), "{refused}");
 }
 
+/// The shipped roles, loaded. Their harness has a model for every tier.
+fn shipped() -> files::ProjectFiles {
+    let scratch = Scratch::new("roles");
+    let home = with_roles(&scratch, DEFAULT_ROLES);
+    write(&home.config().join(ARENAS), TWO_ARENAS);
+    for (role, text) in DEFAULT_ROLES {
+        let file: toml::Table = text.parse().unwrap_or_else(|e| panic!("{role}: {e}"));
+        let harness = file["harness"]["name"].as_str().expect("a name");
+        write(&profiles::global_file(&home, harness), TIERS);
+    }
+    files::load(&home, &project()).unwrap()
+}
+
+#[test]
+fn every_shipped_role_names_a_tier() {
+    let files = shipped();
+
+    let on = |name: &str| files.config.roles[&name.parse().unwrap()].model.clone();
+    assert_eq!(on("pm"), ModelChoice::Tier(Tier::Flagship));
+    assert_eq!(on("uac"), ModelChoice::Tier(Tier::Flagship));
+    assert_eq!(on("sentinel"), ModelChoice::Tier(Tier::Balanced));
+}
+
+#[test]
+fn the_uac_is_told_of_the_tier_labels_and_every_one_it_is_told_of_counts() {
+    let (_, uac) = DEFAULT_ROLES
+        .iter()
+        .find(|(name, _)| *name == "uac")
+        .expect("the UAC's file");
+    // What a role is told to put on a bead is what the daemon reads there.
+    let words = uac.split('`').flat_map(str::split_whitespace);
+    let labels = words.filter(|word| word.starts_with(protocol::TIER));
+    let named: Vec<Tier> = labels
+        .map(|label| tier::of_label(label).expect("a tier").expect("a label"))
+        .collect();
+    assert_eq!(named, [Tier::Flagship, Tier::Budget]);
+}
+
 #[test]
 fn maykr_ships_a_role_file_for_pm_uac_and_sentinel_that_the_daemon_loads() {
     let names: Vec<&str> = DEFAULT_ROLES.iter().map(|(name, _)| *name).collect();
     assert_eq!(names, ["pm", "sentinel", "uac"]);
-    let scratch = Scratch::new("roles");
-    let home = with_roles(&scratch, DEFAULT_ROLES);
-    write(&home.config().join(ARENAS), TWO_ARENAS);
 
-    let files = files::load(&home, &project()).unwrap();
+    let files = shipped();
 
     assert_eq!(files.setups.len(), 3);
     for (name, setup) in &files.setups {
@@ -418,7 +567,7 @@ fn every_command_a_shipped_prompt_names_is_one_the_cli_has() {
     // nobody has sends its reader into a wall.
     let known = [
         "brief", "show", "report", "ask", "post", "notify", "briefing", "ready", "list", "create",
-        "assign", "land", "update", "comment", "inbox", "seat", "waits",
+        "assign", "land", "update", "comment", "inbox", "seat", "waits", "label",
     ];
     let house = ("the house text", HOUSE);
     let opened = ("the first instruction of an opened session", OPENED);

@@ -80,6 +80,8 @@ fn config() -> Config {
         arena,
         scope,
         claims,
+        model: Default::default(),
+        tiers: None,
     };
     Config {
         project: parsed("maykr"),

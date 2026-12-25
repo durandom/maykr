@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use maykr_core::rule::SeatScope;
-use maykr_core::{ArenaName, ProjectKey, RoleName};
+use maykr_core::{ArenaName, Models, ProjectKey, RoleName, Tier};
 use thiserror::Error;
 
 /// The configuration of the engine for one Project.
@@ -58,6 +58,40 @@ pub struct RoleConfig {
     /// Whether the role claims its bead, the bead of its seat address, when
     /// it fetches its brief. Only a role with a seat per bead has one.
     pub claims: bool,
+    /// What the role says about the model its sessions run on.
+    pub model: ModelChoice,
+    /// The model every tier stands for in the configuration of its harness.
+    /// It stands beside what the role says, whatever that is: a label on a
+    /// bead may ask for a tier. `None`: the harness has no such table.
+    pub tiers: Option<Models>,
+}
+
+/// What a role says about the model its sessions run on.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum ModelChoice {
+    /// Nothing: the harness chooses.
+    #[default]
+    Harness,
+    /// This one, as the harness names it.
+    Named(String),
+    /// The one this tier stands for.
+    Tier(Tier),
+}
+
+impl RoleConfig {
+    /// The model a session of the role runs on: the one of the tier a label
+    /// asks for, else what the role says. `Ok(None)` leaves it to the
+    /// harness. An error is the tier no model is there for.
+    pub(crate) fn model_for(&self, label: Option<Tier>) -> Result<Option<String>, Tier> {
+        let tier = match (label, &self.model) {
+            (Some(tier), _) => tier,
+            (None, ModelChoice::Tier(tier)) => *tier,
+            (None, ModelChoice::Named(model)) => return Ok(Some(model.clone())),
+            (None, ModelChoice::Harness) => return Ok(None),
+        };
+        let models = self.tiers.as_ref().ok_or(tier)?;
+        Ok(Some(models.of(tier).to_owned()))
+    }
 }
 
 /// Why a configuration is refused.
@@ -66,6 +100,10 @@ pub enum ConfigError {
     /// A role with one seat for the Project has no bead of its own to claim.
     #[error("the role {role} has one seat for the Project and so no bead of its own to claim")]
     ClaimWithoutBead { role: RoleName },
+
+    /// A role on a tier could start nothing where no model stands for one.
+    #[error("the role {role} runs on the tier {tier}, and its harness has no model for a tier")]
+    TierWithoutModel { role: RoleName, tier: Tier },
 }
 
 impl Config {
@@ -75,6 +113,11 @@ impl Config {
             if role.claims && role.scope == SeatScope::Project {
                 return Err(ConfigError::ClaimWithoutBead { role: name.clone() });
             }
+            role.model_for(None)
+                .map_err(|tier| ConfigError::TierWithoutModel {
+                    role: name.clone(),
+                    tier,
+                })?;
         }
         Ok(())
     }

@@ -17,6 +17,9 @@
 //! it cannot keep it, and the file goes when the session is stopped or
 //! forgotten.
 //!
+//! The model the engine chose goes no further either: it is the harness's
+//! to put into the command, and the mux behind is handed none.
+//!
 //! An Arena on another host has a ground of its own (`Placing::ground`):
 //! the files of its sessions, the one of the token too, are written there,
 //! by commands, and nothing of them on the daemon's disk.
@@ -284,6 +287,7 @@ impl<M: Mux, H: Harness + HarnessConfig> Launching<M, H> {
         // them, and only such a session runs in yolo, when its role file
         // says so. One the daemon starts by itself never does.
         let opened = spec.run.opened;
+        let mut spec = spec.clone();
         let ask = Ask {
             role: spec.role.clone(),
             seat: spec.seat.clone(),
@@ -294,7 +298,7 @@ impl<M: Mux, H: Harness + HarnessConfig> Launching<M, H> {
             may: role.may.clone(),
             asks: role.asks || opened,
             yolo: opened && role.yolo == Yolo::Opened,
-            model: role.model.clone(),
+            model: spec.run.model.take(),
             conversation: Conversation::Fresh,
             profile: role.profile.clone(),
             session_dir: dir.clone(),
@@ -303,7 +307,6 @@ impl<M: Mux, H: Harness + HarnessConfig> Launching<M, H> {
         };
         let harness = self.harnesses.get(arena).unwrap_or(&self.harness);
         let mut plan = harness.plan(&ask).map_err(|error| error.to_string())?;
-        let mut spec = spec.clone();
         // Out of the launch spec and into a file: see the head of this file.
         let mut token_file = None;
         if let Some(token) = spec.run.token.take() {

@@ -37,9 +37,10 @@ fn id() -> SummonId {
 }
 
 /// The launch spec as the engine and the minting mux hand it on: who the
-/// session is, and its token.
+/// session is, the model it is to run, and its token.
 fn spec(id: &SummonId) -> LaunchSpec {
     let mut spec = LaunchSpec::for_summon(id, &"maykr-12".parse().expect("a bead id"));
+    spec.run.model = Some("large".to_owned());
     spec.run.token = Some(Secret::new(TOKEN));
     spec
 }
@@ -53,7 +54,6 @@ fn role() -> RoleSetup {
     RoleSetup {
         prompt: "You are the test's sentinel.\n".to_owned(),
         harness: "fake".to_owned(),
-        model: Some("large".to_owned()),
         may: vec![May::Read, May::Shell],
         asks: false,
         yolo: Yolo::Never,
@@ -120,11 +120,14 @@ fn a_start_hands_the_mux_the_program_its_environment_its_directory_and_the_daemo
         first.ends_with(&format!("You are the test's sentinel.\n\n{OPENING}")),
         "{first:?}"
     );
+    // The model is the harness's to put into the command. The mux could do
+    // nothing with it and is handed none.
     assert!(
         run.command
             .windows(2)
             .any(|pair| pair == ["--model", "large"])
     );
+    assert_eq!(run.model, None);
     assert_eq!(run.dir.as_deref(), Some(Path::new("/work/maykr")));
     assert_eq!(run.daemon.as_deref(), Some("unix:/run/maykr/daemon.sock"));
     assert_eq!(run.env["FAKE_AGENT_SEAT"], "sentinel@maykr/maykr-12");

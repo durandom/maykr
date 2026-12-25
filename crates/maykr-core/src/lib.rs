@@ -31,6 +31,7 @@ mod seat;
 pub mod steering;
 mod summon;
 mod terminals;
+pub mod tier;
 mod worktree;
 
 pub use actor::{Actor, ActorKind};
@@ -64,6 +65,7 @@ pub use report::{Report, WaitingOn};
 pub use seat::SeatAddress;
 pub use summon::SummonId;
 pub use terminals::{Program, TerminalError, TerminalId, Terminals};
+pub use tier::{Models, Tier};
 pub use worktree::{LoneCommit, Unpublished, Worktree, WorktreeError, Worktrees};
 
 // The tools an adapter drives, and the commands that put them on a host.
