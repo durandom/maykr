@@ -142,6 +142,8 @@ fn config() -> Config {
         arena: "ganymede".parse().unwrap(),
         scope,
         claims: false,
+        model: Default::default(),
+        tiers: None,
     };
     Config {
         project: key("maykr"),

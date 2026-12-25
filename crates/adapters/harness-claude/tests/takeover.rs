@@ -24,6 +24,15 @@ fn profile(file: &str) -> Profile {
     Profile::parse(file).expect("a profile")
 }
 
+/// What maykr ships, declared in a profile that says something else about
+/// who writes on a host.
+fn shipped_in(mut other: Profile) -> Profile {
+    for (key, setting) in profile(PROFILE).settings() {
+        other.declare(key.clone(), setting.clone()).unwrap();
+    }
+    other
+}
+
 fn beside(file: &Path, suffix: &str) -> PathBuf {
     let mut name = file.as_os_str().to_owned();
     name.push(suffix);
@@ -153,6 +162,20 @@ fn the_settings_of_a_host_that_has_none_are_made_and_a_host_without_the_harness_
     assert_eq!(harness().drift(&shipped, &host).unwrap(), []);
     // No copy is kept of a file that was not there.
     assert!(!backup(&settings_file(&host)).exists());
+
+    // Once nobody else writes there, all that is declared is made.
+    let alone = shipped_in(profile("[held]\n"));
+    let applied = harness().apply(&alone, &host).unwrap();
+    assert_eq!(applied.set, ["hooks", "statusLine"]);
+    assert_eq!(applied.defaulted, ["theme"]);
+    let expected = json!({
+        "env": { "DISABLE_AUTOUPDATER": "1" },
+        "hooks": {},
+        "statusLine": { "type": "command", "command": "maykr-statusline" },
+        "theme": "dark",
+    });
+    assert_eq!(Json::Object(object(&settings_file(&host))), expected);
+    assert_eq!(harness().drift(&alone, &host).unwrap(), []);
 
     // Where the harness was never set up, nothing is made up.
     let nobody = maykr_core::harness_config::Host {
@@ -405,14 +428,17 @@ fn without_the_table_no_settings_file_is_written() {
     let host = scratch.host("home");
     // A profile from before there was such a table, as a host may have it
     // in its configuration still, with a key of the state file.
-    let mut old = Profile::default();
-    for (key, setting) in profile(PROFILE).settings() {
-        old.declare(key.clone(), setting.clone()).unwrap();
-    }
+    let mut old = shipped_in(Profile::default());
     let off = Setting::Managed(Value::Boolean(false));
     old.declare(key("copyOnSelect"), off).unwrap();
     old.set_host_text("Write English.\n");
-    let left = ["copyOnSelect", "env.DISABLE_AUTOUPDATER", "hooks", "theme"];
+    let left = [
+        "copyOnSelect",
+        "env.DISABLE_AUTOUPDATER",
+        "hooks",
+        "statusLine",
+        "theme",
+    ];
     let (settings, state) = (settings_file(&host), state_file(&host));
 
     // No settings are made where there are none.
@@ -436,7 +462,7 @@ fn without_the_table_no_settings_file_is_written() {
     std::fs::write(&settings, &before).unwrap();
     std::fs::write(&state, "{ \"copyOnSelect\": true }").unwrap();
     let applied = harness().apply(&old, &host).unwrap();
-    assert_eq!(applied.left, left[..3]);
+    assert_eq!(applied.left, left[..4]);
     assert!(applied.written.is_empty(), "{applied:?}");
     assert_eq!(read(&settings), before);
     assert_eq!(read(&state), "{ \"copyOnSelect\": true }");

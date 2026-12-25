@@ -41,6 +41,14 @@ pub(crate) fn check_token(what: &'static str, text: &str) -> Result<(), ParseErr
     Ok(())
 }
 
+/// Whether a text begins like `prefix`, whatever its case and whatever blanks
+/// stand before it: some store or reader might take the one for the other.
+pub(crate) fn starts_like(text: &str, prefix: &str) -> bool {
+    text.trim_start()
+        .get(..prefix.len())
+        .is_some_and(|start| start.eq_ignore_ascii_case(prefix))
+}
+
 /// Defines a type that wraps a text checked by `$check`. Its text form and its
 /// JSON form are that text; parsing is the only way to make one.
 macro_rules! text_newtype {

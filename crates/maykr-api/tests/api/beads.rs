@@ -288,6 +288,89 @@ fn list_says_what_steering_makes_of_every_bead_when_it_is_asked() {
     assert!(!of(&w.tracker).go_in_effect);
 }
 
+/// Puts a label on `one`, as the Slayer.
+fn label(w: &World, label: &str) -> Result<Reply, maykr_api::ApiError> {
+    let add = Verb::LabelAdd {
+        bead: w.one.clone(),
+        label: label.to_owned(),
+    };
+    w.call(&w.slayer(), add)
+}
+
+fn unlabel(w: &World, label: &str) -> Result<Reply, maykr_api::ApiError> {
+    let remove = Verb::LabelRemove {
+        bead: w.one.clone(),
+        label: label.to_owned(),
+    };
+    w.call(&w.slayer(), remove)
+}
+
+#[test]
+fn an_unknown_or_a_second_tier_label_is_refused_where_it_is_put_on() {
+    let w = world();
+    assert!(changed(label(&w, "tier:budget")));
+    // Again: nothing to do, and that is no error.
+    assert!(!changed(label(&w, "tier:budget")));
+
+    let second = label(&w, "tier:flagship").unwrap_err();
+
+    assert_eq!(second.code, ErrorCode::BadRequest);
+    let command = format!("`maykr label remove {} 'tier:budget'`", w.one);
+    assert!(second.message.contains(&command), "{second}");
+    // One that names no tier is refused for that, whatever else is there:
+    // the one that counts stays on.
+    let unknown = label(&w, "tier:huge").unwrap_err();
+    assert_eq!(unknown.code, ErrorCode::BadRequest);
+    let there_are = "tier:flagship, tier:balanced or tier:budget";
+    assert!(unknown.message.contains(there_are), "{unknown}");
+    // A label about anything else is none of this.
+    assert!(changed(label(&w, "parser")));
+    let labels = w.store().show(&w.one).unwrap().labels;
+    assert_eq!(labels, ["parser", "tier:budget"].map(str::to_owned).into());
+
+    // What the refusal says to do helps.
+    assert!(changed(unlabel(&w, "tier:budget")));
+    assert!(changed(label(&w, "tier:flagship")));
+}
+
+#[test]
+fn a_tier_label_in_another_spelling_is_refused_and_not_kept_unread() {
+    let w = world();
+    for spelled in [
+        "Tier:flagship",
+        "TIER:budget",
+        " tier:balanced",
+        "tier:Flagship",
+        "tier:budget ",
+        "tier:",
+    ] {
+        let refused = label(&w, spelled).unwrap_err();
+        assert_eq!(refused.code, ErrorCode::BadRequest, "{spelled:?}");
+        assert!(refused.message.contains("tier:flagship"), "{refused}");
+    }
+    assert!(w.store().show(&w.one).unwrap().labels.is_empty());
+}
+
+#[test]
+fn a_tier_label_nobody_can_read_is_taken_off_before_another_goes_on() {
+    let w = world();
+    // It came past the API, as from an import. A shell takes the command
+    // the refusal names as it stands, whatever is in the label.
+    let odd = "Tier:it's $(big)";
+    let mut store = w.store();
+    store.add_label(&Actor::Slayer, &w.one, odd, t(0)).unwrap();
+
+    let refused = label(&w, "tier:budget").unwrap_err();
+
+    assert_eq!(refused.code, ErrorCode::BadRequest);
+    let command = format!("`maykr label remove {} 'Tier:it'\\''s $(big)'`", w.one);
+    assert!(refused.message.contains(&command), "{refused}");
+    // It keeps no other label out.
+    assert!(changed(label(&w, "parser")));
+    assert!(changed(unlabel(&w, odd)));
+    assert!(changed(label(&w, "tier:budget")));
+}
+
 #[test]
 fn a_session_creates_comments_labels_and_orders_as_its_seat() {
     let w = world();

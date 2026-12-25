@@ -11,7 +11,7 @@ use maykr_core::{
     Actor, BY_HAND, Backlog, Bead, BeadError, BeadFilter, BeadId, BeadKind, BeadState, BeadStore,
     BeadUpdate, ChangeKind, ChangeSeq, ForgeTokenError, ForgeTokens, InboxKind, Ledger,
     LedgerState, Mux, NewBead, OPENED, ProjectKey, Repository, SeatAddress, Seated, Secret,
-    SessionId, SessionState, SummonId, TerminalError, Timestamp, WorktreeError, field,
+    SessionId, SessionState, SummonId, TerminalError, Timestamp, WorktreeError, field, tier,
 };
 use maykr_engine::{
     BriefError, Config, DiscardError, Engine, EngineError, NoWork, Opened, Pumped, SeatError,
@@ -1275,6 +1275,34 @@ fn reserved_label(label: &str) -> Result<(), ApiError> {
     Ok(())
 }
 
+/// Refuses a tier label the bead would then be stuck with: one that names
+/// no tier, and a second one. No session starts for a bead with either, and
+/// whoever puts it on hears why here and not from the daemon's log.
+fn tier_label<S: BeadStore>(
+    store: &Guarded<S>,
+    bead: &BeadId,
+    label: &str,
+) -> Result<(), ApiError> {
+    match tier::of_label(label) {
+        Ok(None) => return Ok(()),
+        Ok(Some(_)) => {}
+        Err(why) => return refuse(ErrorCode::BadRequest, why.to_string()),
+    }
+    let labels = store.show(bead)?.labels;
+    let another = |other: &&String| *other != label && tier::of_label(other) != Ok(None);
+    if let Some(other) = labels.iter().find(another) {
+        // As one word for a shell, whatever is in it: it may have come past
+        // this check.
+        let word = other.replace('\'', r"'\''");
+        let message = format!(
+            "{bead} carries the tier label {other:?}, and a bead has one: take that one off \
+             first with `maykr label remove {bead} '{word}'`"
+        );
+        return refuse(ErrorCode::BadRequest, message);
+    }
+    Ok(())
+}
+
 fn reserved_metadata(key: &str) -> Result<(), ApiError> {
     if is_reserved_metadata(key) {
         let message = format!(
@@ -1586,6 +1614,7 @@ fn in_project<P: Projects, T: Tokens>(
         }
         Verb::LabelAdd { bead, label } => {
             reserved_label(label)?;
+            tier_label(engine.store(), bead, label)?;
             written(engine.store_mut(), bead, |store| {
                 store.add_label(&actor, bead, label, now)
             })

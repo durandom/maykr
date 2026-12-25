@@ -922,6 +922,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "maykr-statusline"
+version = "0.0.0"
+dependencies = [
+ "maykr-core",
+ "maykr-git-lab",
+ "serde_json",
+ "unicode-width",
+]
+
+[[package]]
 name = "maykr-terminal"
 version = "0.0.0"
 

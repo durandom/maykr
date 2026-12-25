@@ -31,6 +31,7 @@ mod seated;
 mod silence;
 mod stalls;
 mod tick;
+mod tier;
 mod waits;
 mod work;
 mod worktrees;
@@ -134,6 +135,8 @@ fn config() -> Config {
         arena,
         scope,
         claims,
+        model: Default::default(),
+        tiers: None,
     };
     Config {
         project: parsed("maykr"),

@@ -53,9 +53,9 @@ The instruction file of a host is no key. It has one owner, so its text is writt
   - What the layers give a Session has neither. An adapter that got it for a host by mistake would write no
     settings there.
   - `Applied::left`: the declared keys that differ and were not written, because the table is missing.
-- **Contract** (`maykr-testkit/src/harness_config_contract.rs`): eight cases more, 22 in all. `drift` now
-  names every write, a default too. A bench says with `owns_settings` whether the settings of a host are the
-  daemon's at all. The fake keeps all of it.
+- **Contract** (`maykr-testkit/src/harness_config_contract.rs`): eight cases more, 23 in all with the one of
+  the tiers. `drift` now names every write, a default too. A bench says with `owns_settings` whether the
+  settings of a host are the daemon's at all. The fake keeps all of it.
 - **`harness-files`**:
   - `instructions::apply` compares the file with the declared text and writes it, for all three harnesses. The
     first write leaves what was there as `<file>.before-maykr`, and nothing overwrites that. Where there was no
@@ -123,8 +123,9 @@ of a host then do nothing, and another one checks that none is written or named.
 - The script that replaces a file there (`PUT` in `harness-files/src/checkout.rs`) does not know the two rules
   about links yet: it replaces every link by a file. The trust for a directory goes through it today.
 
-**Branches**: `p-tiers` edits the same places in `Profile::parse`, `Profile::over`, the list of the cases and
-`profile.toml`. `p-config` declares `statusLine`, which vega 1.0 holds: that is allowed.
+**Merged with `tiers` and `config`** (`docs/port/tiers.md`, `docs/port/config.md`): a profile may have `[tiers]`
+and `[held]`. What the layers give a Session keeps the first and drops the second. The shipped profile
+declares `statusLine` for the Sessions, and vega 1.0 holds that key on a host: there its own line stays.
 
 ## Decided
 
@@ -237,7 +238,7 @@ the other are refused":
 > one owner and lies neither above nor below a declared one. Without the table no settings of a host are
 > written; an empty one says that nobody else writes.
 
-The same paragraph counts 13 cases of the contract. It has 22.
+The same paragraph counts 13 cases of the contract. It has 23.
 
 `PLAN.md`, step 9, "Decided: the global layer maykr ships", in place of "(a hook nobody declared is drift)":
 
@@ -271,6 +272,11 @@ and in place of the sentence that begins "A file that is not what the program wr
 `PLAN.md`, the paragraph "The other writers", in place of "once a layer declares instructions":
 
 > once a text for the host is declared
+
+`PLAN.md`, step 15, after "Needs a hand on a home set up before: ... and `statusLine` inside `[managed]`":
+
+> `[held]` as it is in the shipped file comes with them, before anything is written on a host. Without that
+> table maykr writes no settings there.
 
 `PLAN.md`, a new step:
 

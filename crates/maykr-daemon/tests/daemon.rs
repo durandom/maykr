@@ -51,6 +51,8 @@ fn config() -> Config {
         arena: parsed(arena),
         scope,
         claims,
+        model: Default::default(),
+        tiers: None,
     };
     Config {
         project: parsed("maykr"),

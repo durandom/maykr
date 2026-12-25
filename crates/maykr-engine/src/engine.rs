@@ -10,7 +10,7 @@ use maykr_core::{
     ChangeName, ChangeSeq, EndName, Forge, Gate, InboxKind, Intent, KeptWorktree, LaunchSpec,
     Ledger, LedgerError, LedgerState, Mux, MuxError, Pointer, Reaction, ReactionIntent,
     SeatAddress, Sent, Session, SessionEnd, SessionId, SessionState, Stall, Stalled, Started,
-    SummonId, Timestamp,
+    SummonId, Timestamp, tier,
 };
 use thiserror::Error;
 
@@ -644,7 +644,15 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
             self.mark(state, id, |intent| intent.at_cap = true)?;
             return Ok(Step::Pending(Pending::AtCap { running, cap }));
         }
-        let spec = LaunchSpec::for_summon(id, &intent.bead);
+        let mut spec = LaunchSpec::for_summon(id, &intent.bead);
+        spec.run.model = match self.model(seat) {
+            Ok(model) => model,
+            Err(reason) => {
+                // A place is free: that is not what it waits for any more.
+                self.mark(state, id, |intent| intent.at_cap = false)?;
+                return Ok(Step::Unknown { reason });
+            }
+        };
         // The start makes the worktree of the seat: from this save on it is
         // looked after.
         if seat.bead.is_some() {
@@ -862,6 +870,29 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
 
     pub(crate) fn role(&self, seat: &SeatAddress) -> Option<&RoleConfig> {
         self.config.roles.get(&seat.role)
+    }
+
+    /// The model the next session of a seat is started with: that of the
+    /// tier a label on the bead of the seat asks for, else what its role
+    /// says. The bead the seat is woken for does not count when it is
+    /// another. `Ok(None)` leaves it to the harness. An error says why
+    /// nobody can tell.
+    pub(crate) fn model(&self, seat: &SeatAddress) -> Result<Option<String>, String> {
+        let Some(role) = self.role(seat) else {
+            return Err(format!("no role {} is configured", seat.role));
+        };
+        let mut label = None;
+        if let Some(id) = &seat.bead {
+            let bead = self.store.show(id).map_err(|error| error.to_string())?;
+            label = tier::labelled(&bead).map_err(|error| format!("bead {id}: {error}"))?;
+        }
+        role.model_for(label).map_err(|tier| {
+            format!(
+                "{seat} is to run on {}, and the configuration of its harness has no [tiers] \
+                 that say which model that is",
+                tier.label()
+            )
+        })
     }
 
     /// The Arena of a seat and the session that runs for the seat there, if

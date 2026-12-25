@@ -292,6 +292,8 @@ pub fn full_spec(id: &SummonId, on: &str) -> LaunchSpec {
         token: Some(Secret::new(TOKEN)),
         daemon: Some("tcp:ganymede:7411".to_owned()),
         opened: false,
+        // A mux is handed none (see `Run::model`).
+        model: None,
     };
     spec
 }

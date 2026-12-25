@@ -15,6 +15,10 @@
 //! - secret: a login. It has no value in a profile, is never written and
 //!   never shown.
 //!
+//! A profile also says which model of the harness each tier stands for
+//! (`tier`). That is no setting: the daemon reads it when it chooses the
+//! model of a Session, and no file of the harness holds it.
+//!
 //! Two parts of a profile are about the files of a host alone. The global
 //! layer has them, and no Session gets them:
 //!
@@ -39,6 +43,7 @@ use std::str::FromStr;
 use thiserror::Error;
 
 use crate::harness::{Ask, PlanFile};
+use crate::{Models, Tier};
 
 /// The value of a setting: what a file of the configuration tree can say.
 /// A table is names with values.
@@ -195,6 +200,8 @@ pub struct Profile {
     host_text: Option<String>,
     skills: Vec<String>,
     plugins: Vec<String>,
+    /// The model of each tier this layer says something about.
+    tiers: BTreeMap<Tier, String>,
 }
 
 /// The tables and keys of a profile file.
@@ -205,6 +212,7 @@ const HELD: &str = "held";
 const INSTRUCTIONS: &str = "instructions";
 const SKILLS: &str = "skills";
 const PLUGINS: &str = "plugins";
+const TIERS: &str = "tiers";
 
 fn invalid(reason: impl ToString) -> ProfileError {
     ProfileError::Invalid {
@@ -241,6 +249,7 @@ impl Profile {
     ///
     /// [managed]                    "<key>" = <value>, written by the daemon
     /// [fleeting]                   "<key>" = <default>, set once
+    /// [tiers]                      <tier> = "<model>", as the harness names it
     /// [held]                       "<owner>" = ["<key>", ...], written by
     ///                              somebody else on a host
     /// ```
@@ -286,6 +295,19 @@ impl Profile {
                         profile.declare(key.parse()?, setting)?;
                     }
                 }
+                TIERS => {
+                    let entries = value.as_table();
+                    let entries = entries
+                        .ok_or_else(|| invalid(format!("[{TIERS}] is a table of models")))?;
+                    for (tier, model) in entries {
+                        let tier: Tier = tier.parse().map_err(invalid)?;
+                        let model = model.as_str().filter(|model| !model.trim().is_empty());
+                        let model = model.ok_or_else(|| {
+                            invalid(format!("{tier} in [{TIERS}] is the name of a model"))
+                        })?;
+                        profile.tiers.insert(tier, model.to_owned());
+                    }
+                }
                 HELD => {
                     let owners = value.as_table().ok_or_else(|| {
                         invalid(format!(
@@ -303,7 +325,7 @@ impl Profile {
                 other => {
                     return Err(invalid(format!(
                         "{other} is not a part of a profile: it has {INSTRUCTIONS}, {SKILLS}, \
-                         {PLUGINS}, {SECRET}, [{MANAGED}], [{FLEETING}] and [{HELD}]"
+                         {PLUGINS}, {SECRET}, [{MANAGED}], [{FLEETING}], [{TIERS}] and [{HELD}]"
                     )));
                 }
             }
@@ -434,9 +456,29 @@ impl Profile {
         &self.plugins
     }
 
+    /// The model of every tier. `Ok(None)`: the profile names none. One
+    /// that names some of them is an error with the tiers it leaves out.
+    pub fn models(&self) -> Result<Option<Models>, Vec<Tier>> {
+        if self.tiers.is_empty() {
+            return Ok(None);
+        }
+        let named = |tier: Tier| self.tiers.get(&tier).cloned();
+        let all = [Tier::Flagship, Tier::Balanced, Tier::Budget].map(named);
+        if let [Some(flagship), Some(balanced), Some(budget)] = all {
+            return Ok(Some(Models {
+                flagship,
+                balanced,
+                budget,
+            }));
+        }
+        let left_out = |tier: &Tier| !self.tiers.contains_key(tier);
+        Err(Tier::ALL.iter().copied().filter(left_out).collect())
+    }
+
     /// This layer with a narrower one laid over it. A key of the narrower
-    /// layer replaces the same key here, with its kind. Instructions and
-    /// lists add up, the wider layer's first.
+    /// layer replaces the same key here, with its kind, and so does the
+    /// model of a tier. Instructions and lists add up, the wider layer's
+    /// first.
     ///
     /// The result is for a Session, so nothing in it is about a host: an
     /// adapter that got it for one would write no settings there.
@@ -481,6 +523,9 @@ impl Profile {
                 }
             }
         }
+        let theirs = narrower.tiers.iter();
+        all.tiers
+            .extend(theirs.map(|(tier, model)| (*tier, model.clone())));
         Ok(all)
     }
 }

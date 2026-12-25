@@ -1411,6 +1411,10 @@ fn a_daemon_started_again_after_a_kill_has_the_work_it_had() {
         place.path("no-mux.sock").display()
     );
     place.write("c/arenas.toml", &arena);
+    // The roles of a Project name tiers: `maykrd init` writes the models
+    // they stand for, and without them no Project is declared.
+    let init = place.ran(&["init"]);
+    assert!(init.status.success(), "{init:?}");
 
     let mut looped = looped(&place);
     place.wait_for_the_daemon();

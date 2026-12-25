@@ -5,7 +5,7 @@
 mod support;
 
 use std::fs;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use maykr_core::{Gate, GateError, GateStarted, GateStatus};
 use maykr_gate_local::{ConfigError, LocalGate, inherited_env};
@@ -383,7 +383,16 @@ wait
 
         gate.stop(&run);
 
-        let left = members(&group);
+        // A killed process is listed until the system has taken it away,
+        // and a busy machine takes its time over hundreds of them. One
+        // that the signal missed sleeps on for a minute, far longer than
+        // this waits.
+        let begun = Instant::now();
+        let mut left = members(&group);
+        while !left.is_empty() && begun.elapsed() < Duration::from_secs(30) {
+            std::thread::sleep(Duration::from_millis(50));
+            left = members(&group);
+        }
         assert!(left.is_empty(), "round {round}, still there: {left:?}");
         let status = gate.status(&run);
         assert!(matches!(status, GateStatus::Unknown { .. }), "{status:?}");
