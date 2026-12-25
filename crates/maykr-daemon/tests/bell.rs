@@ -1072,6 +1072,29 @@ fn a_record_that_is_lost_costs_one_more_ring_and_nothing_else() {
     assert_eq!(b.titles(), [waits(&decision), waits(&decision)]);
 }
 
+#[test]
+fn a_record_that_cannot_be_written_is_said_in_the_log_and_costs_no_ring_until_the_next_start() {
+    let mut b = Bench::new(&["widget"]);
+    // Something lies where the record belongs.
+    fs::create_dir_all(b.record().join("in the way")).unwrap();
+    let decision = b.ask("widget", "Keep the old API?", &["keep", "break"], None);
+    let cannot = format!("{} cannot be written: ", b.record().display());
+
+    let lines = b.settle(0);
+
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].starts_with(&cannot), "{lines:?}");
+    let lines = b.settle(AFTER);
+    let rang = format!("rang for {decision} of project widget; {cannot}");
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].starts_with(&rang), "{lines:?}");
+    // What the daemon holds in its memory goes on being right.
+    for time in [AFTER + MINUTE, REMIND, REMIND + MINUTE, 2 * REMIND] {
+        b.settle(time);
+    }
+    assert_eq!(b.titles(), [waits(&decision), still_waits(&decision)]);
+}
+
 // What `bell.toml` says.
 
 /// The least a file may say.
