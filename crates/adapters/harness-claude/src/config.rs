@@ -418,22 +418,22 @@ fn undeclared(
             let same = names[..shared].iter().eq(path[..shared].iter().copied());
             same && (names.len() > path.len()) == deeper
         };
-        let declared = |deeper| (profile.settings()).any(|(key, _)| lies_in(key, deeper));
-        let held = |deeper| {
-            let mut held = profile.held().into_iter().flatten();
-            held.any(|(key, _)| lies_in(key, deeper))
+        // Whether somebody has a word on this key, or on one deeper in it.
+        let known = |deeper| {
+            let held = profile.held().into_iter().flatten();
+            let mut all = (profile.settings().map(|(key, _)| key)).chain(held.map(|(key, _)| key));
+            all.any(|key| lies_in(key, deeper))
         };
-        if declared(false) || held(false) {
+        if known(false) {
             continue;
         }
         match value.as_object() {
-            Some(inner) if declared(true) || held(true) => {
+            Some(inner) if known(true) => {
                 let above: Vec<String> = path.into_iter().cloned().collect();
                 undeclared(inner, profile, &above, out);
             }
-            // Something stands where a table was declared: the managed
-            // key in it is reported as missing.
-            _ if declared(true) => {}
+            // Something else may stand where the table would be: that is
+            // nobody's either.
             _ => out.push(
                 path.iter()
                     .map(|name| name.as_str())

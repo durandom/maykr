@@ -113,6 +113,13 @@ fn what_nobody_declared_is_named_by_its_key_where_a_declared_table_is_looked_int
     );
     assert!(!format!("{drift:?}").contains("not-a-real-login"));
     assert!(!format!("{drift:?}").contains("say done"));
+
+    // Something else stands where only a login would lie: nobody declared
+    // that, and it may be one.
+    std::fs::write(settings_file(&host), r#"{"env": "not-a-real-login"}"#).unwrap();
+    let login = Profile::parse("secret = [\"env.ANTHROPIC_AUTH_TOKEN\"]\n").unwrap();
+    let drift = harness().drift(&login, &host).unwrap();
+    assert_eq!(rows(&drift), [("env", &Differs::Undeclared)]);
 }
 
 #[test]
@@ -159,9 +166,13 @@ fn something_that_stands_where_a_table_is_declared_stops_the_whole_of_it() {
     let profile =
         profile("[managed]\ncleanupPeriodDays = 30\n\"env.DISABLE_AUTOUPDATER\" = \"1\"\n[held]\n");
 
-    let refused = harness().apply(&profile, &host).unwrap_err();
-
-    assert!(refused.to_string().contains("env"), "{refused}");
+    for refused in [
+        harness().drift(&profile, &host).map(|_| ()),
+        harness().apply(&profile, &host).map(|_| ()),
+    ] {
+        let said = refused.unwrap_err().to_string();
+        assert!(said.contains("env is there and is no table"), "{said}");
+    }
     assert_eq!(read(&file), r#"{"env": "none"}"#);
 }
 
