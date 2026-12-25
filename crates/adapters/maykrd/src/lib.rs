@@ -13,17 +13,22 @@
 //! - [`ways`]: how a command is run in an Arena that is another host.
 //! - [`arena_tools`]: the tools of such an Arena, placed and checked.
 //! - [`check`]: `maykrd check`, which reads everything and starts nothing.
-//! - [`drift`]: `maykrd drift`, which compares and writes nothing.
+//! - [`drift`]: `maykrd drift`, which compares the harness files of the
+//!   hosts with what is declared, and writes nothing.
+//! - [`apply`]: `maykrd apply`, which writes what that one shows. A person
+//!   starts it, and nothing else does.
 //! - [`init`]: `maykrd init`, which puts the shipped defaults where the
 //!   Slayer's configuration has none.
 //! - [`ring`]: `maykrd ring`, which rings the Slayer once by hand.
 //! - [`run`]: the process.
 //! - [`service`]: the process as a job of its host.
 
+pub mod apply;
 pub mod arena_tools;
 pub mod check;
 mod check_alarms;
 mod check_bell;
+mod check_texts;
 mod check_there;
 pub mod compose;
 pub mod drift;

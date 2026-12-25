@@ -9,11 +9,12 @@
 //!
 //! Also from there (`plugins/config/src/lib.rs`): a link in place of a file
 //! that is owned whole is replaced by a file, and one in place of a file
-//! that others write into as well stays.
+//! that others write into as well stays. A file that is replaced keeps its
+//! mode.
 
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread::sleep;
@@ -120,6 +121,20 @@ pub(crate) fn copy(file: &Path, to: &Path) -> io::Result<()> {
     fs::set_permissions(to, mode)
 }
 
+/// What is new belongs to whoever writes. So nothing is put in place of a
+/// file of another user, or into a directory of one: that user, and the
+/// harness that runs as them, could not write it any more. A link in place
+/// of the file counts by itself, wherever it leads.
+fn of_one_owner(file: &Path, new: &Path) -> io::Result<()> {
+    let dir = file.parent().unwrap_or(file);
+    let there = fs::symlink_metadata(file).or_else(|_| fs::metadata(dir))?;
+    if there.uid() == fs::metadata(new)?.uid() {
+        return Ok(());
+    }
+    let why = "what is there belongs to another user, who could not write it any more";
+    Err(io::Error::other(why))
+}
+
 /// How many new files this process made.
 static MADE: AtomicU64 = AtomicU64::new(0);
 
@@ -135,7 +150,8 @@ pub(crate) fn beside<T>(
     let new = with_suffix(file, &format!(".tmp.maykr.{writer}.{nth}"));
     // A process with the same number may have been cut off there.
     let _ = fs::remove_file(&new);
-    let placed = make(&new).and_then(|()| place(&new));
+    let made = make(&new).and_then(|()| of_one_owner(file, &new));
+    let placed = made.and_then(|()| place(&new));
     let _ = fs::remove_file(&new);
     placed
 }
@@ -150,9 +166,14 @@ fn keep(file: &Path) -> Result<(), ConfigError> {
 /// Puts `text` in place of the file in one step, when `still` says so at
 /// the last moment: whoever reads the file sees the old text or the new
 /// one, never half of either. False: it did not say so, and the file is as
-/// it was.
+/// it was. Who may do what with the file stays as it was too, and one that
+/// was not there is its owner's alone.
 fn put(file: &Path, text: &str, still: impl Fn() -> bool) -> io::Result<bool> {
-    let make = |new: &Path| write_new(new, text.as_bytes());
+    let mode = fs::metadata(file).ok().map(|there| there.permissions());
+    let make = |new: &Path| {
+        write_new(new, text.as_bytes())?;
+        mode.map_or(Ok(()), |mode| fs::set_permissions(new, mode))
+    };
     beside(file, make, |new| {
         let still = still();
         if still {
@@ -219,9 +240,13 @@ pub enum From<'a> {
 
 impl From<'_> {
     /// What a file holds. `None`: it is not there. A link that leads nowhere
-    /// is an error.
+    /// is an error, and so is what is no file: a pipe would be waited for
+    /// without an end.
     pub fn text(self, file: &Path) -> Result<Option<String>, ConfigError> {
         let read = match self {
+            Self::Here if fs::metadata(file).is_ok_and(|there| !there.is_file()) => {
+                Err("it is no file".to_owned())
+            }
             Self::Here => match fs::read_to_string(file) {
                 Ok(text) => Ok(Some(text)),
                 Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error.to_string()),
@@ -239,11 +264,42 @@ impl From<'_> {
         text.map(|text| object_of(file, &text)).transpose()
     }
 
+    /// Whether a directory is there. An error is one that nobody may look
+    /// for: it may be there.
     pub fn is_dir(self, dir: &Path) -> Result<bool, ConfigError> {
         match self {
-            Self::Here => Ok(dir.is_dir()),
+            Self::Here => match fs::metadata(dir) {
+                Ok(there) => Ok(there.is_dir()),
+                Err(error) if is_nothing(&error) => Ok(false),
+                Err(error) => Err(unreadable(dir, error)),
+            },
             Self::There(files) => files.is_dir(dir).map_err(|error| unreadable(dir, error)),
         }
+    }
+
+    /// Whether nothing at all has the name of a directory. On another host
+    /// something else that has it is taken for nothing.
+    pub fn lacks(self, dir: &Path) -> Result<bool, ConfigError> {
+        let is_dir = self.is_dir(dir)?;
+        Ok(!is_dir && (matches!(self, Self::There(_)) || instead_of(dir) == NOTHING))
+    }
+}
+
+/// Whether an error says that nothing has the name.
+fn is_nothing(error: &io::Error) -> bool {
+    use io::ErrorKind::{NotADirectory, NotFound};
+    matches!(error.kind(), NotFound | NotADirectory)
+}
+
+const NOTHING: &str = "it is not there";
+
+/// What there is on this host where a directory should be.
+fn instead_of(dir: &Path) -> &'static str {
+    match fs::symlink_metadata(dir) {
+        Ok(there) if there.is_symlink() && !dir.exists() => "it is a link that leads nowhere",
+        Err(error) if error.kind() == io::ErrorKind::NotFound => NOTHING,
+        // The name is that of a file, or one lies above it.
+        _ => "it is no directory",
     }
 }
 
@@ -253,7 +309,11 @@ pub fn set_up(from: From<'_>, dir: &Path) -> Result<(), ConfigError> {
     if from.is_dir(dir)? {
         return Ok(());
     }
-    let why = "it is not there: the harness has not been set up for this user";
+    let there = match from {
+        From::Here => instead_of(dir),
+        From::There(_) => NOTHING,
+    };
+    let why = format!("{there}: the harness has not been set up for this user");
     Err(unreadable(dir, why))
 }
 

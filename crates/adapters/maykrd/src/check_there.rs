@@ -29,7 +29,7 @@ use maykr_mux_rex::{RexRelease, TOOL_NAME as MUX};
 use crate::arena_tools::{MAYKR, programs_on};
 use crate::check::{Report, Status, daemon_runs};
 use crate::compose;
-use crate::rest::{FAR_GIT_SSH, place};
+use crate::rest::{FAR_GIT_SSH, known, place};
 use crate::ways::{Ways, is_here, way};
 
 /// `$1` is the home, `$2` the work directory, `$3` the state file of the
@@ -526,7 +526,7 @@ fn check_git(
 }
 
 fn runs_there(home: &Home, project: &ProjectKey, arena: &Arena) -> bool {
-    files::load(home, project).is_ok_and(|files| {
+    files::load(home, project, &known()).is_ok_and(|files| {
         let mut roles = files.config.roles.values();
         roles.any(|role| role.arena == arena.name)
     })

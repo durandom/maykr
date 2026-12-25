@@ -43,7 +43,14 @@ fn list(w: &World, who: &Credentials) -> Seen {
 
 fn listed(reply: Reply) -> Seen {
     match reply {
-        Reply::Sessions { arenas, sessions } => (arenas, sessions),
+        Reply::Sessions {
+            arenas,
+            sessions,
+            problems,
+        } => {
+            assert_eq!(problems, []);
+            (arenas, sessions)
+        }
         other => panic!("no sessions: {other:?}"),
     }
 }

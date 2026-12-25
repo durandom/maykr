@@ -5,9 +5,10 @@ use std::fmt::Display;
 
 use maykr_api::{
     AdoptedView, ApiError, BeadRow, BeadView, BriefView, BriefingView, EntryView, ErrorCode, Home,
-    InboxView, MailView, OpenedAs, PreviewView, Reply, RuleView, RulesView, SeatOpenedView,
-    SecretView, StaysOpen, SteeringView, SummonView, Verb, WaitView, WorktreeView,
+    InboxView, MailView, OpeningView, PreviewView, Reply, RuleView, RulesView, SeatOpenedView,
+    SecretView, ShownView, StaysOpen, SteeringView, SummonView, Verb, WaitView, WorktreeView,
 };
+use maykr_core::harness::Choice;
 use maykr_core::protocol::ADOPTED;
 use maykr_core::rule::WhyNot;
 use maykr_core::{
@@ -416,11 +417,28 @@ pub fn reply(reply: &Reply, ctx: &Ctx) -> String {
         Reply::WorktreeDiscarded { seat } => {
             out.text(0, "discarded", format!("the worktree of {seat}"));
         }
-        Reply::Sessions { arenas, sessions } => {
+        Reply::Sessions {
+            arenas,
+            sessions,
+            problems,
+        } => {
             session::list(&mut out, &mut hints, arenas, sessions, ctx);
+            session::not_listed(&mut out, problems);
         }
         Reply::SessionShown { session, screen } => {
             session::show(&mut out, &mut hints, session, screen, ctx);
+        }
+        // No command asks for the next two yet.
+        Reply::Openings { openings } => self::openings(&mut out, openings),
+        Reply::SessionSwitched(switched) => {
+            out.text(0, "seat", &switched.seat);
+            out.text(0, "arena", &switched.arena);
+            out.text(0, "session", &switched.summon);
+            let shown = match &switched.shown {
+                ShownView::Yes { apps } => apps.join(", "),
+                ShownView::No { why } => format!("no: {why}"),
+            };
+            out.text(0, "shown", shown);
         }
         Reply::Tools { tools } => self::tools(&mut out, &mut hints, tools),
         Reply::ToolChecks { checks } => tool_checks(&mut out, &mut hints, checks, ctx),
@@ -473,6 +491,26 @@ fn slayer_only(step: &str) -> String {
     format!("{step} (Slayer only)")
 }
 
+/// What the Slayer can have opened, and what the role files propose.
+fn openings(out: &mut Toon, openings: &[OpeningView]) {
+    let row = |opening: &OpeningView| {
+        vec![
+            Cell::text(&opening.seat),
+            Cell::text(&opening.arena),
+            Cell::text(&opening.harness),
+            Cell::text(opening.harnesses.join(" ")),
+            Cell::bare(opening.yolo),
+        ]
+    };
+    let rows: Vec<Vec<Cell>> = openings.iter().map(row).collect();
+    if rows.is_empty() {
+        out.plain(0, "openings", "0 roles have a table [open]");
+    } else {
+        let fields = ["seat", "arena", "harness", "harnesses", "yolo"];
+        out.table(0, "openings", &fields, &rows);
+    }
+}
+
 /// A session the daemon opened for the Slayer: where to switch to, how it
 /// was asked to start, and what ends it. The mode is what was asked for:
 /// what the harness made of it shows in the session alone, and the answer
@@ -483,6 +521,10 @@ fn seat_opened(out: &mut Toon, hints: &mut Vec<String>, opened: &SeatOpenedView,
         summon,
         arena,
         started,
+        // Neither is printed yet: every session that is opened stays, and
+        // `--json` says which app shows it.
+        stays: _,
+        shown: _,
     } = opened;
     out.text(0, "seat", seat);
     out.text(0, "arena", arena);
@@ -491,7 +533,7 @@ fn seat_opened(out: &mut Toon, hints: &mut Vec<String>, opened: &SeatOpenedView,
         "Switch to the window {seat} in the mux of the Arena {arena} to talk to it"
     ));
     match started {
-        Some(OpenedAs::Yolo) => {
+        Some(Choice { yolo: true, .. }) => {
             out.plain(0, "opened", "true");
             out.plain(0, "mode", "started with yolo");
             hints.push(
@@ -500,11 +542,11 @@ fn seat_opened(out: &mut Toon, hints: &mut Vec<String>, opened: &SeatOpenedView,
                     .to_owned(),
             );
         }
-        Some(OpenedAs::Asking) => {
+        Some(Choice { yolo: false, .. }) => {
             out.plain(0, "opened", "true");
             out.plain(0, "mode", "started asking");
             hints.push(format!(
-                "It asks you before what its role may not do; `yolo = \"opened\"` in \
+                "It asks you before what its role may not do; `yolo = true` under [open] in \
                  roles/{}.toml of the Project switches the checks of its harness off, from the \
                  next start of the daemon",
                 seat.role

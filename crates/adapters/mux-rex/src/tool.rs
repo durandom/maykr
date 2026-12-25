@@ -119,6 +119,9 @@ pub(crate) struct Call {
     pub input: String,
     /// How long `rex` itself waits for a connection and for each answer.
     pub patience: Duration,
+    /// The time of its own after which the call is ended, where the verb
+    /// it is made for has one.
+    within: Option<Duration>,
 }
 
 /// The arguments of the script may hold a token: they are not shown.
@@ -167,15 +170,35 @@ impl Call {
             args,
             input: arguments.to_owned(),
             patience,
+            within: None,
         }
+    }
+
+    /// The call of a verb that owes its answer by a time of its own: it is
+    /// ended after `time`, whatever has come of it. `rex` is told to wait a
+    /// second longer than that for the server, so that it is never `rex`
+    /// that gives up a moment earlier and says something else.
+    pub fn script_within(
+        program: &Path,
+        server: &Server,
+        time: Duration,
+        script: &str,
+        arguments: &str,
+    ) -> Self {
+        let patience = time + Duration::from_secs(1);
+        let mut call = Self::script(program, server, patience, script, arguments);
+        call.within = Some(time);
+        call
     }
 
     /// How long the call may take. `rex` bounds its own waiting by
     /// `patience`, and says so when it cannot reach the server. Should it
     /// not come back all the same, it is killed after twice that plus a
-    /// second, and the call has failed: nobody knows then how far it got.
+    /// second, and the call was cut off: nobody knows then how far it got.
+    /// A call with a time of its own is killed after that.
     fn limit(&self) -> Duration {
-        self.patience * 2 + Duration::from_secs(1)
+        let usual = self.patience * 2 + Duration::from_secs(1);
+        self.within.unwrap_or(usual)
     }
 
     /// Has the call run on the host of `arena`, where `server` is, and
@@ -200,7 +223,7 @@ impl Call {
             Ok(ran) => read(&program, ran.code, ran.stdout, &ran.stderr),
             Err(ExecError::Unreachable { reason, .. }) => Err(Fault::Unreachable(reason)),
             // It may have reached the server and done its work.
-            Err(ExecError::BrokeOff { reason, .. }) => Err(Fault::Failed(reason)),
+            Err(ExecError::BrokeOff { reason, .. }) => Err(Fault::CutOff(reason)),
         }
     }
 
@@ -224,7 +247,7 @@ impl Call {
                 }
                 // It may have reached the server and done its work.
                 Failure::GaveUp(after) => {
-                    Fault::Failed(format!("{program} gave no answer within {after:?}"))
+                    Fault::CutOff(format!("{program} gave no answer within {after:?}"))
                 }
                 Failure::Lost(error) => {
                     Fault::Failed(format!("{program} could not be waited for: {error}"))
@@ -256,6 +279,9 @@ pub(crate) enum Fault {
     Unreachable(String),
     /// The server was asked and the call failed.
     Failed(String),
+    /// The call was given up on, or broke off on its way: it gave no answer
+    /// in its time, and nobody knows how far it got.
+    CutOff(String),
 }
 
 /// The variables of the daemon's environment that would make `rex` act on
@@ -384,6 +410,23 @@ mod tests {
         let there = told();
         std::fs::remove_dir_all(&dirs).expect("cleared away");
         assert_eq!(there, format!("{} an argument\n", own.display()));
+    }
+
+    #[test]
+    fn a_call_with_a_time_of_its_own_is_ended_then_and_the_tool_waits_longer() {
+        let usual = call(&Server::own());
+        // Twice the patience and a second.
+        assert_eq!(usual.limit(), Duration::from_secs(6));
+
+        let time = Duration::from_millis(700);
+        let own = Call::script_within(Path::new("rex"), &Server::own(), time, "-- a script", "{}");
+
+        assert_eq!(own.limit(), time);
+        // The tool itself would wait a second longer: it is never the tool
+        // that gives up first.
+        let timeout = own.args.iter().position(|arg| arg == "--timeout");
+        assert_eq!(own.args[timeout.expect("a timeout") + 1], "1700ms");
+        assert_eq!(own.args[..1], usual.args[..1]);
     }
 
     #[test]

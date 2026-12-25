@@ -59,11 +59,17 @@ fn main() -> ExitCode {
     if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
         return wrong("this is no terminal", 1);
     }
+    // The app of this terminal shows a session that is opened here, where the
+    // mux knows one. The name goes no further than that. In `env` it would
+    // choose who calls: a seat taken by hand in this terminal has a token of
+    // its own, and every key here is the Slayer's.
+    let terminal = maykr_terminal::name();
     let source = move || {
         let env = env.clone();
-        Daemon::new(connect(&env), move || {
+        let daemon = Daemon::new(connect(&env), move || {
             env.token().map_err(|error| error.to_string())
-        })
+        });
+        daemon.asked_from(terminal.clone())
     };
     match terminal::run(project, source) {
         Ok(()) => ExitCode::SUCCESS,

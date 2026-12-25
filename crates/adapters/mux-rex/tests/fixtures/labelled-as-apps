@@ -1,0 +1,34 @@
+#!/bin/sh
+# The tool itself, with one answer of the server changed for the script it is
+# handed: a client that carries a label is listed as an app.
+#
+# Only an app connects to a server as an app, and none is connected to a
+# server of the tests. A stand-in for one is a script, which the server lists
+# as a script; it can carry a label. With this in front, the adapter takes
+# such a stand-in for an app and asks it. Everything else is the server's:
+# who is connected, what each is asked, and what comes back.
+as_apps='do
+  local real = rex.call
+  rex.call = function(method, args)
+    local answer, err = real(method, args)
+    if method == "client.list" and answer ~= nil then
+      for _, c in ipairs(answer.clients or {}) do
+        local label = (c.info or {}).label
+        if label ~= nil and label ~= "" then c.info.kind = "app" end
+      end
+    end
+    return answer, err
+  end
+end
+'
+n=$#
+while [ "$n" -gt 0 ]; do
+  arg=$1
+  shift
+  case "$arg" in
+    --eval=*) arg="--eval=${as_apps}${arg#--eval=}" ;;
+  esac
+  set -- "$@" "$arg"
+  n=$((n - 1))
+done
+exec rex "$@"

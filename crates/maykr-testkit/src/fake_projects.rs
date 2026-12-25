@@ -1,11 +1,11 @@
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use maykr_api::{Added, ByHand, Declaration, Parts, Placed, ProjectError, Projects};
+use maykr_api::{Added, ByHand, Declaration, MayOpen, Parts, Placed, ProjectError, Projects};
 use maykr_core::rule::RuleSet;
 use maykr_core::steering::Steering;
-use maykr_core::{ArenaName, ProjectKey, Worktrees};
+use maykr_core::{ArenaName, ProjectKey, RoleName, Worktrees};
 use maykr_engine::Config;
 
 use crate::{
@@ -18,7 +18,9 @@ use crate::{
 ///
 /// A clone is a second handle to the same Projects. A Project that is added
 /// gets the default rules and the configuration the fake was made with,
-/// under its own key. Through its handle a test reaches every fake below.
+/// under its own key. Its coordinating role can be opened by hand, on one
+/// harness and with its checks on. Through its handle a test reaches every
+/// fake below.
 #[derive(Debug, Clone)]
 pub struct FakeProjects {
     inner: Rc<RefCell<BTreeMap<ProjectKey, Project>>>,
@@ -31,9 +33,6 @@ pub struct FakeProjects {
     declared: Rc<RefCell<BTreeMap<ProjectKey, Declaration>>>,
     /// Why no Project can be added, while none can.
     no_add: Rc<RefCell<Option<String>>>,
-    /// The Projects whose coordinating role is configured to run in yolo
-    /// when the Slayer opens a session of it.
-    yolo: Rc<RefCell<BTreeSet<ProjectKey>>>,
     /// The factory has no hand on a terminal it did not start.
     no_hand: Rc<Cell<bool>>,
     /// How often the factory was asked for its hand on terminals.
@@ -50,6 +49,8 @@ struct Project {
     trees: BTreeMap<ArenaName, FakeWorktrees>,
     rules: RuleSet,
     config: Config,
+    /// What the Slayer may have opened, as the role files would say it.
+    openings: BTreeMap<RoleName, MayOpen>,
     unavailable: bool,
 }
 
@@ -64,7 +65,6 @@ impl FakeProjects {
             template,
             declared: Rc::default(),
             no_add: Rc::default(),
-            yolo: Rc::default(),
             no_hand: Rc::default(),
             asked: Rc::default(),
         }
@@ -132,11 +132,23 @@ impl FakeProjects {
         self.with(project, |held| held.unavailable = false);
     }
 
-    /// From now on the coordinating role of the Project is configured so
-    /// that a session of it the Slayer opens runs with the checks of its
-    /// harness off, as a line in its role file would say.
+    /// Changes what the Slayer may have opened in a Project, as he would in
+    /// its role files.
+    pub fn configure_openings(
+        &self,
+        project: &ProjectKey,
+        change: impl FnOnce(&mut BTreeMap<RoleName, MayOpen>),
+    ) {
+        self.with(project, |held| change(&mut held.openings));
+    }
+
+    /// From now on every session the Slayer has opened in the Project is
+    /// proposed with the checks of its harness off, as a line in the role
+    /// files would say.
     pub fn open_in_yolo(&self, project: &ProjectKey) {
-        self.yolo.borrow_mut().insert(project.clone());
+        self.configure_openings(project, |openings| {
+            openings.values_mut().for_each(|may| may.yolo = true);
+        });
     }
 
     /// From now on the factory has no hand on a terminal it did not start,
@@ -158,6 +170,10 @@ impl FakeProjects {
 
     /// What the coordinating role of every Project is told at its start.
     pub const PROMPT: &'static str = "You coordinate the Project.";
+
+    /// The harness the coordinating role of every Project runs on: the one
+    /// this factory has.
+    pub const HARNESS: &'static str = "alpha";
 
     /// From now on no Project can be added, for this reason; `None` ends it.
     pub fn refuse_adds(&self, reason: Option<&str>) {
@@ -216,13 +232,21 @@ impl Projects for FakeProjects {
             project: project.clone(),
             ..self.template.clone()
         };
+        let rules = RuleSet::default_set();
+        let may = MayOpen {
+            harness: Self::HARNESS.to_owned(),
+            harnesses: vec![Self::HARNESS.to_owned()],
+            yolo: false,
+            refused: BTreeMap::new(),
+        };
         let new = Project {
             store: SharedBeadStore::new(),
             ledger: FakeLedger::new(),
             gate: FakeGate::new(),
             forge: FakeForge::new(),
             trees: BTreeMap::new(),
-            rules: RuleSet::default_set(),
+            openings: BTreeMap::from([(rules.coordinator().clone(), may)]),
+            rules,
             config,
             unavailable: false,
         };
@@ -275,8 +299,10 @@ impl Projects for FakeProjects {
         })
     }
 
-    fn opens_in_yolo(&self, project: &ProjectKey) -> bool {
-        self.yolo.borrow().contains(project)
+    fn openings(&self, project: &ProjectKey) -> BTreeMap<RoleName, MayOpen> {
+        let inner = self.inner.borrow();
+        let held = inner.get(project);
+        held.map_or_else(BTreeMap::new, |held| held.openings.clone())
     }
 
     fn worktrees(&self, project: &ProjectKey, arena: &ArenaName) -> Option<Box<dyn Worktrees>> {

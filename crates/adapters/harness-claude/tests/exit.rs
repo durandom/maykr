@@ -21,19 +21,21 @@ use std::thread;
 use std::time::Duration;
 
 use maykr_api::{
-    Added, Api, Credentials, Parts, ProjectError, Projects, Reply, Request, Response, Settings,
-    Tokens, Verb,
+    Added, Api, Credentials, MayOpen, Parts, ProjectError, Projects, Reply, Request, Response,
+    Settings, Tokens, Verb,
 };
 use maykr_cli::Env;
 use maykr_core::harness::PlanFile;
 use maykr_core::harness_config::{Host, Profile};
-use maykr_core::{ArenaName, ProjectKey, SummonId, Tier, Timestamp, Worktrees, env};
+use maykr_core::{ArenaName, ProjectKey, RoleName, SummonId, Tier, Timestamp, Worktrees, env};
+use maykr_daemon::allowed::Known;
 use maykr_daemon::arenas::ARENAS;
 use maykr_daemon::files::{self, DEFAULT_ROLES};
 use maykr_daemon::launch::{
     CONVERSATION, HOUSE, OPENING, TOKEN as TOKEN_FILE, random, session_dir,
 };
 use maykr_daemon::profiles;
+use maykr_daemon::programs::PROGRAMS;
 use maykr_daemon::{
     CONFIG_ENV, Endpoint, Home, Launching, Listener, RoleSetup, STATE_ENV, Setup, SocketTransport,
 };
@@ -55,7 +57,8 @@ const OVER: &str = "the-test-is-over";
 struct Factory {
     inner: FakeProjects,
     harness: ClaudeHarness,
-    roles: BTreeMap<maykr_core::RoleName, RoleSetup>,
+    roles: BTreeMap<RoleName, RoleSetup>,
+    openings: BTreeMap<RoleName, MayOpen>,
     sessions: PathBuf,
     work_dir: PathBuf,
     host: Host,
@@ -101,6 +104,10 @@ impl Projects for Factory {
             config: parts.config,
             steering: parts.steering,
         })
+    }
+
+    fn openings(&self, _: &ProjectKey) -> BTreeMap<RoleName, MayOpen> {
+        self.openings.clone()
     }
 
     fn worktrees(&self, project: &ProjectKey, arena: &ArenaName) -> Option<Box<dyn Worktrees>> {
@@ -271,7 +278,20 @@ fn with_daemon(scenario: impl FnOnce(&Caller, &str) + Send + 'static) {
     let file = profiles::global_file(&home, NAME);
     std::fs::create_dir_all(file.parent().expect("a directory")).expect("the profiles");
     std::fs::write(file, PROFILE).expect("a profile");
-    let files = files::load(&home, &project).expect("the configuration");
+    // Both have the harness. Nothing here runs what the file names.
+    let none = "\"/bin/false\"";
+    let own = format!("git = {none}\nmaykr = {none}\nshim = {none}\npath = []\n");
+    let mut programs = format!("store = {none}\nmux = {none}\n{own}");
+    for arena in ["ganymede", "triton"] {
+        let there = format!("[arena.{arena}]\n{own}[arena.{arena}.harness]\n{NAME} = {none}\n");
+        programs.push_str(&there);
+    }
+    std::fs::write(home.config().join(PROGRAMS), programs).expect("the programs");
+    let known = [Known {
+        name: NAME.to_owned(),
+        several: false,
+    }];
+    let files = files::load(&home, &project, &known).expect("the configuration");
 
     let work_dir = root.join("work");
     std::fs::create_dir_all(&work_dir).expect("a work directory");
@@ -285,6 +305,7 @@ fn with_daemon(scenario: impl FnOnce(&Caller, &str) + Send + 'static) {
         inner: fakes.clone(),
         harness: support::harness(),
         roles: files.setups.clone(),
+        openings: files.openings(),
         sessions: sessions.clone(),
         work_dir: work_dir.clone(),
         host: host.clone(),
@@ -519,6 +540,8 @@ fn a_session_the_slayer_opens_runs_on_the_model_of_the_tier_its_role_file_names(
         let uac = caller.next_uac(project);
         assert_eq!(opened["summon"], uac.id.to_string(), "{opened}");
         assert_eq!(uac.option("--model"), Some(models.of(Tier::Flagship)));
+        // That file proposes yolo for it, and nobody chose otherwise.
+        assert_eq!(uac.option("--permission-mode"), Some("bypassPermissions"));
     });
 }
 

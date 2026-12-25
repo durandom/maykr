@@ -1,0 +1,12 @@
+#!/bin/sh
+# Stands in for a tool on a host with much to do: it says where the session
+# is and who is connected after nine tenths of a second, and when it is then
+# told to ask the app, it never comes back.
+asked=$(cat)
+case "$asked" in
+  *'"op":"apps"'*)
+    sleep 0.9
+    echo '{"terminal":{"session_id":"session:1","window_id":"window:7"},"clients":[{"id":"client:aaaa","kind":"app","label":"desk","name":"Rex.app","state":"connected"}]}'
+    ;;
+  *) exec sleep 30 ;;
+esac

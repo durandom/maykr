@@ -5,6 +5,7 @@
 //! the program, so it stops it when the Slayer leaves the seat, and the
 //! mux lists it by itself.
 
+use maykr_core::harness::Choice;
 use maykr_core::{
     Actor, BeadId, BeadStore, ChangeKind, LaunchSpec, Models, Mux, Program, Report, Seated, Secret,
     SessionEnd, SessionId, SessionState, SummonId, TerminalId, Tier,
@@ -22,6 +23,14 @@ fn session() -> SessionId {
 
 fn token() -> Secret {
     Secret::new("the token of the opened session")
+}
+
+/// What the Slayer chose for the session.
+fn choice() -> Choice {
+    Choice {
+        harness: "some-agent".to_owned(),
+        yolo: true,
+    }
 }
 
 /// What the ledger is to hold of a seat opened at the latest change.
@@ -42,7 +51,9 @@ fn opened(w: &World) -> (SummonId, BeadId) {
     let tracker = w.tracker();
     w.catch_up();
     let opening = opening(w, &tracker, "o-1");
-    let done = w.engine().open_seat(&uac(), opening.clone(), token(), t(0));
+    let done = w
+        .engine()
+        .open_seat(&uac(), opening.clone(), choice(), token(), t(0));
     assert_eq!(done, Ok(Opened::New));
     (opening.id, tracker)
 }
@@ -103,7 +114,8 @@ fn an_opened_session_is_listed_once_and_holds_the_seat() {
     assert_eq!(launched.seat, uac());
     assert_eq!(launched.bead, tracker);
     assert_eq!(launched.brief, id);
-    assert!(launched.run.opened);
+    // What the Slayer chose reaches whoever plans its program.
+    assert_eq!(launched.run.opened, Some(choice()));
     assert_eq!(launched.run.token, Some(token()));
     let held = w.ledger.state().seated[&uac()].clone();
     assert_eq!(held, opening(&w, &tracker, "o-1"));
@@ -111,7 +123,7 @@ fn an_opened_session_is_listed_once_and_holds_the_seat() {
     // Asked again, as after an answer that was lost: nothing is started,
     // and the answer names the session that is open.
     let again = opening(&w, &tracker, "o-2");
-    let done = w.engine().open_seat(&uac(), again, token(), t(1));
+    let done = w.engine().open_seat(&uac(), again, choice(), token(), t(1));
     assert_eq!(done, Ok(Opened::Already(Box::new(held.clone()))));
     assert_eq!(w.mux.started().len(), 1);
     assert_eq!(w.ledger.state().seated[&uac()], held);
@@ -124,7 +136,7 @@ fn a_session_the_daemon_starts_by_itself_is_not_one_the_slayer_opened() {
 
     let launched = w.mux.launched(&ganymede(), &id).expect("launched");
 
-    assert!(!launched.run.opened);
+    assert_eq!(launched.run.opened, None);
     assert!(w.ledger.state().seated.is_empty());
 }
 
@@ -183,7 +195,9 @@ fn a_tier_label_on_the_tracker_bead_does_not_count_for_an_opened_session() {
     w.catch_up();
     let opening = opening(&w, &tracker, "o-1");
 
-    let done = w.engine().open_seat(&uac(), opening.clone(), token(), t(0));
+    let done = w
+        .engine()
+        .open_seat(&uac(), opening.clone(), choice(), token(), t(0));
 
     assert_eq!(done, Ok(Opened::New));
     let launched = started_with(&w, &opening.id);
@@ -241,7 +255,7 @@ fn a_seat_is_not_opened_while_a_session_works_for_it() {
     let tracker = w.tracker();
     let own = w.coordinating("s-1");
     let opening = opening(&w, &tracker, "o-1");
-    let open = |at: u64| (w.engine()).open_seat(&uac(), opening.clone(), token(), t(at));
+    let open = |at: u64| (w.engine()).open_seat(&uac(), opening.clone(), choice(), token(), t(at));
 
     // The session the daemon started by itself is at work: the refusal
     // names it.
@@ -270,7 +284,9 @@ fn a_seat_whose_session_is_gone_without_a_report_is_not_opened_before_that_is_de
     let opening = opening(&w, &tracker, "o-1");
 
     // No tick has found the crash yet: the summon it had is not finished.
-    let refused = w.engine().open_seat(&uac(), opening, token(), t(3));
+    let refused = w
+        .engine()
+        .open_seat(&uac(), opening, choice(), token(), t(3));
 
     assert_eq!(refused, Err(SeatError::InUse(HeldBy::Unfinished)));
     assert_eq!(w.mux.started().len(), 1);
@@ -292,7 +308,9 @@ fn a_seat_the_slayer_took_by_hand_is_not_opened() {
         .expect("listed");
     let opening = opening(&w, &tracker, "o-1");
 
-    let refused = w.engine().open_seat(&uac(), opening, token(), t(1));
+    let refused = w
+        .engine()
+        .open_seat(&uac(), opening, choice(), token(), t(1));
 
     let name = "terminal:1".to_owned();
     assert_eq!(refused, Err(SeatError::InUse(HeldBy::Terminal { name })));
@@ -306,7 +324,9 @@ fn a_seat_cannot_be_opened_while_its_arena_cannot_be_asked() {
     w.mux.make_unreachable(&ganymede());
     let opening = opening(&w, &tracker, "o-1");
 
-    let refused = w.engine().open_seat(&uac(), opening, token(), t(1));
+    let refused = w
+        .engine()
+        .open_seat(&uac(), opening, choice(), token(), t(1));
 
     assert!(matches!(refused, Err(SeatError::Unknown { .. })));
     let state = w.ledger.state();
@@ -321,7 +341,8 @@ fn only_the_seat_of_the_coordinating_role_of_the_project_is_opened() {
     let opening = opening(&w, &tracker, "o-1");
 
     for seat in ["sentinel@maykr/maykr-1", "pm@maykr", "uac@elsewhere"] {
-        let refused = (w.engine()).open_seat(&parsed(seat), opening.clone(), token(), t(1));
+        let refused =
+            (w.engine()).open_seat(&parsed(seat), opening.clone(), choice(), token(), t(1));
         assert_eq!(refused, Err(SeatError::NoSuchSeat), "{seat}");
     }
     // Nor is its own seat, in another Arena than the role's.
@@ -329,7 +350,9 @@ fn only_the_seat_of_the_coordinating_role_of_the_project_is_opened() {
         arena: triton(),
         ..opening
     };
-    let refused = w.engine().open_seat(&uac(), elsewhere, token(), t(1));
+    let refused = w
+        .engine()
+        .open_seat(&uac(), elsewhere, choice(), token(), t(1));
     assert_eq!(refused, Err(SeatError::NoSuchSeat));
     assert!(w.ledger.state().seated.is_empty());
     assert_eq!(w.mux.started(), []);
@@ -345,7 +368,9 @@ fn a_start_that_failed_frees_the_seat_only_when_nothing_runs() {
     let opening = opening(&w, &tracker, "o-1");
     w.mux.starts_nothing(&ganymede(), true);
 
-    let failed = w.engine().open_seat(&uac(), opening.clone(), token(), t(0));
+    let failed = w
+        .engine()
+        .open_seat(&uac(), opening.clone(), choice(), token(), t(0));
 
     assert!(
         matches!(failed, Err(SeatError::Unknown { .. })),
@@ -358,7 +383,7 @@ fn a_start_that_failed_frees_the_seat_only_when_nothing_runs() {
     assert_eq!(state.ending.get(&uac()), Some(&t(0)));
     // Until then it is not opened again.
     w.mux.starts_nothing(&ganymede(), false);
-    let again = |at: u64| (w.engine()).open_seat(&uac(), opening.clone(), token(), t(at));
+    let again = |at: u64| (w.engine()).open_seat(&uac(), opening.clone(), choice(), token(), t(at));
     assert_eq!(again(1), Err(SeatError::InUse(HeldBy::Ending)));
 
     // The start had got through after all, say: a program runs under the id.
@@ -383,7 +408,9 @@ fn a_start_that_started_nothing_frees_the_seat_at_the_next_tick() {
     w.catch_up();
     let opening = opening(&w, &tracker, "o-1");
     w.mux.starts_nothing(&ganymede(), true);
-    let failed = w.engine().open_seat(&uac(), opening.clone(), token(), t(0));
+    let failed = w
+        .engine()
+        .open_seat(&uac(), opening.clone(), choice(), token(), t(0));
     assert!(
         matches!(failed, Err(SeatError::Unknown { .. })),
         "{failed:?}"
@@ -394,7 +421,9 @@ fn a_start_that_started_nothing_frees_the_seat_at_the_next_tick() {
 
     assert!(w.ledger.state().ending.is_empty());
     assert_eq!(w.mux.stopped(), []);
-    let done = w.engine().open_seat(&uac(), opening, token(), t(2));
+    let done = w
+        .engine()
+        .open_seat(&uac(), opening, choice(), token(), t(2));
     assert_eq!(done, Ok(Opened::New));
 }
 
@@ -406,7 +435,9 @@ fn an_opening_the_ledger_did_not_take_starts_nothing() {
     let opening = opening(&w, &tracker, "o-1");
     w.ledger.fail_on_save(1);
 
-    let failed = w.engine().open_seat(&uac(), opening, token(), t(0));
+    let failed = w
+        .engine()
+        .open_seat(&uac(), opening, choice(), token(), t(0));
 
     assert!(matches!(failed, Err(SeatError::Ledger(_))), "{failed:?}");
     assert_eq!(w.mux.started(), []);
@@ -423,7 +454,7 @@ fn an_opening_the_daemon_died_in_leaves_a_free_seat_or_a_session_that_holds_it()
         let before = w.crash.effects();
         let opening = opening(&w, &tracker, "o-1");
         (w.engine())
-            .open_seat(&uac(), opening, token(), t(0))
+            .open_seat(&uac(), opening, choice(), token(), t(0))
             .expect("opened");
         w.crash.effects() - before
     };
@@ -435,7 +466,9 @@ fn an_opening_the_daemon_died_in_leaves_a_free_seat_or_a_session_that_holds_it()
         w.catch_up();
         let opening = opening(&w, &tracker, "o-1");
         w.crash.after(after);
-        let died = Crash::catch(|| (w.engine()).open_seat(&uac(), opening.clone(), token(), t(0)));
+        let died = Crash::catch(|| {
+            (w.engine()).open_seat(&uac(), opening.clone(), choice(), token(), t(0))
+        });
         w.crash.disarm();
 
         // The next daemon looks.
@@ -526,7 +559,7 @@ fn what_a_left_session_had_received_wakes_a_session_the_daemon_starts_by_itself(
     w.engine().tick(t(10)).expect("tick");
     assert_eq!(running(&w), std::slice::from_ref(&again));
     let launched = w.mux.launched(&ganymede(), &again).expect("launched");
-    assert!(!launched.run.opened);
+    assert_eq!(launched.run.opened, None);
 }
 
 #[test]
@@ -585,7 +618,7 @@ fn an_opened_session_that_ended_frees_the_seat_and_what_it_held_is_a_crash() {
     let pumped = w.engine().pump(t(5)).expect("pump");
     assert_eq!(pumped.summons, [(again.clone(), Step::Started)]);
     let launched = w.mux.launched(&ganymede(), &again).expect("launched");
-    assert!(!launched.run.opened);
+    assert_eq!(launched.run.opened, None);
 }
 
 #[test]
@@ -614,7 +647,9 @@ fn a_seat_opened_again_after_its_session_was_quit_takes_what_that_one_held_for_a
     w.mux.end(&ganymede(), &carrier);
     let again = opening(&w, &tracker, "o-2");
 
-    let done = w.engine().open_seat(&uac(), again.clone(), token(), t(4));
+    let done = w
+        .engine()
+        .open_seat(&uac(), again.clone(), choice(), token(), t(4));
 
     assert_eq!(done, Ok(Opened::New));
     // What the session before had received and not reported is a crash, as

@@ -87,7 +87,12 @@ pub fn answer_line<A: Into<Answer>>(
 /// sets `Credentials::from`, and until then it came over the network.
 pub fn read_line(line: &str) -> Result<(Request, Credentials), ApiError> {
     let envelope: Envelope = serde_json::from_str(line).map_err(|error| {
-        let message = format!("the request cannot be read: {error}");
+        // The surfaces make their requests of the types here. One that was
+        // open while maykr was installed is of the version before.
+        let message = format!(
+            "the request cannot be read: {error}. It may come from a program of another version \
+             than this daemon: start it again, from the same install"
+        );
         ApiError::new(ErrorCode::BadRequest, message)
     })?;
     let credentials = Credentials {

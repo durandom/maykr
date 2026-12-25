@@ -5,11 +5,12 @@
 
 use maykr_api::{
     Api, ApiError, CameFrom, Credentials, ErrorCode, Reply, Request, Settings, Trust, Verb,
+    WhichSession,
 };
 use maykr_core::steering::Action;
 use maykr_core::{Actor, Report};
 
-use super::{TestApi, World, every_verb, t, world};
+use super::{TestApi, World, every_verb, opening, t, uac, world};
 
 /// The API of a daemon set to this trust, over the fakes of the world.
 fn api(w: &World, trust: Trust) -> TestApi {
@@ -102,6 +103,34 @@ fn a_daemon_that_trusts_its_host_still_takes_a_token_for_what_it_stands_for() {
     call(&w, &session, Verb::Report { report }).unwrap();
     let refused = call(&w, &session, Verb::Home {});
     assert_eq!(refused.unwrap_err().code, ErrorCode::DeadToken);
+}
+
+/// This is how the browser and the command line ask in a home that is set
+/// so. A session has its token there, too, and opens nothing with it.
+#[test]
+fn the_slayer_opens_a_seat_by_the_socket_without_a_token_and_a_session_does_not() {
+    let w = world();
+    let session = w.sentinel_at_work(&w.one);
+    let seat = WhichSession::Seat(uac());
+    let verbs = [
+        Verb::Openings {},
+        opening("uac"),
+        Verb::SessionSwitch {
+            session: seat,
+            asked_from: None,
+        },
+    ];
+
+    for verb in &verbs {
+        let refused = call(&w, &session, verb.clone()).expect_err("a session");
+        assert_eq!(refused.code, ErrorCode::NotSlayer, "{verb:?}");
+    }
+    assert_eq!(w.running(&uac()), None);
+    for verb in verbs {
+        let answer = call(&w, &by_the_socket(), verb.clone());
+        assert!(answer.is_ok(), "{verb:?}: {answer:?}");
+    }
+    assert!(w.running(&uac()).is_some());
 }
 
 #[test]

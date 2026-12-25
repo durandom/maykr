@@ -31,6 +31,7 @@ use maykr_harness_claude::NAME as HARNESS;
 
 use crate::arena_tools::{RELEASED, programs_on};
 use crate::compose::{backups_dir, mint_file, server, tokens_file};
+use crate::rest::known;
 use crate::run::clock;
 use crate::ways::is_here;
 use crate::{MINT, check_alarms, check_bell, check_there};
@@ -115,13 +116,23 @@ impl Report {
 }
 
 /// A text as one cell of a line: no comma and no line break ends it early.
+/// A character that moves the cursor, or that nobody sees, is written out:
+/// a name from a file could show a line that is none.
 pub(crate) fn cell(text: &str) -> String {
-    let plain = !text.contains([',', '"', '\n']) && !text.is_empty();
-    if plain {
-        return text.to_owned();
+    let mut flat = String::new();
+    for c in text.chars() {
+        match c {
+            '\n' => flat.push(' '),
+            '"' => flat.push('\''),
+            '\u{2028}' | '\u{2029}' => flat.extend(c.escape_unicode()),
+            c if c.is_control() || profiles::unseen(c) => flat.extend(c.escape_unicode()),
+            c => flat.push(c),
+        }
     }
-    let flat = text.replace('\n', " ").replace('"', "'");
-    format!("\"{flat}\"")
+    if text.contains([',', '"', '\n']) || text.is_empty() {
+        flat = format!("\"{flat}\"");
+    }
+    flat
 }
 
 impl fmt::Display for Report {
@@ -377,26 +388,9 @@ fn check_project(
 ) {
     let name = format!("project {project}");
     let before = report.problems();
-    match files::load(home, project) {
+    match files::load(home, project, &known()) {
         Err(error) => report.fix(Status::Wrong, &name, error, "correct the file it names"),
         Ok(files) => {
-            for (role, setup) in &files.setups {
-                if setup.harness != HARNESS {
-                    report.fix(
-                        Status::Wrong,
-                        &name,
-                        format!("the role {role} names the harness {}", setup.harness),
-                        format!("this daemon has only {HARNESS}: name that"),
-                    );
-                } else if programs.is_some_and(|p| !p.harness.contains_key(HARNESS)) {
-                    report.fix(
-                        Status::Missing,
-                        &name,
-                        format!("the role {role} runs with {HARNESS}, which {PROGRAMS} names no program for"),
-                        format!("add {HARNESS} = \"<path>\" under [harness] there"),
-                    );
-                }
-            }
             for (role, config) in &files.config.roles {
                 let complete = arenas
                     .and_then(|arenas| arenas.get(&config.arena))
@@ -410,19 +404,20 @@ fn check_project(
                         format!("the role {role} runs in the arena {}, which lacks a home, a work directory or a mux", config.arena),
                         format!("complete that arena in {ARENAS}"),
                     );
+                    // Until then nobody can say what may run there.
+                    continue;
                 }
-            }
-            let global = profiles::global_file(home, HARNESS);
-            if !files.setups.is_empty() && !global.is_file() {
-                report.fix(
-                    Status::Missing,
-                    &name,
-                    format!(
-                        "{} is not there: its sessions would run with nothing declared",
-                        global.display()
-                    ),
-                    "run `maykrd init`, which writes the shipped one, and look it over",
-                );
+                let setup = files.setups.get(role);
+                // Without that file no harness has a program, and that is
+                // said on a line of its own.
+                let Some(setup) = setup.filter(|_| programs.is_some()) else {
+                    continue;
+                };
+                // The daemon opens no Project with such a role.
+                if let Err(refused) = setup.allows(&setup.harness) {
+                    let message = format!("the role {role}: {}", refused.message);
+                    report.fix(Status::Wrong, &name, message, refused.fix);
+                }
             }
         }
     }
@@ -718,6 +713,9 @@ pub fn check_at(home: &Home, now: Timestamp) -> Report {
         }
         check_releases(programs, &mut report);
         check_there::check(home, arenas, programs, &mut report);
+    }
+    if let Some(arenas) = &arenas {
+        crate::check_texts::check(home, arenas, programs.as_ref(), &mut report);
     }
 
     // Who the Slayer is.

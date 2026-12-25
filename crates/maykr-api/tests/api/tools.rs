@@ -529,7 +529,7 @@ fn while_an_upgrade_has_closed_the_work_no_seat_is_opened() {
     let mut api = shelf.api(&w);
     let now = super::t(2);
     let open = |api: &mut TestApi| {
-        let answer = api.handle(&Request::new(Verb::SeatOpen {}), &slayer, now);
+        let answer = api.handle(&Request::new(super::opening("uac")), &slayer, now);
         answer.into_result().map_err(|error| error.code)
     };
     let wanted = Request::new(upgrade("work-store"));

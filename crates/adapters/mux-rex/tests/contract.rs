@@ -12,20 +12,20 @@ use std::time::Duration;
 
 use maykr_core::SummonId;
 use maykr_core::{ArenaName, BeadId, Ending, LaunchSpec, Mux, MuxError, SessionState, Started};
-use maykr_core::{Attached, Changed, Dialog, InputBox, ProgramStatus, Sent, Source};
+use maykr_core::{Attached, Dialog, InputBox, ProgramStatus, Sent, Source, Switched};
 use maykr_mux_rex::RexMux;
 use maykr_testkit::mux_contract::{MuxBench, Shown};
-use support::{Bench, PrivateServer, arena, skipped, wait_until};
+use support::{Answers, Bench, PrivateServer, arena, skipped, wait_until};
 
 /// The two servers all tests of this process share. Each test has a
-/// namespace of its own on them. They take any number of sessions.
+/// namespace of its own on them, and all share the session of rex of a
+/// Project. They take any number of sessions and of windows.
 fn servers() -> &'static (PrivateServer, PrivateServer) {
     static SERVERS: OnceLock<(PrivateServer, PrivateServer)> = OnceLock::new();
     SERVERS.get_or_init(|| {
-        let unlimited = ["--max-sessions", "0"];
         (
-            PrivateServer::start("a", &unlimited),
-            PrivateServer::start("b", &unlimited),
+            PrivateServer::start("a", &support::UNLIMITED),
+            PrivateServer::start("b", &support::UNLIMITED),
         )
     })
 }
@@ -77,6 +77,1084 @@ fn ended(script: &str) -> SessionState {
     bench.mux.state(&ganymede, &id)
 }
 
+/// A Project no other test has: its session of rex is this test's alone,
+/// also on the servers the tests share.
+fn project() -> String {
+    format!("p{}-{}", std::process::id(), support::next())
+}
+
+/// The summon of the UAC of a Project.
+fn uac(project: &str) -> SummonId {
+    let id = format!("7:r1-mail:uac@{project}");
+    id.parse().expect("an id")
+}
+
+/// The summon of the sentinel of a Project for its bead `number`.
+fn sentinel(project: &str, number: u32) -> SummonId {
+    let id = format!("42:r4-assign:sentinel@{project}/{project}-{number}");
+    id.parse().expect("an id")
+}
+
+/// Starts a session under `id` on ganymede.
+fn start(bench: &mut Bench, id: &SummonId) {
+    let started = bench.mux.start(&arena("ganymede"), id, &spec(id));
+    assert_eq!(started, Ok(Started::New), "{id}");
+}
+
+/// How many sessions of rex on the server carry the name, sign for sign.
+fn named(server: &PrivateServer, name: &str) -> usize {
+    let labels = server.labels();
+    labels.iter().filter(|label| *label == name).count()
+}
+
+/// What the server calls the one block of a session.
+fn only_block(server: &PrivateServer, session_id: &str) -> String {
+    const ONLY_BLOCK: &str = r#"
+rex.call("session.attach_all", { event_scope = "session" })
+local listed = assert(rex.call("session.list_blocks", { session_id = rex.args.session }))
+assert(#listed.blocks == 1, "one block")
+return listed.blocks[1].block_id
+"#;
+    let block = server.script(ONLY_BLOCK, &serde_json::json!({ "session": session_id }));
+    block.as_str().expect("the id of a block").to_owned()
+}
+
+/// The mark the label of a terminal under `id` carries, and what follows
+/// it. One terminal is under the id.
+fn marked(bench: &Bench, server: &PrivateServer, id: &SummonId) -> (String, String) {
+    let labels = server.terminals(&bench.prefix(id));
+    assert_eq!(labels.len(), 1, "{labels:?}");
+    let head = format!("{}@", bench.namespace);
+    let rest = labels[0].strip_prefix(&head).expect("the namespace");
+    let (mark, tail) = rest.split_once('/').expect("a slash");
+    (mark.to_owned(), tail.to_owned())
+}
+
+// Whose a terminal is: the mark of the server.
+
+#[test]
+#[ignore = "full check: needs the real rex"]
+fn the_mark_of_the_server_differs_after_its_restart() {
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
+    }
+    // A server that is started again brings every terminal back under its
+    // label, with a shell in place of the program. All that tells such a
+    // terminal from a session that runs is the mark of the instance in its
+    // label: were it the same, the shell would be taken for the agent.
+    let dir = support::KeptDir::new("mark");
+    let server = PrivateServer::start_again_in(&dir);
+    let mut bench = Bench::new(&["cat"], &server, &server, server.no_server());
+    let ganymede = arena("ganymede");
+    let before: SummonId = "1:r:uac@maykr".parse().unwrap();
+    let after: SummonId = "2:r:uac@maykr".parse().unwrap();
+    let first = server.instance();
+    start(&mut bench, &before);
+    let (old, tail) = marked(&bench, &server, &before);
+    assert_eq!(tail, format!("{before} maykr-12"));
+    // What the script wrote is what the adapter's own sum gives.
+    assert_eq!(old, maykr_mux_rex::mark(&first));
+
+    drop(server);
+    let server = PrivateServer::start_again_in(&dir);
+
+    let second = server.instance();
+    assert_ne!(second, first);
+    // The terminal is back, label and all, and is no session that runs.
+    assert_eq!(marked(&bench, &server, &before).0, old);
+    let gone = SessionState::Ended(Ending::Exited { code: None });
+    assert_eq!(bench.mux.state(&ganymede, &before), gone);
+    // A session this instance starts carries another mark.
+    start(&mut bench, &after);
+    let (new, _) = marked(&bench, &server, &after);
+    assert_eq!(new, maykr_mux_rex::mark(&second));
+    assert_ne!(new, old);
+    assert_eq!(bench.mux.state(&ganymede, &after), SessionState::Running);
+}
+
+// Where a person finds a session: among the tabs of its Project.
+
+#[test]
+#[ignore = "full check: needs the real rex"]
+fn two_agents_of_a_project_share_its_session_and_have_a_tab_each() {
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
+    }
+    let mut bench = bench(&["cat"]);
+    let (ganymede, project) = (arena("ganymede"), project());
+    let (uac, sentinel) = (uac(&project), sentinel(&project, 12));
+    let server = &servers().0;
+    assert_eq!(named(server, &project), 0);
+
+    start(&mut bench, &uac);
+    start(&mut bench, &sentinel);
+
+    // One session of rex with the name of the Project: the first start made
+    // it, the second found it.
+    assert_eq!(named(server, &project), 1);
+    let tabs = server.tabs_of(&project);
+    assert_eq!(tabs.len(), 2, "{tabs:?}");
+    for (tab, id) in tabs.iter().zip([&uac, &sentinel]) {
+        // One terminal in each: the session.
+        assert_eq!(tab.panes, server.terminals(&bench.prefix(id)), "{id}");
+        assert_eq!(tab.panes.len(), 1, "{id}");
+    }
+    let listed = bench.mux.list(&ganymede).unwrap();
+    assert_eq!(listed.len(), 2);
+    assert!(listed.iter().all(|session| session.running), "{listed:?}");
+}
+
+#[test]
+#[ignore = "full check: needs the real rex"]
+fn the_tab_has_the_short_name_and_the_pane_the_long_one() {
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
+    }
+    let mut bench = bench(&["cat"]);
+    let project = project();
+    let (uac, sentinel) = (uac(&project), sentinel(&project, 12));
+    let server = &servers().0;
+
+    start(&mut bench, &uac);
+    start(&mut bench, &sentinel);
+
+    let tabs = server.tabs_of(&project);
+    // What a person calls the seat inside its Project: the name of the
+    // Project stands on the session already.
+    let titles: Vec<&str> = tabs.iter().map(|tab| tab.title.as_str()).collect();
+    assert_eq!(titles, ["uac", &format!("sentinel {project}-12")]);
+    // What the mux reads back: namespace, the mark of the server, the
+    // summon and its bead.
+    let mark = maykr_mux_rex::mark(&server.instance());
+    let pane = |id: &SummonId| vec![format!("{}@{mark}/{id} maykr-12", bench.namespace)];
+    assert_eq!(tabs[0].panes, pane(&uac));
+    assert_eq!(tabs[1].panes, pane(&sentinel));
+}
+
+#[test]
+#[ignore = "full check: needs the real rex"]
+fn the_tab_keeps_its_name_when_the_program_in_it_sets_a_title() {
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
+    }
+    // A harness gives its terminal a title as it likes, the way a shell
+    // does.
+    let titled = r"printf '\033]0;a title of the program\007'; cat";
+    let mut bench = bench(&["sh", "-c", titled]);
+    let project = project();
+    let uac = uac(&project);
+    let server = &servers().0;
+    start(&mut bench, &uac);
+    let prefix = bench.prefix(&uac);
+    wait_until("the program to give its terminal a title", || {
+        server.title_of(&prefix) == "a title of the program"
+    });
+
+    // rex keeps that title apart: the window is still called what the
+    // adapter called it, and the label of the terminal still says whose it
+    // is. Which of the three an app writes on the tab is for eyes to see.
+    let tabs = server.tabs_of(&project);
+    assert_eq!(tabs.len(), 1, "{tabs:?}");
+    assert_eq!(tabs[0].title, "uac");
+    assert_eq!(tabs[0].panes, server.terminals(&prefix));
+    assert_eq!(tabs[0].panes.len(), 1);
+    let listed = bench.mux.list(&arena("ganymede")).unwrap();
+    assert_eq!(listed.len(), 1, "{listed:?}");
+}
+
+#[test]
+#[ignore = "full check: needs the real rex"]
+fn a_session_a_person_made_with_the_name_of_the_project_is_used() {
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
+    }
+    let mut bench = bench(&["cat"]);
+    let project = project();
+    let server = &servers().0;
+    let theirs = server.session_by_hand(&project, "their notes");
+
+    start(&mut bench, &uac(&project));
+
+    // No second session with the name: the tab went into theirs, behind
+    // the one they have there.
+    assert_eq!(named(server, &project), 1);
+    let tabs = server.tabs_of(&project);
+    assert_eq!(tabs.len(), 2, "{tabs:?}");
+    assert!(tabs.iter().all(|tab| tab.session_id == theirs), "{tabs:?}");
+    assert_eq!(tabs[0].panes, ["their notes"]);
+    assert_eq!(tabs[1].title, "uac");
+    drop(bench);
+    server.take_away(&theirs);
+}
+
+#[test]
+#[ignore = "full check: needs the real rex"]
+fn of_two_sessions_with_the_name_the_one_with_an_agent_is_used() {
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
+    }
+    let mut bench = bench(&["cat"]);
+    let (ganymede, project) = (arena("ganymede"), project());
+    let (uac, sentinel) = (uac(&project), sentinel(&project, 12));
+    let server = &servers().0;
+    // Labels are not unique in rex: two sessions carry the name.
+    let first = server.session_by_hand(&project, "first");
+    let second = server.session_by_hand(&project, "second");
+    assert_eq!(named(server, &project), 2);
+    let in_session = |id: &str| -> Vec<String> {
+        let tabs = server.tabs_of(&project).into_iter();
+        let there = tabs.filter(|tab| tab.session_id == id);
+        there.map(|tab| tab.title).collect()
+    };
+
+    // With no agent in either, the first the server lists.
+    start(&mut bench, &uac);
+    assert_eq!(in_session(&first), ["theirs", "uac"]);
+    assert_eq!(in_session(&second), ["theirs"]);
+
+    // A person moves the tab to the other one. The next agent of the
+    // Project goes where the agent is, though the other is listed first.
+    server.move_tabs(&bench.prefix(&uac), &second);
+    assert_eq!(bench.mux.state(&ganymede, &uac), SessionState::Running);
+    start(&mut bench, &sentinel);
+
+    assert_eq!(in_session(&first), ["theirs"]);
+    let title = format!("sentinel {project}-12");
+    assert_eq!(in_session(&second), ["theirs", "uac", &title]);
+    assert_eq!(named(server, &project), 2);
+    drop(bench);
+    server.take_away(&first);
+    server.take_away(&second);
+}
+
+#[test]
+#[ignore = "full check: needs the real rex"]
+fn a_session_whose_name_only_resembles_the_project_is_not_used() {
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
+    }
+    let mut bench = bench(&["cat"]);
+    let project = project();
+    let server = &servers().0;
+    // In other case, longer, with something before it, and as the name of a
+    // session of an earlier maykr began.
+    let near = [
+        project.to_uppercase(),
+        format!("{project}-2"),
+        format!("x{project}"),
+        format!("{project}/7:r1-mail:uac@{project}"),
+    ];
+    assert_ne!(near[0], project);
+    let kept: Vec<String> = near
+        .iter()
+        .map(|label| server.session_by_hand(label, "theirs"))
+        .collect();
+
+    start(&mut bench, &uac(&project));
+
+    // A session of its own, with the name sign for sign.
+    assert_eq!(named(server, &project), 1);
+    let tabs = server.tabs_of(&project);
+    assert_eq!(tabs.len(), 1, "{tabs:?}");
+    assert!(!kept.contains(&tabs[0].session_id), "{tabs:?}");
+    for label in &near {
+        let tabs = server.tabs_of(label);
+        assert_eq!(tabs.len(), 1, "{label}: {tabs:?}");
+        assert_eq!(tabs[0].panes, ["theirs"], "{label}");
+    }
+    drop(bench);
+    for session in &kept {
+        server.take_away(session);
+    }
+}
+
+#[test]
+#[ignore = "full check: needs the real rex"]
+fn a_start_leaves_the_active_tab_as_it_was() {
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
+    }
+    let mut bench = bench(&["cat"]);
+    let (ganymede, project) = (arena("ganymede"), project());
+    let (uac, sentinel) = (uac(&project), sentinel(&project, 12));
+    let server = &servers().0;
+    let theirs = server.session_by_hand(&project, "their notes");
+    let in_front = || -> Vec<String> {
+        let tabs = server.tabs_of(&project).into_iter();
+        tabs.filter(|tab| tab.active).map(|tab| tab.title).collect()
+    };
+    assert_eq!(in_front(), ["theirs"]);
+
+    // A person looks at their own tab, and goes on looking at it: a start
+    // takes nobody anywhere.
+    start(&mut bench, &uac);
+    assert_eq!(in_front(), ["theirs"]);
+    start(&mut bench, &sentinel);
+    assert_eq!(in_front(), ["theirs"]);
+    // Nor does one that makes room for itself first.
+    bench.end(&ganymede, &uac);
+    start(&mut bench, &uac);
+    assert_eq!(in_front(), ["theirs"]);
+    assert_eq!(server.tabs_of(&project).len(), 3);
+    drop(bench);
+    server.take_away(&theirs);
+}
+
+#[test]
+#[ignore = "full check: needs the real rex"]
+fn stopping_the_last_agent_leaves_the_session_and_what_a_person_has_in_it() {
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
+    }
+    let mut bench = bench(&["cat"]);
+    let (ganymede, project) = (arena("ganymede"), project());
+    let uac = uac(&project);
+    let server = &servers().0;
+
+    // A session of rex the mux made itself, with nothing of a person's in
+    // it: it stays all the same, empty. maykr never takes one away.
+    start(&mut bench, &uac);
+    bench.mux.stop(&ganymede, &uac).unwrap();
+    assert_eq!(bench.mux.state(&ganymede, &uac), SessionState::Absent);
+    assert_eq!(named(server, &project), 1);
+    assert_eq!(server.tabs_of(&project), []);
+
+    // The next start finds it, and makes no second one.
+    start(&mut bench, &uac);
+    assert_eq!(named(server, &project), 1);
+    let tabs = server.tabs_of(&project);
+    assert_eq!(tabs.len(), 1, "{tabs:?}");
+    // A person opens a tab of their own in it. It is still there when the
+    // last agent is stopped, and forgotten, and so is the session.
+    server.tab_by_hand(&tabs[0].session_id, "their notes");
+    bench.mux.stop(&ganymede, &uac).unwrap();
+    bench.mux.forget(&ganymede, &uac).unwrap();
+
+    assert_eq!(bench.mux.list(&ganymede), Ok(Vec::new()));
+    assert_eq!(named(server, &project), 1);
+    let left = server.tabs_of(&project);
+    assert_eq!(left.len(), 1, "{left:?}");
+    assert_eq!(left[0].panes, ["their notes"]);
+    server.take_away(&left[0].session_id);
+}
+
+#[test]
+#[ignore = "full check: needs the real rex"]
+fn a_pane_a_person_added_to_the_tab_of_an_agent_survives_its_stop() {
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
+    }
+    let mut bench = bench(&["cat"]);
+    let (ganymede, project) = (arena("ganymede"), project());
+    let uac = uac(&project);
+    let server = &servers().0;
+    start(&mut bench, &uac);
+    // They split a terminal off beside the agent, and open a tab.
+    bench.open_beside(&ganymede, &uac);
+    let panes = |title: &str| -> Vec<Vec<String>> {
+        let tabs = server.tabs_of(&project).into_iter();
+        let titled = tabs.filter(|tab| tab.title == title);
+        titled.map(|tab| tab.panes).collect()
+    };
+    // The server takes the blank off the end of a label.
+    let theirs = format!("beside {}", bench.prefix(&uac).trim_end());
+    assert_eq!(panes("uac")[0].len(), 2, "{:?}", panes("uac"));
+
+    bench.mux.stop(&ganymede, &uac).unwrap();
+
+    // The terminal of the agent is closed, not its window: the tab is
+    // still there, with their terminal in it.
+    assert_eq!(bench.mux.state(&ganymede, &uac), SessionState::Absent);
+    assert_eq!(server.terminals(&bench.prefix(&uac)), Vec::<String>::new());
+    assert!(bench.beside_is_open());
+    assert_eq!(panes("uac"), [vec![theirs.clone()]]);
+    assert_eq!(panes("beside"), [vec![theirs]]);
+}
+
+#[test]
+#[ignore = "full check: needs the real rex"]
+fn a_start_clears_what_an_ended_one_left_under_the_id() {
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
+    }
+    let mut bench = bench(&["cat"]);
+    let (ganymede, project) = (arena("ganymede"), project());
+    let uac = uac(&project);
+    let server = &servers().0;
+    start(&mut bench, &uac);
+    bench.end(&ganymede, &uac);
+    // The terminal stays as the record of how its program ended.
+    let ended = SessionState::Ended(Ending::Exited { code: Some(0) });
+    assert_eq!(bench.mux.state(&ganymede, &uac), ended);
+    let record = server.tabs_of(&project);
+    assert_eq!(record.len(), 1, "{record:?}");
+
+    start(&mut bench, &uac);
+
+    // One terminal under the id, the one that runs, in a tab of its own:
+    // the record went, and its tab with it.
+    assert_eq!(bench.mux.state(&ganymede, &uac), SessionState::Running);
+    assert_eq!(server.terminals(&bench.prefix(&uac)).len(), 1);
+    let tabs = server.tabs_of(&project);
+    assert_eq!(tabs.len(), 1, "{tabs:?}");
+    assert_ne!(tabs[0].window_id, record[0].window_id);
+}
+
+#[test]
+#[ignore = "full check: needs the real rex"]
+fn an_agent_whose_tab_was_moved_to_another_session_is_still_found() {
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
+    }
+    let mut bench = bench(&["cat"]);
+    let (ganymede, project) = (arena("ganymede"), project());
+    let uac = uac(&project);
+    let server = &servers().0;
+    start(&mut bench, &uac);
+    let elsewhere = format!("elsewhere-{project}");
+    let theirs = server.session_by_hand(&elsewhere, "theirs");
+
+    server.move_tabs(&bench.prefix(&uac), &theirs);
+
+    assert_eq!(server.tabs_of(&project), []);
+    assert_eq!(server.tabs_of(&elsewhere).len(), 2);
+    // It is the session still, to every verb: no second one is started
+    // beside it.
+    assert_eq!(bench.mux.state(&ganymede, &uac), SessionState::Running);
+    let listed = bench.mux.list(&ganymede).unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].id, uac);
+    let again = bench.mux.start(&ganymede, &uac, &spec(&uac));
+    assert_eq!(again, Ok(Started::AlreadyExists));
+    bench.mux.send(&ganymede, &uac, "found you").unwrap();
+    wait_until("the text to arrive", || {
+        let screen = bench.mux.screen(&ganymede, &uac).unwrap();
+        screen.text.matches("found you").count() == 2
+    });
+    bench.mux.stop(&ganymede, &uac).unwrap();
+    assert_eq!(bench.mux.state(&ganymede, &uac), SessionState::Absent);
+    // Theirs is all that is left where it was moved to.
+    let left = server.tabs_of(&elsewhere);
+    assert_eq!(left.len(), 1, "{left:?}");
+    assert_eq!(left[0].panes, ["theirs"]);
+    server.take_away(&theirs);
+}
+
+#[test]
+#[ignore = "full check: needs the real rex"]
+fn an_agent_whose_terminal_was_taken_out_of_its_window_is_still_the_session() {
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
+    }
+    let mut bench = bench(&["cat"]);
+    let (ganymede, project) = (arena("ganymede"), project());
+    let uac = uac(&project);
+    let server = &servers().0;
+    start(&mut bench, &uac);
+
+    // rex lets a client take a terminal out of its window and keep it: an
+    // app may do so with a tab a person closed, to bring it back when they
+    // ask. The terminal is in no window then, and its program runs on.
+    server.take_out_of_its_window(&bench.prefix(&uac));
+    assert_eq!(server.tabs_of(&project), []);
+    assert_eq!(server.terminals(&bench.prefix(&uac)).len(), 1);
+
+    // The agent works on, so it is the session still: no second one is
+    // started beside it.
+    assert_eq!(bench.mux.state(&ganymede, &uac), SessionState::Running);
+    let listed = bench.mux.list(&ganymede).unwrap();
+    assert_eq!(listed.len(), 1);
+    assert!(listed[0].running, "{listed:?}");
+    let again = bench.mux.start(&ganymede, &uac, &spec(&uac));
+    assert_eq!(again, Ok(Started::AlreadyExists));
+    bench.mux.send(&ganymede, &uac, "still there").unwrap();
+    wait_until("the text to arrive", || {
+        let screen = bench.mux.screen(&ganymede, &uac).unwrap();
+        screen.text.matches("still there").count() == 2
+    });
+    // Nobody can be taken to it, and the answer says why.
+    let why = format!("the terminal of {uac} is in no window");
+    assert_eq!(switched(&mut bench, &uac), Ok(Switched::No { why }));
+    // A stop ends it all the same.
+    bench.mux.stop(&ganymede, &uac).unwrap();
+    assert_eq!(bench.mux.state(&ganymede, &uac), SessionState::Absent);
+    assert_eq!(server.terminals(&bench.prefix(&uac)).len(), 0);
+}
+
+#[test]
+#[ignore = "full check: needs the real rex"]
+fn two_namespaces_with_one_project_share_its_session_and_see_only_their_own() {
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
+    }
+    let (mut ours, mut theirs) = (bench(&["cat"]), bench(&["cat"]));
+    let (ganymede, project) = (arena("ganymede"), project());
+    let uac = uac(&project);
+    let server = &servers().0;
+
+    // The same seat of the same Project, for two muxes on one server.
+    start(&mut ours, &uac);
+    start(&mut theirs, &uac);
+
+    assert_eq!(named(server, &project), 1);
+    assert_eq!(server.tabs_of(&project).len(), 2);
+    for mux in [&ours.mux, &theirs.mux] {
+        assert_eq!(mux.list(&ganymede).map(|all| all.len()), Ok(1));
+    }
+    ours.mux.stop(&ganymede, &uac).unwrap();
+
+    assert_eq!(ours.mux.list(&ganymede), Ok(Vec::new()));
+    assert_eq!(theirs.mux.state(&ganymede, &uac), SessionState::Running);
+    assert_eq!(server.tabs_of(&project).len(), 1);
+    // A start of ours is a new session beside theirs, not theirs found.
+    start(&mut ours, &uac);
+    assert_eq!(server.tabs_of(&project).len(), 2);
+}
+
+// What is not a session of this mux, though it is close to one.
+
+/// What a switch comes to when the mux answers in the time a switch has. On
+/// a host with much to do a run of the tool can take longer: then the
+/// switch says so, which is no error, and is asked again.
+fn switched(bench: &mut Bench, id: &SummonId) -> Result<Switched, MuxError> {
+    for _ in 0..20 {
+        match bench.mux.switch_to(&arena("ganymede"), id, None) {
+            Ok(Switched::No { why }) if why.contains("in time") => {}
+            answer => return answer,
+        }
+    }
+    panic!("the mux gave no answer in time, twenty times over")
+}
+
+/// The verbs that look, each asked once: what the mux says of the state of
+/// `id`, and why every other verb failed. A verb that did not fail panics.
+fn every_look_stops(bench: &mut Bench, id: &SummonId) -> Vec<String> {
+    let ganymede = arena("ganymede");
+    let other: SummonId = "99:r:uac@maykr".parse().unwrap();
+    let seen = maykr_core::Seen::new(r#"{"from_bottom":2,"lines":["x"]}"#);
+    let failed = [
+        ("list", bench.mux.list(&ganymede).map(drop)),
+        (
+            "start",
+            bench.mux.start(&ganymede, &other, &spec(&other)).map(drop),
+        ),
+        ("send", bench.mux.send(&ganymede, id, "Anyone?")),
+        (
+            "typing",
+            bench
+                .mux
+                .send_if_unchanged(&ganymede, id, "Anyone?", &seen)
+                .map(drop),
+        ),
+        ("screen", bench.mux.screen(&ganymede, id).map(drop)),
+        ("stop", bench.mux.stop(&ganymede, id)),
+        ("forget", bench.mux.forget(&ganymede, id)),
+        // Nobody is taken to a session while one may run unseen beside it.
+        ("switch", switched(bench, id).map(drop)),
+    ];
+    let mut reasons = Vec::new();
+    for (verb, result) in failed {
+        match result {
+            Err(MuxError::Failed { reason, .. }) => reasons.push(reason),
+            other => panic!("{verb}: {other:?}"),
+        }
+    }
+    for state in [
+        bench.mux.state(&ganymede, id),
+        bench.mux.view(&ganymede, id).state,
+    ] {
+        match state {
+            SessionState::Unknown { reason } => reasons.push(reason),
+            other => panic!("state: {other:?}"),
+        }
+    }
+    reasons
+}
+
+#[test]
+#[ignore = "full check: needs the real rex"]
+fn a_session_of_an_earlier_maykr_that_is_still_open_stops_every_look() {
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
+    }
+    let mut bench = bench(&["cat"]);
+    let (ganymede, id) = started(&mut bench);
+    let server = &servers().0;
+    // As an earlier maykr left it: a session of rex of its own, labelled
+    // with the namespace and the summon, and in it a terminal that carries
+    // the namespace, a blank and the instance of the server.
+    let session = format!("{}/7:r1-mail:uac@maykr maykr-1", bench.namespace);
+    let terminal = format!("{} {}", bench.namespace, server.instance());
+    let old = server.session_by_hand(&session, &terminal);
+    let block = only_block(server, &old);
+
+    // Unseen, its agent would work on beside the one the daemon starts for
+    // the same seat. So nothing is said or done until it is closed, and
+    // every refusal names it: by its label and the label of its session,
+    // which a person reads, and by what the server calls the two, which
+    // names one terminal where two carry a label.
+    for reason in every_look_stops(&mut bench, &id) {
+        assert!(
+            reason.contains("a session of an earlier maykr is still open, close it"),
+            "{reason}"
+        );
+        assert!(
+            reason.contains(&terminal) && reason.contains(&session),
+            "{reason}"
+        );
+        assert!(reason.contains(&block) && reason.contains(&old), "{reason}");
+    }
+    // Nothing was started, typed or stopped meanwhile.
+    server.take_away(&old);
+    assert_eq!(bench.mux.state(&ganymede, &id), SessionState::Running);
+    assert_eq!(bench.mux.list(&ganymede).map(|all| all.len()), Ok(1));
+    let received = servers().0.screen(&bench.prefix(&id));
+    assert!(!received.contains("Anyone?"), "{received}");
+}
+
+#[test]
+#[ignore = "full check: needs the real rex"]
+fn any_label_of_the_old_form_stops_the_look_whatever_instance_wrote_it() {
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
+    }
+    let server = &servers().0;
+    // Of a server that ran before this one: the form is the namespace, a
+    // blank and the id of an instance, and nothing after it. No label of
+    // today is so.
+    for instance in [
+        "01a2aa07-231b-710d-a798-d2c572ee7520",
+        "87468b27-10f1-4707-8aad-603cee0951a6",
+    ] {
+        let mut bench = bench(&["cat"]);
+        let (ganymede, id) = started(&mut bench);
+        let terminal = format!("{} {instance}", bench.namespace);
+        // In a session of its own or in the one of the Project.
+        let old = server.session_by_hand(&format!("kept-{}", bench.namespace), &terminal);
+
+        for reason in every_look_stops(&mut bench, &id) {
+            assert!(reason.contains("an earlier maykr"), "{reason}");
+            assert!(reason.contains(&terminal), "{reason}");
+        }
+        server.take_away(&old);
+        assert_eq!(bench.mux.state(&ganymede, &id), SessionState::Running);
+    }
+}
+
+#[test]
+#[ignore = "full check: needs the real rex"]
+fn a_label_that_only_begins_like_one_of_an_earlier_maykr_stops_nothing() {
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
+    }
+    let mut bench = bench(&["cat"]);
+    let (ganymede, id) = started(&mut bench);
+    let server = &servers().0;
+    let namespace = bench.namespace.clone();
+    // What a person, or an agent, might call a terminal of their own: the
+    // namespace is the name of the product, and a blank follows it in many
+    // a title. An earlier maykr wrote the id of an instance there, as the
+    // server spells it, and nothing else. Were every such label taken for
+    // one of its sessions, one tab with notes would stop every look at
+    // every Project on the server.
+    let theirs = [
+        format!("{namespace} notes"),
+        format!("{namespace} whatever stands here"),
+        format!("{namespace} 01a2aa07-231b-710d-a798-d2c572ee7520 and more"),
+        format!("{namespace} 01A2AA07-231B-710D-A798-D2C572EE7520"),
+        format!("{namespace} 01a2aa07231b710da798d2c572ee7520"),
+        format!("{namespace}  01a2aa07-231b-710d-a798-d2c572ee7520"),
+    ];
+    let kept = format!("kept-{namespace}");
+    let sessions: Vec<String> = theirs
+        .iter()
+        .map(|label| server.session_by_hand(&kept, label))
+        .collect();
+
+    // No look stops for them, none is listed, and none is closed.
+    let listed = bench.mux.list(&ganymede).expect("a list");
+    assert_eq!(listed.len(), 1, "{listed:?}");
+    assert_eq!(bench.mux.state(&ganymede, &id), SessionState::Running);
+    bench.mux.send(&ganymede, &id, "Anyone?").expect("a text");
+    bench.mux.stop(&ganymede, &id).expect("a stop");
+    bench.mux.forget(&ganymede, &id).expect("a forgetting");
+    assert_eq!(bench.mux.list(&ganymede), Ok(Vec::new()));
+
+    let left: Vec<String> = server
+        .tabs_of(&kept)
+        .into_iter()
+        .flat_map(|tab| tab.panes)
+        .collect();
+    assert_eq!(left, theirs);
+    for session in sessions {
+        server.take_away(&session);
+    }
+}
+
+#[test]
+#[ignore = "full check: needs the real rex"]
+fn a_pane_a_person_named_is_none_of_ours() {
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
+    }
+    let mut bench = bench(&["cat"]);
+    let (ganymede, project) = (arena("ganymede"), project());
+    let uac = uac(&project);
+    let server = &servers().0;
+    start(&mut bench, &uac);
+    let home = server.tabs_of(&project)[0].session_id.clone();
+    let namespace = bench.namespace.clone();
+    // Names a person might give, in the session of the Project itself: the
+    // namespace alone or as the start of a word, the label a session of an
+    // earlier maykr carried, and labels of today from another namespace,
+    // for the very same summon.
+    let theirs = [
+        "notes".to_owned(),
+        namespace.clone(),
+        format!("{namespace}-notes"),
+        format!("{namespace}/{uac} maykr-12"),
+        format!("x{namespace}@0a1b2c3d/{uac} maykr-12"),
+        format!("{namespace}x@0a1b2c3d/{uac} maykr-12"),
+    ];
+    for label in &theirs {
+        server.tab_by_hand(&home, label);
+    }
+
+    // None is listed, none is taken for the session, none is closed.
+    let listed = bench.mux.list(&ganymede).unwrap();
+    assert_eq!(listed.len(), 1, "{listed:?}");
+    assert_eq!(server.terminals(&bench.all()).len(), 1);
+    bench.mux.stop(&ganymede, &uac).unwrap();
+    bench.mux.forget(&ganymede, &uac).unwrap();
+    assert_eq!(bench.mux.list(&ganymede), Ok(Vec::new()));
+
+    let left: Vec<String> = server
+        .tabs_of(&project)
+        .into_iter()
+        .flat_map(|tab| tab.panes)
+        .collect();
+    assert_eq!(left, theirs);
+    server.take_away(&home);
+}
+
+#[test]
+#[ignore = "full check: needs the real rex"]
+fn what_is_no_terminal_is_none_of_ours_whatever_its_label() {
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
+    }
+    let mut bench = bench(&["cat"]);
+    let (ganymede, project) = (arena("ganymede"), project());
+    let uac = uac(&project);
+    let server = &servers().0;
+    start(&mut bench, &uac);
+    let (mark, tail) = marked(&bench, server, &uac);
+    let namespace = bench.namespace.clone();
+    // A person keeps views of files, which are no terminals. One carries
+    // the label a terminal of an earlier maykr carried, one the very label
+    // of the session that runs, one a label of the namespace that nobody
+    // can read. A session of maykr's is a terminal: none of them is one.
+    let mut theirs = [
+        format!("{namespace} 01a2aa07-231b-710d-a798-d2c572ee7520"),
+        format!("{namespace}@{mark}/{tail}"),
+        format!("{namespace}@files"),
+    ];
+    let kept = format!("kept-{namespace}");
+    let sessions: Vec<String> = theirs
+        .iter()
+        .map(|label| server.other_by_hand(&kept, label))
+        .collect();
+
+    // No look stops for them, none is listed, and none is closed.
+    let listed = bench.mux.list(&ganymede).expect("a list");
+    assert_eq!(listed.len(), 1, "{listed:?}");
+    assert_eq!(bench.mux.state(&ganymede, &uac), SessionState::Running);
+    bench.mux.stop(&ganymede, &uac).expect("a stop");
+    assert_eq!(bench.mux.state(&ganymede, &uac), SessionState::Absent);
+    bench.mux.forget(&ganymede, &uac).expect("a forgetting");
+    assert_eq!(bench.mux.list(&ganymede), Ok(Vec::new()));
+
+    let mut left: Vec<String> = server
+        .tabs_of(&kept)
+        .into_iter()
+        .flat_map(|tab| tab.panes)
+        .collect();
+    left.sort();
+    theirs.sort();
+    assert_eq!(left, theirs);
+    for session in sessions {
+        server.take_away(&session);
+    }
+}
+
+// What an app keeps for a person: a terminal that was closed and can be
+// brought back.
+
+#[test]
+#[ignore = "full check: needs the real rex"]
+fn a_terminal_closed_for_undoing_is_hidden_from_every_look_while_its_program_runs_on() {
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
+    }
+    // The program says who it is and then reads on, as an agent works on.
+    let dir = support::KeptDir::new("hidden");
+    let note = dir.path().join("pid");
+    let says_who = format!("echo $$ > '{}'; exec cat", note.display());
+    let mut bench = bench(&["sh", "-c", &says_who]);
+    let (ganymede, id) = started(&mut bench);
+    let server = &servers().0;
+    let who = || std::fs::read_to_string(&note).unwrap_or_default();
+    wait_until("the program to say who it is", || who().ends_with('\n'));
+    let first = who().trim().to_owned();
+    let runs = |pid: &str| {
+        let asked = Command::new("/bin/ps").args(["-p", pid]).output();
+        asked.expect("ps").status.success()
+    };
+    assert!(runs(&first));
+
+    // A person closes its tab in an app, and the app asks for a close that
+    // can be undone. The server then keeps the terminal out of every window
+    // and out of every list, with its program running, until the person
+    // undoes the close, the app leaves, or the time is over: a minute with
+    // rex 1.0.1, up to ten as a later one is documented.
+    let app = server.stand_in(Answers::Went);
+    assert_eq!(server.close_for_undoing(&app, &bench.prefix(&id)), 1);
+
+    // No request of the tool names such a terminal. So the mux says that
+    // there is no session, while its agent works on, and a stop finds
+    // nothing to stop. This is the truth about rex, and not what a daemon
+    // wants: see "Open" in the note of the package. When this test fails
+    // because the terminal is listed, the adapter can do better.
+    assert_eq!(bench.mux.state(&ganymede, &id), SessionState::Absent);
+    assert_eq!(bench.mux.list(&ganymede), Ok(Vec::new()));
+    bench.mux.stop(&ganymede, &id).expect("a stop");
+    assert!(runs(&first), "the program went with its terminal");
+
+    // A daemon that takes "absent" for "ended" starts the session again.
+    // When the person then undoes the close, two agents run under one id.
+    assert_eq!(
+        bench.mux.start(&ganymede, &id, &spec(&id)),
+        Ok(Started::New)
+    );
+    wait_until("the second program to say who it is", || {
+        who().ends_with('\n') && who().trim() != first
+    });
+    let second = who().trim().to_owned();
+    assert!(server.undo_close(&app), "nothing came back");
+    assert_eq!(server.terminals(&bench.prefix(&id)).len(), 2);
+    assert!(runs(&first) && runs(&second));
+
+    // The mux speaks of one session then, and a stop ends both.
+    assert_eq!(bench.mux.list(&ganymede).map(|all| all.len()), Ok(1));
+    assert_eq!(bench.mux.state(&ganymede, &id), SessionState::Running);
+    bench.mux.stop(&ganymede, &id).expect("a stop");
+    wait_until("both programs to end", || !runs(&first) && !runs(&second));
+    assert_eq!(server.terminals(&bench.prefix(&id)).len(), 0);
+}
+
+// The script, asked past the adapter: what it does for a caller that leaves
+// something out. The adapter names a session in every verb about one, and
+// the script does not rely on that.
+
+/// Runs the script of the adapter on the server with `arguments`, and gives
+/// how the tool ended.
+fn asked_past_the_adapter(
+    server: &PrivateServer,
+    arguments: &serde_json::Value,
+) -> std::process::Output {
+    let arguments = arguments.to_string();
+    server.tool(
+        &["do", "-", "--args", &arguments],
+        Some(support::MUX_SCRIPT),
+    )
+}
+
+/// What a caller might hand in where the id of a session belongs, and is
+/// none: nothing, the null of JSON, an empty text.
+fn no_ids(arguments: &serde_json::Value) -> Vec<serde_json::Value> {
+    let mut without = arguments.clone();
+    without.as_object_mut().expect("arguments").remove("id");
+    let mut null = arguments.clone();
+    null["id"] = serde_json::Value::Null;
+    let mut empty = arguments.clone();
+    empty["id"] = serde_json::json!("");
+    vec![without, null, empty]
+}
+
+#[test]
+#[ignore = "full check: needs the real rex"]
+fn a_stop_that_names_no_session_ends_none() {
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
+    }
+    let mut bench = bench(&["cat"]);
+    let (ganymede, project) = (arena("ganymede"), project());
+    let (uac, sentinel) = (uac(&project), sentinel(&project, 1));
+    let server = &servers().0;
+    start(&mut bench, &uac);
+    start(&mut bench, &sentinel);
+
+    // Without an id the look is of every terminal in the namespace: a stop
+    // that names no session would end every agent of every Project on the
+    // server, and a text would be typed to whichever comes first.
+    for op in ["stop", "send", "view"] {
+        let arguments = serde_json::json!({
+            "op": op, "namespace": bench.namespace, "text": "Anyone?",
+        });
+        for arguments in no_ids(&arguments) {
+            let output = asked_past_the_adapter(server, &arguments);
+            let said = String::from_utf8_lossy(&output.stderr);
+            assert!(!output.status.success(), "{arguments}: it went through");
+            assert!(said.contains("it names no session"), "{arguments}: {said}");
+        }
+    }
+
+    for id in [&uac, &sentinel] {
+        assert_eq!(bench.mux.state(&ganymede, id), SessionState::Running);
+        let received = server.screen(&bench.prefix(id));
+        assert!(!received.contains("Anyone?"), "{received}");
+    }
+    server.take_away(&server.tabs_of(&project)[0].session_id);
+}
+
+#[test]
+#[ignore = "full check: needs the real rex"]
+fn a_forgetting_or_a_start_that_names_no_session_takes_no_record_away() {
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
+    }
+    let mut bench = bench(&["sh", "-c", "exit 3"]);
+    let (ganymede, project) = (arena("ganymede"), project());
+    let (uac, sentinel) = (uac(&project), sentinel(&project, 1));
+    let server = &servers().0;
+    start(&mut bench, &uac);
+    start(&mut bench, &sentinel);
+    let over = |bench: &Bench| {
+        let listed = bench.mux.list(&ganymede).expect("a list");
+        listed.iter().filter(|session| !session.running).count()
+    };
+    wait_until("both programs to end", || over(&bench) == 2);
+
+    // Each terminal is the record of how its program ended. Without an id
+    // a forgetting would take every record in the namespace away, and so
+    // would a start, which makes room under its id once it has started.
+    let forget = serde_json::json!({ "op": "forget", "namespace": bench.namespace });
+    let start = serde_json::json!({
+        "op": "start", "namespace": bench.namespace,
+        "tail": format!("{uac} {project}-9"), "project": project, "window": "uac",
+        "command": ["cat"], "env": {},
+    });
+    for arguments in no_ids(&forget).iter().chain(&no_ids(&start)) {
+        let output = asked_past_the_adapter(server, arguments);
+        let said = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "{arguments}: it went through");
+        assert!(said.contains("it names no session"), "{arguments}: {said}");
+    }
+
+    // Both records stand, and nothing was started beside them.
+    assert_eq!(over(&bench), 2);
+    assert_eq!(server.terminals(&bench.all()).len(), 2);
+    server.take_away(&server.tabs_of(&project)[0].session_id);
+}
+
+/// Lua, put in front of the script of the adapter: a person moves the tab of
+/// a terminal to the session `rex.args.to` in the moment between the look of
+/// a verb and its first close. The script below reaches the server through
+/// this, and through nothing else.
+const MOVED_IN_BETWEEN: &str = r#"
+local server = rex
+local moved = false
+local rex = setmetatable({
+  call = function(name, args)
+    if name == "block.close" and not moved then
+      moved = true
+      local listed = assert(server.call("session.list_blocks", { session_id = args.session_id }))
+      for _, b in ipairs(listed.blocks) do
+        if b.block_id == args.block_id then
+          assert(server.call("session.transfer_window", {
+            session_id = args.session_id, window_id = b.window_id, to_session_id = server.args.to,
+          }))
+        end
+      end
+    end
+    return server.call(name, args)
+  end,
+}, { __index = server })
+"#;
+
+#[test]
+#[ignore = "full check: needs the real rex"]
+fn a_stop_ends_a_terminal_that_is_moved_while_it_is_stopped() {
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
+    }
+    let mut bench = bench(&["cat"]);
+    let (ganymede, project) = (arena("ganymede"), project());
+    let uac = uac(&project);
+    let server = &servers().0;
+    start(&mut bench, &uac);
+    let home = server.tabs_of(&project)[0].session_id.clone();
+    let kept = format!("kept-{}", bench.namespace);
+    let other = server.session_by_hand(&kept, "theirs");
+
+    // The look finds the terminal in the session of its Project. Before the
+    // close reaches the server, a person moves its tab to another session.
+    // The server then knows no such terminal in the first one, which is
+    // what it also says of one that is closed already.
+    let script = format!("{MOVED_IN_BETWEEN}{}", support::MUX_SCRIPT);
+    let arguments = serde_json::json!({
+        "op": "stop", "namespace": bench.namespace, "id": uac.to_string(), "to": other,
+    });
+    let output = server.tool(
+        &["do", "-", "--args", &arguments.to_string()],
+        Some(&script),
+    );
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{said}");
+
+    // A stop that comes back has ended the agent, wherever its tab went:
+    // it does not say "stopped" of one that runs on in another session.
+    assert_eq!(bench.mux.state(&ganymede, &uac), SessionState::Absent);
+    assert_eq!(server.terminals(&bench.prefix(&uac)).len(), 0);
+    let answer: serde_json::Value = serde_json::from_slice(&output.stdout).expect("an answer");
+    assert_eq!(answer["stopped"], 1, "{answer}");
+    // What the person keeps in the other session is as it was.
+    let theirs: Vec<String> = server
+        .tabs_of(&kept)
+        .into_iter()
+        .flat_map(|tab| tab.panes)
+        .collect();
+    assert_eq!(theirs, ["theirs"]);
+    server.take_away(&other);
+    server.take_away(&home);
+}
+
+#[test]
+#[ignore = "full check: needs the real rex"]
+fn nothing_is_typed_into_a_program_that_is_over() {
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
+    }
+    // A terminal whose program has ended takes what is written to it
+    // without a word, and drops it. So the mux says that nothing runs.
+    let mut bench = harness_bench();
+    let (ganymede, id) = started(&mut bench);
+    bench.show(&ganymede, &id, Shown::EmptyInput);
+    let seen = bench.mux.view(&ganymede, &id).seen.expect("the screen");
+    bench.end(&ganymede, &id);
+
+    let none = MuxError::NotRunning { id: id.clone() };
+    assert_eq!(bench.mux.send(&ganymede, &id, "Anyone?"), Err(none.clone()));
+    let typed = bench
+        .mux
+        .send_if_unchanged(&ganymede, &id, "Anyone?", &seen);
+    assert_eq!(typed, Err(none));
+    // The same after a restart would be a shell: nothing goes there
+    // either (`after_a_restart_of_the_server_the_shell_in_its_place_is_not_the_agent`).
+    let last = bench.mux.screen(&ganymede, &id).expect("the last screen");
+    assert!(!last.text.contains("Anyone?"), "{last:?}");
+}
+
 // How a session ended: rex keeps no such record, the terminal that stays is
 // the record. A session that was stopped leaves none.
 
@@ -104,43 +1182,20 @@ fn a_program_that_a_signal_ended_leaves_no_code() {
     );
 }
 
-/// How many sessions of the server the bench has under an id.
+/// How many terminals the bench has under an id on ganymede.
 fn records(bench: &Bench, id: &SummonId) -> usize {
-    let prefix = bench.prefix(id);
-    let labels = servers().0.labels();
-    labels
-        .iter()
-        .filter(|label| label.starts_with(&prefix))
-        .count()
+    servers().0.terminals(&bench.prefix(id)).len()
 }
-
-/// Lua: how many terminals that the mux made are on the server, in whatever
-/// session and under whatever label of it. Their own label starts with
-/// `rex.args.marks`.
-const TERMINALS_OF_THE_MUX: &str = r#"
-local count = 0
-for _, s in ipairs(assert(rex.call("session.list")).sessions or {}) do
-  -- One of another test can go while this looks.
-  rex.call("session.attach", { session_id = s.session_id })
-  local there = rex.call("session.list_blocks", { session_id = s.session_id }) or {}
-  for _, b in ipairs(there.blocks or {}) do
-    if b.label:sub(1, #rex.args.marks) == rex.args.marks then count = count + 1 end
-  end
-end
-return count
-"#;
 
 /// How many terminals that the bench's mux made are on a server. One in
 /// which a program still runs is among them, wherever it is.
-fn terminals_of_the_mux(bench: &Bench, server: &PrivateServer) -> u64 {
-    let marks = serde_json::json!({ "marks": format!("{} ", bench.namespace) });
-    let count = server.script(TERMINALS_OF_THE_MUX, &marks);
-    count.as_u64().expect("a number")
+fn terminals_of_the_mux(bench: &Bench, server: &PrivateServer) -> usize {
+    server.terminals(&bench.all()).len()
 }
 
 #[test]
 #[ignore = "full check: needs the real rex"]
-fn a_stopped_session_leaves_nothing_on_the_server() {
+fn a_stopped_session_leaves_no_terminal_behind_and_its_id_is_free() {
     if let Some(why) = skipped() {
         return maykr_testkit::not_run(&why);
     }
@@ -216,27 +1271,9 @@ fn a_stop_ends_a_program_that_ignores_the_hang_up_and_its_child() {
     }
 }
 
-/// Lua: closes the terminal the mux made in every session whose label starts
-/// with `rex.args.prefix`, as a person at a rex client can. The session of
-/// rex stays, empty.
-const CLOSE_THE_TERMINAL: &str = r#"
-local marks = rex.args.prefix:match("^([^/]*)/") .. " "
-for _, s in ipairs(assert(rex.call("session.list")).sessions or {}) do
-  if s.label:sub(1, #rex.args.prefix) == rex.args.prefix then
-    assert(rex.call("session.attach", { session_id = s.session_id }))
-    local blocks = assert(rex.call("session.list_blocks", { session_id = s.session_id }))
-    for _, b in ipairs(blocks.blocks or {}) do
-      if b.label:sub(1, #marks) == marks then
-        assert(rex.call("block.close", { session_id = s.session_id, block_id = b.block_id }))
-      end
-    end
-  end
-end
-"#;
-
 #[test]
 #[ignore = "full check: needs the real rex"]
-fn a_session_whose_terminal_someone_closed_is_absent_and_what_is_left_of_it_goes() {
+fn a_session_whose_terminal_someone_closed_is_absent_and_its_id_is_free() {
     if let Some(why) = skipped() {
         return maykr_testkit::not_run(&why);
     }
@@ -248,11 +1285,10 @@ fn a_session_whose_terminal_someone_closed_is_absent_and_what_is_left_of_it_goes
         .collect();
     for id in &ids {
         assert_eq!(bench.mux.start(&ganymede, id, &spec(id)), Ok(Started::New));
-        let prefix = serde_json::json!({ "prefix": bench.prefix(id) });
-        servers().0.script(CLOSE_THE_TERMINAL, &prefix);
-        // rex still has the session the terminal was in. A stop that is cut
-        // off after the terminal is closed leaves the same.
-        assert_eq!(records(&bench, id), 1);
+        // A person closes the tab, as the app lets them. A stop that is cut
+        // off after the terminal is closed leaves the same: nothing.
+        servers().0.close_terminals(&bench.prefix(id));
+        assert_eq!(records(&bench, id), 0);
         assert_eq!(bench.mux.state(&ganymede, id), SessionState::Absent);
         assert_eq!(bench.mux.view(&ganymede, id).state, SessionState::Absent);
         let none = MuxError::NotRunning { id: id.clone() };
@@ -261,11 +1297,10 @@ fn a_session_whose_terminal_someone_closed_is_absent_and_what_is_left_of_it_goes
     }
     assert_eq!(bench.mux.list(&ganymede), Ok(Vec::new()));
 
-    // Whatever is asked for under the id next takes it away.
+    // Whatever is asked for under the id next finds nothing in its way.
     bench.mux.stop(&ganymede, &ids[0]).unwrap();
-    assert_eq!(records(&bench, &ids[0]), 0);
     bench.mux.forget(&ganymede, &ids[1]).unwrap();
-    assert_eq!(records(&bench, &ids[1]), 0);
+    assert_eq!(terminals_of_the_mux(&bench, &servers().0), 0);
     let third = bench.mux.start(&ganymede, &ids[2], &spec(&ids[2]));
     assert_eq!(third, Ok(Started::New));
     assert_eq!(records(&bench, &ids[2]), 1);
@@ -280,7 +1315,6 @@ fn what_a_person_has_beside_a_terminal_that_is_closed_stays_whatever_is_asked_fo
     }
     let mut bench = bench(&["cat"]);
     let (ganymede, id) = started(&mut bench);
-    let prefix = serde_json::json!({ "prefix": bench.prefix(&id) });
     let next: [fn(&mut Bench, &ArenaName, &SummonId); 3] = [
         |bench, arena, id| bench.mux.stop(arena, id).unwrap(),
         |bench, arena, id| bench.mux.forget(arena, id).unwrap(),
@@ -294,9 +1328,9 @@ fn what_a_person_has_beside_a_terminal_that_is_closed_stays_whatever_is_asked_fo
             started(&mut bench);
         }
         bench.open_beside(&ganymede, &id);
-        // As a stop leaves it that is cut off after its first step.
-        servers().0.script(CLOSE_THE_TERMINAL, &prefix);
-        assert_eq!(records(&bench, &id), 1);
+        // They close the terminal of the session and keep their own.
+        servers().0.close_terminals(&bench.prefix(&id));
+        assert_eq!(records(&bench, &id), 0);
         assert_eq!(bench.mux.state(&ganymede, &id), SessionState::Absent);
 
         ask(&mut bench, &ganymede, &id);
@@ -308,7 +1342,7 @@ fn what_a_person_has_beside_a_terminal_that_is_closed_stays_whatever_is_asked_fo
 
 #[test]
 #[ignore = "full check: needs the real rex"]
-fn a_session_that_a_restart_of_the_server_took_has_ended_though_a_shell_runs_in_its_place() {
+fn after_a_restart_of_the_server_the_shell_in_its_place_is_not_the_agent() {
     if let Some(why) = skipped() {
         return maykr_testkit::not_run(&why);
     }
@@ -336,7 +1370,8 @@ fn a_session_that_a_restart_of_the_server_took_has_ended_though_a_shell_runs_in_
 
     // The one that ran and the one that ended are there again, and neither
     // of them runs. The one that was stopped does not come back.
-    assert_eq!(server.labels().len(), 2, "{:?}", server.labels());
+    assert_eq!(terminals_of_the_mux(&bench, &server), 2);
+    assert_eq!(named(&server, "maykr"), 1, "{:?}", server.labels());
     let gone = SessionState::Ended(Ending::Exited { code: None });
     assert_eq!(bench.mux.state(&ganymede, ran), gone);
     // The exit code went with the old server.
@@ -353,13 +1388,15 @@ fn a_session_that_a_restart_of_the_server_took_has_ended_though_a_shell_runs_in_
     bench.mux.stop(&ganymede, ran).unwrap();
     assert_eq!(bench.mux.state(&ganymede, ran), gone);
 
-    // A new start clears the shell away with the session it sat in.
+    // A new start clears the shell away, with the tab it sat in.
     assert_eq!(
         bench.mux.start(&ganymede, ran, &spec(ran)),
         Ok(Started::New)
     );
     assert_eq!(bench.mux.state(&ganymede, ran), SessionState::Running);
-    assert_eq!(server.labels().len(), 2);
+    assert_eq!(server.terminals(&bench.prefix(ran)).len(), 1);
+    assert_eq!(terminals_of_the_mux(&bench, &server), 2);
+    assert_eq!(server.tabs_of("maykr").len(), 2);
 }
 
 /// A stand-in for a harness that carries the hook `rex skill setup` writes:
@@ -499,9 +1536,9 @@ fn what_is_left_to_a_person_lies_under_the_id_no_more() {
     let (ganymede, id) = started(&mut bench);
     bench.open_beside(&ganymede, &id);
 
-    // The session of rex stays, for the terminals in it. It loses the label:
-    // nothing is found under the id that is not the session. The terminal of
-    // the program is closed all the same: it does not run on unseen.
+    // Their terminals stay, the one in the tab of the session too, and with
+    // it the tab. Nothing is found under the id that is not the session: the
+    // terminal of the program is closed, it does not run on unseen.
     let here = &servers().0;
     bench.mux.stop(&ganymede, &id).unwrap();
     assert_eq!(records(&bench, &id), 0);
@@ -529,29 +1566,38 @@ fn what_is_left_to_a_person_lies_under_the_id_no_more() {
     assert!(bench.beside_is_open());
 }
 
-/// Lua: makes another session like the one whose label starts with
-/// `rex.args.prefix`: with its label, and with a terminal that has the label
-/// of its terminal and runs `rex.args.command`, or `cat`.
-const THE_SAME_ONCE_MORE: &str = r#"
-local marks = rex.args.prefix:match("^([^/]*)/") .. " "
-for _, s in ipairs(assert(rex.call("session.list")).sessions or {}) do
-  if s.label:sub(1, #rex.args.prefix) == rex.args.prefix then
-    return assert(rex.call("session.create", {
-      label = s.label,
-      initial_windows = { {
-        window_label = "w",
-        layout = rex.layout.block{
-          flavor = "com.superlogical.terminal.shell",
-          label = marks .. assert(rex.call("server.status")).instance_id,
-          options = {
-            shell = "none", login = false, command = rex.args.command or { "cat" },
-            exit = { on_completion = false },
-          },
-        },
-      } },
-    }))
-  end
-end
+/// A second terminal like the one the bench has under `id`: with its label,
+/// in a window of its own in the same session of rex, running `command`.
+fn the_same_once_more(bench: &Bench, id: &SummonId, command: &[&str]) {
+    let server = &servers().0;
+    let labels = server.terminals(&bench.prefix(id));
+    let label = labels.first().expect("a terminal under the id");
+    let tabs = server.tabs();
+    let tab = tabs.iter().find(|tab| tab.panes.contains(label));
+    let arguments = serde_json::json!({
+        "session": tab.expect("its tab").session_id, "terminal": label, "command": command,
+    });
+    server.script(ONCE_MORE, &arguments);
+}
+
+/// Lua: a window in the session `rex.args.session` with a terminal labelled
+/// `rex.args.terminal` that runs `rex.args.command` and stays when that is
+/// over, as the adapter makes one.
+const ONCE_MORE: &str = r#"
+assert(rex.call("session.attach", { session_id = rex.args.session }))
+return assert(rex.call("session.new_window", {
+  session_id = rex.args.session,
+  window_label = "w",
+  focus = false,
+  layout = rex.layout.block{
+    flavor = "com.superlogical.terminal.shell",
+    label = rex.args.terminal,
+    options = {
+      shell = "none", login = false, command = rex.args.command,
+      exit = { on_completion = false },
+    },
+  },
+}))
 "#;
 
 #[test]
@@ -565,8 +1611,7 @@ fn two_that_run_under_one_id_are_one_session_to_every_verb_and_a_stop_ends_both(
     // come to hold two.
     let mut bench = harness_bench();
     let (ganymede, id) = started(&mut bench);
-    let prefix = serde_json::json!({ "prefix": bench.prefix(&id) });
-    servers().0.script(THE_SAME_ONCE_MORE, &prefix);
+    the_same_once_more(&bench, &id, &["cat"]);
     assert_eq!(records(&bench, &id), 2);
 
     assert_eq!(bench.mux.state(&ganymede, &id), SessionState::Running);
@@ -609,8 +1654,7 @@ fn of_two_under_one_id_the_one_that_runs_is_the_session() {
         let mut bench = harness_bench();
         let (ganymede, id) = started(&mut bench);
         let (here, prefix) = (&servers().0, bench.prefix(&id));
-        let like = serde_json::json!({ "prefix": prefix, "command": [later] });
-        here.script(THE_SAME_ONCE_MORE, &like);
+        the_same_once_more(&bench, &id, &[later]);
         if let Some(line) = line {
             here.type_line(&prefix, line);
         }
@@ -635,10 +1679,9 @@ fn two_that_ended_under_one_id_go_with_one_forgetting_or_one_start() {
     }
     let mut bench = bench(&["cat"]);
     let (ganymede, id) = (arena("ganymede"), id());
-    let prefix = serde_json::json!({ "prefix": bench.prefix(&id) });
     let two_that_ended = |bench: &mut Bench| {
         started(bench);
-        servers().0.script(THE_SAME_ONCE_MORE, &prefix);
+        the_same_once_more(bench, &id, &["cat"]);
         bench.end(&ganymede, &id);
         assert_eq!(records(bench, &id), 2);
         assert_eq!(bench.mux.list(&ganymede).unwrap().len(), 1);
@@ -689,12 +1732,13 @@ fn what_a_restart_of_the_server_left_goes_without_what_a_person_had_beside_it() 
     let listed = bench.mux.list(&ganymede).unwrap();
     assert_eq!(listed.len(), 1);
     assert!(listed[0].running && listed[0].id == ids[0], "{listed:?}");
-    // The session that runs and two of the person's.
-    let theirs = |label: &&String| !label.starts_with(&bench.namespace);
-    let labels = server.labels();
-    assert_eq!(labels.len(), 3, "{labels:?}");
-    assert_eq!(labels.iter().filter(theirs).count(), 2, "{labels:?}");
+    // The session that runs, in a tab of its own, and the person's four:
+    // two that kept the tab of a session, two in a tab of their own.
     assert_eq!(terminals_of_the_mux(&bench, &server), 1);
+    let tabs = server.tabs_of("maykr");
+    assert_eq!(tabs.len(), 5, "{tabs:?}");
+    let panes = tabs.iter().map(|tab| tab.panes.len()).sum::<usize>();
+    assert_eq!(panes, 5, "{tabs:?}");
 }
 
 // What a session is handed, and what it is sent.
@@ -721,9 +1765,11 @@ fn a_session_is_handed_its_launch_spec_and_shows_its_seat() {
         let screen = server.screen(&prefix);
         handed.iter().all(|line| screen.contains(line))
     });
-    // The label is the whole record: namespace, id and bead.
-    let label = format!("{prefix}maykr-12");
-    assert!(server.labels().contains(&label), "{:?}", server.labels());
+    // The label of the terminal is the whole record: namespace, the mark
+    // of the server, id and bead.
+    let mark = maykr_mux_rex::mark(&server.instance());
+    let label = format!("{}@{mark}/{id} maykr-12", bench.namespace);
+    assert_eq!(server.terminals(&prefix), [label]);
 }
 
 /// A launch spec whose program shows how it was run: its directory, a
@@ -740,7 +1786,7 @@ fn shown(id: &SummonId, dir: &std::path::Path) -> LaunchSpec {
         env: std::collections::BTreeMap::from([("NOTE".to_owned(), "a b; $c".to_owned())]),
         token: Some(maykr_core::Secret::new(TOKEN)),
         daemon: Some("tcp:ganymede:7411".to_owned()),
-        opened: false,
+        opened: None,
         model: None,
     };
     spec
@@ -789,8 +1835,16 @@ fn the_program_of_the_launch_spec_runs_in_its_directory_with_token_and_daemon_in
     let at = unwrapped(&format!("at={}", dir.display()));
     assert!(unwrapped(&screen).contains(&at), "{screen}");
     assert_eq!(bench.mux.state(&ganymede, &id), SessionState::Running);
-    // The token is in no label, and the list gives none back.
+    // The token is in no label, of a session, a window or a terminal, and
+    // the list gives none back.
     assert!(server.labels().iter().all(|label| !label.contains(TOKEN)));
+    for tab in server.tabs() {
+        assert!(!tab.title.contains(TOKEN), "{tab:?}");
+        assert!(
+            tab.panes.iter().all(|pane| !pane.contains(TOKEN)),
+            "{tab:?}"
+        );
+    }
     let listed = bench.mux.list(&ganymede).unwrap();
     assert_eq!(listed[0].spec, spec.who());
 }
@@ -919,6 +1973,31 @@ fn a_program_that_reports_nothing_has_an_unknown_status_and_its_screen_is_read_a
     assert_eq!(view.input.age, Some(Duration::ZERO));
     assert_eq!(view.dialog.what, Dialog::None);
     assert_eq!(view.dialog.source, Source::Bridge);
+}
+
+#[test]
+#[ignore = "full check: needs the real rex"]
+fn a_script_that_is_attached_to_the_session_of_rex_is_nobody_who_looks() {
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
+    }
+    let mut bench = bench(&["cat"]);
+    let (ganymede, project) = (arena("ganymede"), project());
+    let uac = uac(&project);
+    let server = &servers().0;
+    start(&mut bench, &uac);
+    let home = server.tabs_of(&project)[0].session_id.clone();
+    // A script attaches itself to the session of rex and stays, as the
+    // tooling of a person may. rex lists it among the clients of the
+    // session, and says that it is a script.
+    let _script = server.stand_in_attached(Answers::Never, &home);
+
+    let attached = bench.mux.view(&ganymede, &uac).attached;
+
+    // No person looks through a script, and it is rex that says so. Had
+    // rex not said what the client is, nobody could tell.
+    assert_eq!(attached.what, Attached::No);
+    assert_eq!(attached.source, Source::Tool);
 }
 
 #[test]
@@ -1061,12 +2140,15 @@ fn a_session_that_a_restart_of_the_server_took_shows_nothing_and_is_forgotten() 
         bench.mux.screen(&ganymede, &id),
         Err(MuxError::NotRunning { id: id.clone() })
     );
-    assert_eq!(server.labels().len(), 1);
+    assert_eq!(terminals_of_the_mux(&bench, &server), 1);
 
     bench.mux.forget(&ganymede, &id).unwrap();
 
     assert_eq!(bench.mux.state(&ganymede, &id), SessionState::Absent);
-    assert!(server.labels().is_empty(), "{:?}", server.labels());
+    assert_eq!(terminals_of_the_mux(&bench, &server), 0);
+    // The session of rex it sat in stays, empty: no verb takes one away.
+    assert_eq!(server.labels(), ["maykr"]);
+    assert_eq!(server.tabs(), []);
 }
 
 #[test]
@@ -1075,7 +2157,8 @@ fn forgetting_an_ended_session_makes_room_on_a_server_that_is_full() {
     if let Some(why) = skipped() {
         return maykr_testkit::not_run(&why);
     }
-    let small = PrivateServer::start("two sessions", &["--max-sessions", "2"]);
+    // Every session of a Project is a window of one session of rex.
+    let small = PrivateServer::start("two windows", &["--max-windows", "2"]);
     let mut bench = Bench::new(&["cat"], &small, &small, small.no_server());
     let ganymede = arena("ganymede");
     let ids: Vec<SummonId> = ["1:r:uac@maykr", "2:r:uac@maykr", "3:r:uac@maykr"]
@@ -1104,83 +2187,37 @@ fn forgetting_an_ended_session_makes_room_on_a_server_that_is_full() {
 
 #[test]
 #[ignore = "full check: needs the real rex"]
-fn a_following_tells_nothing_of_what_a_stopped_session_left_to_a_person() {
+fn a_start_that_fails_leaves_the_record_of_how_the_one_before_ended() {
     if let Some(why) = skipped() {
         return maykr_testkit::not_run(&why);
     }
-    let server = PrivateServer::start("beside", &[]);
-    let mut bench = Bench::new(&["cat"], &server, &server, server.no_server());
+    // A session of rex with room for one window: the record of a session
+    // that ended takes it.
+    let small = PrivateServer::start("one record", &["--max-windows", "1"]);
+    let mut bench = Bench::new(&["sh", "-c", "exit 3"], &small, &small, small.no_server());
     let (ganymede, id) = started(&mut bench);
-    bench.open_beside(&ganymede, &id);
-    let mut following = bench.mux.follow(&ganymede).unwrap();
-    // What is told up to `last`, or for ten seconds when that never comes.
-    let mut told_until = |last: Changed| {
-        let mut told = Vec::new();
-        while told.last() != Some(&last) {
-            let Some(change) = following.next(Duration::from_secs(10)).unwrap() else {
-                break;
-            };
-            assert_eq!(change.id, id);
-            told.push(change.what);
-        }
-        told
-    };
-
-    let of_a_stop = [Changed::Ended, Changed::Forgotten];
-
-    bench.mux.stop(&ganymede, &id).unwrap();
-    assert_eq!(told_until(Changed::Forgotten), of_a_stop);
-    started(&mut bench);
-    assert_eq!(told_until(Changed::Started), [Changed::Started]);
-    // They close their terminals while the new session runs. What is told
-    // next is what becomes of that one, and nothing before it.
-    bench.close_beside();
-    assert_eq!(bench.mux.state(&ganymede, &id), SessionState::Running);
-    bench.mux.stop(&ganymede, &id).unwrap();
-    assert_eq!(told_until(Changed::Forgotten), of_a_stop);
-}
-
-#[test]
-#[ignore = "full check: needs the real rex"]
-fn a_following_ends_when_its_server_goes_away() {
-    if let Some(why) = skipped() {
-        return maykr_testkit::not_run(&why);
-    }
-    let server = PrivateServer::start("followed", &[]);
-    let mut bench = Bench::stand_in(&server, &server, server.no_server());
-    let (ganymede, id) = started(&mut bench);
-    let mut following = bench.mux.follow(&ganymede).unwrap();
-    bench.report(&ganymede, &id, ProgramStatus::Idle);
-    let mut told = Vec::new();
-    wait_until("the report to be told", || {
-        let next = following.next(Duration::from_millis(200));
-        told.extend(next.unwrap());
-        told.iter().any(|change| change.what == Changed::Status)
+    let ended = SessionState::Ended(Ending::Exited { code: Some(3) });
+    wait_until("the program to end", || {
+        bench.mux.state(&ganymede, &id) == ended
     });
-    // The bench looked at the session many times to see the report
-    // arrive. None of those looks was somebody looking.
-    assert!(
-        told.iter().all(|change| change.what != Changed::Clients),
-        "{told:?}"
-    );
-    drop(bench);
 
-    drop(server);
+    // The new terminal is made first, and what the one before left is
+    // cleared after it. So a start the server refuses has taken nothing
+    // away.
+    let refused = bench.mux.start(&ganymede, &id, &spec(&id));
 
-    let asked = std::time::Instant::now();
-    let over = loop {
-        match following.next(Duration::from_millis(200)) {
-            Ok(_) if asked.elapsed() < Duration::from_secs(10) => {}
-            other => break other,
-        }
-    };
     assert!(
-        matches!(over, Err(MuxError::Unreachable { .. })),
-        "{over:?}"
+        matches!(refused, Err(MuxError::Failed { .. })),
+        "{refused:?}"
     );
-    // Over stays over.
-    let again = following.next(Duration::from_millis(10));
-    assert!(matches!(again, Err(MuxError::Unreachable { .. })));
+    assert_eq!(bench.mux.state(&ganymede, &id), ended);
+    assert_eq!(small.terminals(&bench.prefix(&id)).len(), 1);
+    // Once it is forgotten there is room, and the start goes through.
+    bench.mux.forget(&ganymede, &id).unwrap();
+    assert_eq!(
+        bench.mux.start(&ganymede, &id, &spec(&id)),
+        Ok(Started::New)
+    );
 }
 
 // What is not maykr's.
@@ -1197,37 +2234,98 @@ fn a_mux_sees_and_stops_only_the_sessions_of_its_namespace() {
     let server = &servers().0;
     // A session someone keeps by hand, under a label of their own.
     let by_hand = format!("by-hand-{}", ours.namespace);
-    let made = server.tool(&["new", &by_hand, "--shell=none", "--", "cat"], None);
-    assert!(made.status.success());
+    let kept = server.session_by_hand(&by_hand, "theirs");
 
     assert_eq!(ours.mux.list(&ganymede).unwrap().len(), 1);
     ours.mux.stop(&ganymede, &id).unwrap();
 
     assert_eq!(theirs.mux.state(&ganymede, &id), SessionState::Running);
     assert_eq!(theirs.mux.list(&ganymede).unwrap().len(), 1);
-    assert!(server.labels().contains(&by_hand));
-    server.destroy(&by_hand);
+    assert_eq!(server.tabs_of(&by_hand).len(), 1);
+    server.take_away(&kept);
 }
 
 #[test]
 #[ignore = "full check: needs the real rex"]
-fn a_session_in_the_namespace_that_the_mux_did_not_write_stops_the_list() {
+fn a_terminal_in_the_namespace_that_the_mux_did_not_write_stops_the_list() {
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
+    }
+    let server = &servers().0;
+    // A label that begins like one of the namespace and is none: without
+    // its mark, with a mark and no id, with an id that is none. It might be
+    // a session of maykr's that someone relabelled.
+    let strays = ["notes", "0a1b2c3d/notes", "0a1b2c3d/not-an-id maykr-12"];
+    for stray in strays {
+        let mut bench = bench(&["cat"]);
+        let (ganymede, id) = started(&mut bench);
+        let stray = format!("{}@{stray}", bench.namespace);
+        let session = format!("kept-{}", bench.namespace);
+        let kept = server.session_by_hand(&session, &stray);
+        let block = only_block(server, &kept);
+
+        match bench.mux.list(&ganymede) {
+            Err(MuxError::Failed { reason, .. }) => {
+                // It is named so that a person finds the one terminal: by
+                // its label and its session, and by what the server calls
+                // the two. And the refusal says what ends it.
+                assert!(reason.contains(&stray), "{reason}");
+                assert!(reason.contains(&session), "{reason}");
+                assert!(
+                    reason.contains(&block) && reason.contains(&kept),
+                    "{reason}"
+                );
+                assert!(
+                    reason.contains("close it or give it another label"),
+                    "{reason}"
+                );
+            }
+            other => panic!("{stray}: {other:?}"),
+        }
+        // One session can still be asked about.
+        assert_eq!(bench.mux.state(&ganymede, &id), SessionState::Running);
+        server.take_away(&kept);
+        assert_eq!(bench.mux.list(&ganymede).map(|all| all.len()), Ok(1));
+    }
+}
+
+#[test]
+#[ignore = "full check: needs the real rex"]
+fn a_mark_in_capital_letters_is_none_this_mux_wrote() {
     if let Some(why) = skipped() {
         return maykr_testkit::not_run(&why);
     }
     let mut bench = bench(&["cat"]);
     let (ganymede, id) = started(&mut bench);
     let server = &servers().0;
-    let stray = format!("{}/notes", bench.namespace);
-    let made = server.tool(&["new", &stray, "--shell=none", "--", "cat"], None);
-    assert!(made.status.success());
+    // The mux writes its mark in small letters, and so only such a mark is
+    // one of its own. A terminal that carries the same eight signs in
+    // capitals, under the very id of a session, is not what an earlier
+    // server left of it: a start and a forgetting close what such a server
+    // left, and this one they leave alone.
+    let label = format!("{}@0A1B2C3D/{id} maykr-12", bench.namespace);
+    let session = format!("kept-{}", bench.namespace);
+    let kept = server.session_by_hand(&session, &label);
 
+    bench.mux.stop(&ganymede, &id).expect("a stop");
+    bench.mux.forget(&ganymede, &id).expect("a forgetting");
+    assert_eq!(
+        bench.mux.start(&ganymede, &id, &spec(&id)),
+        Ok(Started::New)
+    );
+    let left: Vec<String> = server
+        .tabs_of(&session)
+        .into_iter()
+        .flat_map(|tab| tab.panes)
+        .collect();
+    assert_eq!(left, std::slice::from_ref(&label));
+    // In the namespace and not readable: the list stops for it.
     match bench.mux.list(&ganymede) {
-        Err(MuxError::Failed { reason, .. }) => assert!(reason.contains(&stray), "{reason}"),
+        Err(MuxError::Failed { reason, .. }) => assert!(reason.contains(&label), "{reason}"),
         other => panic!("{other:?}"),
     }
-    // One session can still be asked about.
-    assert_eq!(bench.mux.state(&ganymede, &id), SessionState::Running);
+    server.take_away(&kept);
+    assert_eq!(bench.mux.list(&ganymede).map(|all| all.len()), Ok(1));
 }
 
 // A server that is there and does not do it.
@@ -1239,8 +2337,9 @@ fn a_server_that_refuses_a_session_fails_the_start_and_can_still_be_reached() {
         return maykr_testkit::not_run(&why);
     }
     // Its directory has a space in its name: the address of the socket
-    // carries it escaped.
-    let small = PrivateServer::start("one session", &["--max-sessions", "1"]);
+    // carries it escaped. It takes one window in a session, and so one
+    // session of a Project.
+    let small = PrivateServer::start("one window", &["--max-windows", "1"]);
     assert!(small.dir().to_string_lossy().contains(' '));
     let mut mux = RexMux::new(&["cat"])
         .unwrap()
@@ -1260,7 +2359,7 @@ fn a_server_that_refuses_a_session_fails_the_start_and_can_still_be_reached() {
     match refused {
         Err(MuxError::Failed { arena, reason }) => {
             assert_eq!(arena, ganymede);
-            assert!(reason.contains("session.create"), "{reason}");
+            assert!(reason.contains("session.new_window"), "{reason}");
         }
         other => panic!("{other:?}"),
     }

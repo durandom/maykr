@@ -18,15 +18,15 @@ use std::str::FromStr;
 use std::time::Duration;
 
 use maykr_api::{
-    Added, Answer, Api, ApiError, Credentials, ErrorCode, Hint, Lookup, Parts, ProjectError,
-    Projects, Reply, Request, Response, Settings, Tokens, Verb,
+    Added, Answer, Api, ApiError, Credentials, ErrorCode, Hint, Lookup, MayOpen, Parts,
+    ProjectError, Projects, Reply, Request, Response, Settings, Tokens, Verb,
 };
 use maykr_core::rule::{RuleSet, SeatScope};
 use maykr_core::steering::{Action, Steering};
 use maykr_core::{
     ArenaName, Backlog, BeadId, BeadKind, BeadState, BeadStore, ChangeKind, ChangeSeq, CommitId,
-    Ledger, LedgerError, LedgerState, OldBead, ParseError, ProjectKey, Report, SeatAddress,
-    SummonId, Timestamp, Worktrees,
+    Ledger, LedgerError, LedgerState, OldBead, ParseError, ProjectKey, Report, RoleName,
+    SeatAddress, SummonId, Timestamp, Worktrees,
 };
 use maykr_daemon::backups::{Backups, Copies, Inline, Plan};
 use maykr_daemon::{Daemon, FileLedger, FileTokens, Turn};
@@ -197,6 +197,17 @@ impl Projects for Factory {
             },
             steering: Steering::default(),
         })
+    }
+
+    /// The coordinating role of every Project, as its shipped file says it.
+    fn openings(&self, _: &ProjectKey) -> BTreeMap<RoleName, MayOpen> {
+        let may = MayOpen {
+            harness: "alpha".to_owned(),
+            harnesses: vec!["alpha".to_owned()],
+            yolo: true,
+            refused: BTreeMap::new(),
+        };
+        BTreeMap::from([(parsed("uac"), may)])
     }
 
     fn worktrees(&self, project: &ProjectKey, _: &ArenaName) -> Option<Box<dyn Worktrees>> {
@@ -983,6 +994,80 @@ fn a_beat_that_was_cut_goes_on_with_the_next_one_after_the_other_projects() {
     let last = stage.factory.of(&maykr).store;
     let last = last.changes_since(ChangeSeq(0)).unwrap();
     assert_eq!(stage.ledger(&maykr).cursor, last.last().unwrap().seq);
+}
+
+/// The Slayer has a session of the UAC opened, and asks again when the daemon
+/// died in the call. Gives the summon it runs under.
+fn open(stage: &Stage, project: &ProjectKey) -> SummonId {
+    let opening = Verb::SeatOpen {
+        role: parsed("uac"),
+        harness: None,
+        yolo: None,
+        asked_from: None,
+    };
+    let request = Request::new(opening).in_project(project.clone());
+    match stage.ask(&stage.slayer, &request).response.into_result() {
+        Ok(Reply::SeatOpened(opened)) => opened.summon,
+        other => panic!("nothing was opened: {other:?}"),
+    }
+}
+
+/// The token is minted before the ledger says that the seat is filled, and
+/// both before the program runs. Wherever the daemon dies in between, there
+/// is one session afterwards, with the token it was started with, and no
+/// other token of the seat lives.
+#[test]
+fn an_opening_the_daemon_dies_in_leaves_one_session_and_one_token() {
+    let opened = |n: u64| {
+        let stage = Stage::new();
+        let project = stage.add_project("maykr");
+        stage.turns();
+        let before = stage.crash.effects();
+        if n > 0 {
+            stage.crash.after(n);
+        }
+        let summon = open(&stage, &project);
+        let effects = stage.crash.effects() - before;
+        assert_eq!(stage.kills.get(), u32::from(n > 0), "killed after {n}");
+
+        // What the dead one left is swept with the next beat.
+        stage.pass(RHYTHM);
+        stage.turns();
+        let running = [(parsed("ganymede"), summon.clone())];
+        assert_eq!(stage.factory.mux.running(), running, "killed after {n}");
+        assert!(stage.token_of(&summon).is_some(), "killed after {n}");
+        let live = stage.tokens.sessions().expect("the tokens");
+        let live: Vec<_> = live.into_iter().map(|grant| grant.summon).collect();
+        assert_eq!(live, std::slice::from_ref(&summon), "killed after {n}");
+        let seated = stage.ledger(&project).seated;
+        let seated: Vec<_> = seated.into_values().map(|seated| seated.id).collect();
+        assert_eq!(seated, [summon], "killed after {n}");
+        effects
+    };
+    let effects = opened(0);
+    assert!(effects >= 2, "{effects} side effects");
+    for n in 1..=effects {
+        opened(n);
+    }
+}
+
+/// The daemon dies right after it minted the token, before the ledger says
+/// anything: nothing holds the token, and it is dead with the next beat.
+#[test]
+fn a_token_nothing_was_started_with_is_dead_after_the_next_beat() {
+    let stage = Stage::new();
+    let project = stage.add_project("maykr");
+    stage.turns();
+    let summon: SummonId = parsed("0:opened:uac@maykr");
+    let mut tokens = stage.tokens.clone();
+    let minted = (tokens.mint_session(summon.seat(), &summon)).expect("the tokens");
+
+    stage.restart();
+    stage.turns();
+
+    assert_eq!(tokens.lookup(&minted.token), Ok(Lookup::Dead));
+    // And the seat is free: it can be opened.
+    open(&stage, &project);
 }
 
 /// How many side effects the daemon has from the go to the rest.

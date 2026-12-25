@@ -4,8 +4,9 @@ mod support;
 
 use std::fs::{File, read_link, set_permissions};
 use std::io::Read;
-use std::os::unix::fs::{PermissionsExt, symlink};
+use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::path::PathBuf;
+use std::process::Command;
 use std::sync::Barrier;
 use std::sync::mpsc::channel;
 use std::thread::{sleep, spawn};
@@ -15,12 +16,13 @@ use maykr_core::harness_config::ConfigError;
 use maykr_harness_files::host::{
     BACKUP, From, Lock, changed, replace, rewrite, set_up, with_suffix,
 };
+use maykr_harness_files::instructions;
 use maykr_harness_files::json_text::Change;
 use serde_json::json;
 use support::{Root, mode, read};
 
 #[test]
-fn a_file_is_replaced_whole_and_is_its_owners_alone() {
+fn a_file_is_replaced_whole_and_one_that_is_made_is_its_owners_alone() {
     let root = Root::new("replace");
     let old = "old, and longer than the new text";
     let file = root.write("home/settings", old);
@@ -28,12 +30,95 @@ fn a_file_is_replaced_whole_and_is_its_owners_alone() {
 
     replace(&file, "new", false).unwrap();
 
-    assert_eq!((&*read(&file), mode(&file)), ("new", 0o600));
+    assert_eq!(read(&file), "new");
     assert_eq!(root.list("home"), ["settings"], "nothing stays beside it");
     // Who had it open reads the old text to its end.
     let mut seen = String::new();
     reader.read_to_string(&mut seen).unwrap();
     assert_eq!(seen, old);
+
+    let made = root.here("home/made");
+    replace(&made, "new", false).unwrap();
+    assert_eq!((&*read(&made), mode(&made)), ("new", 0o600));
+}
+
+/// Nobody is told of a mode that changes, so none does: a file others may
+/// read stays one, and so does one that nobody may write into.
+#[test]
+fn who_may_do_what_with_a_file_stays_when_it_is_written() {
+    let root = Root::new("mode");
+    root.dir("home");
+    let link = root.here("home/linked");
+    symlink("../away/linked", &link).unwrap();
+    for bits in [0o600, 0o640, 0o644, 0o444, 0o755] {
+        let made = |name: &str| {
+            let _ = std::fs::remove_file(root.here(name));
+            let file = root.write(name, "theirs");
+            set_permissions(&file, PermissionsExt::from_mode(bits)).unwrap();
+            file
+        };
+        let (whole, shared) = (made("home/whole"), made("home/shared"));
+        let led = made("away/linked");
+
+        replace(&whole, "ours", true).unwrap();
+        rewrite(&shared, true, |text| add("ours", text)).unwrap();
+        rewrite(&link, true, |text| add("ours", text)).unwrap();
+
+        assert_eq!((&*read(&whole), mode(&whole)), ("ours", bits));
+        for file in [&shared, &led] {
+            assert_eq!((&*read(file), mode(file)), ("theirs ours", bits));
+        }
+        for file in [&whole, &shared, &link] {
+            let kept = with_suffix(file, BACKUP);
+            assert_eq!((&*read(&kept), mode(&kept)), ("theirs", bits));
+        }
+    }
+}
+
+/// What is new belongs to whoever writes. In the home of another user, with
+/// `sudo` or in a directory everybody may write into, that one could not
+/// write the file any more. `/tmp` is such a directory on every host.
+#[test]
+fn nothing_is_put_where_another_user_owns_what_is_there() {
+    let root = Root::new("owner");
+    let shared = PathBuf::from("/tmp").canonicalize().unwrap();
+    let owner = |path: &PathBuf| std::fs::metadata(path).unwrap().uid();
+    if owner(&shared) == owner(&root.dir("home")) {
+        // The tests run as the user it belongs to: nobody else is there.
+        return;
+    }
+    let name = format!("maykr-files-owner-{}", std::process::id());
+    let file = shared.join(&name);
+
+    let refused = [
+        replace(&file, "ours", false),
+        replace(&file, "ours", true),
+        rewrite(&file, true, |text| add("ours", text)).map(|_| ()),
+        instructions::apply(&file, Some("Ours.\n")).map(|_| ()),
+    ];
+
+    let entries = std::fs::read_dir(&shared).unwrap();
+    let left = entries
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.display().to_string().contains(&name));
+    let left: Vec<PathBuf> = left.collect();
+    for path in &left {
+        let _ = std::fs::remove_file(path);
+    }
+    assert!(left.is_empty(), "{left:?}");
+    for refused in refused {
+        let refused = refused.unwrap_err();
+        let said = refused.to_string();
+        assert!(matches!(refused, ConfigError::NotWritten { .. }), "{said}");
+        assert!(said.contains("another user"), "{said}");
+    }
+
+    // A link of ours is ours, wherever it leads: a file of ours takes its
+    // place, as with every other one.
+    let link = root.here("home/RULES.md");
+    symlink("/etc/hosts", &link).unwrap();
+    assert_eq!(replace(&link, "ours", false), Ok(()));
+    assert_eq!(read(&link), "ours");
 }
 
 #[test]
@@ -131,6 +216,69 @@ fn a_file_that_a_change_leaves_as_it_is_or_refuses_is_not_touched() {
     // It is the same file, for everybody to read, and without a copy.
     assert_eq!((&*read(&file), mode(&file)), ("theirs", 0o644));
     assert_eq!(root.list("home"), ["settings"]);
+}
+
+/// Somebody would have to write into a pipe for it to be read: whoever asks
+/// for its text would wait for that without an end.
+#[test]
+fn what_is_no_file_is_not_read() {
+    let root = Root::new("no-file");
+    root.dir("home/dir");
+    let made = Command::new("mkfifo").arg(root.here("home/pipe")).status();
+    assert!(made.unwrap().success());
+    symlink("pipe", root.here("home/link")).unwrap();
+    for (from, at) in [
+        (From::Here, Root::here as fn(&Root, &str) -> _),
+        (From::There(&root.files), Root::there),
+    ] {
+        for name in ["home/dir", "home/pipe", "home/link"] {
+            let refused = from.text(&at(&root, name)).unwrap_err();
+            let said = refused.to_string();
+            assert!(said.contains("it is no file"), "{name}: {said}");
+        }
+    }
+    let written = rewrite(&root.here("home/pipe"), true, |text| add("ours", text));
+    assert!(written.is_err());
+    assert_eq!(root.list("home"), ["dir", "link", "pipe"]);
+}
+
+/// "Not set up" is said of a harness nobody has. Where something else has
+/// the name of its directory, or nobody may look, that is what is said.
+#[test]
+fn a_directory_that_is_not_there_is_told_from_one_that_cannot_be_used() {
+    let root = Root::new("no-dir");
+    root.write("home/file", "theirs");
+    root.dir("shut/dir");
+    symlink("nowhere", root.here("home/link")).unwrap();
+    let shut = |bits| set_permissions(root.here("shut"), PermissionsExt::from_mode(bits)).unwrap();
+    shut(0o000);
+    // Nobody is kept out who is root.
+    let is_root = std::fs::read_dir(root.here("shut")).is_ok();
+    let cases = [
+        ("home/none", true, "it is not there"),
+        ("home/file", false, "it is no directory"),
+        ("home/link", false, "it is a link that leads nowhere"),
+        ("home/file/deeper", false, "directory"),
+        ("shut/dir", false, "denied"),
+    ];
+    let looked: Vec<_> = (cases.iter())
+        .map(|(name, _, _)| root.here(name))
+        .map(|dir| (From::Here.lacks(&dir), set_up(From::Here, &dir)))
+        .collect();
+    shut(0o755);
+
+    for ((name, nothing, says), (lacks, refused)) in cases.into_iter().zip(looked) {
+        if is_root && name.starts_with("shut") {
+            continue;
+        }
+        assert_eq!(lacks == Ok(true), nothing, "{name}: {lacks:?}");
+        let refused = refused.unwrap_err().to_string();
+        assert!(refused.contains(says), "{name}: {refused}");
+        // A person sets a harness up where nothing is. Who may not look
+        // does not know that.
+        let sets_up = refused.contains("not been set up");
+        assert_eq!(sets_up, !refused.contains("denied"), "{name}: {refused}");
+    }
 }
 
 /// Those of one process have the same number.
@@ -325,6 +473,8 @@ fn a_file_reads_the_same_here_and_on_another_host() {
         assert_eq!(from.is_dir(&at("home/dir")), Ok(true));
         assert_eq!(from.is_dir(&at("home/list")), Ok(false));
         assert_eq!(from.is_dir(&at("home/none")), Ok(false));
+        assert_eq!(from.lacks(&at("home/none")), Ok(true));
+        assert_eq!(from.lacks(&at("home/dir")), Ok(false));
         // A harness is set up where its directory is, and nowhere else.
         assert_eq!(set_up(from, &at("home/dir")), Ok(()));
         for nobody in ["home/none", "home/list"] {

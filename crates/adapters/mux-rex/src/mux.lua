@@ -2,17 +2,24 @@
 -- connection to the server. Its arguments (rex.args), which the adapter
 -- hands in on standard input, never on the command line:
 --
---   op         survey | start | send | stop | view | forget | labels
+--   op         survey | start | send | stop | view | forget | reach
+--              apps | show, to bring a session before a person
 --              find | look | type, for a terminal the adapter did not make
 --   namespace  the namespace of the mux
---   prefix     what the labels of the sessions in question start with
---   label      start: the label of the new session
---   window     start: the label of its window
+--   id         the summon the verb is about; without it, a survey is of
+--              every terminal in the namespace
+--   tail       start: the label of the new terminal, after its head
+--   project    start: the label of the session of rex the terminal goes into
+--   window     start: the label of its window, which is its tab in the app
 --   command    start: the program and its arguments
 --   env        start: variables for the program, the session token among them
 --   text       send: what to hand to the session
 --   seen       send: where the input box stood and what its lines held
 --              (from_bottom, lines); the text is typed only if they still do
+--   session_id, window_id
+--              show: the window to go to, as `apps` gave it
+--   clients    show: whom to ask, by what the server calls each
+--   each_ms    show: how long each of them is waited for
 --   name       find, look, type: what the server calls the terminal
 --   under      find: process ids, one of which must be in front of it
 --   instance   look, type: the instance of the server it was found on
@@ -20,19 +27,31 @@
 --              name)
 --   screen     look: read its screen too
 --
--- A session of maykr's is a session whose label starts with the prefix. Its
--- program runs in the one terminal the adapter made. That terminal's label
--- is the namespace and the id of the server instance that started it; a
--- terminal someone added by hand does not count, and nothing here closes
--- it. The session is
+-- A session of maykr's is one terminal, and its label says whose it is:
+--
+--   <namespace>@<mark>/<tail>
+--
+-- The mark is of the instance of the server that started it, the tail names
+-- the summon and what it was started with. The terminal sits in a window of
+-- its own, which is its tab in the app, in the session of rex that carries
+-- the name of its Project. Neither name is read back: a terminal is found by
+-- its label in whatever session and window it is, so a person may move its
+-- tab, rename it, or split a terminal of their own off beside it. Such a
+-- terminal does not count, and nothing here closes it. The session is
 --
 --   running  until the terminal says how its program exited,
 --   exited   when the program is over and the terminal still there,
 --   lost     when the terminal is from an earlier instance of the server:
---            a restarted server restores its sessions with a shell in place
---            of each program, and that shell is not the session,
---   closed   when the terminal is gone and what held it still there: someone
---            closed it, or a stop was cut off. It is no session any more.
+--            a restarted server restores its terminals with a shell in place
+--            of each program, and that shell is not the session.
+--
+-- No terminal under the id: there is no session. Someone closed it, or it
+-- was stopped.
+--
+-- Nothing here ever takes a session of rex away, or a window: every session
+-- of a Project lives in one, beside what a person keeps there. A terminal
+-- the adapter made is closed by what the server calls it, and by nothing
+-- else.
 
 local a = rex.args
 local SHELL = "com.superlogical.terminal.shell"
@@ -48,43 +67,100 @@ local function gone(err)
     or text:find("code=session_not_found)", 1, true) ~= nil
 end
 
--- The label of a terminal the adapter makes on this instance of the server.
-local function terminal_label()
-  local status, err = rex.call("server.status")
-  if status == nil then fail("server.status", err) end
-  return a.namespace .. " " .. status.instance_id
+-- The mark of an instance of the server: eight hex digits of a sum over its
+-- whole id. `label.rs` has the same sum with the same three numbers. It
+-- stays below 2^52 at every step, where the numbers of Lua are still exact.
+local function mark_of(instance)
+  local sum = 2166136261
+  for i = 1, #instance do
+    sum = (sum * 1000003 + instance:byte(i)) % 4294967296
+  end
+  return string.format("%04x%04x", math.floor(sum / 65536), sum % 65536)
 end
 
--- What the server has under the prefix. `ours`: the terminals the adapter
--- made there, on this instance of the server or on an earlier one.
-local function survey(prefix)
-  local mine = terminal_label()
-  local made_here = a.namespace .. " "
-  local list, err = rex.call("session.list")
-  if list == nil then fail("session.list", err) end
-  local found = {}
-  for _, s in ipairs(list.sessions or {}) do
-    if s.label:sub(1, #prefix) == prefix then
-      local entry = { session_id = s.session_id, label = s.label, state = "closed", ours = {} }
-      local here = true
-      local _, e1 = rex.call("session.attach", { session_id = s.session_id })
-      if e1 ~= nil then
-        if not gone(e1) then fail("session.attach", e1) end
-        here = false
+-- How a mark is spelled, and the id of an instance of the server: in small
+-- letters, as this script and the server write them. Another spelling is
+-- another hand's.
+local HEX = "[0-9a-f]"
+local MARK = "^" .. HEX:rep(8) .. "$"
+local INSTANCE = "^" .. HEX:rep(8) .. "%-" .. HEX:rep(4) .. "%-" .. HEX:rep(4) .. "%-"
+  .. HEX:rep(4) .. "%-" .. HEX:rep(12) .. "$"
+
+-- One look at the server: its sessions, and the terminals the adapter made
+-- there. With an id, the ones under that id; without, all in the namespace.
+--
+--   mark      of this instance of the server
+--   sessions  every session of rex, as the server lists them
+--   holds     by session id: a terminal of this namespace sits in it
+--   found     the terminals, each with its label, its tail, where it is,
+--             and how it stands
+--   strays    without an id: terminals whose labels begin like one of the
+--             namespace and are none, each with where it is
+--
+-- Every session is looked into, not only the Project's: a person may move a
+-- tab. A session or a terminal that goes while this looks is passed over.
+-- Anything else that fails, fails the look: what is not known stops.
+local function look(id)
+  local head = a.namespace .. "@"
+  -- A terminal of an earlier maykr carried the namespace, a blank and the
+  -- id of its instance, and nothing else. Nothing here reads that form. One
+  -- that is still open is a session nobody would see, beside which a second
+  -- one would be started. A label that only begins so is a person's: the
+  -- namespace is a word, and a blank may follow a word.
+  local old = a.namespace .. " "
+  local under = id and (id .. " ") or ""
+  local status, e0 = rex.call("server.status")
+  if status == nil then fail("server.status", e0) end
+  local all, e1 = rex.call("session.attach_all", { event_scope = "session" })
+  if all == nil then fail("session.attach_all", e1) end
+  local seen = {
+    mark = mark_of(status.instance_id),
+    sessions = all.sessions or {},
+    holds = {},
+    found = {},
+    strays = {},
+  }
+  for _, s in ipairs(seen.sessions) do
+    local blocks, e2 = rex.call("session.list_blocks", { session_id = s.session_id })
+    if blocks == nil and not gone(e2) then fail("session.list_blocks", e2) end
+    for _, b in ipairs((blocks or {}).blocks or {}) do
+      local label = b.label or ""
+      if b.flavor == SHELL and label:sub(1, #old) == old and label:sub(#old + 1):match(INSTANCE) then
+        -- By its label and its session for a person who reads, and by what
+        -- the server calls the two: labels are not unique.
+        error("a session of an earlier maykr is still open, close it: the terminal labelled \""
+          .. label .. "\" (" .. tostring(b.block_id) .. ") in the session \"" .. tostring(s.label)
+          .. "\" (" .. tostring(s.session_id) .. ")", 0)
       end
-      local blocks, e2
-      if here then
-        blocks, e2 = rex.call("session.list_blocks", { session_id = s.session_id })
-        if blocks == nil then
-          if not gone(e2) then fail("session.list_blocks", e2) end
-          here = false
+      if b.flavor == SHELL and label:sub(1, #head) == head then
+        seen.holds[s.session_id] = true
+        local mark = label:sub(#head + 1, #head + 8)
+        local tail = nil
+        if mark:match(MARK) and label:sub(#head + 9, #head + 9) == "/" then
+          tail = label:sub(#head + 10)
         end
-      end
-      if here then
-        for _, b in ipairs(blocks.blocks or {}) do
-          local ours = b.flavor == SHELL and b.label:sub(1, #made_here) == made_here
-          if ours then table.insert(entry.ours, b.block_id) end
-          if ours and b.label == mine then
+        if tail == nil then
+          if id == nil then
+            table.insert(seen.strays, {
+              label = label,
+              block_id = b.block_id,
+              session = s.label,
+              session_id = s.session_id,
+            })
+          end
+        elseif tail:sub(1, #under) == under then
+          local t = {
+            label = label,
+            tail = tail,
+            session = s.label,
+            session_id = s.session_id,
+            block_id = b.block_id,
+            window_id = b.window_id,
+          }
+          if mark ~= seen.mark then
+            t.state = "lost"
+            table.insert(seen.found, t)
+          else
             local p, e3 = rex.call("block.method",
               { session_id = s.session_id, block_id = b.block_id, method = "process" })
             -- The program is over when the terminal says how it exited,
@@ -92,59 +168,55 @@ local function survey(prefix)
             -- readable.
             if p == nil then
               if not gone(e3) then fail("process", e3) end
-            elseif p.last_exit == nil then
-              entry.state = "running"
-              entry.block_id = b.block_id
-            elseif entry.state ~= "running" then
-              entry.state = "exited"
-              entry.exit_code = p.last_exit.exit_code
-              entry.block_id = b.block_id
+            else
+              if p.last_exit == nil then
+                t.state = "running"
+              else
+                t.state = "exited"
+                t.exit_code = p.last_exit.exit_code
+              end
+              table.insert(seen.found, t)
             end
-          elseif ours and entry.state == "closed" then
-            entry.state = "lost"
           end
         end
-        table.insert(found, entry)
       end
     end
   end
-  return found
+  return seen
 end
 
--- The first of the sessions found that stands so. One id has one session.
+-- The look of a verb about one session, which names it. Without an id a
+-- look is of every terminal in the namespace: a stop would end the agents
+-- of every Project on the server, a forgetting would take every record
+-- away, and a text would go to whichever terminal comes first.
+local function look_at_one()
+  if type(a.id) ~= "string" or a.id == "" then
+    fail(tostring(a.op), "it names no session")
+  end
+  return look(a.id)
+end
+
+-- The first of the terminals found that stands so. One id has one session.
 -- Should the server hold two all the same, because a start that was cut off
 -- went through and was made again, every verb means the first that runs, and
 -- a stop ends them all.
 local function first(found, state)
-  for _, s in ipairs(found) do
-    if s.state == state then return s end
+  for _, t in ipairs(found) do
+    if t.state == state then return t end
   end
 end
 
--- Takes a session away, or what is left of one. Closing its terminal ends
--- the program, also one that ignores the hang-up, and comes back when it is
--- gone. A session of rex that is empty then goes too. In one that is not,
--- someone opened a terminal of their own: the rest is theirs. It loses its
--- label for one that the server chooses, so nothing but the session itself
--- ever lies under the id.
-local function clear(s)
-  for _, block_id in ipairs(s.ours) do
-    local _, e1 = rex.call("block.close", { session_id = s.session_id, block_id = block_id })
-    if e1 ~= nil and not gone(e1) then fail("block.close", e1) end
-  end
-  local left, e2 = rex.call("session.list_blocks", { session_id = s.session_id })
-  if left == nil then
-    if gone(e2) then return end
-    fail("session.list_blocks", e2)
-  end
-  -- Two requests: the tool has no destroy that it refuses for a session
-  -- with a terminal in it.
-  local call, args = "session.destroy", { session_id = s.session_id }
-  if #(left.blocks or {}) > 0 then
-    call, args.label = "session.set_label", ""
-  end
-  local _, e3 = rex.call(call, args)
-  if e3 ~= nil and not gone(e3) then fail(call, e3) end
+-- Closes a terminal the adapter made, by what the server calls it. Closing
+-- ends the program, also one that ignores the hang-up, and comes back when it
+-- is gone. Its window goes with it when nothing else is in it; a terminal a
+-- person split off beside it keeps the window. One that is gone already is
+-- closed. Says whether this close ended it: false when the server knew no
+-- such terminal in that session, which it says of one that is closed and of
+-- one whose tab was moved to another session since the look.
+local function close(t)
+  local _, err = rex.call("block.close", { session_id = t.session_id, block_id = t.block_id })
+  if err ~= nil and not gone(err) then fail("block.close", err) end
+  return err == nil
 end
 
 -- A method of the terminal the session's program runs in, or ran in.
@@ -226,21 +298,21 @@ end
 -- for by itself: what cannot be told is left out and says why, and the
 -- rest still stands.
 local function looked_at(s)
-  local look = {}
+  local said = {}
   local status, e1 = terminal(s, "program_status")
-  if status ~= nil then look.records = status.records or {} else look.records_error = tostring(e1) end
+  if status ~= nil then said.records = status.records or {} else said.records_error = tostring(e1) end
   local clients, e2 = rex.call("session.list_clients", { session_id = s.session_id })
   if clients ~= nil then
-    look.clients = {}
+    said.clients = {}
     for _, c in ipairs(clients.clients or {}) do
-      table.insert(look.clients, { kind = (c.info or {}).kind, since = c.connected_at })
+      table.insert(said.clients, { kind = (c.info or {}).kind })
     end
   else
-    look.clients_error = tostring(e2)
+    said.clients_error = tostring(e2)
   end
   local shown, e3 = screen(s)
-  if shown ~= nil then look.lines = shown else look.lines_error = tostring(e3) end
-  return look
+  if shown ~= nil then said.lines = shown else said.lines_error = tostring(e3) end
+  return said
 end
 
 -- A terminal the adapter did not make, by the name the server gives it:
@@ -329,30 +401,83 @@ if a.op == "type" then
 end
 
 if a.op == "survey" then
-  return { sessions = survey(a.prefix) }
+  local seen = look(a.id)
+  return { sessions = seen.found, strays = seen.strays }
 end
 
-if a.op == "labels" then
-  local list, err = rex.call("session.list")
-  if list == nil then fail("session.list", err) end
-  local found = {}
-  for _, s in ipairs(list.sessions or {}) do
-    if s.label:sub(1, #a.prefix) == a.prefix then
-      table.insert(found, { session_id = s.session_id, label = s.label })
+if a.op == "reach" then
+  -- Nothing but an answer: a server that is away says so.
+  local status, err = rex.call("server.status")
+  if status == nil then fail("server.status", err) end
+  return { instance = status.instance_id }
+end
+
+if a.op == "apps" then
+  -- Where the terminal of a session is, and who is connected to the server.
+  -- Without an id only the second: nothing is looked for then.
+  local answer = {}
+  if a.id ~= nil then
+    local found = look(a.id).found
+    -- The one that runs. Else the one whose program ended by itself, which
+    -- still shows its last screen. Else what a restart of the server left in
+    -- its place.
+    local t = first(found, "running") or first(found, "exited") or found[1]
+    if t ~= nil then
+      answer.terminal = { session_id = t.session_id, window_id = t.window_id }
     end
   end
-  -- Who is connected, and what sort of program each said it is. A server
-  -- that does not say is not asked twice: the sessions are the answer.
-  local connected = {}
-  local clients = rex.call("client.list")
-  for _, c in ipairs((clients or {}).clients or {}) do
-    table.insert(connected, { client_id = c.client_id, kind = (c.info or {}).kind })
+  -- Every client, with what it says it is, the label a person gave it, and
+  -- whether its connection stands. Which of them is an app to ask is worked
+  -- out by the adapter, where it can be tested without a server.
+  local listed, err = rex.call("client.list")
+  if listed == nil then fail("client.list", err) end
+  answer.clients = {}
+  for _, c in ipairs(listed.clients or {}) do
+    local info = c.info or {}
+    table.insert(answer.clients, {
+      id = c.client_id,
+      kind = info.kind,
+      label = info.label,
+      name = info.name,
+      state = c.connection_state,
+    })
   end
-  return { sessions = found, clients = connected }
+  return answer
+end
+
+if a.op == "show" then
+  -- Asks each client to go to the window, one after the other, whatever the
+  -- one before did. Each is waited for as long as the adapter says, which
+  -- shares its time out among them. One that gives no answer in its share is
+  -- not told that nobody waits any more, and may still go later: that is no
+  -- yes.
+  local asked = {}
+  for _, client in ipairs(a.clients or {}) do
+    local _, err = rex.call("client.perform", {
+      client_id = client,
+      action = "session.select",
+      args = { session_id = a.session_id, window_id = a.window_id },
+      timeout_ms = a.each_ms,
+    })
+    local outcome = { client = client, went = false }
+    -- A request that is not performed fails, and says why: the client is not
+    -- there, cannot be asked, declines, or gives no answer in its time. One
+    -- that did not fail was answered by the client, with what its action
+    -- returned, which may be nothing at all. That is all the server tells:
+    -- the app said that it performed the action. No request reads back what
+    -- an app shows.
+    if err == nil then
+      outcome.went = true
+    else
+      outcome.error = tostring(err)
+    end
+    table.insert(asked, outcome)
+  end
+  return { asked = asked }
 end
 
 if a.op == "view" then
-  local found = survey(a.prefix)
+  local found = look_at_one().found
   local live = first(found, "running")
   if live == nil then
     -- The terminal of a program that ended by itself still shows its last
@@ -360,79 +485,110 @@ if a.op == "view" then
     -- another program sits in its place.
     local over = first(found, "exited")
     if over == nil then return { sessions = found } end
-    local look = {}
     local last, e0 = screen(over)
-    if last ~= nil then look.lines = last else look.lines_error = tostring(e0) end
-    return { sessions = found, look = look }
+    local shown = {}
+    if last ~= nil then shown.lines = last else shown.lines_error = tostring(e0) end
+    return { sessions = found, look = shown }
   end
-  local look = looked_at(live)
-  return { sessions = found, look = look }
+  return { sessions = found, look = looked_at(live) }
 end
 
 if a.op == "start" then
-  local found = survey(a.prefix)
-  if first(found, "running") then return { started = false } end
-  -- What is left of an earlier session under the id makes room.
-  for _, s in ipairs(found) do clear(s) end
-  local made, err = rex.call("session.create", {
-    label = a.label,
-    initial_windows = { {
+  local seen = look_at_one()
+  if first(seen.found, "running") then return { started = false } end
+  -- The session of the Project is the one whose label is its name, sign for
+  -- sign: one that only resembles it is another's. A person may have made
+  -- it, and it is used as it is. Of several with the name, the one that
+  -- holds a terminal of this namespace already, else the first the server
+  -- lists.
+  local home = nil
+  for _, s in ipairs(seen.sessions) do
+    if s.label == a.project and (home == nil or (seen.holds[s.session_id] and not seen.holds[home.session_id])) then
+      home = s
+    end
+  end
+  local terminal = rex.layout.block{
+    flavor = SHELL,
+    label = a.namespace .. "@" .. seen.mark .. "/" .. a.tail,
+    options = {
+      -- The program itself, not a shell around it and not `login`,
+      -- which would swallow its exit code.
+      shell = "none",
+      login = false,
+      command = a.command,
+      env = a.env,
+      -- The terminal stays when the program is over: it is the record
+      -- of how the program ended.
+      exit = { on_completion = false },
+    },
+  }
+  if home == nil then
+    local made, err = rex.call("session.create", {
+      label = a.project,
+      initial_windows = { { window_label = a.window, layout = terminal } },
+    })
+    if made == nil then fail("session.create", err) end
+  else
+    -- Window and terminal in one request, and the window a person looks at
+    -- stays the one in front: a start never takes anybody anywhere.
+    local made, err = rex.call("session.new_window", {
+      session_id = home.session_id,
       window_label = a.window,
-      layout = rex.layout.block{
-        flavor = SHELL,
-        label = terminal_label(),
-        options = {
-          -- The program itself, not a shell around it and not `login`,
-          -- which would swallow its exit code.
-          shell = "none",
-          login = false,
-          command = a.command,
-          env = a.env,
-          -- The terminal stays when the program is over: it is the record
-          -- of how the program ended.
-          exit = { on_completion = false },
-        },
-      },
-    } },
-  })
-  if made == nil then fail("session.create", err) end
+      focus = false,
+      layout = terminal,
+    })
+    if made == nil then fail("session.new_window", err) end
+  end
+  -- Only now what an earlier session left under the id makes room: a start
+  -- that failed has left the record of how the one before ended.
+  for _, t in ipairs(seen.found) do close(t) end
   return { started = true }
 end
 
 if a.op == "send" then
-  local s = first(survey(a.prefix), "running")
-  if s == nil then return { sent = false } end
+  -- Only into a terminal whose program has not ended: one that has takes
+  -- what is written to it without a word, and drops it.
+  local t = first(look_at_one().found, "running")
+  if t == nil then return { sent = false } end
   if a.seen ~= nil then
     -- The look and the typing are two requests on one connection. In
     -- between, a person can still begin to type: the tool has no write
     -- that it refuses by itself.
-    local shown, err = screen(s)
+    local shown, err = screen(t)
     if shown == nil then fail("the screen cannot be read, so nothing is typed", err) end
     if not unchanged(shown, a.seen) then return { sent = true, changed = true } end
   end
-  enter(s, a.text)
+  enter(t, a.text)
   return { sent = true }
 end
 
 if a.op == "stop" then
   local stopped = 0
-  for _, s in ipairs(survey(a.prefix)) do
-    -- Nothing is kept of a session that was stopped. One whose program ended
-    -- by itself is the record of how it ended, and stays.
-    if s.state == "running" or s.state == "closed" then
-      clear(s)
-      stopped = stopped + 1
+  -- A terminal that is not where the look found it may run on elsewhere: a
+  -- person can move its tab between the look and the close. So a close that
+  -- found nothing is followed by another look, and a stop that comes back
+  -- has left nothing running under the id. Three looks: nobody moves a tab
+  -- that often in the time of one run.
+  for _ = 1, 3 do
+    local missed = false
+    for _, t in ipairs(look_at_one().found) do
+      -- Nothing is kept of a session that was stopped. One whose program
+      -- ended by itself is the record of how it ended, and stays.
+      if t.state == "running" then
+        if close(t) then stopped = stopped + 1 else missed = true end
+      end
     end
+    if not missed then return { stopped = stopped } end
   end
-  return { stopped = stopped }
+  fail("stop", "the terminal moved away before every close")
 end
 
 if a.op == "forget" then
-  local found = survey(a.prefix)
+  local found = look_at_one().found
   -- A session that runs is not one to forget, and what an earlier one left
   -- under its id goes with the next start.
   if first(found, "running") then return { forgotten = 0 } end
-  for _, s in ipairs(found) do clear(s) end
+  for _, t in ipairs(found) do close(t) end
   return { forgotten = #found }
 end
 

@@ -453,6 +453,25 @@ fn the_check_passes_against_a_server_of_its_own_and_leaves_nothing_behind() {
 
 #[test]
 #[ignore = "full check: needs the real rex"]
+fn the_check_sees_two_agents_of_a_project_share_its_session_and_one_outlive_the_other() {
+    let Some(binary) = real() else {
+        return;
+    };
+    let scratch = Scratch::new("shared");
+    let shared = "two agents of a Project share its session, and stopping one leaves the other";
+    assert!(SMOKE_CASES.contains(&shared), "{SMOKE_CASES:?}");
+    // The last case is still that nothing of the check is left.
+    assert_eq!(SMOKE_CASES.last(), Some(&"the session is stopped and gone"));
+
+    let report = smoke(&binary, scratch.path(), COMES_UP);
+
+    let case = report.cases.iter().find(|case| case.name == shared);
+    let case = case.expect("the case was run");
+    assert_eq!(case.failure, None);
+}
+
+#[test]
+#[ignore = "full check: needs the real rex"]
 fn the_tool_of_this_machine_says_a_version_the_adapter_can_read() {
     let Some(binary) = real() else {
         return;

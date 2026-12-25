@@ -63,5 +63,6 @@ budget = "haiku"
     "enabledPlugins.vega-hooks@vega-local",
     "extraKnownMarketplaces.vega-local",
 ]
-# One table with entries of several programs.
+# One table with entries of several programs. Without this line `hooks = {}`
+# goes over it, and no hook of the host stays.
 "others" = ["hooks"]

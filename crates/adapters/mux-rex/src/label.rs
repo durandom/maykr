@@ -1,16 +1,26 @@
-//! The label of a rex session: all the adapter knows about a session of
+//! The label of a terminal: all the adapter knows about a session of
 //! maykr's lives in it, so the adapter keeps no state of its own.
 //!
 //! ```text
-//! <namespace>/<summon id> <bead>
-//! <namespace>/<summon id> <bead> <role> <seat> <brief>
+//! <namespace>@<mark>/<summon id> <bead>
+//! <namespace>@<mark>/<summon id> <bead> <role> <seat> <brief>
 //! ```
 //!
-//! The short form stands for the launch spec of the summon itself
+//! The head, up to the slash, says whose the terminal is: the namespace of
+//! the mux and the mark of the instance of the server that started it. Only
+//! the server knows its instance, so the script puts the head in front and
+//! takes it off again; what stands here is the part after the slash, the
+//! tail.
+//!
+//! The short tail stands for the launch spec of the summon itself
 //! (`LaunchSpec::for_summon`), which is the one the daemon gives. No part
 //! holds a space, so the parts are split at spaces.
+//!
+//! The session of rex a terminal sits in carries the name of the Project,
+//! and its window the name of the seat. Both are for people: nothing reads
+//! them back, and a person may change them.
 
-use maykr_core::{BeadId, LaunchSpec, Run, SummonId};
+use maykr_core::{BeadId, LaunchSpec, Run, SeatAddress, SummonId};
 
 /// The most characters rex takes for a label.
 pub(crate) const LABEL_MAX: usize = 128;
@@ -18,40 +28,32 @@ pub(crate) const LABEL_MAX: usize = 128;
 /// The most bytes a namespace may have.
 const NAMESPACE_MAX: usize = 32;
 
-/// What every label in the namespace starts with.
-pub(crate) fn namespace_prefix(namespace: &str) -> String {
-    format!("{namespace}/")
-}
+/// How many characters the script puts between the namespace and the tail:
+/// `@`, the eight digits of the mark, and the slash.
+const HEAD_AFTER_NAMESPACE: usize = 10;
 
-/// What the label of every session under `id` starts with, and no label of
-/// another id: an id holds no space.
-pub(crate) fn id_prefix(namespace: &str, id: &SummonId) -> String {
-    format!("{namespace}/{id} ")
-}
-
-/// The label of a session under `id` that was started with `spec`. `Err`
-/// says why rex would not take it.
-pub(crate) fn label(namespace: &str, id: &SummonId, spec: &LaunchSpec) -> Result<String, String> {
-    let mut label = format!("{}{}", id_prefix(namespace, id), spec.bead);
+/// The tail of the label of a session under `id` that was started with
+/// `spec`. `Err` says why rex would not take the label it stands in.
+pub(crate) fn tail(namespace: &str, id: &SummonId, spec: &LaunchSpec) -> Result<String, String> {
+    let mut tail = format!("{id} {}", spec.bead);
     // Who the session is, and nothing of how its program is run: a label
-    // can be read by anyone who can list the sessions.
+    // can be read by anyone who can list the terminals.
     if spec.who() != LaunchSpec::for_summon(id, &spec.bead) {
-        label.push_str(&format!(" {} {} {}", spec.role, spec.seat, spec.brief));
+        tail.push_str(&format!(" {} {} {}", spec.role, spec.seat, spec.brief));
     }
-    let length = label.chars().count();
+    let length = namespace.chars().count() + HEAD_AFTER_NAMESPACE + tail.chars().count();
     if length > LABEL_MAX {
         return Err(format!(
             "the label of the session would be {length} characters long, and rex takes {LABEL_MAX}"
         ));
     }
-    Ok(label)
+    Ok(tail)
 }
 
-/// The id and the launch spec a label stands for. `None` when the label is
-/// not one this adapter wrote in the namespace.
-pub(crate) fn read(namespace: &str, label: &str) -> Option<(SummonId, LaunchSpec)> {
-    let rest = label.strip_prefix(&namespace_prefix(namespace))?;
-    let parts: Vec<&str> = rest.split(' ').collect();
+/// The id and the launch spec a tail stands for. `None` when it is not one
+/// this adapter wrote.
+pub(crate) fn read(tail: &str) -> Option<(SummonId, LaunchSpec)> {
+    let parts: Vec<&str> = tail.split(' ').collect();
     match parts.as_slice() {
         [id, bead] => {
             let id: SummonId = id.parse().ok()?;
@@ -72,6 +74,38 @@ pub(crate) fn read(namespace: &str, label: &str) -> Option<(SummonId, LaunchSpec
         _ => None,
     }
 }
+
+/// What the window of a seat is called, which is its tab in the app: what a
+/// person calls the seat inside its Project. It is cut to what rex takes
+/// rather than refused: nothing reads it back.
+pub(crate) fn title(seat: &SeatAddress) -> String {
+    seat.title().chars().take(LABEL_MAX).collect()
+}
+
+/// The mark of an instance of the server in the label of a terminal: eight
+/// hex digits of a hash over the whole id of the instance.
+///
+/// A server that is started again brings its terminals back under their
+/// labels, each with a shell in place of the program it ran. The mark tells
+/// such a terminal from one this instance started. The script computes it,
+/// because only the server knows its instance; this is the same sum, for
+/// whoever reads a label.
+///
+/// The sum stays below 2^52 at every step, so the numbers of the script,
+/// which are floating point, give the same digits.
+pub fn mark(instance: &str) -> String {
+    let mut sum: u64 = MARK_SEED;
+    for byte in instance.bytes() {
+        sum = (sum * MARK_STEP + u64::from(byte)) % MARK_SPAN;
+    }
+    format!("{sum:08x}")
+}
+
+/// Where the sum of a mark starts, what it is multiplied by for every byte,
+/// and where it wraps: 32 bits. The script has the same three numbers.
+const MARK_SEED: u64 = 2_166_136_261;
+const MARK_STEP: u64 = 1_000_003;
+const MARK_SPAN: u64 = 4_294_967_296;
 
 /// Whether the text can be a namespace: lowercase letters, digits and
 /// dashes, so no label of one namespace starts like a label of another.
@@ -99,15 +133,20 @@ mod tests {
 
     const ID: &str = "42:r4-assign:sentinel@maykr/maykr-12";
 
+    /// The label the script makes of a tail on the instance `instance`.
+    fn whole(namespace: &str, instance: &str, tail: &str) -> String {
+        format!("{namespace}@{}/{tail}", mark(instance))
+    }
+
     #[test]
-    fn the_label_of_a_summons_own_launch_spec_is_its_id_and_its_bead() {
+    fn the_tail_of_a_summons_own_launch_spec_is_its_id_and_its_bead() {
         let id = summon(ID);
         let spec = LaunchSpec::for_summon(&id, &bead("maykr-99"));
 
-        let label = label("maykr", &id, &spec).unwrap();
+        let tail = tail("maykr", &id, &spec).unwrap();
 
-        assert_eq!(label, "maykr/42:r4-assign:sentinel@maykr/maykr-12 maykr-99");
-        assert_eq!(read("maykr", &label), Some((id, spec)));
+        assert_eq!(tail, "42:r4-assign:sentinel@maykr/maykr-12 maykr-99");
+        assert_eq!(read(&tail), Some((id, spec)));
     }
 
     #[test]
@@ -121,13 +160,13 @@ mod tests {
             run: Run::default(),
         };
 
-        let label = label("maykr", &id, &spec).unwrap();
+        let tail = tail("maykr", &id, &spec).unwrap();
 
         assert_eq!(
-            label,
-            "maykr/42:r4-assign:sentinel@maykr/maykr-12 maykr-1 uac uac@maykr 7:r1-mail:uac@maykr"
+            tail,
+            "42:r4-assign:sentinel@maykr/maykr-12 maykr-1 uac uac@maykr 7:r1-mail:uac@maykr"
         );
-        assert_eq!(read("maykr", &label), Some((id, spec)));
+        assert_eq!(read(&tail), Some((id, spec)));
     }
 
     #[test]
@@ -138,60 +177,54 @@ mod tests {
         spec.run.command = vec!["agent".to_owned(), "--go".to_owned()];
         spec.run.env.insert("NOTE".to_owned(), "x".to_owned());
 
-        let label = label("maykr", &id, &spec).unwrap();
+        let tail = tail("maykr", &id, &spec).unwrap();
 
-        assert_eq!(label, "maykr/42:r4-assign:sentinel@maykr/maykr-12 maykr-99");
-        assert_eq!(read("maykr", &label), Some((id, spec.who())));
+        assert_eq!(tail, "42:r4-assign:sentinel@maykr/maykr-12 maykr-99");
+        assert_eq!(read(&tail), Some((id, spec.who())));
     }
 
     #[test]
-    fn every_label_of_an_id_starts_with_its_prefix_and_no_label_of_another_id_does() {
+    fn every_tail_of_an_id_starts_with_the_id_and_a_blank_and_no_tail_of_another_id_does() {
         let id = summon(ID);
         let longer = summon("42:r4-assign:sentinel@maykr/maykr-123");
-        let prefix = id_prefix("maykr", &id);
+        let under = format!("{id} ");
         let spec = |id: &SummonId| LaunchSpec::for_summon(id, &bead("maykr-12"));
 
+        assert!(tail("maykr", &id, &spec(&id)).unwrap().starts_with(&under));
         assert!(
-            label("maykr", &id, &spec(&id))
+            !tail("maykr", &longer, &spec(&longer))
                 .unwrap()
-                .starts_with(&prefix)
+                .starts_with(&under)
         );
-        assert!(
-            !label("maykr", &longer, &spec(&longer))
-                .unwrap()
-                .starts_with(&prefix)
-        );
-        assert!(prefix.starts_with(&namespace_prefix("maykr")));
     }
 
     #[test]
-    fn a_label_of_another_namespace_is_not_read() {
-        let id = summon(ID);
-        let label = label(
-            "maykr",
-            &id,
-            &LaunchSpec::for_summon(&id, &bead("maykr-12")),
-        )
-        .unwrap();
+    fn the_head_of_one_namespace_is_not_how_a_label_of_another_begins() {
+        // A namespace holds no `@`, so the sign ends it in every label.
+        let instance = "87468b27-10f1-4707-8aad-603cee0951a6";
+        let label = whole("maykr", instance, "1:r:uac@maykr maykr-1");
 
-        assert_eq!(read("maykr-test", &label), None);
-        assert_eq!(read("veg", &label), None);
-        assert!(!label.starts_with(&namespace_prefix("maykr-test")));
+        assert_eq!(label, "maykr@bab8e825/1:r:uac@maykr maykr-1");
+        for other in ["maykr-test", "mayk", "veg"] {
+            assert!(!label.starts_with(&format!("{other}@")), "{other}");
+            let theirs = whole(other, instance, "1:r:uac@maykr maykr-1");
+            assert!(!theirs.starts_with("maykr@"), "{theirs}");
+        }
+        assert!(check_namespace("may@kr").is_err());
     }
 
     #[test]
-    fn a_label_nobody_wrote_this_way_is_not_read() {
-        for label in [
-            "work",
-            "maykr/",
-            "maykr/notes",
-            "maykr/42:r4-assign:sentinel@maykr/maykr-12",
-            "maykr/42:r4-assign:sentinel@maykr/maykr-12 ",
-            "maykr/42:r4-assign:sentinel@maykr/maykr-12 maykr-12 uac",
-            "maykr/not-an-id maykr-12",
-            "maykr/42:r4-assign:sentinel@maykr/maykr-12 a b c d e",
+    fn a_tail_nobody_wrote_this_way_is_not_read() {
+        for tail in [
+            "",
+            "notes",
+            "42:r4-assign:sentinel@maykr/maykr-12",
+            "42:r4-assign:sentinel@maykr/maykr-12 ",
+            "42:r4-assign:sentinel@maykr/maykr-12 maykr-12 uac",
+            "not-an-id maykr-12",
+            "42:r4-assign:sentinel@maykr/maykr-12 a b c d e",
         ] {
-            assert_eq!(read("maykr", label), None, "{label:?}");
+            assert_eq!(read(tail), None, "{tail:?}");
         }
     }
 
@@ -201,23 +234,83 @@ mod tests {
         let long = bead(&"x".repeat(LABEL_MAX));
         let spec = LaunchSpec::for_summon(&id, &long);
 
-        let why = label("maykr", &id, &spec).unwrap_err();
+        let why = tail("maykr", &id, &spec).unwrap_err();
 
-        assert!(why.contains("171 characters"), "{why}");
+        // The namespace, the sign, the mark, the slash, the id, a blank,
+        // and the bead: 5 + 1 + 8 + 1 + 36 + 1 + 128.
+        assert!(why.contains("180 characters"), "{why}");
         assert!(why.contains("128"), "{why}");
     }
 
     #[test]
-    fn a_label_of_exactly_the_most_characters_is_taken() {
+    fn a_label_counts_the_mark_of_the_server() {
         let id = summon(ID);
-        let fits = LABEL_MAX - id_prefix("maykr", &id).chars().count();
+        let instance = "87468b27-10f1-4707-8aad-603cee0951a6";
+        let fits = LABEL_MAX - whole("maykr", instance, &format!("{id} ")).chars().count();
         // Counted in characters, not bytes.
-        let spec = LaunchSpec::for_summon(&id, &bead(&"ü".repeat(fits)));
+        let spec = |length: usize| LaunchSpec::for_summon(&id, &bead(&"ü".repeat(length)));
 
-        let label = label("maykr", &id, &spec).unwrap();
+        let exact = tail("maykr", &id, &spec(fits)).unwrap();
 
-        assert_eq!(label.chars().count(), LABEL_MAX);
-        assert_eq!(read("maykr", &label), Some((id, spec)));
+        // With the head the script puts in front it is as long as the tool
+        // takes, to the sign.
+        assert_eq!(whole("maykr", instance, &exact).chars().count(), LABEL_MAX);
+        assert_eq!(read(&exact), Some((id.clone(), spec(fits))));
+        // One more would fit were the mark not there, and is refused.
+        let why = tail("maykr", &id, &spec(fits + 1)).unwrap_err();
+        assert!(why.contains("129 characters"), "{why}");
+        // A longer namespace leaves less room.
+        assert!(tail("maykr-test", &id, &spec(fits)).is_err());
+    }
+
+    #[test]
+    fn the_title_of_a_window_is_the_seat_as_a_person_says_it() {
+        let seat = |text: &str| -> SeatAddress { text.parse().expect("a seat") };
+
+        assert_eq!(title(&seat("uac@token-burn")), "uac");
+        assert_eq!(title(&seat("sentinel@token-burn/tb-12")), "sentinel tb-12");
+    }
+
+    #[test]
+    fn a_title_longer_than_the_tool_takes_is_cut_and_the_start_goes_on() {
+        // Counted in characters: a cut inside one would be no text.
+        let long = format!("sentinel@maykr/{}", "ü".repeat(200));
+        let seat: SeatAddress = long.parse().expect("a seat");
+        assert!(seat.title().chars().count() > LABEL_MAX);
+
+        let title = title(&seat);
+
+        assert_eq!(title.chars().count(), LABEL_MAX);
+        assert!(seat.title().starts_with(&title), "{title}");
+    }
+
+    #[test]
+    fn the_mark_is_eight_hex_digits_of_a_hash_over_the_whole_id_of_the_instance() {
+        // Worked out by hand, apart from this code: the script must give
+        // the same (`tests/contract.rs` reads what it wrote).
+        for (instance, wanted) in [
+            ("", "811c9dc5"),
+            ("a", "69b514f0"),
+            ("87468b27-10f1-4707-8aad-603cee0951a6", "bab8e825"),
+        ] {
+            assert_eq!(mark(instance), wanted, "{instance:?}");
+        }
+        // Every sign of the id counts, the first as the last: two instances
+        // whose ids end alike are told apart.
+        let (one, first, last) = (
+            mark("87468b27-10f1-4707-8aad-603cee0951a6"),
+            mark("97468b27-10f1-4707-8aad-603cee0951a6"),
+            mark("87468b27-10f1-4707-8aad-603cee0951a7"),
+        );
+        assert_ne!(one, first);
+        assert_ne!(one, last);
+        for mark in [one, first, last] {
+            assert_eq!(mark.len(), 8, "{mark}");
+            assert!(
+                mark.chars()
+                    .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+            );
+        }
     }
 
     #[test]
