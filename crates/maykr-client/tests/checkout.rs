@@ -43,6 +43,7 @@ fn git(dir: &Path, args: &[&str]) {
 }
 
 #[test]
+#[ignore = "full check: needs the real git"]
 fn a_checkout_says_its_name_its_remote_its_main_line_and_how_it_may_be_checked() {
     let scratch = Scratch::new("full");
     let top = scratch.0.join("Widget");
@@ -82,6 +83,7 @@ fn a_checkout_says_its_name_its_remote_its_main_line_and_how_it_may_be_checked()
 }
 
 #[test]
+#[ignore = "full check: needs the real git"]
 fn a_checkout_without_a_remote_says_only_its_name_and_a_plain_directory_is_none() {
     let scratch = Scratch::new("bare");
     let top = scratch.0.join("alone");

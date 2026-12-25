@@ -27,7 +27,7 @@ jobs:
           tar -xzf "$asset" bd
           echo "MAYKR_TEST_BD=$dir/bd" >> "$GITHUB_ENV"
       - name: Check
-        run: sh scripts/check.sh
+        run: sh scripts/check.sh --full
         env:
           # The runner has no rex: the Mux adapter's tests against a private
           # rex server are left out here. They run wherever rex is installed.

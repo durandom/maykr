@@ -42,7 +42,7 @@ impl User {
     /// `None`: nobody asked for the real tool.
     fn new() -> Option<Self> {
         let Some(tool) = std::env::var_os(SWITCH).filter(|named| !named.is_empty()) else {
-            eprintln!("skipped: {SWITCH} names no agent-browser");
+            maykr_testkit::not_run(&format!("{SWITCH} names no agent-browser"));
             return None;
         };
         // Not in the temporary directory: that of a Mac takes half of the
@@ -192,6 +192,7 @@ fn processes() -> Vec<(u64, u64)> {
 }
 
 #[test]
+#[ignore = "full check: needs the real agent-browser, and only when asked"]
 fn two_sessions_with_one_session_name_share_no_browser_and_no_saved_login() {
     let Some(user) = User::new() else { return };
     let page = page();
@@ -226,6 +227,7 @@ fn two_sessions_with_one_session_name_share_no_browser_and_no_saved_login() {
 }
 
 #[test]
+#[ignore = "full check: needs the real agent-browser, and only when asked"]
 fn a_session_sees_nothing_of_what_lies_where_everybody_meets() {
     let Some(user) = User::new() else { return };
     let page = page();
@@ -248,6 +250,7 @@ fn a_session_sees_nothing_of_what_lies_where_everybody_meets() {
 }
 
 #[test]
+#[ignore = "full check: needs the real agent-browser, and only when asked"]
 fn a_browser_nobody_uses_is_gone_after_the_time_set_with_a_window_and_without() {
     let Some(user) = User::new() else { return };
     for (summon, window) in [("1:r4:uac@shop", false), ("2:r4:uac@shop", true)] {
@@ -285,6 +288,7 @@ fn a_browser_nobody_uses_is_gone_after_the_time_set_with_a_window_and_without() 
 }
 
 #[test]
+#[ignore = "full check: needs the real agent-browser, and only when asked"]
 fn below_a_home_too_deep_for_a_socket_the_tool_refuses_and_cuts_nothing() {
     let Some(mut user) = User::new() else { return };
     user.home = user.root.join("d".repeat(60));

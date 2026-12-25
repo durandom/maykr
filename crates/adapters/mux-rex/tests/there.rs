@@ -88,7 +88,7 @@ fn bench() -> Bench {
     )
 }
 
-maykr_testkit::mux_contract!(|| Box::new(bench()), unless skipped);
+maykr_testkit::mux_contract!(#[ignore = "full check: needs the real rex"] || Box::new(bench()), unless skipped);
 
 fn id() -> SummonId {
     let id = "42:r4-assign:sentinel@maykr/maykr-12".parse();
@@ -163,9 +163,10 @@ const TOOL: &str = "/opt/there/rex";
 // Where the call is made.
 
 #[test]
+#[ignore = "full check: needs the real rex"]
 fn the_mux_there_is_asked_there_and_no_tool_of_this_host_runs() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     let server = PrivateServer::start("there", &[]);
     let host = host("second", server.dir());
@@ -203,9 +204,10 @@ fn the_mux_there_is_asked_there_and_no_tool_of_this_host_runs() {
 }
 
 #[test]
+#[ignore = "full check: needs the real rex"]
 fn a_server_that_does_not_run_there_cannot_be_reached_and_none_is_started() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     let dir = KeptDir::new("none");
     let host = host("second", dir.path());

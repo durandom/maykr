@@ -39,7 +39,7 @@ pub fn program() -> PathBuf {
 
 /// The directory of this test process. Whatever an earlier one left
 /// behind an hour ago or longer is cleared away.
-fn root() -> &'static Path {
+pub fn root() -> &'static Path {
     static ROOT: OnceLock<PathBuf> = OnceLock::new();
     ROOT.get_or_init(|| {
         let temp = std::env::temp_dir();

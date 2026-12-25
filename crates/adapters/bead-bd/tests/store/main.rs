@@ -17,4 +17,4 @@ mod values;
 
 use support::{new_store, skipped};
 
-maykr_testkit::bead_store_contract!(new_store, unless skipped);
+maykr_testkit::bead_store_contract!(#[ignore = "full check: needs the real bd"] new_store, unless skipped);

@@ -446,6 +446,7 @@ fn never_right(lab: &Lab, tree: &Path, nth: usize) {
 }
 
 #[test]
+#[ignore = "full check: needs the real git"]
 fn a_red_gate_goes_back_to_the_owner_three_times_and_then_to_the_coordinating_role() {
     let mut stage = with_the_local_gate("exit-red", NO_FAIL, never_right);
     let seat = sentinel(&stage.task);
@@ -508,6 +509,7 @@ fn collides_then_resolves(lab: &Lab, tree: &Path, nth: usize) {
 }
 
 #[test]
+#[ignore = "full check: needs the real git"]
 fn a_landing_that_meets_a_conflict_does_not_land() {
     // A gate that does not look: it says green to a head that cannot go
     // onto its base. The forge is the last line.
@@ -558,6 +560,7 @@ fn a_landing_that_meets_a_conflict_does_not_land() {
 }
 
 #[test]
+#[ignore = "full check: needs the real git"]
 fn the_local_gate_is_red_for_a_head_that_would_meet_a_conflict() {
     // With the gate of this step the conflict is found before anybody asks
     // for a landing: the run is red, and red goes back to the owner.
@@ -607,6 +610,7 @@ fn half_then_whole(lab: &Lab, tree: &Path, _: usize) {
 }
 
 #[test]
+#[ignore = "full check: needs the real git"]
 fn a_sentinel_that_falls_silent_is_brought_back_without_the_slayer() {
     let mut stage = with_the_local_gate("exit-silent", NO_FAIL, half_then_whole);
     stage.falls_silent = true;

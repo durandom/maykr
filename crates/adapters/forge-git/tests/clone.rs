@@ -9,6 +9,7 @@ use maykr_git_lab::Lab;
 use support::{config, forge, forge_with_main_checkout, seat};
 
 #[test]
+#[ignore = "full check: needs the real git"]
 fn a_clone_the_adapter_makes_has_no_main_checkout_and_knows_its_remote() {
     let lab = Lab::new("open");
     let config = config(&lab, "clone");
@@ -46,6 +47,7 @@ fn a_clone_the_adapter_makes_has_no_main_checkout_and_knows_its_remote() {
 }
 
 #[test]
+#[ignore = "full check: needs the real git"]
 fn a_clone_of_another_repository_is_refused() {
     let lab = Lab::new("other");
     let _ = forge(&lab);
@@ -64,6 +66,7 @@ fn a_clone_of_another_repository_is_refused() {
 }
 
 #[test]
+#[ignore = "full check: needs the real git"]
 fn worktrees_inside_the_main_checkout_are_refused() {
     let lab = Lab::new("inside");
     let made = forge_with_main_checkout(&lab);
@@ -86,6 +89,7 @@ fn worktrees_inside_the_main_checkout_are_refused() {
 }
 
 #[test]
+#[ignore = "full check: needs the real git"]
 fn what_cannot_be_configured_is_refused_before_anything_is_made() {
     let lab = Lab::new("config");
     let good = config(&lab, "clone");
@@ -123,6 +127,7 @@ fn what_cannot_be_configured_is_refused_before_anything_is_made() {
 }
 
 #[test]
+#[ignore = "full check: needs the real git"]
 fn a_seat_of_the_project_and_a_seat_of_a_bead_get_branches_that_cannot_collide() {
     let lab = Lab::new("seats");
     let mut forge = forge(&lab);
@@ -141,6 +146,7 @@ fn a_seat_of_the_project_and_a_seat_of_a_bead_get_branches_that_cannot_collide()
 }
 
 #[test]
+#[ignore = "full check: needs the real git"]
 fn a_bead_whose_id_is_no_branch_name_gets_no_worktree_and_no_directory() {
     let lab = Lab::new("names");
     let mut forge = forge(&lab);
@@ -169,6 +175,7 @@ fn a_bead_whose_id_is_no_branch_name_gets_no_worktree_and_no_directory() {
 }
 
 #[test]
+#[ignore = "full check: needs the real git"]
 fn every_plain_word_is_a_name_git_takes_for_a_branch() {
     let lab = Lab::new("words");
     let takes = |name: &str| {
@@ -200,6 +207,7 @@ fn every_plain_word_is_a_name_git_takes_for_a_branch() {
 }
 
 #[test]
+#[ignore = "full check: needs the real git"]
 fn a_tracked_file_that_was_changed_counts_as_work_and_an_ignored_one_does_not() {
     let lab = Lab::new("dirty");
     let mut forge = forge(&lab);

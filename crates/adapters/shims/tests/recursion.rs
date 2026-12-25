@@ -69,6 +69,7 @@ fn two_builds(scratch: &Scratch, tool: &str) -> [std::path::PathBuf; 2] {
 }
 
 #[test]
+#[ignore = "full check: needs the real git"]
 fn two_separate_shims_on_path_pass_through_to_real_git() {
     let scratch = Scratch::new("recursion-two");
     let [a, b] = two_builds(&scratch, "git");

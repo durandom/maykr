@@ -231,6 +231,7 @@ fn in_a_terminal_a_seat_was_taken_in_the_token_of_the_seat_goes_before_the_login
 }
 
 #[test]
+#[ignore = "full check: needs the real git"]
 fn a_take_tells_the_daemon_its_terminal_the_processes_above_it_and_the_project_of_its_checkout() {
     use maykr_api::{ApiError, Credentials, ErrorCode, Request, Response, Verb};
     use maykr_git_lab::{clean_env, git_program};
@@ -492,6 +493,7 @@ mod forge_token {
     }
 
     #[test]
+    #[ignore = "full check: needs the real git"]
     fn the_git_of_a_session_gets_its_token_from_the_daemon_and_only_for_its_repository() {
         let scratch = Scratch::new("forge-token");
         let socket = scratch.0.join("d.sock");
@@ -578,6 +580,7 @@ mod forge_token {
     }
 
     #[test]
+    #[ignore = "full check: needs the real git"]
     fn the_git_of_a_session_without_a_brief_does_not_commit() {
         // The shim, the binary and the daemon together: the line the shim
         // reads is the line this CLI prints.
@@ -600,6 +603,7 @@ mod forge_token {
     }
 
     #[test]
+    #[ignore = "full check: needs the real git"]
     fn without_a_daemon_the_git_of_a_session_commits_and_says_so_in_one_line() {
         let scratch = Scratch::new("shim-no-daemon");
         let socket = scratch.0.join("none.sock");

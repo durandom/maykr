@@ -37,8 +37,7 @@ fn spans_that_lie_over_one_another_are_counted_and_spans_that_touch_are_not() {
 #[test]
 fn scenario_1_from_an_idea_to_a_closed_mission_with_the_daemon_killed_on_the_way() {
     if let Some(why) = skipped() {
-        println!("rehearsal skipped: {why}");
-        return;
+        return maykr_testkit::not_run(&why);
     }
     let mut stage = Stage::new("one", Play::One);
     // The first token a session gets is dead when it comes.
@@ -205,8 +204,7 @@ fn scenario_1_from_an_idea_to_a_closed_mission_with_the_daemon_killed_on_the_way
 #[test]
 fn a_question_nobody_answers_rings_the_phone() {
     if let Some(why) = skipped() {
-        println!("rehearsal skipped: {why}");
-        return;
+        return maykr_testkit::not_run(&why);
     }
     let mut stage = Stage::new("phone", Play::One);
     stage.gives_the_slayer_a_phone();
@@ -249,8 +247,7 @@ fn a_question_nobody_answers_rings_the_phone() {
 #[test]
 fn the_slayer_steers_one_mission_from_the_browser() {
     if let Some(why) = skipped() {
-        println!("rehearsal skipped: {why}");
-        return;
+        return maykr_testkit::not_run(&why);
     }
     let mut stage = Stage::new("hud", Play::One);
     stage.start_daemon();
@@ -313,8 +310,7 @@ fn the_slayer_steers_one_mission_from_the_browser() {
 #[test]
 fn the_slayer_opens_the_uac_from_the_browser_and_mail_reaches_it() {
     if let Some(why) = skipped() {
-        println!("rehearsal skipped: {why}");
-        return;
+        return maykr_testkit::not_run(&why);
     }
     let mut stage = Stage::new("open", Play::One);
     stage.start_daemon();
@@ -423,8 +419,7 @@ fn the_slayer_opens_the_uac_from_the_browser_and_mail_reaches_it() {
 #[test]
 fn scenario_10_two_arenas_on_one_host() {
     if let Some(why) = skipped() {
-        println!("rehearsal skipped: {why}");
-        return;
+        return maykr_testkit::not_run(&why);
     }
     let mut stage = Stage::new("ten", Play::Ten);
     // The first token a session gets is dead when it comes.
@@ -530,8 +525,7 @@ fn scenario_10_two_arenas_on_one_host() {
 #[test]
 fn an_arena_that_stops_answering_in_the_middle_holds_up_nobody() {
     if let Some(why) = skipped() {
-        println!("rehearsal skipped: {why}");
-        return;
+        return maykr_testkit::not_run(&why);
     }
     let mut stage = Stage::new("away", Play::Ten);
     stage.start_daemon();

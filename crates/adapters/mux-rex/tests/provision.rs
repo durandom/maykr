@@ -425,6 +425,7 @@ fn on_another_arena_the_install_is_a_row_of_commands_for_that_arena() {
 /// switched off.
 fn real() -> Option<PathBuf> {
     if std::env::var("MAYKR_TEST_REX").as_deref() == Ok("skip") {
+        maykr_testkit::not_run(&"MAYKR_TEST_REX=skip");
         return None;
     }
     let path = std::env::var_os("PATH").unwrap_or_default();
@@ -435,6 +436,7 @@ fn real() -> Option<PathBuf> {
 }
 
 #[test]
+#[ignore = "full check: needs the real rex"]
 fn the_check_passes_against_a_server_of_its_own_and_leaves_nothing_behind() {
     let Some(binary) = real() else {
         return;
@@ -450,6 +452,7 @@ fn the_check_passes_against_a_server_of_its_own_and_leaves_nothing_behind() {
 }
 
 #[test]
+#[ignore = "full check: needs the real rex"]
 fn the_tool_of_this_machine_says_a_version_the_adapter_can_read() {
     let Some(binary) = real() else {
         return;

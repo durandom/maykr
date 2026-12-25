@@ -83,7 +83,7 @@ mod here_first {
         Bench::stand_in(here(), &there("triton"), here().no_server())
     }
 
-    maykr_testkit::mux_contract!(|| Box::new(bench()), unless not_asked_for);
+    maykr_testkit::mux_contract!(#[ignore = "full check: needs the real rex on two hosts, and only when asked"] || Box::new(bench()), unless not_asked_for);
 }
 
 /// The Arena the cases mostly use is on the other host.
@@ -94,7 +94,7 @@ mod there_first {
         Bench::stand_in(&there("ganymede"), here(), here().no_server())
     }
 
-    maykr_testkit::mux_contract!(|| Box::new(bench()), unless not_asked_for);
+    maykr_testkit::mux_contract!(#[ignore = "full check: needs the real rex on two hosts, and only when asked"] || Box::new(bench()), unless not_asked_for);
 }
 
 #[test]

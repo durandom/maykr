@@ -14,10 +14,10 @@ use maykr_git_lab::Lab;
 use support::{BYE, POST, PRE, seat, settings, skipped, worktrees, worktrees_with, wt};
 
 /// Says why a test is not run, when it is not.
-fn left_out(test: &str) -> bool {
+fn left_out() -> bool {
     match skipped() {
         Some(reason) => {
-            eprintln!("{test} was not run: {reason}");
+            maykr_testkit::not_run(&reason);
             true
         }
         None => false,
@@ -67,8 +67,9 @@ fn refusal(result: Result<maykr_core::Worktree, WorktreeError>) -> String {
 }
 
 #[test]
+#[ignore = "full check: needs the real wt"]
 fn hooks_the_slayer_approved_run_once_when_the_worktree_is_made() {
-    if left_out("hooks_the_slayer_approved_run_once_when_the_worktree_is_made") {
+    if left_out() {
         return;
     }
     let lab = lab_with_hooks("wt-approved");
@@ -109,8 +110,9 @@ fn hooks_the_slayer_approved_run_once_when_the_worktree_is_made() {
 }
 
 #[test]
+#[ignore = "full check: needs the real wt"]
 fn hooks_nobody_approved_do_not_run_and_the_answer_names_them() {
-    if left_out("hooks_nobody_approved_do_not_run_and_the_answer_names_them") {
+    if left_out() {
         return;
     }
     let lab = lab_with_hooks("wt-unapproved");
@@ -152,8 +154,9 @@ fn hooks_nobody_approved_do_not_run_and_the_answer_names_them() {
 }
 
 #[test]
+#[ignore = "full check: needs the real wt"]
 fn a_command_that_changed_is_not_run_until_it_is_approved_as_it_is() {
-    if left_out("a_command_that_changed_is_not_run_until_it_is_approved_as_it_is") {
+    if left_out() {
         return;
     }
     let lab = lab_with_hooks("wt-changed");
@@ -181,8 +184,9 @@ fn a_command_that_changed_is_not_run_until_it_is_approved_as_it_is() {
 }
 
 #[test]
+#[ignore = "full check: needs the real wt"]
 fn a_project_without_hooks_needs_no_approval_and_leaves_no_record() {
-    if left_out("a_project_without_hooks_needs_no_approval_and_leaves_no_record") {
+    if left_out() {
         return;
     }
     let lab = Lab::new("wt-plain");
@@ -207,8 +211,9 @@ fn removed_mark(lab: &Lab, word: &str) -> bool {
 }
 
 #[test]
+#[ignore = "full check: needs the real wt"]
 fn the_hooks_of_a_removal_run_when_they_are_approved() {
-    if left_out("the_hooks_of_a_removal_run_when_they_are_approved") {
+    if left_out() {
         return;
     }
     let lab = Lab::new("wt-remove");
@@ -243,8 +248,9 @@ fn the_hooks_of_a_removal_run_when_they_are_approved() {
 }
 
 #[test]
+#[ignore = "full check: needs the real wt"]
 fn a_hook_of_a_removal_that_a_session_wrote_is_never_run() {
-    if left_out("a_hook_of_a_removal_that_a_session_wrote_is_never_run") {
+    if left_out() {
         return;
     }
     let lab = Lab::new("wt-remove-changed");
@@ -278,8 +284,9 @@ fn a_hook_of_a_removal_that_a_session_wrote_is_never_run() {
 }
 
 #[test]
+#[ignore = "full check: needs the real wt"]
 fn a_hook_that_fails_leaves_the_worktree_to_be_set_up_again() {
-    if left_out("a_hook_that_fails_leaves_the_worktree_to_be_set_up_again") {
+    if left_out() {
         return;
     }
     let lab = Lab::new("wt-failing");
@@ -308,8 +315,9 @@ fn a_hook_that_fails_leaves_the_worktree_to_be_set_up_again() {
 }
 
 #[test]
+#[ignore = "full check: needs the real wt"]
 fn hooks_that_take_longer_than_their_limit_are_given_up_on() {
-    if left_out("hooks_that_take_longer_than_their_limit_are_given_up_on") {
+    if left_out() {
         return;
     }
     let lab = Lab::new("wt-slow");

@@ -42,6 +42,7 @@ fn dying(name: &str) -> (Lab, GitForge, PathBuf) {
 }
 
 #[test]
+#[ignore = "full check: needs the real git"]
 fn a_removal_git_died_in_is_finished_by_the_next_call() {
     let (lab, mut dying, path) = dying("dying");
     let seat = seat("sentinel@maykr/maykr-12");
@@ -61,6 +62,7 @@ fn a_removal_git_died_in_is_finished_by_the_next_call() {
 }
 
 #[test]
+#[ignore = "full check: needs the real git"]
 fn a_removal_cut_off_after_the_worktree_went_takes_the_branch_as_well() {
     let lab = Lab::new("branch-left");
     let mut forge = forge(&lab);
@@ -80,6 +82,7 @@ fn a_removal_cut_off_after_the_worktree_went_takes_the_branch_as_well() {
 }
 
 #[test]
+#[ignore = "full check: needs the real git"]
 fn a_directory_of_somebody_else_is_no_removal_that_was_cut_off() {
     let lab = Lab::new("not-ours");
     let mut forge = forge(&lab);

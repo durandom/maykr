@@ -1067,6 +1067,7 @@ fn a_start_that_fails_says_why_and_that_launchd_tries_again() {
 }
 
 #[test]
+#[ignore = "full check: waits for seconds of real time"]
 fn a_start_that_leads_to_nothing_ends_too() {
     let place = Place::new();
     let program = place.program("maykrd", "#!/bin/sh\nexit 1\n");
@@ -1158,6 +1159,7 @@ fn a_stop_asks_launchd_to_let_go_of_a_job_whose_starts_fail() {
 }
 
 #[test]
+#[ignore = "full check: waits for seconds of real time"]
 fn a_stop_waits_until_launchd_has_let_go_of_the_job() {
     let place = Place::new();
     let job = place.job();
@@ -1216,6 +1218,7 @@ fn a_stop_leaves_a_job_alone_that_no_definition_names_for_this_home() {
 }
 
 #[test]
+#[ignore = "full check: waits for seconds of real time"]
 fn a_daemon_that_takes_too_long_to_end_is_told_and_not_killed() {
     let place = Place::configured();
     let mut daemon = Running(place.maykrd(&[]).spawn().unwrap());
@@ -1375,7 +1378,7 @@ fn looped(place: &Place) -> Running {
 fn store_tool() -> Option<String> {
     let named = std::env::var("MAYKR_TEST_BD").unwrap_or_default();
     if named == "skip" {
-        println!("left out: MAYKR_TEST_BD=skip");
+        maykr_testkit::not_run(&"MAYKR_TEST_BD=skip");
         return None;
     }
     assert!(
@@ -1387,6 +1390,7 @@ fn store_tool() -> Option<String> {
 }
 
 #[test]
+#[ignore = "full check: needs the real bd and git"]
 fn a_daemon_started_again_after_a_kill_has_the_work_it_had() {
     let Some(store) = store_tool() else {
         return;

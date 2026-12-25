@@ -921,6 +921,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "full check: waits for seconds of real time"]
     fn a_tool_that_does_not_answer_is_cut_off() {
         let mux = mux_running(stand_in("hangs"));
         let asked = Instant::now();

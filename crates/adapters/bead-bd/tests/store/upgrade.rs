@@ -16,6 +16,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::rc::Rc;
+use std::sync::OnceLock;
 
 use maykr_api::Projects;
 use maykr_bead_bd::{
@@ -32,7 +33,7 @@ use maykr_daemon::{CONFIG_ENV, DirShipping, Home, STATE_ENV, TARGET_MARK};
 use maykr_engine::{ManagedTool, Running, Sessions, Tools, Upgrade};
 use maykr_testkit::FakeProjects;
 
-use crate::support::{Scratch, program, project, skipped, task};
+use crate::support::{Scratch, program, project, root, skipped, task};
 
 const REAL: &str = "1.4.2";
 const NEXT: &str = "1.4.3";
@@ -157,9 +158,17 @@ impl Bench {
     /// Puts an archive with `binary` as its `bd` on the release host,
     /// under the version given, and lists its checksum.
     fn publish(&self, version: &str, binary: &Path) {
+        self.pack(
+            &self.releases().join(format!("v{version}")),
+            version,
+            binary,
+        );
+    }
+
+    /// Writes the archive and its checksum into `dir`.
+    fn pack(&self, dir: &Path, version: &str, binary: &Path) {
         let platform = self.site.platform().expect("this host has a platform");
-        let dir = self.releases().join(format!("v{version}"));
-        fs::create_dir_all(&dir).expect("a directory");
+        fs::create_dir_all(dir).expect("a directory");
         let file = archive_name(version, platform);
         let archive = dir.join(&file);
         let parent = text(binary.parent().expect("a parent"));
@@ -178,16 +187,32 @@ impl Bench {
         fs::write(dir.join("checksums.txt"), format!("{sum}  {file}\n")).expect("checksums");
     }
 
-    /// The real binary, as the archive of the version it is.
+    /// The real binary, as the archive of the version it is. It is large:
+    /// it is packed once for all tests, and each gets links to the files.
     fn publish_real(&self) {
+        static PACKED: OnceLock<PathBuf> = OnceLock::new();
+        let packed = PACKED.get_or_init(|| {
+            let dir = root().join("real-release");
+            self.pack_real(&dir);
+            dir
+        });
+        let dir = self.releases().join(format!("v{REAL}"));
+        fs::create_dir_all(&dir).expect("a directory");
+        for file in fs::read_dir(packed).expect("the packed release") {
+            let file = file.expect("an entry");
+            fs::hard_link(file.path(), dir.join(file.file_name())).expect("a link");
+        }
+    }
+
+    fn pack_real(&self, dir: &Path) {
         let real = program();
         if real.file_name().and_then(|name| name.to_str()) == Some("bd") {
-            return self.publish(REAL, &real);
+            return self.pack(dir, REAL, &real);
         }
         let named = self.scratch.path().join("real/bd");
         fs::create_dir_all(named.parent().expect("a parent")).expect("a directory");
         fs::copy(&real, &named).expect("a copy of the binary");
-        self.publish(REAL, &named);
+        self.pack(dir, REAL, &named);
     }
 
     /// The real binary, installed and in use, as an earlier run of the
@@ -305,9 +330,10 @@ impl Bench {
 }
 
 #[test]
+#[ignore = "full check: needs the real bd"]
 fn a_real_upgrade_keeps_the_version_before_and_a_backup_that_restores() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     let bench = Bench::new();
     bench.with_real_in_use();
@@ -429,9 +455,10 @@ fn a_real_upgrade_keeps_the_version_before_and_a_backup_that_restores() {
 /// Project once it is in its place: the last thing that can go wrong
 /// before the version is taken into use.
 #[test]
+#[ignore = "full check: needs the real bd"]
 fn a_version_that_does_not_open_a_real_store_leaves_the_old_version_and_the_old_store_in_use() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     let bench = Bench::new();
     bench.with_real_in_use();
@@ -474,9 +501,10 @@ fn a_version_that_does_not_open_a_real_store_leaves_the_old_version_and_the_old_
 /// work than was in it, is found out on the copy: the store itself is
 /// never opened with it.
 #[test]
+#[ignore = "full check: needs the real bd"]
 fn a_version_that_shows_other_work_when_it_opens_a_store_is_not_taken_into_use() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     let bench = Bench::new();
     bench.with_real_in_use();
@@ -506,9 +534,10 @@ fn a_version_that_shows_other_work_when_it_opens_a_store_is_not_taken_into_use()
 /// Before the first Project there is no store to open, and the store of
 /// the first one is made with the version that was taken into use since.
 #[test]
+#[ignore = "full check: needs the real bd"]
 fn a_project_that_is_added_after_an_upgrade_gets_its_store_from_the_new_version() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     let bench = Bench::new();
     bench.with_real_in_use();
@@ -523,9 +552,10 @@ fn a_project_that_is_added_after_an_upgrade_gets_its_store_from_the_new_version(
 
 /// What an import does is the tool's to say, and old beads come in by one.
 #[test]
+#[ignore = "full check: needs the real bd"]
 fn a_version_that_takes_no_old_beads_is_not_taken_into_use() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     let bench = Bench::new();
     bench.with_real_in_use();
@@ -547,9 +577,10 @@ fn a_version_that_takes_no_old_beads_is_not_taken_into_use() {
 }
 
 #[test]
+#[ignore = "full check: needs the real bd"]
 fn a_version_that_fails_at_a_verb_the_adapter_uses_is_not_taken_into_use() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     let bench = Bench::new();
     bench.with_real_in_use();
@@ -590,9 +621,10 @@ fn a_version_that_fails_at_a_verb_the_adapter_uses_is_not_taken_into_use() {
 }
 
 #[test]
+#[ignore = "full check: needs the real bd"]
 fn a_backup_is_refused_unless_it_restores_to_the_work_it_was_made_of() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     let bench = Bench::new();
     bench.with_real_in_use();
@@ -622,9 +654,10 @@ fn a_backup_is_refused_unless_it_restores_to_the_work_it_was_made_of() {
 /// daemon's rhythm, shipped to a directory, and the Project brought back
 /// from there after its store and every copy on this host are gone.
 #[test]
+#[ignore = "full check: needs the real bd"]
 fn a_store_that_is_lost_with_the_host_comes_back_from_the_target_as_it_was() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     let bench = Bench::new();
     bench.with_real_in_use();
@@ -679,12 +712,13 @@ fn a_store_that_is_lost_with_the_host_comes_back_from_the_target_as_it_was() {
 /// With `MAYKR_TEST_BD_OLD` naming a real `bd` of an older version, one the
 /// adapter does not accept.
 #[test]
+#[ignore = "full check: needs the real bd"]
 fn a_real_older_version_is_neither_installed_under_another_name_nor_passes_the_check() {
     let Ok(old) = std::env::var("MAYKR_TEST_BD_OLD") else {
-        return;
+        return maykr_testkit::not_run(&"MAYKR_TEST_BD_OLD names no older version");
     };
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     let bench = Bench::new();
     let old = PathBuf::from(old);

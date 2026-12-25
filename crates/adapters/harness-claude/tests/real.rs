@@ -305,13 +305,14 @@ fn the_writer_is_compared_byte_for_byte() {
 }
 
 #[test]
+#[ignore = "full check: needs the real claude, and only when asked"]
 fn the_real_program_starts_without_a_question_and_acts_on_its_first_message() {
     let own_home = match std::env::var(SWITCH).as_deref() {
         Ok("1") => false,
         Ok("home") => true,
         _ => {
-            eprintln!("not run: set {SWITCH}=1 to start one real model session");
-            return;
+            let why = format!("set {SWITCH}=1 to start one real model session");
+            return maykr_testkit::not_run(&why);
         }
     };
     let real = Host {
