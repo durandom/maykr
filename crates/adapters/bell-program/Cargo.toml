@@ -1,0 +1,15 @@
+[package]
+name = "maykr-bell-program"
+description = "The Bell facade over a program the Slayer names: run once for every ring, with the title and the text at its standard input."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+maykr-bounded = { path = "../../maykr-bounded" }
+maykr-core = { path = "../../maykr-core" }
+
+[dev-dependencies]
+# The contract of the Bell facade, which the fake passes too.
+maykr-testkit = { path = "../../maykr-testkit" }

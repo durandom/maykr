@@ -665,6 +665,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "maykr-bell-program"
+version = "0.0.0"
+dependencies = [
+ "maykr-bounded",
+ "maykr-core",
+ "maykr-testkit",
+]
+
+[[package]]
 name = "maykr-bounded"
 version = "0.0.0"
 
