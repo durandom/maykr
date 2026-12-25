@@ -374,6 +374,11 @@ pub enum Reply {
         /// What waits for somebody first, and the longest before the
         /// others; what has ended last, the newest first.
         sessions: Vec<SessionRow>,
+        /// The Projects that cannot be opened, so that their sessions are
+        /// missing above. No daemon names one yet: such a Project refuses
+        /// the whole question.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        problems: Vec<ProjectProblem>,
     },
     SessionShown {
         session: Box<SessionRow>,
@@ -504,6 +509,13 @@ impl ShownView {
             },
         }
     }
+}
+
+/// A Project that cannot be opened, and why.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectProblem {
+    pub project: ProjectKey,
+    pub problem: String,
 }
 
 /// One summon that waits for a seat or is in its work.

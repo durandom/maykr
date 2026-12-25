@@ -416,8 +416,13 @@ pub fn reply(reply: &Reply, ctx: &Ctx) -> String {
         Reply::WorktreeDiscarded { seat } => {
             out.text(0, "discarded", format!("the worktree of {seat}"));
         }
-        Reply::Sessions { arenas, sessions } => {
+        Reply::Sessions {
+            arenas,
+            sessions,
+            problems,
+        } => {
             session::list(&mut out, &mut hints, arenas, sessions, ctx);
+            session::not_listed(&mut out, problems);
         }
         Reply::SessionShown { session, screen } => {
             session::show(&mut out, &mut hints, session, screen, ctx);

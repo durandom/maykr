@@ -3,8 +3,8 @@
 
 use maykr_api::wire::{answer_line, read_line, request_line, response_of};
 use maykr_api::{
-    CameFrom, Credentials, Envelope, ErrorCode, InMemory, Reply, Request, Response, ShownView,
-    SwitchedView, Transport, Verb, WhichSession,
+    CameFrom, Credentials, Envelope, ErrorCode, InMemory, ProjectProblem, Reply, Request, Response,
+    ShownView, SwitchedView, Transport, Verb, WhichSession,
 };
 
 use super::{World, every_verb, parsed, sentinel, t, uac, world};
@@ -181,6 +181,27 @@ fn the_new_verbs_and_answers_read_back_as_written() {
                 why: "no app is connected".to_owned(),
             }),
             r#"{"type":"session_switched","seat":"uac@maykr","summon":"7:opened:uac@maykr","arena":"ganymede","shown":{"is":"no","why":"no app is connected"}}"#,
+        ),
+        // A Project that cannot be opened is named beside the sessions of
+        // the others, and only then.
+        (
+            Reply::Sessions {
+                arenas: vec![],
+                sessions: vec![],
+                problems: vec![ProjectProblem {
+                    project: parsed("other"),
+                    problem: "its rules cannot be read".to_owned(),
+                }],
+            },
+            r#"{"type":"sessions","arenas":[],"sessions":[],"problems":[{"project":"other","problem":"its rules cannot be read"}]}"#,
+        ),
+        (
+            Reply::Sessions {
+                arenas: vec![],
+                sessions: vec![],
+                problems: vec![],
+            },
+            r#"{"type":"sessions","arenas":[],"sessions":[]}"#,
         ),
     ];
     for (reply, line) in replies {

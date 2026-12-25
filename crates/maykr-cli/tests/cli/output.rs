@@ -938,6 +938,28 @@ fn an_answer_no_command_asks_for_is_printed_as_it_came() {
     }
 }
 
+/// The sessions of a Project that cannot be opened are missing in the list:
+/// that is said, with the reason.
+#[test]
+fn a_project_whose_sessions_are_missing_is_named_with_the_list() {
+    let listed = |problems| maykr_api::Reply::Sessions {
+        arenas: vec![],
+        sessions: vec![],
+        problems,
+    };
+    let problem = maykr_api::ProjectProblem {
+        project: super::parsed("other"),
+        problem: "its rules cannot be read".to_owned(),
+    };
+
+    let out = shown(listed(vec![problem]), &["session", "list"]);
+    let row = "\nnot_listed[1]{project,problem}:\n  other,its rules cannot be read\n";
+    assert!(out.contains(row), "{out}");
+
+    let out = shown(listed(vec![]), &["session", "list"]);
+    assert!(!out.contains("not_listed"), "{out}");
+}
+
 #[test]
 fn a_wait_on_a_bead_that_nobody_owns_says_that_nobody_waits_there() {
     let head = "a".repeat(40);

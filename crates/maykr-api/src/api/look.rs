@@ -166,6 +166,8 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
         Ok(Reply::Sessions {
             arenas: rows,
             sessions: seen.into_iter().map(Looked::row).collect(),
+            // One that cannot be opened has refused the whole question.
+            problems: Vec::new(),
         })
     }
 
