@@ -36,6 +36,8 @@ static NEXT: AtomicU32 = AtomicU32::new(0);
 /// Like launchd it reads the definition it is given, and starts the program
 /// that is named there from the root directory, with the variables that
 /// stand there and next to no others. It does so once: it is no launchd.
+/// What it started ends when the directory of the test goes, whatever became
+/// of the test and wherever that daemon has its home.
 const STAND_IN: &str = r#"#!/bin/sh
 echo "$*" >> "HERE/calls"
 [ -e "HERE/code" ] && exit "$(cat "HERE/code")"
@@ -51,10 +53,14 @@ bootstrap)
     [ -e "HERE/refuses" ] && { cat "HERE/refuses" >&2; exit 5; }
     : > "HERE/loaded"
     cd /
-    env -i HOME="HERE/u" \
-        MAYKR_CONFIG_DIR="$(after '<key>MAYKR_CONFIG_DIR' "$3")" \
-        MAYKR_STATE_DIR="$(after '<key>MAYKR_STATE_DIR' "$3")" \
-        "$(after '<array>' "$3")" --service < /dev/null > /dev/null 2>&1 &
+    {
+        env -i HOME="HERE/u" \
+            MAYKR_CONFIG_DIR="$(after '<key>MAYKR_CONFIG_DIR' "$3")" \
+            MAYKR_STATE_DIR="$(after '<key>MAYKR_STATE_DIR' "$3")" \
+            "$(after '<array>' "$3")" --service &
+        while [ -e "$0" ]; do sleep 0.2; done
+        kill -KILL $!
+    } < /dev/null > /dev/null 2>&1 &
     ;;
 esac
 "#;
@@ -207,7 +213,7 @@ impl Place {
 
 impl Drop for Place {
     fn drop(&mut self) {
-        // A daemon the stand-in started is nobody's child.
+        // It would write on into the directory that is to go.
         if let Some(process) = self.holder() {
             let mut kill = Command::new("/bin/kill");
             let _ = kill.args(["-KILL", &process.to_string()]).status();
@@ -1186,7 +1192,8 @@ fn the_check_says_what_launchd_starts_at_a_login() {
 }
 
 /// An end that is a failure is followed by another start, and a good one by
-/// none. That much of launchd a loop of the shell can do.
+/// none. That much of launchd a loop of the shell can do: what is shown with
+/// it is how the daemon ends and comes up, and nothing about launchd.
 fn looped(place: &Place) -> Running {
     let script = "until \"$0\" --service; do sleep 0.1; done";
     let mut shell = place.command("/bin/sh", &["-c", script, MAYKRD]);
@@ -1210,7 +1217,7 @@ fn store_tool() -> Option<String> {
 }
 
 #[test]
-fn a_daemon_that_was_killed_is_started_again_and_has_the_work_it_had() {
+fn a_daemon_started_again_after_a_kill_has_the_work_it_had() {
     let Some(store) = store_tool() else {
         return;
     };
@@ -1285,7 +1292,7 @@ fn a_daemon_that_was_killed_is_started_again_and_has_the_work_it_had() {
 }
 
 #[test]
-fn a_daemon_that_was_told_to_stop_is_not_started_again() {
+fn a_daemon_told_to_stop_ends_so_that_nothing_starts_it_again() {
     let place = Place::configured();
     let mut looped = looped(&place);
     place.wait_for_the_daemon();
