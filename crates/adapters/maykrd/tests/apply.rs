@@ -1391,6 +1391,75 @@ fn a_file_without_a_source_is_named_with_the_command_that_makes_it_one() {
     assert!(shown.drift.is_empty(), "{shown}");
 }
 
+/// What a person copies out of a line of the check: its last cell, as it is
+/// printed.
+fn pasted(text: &str, name: &str) -> String {
+    let line = text.lines().find(|line| line.contains(name)).unwrap();
+    let cell = match line.strip_suffix('"') {
+        Some(line) => line.rsplit_once(",\""),
+        None => line.rsplit_once(','),
+    };
+    cell.unwrap().1.to_owned()
+}
+
+/// A command of the check is there to be pasted. Neither the shell nor the
+/// line it is printed in may make another one of it.
+#[test]
+fn a_command_as_it_is_printed_makes_one_copy_whatever_the_paths_are_called() {
+    for user in [
+        "two words",
+        "it's",
+        "a\"b",
+        "q\"$(touch PWNED)\"q",
+        "'\"$(touch PWNED)\"'",
+        "$HOME",
+        "$(touch PWNED)",
+        "`touch PWNED`",
+        "a;touch PWNED",
+        "a&&touch PWNED",
+        "line\ntouch PWNED\nline",
+        "-rf",
+        "a,b",
+        "back\\slash\\",
+        "\\\"b",
+        "\\'",
+        "tab\there",
+        "!!",
+        "#x *?[a]~{b,c}=<>|",
+        "\u{e4}a\u{308}\u{1f600}",
+        "a\u{202e}b\u{200b}",
+        "\u{1b}[2J\r",
+        "9\"9",
+    ] {
+        let site = Site::of(user);
+        fs::write(site.path(user).join(".claude/CLAUDE.md"), "mine\n").unwrap();
+        fs::create_dir(site.path("work")).unwrap();
+
+        let (_, text) = site.maykrd(&["check"], &[]);
+
+        let command = pasted(&text, "instructions claude@ganymede");
+        let before = site.files();
+        for shell in ["bash", "zsh"] {
+            let mut run = Command::new(shell);
+            run.env_clear().env("PATH", "/usr/bin:/bin");
+            run.env("HOME", site.path("nobody"));
+            run.current_dir(site.path("work"));
+            // Not every host has the second one.
+            let Ok(ran) = run.args(["-c", &command]).output() else {
+                assert_ne!(shell, "bash");
+                continue;
+            };
+            assert!(ran.status.success(), "{user:?}: {command}: {ran:?}");
+            let mut after = site.files();
+            let copy = after.remove("config/instructions.md");
+            let copy = copy.unwrap_or_else(|| panic!("{user:?}: {command}"));
+            assert_eq!(copy.0, b"mine\n", "{user:?}: {command}");
+            assert_eq!(after, before, "{user:?}: {command}");
+            fs::remove_file(site.path("config/instructions.md")).unwrap();
+        }
+    }
+}
+
 #[test]
 fn a_file_that_names_a_product_of_ours_is_said_to_with_its_lines_before_it_is_a_source() {
     let site = Site::new();

@@ -7,6 +7,7 @@
 //! to write. Where there is none, the line has the command that makes one.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
 use maykr_core::harness_config::Host;
@@ -14,7 +15,7 @@ use maykr_daemon::arenas::Arenas;
 use maykr_daemon::{ArenaFiles, FilesError, Home, Programs, profiles};
 use maykr_harness_files::host::set_up;
 
-use crate::check::{Report, Status};
+use crate::check::{Report, Status, cell};
 use crate::drift::{Kind, from, reach, read_all, shown};
 use crate::ways::is_here;
 
@@ -44,14 +45,29 @@ fn lines(count: usize) -> String {
     }
 }
 
-/// A path as a word of the shell.
+/// A path as a word of the shell, as a person pastes it out of a line of the
+/// check. That line changes a double quote and what nobody sees (`cell`), so
+/// neither is in the word: a path that has one is written byte by byte, in
+/// the quotes that bash and zsh know for it. Another shell refuses those,
+/// and nothing is copied.
 fn word(path: &Path) -> String {
-    let path = shown(path);
-    let plain = |c: char| c.is_ascii_alphanumeric() || "/._-+@:".contains(c);
-    if path.chars().all(plain) {
-        return path;
+    let plain = |byte: u8| byte.is_ascii_alphanumeric() || b"/._-+@:".contains(&byte);
+    let bytes = path.as_os_str().as_bytes();
+    if bytes.iter().all(|byte| plain(*byte)) {
+        return shown(path);
     }
-    format!("'{}'", path.replace('\'', "'\\''"))
+    match path.to_str() {
+        Some(text) if cell(text).trim_matches('"') == text => {
+            format!("'{}'", text.replace('\'', "'\\''"))
+        }
+        _ => {
+            let byte = |byte: &u8| match *byte {
+                byte if plain(byte) => char::from(byte).to_string(),
+                byte => format!("\\{byte:03o}"),
+            };
+            format!("$'{}'", bytes.iter().map(byte).collect::<String>())
+        }
+    }
 }
 
 /// The command that copies a file of a host over a source.
