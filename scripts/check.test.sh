@@ -48,12 +48,14 @@ for test in "$root"/scripts/*.test.sh; do
 done
 cat >"$tmp/bin/cargo" <<'END'
 #!/bin/sh
+# Before the call is noted: whoever waits for the note ends this at once.
+[ -z "$waits" ] || [ "$1" != test ] ||
+    trap 'sleep 0.5; echo "cleaned up" >>"$asked"; exit 1' INT TERM
 echo "$*" >>"$asked"
 if [ "$1" = test ]; then
     echo "not run: far::a_test: no tool" >>"$MAYKR_TEST_NOT_RUN"
     echo "not run: contract::left_out: this test says so" >>"$MAYKR_TEST_NOT_RUN"
     if [ -n "$waits" ]; then
-        trap 'sleep 0.5; echo "cleaned up" >>"$asked"; exit 1' INT TERM
         sleep 20 &
         wait
     fi

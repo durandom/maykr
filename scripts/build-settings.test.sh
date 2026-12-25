@@ -54,9 +54,12 @@ run() {
     script=$3
     shift 3
     code=0
-    # $caller is several words. There is nothing to keep in memory.
+    # $caller is several words. There is nothing to keep in memory. The tools
+    # are named here: a caller may have switched one off, and the gate
+    # refuses that before it builds.
     env $caller PATH="$tmp/bin:$PATH" does="$does" MAYKR_TMP_IN_MEMORY=no \
         MAYKR_TEST_BD="$tmp/bin/store" MAYKR_TEST_WT="$tmp/bin/store" \
+        MAYKR_TEST_REX="$tmp/bin/rex" \
         sh "$root/scripts/$script" "$@" >"$tmp/out" 2>&1 || code=$?
 }
 
