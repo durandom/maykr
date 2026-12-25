@@ -285,7 +285,6 @@ fn a_take_tells_the_daemon_its_terminal_the_processes_above_it_and_the_project_o
 #[test]
 fn an_opening_and_a_switch_tell_the_daemon_their_terminal() {
     use maykr_api::{ApiError, Credentials, ErrorCode, Request, Response, Verb};
-    use maykr_git_lab::clean_env;
 
     let lines: [&[&str]; 2] = [&["open", "uac"], &["session", "switch", "uac@widget"]];
     for (n, line) in lines.into_iter().enumerate() {
@@ -304,9 +303,11 @@ fn an_opening_and_a_switch_tell_the_daemon_their_terminal() {
                 listener.serve_next(keep).expect("serve");
             });
 
+            // Nothing here comes from git, so there is none.
             let mut command = Command::new(env!("CARGO_BIN_EXE_maykr"));
-            command.args(line).env_clear();
-            command.envs(clean_env(&scratch.0.join("home")));
+            command.args(line).current_dir(&scratch.0).env_clear();
+            command.env("PATH", "/nowhere");
+            command.env("HOME", scratch.0.join("home"));
             command.env("MAYKR_DAEMON", format!("unix:{}", socket.display()));
             if let Some(name) = terminal {
                 command.env(maykr_terminal::NAME_ENV, name);
