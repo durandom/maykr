@@ -91,6 +91,7 @@ fn a_taken_seat_is_listed_as_a_running_session_of_its_seat_beside_the_others() {
     assert_eq!(b.mux().state(&ganymede(), &b.id), SessionState::Running);
     // In another Arena it is not.
     assert_eq!(b.mux().list(&triton()), Ok(Vec::new()));
+    assert_eq!(b.mux().state(&triton(), &b.id), SessionState::Absent);
 }
 
 #[test]
@@ -224,6 +225,11 @@ fn a_seat_taken_by_hand_is_not_gone_to() {
     assert_eq!(answer, Ok(Switched::No { why }));
     // The mux below knows of no such session, and is not asked.
     assert_eq!(b.inner.switched(), []);
+
+    // He sits there and nowhere else: in another Arena the mux answers.
+    let answer = b.mux().switch_to(&triton(), &b.id, None);
+    assert!(matches!(answer, Ok(Switched::No { .. })), "{answer:?}");
+    assert_eq!(b.inner.switched(), [(triton(), b.id.clone(), None)]);
 }
 
 #[test]

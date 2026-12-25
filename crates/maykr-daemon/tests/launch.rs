@@ -572,6 +572,22 @@ fn the_token_of_a_session_goes_when_it_is_stopped() {
 }
 
 #[test]
+fn a_session_that_could_not_be_stopped_keeps_its_token() {
+    let scratch = Scratch::new("launch-token");
+    let (mut launching, mux) = launching(&scratch);
+    launching.start(&triton(), &id(), &spec(&id())).unwrap();
+    mux.make_unreachable(&triton());
+
+    assert!(launching.stop(&triton(), &id()).is_err());
+
+    // It runs on, and its report still has to reach the daemon.
+    assert_eq!(held(&scratch).as_deref(), Some(TOKEN));
+    mux.make_reachable(&triton());
+    launching.stop(&triton(), &id()).unwrap();
+    assert_eq!(held(&scratch), None);
+}
+
+#[test]
 fn the_token_of_a_session_goes_when_it_is_forgotten_and_not_while_it_runs() {
     let scratch = Scratch::new("launch-token");
     let (mut launching, mux) = launching(&scratch);
