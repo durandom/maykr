@@ -697,6 +697,31 @@ fn an_option_with_a_quote_stays_one_word_of_the_command() {
 }
 
 #[test]
+fn whatever_mark_a_shell_acts_on_an_option_comes_back_as_it_was_written() {
+    let mut b = Bench::new(&["widget"]);
+    // One mark each, and nothing else that would have the option quoted.
+    let options = [
+        "$HOME", "`id`", "a;b", "a&b", "a|b", "a>b", "a<b", "~", "*", "a?", "#a", "!a", "(a)",
+        "{a,b}", "[a]", "a\\b", "\"a\"", "'a'", "a b", "a%b", "a^b", "ä", "-a", "a=b",
+    ];
+    let mut decisions = Vec::new();
+    for (n, option) in options.iter().enumerate() {
+        let question = format!("Is it way {n}?");
+        decisions.push(b.ask("widget", &question, &["plain", option], Some(option)));
+    }
+    b.settle(0);
+    b.settle(AFTER);
+    let arrived = b.bell.arrived();
+    assert_eq!(arrived.len(), options.len());
+    for ((ring, decision), option) in arrived.iter().zip(&decisions).zip(options) {
+        let command = ring.text.lines().last().expect("a command");
+        let id = decision.as_str();
+        let words = ["answer", id, "--project", "widget", "--option", option];
+        assert_eq!(read_by_a_shell(command), words, "{command}");
+    }
+}
+
+#[test]
 fn the_command_carries_the_recommendation_or_no_option_at_all() {
     let mut b = Bench::new(&["widget"]);
     let long = "y".repeat(400);
