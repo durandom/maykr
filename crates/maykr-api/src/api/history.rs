@@ -136,13 +136,27 @@ fn concerns(change: &Change, who: &Actor) -> bool {
         || named(&change.what) == Some(seat)
 }
 
-/// The seat a change names. A new kind of change that holds one belongs
-/// here.
+/// The seat a change names. Every kind is named: a new one must say
+/// whether it holds a seat.
 fn named(what: &ChangeKind) -> Option<&SeatAddress> {
     match what {
         ChangeKind::CommentAdded { to } => to.as_ref(),
         ChangeKind::Assigned { seat } | ChangeKind::SessionEnded { seat, .. } => Some(seat),
         ChangeKind::Claimed { owner, .. } => Some(owner),
-        _ => None,
+        ChangeKind::Created { .. }
+        | ChangeKind::FieldSet { .. }
+        | ChangeKind::LabelAdded { .. }
+        | ChangeKind::LabelRemoved { .. }
+        | ChangeKind::DependencyAdded { .. }
+        | ChangeKind::DependencyRemoved { .. }
+        | ChangeKind::Renewed { .. }
+        | ChangeKind::Released
+        | ChangeKind::Closed
+        | ChangeKind::Reopened
+        | ChangeKind::GateVerdict { .. }
+        | ChangeKind::LandingResult { .. }
+        | ChangeKind::LeaseExpired
+        | ChangeKind::TimerFired
+        | ChangeKind::BecameReady => None,
     }
 }
