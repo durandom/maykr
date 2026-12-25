@@ -30,12 +30,24 @@ impl Here<'_> {
     /// then there is most likely nothing.
     pub(crate) fn path(&self, word: &str) -> PathBuf {
         let word = unquoted(word);
-        let names = ["~", "$HOME", "${HOME}"];
-        let behind = names.iter().find_map(|name| word.strip_prefix(name));
-        match (behind, self.home) {
-            (Some(""), Some(home)) => home.to_owned(),
-            (Some(behind), Some(home)) if behind.starts_with('/') => home.join(&behind[1..]),
-            _ => self.dir.join(word),
+        let below = |dir: &Path, names: [&str; 3]| {
+            let behind = names.iter().find_map(|name| word.strip_prefix(name))?;
+            let named = behind.is_empty() || behind.starts_with('/');
+            named.then(|| dir.join(behind.trim_start_matches('/')))
+        };
+        self.home
+            .and_then(|home| below(home, ["~", "$HOME", "${HOME}"]))
+            .or_else(|| below(&self.dir, ["$PWD", "${PWD}", "$(pwd)"]))
+            .unwrap_or_else(|| self.dir.join(&word))
+    }
+
+    /// Where a command runs that goes to the directory a word names. Where
+    /// nobody knows that one, it is where it was.
+    pub(crate) fn within(&self, word: &str) -> Self {
+        let dir = Some(self.path(word)).filter(|dir| dir.is_dir());
+        Self {
+            dir: dir.unwrap_or_else(|| self.dir.clone()),
+            ..self.clone()
         }
     }
 }
@@ -232,7 +244,7 @@ fn files_checked_out(words: &[&str], here: &Here<'_>) -> Option<usize> {
         match *words.get(at)? {
             "checkout" => break,
             "-C" => {
-                here.dir = here.path(words.get(at + 1)?);
+                here = here.within(words.get(at + 1)?);
                 at += 2;
             }
             "-c" | "--git-dir" | "--work-tree" | "--namespace" => at += 2,
@@ -275,16 +287,13 @@ fn is_about_no_file(flag: &str) -> bool {
 /// takes the branch, and the guard is wrong.
 fn is_file(word: &str, here: &Here<'_>) -> bool {
     let name = unquoted(word);
-    if name.contains(['$', '`']) {
-        return false;
-    }
-    name.starts_with(['.', '/', '~', ':'])
+    let is_no_branch = name.starts_with(['.', '/', '~', ':'])
         || name.ends_with('/')
         || name.contains(['*', '?', '['])
         || (name.contains('{') && name.contains(','))
         // `xargs` and `find` put a file in its place.
-        || name.contains("{}")
-        || here.path(word).exists()
+        || name.contains("{}");
+    (is_no_branch && !name.contains(['$', '`'])) || here.path(word).exists()
 }
 
 #[cfg(test)]
@@ -473,7 +482,23 @@ mod tests {
             ("git -C src checkout a.rs", ""),
             ("git checkout b.rs", ""),
             ("git checkout main", ""),
+            // Where nobody knows, it is where it was.
+            ("git -C $x checkout a.rs", "git -C $x checkout -- a.rs"),
+            ("git -C ~ checkout a.rs", "git -C ~ checkout -- a.rs"),
             ("git -C ~ checkout b.rs", ""),
+            // It has names of its own for that.
+            (
+                "git -C \"$PWD/src\" checkout b.rs",
+                "git -C \"$PWD/src\" checkout -- b.rs",
+            ),
+            ("git -C ${PWD}/src checkout a.rs", ""),
+            ("git checkout $PWD/a.rs", "git checkout -- $PWD/a.rs"),
+            (
+                "git checkout \"$(pwd)/a.rs\"",
+                "git checkout -- \"$(pwd)/a.rs\"",
+            ),
+            ("git checkout $PWD/b.rs", ""),
+            ("git checkout $PWDS/a.rs", ""),
         ] {
             assert_eq!(asked(command, &here(dir)), text, "{command}");
         }
@@ -494,6 +519,7 @@ mod tests {
                 "git -C ${HOME}/../src checkout b.rs",
                 "git -C ${HOME}/../src checkout -- b.rs",
             ),
+            ("git checkout $HOME/b.rs", "git checkout -- $HOME/b.rs"),
             ("git -C ${HOME} checkout a.rs", ""),
             ("git -C ~x checkout b.rs", ""),
             ("git -C $HOMES checkout b.rs", ""),

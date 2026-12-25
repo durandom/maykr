@@ -125,14 +125,8 @@ fn misread(script: &Script, here: Here<'_>, inside: usize, lines: &mut String) -
         match words[..] {
             ["cd", "-"] | ["popd"] if went.len() > 1 => drop(went.pop()),
             ["cd" | "pushd", to] => {
-                let dir = here.path(to);
-                if dir.is_dir() {
-                    let here = Here {
-                        dir,
-                        ..here.clone()
-                    };
-                    went.push((command.depth, here));
-                }
+                let here = here.within(to);
+                went.push((command.depth, here));
             }
             _ => {}
         }
@@ -1258,6 +1252,7 @@ mod tests {
             ("cd src && (cd deep) && git checkout b", "b"),
             ("x=$(cd src && git checkout b)", "b"),
             ("cd src; ls; cd -; git checkout a", "a"),
+            ("cd src; cd $x; cd -; git checkout b", "b"),
             ("pushd src; cd deep; popd; git checkout b", "b"),
             ("popd; git checkout a", "a"),
             ("cd ~ && git checkout c", "c"),

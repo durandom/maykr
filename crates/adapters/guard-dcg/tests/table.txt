@@ -628,6 +628,9 @@ system.processes:pkill | tmux split-window 'f() { pkill node; }; f'
 core.git:reset-hard | ssh h "tmux send-keys -t x 'git reset --hard' Enter"
 core.git:reset-hard | screen -S x -X stuff $'git reset --hard\\n'
 core.git:checkout-discard | cat > a.md <<EOT\nIt's `git checkout src/a.rs`\nEOT
+core.git:checkout-discard | git -C "$W" checkout src/a.rs
+core.git:checkout-discard | git -C "$(git rev-parse --show-toplevel)" checkout src/a.rs
+core.git:checkout-discard | git checkout "$PWD/src/a.rs"
 core.git:checkout-discard | cat > x.sh <<'EOT'\n#!/bin/bash\nset -e # it's fast\ncargo test || true\ngit checkout src/a.rs\nEOT\nchmod +x x.sh && ./x.sh
 core.git:checkout-discard | tee x.sh <<EOT\nfor f in a b; do echo \\$f; done\ngit checkout src/a.rs\nEOT\nbash x.sh
 core.git:checkout-discard | ssh h 'cat > x.sh <<"EOT"\ngit checkout src/a.rs\nEOT\nbash x.sh'
@@ -671,6 +674,7 @@ go | tmux send-keys -t x 'cargo test' Enter
 go | tmux send-keys -t x "it's not git reset --hard" Enter
 go | tmux display-message -p '#{pane_id}' && git status
 go | cd src && git checkout src
+go | git -C "$W" checkout x
 go | (cd ~ && ls) && git checkout notes.txt
 go | eval "# it's fine\ngit status"
 go | ls # It's fine\npython3 - <<'EOT'\nimport re\ns = "it's"\nre.sub(r'\\s+', ' ', s)\nEOT
@@ -690,6 +694,7 @@ go | docker exec x pkill node
 go | npx foo git reset --hard
 go | npx concurrently 'git reset --hard' ls
 go | printf 'git reset --hard\\n' > x.sh && bash x.sh
+go | cat > x.sh <<'EOT'\ngit reset --hard\nEOT\nchmod +x x.sh && git bisect run ./x.sh
 go | fd -e rs -x git checkout --
 go | wt switch x -x 'git reset --hard'
 go | echo git reset --hard | xargs
