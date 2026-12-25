@@ -272,6 +272,9 @@ fn apply_writes_what_drift_shows_and_a_second_one_nothing() {
     assert_eq!((shown.left.len(), shown.whole()), (0, true));
     let text = said(&shown);
     assert!(text.contains("`maykrd apply` writes the rows"), "{text}");
+    // Of a text its lines are counted, those of the host as well.
+    let lines = "CLAUDE.md,instructions,changed,a text of 3 lines,a text of 1 lines\n";
+    assert!(text.contains(lines), "{text}");
     assert_eq!(site.files(), before, "a look writes nothing");
 
     let done = site.apply();
