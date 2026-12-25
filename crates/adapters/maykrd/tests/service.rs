@@ -7,7 +7,7 @@
 //! and how the daemon ends, and not that launchd does as it is told.
 
 use std::fs;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
@@ -1258,6 +1258,38 @@ fn a_stop_says_that_the_daemon_has_ended_when_the_definition_cannot_be_read() {
     assert!(unsure.contains("has ended"), "{unsure}");
     assert_eq!(daemon.ended(), Some(0));
     assert_eq!(place.changes(), Vec::<String>::new());
+}
+
+/// launchd tries a job whose starts fail again and again, also while a
+/// daemon runs that somebody started by hand. Its next try can take the lock
+/// in the moment that one lets go of it.
+#[test]
+fn a_stop_takes_the_told_daemon_for_ended_when_another_one_holds_the_lock_by_then() {
+    let place = Place::configured();
+    let job = place.job();
+    job.install(Path::new(MAYKRD)).unwrap();
+    place.write("loaded", "");
+    let mut by_hand = Running(place.maykrd(&[]).spawn().unwrap());
+    place.wait_for_the_daemon();
+    // In the place of that try: it waits for the lock, has it as soon as it
+    // is free, and writes a process down as a daemon does.
+    let path = place.path("s/maykrd.lock");
+    let mut lock = fs::OpenOptions::new().write(true).open(path).unwrap();
+    let next = thread::spawn(move || {
+        lock.lock().unwrap();
+        lock.set_len(0).unwrap();
+        lock.write_all(b"99999999\n").unwrap();
+        lock
+    });
+    // It has to wait before the daemon ends, or this test shows nothing.
+    thread::sleep(Duration::from_millis(200));
+    let said = job.stop().unwrap();
+    let told = format!("(process {}) has ended", by_hand.0.id());
+    assert!(said.contains(&told), "{said}");
+    // launchd is asked to let go of the job, and what it started with it.
+    assert_eq!(place.changes(), [bootout()]);
+    assert_eq!(by_hand.ended(), Some(0));
+    drop(next.join().unwrap());
 }
 
 /// What `maykrd check` prints about the service, and nothing else of it.

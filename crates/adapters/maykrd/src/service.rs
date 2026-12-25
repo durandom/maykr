@@ -628,18 +628,20 @@ impl Service {
     /// Ends the daemon that runs over this home, whoever started it, and
     /// comes back when it is gone. It first finishes the job it has in hand.
     pub fn stop(&self) -> Result<String, String> {
-        let gone = || matches!(holder(&self.home), Ok(None));
         let ended = match holder(&self.home)? {
             None => "no daemon runs over this home".to_owned(),
             Some(process) => {
                 let told = self.ask(Path::new("/bin/kill"), &["-TERM", &process.to_string()])?;
-                if told.code != Some(0) && !gone() {
+                if told.code != Some(0) && !matches!(holder(&self.home), Ok(None)) {
                     return Err(format!(
                         "process {process} holds the lock of this home and cannot be told to \
                          stop: {}",
                         words(&told)
                     ));
                 }
+                // Not until the lock is free: the next try of a job whose
+                // starts fail may have it by then, and goes with the job.
+                let gone = || matches!(holder(&self.home), Ok(now) if now != Some(process));
                 if !self.wait(gone) {
                     return Err(format!(
                         "the daemon (process {process}) was told to stop and still has a job in \
