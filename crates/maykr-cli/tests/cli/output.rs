@@ -868,6 +868,31 @@ fn shown(reply: maykr_api::Reply, line: &[&str]) -> String {
 }
 
 #[test]
+fn a_wait_on_a_bead_that_nobody_owns_says_that_nobody_waits_there() {
+    let head = "a".repeat(40);
+    let wait = maykr_api::WaitView {
+        bead: super::parsed("maykr-7"),
+        who: None,
+        on: "gate".to_owned(),
+        since: maykr_core::Timestamp::from_unix_millis(0),
+        age_ms: 300_000,
+        why: format!("the head {head}"),
+        next: "maykr show maykr-7".to_owned(),
+    };
+    let reply = maykr_api::Reply::Waits {
+        total: 1,
+        unknown: Vec::new(),
+        waits: vec![wait],
+    };
+    let rows = format!(
+        "count: 1 of 1 total\n\
+         waits[1]{{bead,who,for,since,why,next}}:\n  \
+         maykr-7,nobody,gate,5m,the head {head},maykr show maykr-7\n"
+    );
+    assert_eq!(shown(reply, &["waits"]), rows);
+}
+
+#[test]
 fn a_plain_done_says_that_the_bead_stays_open_and_why() {
     let head: maykr_core::CommitId = super::parsed(&"a".repeat(40));
     let reply = maykr_api::Reply::Reported {

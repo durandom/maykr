@@ -224,6 +224,61 @@ fn who_left_a_note_and_waits_for_the_slayer_shows_the_note() {
 }
 
 #[test]
+fn the_note_of_one_seat_is_not_shown_for_another_that_waits_for_the_slayer() {
+    let w = world();
+    let session = w.sentinel_at_work(&w.one);
+    w.call(&session, Verb::Brief { summon: None }).unwrap();
+    let note = Verb::Notify {
+        bead: w.one.clone(),
+        kind: maykr_core::InboxKind::Notice,
+        text: "The test host is down.".to_owned(),
+    };
+    w.call(&session, note).unwrap();
+    let report = Report::Waiting {
+        on: WaitingOn::Slayer,
+    };
+    (w.call_at(&session, Verb::Report { report }, t(10))).unwrap();
+    w.exit(&sentinel(&w.one));
+    waits_on(&w, &w.two, WaitingOn::Slayer, 20);
+
+    let rows = rows(&w).into_iter().map(|row| (row.bead, row.why));
+    let left_one = (w.one.clone(), "The test host is down.".to_owned());
+    let did_not = (w.two.clone(), "it asked nothing".to_owned());
+    assert_eq!(rows.collect::<Vec<_>>(), [left_one, did_not]);
+}
+
+#[test]
+fn a_seat_that_waits_again_waits_since_it_said_so_last() {
+    let w = world();
+    let seat = sentinel(&w.one);
+    let on = || WaitingOn::Bead {
+        bead: w.two.clone(),
+    };
+    waits_on(&w, &w.one, on(), 10);
+    // A post wakes it. It reads it, and waits for the same again.
+    let post = Verb::Post {
+        to: seat.clone(),
+        about: Some(w.one.clone()),
+        text: "Any news?".to_owned(),
+    };
+    let Ok(Reply::Posted { mail }) = w.call_at(&w.slayer(), post, t(20)) else {
+        panic!("no post");
+    };
+    w.beat(t(20));
+    let session = w.session(&seat);
+    (w.call_at(&session, Verb::Brief { summon: None }, t(21))).unwrap();
+    (w.call_at(&session, Verb::Ack { mail }, t(22))).unwrap();
+    let report = Report::Waiting { on: on() };
+    (w.call_at(&session, Verb::Report { report }, t(50))).unwrap();
+    w.exit(&seat);
+    w.beat(t(50));
+
+    let show = format!("maykr show {}", w.two);
+    let wanted = row(&w.one, &seat, (w.two.as_str(), 50), "Add the check", &show);
+    assert_eq!(rows(&w), [wanted]);
+}
+
+#[test]
 fn a_wait_that_is_over_and_woke_nobody_says_what_is_missing() {
     // There is no go for the owner to go on with.
     let w = world();
@@ -384,6 +439,34 @@ fn a_seat_that_is_woken_twice_on_one_bead_is_one_row_since_the_first() {
 }
 
 #[test]
+fn a_summon_that_is_pointed_to_the_session_of_its_seat_waits_for_no_place() {
+    let w = world();
+    let seat = sentinel(&w.one);
+    w.projects.configure(&w.project, |config| config.cap = 0);
+    for (text, at) in [("Look at this.", 10), ("And at that.", 20)] {
+        let post = Verb::Post {
+            to: seat.clone(),
+            about: Some(w.one.clone()),
+            text: text.to_owned(),
+        };
+        w.call_at(&w.slayer(), post, t(at)).unwrap();
+        w.beat(t(at));
+    }
+    let full = "at most 0 Sessions run at once";
+    let show = format!("maykr show {}", w.one);
+    let wanted = row(&w.one, &seat, ("a place", 10), full, &show);
+    assert_eq!(rows(&w), [wanted]);
+
+    // A place is free: the first starts the Session of the seat, and the
+    // second is pointed to it.
+    w.projects.configure(&w.project, |config| config.cap = 1);
+    w.beat(t(21));
+    w.beat(t(22));
+    assert!(w.running(&seat).is_some());
+    assert_eq!(rows(&w), []);
+}
+
+#[test]
 fn a_summon_that_reaches_a_running_session_has_its_time_too() {
     let w = world();
     let session = w.sentinel_at_work(&w.one);
@@ -467,6 +550,25 @@ fn a_head_in_the_gate_and_one_on_its_way_to_land_are_shown() {
     let explain = format!("maykr steering explain {}", w.one);
     let held = row(&w.one, &sentinel(&w.one), ("slayer", 30), &why, &explain);
     assert!(rows(&w).contains(&held), "{:?}", rows(&w));
+}
+
+#[test]
+fn a_head_whose_go_was_taken_back_waits_for_the_slayer() {
+    let w = world();
+    let head: maykr_core::CommitId = super::parsed(&"a".repeat(40));
+    let session = w.sentinel_at_work(&w.one);
+    w.call(&session, Verb::Brief { summon: None }).unwrap();
+    let report = Report::Done { head: Some(head) };
+    w.call(&session, Verb::Report { report }).unwrap();
+    w.exit(&sentinel(&w.one));
+    w.beat(t(10));
+
+    w.steer(&w.slayer(), Action::ClearGo, &w.mission);
+
+    let why = "the gate stands still without a go";
+    let explain = format!("maykr steering explain {}", w.one);
+    let wanted = row(&w.one, &sentinel(&w.one), ("slayer", 10), why, &explain);
+    assert_eq!(rows(&w), [wanted]);
 }
 
 #[test]
