@@ -13,6 +13,12 @@ use support::{Bench, at, harness, has, key, set_by, text};
 
 maykr_testkit::harness_contract!(|| Box::new(Bench::new()));
 
+mod configuration {
+    use super::Bench;
+
+    maykr_testkit::harness_config_contract!(|| Box::new(Bench::new()));
+}
+
 /// The plan for the contract's Sentinel, after `change` to the question.
 fn planned(harness: &CodexHarness, change: impl FnOnce(&mut Ask)) -> (Ask, Plan) {
     let mut bench = Bench::new();

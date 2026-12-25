@@ -19,14 +19,34 @@
 //!   `~/.codex/AGENTS.md` what they tell every session. An
 //!   `AGENTS.override.md` beside it, when it is not empty, is read in its
 //!   place.
+//!
+//! How the files of a host are owned is as with the first adapter
+//! (`docs/build/held.md`):
+//!
+//! - `config.toml` is merged key by key: a managed key is written, a
+//!   fleeting key is written only where it is missing, everything else stays
+//!   as it is, byte for byte (`toml_text`). The program, vega 1.0 and a
+//!   person write into it too. The profile says who holds which key
+//!   (`Profile::held`), and until it does nothing at all is written there.
+//! - vega 1.0 has a lock for the file, and the daemon takes the same one.
+//!   The program takes none: what it writes meanwhile is seen, and the
+//!   change is worked out again (`maykr_harness_files::host::rewrite`).
+//! - `AGENTS.md` is owned whole, once a text for the host is declared
+//!   (`Profile::host_text`).
+//! - What is trusted is in the same file and is no setting (`trust`).
 
 use std::path::{Path, PathBuf};
 
 use maykr_core::harness::{Ask, May};
-use maykr_core::harness_config::{ConfigError, Host, Key, Leak, Profile, Table, Value};
-use maykr_harness_files::host::{Lock, not_written, refused, unreadable, with_suffix};
+use maykr_core::harness_config::{
+    Applied, ConfigError, Differs, Drift, Host, Key, Leak, Profile, Setting, Table, Value,
+};
+use maykr_harness_files::host::{
+    From, Lock, not_written, refused, rewrite, set_up, unreadable, with_suffix,
+};
+use maykr_harness_files::instructions;
 
-use crate::toml_text::{printed, table_of};
+use crate::toml_text::{self, Change, printed, same, table_of};
 use crate::{CodexHarness, absolute};
 
 /// The directory of the program in the home of its user.
@@ -34,6 +54,16 @@ pub const DIR: &str = ".codex";
 
 pub fn settings_file(host: &Host) -> PathBuf {
     host.home.join(DIR).join("config.toml")
+}
+
+/// What the program reads in every session of the user.
+pub fn instructions_file(host: &Host) -> PathBuf {
+    host.home.join(DIR).join("AGENTS.md")
+}
+
+/// What it reads in the place of that one, when there is something in it.
+fn override_file(host: &Host) -> PathBuf {
+    host.home.join(DIR).join("AGENTS.override.md")
 }
 
 /// What the role decides, and so no profile: what runs without a question,
@@ -324,4 +354,189 @@ pub(crate) fn lock(file: &Path) -> Result<Lock, ConfigError> {
         ConfigError::NotWritten { reason, .. } => not_written(file, reason),
         other => other,
     })
+}
+
+/// A value for a report. A table or a list is not shown: it may hold what
+/// nobody declared, a login among it.
+fn shown(value: &Value) -> String {
+    match value {
+        Value::Table(table) => format!("a table of {}", table.len()),
+        Value::Array(items) => format!("a list of {}", items.len()),
+        scalar => printed(scalar),
+    }
+}
+
+/// How the settings of a host stand against the profile.
+#[derive(Default)]
+struct Merge {
+    changes: Vec<Change>,
+    drift: Vec<(String, Differs)>,
+    set: Vec<String>,
+    defaulted: Vec<String>,
+}
+
+/// What it takes to lay the keys of the profile over what the file holds,
+/// but for those that somebody else holds.
+fn merge(file: &Path, found: &Table, profile: &Profile) -> Result<Merge, ConfigError> {
+    let mut merge = Merge::default();
+    for (key, setting) in profile.host_settings() {
+        // A secret is not looked at.
+        let Some(wanted) = setting.value() else {
+            continue;
+        };
+        let there = toml_text::at(found, key.names())
+            .map_err(|why| unreadable(file, format!("{key} cannot be set: {why}")))?;
+        let managed = matches!(setting, Setting::Managed(_));
+        let how = match there {
+            None => Differs::Missing,
+            Some(there) if managed && !same(there, wanted) => Differs::Changed {
+                wanted: shown(wanted),
+                found: shown(there),
+            },
+            // It is as declared, or a fleeting key has the value the user
+            // gave it.
+            Some(_) => continue,
+        };
+        merge.drift.push((key.to_string(), how));
+        let list = if managed {
+            &mut merge.set
+        } else {
+            &mut merge.defaulted
+        };
+        list.push(key.to_string());
+        merge.changes.push(Change {
+            path: key.names().to_vec(),
+            value: wanted.clone(),
+        });
+    }
+    Ok(merge)
+}
+
+/// The keys of a file that nobody has a word on, outermost first: a table
+/// is looked into only where a key that somebody knows lies in it.
+fn strays(found: &Table, known: &[&[String]], above: &[String], out: &mut Vec<String>) {
+    for (name, value) in found {
+        let path: Vec<String> = above.iter().chain([name]).cloned().collect();
+        if known.iter().any(|key| path.starts_with(key)) {
+            continue;
+        }
+        match value {
+            Value::Table(inner) if known.iter().any(|key| key.starts_with(&path)) => {
+                strays(inner, known, &path, out);
+            }
+            // Something else may stand where the table would be: that is
+            // nobody's either.
+            _ => out.push(path.join(".")),
+        }
+    }
+}
+
+/// The keys the settings hold that no layer declares and nobody is said to
+/// hold, in their order.
+fn undeclared(found: &Table, profile: &Profile) -> Vec<String> {
+    let trust = ["projects".to_owned()];
+    let declared = profile.settings().map(|(key, _)| key);
+    let held = profile.held().into_iter().flatten().map(|(key, _)| key);
+    let mut known: Vec<&[String]> = declared.chain(held).map(Key::names).collect();
+    // The daemon, the program and a person write there, each its own entry.
+    known.push(&trust);
+    let mut out = Vec::new();
+    strays(found, &known, &[], &mut out);
+    out.sort();
+    out
+}
+
+/// What of a host differs from the profile. Nothing is written, there or
+/// here.
+pub(crate) fn drift(
+    from: From<'_>,
+    profile: &Profile,
+    host: &Host,
+) -> Result<Vec<Drift>, ConfigError> {
+    no_trust(profile)?;
+    set_up(from, &host.home.join(DIR))?;
+    let file = settings_file(host);
+    let found = table_in(&file, from.text(&file)?.as_deref())?;
+    let mut rows = merge(&file, &found, profile)?.drift;
+    let strays = undeclared(&found, profile).into_iter();
+    rows.extend(strays.map(|key| (key, Differs::Undeclared)));
+    let mut all: Vec<Drift> = (rows.into_iter())
+        .map(|(key, how)| Drift {
+            file: file.clone(),
+            key,
+            how,
+        })
+        .collect();
+    let text = profile.host_text();
+    all.extend(instructions::drift(from, &instructions_file(host), text)?);
+    // The declared text would reach no session.
+    let other = override_file(host);
+    if text.is_some() && (from.text(&other)?).is_some_and(|text| !text.trim().is_empty()) {
+        all.push(Drift {
+            file: other,
+            key: "instructions".to_owned(),
+            how: Differs::Undeclared,
+        });
+    }
+    Ok(all)
+}
+
+/// The text of the settings after the keys of the profile were laid over
+/// what it holds, and what that changed. No text: the file is not there and
+/// need not be.
+fn lay(
+    file: &Path,
+    text: Option<&str>,
+    profile: &Profile,
+) -> Result<(Option<String>, Merge), ConfigError> {
+    let merge = merge(file, &table_in(file, text)?, profile)?;
+    if merge.changes.is_empty() {
+        return Ok((text.map(str::to_owned), merge));
+    }
+    let new = toml_text::set(text.unwrap_or_default(), &merge.changes);
+    let unsafe_to = |why| unreadable(file, format!("it cannot be written into safely: {why}"));
+    Ok((Some(new.map_err(unsafe_to)?), merge))
+}
+
+pub(crate) fn apply(profile: &Profile, host: &Host) -> Result<Applied, ConfigError> {
+    no_trust(profile)?;
+    set_up(From::Here, &host.home.join(DIR))?;
+    // Everything is read before anything is written: settings that cannot be
+    // read or written into stop the whole of it, and so does a lock that
+    // cannot be had.
+    let file = settings_file(host);
+    let text = From::Here.text(&file)?;
+    let found = merge(&file, &table_in(&file, text.as_deref())?, profile)?;
+    let may_write = profile.held().is_some();
+    let differs = !found.changes.is_empty();
+    let _lock = if may_write && differs {
+        lay(&file, text.as_deref(), profile)?;
+        Some(lock(&file)?)
+    } else {
+        None
+    };
+
+    // The text goes first: it can still be refused, when what it replaces
+    // cannot be kept.
+    let written = instructions::apply(&instructions_file(host), profile.host_text())?;
+    let mut applied = Applied {
+        written: Vec::from_iter(written),
+        ..Applied::default()
+    };
+    if !may_write {
+        // Nobody has said who else writes there, so any of these keys may
+        // be somebody else's.
+        applied.left = found.set.into_iter().chain(found.defaulted).collect();
+        applied.left.sort();
+    } else if differs {
+        // The program knows no lock: the keys are laid over what is there
+        // now.
+        let merged = rewrite(&file, true, |text| lay(&file, text, profile))?;
+        if !merged.changes.is_empty() {
+            applied.written.push(file);
+            applied.set = merged.set;
+            applied.defaulted = merged.defaulted;
+        }
+    }
+    Ok(applied)
 }

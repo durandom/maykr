@@ -9,7 +9,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use maykr_core::HarnessConfig;
-use maykr_core::harness_config::{ConfigError, Host, Trusted};
+use maykr_core::harness_config::{ConfigError, Host, Profile, Trusted};
+use maykr_harness_codex::PROFILE;
 use support::{SETTINGS, Scratch, at, harness, settings_of, table, trusts};
 
 /// A home with these settings, and a place for directories beside it.
@@ -476,4 +477,18 @@ fn a_program_that_replaces_the_file_meanwhile_loses_nothing() {
     let _ = std::fs::remove_file(&new);
     assert!(at(&table(&file), &["count"]).is_some());
     assert_eq!(stage.beside(), 0);
+}
+
+#[test]
+fn trust_is_no_drift() {
+    let stage = Stage::new("");
+    let shipped = Profile::parse(PROFILE).unwrap();
+    harness().apply(&shipped, &stage.host).unwrap();
+    let dir = stage.dir("work");
+
+    assert_eq!(stage.trust(&dir), Ok(Trusted::New));
+
+    assert_eq!(harness().drift(&shipped, &stage.host).unwrap(), []);
+    assert!(harness().apply(&shipped, &stage.host).unwrap().is_nothing());
+    assert!(stage.trusts(&dir));
 }

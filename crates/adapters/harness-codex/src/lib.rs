@@ -50,7 +50,7 @@ use std::path::{Path, PathBuf};
 use maykr_core::harness::{Ask, Conversation, Plan};
 use maykr_core::harness_config::{Applied, ConfigError, Drift, Host, Profile, Rendered, Trusted};
 use maykr_core::{Harness, HarnessConfig, HarnessError};
-use maykr_harness_files::host::refused;
+use maykr_harness_files::host::{From, refused};
 
 /// The harness. Every path is one in the Arena.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -103,22 +103,17 @@ impl HarnessConfig for CodexHarness {
         })
     }
 
-    fn drift(&self, _profile: &Profile, _host: &Host) -> Result<Vec<Drift>, ConfigError> {
-        Err(not_yet())
+    fn drift(&self, profile: &Profile, host: &Host) -> Result<Vec<Drift>, ConfigError> {
+        config::drift(From::Here, profile, host)
     }
 
-    fn apply(&self, _profile: &Profile, _host: &Host) -> Result<Applied, ConfigError> {
-        Err(not_yet())
+    fn apply(&self, profile: &Profile, host: &Host) -> Result<Applied, ConfigError> {
+        config::apply(profile, host)
     }
 
     fn trust(&self, host: &Host, dir: &Path) -> Result<Trusted, ConfigError> {
         trust::trust(host, dir)
     }
-}
-
-/// The settings of a host come in the next step.
-fn not_yet() -> ConfigError {
-    refused("the settings of a host are not compared yet".to_owned())
 }
 
 impl Harness for CodexHarness {
