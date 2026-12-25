@@ -368,6 +368,31 @@ fn a_key_the_pager_refuses_is_told_at_once_and_once() {
 }
 
 #[test]
+fn a_refused_key_ends_the_row_of_looks_without_an_answer() {
+    let pager = FakePager::new();
+    let mut b = Bench::new(&pager);
+    let mut looks = (0..).map(|n| t(n * EVERY));
+    let mut look = |b: &mut Bench| b.settle(looks.next().unwrap());
+
+    pager.fail_with(Some(silent()));
+    look(&mut b);
+    look(&mut b);
+    pager.fail_with(Some(key_refused()));
+    look(&mut b);
+    let told = b.told();
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(told[0].contains("key"), "{told:?}");
+
+    // The pager said something then: three in a row are counted anew.
+    pager.fail_with(Some(silent()));
+    look(&mut b);
+    look(&mut b);
+    assert_eq!(b.told(), [""; 0]);
+    look(&mut b);
+    assert_eq!(b.told().len(), 1);
+}
+
+#[test]
 fn an_incident_of_a_service_without_a_project_is_told_once() {
     let pager = FakePager::new();
     let mut b = Bench::new(&pager);
@@ -502,9 +527,13 @@ fn a_pager_that_hangs_holds_up_no_request() {
     assert!(client.join().unwrap(), "answered while the pager hangs");
 }
 
-/// Everything there is to do beside waiting.
-fn heed(b: &mut Bench, now: Timestamp) {
-    while let Heeded::Did(_) = b.daemon.heed(now) {}
+/// Everything there is to do beside waiting: the lines for the log.
+fn heed(b: &mut Bench, now: Timestamp) -> Vec<String> {
+    let mut lines = Vec::new();
+    while let Heeded::Did(line) = b.daemon.heed(now) {
+        lines.extend(line);
+    }
+    lines
 }
 
 #[test]
@@ -514,7 +543,8 @@ fn a_pager_that_hangs_counts_as_one_that_does_not_answer_and_is_not_asked_again(
     heed(&mut b, t(0));
     asked.recv_timeout(Duration::from_secs(10)).unwrap();
     // Missed after a minute, and with every look that would be due.
-    heed(&mut b, t(60));
+    assert_eq!(heed(&mut b, t(59)), [""; 0]);
+    assert_eq!(heed(&mut b, t(60)), ["the pager has not answered yet"]);
     heed(&mut b, t(EVERY));
     assert_eq!(b.told(), [""; 0]);
     heed(&mut b, t(2 * EVERY));
