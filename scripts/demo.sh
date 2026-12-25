@@ -42,7 +42,7 @@ if ! command -v rex >/dev/null; then
 fi
 [ $# -gt 0 ] || set -- maykr-hud
 
-export CARGO_TARGET_DIR="$PWD/target"
+export CARGO_TARGET_DIR="$PWD/target" CARGO_INCREMENTAL=0
 cargo build --offline --quiet --workspace --bins --examples
 
 dir=$(CDPATH='' cd -- "$(mktemp -d "${TMPDIR:-/tmp}/vd.XXXXXX")" && pwd -P)

@@ -29,6 +29,7 @@ case "$(uname -m)" in
     *) echo "no release for $(uname -m)" >&2; exit 1 ;;
 esac
 
+export CARGO_INCREMENTAL=0
 CARGO_TARGET_DIR="$root/target"
 MAYKR_VERSION="0.0.0+$(git rev-parse --short=12 HEAD)"
 export CARGO_TARGET_DIR MAYKR_VERSION
