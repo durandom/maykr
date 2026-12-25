@@ -128,6 +128,35 @@ fn the_slayer_who_names_no_project_gets_all_of_them() {
 }
 
 #[test]
+fn what_was_done_at_one_moment_stands_by_project_and_then_by_number() {
+    let w = world();
+    let slayer = w.slayer();
+    // Its key comes before `maykr`, and it was added later. More is done at
+    // the one moment than a sort leaves in its order by chance.
+    let early = add_project(&w, "early", t(7));
+    let (mut there, mut here) = (w.projects.store(&early), w.store());
+    let made = there.changes_since(ChangeSeq(0)).expect("changes");
+    let tracker = made[0].bead.clone();
+    for n in 0..40 {
+        let text = format!("The comment {n}.");
+        let said = there.comment(&Actor::Slayer, &tracker, None, &text, t(7));
+        said.expect("a comment");
+        let said = here.comment(&Actor::Slayer, &w.one, None, &text, t(7));
+        said.expect("a comment");
+    }
+
+    let all = found(&w, &slayer, Look::default());
+    let at_once = all.iter().filter(|entry| entry.change.at == t(7));
+    let at_once: Vec<(&ProjectKey, ChangeSeq)> = at_once
+        .map(|entry| (&entry.project, entry.change.seq))
+        .collect();
+    assert!(at_once.len() > 80, "{at_once:?}");
+    assert_eq!(at_once[0].0, &early);
+    assert_eq!(at_once[at_once.len() - 1].0, &w.project);
+    assert!(at_once.is_sorted(), "{at_once:?}");
+}
+
+#[test]
 fn without_a_project_the_history_is_empty() {
     let (projects, tokens, proof) = empty();
     let mut api = api_over(&projects, &tokens, &proof);
