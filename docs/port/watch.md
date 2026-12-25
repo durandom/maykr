@@ -148,11 +148,11 @@ help[1]: Run `maykr show maykr-7` for the bead it was woken for
   real adapter on private servers.
 - 32 faults were put into the code on purpose. The tests noticed all but one, and that one changes
   nothing anybody can see: which of two Projects asks an Arena that both share.
-- A second pair of eyes put in 106 more, one at a time. Eight went unseen. Six of them have a test
+- A second pair of eyes put in 95 more, one at a time. Eight went unseen. Six of them have a test
   now: a session that goes while it is looked at, a terminal that goes before its screen is read,
   the word for what a bridge read, the fake's record of a look at a screen. Two are left, and
-  neither changes what anybody sees today: the age of a dialog in the order of the list, which no
-  mux tells, and which of two sessions under one summon gives the last screen, which no mux has.
+  neither changes what anybody sees today: the age of a dialog in the order of the list, which is
+  always zero, and which of two sessions under one summon gives the last screen, which no mux has.
 - The same look found the gaps: a screen read from a private server had its words in a row.
 - Both commands ran once against a real daemon on the stage of the rehearsal, with stand-in
   sessions: one that ran, one that was stopped, one whose program was killed. That was a
