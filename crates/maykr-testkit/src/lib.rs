@@ -78,3 +78,9 @@ mod fake_pager;
 pub mod pager_contract;
 
 pub use fake_pager::{FakePager, FakePagerBench};
+
+// Whether a command may run that a harness is about to run.
+mod fake_guard;
+pub mod guard_contract;
+
+pub use fake_guard::{FakeGuard, FakeGuardBench};
