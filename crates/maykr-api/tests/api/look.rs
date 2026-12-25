@@ -336,30 +336,34 @@ fn an_arena_two_projects_share_is_asked_once() {
     assert_eq!(views, wanted);
 }
 
+/// What the Slayer is answered when every look takes so many seconds, and
+/// what was looked at for it.
+fn slowly(w: &World, seconds: u64, verb: Verb) -> (Reply, Vec<Look>) {
+    let (mux, slayer) = (w.projects.mux(), w.slayer());
+    let (before, clock) = (mux.looks().len(), mux.clone());
+    let elapsed = move || {
+        let looks = clock.looks().len() - before;
+        Duration::from_secs(seconds) * u32::try_from(looks).unwrap()
+    };
+    let mut api = w.api().paced(Pace {
+        elapsed: Rc::new(elapsed),
+        changes: maykr_api::CHANGES,
+        beat: maykr_api::BEAT,
+    });
+    let answer = api.handle(&Request::new(verb), &slayer, t(1));
+    let looks = mux.looks()[before..].to_vec();
+    (answer.into_result().expect("an answer"), looks)
+}
+
 #[test]
 fn a_list_that_takes_too_long_begins_no_further_look_and_says_so() {
     let w = world();
-    let mux = w.projects.mux();
     for (seq, bead) in [(4, "task-4"), (5, "task-5"), (6, "task-6")] {
         started(&w, &triton(), &of_sentinel(seq, bead));
     }
-    // The list, when every look takes so many seconds; and what was looked
-    // at for it.
     let slow = |seconds: u64| {
-        let slayer = w.slayer();
-        let (before, clock) = (mux.looks().len(), mux.clone());
-        let elapsed = move || {
-            let looks = clock.looks().len() - before;
-            Duration::from_secs(seconds) * u32::try_from(looks).unwrap()
-        };
-        let mut api = w.api().paced(Pace {
-            elapsed: Rc::new(elapsed),
-            changes: maykr_api::CHANGES,
-            beat: maykr_api::BEAT,
-        });
-        let request = Request::new(Verb::Sessions {});
-        let seen = listed(api.handle(&request, &slayer, t(1)).into_result().unwrap());
-        (seen, mux.looks()[before..].to_vec())
+        let (reply, looks) = slowly(&w, seconds, Verb::Sessions {});
+        (listed(reply), looks)
     };
 
     // Four seconds each: two lists and one session, and the time is over.
@@ -390,6 +394,38 @@ fn a_list_that_takes_too_long_begins_no_further_look_and_says_so() {
     assert_eq!((arenas[1].running, arenas[1].ended), (None, None));
     let why = arenas[1].problem.as_deref();
     assert!(why.is_some_and(|why| why.contains("time")), "{arenas:?}");
+}
+
+#[test]
+fn a_session_that_takes_too_long_is_looked_at_no_further_and_says_so() {
+    let w = world();
+    let id = started(&w, &ganymede(), "3:r3-post:uac@maykr");
+    let slow = |seconds: u64| {
+        let session = seat(&uac());
+        match slowly(&w, seconds, Verb::SessionShow { session }) {
+            (Reply::SessionShown { session, screen }, looks) => (*session, screen, looks),
+            other => panic!("no session: {other:?}"),
+        }
+    };
+    // Five seconds each: the list, what it says, and the time is over.
+    let (row, screen, looks) = slow(5);
+
+    assert_eq!(looks, [Look::List(ganymede()), Look::View(ganymede(), id)]);
+    assert_eq!((row.status.what.as_str(), row.problem), ("idle", None));
+    let ScreenView::Unknown { reason } = screen else {
+        panic!("it was not read: {screen:?}");
+    };
+    assert!(reason.contains("time"), "{reason}");
+
+    // Ten seconds each: that it runs is known from the list, and no more.
+    let (row, screen, looks) = slow(10);
+
+    assert_eq!(looks, [Look::List(ganymede())]);
+    assert_eq!(row.state, "running");
+    assert_eq!(told(&row.status), ("unknown", "nobody", None));
+    let why = row.problem.as_deref();
+    assert!(why.is_some_and(|why| why.contains("time")), "{row:?}");
+    assert!(matches!(screen, ScreenView::Unknown { .. }), "{screen:?}");
 }
 
 #[test]
