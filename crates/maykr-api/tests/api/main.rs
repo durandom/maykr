@@ -18,6 +18,7 @@ mod seats;
 mod secrets;
 mod sessions;
 mod steering;
+mod switch;
 mod tools;
 mod trust;
 mod waits;
@@ -295,6 +296,16 @@ impl World {
     }
 }
 
+/// The Slayer has a session of this role opened, and chooses nothing.
+fn opening(role: &str) -> Verb {
+    Verb::SeatOpen {
+        role: parsed(role),
+        harness: None,
+        yolo: None,
+        asked_from: None,
+    }
+}
+
 /// What the Slayer declares of a Project, complete.
 fn declaration() -> Declaration {
     Declaration {
@@ -476,6 +487,10 @@ fn every_verb(w: &World) -> Vec<Verb> {
         Verb::SessionShow {
             session: WhichSession::Seat(sentinel(&w.one)),
         },
+        Verb::SessionSwitch {
+            session: WhichSession::Seat(sentinel(&w.one)),
+            asked_from: Some("terminal:1".to_owned()),
+        },
         Verb::ToolList {},
         Verb::ToolCheck {
             name: parsed("mux"),
@@ -492,7 +507,8 @@ fn every_verb(w: &World) -> Vec<Verb> {
             }),
         },
         Verb::SeatLeave { seat: Some(uac()) },
-        Verb::SeatOpen {},
+        Verb::Openings {},
+        opening("uac"),
     ];
     // Every verb there is, once: a new verb must be added here to compile
     // into the tests below.

@@ -7,12 +7,13 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
+use maykr_core::harness::Choice;
 use maykr_core::rule::{Explanation as RuleExplanation, MatchContext, Outcome};
 use maykr_core::steering::{Action, Effective, Explanation, Preview};
 use maykr_core::{
     Actor, Bead, BeadId, BeadKind, BeadState, Change, ChangeSeq, ClaimNumber, CommitId, InboxKind,
-    LeftOut, Link, ProjectKey, Reaction, Repository, RuleId, SeatAddress, SecretName, SessionId,
-    SummonId, Timestamp, VariableName,
+    LeftOut, Link, MuxError, ProjectKey, Reaction, Repository, RoleName, RuleId, SeatAddress,
+    SecretName, SessionId, SummonId, Switched, Timestamp, VariableName,
 };
 use maykr_engine::{Brief, InboxItem, Mail, Wait};
 use serde::{Deserialize, Serialize};
@@ -143,8 +144,13 @@ codes! {
     /// The Arena has no session of that seat or that summon, running or
     /// ended.
     NoSuchSession => "no_such_session",
-    /// No session can be started for the seat a post is addressed to.
+    /// No session can be started for the seat a post is addressed to, or
+    /// the role is none the Slayer has a session opened for.
     NoSeat => "no_seat",
+    /// The harness a session was to be opened on may not run the role: the
+    /// daemon has no adapter for it, or the configuration lacks its program
+    /// or its profile.
+    NoHarness => "no_harness",
     /// The Project has no tracker bead.
     NoTracker => "no_tracker",
     /// The daemon manages no tool of that name, or none on that Arena.
@@ -374,11 +380,19 @@ pub enum Reply {
         /// What waits for somebody first, and the longest before the
         /// others; what has ended last, the newest first.
         sessions: Vec<SessionRow>,
+        /// The Projects that cannot be opened, so that their sessions are
+        /// missing above. No daemon names one yet: such a Project refuses
+        /// the whole question.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        problems: Vec<ProjectProblem>,
     },
     SessionShown {
         session: Box<SessionRow>,
         screen: ScreenView,
     },
+    /// Which session was to be brought before the Slayer, and whether an
+    /// app shows it.
+    SessionSwitched(Box<SwitchedView>),
     /// Every tool the daemon manages, on every Arena.
     Tools {
         tools: Vec<ToolView>,
@@ -404,8 +418,14 @@ pub enum Reply {
         /// terminal is the Slayer's.
         stops: bool,
     },
-    /// A session of the coordinating role is open for the Slayer to sit at:
-    /// the daemon started it just now, or one it opened before runs.
+    /// What the Slayer can have opened: the coordinating role first, then
+    /// by the names of the roles.
+    Openings {
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        openings: Vec<OpeningView>,
+    },
+    /// A session is there for the Slayer to sit at: the daemon started it
+    /// just now, or one ran for the seat before.
     SeatOpened(Box<SeatOpenedView>),
     /// The summons of a seat taken by hand that are not finished, oldest
     /// first: the answer to a brief asked for without an id. None is no
@@ -436,8 +456,28 @@ pub struct SeatTakenView {
     pub prompt: String,
 }
 
-/// A session the daemon opened for the Slayer, and where he finds it. It
-/// holds no token: the session got its own at its launch.
+/// A role the Slayer can have a session opened for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OpeningView {
+    pub role: RoleName,
+    /// The seat the session fills.
+    pub seat: SeatAddress,
+    /// The Arena it runs in.
+    pub arena: ArenaName,
+    /// The harness that runs it unless he chooses another: the one the
+    /// role file names.
+    pub harness: String,
+    /// Every harness that may run it there, the preferred one first. The
+    /// one the role file names is missing here when it may not.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub harnesses: Vec<String>,
+    /// Whether the role file proposes that the checks of the harness are
+    /// off (yolo).
+    pub yolo: bool,
+}
+
+/// A session for the Slayer to sit at, and where he finds it. It holds no
+/// token: the session got its own at its launch.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SeatOpenedView {
     pub seat: SeatAddress,
@@ -445,25 +485,62 @@ pub struct SeatOpenedView {
     /// window that has the name of the seat.
     pub summon: SummonId,
     /// The Arena whose mux it runs in.
-    pub arena: maykr_core::ArenaName,
-    /// How the session was asked to start, when it was started just now.
-    /// `None`: one was open already and nothing was started. How that one
-    /// runs is not said: what its role is configured with may have changed
-    /// since.
+    pub arena: ArenaName,
+    /// What the session was asked to run as, when it was started just now:
+    /// what the Slayer chose, and what the role file says where he chose
+    /// nothing. Whether the harness took it, only its own window shows.
+    /// `None`: one ran already and nothing was started. How that one runs
+    /// is not said: he may have chosen otherwise then.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub started: Option<OpenedAs>,
+    pub started: Option<Choice>,
+    /// The session stays until he leaves the seat or it is gone. `false`:
+    /// it is one the daemon started by itself, and it ends with its report.
+    pub stays: bool,
+    pub shown: ShownView,
 }
 
-/// How a session the Slayer opened was asked to start. What was asked for,
-/// not what is: whether the harness took it, only its own window shows.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum OpenedAs {
-    /// With the checks of its harness off (yolo): it asks nobody, whatever
-    /// its role may do.
-    Yolo,
-    /// It asks the Slayer before what its role may not do.
-    Asking,
+/// A session the Slayer was to be brought to.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SwitchedView {
+    pub seat: SeatAddress,
+    /// The id the mux lists it by.
+    pub summon: SummonId,
+    /// The Arena whose mux it is in.
+    pub arena: ArenaName,
+    pub shown: ShownView,
+}
+
+/// Whether an app shows a session to the Slayer. That none does is no
+/// failure: the session is as it was.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "is", rename_all = "snake_case")]
+pub enum ShownView {
+    /// These apps said that they show it now.
+    Yes { apps: Vec<String> },
+    /// None does: none is connected, none did it, the terminal is his own,
+    /// or the Arena could not be asked.
+    No { why: String },
+}
+
+impl ShownView {
+    /// What came of a switch, as the mux says it. One that failed is an
+    /// answer too: it takes nothing back.
+    pub(crate) fn of(switched: Result<Switched, MuxError>) -> Self {
+        match switched {
+            Ok(Switched::Yes { apps }) => Self::Yes { apps },
+            Ok(Switched::No { why }) => Self::No { why },
+            Err(error) => Self::No {
+                why: error.to_string(),
+            },
+        }
+    }
+}
+
+/// A Project that cannot be opened, and why.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectProblem {
+    pub project: ProjectKey,
+    pub problem: String,
 }
 
 /// One summon that waits for a seat or is in its work.

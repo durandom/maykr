@@ -20,6 +20,7 @@ use maykr_core::{
     ArenaName, CommitId, LaunchSpec, SeatAddress, SummonId, Unpublished, Worktree, WorktreeError,
     Worktrees,
 };
+use maykr_daemon::allowed::Allowed;
 use maykr_daemon::launch::{Ground, Place, Placing};
 use maykr_daemon::programs::{ArenaPrograms, PROGRAMS};
 use maykr_daemon::{ArenaFiles, Contacts};
@@ -196,10 +197,17 @@ fn shims_there(files: &ArenaFiles, shims: &Path, shim: &Path) -> Result<(), Stri
     files.write_private(&shims.join(ACTIVATE), ACTIVATE_SCRIPT)
 }
 
-/// Asks the Arena for every program a session needs, before anything is
-/// made for it.
-fn programs_there(files: &ArenaFiles, programs: &ArenaPrograms) -> Result<(), String> {
-    let all = programs.all();
+/// Asks the Arena for every program a session on this harness needs, before
+/// anything is made for it. Another harness that is not there is no matter
+/// of this session.
+fn programs_there(
+    files: &ArenaFiles,
+    programs: &ArenaPrograms,
+    harness: &Allowed,
+) -> Result<(), String> {
+    let mut needed = programs.clone();
+    needed.harness.retain(|name, _| *name == harness.harness);
+    let all = needed.all();
     let paths: Vec<&Path> = all.iter().map(|(_, path)| *path).collect();
     let lacking = files.lacking(&paths)?;
     if lacking.is_empty() {
@@ -223,6 +231,7 @@ impl Placing for Seats {
         id: &SummonId,
         spec: &LaunchSpec,
         session_dir: &Path,
+        harness: &Allowed,
     ) -> Result<Place, String> {
         let Some(seats) = self.arenas.get(arena) else {
             return Err(format!(
@@ -232,7 +241,7 @@ impl Placing for Seats {
         };
         let programs = &seats.programs;
         if let Some(ground) = &seats.ground {
-            programs_there(&ground.files, programs)?;
+            programs_there(&ground.files, programs, harness)?;
         }
         let tree = (seats.clone.fresh(&spec.seat)).map_err(|error| error.to_string())?;
         let shims = session_dir.join(SHIMS);

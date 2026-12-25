@@ -5,9 +5,9 @@
 //! from beads-tui (`NOTICE.md`).
 
 use maykr_api::{
-    AffectedView, BeadRow, BeadView, BriefingView, InboxView, OpenedAs, SeatOpenedView,
-    SteeringView,
+    AffectedView, BeadRow, BeadView, BriefingView, InboxView, SeatOpenedView, SteeringView,
 };
+use maykr_core::harness::Choice;
 use maykr_core::steering::{Action, is_reserved_metadata};
 use maykr_core::{BeadState, ChangeKind, InboxKind};
 use ratatui::Frame;
@@ -1075,12 +1075,13 @@ fn draw_steer(frame: &mut Frame, hud: &Hud, steer: &Steer, seen: &mut Seen) {
 
 /// What the Slayer is told before a session of the UAC is opened. Every
 /// line is short enough to stand whole in a pane of 100 columns.
-const OPENING: [&str; 5] = [
+const OPENING: [&str; 6] = [
     "The daemon opens a terminal in the mux of the UAC's Arena, with the UAC of this Project in it.",
     "It stays until you leave it. The mail and the reports for the seat go to it too.",
     "",
-    "With yolo = \"opened\" in the role file of the UAC its harness checks nothing: it can do",
-    "whatever the account it runs under can, also while nobody looks. Without that line it asks you first.",
+    "With yolo = true under [open] in the role file of the UAC its harness checks nothing:",
+    "it can do whatever the account it runs under can, also while nobody looks.",
+    "Without that line it asks you first.",
 ];
 
 /// What the daemon said of a session it opened, or of one that was open.
@@ -1092,6 +1093,10 @@ fn opened_lines(opened: &SeatOpenedView) -> Vec<Line<'static>> {
         summon,
         arena,
         started,
+        // Neither is shown yet: every session that is opened stays, and the
+        // lines say how to get to it.
+        stays: _,
+        shown: _,
     } = opened;
     let project = &seat.project;
     let head = match started {
@@ -1104,11 +1109,11 @@ fn opened_lines(opened: &SeatOpenedView) -> Vec<Line<'static>> {
         fact("  arena    ", format!("{arena}, in its mux")),
     ];
     match started {
-        Some(OpenedAs::Yolo) => lines.push(fact(
+        Some(Choice { yolo: true, .. }) => lines.push(fact(
             "  mode     ",
             "started with yolo: its status line says \"bypass permissions on\" when the checks are off",
         )),
-        Some(OpenedAs::Asking) => {
+        Some(Choice { yolo: false, .. }) => {
             lines.push(fact(
                 "  mode     ",
                 "started asking: it asks you before what its role may not do",

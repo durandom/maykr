@@ -2,9 +2,9 @@
 //! the name of the terminal in their environment, and the processes a
 //! program runs under.
 //!
-//! Only the binary `maykr` asks here. It hands what it gets to the
-//! environment of the client as plain values, so the libraries of the CLI
-//! know no mux and read no process table, and neither do their tests.
+//! Only the binaries `maykr` and `maykr-hud` ask here. They hand what they
+//! get to their libraries as plain values, so these know no mux and read no
+//! process table, and neither do their tests.
 //!
 //! Nothing here proves anything. A program started elsewhere can inherit
 //! the name, and anybody can set it. The daemon asks the server of the mux

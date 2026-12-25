@@ -6,13 +6,14 @@
 //! half uses a stand-in for `ssh`, a script that runs the command here in
 //! another home. No connection is made by any of them.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use maykr_api::Projects;
+use maykr_api::{MayOpen, Projects};
 use maykr_core::harness_config::{Profile, Setting};
 use maykr_core::steering::{Action, Guarded, Steering};
 use maykr_core::{
@@ -35,7 +36,7 @@ use maykrd::check::{Report, Status, check};
 use maykrd::compose;
 use maykrd::dropped::{DROPPED_KEPT, Dropped, Held, NOTE};
 use maykrd::init::init;
-use maykrd::rest::{Rest, Shared, place};
+use maykrd::rest::{Rest, Shared, known, place};
 use maykrd::ways::Ways;
 
 fn triton() -> ArenaName {
@@ -189,6 +190,19 @@ struct Far {
     launching: maykr_daemon::Launching<FakeMux, ArenaHarness>,
 }
 
+impl Far {
+    /// The daemon starts anew: the files are read as they are now.
+    fn again(&mut self) {
+        let shared = self.site.shared(Rc::new(self.far.clone()));
+        let project = "widget".parse().unwrap();
+        let files = files::load(&self.site.home, &project, &known()).unwrap();
+        let seats = shared.seats(&project, &files).unwrap();
+        let sessions = place::sessions(&self.site.home, &project);
+        let launching = shared.launching(self.mux.clone(), &files, seats, &sessions);
+        self.launching = launching.unwrap();
+    }
+}
+
 fn far() -> Far {
     let prefix = format!("/maykr-far-d-{}", std::process::id());
     let site = Site::new(|name| format!("{prefix}/{name}"));
@@ -197,7 +211,7 @@ fn far() -> Far {
     let far = FarArena::new(Rc::new(exec), &root, &prefix).forbid(&site.lab.dir("daemon"));
     let shared = site.shared(Rc::new(far.clone()));
     let project = "widget".parse().unwrap();
-    let files = files::load(&site.home, &project).unwrap();
+    let files = files::load(&site.home, &project, &known()).unwrap();
     // The Project opens while triton is away: only its sessions wait.
     far.away(true);
     let seats = shared.seats(&project, &files).unwrap();
@@ -389,33 +403,87 @@ fn a_seat_taken_by_hand_is_told_what_a_session_of_the_coordinating_role_is_told(
 
     let by_hand = rest.by_hand(&project).expect("a hand on terminals");
 
-    let files = files::load(&it.site.home, &project).unwrap();
+    let files = files::load(&it.site.home, &project, &known()).unwrap();
     let uac = &files.setups[files.rules.coordinator()];
     assert_eq!(by_hand.prompt, told(uac));
 }
 
-/// A session the Slayer has the daemon open runs with the checks of its
-/// harness off when the file of the coordinating role says so, as the
-/// shipped one does, and not without that line. The file is read when the
-/// daemon starts.
+/// What the Slayer can have opened, and what he is proposed, is what the
+/// role files say: the shipped one of the UAC has a table for it. They are
+/// read when the daemon starts.
 #[test]
-fn a_session_the_slayer_opens_runs_in_yolo_only_when_the_role_file_says_so() {
+fn what_can_be_opened_is_what_the_role_files_say_when_the_daemon_starts() {
     let it = far();
     let project: ProjectKey = "widget".parse().unwrap();
-    let mut rest = Rest::new(it.site.shared(Rc::new(it.far.clone())));
-    // A Project that is not open has no role to ask.
-    assert!(!rest.opens_in_yolo(&project));
-    rest.add(&project).unwrap();
+    let start = || {
+        let mut rest = Rest::new(it.site.shared(Rc::new(it.far.clone())));
+        // A Project that is not open has nothing to open.
+        assert!(rest.openings(&project).is_empty());
+        rest.add(&project).unwrap();
+        rest
+    };
+    let uac = |yolo| {
+        let may = MayOpen {
+            harness: "claude".to_owned(),
+            harnesses: vec!["claude".to_owned()],
+            yolo,
+            refused: BTreeMap::new(),
+        };
+        BTreeMap::from([("uac".parse().unwrap(), may)])
+    };
+    let role = "projects/widget/roles/uac.toml";
+    let rest = start();
 
-    assert!(rest.opens_in_yolo(&project));
+    assert_eq!(rest.openings(&project), uac(true));
 
-    // A role file as a Project from before this line has it.
-    it.site
-        .edit("projects/widget/roles/uac.toml", "yolo = \"opened\"\n", "");
-    assert!(rest.opens_in_yolo(&project));
-    let mut again = Rest::new(it.site.shared(Rc::new(it.far.clone())));
-    again.add(&project).unwrap();
-    assert!(!again.opens_in_yolo(&project));
+    it.site.edit(role, "\nyolo = true\n", "\n");
+    assert_eq!(rest.openings(&project), uac(true));
+    let rest = start();
+    assert_eq!(rest.openings(&project), uac(false));
+    // Without the table nobody opens it.
+    it.site.edit(role, "\n[open]\n", "\n");
+    assert_eq!(start().openings(&project), BTreeMap::new());
+}
+
+/// No session of such a role could be started: the Slayer hears it when the
+/// daemon starts, and not from a session that does not come.
+#[test]
+fn a_role_on_a_harness_that_may_not_run_refuses_the_project_and_says_which() {
+    let project: ProjectKey = "widget".parse().unwrap();
+    let refused = |change: fn(&Site)| {
+        let it = far();
+        change(&it.site);
+        let mut rest = Rest::new(it.site.shared(Rc::new(it.far.clone())));
+        let refused = rest.add(&project).expect_err("it may not run").to_string();
+        assert!(rest.openings(&project).is_empty());
+        refused
+    };
+
+    // One this daemon has no adapter for. It has no tiers either.
+    let foreign = refused(|site| {
+        let role = "projects/widget/roles/uac.toml";
+        site.edit(role, "name = \"claude\"", "name = \"other\"");
+        site.edit(role, "\ntier = \"flagship\"", "");
+    });
+    for part in ["the role uac: other may not run", "no adapter", "claude"] {
+        assert!(foreign.contains(part), "{foreign}");
+    }
+    // One the Arena of the role has no program for.
+    let nowhere = refused(|site| {
+        let there = "[arena.triton.harness]\nclaude = ";
+        site.edit("tools.toml", there, "[arena.triton.harness]\nother = ");
+    });
+    for part in [
+        "the role sentinel: claude may not run in the arena triton",
+        "[arena.triton.harness]",
+    ] {
+        assert!(nowhere.contains(part), "{nowhere}");
+    }
+    // An Arena that is not described to the end is not blamed on the
+    // programs: the first of the site is the one the UAC runs in.
+    let vague = refused(|site| site.edit("arenas.toml", "mux = \"own\"\n", ""));
+    assert!(vague.contains("arenas.toml names no mux"), "{vague}");
+    assert!(!vague.contains("tools.toml"), "{vague}");
 }
 
 /// The archive a person built for a second Arena: the programs of maykr as
@@ -491,16 +559,7 @@ fn a_managed_program_is_placed_there_and_a_session_then_runs_it_by_a_path_that_s
     }
     let without = fs::read_to_string(&config).unwrap();
     fs::write(&config, format!("{without}{table}")).unwrap();
-    let place = |it: &mut Far| {
-        let shared = it.site.shared(Rc::new(it.far.clone()));
-        let project = "widget".parse().unwrap();
-        let files = files::load(&it.site.home, &project).unwrap();
-        let seats = shared.seats(&project, &files).unwrap();
-        let sessions = place::sessions(&it.site.home, &project);
-        let launching = shared.launching(it.mux.clone(), &files, seats, &sessions);
-        it.launching = launching.unwrap();
-    };
-    place(&mut it);
+    it.again();
     let before = below(&it.site.lab.dir("daemon"));
 
     // Not there yet: no session, and the answer says what to do.
@@ -682,7 +741,7 @@ impl Played {
     fn engine(&self) -> TheEngine {
         let site = &self.it.site;
         let shared = site.shared(Rc::new(self.it.far.clone()));
-        let files = files::load(&site.home, &self.project).unwrap();
+        let files = files::load(&site.home, &self.project, &known()).unwrap();
         let seats = shared.seats(&self.project, &files).unwrap();
         let sessions = place::sessions(&site.home, &self.project);
         let mux = shared.launching(self.it.mux.clone(), &files, seats, &sessions);
@@ -823,6 +882,31 @@ fn an_arena_without_a_program_starts_nothing_and_says_which() {
     it.launching.start(&triton(), &id, &spec).unwrap();
 }
 
+/// A harness that is named there and lies nowhere stops the sessions that
+/// run on it, and no other.
+#[test]
+fn a_start_there_asks_for_the_program_of_its_own_harness_and_of_no_other() {
+    let mut it = far();
+    let gone = it.far.path("bin/gone");
+    let table = "[arena.triton.harness]\n";
+    let more = format!("{table}other = \"{}\"\n", gone.display());
+    it.site.edit("tools.toml", table, &more);
+    it.again();
+    let (id, spec) = summon(1);
+
+    let started = it.launching.start(&triton(), &id, &spec);
+
+    assert_eq!(started, Ok(Started::New));
+    let asked = format!("{:?}", it.far.calls());
+    assert!(!asked.contains(gone.to_str().unwrap()), "{asked}");
+    // Its own is looked for at every start.
+    fs::remove_file(it.far.real(&it.far.path("bin/harness"))).unwrap();
+    let (id, spec) = summon(2);
+    let refused = it.launching.start(&triton(), &id, &spec).unwrap_err();
+    let said = refused.to_string();
+    assert!(said.contains("the harness claude is no program"), "{said}");
+}
+
 #[test]
 fn an_arena_nobody_described_opens_no_project() {
     for (file, from, to, says) in [
@@ -853,7 +937,7 @@ fn an_arena_nobody_described_opens_no_project() {
         let exec = LocalExec::new(triton(), site.lab.dir("far/home/agent"));
         let shared = site.shared(Rc::new(exec));
         let project = "widget".parse().unwrap();
-        let files = files::load(&site.home, &project).unwrap();
+        let files = files::load(&site.home, &project, &known()).unwrap();
         let refused = shared.seats(&project, &files).unwrap_err();
         assert!(refused.contains(says), "{refused}");
     }

@@ -3,10 +3,11 @@
 //! at. The answer says where to switch to and in which mode the session
 //! was asked to start, and holds no token. `maykr seat leave` ends it.
 
-use maykr_cli::Output;
-use serde_json::Value;
+use maykr_cli::{Env, Output, TOKEN_ENV};
+use maykr_testkit::FakeProjects;
+use serde_json::{Value, json};
 
-use super::{World, project, text, uac};
+use super::{BIN, World, ganymede, project, text, uac};
 
 const SWITCH: &str =
     "Switch to the window uac@maykr in the mux of the Arena ganymede to talk to it";
@@ -68,7 +69,7 @@ fn without_yolo_in_the_role_file_the_answer_says_that_the_session_asks_and_names
          mode: started asking\n\
          help[3]:\n  \
            {SWITCH}\n  \
-           It asks you before what its role may not do; `yolo = \"opened\"` in roles/uac.toml of the Project switches the checks of its harness off, from the next start of the daemon\n  \
+           It asks you before what its role may not do; `yolo = true` under [open] in roles/uac.toml of the Project switches the checks of its harness off, from the next start of the daemon\n  \
            {LEAVE}\n"
     );
     assert_eq!((out.code, out.stdout.as_str()), (0, wanted.as_str()));
@@ -111,7 +112,10 @@ fn with_json_an_opening_is_one_line_without_a_token() {
     assert_eq!(opened["type"], "seat_opened");
     assert_eq!(opened["seat"], "uac@maykr");
     assert_eq!(opened["arena"], "ganymede");
-    assert_eq!(opened["started"], "yolo");
+    let started = json!({ "harness": FakeProjects::HARNESS, "yolo": true });
+    assert_eq!(opened["started"], started);
+    // Whether an app shows it is said there, too.
+    assert_eq!(opened["shown"]["is"], "no");
     let id = w.running(&uac()).expect("a session").to_string();
     assert_eq!(text(&opened["summon"]), id);
     assert_eq!(opened.get("token"), None);
@@ -120,6 +124,26 @@ fn with_json_an_opening_is_one_line_without_a_token() {
     let again = said(&w.run(Some(&w.slayer), &["seat", "open", "--json"]));
     assert_eq!(text(&again["summon"]), id);
     assert_eq!(again.get("started"), None);
+}
+
+/// The mux asks the app of that terminal, where it knows one, to show the
+/// session. Outside of a terminal nothing is said of one.
+#[test]
+fn the_terminal_the_slayer_asked_from_reaches_the_mux() {
+    for terminal in [None, Some("terminal:1")] {
+        let (w, _) = project();
+        let mut env = Env::new(BIN).with(TOKEN_ENV, w.slayer.as_str());
+        if let Some(name) = terminal {
+            env = env.in_terminal(name);
+        }
+
+        let out = w.run_in(&env, &["seat", "open"]);
+
+        assert_eq!(out.code, 0, "{}", out.stdout);
+        let id = w.running(&uac()).expect("a session");
+        let asked = (ganymede(), id, terminal.map(str::to_owned));
+        assert_eq!(w.projects.mux().switched(), [asked]);
+    }
 }
 
 #[test]

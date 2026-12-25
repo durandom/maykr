@@ -11,7 +11,8 @@ use std::str::FromStr;
 use maykr_core::steering::Action;
 use maykr_core::{
     Actor, Backlog, BeadId, BeadKind, BeadState, ChangeSeq, ClaimNumber, InboxKind, ParseError,
-    ProjectKey, Purpose, Report, Repository, SeatAddress, SecretName, SummonId, Timestamp,
+    ProjectKey, Purpose, Report, Repository, RoleName, SeatAddress, SecretName, SummonId,
+    Timestamp,
 };
 use serde::{Deserialize, Serialize};
 
@@ -436,6 +437,18 @@ pub enum Verb {
     SessionShow {
         session: WhichSession,
     },
+    /// Brings a session before the Slayer, in the apps that are connected
+    /// to the mux of its Arena. Whether one shows it is an answer and no
+    /// error, and nothing about the session is changed. It is for a key
+    /// the Slayer just pressed, and never for a timer.
+    SessionSwitch {
+        session: WhichSession,
+        /// What the mux calls the terminal the caller runs in, as the
+        /// environment of the caller has it: a hint which app is meant. It
+        /// proves nothing, and nothing is decided by it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        asked_from: Option<String>,
+    },
 
     /// The tools the daemon's adapters drive, on every Arena: the version
     /// in use and the one that could be installed. Nothing is run.
@@ -480,13 +493,34 @@ pub enum Verb {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         seat: Option<SeatAddress>,
     },
-    /// Has the daemon open a session of the coordinating role of the
-    /// Project, for the Slayer to sit at: it is started through the mux of
-    /// the role's Arena, as every session the daemon starts, and holds its
-    /// seat until he leaves it or it is gone. A report does not end it.
-    /// The answer says where it is, and holds no token. When one is open
-    /// already nothing is started, and the answer says where that one is.
-    SeatOpen {},
+    /// What the Slayer can have opened in the Project: each role whose role
+    /// file lets him, with the harnesses that may run it and what the file
+    /// proposes. The coordinating role comes first. Changes nothing and
+    /// asks no mux: a surface asks before it offers him the choice.
+    Openings {},
+    /// Has the daemon open a session of a role of the Project, for the
+    /// Slayer to sit at, and brings it before him as `SessionSwitch` does.
+    /// It is started through the mux of the role's Arena, as every session
+    /// the daemon starts, and holds its seat until he leaves it or it is
+    /// gone. A report does not end it. The answer says where it is, and
+    /// holds no token. When one is open already nothing is started, and he
+    /// is brought to that one.
+    SeatOpen {
+        /// The coordinating role of the Project: the daemon opens no other
+        /// yet.
+        role: RoleName,
+        /// The harness that is to run it, by the name of its adapter.
+        /// `None`: the one the role file names.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        harness: Option<String>,
+        /// Whether the checks of that harness are to be off (yolo). `None`:
+        /// as the role file proposes.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        yolo: Option<bool>,
+        /// See `SessionSwitch`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        asked_from: Option<String>,
+    },
 }
 
 /// Where a command says it runs: a terminal of the mux, and below what.
@@ -563,11 +597,13 @@ impl Verb {
         "worktree_discard",
         "sessions",
         "session_show",
+        "session_switch",
         "tool_list",
         "tool_check",
         "tool_upgrade",
         "seat_take",
         "seat_leave",
+        "openings",
         "seat_open",
     ];
 
@@ -627,12 +663,14 @@ impl Verb {
             Self::WorktreeDiscard { .. } => "worktree_discard",
             Self::Sessions {} => "sessions",
             Self::SessionShow { .. } => "session_show",
+            Self::SessionSwitch { .. } => "session_switch",
             Self::ToolList {} => "tool_list",
             Self::ToolCheck { .. } => "tool_check",
             Self::ToolUpgrade { .. } => "tool_upgrade",
             Self::SeatTake { .. } => "seat_take",
             Self::SeatLeave { .. } => "seat_leave",
-            Self::SeatOpen {} => "seat_open",
+            Self::Openings {} => "openings",
+            Self::SeatOpen { .. } => "seat_open",
         }
     }
 
@@ -669,9 +707,11 @@ impl Verb {
             | Self::WorktreeShow { .. }
             | Self::Sessions {}
             | Self::SessionShow { .. }
+            | Self::SessionSwitch { .. }
             | Self::ToolList {}
             | Self::ToolCheck { .. }
-            | Self::ToolUpgrade { .. } => false,
+            | Self::ToolUpgrade { .. }
+            | Self::Openings {} => false,
             Self::Brief { .. }
             | Self::Report { .. }
             | Self::Renew { .. }
@@ -701,7 +741,7 @@ impl Verb {
             | Self::Land { .. }
             | Self::SeatTake { .. }
             | Self::SeatLeave { .. }
-            | Self::SeatOpen {} => true,
+            | Self::SeatOpen { .. } => true,
         }
     }
 
@@ -732,8 +772,10 @@ impl Verb {
             | Self::WorktreeDiscard { .. }
             | Self::ToolCheck { .. }
             | Self::ToolUpgrade { .. }
+            | Self::SessionSwitch { .. }
             | Self::SeatTake { .. }
-            | Self::SeatOpen {} => Who::Slayer,
+            | Self::Openings {}
+            | Self::SeatOpen { .. } => Who::Slayer,
             Self::Logout {}
             | Self::Home {}
             | Self::Post { .. }

@@ -1,9 +1,15 @@
 //! The data layer: asks the daemon through its API, and nobody else.
 
-use maykr_api::{Envelope, ErrorCode, Reply, Request, Response, Transport, TransportError, Verb};
-use maykr_core::{ChangeSeq, ProjectKey};
+use maykr_api::{
+    Envelope, ErrorCode, Reply, Request, Response, SeatOpenedView, Transport, TransportError, Verb,
+};
+use maykr_core::{ChangeSeq, ParseError, ProjectKey};
 
 use crate::ask::{Ask, Detail, Snapshot, Source, Told, Trouble, Write};
+
+/// The role a session is opened for: the one the shipped rules name as the
+/// one that coordinates a Project.
+const COORDINATES: &str = "uac";
 
 /// The daemon behind a transport.
 ///
@@ -12,6 +18,8 @@ use crate::ask::{Ask, Detail, Snapshot, Source, Told, Trouble, Write};
 pub struct Daemon<T, K> {
     transport: T,
     token: K,
+    /// What the mux calls the terminal the browser runs in.
+    terminal: Option<String>,
 }
 
 impl<T, K> Daemon<T, K>
@@ -20,7 +28,20 @@ where
     K: FnMut() -> Result<Option<String>, String>,
 {
     pub fn new(transport: T, token: K) -> Self {
-        Self { transport, token }
+        Self {
+            transport,
+            token,
+            terminal: None,
+        }
+    }
+
+    /// The same way to the daemon, for a browser that runs in a terminal of
+    /// the mux: the daemon is told its name with an opening, so that the app
+    /// of that terminal can show the session.
+    #[must_use]
+    pub fn asked_from(mut self, terminal: Option<String>) -> Self {
+        self.terminal = terminal;
+        self
     }
 
     fn call(&mut self, project: Option<&ProjectKey>, verb: Verb) -> Result<Reply, Trouble> {
@@ -81,6 +102,22 @@ where
             Reply::Mail { .. } => Err(Trouble::NotLoggedIn(
                 "the token in the login file is a session's".to_owned(),
             )),
+            other => Err(odd(&other)),
+        }
+    }
+
+    /// Has a session of the UAC opened, on the harness and with the checks
+    /// its role file names.
+    fn open(&mut self, project: &ProjectKey) -> Result<Box<SeatOpenedView>, Trouble> {
+        let role = COORDINATES.parse();
+        let verb = Verb::SeatOpen {
+            role: role.map_err(|error: ParseError| Trouble::Garbled(error.to_string()))?,
+            harness: None,
+            yolo: None,
+            asked_from: self.terminal.clone(),
+        };
+        match self.call(Some(project), verb)? {
+            Reply::SeatOpened(opened) => Ok(opened),
             other => Err(odd(&other)),
         }
     }
@@ -225,11 +262,7 @@ where
             }
             Ask::Write { project, write } => Told::Written(self.write(&project, write)),
             Ask::Open(project) => {
-                let opened = match self.call(Some(&project), Verb::SeatOpen {}) {
-                    Ok(Reply::SeatOpened(opened)) => Ok(opened),
-                    Ok(other) => Err(odd(&other)),
-                    Err(trouble) => Err(trouble),
-                };
+                let opened = self.open(&project);
                 Told::Opened(project, opened)
             }
         }

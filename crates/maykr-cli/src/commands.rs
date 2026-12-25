@@ -9,7 +9,7 @@ use maykr_api::{SecretValue, Verb};
 use maykr_core::steering::Action;
 use maykr_core::{ChangeSeq, ClaimNumber, InboxKind, Report, WaitingOn};
 
-use crate::args::{Command, Flag, For, Parsed};
+use crate::args::{Command, Flag, For, Parsed, typed};
 use crate::history;
 
 /// How many beads a list gives when no limit is named.
@@ -28,6 +28,10 @@ pub const LIST_FIELDS: &[&str] = &[
     "owner",
     STEERING,
 ];
+
+/// The role `maykr seat open` has a session opened for: the one the
+/// shipped rules name as the one that coordinates a Project.
+const COORDINATES: &str = "uac";
 
 /// The field that says what steering makes of a bead.
 pub const STEERING: &str = "steering";
@@ -1023,7 +1027,15 @@ pub static COMMANDS: &[Command] = &[
         args: &[],
         flags: &[],
         examples: &["maykr seat open", "maykr seat open --project maykr"],
-        build: |_| Ok(Verb::SeatOpen {}),
+        // The terminal is added in `run`: it comes from the environment.
+        build: |_| {
+            Ok(Verb::SeatOpen {
+                role: typed(COORDINATES)?,
+                harness: None,
+                yolo: None,
+                asked_from: None,
+            })
+        },
     },
     Command {
         path: &["worktree", "show"],

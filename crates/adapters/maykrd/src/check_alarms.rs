@@ -11,6 +11,7 @@ use maykr_daemon::{Home, files};
 use maykr_pager_pagerduty::PagerDuty;
 
 use crate::check::{Report, Status, check_key};
+use crate::rest::known;
 
 /// The field the daemon sets once for each ring of an incident.
 const RINGS: &str = "metadata.alarm.rang";
@@ -52,7 +53,7 @@ pub fn check(home: &Home, configured: &[ProjectKey], report: &mut Report) {
     }
     for project in plan.services.values().collect::<BTreeSet<_>>() {
         // Files that cannot be read are named with their Project.
-        if files::load(home, project).is_ok_and(|files| !hears(&files.rules)) {
+        if files::load(home, project, &known()).is_ok_and(|files| !hears(&files.rules)) {
             report.fix(
                 Status::Wrong,
                 ALARMS,

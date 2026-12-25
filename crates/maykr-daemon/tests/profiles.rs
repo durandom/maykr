@@ -7,6 +7,7 @@ use std::path::Path;
 
 use maykr_core::ProjectKey;
 use maykr_core::harness_config::{Key, Kind, Profile, Setting, Value};
+use maykr_daemon::allowed::Known;
 use maykr_daemon::files::{self, FilesError};
 use maykr_daemon::profiles;
 use maykr_daemon::{CONFIG_ENV, Home, STATE_ENV};
@@ -133,9 +134,13 @@ fn the_role_of_a_project_is_set_up_with_the_layers_of_its_harness() {
         "[managed]\nlevel = \"role\"\n",
     );
 
-    let files = files::load(&home, &project()).unwrap();
+    let known = [Known {
+        name: "some-agent".to_owned(),
+        several: false,
+    }];
+    let files = files::load(&home, &project(), &known).unwrap();
 
-    let profile = &files.setups[&"uac".parse().unwrap()].profile;
+    let profile = &files.setups[&"uac".parse().unwrap()].profiles["some-agent"];
     assert_eq!(profile.get(&key("updates")), Some(&managed("off")));
     assert_eq!(profile.get(&key("level")), Some(&managed("role")));
 
@@ -144,6 +149,6 @@ fn the_role_of_a_project_is_set_up_with_the_layers_of_its_harness() {
         &dir.join("harness/some-agent.toml"),
         "[managed]\n\"updates.channel\" = \"stable\"\n",
     );
-    let refused = files::load(&home, &project()).unwrap_err();
+    let refused = files::load(&home, &project(), &known).unwrap_err();
     assert!(refused.to_string().contains("updates.channel"), "{refused}");
 }

@@ -18,6 +18,7 @@ use maykr_daemon::{Home, evidence, files};
 use maykrd::check::{Report, Status, check, check_at};
 use maykrd::drift::drift;
 use maykrd::init::{check_env, declare, init};
+use maykrd::rest::known;
 
 static NEXT: AtomicU32 = AtomicU32::new(0);
 
@@ -400,6 +401,65 @@ fn every_thing_that_is_wrong_gets_one_line_with_what_to_do() {
     one(&found, "tokens", "can be read by others");
 }
 
+fn edit(s: &Scratch, name: &str, from: &str, to: &str) {
+    let text = fs::read_to_string(s.path(name)).unwrap();
+    assert!(text.contains(from), "{name} has no {from}");
+    fs::write(s.path(name), text.replace(from, to)).unwrap();
+}
+
+/// The daemon would not open the Project, and the check says it before it
+/// is started, in the words of the daemon.
+#[test]
+fn a_role_on_a_harness_that_may_not_run_is_said_with_what_to_do() {
+    // One this daemon has no adapter for. It has no tiers either.
+    let scratch = complete();
+    let found = after(&scratch, |s| {
+        let role = "config/projects/widget/roles/uac.toml";
+        edit(s, role, "name = \"claude\"", "name = \"other\"");
+        edit(s, role, "\ntier = \"flagship\"", "");
+    });
+    one(&found, "project widget", "the role uac: other may not run");
+    assert!(found[0].contains("name one it has: claude"), "{found:#?}");
+
+    // One without a program: every role names it.
+    let scratch = complete();
+    let found = after(&scratch, |s| {
+        edit(s, "config/tools.toml", "\nclaude = ", "\nother = ");
+    });
+    assert_eq!(found.len(), 3, "{found:#?}");
+    for (line, role) in found.iter().zip(["pm", "sentinel", "uac"]) {
+        let says =
+            format!("project widget: the role {role}: claude may not run in the arena ganymede");
+        assert!(line.starts_with(&says), "{line}");
+        assert!(line.contains(" -> add claude under [harness]"), "{line}");
+    }
+}
+
+/// A line about the harness would send the reader to a file in which
+/// nothing is wrong, or say the same thing once more for every role.
+#[test]
+fn what_an_arena_lacks_and_a_missing_tools_toml_are_not_said_of_the_harness_too() {
+    // Without a mux nobody can say which host the Arena is.
+    let scratch = complete();
+    let found = after(&scratch, |s| {
+        edit(s, "config/arenas.toml", "mux = ", "# mux = ");
+    });
+    let roles: Vec<&String> = found
+        .iter()
+        .filter(|line| line.starts_with("project widget: "))
+        .collect();
+    assert_eq!(roles.len(), 3, "{found:#?}");
+    for line in roles {
+        assert!(line.contains("lacks a home, a work directory"), "{line}");
+    }
+
+    let scratch = complete();
+    let found = after(&scratch, |s| {
+        fs::remove_file(s.path("config/tools.toml")).unwrap();
+    });
+    one(&found, "tools.toml", "is not there");
+}
+
 #[test]
 fn a_program_below_the_oldest_version_that_works_is_said_with_what_to_do() {
     let cases = [
@@ -683,7 +743,7 @@ fn what_is_declared_of_a_project_is_read_back_as_it_was_declared_and_nothing_is_
         [("PATH", "/usr/bin".to_owned())]
     );
     // The limits and the roles are the shipped ones.
-    let files = files::load(&home, &project).unwrap();
+    let files = files::load(&home, &project, &known()).unwrap();
     assert_eq!(files.config.cap, 2);
     let roles: Vec<&str> = files.setups.keys().map(|role| role.as_str()).collect();
     assert_eq!(roles, ["pm", "sentinel", "uac"]);

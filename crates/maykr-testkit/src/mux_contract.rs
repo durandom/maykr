@@ -329,7 +329,7 @@ pub fn full_spec(id: &SummonId, on: &str) -> LaunchSpec {
         env: BTreeMap::from([("MAYKR_TEST_NOTE".to_owned(), "a b; $c".to_owned())]),
         token: Some(Secret::new(TOKEN)),
         daemon: Some("tcp:ganymede:7411".to_owned()),
-        opened: false,
+        opened: None,
         // A mux is handed none (see `Run::model`).
         model: None,
     };

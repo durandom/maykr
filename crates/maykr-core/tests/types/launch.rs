@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
+use maykr_core::harness::Choice;
 use maykr_core::{LaunchSpec, Run, Secret, SummonId, env};
 
 use crate::parsed;
@@ -59,7 +60,7 @@ fn token_and_daemon_are_handed_over_in_the_environment_and_win_over_a_variable_o
         ]),
         token: Some(Secret::new("session-token-0042")),
         daemon: Some("tcp:ganymede:7411".to_owned()),
-        opened: false,
+        opened: None,
         model: Some("large".to_owned()),
     };
 
@@ -83,6 +84,23 @@ fn who_a_session_is_carries_nothing_of_how_it_is_run() {
 
     assert_eq!(who.run, Run::default());
     assert_eq!((who.seat, who.bead), (spec.seat, spec.bead));
+}
+
+#[test]
+fn a_session_the_daemon_starts_by_itself_names_no_choice() {
+    // Nobody chose anything: its role file alone says how it runs.
+    let mut spec = spec();
+    assert_eq!(spec.run.opened, None);
+
+    // The Slayer opens one, and chooses. That says how it is run and not
+    // who it is: no mux keeps it, and its program is not told.
+    let without = spec.environment();
+    spec.run.opened = Some(Choice {
+        harness: "some-agent".to_owned(),
+        yolo: true,
+    });
+    assert_eq!(spec.who().run.opened, None);
+    assert_eq!(spec.environment(), without);
 }
 
 #[test]

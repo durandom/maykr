@@ -36,6 +36,7 @@
 
 use std::fmt;
 
+use maykr_core::harness::Choice;
 use maykr_core::{
     ArenaName, BeadError, BeadStore, Forge, Gate, LaunchSpec, Ledger, LedgerError, LedgerState,
     Mux, SeatAddress, Seated, Secret, SessionEnd, Started, SummonId, Timestamp,
@@ -111,6 +112,11 @@ pub enum Opened {
     /// One the daemon opened before fills the seat, and runs: nothing was
     /// started. This is what the ledger holds of it.
     Already(Box<Seated>),
+    /// One the daemon started by itself runs for the seat, under this id:
+    /// nothing was started, and the ledger is as it was. It ends with its
+    /// report, as every session of the daemon's own does. No engine
+    /// answers this yet: such a seat is in use (`HeldBy::Session`).
+    Runs { id: SummonId },
 }
 
 impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
@@ -199,10 +205,13 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
 
     /// Opens a session for a seat, for the Slayer to sit at: writes down
     /// what fills the seat from now on, and starts the session through the
-    /// mux, with the token whoever calls has made for it. The session is
-    /// told that the Slayer opened it (`Run::opened`). It runs on the model
-    /// its role names, as a session the daemon starts for the seat by
-    /// itself does: the seat has no bead, so no label is asked.
+    /// mux, with the token whoever calls has made for it. That the Slayer
+    /// opened it, and what they chose for it, goes with it to whoever plans
+    /// its program (`Run::opened`). It runs on the model its role names, as
+    /// a session the daemon starts for the seat by itself does: the seat has
+    /// no bead, so no label is asked. The model is for the harness the role
+    /// names. Whether that one was chosen, no engine knows: whoever plans
+    /// the program leaves the model out on another.
     ///
     /// A seat is not opened while anything else fills it, as it is not
     /// taken then. One that is open already, and runs, is not opened
@@ -219,6 +228,7 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
         &mut self,
         seat: &SeatAddress,
         opened: Seated,
+        choice: Choice,
         token: Secret,
         now: Timestamp,
     ) -> Result<Opened, SeatError> {
@@ -260,7 +270,7 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
         self.ledger.save(&state)?;
         let mut spec = LaunchSpec::for_summon(&opened.id, &opened.tracker);
         spec.run.token = Some(token);
-        spec.run.opened = true;
+        spec.run.opened = Some(choice);
         spec.run.model = model;
         let why = match self.mux.start(&arena, &opened.id, &spec) {
             Ok(Started::New) => {

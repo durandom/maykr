@@ -9,11 +9,12 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use maykr_core::harness_config::Host;
+use maykr_core::harness_config::{Host, Profile};
 use maykr_core::{
     ArenaExec, ArenaName, Call, ExecError, LaunchSpec, Mux, MuxError, Ran, Secret, SessionState,
     Started, SummonId, env,
 };
+use maykr_daemon::allowed::Allowed;
 use maykr_daemon::launch::{
     CONVERSATION, Ground, Place, Placing, TOKEN as TOKEN_FILE, session_dir,
 };
@@ -211,6 +212,7 @@ impl Placing for Two {
         _: &SummonId,
         _: &LaunchSpec,
         dir: &Path,
+        _: &Allowed,
     ) -> Result<Place, String> {
         let away = *arena == triton();
         if away {
@@ -272,9 +274,11 @@ fn stage_by(scratch: Scratch, far: FarArena, way: Rc<dyn ArenaExec>, contacts: C
         harness: "fake".to_owned(),
         may: Vec::new(),
         asks: false,
-        yolo: maykr_daemon::files::Yolo::Never,
+        open: None,
+        yolo_alone: Vec::new(),
         needs: Vec::new(),
-        profile: Default::default(),
+        profiles: BTreeMap::from([("fake".to_owned(), Profile::default())]),
+        harnesses: vec![Ok("fake".parse().expect("an entry"))],
     };
     let setup = Setup {
         roles: BTreeMap::from([("sentinel".parse().unwrap(), role)]),
@@ -293,7 +297,7 @@ fn stage_by(scratch: Scratch, far: FarArena, way: Rc<dyn ArenaExec>, contacts: C
             way,
             contacts,
         }))
-        .harness_on(triton(), there.clone());
+        .harness_on(triton(), "fake", there.clone());
     Stage {
         scratch,
         far,

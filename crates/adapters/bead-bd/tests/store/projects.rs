@@ -222,22 +222,27 @@ fn a_seat_taken_by_hand_gets_what_the_projects_behind_the_stores_give() {
 }
 
 #[test]
-fn the_mode_of_an_opened_session_is_what_the_projects_behind_the_stores_say() {
+fn what_can_be_opened_is_what_the_projects_behind_the_stores_say() {
     if let Some(why) = skipped() {
         eprintln!("not run: {why}");
         return;
     }
-    let scratch = Scratch::new("opened-mode");
+    let scratch = Scratch::new("openings");
     let home = home(&scratch);
     let behind = rest();
     let mut projects = BdProjects::start(&home, tool(), behind.clone()).expect("the projects");
     let maykr = key("maykr");
+    // A Project nobody added has nothing to open.
+    assert!(projects.openings(&maykr).is_empty());
     projects.add(&maykr).expect("added");
-    assert!(!projects.opens_in_yolo(&maykr));
 
     behind.open_in_yolo(&maykr);
 
-    assert!(projects.opens_in_yolo(&maykr));
+    let openings = projects.openings(&maykr);
+    assert_eq!(openings, behind.openings(&maykr));
+    let roles: Vec<&str> = openings.keys().map(|role| role.as_str()).collect();
+    assert_eq!(roles, ["uac"]);
+    assert!(openings.values().all(|may| may.yolo));
 }
 
 #[test]

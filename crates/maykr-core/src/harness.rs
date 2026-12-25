@@ -28,6 +28,7 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
+use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::harness_config::{Leak, Profile};
@@ -80,6 +81,17 @@ pub enum Conversation {
     Resume(ConversationId),
 }
 
+/// What the Slayer chose for a Session they opened.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Choice {
+    /// The harness that runs it, by the name of its adapter.
+    pub harness: String,
+    /// The checks of the harness are off (yolo): the Session does what it
+    /// wants without a question. Else it asks the Slayer before what its
+    /// role may not do.
+    pub yolo: bool,
+}
+
 /// What a harness is asked to plan a session for.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Ask {
@@ -101,8 +113,9 @@ pub struct Ask {
     /// waits for them.
     pub asks: bool,
     /// The checks of the harness are off (yolo): every tool call is made
-    /// without a question, whatever `may` says. Only a Session the Slayer
-    /// opened is asked for so, and only when its role file says so.
+    /// without a question, whatever `may` says. The Slayer chose it when
+    /// they opened the Session, or the role file lists this harness for the
+    /// Sessions the daemon starts by itself.
     pub yolo: bool,
     /// The model, as the harness names it. `None` is the harness's own
     /// choice.

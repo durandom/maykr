@@ -5,7 +5,7 @@
 //! text the program of a session wrote: every line of it stands indented
 //! or behind its key, so none can pass for a line of maykr's own.
 
-use maykr_api::{ArenaRow, ScreenView, SessionRow, ToldView};
+use maykr_api::{ArenaRow, ProjectProblem, ScreenView, SessionRow, ToldView};
 
 use crate::render::Ctx;
 use crate::toon::{Cell, Toon, span};
@@ -100,6 +100,17 @@ pub fn list(
     if let Some(first) = sessions.iter().find(|row| row.waits) {
         let show = format!("session show {}", first.seat);
         hints.push(ctx.run(&show, "to look at the first that waits"));
+    }
+}
+
+/// The Projects whose sessions are missing in the list, and why.
+pub fn not_listed(out: &mut Toon, problems: &[ProjectProblem]) {
+    let rows: Vec<Vec<Cell>> = problems
+        .iter()
+        .map(|missing| vec![Cell::text(&missing.project), Cell::text(&missing.problem)])
+        .collect();
+    if !rows.is_empty() {
+        out.table(0, "not_listed", &["project", "problem"], &rows);
     }
 }
 

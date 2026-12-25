@@ -14,10 +14,11 @@ use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use maykr_api::{Added, ByHand, Declaration, Parts, Placed, ProjectError, Projects};
+use maykr_api::{Added, ByHand, Declaration, MayOpen, Parts, Placed, ProjectError, Projects};
 use maykr_core::harness_config::Host;
 use maykr_core::steering::Steering;
-use maykr_core::{ArenaName, Mux, ProjectKey, Worktrees};
+use maykr_core::{ArenaName, Mux, ProjectKey, RoleName, Worktrees};
+use maykr_daemon::allowed::Known;
 use maykr_daemon::arenas::{Arena, Arenas};
 use maykr_daemon::launch::{self, Ground, Launching, Setup};
 use maykr_daemon::programs::ArenaPrograms;
@@ -38,6 +39,15 @@ use crate::ways::{Ways, is_here};
 
 /// The mux of a Project: the real one, with the launcher in front.
 pub type TheMux = Launching<Watched<RexMux>, ArenaHarness>;
+
+/// The harnesses this daemon has an adapter for. The daemon and its check
+/// read the files of a Project with the same ones.
+pub fn known() -> Vec<Known> {
+    vec![Known {
+        name: HARNESS.to_owned(),
+        several: false,
+    }]
+}
 
 /// How git reaches the remote from an Arena that is another host, when the
 /// remote is behind ssh: with nobody there to answer a question.
@@ -299,8 +309,7 @@ impl Shared {
         sessions: &Path,
     ) -> Result<Launching<M, ArenaHarness>, String> {
         // The one directory and the one user of the setup are never used:
-        // every session is given its place. Nor is the harness: every
-        // Arena has its own.
+        // every session is given its place.
         let setup = Setup {
             roles: files.setups.clone(),
             sessions: sessions.to_owned(),
@@ -311,36 +320,21 @@ impl Shared {
             daemon: format!("unix:{}", self.home.socket().display()),
             salt: salt(self.seed),
         };
-        let mut harnesses = Vec::new();
+        let mut launching = Launching::by_name(mux, setup);
         for (arena, seats) in &seats.arenas {
-            harnesses.push((arena.clone(), self.harness(arena, &seats.programs)?));
-        }
-        let spare = ArenaHarness::here(ClaudeHarness {
-            program: self
-                .programs
-                .harness
-                .get(HARNESS)
-                .cloned()
-                .unwrap_or_default(),
-            path: Vec::new(),
-        });
-        let mut launching = Launching::new(mux, spare, setup);
-        for (arena, harness) in harnesses {
-            launching = launching.harness_on(arena, harness);
+            let harness = self.harness(arena, &seats.programs)?;
+            launching = launching.harness_on(arena.clone(), HARNESS, harness);
         }
         Ok(launching.placing(Box::new(seats)))
     }
 
     fn open(&self, project: &ProjectKey) -> Result<Opened, String> {
         let home = &self.home;
-        let files = files::load(home, project).map_err(|error| error.to_string())?;
+        let files = files::load(home, project, &known()).map_err(|error| error.to_string())?;
         for (role, setup) in &files.setups {
-            if setup.harness != HARNESS {
-                return Err(format!(
-                    "the role {role} names the harness {}, and this daemon has only {HARNESS}",
-                    setup.harness
-                ));
-            }
+            // Said when the Project is opened, and not at a launch.
+            let allowed = setup.allows(&setup.harness);
+            allowed.map_err(|refused| format!("the role {role}: {refused}"))?;
         }
         let forge_file = evidence::forge(home, project).map_err(|error| error.to_string())?;
         let gate_file = evidence::gate(home, project).map_err(|error| error.to_string())?;
@@ -515,14 +509,13 @@ impl Projects for Rest {
         })
     }
 
-    fn opens_in_yolo(&self, project: &ProjectKey) -> bool {
-        let Some(Ok(opened)) = self.opened.get(project) else {
-            return false;
-        };
-        // What the launcher reads when it starts such a session: the file
-        // of the coordinating role, as it was when the daemon started.
-        let role = opened.files.setups.get(opened.files.rules.coordinator());
-        role.is_some_and(|role| role.yolo == files::Yolo::Opened)
+    fn openings(&self, project: &ProjectKey) -> BTreeMap<RoleName, MayOpen> {
+        // The role files as they were when the daemon started: what the
+        // launcher goes by when it starts such a session.
+        match self.opened.get(project) {
+            Some(Ok(opened)) => opened.files.openings(),
+            _ => BTreeMap::new(),
+        }
     }
 
     fn worktrees(&self, project: &ProjectKey, arena: &ArenaName) -> Option<Box<dyn Worktrees>> {

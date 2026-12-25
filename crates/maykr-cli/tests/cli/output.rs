@@ -3,6 +3,7 @@
 //! and the next command that makes sense.
 
 use maykr_api::{Envelope, Response, Transport, TransportError, Verb};
+use maykr_cli::again::{After, after};
 use maykr_cli::{DESCRIPTION, Env, TOKEN_ENV};
 use serde_json::Value;
 
@@ -857,6 +858,19 @@ fn a_daemon_that_does_not_answer_in_time_may_still_be_at_it_and_every_command_sa
     }
 }
 
+/// Two verbs have no command yet, so no line above sends them.
+#[test]
+fn what_can_be_opened_and_the_way_to_a_session_may_be_asked_for_again() {
+    let session = maykr_api::WhichSession::Seat(super::parsed("uac@maykr"));
+    let there = Verb::SessionSwitch {
+        session,
+        asked_from: None,
+    };
+    for verb in [there, Verb::Openings {}] {
+        assert_eq!(after(&verb), After::AskAgain, "{verb:?}");
+    }
+}
+
 #[test]
 fn a_daemon_that_cannot_be_reached_is_an_error_that_says_what_is_not_known() {
     struct Gone;
@@ -911,6 +925,69 @@ pub fn shown(reply: maykr_api::Reply, line: &[&str]) -> String {
     let out = maykr_cli::run(&args, &env, &mut Says(reply));
     assert_eq!(out.code, 0, "{}", out.stdout);
     out.stdout
+}
+
+/// Two answers belong to verbs no command makes yet. Nothing of one that
+/// comes all the same is lost.
+#[test]
+fn an_answer_no_command_asks_for_is_printed_as_it_came() {
+    let switched = |shown| maykr_api::SwitchedView {
+        seat: super::parsed("uac@maykr"),
+        summon: super::parsed("7:opened:uac@maykr"),
+        arena: super::parsed("ganymede"),
+        shown,
+    };
+    let yes = maykr_api::ShownView::Yes {
+        apps: vec!["laptop".to_owned(), "desk".to_owned()],
+    };
+    let no = maykr_api::ShownView::No {
+        why: "no app is connected".to_owned(),
+    };
+    for (view, says) in [(yes, "laptop, desk"), (no, "no app is connected")] {
+        let reply = maykr_api::Reply::SessionSwitched(Box::new(switched(view)));
+        let out = shown(reply, &["health"]);
+        for part in ["uac@maykr", "7:opened:uac@maykr", "ganymede", says] {
+            assert!(out.contains(part), "{out}");
+        }
+    }
+
+    let opening = maykr_api::OpeningView {
+        role: super::parsed("uac"),
+        seat: super::parsed("uac@maykr"),
+        arena: super::parsed("ganymede"),
+        harness: "alpha".to_owned(),
+        harnesses: vec!["alpha".to_owned(), "beta".to_owned()],
+        yolo: true,
+    };
+    let openings = vec![opening];
+    let out = shown(maykr_api::Reply::Openings { openings }, &["health"]);
+    let row = "openings[1]{seat,arena,harness,harnesses,yolo}:\n  uac@maykr,ganymede,alpha,alpha beta,true\n";
+    assert!(out.contains(row), "{out}");
+    let none = maykr_api::Reply::Openings { openings: vec![] };
+    let out = shown(none, &["health"]);
+    assert!(out.contains("0 roles"), "{out}");
+}
+
+/// The sessions of a Project that cannot be opened are missing in the list:
+/// that is said, with the reason.
+#[test]
+fn a_project_whose_sessions_are_missing_is_named_with_the_list() {
+    let listed = |problems| maykr_api::Reply::Sessions {
+        arenas: vec![],
+        sessions: vec![],
+        problems,
+    };
+    let problem = maykr_api::ProjectProblem {
+        project: super::parsed("other"),
+        problem: "its rules cannot be read".to_owned(),
+    };
+
+    let out = shown(listed(vec![problem]), &["session", "list"]);
+    let row = "\nnot_listed[1]{project,problem}:\n  other,its rules cannot be read\n";
+    assert!(out.contains(row), "{out}");
+
+    let out = shown(listed(vec![]), &["session", "list"]);
+    assert!(!out.contains("not_listed"), "{out}");
 }
 
 #[test]
