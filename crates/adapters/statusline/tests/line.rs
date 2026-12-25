@@ -321,6 +321,15 @@ fn whatever_comes_in_one_line_comes_out_and_the_program_ends_well() {
 }
 
 #[test]
+fn a_megabyte_of_what_the_harness_says_is_read_to_its_end() {
+    // The whole sample of its page has some thousand bytes.
+    let said = br#"{"model": {"id": "claude-opus-4-6"}}"#;
+    let mut long = vec![b' '; (1 << 20) - said.len()];
+    long.extend(said);
+    assert_eq!(plain(&run(&long, &NOTHING)), "opus-4.6");
+}
+
+#[test]
 fn the_line_leaves_four_columns_free() {
     let repo = repository();
     let said = repo.said().to_string();
