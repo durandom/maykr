@@ -299,6 +299,14 @@ impl Reached {
         shown["text"].as_str().expect("a screen").to_owned()
     }
 
+    /// The title that the program in the terminal `prefix` names gave it,
+    /// which rex keeps apart from the labels. Empty when it gave none.
+    pub fn title_of(&self, prefix: &str) -> String {
+        let script = format!("{EACH_TERMINAL}{TITLE}");
+        let said = self.script(&script, &serde_json::json!({ "prefix": prefix }));
+        text(&said["title"])
+    }
+
     /// Types an end of input into every terminal `prefix` names: a program
     /// that reads its input, as `cat` does, ends by itself.
     pub fn end_input(&self, prefix: &str) {
@@ -874,6 +882,15 @@ each_terminal(function(at)
   text = text .. assert(rex.call("block.method", at)).content
 end)
 return { text = text }
+"#;
+
+const TITLE: &str = r#"
+local title = nil
+each_terminal(function(at)
+  at.method = "title"
+  title = assert(rex.call("block.method", at)).title
+end)
+return { title = title }
 "#;
 
 const ENDED: &str = r#"

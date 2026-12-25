@@ -217,6 +217,36 @@ fn the_tab_has_the_short_name_and_the_pane_the_long_one() {
 }
 
 #[test]
+fn the_tab_keeps_its_name_when_the_program_in_it_sets_a_title() {
+    if skipped().is_some() {
+        return;
+    }
+    // A harness gives its terminal a title as it likes, the way a shell
+    // does.
+    let titled = r"printf '\033]0;a title of the program\007'; cat";
+    let mut bench = bench(&["sh", "-c", titled]);
+    let project = project();
+    let uac = uac(&project);
+    let server = &servers().0;
+    start(&mut bench, &uac);
+    let prefix = bench.prefix(&uac);
+    wait_until("the program to give its terminal a title", || {
+        server.title_of(&prefix) == "a title of the program"
+    });
+
+    // rex keeps that title apart: the window is still called what the
+    // adapter called it, and the label of the terminal still says whose it
+    // is. Which of the three an app writes on the tab is for eyes to see.
+    let tabs = server.tabs_of(&project);
+    assert_eq!(tabs.len(), 1, "{tabs:?}");
+    assert_eq!(tabs[0].title, "uac");
+    assert_eq!(tabs[0].panes, server.terminals(&prefix));
+    assert_eq!(tabs[0].panes.len(), 1);
+    let listed = bench.mux.list(&arena("ganymede")).unwrap();
+    assert_eq!(listed.len(), 1, "{listed:?}");
+}
+
+#[test]
 fn a_session_a_person_made_with_the_name_of_the_project_is_used() {
     if skipped().is_some() {
         return;
