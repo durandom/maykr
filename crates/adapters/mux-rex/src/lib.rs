@@ -516,21 +516,24 @@ impl Mux for RexMux {
     fn list(&self, arena: &ArenaName) -> Result<Vec<Session>, MuxError> {
         let survey = self.survey(arena, None)?;
         // A terminal in maykr's namespace that maykr cannot read might be
-        // one of its own that someone relabelled. Unknown stops.
-        let stray = |label: &str| MuxError::Failed {
+        // one of its own that someone relabelled. Unknown stops, for every
+        // Project on the server: so the refusal names the one terminal, and
+        // says what ends it.
+        let stray = |label: &str, place: String| MuxError::Failed {
             arena: arena.clone(),
             reason: format!(
-                "the terminal labelled {label:?} lies in the namespace {:?} and is not one this mux wrote",
+                "the terminal labelled {label:?}{place} lies in the namespace {:?} and is not one \
+                 this mux wrote: close it or give it another label",
                 self.namespace
             ),
         };
-        if let Some(label) = survey.strays.first() {
-            return Err(stray(label));
+        if let Some(first) = survey.strays.first() {
+            return Err(stray(&first.label, first.place()));
         }
         let mut sessions: BTreeMap<SummonId, Session> = BTreeMap::new();
         for found in survey.sessions {
             let Some((id, spec)) = label::read(&found.tail) else {
-                return Err(stray(&found.label));
+                return Err(stray(&found.label, found.place()));
             };
             let ended = match found.stands() {
                 SessionState::Running => None,
@@ -1630,34 +1633,39 @@ mod tests {
         assert!(serde_json::from_str::<Survey>(closed).is_err());
     }
 
-    /// Every request the script makes of the server, by the name it stands
-    /// under in its text.
-    fn requests() -> Vec<String> {
+    /// Every request `script` makes of the server, by the name it stands
+    /// under in its text. A request whose name is worked out as the script
+    /// runs could be any: one that does not name its method where it stands
+    /// is given as `Err`, with its line.
+    fn requests(script: &str) -> Vec<Result<String, String>> {
         let mut found = Vec::new();
-        let mut rest = SCRIPT;
+        let mut rest = script;
         while let Some(at) = rest.find("rex.call(") {
             rest = &rest[at + "rex.call(".len()..];
-            // A request whose name is worked out as the script runs could be
-            // any: every one names its method where it stands.
             let named = rest.strip_prefix('"').and_then(|text| text.split_once('"'));
-            let (name, _) = named.unwrap_or_else(|| {
-                let line = rest.lines().next().unwrap_or_default();
-                panic!("a request does not name its method in the text: rex.call({line}")
+            found.push(match named {
+                Some((name, _)) => Ok(name.to_owned()),
+                None => Err(rest.lines().next().unwrap_or_default().to_owned()),
             });
-            found.push(name.to_owned());
         }
         found
     }
 
-    #[test]
-    fn the_script_never_destroys_a_session() {
+    /// What the text of `script` says against it: every way in which it
+    /// could take away what is not the adapter's, or ask the server for
+    /// something this list does not name. Empty for a script that keeps to
+    /// the rules.
+    fn faults_of(script: &str) -> Vec<String> {
+        let mut faults = Vec::new();
         // The session of a Project holds every session of maykr's in it, and
         // whatever a person keeps there. A window may hold a terminal a
         // person split off. So nothing of the two is ever taken away, in
         // whatever words: not in a request, not in a comment that a later
         // hand could turn into one.
         for word in ["destroy", "close_window", "kill", "rex.exec", "os.execute"] {
-            assert!(!SCRIPT.contains(word), "the script says {word:?}");
+            if script.contains(word) {
+                faults.push(format!("the script says {word:?}"));
+            }
         }
         // And it asks the server for nothing but these.
         let allowed = [
@@ -1675,32 +1683,229 @@ mod tests {
             "session.new_window",
             "target.resolve",
         ];
-        let requests = requests();
-        assert!(requests.len() > 10, "{requests:?}");
+        let requests = requests(script);
+        if requests.len() <= 10 {
+            faults.push(format!("only {} requests are found", requests.len()));
+        }
         for request in &requests {
-            assert!(
-                allowed.contains(&request.as_str()),
-                "the script asks for {request}"
-            );
+            match request {
+                Ok(name) if allowed.contains(&name.as_str()) => {}
+                Ok(name) => faults.push(format!("the script asks for {name}")),
+                Err(line) => faults.push(format!(
+                    "a request does not name its method in the text: rex.call({line}"
+                )),
+            }
         }
         // The one request that closes anything names a terminal, by what the
         // server calls it: a window is a key it never sends.
-        let closes: Vec<&str> = SCRIPT
+        let closes: Vec<&str> = script
             .lines()
             .filter(|line| line.contains(r#"rex.call("block.close""#))
             .collect();
-        assert_eq!(closes.len(), 1, "{closes:?}");
-        assert!(closes[0].contains("block_id = t.block_id"), "{}", closes[0]);
-        assert!(!closes[0].contains("window_id"), "{}", closes[0]);
+        if closes.len() != 1 {
+            faults.push(format!("not one request closes: {closes:?}"));
+        }
+        for close in closes {
+            if !close.contains("block_id = t.block_id") || close.contains("window_id") {
+                faults.push(format!("a close that names no terminal of a look: {close}"));
+            }
+        }
         // An app is asked for one thing, to go to a session, and for nothing
         // that changes one: the action stands in the text, once.
-        let performs = requests.iter().filter(|name| *name == "client.perform");
-        assert_eq!(performs.count(), 1);
-        let actions: Vec<&str> = SCRIPT
+        let performs = requests
+            .iter()
+            .filter(|name| name.as_deref() == Ok("client.perform"));
+        if performs.count() != 1 {
+            faults.push("not one request asks an app".to_owned());
+        }
+        let actions: Vec<&str> = script
             .lines()
             .map(str::trim)
             .filter(|line| line.starts_with("action ="))
             .collect();
-        assert_eq!(actions, [r#"action = "session.select","#]);
+        if actions != [r#"action = "session.select","#] {
+            faults.push(format!("an app is asked for {actions:?}"));
+        }
+
+        // What follows reads the script without its comments. A comment
+        // stands on lines of its own: one behind code, or a long one, could
+        // hide from this check what the tool still runs.
+        if script.contains("--[") {
+            faults.push("a long comment".to_owned());
+        }
+        let mut code = String::new();
+        for line in script.lines().map(str::trim_start) {
+            if line.starts_with("--") {
+                continue;
+            }
+            if line.contains("--") {
+                faults.push(format!("a comment behind code: {line}"));
+            }
+            code.push_str(line);
+            code.push('\n');
+        }
+        let word = |c: char| c.is_ascii_alphanumeric() || c == '_';
+        // Where `name` stands in the code as a word of its own, with what
+        // follows it.
+        let stands = |name: &'static str| {
+            let code = code.as_str();
+            code.match_indices(name).filter_map(move |(at, _)| {
+                let rest = &code[at + name.len()..];
+                let inside = code[..at].chars().next_back().is_some_and(word)
+                    || rest.chars().next().is_some_and(word);
+                (!inside).then_some((&code[..at], rest))
+            })
+        };
+        let line_of = |rest: &str| rest.lines().next().unwrap_or_default().to_owned();
+
+        // The tool is reached in three ways and no other: for the arguments,
+        // for a request that names its method, and for the layout of a new
+        // terminal. Any other could be a request this check does not read,
+        // and a second name for the tool could be anything.
+        let ways = [".args\n", ".call(\"", ".layout.block{"];
+        for (_, rest) in stands("rex") {
+            if !ways.iter().any(|way| rest.starts_with(way)) {
+                faults.push(format!(
+                    "the tool is reached another way: rex{}",
+                    line_of(rest)
+                ));
+            }
+        }
+        // Nothing runs a text as a script, and nothing reaches past the
+        // server: no file, no process, no table of every name.
+        let never = [
+            "load",
+            "loadstring",
+            "loadfile",
+            "dofile",
+            "require",
+            "setfenv",
+            "getfenv",
+            "_G",
+            "_ENV",
+            "debug",
+            "io",
+            "os",
+            "package",
+            "rawget",
+            "rawset",
+            "setmetatable",
+            "getmetatable",
+            "coroutine",
+        ];
+        for name in code.split(|c: char| !word(c)) {
+            if never.contains(&name) {
+                faults.push(format!("the script says {name:?}"));
+            }
+        }
+        // A method of a terminal is named where it is asked for, and is one
+        // of these. None of them ends a program or changes where it is.
+        let methods = ["size", "format", "blob_read", "program_status", "process"];
+        for (before, rest) in stands("terminal") {
+            if before.ends_with("local function ") || !rest.starts_with('(') {
+                continue;
+            }
+            let named = rest
+                .split_once(", \"")
+                .filter(|(whose, _)| whose[1..].chars().all(word))
+                .and_then(|(_, rest)| rest.split_once('"'));
+            if !named.is_some_and(|(name, _)| methods.contains(&name)) {
+                faults.push(format!(
+                    "a method of a terminal that is not known: terminal{}",
+                    line_of(rest)
+                ));
+            }
+        }
+        for (_, rest) in stands("method") {
+            let asked = ["\"process\"", "\"write\"", "method,"];
+            if let Some(right) = rest.strip_prefix(" = ")
+                && !asked.iter().any(|known| right.starts_with(known))
+            {
+                faults.push(format!(
+                    "a method of a terminal that is not known: method{}",
+                    line_of(rest)
+                ));
+            }
+        }
+        // An event for a terminal is a paste, and nothing else.
+        for (_, rest) in stands("type") {
+            if rest.starts_with(" = ") && !rest.starts_with(" = \"paste\"") {
+                faults.push(format!("an event that is no paste: type{}", line_of(rest)));
+            }
+        }
+        // A terminal is closed in three places: where a start makes room,
+        // where a stop ends what runs, and where a record is forgotten. Each
+        // closes `t`, one of the terminals a look of the same run found: an
+        // id that a caller hands in is never closed.
+        let closed: Vec<&str> = stands("close")
+            .filter(|(before, rest)| !before.ends_with("local function ") && rest.starts_with('('))
+            .map(|(_, rest)| rest)
+            .collect();
+        if closed.len() != 3 {
+            faults.push(format!("{} places close a terminal", closed.len()));
+        }
+        for rest in closed {
+            if !rest.starts_with("(t)") {
+                faults.push(format!(
+                    "a close of what no look found: close{}",
+                    line_of(rest)
+                ));
+            }
+        }
+        faults
+    }
+
+    #[test]
+    fn the_script_never_destroys_a_session() {
+        assert_eq!(faults_of(SCRIPT), Vec::<String>::new());
+    }
+
+    #[test]
+    fn the_check_of_the_script_sees_a_request_in_any_disguise() {
+        // The check reads the text. So whatever reaches the server has to
+        // stand in the text as what it is: each of these lines would let a
+        // later hand end or move what is not the adapter's, and none says
+        // one of the words above.
+        let disguises = [
+            // Another way to the server than the one request the check reads.
+            "rex.session.close_layer{ session_id = a.session_id, layer_id = a.layer }",
+            "rex.client.undo_close{}",
+            "rex.block.call(a.name, a.method)",
+            "rex.invoke(a.what)",
+            "rex.server(a.other)",
+            // The request under another name, or with a name made as it runs.
+            "local ask = rex.call",
+            "local all = rex",
+            r#"rex["call"]("session." .. a.what, {})"#,
+            "rex.call(a.what, {})",
+            r#"rex.call("session." .. a.what, {})"#,
+            // A method of a terminal, or an event for it, named as it runs.
+            "terminal(a, a.method)",
+            r#"rex.call("block.method", { session_id = a.s, block_id = a.b, method = a.method })"#,
+            r#"rex.call("block.event", { session_id = a.s, block_id = a.b, event = { type = a.type } })"#,
+            // A close of what the caller names, not of what a look found.
+            "close({ session_id = a.session_id, block_id = a.block_id })",
+            "close(a)",
+            // Text that is run as a script, and what lies beside the server.
+            "loadstring(a.text)()",
+            r#"require("rex")"#,
+            r#"io.open(a.path, "w")"#,
+            "os.remove(a.path)",
+            // A comment that hides what follows it from this check.
+            "--[[ a long comment ]] rex.session.close_layer{}",
+            r#"local s = "" -- a comment behind code"#,
+        ];
+        for disguise in disguises {
+            let script = format!("{SCRIPT}\n{disguise}\n");
+            let faults = faults_of(&script);
+            assert!(!faults.is_empty(), "nothing is said against: {disguise}");
+        }
+        // What the check knew before still counts.
+        let window =
+            r#"rex.call("block.close", { session_id = a.session_id, window_id = a.window_id })"#;
+        for known in ["rex.call(\"session.destroy\", {})", window] {
+            let script = format!("{SCRIPT}\n{known}\n");
+            assert!(!faults_of(&script).is_empty(), "{known}");
+        }
     }
 }
