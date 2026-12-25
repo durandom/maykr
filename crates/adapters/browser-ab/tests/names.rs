@@ -16,6 +16,19 @@ fn name(summon: &str) -> String {
     given(NAMESPACE_ENV, summon)
 }
 
+/// The names of the two variables are the tool's, spelled out here. One it
+/// does not know it says nothing to, and the Session is where everybody
+/// meets. `real.rs` tries them on the tool, but only when asked.
+#[test]
+fn a_session_is_given_two_variables_by_the_names_the_tool_reads() {
+    let env = session_env(&"1:r:a@b".parse().expect("a summon id"));
+    let names = env.each_ref().map(|(name, _)| name.as_str());
+    assert_eq!(
+        names,
+        ["AGENT_BROWSER_NAMESPACE", "AGENT_BROWSER_IDLE_TIMEOUT_MS"]
+    );
+}
+
 /// Written down as text: were it another in a later build, a Session that is
 /// started again after an upgrade would not find what it saved.
 #[test]
