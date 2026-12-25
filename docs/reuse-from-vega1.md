@@ -169,6 +169,10 @@ said otherwise. Where only a design doc or a module header was read, the section
   and the follow-ups; notes are appended, never replaced. A session without a human must not
   open a question dialog: `hook.rs` denies it and names the command to ask with.
 - Verdict: **design only**. The texts name 1.0 commands throughout.
+- How large a model: `bead_tier` in `crates/vega-herdr/src/steering/tier.rs` (37) and the policy in
+  `plugins/mux/help/spawn.md`. A `tier:` label on the bead wins; two or an unknown one are an error.
+  **Adapt** (done, `docs/port/tiers.md`). Not taken: a tier from the kind of the bead, a reason that
+  must be given for flagship, the note on the bead before a start.
 
 ## 10. Steering and the Work view
 
@@ -215,5 +219,5 @@ said otherwise. Where only a design doc or a module header was read, the section
   **Design only** for the Forge's `land`; read in the help text, not in the code.
 - `docs/design/triton-builder.md`, `docs/design/secrets.md` (grants for a key-poor Arena):
   **design only**; headings read.
-- **Leave**: `plugins/bd`, `crates/vega-bd-sync`, NATS post and registry, lanista, capacity,
-  janitor, theme, statusline, uber, browser, Windows.
+- **Leave**: `plugins/bd`, `crates/vega-bd-sync`, NATS post and registry, the catalog of lanista,
+  capacity, janitor, theme, statusline, uber, browser, Windows.
