@@ -105,6 +105,7 @@ impl FakeProjects {
         self.with(project, |held| held.unavailable = true);
     }
 
+    /// From now on it can be opened again.
     pub fn make_available(&self, project: &ProjectKey) {
         self.with(project, |held| held.unavailable = false);
     }

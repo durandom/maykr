@@ -182,6 +182,7 @@ verbs and commands of `maykr` for the Bell.
   twice for each of them.
 - A Project that was taken out of the home by hand stays in `bell.json`. Its decisions count as due
   from then on. So a trouble the Slayer was told of ends only when a ring arrives.
+- Quiet hours cannot be switched off. The shortest are one minute long.
 
 ## What needs the real world
 
