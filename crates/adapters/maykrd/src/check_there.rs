@@ -145,11 +145,12 @@ fn check_one(
     let runs = daemon_runs(home);
     if let Some(there) = &there {
         let own = programs.on(&arena.name, false);
-        check_programs(arena, &files, there, own.as_ref(), &name, report);
+        let lacking = check_programs(arena, &files, there, own.as_ref(), &name, report);
         check_versions(arena, &*exec, there, &name, report);
         check_mux(home, arenas, arena, programs, &exec, &name, report);
         check_git(home, arena, &exec, there, &name, report);
-        if runs {
+        // A maykr that is no program there is named already.
+        if runs && !lacking.contains(&there.maykr) {
             check_daemon(arena, &*exec, there, &name, report);
         }
     }
@@ -304,8 +305,23 @@ fn check_daemon(
     let call = Call::new(&maykr, &["health"]).env(DAEMON_ENV, daemon);
     let why = match exec.run(&arena.name, &call) {
         Ok(ran) if ran.ok() => return,
-        // A program that is not there is named already.
-        Ok(ran) if matches!(ran.code, Some(126 | 127)) => return,
+        // The shell there says so of a program it cannot run: nobody was
+        // asked, and the line that calls the Arena ok names the daemon.
+        Ok(ran) if matches!(ran.code, Some(126 | 127)) => {
+            report.fix(
+                Status::Wrong,
+                name,
+                format!(
+                    "{maykr} cannot be run there, so whether the daemon answers from there was not asked: {}",
+                    ran.said()
+                ),
+                format!(
+                    "install a maykr that runs on that host, or name one under [arena.{}] in {PROGRAMS}",
+                    arena.name
+                ),
+            );
+            return;
+        }
         Ok(ran) => ran.said(),
         Err(error) => error.to_string(),
     };
@@ -393,6 +409,7 @@ fn look(
     }
 }
 
+/// Names every program that is none there, and gives those it named.
 fn check_programs(
     arena: &Arena,
     files: &ArenaFiles,
@@ -400,7 +417,7 @@ fn check_programs(
     named: Option<&ArenaPrograms>,
     name: &str,
     report: &mut Report,
-) {
+) -> Vec<std::path::PathBuf> {
     // The same programs in the same order, as the file names them.
     let named: Vec<bool> = named.map_or_else(Vec::new, |named| {
         let all = named.all();
@@ -408,6 +425,7 @@ fn check_programs(
     });
     let all = there.all();
     let paths: Vec<&Path> = all.iter().map(|(_, path)| *path).collect();
+    let mut none = Vec::new();
     match files.lacking(&paths) {
         Err(error) => report.fix(Status::Wrong, name, error, "run the check again"),
         Ok(lacking) => {
@@ -415,6 +433,7 @@ fn check_programs(
                 if !lacking.contains(path) {
                     continue;
                 }
+                none.push(path.to_path_buf());
                 let placed = named.get(at).copied().unwrap_or_default();
                 report.fix(
                     Status::Missing,
@@ -446,6 +465,7 @@ fn check_programs(
             ),
         );
     }
+    none
 }
 
 /// Whether git there reads the forge of every Project with a role in the

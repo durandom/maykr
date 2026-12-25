@@ -942,6 +942,52 @@ fn the_check_asks_from_there_whether_the_daemon_answers() {
     assert!(!lines[1].message.contains("no daemon runs"), "{report}");
 }
 
+/// The line about the programs names it. That it could not ask the daemon
+/// either is no second finding.
+#[test]
+fn while_a_daemon_runs_a_maykr_that_is_no_program_there_is_named_once() {
+    type Break = fn(&Path);
+    let cases: [Break; 2] = [
+        |maykr| fs::remove_file(maykr).unwrap(),
+        |maykr| fs::set_permissions(maykr, fs::Permissions::from_mode(0o644)).unwrap(),
+    ];
+    for breaks in cases {
+        let site = checked();
+        fs::create_dir_all(site.home.state()).unwrap();
+        let _daemon = UnixListener::bind(site.home.socket()).unwrap();
+        breaks(&site.lab.dir("far").join("bin/maykr"));
+        let found = about_triton(&check(&site.home));
+        assert_eq!(found.len(), 1, "{found:#?}");
+        assert!(
+            found[0].contains("bin/maykr is no program there"),
+            "{found:#?}"
+        );
+    }
+}
+
+/// It asked nobody, so nobody may read that the daemon answered.
+#[test]
+fn a_maykr_that_cannot_be_run_there_is_not_said_to_reach_the_daemon() {
+    let site = checked();
+    fs::create_dir_all(site.home.state()).unwrap();
+    let _daemon = UnixListener::bind(site.home.socket()).unwrap();
+    let maykr = site.lab.dir("far").join("bin/maykr");
+    program(&maykr, "#!/no/such/interpreter\n");
+    let report = check(&site.home);
+    let found = about_triton(&report);
+    assert_eq!(found.len(), 1, "{found:#?}");
+    for says in [
+        "bin/maykr cannot be run there",
+        "whether the daemon answers from there was not asked",
+        "[arena.triton]",
+    ] {
+        assert!(found[0].contains(says), "{found:#?}");
+    }
+    let lines = report.about("arena triton");
+    let ok = lines.iter().find(|line| line.status == Status::Ok);
+    assert_eq!(ok, None, "{report}");
+}
+
 #[test]
 fn a_login_that_is_not_seen_is_a_note_and_what_is_in_the_state_is_not_shown() {
     let site = checked();

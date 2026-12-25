@@ -157,6 +157,10 @@ with the real programs.
 Decided: `health` needs no token, so the check sends none there. When no daemon runs, nothing is
 asked and the check says so.
 
+Decided: a `maykr` there that is a program and cannot be run has asked nobody. The check says so
+in a line of its own and does not call the Arena ok. One that is no program there is named once,
+by the line about the programs.
+
 Open: a mux server that does not run there is told by this line of the check and by the daemon's
 log ("cannot ask"), and by nothing else. "Cannot be reached" comes at once, so it is no absence of
 the Arena: the Slayer gets no notice, and the work for that Arena waits. After a restart of that
