@@ -35,8 +35,9 @@ pub enum Step {
     /// The summon was kept under a hold, the hold is gone, and the summon
     /// is not wanted any more. It is taken from the ledger.
     Withdrawn(Withdrawn),
-    /// An Arena or the work store could not be asked. Nothing was done:
-    /// unknown stops.
+    /// An Arena or the work store could not be asked, or nobody can say
+    /// which model the session is to run on. Nothing was done: unknown
+    /// stops.
     Unknown { reason: String },
 }
 

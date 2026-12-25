@@ -58,6 +58,7 @@ fn config() -> Config {
         scope,
         claims,
         model: Default::default(),
+        tiers: None,
     };
     Config {
         project: parsed("maykr"),

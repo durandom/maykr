@@ -276,12 +276,14 @@ mod forge_token {
             scope: SeatScope::Bead,
             claims: true,
             model: Default::default(),
+            tiers: None,
         };
         let coordinator = RoleConfig {
             arena: "ganymede".parse().unwrap(),
             scope: SeatScope::Project,
             claims: false,
             model: Default::default(),
+            tiers: None,
         };
         Config {
             project: "maykr".parse().unwrap(),

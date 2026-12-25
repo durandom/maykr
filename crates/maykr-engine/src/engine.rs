@@ -10,7 +10,7 @@ use maykr_core::{
     ChangeName, ChangeSeq, EndName, Forge, Gate, InboxKind, Intent, KeptWorktree, LaunchSpec,
     Ledger, LedgerError, LedgerState, Mux, MuxError, Pointer, Reaction, ReactionIntent,
     SeatAddress, Sent, Session, SessionEnd, SessionId, SessionState, Stall, Stalled, Started,
-    SummonId, Timestamp,
+    SummonId, Timestamp, tier,
 };
 use thiserror::Error;
 
@@ -19,7 +19,7 @@ use crate::deliver::{Due, How, NotTyped, decide, due, waited_out, works};
 use crate::hold::HOLD_REASON;
 use crate::pace::{Pacing, Stage};
 use crate::step::{NoSeat, Pending, Step, Undeliverable, Withdrawn};
-use crate::{Config, ConfigError, ModelChoice, RoleConfig};
+use crate::{Config, ConfigError, RoleConfig};
 
 /// The daemon's core for one Project. See the crate.
 #[derive(Debug)]
@@ -605,7 +605,10 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
             return Ok(Step::Pending(Pending::AtCap { running, cap }));
         }
         let mut spec = LaunchSpec::for_summon(id, &intent.bead);
-        spec.run.model = self.model(seat);
+        spec.run.model = match self.model(seat) {
+            Ok(model) => model,
+            Err(reason) => return Ok(Step::Unknown { reason }),
+        };
         // The start makes the worktree of the seat: from this save on it is
         // looked after.
         if seat.bead.is_some() {
@@ -818,13 +821,27 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
         self.config.roles.get(&seat.role)
     }
 
-    /// The model the next session of a seat is started with. `None` leaves
-    /// it to the harness.
-    fn model(&self, seat: &SeatAddress) -> Option<String> {
-        match &self.role(seat)?.model {
-            ModelChoice::Harness => None,
-            ModelChoice::Named(model) => Some(model.clone()),
+    /// The model the next session of a seat is started with: that of the
+    /// tier a label on the bead of the seat asks for, else what its role
+    /// says. The bead the seat is woken for does not count when it is
+    /// another. `Ok(None)` leaves it to the harness. An error says why
+    /// nobody can tell.
+    fn model(&self, seat: &SeatAddress) -> Result<Option<String>, String> {
+        let Some(role) = self.role(seat) else {
+            return Err(format!("no role {} is configured", seat.role));
+        };
+        let mut label = None;
+        if let Some(id) = &seat.bead {
+            let bead = self.store.show(id).map_err(|error| error.to_string())?;
+            label = tier::labelled(&bead).map_err(|error| format!("bead {id}: {error}"))?;
         }
+        role.model_for(label).map_err(|tier| {
+            format!(
+                "{seat} is to run on {}, and the configuration of its harness has no [tiers] \
+                 that say which model that is",
+                tier.label()
+            )
+        })
     }
 
     /// The Arena of a seat and the session that runs for the seat there, if

@@ -143,6 +143,7 @@ fn config() -> Config {
         scope,
         claims: false,
         model: Default::default(),
+        tiers: None,
     };
     Config {
         project: key("maykr"),

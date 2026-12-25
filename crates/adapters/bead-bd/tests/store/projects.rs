@@ -32,6 +32,7 @@ pub fn rest() -> FakeProjects {
         scope: SeatScope::Project,
         claims: false,
         model: Default::default(),
+        tiers: None,
     };
     FakeProjects::new(Config {
         project: key("maykr"),
