@@ -19,6 +19,13 @@
 //! What a bench leaves behind it closes terminal by terminal, by what the
 //! server calls each: the sessions of a Project share one session of rex,
 //! on a server the tests share with every other bench of the process.
+//!
+//! No app is connected to a private server, and nothing here can connect as
+//! one. A `StandIn` is a script that stays connected in the place of an app:
+//! the server asks it to perform an action as it asks an app, and it answers
+//! as the test says. It is a client of the sort `cli`, so the adapter, which
+//! asks apps only, never asks it by itself: a test hands its name to the
+//! script of the adapter.
 
 #![allow(dead_code)]
 
@@ -34,6 +41,10 @@ use std::time::{Duration, Instant};
 use maykr_core::{ArenaExec, ArenaName, DialogKind, Mux, ProgramStatus, SessionState, SummonId};
 use maykr_mux_rex::{RexMux, Server};
 use maykr_testkit::mux_contract::{MuxBench, Shown};
+
+/// The script behind every verb of the adapter, for a test that runs one of
+/// its verbs itself.
+pub const MUX_SCRIPT: &str = include_str!("../../src/mux.lua");
 
 /// Set to `skip`, the tests that need a rex server are not run.
 pub const SWITCH: &str = "MAYKR_TEST_REX";
@@ -500,6 +511,155 @@ impl PrivateServer {
     pub fn no_server(&self) -> Reached {
         let nobody = Server::socket(self.dir.join("nobody.sock"));
         Reached::new(nobody.expect("an absolute socket path"))
+    }
+}
+
+/// How a stand-in for an app answers when it is asked to perform an action.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Answers {
+    /// It says it did.
+    Went,
+    /// It declines, and says why.
+    Refuses,
+    /// It gives no answer.
+    Never,
+}
+
+/// A script that stays connected to a private server in the place of an
+/// app. It ends with this value.
+pub struct StandIn {
+    child: Child,
+    /// What the server calls it.
+    pub id: String,
+    /// Where it notes what it was asked.
+    heard: PathBuf,
+}
+
+/// Lua: notes every request to perform an action in the file
+/// `rex.args.heard`, and answers as `rex.args.how` says. It listens until it
+/// is ended. `stand-in.ready` is answered always and not noted: a test asks
+/// it until the script listens.
+const IN_PLACE_OF_AN_APP: &str = r#"
+local how = rex.args.how
+if rex.args.attach ~= nil then
+  assert(rex.call("session.attach", { session_id = rex.args.attach }))
+end
+rex.on("client_perform_requested", function(ctx, ev)
+  if ev.action == "stand-in.ready" then
+    rex.call("client.reply", { call_id = ev.call_id, result = true })
+    return
+  end
+  local note = assert(io.open(rex.args.heard, "a"))
+  note:write(rex.json.encode({ action = ev.action, args = ev.args }) .. "\n")
+  note:close()
+  if how == "went" then
+    rex.call("client.reply", { call_id = ev.call_id, result = { shown = true } })
+  elseif how == "refuses" then
+    rex.call("client.reply", { call_id = ev.call_id,
+      error = { code = "refused", message = "not while a dialog is open" } })
+  end
+end)
+"#;
+
+/// Lua: the client that the process `rex.args.pid` is, when it is connected.
+const CLIENT_OF: &str = r#"
+for _, c in ipairs(assert(rex.call("client.list")).clients or {}) do
+  if (c.principal or {}).pid == rex.args.pid then return { id = c.client_id } end
+end
+return {}
+"#;
+
+/// Lua: whether the client `rex.args.client` answers that it listens.
+const IS_READY: &str = r#"
+local answered = rex.call("client.perform",
+  { client_id = rex.args.client, action = "stand-in.ready", timeout_ms = 300 })
+return { ready = answered ~= nil }
+"#;
+
+impl PrivateServer {
+    /// Connects a stand-in for an app to this server.
+    pub fn stand_in(&self, answers: Answers) -> StandIn {
+        self.stand_in_at(answers, None)
+    }
+
+    /// Connects a stand-in that is attached to the session `session_id`, as
+    /// an app is to every session: the server waits for such a client when
+    /// its connection drops.
+    pub fn stand_in_attached(&self, answers: Answers, session_id: &str) -> StandIn {
+        self.stand_in_at(answers, Some(session_id))
+    }
+
+    fn stand_in_at(&self, answers: Answers, attach: Option<&str>) -> StandIn {
+        let heard = self.dir.join(format!("stand-in-{}.heard", next()));
+        let how = match answers {
+            Answers::Went => "went",
+            Answers::Refuses => "refuses",
+            Answers::Never => "never",
+        };
+        let arguments = serde_json::json!({ "how": how, "heard": heard, "attach": attach });
+        let address = self.server().address().expect("a private server");
+        let mut command = rex();
+        command
+            .args(["-S", &address, "--autostart=false", "--timeout", "10s"])
+            .args(["do", "-", "--args", &arguments.to_string()])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        let mut child = command.spawn().expect("rex");
+        {
+            use std::io::Write;
+            let mut script = child.stdin.take().expect("its input");
+            let text = IN_PLACE_OF_AN_APP.as_bytes();
+            script.write_all(text).expect("the script");
+        }
+        let mut stand_in = StandIn {
+            child,
+            id: String::new(),
+            heard,
+        };
+        // The server knows a client by the process at the other end.
+        let pid = serde_json::json!({ "pid": stand_in.child.id() });
+        let asked = Instant::now();
+        loop {
+            if stand_in.id.is_empty() {
+                stand_in.id = text(&self.script(CLIENT_OF, &pid)["id"]);
+            } else {
+                let client = serde_json::json!({ "client": stand_in.id });
+                if self.script(IS_READY, &client)["ready"] == true {
+                    return stand_in;
+                }
+            }
+            assert!(
+                asked.elapsed() < Duration::from_secs(30),
+                "the stand-in did not come to listen"
+            );
+            // Every look is a run of the tool: not too many at once.
+            thread::sleep(Duration::from_millis(100));
+        }
+    }
+}
+
+impl StandIn {
+    /// What it was asked to perform until now: the action and its
+    /// arguments, each as it came.
+    pub fn heard(&self) -> Vec<serde_json::Value> {
+        let noted = std::fs::read_to_string(&self.heard).unwrap_or_default();
+        let request = |line: &str| serde_json::from_str(line).expect("a request");
+        noted.lines().map(request).collect()
+    }
+
+    /// Its connection drops without a goodbye.
+    pub fn drop_off(&mut self) {
+        // The process this value started itself, by its handle.
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+impl Drop for StandIn {
+    fn drop(&mut self) {
+        self.drop_off();
+        let _ = std::fs::remove_file(&self.heard);
     }
 }
 

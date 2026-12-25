@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use maykr_core::SummonId;
 use maykr_core::{ArenaName, BeadId, Ending, LaunchSpec, Mux, MuxError, SessionState, Started};
-use maykr_core::{Attached, Dialog, InputBox, ProgramStatus, Sent, Source};
+use maykr_core::{Attached, Dialog, InputBox, ProgramStatus, Sent, Source, Switched};
 use maykr_mux_rex::RexMux;
 use maykr_testkit::mux_contract::{MuxBench, Shown};
 use support::{Bench, PrivateServer, arena, skipped, wait_until};
@@ -517,6 +517,19 @@ fn two_namespaces_with_one_project_share_its_session_and_see_only_their_own() {
 
 // What is not a session of this mux, though it is close to one.
 
+/// What a switch comes to when the mux answers in the time a switch has. On
+/// a host with much to do a run of the tool can take longer: then the
+/// switch says so, which is no error, and is asked again.
+fn switched(bench: &mut Bench, id: &SummonId) -> Result<Switched, MuxError> {
+    for _ in 0..20 {
+        match bench.mux.switch_to(&arena("ganymede"), id, None) {
+            Ok(Switched::No { why }) if why.contains("in time") => {}
+            answer => return answer,
+        }
+    }
+    panic!("the mux gave no answer in time, twenty times over")
+}
+
 /// The verbs that look, each asked once: what the mux says of the state of
 /// `id`, and why every other verb failed. A verb that did not fail panics.
 fn every_look_stops(bench: &mut Bench, id: &SummonId) -> Vec<String> {
@@ -540,6 +553,8 @@ fn every_look_stops(bench: &mut Bench, id: &SummonId) -> Vec<String> {
         ("screen", bench.mux.screen(&ganymede, id).map(drop)),
         ("stop", bench.mux.stop(&ganymede, id)),
         ("forget", bench.mux.forget(&ganymede, id)),
+        // Nobody is taken to a session while one may run unseen beside it.
+        ("switch", switched(bench, id).map(drop)),
     ];
     let mut reasons = Vec::new();
     for (verb, result) in failed {

@@ -33,6 +33,7 @@
 //! screen  the lines the terminal shows, with their styling; of a program
 //!         that ended by itself, the last it showed
 //! forget  as stop, for a session that ended by itself
+//! switch  ask apps of the server to go to the window of the terminal
 //! ```
 //!
 //! What a view says, and who says it:
@@ -80,10 +81,19 @@
 //! every look, by name: unseen, it would work on beside a second session for
 //! the same seat.
 //!
+//! A session is brought before a person by asking an app of rex to go to
+//! its window (`switch_to`). Which app is a setting of the mux
+//! (`RexMux::with_apps`, module `apps`): rex does not say what an app shows
+//! or at which one a key was pressed. A switch owes its answer within two
+//! seconds, so it has a time of its own (`SWITCH_WITHIN`), and when that is
+//! over the answer is "no": an app that keeps the server waiting is no
+//! Arena that is away.
+//!
 //! Every verb is one run of `rex do` with the script in `mux.lua`, so one
-//! process and one connection. What the script is told goes in on its
-//! standard input: a start carries the token of the session, which must not
-//! stand on a command line.
+//! process and one connection. A switch is two, with the choice of the apps
+//! between them. What the script is told goes in on its standard input: a
+//! start carries the token of the session, which must not stand on a
+//! command line.
 //!
 //! The server of an Arena on another host is asked over there
 //! (`RexMux::with_arena_over`): whoever runs commands on that Arena runs
@@ -94,6 +104,7 @@
 //! and not its label, so telling whose session changed would take a map
 //! this adapter does not keep.
 
+mod apps;
 mod bridge;
 mod label;
 mod provision;
@@ -104,17 +115,18 @@ mod tool;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use maykr_core::{ArenaExec, SummonId};
 use maykr_core::{ArenaName, Ending, LaunchSpec, Mux, MuxError, Session, SessionState, Started};
 use maykr_core::{Attached, BlockedOn, InputBox, ProgramStatus, Screen, Seen};
-use maykr_core::{Sent, SessionView, Told};
+use maykr_core::{Sent, SessionView, Switched, Told};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use thiserror::Error;
 
+pub use apps::Apps;
 pub use label::mark;
 pub use provision::{
     APP, CHANNEL, COMES_UP, INSTALL_SCRIPT, RexRelease, RexTool, SMOKE_CASES, TOOL_NAME,
@@ -178,6 +190,20 @@ pub const DEFAULT_NAMESPACE: &str = "maykr";
 /// Arena that cannot be reached.
 pub const DEFAULT_PATIENCE: Duration = Duration::from_secs(4);
 
+/// How long a switch takes at most, with everything it asks: inside the two
+/// seconds the Mux contract gives a switch that shows nothing. The rest is
+/// for ending a run of the tool that did not come back, which takes longer
+/// on a host with much to do.
+pub const SWITCH_WITHIN: Duration = Duration::from_millis(1500);
+
+/// What a run of the tool takes around the waiting for apps: its start, its
+/// connection and its answer. So much of a switch's time is kept back from
+/// the apps.
+const SWITCH_RUN: Duration = Duration::from_millis(300);
+
+/// With less time than this left, no app is asked.
+const SWITCH_LEAST: Duration = Duration::from_millis(100);
+
 /// Why a mux cannot be set up as asked.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum ConfigError {
@@ -186,6 +212,9 @@ pub enum ConfigError {
 
     #[error("{0}")]
     BadNamespace(String),
+
+    #[error("{0}")]
+    BadApp(String),
 
     #[error("the socket path {} is not absolute", path.display())]
     SocketNotAbsolute { path: PathBuf },
@@ -205,6 +234,8 @@ pub struct RexMux {
     namespace: String,
     command: Vec<String>,
     patience: Duration,
+    /// In which apps a session is shown.
+    apps: apps::Setting,
     arenas: BTreeMap<ArenaName, At>,
 }
 
@@ -246,6 +277,7 @@ impl RexMux {
                 .map(|word| word.as_ref().to_owned())
                 .collect(),
             patience: DEFAULT_PATIENCE,
+            apps: apps::Setting::Every,
             arenas: BTreeMap::new(),
         })
     }
@@ -283,6 +315,25 @@ impl RexMux {
         Ok(self)
     }
 
+    /// The same mux, showing a session only in the apps that carry one of
+    /// these labels, and in no other. A label is the name a person gave the
+    /// app, sign for sign. A mux that is told nothing shows a session in
+    /// every app that is connected; one that is told no label, in none.
+    pub fn with_apps<S: AsRef<str>>(mut self, labels: &[S]) -> Result<Self, ConfigError> {
+        self.apps = apps::Setting::named(labels).map_err(ConfigError::BadApp)?;
+        Ok(self)
+    }
+
+    /// What this mux would do with a switch in the Arena now: the setting,
+    /// and which apps are connected to the server there. For whoever
+    /// checks a setup (`Apps::lines`).
+    pub fn apps(&self, arena: &ArenaName) -> Result<Apps, MuxError> {
+        // No session is looked for: only who is connected.
+        let seen: AppsAnswer = self.ask(arena, &json!({ "op": "apps" }))?;
+        let chosen = apps::choose(&self.apps, &seen.clients);
+        Ok(Apps::new(&self.apps, chosen))
+    }
+
     /// The same mux, letting rex wait this long for a server.
     pub fn with_patience(mut self, patience: Duration) -> Self {
         self.patience = patience;
@@ -305,14 +356,17 @@ impl RexMux {
     }
 
     /// The call that asks the server; for the tests of how a call is put
-    /// together.
-    fn call(&self, at: &At, arguments: &serde_json::Value) -> Call {
+    /// together. `within` is the time of its own of a verb that has one.
+    fn call(&self, at: &At, arguments: &serde_json::Value, within: Option<Duration>) -> Call {
         let program = match &at.there {
             Some(there) => &there.program,
             None => &self.program,
         };
         let arguments = arguments.to_string();
-        Call::script(program, &at.server, self.patience, SCRIPT, &arguments)
+        match within {
+            None => Call::script(program, &at.server, self.patience, SCRIPT, &arguments),
+            Some(time) => Call::script_within(program, &at.server, time, SCRIPT, &arguments),
+        }
     }
 
     /// Runs the script with the arguments against the Arena's server and
@@ -322,12 +376,34 @@ impl RexMux {
         arena: &ArenaName,
         arguments: &serde_json::Value,
     ) -> Result<T, MuxError> {
-        let failed = |reason: String| MuxError::Failed {
-            arena: arena.clone(),
-            reason,
+        let asked = self.ask_within(arena, arguments, None);
+        asked.map_err(|none| match none {
+            NoAnswer::Error(error) => error,
+            // Not "cannot be reached": the tool may have got through.
+            NoAnswer::CutOff(reason) => MuxError::Failed {
+                arena: arena.clone(),
+                reason,
+            },
+        })
+    }
+
+    /// As `ask`, for a verb that owes its answer by a time of its own: the
+    /// call is ended after `within`. That it was cut off is told apart from
+    /// every other failure.
+    fn ask_within<T: DeserializeOwned>(
+        &self,
+        arena: &ArenaName,
+        arguments: &serde_json::Value,
+        within: Option<Duration>,
+    ) -> Result<T, NoAnswer> {
+        let failed = |reason: String| {
+            NoAnswer::Error(MuxError::Failed {
+                arena: arena.clone(),
+                reason,
+            })
         };
-        let at = self.at(arena)?;
-        let call = self.call(at, arguments);
+        let at = self.at(arena).map_err(NoAnswer::Error)?;
+        let call = self.call(at, arguments, within);
         let answer = match &at.there {
             Some(there) => call.run_there(&at.server, &*there.exec, arena),
             None => call.run(),
@@ -335,12 +411,13 @@ impl RexMux {
         let answer = match answer {
             Ok(answer) => answer,
             Err(Fault::Unreachable(reason)) => {
-                return Err(MuxError::Unreachable {
+                return Err(NoAnswer::Error(MuxError::Unreachable {
                     arena: arena.clone(),
                     reason,
-                });
+                }));
             }
             Err(Fault::Failed(reason)) => return Err(failed(reason)),
+            Err(Fault::CutOff(reason)) => return Err(NoAnswer::CutOff(reason)),
         };
         serde_json::from_str(&answer)
             .map_err(|error| failed(format!("the answer cannot be read: {error}: {answer:?}")))
@@ -374,6 +451,14 @@ impl RexMux {
     fn about(&self, op: &str, id: &SummonId) -> serde_json::Value {
         json!({ "op": op, "namespace": self.namespace, "id": id.to_string() })
     }
+}
+
+/// Why a call left no answer.
+enum NoAnswer {
+    /// It was ended when its time was over, or broke off on its way. Nobody
+    /// knows how far it got.
+    CutOff(String),
+    Error(MuxError),
 }
 
 impl Mux for RexMux {
@@ -547,6 +632,82 @@ impl Mux for RexMux {
         }
     }
 
+    /// Asks apps of the Arena's server to go to the window of the session.
+    ///
+    /// Which apps is the setting's to say (`RexMux::with_apps`): rex has no
+    /// word for the app a key was pressed at, so `from` is not looked at.
+    ///
+    /// Two runs of the tool, with the choice between them: where the
+    /// terminal is and who is connected, then the asking. Both together end
+    /// within `SWITCH_WITHIN`. A run that is cut off is an answer, "no": an
+    /// app that keeps the server waiting is no Arena that is away. A server
+    /// that cannot be asked, and a look that fails, are errors as for every
+    /// verb.
+    fn switch_to(
+        &mut self,
+        arena: &ArenaName,
+        id: &SummonId,
+        from: Option<&str>,
+    ) -> Result<Switched, MuxError> {
+        let _ = from;
+        let ends = Instant::now() + SWITCH_WITHIN;
+        let left = || ends.saturating_duration_since(Instant::now());
+        let no = |why: String| Ok(Switched::No { why });
+
+        let seen = self.ask_within(arena, &self.about("apps", id), Some(left()));
+        let seen: AppsAnswer = match seen {
+            Ok(seen) => seen,
+            Err(NoAnswer::Error(error)) => return Err(error),
+            Err(NoAnswer::CutOff(reason)) => {
+                return no(format!(
+                    "the mux of {arena} did not say in time where {id} is: {reason}"
+                ));
+            }
+        };
+        let Some(terminal) = seen.terminal else {
+            return no(format!("the arena {arena} has no session {id}"));
+        };
+        let Some(window) = terminal.window_id else {
+            return no(format!("the terminal of {id} is in no window"));
+        };
+        let chosen = apps::choose(&self.apps, &seen.clients);
+        if chosen.ask.is_empty() {
+            return Ok(apps::answer(arena, &self.apps, &chosen, &[]));
+        }
+        // What is left of the time is shared out among the apps, each the
+        // same: the script asks them one after the other.
+        let for_apps = left().saturating_sub(SWITCH_RUN);
+        if for_apps < SWITCH_LEAST {
+            return no(format!(
+                "the mux of {arena} took so long to say where {id} is that no time was left to ask an app"
+            ));
+        }
+        let share = for_apps.as_millis() / chosen.ask.len() as u128;
+        // No time at all would be the tool's own ten seconds.
+        let each_ms = u64::try_from(share).unwrap_or(u64::MAX).max(1);
+        let clients: Vec<&str> = chosen.ask.iter().map(|app| app.id.as_str()).collect();
+        let arguments = json!({
+            "op": "show",
+            "session_id": terminal.session_id,
+            "window_id": window,
+            "clients": clients,
+            "each_ms": each_ms,
+        });
+        let shown: ShowAnswer = match self.ask_within(arena, &arguments, Some(left())) {
+            Ok(shown) => shown,
+            Err(NoAnswer::Error(error)) => return Err(error),
+            // It may have gone all the same, now or later. Nobody said so.
+            Err(NoAnswer::CutOff(reason)) => {
+                let asked: Vec<&str> = chosen.ask.iter().map(|app| app.name.as_str()).collect();
+                return no(format!(
+                    "asked {}, and no answer came in time: {reason}",
+                    asked.join(", ")
+                ));
+            }
+        };
+        Ok(apps::answer(arena, &self.apps, &chosen, &shown.asked))
+    }
+
     fn forget(&mut self, arena: &ArenaName, id: &SummonId) -> Result<(), MuxError> {
         // How many it took away is the script's affair: none is fine too.
         let _: serde::de::IgnoredAny = self.ask(arena, &self.about("forget", id))?;
@@ -676,6 +837,31 @@ impl Look {
     }
 }
 
+/// The answer to `apps`: where the terminal of a session is, and who is
+/// connected to the server.
+#[derive(Debug, Deserialize)]
+struct AppsAnswer {
+    /// None: nothing is under the id, or none was asked for.
+    terminal: Option<Place>,
+    #[serde(default, deserialize_with = "list_or_empty_table")]
+    clients: Vec<apps::Client>,
+}
+
+/// Where a terminal is.
+#[derive(Debug, Deserialize)]
+struct Place {
+    session_id: String,
+    /// None: it is in no window, and nothing can go to it.
+    window_id: Option<String>,
+}
+
+/// The answer to `show`: what each client did that was asked.
+#[derive(Debug, Deserialize)]
+struct ShowAnswer {
+    #[serde(default, deserialize_with = "list_or_empty_table")]
+    asked: Vec<apps::Outcome>,
+}
+
 /// The answer to a survey.
 #[derive(Debug, Deserialize)]
 struct Survey {
@@ -762,10 +948,10 @@ where
 
 #[cfg(test)]
 mod tests {
+    use std::cell::RefCell;
     use std::path::Path;
-    use std::time::Instant;
 
-    use maykr_core::BeadId;
+    use maykr_core::{BeadId, Call as Asked, ExecError, Ran};
 
     use super::*;
 
@@ -826,10 +1012,15 @@ mod tests {
         let screen = mux.screen(arena, &id).map(drop);
         let typed = mux.send_if_unchanged(arena, &id, "Anyone?", &seen);
         let forget = mux.forget(arena, &id);
+        // A switch looks first, and a look that cannot be had is no "no".
+        let switch = mux.switch_to(arena, &id, None).map(drop);
+        let apps = mux.apps(arena).map(drop);
         for (verb, result) in [
             ("screen", screen),
             ("send_if_unchanged", typed.map(drop)),
             ("forget", forget),
+            ("switch", switch),
+            ("apps", apps),
         ] {
             match result {
                 Err(error) if is(&error) => {}
@@ -851,6 +1042,312 @@ mod tests {
 
     fn failed(error: &MuxError) -> bool {
         matches!(error, MuxError::Failed { .. })
+    }
+
+    /// What a run of the tool answers in a test, to what the script was
+    /// told.
+    type Answer = Result<serde_json::Value, ExecError>;
+
+    /// Whoever runs commands on the host of an Arena, in a test: it notes
+    /// what the script is told on its standard input, and answers every run
+    /// of the tool as the test says.
+    struct Canned {
+        told: RefCell<Vec<serde_json::Value>>,
+        answer: Box<dyn Fn(&serde_json::Value) -> Answer>,
+    }
+
+    impl ArenaExec for Canned {
+        fn run(&self, _: &ArenaName, call: &Asked) -> Result<Ran, ExecError> {
+            let told = call.stdin.as_deref().expect("the arguments of the script");
+            let told: serde_json::Value = serde_json::from_str(told).expect("JSON");
+            self.told.borrow_mut().push(told.clone());
+            let answer = (self.answer)(&told)?;
+            Ok(Ran {
+                code: Some(0),
+                stdout: answer.to_string(),
+                stderr: String::new(),
+            })
+        }
+    }
+
+    /// A mux whose one Arena, ganymede, is asked by `answer`, and what it
+    /// was told.
+    fn mux_asking(answer: impl Fn(&serde_json::Value) -> Answer + 'static) -> (RexMux, Rc<Canned>) {
+        let canned = Rc::new(Canned {
+            told: RefCell::new(Vec::new()),
+            answer: Box::new(answer),
+        });
+        let exec: Rc<dyn ArenaExec> = canned.clone();
+        let mux = RexMux::new(&["cat"]).unwrap();
+        let mux = mux.with_arena_over(arena("ganymede"), Server::own(), exec, "/there/rex");
+        (mux, canned)
+    }
+
+    /// The host of the daemon has an app of its own; the person works at
+    /// the one of their laptop. A script is connected too: the daemon's.
+    fn two_apps_and_a_script() -> serde_json::Value {
+        json!([
+            { "id": "client:aaaa", "kind": "app", "label": "desk", "name": "Rex.app",
+              "state": "connected" },
+            { "id": "client:cccc", "kind": "cli", "name": "rex", "state": "connected" },
+            { "id": "client:bbbb", "kind": "app", "label": "laptop", "name": "Rex.app",
+              "state": "connected" },
+        ])
+    }
+
+    /// What the script says of a server where the session sits in a window,
+    /// with these clients.
+    fn seen(clients: &serde_json::Value) -> serde_json::Value {
+        let terminal = json!({ "session_id": "session:1", "window_id": "window:7" });
+        json!({ "terminal": terminal, "clients": clients })
+    }
+
+    fn went(client: &str) -> serde_json::Value {
+        json!({ "client": client, "went": true })
+    }
+
+    fn timed_out(client: &str) -> serde_json::Value {
+        let said = r#"stream response "control-2" failed: Rex.app 1.6.0 did not answer within 600ms (status=504 code=timeout)"#;
+        json!({ "client": client, "went": false, "error": said })
+    }
+
+    fn broke_off(reason: &str) -> ExecError {
+        ExecError::BrokeOff {
+            arena: arena("ganymede"),
+            reason: reason.to_owned(),
+        }
+    }
+
+    #[test]
+    fn a_switch_asks_the_apps_the_setting_names_and_names_those_that_went() {
+        let (mux, canned) = mux_asking(|told| match told["op"].as_str() {
+            Some("apps") => Ok(seen(&two_apps_and_a_script())),
+            Some("show") => Ok(json!({ "asked": [went("client:bbbb")] })),
+            other => panic!("{other:?}"),
+        });
+        let mut mux = mux.with_apps(&["laptop"]).unwrap();
+        // Asked from a terminal: which app that is in, the tool does not
+        // say, and the setting does.
+        let from = Some("block:01a2aa07-231b-710d-a798-d2c572ee7520");
+
+        let answer = mux.switch_to(&arena("ganymede"), &id(), from);
+
+        let apps = vec!["laptop".to_owned()];
+        assert_eq!(answer, Ok(Switched::Yes { apps }));
+        let told = canned.told.borrow();
+        assert_eq!(told.len(), 2, "{told:?}");
+        // First where the terminal is and who is connected.
+        let wanted = json!({ "op": "apps", "namespace": "maykr", "id": id().to_string() });
+        assert_eq!(told[0], wanted);
+        // Then the named app is asked to go to the window, and no other.
+        let each = told[1]["each_ms"].as_u64().expect("a time");
+        let wanted = json!({
+            "op": "show", "session_id": "session:1", "window_id": "window:7",
+            "clients": ["client:bbbb"], "each_ms": each,
+        });
+        assert_eq!(told[1], wanted);
+        // It has what is left of the switch, less what a run of the tool
+        // takes around it.
+        let most = (SWITCH_WITHIN - SWITCH_RUN).as_millis();
+        assert!(
+            u128::from(each) > most / 2 && u128::from(each) <= most,
+            "{each}"
+        );
+    }
+
+    #[test]
+    fn without_a_setting_every_app_is_asked_and_they_share_the_time() {
+        let outcome = Rc::new(RefCell::new(json!([])));
+        let says = Rc::clone(&outcome);
+        let (mut mux, canned) = mux_asking(move |told| match told["op"].as_str() {
+            Some("apps") => Ok(seen(&two_apps_and_a_script())),
+            Some("show") => Ok(json!({ "asked": says.borrow().clone() })),
+            other => panic!("{other:?}"),
+        });
+        let ganymede = arena("ganymede");
+
+        *outcome.borrow_mut() = json!([timed_out("client:aaaa"), went("client:bbbb")]);
+        let answer = mux.switch_to(&ganymede, &id(), None);
+
+        // The apps, in the order the server lists them. Not the script.
+        let apps = vec!["laptop".to_owned()];
+        assert_eq!(answer, Ok(Switched::Yes { apps }));
+        let told = canned.told.borrow()[1].clone();
+        assert_eq!(told["clients"], json!(["client:aaaa", "client:bbbb"]));
+        // Each has the same share, and both together no more than one alone.
+        let each = u128::from(told["each_ms"].as_u64().expect("a time"));
+        assert!(
+            each > 0 && each * 2 <= (SWITCH_WITHIN - SWITCH_RUN).as_millis(),
+            "{each}"
+        );
+
+        // A request that timed out is no yes, also when it is all there is.
+        *outcome.borrow_mut() = json!([timed_out("client:aaaa"), timed_out("client:bbbb")]);
+        match mux.switch_to(&ganymede, &id(), None) {
+            Ok(Switched::No { why }) => assert_eq!(
+                why,
+                "the app desk did not answer in time; the app laptop did not answer in time"
+            ),
+            other => panic!("{other:?}"),
+        }
+        // Nor is an answer of the script that leaves an app out.
+        *outcome.borrow_mut() = json!({});
+        match mux.switch_to(&ganymede, &id(), None) {
+            Ok(Switched::No { why }) => assert!(why.contains("was not asked"), "{why}"),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_switch_with_nobody_to_ask_asks_nobody() {
+        let script = json!([{ "id": "client:cccc", "kind": "cli", "name": "rex" }]);
+        let (mut mux, canned) = mux_asking(move |told| match told["op"].as_str() {
+            Some("apps") => Ok(seen(&script)),
+            other => panic!("{other:?}"),
+        });
+
+        let answer = mux.switch_to(&arena("ganymede"), &id(), None);
+
+        let why = "no app is connected to the mux of ganymede".to_owned();
+        assert_eq!(answer, Ok(Switched::No { why }));
+        assert_eq!(canned.told.borrow().len(), 1);
+
+        // An app that is named and not there is named in the answer.
+        let (mux, canned) = mux_asking(|_| Ok(seen(&two_apps_and_a_script())));
+        let mut mux = mux.with_apps(&["tablet"]).unwrap();
+        let answer = mux.switch_to(&arena("ganymede"), &id(), None);
+        let why = "the app tablet is not connected to the mux of ganymede".to_owned();
+        assert_eq!(answer, Ok(Switched::No { why }));
+        assert_eq!(canned.told.borrow().len(), 1);
+    }
+
+    #[test]
+    fn a_session_without_a_terminal_or_a_window_is_not_shown_and_no_app_is_asked() {
+        let ganymede = arena("ganymede");
+        let nowhere = json!({ "terminal": { "session_id": "session:1" } });
+        for (place, wanted) in [
+            // An empty table is what a script returns for no clients.
+            (
+                json!({ "clients": {} }),
+                format!("the arena ganymede has no session {}", id()),
+            ),
+            (
+                json!({ "clients": two_apps_and_a_script() }),
+                format!("the arena ganymede has no session {}", id()),
+            ),
+            (nowhere, format!("the terminal of {} is in no window", id())),
+        ] {
+            let (mut mux, canned) = mux_asking(move |_| Ok(place.clone()));
+
+            let answer = mux.switch_to(&ganymede, &id(), None);
+
+            assert_eq!(answer, Ok(Switched::No { why: wanted }));
+            assert_eq!(canned.told.borrow().len(), 1);
+        }
+    }
+
+    #[test]
+    fn a_switch_that_is_cut_off_is_a_no_and_no_error() {
+        let ganymede = arena("ganymede");
+        // The tool does not come back: the mux of an Arena that is there
+        // and does not answer in the time a switch has.
+        let mut mux = mux_running(stand_in("hangs"));
+        let mut quicker = Duration::MAX;
+        for _ in 0..2 {
+            let asked = Instant::now();
+            let answer = mux.switch_to(&ganymede, &id(), None);
+            quicker = quicker.min(asked.elapsed());
+            match answer {
+                Ok(Switched::No { why }) => {
+                    assert!(why.contains("did not say in time where"), "{why}");
+                    assert!(why.contains("no answer within"), "{why}");
+                }
+                other => panic!("{other:?}"),
+            }
+        }
+        // The quicker of two, as the Mux contract measures it: a host with
+        // much to do is slow now and then.
+        assert!(quicker >= SWITCH_WITHIN, "{quicker:?}");
+        assert!(quicker < Duration::from_secs(2), "{quicker:?}");
+
+        // On another host the way there says that it gave up. While the
+        // apps were asked, they may have gone all the same: nobody said so.
+        let (mut mux, _) = mux_asking(|told| match told["op"].as_str() {
+            Some("apps") => Ok(seen(&two_apps_and_a_script())),
+            _ => Err(broke_off("given up after 1.2s")),
+        });
+        let why = "asked desk, laptop, and no answer came in time: given up after 1.2s";
+        let answer = mux.switch_to(&ganymede, &id(), None);
+        assert_eq!(
+            answer,
+            Ok(Switched::No {
+                why: why.to_owned()
+            })
+        );
+        let (mut mux, canned) = mux_asking(|_| Err(broke_off("given up after 1.5s")));
+        match mux.switch_to(&ganymede, &id(), None) {
+            Ok(Switched::No { why }) => assert!(why.contains("did not say in time"), "{why}"),
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(canned.told.borrow().len(), 1);
+        // Every other verb fails when its call breaks off, as before.
+        let listed = mux.list(&ganymede);
+        assert!(matches!(listed, Err(MuxError::Failed { .. })), "{listed:?}");
+    }
+
+    #[test]
+    fn a_switch_fails_where_no_command_can_be_run_and_where_the_asking_fails() {
+        let ganymede = arena("ganymede");
+        let away = || ExecError::Unreachable {
+            arena: arena("ganymede"),
+            reason: "no route".to_owned(),
+        };
+        let (mut mux, _) = mux_asking(move |_| Err(away()));
+        let answer = mux.switch_to(&ganymede, &id(), None);
+        assert!(
+            matches!(answer, Err(MuxError::Unreachable { .. })),
+            "{answer:?}"
+        );
+
+        // The server went between the look and the asking.
+        let (mut mux, canned) = mux_asking(move |told| match told["op"].as_str() {
+            Some("apps") => Ok(seen(&two_apps_and_a_script())),
+            _ => Err(away()),
+        });
+        let answer = mux.switch_to(&ganymede, &id(), None);
+        assert!(
+            matches!(answer, Err(MuxError::Unreachable { .. })),
+            "{answer:?}"
+        );
+        assert_eq!(canned.told.borrow().len(), 2);
+    }
+
+    #[test]
+    fn the_apps_of_an_arena_are_asked_for_without_a_look_at_any_session() {
+        let (mux, canned) = mux_asking(|_| Ok(json!({ "clients": two_apps_and_a_script() })));
+        let mux = mux.with_apps(&["laptop", "tablet"]).unwrap();
+
+        let apps = mux.apps(&arena("ganymede")).expect("an answer");
+
+        assert_eq!(*canned.told.borrow(), [json!({ "op": "apps" })]);
+        assert_eq!(
+            apps.named,
+            Some(vec!["laptop".to_owned(), "tablet".to_owned()])
+        );
+        assert_eq!(apps.asked, ["laptop"]);
+        assert_eq!(apps.missing, ["tablet"]);
+        assert_eq!(apps.others, ["desk"]);
+    }
+
+    #[test]
+    fn a_setting_of_apps_that_holds_no_label_is_refused() {
+        let mux = || RexMux::new(&["cat"]).unwrap();
+        for label in ["", " ", "a\nb"] {
+            let refused = mux().with_apps(&["laptop", label]).map(drop);
+            assert!(matches!(refused, Err(ConfigError::BadApp(_))), "{label:?}");
+        }
+        assert!(mux().with_apps::<&str>(&[]).is_ok());
+        assert!(mux().with_apps(&["laptop", "the one upstairs"]).is_ok());
     }
 
     #[test]
@@ -891,7 +1388,7 @@ mod tests {
             .with_arena(arena("triton"), triton);
         let arguments = json!({ "op": "survey", "namespace": "maykr" });
 
-        let call = |name| mux.call(mux.at(&arena(name)).unwrap(), &arguments);
+        let call = |name| mux.call(mux.at(&arena(name)).unwrap(), &arguments, None);
         let (own, other) = (call("ganymede"), call("triton"));
 
         assert_eq!(own.program, Path::new("rex"));
@@ -1158,6 +1655,8 @@ mod tests {
             "block.close",
             "block.event",
             "block.method",
+            "client.list",
+            "client.perform",
             "server.status",
             "session.attach",
             "session.attach_all",
@@ -1184,5 +1683,15 @@ mod tests {
         assert_eq!(closes.len(), 1, "{closes:?}");
         assert!(closes[0].contains("block_id = t.block_id"), "{}", closes[0]);
         assert!(!closes[0].contains("window_id"), "{}", closes[0]);
+        // An app is asked for one thing, to go to a session, and for nothing
+        // that changes one: the action stands in the text, once.
+        let performs = requests.iter().filter(|name| *name == "client.perform");
+        assert_eq!(performs.count(), 1);
+        let actions: Vec<&str> = SCRIPT
+            .lines()
+            .map(str::trim)
+            .filter(|line| line.starts_with("action ="))
+            .collect();
+        assert_eq!(actions, [r#"action = "session.select","#]);
     }
 }

@@ -3,6 +3,7 @@
 -- hands in on standard input, never on the command line:
 --
 --   op         survey | start | send | stop | view | forget | reach
+--              apps | show, to bring a session before a person
 --              find | look | type, for a terminal the adapter did not make
 --   namespace  the namespace of the mux
 --   id         the summon the verb is about; without it, a survey is of
@@ -15,6 +16,10 @@
 --   text       send: what to hand to the session
 --   seen       send: where the input box stood and what its lines held
 --              (from_bottom, lines); the text is typed only if they still do
+--   session_id, window_id
+--              show: the window to go to, as `apps` gave it
+--   clients    show: whom to ask, by what the server calls each
+--   each_ms    show: how long each of them is waited for
 --   name       find, look, type: what the server calls the terminal
 --   under      find: process ids, one of which must be in front of it
 --   instance   look, type: the instance of the server it was found on
@@ -370,6 +375,65 @@ if a.op == "reach" then
   local status, err = rex.call("server.status")
   if status == nil then fail("server.status", err) end
   return { instance = status.instance_id }
+end
+
+if a.op == "apps" then
+  -- Where the terminal of a session is, and who is connected to the server.
+  -- Without an id only the second: nothing is looked for then.
+  local answer = {}
+  if a.id ~= nil then
+    local found = look(a.id).found
+    -- The one that runs. Else the one whose program ended by itself, which
+    -- still shows its last screen. Else what a restart of the server left in
+    -- its place.
+    local t = first(found, "running") or first(found, "exited") or found[1]
+    if t ~= nil then
+      answer.terminal = { session_id = t.session_id, window_id = t.window_id }
+    end
+  end
+  -- Every client, with what it says it is, the label a person gave it, and
+  -- whether its connection stands. Which of them is an app to ask is worked
+  -- out by the adapter, where it can be tested without a server.
+  local listed, err = rex.call("client.list")
+  if listed == nil then fail("client.list", err) end
+  answer.clients = {}
+  for _, c in ipairs(listed.clients or {}) do
+    local info = c.info or {}
+    table.insert(answer.clients, {
+      id = c.client_id,
+      kind = info.kind,
+      label = info.label,
+      name = info.name,
+      state = c.connection_state,
+    })
+  end
+  return answer
+end
+
+if a.op == "show" then
+  -- Asks each client to go to the window, one after the other, whatever the
+  -- one before did. Each is waited for as long as the adapter says, which
+  -- shares its time out among them. One that gives no answer in its share is
+  -- not told that nobody waits any more, and may still go later: that is no
+  -- yes.
+  local asked = {}
+  for _, client in ipairs(a.clients or {}) do
+    local done, err = rex.call("client.perform", {
+      client_id = client,
+      action = "session.select",
+      args = { session_id = a.session_id, window_id = a.window_id },
+      timeout_ms = a.each_ms,
+    })
+    local outcome = { client = client, went = false }
+    -- It went when the server says who performed what was asked.
+    if type(done) == "table" and done.performed_by ~= nil then
+      outcome.went = true
+    elseif err ~= nil then
+      outcome.error = tostring(err)
+    end
+    table.insert(asked, outcome)
+  end
+  return { asked = asked }
 end
 
 if a.op == "view" then

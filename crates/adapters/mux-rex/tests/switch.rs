@@ -1,0 +1,453 @@
+//! Bringing a session before a person: `switch_to` on real rex servers, and
+//! the two verbs of the script behind it.
+//!
+//! No app is connected to a private server, so through the adapter these
+//! tests see what a switch says when nothing shows the session. What an app
+//! is asked, and what is made of its answer, is seen one layer down: the
+//! script of the adapter is run with the name of a stand-in for an app
+//! (`support::StandIn`), a client that answers as an app would. That an app
+//! then shows the window is what only eyes can tell.
+//!
+//! No test here runs without `rex`. Set `MAYKR_TEST_REX=skip` to leave them
+//! out, on a machine that does not have it.
+
+mod support;
+
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
+
+use maykr_core::{ArenaName, LaunchSpec, Mux, MuxError, SessionState, Started, SummonId, Switched};
+use maykr_mux_rex::RexMux;
+use maykr_testkit::mux_contract::MuxBench;
+use serde_json::{Value, json};
+use support::{Answers, Bench, MUX_SCRIPT, PrivateServer, arena, skipped};
+
+/// The server all tests of this process share. Each has a namespace and a
+/// Project of its own on it.
+fn server() -> &'static PrivateServer {
+    static SERVER: OnceLock<PrivateServer> = OnceLock::new();
+    SERVER.get_or_init(|| PrivateServer::start("switch", &support::UNLIMITED))
+}
+
+fn bench() -> Bench {
+    Bench::new(&["cat"], server(), server(), server().no_server())
+}
+
+/// A Project no other test has, and the summon of its UAC.
+fn uac() -> (String, SummonId) {
+    let project = format!("p{}-{}", std::process::id(), support::next());
+    let id = format!("7:r1-mail:uac@{project}");
+    (project, id.parse().expect("an id"))
+}
+
+fn start(bench: &mut Bench, id: &SummonId) {
+    let spec = LaunchSpec::for_summon(id, &"maykr-12".parse().unwrap());
+    let started = bench.mux.start(&arena("ganymede"), id, &spec);
+    assert_eq!(started, Ok(Started::New), "{id}");
+}
+
+/// A bench with one session that runs, and its Project.
+fn started() -> (Bench, String, SummonId) {
+    let (project, id) = uac();
+    let mut bench = bench();
+    start(&mut bench, &id);
+    (bench, project, id)
+}
+
+/// Runs one verb of the adapter's script as the adapter does.
+fn verb(bench: &Bench, op: &str, id: Option<&SummonId>, more: Value) -> Value {
+    let mut arguments = json!({ "op": op, "namespace": bench.namespace });
+    if let Some(id) = id {
+        arguments["id"] = json!(id.to_string());
+    }
+    for (key, value) in more.as_object().into_iter().flatten() {
+        arguments[key] = value.clone();
+    }
+    server().script(MUX_SCRIPT, &arguments)
+}
+
+/// The clients the script lists, each as it gives it.
+fn clients(answer: &Value) -> Vec<Value> {
+    answer["clients"].as_array().cloned().unwrap_or_default()
+}
+
+fn client<'a>(listed: &'a [Value], id: &str) -> Option<&'a Value> {
+    listed.iter().find(|client| client["id"] == id)
+}
+
+/// Asks the clients to go to a window, as the adapter does, and gives what
+/// came of each.
+fn show(bench: &Bench, place: &Value, clients: &[&str], each_ms: u64) -> Vec<Value> {
+    let more = json!({
+        "session_id": place["session_id"], "window_id": place["window_id"],
+        "clients": clients, "each_ms": each_ms,
+    });
+    let answer = verb(bench, "show", None, more);
+    answer["asked"].as_array().cloned().unwrap_or_default()
+}
+
+/// Where the script says the terminal of the session is.
+fn place(bench: &Bench, id: &SummonId) -> Value {
+    verb(bench, "apps", Some(id), json!({}))["terminal"].clone()
+}
+
+/// Why a switch showed nothing, when the mux gave its answer in time. The
+/// tests of a process ask one server together, and on a host with much to do
+/// a run of the tool can take longer than a switch has: then the switch says
+/// that, which is an answer too (`a_switch_that_is_cut_off_is_a_no`, among
+/// the unit tests), and it is asked again.
+fn no(mut switch: impl FnMut() -> Result<Switched, MuxError>) -> String {
+    for _ in 0..20 {
+        match switch() {
+            Ok(Switched::No { why }) if why.contains("in time") => {}
+            Ok(Switched::No { why }) => return why,
+            other => panic!("{other:?}"),
+        }
+    }
+    panic!("the mux gave no answer in time, twenty times over")
+}
+
+// Through the adapter: nothing shows the session.
+
+#[test]
+fn without_an_app_a_switch_says_that_none_is_connected() {
+    if skipped().is_some() {
+        return;
+    }
+    let (mut bench, _, id) = started();
+    let ganymede = arena("ganymede");
+    // A client is connected that would say yes, were it asked. It is a
+    // script, as the daemon's own calls are, and no app.
+    let script = server().stand_in(Answers::Went);
+
+    let why = no(|| bench.mux.switch_to(&ganymede, &id, None));
+
+    assert_eq!(why, "no app is connected to the mux of ganymede");
+    assert_eq!(script.heard(), Vec::<Value>::new());
+    // The terminal a person asks from changes nothing about it.
+    let from = Some("block:01a2aa07-231b-710d-a798-d2c572ee7520");
+    let why = no(|| bench.mux.switch_to(&ganymede, &id, from));
+    assert_eq!(why, "no app is connected to the mux of ganymede");
+    assert_eq!(script.heard(), Vec::<Value>::new());
+    assert_eq!(bench.mux.state(&ganymede, &id), SessionState::Running);
+}
+
+#[test]
+fn a_named_app_that_is_not_connected_is_named_in_the_answer() {
+    if skipped().is_some() {
+        return;
+    }
+    let (project, id) = uac();
+    let ganymede = arena("ganymede");
+    let mut bench = bench();
+    start(&mut bench, &id);
+    let named = |labels: &[&str]| {
+        let mux = RexMux::new(&["cat"]).unwrap();
+        let mux = mux.with_namespace(&bench.namespace).unwrap();
+        let mux = mux.with_apps(labels).unwrap();
+        server().known_to(mux, &ganymede)
+    };
+
+    let asked = |labels: &[&str]| {
+        let mut mux = named(labels);
+        no(|| mux.switch_to(&ganymede, &id, None))
+    };
+    assert_eq!(
+        asked(&["laptop"]),
+        "the app laptop is not connected to the mux of ganymede"
+    );
+    assert_eq!(
+        asked(&["laptop", "tablet"]),
+        "the apps laptop and tablet are not connected to the mux of ganymede"
+    );
+    // A mux that is told to ask no app asks none, whoever is connected.
+    assert_eq!(
+        asked(&[]),
+        "no app is asked: the setting of this mux names none"
+    );
+    assert_eq!(server().tabs_of(&project).len(), 1);
+}
+
+#[test]
+fn a_switch_to_a_session_that_is_not_there_names_it() {
+    if skipped().is_some() {
+        return;
+    }
+    let (mut bench, _, id) = started();
+    let ganymede = arena("ganymede");
+    let (_, never) = uac();
+
+    let why = no(|| bench.mux.switch_to(&ganymede, &never, None));
+    assert_eq!(why, format!("the arena ganymede has no session {never}"));
+    // One that was stopped has no terminal to show.
+    bench.mux.stop(&ganymede, &id).unwrap();
+    let why = no(|| bench.mux.switch_to(&ganymede, &id, None));
+    assert_eq!(why, format!("the arena ganymede has no session {id}"));
+    assert_eq!(bench.mux.state(&ganymede, &id), SessionState::Absent);
+    // An Arena whose server is away is not one without the session.
+    let nereid: ArenaName = arena("nereid");
+    let away = bench.mux.switch_to(&nereid, &id, None);
+    assert!(
+        matches!(&away, Err(MuxError::Unreachable { arena, .. }) if *arena == nereid),
+        "{away:?}"
+    );
+}
+
+#[test]
+fn the_apps_of_an_arena_are_told_for_a_check() {
+    if skipped().is_some() {
+        return;
+    }
+    let bench = bench();
+    let ganymede = arena("ganymede");
+    // A script that is connected is no app, whatever the setting.
+    let _script = server().stand_in(Answers::Went);
+
+    let every = bench.mux.apps(&ganymede).expect("an answer");
+    assert_eq!(every.named, None);
+    assert!(every.asked.is_empty() && every.missing.is_empty() && every.others.is_empty());
+    assert_eq!(
+        every.lines(),
+        ["a session is shown in every connected app: none is connected"]
+    );
+
+    let mux = RexMux::new(&["cat"]).unwrap();
+    let mux = mux.with_apps(&["laptop", "tablet"]).unwrap();
+    let named = server().known_to(mux, &ganymede);
+    let seen = named.apps(&ganymede).expect("an answer");
+    assert_eq!(seen.missing, ["laptop", "tablet"]);
+    assert_eq!(
+        seen.lines(),
+        ["a session is shown in the apps named: laptop (not connected), tablet (not connected)"]
+    );
+    // It says so when the server cannot be asked, and looks for no session:
+    // one that an earlier maykr left open does not stop it.
+    let old = format!("{} left open", bench.namespace);
+    let kept = server().session_by_hand(&format!("kept-{}", bench.namespace), &old);
+    assert!(bench.mux.apps(&ganymede).is_ok());
+    server().take_away(&kept);
+    let away = bench.mux.apps(&arena("nereid"));
+    assert!(
+        matches!(away, Err(MuxError::Unreachable { .. })),
+        "{away:?}"
+    );
+}
+
+// The script: where the terminal is, and who is connected.
+
+#[test]
+fn the_script_says_where_the_terminal_of_a_session_is_and_who_is_connected() {
+    if skipped().is_some() {
+        return;
+    }
+    let (bench, project, id) = started();
+    let script = server().stand_in(Answers::Never);
+
+    let answer = verb(&bench, "apps", Some(&id), json!({}));
+
+    // The window of the session, in the session of rex of its Project.
+    let tabs = server().tabs_of(&project);
+    assert_eq!(tabs.len(), 1, "{tabs:?}");
+    let wanted = json!({ "session_id": tabs[0].session_id, "window_id": tabs[0].window_id });
+    assert_eq!(answer["terminal"], wanted);
+    // Every client, with what it says it is: which of them is an app to ask
+    // is not the script's to say.
+    let listed = clients(&answer);
+    let seen = client(&listed, &script.id).expect("the stand-in");
+    let wanted = json!({ "id": script.id, "kind": "cli", "name": "rex", "state": "connected" });
+    assert_eq!(*seen, wanted);
+    // And none of them is an app, on a server of the tests.
+    assert!(
+        listed.iter().all(|client| client["kind"] != "app"),
+        "{listed:?}"
+    );
+
+    // No session under the id: no terminal. Who is connected is told still.
+    let (_, never) = uac();
+    let answer = verb(&bench, "apps", Some(&never), json!({}));
+    assert_eq!(answer["terminal"], Value::Null);
+    assert!(client(&clients(&answer), &script.id).is_some());
+    // Without an id nothing is looked for.
+    let answer = verb(&bench, "apps", None, json!({}));
+    assert_eq!(answer["terminal"], Value::Null);
+    assert!(client(&clients(&answer), &script.id).is_some());
+}
+
+#[test]
+fn the_terminal_to_show_is_the_one_that_runs_else_the_one_that_ended_by_itself() {
+    if skipped().is_some() {
+        return;
+    }
+    let (mut bench, project, id) = started();
+    let ganymede = arena("ganymede");
+    bench.end(&ganymede, &id);
+    let record = server().tabs_of(&project);
+    assert_eq!(record.len(), 1, "{record:?}");
+
+    // The terminal of one that ended by itself still shows its last screen.
+    let ended = place(&bench, &id);
+    assert_eq!(ended["window_id"], json!(record[0].window_id));
+
+    // Should a second one run under the id, that one is the session.
+    let label = server().terminals(&bench.prefix(&id)).remove(0);
+    server().tab_by_hand(&record[0].session_id, &label);
+    let tabs = server().tabs_of(&project);
+    assert_eq!(tabs.len(), 2, "{tabs:?}");
+    assert_eq!(bench.mux.state(&ganymede, &id), SessionState::Running);
+    let runs = place(&bench, &id);
+    assert_eq!(runs["window_id"], json!(tabs[1].window_id));
+    assert_ne!(runs, ended);
+}
+
+#[test]
+fn a_client_whose_connection_dropped_is_listed_as_lost() {
+    if skipped().is_some() {
+        return;
+    }
+    let (bench, project, id) = started();
+    let home = server().tabs_of(&project).remove(0).session_id;
+    // An app is attached to the sessions of its server, and the server
+    // waits for such a client when its connection drops.
+    let mut app = server().stand_in_attached(Answers::Went, &home);
+    let state = |id: &str| {
+        let listed = clients(&verb(&bench, "apps", None, json!({})));
+        client(&listed, id).map(|client| client["state"].clone())
+    };
+    assert_eq!(state(&app.id), Some(json!("connected")));
+
+    app.drop_off();
+
+    assert_eq!(state(&app.id), Some(json!("lost")));
+    // Asked all the same, it is not there to answer, and the server says so
+    // without waiting for it.
+    let place = place(&bench, &id);
+    let outcome = show(&bench, &place, &[&app.id], 5000);
+    assert_eq!(outcome.len(), 1, "{outcome:?}");
+    assert_eq!(outcome[0]["went"], false);
+    let said = outcome[0]["error"].as_str().expect("why");
+    assert!(said.contains("code=client_unavailable"), "{said}");
+}
+
+// The script: asking.
+
+#[test]
+fn a_client_that_is_asked_is_told_the_window_and_went_when_the_server_says_so() {
+    if skipped().is_some() {
+        return;
+    }
+    let (bench, _, id) = started();
+    let app = server().stand_in(Answers::Went);
+    let place = place(&bench, &id);
+
+    let outcome = show(&bench, &place, &[&app.id], 1000);
+
+    assert_eq!(outcome, [json!({ "client": app.id, "went": true })]);
+    // What an app is asked for: to go to the session, and in it to the
+    // window. Nothing else, and once.
+    let wanted = json!({
+        "action": "session.select",
+        "args": { "session_id": place["session_id"], "window_id": place["window_id"] },
+    });
+    assert_eq!(app.heard(), [wanted]);
+}
+
+#[test]
+fn a_client_that_refuses_did_not_go_and_its_words_come_back() {
+    if skipped().is_some() {
+        return;
+    }
+    let (bench, _, id) = started();
+    let app = server().stand_in(Answers::Refuses);
+
+    let outcome = show(&bench, &place(&bench, &id), &[&app.id], 1000);
+
+    assert_eq!(outcome.len(), 1, "{outcome:?}");
+    assert_eq!(outcome[0]["client"], json!(app.id));
+    assert_eq!(outcome[0]["went"], false);
+    let said = outcome[0]["error"].as_str().expect("why");
+    assert!(said.contains("not while a dialog is open"), "{said}");
+    assert!(said.ends_with("(status=403 code=refused)"), "{said}");
+    assert_eq!(app.heard().len(), 1);
+}
+
+#[test]
+fn a_client_that_does_not_react_is_given_up_after_its_share_of_the_time() {
+    if skipped().is_some() {
+        return;
+    }
+    let (bench, _, id) = started();
+    let app = server().stand_in(Answers::Never);
+    let place = place(&bench, &id);
+
+    let asked = Instant::now();
+    let outcome = show(&bench, &place, &[&app.id], 300);
+    let took = asked.elapsed();
+
+    // No error of the script: an outcome, and not a yes.
+    assert_eq!(outcome.len(), 1, "{outcome:?}");
+    assert_eq!(outcome[0]["went"], false);
+    let said = outcome[0]["error"].as_str().expect("why");
+    // It was waited for as long as it was given: the server says how long
+    // that was. Left to itself the server waits ten seconds.
+    assert!(
+        said.ends_with("did not answer within 300ms (status=504 code=timeout)"),
+        "{said}"
+    );
+    assert!(took >= Duration::from_millis(300), "{took:?}");
+    assert!(took < Duration::from_secs(8), "{took:?}");
+    assert_eq!(app.heard().len(), 1);
+}
+
+#[test]
+fn a_client_that_left_did_not_go() {
+    if skipped().is_some() {
+        return;
+    }
+    let (bench, _, id) = started();
+    // A name of the form the server gives, which no client of it has: as of
+    // one that has left for good.
+    let gone = "client:01a2adbf-0000-7000-8000-000000000000";
+
+    let outcome = show(&bench, &place(&bench, &id), &[gone], 1000);
+
+    assert_eq!(outcome.len(), 1, "{outcome:?}");
+    assert_eq!(outcome[0]["went"], false);
+    let said = outcome[0]["error"].as_str().expect("why");
+    assert!(said.ends_with("(status=404 code=not_found)"), "{said}");
+}
+
+#[test]
+fn every_client_is_asked_in_its_turn_whatever_the_one_before_did() {
+    if skipped().is_some() {
+        return;
+    }
+    let (bench, _, id) = started();
+    let silent = server().stand_in(Answers::Never);
+    let refuses = server().stand_in(Answers::Refuses);
+    let goes = server().stand_in(Answers::Went);
+    let place = place(&bench, &id);
+
+    let asked = Instant::now();
+    let outcome = show(&bench, &place, &[&silent.id, &refuses.id, &goes.id], 300);
+    let took = asked.elapsed();
+
+    let went: Vec<(&str, bool)> = outcome
+        .iter()
+        .map(|one| (one["client"].as_str().unwrap(), one["went"] == true))
+        .collect();
+    let wanted = [
+        (silent.id.as_str(), false),
+        (refuses.id.as_str(), false),
+        (goes.id.as_str(), true),
+    ];
+    assert_eq!(went, wanted);
+    // Only the one that did not react took its share, and no more than it.
+    let said = outcome[0]["error"].as_str().expect("why");
+    assert!(said.contains("did not answer within 300ms"), "{said}");
+    assert!(took < Duration::from_secs(8), "{took:?}");
+    for app in [&silent, &refuses, &goes] {
+        assert_eq!(app.heard().len(), 1);
+    }
+    // With nobody to ask, nobody is asked.
+    assert_eq!(show(&bench, &place, &[], 300), Vec::<Value>::new());
+}
