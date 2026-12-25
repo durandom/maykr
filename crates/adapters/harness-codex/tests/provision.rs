@@ -38,6 +38,7 @@ mkdir -p "${CODEX_HOME:-$HOME/.codex}/tmp/arg0" && echo x > "${CODEX_HOME:-$HOME
 echo x > "$HOME/.left"
 {
     printf 'call %s\n' "$HOME"
+    printf 'settings %s\ntemporary %s\n' "${CODEX_HOME-}" "${TMPDIR-}"
     for word do printf ' %s\n' "$word"; done
 } >> "$here/calls"
 refuse() { echo "WARNING: something else" >&2; printf 'Error: %s\n\nCaused by:\n    the reason\n' "$1" >&2; exit "$2"; }
@@ -92,10 +93,14 @@ fn release(profile: &str) -> CodexRelease {
     CodexRelease::new(&Profile::parse(profile).expect("a profile"))
 }
 
-/// One call the stand-in had: the home it was given, and its words.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// One call the stand-in had: the directories it was given, and its words.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct Asked {
     home: PathBuf,
+    /// Where it was told that its settings are.
+    settings: PathBuf,
+    /// Where it was told to put temporary files.
+    temporary: PathBuf,
     words: Vec<String>,
 }
 
@@ -163,15 +168,16 @@ impl Stage {
         let calls = fs::read_to_string(self.scratch.dir("bin").join("calls"));
         let mut asked: Vec<Asked> = Vec::new();
         for line in calls.unwrap_or_default().lines() {
-            match line.strip_prefix("call ") {
-                Some(home) => asked.push(Asked {
-                    home: home.into(),
-                    words: Vec::new(),
-                }),
-                None => {
-                    let call = asked.last_mut().expect("a call");
-                    call.words.push(line[1..].to_owned());
-                }
+            let (what, value) = line.split_once(' ').expect("a name and a value");
+            if what == "call" {
+                asked.push(Asked::default());
+            }
+            let call = asked.last_mut().expect("a call");
+            match what {
+                "call" => call.home = value.into(),
+                "settings" => call.settings = value.into(),
+                "temporary" => call.temporary = value.into(),
+                _ => call.words.push(value.to_owned()),
             }
         }
         asked
@@ -363,6 +369,32 @@ fn a_program_that_refuses_an_option_is_no_good_and_its_words_are_told() {
     assert!(failed[0].1.contains("message"), "{failed:?}");
 }
 
+/// What a program says goes into the state of the daemon and to a person.
+#[test]
+fn the_words_of_a_program_that_fails_are_told_and_a_long_text_is_cut() {
+    let stage = Stage::new();
+    let fails = |how: &str| {
+        let script =
+            format!("#!/bin/sh\n[ \"$1\" != --version ] || exec echo codex-cli 0.190.0\n{how}\n");
+        stage.script(&script);
+        failures(&stage.check(&shipped())).remove(0).1
+    };
+    // It calls it no error.
+    let why = fails("echo 'the disk is full' >&2; exit 7");
+    assert!(why.contains("exit code 7: the disk is full"), "{why}");
+    // It says nothing.
+    let why = fails("exit 7");
+    assert!(why.contains("exit code 7"), "{why}");
+    // It ends with a page of help.
+    let why = fails("echo Error: it starts so >&2; yes 'and goes on' | head -5000 >&2; exit 2");
+    assert!(why.contains("Error: it starts so and goes on"), "{why}");
+    assert!(why.len() < 500, "{}", why.len());
+    // It puts all of it into one line, and calls it no error.
+    let why = fails("yes 'and goes on' | head -5000 | tr '\\n' ' ' >&2; exit 2");
+    assert!(why.contains("exit code 2: and goes on"), "{why}");
+    assert!(why.len() < 500, "{}", why.len());
+}
+
 /// A key that the Slayer declares is an option of every start. One the
 /// program does not know would end each of them.
 #[test]
@@ -440,6 +472,13 @@ fn a_check_leaves_nothing_in_the_home_of_the_user() {
     for given in homes {
         assert!(given.is_absolute() && *given != home, "{given:?}");
         assert!(!given.exists(), "{given:?}");
+    }
+    // Both are said, whatever the host has set: the settings of the user
+    // may lie elsewhere, and a home below the directory for temporary files
+    // gets a warning at each call.
+    for asked in &asked {
+        assert_eq!(asked.settings, asked.home.join(".codex"));
+        assert_eq!(asked.temporary, asked.home.join("tmp"));
     }
 }
 

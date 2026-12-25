@@ -61,17 +61,18 @@ fn away<S: AsRef<str>>(program: &str, words: &[S]) -> Call {
     Call::sh(AWAY, &all)
 }
 
-/// What the program said when it refused, in one line: from the error on,
-/// since a warning may stand before it.
+/// What the program said when it refused, in one short line: from the error
+/// on, since a warning may stand before it.
 fn words_of(ran: &Ran) -> String {
     let lines = ran.stderr.lines().map(str::trim);
     let error = lines.skip_while(|line| !line.to_lowercase().starts_with("error"));
     let error: Vec<&str> = error.filter(|line| !line.is_empty()).collect();
-    if error.is_empty() {
+    let words = if error.is_empty() {
         ran.said()
     } else {
-        error.join(" ").chars().take(400).collect()
-    }
+        error.join(" ")
+    };
+    words.chars().take(400).collect()
 }
 
 /// Runs the program away from the home of the user, and gives what it wrote.
