@@ -192,6 +192,25 @@ fn nothing_is_typed_blindly_started_stopped_or_forgotten_in_a_taken_seat() {
 }
 
 #[test]
+fn the_mux_below_is_not_asked_to_act_on_a_taken_seat() {
+    let b = bench();
+    let mut mux = b.mux();
+    let spec = LaunchSpec::for_summon(&b.id, &tracker());
+    // It would say that its Arena is away. It is not asked: the terminal
+    // is no session of its own, and the refusal is the daemon's.
+    b.inner.make_unreachable(&ganymede());
+    let refused = |done: Result<(), MuxError>| matches!(done, Err(MuxError::Failed { .. }));
+
+    assert!(refused(mux.send(&ganymede(), &b.id, POINTER)));
+    assert!(refused(mux.start(&ganymede(), &b.id, &spec).map(|_| ())));
+    assert!(refused(mux.stop(&ganymede(), &b.id)));
+    assert!(refused(mux.screen(&ganymede(), &b.id).map(|_| ())));
+    assert_eq!(mux.forget(&ganymede(), &b.id), Ok(()));
+
+    assert_eq!(b.typed(), Vec::<String>::new());
+}
+
+#[test]
 fn every_other_session_goes_straight_through() {
     let b = bench();
     let mut mux = b.mux();

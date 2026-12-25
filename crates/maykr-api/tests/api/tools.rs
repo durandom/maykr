@@ -5,7 +5,7 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use maykr_api::{Api, ErrorCode, Reply, Settings, Verb};
+use maykr_api::{Api, Credentials, ErrorCode, Reply, Request, Settings, TerminalClaim, Verb};
 use maykr_core::{ArenaName, Mux, Tool, ToolName, ToolVersion, Wanted};
 use maykr_engine::{HeldWork, ManagedTool, Tools};
 use maykr_testkit::{FakeBackup, FakeTool};
@@ -381,6 +381,89 @@ fn a_running_session_of_any_project_stands_against_an_upgrade() {
     assert_eq!(shelf.store.in_use(), Some(version("1.1.0")));
     assert_eq!(shelf.store.on_disk(), [version("1.1.0")]);
     assert_eq!(shelf.backup.taken(), 0);
+}
+
+/// The Slayer opens a terminal on ganymede, where the work store's tool
+/// lives, and takes the seat of the coordinating role from it. Gives what
+/// a command of the harness in it says of its terminal, and the
+/// credentials of the session in the seat.
+fn seated(w: &World) -> (impl Fn() -> Option<TerminalClaim>, Credentials) {
+    w.projects.terminals().open(&ganymede(), "terminal:1", 4711);
+    let claim = || {
+        Some(TerminalClaim {
+            name: "terminal:1".to_owned(),
+            under: vec![4711],
+        })
+    };
+    let take = Verb::SeatTake { terminal: claim() };
+    let Ok(Reply::SeatTaken(taken)) = w.call(&w.slayer(), take) else {
+        panic!("the seat is free");
+    };
+    (claim, Credentials::token(taken.token.clone()))
+}
+
+#[test]
+fn a_seat_taken_by_hand_does_not_stand_against_an_upgrade() {
+    let w = world();
+    let shelf = Shelf::new();
+    let (_, session) = seated(&w);
+
+    let done = shelf.call(&w, &w.slayer(), upgrade("work-store"));
+
+    // The session in the Slayer's terminal runs none of the daemon's
+    // tools: it is not counted, however long it sits there.
+    let Ok(Reply::ToolUpgrades { upgrades }) = done else {
+        panic!("an answer, not a refusal");
+    };
+    assert_eq!(
+        (upgrades[0].outcome.as_str(), upgrades[0].good),
+        ("upgraded", true)
+    );
+    assert!(upgrades[0].sessions.is_empty());
+    assert_eq!(shelf.store.in_use(), Some(version("1.2.0")));
+    // And the seat is as it was.
+    assert!(w.call(&session, Verb::Home {}).is_ok());
+}
+
+#[test]
+fn while_an_upgrade_has_closed_the_work_no_seat_is_taken_or_left() {
+    let w = world();
+    let shelf = Shelf::new();
+    shelf.backup.in_pieces(2);
+    let slayer = w.slayer();
+    let (claim, session) = seated(&w);
+    let mut api = shelf.api(&w);
+    let now = super::t(2);
+    let ask = |api: &mut TestApi, who: &Credentials, verb: Verb| {
+        let answer = api.handle(&Request::new(verb), who, now);
+        answer.into_result().map_err(|error| error.code)
+    };
+    let wanted = Request::new(upgrade("work-store"));
+    assert_eq!(api.begin_upgrade(&wanted, &slayer), Some(()));
+    // Up to the copy of the work, which closes it to every write.
+    while api.upgrading().as_deref() != Some("work-store: backup") {
+        assert!(api.upgrade_piece(now).is_none(), "the upgrade is over");
+    }
+
+    let left = ask(&mut api, &session, Verb::SeatLeave { seat: None });
+    let taken = ask(&mut api, &slayer, Verb::SeatTake { terminal: claim() });
+
+    // Both write the ledger, and are refused like every write.
+    assert_eq!(left.map(|_| ()), Err(ErrorCode::Unavailable));
+    assert_eq!(taken.map(|_| ()), Err(ErrorCode::Unavailable));
+    let done = loop {
+        if let Some(done) = api.upgrade_piece(now) {
+            break done;
+        }
+    };
+    assert!(matches!(
+        done.into_result(),
+        Ok(Reply::ToolUpgrades { upgrades }) if upgrades[0].good
+    ));
+    // The seat was neither left nor taken anew: its token is the one.
+    let left = ask(&mut api, &session, Verb::SeatLeave { seat: None });
+    let was_taken = matches!(left, Ok(Reply::SeatLeft { was_taken, .. }) if was_taken);
+    assert!(was_taken, "{left:?}");
 }
 
 #[test]

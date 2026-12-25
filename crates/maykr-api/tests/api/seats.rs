@@ -290,6 +290,34 @@ fn a_terminal_holds_one_seat_over_all_projects() {
     assert_eq!(unnamed, ErrorCode::ProjectRequired);
 }
 
+#[test]
+fn a_terminal_that_is_gone_holds_no_seat_of_another_project() {
+    let w = world();
+    let other: ProjectKey = parsed("other");
+    let add = Verb::ProjectAdd {
+        project: other.clone(),
+    };
+    w.call(&w.slayer(), add).expect("a second project");
+    open(&w, NAME, PROGRAM);
+    let take = |project: &ProjectKey, program: u32| {
+        let terminal = from(NAME, program);
+        let request = Request::new(Verb::SeatTake { terminal }).in_project(project.clone());
+        (w.api().handle(&request, &w.slayer(), t(1))).into_result()
+    };
+    assert!(take(&w.project, PROGRAM).is_ok());
+    // The server of the Arena starts again and brings the terminal back
+    // under its name: it is another one. The Slayer starts a harness in it.
+    w.projects.terminals().restart(&ganymede());
+    open(&w, NAME, 4800);
+
+    // No beat has given the seat of the first Project back yet.
+    assert_eq!(seated(&w, &w.project), [uac()]);
+    let taken = take(&other, 4800);
+
+    assert!(taken.is_ok(), "{taken:?}");
+    assert_eq!(seated(&w, &other).len(), 1);
+}
+
 // Summons.
 
 #[test]
@@ -406,6 +434,28 @@ fn brief_without_an_id_says_what_waits_for_a_taken_seat() {
         ..open
     };
     assert_eq!(asked(), [received]);
+}
+
+#[test]
+fn brief_without_an_id_lists_the_summons_of_the_seat_and_of_no_other() {
+    let w = world();
+    let (_, session) = taken(&w);
+    // A Sentinel works: the ledger holds its summon too.
+    w.sentinel_at_work(&w.one);
+    let state = w.projects.ledger(&w.project).state();
+    let mut held = state.intents.keys();
+    assert!(held.any(|id| *id.seat() == sentinel(&w.one)));
+    mail(&w, "A report is in.");
+    w.beat(t(2));
+
+    let asked = w.call(&session, Verb::Brief { summon: None });
+
+    let Ok(Reply::Summons { summons }) = asked else {
+        panic!("no list of summons: {asked:?}");
+    };
+    let ids: Vec<SummonId> = summons.into_iter().map(|waits| waits.summon).collect();
+    assert_eq!(ids, waiting(&w));
+    assert_eq!(ids.len(), 1);
 }
 
 #[test]
