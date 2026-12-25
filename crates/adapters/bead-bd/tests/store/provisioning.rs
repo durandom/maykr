@@ -5,7 +5,7 @@ use maykr_bead_bd::{BdStore, StoreError, Tool};
 use maykr_core::{Actor, BeadFilter, BeadStore, BeadUpdate, ProjectKey};
 
 use crate::support::{
-    Scratch, around, new_store_dir, program, project, skipped, t, task, tool, tree,
+    Scratch, around, new_store_dir, no_tool, program, project, skipped, t, task, tool, tree,
 };
 
 /// A daemon's home with one Project in it, and a home for the tool that
@@ -61,18 +61,14 @@ fn create_makes_the_store_of_a_project_and_is_safe_to_repeat() {
 }
 
 #[test]
-#[ignore = "full check: needs the real bd"]
 fn open_refuses_a_place_without_a_store_and_creates_nothing_there() {
-    if let Some(why) = skipped() {
-        return maykr_testkit::not_run(&why);
-    }
     let scratch = Scratch::new("open");
     let missing = scratch.path().join("projects/maykr/beads");
     let empty = scratch.path().join("empty");
     std::fs::create_dir_all(&empty).unwrap();
 
     for dir in [&missing, &empty] {
-        let refused = BdStore::open(&tool(), dir);
+        let refused = BdStore::open(&no_tool(), dir);
         assert!(
             matches!(&refused, Err(StoreError::NoStore { dir: named }) if named == dir),
             "{refused:?}"
@@ -82,16 +78,12 @@ fn open_refuses_a_place_without_a_store_and_creates_nothing_there() {
 }
 
 #[test]
-#[ignore = "full check: needs the real bd"]
 fn a_store_directory_that_is_not_an_absolute_path_is_refused() {
-    if let Some(why) = skipped() {
-        return maykr_testkit::not_run(&why);
-    }
     for dir in ["", "beads", "./projects/maykr/beads"] {
         let dir = std::path::Path::new(dir);
         for refused in [
-            BdStore::open(&tool(), dir),
-            BdStore::create(&tool(), dir, &project()),
+            BdStore::open(&no_tool(), dir),
+            BdStore::create(&no_tool(), dir, &project()),
         ] {
             assert!(
                 matches!(refused, Err(StoreError::NotAbsolute { .. })),

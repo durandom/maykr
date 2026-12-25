@@ -95,6 +95,11 @@ pub fn tool() -> Tool {
     Tool::new(program(), home()).expect("a tool")
 }
 
+/// A tool that is not there, for what is refused before the tool is asked.
+pub fn no_tool() -> Tool {
+    Tool::new("/nowhere/bd", home()).expect("a tool")
+}
+
 pub fn project() -> ProjectKey {
     "maykr".parse().expect("a project key")
 }

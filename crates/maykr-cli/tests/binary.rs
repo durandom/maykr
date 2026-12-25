@@ -630,6 +630,7 @@ mod forge_token {
     }
 
     #[test]
+    #[ignore = "full check: needs the real git"]
     fn without_a_daemon_git_gets_nothing() {
         let scratch = Scratch::new("forge-token-gone");
         let socket = scratch.0.join("none.sock");
@@ -846,9 +847,11 @@ fn the_binary_reads_old_beads_and_knows_how_their_file_is_made() {
     let how = maykr_old_store::HOW;
     assert!(stdout(&out).contains(how), "{}", stdout(&out));
 
+    // The answer does not come from git, so there is none.
     let onboard = || {
         let mut command = Command::new(env!("CARGO_BIN_EXE_maykr"));
-        command.arg("onboard").current_dir(&scratch.0).env_clear();
+        command.arg("onboard").current_dir(&scratch.0);
+        command.env_clear().env("PATH", "/nowhere");
         stdout(&command.output().expect("the binary runs"))
     };
     // The top of a checkout: above it nobody looks.

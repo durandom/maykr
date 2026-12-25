@@ -420,6 +420,7 @@ fn resolves_git_head_for_regular_repo_worktree_and_detached_sha() {
 }
 
 #[test]
+#[ignore = "full check: needs the real git"]
 fn the_branch_of_a_seat_is_read_in_the_worktree_git_made_for_it() {
     let lab = Lab::new("statusline");
     let seat = lab.dir("seat");
