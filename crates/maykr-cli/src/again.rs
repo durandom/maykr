@@ -32,6 +32,7 @@ pub fn after(verb: &Verb) -> After {
         | Verb::List { .. }
         | Verb::Ready { .. }
         | Verb::Changes { .. }
+        | Verb::History { .. }
         | Verb::Briefing {}
         | Verb::ForgeCredential { .. }
         | Verb::Preview { .. }

@@ -4,8 +4,8 @@
 use std::fmt::Display;
 
 use maykr_api::{
-    ApiError, BeadRow, BeadView, BriefView, BriefingView, ErrorCode, Home, InboxView, MailView,
-    PreviewView, Reply, RuleView, RulesView, StaysOpen, SteeringView, Verb, WorktreeView,
+    ApiError, BeadRow, BeadView, BriefView, BriefingView, EntryView, ErrorCode, Home, InboxView,
+    MailView, PreviewView, Reply, RuleView, RulesView, StaysOpen, SteeringView, Verb, WorktreeView,
 };
 use maykr_core::rule::WhyNot;
 use maykr_core::{Actor, Change, InboxKind, Timestamp};
@@ -73,13 +73,19 @@ fn joined<T: Display>(items: &[T]) -> Cell {
 }
 
 /// The JSON form of a tagged value as words: its type, then `key=value`
-/// for what it carries.
+/// for what it carries, a long value cut.
 fn words(value: serde_json::Result<serde_json::Value>) -> String {
+    clipped_words(value, false).0
+}
+
+/// The same, and whether a value was cut. `full` cuts none.
+fn clipped_words(value: serde_json::Result<serde_json::Value>, full: bool) -> (String, bool) {
     use serde_json::Value;
     let Ok(Value::Object(fields)) = value else {
-        return String::new();
+        return (String::new(), false);
     };
     let mut words = Vec::new();
+    let mut cut = false;
     if let Some(Value::String(kind)) = fields.get("type") {
         words.push(kind.clone());
     }
@@ -90,10 +96,11 @@ fn words(value: serde_json::Result<serde_json::Value>) -> String {
             Value::String(text) => text.clone(),
             other => other.to_string(),
         };
-        let (text, _) = clip(&text, 60, false);
+        let (text, clipped) = clip(&text, 60, full);
+        cut |= clipped;
         words.push(format!("{key}={text}"));
     }
-    words.join(" ")
+    (words.join(" "), cut)
 }
 
 fn change_row(change: &Change) -> Vec<Cell> {
@@ -241,6 +248,9 @@ pub fn reply(reply: &Reply, ctx: &Ctx) -> String {
                 }
                 hints.push(ctx.run("rule explain <seq>", "to see what the rules make of one"));
             }
+        }
+        Reply::History { total, entries } => {
+            history(&mut out, &mut hints, *total, entries, ctx);
         }
         Reply::Briefing(card) => briefing(&mut out, &mut hints, card, ctx),
         Reply::Created { bead } => {
@@ -667,6 +677,66 @@ fn beads(out: &mut Toon, hints: &mut Vec<String>, total: u32, beads: &[BeadRow],
             "steering explain <id>",
             "to see why a bead does or does not run",
         ));
+    }
+}
+
+fn history(out: &mut Toon, hints: &mut Vec<String>, total: u32, entries: &[EntryView], ctx: &Ctx) {
+    if total == 0 {
+        out.plain(0, "history", "0 changes match");
+        return;
+    }
+    let mut cut = false;
+    let rows: Vec<Vec<Cell>> = entries
+        .iter()
+        .map(|entry| {
+            let change = &entry.change;
+            let what = serde_json::to_value(&change.what);
+            let (what, clipped) = clipped_words(what, ctx.full());
+            cut |= clipped;
+            let text = entry.text.as_deref().unwrap_or_default();
+            let (text, clipped) = clip(text, ROW_CLIP, ctx.full());
+            cut |= clipped;
+            vec![
+                Cell::text(at(change.at)),
+                Cell::text(&entry.project),
+                Cell::bare(change.seq),
+                Cell::text(&change.bead),
+                Cell::text(&change.actor),
+                Cell::text(what),
+                Cell::text(text),
+            ]
+        })
+        .collect();
+    out.plain(0, "count", format!("{} of {total} total", entries.len()));
+    let fields = ["at", "project", "seq", "bead", "actor", "what", "text"];
+    out.table(0, "history", &fields, &rows);
+    // The same question again, with another limit or with whole texts.
+    let again = |limit: Option<&str>, full: bool| {
+        let mut line = ctx.command.name();
+        let asked = |flag| (flag, ctx.parsed.opt(flag));
+        let flags = [
+            asked("bead"),
+            asked("who"),
+            asked("since"),
+            ("limit", limit),
+        ];
+        for (flag, value) in flags {
+            if let Some(value) = value {
+                line.push_str(&format!(" --{flag} {value}"));
+            }
+        }
+        if full {
+            line.push_str(" --full");
+        }
+        line
+    };
+    if entries.len() < total as usize {
+        let all = again(Some(&total.to_string()), ctx.full());
+        hints.push(ctx.run(&all, &format!("for all {total}")));
+    }
+    if cut {
+        let whole = again(ctx.parsed.opt("limit"), true);
+        hints.push(ctx.run(&whole, "for the complete texts"));
     }
 }
 

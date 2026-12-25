@@ -6,6 +6,7 @@
 mod commands;
 mod credential;
 mod hints;
+mod history;
 mod identity;
 mod login;
 mod onboard;
@@ -452,6 +453,7 @@ impl Busy {
             vec!["list"],
             vec!["ready"],
             vec!["changes"],
+            vec!["history"],
             vec!["briefing"],
             vec!["create", "task", "One more", "--parent", &mission],
             vec!["update", &two, "--set", "note=seen"],
