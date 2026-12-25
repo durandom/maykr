@@ -1,0 +1,117 @@
+# Build: the file code of the harness adapters (`files`)
+
+claude has an adapter; codex and pi get one next. All three write into files that belong to a program
+and to a person as well. The code that does this safely was part of the first adapter. It is a crate of
+its own now, and the two adapters to come exist as shells. Branch `b-files`.
+
+claude behaves as before, and every test of `harness-claude` is as it was.
+
+This file stands in for the entries in `PLAN.md` and `MANIFEST.md`. Neither was edited; the wording for
+them is at the end.
+
+## What was built
+
+- **`crates/adapters/harness-files`** (new), moved out of `harness-claude`:
+
+  | Module | Holds |
+  |---|---|
+  | `host` | the lock `<file>.lock`, replacing a file in one step, reading one here or on another host |
+  | `json_text` | setting a key in the text of a JSON file without changing another byte |
+  | `instructions` | the instruction file owned whole: `drift` compares, `write` replaces and keeps what was there |
+  | `checkout` | where a directory lies (`Spot`), here or on another host (`look`), and replacing a file there (`put`) |
+
+- **`harness-claude`** stands on it. What stays there is claude's own: which files, which keys, the
+  form of a trust entry, and the loop that tries again when the program writes in between.
+- **`maykr-core`**: `Ask::first_message` with `FIRST_MESSAGE_LIMIT`, `ConversationId::from_salt`, and
+  `Trusted::NotAsked` for a harness that asks nobody about a directory.
+- **Contract** (`maykr-testkit/src/harness_config_contract.rs`): a bench says with `asks_for_trust`
+  which kind its harness is. New case:
+  `a_harness_that_asks_for_no_trust_says_so_twice_and_leaves_the_host`.
+- **`harness-codex` and `harness-pi`** (new): a name, a shipped profile, and a `plan` that refuses with
+  "codex is not built yet, so no session is started with it".
+- **The names check** knows `codex` and `pi`.
+
+## For the packages that come next
+
+- **`held`**: the lock and the replacing are in `harness-files/src/host.rs`; its brief still names the
+  old place. The first copy that is never overwritten belongs into `instructions::write`.
+- **`codex`**:
+  - `look` gives the checkout of a directory also when the file is not there, so a missing
+    `config.toml` can be made. It then has `None` in place of a text.
+  - `put` replaces a file. Trust for codex is appended, so on another host it needs a script of its
+    own, run with `ArenaFiles::run`.
+  - vega 1.0 locks that file as `config.toml.vega.lock`, not as `config.toml.lock`.
+    `Lock::take(&with_suffix(file, ".vega"))` takes the same lock as 1.0.
+- **`room`**: `CodexHarness` and `PiHarness` have the two fields of `ClaudeHarness`. They implement
+  `Harness` and not yet `HarnessConfig`.
+
+## Decided
+
+- Decided: the tests of `json_text` moved with their file, word for word. All other tests of
+  `harness-claude` stayed where they were. Two of them call `cksum` and `main_checkout`, and only
+  for that these two are public in the new crate.
+- Decided: a look at another host answers first where the directory lies, and then whether the file is
+  there. Before, a missing file ended the look. claude's answer to a missing file is the same.
+- Decided: a text of another host that did not arrive byte for byte is refused by `put` itself, and
+  not only by its caller. What was found cannot be printed: it may hold a login.
+- Decided: the limit of the first message is the core's. `maykr_harness_claude::FIRST_MESSAGE_LIMIT`
+  is still there and is the same value.
+- Decided: the contract looks at every file in the home of the host for the new case, not only at what
+  the bench can name. A lock or a copy that stays behind is a failure.
+- Decided: codex's shipped profile declares no reasoning effort and no table for tiers or for keys of
+  others. The first comes from the tier; the loader refuses the other two today.
+
+## Decided (please confirm)
+
+1. The manifests of the two shells name what their adapters will need, before anything uses it. The
+   packages that build them may not touch their `Cargo.toml`, and the lock file is shared. What turns
+   out not to be needed is taken out after they have landed.
+2. `pi` is a forbidden word outside `crates/adapters/`, in any case. The constant `PI` of a maths
+   library would fail the check, too. No file and no open branch has it today.
+
+## Open
+
+- `pi` writes settings from a profile into a JSON object, as claude does. The code for that (`to_json`
+  and `put` in `harness-claude/src/config.rs`, about 30 lines) was not in the list of what moves.
+  `held` edits both crates and could move it; else `pi` repeats it.
+- The fake harness still composes the first message by itself
+  (`maykr-testkit/src/fake_harness.rs`). It could call `Ask::first_message`.
+- A file that is a link is replaced by a file. What it pointed to stays as it was. That was so before,
+  and in vega 1.0.
+
+## Tested
+
+- Red first, on what they assert: the tests of the core, of the contract, of the names check and of
+  both shells.
+- The tests of `harness-files` could only be red as a compile error. So each rule was taken out once
+  afterwards: 42 changes to its code, and each turned at least one of its own tests red. Six more were
+  tried on the two contract cases about trust, with the same result.
+- The text of every test of `harness-claude` was compared with `main`. Of its 110 tests 107 are still
+  there and three moved with `json_text`.
+- Two rules of the script that replaces a file on another host had no test before: half a text is
+  never put in place, and a lock that was left behind is taken over.
+- Not tried: a real codex or pi. Nothing here starts one.
+
+## Wording for the other files
+
+`PLAN.md`, step 1, in place of the list of names:
+
+> Decided: the backend names are bd, dolt, rex, gh, github, claude, codex, pi, herdr, nats, pagerduty,
+> matched in any case in `.rs` and `Cargo.toml` files and in guides under `crates/` outside
+> `crates/adapters/`.
+
+`PLAN.md`, the paragraph "Decided: folder trust", after "The writer (`maykr_harness_claude::trust`)":
+
+> Which checkout a directory belongs to, the lock, the replacing and the scripts for another host are
+> shared by the harness adapters (`maykr_harness_files`).
+
+`PLAN.md`, step 10m: `harness-claude/src/json_text.rs` is `harness-files/src/json_text.rs`.
+
+`PLAN.md`, a new step:
+
+> **The file code of the harness adapters is shared.** `crates/adapters/harness-files` holds what
+> every harness adapter does alike with a file of a host: lock, replace in one step, set a key and
+> change no other byte, own an instruction file whole, find the checkout of a directory. `harness-codex`
+> and `harness-pi` are there as shells that refuse every plan. Details: `docs/build/files.md`.
+
+`CLAUDE.md` of the repository, the rule about the core: the list in brackets gets `codex` and `pi`.
