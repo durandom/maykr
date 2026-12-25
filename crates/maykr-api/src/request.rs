@@ -347,8 +347,13 @@ pub enum Verb {
     /// The sessions of the Project, on every Arena a role of it runs in:
     /// what waits for somebody first. For the Slayer who names none, those
     /// of every Project. Changes nothing.
+    ///
+    /// Every Arena and every session that runs is asked by a program of
+    /// its own, and all other requests wait meanwhile. So a client asks
+    /// when somebody wants to know, and never on a timer.
     Sessions {},
-    /// What one session says and shows. Changes nothing.
+    /// What one session says and shows. Changes nothing, and is no more to
+    /// be asked on a timer than `Sessions`.
     SessionShow {
         session: WhichSession,
     },

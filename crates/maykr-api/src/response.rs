@@ -1014,8 +1014,9 @@ pub struct SessionRow {
     pub state: String,
     /// What a program that ended by itself left. `None`: nothing.
     pub exit_code: Option<i32>,
-    /// It waits for somebody: its program says it is blocked or has
-    /// failed, or a dialog covers its screen.
+    /// It is seen to wait for somebody: its program says it is blocked or
+    /// has failed, or a dialog covers its screen. Where status and dialog
+    /// are unknown, `false` says nothing.
     pub waits: bool,
     /// What its program says: `working`, `idle`, `done`, `error`,
     /// `blocked`, `blocked_on_permission`, `blocked_on_question`,
