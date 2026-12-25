@@ -11,7 +11,7 @@
 # MAYKR_REHEARSAL_KEEP=1 keeps the directories for a look afterwards.
 set -eu
 cd "$(dirname "$0")/.."
-export CARGO_TARGET_DIR="$PWD/target"
+export CARGO_TARGET_DIR="$PWD/target" CARGO_INCREMENTAL=0
 if [ -z "${MAYKR_TEST_BD:-}" ]; then
     echo "rehearsal: set MAYKR_TEST_BD to the work store tool to rehearse with" >&2
     exit 2

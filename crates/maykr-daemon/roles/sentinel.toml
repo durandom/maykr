@@ -39,3 +39,6 @@ Never
 
 [harness]
 name = "claude"
+# The model: what [tiers] in the configuration of the harness names for it.
+# A tier label on its bead wins: tier:flagship, tier:balanced or tier:budget.
+tier = "balanced"

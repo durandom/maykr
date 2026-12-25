@@ -50,6 +50,8 @@ fn config() -> Config {
         arena: parsed("workshop"),
         scope: SeatScope::Project,
         claims: false,
+        model: Default::default(),
+        tiers: None,
     };
     Config {
         project: parsed("maykr"),

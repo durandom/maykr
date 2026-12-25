@@ -9,7 +9,8 @@
 //!     limits.toml          the cap and the bounds of the daemon
 //!     roles/<role>.toml    one file per role: what it needs of an Arena, its scope,
 //!                          whether it claims, and what a session of it is run with:
-//!                          the prompt, the harness, what the role may do
+//!                          the prompt, the harness, the model or its tier, what the
+//!                          role may do
 //!     harness/             the Project's and its roles' layers of a harness's
 //!                          configuration
 //! ```
@@ -26,9 +27,9 @@ use std::time::Duration;
 use maykr_core::harness::May;
 use maykr_core::harness_config::Profile;
 use maykr_core::rule::{RuleSet, SeatScope};
-use maykr_core::{ArenaName, ProjectKey, RoleName};
+use maykr_core::{ArenaName, Models, ProjectKey, RoleName, Tier};
 use maykr_engine::{
-    Config, DEFAULT_HOLD_DEADLINE, DEFAULT_MAX_HOPS, DEFAULT_SILENT_AFTER, RoleConfig,
+    Config, DEFAULT_HOLD_DEADLINE, DEFAULT_MAX_HOPS, DEFAULT_SILENT_AFTER, ModelChoice, RoleConfig,
 };
 use serde::Deserialize;
 use thiserror::Error;
@@ -76,8 +77,6 @@ pub struct RoleSetup {
     pub prompt: String,
     /// The harness that runs it, by the name of its adapter.
     pub harness: String,
-    /// The model, as the harness names it. `None`: the harness's choice.
-    pub model: Option<String>,
     /// What the role may do with the tools of its harness.
     pub may: Vec<May>,
     /// Whether what the role may not do is asked of the person at the
@@ -177,10 +176,27 @@ struct Role {
 #[serde(deny_unknown_fields)]
 struct RoleHarness {
     name: String,
+    /// The model, as the harness names it.
     model: Option<String>,
+    /// In its place: the tier, which the configuration of the harness has a
+    /// model for.
+    tier: Option<Tier>,
 }
 
 impl Role {
+    /// What the file says about the model.
+    fn model(&self) -> Result<ModelChoice, &'static str> {
+        let Some(harness) = &self.harness else {
+            return Ok(ModelChoice::Harness);
+        };
+        match (&harness.model, harness.tier) {
+            (None, None) => Ok(ModelChoice::Harness),
+            (Some(model), None) => Ok(ModelChoice::Named(model.clone())),
+            (None, Some(tier)) => Ok(ModelChoice::Tier(tier)),
+            (Some(_), Some(_)) => Err("its [harness] names a model and a tier: keep one of them"),
+        }
+    }
+
     /// What a session of the role is run with, when the file says so,
     /// without the configuration of its harness. Prompt and harness come
     /// together or not at all.
@@ -200,7 +216,6 @@ impl Role {
         Ok(Some(RoleSetup {
             prompt,
             harness: harness.name,
-            model: harness.model,
             may: std::mem::take(&mut self.may),
             asks: self.asks,
             yolo: self.yolo,
@@ -226,6 +241,27 @@ fn invalid(path: &Path, reason: impl ToString) -> FilesError {
         path: path.to_owned(),
         reason: reason.to_string(),
     }
+}
+
+/// The model every tier stands for in the configuration of the harness of a
+/// role. A role on a tier needs that table, and a table needs every tier. An
+/// error prints what to add, and where.
+fn models(home: &Home, setup: &RoleSetup, model: &ModelChoice) -> Result<Option<Models>, String> {
+    let left_out = match (setup.profile.models(), model) {
+        (Ok(None), ModelChoice::Tier(_)) => Tier::ALL.to_vec(),
+        (Ok(models), _) => return Ok(models),
+        (Err(left_out), _) => left_out,
+    };
+    let names: Vec<&str> = left_out.iter().map(|tier| tier.as_str()).collect();
+    let lines = names.iter().map(|tier| format!("{tier} = \"<model>\"\n"));
+    Err(format!(
+        "the configuration of its harness has no model for {}, and a label on a bead may ask \
+         for any tier. `maykrd init` writes {} where it is missing; otherwise this is to stand \
+         in it:\n\n[tiers]\n{}",
+        names.join(", "),
+        profiles::global_file(home, &setup.harness).display(),
+        lines.collect::<String>()
+    ))
 }
 
 /// The Projects that have a directory in the configuration tree, in the
@@ -304,6 +340,8 @@ pub fn load(home: &Home, project: &ProjectKey) -> Result<ProjectFiles, FilesErro
             continue;
         };
         let mut role: Role = toml::from_str(&text).map_err(|error| invalid(&path, error))?;
+        let model = role.model().map_err(|error| invalid(&path, error))?;
+        let mut tiers = None;
         if let Some(mut setup) = role.setup().map_err(|error| invalid(&path, error))? {
             let layers = profiles::layers(home, project, &name, &setup.harness)?;
             let laid = layers.effective();
@@ -314,6 +352,7 @@ pub fn load(home: &Home, project: &ProjectKey) -> Result<ProjectFiles, FilesErro
                 );
                 invalid(&dir.join(profiles::HARNESS), what)
             })?;
+            tiers = models(home, &setup, &model).map_err(|error| invalid(&path, error))?;
             setups.insert(name.clone(), setup);
         }
         let arena = arenas::place(declared.as_ref(), &role.needs, role.arena.as_ref());
@@ -323,6 +362,8 @@ pub fn load(home: &Home, project: &ProjectKey) -> Result<ProjectFiles, FilesErro
                 arena: arena.map_err(|error| invalid(&path, error))?,
                 scope: role.scope,
                 claims: role.claims,
+                model,
+                tiers,
             },
         );
     }

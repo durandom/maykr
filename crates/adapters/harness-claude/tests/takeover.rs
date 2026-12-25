@@ -108,10 +108,16 @@ fn the_settings_of_a_host_that_has_none_are_made_and_a_host_without_the_harness_
 
     let applied = harness().apply(&shipped, &host).unwrap();
 
-    assert_eq!(applied.set, ["env.DISABLE_AUTOUPDATER", "hooks"]);
+    let managed = ["env.DISABLE_AUTOUPDATER", "hooks", "statusLine"];
+    assert_eq!(applied.set, managed);
     assert_eq!(applied.defaulted, ["theme"]);
     let settings = object(&settings_file(&host));
-    let expected = json!({ "env": { "DISABLE_AUTOUPDATER": "1" }, "hooks": {}, "theme": "dark" });
+    let expected = json!({
+        "env": { "DISABLE_AUTOUPDATER": "1" },
+        "hooks": {},
+        "statusLine": { "type": "command", "command": "maykr-statusline" },
+        "theme": "dark",
+    });
     assert_eq!(serde_json::Value::Object(settings), expected);
     assert_eq!(harness().drift(&shipped, &host).unwrap(), []);
     // No copy is kept of a file that was not there.

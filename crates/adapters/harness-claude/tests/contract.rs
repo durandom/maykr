@@ -4,10 +4,10 @@
 
 mod support;
 
-use maykr_core::Harness;
 use maykr_core::harness::{Ask, Conversation, ConversationId, May, Plan};
 use maykr_core::harness_config::{Profile, Setting, Value};
-use maykr_harness_claude::{ClaudeHarness, FIRST_MESSAGE_LIMIT, SETTINGS};
+use maykr_core::{Harness, Tier};
+use maykr_harness_claude::{ClaudeHarness, FIRST_MESSAGE_LIMIT, PROFILE, SETTINGS};
 use maykr_testkit::harness_contract::{OPENING, PROMPT, ask};
 use serde_json::json;
 use support::{Bench, harness, key, settings_of, text};
@@ -96,6 +96,20 @@ fn a_session_loads_nothing_the_arena_user_has_set_up_for_themselves() {
     // No hook unless a layer declares one: nothing asks the daemon before
     // a tool call, at the end of a turn or at the end of the program.
     assert_eq!(settings.get("hooks"), None);
+}
+
+#[test]
+fn the_shipped_profile_names_a_model_for_every_tier() {
+    let shipped = Profile::parse(PROFILE).expect("the shipped profile");
+
+    let models = shipped.models().expect("no tier is left out");
+
+    let models = models.expect("it has a table");
+    for tier in Tier::ALL {
+        // Not the model above the account's own: the program may ask
+        // before it runs that one, and nobody is there to answer.
+        assert!(!models.of(*tier).contains("fable"), "{tier}");
+    }
 }
 
 #[test]

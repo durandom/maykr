@@ -169,6 +169,10 @@ said otherwise. Where only a design doc or a module header was read, the section
   and the follow-ups; notes are appended, never replaced. A session without a human must not
   open a question dialog: `hook.rs` denies it and names the command to ask with.
 - Verdict: **design only**. The texts name 1.0 commands throughout.
+- How large a model: `bead_tier` in `crates/vega-herdr/src/steering/tier.rs` (37) and the policy in
+  `plugins/mux/help/spawn.md`. A `tier:` label on the bead wins; two or an unknown one are an error.
+  **Adapt** (done, `docs/port/tiers.md`). Not taken: a tier from the kind of the bead, a reason that
+  must be given for flagship, the note on the bead before a start.
 
 ## 10. Steering and the Work view
 
@@ -228,5 +232,7 @@ said otherwise. Where only a design doc or a module header was read, the section
   about the tool were taken, no code (`docs/port/browser.md`): a launch knows whose browser it is,
   and 1.0 had to find out. The shared signed-in browser with its relay (`dev/proxy.rs`,
   `dev/shared.rs`, `dev/wire.rs`) waits for an Arena with a desktop.
-- **Leave**: `plugins/bd`, `crates/vega-bd-sync`, NATS post and registry, lanista, capacity,
-  janitor, theme, statusline, uber, Windows.
+- `vega/src/statusline.rs` (1250, 5 tests): the line of a Session in 3 ms, with no child process.
+  **Adapt**: names, bar and branch by hand, the branch reader's test as it is; the rest stays there.
+- **Leave**: `plugins/bd`, `crates/vega-bd-sync`, NATS post and registry, the catalog of lanista,
+  capacity, janitor, theme, uber, Windows.

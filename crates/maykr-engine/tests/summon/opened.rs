@@ -6,10 +6,10 @@
 //! mux lists it by itself.
 
 use maykr_core::{
-    Actor, BeadId, ChangeKind, Mux, Program, Report, Seated, Secret, SessionEnd, SessionId,
-    SessionState, SummonId, TerminalId,
+    Actor, BeadId, BeadStore, ChangeKind, LaunchSpec, Models, Mux, Program, Report, Seated, Secret,
+    SessionEnd, SessionId, SessionState, SummonId, TerminalId, Tier,
 };
-use maykr_engine::{HeldBy, NotTyped, Opened, SeatError, Step, pointer};
+use maykr_engine::{HeldBy, ModelChoice, NotTyped, Opened, SeatError, Step, pointer};
 use maykr_testkit::Crash;
 use maykr_testkit::mux_contract::Shown;
 
@@ -126,6 +126,69 @@ fn a_session_the_daemon_starts_by_itself_is_not_one_the_slayer_opened() {
 
     assert!(!launched.run.opened);
     assert!(w.ledger.state().seated.is_empty());
+}
+
+/// The coordinating role says this about its model, and its harness has a
+/// model for every tier.
+fn the_uac_runs(says: ModelChoice) -> World {
+    let mut w = world();
+    let role = w.config.roles.get_mut(&parsed("uac")).unwrap();
+    role.model = says;
+    role.tiers = Some(Models {
+        flagship: "large".to_owned(),
+        balanced: "medium".to_owned(),
+        budget: "small".to_owned(),
+    });
+    w
+}
+
+/// What the session of a summon was started with, where its role runs.
+fn started_with(w: &World, id: &SummonId) -> LaunchSpec {
+    let arena = &w.config.roles[&id.seat().role].arena;
+    w.mux.launched(arena, id).expect("a session was started")
+}
+
+#[test]
+fn an_opened_session_runs_on_what_its_role_says_a_tier_a_model_or_neither() {
+    for (says, model) in [
+        (ModelChoice::Tier(Tier::Flagship), Some("large")),
+        (ModelChoice::Named("special".to_owned()), Some("special")),
+        (ModelChoice::Harness, None),
+    ] {
+        let w = the_uac_runs(says.clone());
+
+        let (id, _) = opened(&w);
+
+        let launched = started_with(&w, &id);
+        assert_eq!(launched.run.model.as_deref(), model, "{says:?}");
+        // As the session the daemon starts for the same seat by itself.
+        let w = the_uac_runs(says);
+        let own = w.coordinating("s-1");
+        let launched = started_with(&w, &own);
+        assert_eq!(launched.run.model.as_deref(), model);
+    }
+}
+
+#[test]
+fn a_tier_label_on_the_tracker_bead_does_not_count_for_an_opened_session() {
+    let w = the_uac_runs(ModelChoice::Tier(Tier::Flagship));
+    // The seat has no bead of its own. Not even a label nobody can read
+    // keeps the Slayer from opening it.
+    let tracker = w.tracker();
+    for label in ["tier:budget", "tier:huge"] {
+        w.store()
+            .add_label(&Actor::Slayer, &tracker, label, t(0))
+            .expect("a label");
+    }
+    w.catch_up();
+    let opening = opening(&w, &tracker, "o-1");
+
+    let done = w.engine().open_seat(&uac(), opening.clone(), token(), t(0));
+
+    assert_eq!(done, Ok(Opened::New));
+    let launched = started_with(&w, &opening.id);
+    assert_eq!(launched.bead, tracker);
+    assert_eq!(launched.run.model.as_deref(), Some("large"));
 }
 
 #[test]

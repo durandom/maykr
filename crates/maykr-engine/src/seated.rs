@@ -200,7 +200,9 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
     /// Opens a session for a seat, for the Slayer to sit at: writes down
     /// what fills the seat from now on, and starts the session through the
     /// mux, with the token whoever calls has made for it. The session is
-    /// told that the Slayer opened it (`Run::opened`).
+    /// told that the Slayer opened it (`Run::opened`). It runs on the model
+    /// its role names, as a session the daemon starts for the seat by
+    /// itself does: the seat has no bead, so no label is asked.
     ///
     /// A seat is not opened while anything else fills it, as it is not
     /// taken then. One that is open already, and runs, is not opened
@@ -249,12 +251,17 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
         if Self::unfinished(&state, seat) {
             return Err(SeatError::InUse(HeldBy::Unfinished));
         }
+        // Asked before anything is written: where nobody can tell the
+        // model, the seat stays as it was.
+        let model = self.model(seat);
+        let model = model.map_err(|why| unknown(format!("the session was not started: {why}")))?;
         (self.vacate(&mut state, seat, now)).map_err(|error| unknown(error.to_string()))?;
         state.seated.insert(seat.clone(), opened.clone());
         self.ledger.save(&state)?;
         let mut spec = LaunchSpec::for_summon(&opened.id, &opened.tracker);
         spec.run.token = Some(token);
         spec.run.opened = true;
+        spec.run.model = model;
         let why = match self.mux.start(&arena, &opened.id, &spec) {
             Ok(Started::New) => {
                 let _ = self.settle(&mut state);
