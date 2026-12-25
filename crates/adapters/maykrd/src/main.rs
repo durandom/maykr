@@ -9,6 +9,7 @@ const HELP: &str = "\
 maykrd: the daemon of maykr
 
   maykrd                      run the daemon over its home until it is told to stop
+  maykrd --service            the same, with its log in maykrd.log of the state directory
   maykrd check                read the whole configuration and say what is missing or wrong;
                              writes nothing, starts nothing; exit 1 if something is
   maykrd init                 write the shipped harness configuration where none is
@@ -37,6 +38,7 @@ fn main() -> ExitCode {
             let stop = stop_on_signals().map_err(|error| error.to_string())?;
             maykrd::run::run(&home, &stop, &mut std::io::stderr())
         }),
+        ["--service"] => home().and_then(|home| maykrd::service::run(&home)),
         ["check"] => home().map(|home| {
             let report = maykrd::check::check(&home);
             println!("{report}");

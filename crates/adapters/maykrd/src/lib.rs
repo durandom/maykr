@@ -17,6 +17,7 @@
 //! - [`init`]: `maykrd init`, which puts the shipped defaults where the
 //!   Slayer's configuration has none.
 //! - [`run`]: the process.
+//! - [`service`]: the process as a job of its host.
 
 pub mod arena_tools;
 pub mod check;
@@ -28,6 +29,7 @@ pub mod init;
 pub mod rest;
 pub mod run;
 pub mod seats;
+pub mod service;
 pub mod ways;
 
 /// The file of the mint in the configuration tree: which Project gets a
