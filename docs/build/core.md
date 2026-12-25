@@ -20,15 +20,17 @@ they should get is at the end.
   gone. What a list holds beside the sessions that run is those that ended by themselves.
 - **Show a session to the human** (`Mux::switch_to`, `Switched`), with a default that says "this
   mux shows no session by itself". No verb calls it yet.
-- **The contract** (`maykr-testkit/src/mux_contract.rs`) has 33 cases, five of them new. Four
+- **The contract** (`maykr-testkit/src/mux_contract.rs`) has 34 cases, six of them new. Four
   that spoke of a stopped session say "absent" now. The case about an Arena that cannot be
-  reached asks for a switch too.
+  reached asks for a switch too. The sixth came with the review: what a person opened beside a
+  session is theirs through every verb, and is never taken for the session.
 - **The fake** (`maykr-testkit/src/fake_mux.rs`) takes a stopped session away and still tells it
   in `stopped()`. `shows` says which apps are there, none at the beginning. `switched` gives
   every switch that was asked for, with the terminal it was asked from.
 - **The real adapter** (`adapters/mux-rex/src/mux.lua`, `lib.rs`): a stop closes the terminal of
-  the session, as before, and then takes the empty session of the mux tool away. It keeps the
-  default for a switch.
+  the session, as before, and then takes the empty session of the mux tool away. Where a person
+  has a terminal in it, it takes the label instead. A forget and a start clear in the same way.
+  It keeps the default for a switch.
 - **The four muxes that stand before the real one**: `Minting` and `Launching` hand a switch on.
   `Seating` says no for a seat the Slayer took by hand, "the Slayer sits in that terminal", and
   asks nobody. `Watched` passes it like any other call.
@@ -65,6 +67,10 @@ impl FakeMux {
     pub fn switched(&self) -> Vec<(ArenaName, SummonId, Option<String>)>;
 }
 pub const SWITCHED_WITHIN: Duration = Duration::from_secs(2); // mux_contract
+pub trait MuxBench { // mux_contract: two more for who brings a bench
+    fn open_beside(&mut self, arena: &ArenaName, id: &SummonId);
+    fn beside_is_open(&mut self) -> bool;
+}
 ```
 
 What an answer means, for whoever builds on it:
@@ -84,12 +90,16 @@ Err(..)        the Arena cannot be reached, or the mux failed
 
 ## Decided
 
-- A stop takes away what held the session only when nothing else is in it. A terminal that a
-  person opened in there is theirs. It stays, with the session of the mux tool it needs, and
-  nothing done under the id later takes it: no stop, no forget, no start. The plan says that the
-  stop destroys the session, and a test that was there says that it closes no terminal but its
-  own. Both hold this way. So the server can have two sessions with the label of one id: the one
-  that is theirs, and a new one. Whatever is asked about the id is asked of the new one.
+- One id has one session, on the server too. A terminal that a person opened beside the session
+  is theirs: no stop, no forget and no start closes it. The session of the mux tool stays with it
+  and loses the label, for the name that the tool chose. So nothing but the session is ever found
+  under the id. The plan says that the stop destroys the session. That holds where nobody else
+  has a terminal in it.
+- Should the server hold two under one id all the same, every verb means the first that runs, and
+  a stop ends both. A daemon that is killed while a start is under way can leave that: the start
+  goes through, and is made again. A text goes to the one that is looked at, and to no other.
+- Who follows an Arena hears `Forgotten` when a session loses its label, and nothing of the
+  terminals that are left in it.
 - A session whose terminal is gone is absent, whoever closed it. The script says `closed` of it.
   The library checks its label before it leaves it out of the list. So a label that maykr did
   not write still stops the list, as before.
@@ -108,35 +118,56 @@ Err(..)        the Arena cannot be reached, or the mux failed
   comparison that is not in the design, in `seat_take` (`maykr-api/src/api.rs:786`), asks about a
   terminal the Slayer opened, not about a session of the mux.
 
-## Decided (please confirm)
+## Ruled in review
 
-1. The contract measures the two seconds a switch may take (`SWITCHED_WITHIN`). The facade
-   promises them, and everybody who asks the daemon something waits for as long. The quicker of
-   two answers counts, because a host under load can hold up a single one.
-2. What a user sees of this package: after a session was stopped, which is the normal end after
-   a report, `maykr session show <seat>` answers `no_such_session` and points to
-   `maykr session list`. The list of ended sessions, and the eight the tick keeps, are those that
-   ended by themselves: a crash, or a program a person quit. How the daemon saw a session end
-   stands on its bead, as before.
+Five things differ from the plan or were asked about.
+
+1. A terminal that a person opened beside a session, and two sessions under one id: mended. See
+   "Mended in review". The contract says it now.
+2. The contract is stricter than the plan: this stands. It measures the two seconds a switch may
+   take (`SWITCHED_WITHIN`). The facade promises them, and everybody who asks the daemon
+   something waits for as long. The quicker of two answers counts, because a host under load can
+   hold up a single one. It asks for a switch in an Arena that cannot be reached, too: a mux may
+   say `Err` or `No` there, but never `Yes`, and never keep one waiting.
+3. No verb calls `switch_to`, and the real adapter keeps the default: this stands. The verbs are
+   `iface`, the switch is `mux`.
+4. A stopped session leaves its directory until `daemon` is in: true, and harmless. See "Open".
+5. After a session was stopped, which is the normal end after a report, `maykr session show
+   <seat>` answers `no_such_session` and points to `maykr session list`: this stands. The word
+   "stopped" told nobody more, and there is no screen left to show. The list of ended sessions,
+   and the eight the tick keeps, are those that ended by themselves: a crash, or a program a
+   person quit. How the daemon saw a session end stands on its bead, as before.
 
 ## Open
 
-- **Until `daemon` is in, a stopped session leaves its directory for good**: the plan, the
-  settings and the name of the conversation. The engine forgets only what the mux lists, and a
-  directory goes when its session is forgotten. A token file that could not be removed at the
-  stop stays there too; its token is dead. Harmless while nothing is installed, and the reason
-  that `daemon` is part of the first install.
+- **Until `daemon` is in, a stopped session leaves its directory for good**: the settings, the
+  links to the shims with one small script, and the name of the conversation. The engine forgets
+  only what the mux lists, and a directory goes when its session is forgotten. A token file that
+  could not be removed at the stop stays there too; its token is dead. The review looked for harm
+  and found none. A stopped session leaves 12 KB (measured in a rehearsal), so a hundred a day
+  are about 1 MB. Nothing reads the directories to learn which sessions there are, and a start
+  under the same id writes its files anew. So no guard was built. It is still the reason that
+  `daemon` is part of the first install.
 - When `daemon` removes the directory at the stop, the name of the conversation goes with it.
   Nothing resumes one today. A resume needs that name kept per seat.
 - Until `mux` is in, a terminal that a person closes by hand leaves an empty session on the
   server of the mux tool, as does a stop that is cut off between its two steps. It is in no list,
   so nobody forgets it. It takes one of the 64 places until its id is stopped, forgotten or
   started again.
-- A terminal that a person opened in the session of a program that then ended by itself goes with
-  the forget or the next start, as before.
+- The mux tool has no way to destroy a session only if it is empty. A person who opens a terminal
+  in it in the moment between the look and the destroying loses it. `mux` destroys no session, so
+  this ends there.
 - The real adapter keeps the default for a switch. Between `iface` and `mux` a switch therefore
   says no without a question to the server, and the watch counts that as a sign of life of the
   Arena.
+- For `mux`: the tests of `two_hosts` run the contract on the own server of an account, where a
+  person's app may be connected. Once the switch is real, the cases about it would take that app
+  to a session of the test, and fail. That bench has to be kept from real apps.
+- For `mux`: the tool's documentation says that a person's app can hold what it closed for up to
+  ten minutes. A session that is held is hidden, and its programs run on. If the app does so, the
+  mux finds nothing under the id, and the daemon starts a second agent beside the first. With one
+  session per Project that is every agent of it at once. A probe with the command line client
+  could not make it happen: there the session closed at once. It takes an app to see.
 - The check of a new version of the mux tool (`adapters/mux-rex/src/provision.rs:425`) is looser
   than the contract: after a stop it asks only that nothing runs. It should ask for "absent" and
   an empty list. The file belongs to `mux`.
@@ -150,8 +181,15 @@ Err(..)        the Arena cannot be reached, or the mux failed
   `a_session_whose_terminal_is_closed_is_none_and_the_one_that_runs_is_the_session`.
 - So faults were put into the code one at a time: the title 3, the fake's switch 20 and its stop
   5, the wrappers 12, the adapter and the default 13. A test noticed each of the 53.
-- Against the real mux tool, on private servers: 57 tests of `contract`, 41 of `there`, 12 of
-  `terminals`, 7 of `provision`, 1 of `token`. The 67 of `two_hosts` pass without a second host,
+- The review put in 44 more, at places that are not in that list. Tests were missing for seven of
+  them and are there now: two sessions under one id of which one has ended, two that both have
+  ended, a stop that fails and the token of its session, and a taken seat asked for in another
+  Arena. One is left that no test notices: a terminal with the adapter's own label that is no
+  shell. Nobody makes one.
+- A stop ends the program before the session is absent, also one that ignores the hang-up, and its
+  child with it. That takes a second. A test holds it, with and without a person's terminal beside.
+- Against the real mux tool, on private servers: 65 tests of `contract`, 42 of `there`, 12 of
+  `terminals`, 7 of `provision`, 1 of `token`. The 69 of `two_hosts` pass without a second host,
   that is, they did not run.
 - `adapters/mux-rex/src/lib.rs` has a test of how a session stands that needs no server. CI skips
   every test with the real tool. There this one holds that a closed terminal means "absent".
@@ -163,12 +201,15 @@ Err(..)        the Arena cannot be reached, or the mux failed
 - `maykr-api/tests/api/seating.rs` and `maykr-daemon/tests/{away,launch}.rs`: the tests of the
   wrappers.
 
-## Untrue now, and not of this package
+## Mended in review
 
-- `docs/port/watch.md`: lines 15, 20 and 21 (the example) and 76 speak of a stopped session that
-  is listed.
-- `maykr-cli/src/commands.rs:713`, the help of `session show`: "else the last that ended" should
-  say "that ended by itself".
+- A forget and the next start destroyed the session of the mux tool, and with it a terminal that a
+  person had opened there, when the program had ended by itself or a restart of the server had
+  taken it. They close only the terminal of the session now.
+- After a stop, a session with a person's terminal kept the label. The next start made a second
+  one with the same label.
+- A text went to every session that ran under an id, while a look saw the first.
+- `docs/port/watch.md` and the help of `session show` spoke of a stopped session that is listed.
 
 ## Wording for PLAN.md
 
@@ -183,11 +224,12 @@ Three entries that stand there say something else now.
   the end leaves it as it was. The engine does not read it."
 - Lines 876 to 879, "how a session ended is read from rex alone". For its second half: "`stop`
   closes the terminal and then destroys the empty session, so nothing is left of it. The next
-  start under the id clears away one that exited."
+  start under the id clears away one that exited. A session of rex in which a person has a
+  terminal is not destroyed: it loses the label."
 
 And the entry of the package, under the step that holds the tabs:
 
-      Done, package `core`: the Mux facade the rest builds against, its contract (33 cases), its
+      Done, package `core`: the Mux facade the rest builds against, its contract (34 cases), its
       fake, and today's adapter keeping to it. Notes: `docs/build/core.md`.
       Decided: a stopped session is absent at once and in no list. The mux keeps no record that
       it was stopped; the daemon knows. What is listed as ended ended by itself, and only of
@@ -198,8 +240,8 @@ And the entry of the package, under the step that holds the tabs:
       error, so an app that does not react never makes an Arena count as away.
       Decided: a seat the Slayer took by hand is not gone to.
       Decided: the name of a seat for people is `SeatAddress::title`: `uac`, `sentinel tb-12`.
-      Decided: a stop closes the session's own terminal and no other. One that a person opened
-      beside it stays.
+      Decided: no verb closes a terminal that a person opened beside a session. What is left to
+      them loses the label, so one id has one session on the server too.
       Open: until package `daemon` a stopped session leaves its directory for good. So nothing is
       installed before it is in.
       Open: `daemon` removes that directory at the stop, and the name of the conversation with
