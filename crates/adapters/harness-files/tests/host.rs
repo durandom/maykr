@@ -2,15 +2,19 @@
 
 mod support;
 
-use std::fs::{File, set_permissions};
+use std::fs::{File, read_link, set_permissions};
 use std::io::Read;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{PermissionsExt, symlink};
+use std::path::PathBuf;
+use std::sync::Barrier;
 use std::sync::mpsc::channel;
 use std::thread::{sleep, spawn};
 use std::time::{Duration, SystemTime};
 
 use maykr_core::harness_config::ConfigError;
-use maykr_harness_files::host::{BACKUP, From, Lock, changed, replace, set_up, with_suffix};
+use maykr_harness_files::host::{
+    BACKUP, From, Lock, changed, replace, rewrite, set_up, with_suffix,
+};
 use maykr_harness_files::json_text::Change;
 use serde_json::json;
 use support::{Root, mode, read};
@@ -20,9 +24,6 @@ fn a_file_is_replaced_whole_and_is_its_owners_alone() {
     let root = Root::new("replace");
     let old = "old, and longer than the new text";
     let file = root.write("home/settings", old);
-    // What a writer with this number left there when it was cut off.
-    let left = format!("home/settings.tmp.maykr.{}", std::process::id());
-    root.write(&left, "half");
     let mut reader = File::open(&file).unwrap();
 
     replace(&file, "new", false).unwrap();
@@ -80,6 +81,143 @@ fn a_file_that_cannot_be_replaced_stays_and_so_does_what_lies_beside_it() {
     assert!(matches!(refused, ConfigError::NotWritten { .. }), "{said}");
     assert_eq!(read(&root.here("home/settings/theirs")), "theirs");
     assert_eq!(root.list("home"), ["settings"]);
+}
+
+/// Adds a word to what the file holds, as a change of ours.
+fn add(word: &str, text: Option<&str>) -> Result<(Option<String>, String), ConfigError> {
+    let found = text.unwrap_or("(nothing)").to_owned();
+    Ok((Some(format!("{found} {word}")), found))
+}
+
+#[test]
+fn a_file_that_others_write_too_is_changed_from_what_it_holds() {
+    let root = Root::new("rewrite");
+    let file = root.write("home/settings", "theirs");
+    let kept = with_suffix(&file, BACKUP);
+
+    assert_eq!(
+        rewrite(&file, true, |text| add("ours", text)),
+        Ok("theirs".to_owned())
+    );
+    assert_eq!((&*read(&file), &*read(&kept)), ("theirs ours", "theirs"));
+    assert_eq!(root.list("home"), ["settings", "settings.maykr-bak"]);
+
+    // Without a copy, and where there is no file yet and so none to keep.
+    let other = root.here("home/other");
+    for (backup, found) in [(true, "(nothing)"), (false, "(nothing) ours")] {
+        let said = rewrite(&other, backup, |text| add("ours", text));
+        assert_eq!(said, Ok(found.to_owned()));
+    }
+    assert_eq!(read(&other), "(nothing) ours ours");
+    assert_eq!(root.list("home").len(), 3);
+}
+
+#[test]
+fn a_file_that_a_change_leaves_as_it_is_or_refuses_is_not_touched() {
+    let root = Root::new("rewrite-not");
+    let file = root.write("home/settings", "theirs");
+    let refuse = |_: Option<&str>| {
+        let path = PathBuf::from("/why");
+        let reason = "ours to say".to_owned();
+        Err::<(Option<String>, ()), _>(ConfigError::Unreadable { path, reason })
+    };
+
+    assert_eq!(rewrite(&file, true, |_| Ok((None, 7))), Ok(7));
+    let same = |text: Option<&str>| Ok((text.map(str::to_owned), 8));
+    assert_eq!(rewrite(&file, true, same), Ok(8));
+    let refused = rewrite(&file, true, refuse).unwrap_err();
+
+    assert!(refused.to_string().contains("ours to say"), "{refused}");
+    // It is the same file, for everybody to read, and without a copy.
+    assert_eq!((&*read(&file), mode(&file)), ("theirs", 0o644));
+    assert_eq!(root.list("home"), ["settings"]);
+}
+
+/// Those of one process have the same number.
+#[test]
+fn writers_at_the_same_moment_each_put_a_whole_file_in_place() {
+    let root = Root::new("many");
+    let file = root.write("home/settings", "theirs");
+    let start = Barrier::new(4);
+    std::thread::scope(|scope| {
+        for nth in 0..4 {
+            let (start, file) = (&start, &file);
+            scope.spawn(move || {
+                start.wait();
+                for round in 0..5 {
+                    let text = format!("ours, {nth} in round {round}");
+                    assert_eq!(replace(file, &text, true), Ok(()));
+                    assert!(read(file).starts_with("ours, "));
+                }
+            });
+        }
+    });
+    assert_eq!(root.list("home"), ["settings", "settings.maykr-bak"]);
+}
+
+#[test]
+fn what_another_program_writes_while_a_change_is_worked_out_is_in_the_result() {
+    let root = Root::new("rewrite-race");
+    let file = root.here("home/settings");
+    // It writes so often, and each time after we have read. The first time
+    // there may be no file.
+    for (before, times, wins) in [
+        (Some("one"), 1, true),
+        (None, 1, true),
+        (Some("one"), 2, true),
+        (Some("one"), 3, false),
+    ] {
+        let _ = std::fs::remove_dir_all(root.dir("home"));
+        root.dir("home");
+        if let Some(before) = before {
+            root.write("home/settings", before);
+        }
+        let mut asked = 0;
+        let said = rewrite(&file, true, |text| {
+            asked += 1;
+            if asked <= times {
+                root.write("home/settings", format!("theirs {asked}"));
+            }
+            add("ours", text)
+        });
+
+        let theirs = format!("theirs {times}");
+        if wins {
+            assert_eq!(said, Ok(theirs.clone()));
+            assert_eq!(read(&file), format!("{theirs} ours"));
+            assert_eq!(read(&with_suffix(&file, BACKUP)), theirs);
+        } else {
+            let said = said.unwrap_err().to_string();
+            assert!(said.contains("keeps writing it"), "{said}");
+            assert_eq!(read(&file), theirs);
+        }
+        assert_eq!(root.list("home"), ["settings", "settings.maykr-bak"]);
+    }
+}
+
+#[test]
+fn a_link_to_a_file_that_others_write_too_stays_and_that_file_is_changed() {
+    let root = Root::new("rewrite-link");
+    let theirs = root.write("away/theirs", "theirs");
+    root.dir("home");
+    let file = root.here("home/settings");
+    symlink("../away/theirs", &file).unwrap();
+
+    rewrite(&file, true, |text| add("ours", text)).unwrap();
+
+    assert_eq!(read_link(&file).unwrap(), PathBuf::from("../away/theirs"));
+    assert_eq!(read(&theirs), "theirs ours");
+    // What it held lies where the harness has its files, and nothing is
+    // left where the link leads.
+    assert_eq!(read(&with_suffix(&file, BACKUP)), "theirs");
+    assert_eq!(root.list("away"), ["theirs"]);
+
+    // One that leads nowhere is no missing file.
+    std::fs::remove_file(&theirs).unwrap();
+    let refused = rewrite(&file, true, |text| add("ours", text)).unwrap_err();
+    assert!(refused.to_string().contains("leads nowhere"), "{refused}");
+    assert_eq!(root.list("away"), [""; 0]);
+    assert_eq!(read_link(&file).unwrap(), PathBuf::from("../away/theirs"));
 }
 
 #[test]

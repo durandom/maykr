@@ -56,9 +56,12 @@ The instruction file of a host is no key. It has one owner, so its text is writt
 - **Contract** (`maykr-testkit/src/harness_config_contract.rs`): eight cases more, 22 in all. `drift` now
   names every write, a default too. A bench says with `owns_settings` whether the settings of a host are the
   daemon's at all. The fake keeps all of it.
-- **`harness-files`**: `instructions::apply` compares the file with the declared text and writes it, for all
-  three harnesses. The first write that replaces a file leaves the old one as `<file>.before-maykr`, and
-  nothing overwrites that. Where this copy cannot be made, nothing is written.
+- **`harness-files`**:
+  - `instructions::apply` compares the file with the declared text and writes it, for all three harnesses. The
+    first write leaves what was there as `<file>.before-maykr`, and nothing overwrites that. Where there was no
+    file, the copy is empty. Where it cannot be made, nothing is written.
+  - `host::rewrite` changes a file that others write into as well. It compares the file with what it had read
+    right before it replaces it, and works the change out again when somebody was faster.
 - **`harness-claude`**: keeps the contract. Its shipped profile names nine held keys: eight of vega 1.0, and
   `hooks`. On a home made like a real one it writes one key, `env.DISABLE_AUTOUPDATER`.
 - **`harness-codex` and `harness-pi`**: still shells, but the instruction file of a host is theirs already
@@ -78,6 +81,13 @@ The instruction file of a host is no key. It has one owner, so its text is writt
 - The row of the text has the key `instructions` and says how many lines each text has. For "2 lines more"
   you need both texts: `instructions_file(host)` of each adapter, read with `host::From::text`.
 - A harness that is not set up answers `Unreadable` with "the harness has not been set up for this user".
+- A link that leads nowhere in place of one of these files answers `Unreadable` with "it is a link that leads
+  nowhere", to `drift` too. Nothing of that harness is shown or written until a person takes the link away.
+- `apply` writes up to three files, one after the other. When it answers with an error, those before may be
+  written. Look again with `drift` and show that; the next `apply` does the rest.
+- An empty `<file>.before-maykr` says that there was no file. Whoever goes back deletes the file then.
+- Two harnesses may read one file, the second by a link. That is fine: the link becomes a file with the text of
+  its own harness, and the first copy beside it holds what the person had.
 - `[held]` in a narrower layer is refused already, and the daemon then refuses the configuration. It names
   the directory of the Project's profiles and not the file. `ProfileError::NotGlobal` tells the case.
 - For another Arena there is `instructions::drift(From::There(&files), ...)`. Nothing writes there yet.
@@ -89,6 +99,12 @@ The instruction file of a host is no key. It has one owner, so its text is writt
 
 - Replace the `HarnessConfig` of the shell. `DIR`, `instructions_file` and the call of
   `instructions::apply` can stay.
+- Change the settings in `config.toml` with `host::rewrite`, under the lock of vega 1.0
+  (`docs/build/files.md`). codex and the person write there too, and no lock of codex is known. `rewrite` sees
+  what they write, leaves a file alone when the new text is the old one, and keeps a link. `host::replace` is
+  for a file that is ours whole.
+- Read everything and take that lock before `instructions::apply`. Else a write is refused when another one is
+  done already.
 - Compare and write what `Profile::host_settings` gives. `Profile::held` is also needed to name what nobody
   declared: a table is looked into where a held key lies in it.
 - The shipped profile needs the table: `"vega 1.0" = ["tui.status_line", "tui.status_line_use_colors",
@@ -101,7 +117,11 @@ The instruction file of a host is no key. It has one owner, so its text is writt
 **`pi`**: its bench gives `false` for `owns_settings` and for `asks_for_trust`. The cases about the settings
 of a host then do nothing, and another one checks that none is written or named.
 
-**`far`**: the copy that stays for good needs a script of its own on another host.
+**`far`**
+
+- The copy that stays for good needs a script of its own on another host.
+- The script that replaces a file there (`PUT` in `harness-files/src/checkout.rs`) does not know the two rules
+  about links yet: it replaces every link by a file. The trust for a directory goes through it today.
 
 **Branches**: `p-tiers` edits the same places in `Profile::parse`, `Profile::over`, the list of the cases and
 `profile.toml`. `p-config` declares `statusLine`, which vega 1.0 holds: that is allowed.
@@ -118,12 +138,21 @@ of a host then do nothing, and another one checks that none is written or named.
   before, as if somebody had declared it.
 - Decided: the declared keys that claude keeps in `~/.claude.json` count as settings of the host. Without the
   table they are not written. The trust for a directory is no setting and is written as before.
-- Decided: `apply` writes the text first, since it can still be refused at that point. Then it reads the
-  settings again and writes at once: no lock is common to all who write there.
+- Decided: `apply` reads everything and takes the lock of `~/.claude.json` before it writes anything. The text
+  goes first, since it can still be refused. Then the settings are read again and written at once: no lock is
+  common to all who write there.
+- Decided: where a host had no instruction file, the first write leaves an empty `<file>.before-maykr`. So a
+  text of maykr's never gets that name.
+- Decided: a link in place of `settings.json` or `~/.claude.json` stays, and the file it leads to is written, as
+  in vega 1.0. The usual copy lies beside the link. A link in place of an instruction file is replaced by a
+  file, and what it leads to stays: that file may be read by another harness, which gets a text of its own.
+- Decided: a link that leads nowhere is an error, here and on another host. Nobody can say what it held.
+- Decided: whoever deletes `<file>.before-maykr` gets a new one with the next write. It holds what the file
+  holds then, and that can be a text of ours. Nothing else remembers that there was a first one.
 - Decided: the new tests of the core stand beside the code. The older ones are in
   `maykr-core/tests/types/`, which belongs to the package `core`.
 
-## Decided (please confirm)
+## Decided, and judged sound in the review
 
 1. Only a file that is owned whole gets the copy that stays for good. `settings.json` and `~/.claude.json`
    have the usual copy, which every write replaces. Only our keys change there, and both files may hold a
@@ -134,12 +163,39 @@ of a host then do nothing, and another one checks that none is written or named.
 3. The contract got `owns_settings`, which no design asked for. Without it `pi` could not run the contract,
    and that package may not change it.
 
+## Mended in the review
+
+Each has a test that was red.
+
+- **A copy named "before maykr" held maykr's text**, in two cases. Where a host had no instruction file, the
+  second write kept our own first text. And where the file was a link to one that maykr had taken over for
+  another harness, the first write kept that text.
+- **A link that leads nowhere was taken for a missing file** and replaced, without a copy or a word.
+- **A link in place of `settings.json` or `~/.claude.json` was replaced by a file.** Whoever wrote through that
+  link before wrote past the harness from then on. `docs/build/files.md` says that vega 1.0 did so too: it does
+  so only with files it owns whole.
+- **A write that failed left the first copy.** What the person wrote after that was then never kept for good.
+- **`~/.claude.json` was locked after the text and the settings were written.** When the lock could not be had,
+  the answer was an error, and two files were written.
+- **Two writers of maykr at the same moment.** At an instruction file the second one wrote again what was
+  there already, and the usual copy lost what a hand had written. They take turns now, and the second looks
+  again. In one process both used one name for the new file and took it from each other. Each new file has a
+  name of its own now.
+- **What another program wrote into the settings just before they were replaced was lost.** The copy and the
+  writing to the disk lie in between. The file is compared again as the last thing now.
+- **A key of `~/.claude.json` that stands in `settings.json` was passed over** when the profile declares it. The
+  program does not read it there, so it is named as undeclared.
+- On a Mac a file can be locked against every change (`chflags uchg`). The copy got the same lock, and nobody
+  could take it away again. A copy has the content and the mode now, and nothing else.
+
 ## Open
 
-- Where a host has no instruction file, the first write has nothing to keep. The second one then keeps our
-  own first text as `<file>.before-maykr`, and the name says more than is so.
-- Two programs that write a settings file at the same moment can still lose a value of one of them. What is
-  written while maykr reads is kept; the time from the last reading to the writing remains.
+- Two programs that write a settings file at the same moment can still lose a value of one of them. What
+  remains is the moment between the last comparison and the replacing.
+- On another host a link is still replaced by a file (`harness-files/src/checkout.rs`, the last line of `PUT`).
+  Only the trust for a directory is written there today.
+- The first copy needs a file system with hard links, so that nothing is overwritten. Where there are none, an
+  instruction file is not written, and the error names the copy.
 - A key with a dot or a blank in one of its names cannot be written in a profile, so it cannot be held by
   itself. That was so before. The table around it can be held.
 
@@ -154,6 +210,13 @@ of a host then do nothing, and another one checks that none is written or named.
   hid a stray value (see "Decided"); it is gone.
 - A settings file made like a real one, with ten hooks of several programs, keys of vega 1.0, the person's
   own and one of ours: after a write only our key differs, byte for byte. Its values are made up.
+- What the review mended was red first, or was seen red with the mended rule taken out again. It took out 51
+  rules of `harness-files`, `harness-claude` and the script that reads a file of another host. Nine changes had
+  no test at first. Each has one now, or the code it was about is gone.
+- Two checks with random input were made for the review and thrown away. 5,000 settings files with a profile
+  each: after a write only our keys differ, whatever nobody has a word on is named, and `drift` names exactly
+  what `apply` writes. 300,000 orders of declared and held keys: the same set is taken or refused either way
+  round, and a narrower layer never brings a table.
 - Not tried: a real home, and a real claude, codex or pi.
 
 ## Wording for the other files
@@ -196,7 +259,14 @@ and in place of the sentence that begins "`~/.claude/CLAUDE.md` is owned whole":
 
 > `~/.claude/CLAUDE.md` is owned whole once a text for the host is declared, and left alone otherwise. That
 > text is in no profile file and reaches no Session; the `instructions` of a profile are for Sessions and reach
-> no host. The first write that replaces a file leaves the old one as `<file>.before-maykr` for good.
+> no host. The first write leaves what was there as `<file>.before-maykr` for good, an empty file where there
+> was nothing.
+
+and in place of the sentence that begins "A file that is not what the program writes":
+
+> A file that is not what the program writes is an error and stays untouched, and so is a link that leads
+> nowhere. A link in place of a file that others write into stays, and the file it leads to is written. Before
+> the first write everything is read and the lock is taken.
 
 `PLAN.md`, the paragraph "The other writers", in place of "once a layer declares instructions":
 

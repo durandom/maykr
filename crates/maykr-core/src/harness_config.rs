@@ -599,7 +599,10 @@ pub enum Trusted {
     NotAsked,
 }
 
-/// Why an adapter did not do what it was asked. Nothing was changed.
+/// Why an adapter did not do what it was asked. What it can know before
+/// the first write stops it there. When a write fails later, the files that
+/// were written before it stay written, and a look (`HarnessConfig::drift`)
+/// says what is left to do.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum ConfigError {
     /// The profile asks for what the harness cannot be given this way.

@@ -1,15 +1,16 @@
 //! The standing instructions a harness reads for every use of it: one file
 //! of a host that is owned whole. It is as declared, or it is replaced.
 
-use std::fs::{self, File};
+use std::fs;
 use std::path::{Path, PathBuf};
 
 use maykr_core::harness_config::{ConfigError, Differs, Drift};
 
-use crate::host::{From, not_written, replace, with_suffix};
+use crate::host::{From, Lock, beside, copy, not_written, replace, with_suffix, write_new};
 
 /// What the copy of the file is called that the first write leaves beside
-/// it. Nothing replaces it.
+/// it. Nothing replaces it, and it never holds a text of ours: where there
+/// was no file it is empty.
 pub const FIRST: &str = ".before-maykr";
 
 /// How the file stands against the declared text. `None`: as declared; or
@@ -48,34 +49,50 @@ pub fn drift(
 /// the next time (`host::BACKUP`), and what the first of all writes found
 /// there stays for good (`FIRST`).
 pub fn apply(file: &Path, wanted: Option<&str>) -> Result<Option<PathBuf>, ConfigError> {
-    let differs = drift(From::Here, file, wanted)?;
-    let (Some(text), Some(_)) = (wanted, differs) else {
+    let Some(text) = wanted else {
         return Ok(None);
     };
-    // First of all: replacing takes the copy from last time away.
-    keep_first(file)?;
-    replace(file, text, true)?;
+    if drift(From::Here, file, wanted)?.is_none() {
+        return Ok(None);
+    }
+    // Another writer of ours may be at it: after its turn the file can be
+    // as declared, and writing it again would take away the copy it left.
+    let _lock = Lock::take(file)?;
+    if drift(From::Here, file, wanted)?.is_none() {
+        return Ok(None);
+    }
+    let first = keep_first(file)?;
+    replace(file, text, true).inspect_err(|_| {
+        // Nothing was replaced, and until something is they may go on
+        // writing there.
+        if let Some(first) = &first {
+            let _ = fs::remove_file(first);
+        }
+    })?;
     Ok(Some(file.to_owned()))
 }
 
-/// Copies the file to `<file>.before-maykr`, unless that is there or there
-/// is no file.
-fn keep_first(file: &Path) -> Result<(), ConfigError> {
+/// Copies the file to `<file>.before-maykr`, unless that is there. Gives
+/// the copy when it was made just now.
+fn keep_first(file: &Path) -> Result<Option<PathBuf>, ConfigError> {
     let first = with_suffix(file, FIRST);
-    let kept = || fs::metadata(&first).is_ok_and(|there| there.is_file());
-    if kept() || !file.exists() {
-        return Ok(());
+    if first.is_file() {
+        return Ok(None);
     }
-    let new = with_suffix(&first, &format!(".tmp.maykr.{}", std::process::id()));
-    let _ = fs::remove_file(&new);
-    // The name is given to a whole copy, and only while nothing has it:
-    // renaming would replace what another writer has just kept.
-    let copied = fs::copy(file, &new)
-        .and_then(|_| File::open(&new)?.sync_all())
-        .and_then(|()| fs::hard_link(&new, &first));
-    let _ = fs::remove_file(&new);
-    match copied {
-        Err(error) if !kept() => Err(not_written(&first, error)),
-        _ => Ok(()),
-    }
+    // A link may lead to a file that we have replaced already, as that of
+    // another harness: what it showed before lies beside that one.
+    let led = file.canonicalize().map(|led| with_suffix(&led, FIRST));
+    let shown = led.ok().filter(|led| led.is_file());
+    let shown = shown.as_deref().unwrap_or(file);
+    let make = |new: &Path| {
+        if shown.exists() {
+            copy(shown, new)
+        } else {
+            write_new(new, b"")
+        }
+    };
+    // Unlike a renaming, this fails where something has the name.
+    let kept = beside(&first, make, |new| fs::hard_link(new, &first));
+    kept.map_err(|error| not_written(&first, error))?;
+    Ok(Some(first))
 }

@@ -5,7 +5,9 @@
 
 mod support;
 
+use std::fs::{read_link, set_permissions};
 use std::io::Write;
+use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 
 use maykr_core::HarnessConfig;
@@ -34,6 +36,17 @@ fn backup(file: &Path) -> PathBuf {
 
 fn read(file: &Path) -> String {
     std::fs::read_to_string(file).unwrap_or_else(|error| panic!("{file:?}: {error}"))
+}
+
+/// What lies in a directory, by name.
+fn names(dir: &Path) -> Vec<String> {
+    let entries = std::fs::read_dir(dir).unwrap();
+    let name = |entry: std::io::Result<std::fs::DirEntry>| entry.unwrap().file_name();
+    let mut names: Vec<_> = entries
+        .map(|entry| name(entry).into_string().unwrap())
+        .collect();
+    names.sort();
+    names
 }
 
 /// What the drift names, and how each differs.
@@ -253,13 +266,61 @@ fn a_state_file_that_is_missing_stops_before_anything_is_written() {
     std::fs::remove_file(state_file(&host)).unwrap();
     let profile = profile("[managed]\nautoConnectIde = false\ncleanupPeriodDays = 30\n[held]\n");
 
-    let refused = harness().apply(&profile, &host).unwrap_err();
-
-    assert!(
-        matches!(refused, ConfigError::Unreadable { .. }),
-        "{refused:?}"
-    );
+    for refused in [
+        harness().drift(&profile, &host).map(|_| ()),
+        harness().apply(&profile, &host).map(|_| ()),
+    ] {
+        let Err(ConfigError::Unreadable { path, .. }) = &refused else {
+            panic!("{refused:?}");
+        };
+        assert_eq!(*path, state_file(&host));
+    }
     assert!(!settings_file(&host).exists(), "nothing was written");
+}
+
+#[test]
+fn the_keys_of_both_files_are_named_in_one_order() {
+    let scratch = Scratch::new("takeover");
+    let host = scratch.host("home");
+    let managed = "[managed]\ncopyOnSelect = false\ntheme = \"dark\"\n";
+    let fleeting = "[fleeting]\ndiffTool = \"terminal\"\nmodel = \"opus\"\n";
+    let profile = profile(&format!("{managed}{fleeting}[held]\n"));
+
+    let applied = harness().apply(&profile, &host).unwrap();
+
+    assert_eq!(applied.set, ["copyOnSelect", "theme"]);
+    assert_eq!(applied.defaulted, ["diffTool", "model"]);
+    assert_eq!(applied.written, [settings_file(&host), state_file(&host)]);
+}
+
+/// The program can hold the lock of its state file, or nobody can make
+/// one. That is known before the first write.
+#[test]
+fn a_state_file_that_cannot_be_locked_stops_before_anything_is_written() {
+    let scratch = Scratch::new("takeover");
+    let host = scratch.host("home");
+    let apply = |table: &str| {
+        let keys = "[managed]\ncopyOnSelect = false\ntheme = \"dark\"\n";
+        let mut profile = profile(&format!("{keys}{table}"));
+        profile.set_host_text("Ours.\n");
+        // Its directory is open, and the home itself is not.
+        set_permissions(&host.home, PermissionsExt::from_mode(0o555)).unwrap();
+        let applied = harness().apply(&profile, &host);
+        set_permissions(&host.home, PermissionsExt::from_mode(0o755)).unwrap();
+        applied
+    };
+
+    let ConfigError::NotWritten { path, .. } = apply("[held]\n").unwrap_err() else {
+        panic!("it was read");
+    };
+    assert_eq!(path, state_file(&host));
+    assert_eq!(names(&host.home.join(".claude")), [""; 0]);
+    assert_eq!(names(&host.home), [".claude", ".claude.json"]);
+
+    // Without the table nothing is written there, and no lock is needed.
+    let applied = apply("").unwrap();
+    assert_eq!(applied.left, ["copyOnSelect", "theme"]);
+    assert_eq!(applied.written, [instructions_file(&host)]);
 }
 
 #[test]
@@ -353,12 +414,6 @@ fn without_the_table_no_settings_file_is_written() {
     old.set_host_text("Write English.\n");
     let left = ["copyOnSelect", "env.DISABLE_AUTOUPDATER", "hooks", "theme"];
     let (settings, state) = (settings_file(&host), state_file(&host));
-    let there = |dir: &Path| {
-        let names = std::fs::read_dir(dir).unwrap();
-        let mut names: Vec<_> = names.map(|entry| entry.unwrap().file_name()).collect();
-        names.sort();
-        names
-    };
 
     // No settings are made where there are none.
     let applied = harness().apply(&old, &host).unwrap();
@@ -370,7 +425,10 @@ fn without_the_table_no_settings_file_is_written() {
     };
     assert_eq!(applied, expected);
     assert_eq!(read(&text), "Write English.\n");
-    assert_eq!(there(&host.home.join(".claude")), ["CLAUDE.md"]);
+    assert_eq!(
+        names(&host.home.join(".claude")),
+        ["CLAUDE.md", "CLAUDE.md.before-maykr"]
+    );
 
     // Those that are there stay, and nothing comes to lie beside them. The
     // theme has a value there: it is no key that was left.
@@ -382,14 +440,111 @@ fn without_the_table_no_settings_file_is_written() {
     assert!(applied.written.is_empty(), "{applied:?}");
     assert_eq!(read(&settings), before);
     assert_eq!(read(&state), "{ \"copyOnSelect\": true }");
-    assert_eq!(there(&host.home), [".claude", ".claude.json"]);
+    assert_eq!(names(&host.home), [".claude", ".claude.json"]);
     assert_eq!(
-        there(&host.home.join(".claude")),
-        ["CLAUDE.md", "settings.json"]
+        names(&host.home.join(".claude")),
+        ["CLAUDE.md", "CLAUDE.md.before-maykr", "settings.json"]
     );
     // What cannot be read is still said.
     std::fs::write(&settings, "{").unwrap();
     assert!(harness().apply(&old, &host).is_err());
+}
+
+/// A person may keep the settings elsewhere, as a tool that sets up homes
+/// does, and lay a link there. Whoever holds a key writes it there.
+#[test]
+fn settings_that_are_a_link_stay_one_and_the_file_it_leads_to_is_written() {
+    let scratch = Scratch::new("takeover");
+    let host = scratch.host("home");
+    let theirs = scratch.dir("away");
+    let links = [
+        (settings_file(&host), theirs.join("settings.json")),
+        (state_file(&host), theirs.join("state.json")),
+    ];
+    std::fs::remove_file(state_file(&host)).unwrap();
+    for (link, file) in &links {
+        std::fs::write(file, r#"{"hooks": {"Stop": [1.10]}}"#).unwrap();
+        symlink(file, link).unwrap();
+    }
+    let profile = profile(
+        "[managed]\ncopyOnSelect = false\ncleanupPeriodDays = 30\n[held]\nothers = [\"hooks\"]\n",
+    );
+
+    let applied = harness().apply(&profile, &host).unwrap();
+
+    assert_eq!(
+        applied.written,
+        links.each_ref().map(|(link, _)| link.clone())
+    );
+    for ((link, file), ours) in links
+        .iter()
+        .zip(["cleanupPeriodDays\": 30", "copyOnSelect\": false"])
+    {
+        assert_eq!(read_link(link).unwrap(), *file);
+        let expected = format!(r#"{{"hooks": {{"Stop": [1.10]}}, "{ours}}}"#);
+        assert_eq!(read(file), expected);
+        // The copy lies where the harness has its files.
+        assert_eq!(read(&backup(link)), r#"{"hooks": {"Stop": [1.10]}}"#);
+    }
+    assert_eq!(names(&theirs), ["settings.json", "state.json"]);
+    assert_eq!(harness().drift(&profile, &host).unwrap(), []);
+}
+
+#[test]
+fn a_link_that_leads_nowhere_is_no_host_without_settings() {
+    let scratch = Scratch::new("takeover");
+    let host = scratch.host("home");
+    let file = settings_file(&host);
+    symlink("/nowhere/settings.json", &file).unwrap();
+    let mut profile = profile("[managed]\ntheme = \"dark\"\n[held]\n");
+    profile.set_host_text("Ours.\n");
+
+    for refused in [
+        harness().drift(&profile, &host).map(|_| ()),
+        harness().apply(&profile, &host).map(|_| ()),
+    ] {
+        let said = refused.unwrap_err().to_string();
+        assert!(said.contains("leads nowhere"), "{said}");
+    }
+    assert_eq!(
+        read_link(&file).unwrap(),
+        Path::new("/nowhere/settings.json")
+    );
+    assert_eq!(names(file.parent().unwrap()), ["settings.json"]);
+}
+
+#[test]
+fn settings_that_are_no_table_are_left_with_every_byte() {
+    let scratch = Scratch::new("takeover");
+    let host = scratch.host("home");
+    let file = settings_file(&host);
+    let mut profile = profile("[managed]\ntheme = \"dark\"\n[held]\n");
+    profile.set_host_text("Ours.\n");
+    let held: [&[u8]; 8] = [
+        b"",
+        b" \n",
+        b"[]",
+        b"null",
+        b"{\"hooks\": {}",
+        b"{\"hooks\": {},}",
+        b"\xef\xbb\xbf{\"hooks\": {}}",
+        b"{\"hooks\": \"\xff\"}",
+    ];
+    for held in held {
+        std::fs::write(&file, held).unwrap();
+        for refused in [
+            harness().drift(&profile, &host).map(|_| ()),
+            harness().apply(&profile, &host).map(|_| ()),
+        ] {
+            let shown = held.escape_ascii();
+            let Err(ConfigError::Unreadable { path, .. }) = &refused else {
+                panic!("{shown}: {refused:?}");
+            };
+            assert_eq!(*path, file, "{shown}");
+        }
+        assert_eq!(std::fs::read(&file).unwrap(), held);
+        assert_eq!(names(file.parent().unwrap()), ["settings.json"]);
+    }
 }
 
 #[test]
@@ -418,6 +573,19 @@ fn a_table_is_looked_into_where_somebody_holds_a_key_in_it() {
     // Something else stands where the key would lie: that is not theirs.
     write(json!({ "plugins": [1] }));
     assert_eq!(undeclared(&held), ["plugins"]);
+
+    // The program reads a key of its state file from no settings file: one
+    // that stands there all the same is nobody's.
+    let off = Setting::Managed(Value::Boolean(false));
+    let mut ours = profile("[held]\n");
+    ours.declare(key("diffTool"), off).unwrap();
+    std::fs::write(state_file(&host), r#"{"diffTool": false}"#).unwrap();
+    write(json!({ "diffTool": true }));
+    assert_eq!(undeclared(&ours), ["diffTool"]);
+    // Whoever holds such a key is asked no question about it.
+    write(json!({ "copyOnSelect": true }));
+    assert_eq!(undeclared(&held), [""; 0]);
+    write(json!({ "plugins": [1] }));
 
     // A key somebody holds in the state file is not looked for there.
     let off = Setting::Managed(Value::Boolean(false));
@@ -467,6 +635,35 @@ fn where_the_first_copy_cannot_be_made_nothing_is_written() {
     assert_eq!(read(&file), "My own notes.\n");
     assert!(!settings_file(&host).exists());
     assert!(!object(&state_file(&host)).contains_key("copyOnSelect"));
+}
+
+/// The answer is an error, and still something was written: the look after
+/// it says what is left, and the next time does the rest.
+#[test]
+fn a_write_that_fails_after_another_one_leaves_the_rest_to_be_done() {
+    let scratch = Scratch::new("takeover");
+    let host = scratch.host("home");
+    let (settings, text) = (settings_file(&host), instructions_file(&host));
+    std::fs::write(&settings, "{}").unwrap();
+    // The usual copy of the settings cannot be made.
+    let in_the_way = backup(&settings);
+    std::fs::create_dir(&in_the_way).unwrap();
+    let mut profile = profile("[managed]\ncleanupPeriodDays = 30\n[held]\n");
+    profile.set_host_text("Ours.\n");
+
+    let refused = harness().apply(&profile, &host).unwrap_err();
+
+    assert!(
+        matches!(&refused, ConfigError::NotWritten { path, .. } if *path == in_the_way),
+        "{refused:?}"
+    );
+    assert_eq!((&*read(&text), &*read(&settings)), ("Ours.\n", "{}"));
+    let drift = harness().drift(&profile, &host).unwrap();
+    assert_eq!(rows(&drift), [("cleanupPeriodDays", &Differs::Missing)]);
+    std::fs::remove_dir(&in_the_way).unwrap();
+    let applied = harness().apply(&profile, &host).unwrap();
+    assert_eq!(applied.written, [settings]);
+    assert_eq!(harness().drift(&profile, &host).unwrap(), []);
 }
 
 #[test]

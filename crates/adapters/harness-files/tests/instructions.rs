@@ -2,9 +2,11 @@
 
 mod support;
 
-use std::fs::{read_link, remove_dir, set_permissions};
+use std::fs::{create_dir, read_link, remove_dir, set_permissions};
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::PathBuf;
+use std::sync::Barrier;
+use std::time::Duration;
 
 use maykr_core::harness_config::{ConfigError, Differs};
 use maykr_harness_files::host::{BACKUP, From, with_suffix};
@@ -112,11 +114,6 @@ fn what_the_first_write_found_is_kept_for_good() {
     let file = root.write("home/RULES.md", "Theirs, from before.\n");
     set_permissions(&file, PermissionsExt::from_mode(0o444)).unwrap();
     let (first, backup) = (with_suffix(&file, FIRST), with_suffix(&file, BACKUP));
-    // What a writer with this number left there when it was cut off: a copy
-    // has the mode of the file.
-    let left = format!("home/RULES.md{FIRST}.tmp.maykr.{}", std::process::id());
-    let left = root.write(&left, "The");
-    set_permissions(&left, PermissionsExt::from_mode(0o444)).unwrap();
 
     let mut before = "Theirs, from before.\n".to_owned();
     for text in ["Ours.\n", "Ours, and more.\n", ""] {
@@ -141,21 +138,197 @@ fn what_the_first_write_found_is_kept_for_good() {
 fn a_file_that_is_as_declared_or_the_users_is_not_written() {
     let root = Root::new("same");
     let file = root.write("home/RULES.md", "Theirs.\n");
+    // Another writer is not waited for: there is nothing to do.
+    root.dir("home/RULES.md.lock");
     for wanted in [Some("Theirs.\n"), None] {
         assert_eq!(instructions::apply(&file, wanted), Ok(None));
         // It is the same file, for everybody to read, and without a copy.
         assert_eq!((&*read(&file), mode(&file)), ("Theirs.\n", 0o644));
-        assert_eq!(root.list("home"), ["RULES.md"]);
+        assert_eq!(root.list("home"), ["RULES.md", "RULES.md.lock"]);
     }
 }
 
+/// A copy with this name never holds a text of ours.
 #[test]
-fn a_file_that_was_not_there_has_no_first_copy() {
+fn where_there_was_no_file_the_first_copy_is_empty_and_stays_so() {
     let root = Root::new("none");
     root.dir("home");
     let file = root.here("home/RULES.md");
-    assert_eq!(instructions::apply(&file, Some("Ours.\n")), Ok(Some(file)));
+    let first = with_suffix(&file, FIRST);
+    for text in ["Ours.\n", "Ours, and more.\n", ""] {
+        let written = instructions::apply(&file, Some(text));
+        assert_eq!(written.as_ref(), Ok(&Some(file.clone())));
+        assert_eq!((&*read(&file), &*read(&first)), (text, ""));
+        // Nor one that a hand made out of ours.
+        root.write("home/RULES.md", format!("{text}By hand.\n"));
+    }
+    let names = ["RULES.md", "RULES.md.before-maykr", "RULES.md.maykr-bak"];
+    assert_eq!(root.list("home"), names);
+}
+
+#[test]
+fn a_link_is_replaced_by_a_file_and_what_it_leads_to_stays() {
+    let root = Root::new("link");
+    let theirs = root.write("away/theirs.md", "Theirs.\n");
+    root.dir("home");
+    let file = root.here("home/RULES.md");
+    symlink(&theirs, &file).unwrap();
+
+    instructions::apply(&file, Some("Ours.\n")).unwrap();
+
+    assert!(read_link(&file).is_err(), "it is a file of its own");
+    assert_eq!(read(&file), "Ours.\n");
+    assert_eq!(read(&with_suffix(&file, FIRST)), "Theirs.\n");
+    assert_eq!(root.list("away"), ["theirs.md"]);
+    assert_eq!(read(&theirs), "Theirs.\n");
+}
+
+/// Two harnesses may read one file, the second by a link to it.
+#[test]
+fn a_link_to_a_file_that_was_taken_over_keeps_what_that_file_held_first() {
+    let root = Root::new("link-to-ours");
+    let one = root.write("one/RULES.md", "Theirs.\n");
+    root.dir("two");
+    let two = root.here("two/RULES.md");
+    symlink("../one/RULES.md", &two).unwrap();
+    instructions::apply(&one, Some("Ours.\n")).unwrap();
+    // It shows the text of ours, and is as declared.
+    assert_eq!(instructions::apply(&two, Some("Ours.\n")), Ok(None));
+
+    instructions::apply(&two, Some("Ours, for the second.\n")).unwrap();
+
+    assert_eq!(read(&two), "Ours, for the second.\n");
+    assert_eq!(read(&with_suffix(&two, FIRST)), "Theirs.\n");
+    assert_eq!(read(&with_suffix(&two, BACKUP)), "Ours.\n");
+    assert_eq!(read(&one), "Ours.\n");
+}
+
+/// Nobody can say what it held, so nothing could be kept of it.
+#[test]
+fn a_link_that_leads_nowhere_is_no_missing_file_and_stays() {
+    let root = Root::new("nowhere");
+    root.dir("home");
+    symlink("../away/theirs.md", root.here("home/RULES.md")).unwrap();
+    for (from, file) in both(&root) {
+        let refused = instructions::drift(from, &file, Some("Ours.\n")).unwrap_err();
+        assert!(
+            matches!(&refused, ConfigError::Unreadable { path, .. } if *path == file),
+            "{refused:?}"
+        );
+        assert!(refused.to_string().contains("leads nowhere"), "{refused}");
+    }
+    let file = root.here("home/RULES.md");
+    assert!(instructions::apply(&file, Some("Ours.\n")).is_err());
+    assert_eq!(
+        read_link(&file).unwrap(),
+        PathBuf::from("../away/theirs.md")
+    );
     assert_eq!(root.list("home"), ["RULES.md"]);
+}
+
+/// The copy is of what the first write replaced, and not of what stood
+/// there when one was tried.
+#[test]
+fn a_write_that_fails_has_kept_nothing_for_good() {
+    let root = Root::new("failed");
+    let file = root.write("home/RULES.md", "Theirs.\n");
+    // The usual copy cannot be made.
+    root.write("home/RULES.md.maykr-bak/theirs", "theirs");
+    let refused = instructions::apply(&file, Some("Ours.\n")).unwrap_err();
+    assert!(
+        matches!(refused, ConfigError::NotWritten { .. }),
+        "{refused:?}"
+    );
+    assert_eq!(read(&file), "Theirs.\n");
+    assert_eq!(root.list("home"), ["RULES.md", "RULES.md.maykr-bak"]);
+
+    // They go on writing, and what is in the way is taken away.
+    root.write("home/RULES.md", "Theirs, and more.\n");
+    std::fs::remove_dir_all(with_suffix(&file, BACKUP)).unwrap();
+    for text in ["Ours.\n", "Ours, and more.\n"] {
+        instructions::apply(&file, Some(text)).unwrap();
+        assert_eq!(read(&with_suffix(&file, FIRST)), "Theirs, and more.\n");
+    }
+}
+
+/// A person can lock a file against every program (`chflags uchg`). What
+/// is tried then leaves nothing that is locked the same way.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_file_locked_against_changes_stays_and_no_locked_copy_is_left() {
+    let root = Root::new("immutable");
+    let file = root.write("home/RULES.md", "Theirs.\n");
+    let flag = |word: &str| {
+        let mut chflags = std::process::Command::new("chflags");
+        assert!(chflags.arg(word).arg(&file).status().unwrap().success());
+    };
+    flag("uchg");
+    let refused = instructions::apply(&file, Some("Ours.\n"));
+    let left = root.list("home");
+    flag("nouchg");
+    assert!(
+        matches!(refused, Err(ConfigError::NotWritten { .. })),
+        "{refused:?}"
+    );
+    assert_eq!(read(&file), "Theirs.\n");
+    assert_eq!(left, ["RULES.md", "RULES.md.maykr-bak"]);
+
+    // Once it is open again nothing stands in the way.
+    instructions::apply(&file, Some("Ours.\n")).unwrap();
+    assert_eq!(read(&with_suffix(&file, FIRST)), "Theirs.\n");
+}
+
+#[test]
+fn whoever_waited_for_another_writer_looks_again() {
+    let root = Root::new("turns");
+    let file = root.write("home/RULES.md", "By hand.\n");
+    root.write("home/RULES.md.before-maykr", "Theirs.\n");
+    let lock = with_suffix(&file, ".lock");
+    create_dir(&lock).unwrap();
+    let start = Barrier::new(2);
+
+    let written = std::thread::scope(|scope| {
+        let ours = scope.spawn(|| {
+            start.wait();
+            instructions::apply(&file, Some("Ours.\n"))
+        });
+        start.wait();
+        std::thread::sleep(Duration::from_millis(200));
+        // The other one has the lock, and does the same just now.
+        root.write("home/RULES.md.maykr-bak", "By hand.\n");
+        root.write("home/RULES.md", "Ours.\n");
+        remove_dir(&lock).unwrap();
+        ours.join().unwrap()
+    });
+
+    // Nothing is left to write. A second time would have taken away the
+    // copy of what the hand wrote.
+    assert_eq!(written, Ok(None));
+    assert_eq!(read(&with_suffix(&file, BACKUP)), "By hand.\n");
+    assert_eq!(read(&file), "Ours.\n");
+}
+
+#[test]
+fn writers_at_the_same_moment_keep_what_was_there_before_all_of_them() {
+    let root = Root::new("many");
+    let file = root.write("home/RULES.md", "Theirs.\n");
+    let start = Barrier::new(4);
+    std::thread::scope(|scope| {
+        for nth in 0..4 {
+            let (start, file) = (&start, &file);
+            scope.spawn(move || {
+                start.wait();
+                for round in 0..3 {
+                    let text = format!("Ours, {nth} in round {round}.\n");
+                    let written = instructions::apply(file, Some(&text));
+                    assert_eq!(written, Ok(Some(file.clone())));
+                }
+            });
+        }
+    });
+    assert_eq!(read(&with_suffix(&file, FIRST)), "Theirs.\n");
+    let names = ["RULES.md", "RULES.md.before-maykr", "RULES.md.maykr-bak"];
+    assert_eq!(root.list("home"), names);
 }
 
 #[test]
