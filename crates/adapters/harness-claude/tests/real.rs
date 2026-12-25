@@ -123,29 +123,6 @@ kill "$server" 2>/dev/null
 wait "$server" 2>/dev/null
 "#;
 
-/// Lua: the text on the terminal of every session in the namespace.
-const SCREEN: &str = r#"
-local marks = rex.args.namespace .. " "
-local prefix = rex.args.namespace .. "/"
-local text = ""
-for _, s in ipairs(assert(rex.call("session.list")).sessions or {}) do
-  if s.label:sub(1, #prefix) == prefix then
-    assert(rex.call("session.attach", { session_id = s.session_id }))
-    local blocks = assert(rex.call("session.list_blocks", { session_id = s.session_id }))
-    for _, b in ipairs(blocks.blocks or {}) do
-      if b.label:sub(1, #marks) == marks then
-        local shown = assert(rex.call("block.method", {
-          session_id = s.session_id, block_id = b.block_id,
-          method = "format", args = { format = "text", trim = true },
-        }))
-        text = text .. shown.content
-      end
-    end
-  end
-end
-return { text = text }
-"#;
-
 impl PrivateServer {
     fn start(dir: PathBuf) -> Self {
         for sub in ["home", "state"] {
@@ -213,16 +190,15 @@ impl PrivateServer {
         let text = String::from_utf8_lossy(&output.stdout).into_owned();
         (output.status.success(), text)
     }
+}
 
-    /// What the terminals of the namespace show.
-    fn screen(&self, namespace: &str) -> String {
-        let arguments = json!({ "namespace": namespace }).to_string();
-        let (ok, text) = self.tool(&["do", "-", "--args", &arguments], Some(SCREEN));
-        if !ok {
-            return "(the screen could not be read)".to_owned();
-        }
-        let shown: Json = serde_json::from_str(&text).unwrap_or_default();
-        shown["text"].as_str().unwrap_or_default().to_owned()
+/// What the terminal of the session shows, read through the mux as
+/// everybody reads it: how the adapter names a terminal is its own affair.
+/// The lines the terminal shows now, without their styling.
+fn shown(mux: &RexMux, arena: &ArenaName, summon: &SummonId) -> String {
+    match mux.screen(arena, summon) {
+        Ok(screen) => screen.plain(),
+        Err(error) => format!("(the screen could not be read: {error})"),
     }
 }
 
@@ -470,7 +446,7 @@ fn the_real_program_starts_without_a_question_and_acts_on_its_first_message() {
         }
         // A question on the screen is not waited out, nor a login that
         // is not there.
-        let shown = server.screen(&namespace);
+        let shown = shown(&mux, &arena, &summon);
         let stuck = |words: &&str| shown.contains(*words);
         if QUESTIONS.iter().any(stuck) || shown.contains("Not logged in") {
             break;
@@ -487,7 +463,7 @@ fn the_real_program_starts_without_a_question_and_acts_on_its_first_message() {
         status = mux.view(&arena, &summon).status;
     }
     eprintln!("the status: {status:?}");
-    let screen = server.screen(&namespace);
+    let screen = shown(&mux, &arena, &summon);
     let state = mux.state(&arena, &summon);
     eprintln!(
         "--- the screen after {:?} ---\n{screen}\n---",
