@@ -1,16 +1,26 @@
-//! The daemon as a job of its host's launchd: what the job runs is
-//! `maykrd --service`.
+//! The daemon as a job of its host's launchd. `maykrd service` writes the
+//! definition of that job and takes it away. What the job runs is
+//! `maykrd --service`: launchd starts it at every login, and again after a
+//! failure. An end that was asked for stays one.
 
 use std::fs;
 use std::io::{self, LineWriter, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::panic;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use maykr_daemon::Home;
 use maykr_daemon::process::{LOCK, stop_on_signals};
+use maykr_daemon::{CONFIG_ENV, Home, STATE_ENV};
 
+use crate::check::is_program;
+use crate::init::place;
 use crate::run::stamp;
+
+/// The name of the job. A user has one.
+const LABEL: &str = "maykrd";
+
+/// The program that asks launchd, where every Mac has it.
+const LAUNCHCTL: &str = "/bin/launchctl";
 
 /// A log above this size is moved aside at the next start.
 const LOG_MAX: u64 = 10 * 1024 * 1024;
@@ -78,4 +88,193 @@ pub fn run(home: &Home) -> Result<(), String> {
         log_failure(&mut log, why);
     }
     done
+}
+
+/// The daemon of a home as a job of a user.
+pub struct Service {
+    home: Home,
+    /// The home directory of that user.
+    user: PathBuf,
+    manager: PathBuf,
+}
+
+/// What lies where the definition belongs.
+enum Definition {
+    None,
+    /// What `install` writes for this home. It names this program.
+    Ours(PathBuf),
+    /// Anything else: written by somebody else or for another home, or
+    /// changed by hand.
+    Other,
+}
+
+/// A text as it stands in the definition, and back.
+fn xml(text: &str) -> String {
+    let text = text.replace('&', "&amp;");
+    text.replace('<', "&lt;").replace('>', "&gt;")
+}
+
+fn plain(xml: &str) -> String {
+    let text = xml.replace("&lt;", "<").replace("&gt;", ">");
+    text.replace("&amp;", "&")
+}
+
+impl Service {
+    pub fn new(home: Home, user: &Path) -> Self {
+        Self {
+            home,
+            user: user.to_owned(),
+            manager: LAUNCHCTL.into(),
+        }
+    }
+
+    /// Asks this program and not the one of launchd.
+    pub fn with_manager(mut self, program: &Path) -> Self {
+        self.manager = program.to_owned();
+        self
+    }
+
+    fn file(&self) -> PathBuf {
+        let dir = self.user.join("Library/LaunchAgents");
+        dir.join(format!("{LABEL}.plist"))
+    }
+
+    /// The variables that move the home, one for each of its two trees that
+    /// does not lie where every user has it.
+    fn moved(&self) -> Vec<(&'static str, &Path)> {
+        let user = |name: &str| (name == "HOME").then(|| self.user.display().to_string());
+        let usual = Home::from_env(user).ok();
+        let usual = usual.as_ref();
+        let mut moved = Vec::new();
+        if usual.map(Home::config) != Some(self.home.config()) {
+            moved.push((CONFIG_ENV, self.home.config()));
+        }
+        if usual.map(Home::state) != Some(self.home.state()) {
+            moved.push((STATE_ENV, self.home.state()));
+        }
+        moved
+    }
+
+    /// The definition of a job that runs `program` over this home.
+    fn text(&self, program: &str) -> String {
+        let mut variables = String::new();
+        for (name, tree) in self.moved() {
+            let tree = xml(&tree.display().to_string());
+            variables += &format!("    <key>{name}</key>\n    <string>{tree}</string>\n");
+        }
+        if !variables.is_empty() {
+            let table = "  <key>EnvironmentVariables</key>\n  <dict>\n";
+            variables = format!("{table}{variables}  </dict>\n");
+        }
+        let program = xml(program);
+        format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Written by `maykrd service install`. `maykrd service remove` takes it away. -->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>{LABEL}</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>{program}</string>
+    <string>--service</string>
+  </array>
+{variables}  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <dict>
+    <key>SuccessfulExit</key>
+    <false/>
+  </dict>
+  <key>ProcessType</key>
+  <string>Interactive</string>
+  <key>ExitTimeOut</key>
+  <integer>60</integer>
+</dict>
+</plist>
+"#
+        )
+    }
+
+    fn definition(&self) -> Result<Definition, String> {
+        let file = self.file();
+        let bytes = match fs::read(&file) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Definition::None),
+            Err(error) => return Err(format!("{} cannot be read: {error}", file.display())),
+        };
+        let text = String::from_utf8_lossy(&bytes);
+        let program = text.split("<array>\n    <string>").nth(1);
+        let program = program.and_then(|rest| rest.split("</string>").next());
+        Ok(match program.map(plain) {
+            Some(program) if self.text(&program) == text => Definition::Ours(program.into()),
+            _ => Definition::Other,
+        })
+    }
+
+    fn not_ours(&self) -> String {
+        format!(
+            "{} is there and is not what `maykrd service install` writes for this home: look at \
+             it, and take it away by hand if nobody needs it",
+            self.file().display()
+        )
+    }
+
+    /// Writes the definition of a job that runs `program`, where none is.
+    /// It starts nothing.
+    pub fn install(&self, program: &Path) -> Result<String, String> {
+        if !self.manager.is_file() {
+            return Err("this host has no launchd, and `maykrd service` knows no other".to_owned());
+        }
+        let named = program.display();
+        if !program.is_absolute() {
+            return Err(format!("{named} is not an absolute path"));
+        }
+        is_program(program).map_err(|why| format!("{named} {why}"))?;
+        let text = program.to_str().map(|program| self.text(program));
+        let text = text.ok_or_else(|| format!("{named} is no text"))?;
+        let file = self.file();
+        let at = file.display();
+        let how = match self.definition()? {
+            Definition::None if place(&file, &text)? => {
+                // launchd takes none that others may write.
+                fs::set_permissions(&file, fs::Permissions::from_mode(0o644))
+                    .map_err(|error| format!("{at} cannot be written: {error}"))?;
+                "written "
+            }
+            Definition::Ours(there) if there == program => "kept    ",
+            Definition::Ours(there) => {
+                return Err(format!(
+                    "{at} is there and names {}: `maykrd service remove` takes it away",
+                    there.display()
+                ));
+            }
+            _ => return Err(self.not_ours()),
+        };
+        Ok(format!(
+            "{how} {at}\n\
+             launchd starts {named} --service at every login, and again after a failure; nothing \
+             was started now\n\
+             next: maykrd check, then maykrd service start"
+        ))
+    }
+
+    /// Takes the definition away. It ends nothing.
+    pub fn remove(&self) -> Result<String, String> {
+        let file = self.file();
+        let at = file.display();
+        match self.definition()? {
+            Definition::Ours(_) => {}
+            Definition::Other => return Err(self.not_ours()),
+            Definition::None => return Ok(format!("no definition is at {at}: nothing to remove")),
+        }
+        fs::remove_file(&file).map_err(|error| format!("{at} cannot be removed: {error}"))?;
+        Ok(format!(
+            "removed  {at}\n\
+             a job that launchd has loaded lives until the next logout: until then the daemon \
+             runs on, and launchd starts it again after a failure\n\
+             next: maykrd service stop, if the daemon is to end now"
+        ))
+    }
 }

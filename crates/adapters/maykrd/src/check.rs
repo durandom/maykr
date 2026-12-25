@@ -147,7 +147,7 @@ impl fmt::Display for Report {
     }
 }
 
-fn is_program(path: &Path) -> Result<(), &'static str> {
+pub(crate) fn is_program(path: &Path) -> Result<(), &'static str> {
     match fs::metadata(path) {
         Err(_) => Err("is not there"),
         Ok(meta) if !meta.is_file() => Err("is no file"),
