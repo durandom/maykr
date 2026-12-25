@@ -52,6 +52,25 @@ text_enum!(
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ConversationId(pub String);
 
+impl ConversationId {
+    /// The name of a new conversation, for a harness that lets a caller
+    /// name it (`Ask::salt`): a version 4 UUID made of the salt.
+    pub fn from_salt(salt: u128) -> Self {
+        let mut bytes = salt.to_be_bytes();
+        bytes[6] = (bytes[6] & 0x0f) | 0x40;
+        bytes[8] = (bytes[8] & 0x3f) | 0x80;
+        let hex: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+        Self(format!(
+            "{}-{}-{}-{}-{}",
+            &hex[..8],
+            &hex[8..12],
+            &hex[12..16],
+            &hex[16..20],
+            &hex[20..]
+        ))
+    }
+}
+
 /// Which conversation a session has.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Conversation {
@@ -102,6 +121,35 @@ pub struct Ask {
     pub salt: u128,
 }
 
+/// The most bytes the first message may have. It is one argument of a
+/// program, and Linux gives one argument 128 KiB.
+pub const FIRST_MESSAGE_LIMIT: usize = 100_000;
+
+impl Ask {
+    /// The first message: the standing instructions
+    /// (`Rendered::instructions`; there may be none), what the role is
+    /// told, the first task. It is a message and no system prompt: it
+    /// stands in the transcript, and a person who attaches reads what the
+    /// session was told. One that is too long is refused, never cut.
+    pub fn first_message(&self, instructions: &str) -> Result<String, HarnessError> {
+        let mut message = instructions.to_owned();
+        if !message.is_empty() {
+            message.push('\n');
+        }
+        message.push_str(&format!("{}\n{}", self.prompt, self.opening));
+        if message.len() > FIRST_MESSAGE_LIMIT {
+            return Err(HarnessError::Refused {
+                reason: format!(
+                    "the first message has {} bytes, and one argument of a program holds \
+                     {FIRST_MESSAGE_LIMIT}: shorten the instructions or the role file",
+                    message.len()
+                ),
+            });
+        }
+        Ok(message)
+    }
+}
+
 /// A file a session needs before its program starts. It is written for
 /// the user of the daemon alone.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -149,3 +197,76 @@ pub trait Harness {
 
 /// The name of the CLI, as a session calls it.
 pub const CLI: &str = "maykr";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A question for a new session with these two texts, and nothing
+    /// declared.
+    fn ask(prompt: &str, opening: &str) -> Ask {
+        let brief: SummonId = "42:r4-assign:sentinel@maykr/maykr-12"
+            .parse()
+            .expect("a summon id");
+        Ask {
+            role: brief.seat().role.clone(),
+            seat: brief.seat().clone(),
+            bead: "maykr-12".parse().expect("a bead id"),
+            brief,
+            prompt: prompt.to_owned(),
+            opening: opening.to_owned(),
+            may: Vec::new(),
+            asks: false,
+            yolo: false,
+            model: None,
+            conversation: Conversation::Fresh,
+            profile: Profile::default(),
+            session_dir: "/state/sessions/42".into(),
+            work_dir: "/work".into(),
+            salt: 0,
+        }
+    }
+
+    #[test]
+    fn the_name_of_a_new_conversation_is_a_version_4_uuid_of_the_salt() {
+        for (salt, name) in [
+            (
+                0x0123_4567_89ab_cdef_0123_4567_89ab_cdef,
+                "01234567-89ab-4def-8123-456789abcdef",
+            ),
+            (0, "00000000-0000-4000-8000-000000000000"),
+            (u128::MAX, "ffffffff-ffff-4fff-bfff-ffffffffffff"),
+        ] {
+            assert_eq!(ConversationId::from_salt(salt).0, name);
+        }
+    }
+
+    #[test]
+    fn the_first_message_is_the_standing_instructions_then_the_role_then_the_first_task() {
+        let ask = ask("You build.", "Run it.");
+
+        let message = ask.first_message("Write English.\n").unwrap();
+        assert_eq!(message, "Write English.\n\nYou build.\nRun it.");
+
+        // Without instructions nothing stands before the role.
+        assert_eq!(ask.first_message("").unwrap(), "You build.\nRun it.");
+    }
+
+    #[test]
+    fn a_first_message_that_is_too_long_for_one_argument_is_refused_and_not_cut() {
+        // The two texts of the role, with a line end between them.
+        let role = "r".repeat(FIRST_MESSAGE_LIMIT - 5);
+        let longest = ask(&role, "task");
+        let message = longest.first_message("").unwrap();
+        assert_eq!(message.len(), FIRST_MESSAGE_LIMIT);
+
+        // The instructions count too, with the blank line after them.
+        let HarnessError::Refused { reason } = longest.first_message("i").unwrap_err();
+        assert!(reason.contains("has 100002 bytes"), "{reason}");
+        assert!(reason.contains("holds 100000"), "{reason}");
+
+        // Bytes count, not characters: each of these has two.
+        let wide = ask(&"\u{fc}".repeat(FIRST_MESSAGE_LIMIT / 2), "");
+        assert!(wide.first_message("").is_err());
+    }
+}

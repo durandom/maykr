@@ -79,6 +79,7 @@ use maykr_core::{Harness, HarnessConfig, HarnessError};
 
 pub use arena::ArenaHarness;
 pub use host::BACKUP;
+pub use maykr_core::harness::FIRST_MESSAGE_LIMIT;
 
 /// The harness. Every path is one in the Arena.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -108,24 +109,9 @@ pub const SETTINGS: &str = "settings.json";
 /// sets it, whatever the Arena gives every program.
 const SILENT: &str = "CLAUDE_CODE_DISABLE_TERMINAL_TITLE";
 
-/// The most bytes the first message may have. It is one argument of a
-/// program, and Linux gives one argument 128 KiB.
-pub const FIRST_MESSAGE_LIMIT: usize = 100_000;
-
-/// The name of a new conversation: a version 4 UUID made of the salt.
+/// The name of a new conversation: the program takes a version 4 UUID.
 fn conversation(salt: u128) -> ConversationId {
-    let mut bytes = salt.to_be_bytes();
-    bytes[6] = (bytes[6] & 0x0f) | 0x40;
-    bytes[8] = (bytes[8] & 0x3f) | 0x80;
-    let hex: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
-    ConversationId(format!(
-        "{}-{}-{}-{}-{}",
-        &hex[..8],
-        &hex[8..12],
-        &hex[12..16],
-        &hex[16..20],
-        &hex[20..]
-    ))
+    ConversationId::from_salt(salt)
 }
 
 fn text(path: &Path) -> Result<String, ConfigError> {
@@ -210,24 +196,7 @@ impl Harness for ClaudeHarness {
             command.extend(["--model".to_owned(), model.clone()]);
         }
 
-        // The first message: the standing instructions, what the role is
-        // told, the first task. It is a message and no system prompt: it
-        // stands in the transcript, and a person who attaches reads what
-        // the session was told.
-        let mut initial_prompt = rendered.instructions;
-        if !initial_prompt.is_empty() {
-            initial_prompt.push('\n');
-        }
-        initial_prompt.push_str(&format!("{}\n{}", ask.prompt, ask.opening));
-        if initial_prompt.len() > FIRST_MESSAGE_LIMIT {
-            return Err(HarnessError::Refused {
-                reason: format!(
-                    "the first message has {} bytes, and one argument of a program holds \
-                     {FIRST_MESSAGE_LIMIT}: shorten the instructions or the role file",
-                    initial_prompt.len()
-                ),
-            });
-        }
+        let initial_prompt = ask.first_message(&rendered.instructions)?;
         // After `--` nothing is an option, whatever the text begins with.
         command.extend(["--".to_owned(), initial_prompt.clone()]);
 
