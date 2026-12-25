@@ -2,6 +2,7 @@
 //! the engine over the fakes, behind the API in memory. What the Slayer
 //! would see is drawn into a buffer and read as text.
 
+mod boxes;
 mod opens;
 mod stale;
 mod steers;
@@ -29,6 +30,7 @@ use maykr_hud::{Daemon, Hud, Source, draw};
 use maykr_testkit::{FakeProjects, FakeProof, FakeTokens, SharedBeadStore};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
+use ratatui::buffer::Buffer;
 use ratatui::crossterm::event::KeyCode;
 
 const T0: u64 = 1_798_000_000_000;
@@ -254,7 +256,8 @@ impl Desk {
         panic!("the browser never stops asking:\n{}", self.screen());
     }
 
-    fn screen(&mut self) -> String {
+    /// Draws the browser once, as the loop around it does.
+    fn drawn(&mut self) -> Buffer {
         let (width, height) = self.size;
         let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
         let mut seen = None;
@@ -262,8 +265,12 @@ impl Desk {
             .draw(|frame| seen = Some(draw(frame, &self.hud)))
             .unwrap();
         self.hud.seen(seen.unwrap());
-        let buffer = terminal.backend().buffer().clone();
-        let rows = buffer.content.chunks(usize::from(width));
+        terminal.backend().buffer().clone()
+    }
+
+    fn screen(&mut self) -> String {
+        let buffer = self.drawn();
+        let rows = buffer.content.chunks(usize::from(buffer.area.width));
         let rows = rows.map(|row| {
             let row: String = row.iter().map(|cell| cell.symbol()).collect();
             row.trim_end().to_owned()
@@ -345,4 +352,41 @@ fn between<'a>(screen: &'a str, from: &str, to: &str) -> &'a str {
         .unwrap_or_else(|| panic!("no {from:?}:\n{screen}"));
     let rest = &screen[start..];
     &rest[..rest.find(to).unwrap_or(rest.len())]
+}
+
+/// Where a text is on the screen.
+fn at(screen: &str, text: &str) -> (u16, u16) {
+    let mut lines = screen.lines().enumerate();
+    let found = lines.find_map(|(y, line)| {
+        let x = line[..line.find(text)?].chars().count();
+        Some((u16::try_from(x).unwrap(), u16::try_from(y).unwrap()))
+    });
+    found.unwrap_or_else(|| panic!("no {text:?}:\n{screen}"))
+}
+
+/// The box whose title begins like this, line by line with its frame, and
+/// where its corner is.
+fn boxed(screen: &str, title: &str) -> ((u16, u16), Vec<String>) {
+    let (x, y) = at(screen, &format!("┌ {title}"));
+    let (left, top) = (usize::from(x), usize::from(y));
+    let rows: Vec<Vec<char>> = screen.lines().map(|line| line.chars().collect()).collect();
+    let width = rows[top][left..].iter().position(|c| *c == '┐');
+    let width = width.unwrap_or_else(|| panic!("the box has no other corner:\n{screen}")) + 1;
+    let mut lines = Vec::new();
+    for row in &rows[top..] {
+        let line: String = row.iter().skip(left).take(width).collect();
+        let last = line.starts_with('└');
+        lines.push(line);
+        if last {
+            return ((x, y), lines);
+        }
+    }
+    panic!("the box has no lower edge:\n{screen}");
+}
+
+/// What a box says, without its frame and as one line: how a text is cut
+/// into lines does not matter then.
+fn flat(lines: &[String]) -> String {
+    let inside = lines.iter().map(|line| line.trim_matches(['│', ' ']));
+    inside.collect::<Vec<_>>().join(" ")
 }

@@ -141,8 +141,10 @@ pub struct Hud {
     item: Option<ItemKey>,
     /// The filter is being typed.
     pub(crate) typing: bool,
-    /// How far down the text on the screen is.
+    /// How far down the text of the view is.
     pub(crate) scroll: u16,
+    /// How far down the text of the box is that lies over it.
+    pub(crate) over_scroll: u16,
     pub(crate) editor: Option<Editor>,
     pub(crate) steer: Option<Steer>,
     pub(crate) opening: Option<Opening>,
@@ -179,6 +181,7 @@ impl Hud {
             item: None,
             typing: false,
             scroll: 0,
+            over_scroll: 0,
             editor: None,
             steer: None,
             opening: None,
@@ -204,7 +207,8 @@ impl Hud {
     /// What was drawn as selected is selected from now on: a line that
     /// comes above it does not move the keys to another bead.
     pub fn seen(&mut self, seen: Seen) {
-        self.scroll = self.scroll.min(seen.scroll_max);
+        let on_top = self.on_top();
+        *on_top = (*on_top).min(seen.scroll_max);
         self.seen = seen;
         if !self.pages.is_empty() {
             return;
@@ -219,6 +223,21 @@ impl Hud {
                 }
             }
             View::Projects | View::Briefing => {}
+        }
+    }
+
+    /// Whether a box lies over the view. It takes every key then.
+    pub(crate) const fn covered(&self) -> bool {
+        self.editor.is_some() || self.steer.is_some() || self.opening.is_some()
+    }
+
+    /// How far down the text is that can be moved: the one of the box, and
+    /// where none lies over the view, that of the view.
+    const fn on_top(&mut self) -> &mut u16 {
+        if self.covered() {
+            &mut self.over_scroll
+        } else {
+            &mut self.scroll
         }
     }
 
@@ -384,8 +403,7 @@ impl Hud {
                         Ok(opened) => Opens::Open(opened),
                         Err(why) => Opens::Failed(why),
                     };
-                    self.scroll = 0;
-                    self.seen = Seen::default();
+                    self.cover();
                 }
             }
         }
@@ -460,8 +478,7 @@ impl Hud {
             Ok(preview) => Stage::Shown { preview, again },
             Err(why) => Stage::Failed(why),
         };
-        self.scroll = 0;
-        self.seen = Seen::default();
+        self.cover();
     }
 
     fn written(&mut self, done: Result<(), Trouble>) {
@@ -822,8 +839,9 @@ impl Hud {
 
     fn move_text(&mut self, by: isize) {
         let max = usize::from(self.seen.scroll_max);
-        let to = stepped(usize::from(self.scroll), by, max + 1);
-        self.scroll = u16::try_from(to).unwrap_or(u16::MAX);
+        let on_top = self.on_top();
+        let to = stepped(usize::from(*on_top), by, max + 1);
+        *on_top = u16::try_from(to).unwrap_or(u16::MAX);
     }
 
     fn enter(&mut self) {
@@ -881,6 +899,14 @@ impl Hud {
             title,
             stage: Stage::Asking { again: false },
         });
+        self.cover();
+    }
+
+    /// A box comes over the view, or another text into the one that is
+    /// there.
+    fn cover(&mut self) {
+        self.over_scroll = 0;
+        self.seen = Seen::default();
     }
 
     fn steer_key(&mut self, key: KeyCode) {
@@ -893,7 +919,6 @@ impl Hud {
             (_, KeyCode::Esc) => {
                 self.steer = None;
                 self.to_write = None;
-                self.scroll = 0;
             }
             (Stage::Shown { preview, .. }, KeyCode::Char('y')) if self.seen.end => {
                 self.to_write = Some(Ask::Write {
@@ -927,8 +952,7 @@ impl Hud {
         };
         let stage = Opens::Review;
         self.opening = Some(Opening { project, stage });
-        self.scroll = 0;
-        self.seen = Seen::default();
+        self.cover();
     }
 
     fn opening_key(&mut self, key: KeyCode) {
@@ -939,10 +963,7 @@ impl Hud {
         match (&opening.stage, key) {
             // It is on its way: whoever leaves now does not hear of it.
             (Opens::Sent, _) => {}
-            (_, KeyCode::Esc) => {
-                self.opening = None;
-                self.scroll = 0;
-            }
+            (_, KeyCode::Esc) => self.opening = None,
             (Opens::Review, KeyCode::Char('y')) if !down && self.seen.end => {
                 self.to_write = Some(Ask::Open(opening.project.clone()));
                 opening.stage = Opens::Sent;
@@ -951,8 +972,7 @@ impl Hud {
             // answer that was lost costs nothing.
             (Opens::Failed(_), KeyCode::Char('u')) => {
                 opening.stage = Opens::Review;
-                self.scroll = 0;
-                self.seen = Seen::default();
+                self.cover();
             }
             (_, KeyCode::Up) => self.move_text(-1),
             (_, KeyCode::Down) => self.move_text(1),
@@ -989,8 +1009,7 @@ impl Hud {
 
     fn begin(&mut self, editor: Editor) {
         self.editor = Some(editor);
-        self.scroll = 0;
-        self.seen = Seen::default();
+        self.cover();
     }
 
     fn answer(&mut self) {
@@ -1030,10 +1049,7 @@ impl Hud {
         };
         match (&editor.step, key) {
             (Step::Sent, _) => {}
-            (_, KeyCode::Esc) => {
-                self.editor = None;
-                self.scroll = 0;
-            }
+            (_, KeyCode::Esc) => self.editor = None,
             (Step::Choose, KeyCode::Up | KeyCode::Char('k')) => {
                 editor.at = stepped(editor.at, -1, editor.lines());
             }
@@ -1049,8 +1065,7 @@ impl Hud {
             }
             (Step::Choose | Step::Type, KeyCode::Enter) => {
                 editor.go_on();
-                self.scroll = 0;
-                self.seen = Seen::default();
+                self.cover();
             }
             (Step::Review | Step::Failed(_), KeyCode::Backspace) => editor.go_back(),
             (Step::Review, KeyCode::Char('y')) if down => {
@@ -1130,9 +1145,8 @@ impl Hud {
     /// The wheel moves the text it is over, or the selection.
     pub fn wheel(&mut self, x: u16, y: u16, down: bool) {
         let by = if down { 1 } else { -1 };
-        let over = self.editor.is_some() || self.steer.is_some() || self.opening.is_some();
         match self.hit(x, y) {
-            Some(Hit::Line(_)) if !over && self.pages.is_empty() => self.step(by),
+            Some(Hit::Line(_)) if !self.covered() && self.pages.is_empty() => self.step(by),
             Some(_) => self.move_text(by * 3),
             None => {}
         }
