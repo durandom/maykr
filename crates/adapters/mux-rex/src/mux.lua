@@ -458,9 +458,11 @@ if a.op == "show" then
     })
     local outcome = { client = client, went = false }
     -- A request that is not performed fails, and says why: the client is not
-    -- there, cannot be asked, declines, or gives no answer in its time. So
-    -- one that did not fail was performed, whatever comes back with it: what
-    -- an action of an app returns may be nothing at all.
+    -- there, cannot be asked, declines, or gives no answer in its time. One
+    -- that did not fail was answered by the client, with what its action
+    -- returned, which may be nothing at all. That is all the server tells:
+    -- the app said that it performed the action. No request reads back what
+    -- an app shows.
     if err == nil then
       outcome.went = true
     else

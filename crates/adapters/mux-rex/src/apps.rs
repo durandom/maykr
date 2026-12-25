@@ -31,7 +31,7 @@ const APP: &str = "app";
 /// has it.
 const LOST: &str = "lost";
 
-/// Which apps a session is shown in.
+/// Which apps are asked to show a session.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(crate) enum Setting {
     /// Nothing was set: every app that is connected.
@@ -138,8 +138,10 @@ pub(crate) struct Chosen {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub(crate) struct Outcome {
     pub client: String,
-    /// The server did not say that the request failed: the app performed
-    /// what was asked.
+    /// The app answered the request, and its answer was no refusal. That is
+    /// all rex tells: the server hands on what the app answers, and an app
+    /// answers that it performed the action. No request reads back what an
+    /// app shows, so "went" is never "a person sees it".
     #[serde(default)]
     pub went: bool,
     /// What the server said instead.
@@ -194,8 +196,9 @@ pub(crate) fn answer(
     outcomes: &[Outcome],
 ) -> Switched {
     let outcome = |app: &App| outcomes.iter().find(|outcome| outcome.client == app.id);
-    // An app went when its request did not fail, which the script saw. One
-    // that gave no answer in its time may still go later: that is no yes.
+    // An app went when it answered its request and did not refuse, which
+    // the script saw. One that gave no answer in its time may still go
+    // later: that is no yes.
     let went = |app: &&App| outcome(app).is_some_and(|outcome| outcome.went);
     let apps: Vec<String> = chosen.ask.iter().filter(went).map(name).collect();
     if !apps.is_empty() {
@@ -293,14 +296,14 @@ impl Apps {
     pub fn lines(&self) -> Vec<String> {
         let setting = match &self.named {
             None if self.asked.is_empty() => {
-                "a session is shown in every connected app: none is connected".to_owned()
+                "to show a session, every connected app is asked: none is connected".to_owned()
             }
             None => format!(
-                "a session is shown in every connected app: {}",
+                "to show a session, every connected app is asked: {}",
                 self.asked.join(", ")
             ),
             Some(labels) if labels.is_empty() => {
-                "a session is shown in no app: the setting names none".to_owned()
+                "to show a session, no app is asked: the setting names none".to_owned()
             }
             Some(labels) => {
                 let each = |label: &String| {
@@ -312,7 +315,10 @@ impl Apps {
                     format!("{label} ({there})")
                 };
                 let named: Vec<String> = labels.iter().map(each).collect();
-                format!("a session is shown in the apps named: {}", named.join(", "))
+                format!(
+                    "to show a session, the apps named are asked: {}",
+                    named.join(", ")
+                )
             }
         };
         let mut lines = vec![setting];
@@ -708,23 +714,23 @@ mod tests {
 
         assert_eq!(
             lines(&Setting::Every, &two_apps()),
-            ["a session is shown in every connected app: desk, laptop"]
+            ["to show a session, every connected app is asked: desk, laptop"]
         );
         assert_eq!(
             lines(&Setting::Every, &[]),
-            ["a session is shown in every connected app: none is connected"]
+            ["to show a session, every connected app is asked: none is connected"]
         );
         assert_eq!(
             lines(&named(&["laptop", "tablet"]), &two_apps()),
             [
-                "a session is shown in the apps named: laptop (connected), tablet (not connected)",
+                "to show a session, the apps named are asked: laptop (connected), tablet (not connected)",
                 "connected and not asked: desk",
             ]
         );
         assert_eq!(
             lines(&named(&[]), &two_apps()),
             [
-                "a session is shown in no app: the setting names none",
+                "to show a session, no app is asked: the setting names none",
                 "connected and not asked: desk, laptop",
             ]
         );
