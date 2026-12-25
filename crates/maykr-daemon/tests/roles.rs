@@ -7,7 +7,7 @@ use std::path::Path;
 
 use maykr_core::harness::May;
 use maykr_core::rule::SeatScope;
-use maykr_core::{ProjectKey, Tier};
+use maykr_core::{ProjectKey, Tier, protocol, tier};
 use maykr_daemon::arenas::ARENAS;
 use maykr_daemon::files::{self, DEFAULT_ROLES, FilesError};
 use maykr_daemon::launch::HOUSE;
@@ -354,15 +354,50 @@ fn without_declared_arenas_a_role_must_name_its_arena() {
     assert!(refused.to_string().contains(ARENAS), "{refused}");
 }
 
+/// The shipped roles, loaded. Their harness has a model for every tier.
+fn shipped() -> files::ProjectFiles {
+    let scratch = Scratch::new("roles");
+    let home = with_roles(&scratch, DEFAULT_ROLES);
+    write(&home.config().join(ARENAS), TWO_ARENAS);
+    for (role, text) in DEFAULT_ROLES {
+        let file: toml::Table = text.parse().unwrap_or_else(|e| panic!("{role}: {e}"));
+        let harness = file["harness"]["name"].as_str().expect("a name");
+        write(&profiles::global_file(&home, harness), TIERS);
+    }
+    files::load(&home, &project()).unwrap()
+}
+
+#[test]
+fn every_shipped_role_names_a_tier() {
+    let files = shipped();
+
+    let on = |name: &str| files.config.roles[&name.parse().unwrap()].model.clone();
+    assert_eq!(on("pm"), ModelChoice::Tier(Tier::Flagship));
+    assert_eq!(on("uac"), ModelChoice::Tier(Tier::Flagship));
+    assert_eq!(on("sentinel"), ModelChoice::Tier(Tier::Balanced));
+}
+
+#[test]
+fn the_uac_is_told_of_the_tier_labels_and_every_one_it_is_told_of_counts() {
+    let (_, uac) = DEFAULT_ROLES
+        .iter()
+        .find(|(name, _)| *name == "uac")
+        .expect("the UAC's file");
+    // What a role is told to put on a bead is what the daemon reads there.
+    let words = uac.split('`').flat_map(str::split_whitespace);
+    let labels = words.filter(|word| word.starts_with(protocol::TIER));
+    let named: Vec<Tier> = labels
+        .map(|label| tier::of_label(label).expect("a tier").expect("a label"))
+        .collect();
+    assert_eq!(named, [Tier::Flagship, Tier::Budget]);
+}
+
 #[test]
 fn maykr_ships_a_role_file_for_pm_uac_and_sentinel_that_the_daemon_loads() {
     let names: Vec<&str> = DEFAULT_ROLES.iter().map(|(name, _)| *name).collect();
     assert_eq!(names, ["pm", "sentinel", "uac"]);
-    let scratch = Scratch::new("roles");
-    let home = with_roles(&scratch, DEFAULT_ROLES);
-    write(&home.config().join(ARENAS), TWO_ARENAS);
 
-    let files = files::load(&home, &project()).unwrap();
+    let files = shipped();
 
     assert_eq!(files.setups.len(), 3);
     for (name, setup) in &files.setups {
@@ -438,7 +473,7 @@ fn every_command_a_shipped_prompt_names_is_one_the_cli_has() {
     // nobody has sends its reader into a wall.
     let known = [
         "brief", "show", "report", "ask", "post", "notify", "briefing", "ready", "list", "create",
-        "assign", "land", "update", "comment", "inbox",
+        "assign", "land", "update", "comment", "inbox", "label",
     ];
     let house = ("the house text", HOUSE);
     for (name, text) in DEFAULT_ROLES.iter().chain([&house]) {

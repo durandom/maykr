@@ -26,8 +26,8 @@ use maykr_api::{
 };
 use maykr_cli::Env;
 use maykr_core::harness::PlanFile;
-use maykr_core::harness_config::Host;
-use maykr_core::{ArenaName, ProjectKey, SummonId, Timestamp, Worktrees, env};
+use maykr_core::harness_config::{Host, Profile};
+use maykr_core::{ArenaName, ProjectKey, SummonId, Tier, Timestamp, Worktrees, env};
 use maykr_daemon::arenas::ARENAS;
 use maykr_daemon::files::{self, DEFAULT_ROLES};
 use maykr_daemon::launch::{
@@ -473,6 +473,35 @@ fn a_session_that_ends_without_a_report_is_recorded_as_a_crash() {
 
         assert_eq!(caller.ends(&seat, "crashed"), 1);
         assert_eq!(caller.ends(&seat, "reported"), 1);
+    });
+}
+
+#[test]
+fn a_session_runs_on_the_model_of_its_tier_and_a_label_on_its_bead_changes_the_next_one() {
+    with_daemon(|caller, project| {
+        let shipped = Profile::parse(PROFILE).expect("the shipped profile");
+        let models = shipped.models().expect("every tier").expect("a table");
+        let model = |of: &Launched| of.option("--model").map(str::to_owned);
+        let (task, seat) = task_assigned(caller, project);
+
+        // Each on the tier its shipped role file names.
+        let (uac, first) = (caller.next_uac(project), caller.next_session(&seat));
+        assert_eq!(model(&uac).as_deref(), Some(models.of(Tier::Flagship)));
+        assert_eq!(model(&first).as_deref(), Some(models.of(Tier::Balanced)));
+
+        // The UAC labels the bead with the command its prompt names. A
+        // second tier is refused.
+        assert_eq!(caller.agent(&uac, &["brief"]).0, 0);
+        let budget = ["label", "add", &task, "tier:budget"];
+        assert_eq!(caller.agent(&uac, &budget).0, 0);
+        let second = ["label", "add", &task, "tier:flagship"];
+        assert_eq!(caller.refused(&uac, &second), "bad_request");
+
+        // The session that ran was left alone. It ends, and the next one
+        // is on the tier of the label.
+        caller.program_ends(&first);
+        let next = caller.next_session(&seat);
+        assert_eq!(model(&next).as_deref(), Some(models.of(Tier::Budget)));
     });
 }
 
