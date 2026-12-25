@@ -54,6 +54,10 @@ matters:
 Whoever adds the key before step 2 saves the second start. Until the program is there, a Session
 has no line. Nothing else is different, and no error is shown.
 
+A Project or a Role that wants another line declares the whole key `statusLine` in its layer, and
+the narrower layer wins, as for every key. A part of it, such as `statusLine.command`, is refused
+beside the global key.
+
 ## What the real harness showed
 
 Tried by hand on 2026-12-25, with a test that was thrown away: the real harness, started by the
@@ -179,6 +183,10 @@ limit of the input, the exit.
 
 In the reader of the input box, two kinds of errors that take the status line for the lower rule
 of the box: red. The list of the daemon without the script: red.
+
+`scripts/release.sh` was run for this kind of host: the archive holds the three programs, and each
+of them starts. `scripts/rehearsal.sh` passed, its daemon with the shipped configuration. The
+stand-in for the harness runs no status line there, so that shows only that nothing else suffers.
 
 ## For PLAN.md
 
