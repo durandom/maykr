@@ -26,6 +26,7 @@
 //! ended and one that says anything else gives `NoAnswer`.
 
 mod apart;
+mod checkout;
 mod instead;
 pub mod provision;
 mod reading;

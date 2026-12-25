@@ -1,0 +1,510 @@
+//! Which words of a `git checkout` name files. Then it writes over them, and
+//! what is not committed in them is gone.
+//!
+//! The tool takes `git checkout <word>` for the switch to a branch, unless a
+//! `--` says that files follow. git itself looks for a branch of that name,
+//! and then for a file. The guard looks for the file, where the command runs
+//! and by what the script says before it, and at the name: no branch is called
+//! `src/`, and hardly one `a.rs`.
+
+use std::collections::HashMap;
+use std::mem::replace;
+use std::path::{Path, PathBuf};
+
+use crate::apart::{adds_words, assignment, in_name, is, unquoted};
+
+/// The longest path that is looked for.
+const LONGEST_PATH: usize = 4096;
+
+/// Where a command runs, and what the script around it said before.
+#[derive(Debug, Clone)]
+pub(crate) struct Here<'a> {
+    dir: PathBuf,
+    /// Where it was before, for `cd -`.
+    before: PathBuf,
+    /// Where `popd` leads.
+    pushed: Vec<PathBuf>,
+    /// The home of the user, for `~`.
+    home: Option<&'a Path>,
+    values: HashMap<String, String>,
+}
+
+impl<'a> Here<'a> {
+    pub(crate) fn new(dir: &Path, home: Option<&'a Path>) -> Self {
+        Self {
+            dir: dir.to_owned(),
+            before: dir.to_owned(),
+            pushed: Vec::new(),
+            home,
+            values: HashMap::new(),
+        }
+    }
+
+    /// Takes up what a command changes for those behind it: the directory, and
+    /// what the variables are. `piped` are the words of the one it reads from.
+    pub(crate) fn follow(&mut self, words: &[&str], piped: &[&str]) {
+        for (name, value) in words.iter().filter_map(|word| assignment(word)) {
+            let value = self.filled(value);
+            self.set(name, value.trim_matches(['(', ')']));
+        }
+        let begins = |word: &&str| !BEFORE_A_COMMAND.contains(word) && assignment(word).is_none();
+        let begin = words.iter().position(begins).unwrap_or(words.len());
+        match &words[begin..] {
+            ["cd", "-"] => {
+                let before = self.before.clone();
+                self.go(before);
+            }
+            ["cd"] => self.go(self.path("~")),
+            ["cd", .., to] => self.go(self.path(to)),
+            ["pushd", .., to] => {
+                self.pushed.push(self.dir.clone());
+                self.go(self.path(to));
+            }
+            ["popd", ..] => {
+                if let Some(dir) = self.pushed.pop() {
+                    self.go(dir);
+                }
+            }
+            // It is each of them, one after the other. A file is the one to
+            // look at.
+            ["for", name, "in", named @ ..] => {
+                let file = named.iter().find(|word| self.is_file(word));
+                if let Some(word) = file.or(named.first()) {
+                    self.set(name, &self.filled(word));
+                }
+            }
+            ["read", names @ ..] => {
+                let said = format!("$({})", piped.join(" "));
+                for name in names {
+                    self.set(name, &said);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Goes to a directory. Where nobody knows that one, it stays.
+    fn go(&mut self, dir: PathBuf) {
+        let dir = if dir.is_dir() { dir } else { self.dir.clone() };
+        self.before = replace(&mut self.dir, dir);
+    }
+
+    fn set(&mut self, name: &str, value: &str) {
+        self.values.insert(name.to_owned(), value.to_owned());
+    }
+
+    /// A word as the shell hands it over, with the variables that are known.
+    fn filled(&self, word: &str) -> String {
+        let word = unquoted(word);
+        let mut parts = word.split('$');
+        let mut filled = parts.next().unwrap_or_default().to_owned();
+        for part in parts {
+            let (name, behind) = variable(part);
+            match self.value(name) {
+                Some(value) => filled.extend([value, behind]),
+                None => filled.extend(["$", part]),
+            }
+            if filled.len() > LONGEST_PATH {
+                break;
+            }
+        }
+        filled
+    }
+
+    fn value(&self, name: &str) -> Option<&str> {
+        match name {
+            "PWD" => self.dir.to_str(),
+            "HOME" => self.home?.to_str(),
+            _ => self.values.get(name).map(String::as_str),
+        }
+    }
+
+    /// The path a word names. What only a shell can tell stays as it is, and
+    /// then there is most likely nothing.
+    fn path(&self, word: &str) -> PathBuf {
+        let word = self.filled(word);
+        let word = word.strip_prefix("$(pwd)/").unwrap_or(&word);
+        let at_home = word.strip_prefix('~').zip(self.home);
+        match at_home.filter(|(behind, _)| behind.is_empty() || behind.starts_with('/')) {
+            Some((behind, home)) => home.join(behind.trim_start_matches('/')),
+            None => self.dir.join(word),
+        }
+    }
+
+    /// Whether the one word of a `git checkout` names files: one that is
+    /// there, or something no branch is called. Where a branch is called like
+    /// a file, git takes the branch, and the guard is wrong.
+    fn is_file(&self, word: &str) -> bool {
+        let name = self.filled(word);
+        let is_no_branch = name.starts_with(['.', '/', '~', ':'])
+            || name.ends_with('/')
+            || name.contains(['*', '?', '['])
+            || (name.contains('{') && name.contains(','))
+            // `xargs` and `find` put a file in its place.
+            || name.contains("{}");
+        let is_open = name.contains(['$', '`']);
+        !name.is_empty()
+            && (is_no_branch && !is_open
+                || ends_like_a_file(&name)
+                || LISTS.iter().any(|lists| name.contains(lists))
+                || self.path(word).exists())
+    }
+}
+
+/// What may stand before the name of a command.
+const BEFORE_A_COMMAND: &[&str] = &[
+    "!", "builtin", "command", "do", "elif", "else", "if", "then", "time", "until", "while",
+];
+
+/// In a command whose output is a list of files.
+const LISTS: &[&str] = &[
+    "--name-only",
+    "ls-files",
+    "git status ",
+    "$(find ",
+    "$(grep ",
+];
+
+/// The name of the variable behind a `$`, and what stands behind it. What is
+/// done with the value in `${a%/}` stays out.
+fn variable(text: &str) -> (&str, &str) {
+    let (name, behind) = match text.strip_prefix('{').and_then(|text| text.split_once('}')) {
+        Some((name, behind)) => (name, Some(behind)),
+        None => (text, None),
+    };
+    let end = name.find(|c| !in_name(c)).unwrap_or(name.len());
+    (&name[..end], behind.unwrap_or(&name[end..]))
+}
+
+/// Whether a name ends in a dot and some letters, as that of a file does. One
+/// of a version does not: `1.x`, `2.0.beta`.
+fn ends_like_a_file(name: &str) -> bool {
+    name.rsplit_once('.').is_some_and(|(stem, end)| {
+        (2..=5).contains(&end.len())
+            && end.bytes().all(|byte| byte.is_ascii_alphabetic())
+            && stem.ends_with(|c: char| c.is_alphabetic() || "_-".contains(c))
+    })
+}
+
+/// Where in a `git checkout` a `--` belongs: before its words, when they
+/// name files and it does not say so.
+pub(crate) fn files_checked_out(words: &[&str], here: &Here<'_>) -> Option<usize> {
+    let git = words.iter().position(|word| is(word, "git"))?;
+    let mut here = here.clone();
+    let mut at = git + 1;
+    // What git itself takes before the name of its command.
+    loop {
+        match *words.get(at)? {
+            "checkout" => break,
+            "-C" => {
+                here.go(here.path(words.get(at + 1)?));
+                at += 2;
+            }
+            "-c" | "--git-dir" | "--work-tree" | "--namespace" => at += 2,
+            flag if flag.starts_with('-') => at += 1,
+            _ => return None,
+        }
+    }
+    let at = at + 1;
+    let (flags, named): (Vec<&str>, Vec<&str>) =
+        words[at..].iter().partition(|word| word.starts_with('-'));
+    if flags.iter().any(|flag| is_about_no_file(flag)) {
+        return None;
+    }
+    let files = match named[..] {
+        [] => flags.iter().any(|flag| flag.starts_with("--pathspec")),
+        [word] => here.is_file(word) || words[..git].iter().any(adds_words),
+        // Behind a commit stand files.
+        _ => true,
+    };
+    files.then_some(at)
+}
+
+/// Whether `git checkout` makes a branch with this flag, or takes a commit
+/// alone. With the side of a merge it does take files, but what is lost
+/// there git can make again. Behind `--` the tool knows them itself.
+fn is_about_no_file(flag: &str) -> bool {
+    match flag.strip_prefix("--") {
+        Some(name) => {
+            name.is_empty()
+                || ["detach", "orphan", "track", "ours", "theirs"]
+                    .iter()
+                    .any(|known| name.starts_with(known))
+        }
+        None => flag.contains(['b', 'B', 'd', 't', '2', '3']),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use maykr_git_lab::Scratch;
+
+    use super::*;
+    use crate::apart::by_itself;
+
+    fn nowhere() -> Here<'static> {
+        Here::new(Path::new("/nowhere"), None)
+    }
+
+    /// What is asked about a command, with a blank between two words.
+    fn asked(command: &str, here: &Here<'_>) -> String {
+        let words: Vec<&str> = command.split(' ').collect();
+        by_itself(&words, false, here).join("\n")
+    }
+
+    #[test]
+    fn a_checkout_of_files_says_so() {
+        for (command, text) in [
+            // Behind a commit.
+            ("git checkout HEAD a", "git checkout -- HEAD a"),
+            ("git checkout a b c", "git checkout -- a b c"),
+            ("git checkout -q a b", "git checkout -- -q a b"),
+            // What no branch is called.
+            ("git checkout ./a", "git checkout -- ./a"),
+            ("git checkout ../a", "git checkout -- ../a"),
+            ("git checkout /a", "git checkout -- /a"),
+            ("git checkout ~/a", "git checkout -- ~/a"),
+            ("git checkout :/a", "git checkout -- :/a"),
+            ("git checkout a/", "git checkout -- a/"),
+            ("git checkout *", "git checkout -- *"),
+            ("git checkout a/?", "git checkout -- a/?"),
+            ("git checkout [ab]", "git checkout -- [ab]"),
+            ("git checkout {a,b}", "git checkout -- {a,b}"),
+            ("git checkout {}", "git checkout -- {}"),
+            // What hardly one is called.
+            ("git checkout a.rs", "git checkout -- a.rs"),
+            (
+                "git checkout \"$a/b-c.yaml\"",
+                "git checkout -- \"$a/b-c.yaml\"",
+            ),
+            // They stand in another file.
+            (
+                "git checkout --pathspec-from-file=a",
+                "git checkout -- --pathspec-from-file=a",
+            ),
+            // However git is called.
+            ("/a/git checkout ./b", "/a/git checkout -- ./b"),
+            ("sudo 'git' checkout ./b", "sudo 'git' checkout -- ./b"),
+            (
+                "git -C a -c b=c --no-pager checkout ./d",
+                "git -C a -c b=c --no-pager checkout -- ./d",
+            ),
+            (
+                "git --git-dir a --work-tree b --namespace c checkout ./d",
+                "git --git-dir a --work-tree b --namespace c checkout -- ./d",
+            ),
+            // The words may come from elsewhere.
+            ("xargs git checkout", "xargs git checkout -- x"),
+            ("xargs git checkout HEAD", "xargs git checkout -- HEAD x"),
+            (
+                "xargs -I{} git checkout {}",
+                "xargs -I{} git checkout -- {} x",
+            ),
+            ("xargs git checkout --", "xargs git checkout -- x"),
+        ] {
+            assert_eq!(asked(command, &nowhere()), text, "{command}");
+        }
+        for command in [
+            "git checkout",
+            "git checkout -",
+            "git checkout a",
+            "git checkout v1.x",
+            "git checkout a/2.0.beta",
+            "git checkout a.b",
+            "git checkout a.b1",
+            "git checkout a.branch",
+            "git checkout HEAD~1",
+            "git checkout HEAD@{1}",
+            "git checkout @{-1}",
+            "git checkout \"$a\"",
+            "git checkout $(a|*)",
+            "git checkout `a/`",
+            // It makes a branch, or takes a commit alone.
+            "git checkout -b a b",
+            "git checkout -B a b",
+            "git checkout -qb a b",
+            "git checkout --orphan a b",
+            "git checkout -t a/b c",
+            "git checkout --track=direct a/b c",
+            "git checkout --detach a b",
+            "git checkout -d a b",
+            // One side of a merge.
+            "git checkout --ours a b",
+            "git checkout --theirs ./a",
+            "git checkout -2 a b",
+            "git checkout -3 a b",
+            // The tool reads these.
+            "git checkout HEAD -- a",
+            "git checkout -- a -q",
+            // Behind this one stand files, and no program.
+            "git add -- a",
+        ] {
+            assert_eq!(asked(command, &nowhere()), "", "{command}");
+        }
+    }
+
+    #[test]
+    fn a_word_of_a_checkout_that_is_there_is_a_file() {
+        let scratch = Scratch::new("guard-files");
+        let dir = scratch.path();
+        fs::create_dir(dir.join("src")).expect("a directory");
+        for file in ["a", "src/b"] {
+            fs::write(dir.join(file), "x").expect("a file");
+        }
+        let is_file = |here: &Here<'_>, command: &str, expected: bool| {
+            let text = command.replace("checkout ", "checkout -- ");
+            let text = if expected { &text } else { "" };
+            assert_eq!(asked(command, here), text, "{command}");
+        };
+        let here = Here::new(dir, None);
+        for command in [
+            "git checkout a",
+            "git checkout 'a'",
+            "git checkout src",
+            "git checkout src/b",
+            "git -C src checkout b",
+            "git -C src -C .. checkout a",
+            // It has names of its own for that.
+            "git -C \"$PWD/src\" checkout b",
+            "git checkout $PWD/a",
+            "git checkout \"$(pwd)/a\"",
+            // Where nobody knows, it is where it was.
+            "git -C $x checkout a",
+            "git -C ~ checkout a",
+        ] {
+            is_file(&here, command, true);
+        }
+        for command in [
+            "git checkout b",
+            "git checkout main",
+            "git checkout src/a",
+            "git checkout \"\"",
+            "git -C src checkout a",
+            "git -C ${PWD}/src checkout a",
+            "git checkout $(pwd)/b",
+            "git checkout $PWDS/a",
+            "git -C ~ checkout b",
+        ] {
+            is_file(&here, command, false);
+        }
+        // Below the home.
+        let home = dir.join("src");
+        let here = Here::new(Path::new("/nowhere"), Some(&home));
+        for command in [
+            "git -C ~ checkout b",
+            "git -C ~/.. checkout src",
+            "git -C \"$HOME/..\" checkout a",
+            "git -C ${HOME}/../src checkout b",
+            "git checkout $HOME/b",
+        ] {
+            is_file(&here, command, true);
+        }
+        for command in [
+            "git -C ${HOME} checkout a",
+            "git -C ~x checkout b",
+            "git -C $HOMES checkout b",
+        ] {
+            is_file(&here, command, false);
+        }
+    }
+
+    /// Whether the last of these commands checks out files. A blank stands
+    /// between two words, and `_` for one in a word. What stands behind a `|`
+    /// reads what is before it.
+    fn checks_out_files(script: &[&str], dir: &Path) -> bool {
+        let script = script.join("\n").replace(' ', "\0").replace('_', " ");
+        let script: Vec<Vec<&str>> = script
+            .lines()
+            .map(|command| command.split('\0').collect())
+            .collect();
+        let (last, script) = script.split_last().expect("a command");
+        let mut here = Here::new(dir, None);
+        let mut before: &[&str] = &[];
+        for words in script {
+            let (words, piped) = match &words[..] {
+                ["|", words @ ..] => (words, before),
+                words => (words, &[][..]),
+            };
+            here.follow(words, piped);
+            before = words;
+        }
+        files_checked_out(last, &here).is_some()
+    }
+
+    #[test]
+    fn what_a_script_says_before_a_checkout_counts_in_it() {
+        let scratch = Scratch::new("guard-values");
+        let dir = scratch.path();
+        fs::create_dir_all(dir.join("src/deep")).expect("directories");
+        for file in ["a", "src/b", "src/deep/c"] {
+            fs::write(dir.join(file), "x").expect("a file");
+        }
+        for script in [
+            // A variable that is a file, or a directory.
+            &["F=a", "ls", "git checkout $F"][..],
+            &["F='src/b'", "git checkout \"${F}\""],
+            &["export F=src", "git checkout $F/b"],
+            &["D=src F=$D/b", "git checkout $F"],
+            &["F=a", "F+=x", "F=a", "git checkout $F"],
+            &["D=src", "git -C $D checkout b"],
+            &["D=src", "cd $D", "git checkout b"],
+            &["F=a", "git checkout ${F%x}"],
+            &["F=(x_a.rs)", "git checkout \"${F[@]}\""],
+            // One of those a loop goes through.
+            &["for f in a", "do git checkout $f"],
+            &["for f in x src/b y", "do git checkout \"$f\""],
+            &["for f in src/*", "git checkout $f"],
+            &["for d in src x", "do cd $d", "git checkout b"],
+            // One of a list.
+            &["git checkout $(git_diff_--name-only)"],
+            &["git checkout `git_ls-files_-m`"],
+            &["F=$(git_status_--porcelain)", "git checkout $F"],
+            &["for f in $(find_._-name_x)", "do git checkout $f"],
+            &["git checkout $(grep_-l_x)"],
+            &[
+                "git diff --name-only",
+                "| while read -r f",
+                "do git checkout $f",
+            ],
+            &["grep -l x", "| while IFS= read -r f", "do git checkout $f"],
+            // Where it went.
+            &["cd src", "git checkout b"],
+            &["cd -P src", "cd -- deep", "git checkout c"],
+            &["if cd src", "then git checkout b"],
+            &["! builtin cd src", "git checkout b"],
+            &["cd src", "cd -", "git checkout a"],
+            &["cd src", "cd -", "cd -", "git checkout b"],
+            &["pushd src", "cd deep", "popd", "git checkout a"],
+            &["pushd src", "pushd deep", "popd +0", "git checkout b"],
+            &["cd $x", "git checkout a"],
+            &["cd src", "cd $x", "cd -", "git checkout b"],
+            &["popd", "cd -", "git checkout a"],
+        ] {
+            assert!(checks_out_files(script, dir), "{script:?}");
+        }
+        for script in [
+            &["F=main", "git checkout $F"][..],
+            &["F=", "git checkout $F"],
+            &["git checkout $F"],
+            &["F=a", "git checkout $FF"],
+            &["F=a", "git checkout x$F"],
+            &["F=a", "F=main", "git checkout $F"],
+            &["for b in x y", "do git checkout $b"],
+            &["for b in $(git_branch_--list)", "do git checkout $b"],
+            &["git branch", "| while read -r b", "do git checkout $b"],
+            &["git checkout $(git_rev-parse_HEAD~1)"],
+            &["cd src", "git checkout a"],
+            &["echo cd src", "git checkout b"],
+            &["cd src", "cd ..", "git checkout b"],
+            &["cd src", "cd", "git checkout x"],
+            &["pushd src", "popd", "git checkout b"],
+        ] {
+            assert!(!checks_out_files(script, dir), "{script:?}");
+        }
+        // A value that grows and grows ends somewhere.
+        let grows = [&["A=xx"][..], &["A=$A$A"; 64], &["git checkout $A"]].concat();
+        assert!(!checks_out_files(&grows, dir));
+    }
+}

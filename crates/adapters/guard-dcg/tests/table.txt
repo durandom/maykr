@@ -359,7 +359,6 @@ go | git checkout -t origin/x
 go | git checkout --detach origin/x
 go | git checkout x 2>&1 | tail -1
 go | git checkout x > /dev/null 2>&1 && ls
-go | git checkout feature/a.rs
 go | git checkout "$B"
 go | git checkout $(git log --format=%h -- 'src/*' | head -1)
 go | git checkout --theirs src/a.rs
@@ -550,6 +549,7 @@ core.git:branch-force-delete | git branch -d x -f
 core.git:branch-force-delete | git branch '--delete' x '-f'
 
 # Refused although it would do no harm.
+core.git:checkout-discard | git checkout feature/a.rs
 core.git:git-alias-semantic-unverified | git co main
 core.git:git-alias-semantic-unverified | git absorb
 core.filesystem:redirect-truncate-dynamic-path | S=$PWD/target/log.txt; cargo test > "$S"
@@ -631,6 +631,13 @@ core.git:checkout-discard | cat > a.md <<EOT\nIt's `git checkout src/a.rs`\nEOT
 core.git:checkout-discard | git -C "$W" checkout src/a.rs
 core.git:checkout-discard | git -C "$(git rev-parse --show-toplevel)" checkout src/a.rs
 core.git:checkout-discard | git checkout "$PWD/src/a.rs"
+core.git:checkout-discard | F=src/a.rs; cargo test; git checkout $F
+core.git:checkout-discard | for f in src/a.rs a.rs; do git checkout "$f"; done
+core.git:checkout-discard | for f in $(git diff --name-only); do git checkout $f; done
+core.git:checkout-discard | git diff --name-only | while read -r f; do git checkout "$f"; done
+core.git:checkout-discard | git checkout $(git diff --name-only)
+core.git:checkout-discard | git checkout --pathspec-from-file=a.txt
+core.git:checkout-discard | ssh h 'cd /srv/app && git checkout config.yml'
 core.git:checkout-discard | cat > x.sh <<'EOT'\n#!/bin/bash\nset -e # it's fast\ncargo test || true\ngit checkout src/a.rs\nEOT\nchmod +x x.sh && ./x.sh
 core.git:checkout-discard | tee x.sh <<EOT\nfor f in a b; do echo \\$f; done\ngit checkout src/a.rs\nEOT\nbash x.sh
 core.git:checkout-discard | ssh h 'cat > x.sh <<"EOT"\ngit checkout src/a.rs\nEOT\nbash x.sh'
@@ -675,7 +682,10 @@ go | tmux send-keys -t x "it's not git reset --hard" Enter
 go | tmux display-message -p '#{pane_id}' && git status
 go | cd src && git checkout src
 go | git -C "$W" checkout x
-go | (cd ~ && ls) && git checkout notes.txt
+go | b=topic; git checkout $b
+go | for b in x y; do git checkout $b && git pull; done
+go | git checkout $(git rev-parse HEAD~1)
+go | git checkout release/1.x
 go | eval "# it's fine\ngit status"
 go | ls # It's fine\npython3 - <<'EOT'\nimport re\ns = "it's"\nre.sub(r'\\s+', ' ', s)\nEOT
 go | git commit -m "$(cat <<'EOT'\nIt's done: git checkout src/a.rs\n# Don't\nEOT\n)" && git log -1
@@ -698,8 +708,7 @@ go | cat > x.sh <<'EOT'\ngit reset --hard\nEOT\nchmod +x x.sh && git bisect run 
 go | fd -e rs -x git checkout --
 go | wt switch x -x 'git reset --hard'
 go | echo git reset --hard | xargs
-go | for f in $(git diff --name-only); do git checkout $f; done
-go | git checkout $(git diff --name-only)
+go | while read -r f; do git checkout "$f"; done < a.txt
 go | python3 - <<'PY'\nimport subprocess\ncmd = "git reset --hard"\nsubprocess.run(cmd, shell=True)\nPY
 go | rm -f src/*
 go | rm $(git ls-files)

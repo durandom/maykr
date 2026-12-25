@@ -17,7 +17,8 @@
 use std::ops::Range;
 use std::path::Path;
 
-use crate::apart::{Here, by_itself, is_terminal, quoted, reads_its_input, shell, unquoted};
+use crate::apart::{by_itself, is_terminal, quoted, reads_its_input, shell, unquoted};
+use crate::checkout::Here;
 use crate::rules::LONGEST;
 
 /// The texts to ask about. The command may run when all of them may. `dir`
@@ -38,11 +39,7 @@ pub(crate) fn texts(command: &str, dir: &Path, home: Option<&Path>) -> Vec<Strin
     let mut texts = vec![joined(begun), read(begun, false, 0).text];
     let apart = read(begun, true, 0);
     let mut lines = String::new();
-    let here = Here {
-        dir: dir.to_owned(),
-        home,
-    };
-    let whole = misread(&apart, here, 0, &mut lines);
+    let whole = misread(&apart, Here::new(dir, home), 0, &mut lines);
     if whole == texts[1] {
         lines.pop();
     } else {
@@ -74,15 +71,17 @@ fn misread(script: &Script, here: Here<'_>, inside: usize, lines: &mut String) -
     let mut whole = String::new();
     // How much of the text is in there already.
     let mut taken = 0;
-    // The directories it went to, and in how many brackets.
-    let mut went = vec![(0, here)];
+    // What a bracket changes counts in it alone: one for each around a command.
+    let mut places = vec![here];
     let mut before = Vec::new();
     for command in &script.commands {
-        while went.len() > 1 && went[went.len() - 1].0 > command.depth {
-            went.pop();
+        places.truncate(command.depth + 1);
+        while places.len() <= command.depth {
+            places.extend(places.last().cloned());
         }
-        let here = &went[went.len() - 1].1;
+        let here = &mut places[command.depth];
         let words = command.words(&script.text);
+        let piped = if command.fed { &before[..] } else { &[] };
         for command in by_itself(&words, command.hidden, here) {
             add(&command, lines);
         }
@@ -101,7 +100,6 @@ fn misread(script: &Script, here: Here<'_>, inside: usize, lines: &mut String) -
             for (_, script) in &command.handed {
                 hand(script, sure || script.unescaped);
             }
-            let piped = if command.fed { &before[..] } else { &[] };
             for text in quoted(own).chain(quoted(piped)) {
                 let script = read(&text, true, 0);
                 hand(&script, sure || script.text != text);
@@ -122,14 +120,7 @@ fn misread(script: &Script, here: Here<'_>, inside: usize, lines: &mut String) -
             lines.push_str(&whole);
             break;
         }
-        match words[..] {
-            ["cd", "-"] | ["popd"] if went.len() > 1 => drop(went.pop()),
-            ["cd" | "pushd", to] => {
-                let here = here.within(to);
-                went.push((command.depth, here));
-            }
-            _ => {}
-        }
+        here.follow(&words, piped);
         before = words;
     }
     whole.push_str(&script.text[taken..]);
@@ -1253,13 +1244,23 @@ mod tests {
             ("x=$(cd src && git checkout b)", "b"),
             ("cd src; ls; cd -; git checkout a", "a"),
             ("cd src; cd $x; cd -; git checkout b", "b"),
-            ("pushd src; cd deep; popd; git checkout b", "b"),
-            ("popd; git checkout a", "a"),
+            ("(cd src; cd -; ls); git checkout a", "a"),
+            ("cd src; (cd -; ls); git checkout b", "b"),
+            ("pushd src; cd deep; popd; git checkout a", "a"),
             ("cd ~ && git checkout c", "c"),
+            // What it said before, too.
+            ("F=b; (F=a; git checkout $F)", "$F"),
+            ("F=a; (F=b); git checkout $F", "$F"),
+            ("F=a; sh -c \"git checkout $F\"", "$F"),
+            (
+                "git ls-files | while read f; do git checkout $f; done",
+                "$f",
+            ),
         ] {
-            let last = texts(command, dir, Some(&home)).pop();
+            let last = texts(command, dir, Some(&home)).pop().expect("a text");
             let asked = format!("git checkout -- {checked_out}");
-            assert_eq!(last, Some(asked), "{command:?}");
+            let last = last.strip_prefix("do ").unwrap_or(&last);
+            assert_eq!(last, asked, "{command:?}");
         }
         for command in [
             "git checkout b",
@@ -1267,6 +1268,8 @@ mod tests {
             "(cd src && git checkout a)",
             "(cd src) && git checkout b",
             "sh -c 'cd src' && git checkout b",
+            "F=a; git checkout $F.b",
+            "(F=a); git checkout $F",
         ] {
             assert_eq!(texts(command, dir, Some(&home)), [command]);
         }

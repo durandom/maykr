@@ -15,42 +15,8 @@
 //! - What is typed in another terminal it takes for text.
 
 use std::iter::{once, successors};
-use std::path::{Path, PathBuf};
 
-/// Where a command runs: what the paths in it are read from.
-#[derive(Debug, Clone)]
-pub(crate) struct Here<'a> {
-    pub(crate) dir: PathBuf,
-    /// The home of the user, for `~`.
-    pub(crate) home: Option<&'a Path>,
-}
-
-impl Here<'_> {
-    /// The path a word names. What only a shell can tell stays as it is, and
-    /// then there is most likely nothing.
-    pub(crate) fn path(&self, word: &str) -> PathBuf {
-        let word = unquoted(word);
-        let below = |dir: &Path, names: [&str; 3]| {
-            let behind = names.iter().find_map(|name| word.strip_prefix(name))?;
-            let named = behind.is_empty() || behind.starts_with('/');
-            named.then(|| dir.join(behind.trim_start_matches('/')))
-        };
-        self.home
-            .and_then(|home| below(home, ["~", "$HOME", "${HOME}"]))
-            .or_else(|| below(&self.dir, ["$PWD", "${PWD}", "$(pwd)"]))
-            .unwrap_or_else(|| self.dir.join(&word))
-    }
-
-    /// Where a command runs that goes to the directory a word names. Where
-    /// nobody knows that one, it is where it was.
-    pub(crate) fn within(&self, word: &str) -> Self {
-        let dir = Some(self.path(word)).filter(|dir| dir.is_dir());
-        Self {
-            dir: dir.unwrap_or_else(|| self.dir.clone()),
-            ..self.clone()
-        }
-    }
-}
+use crate::checkout::{Here, files_checked_out};
 
 /// How many programs are looked for that start each other.
 const MOST_STARTED: usize = 4;
@@ -203,7 +169,7 @@ const GNU: &[&str] = &[
 ];
 
 /// Whether a program runs another one with words from elsewhere.
-fn adds_words(program: &&str) -> bool {
+pub(crate) fn adds_words(program: &&str) -> bool {
     is(program, "xargs") || is(program, "parallel")
 }
 
@@ -217,114 +183,51 @@ fn assigned(words: &[&str]) -> usize {
     })
 }
 
-/// `A=…`, `A+=…` and `A[1]=…`.
 fn is_assignment(word: &str) -> bool {
-    let name = word.split_once('=').map_or("", |(name, _)| name);
+    assignment(word).is_some()
+}
+
+/// The name and the value in `A=…`, `A+=…` and `A[1]=…`.
+pub(crate) fn assignment(word: &str) -> Option<(&str, &str)> {
+    let (name, value) = word.split_once('=')?;
     let name = name.strip_suffix('+').unwrap_or(name);
     let name = name.split_once('[').map_or(name, |(name, _)| name);
-    let named = |c: char| c.is_ascii_alphanumeric() || c == '_';
-    !name.is_empty() && name.chars().all(named)
+    let is_name = !name.is_empty() && name.chars().all(in_name);
+    is_name.then_some((name, value))
+}
+
+/// Whether the name of a variable may hold this.
+pub(crate) fn in_name(c: char) -> bool {
+    c.is_ascii_alphanumeric() || c == '_'
 }
 
 /// Whether a word names this program, by its path or in quotes too.
-fn is(word: &str, program: &str) -> bool {
+pub(crate) fn is(word: &str, program: &str) -> bool {
     let word = word.trim_matches(['\'', '"', '\\']);
     word.strip_suffix(program)
         .is_some_and(|path| path.is_empty() || path.ends_with('/'))
 }
 
-/// Where in a `git checkout` a `--` belongs: before its words, when they
-/// name files and it does not say so.
-fn files_checked_out(words: &[&str], here: &Here<'_>) -> Option<usize> {
-    let git = words.iter().position(|word| is(word, "git"))?;
-    let mut here = here.clone();
-    let mut at = git + 1;
-    // What git itself takes before the name of its command.
-    loop {
-        match *words.get(at)? {
-            "checkout" => break,
-            "-C" => {
-                here = here.within(words.get(at + 1)?);
-                at += 2;
-            }
-            "-c" | "--git-dir" | "--work-tree" | "--namespace" => at += 2,
-            flag if flag.starts_with('-') => at += 1,
-            _ => return None,
-        }
-    }
-    let at = at + 1;
-    let (flags, named): (Vec<&str>, Vec<&str>) =
-        words[at..].iter().partition(|word| word.starts_with('-'));
-    if flags.iter().any(|flag| is_about_no_file(flag)) {
-        return None;
-    }
-    let files = match named[..] {
-        [] => false,
-        [word] => is_file(word, &here) || words[..git].iter().any(adds_words),
-        // Behind a commit stand files.
-        _ => true,
-    };
-    files.then_some(at)
-}
-
-/// Whether `git checkout` makes a branch with this flag, or takes a commit
-/// alone. With the side of a merge it does take files, but what is lost
-/// there git can make again. Behind `--` the tool knows them itself.
-fn is_about_no_file(flag: &str) -> bool {
-    match flag.strip_prefix("--") {
-        Some(name) => {
-            name.is_empty()
-                || ["detach", "orphan", "track", "ours", "theirs"]
-                    .iter()
-                    .any(|known| name.starts_with(known))
-        }
-        None => flag.contains(['b', 'B', 'd', 't', '2', '3']),
-    }
-}
-
-/// Whether the one word of a `git checkout` names files: one that is there, or
-/// something no branch is called. Where a branch is called like a file, git
-/// takes the branch, and the guard is wrong.
-fn is_file(word: &str, here: &Here<'_>) -> bool {
-    let name = unquoted(word);
-    let is_no_branch = name.starts_with(['.', '/', '~', ':'])
-        || name.ends_with('/')
-        || name.contains(['*', '?', '['])
-        || (name.contains('{') && name.contains(','))
-        // `xargs` and `find` put a file in its place.
-        || name.contains("{}");
-    (is_no_branch && !name.contains(['$', '`'])) || here.path(word).exists()
-}
-
 #[cfg(test)]
 mod tests {
-    use std::fs;
-
-    use maykr_git_lab::Scratch;
+    use std::path::Path;
 
     use super::*;
 
-    fn here(dir: &Path) -> Here<'_> {
-        Here {
-            dir: dir.to_owned(),
-            home: None,
-        }
+    fn nowhere() -> Here<'static> {
+        Here::new(Path::new("/nowhere"), None)
     }
 
     /// What is asked about a command, with a blank between two words and a
     /// line break between two texts.
-    fn asked(command: &str, here: &Here<'_>) -> String {
+    fn asked(command: &str) -> String {
         let words: Vec<&str> = command.split(' ').collect();
-        by_itself(&words, false, here).join("\n")
-    }
-
-    fn at_nowhere(command: &str) -> String {
-        asked(command, &here(Path::new("/nowhere")))
+        by_itself(&words, false, &nowhere()).join("\n")
     }
 
     #[test]
     fn a_hidden_command_is_asked_about_as_it_is() {
-        let asked = |hidden| by_itself(&["a", "b"], hidden, &here(Path::new("/nowhere")));
+        let asked = |hidden| by_itself(&["a", "b"], hidden, &nowhere());
         assert_eq!(asked(true), ["a b"]);
         assert_eq!(asked(false), [""; 0]);
     }
@@ -352,7 +255,7 @@ mod tests {
             "git -C",
             "git log checkout a b",
         ] {
-            assert_eq!(at_nowhere(command), "", "{command}");
+            assert_eq!(asked(command), "", "{command}");
         }
     }
 
@@ -385,146 +288,7 @@ mod tests {
             ("/a/gxargs b", "xargs b x"),
             ("parallel git restore", "parallel git restore x"),
         ] {
-            assert_eq!(at_nowhere(command), text, "{command}");
-        }
-    }
-
-    #[test]
-    fn a_checkout_of_files_says_so() {
-        for (command, text) in [
-            // Behind a commit.
-            ("git checkout HEAD a", "git checkout -- HEAD a"),
-            ("git checkout a b c", "git checkout -- a b c"),
-            ("git checkout -q a b", "git checkout -- -q a b"),
-            // What no branch is called.
-            ("git checkout ./a", "git checkout -- ./a"),
-            ("git checkout ../a", "git checkout -- ../a"),
-            ("git checkout /a", "git checkout -- /a"),
-            ("git checkout ~/a", "git checkout -- ~/a"),
-            ("git checkout :/a", "git checkout -- :/a"),
-            ("git checkout a/", "git checkout -- a/"),
-            ("git checkout *", "git checkout -- *"),
-            ("git checkout a/?", "git checkout -- a/?"),
-            ("git checkout [ab]", "git checkout -- [ab]"),
-            ("git checkout {a,b}", "git checkout -- {a,b}"),
-            ("git checkout {}", "git checkout -- {}"),
-            // However git is called.
-            ("/a/git checkout ./b", "/a/git checkout -- ./b"),
-            ("sudo 'git' checkout ./b", "sudo 'git' checkout -- ./b"),
-            (
-                "git -C a -c b=c --no-pager checkout ./d",
-                "git -C a -c b=c --no-pager checkout -- ./d",
-            ),
-            (
-                "git --git-dir a --work-tree b --namespace c checkout ./d",
-                "git --git-dir a --work-tree b --namespace c checkout -- ./d",
-            ),
-            // The words may come from elsewhere.
-            ("xargs git checkout", "xargs git checkout -- x"),
-            ("xargs git checkout HEAD", "xargs git checkout -- HEAD x"),
-            (
-                "xargs -I{} git checkout {}",
-                "xargs -I{} git checkout -- {} x",
-            ),
-            ("xargs git checkout --", "xargs git checkout -- x"),
-        ] {
-            assert_eq!(at_nowhere(command), text, "{command}");
-        }
-        for command in [
-            "git checkout",
-            "git checkout -",
-            "git checkout a",
-            "git checkout a.rs",
-            "git checkout HEAD~1",
-            "git checkout HEAD@{1}",
-            "git checkout @{-1}",
-            "git checkout \"$a\"",
-            "git checkout $(a|*)",
-            "git checkout `a/`",
-            // It makes a branch, or takes a commit alone.
-            "git checkout -b a b",
-            "git checkout -B a b",
-            "git checkout -qb a b",
-            "git checkout --orphan a b",
-            "git checkout -t a/b c",
-            "git checkout --track=direct a/b c",
-            "git checkout --detach a b",
-            "git checkout -d a b",
-            // One side of a merge.
-            "git checkout --ours a b",
-            "git checkout --theirs ./a",
-            "git checkout -2 a b",
-            "git checkout -3 a b",
-            // The tool reads these.
-            "git checkout HEAD -- a",
-            "git checkout -- a -q",
-            // Behind this one stand files, and no program.
-            "git add -- a",
-        ] {
-            assert_eq!(at_nowhere(command), "", "{command}");
-        }
-    }
-
-    #[test]
-    fn a_word_of_a_checkout_that_is_there_is_a_file() {
-        let scratch = Scratch::new("guard-files");
-        let dir = scratch.path();
-        fs::create_dir(dir.join("src")).expect("a directory");
-        for file in ["a.rs", "src/b.rs"] {
-            fs::write(dir.join(file), "x").expect("a file");
-        }
-        for (command, text) in [
-            ("git checkout a.rs", "git checkout -- a.rs"),
-            ("git checkout 'a.rs'", "git checkout -- 'a.rs'"),
-            ("git checkout src", "git checkout -- src"),
-            ("git checkout src/b.rs", "git checkout -- src/b.rs"),
-            ("git -C src checkout b.rs", "git -C src checkout -- b.rs"),
-            ("git -C src checkout a.rs", ""),
-            ("git checkout b.rs", ""),
-            ("git checkout main", ""),
-            // Where nobody knows, it is where it was.
-            ("git -C $x checkout a.rs", "git -C $x checkout -- a.rs"),
-            ("git -C ~ checkout a.rs", "git -C ~ checkout -- a.rs"),
-            ("git -C ~ checkout b.rs", ""),
-            // It has names of its own for that.
-            (
-                "git -C \"$PWD/src\" checkout b.rs",
-                "git -C \"$PWD/src\" checkout -- b.rs",
-            ),
-            ("git -C ${PWD}/src checkout a.rs", ""),
-            ("git checkout $PWD/a.rs", "git checkout -- $PWD/a.rs"),
-            (
-                "git checkout \"$(pwd)/a.rs\"",
-                "git checkout -- \"$(pwd)/a.rs\"",
-            ),
-            ("git checkout $PWD/b.rs", ""),
-            ("git checkout $PWDS/a.rs", ""),
-        ] {
-            assert_eq!(asked(command, &here(dir)), text, "{command}");
-        }
-        // Below the home.
-        let home = dir.join("src");
-        let here = Here {
-            home: Some(&home),
-            ..here(Path::new("/nowhere"))
-        };
-        for (command, text) in [
-            ("git -C ~ checkout b.rs", "git -C ~ checkout -- b.rs"),
-            ("git -C ~/.. checkout src", "git -C ~/.. checkout -- src"),
-            (
-                "git -C \"$HOME/..\" checkout a.rs",
-                "git -C \"$HOME/..\" checkout -- a.rs",
-            ),
-            (
-                "git -C ${HOME}/../src checkout b.rs",
-                "git -C ${HOME}/../src checkout -- b.rs",
-            ),
-            ("git checkout $HOME/b.rs", "git checkout -- $HOME/b.rs"),
-            ("git -C ${HOME} checkout a.rs", ""),
-            ("git -C ~x checkout b.rs", ""),
-            ("git -C $HOMES checkout b.rs", ""),
-        ] {
-            assert_eq!(asked(command, &here), text, "{command}");
+            assert_eq!(asked(command), text, "{command}");
         }
     }
 
