@@ -45,8 +45,9 @@ impl Lock {
             match fs::create_dir(&path) {
                 Ok(()) => return Ok(Self(path)),
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
-                    if stale(&path) {
-                        let _ = fs::remove_dir(&path);
+                    // One that cannot be taken away is waited for like any
+                    // other, and given up on.
+                    if stale(&path) && fs::remove_dir(&path).is_ok() {
                         continue;
                     }
                     if Instant::now() > deadline {
