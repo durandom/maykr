@@ -110,6 +110,7 @@ fn the_server_keeps_the_environment_of_a_session_for_good_and_never_its_token() 
                 model: None,
                 may: Vec::new(),
                 asks: false,
+                yolo: maykr_daemon::files::Yolo::Never,
                 needs: Vec::new(),
                 profile: Profile::default(),
             },

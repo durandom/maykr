@@ -82,12 +82,42 @@ pub struct RoleSetup {
     /// window. Unless the file says so it is denied without a question:
     /// as a rule nobody is there.
     pub asks: bool,
+    /// Which sessions of the role run with the checks of their harness
+    /// off.
+    pub yolo: Yolo,
     /// What the role needs of an Arena: it runs in the first one declared
     /// that has all of it.
     pub needs: Vec<String>,
     /// The configuration of its harness: the layers global, Project and
     /// Role, laid over one another.
     pub profile: Profile,
+}
+
+/// Which sessions of a role run with the checks of their harness off
+/// (yolo): every tool call is made without a question, whatever the role
+/// may do. No word makes a session the daemon starts by itself run so.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Yolo {
+    /// None. A role file without the line says the same.
+    #[default]
+    Never,
+    /// The one the Slayer opened, and no other.
+    Opened,
+}
+
+impl Yolo {
+    /// What a role file may say, for the refusal of anything else.
+    const WORDS: &'static str = "yolo is \"never\" or \"opened\"";
+}
+
+impl<'de> Deserialize<'de> for Yolo {
+    fn deserialize<D: serde::Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
+        match toml::Value::deserialize(from)?.as_str() {
+            Some("never") => Ok(Self::Never),
+            Some("opened") => Ok(Self::Opened),
+            _ => Err(serde::de::Error::custom(Self::WORDS)),
+        }
+    }
 }
 
 /// Why the configuration of a Project cannot be used. Nothing of a
@@ -132,6 +162,8 @@ struct Role {
     may: Vec<May>,
     #[serde(default)]
     asks: bool,
+    #[serde(default)]
+    yolo: Yolo,
     prompt: Option<String>,
     harness: Option<RoleHarness>,
 }
@@ -167,6 +199,7 @@ impl Role {
             model: harness.model,
             may: std::mem::take(&mut self.may),
             asks: self.asks,
+            yolo: self.yolo,
             needs: self.needs.clone(),
             profile: Profile::default(),
         }))

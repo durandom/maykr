@@ -16,7 +16,10 @@ use maykr_core::{
     ArenaName, Harness, HarnessConfig, HarnessError, LaunchSpec, Mux, MuxError, RoleName, Secret,
     SessionState, Started, SummonId, env,
 };
-use maykr_daemon::launch::{CONVERSATION, HOUSE, OPENING, TOKEN as TOKEN_FILE, session_dir};
+use maykr_daemon::files::Yolo;
+use maykr_daemon::launch::{
+    CONVERSATION, HOUSE, OPENED, OPENING, TOKEN as TOKEN_FILE, session_dir,
+};
 use maykr_daemon::{Launching, RoleSetup, Setup};
 use maykr_testkit::{FakeHarness, FakeMux};
 use scratch::Scratch;
@@ -53,6 +56,7 @@ fn role() -> RoleSetup {
         model: Some("large".to_owned()),
         may: vec![May::Read, May::Shell],
         asks: false,
+        yolo: Yolo::Never,
         needs: Vec::new(),
         profile,
     }
@@ -184,6 +188,102 @@ fn the_directory_a_session_works_in_is_trusted_before_it_starts() {
 
     assert_eq!(harness.trusted(&host()), [PathBuf::from("/work/maykr")]);
     assert!(OPENING.contains("`maykr brief`"));
+}
+
+// A session the Slayer opened: the seat of the role that coordinates.
+
+fn ganymede() -> ArenaName {
+    "ganymede".parse().expect("an arena name")
+}
+
+fn uac_id() -> SummonId {
+    "7:opened:uac@maykr".parse().expect("a summon id")
+}
+
+/// A launcher whose UAC has this line for yolo in its role file, and the
+/// session it starts for the seat: the first message, and the file of the
+/// fake harness.
+fn uac_started(yolo: Yolo, opened: bool) -> (String, String) {
+    let scratch = Scratch::new("launch-opened");
+    let mut setup = setup(&scratch);
+    let uac = RoleSetup {
+        prompt: "You are the test's UAC.\n".to_owned(),
+        may: vec![May::Read],
+        yolo,
+        ..role()
+    };
+    setup.roles.insert("uac".parse().expect("a role"), uac);
+    let mux = FakeMux::new();
+    let mut launching = Launching::new(mux.clone(), FakeHarness::new(), setup);
+    let id = uac_id();
+    let mut spec = LaunchSpec::for_summon(&id, &"maykr-1".parse().expect("a bead id"));
+    spec.run.opened = opened;
+
+    assert_eq!(launching.start(&ganymede(), &id, &spec), Ok(Started::New));
+
+    let run = mux.launched(&ganymede(), &id).expect("a session").run;
+    let first = run.command.last().expect("a first message").clone();
+    let dir = session_dir(&scratch.path().join("state/projects/maykr/sessions"), &id);
+    let file = std::fs::read_to_string(dir.join(FakeHarness::FILE)).unwrap();
+    (first, file)
+}
+
+#[test]
+fn a_uac_the_daemon_starts_by_itself_runs_as_before() {
+    // Whatever its role file says of yolo: nobody sits at the window.
+    for yolo in [Yolo::Never, Yolo::Opened] {
+        let (first, file) = uac_started(yolo, false);
+
+        assert_eq!(file, "may: read\nunlisted: deny\nupdates = \"off\"\n");
+        assert!(
+            first.ends_with(&format!("You are the test's UAC.\n\n{OPENING}")),
+            "{first:?}"
+        );
+    }
+}
+
+#[test]
+fn an_opened_session_is_told_who_sits_there_and_what_a_report_does_not_end() {
+    let (first, file) = uac_started(Yolo::Opened, true);
+
+    // What every session is told, what the role file says, and then what
+    // differs here.
+    assert!(first.starts_with(HOUSE), "{first}");
+    assert!(
+        first.ends_with(&format!("You are the test's UAC.\n\n{OPENED}")),
+        "{first:?}"
+    );
+    for must in [
+        "The Slayer opened this Session and talks to you here",
+        "It ends neither this Session nor your seat",
+        "you write no code",
+        "stay out of the Slayer's checkouts",
+        "Nothing lands but through `maykr land`",
+        "Push nothing to a main line",
+        "never as somebody else",
+        "They do not widen what you may do",
+        "Run `maykr brief` now, alone on its line",
+        "`maykr briefing`",
+        "then wait",
+    ] {
+        assert!(OPENED.contains(must), "it does not say {must:?}");
+    }
+    assert!(OPENED.lines().all(|line| line.len() <= 100));
+    // Its role file says yolo, and somebody sits at the window.
+    assert_eq!(
+        file,
+        "may: read\nunlisted: ask\nchecks: off\nupdates = \"off\"\n"
+    );
+}
+
+#[test]
+fn an_opened_session_without_yolo_asks_the_person_who_opened_it() {
+    let (first, file) = uac_started(Yolo::Never, true);
+
+    // What the role may not do is asked of the Slayer, not denied in
+    // silence, and no check is off.
+    assert_eq!(file, "may: read\nunlisted: ask\nupdates = \"off\"\n");
+    assert!(first.ends_with(OPENED), "{first:?}");
 }
 
 #[test]

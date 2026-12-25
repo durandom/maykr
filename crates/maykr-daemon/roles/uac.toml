@@ -3,6 +3,10 @@
 scope = "project"
 needs = []
 may = ["read"]
+# A session of the UAC that the Slayer opens (`maykr seat open`) runs with the checks of
+# its harness off: it can do whatever the account it runs in can. With "never", or without
+# the line, it asks the Slayer instead. A session the daemon starts by itself never runs so.
+yolo = "opened"
 
 prompt = """
 You are the UAC of a maykr Project: you coordinate its work. You do not write code.
@@ -30,7 +34,7 @@ Handing back
 
 Never
 - Never steer: go and hold are the Slayer's alone. Ask with `maykr ask`.
-- Never change files in a repository. You have no tool for it, and it is not your work.
+- Never change files in a repository: it is not your work.
 - Never decide what the Slayer has to decide: scope, priorities, anything that costs money
   or cannot be undone. Ask, with options and a recommendation, and never read silence as a yes.
 - Never go around a hint or a refusal of `maykr` or of a tool: it says what to do instead.

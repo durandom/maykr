@@ -107,6 +107,7 @@ pub fn ask_in(session_dir: PathBuf) -> Ask {
         opening: OPENING.to_owned(),
         may: vec![May::Read, May::Write, May::Shell],
         asks: false,
+        yolo: false,
         model: None,
         conversation: Conversation::Fresh,
         profile: Profile::default(),
@@ -239,8 +240,11 @@ fn what_the_role_may_do_and_whether_it_asks_reach_the_program(bench: &mut dyn Ha
     nothing.may = Vec::new();
     let mut asking = all.clone();
     asking.asks = true;
+    // The checks of the harness are off: one more plan, and no other.
+    let mut yolo = asking.clone();
+    yolo.yolo = true;
 
-    let plans = [&all, &reader, &nothing, &asking].map(|ask| handed(&planned(bench, ask)));
+    let plans = [&all, &reader, &nothing, &asking, &yolo].map(|ask| handed(&planned(bench, ask)));
 
     for (at, one) in plans.iter().enumerate() {
         for other in &plans[at + 1..] {

@@ -98,6 +98,9 @@ impl HarnessConfig for FakeHarness {
         let may: Vec<&str> = ask.may.iter().map(|may| may.as_str()).collect();
         let unlisted = if ask.asks { "ask" } else { "deny" };
         let mut text = format!("may: {}\nunlisted: {unlisted}\n", may.join(" "));
+        if ask.yolo {
+            text.push_str("checks: off\n");
+        }
         for (key, setting) in ask.profile.settings() {
             // A secret has no value to render.
             if let Some(value) = setting.value() {

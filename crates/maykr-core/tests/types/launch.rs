@@ -59,6 +59,7 @@ fn token_and_daemon_are_handed_over_in_the_environment_and_win_over_a_variable_o
         ]),
         token: Some(Secret::new("session-token-0042")),
         daemon: Some("tcp:ganymede:7411".to_owned()),
+        opened: false,
     };
 
     let env = spec.environment();

@@ -9,8 +9,8 @@ use maykr_core::ProjectKey;
 use maykr_core::harness::May;
 use maykr_core::rule::SeatScope;
 use maykr_daemon::arenas::ARENAS;
-use maykr_daemon::files::{self, DEFAULT_ROLES, FilesError};
-use maykr_daemon::launch::{HOUSE, told};
+use maykr_daemon::files::{self, DEFAULT_ROLES, FilesError, Yolo};
+use maykr_daemon::launch::{HOUSE, OPENED, told};
 use maykr_daemon::{CONFIG_ENV, Home, STATE_ENV};
 use scratch::Scratch;
 
@@ -108,6 +108,76 @@ fn a_role_may_nothing_and_asks_nobody_unless_the_file_says_so() {
         (setup.may.len(), setup.needs.len(), &setup.model),
         (0, 0, &None)
     );
+}
+
+/// A role file that says how its role is run, with one more line.
+fn with_line(more: &str) -> String {
+    format!(
+        "arena = \"ganymede\"\nscope = \"project\"\n{more}prompt = \"Coordinate.\"\n\n\
+         [harness]\nname = \"some-agent\"\n"
+    )
+}
+
+#[test]
+fn a_role_file_says_which_sessions_run_in_yolo_and_none_do_without_the_line() {
+    let yolo = |more: &str| {
+        let scratch = Scratch::new("roles");
+        let home = with_roles(&scratch, &[("uac", &with_line(more))]);
+        let files = files::load(&home, &project()).unwrap();
+        files.setups[&"uac".parse().unwrap()].yolo
+    };
+
+    assert_eq!(yolo(""), Yolo::Never);
+    assert_eq!(yolo("yolo = \"never\"\n"), Yolo::Never);
+    // Only a session the Slayer opens: the launcher holds that.
+    assert_eq!(yolo("yolo = \"opened\"\n"), Yolo::Opened);
+}
+
+#[test]
+fn a_role_file_with_another_word_for_yolo_is_refused() {
+    // No word makes a session the daemon starts by itself run so.
+    for word in ["\"always\"", "\"yes\"", "\"Opened\"", "\"\"", "true", "1"] {
+        let scratch = Scratch::new("roles");
+        let file = with_line(&format!("yolo = {word}\n"));
+        let home = with_roles(&scratch, &[("uac", &file)]);
+
+        let refused = files::load(&home, &project()).unwrap_err();
+
+        let FilesError::Invalid { path, reason } = &refused else {
+            panic!("{word}: {refused:?}");
+        };
+        assert!(path.ends_with("roles/uac.toml"), "{path:?}");
+        // It names the two words there are.
+        assert!(reason.contains("\"never\""), "{word}: {reason}");
+        assert!(reason.contains("\"opened\""), "{word}: {reason}");
+    }
+    // A role nothing says how to run is read all the same.
+    let scratch = Scratch::new("roles");
+    let bare = "arena = \"ganymede\"\nscope = \"project\"\nyolo = \"always\"\n";
+    let home = with_roles(&scratch, &[("uac", bare)]);
+    assert!(files::load(&home, &project()).is_err());
+}
+
+#[test]
+fn of_the_shipped_roles_only_the_uac_has_yolo_and_only_when_the_slayer_opens_it() {
+    let scratch = Scratch::new("roles");
+    let home = with_roles(&scratch, DEFAULT_ROLES);
+    write(&home.config().join(ARENAS), TWO_ARENAS);
+
+    let files = files::load(&home, &project()).unwrap();
+
+    let yolo = |name: &str| files.setups[&name.parse().unwrap()].yolo;
+    assert_eq!(yolo("uac"), Yolo::Opened);
+    assert_eq!((yolo("pm"), yolo("sentinel")), (Yolo::Never, Yolo::Never));
+    // The PM and the Sentinel have no line for it at all.
+    for (name, text) in DEFAULT_ROLES {
+        assert_eq!(text.contains("\nyolo"), *name == "uac", "{name}");
+    }
+    // In yolo the UAC has a tool for everything: its file says no longer
+    // that it has none, and still that it never changes a file.
+    let prompt = &files.setups[&"uac".parse().unwrap()].prompt;
+    assert!(!prompt.contains("You have no tool for it"), "{prompt}");
+    assert!(prompt.contains("Never change files in a repository"));
 }
 
 #[test]
@@ -341,10 +411,11 @@ fn every_command_a_shipped_prompt_names_is_one_the_cli_has() {
     // nobody has sends its reader into a wall.
     let known = [
         "brief", "show", "report", "ask", "post", "notify", "briefing", "ready", "list", "create",
-        "assign", "land", "update", "comment", "inbox",
+        "assign", "land", "update", "comment", "inbox", "seat",
     ];
     let house = ("the house text", HOUSE);
-    for (name, text) in DEFAULT_ROLES.iter().chain([&house]) {
+    let opened = ("the first instruction of an opened session", OPENED);
+    for (name, text) in DEFAULT_ROLES.iter().chain([&house, &opened]) {
         for (at, _) in text.match_indices("`maykr ") {
             let rest = &text[at + 7..];
             if rest.starts_with("--help`") {

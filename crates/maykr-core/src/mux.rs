@@ -51,6 +51,10 @@ pub struct Run {
     pub token: Option<Secret>,
     /// Where the daemon listens, as the session's CLI reads it.
     pub daemon: Option<String>,
+    /// The Slayer opened the session and sits at its window: it is told
+    /// so, and it asks them. A session the daemon starts by itself is not
+    /// opened.
+    pub opened: bool,
 }
 
 /// A text that must not be shown: a session token. Its debug form hides

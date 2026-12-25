@@ -273,6 +273,7 @@ fn stage_by(scratch: Scratch, far: FarArena, way: Rc<dyn ArenaExec>, contacts: C
         model: None,
         may: Vec::new(),
         asks: false,
+        yolo: maykr_daemon::files::Yolo::Never,
         needs: Vec::new(),
         profile: Default::default(),
     };

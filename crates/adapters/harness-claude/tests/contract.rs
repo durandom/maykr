@@ -156,6 +156,121 @@ fn a_role_that_asks_waits_for_the_person_at_the_window() {
     assert_eq!(permissions["denyInsteadOfPrompting"], json!(false));
 }
 
+/// The key the program counts as the acceptance of its warning about the
+/// mode without checks.
+const ACCEPTED: &str = "skipDangerousModePermissionPrompt";
+
+#[test]
+fn yolo_skips_the_checks_and_shows_no_warning() {
+    let (_, plan) = planned(&harness(), |ask| {
+        ask.may = vec![May::Read];
+        ask.asks = true;
+        ask.yolo = true;
+    });
+
+    assert!(has(&plan, &["--permission-mode", "bypassPermissions"]));
+    let settings = settings_of(&plan.files);
+    assert_eq!(settings[ACCEPTED], json!(true));
+    // What the role may do is still written: it counts again when the
+    // person at the window leaves the mode.
+    let allow = json!(["Bash(maykr)", "Bash(maykr *)", "Read", "Glob", "Grep"]);
+    assert_eq!(settings["permissions"]["allow"], allow);
+    // Everything else is as in every session: nothing of the host, no
+    // browser, and nothing more in the environment.
+    assert!(has(&plan, &["--setting-sources", ""]));
+    assert!(has(&plan, &["--strict-mcp-config"]));
+    assert!(has(&plan, &["--no-chrome"]));
+    let names: Vec<&str> = plan.env.keys().map(String::as_str).collect();
+    assert_eq!(names, ["CLAUDE_CODE_DISABLE_TERMINAL_TITLE", "PATH"]);
+    assert_eq!(settings["env"], json!({ "DISABLE_AUTOUPDATER": "1" }));
+}
+
+#[test]
+fn without_yolo_no_plan_skips_the_checks() {
+    for asks in [false, true] {
+        let (_, plan) = planned(&harness(), |ask| ask.asks = asks);
+
+        let mut handed = plan.command.join("\n");
+        for (name, value) in &plan.env {
+            handed.push_str(&format!("\n{name}={value}"));
+        }
+        for file in &plan.files {
+            handed.push_str(&format!("\n{}", file.text));
+        }
+        for gone in ["bypassPermissions", ACCEPTED, "DANGEROUSLY", "dangerously"] {
+            assert!(!handed.contains(gone), "{gone}: {handed}");
+        }
+    }
+}
+
+#[test]
+fn the_argument_asks_for_yolo_and_the_settings_keep_the_mode_to_fall_back_to() {
+    // Yolo, whether the session asks; then the argument, the mode of the
+    // settings, whether a question is denied, and the acceptance.
+    let rows = [
+        (false, false, "dontAsk", "dontAsk", true, None),
+        (false, true, "default", "default", false, None),
+        (
+            true,
+            false,
+            "bypassPermissions",
+            "dontAsk",
+            true,
+            Some(true),
+        ),
+        (
+            true,
+            true,
+            "bypassPermissions",
+            "default",
+            false,
+            Some(true),
+        ),
+    ];
+    for (yolo, asks, argument, fallback, denies, accepted) in rows {
+        let (_, plan) = planned(&harness(), |ask| {
+            ask.yolo = yolo;
+            ask.asks = asks;
+        });
+
+        let row = format!("yolo {yolo}, asks {asks}");
+        assert!(has(&plan, &["--permission-mode", argument]), "{row}");
+        let modes = plan
+            .command
+            .iter()
+            .filter(|word| *word == "--permission-mode");
+        assert_eq!(modes.count(), 1, "{row}");
+        // Where a setting of the Arena's administrator switches the mode
+        // off, the session opens in the mode of the settings: the one it
+        // has without yolo.
+        let settings = settings_of(&plan.files);
+        let permissions = &settings["permissions"];
+        assert_eq!(permissions["defaultMode"], json!(fallback), "{row}");
+        assert_eq!(
+            permissions["denyInsteadOfPrompting"],
+            json!(denies),
+            "{row}"
+        );
+        assert_eq!(
+            settings.get(ACCEPTED),
+            accepted.map(|yes| json!(yes)).as_ref()
+        );
+    }
+}
+
+#[test]
+fn no_layer_accepts_the_warning_in_place_of_the_role_file() {
+    for yolo in [false, true] {
+        let accepted = Setting::Managed(Value::Boolean(true));
+        let said = refused(|ask| {
+            ask.yolo = yolo;
+            declare(ask, ACCEPTED, accepted);
+        });
+        assert!(said.contains(ACCEPTED), "{said}");
+        assert!(said.contains("the role file"), "{said}");
+    }
+}
+
 #[test]
 fn a_fresh_session_names_its_conversation_and_a_resumed_one_the_earlier() {
     let (_, fresh) = planned(&harness(), |_| {});
