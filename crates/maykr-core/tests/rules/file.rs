@@ -109,6 +109,8 @@ fn a_trigger_can_narrow_the_change_it_reacts_to() {
     assert_eq!(post.addressed, Some(true));
     let done = on(r#"on = { change = "session_ended", end = "done" }"#);
     assert_eq!(done.end, Some(EndName::Done));
+    let nothing = on(r#"on = { change = "session_ended", end = "done", head = false }"#);
+    assert_eq!(nothing.head, Some(false));
     let red = on(r#"on = { change = "gate_verdict", verdict = "red" }"#);
     assert_eq!(red.verdict, Some(Verdict::Red));
     let conflict = on(r#"on = { change = "landing_result", result = "conflict" }"#);
@@ -120,10 +122,11 @@ fn a_trigger_can_narrow_the_change_it_reacts_to() {
             any.field,
             any.addressed,
             any.end,
+            any.head,
             any.verdict,
             any.result
         ),
-        (None, None, None, None, None, None)
+        (None, None, None, None, None, None, None)
     );
 }
 
@@ -452,6 +455,11 @@ fn a_narrowing_must_fit_the_change() {
         (
             r#"on = { change = "gate_verdict", end = "crashed" }"#,
             "end",
+            ChangeName::GateVerdict,
+        ),
+        (
+            r#"on = { change = "gate_verdict", head = true }"#,
+            "head",
             ChangeName::GateVerdict,
         ),
         (

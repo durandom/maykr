@@ -210,6 +210,33 @@ target = { to = "coordinator" }
 reason = "What this bead waited for is closed and no seat is assigned to it. See who takes it."
 bound = { max = 3, then = "notify_slayer" }
 
+# Gave up. A session reported that its seat cannot do the work: the
+# coordinating role hears of it, for nobody else would. It is news and starts
+# no work, so it needs no go. The report of a seat that owns no bead lies on
+# the tracker and wakes nobody.
+[[rule]]
+id = "gave-up"
+on = { change = "session_ended", end = "gave_up" }
+by = ["system"]
+bead = { kinds = ["epic", "task", "bug"] }
+reaction = "summon"
+target = { to = "coordinator" }
+reason = "The owner of this bead gave up. `maykr changes --bead <bead> --json` has its words. Decide what comes next."
+bound = { max = 3, then = "notify_slayer" }
+
+# Nothing to land. A session reported "done" without a head: no gate runs and
+# nothing lands, so the coordinating role is told here what R9 tells it of a
+# landing.
+[[rule]]
+id = "nothing-to-land"
+on = { change = "session_ended", end = "done", head = false }
+by = ["system"]
+bead = { kinds = ["epic", "task", "bug"] }
+reaction = "summon"
+target = { to = "coordinator" }
+reason = "The work on this bead was reported done without a new head to land. See what is ready next."
+bound = { max = 3, then = "notify_slayer" }
+
 # Gate. A session reported "done" with a head: the gate runs for that head.
 # R8 bounds how often a red verdict goes back to the owner.
 [[rule]]

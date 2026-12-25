@@ -457,9 +457,11 @@ fn a_bead_that_became_ready_starts_the_seat_it_is_assigned_to() {
     w.at_work(&w.one, "s-1");
     w.engine().report(&parsed("s-1"), done(), t(3)).unwrap();
     w.exit(&sentinel(&w.one));
-    // The close is read: the fact goes on the bead that waited.
+    // The close is read: the fact goes on the bead that waited. Nobody is
+    // woken but the coordinating role, for the work that is done.
     let pumped = w.engine().pump(t(4)).unwrap();
-    assert_eq!(pumped.summons, []);
+    let woken: Vec<_> = pumped.summons.iter().map(|(id, _)| id.seat()).collect();
+    assert_eq!(woken, [&uac()]);
     assert_eq!(became_ready(&w, &w.two), 1);
     assert_eq!(became_ready(&w, &w.one), 0);
 
