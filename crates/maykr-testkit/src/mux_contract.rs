@@ -59,6 +59,15 @@ pub trait MuxBench {
     /// its input.
     fn received(&mut self, arena: &ArenaName, id: &SummonId, text: &str) -> bool;
 
+    /// Makes a person open terminals of their own beside that of the
+    /// session, in every way the mux lets them: next to it in the same
+    /// window, and in a window of their own. A mux that holds nothing but
+    /// its sessions has no such way.
+    fn open_beside(&mut self, arena: &ArenaName, id: &SummonId);
+
+    /// Whether every terminal that was opened so is still open.
+    fn beside_is_open(&mut self) -> bool;
+
     /// Whether the mux follows what changes in this Arena. It may leave
     /// that to whoever asks, and then has to say so.
     fn follows(&self, _arena: &ArenaName) -> bool {
@@ -135,6 +144,7 @@ cases![
     stop_is_safe_to_repeat,
     a_stopped_session_is_absent_and_no_longer_listed,
     stopping_one_session_of_a_project_leaves_the_others_running,
+    what_a_person_opened_beside_a_session_is_theirs_and_no_session,
     an_arena_that_cannot_be_reached_is_unknown_not_absent,
     nothing_is_done_in_an_arena_that_cannot_be_reached,
     a_view_gives_the_status_the_program_reports_and_who_says_so,
@@ -543,6 +553,57 @@ fn stopping_one_session_of_a_project_leaves_the_others_running(bench: &mut dyn M
     assert_eq!(listed_ids(bench, &arena), [ended]);
     started(bench, &arena, &stopped);
     assert_eq!(bench.mux().state(&arena, &stopped), SessionState::Running);
+}
+
+/// A person may open a terminal where the mux keeps a session. It is
+/// theirs: nothing that is done under the id closes it, and it is never
+/// taken for the session. So one id has one session, whatever is left of
+/// the ones before it.
+fn what_a_person_opened_beside_a_session_is_theirs_and_no_session(bench: &mut dyn MuxBench) {
+    let (arena, id) = (bench.arena(), summon(42, SENTINEL));
+    let alone = std::slice::from_ref(&id);
+    started(bench, &arena, &id);
+    bench.open_beside(&arena, &id);
+    assert_eq!(listed_ids(bench, &arena), alone);
+
+    // Stopped, it is absent, though something runs where it was.
+    for _ in 0..2 {
+        bench.mux().stop(&arena, &id).unwrap();
+        assert_eq!(bench.mux().state(&arena, &id), SessionState::Absent);
+        assert_eq!(listed(bench, &arena), []);
+        assert!(bench.beside_is_open(), "a stop closed what a person opened");
+    }
+
+    // Started again, it is the only one of its id: what is sent goes to it.
+    started(bench, &arena, &id);
+    let again = bench.mux().start(&arena, &id, &spec(&id, "maykr-12"));
+    assert_eq!(again, Ok(Started::AlreadyExists));
+    assert_eq!(listed_ids(bench, &arena), alone);
+    bench.mux().send(&arena, &id, "Look at maykr-12.").unwrap();
+    arrives(bench, &arena, &id, "Look at maykr-12.");
+
+    // Its end is its own, and the next start takes only its place.
+    bench.open_beside(&arena, &id);
+    bench.end(&arena, &id);
+    let state = bench.mux().state(&arena, &id);
+    assert!(exited(&state), "it ended by itself, got: {state:?}");
+    started(bench, &arena, &id);
+    assert_eq!(listed_ids(bench, &arena), alone);
+    assert!(
+        bench.beside_is_open(),
+        "a start closed what a person opened"
+    );
+
+    // So does a forgetting.
+    bench.open_beside(&arena, &id);
+    bench.end(&arena, &id);
+    bench.mux().forget(&arena, &id).unwrap();
+    assert_eq!(bench.mux().state(&arena, &id), SessionState::Absent);
+    assert_eq!(listed(bench, &arena), []);
+    assert!(
+        bench.beside_is_open(),
+        "a forgetting closed what a person opened"
+    );
 }
 
 // an Arena that cannot be reached

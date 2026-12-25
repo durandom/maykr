@@ -724,4 +724,11 @@ impl MuxBench for FakeMuxBench {
     fn received(&mut self, arena: &ArenaName, id: &SummonId, text: &str) -> bool {
         self.mux.sent(arena, id).iter().any(|sent| sent == text)
     }
+
+    /// The fake holds nothing but its sessions: nobody opens anything there.
+    fn open_beside(&mut self, _arena: &ArenaName, _id: &SummonId) {}
+
+    fn beside_is_open(&mut self) -> bool {
+        true
+    }
 }

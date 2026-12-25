@@ -23,7 +23,8 @@
 -- A session of maykr's is a session whose label starts with the prefix. Its
 -- program runs in the one terminal the adapter made. That terminal's label
 -- is the namespace and the id of the server instance that started it; a
--- terminal someone added by hand does not count. The session is
+-- terminal someone added by hand does not count, and nothing here closes
+-- it. The session is
 --
 --   running  until the terminal says how its program exited,
 --   exited   when the program is over and the terminal still there,
@@ -54,15 +55,17 @@ local function terminal_label()
   return a.namespace .. " " .. status.instance_id
 end
 
+-- What the server has under the prefix. `ours`: the terminals the adapter
+-- made there, on this instance of the server or on an earlier one.
 local function survey(prefix)
   local mine = terminal_label()
-  local earlier = a.namespace .. " "
+  local made_here = a.namespace .. " "
   local list, err = rex.call("session.list")
   if list == nil then fail("session.list", err) end
   local found = {}
   for _, s in ipairs(list.sessions or {}) do
     if s.label:sub(1, #prefix) == prefix then
-      local entry = { session_id = s.session_id, label = s.label, state = "closed" }
+      local entry = { session_id = s.session_id, label = s.label, state = "closed", ours = {} }
       local here = true
       local _, e1 = rex.call("session.attach", { session_id = s.session_id })
       if e1 ~= nil then
@@ -79,9 +82,9 @@ local function survey(prefix)
       end
       if here then
         for _, b in ipairs(blocks.blocks or {}) do
-          if b.flavor ~= SHELL then
-            -- Not a terminal.
-          elseif b.label == mine then
+          local ours = b.flavor == SHELL and b.label:sub(1, #made_here) == made_here
+          if ours then table.insert(entry.ours, b.block_id) end
+          if ours and b.label == mine then
             local p, e3 = rex.call("block.method",
               { session_id = s.session_id, block_id = b.block_id, method = "process" })
             -- The program is over when the terminal says how it exited,
@@ -97,7 +100,7 @@ local function survey(prefix)
               entry.exit_code = p.last_exit.exit_code
               entry.block_id = b.block_id
             end
-          elseif b.label:sub(1, #earlier) == earlier and entry.state == "closed" then
+          elseif ours and entry.state == "closed" then
             entry.state = "lost"
           end
         end
@@ -108,29 +111,40 @@ local function survey(prefix)
   return found
 end
 
--- Those of the sessions found that stand so. Under one id there can be
--- several: where someone keeps a terminal of theirs in a closed one, the
--- next start makes another.
-local function such(found, state)
-  local these = {}
+-- The first of the sessions found that stands so. One id has one session.
+-- Should the server hold two all the same, because a start that was cut off
+-- went through and was made again, every verb means the first that runs, and
+-- a stop ends them all.
+local function first(found, state)
   for _, s in ipairs(found) do
-    if s.state == state then table.insert(these, s) end
+    if s.state == state then return s end
   end
-  return these
 end
 
-local function running(found) return such(found, "running") end
-
--- Takes away what is left of a session. When its terminal is closed and
--- someone opened another one there, what is left is theirs, and stays.
+-- Takes a session away, or what is left of one. Closing its terminal ends
+-- the program, also one that ignores the hang-up, and comes back when it is
+-- gone. A session of rex that is empty then goes too. In one that is not,
+-- someone opened a terminal of their own: the rest is theirs. It loses its
+-- label for one that the server chooses, so nothing but the session itself
+-- ever lies under the id.
 local function clear(s)
-  if s.state == "closed" then
-    local left, e1 = rex.call("session.list_blocks", { session_id = s.session_id })
-    if left == nil and not gone(e1) then fail("session.list_blocks", e1) end
-    if left == nil or #(left.blocks or {}) > 0 then return end
+  for _, block_id in ipairs(s.ours) do
+    local _, e1 = rex.call("block.close", { session_id = s.session_id, block_id = block_id })
+    if e1 ~= nil and not gone(e1) then fail("block.close", e1) end
   end
-  local _, e2 = rex.call("session.destroy", { session_id = s.session_id })
-  if e2 ~= nil and not gone(e2) then fail("session.destroy", e2) end
+  local left, e2 = rex.call("session.list_blocks", { session_id = s.session_id })
+  if left == nil then
+    if gone(e2) then return end
+    fail("session.list_blocks", e2)
+  end
+  -- Two requests: the tool has no destroy that it refuses for a session
+  -- with a terminal in it.
+  local call, args = "session.destroy", { session_id = s.session_id }
+  if #(left.blocks or {}) > 0 then
+    call, args.label = "session.set_label", ""
+  end
+  local _, e3 = rex.call(call, args)
+  if e3 ~= nil and not gone(e3) then fail(call, e3) end
 end
 
 -- A method of the terminal the session's program runs in, or ran in.
@@ -339,12 +353,12 @@ end
 
 if a.op == "view" then
   local found = survey(a.prefix)
-  local live = running(found)[1]
+  local live = first(found, "running")
   if live == nil then
     -- The terminal of a program that ended by itself still shows its last
     -- screen. Nothing else is asked of it, and nothing at all where
     -- another program sits in its place.
-    local over = such(found, "exited")[1]
+    local over = first(found, "exited")
     if over == nil then return { sessions = found } end
     local look = {}
     local last, e0 = screen(over)
@@ -357,7 +371,7 @@ end
 
 if a.op == "start" then
   local found = survey(a.prefix)
-  if #running(found) > 0 then return { started = false } end
+  if first(found, "running") then return { started = false } end
   -- What is left of an earlier session under the id makes room.
   for _, s in ipairs(found) do clear(s) end
   local made, err = rex.call("session.create", {
@@ -386,35 +400,29 @@ if a.op == "start" then
 end
 
 if a.op == "send" then
-  local live = running(survey(a.prefix))
-  for _, s in ipairs(live) do
-    if a.seen ~= nil then
-      -- The look and the typing are two requests on one connection. In
-      -- between, a person can still begin to type: the tool has no write
-      -- that it refuses by itself.
-      local shown, err = screen(s)
-      if shown == nil then fail("the screen cannot be read, so nothing is typed", err) end
-      if not unchanged(shown, a.seen) then return { sent = true, changed = true } end
-    end
-    enter(s, a.text)
+  local s = first(survey(a.prefix), "running")
+  if s == nil then return { sent = false } end
+  if a.seen ~= nil then
+    -- The look and the typing are two requests on one connection. In
+    -- between, a person can still begin to type: the tool has no write
+    -- that it refuses by itself.
+    local shown, err = screen(s)
+    if shown == nil then fail("the screen cannot be read, so nothing is typed", err) end
+    if not unchanged(shown, a.seen) then return { sent = true, changed = true } end
   end
-  return { sent = #live > 0 }
+  enter(s, a.text)
+  return { sent = true }
 end
 
 if a.op == "stop" then
   local stopped = 0
   for _, s in ipairs(survey(a.prefix)) do
-    if s.state == "running" then
-      -- Closing the terminal hangs up its program, and comes back when the
-      -- program is gone.
-      local _, err = rex.call("block.close", { session_id = s.session_id, block_id = s.block_id })
-      if err ~= nil and not gone(err) then fail("block.close", err) end
-      s.state = "closed"
-      stopped = stopped + 1
-    end
     -- Nothing is kept of a session that was stopped. One whose program ended
     -- by itself is the record of how it ended, and stays.
-    if s.state == "closed" then clear(s) end
+    if s.state == "running" or s.state == "closed" then
+      clear(s)
+      stopped = stopped + 1
+    end
   end
   return { stopped = stopped }
 end
@@ -423,7 +431,7 @@ if a.op == "forget" then
   local found = survey(a.prefix)
   -- A session that runs is not one to forget, and what an earlier one left
   -- under its id goes with the next start.
-  if #running(found) > 0 then return { forgotten = 0 } end
+  if first(found, "running") then return { forgotten = 0 } end
   for _, s in ipairs(found) do clear(s) end
   return { forgotten = #found }
 end

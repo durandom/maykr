@@ -543,6 +543,10 @@ pub enum MuxError {
 /// the Arena it was started in. At most one session runs under an id: this is
 /// what lets the daemon repeat a start after a restart without a second
 /// worker. The mux holds no policy and reads no clock.
+///
+/// A person may open a terminal of their own where the mux keeps a session.
+/// It is theirs: no verb closes it, whatever becomes of the session, and it
+/// is never taken for one.
 pub trait Mux {
     /// Starts a session under `id` in the Arena: the program of `spec.run`
     /// in its directory, with `spec.environment()`. When one already runs

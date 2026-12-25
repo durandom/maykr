@@ -11,12 +11,12 @@
 //! state   running: the program is not over; ended: see below; absent: no
 //!         label, or no terminal of ours in the session that has it
 //! send    paste the text into the terminal, then Enter
-//! stop    close the terminal, then destroy the session it leaves empty
+//! stop    close the terminal, then take away the session it leaves empty
 //! view    state, the status the program reports, who is attached, and what
 //!         the screen shows: input box and dialog
 //! screen  the lines the terminal shows, with their styling; of a program
 //!         that ended by itself, the last it showed
-//! forget  destroy what an ended session left
+//! forget  as stop, for a session that ended by itself
 //! follow  one long run of `rex events`: a hint for every change
 //! ```
 //!
@@ -42,10 +42,11 @@
 //! one whose terminal a person closed, though rex keeps the session it was
 //! in.
 //!
-//! A person can open a terminal of their own in the session of a program. A
-//! stop leaves it, with the session of rex it needs. Both are theirs from
-//! then on, whatever the label says: they are not listed, and nothing done
-//! under the id later takes them away.
+//! A person can open a terminal of their own in the session of a program.
+//! No verb closes it: a stop, a forgetting and the next start close the
+//! terminal of the program and no other. The session of rex is theirs then,
+//! and loses the label for the one that rex chooses. So under one id the
+//! server holds the session and nothing else.
 //!
 //! A rex server that is started again restores its sessions, each terminal
 //! with a shell in place of the program it ran. So the terminal's label

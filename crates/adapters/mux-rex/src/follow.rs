@@ -35,6 +35,11 @@ pub(crate) enum Heard {
     Destroyed {
         session: String,
     },
+    /// The session has this label from now on.
+    Relabelled {
+        session: String,
+        label: String,
+    },
     /// The program in a terminal of the session reported a status, or a
     /// report was removed.
     Status {
@@ -103,6 +108,9 @@ pub(crate) fn hear(line: &str) -> Heard {
                     text(&about["client_id"]).map(|client| Heard::Client { session, client })
                 }
                 "block_closed" => Some(Heard::Ended { session }),
+                "session_label_changed" => {
+                    text(&about["label"]).map(|label| Heard::Relabelled { session, label })
+                }
                 "block_event" => match about["name"].as_str()? {
                     "program_status_changed" | "program_status_removed" => {
                         Some(Heard::Status { session })
@@ -153,6 +161,20 @@ impl Known {
             Heard::Destroyed { session } => {
                 let id = self.sessions.remove(&session)?;
                 let what = Changed::Forgotten;
+                return Some(SessionChange { id, what });
+            }
+            // The label is what makes it a session of this mux: a stop
+            // takes it from one in which a person has a terminal.
+            Heard::Relabelled { session, label } => {
+                let before = self.sessions.remove(&session);
+                let now = self.learn(&session, &label);
+                if now == before {
+                    return None;
+                }
+                let (id, what) = match now {
+                    Some(id) => (id, Changed::Started),
+                    None => (before?, Changed::Forgotten),
+                };
                 return Some(SessionChange { id, what });
             }
             Heard::Joined { client, sort } => {
@@ -469,6 +491,29 @@ mod tests {
         assert_eq!(known.hint(created), change(Changed::Started));
         let session = "session:new".to_owned();
         assert_eq!(known.hint(Heard::Ended { session }), change(Changed::Ended));
+    }
+
+    #[test]
+    fn a_session_that_loses_its_label_is_forgotten_and_gives_no_hint_from_then_on() {
+        let mut known = known();
+        let relabelled = |label: &str| {
+            let label = format!(r#"{{"label":"{label}"}}"#);
+            hear(&of_session("session_label_changed", &label))
+        };
+        // The label it has already is no news.
+        let same = relabelled("maykr/42:r4-assign:sentinel@maykr/maykr-12 maykr-12");
+        assert_eq!(known.hint(same), None);
+
+        let theirs = relabelled("quiet-meadow");
+        assert_eq!(known.hint(theirs), change(Changed::Forgotten));
+
+        // What was opened in it by a person ends: that is not the session.
+        let ended = Heard::Ended { session: session() };
+        assert_eq!(known.hint(ended), None);
+        assert_eq!(known.hint(relabelled("notes")), None);
+        // One that gets such a label is a session of this mux.
+        let named = relabelled("maykr/42:r4-assign:sentinel@maykr/maykr-12 maykr-12");
+        assert_eq!(known.hint(named), change(Changed::Started));
     }
 
     #[test]
