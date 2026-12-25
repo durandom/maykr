@@ -182,6 +182,22 @@ fn the_answer_names_the_app_that_went_there() {
     assert_eq!(went, wanted);
 }
 
+/// A mux that names no app leaves no hole in the line.
+#[test]
+fn an_app_without_a_name_is_an_app() {
+    let went = Reply::SessionSwitched(Box::new(SwitchedView {
+        seat: uac(),
+        summon: parsed("7:opened:uac@maykr"),
+        arena: ganymede(),
+        shown: ShownView::Yes { apps: vec![] },
+    }));
+
+    let out = shown(went, &["session", "switch", "uac@maykr"]);
+
+    let wanted = "result: uac of maykr · asked an app to show it\n";
+    assert!(out.starts_with(wanted), "{out}");
+}
+
 /// A look that stopped says what it stopped at, with the names of what is
 /// there: all a person has to find the tab.
 #[test]
@@ -339,6 +355,18 @@ fn a_role_that_is_not_opened_by_hand_is_refused_with_the_way_to_those_that_are()
         assert!(out.stdout.ends_with(way), "{}", out.stdout);
     }
     assert_eq!(w.projects.mux().switched(), []);
+}
+
+/// Who goes to a seat that is not there wants to open none.
+#[test]
+fn only_an_opening_is_told_which_roles_can_be_opened() {
+    let (w, _) = project();
+
+    let out = w.run(Some(&w.slayer), &["session", "switch", "herald@maykr"]);
+
+    assert_eq!(out.code, 1, "{}", out.stdout);
+    assert!(out.stdout.contains("\ncode: no_seat\n"), "{}", out.stdout);
+    assert!(!out.stdout.contains("maykr open"), "{}", out.stdout);
 }
 
 #[test]
