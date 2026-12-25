@@ -60,6 +60,14 @@ fn plain(line: &str) -> String {
     text
 }
 
+/// A text as a terminal is told to show it with a look. No text, no look.
+fn coloured(look: &str, text: &str) -> String {
+    match text {
+        "" => String::new(),
+        text => format!("\x1b[{look}m{text}\x1b[0m"),
+    }
+}
+
 /// A directory in a repository that has `head` in its `HEAD`.
 struct Repository(Scratch);
 
@@ -178,10 +186,6 @@ fn the_bar_changes_its_colour_as_the_conversation_fills_up() {
         (100, "1;31", "━━━━━━━━", ""),
     ] {
         let said = json!({ "context_window": { "used_percentage": percent } });
-        let coloured = |look: &str, text: &str| match text {
-            "" => String::new(),
-            text => format!("\x1b[{look}m{text}\x1b[0m"),
-        };
         let expected = format!(
             "{}{} {}",
             coloured(look, bar),
@@ -191,6 +195,47 @@ fn the_bar_changes_its_colour_as_the_conversation_fills_up() {
         let shown = line(said.to_string().as_bytes(), |_| None);
         assert_eq!(shown, expected, "{percent}");
     }
+}
+
+#[test]
+fn the_parts_of_the_line_are_told_apart_by_their_looks() {
+    // The model is bold, the branch magenta, the bead cyan, and what only
+    // stands between the parts is dim.
+    let expected = [
+        coloured("1", "opus-4.6"),
+        " ".to_owned(),
+        coloured("33", "high"),
+        coloured("2", " · "),
+        coloured("33", "━━━━━╸"),
+        coloured("2", "──"),
+        " ".to_owned(),
+        coloured("33", "71%"),
+        coloured("2", "/1M · "),
+        coloured("35", "feat-api"),
+        coloured("2", " · "),
+        "sentinel ".to_owned(),
+        coloured("36", "maykr-12"),
+    ];
+    let shown = run(repository().said().to_string().as_bytes(), &SESSION);
+    assert_eq!(shown, expected.concat());
+
+    // The harder a model is asked to think, the more the effort stands out.
+    for (level, look, short) in [
+        ("low", "2", "low"),
+        ("medium", "36", "med"),
+        ("high", "33", "high"),
+        ("xhigh", "1;35", "xhigh"),
+        ("max", "1;35", "max"),
+    ] {
+        let said = json!({ "effort": { "level": level } }).to_string();
+        let shown = run(said.as_bytes(), &NOTHING);
+        assert_eq!(shown, coloured(look, short), "{level}");
+    }
+
+    // The mark of a line that was cut is no part of its last text.
+    let said = json!({ "model": { "id": "claude-opus-4-6" } }).to_string();
+    let shown = run(said.as_bytes(), &[("COLUMNS", "9")]);
+    assert_eq!(shown, coloured("1", "opus") + &coloured("2", "…"));
 }
 
 #[test]
