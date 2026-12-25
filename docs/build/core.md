@@ -88,7 +88,8 @@ Err(..)        the Arena cannot be reached, or the mux failed
   person opened in there is theirs. It stays, with the session of the mux tool it needs, and
   nothing done under the id later takes it: no stop, no forget, no start. The plan says that the
   stop destroys the session, and a test that was there says that it closes no terminal but its
-  own. Both hold this way.
+  own. Both hold this way. So the server can have two sessions with the label of one id: the one
+  that is theirs, and a new one. Whatever is asked about the id is asked of the new one.
 - A session whose terminal is gone is absent, whoever closed it. The script says `closed` of it.
   The library checks its label before it leaves it out of the list. So a label that maykr did
   not write still stops the list, as before.
@@ -110,8 +111,8 @@ Err(..)        the Arena cannot be reached, or the mux failed
 ## Decided (please confirm)
 
 1. The contract measures the two seconds a switch may take (`SWITCHED_WITHIN`). The facade
-   promises them, and everybody who asks the daemon something waits for as long. On a host under
-   heavy load a real mux could miss them once.
+   promises them, and everybody who asks the daemon something waits for as long. The quicker of
+   two answers counts, because a host under load can hold up a single one.
 2. What a user sees of this package: after a session was stopped, which is the normal end after
    a report, `maykr session show <seat>` answers `no_such_session` and points to
    `maykr session list`. The list of ended sessions, and the eight the tick keeps, are those that
@@ -153,7 +154,7 @@ Err(..)        the Arena cannot be reached, or the mux failed
   `terminals`, 7 of `provision`, 1 of `token`. The 67 of `two_hosts` pass without a second host,
   that is, they did not run.
 - `adapters/mux-rex/src/lib.rs` has a test of how a session stands that needs no server. CI skips
-  every test with the real tool, so it is the only one there that knows the state `closed`.
+  every test with the real tool. There this one holds that a closed terminal means "absent".
 
 ## Outside the plan's file list, with the coordinator's yes
 
@@ -197,8 +198,8 @@ And the entry of the package, under the step that holds the tabs:
       error, so an app that does not react never makes an Arena count as away.
       Decided: a seat the Slayer took by hand is not gone to.
       Decided: the name of a seat for people is `SeatAddress::title`: `uac`, `sentinel tb-12`.
-      Decided: a stop closes no terminal but the session's own, also one that a person opened
-      beside it.
+      Decided: a stop closes the session's own terminal and no other. One that a person opened
+      beside it stays.
       Open: until package `daemon` a stopped session leaves its directory for good. So nothing is
       installed before it is in.
       Open: `daemon` removes that directory at the stop, and the name of the conversation with

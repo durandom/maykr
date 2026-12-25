@@ -180,6 +180,9 @@ fn a_session_whose_terminal_someone_closed_is_absent_and_what_is_left_of_it_goes
         assert_eq!(records(&bench, id), 1);
         assert_eq!(bench.mux.state(&ganymede, id), SessionState::Absent);
         assert_eq!(bench.mux.view(&ganymede, id).state, SessionState::Absent);
+        let none = MuxError::NotRunning { id: id.clone() };
+        assert_eq!(bench.mux.screen(&ganymede, id), Err(none.clone()));
+        assert_eq!(bench.mux.send(&ganymede, id, "Anyone?"), Err(none));
     }
     assert_eq!(bench.mux.list(&ganymede), Ok(Vec::new()));
 
@@ -447,7 +450,17 @@ fn a_terminal_someone_opened_in_the_session_is_not_the_session() {
     assert_eq!(bench.mux.state(&ganymede, &other), SessionState::Running);
     assert_eq!(bench.mux.list(&ganymede).unwrap().len(), 2);
     assert_eq!(server.script(TERMINALS, &other_prefix), 2);
-    bench.mux.stop(&ganymede, &other).unwrap();
+    // Nor does theirs stand before the new session when that is looked at,
+    // also not when its program has ended and the last screen is all it has.
+    bench.mux.send(&ganymede, &other, "last words").unwrap();
+    bench.end(&ganymede, &other);
+    assert_eq!(bench.mux.state(&ganymede, &other), exited);
+    let last = bench
+        .mux
+        .screen(&ganymede, &other)
+        .expect("the last screen");
+    assert!(last.text.contains("last words"), "{last:?}");
+    bench.mux.forget(&ganymede, &other).unwrap();
     assert_eq!(bench.mux.state(&ganymede, &other), SessionState::Absent);
     assert_eq!(server.script(TERMINALS, &other_prefix), 1);
 }

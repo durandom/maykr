@@ -108,13 +108,18 @@ local function survey(prefix)
   return found
 end
 
-local function running(found)
-  local live = {}
+-- Those of the sessions found that stand so. Under one id there can be
+-- several: where someone keeps a terminal of theirs in a closed one, the
+-- next start makes another.
+local function such(found, state)
+  local these = {}
   for _, s in ipairs(found) do
-    if s.state == "running" then table.insert(live, s) end
+    if s.state == state then table.insert(these, s) end
   end
-  return live
+  return these
 end
+
+local function running(found) return such(found, "running") end
 
 -- Takes away what is left of a session. When its terminal is closed and
 -- someone opened another one there, what is left is theirs, and stays.
@@ -339,8 +344,8 @@ if a.op == "view" then
     -- The terminal of a program that ended by itself still shows its last
     -- screen. Nothing else is asked of it, and nothing at all where
     -- another program sits in its place.
-    local over = found[1]
-    if over == nil or over.state ~= "exited" then return { sessions = found } end
+    local over = such(found, "exited")[1]
+    if over == nil then return { sessions = found } end
     local look = {}
     local last, e0 = screen(over)
     if last ~= nil then look.lines = last else look.lines_error = tostring(e0) end
