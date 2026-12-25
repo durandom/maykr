@@ -20,8 +20,12 @@ pub fn check(home: &Home, configured: &[ProjectKey], report: &mut Report) {
     let plan = match alarms::load(home) {
         Ok(Some(plan)) => plan,
         Ok(None) => {
-            let message = "it is not there: no pager is asked, and no incident gets a bead";
-            report.add(Status::Note, ALARMS, message);
+            report.fix(
+                Status::Note,
+                ALARMS,
+                "it is not there: no pager is asked, and no incident gets a bead",
+                "to have one asked, write it: api, key and one [services.<id>] with project for each service",
+            );
             return;
         }
         Err(error) => {
@@ -53,7 +57,7 @@ pub fn check(home: &Home, configured: &[ProjectKey], report: &mut Report) {
                 Status::Wrong,
                 ALARMS,
                 format!("the rules of the project {project} know no alarm: an incident gets a bead there and wakes nobody"),
-                format!("add the rule `alarm` of the default set to its {}", files::RULES),
+                format!("copy the rule `alarm` from crates/maykr-core/src/rule/default.toml of maykr into its {}", files::RULES),
             );
         }
     }

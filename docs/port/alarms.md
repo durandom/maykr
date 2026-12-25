@@ -29,7 +29,10 @@ project = "widget"                  # where its incidents are filed
 ```
 
 `maykrd check` looks at it. The daemon reads it when it starts, and the key before every question:
-another key needs no restart. There is no new verb and no new command. These show it:
+another key needs no restart. A Project with a `rules.toml` of its own needs the rule `alarm` in it:
+copy it from `crates/maykr-core/src/rule/default.toml`.
+
+There is no new verb and no new command. These show it:
 
 ```sh
 maykrd check
@@ -111,8 +114,8 @@ The Slayer gets a notice in the Inbox in three cases, each once:
   Slayer took away.
 - The notices lie in the Inbox of the first Project that takes them, as others of the daemon do.
 - An `alarms.toml` that is refused stops the start of the daemon, as the file of the mint does.
-- `maykrd check` calls it wrong when the rules of a Project know no alarm. A Project with its own
-  `rules.toml` does not get the new rule by itself.
+- `maykrd check` calls it wrong when the rules of a Project know no alarm: its incidents get beads
+  and wake nobody.
 - `KeyRefused` says why. It also stands for a key file that is not there or that others can read:
   another key helps, and to wait does not.
 - The stand-in for the pager is a file of the adapter's tests. The test of `maykrd` takes it by its

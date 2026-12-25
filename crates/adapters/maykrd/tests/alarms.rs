@@ -200,6 +200,9 @@ fn without_the_file_no_pager_is_asked() {
     assert_eq!(said.len(), 1, "{report}");
     assert_eq!(said[0].status, Status::Note);
     assert!(said[0].message.contains("no pager is asked"), "{report}");
+    for entry in ["api", "key", "[services.<id>]", "project"] {
+        assert!(said[0].fix.contains(entry), "{report}");
+    }
 
     // With the file it is, with the key of the file, when a daemon starts.
     let pager = Standin::start(&site.key);
@@ -327,6 +330,8 @@ fn the_check_names_a_project_whose_rules_know_no_alarm() {
         assert_eq!(said[0].status, Status::Wrong, "{rules}\n{report}");
         let says = "the rules of the project widget know no alarm";
         assert!(said[0].message.contains(says), "{report}");
+        // Where to copy the rule from, and where to.
+        assert!(said[0].fix.contains("rule/default.toml"), "{report}");
         assert!(said[0].fix.contains("rules.toml"), "{report}");
     }
 }

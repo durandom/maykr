@@ -59,7 +59,7 @@ const NO_ANSWER: &str = "The pager gave no whole answer three times in a row. Un
 const KEY_REFUSED: &str = "The daemon has no key that the pager takes: it is refused, or its file \
                            is not fit for a key. Until that is put right no incident gets a bead \
                            and none ends. alarms.toml names the file, it is read before every \
-                           look, and `maykrd check` says what is wrong with it.";
+                           look, and `maykrd check` says whether it is fit.";
 
 /// What the Slayer is told of a service whose incidents have no place.
 fn no_project(service: &ServiceId) -> String {
