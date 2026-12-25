@@ -860,6 +860,7 @@ pub static COMMANDS: &[Command] = &[
         ],
         examples: &[
             "maykr onboard --check \"<command>\"",
+            "maykr onboard --check \"<command>\" --adopt <file>",
             "maykr onboard --key widget --remote git@forge.example:acme/widget.git --check \"mise run check\" --apply",
         ],
         // Made in `onboard::plan`: it needs the checkout, too.

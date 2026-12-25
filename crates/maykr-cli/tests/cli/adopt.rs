@@ -4,7 +4,7 @@
 
 use std::path::Path;
 
-use maykr_api::{Envelope, Response, Transport, TransportError, Verb};
+use maykr_api::{Envelope, Response, Transport, TransportError};
 use maykr_cli::{Env, OldStore, Output, TOKEN_ENV};
 use maykr_client::checkout::Checkout;
 use maykr_core::{Actor, Backlog, BeadKind, BeadStore, LeftOut, OldBead};
@@ -412,5 +412,4 @@ fn without_a_reader_nothing_is_adopted() {
     let out = w.run_in(&Env::new(BIN), &line);
     assert_eq!(out.code, 2);
     assert!(out.stdout.contains("reads no old store"), "{}", out.stdout);
-    let _ = Verb::Health {};
 }
