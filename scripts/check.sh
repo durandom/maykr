@@ -44,11 +44,14 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 mkdir -p "$CARGO_TARGET_DIR"
 export MAYKR_TEST_NOT_RUN="$CARGO_TARGET_DIR/not-run"
 : >"$MAYKR_TEST_NOT_RUN"
+# The testkit's own tests of a contract that is left out say so too.
+say_what_was_not_run() { grep -v ': this test says so$' "$MAYKR_TEST_NOT_RUN" | sort; }
 code=0
 sh scripts/in-memory-tmp.sh cargo test --workspace --locked "$@" || code=$?
-# The testkit's own tests of a contract that is left out say so too.
-grep -v ': this test says so$' "$MAYKR_TEST_NOT_RUN" | sort
-[ "$code" = 0 ] || exit "$code"
+[ "$code" = 0 ] || {
+    say_what_was_not_run
+    exit "$code"
+}
 sh scripts/check-backend-names.sh
 sh scripts/check-backend-names.test.sh
 sh scripts/build-settings.test.sh
@@ -68,3 +71,4 @@ if [ -n "$loose" ]; then
     echo "    cargo clean --target-dir target" >&2
     exit 1
 fi
+say_what_was_not_run

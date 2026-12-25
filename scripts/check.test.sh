@@ -38,13 +38,13 @@ holds() {
 holds "CI asks for the full check" \
     grep -qx ' *run: sh scripts/check.sh --full' "$here/../.github/workflows/check.yml"
 
-# A repository with our scripts and nothing to build. Their own tests are left
-# empty there: this one would run itself.
+# A repository with our scripts and nothing to build. Their own tests only say
+# their name there: this one would run itself.
 root="$tmp/root"
 mkdir -p "$root/scripts" "$root/crates" "$root/target/debug/deps" "$tmp/bin" "$tmp/tmp"
 cp "$here"/*.sh "$root/scripts"
 for test in "$root"/scripts/*.test.sh; do
-    : >"$test"
+    echo "echo \"stand-in: ${test##*/}\"" >"$test"
 done
 cat >"$tmp/bin/cargo" <<'END'
 #!/bin/sh
@@ -82,14 +82,25 @@ finish() {
 }
 run() { start "$@"; finish; }
 tests() { grep '^test ' "$tmp/asked"; }
+# The tests of the scripts it played, and those there are: the rehearsal plays
+# that of the demo.
+played() { sed -n 's/^stand-in: //p' "$tmp/out" | sort; }
+there_are() {
+    for test in "$here"/*.test.sh; do
+        [ "${test##*/}" = demo.test.sh ] || echo "${test##*/}"
+    done | sort
+}
 
 run
 holds "a green check ends with 0" test "$code" -eq 0
 holds "every day it leaves out what is marked, and no crate" test "$(tests)" = "test --workspace --locked"
+holds "the last thing it says is what was not run" \
+    test "$(tail -n 1 "$tmp/out")" = 'not run: far::a_test: no tool'
 run --full
 holds "a green full check ends with 0" test "$code" -eq 0
 holds "the full check runs every test, and goes on after a red program" \
     test "$(tests)" = "test --workspace --locked --no-fail-fast -- --include-ignored"
+holds "and every test of the scripts" test "$(played)" = "$(there_are)"
 
 for tier in '' --full; do
     for red in fmt clippy test; do
@@ -116,6 +127,7 @@ chmod +x "$tmp/built/deps/rehearsal"
 MAYKR_TEST_BD="$tmp/bin/git" MAYKR_BUILT="$tmp/built" sh "$root/scripts/rehearsal.sh" >"$tmp/out" 2>&1 || :
 holds "the rehearsal leaves out no scenario, not even one that is marked" \
     grep -qx 'played with: .* --include-ignored' "$tmp/out"
+holds "and it plays the test of the demo" test "$(played)" = demo.test.sh
 
 # INT is what Ctrl-C sends, TERM what the gate does, both to the whole group.
 for signal in INT TERM; do
