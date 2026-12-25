@@ -1,12 +1,19 @@
 //! Bringing a session before a person: `switch_to` on real rex servers, and
 //! the two verbs of the script behind it.
 //!
-//! No app is connected to a private server, so through the adapter these
-//! tests see what a switch says when nothing shows the session. What an app
-//! is asked, and what is made of its answer, is seen one layer down: the
-//! script of the adapter is run with the name of a stand-in for an app
-//! (`support::StandIn`), a client that answers as an app would. That an app
-//! then shows the window is what only eyes can tell.
+//! No app is connected to a private server, and nothing can connect as one
+//! but an app. So these tests see a switch in three ways:
+//!
+//! - through the adapter as it is, where nothing shows the session;
+//! - one layer down: the script of the adapter is run with the name of a
+//!   stand-in for an app (`support::StandIn`), a client that the server asks
+//!   as it asks an app, and that answers as the test says;
+//! - through the adapter with a program in front of the tool that lists a
+//!   stand-in which carries a label as an app (`support::as_apps`), on a
+//!   server of the test's own. Then the whole of a switch is the adapter's
+//!   and the server's, but for that one word in the server's list.
+//!
+//! That an app then shows the window is what only eyes can tell.
 //!
 //! No test here runs without `rex`. Set `MAYKR_TEST_REX=skip` to leave them
 //! out, on a machine that does not have it.
@@ -99,12 +106,32 @@ fn place(bench: &Bench, id: &SummonId) -> Value {
 fn no(mut switch: impl FnMut() -> Result<Switched, MuxError>) -> String {
     for _ in 0..20 {
         match switch() {
-            Ok(Switched::No { why }) if why.contains("in time") => {}
+            Ok(Switched::No { why }) if cut_off(&why) => {}
             Ok(Switched::No { why }) => return why,
             other => panic!("{other:?}"),
         }
     }
     panic!("the mux gave no answer in time, twenty times over")
+}
+
+/// The apps a switch showed the session in, when the mux gave its answer in
+/// time (see `no`).
+fn yes(mut switch: impl FnMut() -> Result<Switched, MuxError>) -> Vec<String> {
+    for _ in 0..20 {
+        match switch() {
+            Ok(Switched::Yes { apps }) => return apps,
+            Ok(Switched::No { why }) if cut_off(&why) => {}
+            other => panic!("{other:?}"),
+        }
+    }
+    panic!("the mux gave no answer in time, twenty times over")
+}
+
+/// Whether a switch says that a run of the tool took longer than the switch
+/// has, and not what an app did.
+fn cut_off(why: &str) -> bool {
+    why.starts_with("the mux of ")
+        || (why.starts_with("asked ") && why.contains("no answer came in time"))
 }
 
 // Through the adapter: nothing shows the session.
@@ -256,6 +283,14 @@ fn the_script_says_where_the_terminal_of_a_session_is_and_who_is_connected() {
     let seen = client(&listed, &script.id).expect("the stand-in");
     let wanted = json!({ "id": script.id, "kind": "cli", "name": "rex", "state": "connected" });
     assert_eq!(*seen, wanted);
+    // One that carries a label is listed with it, as the server keeps it:
+    // without the blanks at its ends.
+    let named = server().stand_in_called("  the one upstairs ", Answers::Never);
+    let answer = verb(&bench, "apps", Some(&id), json!({}));
+    let listed = clients(&answer);
+    let seen = client(&listed, &named.id).expect("the stand-in with a label");
+    assert_eq!(seen["label"], "the one upstairs");
+    assert_eq!(seen["kind"], "cli");
     // And none of them is an app, on a server of the tests.
     assert!(
         listed.iter().all(|client| client["kind"] != "app"),
@@ -509,4 +544,185 @@ fn every_client_is_asked_in_its_turn_whatever_the_one_before_did() {
     }
     // With nobody to ask, nobody is asked.
     assert_eq!(show(&bench, &place, &[], 300), Vec::<Value>::new());
+}
+
+// Through the adapter, with stand-ins that pass for apps.
+
+/// A server of one test alone, and on it a bench with one session that
+/// runs. The mux of the bench runs the tool through `support::as_apps`: every
+/// stand-in of the test that carries a label is an app to it, and no other
+/// client is.
+fn with_apps_of_its_own() -> (PrivateServer, Bench, SummonId) {
+    let server = PrivateServer::start("apps", &support::UNLIMITED);
+    let mut bench = Bench::new(&["cat"], &server, &server, server.no_server());
+    bench.mux = bench.mux.clone().with_program(support::as_apps());
+    let (_, id) = uac();
+    start(&mut bench, &id);
+    (server, bench, id)
+}
+
+/// What an app is asked for, to show the session `id`: to go to the session
+/// of rex its terminal is in, and there to its window.
+fn asked_to_show(server: &PrivateServer, bench: &Bench, id: &SummonId) -> Value {
+    let arguments = json!({ "op": "apps", "namespace": bench.namespace, "id": id.to_string() });
+    let place = server.script(MUX_SCRIPT, &arguments)["terminal"].clone();
+    assert!(place["window_id"].is_string(), "{place}");
+    json!({
+        "action": "session.select",
+        "args": { "session_id": place["session_id"], "window_id": place["window_id"] },
+    })
+}
+
+/// Whether the stand-in was asked for exactly this, and for nothing else. It
+/// may have been asked more than once: a switch that was cut off is asked
+/// again (`yes`, `no`).
+fn heard_only(app: &support::StandIn, wanted: &Value) -> bool {
+    let heard = app.heard();
+    !heard.is_empty() && heard.iter().all(|request| request == wanted)
+}
+
+#[test]
+fn an_app_that_is_asked_goes_and_the_switch_names_it() {
+    if skipped().is_some() {
+        return;
+    }
+    let (server, mut bench, id) = with_apps_of_its_own();
+    let ganymede = arena("ganymede");
+    let laptop = server.stand_in_called("laptop", Answers::Went);
+    // A script is connected too, as the calls of the daemon are. It would
+    // say yes, were it asked.
+    let script = server.stand_in(Answers::Went);
+    let wanted = asked_to_show(&server, &bench, &id);
+
+    let shown = yes(|| bench.mux.switch_to(&ganymede, &id, None));
+
+    assert_eq!(shown, ["laptop"]);
+    assert!(heard_only(&laptop, &wanted), "{:?}", laptop.heard());
+    assert_eq!(script.heard(), Vec::<Value>::new());
+    // Nothing about the session changed.
+    assert_eq!(bench.mux.state(&ganymede, &id), SessionState::Running);
+}
+
+#[test]
+fn only_the_apps_the_setting_names_are_asked() {
+    if skipped().is_some() {
+        return;
+    }
+    let (server, mut bench, id) = with_apps_of_its_own();
+    let ganymede = arena("ganymede");
+    // The app on the host of the daemon, and the one a person works at.
+    let desk = server.stand_in_called("desk", Answers::Went);
+    let laptop = server.stand_in_called("laptop", Answers::Went);
+    let wanted = asked_to_show(&server, &bench, &id);
+    bench.mux = bench.mux.clone().with_apps(&["laptop"]).expect("a label");
+
+    let shown = yes(|| bench.mux.switch_to(&ganymede, &id, None));
+
+    assert_eq!(shown, ["laptop"]);
+    assert!(heard_only(&laptop, &wanted), "{:?}", laptop.heard());
+    assert_eq!(desk.heard(), Vec::<Value>::new());
+    // What a check of the setup is told.
+    let apps = bench.mux.apps(&ganymede).expect("an answer");
+    assert_eq!(
+        apps.lines(),
+        [
+            "a session is shown in the apps named: laptop (connected)",
+            "connected and not asked: desk"
+        ]
+    );
+    // A mux that names no app asks none, whoever is connected.
+    let none = RexMux::clone(&bench.mux);
+    let mut none = none.with_apps::<&str>(&[]).expect("no label");
+    let (before, why) = (
+        laptop.heard().len(),
+        no(|| none.switch_to(&ganymede, &id, None)),
+    );
+    assert_eq!(why, "no app is asked: the setting of this mux names none");
+    assert_eq!(laptop.heard().len(), before);
+    assert_eq!(desk.heard(), Vec::<Value>::new());
+}
+
+#[test]
+fn without_a_setting_every_app_goes() {
+    if skipped().is_some() {
+        return;
+    }
+    let (server, mut bench, id) = with_apps_of_its_own();
+    let ganymede = arena("ganymede");
+    let desk = server.stand_in_called("desk", Answers::Went);
+    let laptop = server.stand_in_called("laptop", Answers::Went);
+    let wanted = asked_to_show(&server, &bench, &id);
+
+    let mut shown = yes(|| bench.mux.switch_to(&ganymede, &id, None));
+
+    shown.sort();
+    assert_eq!(shown, ["desk", "laptop"]);
+    assert!(heard_only(&desk, &wanted), "{:?}", desk.heard());
+    assert!(heard_only(&laptop, &wanted), "{:?}", laptop.heard());
+}
+
+#[test]
+fn an_app_that_does_not_react_is_a_no_within_two_seconds_and_no_error() {
+    if skipped().is_some() {
+        return;
+    }
+    let (server, mut bench, id) = with_apps_of_its_own();
+    let ganymede = arena("ganymede");
+    let laptop = server.stand_in_called("laptop", Answers::Never);
+    let wanted = asked_to_show(&server, &bench, &id);
+
+    // The quicker of two, as the contract of the facade measures it.
+    let mut took = Duration::MAX;
+    for _ in 0..2 {
+        let asked = Instant::now();
+        let answer = bench.mux.switch_to(&ganymede, &id, None);
+        took = took.min(asked.elapsed());
+        assert!(
+            matches!(answer, Ok(Switched::No { .. })),
+            "an app that does not react is an answer, and no error: {answer:?}"
+        );
+    }
+    assert!(took < Duration::from_secs(2), "{took:?}");
+    // What it says, when the mux itself was in time.
+    let why = no(|| bench.mux.switch_to(&ganymede, &id, None));
+    assert_eq!(why, "the app laptop did not answer in time");
+    assert!(heard_only(&laptop, &wanted), "{:?}", laptop.heard());
+    // The Arena is there for everything else.
+    assert_eq!(bench.mux.state(&ganymede, &id), SessionState::Running);
+}
+
+#[test]
+fn an_app_that_declines_is_a_no_that_says_why() {
+    if skipped().is_some() {
+        return;
+    }
+    let (server, mut bench, id) = with_apps_of_its_own();
+    let ganymede = arena("ganymede");
+    let laptop = server.stand_in_called("laptop", Answers::Refuses);
+    let wanted = asked_to_show(&server, &bench, &id);
+
+    let why = no(|| bench.mux.switch_to(&ganymede, &id, None));
+
+    assert_eq!(why, "the app laptop refused: not while a dialog is open");
+    assert!(heard_only(&laptop, &wanted), "{:?}", laptop.heard());
+}
+
+#[test]
+fn an_app_that_does_not_react_keeps_no_other_from_going() {
+    if skipped().is_some() {
+        return;
+    }
+    let (server, mut bench, id) = with_apps_of_its_own();
+    let ganymede = arena("ganymede");
+    // The one that is asked first says nothing.
+    let desk = server.stand_in_called("desk", Answers::Never);
+    let laptop = server.stand_in_called("laptop", Answers::Went);
+    let wanted = asked_to_show(&server, &bench, &id);
+
+    let shown = yes(|| bench.mux.switch_to(&ganymede, &id, None));
+
+    // Only the one that went is named.
+    assert_eq!(shown, ["laptop"]);
+    assert!(heard_only(&desk, &wanted), "{:?}", desk.heard());
+    assert!(heard_only(&laptop, &wanted), "{:?}", laptop.heard());
 }

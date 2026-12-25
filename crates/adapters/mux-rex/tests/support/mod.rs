@@ -35,8 +35,11 @@
 //! one. A `StandIn` is a script that stays connected in the place of an app:
 //! the server asks it to perform an action as it asks an app, and it answers
 //! as the test says. It is a client of the sort `cli`, so the adapter, which
-//! asks apps only, never asks it by itself: a test hands its name to the
-//! script of the adapter.
+//! asks apps only, never asks it by itself. A test hands its name to the
+//! script of the adapter. Or it has the adapter run the tool through
+//! `as_apps`, a program in front of the tool that lists every client which
+//! carries a label as an app: then a stand-in with a label is asked by the
+//! adapter itself, on a server that holds no other.
 
 #![allow(dead_code)]
 
@@ -58,6 +61,13 @@ use maykr_testkit::mux_contract::{MuxBench, Shown};
 /// The script behind every verb of the adapter, for a test that runs one of
 /// its verbs itself.
 pub const MUX_SCRIPT: &str = include_str!("../../src/mux.lua");
+
+/// A program in front of the tool, for `RexMux::with_program`: the tool
+/// itself, with every client that carries a label listed as an app to the
+/// script of the adapter. Nothing else is changed.
+pub fn as_apps() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/labelled-as-apps")
+}
 
 /// Set to `skip`, the tests that need a rex server are not run.
 pub const SWITCH: &str = "MAYKR_TEST_REX";
@@ -626,11 +636,16 @@ pub struct StandIn {
 /// Lua: notes every request to perform an action in the file
 /// `rex.args.heard`, and answers as `rex.args.how` says. It listens until it
 /// is ended. `stand-in.ready` is answered always and not noted: a test asks
-/// it until the script listens.
+/// it until the script listens. With `rex.args.label` it carries that label,
+/// as an app carries the name a person gave it.
 const IN_PLACE_OF_AN_APP: &str = r#"
 local how = rex.args.how
 if rex.args.attach ~= nil then
   assert(rex.call("session.attach", { session_id = rex.args.attach }))
+end
+if rex.args.label ~= nil then
+  local _, refused = rex.call("client.set_label", { label = rex.args.label })
+  assert(refused == nil, refused)
 end
 rex.on("client_perform_requested", function(ctx, ev)
   if ev.action == "stand-in.ready" then
@@ -667,24 +682,32 @@ return { ready = answered ~= nil }
 impl PrivateServer {
     /// Connects a stand-in for an app to this server.
     pub fn stand_in(&self, answers: Answers) -> StandIn {
-        self.stand_in_at(answers, None)
+        self.stand_in_at(answers, None, None)
     }
 
     /// Connects a stand-in that is attached to the session `session_id`, as
     /// an app is to every session: the server waits for such a client when
     /// its connection drops.
     pub fn stand_in_attached(&self, answers: Answers, session_id: &str) -> StandIn {
-        self.stand_in_at(answers, Some(session_id))
+        self.stand_in_at(answers, Some(session_id), None)
     }
 
-    fn stand_in_at(&self, answers: Answers, attach: Option<&str>) -> StandIn {
+    /// Connects a stand-in that carries `label`, as an app carries the name
+    /// a person gave it.
+    pub fn stand_in_called(&self, label: &str, answers: Answers) -> StandIn {
+        self.stand_in_at(answers, None, Some(label))
+    }
+
+    fn stand_in_at(&self, answers: Answers, attach: Option<&str>, label: Option<&str>) -> StandIn {
         let heard = self.dir.join(format!("stand-in-{}.heard", next()));
         let how = match answers {
             Answers::Went => "went",
             Answers::Refuses => "refuses",
             Answers::Never => "never",
         };
-        let arguments = serde_json::json!({ "how": how, "heard": heard, "attach": attach });
+        let arguments = serde_json::json!({
+            "how": how, "heard": heard, "attach": attach, "label": label,
+        });
         let address = self.server().address().expect("a private server");
         let mut command = rex();
         command
