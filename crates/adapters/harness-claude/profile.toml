@@ -29,3 +29,11 @@ hooks = {}
 # Fleeting: the daemon sets this default once and leaves the key alone.
 [fleeting]
 theme = "dark"
+
+# The model each tier stands for. It is no setting: the daemon reads it when
+# it starts a Session, for the tier of the role or of a label on the bead.
+# These names follow the newest model of their kind; an exact name keeps one.
+[tiers]
+flagship = "opus"
+balanced = "sonnet"
+budget = "haiku"
