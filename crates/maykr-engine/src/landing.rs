@@ -55,14 +55,15 @@ struct Judged {
 
 /// Whether the Slayer said go by this change. A go given anew, for a bead
 /// that was changed since, writes down what it approves over what it had
-/// approved: the label is there already.
+/// approved: the label is there already. A go taken back removes both.
 fn is_go(change: &Change) -> bool {
     let go = match &change.what {
         ChangeKind::LabelAdded { label } => label == STEER_GO,
-        ChangeKind::FieldSet { field, before, .. } => {
-            let record = field.starts_with(&field::metadata(&format!("{STEER_GO}.")));
-            record && before.is_some()
-        }
+        ChangeKind::FieldSet {
+            field,
+            before: Some(_),
+            after: Some(_),
+        } => field.starts_with(&field::metadata(&format!("{STEER_GO}."))),
         _ => false,
     };
     go && change.actor == Actor::Slayer

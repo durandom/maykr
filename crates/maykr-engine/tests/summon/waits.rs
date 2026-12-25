@@ -473,6 +473,32 @@ fn a_go_that_is_taken_back_before_the_daemon_looks_starts_nothing() {
 }
 
 #[test]
+fn a_go_that_is_taken_back_starts_nothing_though_another_covers_the_work() {
+    let w = world();
+    w.at_work(&w.one, "s-1");
+    w.steer(Action::Go, &w.one);
+    beat(&w, 3, 1);
+    // The Sentinel gives its work back. The bead stays assigned to its seat.
+    (w.store())
+        .release(&Actor::Slayer, &w.one, ClaimNumber(1), t(4))
+        .unwrap();
+    let gave_up = Report::GaveUp {
+        reason: "The test host is gone.".to_owned(),
+    };
+    w.engine().report(&s1(), gave_up, t(4)).unwrap();
+    w.exit(&sentinel(&w.one));
+    beat(&w, 5, 2);
+    assert_eq!(ready(&w, &w.one), 0);
+
+    w.steer(Action::ClearGo, &w.one);
+    beat(&w, 7, 3);
+
+    assert_eq!(ready(&w, &w.one), 0);
+    // The coordinating role heard of the go when it was given.
+    assert_eq!(started(&w), [sentinel(&w.one), uac()]);
+}
+
+#[test]
 fn a_go_by_an_agent_starts_nothing() {
     // It went around the daemon and wrote what the Slayer would have.
     let w = world();
