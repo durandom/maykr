@@ -160,6 +160,9 @@ the link names. What not to repeat:
   runs: run by the program, the three ask the real launchd. The tests call them in the library.
 - A test that is killed leaves the daemon behind that its loop of the shell started.
 - With an unusable `HOME`, `maykrd check` has no line about the service at all.
+- When the log cannot be opened, the daemon of the job fails without a word. The definition names
+  no file for what a job says, and launchd keeps none. `status` shows the tries, and an old last
+  line or none.
 
 ## Needs the real world
 
@@ -251,8 +254,8 @@ Mended:
 - Three tests are named for what they show, as the critic asked: the text of the definition, the
   call that asks launchd to let go of a job, the hook for a panic alone.
 
-Twenty-two errors were planted, one at a time, and taken back. Eleven turned a test red at once,
-two of them in the lines of the mended `stop`. Eight passed every test, and each has a test now:
+32 errors were planted, one at a time, and taken back. 21 turned a test red at once, two of
+them in the lines of the mended `stop`. Eight passed every test, and each has a test now:
 
 - the state tree made for everybody to read;
 - the escapes of a definition undone in the wrong order;
