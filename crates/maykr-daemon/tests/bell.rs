@@ -518,6 +518,23 @@ fn a_bell_that_stays_broken_is_told_anew_with_the_next_decision() {
 }
 
 #[test]
+fn a_bell_that_stays_broken_fills_no_inbox() {
+    let mut b = Bench::new(&["widget"]);
+    b.bell.fail_with(Some(unreachable()));
+    // Nobody reads their Inbox, and one decision comes after the other.
+    for half_hour in 0..3 {
+        let seen = half_hour * 30 * MINUTE;
+        let decision = b.ask("widget", "Left or right?", &["left", "right"], None);
+        b.settle(seen);
+        b.settle(seen + AFTER);
+        b.call(Request::new(Verb::Dismiss { bead: decision }));
+        b.settle(seen + AFTER + MINUTE);
+    }
+    assert_eq!(b.bell.tried(), 3);
+    assert_eq!(b.told().len(), 1, "the same words lie there once");
+}
+
+#[test]
 fn what_nobody_could_be_told_is_told_later() {
     let mut b = Bench::new(&["widget"]);
     b.ask("widget", "Keep the old API?", &["keep", "break"], None);

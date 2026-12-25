@@ -88,7 +88,7 @@ answered by mistake.
    held.
 6. A ring that did not arrive is tried again with every look. The Slayer finds one notice about it
    in the Inbox, with the program and why it failed. There is no second one while any ring is due.
-   After that, the next decision whose ring fails brings a new one.
+   After that, the next decision whose ring fails brings a new one, unless the old one lies there.
 7. A daemon that is killed anywhere on the way costs one more ring at most.
 
 The daemon's log has a line for every ring that arrived, and for one that did not when the reason
