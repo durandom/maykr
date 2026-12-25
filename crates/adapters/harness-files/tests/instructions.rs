@@ -2,11 +2,13 @@
 
 mod support;
 
+use std::fs::{read_link, remove_dir, set_permissions};
+use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::PathBuf;
 
-use maykr_core::harness_config::Differs;
-use maykr_harness_files::host::From;
-use maykr_harness_files::instructions;
+use maykr_core::harness_config::{ConfigError, Differs};
+use maykr_harness_files::host::{BACKUP, From, with_suffix};
+use maykr_harness_files::instructions::{self, FIRST};
 use support::{Root, mode, read};
 
 /// The file as this host's own and as that of another one.
@@ -73,8 +75,82 @@ fn a_declared_text_takes_the_whole_file_and_what_was_there_stays_beside_it() {
     instructions::write(&file, "Ours.\n").unwrap();
 
     assert_eq!((&*read(&file), mode(&file)), ("Ours.\n", 0o600));
-    assert_eq!(read(&root.here("home/RULES.md.maykr-bak")), "Theirs.\n");
-    assert_eq!(root.list("home"), ["RULES.md", "RULES.md.maykr-bak"]);
+    let beside = ["RULES.md.before-maykr", "RULES.md.maykr-bak"];
+    for name in beside {
+        assert_eq!(read(&root.here(&format!("home/{name}"))), "Theirs.\n");
+    }
+    assert_eq!(root.list("home"), ["RULES.md", beside[0], beside[1]]);
     let after = instructions::drift(From::Here, &file, "Ours.\n");
     assert_eq!(after, Ok(None));
+}
+
+#[test]
+fn what_the_first_write_found_is_kept_for_good() {
+    let root = Root::new("first");
+    // As a tool that sets up homes leaves it: nobody may write into it.
+    let file = root.write("home/RULES.md", "Theirs, from before.\n");
+    set_permissions(&file, PermissionsExt::from_mode(0o444)).unwrap();
+    let (first, backup) = (with_suffix(&file, FIRST), with_suffix(&file, BACKUP));
+    // What a writer with this number left there when it was cut off: a copy
+    // has the mode of the file.
+    let left = format!("home/RULES.md{FIRST}.tmp.maykr.{}", std::process::id());
+    let left = root.write(&left, "The");
+    set_permissions(&left, PermissionsExt::from_mode(0o444)).unwrap();
+
+    let mut before = "Theirs, from before.\n".to_owned();
+    for text in ["Ours.\n", "Ours, and more.\n", ""] {
+        instructions::write(&file, text).unwrap();
+        // The usual copy is the last text, this one the first.
+        assert_eq!((&*read(&file), read(&backup)), (text, before));
+        assert_eq!(
+            (&*read(&first), mode(&first)),
+            ("Theirs, from before.\n", 0o444)
+        );
+        // A hand writes into the file: the next write takes that away.
+        before = format!("{text}By hand.\n");
+        root.write("home/RULES.md", &before);
+    }
+
+    let names = ["RULES.md", "RULES.md.before-maykr", "RULES.md.maykr-bak"];
+    assert_eq!(root.list("home"), names, "no half copy stays");
+}
+
+#[test]
+fn a_file_that_was_not_there_has_no_first_copy() {
+    let root = Root::new("none");
+    root.dir("home");
+    instructions::write(&root.here("home/RULES.md"), "Ours.\n").unwrap();
+    assert_eq!(root.list("home"), ["RULES.md"]);
+}
+
+#[test]
+fn without_a_first_copy_the_file_is_not_replaced() {
+    let root = Root::new("no-first");
+    let file = root.write("home/RULES.md", "Theirs.\n");
+    let backup = root.write("home/RULES.md.maykr-bak", "Older.\n");
+    let first = with_suffix(&file, FIRST);
+    // Something else has the name of the copy.
+    let refused = || {
+        let refused = instructions::write(&file, "Ours.\n").unwrap_err();
+        assert!(
+            matches!(&refused, ConfigError::NotWritten { path, .. } if *path == first),
+            "{refused:?}"
+        );
+        // The copy from last time is there too.
+        assert_eq!((&*read(&file), &*read(&backup)), ("Theirs.\n", "Older.\n"));
+        assert_eq!(root.list("home").len(), 3, "{:?}", root.list("home"));
+    };
+
+    root.dir("home/RULES.md.before-maykr");
+    refused();
+    remove_dir(&first).unwrap();
+    // A link that leads nowhere.
+    symlink(root.here("away"), &first).unwrap();
+    refused();
+    assert_eq!(read_link(&first).unwrap(), root.here("away"));
+
+    // One that somebody put elsewhere and linked is a copy.
+    root.write("away", "The first.\n");
+    instructions::write(&file, "Ours.\n").unwrap();
+    assert_eq!((&*read(&file), &*read(&first)), ("Ours.\n", "The first.\n"));
 }
