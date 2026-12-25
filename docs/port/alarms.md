@@ -189,9 +189,9 @@ The Slayer gets a notice in the Inbox in three cases, each once:
 
 ## Second look
 
-A second pair of eyes read the branch against the cut and broke the code on purpose in 68
-places, one at a time. 60 breaks turned a test red at once. For seven of the other eight a test
-was added or made stricter:
+A second pair of eyes read the branch against the cut and broke the code on purpose in 78
+places, one at a time. 69 breaks turned a test red at once. For the other nine a test was added
+or made stricter, and each of them turns one red now:
 
 - The list is asked for what rings and what is taken, for all dates, a hundred per page.
 - A page that is whole and too long is refused for its length.
@@ -201,12 +201,11 @@ was added or made stricter:
 - A refused key ends the row of looks without an answer.
 - A look that took its time asks about no single incident. `look` gets its patience as a
   parameter for that test: the only change to the code.
+- A log line about a Project that refuses has the code of the refusal and not its message, for
+  an incident that is not filed and for alarms that cannot be read.
 
-One break no test sees. The log line for an incident that is not filed gives the code of the
-refusal. With its message in the line every test stays green: no fake store refuses a write with
-a text of its own.
-
-No defect was found in what the code does.
+No defect was found in what the code does. What it found beside that stands under "Open": the
+last three points there.
 
 ## At the merge
 
