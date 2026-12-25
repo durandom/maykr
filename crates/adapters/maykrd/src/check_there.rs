@@ -146,8 +146,11 @@ fn check_one(
     if let Some(there) = &there {
         let own = programs.on(&arena.name, false);
         let lacking = check_programs(arena, &files, there, own.as_ref(), &name, report);
-        check_versions(arena, &*exec, there, &name, report);
-        check_mux(home, arenas, arena, programs, &exec, &name, report);
+        let good = check_versions(arena, &*exec, there, &name, report);
+        // A tool of the mux that is none, or too old, is named already.
+        if good.contains(&MUX) {
+            check_mux(home, arenas, arena, programs, &exec, &name, report);
+        }
         check_git(home, arena, &exec, there, &name, report);
         // A maykr that is no program there is named already.
         if runs && !lacking.contains(&there.maykr) {
@@ -209,14 +212,15 @@ fn who_places(named: &ArenaPrograms) -> (Vec<&'static str>, Vec<&'static str>) {
 }
 
 /// Asks the programs that have an oldest version for theirs, on whichever
-/// host. One that is not there is named already.
+/// host, and gives those whose version will do. One that is not there is
+/// named already.
 pub fn check_versions(
     arena: &Arena,
     exec: &dyn ArenaExec,
     there: &ArenaPrograms,
     name: &str,
     report: &mut Report,
-) {
+) -> Vec<&'static str> {
     let (harness, mux) = (ClaudeRelease::new(), RexRelease::new());
     let git: (&str, &Path, &dyn Recipe) = ("git", &there.git, &GitRelease);
     let program = there.harness.get(HARNESS);
@@ -230,6 +234,7 @@ pub fn check_versions(
         );
         exec.run(&arena.name, &call).is_ok_and(|ran| ran.ok())
     };
+    let mut good = Vec::new();
     for (tool, program, recipe) in std::iter::once(git).chain(harness).chain(mux) {
         if !files(program) {
             continue;
@@ -251,11 +256,15 @@ pub fn check_versions(
                 ));
             }
             report.fix(Status::Wrong, name, what, fix);
+        } else {
+            good.push(tool);
         }
     }
+    good
 }
 
-/// Whether the mux of the Arena answers, asked as the daemon asks it.
+/// Whether the mux of the Arena answers, asked as the daemon asks it. Its
+/// tool has said a version that will do.
 fn check_mux(
     home: &Home,
     arenas: &Arenas,
@@ -265,14 +274,8 @@ fn check_mux(
     name: &str,
     report: &mut Report,
 ) {
-    let tool = programs.on(&arena.name, false).and_then(|there| there.mux);
-    let works = |tool: &std::path::PathBuf| {
-        let tool = tool.display().to_string();
-        new_enough(&**exec, &arena.name, &RexRelease::new(), &tool).is_ok()
-    };
-    // An Arena that names no mux, and a tool that is none, are named
-    // already.
-    if arena.mux.is_none() || !tool.as_ref().is_some_and(works) {
+    // An Arena that names no mux is named already.
+    if arena.mux.is_none() {
         return;
     }
     // A daemon file that cannot be read is a finding of its own.

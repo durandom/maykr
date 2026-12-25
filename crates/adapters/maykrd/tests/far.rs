@@ -892,6 +892,33 @@ fn the_check_says_when_no_mux_server_answers_there() {
     }
 }
 
+/// Every question is one login there. And what the check says of the mux
+/// stands on the one answer about its tool: no second question, which the
+/// way there might not carry, stands between that answer and the mux.
+#[test]
+fn the_tool_of_the_mux_says_its_version_once_and_then_the_mux_is_asked() {
+    let site = checked();
+    let far = site.lab.dir("far");
+    let (versions, sessions) = (far.join("versions"), far.join("sessions"));
+    let noting = |file: &Path| format!("echo asked >>'{}'", file.display());
+    let tool = MUX_THERE
+        .replace(
+            "echo 'rex 1.0.1'",
+            &format!("{}; echo 'rex 1.0.1'", noting(&versions)),
+        )
+        .replace(
+            "cat >/dev/null\n",
+            &format!("cat >/dev/null\n{}\n", noting(&sessions)),
+        );
+    program(&far.join("bin/mux"), &tool);
+
+    let report = check(&site.home);
+
+    assert_eq!(report.problems(), 0, "{report}");
+    let asked = |file: &Path| fs::read_to_string(file).unwrap_or_default().lines().count();
+    assert_eq!((asked(&versions), asked(&sessions)), (1, 1), "{report}");
+}
+
 /// Its mux was not asked, so nobody may read that it answered.
 #[test]
 fn an_arena_that_names_no_mux_is_not_said_to_be_ok() {
