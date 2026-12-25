@@ -4,10 +4,13 @@
 
 use std::time::Duration;
 
-use maykr_api::{ArenaRow, ErrorCode, ProjectProblem, SessionRow, ToldView, WhichSession};
+use maykr_api::{
+    ArenaRow, Envelope, ErrorCode, ProjectProblem, Reply, Response, SessionRow, ToldView,
+    Transport, TransportError, WhichSession,
+};
 use maykr_core::{ArenaName, BlockedOn, LaunchSpec, Mux, ProgramStatus, SeatAddress, SummonId};
 use maykr_hud::ask::Sessions;
-use maykr_hud::{Ask, Told};
+use maykr_hud::{Ask, Daemon, Source, Told};
 use ratatui::crossterm::event::KeyCode;
 use ratatui::style::Color;
 
@@ -106,6 +109,15 @@ fn went(factory: &Factory, to: &[&SummonId]) {
     let switched = factory.projects.mux().switched();
     let ids: Vec<&SummonId> = switched.iter().map(|(_, id, _)| id).collect();
     assert_eq!(ids, to);
+}
+
+/// A daemon that has one answer for everything.
+struct Says(Reply);
+
+impl Transport for Says {
+    fn call(&mut self, _: &Envelope) -> Result<Response, TransportError> {
+        Ok(Response::Done(self.0.clone()))
+    }
 }
 
 /// The pane of the sessions, line by line.
@@ -217,6 +229,26 @@ fn the_sessions_of_all_projects_are_listed_what_waits_first() {
     assert_eq!(waits, Color::Rgb(249, 226, 175));
 }
 
+/// One that is gone since the daemon listed it is over, too, and one that
+/// has failed is not to be passed over.
+#[test]
+fn what_is_gone_is_over_and_what_has_failed_is_red() {
+    let mut fails = row("41:r3-post:uac@maykr", "ganymede");
+    "error".clone_into(&mut fails.status.what);
+    fails.waits = true;
+    let mut gone = row("42:r3-post:pm@maykr", "ganymede");
+    "absent".clone_into(&mut gone.state);
+
+    let (mut m, screen) = told(all(vec![fails, gone]), (80, 24));
+
+    let lines = pane(&screen);
+    assert!(lines[1].contains("has failed"), "{screen}");
+    assert!(lines[2].starts_with("│ Ended "), "{screen}");
+    assert!(lines[3].contains("gone since it was listed"), "{screen}");
+    let place = at(&screen, "has failed");
+    assert_eq!(m.desk.drawn()[place].fg, Color::Rgb(243, 139, 168));
+}
+
 #[test]
 fn enter_goes_to_the_session_of_the_line() {
     let (mut m, board) = board();
@@ -291,6 +323,23 @@ fn a_session_that_comes_or_goes_does_not_move_the_choice() {
     went(&factory, &[&board.works, &fails, &board.asks]);
 }
 
+/// No key has moved the choice yet. It stands on the first line, and it
+/// stays with the session that was drawn there.
+#[test]
+fn what_is_drawn_as_chosen_stays_chosen() {
+    let (mut m, board) = board();
+    let factory = m.desk.factory.clone();
+    m.desk.press("S");
+    let new = "47:r4-assign:sentinel@maykr/bead-1";
+    says(&factory, &triton(), new, ProgramStatus::Error, 1900);
+    let screen = m.desk.press("r");
+    assert!(pane(&screen)[1].contains("sentinel bead-1"), "{screen}");
+
+    m.desk.enter();
+
+    went(&factory, &[&board.asks]);
+}
+
 #[test]
 fn an_arena_that_does_not_answer_is_a_line_of_its_own() {
     let (mut m, board) = board();
@@ -352,6 +401,36 @@ fn a_project_that_cannot_be_read_is_a_line_of_its_own() {
 
 /// A look takes as long as it takes, and the daemon has only so much time.
 /// Why nothing is known of a session stands beneath it.
+/// All of the answer comes to the view.
+#[test]
+fn what_the_daemon_could_not_read_is_handed_on() {
+    let broken = ProjectProblem {
+        project: parsed("broken"),
+        problem: "roles/uac.toml: line 3".to_owned(),
+    };
+    let away = ArenaRow {
+        arena: triton(),
+        running: None,
+        ended: None,
+        problem: Some("it is away".to_owned()),
+    };
+    let sessions = Sessions {
+        arenas: vec![away],
+        sessions: vec![row("41:r3-post:uac@maykr", "ganymede")],
+        problems: vec![broken],
+    };
+    let reply = Reply::Sessions {
+        arenas: sessions.arenas.clone(),
+        sessions: sessions.sessions.clone(),
+        problems: sessions.problems.clone(),
+    };
+    let mut daemon = Daemon::new(Says(reply), || Ok(None));
+
+    let told = daemon.answer(Ask::Sessions);
+
+    assert_eq!(told, Told::Sessions(Ok(Box::new(sessions))));
+}
+
 #[test]
 fn a_session_nobody_had_time_for_says_so() {
     let why = "not looked at: the time for one request was over";
@@ -532,6 +611,29 @@ fn what_is_opened_while_the_sessions_are_asked_for_is_asked_for_again() {
     );
 }
 
+/// So does a jump. The answer to it ends no question that is on its way.
+#[test]
+fn a_jump_goes_past_a_look_that_takes_long() {
+    let (mut m, board) = board();
+    let factory = m.desk.factory.clone();
+    m.desk.press("S");
+    m.desk.hud.key(KeyCode::Char('S'));
+    let look = m.desk.hud.read().expect("a question");
+    assert_eq!(look, Ask::Sessions);
+
+    m.desk.hud.key(KeyCode::Enter);
+    let jump = m.desk.hud.write().expect("something to send");
+    let told = m.desk.source.answer(jump);
+    m.desk.hud.told(told);
+
+    went(&factory, &[&board.asks]);
+    assert_eq!(m.desk.hud.read(), None);
+    let told = m.desk.source.answer(look);
+    m.desk.hud.told(told);
+    // That look began before the jump: once more.
+    assert_eq!(m.desk.hud.read(), Some(Ask::Sessions));
+}
+
 /// What is there stays there while it is asked for anew, and it is said
 /// how old it is.
 #[test]
@@ -610,9 +712,21 @@ fn when_the_daemon_is_away_no_session_is_shown() {
     let screen = m.desk.pass(5);
     assert!(screen.contains("The daemon cannot be reached"), "{screen}");
     assert!(!screen.contains("asks a question"), "{screen}");
-    // It is back, and what is on the screen is asked for.
+    // It is back, and the sessions are not read yet: the old ones are not
+    // shown in between.
     factory.fault.set(None);
-    let screen = m.desk.pass(5);
+    factory.clock.set(factory.clock.get() + 5);
+    m.desk.hud.tick(factory.now());
+    let ask = m.desk.hud.read().expect("a question");
+    let told = m.desk.source.answer(ask);
+    m.desk.hud.told(told);
+    let screen = m.desk.screen();
+    assert!(
+        flat(&pane(&screen)).contains("Asking which sessions there are"),
+        "{screen}"
+    );
+    // What is on the screen is asked for.
+    let screen = m.desk.settle();
     assert!(pane(&screen)[0].contains("as of 0 s ago"), "{screen}");
     assert!(pane(&screen)[1].contains("asks a question"), "{screen}");
     // Where he was in the list, he is again.

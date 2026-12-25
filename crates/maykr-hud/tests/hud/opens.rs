@@ -199,6 +199,24 @@ fn another_role_brings_its_own_defaults() {
     }
 }
 
+/// Behind the last choice comes the first, and before the first the last.
+#[test]
+fn left_goes_back_where_right_goes_on() {
+    let mut m = mission();
+    let three = ["alpha", "beta", "gamma"];
+    lets_open(&m.desk.factory, "uac", "alpha", &three, false);
+    m.desk.press("o");
+    m.desk.key(KeyCode::Down);
+    let keys = [KeyCode::Right, KeyCode::Right, KeyCode::Right];
+    let keys = keys.into_iter().chain([KeyCode::Left; 3]);
+    let come = ["beta", "gamma", "alpha", "gamma", "beta", "alpha"];
+    for (key, harness) in keys.zip(come) {
+        let screen = m.desk.key(key);
+        let says = format!("‹ {harness} ›");
+        assert!(line(&screen, "harness").contains(&says), "{screen}");
+    }
+}
+
 #[test]
 fn harness_and_yolo_are_sent_as_chosen() {
     let mut m = mission();
@@ -819,10 +837,24 @@ fn a_question_that_is_lost_is_asked_again_with_the_same_key() {
     let says = flat(&lines);
     assert!(says.contains("What can be opened is not known"), "{screen}");
     assert!(says.contains("nobody listens"), "{screen}");
+    // While the daemon is away the key would do nothing, and is not named.
+    assert!(!screen.contains("o ask again"), "{screen}");
+    m.desk.hud.key(KeyCode::Char('o'));
+    assert_eq!(m.desk.hud.write(), None);
     factory.fault.set(None);
-    m.desk.pass(5);
+    let screen = m.desk.pass(5);
+    assert!(screen.contains("o ask again"), "{screen}");
     let screen = m.desk.press("o");
     assert!(screen.contains("y open"), "{screen}");
+}
+
+/// Left before it was asked: nobody waits for an answer.
+#[test]
+fn esc_takes_back_what_was_not_sent_yet() {
+    let mut m = mission();
+    m.desk.hud.key(KeyCode::Char('o'));
+    m.desk.hud.key(KeyCode::Esc);
+    assert_eq!(m.desk.hud.write(), None);
 }
 
 /// With the checks off the session can do whatever its account can: what
@@ -852,6 +884,13 @@ fn what_an_opening_means_is_read_to_its_end_before_a_yes_opens_one() {
     m.desk.press("y");
     assert_eq!(asked(&factory), 0);
     // And the way up is the way back: the text first, then the lines.
+    for _ in 0..30 {
+        m.desk.key(KeyCode::Down);
+    }
+    m.desk.key(KeyCode::Up);
+    let screen = m.desk.key(KeyCode::Right);
+    assert!(line(&screen, "yolo").contains("‹ off ›"), "{screen}");
+    m.desk.key(KeyCode::Right);
     for _ in 0..30 {
         m.desk.key(KeyCode::Down);
     }
@@ -918,6 +957,11 @@ fn an_answer_nobody_waits_for_changes_no_screen() {
     m.desk.hud.told(other);
     let screen = m.desk.screen();
     assert!(screen.contains("On its way to the daemon"), "{screen}");
+    // Or about another role of this one.
+    let other = m.desk.source.answer(open("pm", "alpha", false));
+    m.desk.hud.told(other);
+    let screen = m.desk.screen();
+    assert!(screen.contains("On its way to the daemon"), "{screen}");
     // The answer to his own is the one he is shown.
     let told = m.desk.source.answer(ask);
     m.desk.hud.told(told);
@@ -955,6 +999,10 @@ fn any_size_can_be_drawn() {
 #[test]
 fn the_key_is_named_where_it_fits_and_can_be_clicked() {
     let mut m = mission();
+    for view in ["b", "w", "i", "v", "S"] {
+        let screen = m.desk.press(view);
+        assert!(screen.contains("o open a session"), "{view}:\n{screen}");
+    }
     let screen = m.desk.press("p");
 
     let (x, y) = at(&screen, "o open a session");
@@ -1014,6 +1062,22 @@ fn the_lines_of_the_choice_can_be_clicked() {
     let (x, y) = at(&screen, "y open and go there");
     click(&mut m, x, y);
     assert_eq!(started_as(&m.desk.factory, &uac()), choice("beta", false));
+
+    // In a text that was moved it goes to the line that is there now.
+    let mut m = mission();
+    several(&m.desk.factory);
+    m.desk.size = (60, 9);
+    m.desk.press("o");
+    for _ in 0..3 {
+        m.desk.key(KeyCode::Down);
+    }
+    let screen = m.desk.screen();
+    assert!(!screen.contains("role "), "it was moved:\n{screen}");
+    let (x, y) = at(&screen, "harness ");
+    click(&mut m, x, y);
+    let screen = click(&mut m, x, y);
+    assert!(line(&screen, "role").contains("‹ uac ›"), "{screen}");
+    assert!(line(&screen, "harness").contains("‹ beta ›"), "{screen}");
 }
 
 /// The box as it is drawn, on a narrow terminal and on a wide one.

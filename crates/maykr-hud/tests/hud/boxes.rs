@@ -77,21 +77,22 @@ fn what_lies_beneath_a_box_is_dim_and_the_box_is_not() {
 #[test]
 fn nothing_beneath_a_box_can_be_clicked() {
     let mut m = mission();
-    let before = m.desk.hud.bead();
-    let screen = m.desk.press("c");
-    boxed(&screen, "Comment on");
-    // A bead of the list, a tab, and a key of the view: all are visible.
-    for text in ["Add the check", "w Work", "h hold"] {
-        let (x, y) = at(&screen, text);
-        m.desk.hud.click(x, y);
-        m.desk.hud.click(x, y);
-        m.desk.hud.wheel(x, y, true);
-        let screen = m.desk.settle();
-        boxed(&screen, "Comment on");
-        assert_eq!(m.desk.hud.bead(), before, "{text:?}");
+    for key in ["o", "g", "c"] {
+        let screen = m.desk.press(key);
+        // A bead of the list, a tab, and a key of the view: all are
+        // visible. In a box a letter may be typed, and a line chosen.
+        for text in ["Add the check", "w Work", "h hold"] {
+            let (x, y) = at(&screen, text);
+            m.desk.hud.click(x, y);
+            m.desk.hud.click(x, y);
+            m.desk.hud.wheel(x, y, true);
+            assert_eq!(m.desk.settle(), screen, "{key} and {text:?}");
+        }
+        m.desk.key(KeyCode::Esc);
     }
 
     // The view is the one it was, and it can be clicked again.
+    m.desk.press("c");
     let screen = m.desk.key(KeyCode::Esc);
     let (x, y) = at(&screen, "Add the check");
     m.desk.hud.click(x, y);

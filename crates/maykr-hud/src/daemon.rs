@@ -33,8 +33,8 @@ where
     }
 
     /// The same way to the daemon, for a browser that runs in a terminal of
-    /// the mux: the daemon is told its name with an opening, so that the app
-    /// of that terminal can show the session.
+    /// the mux: the daemon is told its name with an opening and with a jump,
+    /// so that the app of that terminal can be asked to show the session.
     #[must_use]
     pub fn asked_from(mut self, terminal: Option<String>) -> Self {
         self.terminal = terminal;

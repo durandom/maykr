@@ -1,10 +1,10 @@
 //! The parts that are plain functions: the tree, the groups of the work,
 //! and the words for a change and for an age.
 
-use maykr_api::{BeadRow, SessionRow, SteeringView, ToldView};
+use maykr_api::{BeadRow, SessionRow, ShownView, SteeringView, ToldView};
 use maykr_core::{BeadId, BeadKind, BeadState, ChangeKind, SummonId};
 use maykr_hud::tree::{self, Shown};
-use maykr_hud::words::{ago, change, held, session};
+use maykr_hud::words::{ago, change, held, session, shown};
 use maykr_hud::work::{Group, group};
 
 use super::parsed;
@@ -136,6 +136,27 @@ fn a_change_is_said_in_words() {
     let on = parsed("v-2");
     assert_eq!(change(&ChangeKind::DependencyAdded { on }), "waits for v-2");
     assert_eq!(change(&ChangeKind::LeaseExpired), "lease expired");
+}
+
+/// An app is said to have been asked, and never to show anything. A reason
+/// comes from another program: it is one line, and nothing in it moves the
+/// cursor.
+#[test]
+fn what_an_app_was_asked_is_said_in_one_line() {
+    let asked = |apps: &[&str]| {
+        let apps = apps.iter().map(|&app| app.to_owned()).collect();
+        shown(&ShownView::Yes { apps })
+    };
+    assert_eq!(asked(&["laptop"]), "asked laptop to show it");
+    assert_eq!(
+        asked(&["laptop", "desk"]),
+        "asked laptop and desk to show it"
+    );
+    assert_eq!(asked(&[]), "asked an app to show it");
+    let why = "no tab\nhas this \u{1b}[31mlabel".to_owned();
+    let says = shown(&ShownView::No { why });
+    assert!(says.starts_with("not shown: no tab has this "), "{says:?}");
+    assert!(!says.contains(char::is_control), "{says:?}");
 }
 
 /// What a mux says of a session that runs: what its program says, and the
