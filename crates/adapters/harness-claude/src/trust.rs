@@ -35,7 +35,7 @@ use maykr_harness_files::checkout::{self, Spot};
 #[cfg(test)]
 use maykr_harness_files::checkout::{cksum, main_checkout};
 use maykr_harness_files::host::{
-    From, Lock, changed, not_written, object_of, read_object, refused, replace, unreadable,
+    Lock, changed, not_written, object_of, read_object, refused, rewrite, unreadable,
 };
 use maykr_harness_files::json_text::Change;
 use serde_json::{Map, Value, json};
@@ -124,7 +124,8 @@ fn read(file: &Path) -> Result<Map<String, Value>, ConfigError> {
     read_object(file)?.ok_or_else(|| never_ran(file))
 }
 
-fn never_ran(file: &Path) -> ConfigError {
+/// Why nothing is done with a state file that is not there.
+pub(crate) fn never_ran(file: &Path) -> ConfigError {
     let why = "it is not there: the harness has not been run and logged in by this user";
     unreadable(file, why)
 }
@@ -152,13 +153,13 @@ pub fn trust(file: &Path, dir: &Path, home: &Path) -> Result<Trusted, ConfigErro
         // The program rewrites this file whenever it likes: look again
         // under its lock, and write what was read there.
         let _lock = Lock::take(file)?;
-        let text = From::Here.text(file)?.ok_or_else(|| never_ran(file))?;
-        let state = object_of(file, &text)?;
-        let paths = wanted(&state, &spot)?;
-        if !paths.is_empty() {
-            replace(file, &with_trust(file, &text, state, &paths)?, false)?;
-        }
-        paths
+        rewrite(file, false, |text| {
+            let text = text.ok_or_else(|| never_ran(file))?;
+            let state = object_of(file, text)?;
+            let paths = wanted(&state, &spot)?;
+            let new = with_trust(file, text, state, &paths)?;
+            Ok((Some(new), paths))
+        })?
     };
     let state = read(file)?;
     if let Some(lost) = written.iter().find(|path| !trusts(&state, path)) {
@@ -298,6 +299,24 @@ mod tests {
         let before = fs::read_to_string(scratch.file()).unwrap();
         assert_eq!(scratch.trust(&dir), Ok(Trusted::Already));
         assert_eq!(fs::read_to_string(scratch.file()).unwrap(), before);
+    }
+
+    #[test]
+    fn a_state_file_that_is_a_link_stays_one() {
+        let scratch = Scratch::new("{}");
+        let dir = scratch.dir("work");
+        let theirs = scratch.dir("away").join("state");
+        fs::rename(scratch.file(), &theirs).unwrap();
+        std::os::unix::fs::symlink(&theirs, scratch.file()).unwrap();
+
+        assert_eq!(scratch.trust(&dir), Ok(Trusted::New));
+
+        assert_eq!(fs::read_link(scratch.file()).unwrap(), theirs);
+        let state = read_object(&theirs).unwrap().unwrap();
+        assert!(trusts(&state, key(&dir)));
+        for (dir, holds) in [(scratch.home(), 1), (scratch.dir("away"), 1)] {
+            assert_eq!(fs::read_dir(dir).unwrap().count(), holds);
+        }
     }
 
     #[test]

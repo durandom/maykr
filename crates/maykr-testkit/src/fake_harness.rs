@@ -137,38 +137,38 @@ impl HarnessConfig for FakeHarness {
             key: key.to_string(),
             how,
         };
-        for (key, setting) in profile.settings() {
-            let Setting::Managed(wanted) = setting else {
-                continue;
-            };
-            match found.settings.get(key) {
-                Some(there) if there == wanted => {}
-                Some(there) => drift.push(differs(
-                    key,
-                    Differs::Changed {
-                        wanted: wanted.to_string(),
-                        found: there.to_string(),
-                    },
-                )),
-                None => drift.push(differs(key, Differs::Missing)),
+        for (key, setting) in profile.host_settings() {
+            match (found.settings.get(key), setting) {
+                (None, Setting::Managed(_) | Setting::Fleeting(_)) => {
+                    drift.push(differs(key, Differs::Missing));
+                }
+                (Some(there), Setting::Managed(wanted)) if there != wanted => {
+                    drift.push(differs(
+                        key,
+                        Differs::Changed {
+                            wanted: wanted.to_string(),
+                            found: there.to_string(),
+                        },
+                    ));
+                }
+                _ => {}
             }
         }
         for key in found.settings.keys() {
-            if !profile
-                .settings()
-                .any(|(declared, _)| declared.touches(key))
-            {
+            let mut declared = profile.settings().map(|(declared, _)| declared);
+            if !declared.any(|declared| declared.touches(key)) && profile.holder(key).is_none() {
                 drift.push(differs(key, Differs::Undeclared));
             }
         }
-        let wanted = profile.instructions();
-        let how = match &found.instructions {
-            _ if wanted.is_empty() => None,
-            None => Some(Differs::Missing),
-            Some(there) if *there == wanted => None,
-            Some(there) => Some(Differs::Changed {
-                wanted,
-                found: there.clone(),
+        let lines = |text: &str| format!("{} lines", text.lines().count());
+        let how = match (profile.host_text(), &found.instructions) {
+            (None, _) => None,
+            (Some(_), None) => Some(Differs::Missing),
+            (Some(wanted), Some(there)) if there == wanted => None,
+            // The user's own text is in no report.
+            (Some(wanted), Some(there)) => Some(Differs::Changed {
+                wanted: lines(wanted),
+                found: lines(there),
             }),
         };
         if let Some(how) = how {
@@ -185,26 +185,28 @@ impl HarnessConfig for FakeHarness {
         self.readable(host)?;
         let mut applied = Applied::default();
         self.with(host, |found| {
-            for (key, setting) in profile.settings() {
+            for (key, setting) in profile.host_settings() {
                 let there = found.settings.get(key);
-                match setting {
-                    Setting::Managed(wanted) if there != Some(wanted) => {
-                        found.settings.insert(key.clone(), wanted.clone());
-                        applied.set.push(key.to_string());
-                    }
+                let (value, put_right) = match setting {
+                    Setting::Managed(wanted) if there != Some(wanted) => (wanted, &mut applied.set),
                     Setting::Fleeting(default) if there.is_none() => {
-                        found.settings.insert(key.clone(), default.clone());
-                        applied.defaulted.push(key.to_string());
+                        (default, &mut applied.defaulted)
                     }
-                    _ => {}
+                    _ => continue,
+                };
+                if profile.held().is_none() {
+                    applied.left.push(key.to_string());
+                    continue;
                 }
+                found.settings.insert(key.clone(), value.clone());
+                put_right.push(key.to_string());
             }
             if !applied.set.is_empty() || !applied.defaulted.is_empty() {
                 applied.written.push(settings_file(host));
             }
-            let wanted = profile.instructions();
-            if !wanted.is_empty() && found.instructions.as_ref() != Some(&wanted) {
-                found.instructions = Some(wanted);
+            let text = profile.host_text();
+            if text.is_some() && found.instructions.as_deref() != text {
+                found.instructions = text.map(str::to_owned);
                 applied.written.push(instructions_file(host));
             }
         });

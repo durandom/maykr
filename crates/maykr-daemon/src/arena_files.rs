@@ -68,8 +68,13 @@ if [ -f "$1" ]; then
     echo copied
 fi"#;
 
-/// Says with its exit code when there is no such file.
-const READ: &str = r#"if [ ! -e "$1" ]; then exit 3; fi
+/// Says with its exit code when there is no such file. A link that leads
+/// nowhere is something else: nobody can say what it held.
+const READ: &str = r#"if [ ! -e "$1" ]; then
+    if [ ! -L "$1" ]; then exit 3; fi
+    echo "it is a link that leads nowhere" >&2
+    exit 1
+fi
 cat "$1""#;
 
 const IS_DIR: &str = r#"test -d "$1""#;
@@ -168,7 +173,8 @@ impl ArenaFiles {
         Ok(!said.is_empty())
     }
 
-    /// What a file holds. `None`: it is not there.
+    /// What a file holds. `None`: it is not there. A link that leads nowhere
+    /// is an error.
     pub fn read(&self, path: &Path) -> Result<Option<String>, String> {
         let ran = self.run(&Call::sh(READ, &[text(path)?]))?;
         match ran.code {

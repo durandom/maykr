@@ -5,8 +5,8 @@
 //!   this host or on another one.
 //! - `json_text`: a key is set in the text of a JSON file, and no other
 //!   byte changes.
-//! - `instructions`: one file is owned whole, and what was there stays
-//!   beside it.
+//! - `instructions`: one file is owned whole, and what was there first
+//!   stays beside it for good.
 //! - `checkout`: which checkout a directory belongs to, since that is what
 //!   a harness trusts; and the file it keeps its trust in, on another
 //!   host.
