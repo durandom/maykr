@@ -115,6 +115,8 @@ Ledger and engine:
   empty input box it is held as "watched". That is the rule a seat taken by hand has.
 - A session of the daemon's own is typed into as before, also without an input box.
 - A hold does not refuse an opening, as it does not refuse `seat take`.
+- A daemon that is killed and started again finds session and seat as they were: the ledger,
+  the token store and the mux hold them. The rehearsal does that once.
 - An opened session takes no place under `cap`, as a seat taken by hand takes none. The count
   was there (`Engine::running`). No test of this port holds it.
 
@@ -279,9 +281,10 @@ layer of the browser, a private mux server, and the stand-in for the harness. It
 did scenario 1 with the changed stand-in. The other three scenarios and the demo were not run.
 It shows what no fake does: the program is started with `--permission-mode bypassPermissions`
 and the first message of an opened session, a pointer is typed into its empty input box, the
-session of the daemon's own that follows is started with `dontAsk`, and no token is in any
-output. Run once with a stand-in that draws no input box, it failed as it should: for two
-minutes nothing was typed, though the program said it was idle and nobody looked.
+session goes on when the daemon is killed and started again, the session of the daemon's own
+that follows is started with `dontAsk`, and no token is in any output. Run once with a
+stand-in that draws no input box, it failed as it should: for two minutes nothing was typed,
+though the program said it was idle and nobody looked.
 
 Mutations, each put in by hand, the tests run, and taken out again:
 
