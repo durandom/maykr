@@ -10,8 +10,8 @@ use maykr_api::{
     Verb, WhichSession,
 };
 use maykr_core::{
-    ArenaName, Attached, BlockedOn, DialogKind, LaunchSpec, Mux, ProgramStatus, SeatAddress,
-    SummonId,
+    ArenaName, Attached, BlockedOn, Dialog, DialogKind, InputBox, LaunchSpec, Mux, ProgramStatus,
+    SeatAddress, Session, SessionState, SessionView, SummonId, Told,
 };
 use maykr_engine::Pace;
 use maykr_testkit::Look;
@@ -336,23 +336,50 @@ fn an_arena_two_projects_share_is_asked_once() {
     assert_eq!(views, wanted);
 }
 
-/// What the Slayer is answered when every look takes so many seconds, and
-/// what was looked at for it.
-fn slowly(w: &World, seconds: u64, verb: Verb) -> (Reply, Vec<Look>) {
+/// What the Slayer is answered by a daemon whose clock is the test's, and
+/// what was looked at for it. The clock is told how many looks the request
+/// has made so far, each time the daemon asks how late it is.
+fn clocked(
+    w: &World,
+    clock: impl Fn(usize) -> Duration + 'static,
+    verb: Verb,
+) -> (Reply, Vec<Look>) {
     let (mux, slayer) = (w.projects.mux(), w.slayer());
-    let (before, clock) = (mux.looks().len(), mux.clone());
-    let elapsed = move || {
-        let looks = clock.looks().len() - before;
-        Duration::from_secs(seconds) * u32::try_from(looks).unwrap()
-    };
+    let (before, counted) = (mux.looks().len(), mux.clone());
     let mut api = w.api().paced(Pace {
-        elapsed: Rc::new(elapsed),
+        elapsed: Rc::new(move || clock(counted.looks().len() - before)),
         changes: maykr_api::CHANGES,
         beat: maykr_api::BEAT,
     });
     let answer = api.handle(&Request::new(verb), &slayer, t(1));
     let looks = mux.looks()[before..].to_vec();
     (answer.into_result().expect("an answer"), looks)
+}
+
+/// What the Slayer is answered when every look takes so many seconds, and
+/// what was looked at for it.
+fn slowly(w: &World, seconds: u64, verb: Verb) -> (Reply, Vec<Look>) {
+    let clock = move |looks| Duration::from_secs(seconds) * u32::try_from(looks).unwrap();
+    clocked(w, clock, verb)
+}
+
+/// What the Slayer is answered when a session goes from its Arena while the
+/// daemon looks: after so many looks, and before the next. No time passes.
+fn gone_after(
+    w: &World,
+    looks: usize,
+    arena: &ArenaName,
+    id: &SummonId,
+    verb: Verb,
+) -> (Reply, Vec<Look>) {
+    let (mux, arena, id) = (w.projects.mux(), arena.clone(), id.clone());
+    let clock = move |made| {
+        if made == looks {
+            mux.vanish(&arena, &id);
+        }
+        Duration::ZERO
+    };
+    clocked(w, clock, verb)
 }
 
 #[test]
@@ -577,6 +604,92 @@ fn a_session_that_ended_by_itself_is_shown_with_its_last_screen() {
         panic!("it was not read: {screen:?}");
     };
     assert!(reason.contains("hides"), "{reason}");
+}
+
+/// The session a daemon with a clock of the test's showed, and its looks.
+fn shown(answer: (Reply, Vec<Look>)) -> (SessionRow, ScreenView, Vec<Look>) {
+    match answer {
+        (Reply::SessionShown { session, screen }, looks) => (*session, screen, looks),
+        other => panic!("no session: {other:?}"),
+    }
+}
+
+#[test]
+fn a_session_that_went_since_the_list_was_read_is_absent_and_stands_with_the_ended() {
+    let w = world();
+    let mux = w.projects.mux();
+    let stays = started(&w, &triton(), &of_sentinel(4, "task-4"));
+    let goes = started(&w, &triton(), &of_sentinel(5, "task-5"));
+    let ended = started(&w, &triton(), &of_sentinel(6, "task-6"));
+    mux.end(&triton(), &ended);
+
+    // Both lists are read, and then it is gone.
+    let (reply, _) = gone_after(&w, 2, &triton(), &goes, Verb::Sessions {});
+
+    let (_, sessions) = listed(reply);
+    assert_eq!(ids(&sessions), [&stays, &ended, &goes]);
+    // It does not run, whatever the list said, and no reading failed.
+    let gone = &sessions[2];
+    assert_eq!((gone.state.as_str(), &gone.problem), ("absent", &None));
+    assert_eq!(told(&gone.status), ("unknown", "nobody", None));
+    assert!(!gone.waits, "nobody is there to wait");
+}
+
+#[test]
+fn a_session_that_went_since_the_list_was_read_has_no_screen_to_ask_for() {
+    let w = world();
+    let id = started(&w, &ganymede(), "3:r3-post:uac@maykr");
+    let session = seat(&uac());
+
+    // The list is read, and then it is gone.
+    let show = Verb::SessionShow { session };
+    let (row, screen, looks) = shown(gone_after(&w, 1, &ganymede(), &id, show));
+
+    assert_eq!((row.state.as_str(), &row.problem), ("absent", &None));
+    assert_eq!(screen, ScreenView::Gone {});
+    assert_eq!(looks, [Look::List(ganymede()), Look::View(ganymede(), id)]);
+}
+
+#[test]
+fn a_terminal_that_goes_before_its_screen_is_read_is_gone_and_that_is_no_failed_read() {
+    let w = world();
+    let id = started(&w, &ganymede(), "3:r3-post:uac@maykr");
+    let session = seat(&uac());
+
+    // The list and what the session says are read, and then it is gone.
+    let show = Verb::SessionShow { session };
+    let (row, screen, looks) = shown(gone_after(&w, 2, &ganymede(), &id, show));
+
+    // It ran when it was looked at, and its screen was asked for.
+    assert_eq!((row.state.as_str(), &row.problem), ("running", &None));
+    assert_eq!(screen, ScreenView::Gone {});
+    let wanted = [
+        Look::List(ganymede()),
+        Look::View(ganymede(), id.clone()),
+        Look::Screen(ganymede(), id),
+    ];
+    assert_eq!(looks, wanted);
+}
+
+#[test]
+fn what_was_read_from_the_screen_is_said_to_come_from_the_bridge() {
+    let id: SummonId = parsed("3:r3-post:uac@maykr");
+    let session = Session {
+        id: id.clone(),
+        spec: LaunchSpec::for_summon(&id, &parsed("maykr-1")),
+        running: true,
+        ended: None,
+    };
+    let mut view = SessionView::unknown(SessionState::Running);
+    view.dialog = Told::by_bridge(Dialog::Open(DialogKind::Trust));
+    view.input = Told::by_bridge(InputBox::Draft);
+
+    let row = SessionRow::new(ganymede(), session, &view, true);
+
+    // A reading of the screen is as old as the look.
+    assert_eq!(told(&row.dialog), ("trust", "bridge", Some(0)));
+    assert_eq!(told(&row.input), ("draft", "bridge", Some(0)));
+    assert_eq!(told(&row.status), ("unknown", "nobody", None));
 }
 
 #[test]
