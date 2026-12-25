@@ -196,7 +196,8 @@ to do. Its request of 3.6 MiB got over the socket whole. Nothing of the copy sta
   beads came, with their comments and without an owner. The design says that 1.3.4 wrote it.
 - A Project with rules of its own that ask for no go. The adoption records that beads became
   ready, and such a rule may react to it. The shipped rules do not: a test of the engine says so.
-- The dress rehearsal. It adds its Project without old beads and was not run on this branch.
+- The dress rehearsal with old beads. It adds its Project without them. As it is, it was run on
+  this branch and passed.
 - Linux.
 
 ## For the Slayer
