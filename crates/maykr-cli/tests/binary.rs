@@ -911,3 +911,115 @@ fn the_binary_reads_old_beads_and_knows_how_their_file_is_made() {
     let said = onboard();
     assert!(said.contains(how), "{said}");
 }
+
+/// An old store whose tool is a script of this test.
+struct OldShop {
+    scratch: Scratch,
+}
+
+impl OldShop {
+    fn new(what: &str, does: &str) -> Self {
+        let scratch = Scratch::new(what);
+        for dir in ["bin", "shop", "tmp"] {
+            fs::create_dir(scratch.0.join(dir)).unwrap();
+        }
+        let shop = Self { scratch };
+        let script = format!(
+            "#!/bin/sh\necho \"$*\" >> '{}'\nout=$5\n{does}\n",
+            shop.at("calls").display()
+        );
+        // The name of the tool is the reader's to know.
+        let name = maykr_old_store::HOW.split('`').nth(1).unwrap();
+        let tool = shop.at("bin").join(name.split(' ').next().unwrap());
+        fs::write(&tool, script).unwrap();
+        fs::set_permissions(&tool, fs::Permissions::from_mode(0o755)).unwrap();
+        shop
+    }
+
+    fn at(&self, name: &str) -> PathBuf {
+        self.scratch.0.join(name)
+    }
+
+    /// The adoption from this store, as a person types it.
+    fn command(&self, more: &[&str]) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_maykr"));
+        command.args(["project", "adopt", "shop", "--from-store"]);
+        command.arg(self.at("shop")).args(more).env_clear();
+        command.env(
+            "PATH",
+            format!("{}:/usr/bin:/bin", self.at("bin").display()),
+        );
+        command.env("TMPDIR", self.at("tmp"));
+        command
+    }
+
+    /// Whether anything is left where the file lay.
+    fn is_clean(&self) -> bool {
+        fs::read_dir(self.at("tmp")).unwrap().next().is_none()
+    }
+}
+
+#[test]
+fn the_binary_has_the_tool_on_the_path_make_the_file_and_removes_it() {
+    let bead = r#"{"_type":"issue","id":"shop-1","title":"Say hello","issue_type":"task","status":"open","created_at":"2026-01-02T08:00:00Z","updated_at":"2026-01-02T08:00:00Z"}"#;
+    let shop = OldShop::new("from", &format!("echo '{bead}' > \"$out\""));
+    let out = shop.command(&[]).output().unwrap();
+    assert!(out.status.success(), "{}", stdout(&out));
+    assert!(stdout(&out).contains("shop-1,task,Say hello"));
+    assert!(shop.is_clean());
+
+    let shop = OldShop::new(
+        "from-fails",
+        "echo half > \"$out\"; echo 'Error: locked'; exit 1",
+    );
+    let out = shop.command(&["--apply"]).output().unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    assert!(stdout(&out).contains("Error: locked"), "{}", stdout(&out));
+    assert!(shop.is_clean());
+
+    // In a session the tool is not even started.
+    let shop = OldShop::new("from-session", "");
+    let mut command = shop.command(&["--apply"]);
+    let out = command.env("MAYKR_TOKEN", "of a session").output().unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    assert!(stdout(&out).contains("not_slayer"), "{}", stdout(&out));
+    assert!(!shop.at("calls").exists());
+}
+
+/// Whoever is interrupted cleans up nothing. The file goes all the same, and
+/// so does the tool: also when nobody could have heard the signal.
+#[test]
+fn an_interrupt_while_the_tool_runs_leaves_neither_the_file_nor_the_tool() {
+    for signal in ["INT", "TERM", "HUP", "KILL"] {
+        let does = "echo half > \"$out\"\necho $$ > \"$0.pid\"\nexec sleep 600";
+        let shop = OldShop::new(&format!("interrupted-{signal}"), does);
+        let mut child = shop.command(&["--apply"]).spawn().unwrap();
+        let pid_file = || {
+            let mut files = fs::read_dir(shop.at("bin")).unwrap().flatten();
+            let file = files.find(|file| file.path().extension().is_some())?;
+            let pid = fs::read_to_string(file.path()).ok()?;
+            pid.trim().parse::<u32>().ok()
+        };
+        let mut pid = None;
+        wait_until(|| {
+            pid = pid_file();
+            pid.is_some()
+        });
+        let pid = pid.expect("the tool runs").to_string();
+        assert!(!shop.is_clean());
+
+        let kill = |args: &[&str]| Command::new("/bin/kill").args(args).output().unwrap();
+        kill(&["-s", signal, &child.id().to_string()]);
+        assert!(!child.wait().unwrap().success());
+
+        wait_until(|| shop.is_clean() && !kill(&["-0", &pid]).status.success());
+    }
+}
+
+fn wait_until(mut holds: impl FnMut() -> bool) {
+    let begun = std::time::Instant::now();
+    while !holds() {
+        assert!(begun.elapsed().as_secs() < 20, "it never came to hold");
+        thread::sleep(std::time::Duration::from_millis(10));
+    }
+}

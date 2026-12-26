@@ -15,12 +15,12 @@ use maykr_core::{
     VariableName,
 };
 
-use crate::adopt;
 use crate::again::{After, after};
 use crate::args::{Command, Parsed};
 use crate::credential::NOT_SHOWN;
 use crate::seat;
 use crate::toon::{CLIP, Cell, Toon, clip, span, time};
+use crate::{adopt, onboard};
 use crate::{commands, opening, session};
 
 /// How much of a text a row of a table shows before it cuts.
@@ -73,7 +73,9 @@ impl Ctx<'_> {
 
     /// Whether the command brings old beads.
     fn adopts(&self) -> bool {
-        self.is(&adopt::WORDS) || self.parsed.has("adopt")
+        self.is(&adopt::WORDS)
+            || self.parsed.has(onboard::ADOPT)
+            || self.parsed.has(adopt::ADOPT_FROM)
     }
 
     fn full(&self) -> bool {

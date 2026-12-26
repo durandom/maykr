@@ -24,7 +24,7 @@ pub mod secret;
 pub mod session;
 pub mod toon;
 
-use maykr_api::{Envelope, Reply, Request, Response, Transport, TransportError, Verb};
+use maykr_api::{Envelope, ErrorCode, Reply, Request, Response, Transport, TransportError, Verb};
 use maykr_core::ProjectKey;
 use maykr_daemon::DAEMON_ENV;
 
@@ -237,6 +237,16 @@ fn answered(
                 Ok(stdout) => Output::ok(stdout),
                 Err(wrong) => usage(json, &wrong),
             };
+        }
+        Some(command)
+            if adopt::runs_the_tool(command.path, &parsed) && env.caller() != Caller::Slayer =>
+        {
+            let message = format!(
+                "only the Slayer has old beads exported, and this is a session: `maykr {}` ran \
+                 nothing",
+                command.name()
+            );
+            return failure(json, ErrorCode::NotSlayer.as_str(), &message, &[], ERROR);
         }
         Some(command) => {
             let plan = match command.path {

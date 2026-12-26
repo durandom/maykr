@@ -951,11 +951,24 @@ pub static COMMANDS: &[Command] = &[
         who: For::Slayer,
         does: "Show the old beads a Project would get, from the file the tool of its old store exported; with --apply the daemon copies them",
         args: &[("project", true), ("file", false)],
-        flags: &[Flag::switch(
-            "apply",
-            "Copy them. Nothing starts by it, and no bead comes twice",
-        )],
+        flags: &[
+            Flag::value(
+                "from-store",
+                "directory",
+                "Have the tool of the old store in this directory make the file, and remove it afterwards",
+            ),
+            Flag::value(
+                "old-tool",
+                "path",
+                "The tool of the old store (default: the one on your PATH)",
+            ),
+            Flag::switch(
+                "apply",
+                "Copy them. Nothing starts by it, and no bead comes twice",
+            ),
+        ],
         examples: &[
+            "maykr project adopt widget --from-store <directory>",
             "maykr project adopt widget <file>",
             "maykr project adopt widget ../old.jsonl --apply",
         ],
@@ -998,11 +1011,21 @@ pub static COMMANDS: &[Command] = &[
                 "file",
                 "Bring its old beads along, from the file the tool of its old store exported",
             ),
+            Flag::value(
+                "adopt-from",
+                "directory",
+                "The same, and have that tool make the file from the old store in this directory",
+            ),
+            Flag::value(
+                "old-tool",
+                "path",
+                "The tool of the old store (default: the one on your PATH)",
+            ),
             Flag::switch("apply", "Write it down and add the Project"),
         ],
         examples: &[
             "maykr onboard --check \"<command>\"",
-            "maykr onboard --check \"<command>\" --adopt <file>",
+            "maykr onboard --check \"<command>\" --adopt-from .",
             "maykr onboard --key widget --remote git@forge.example:acme/widget.git --check \"mise run check\" --apply",
         ],
         // Made in `onboard::plan`: it needs the checkout, too.

@@ -2,6 +2,7 @@
 //! from a file. The preview asks the daemon nothing. What the file looks
 //! like is not known here: a made-up reader stands in for the adapter.
 
+use std::cell::RefCell;
 use std::path::Path;
 
 use maykr_api::{
@@ -84,10 +85,34 @@ fn read(path: &Path) -> Result<Backlog, String> {
     })
 }
 
+std::thread_local! {
+    /// What the tool of an old store was run for: the directory and the tool.
+    static EXPORTS: RefCell<Vec<(String, Option<String>)>> = const { RefCell::new(Vec::new()) };
+}
+
+/// The tool of an old store. In `../shop` it writes what `../old.jsonl`
+/// holds, in `../great` as much as `great.jsonl`, and elsewhere it fails.
+fn export(dir: &Path, tool: Option<&Path>) -> Result<Backlog, String> {
+    let text = |path: &Path| path.display().to_string();
+    let call = (text(dir), tool.map(text));
+    EXPORTS.with_borrow_mut(|calls| calls.push(call));
+    match text(dir).as_str() {
+        "../shop" | "." | "../my shop" => read(Path::new("../old.jsonl")),
+        "../great" => read(Path::new("great.jsonl")),
+        "../huge" => read(Path::new("huge.jsonl")),
+        other => Err(format!("{other} could not be exported: no store. {HOW}")),
+    }
+}
+
+fn exports() -> Vec<(String, Option<String>)> {
+    EXPORTS.take()
+}
+
 /// An environment that can read old beads.
 pub fn env() -> Env {
     Env::new(BIN).with_old_store(OldStore {
         read,
+        export,
         how: HOW,
         here: false,
     })
@@ -252,7 +277,7 @@ fn a_bead_too_large_for_one_request_is_named_before_anything_is_sent() {
         assert_eq!(out.code, 2, "{line:?}: {}", out.stdout);
         // Which one, how large it is, how much is allowed, and what to do.
         for said in [
-            "old bead shop-1 in huge.jsonl takes 4097 KiB",
+            "old bead shop-1 from huge.jsonl takes 4097 KiB",
             "holds 4032 KiB",
             "nothing was sent",
             "take its line out",
@@ -407,6 +432,7 @@ fn onboard_names_the_flag_where_the_checkout_has_an_old_store() {
     let help = |here: bool, flags: &[&str]| -> Vec<String> {
         let store = OldStore {
             read,
+            export,
             how: HOW,
             here,
         };
@@ -418,7 +444,7 @@ fn onboard_names_the_flag_where_the_checkout_has_an_old_store() {
     };
     let named = format!(
         "This checkout has an old store. Ask the Slayer whether its beads come along: then add \
-         `--adopt <file>`. {HOW}"
+         `--adopt-from .`, or `--adopt <file>`. {HOW}"
     );
     assert!(help(true, &["--check", "true"]).contains(&named));
     assert!(help(true, &[]).contains(&named));
@@ -767,4 +793,207 @@ fn a_store_that_was_not_cleaned_is_named_in_the_answer() {
         said.contains("The beads are there. Only the clean"),
         "{said}"
     );
+}
+
+#[test]
+fn from_a_directory_the_beads_come_as_from_a_file() {
+    let w = nobody();
+    let by_file = w.run_in(&env(), &["project", "adopt", "shop", "../old.jsonl"]);
+    let line = ["project", "adopt", "shop", "--from-store", "../shop"];
+    let out = w.run_in(&env(), &line);
+    assert_eq!(out.code, 0, "{}", out.stdout);
+    assert_eq!(exports(), [("../shop".to_owned(), None)]);
+    assert_eq!(
+        out.stdout,
+        by_file
+            .stdout
+            .replace("from: ../old.jsonl", "from: ../shop")
+            .replace(
+                "shop ../old.jsonl --apply",
+                "shop --from-store ../shop --apply"
+            )
+    );
+    // The command it names is the one that was given, with every part.
+    let line = [
+        "project",
+        "adopt",
+        "shop",
+        "--from-store",
+        "../my shop",
+        "--old-tool",
+        "./tool",
+    ];
+    let out = w.run_in(&env(), &line);
+    let next = "maykr project adopt shop --from-store '../my shop' --old-tool ./tool --apply`";
+    assert!(out.stdout.contains(next), "{}", out.stdout);
+    let tool = Some("./tool".to_owned());
+    assert_eq!(exports(), [("../my shop".to_owned(), tool)]);
+
+    let line = ["onboard", "--check", "true", "--adopt-from", "."];
+    let out = w.run_in(&env().in_checkout(shop()), &line);
+    assert!(out.stdout.contains("\nfrom: .\n"), "{}", out.stdout);
+    let next = "--check true --adopt-from . --apply`";
+    assert!(out.stdout.contains(next), "{}", out.stdout);
+    assert_eq!(exports().len(), 1);
+}
+
+/// The login of the Slayer where a shell finds it: in a file. A token in the
+/// environment is a session's.
+struct LoginFile(std::path::PathBuf);
+
+impl LoginFile {
+    fn new() -> Self {
+        let name = format!("maykr-adopt-login-{}", std::process::id());
+        Self(std::env::temp_dir().join(name))
+    }
+
+    fn of(&self, w: &World) -> Env {
+        maykr_client::login::write(&self.0, &w.slayer).expect("a login");
+        env().with_login_file(&self.0)
+    }
+}
+
+impl Drop for LoginFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+#[test]
+fn from_a_directory_with_apply_they_come_over_in_pieces_too() {
+    let login = LoginFile::new();
+    let (w, _) = project();
+    let line = [
+        "project",
+        "adopt",
+        "maykr",
+        "--from-store",
+        "../great",
+        "--apply",
+    ];
+    let out = Between::new(&w, |n| n < 2).run(&login.of(&w), &line);
+    assert_eq!(out.code, 1);
+    let next = "`maykr project adopt maykr --from-store ../great --apply` brings the rest";
+    assert!(out.stdout.contains(next), "{}", out.stdout);
+    let out = Between::new(&w, |_| true).run(&login.of(&w), &line);
+    assert_eq!(out.code, 0, "{}", out.stdout);
+    assert_eq!(held(&w, "maykr"), at_once().0);
+    assert_eq!(exports().len(), 2, "once a command");
+
+    let w = empty();
+    let mut line = ONBOARD.to_vec();
+    line[7..9].copy_from_slice(&["--adopt-from", "../great"]);
+    let out = Between::new(&w, |_| true).run(&login.of(&w), &line);
+    assert_eq!(out.code, 0, "{}", out.stdout);
+    assert_eq!(held(&w, "shop"), at_once().0);
+}
+
+#[test]
+fn an_export_that_fails_is_a_wrong_command_line_and_nothing_is_sent() {
+    let nobody = nobody();
+    for line in [
+        &["project", "adopt", "shop", "--from-store", "/gone"][..],
+        &[
+            "project",
+            "adopt",
+            "shop",
+            "--from-store",
+            "/gone",
+            "--apply",
+        ],
+        &["onboard", "--adopt-from", "/gone"],
+    ] {
+        let mut never = Between::new(&nobody, |_| panic!("the daemon was asked"));
+        let out = never.run(&env(), line);
+        assert_eq!(out.code, 2, "{}", out.stdout);
+        assert!(out.stdout.contains("no store"), "{}", out.stdout);
+        assert!(out.stdout.contains(HOW), "{}", out.stdout);
+    }
+    let line = ["project", "adopt", "shop", "--from-store", "../huge"];
+    let out = nobody.run_in(&env(), &line);
+    assert_eq!(out.code, 2);
+    let said = "old bead shop-1 from ../huge takes 4097 KiB";
+    assert!(out.stdout.contains(said), "{}", out.stdout);
+}
+
+#[test]
+fn a_directory_and_a_file_together_are_refused_and_no_tool_is_run() {
+    let w = nobody();
+    for (line, said) in [
+        (
+            &[
+                "project",
+                "adopt",
+                "shop",
+                "../old.jsonl",
+                "--from-store",
+                ".",
+            ][..],
+            "`--from-store` exclude each other",
+        ),
+        (
+            &["onboard", "--adopt", "../old.jsonl", "--adopt-from", "."],
+            "`--adopt-from` exclude each other",
+        ),
+        (
+            &[
+                "project",
+                "adopt",
+                "shop",
+                "../old.jsonl",
+                "--old-tool",
+                "x",
+            ],
+            "`--old-tool` goes with `--from-store <directory>`",
+        ),
+        (
+            &["onboard", "--old-tool", "x"],
+            "`--old-tool` goes with `--adopt-from <directory>`",
+        ),
+    ] {
+        let out = w.run_in(&env(), line);
+        assert_eq!(out.code, 2, "{line:?}: {}", out.stdout);
+        assert!(out.stdout.contains(said), "{line:?}: {}", out.stdout);
+    }
+    assert_eq!(exports(), []);
+}
+
+/// Without either the shorter way is named first, and the way by hand stays.
+#[test]
+fn without_a_file_and_a_directory_both_ways_are_named() {
+    let w = nobody();
+    let out = w.run_in(&env(), &["project", "adopt", "shop"]);
+    assert_eq!(out.code, 2);
+    let first = out
+        .stdout
+        .find("`maykr project adopt shop --from-store <directory>`");
+    let then = out.stdout.find(HOW);
+    assert!(first.is_some() && first < then, "{}", out.stdout);
+}
+
+/// An export reads everything the old project has. In a session, and in a
+/// terminal a seat was taken in, nothing is run for it.
+#[test]
+fn a_session_has_no_old_store_exported() {
+    let m = mission();
+    let session = m.w.sentinel_at_work(&m.one);
+    for line in [
+        &["project", "adopt", "maykr", "--from-store", "../shop"][..],
+        &[
+            "project",
+            "adopt",
+            "maykr",
+            "--from-store",
+            "../shop",
+            "--apply",
+        ],
+        &["onboard", "--adopt-from", "../shop"],
+    ] {
+        let line = [line, &["--json"]].concat();
+        let env = env().with(TOKEN_ENV, &session);
+        let out = m.w.run_in(&env, &line);
+        assert_eq!(out.code, 1, "{}", out.stdout);
+        assert_eq!(json_of(&out)["error"]["code"], "not_slayer");
+    }
+    assert_eq!(exports(), []);
 }

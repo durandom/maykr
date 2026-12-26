@@ -49,6 +49,9 @@ pub const PROJECT_ENV: &str = maykr_core::env::PROJECT;
 pub struct OldStore {
     /// Reads the file the old beads were exported to.
     pub read: fn(&Path) -> Result<Backlog, String>,
+    /// Has the tool of the old store in a directory export it, and reads
+    /// that. The second path names the tool where it is not the usual one.
+    pub export: fn(&Path, Option<&Path>) -> Result<Backlog, String>,
     /// How such a file is made, for whoever has none.
     pub how: &'static str,
     /// Whether the directory the client runs in has an old store.

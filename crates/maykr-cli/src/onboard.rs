@@ -17,12 +17,15 @@ use maykr_client::checkout::Checkout;
 use maykr_core::{ProjectKey, Repository};
 
 use crate::Plan;
-use crate::adopt::{Old, shell};
+use crate::adopt::{ADOPT_FROM, Old, Source, shell};
 use crate::args::Parsed;
 use crate::toon::Toon;
 
 /// The word of the command.
 pub const WORD: &str = "onboard";
+
+/// The flag that names a file with old beads.
+pub const ADOPT: &str = "adopt";
 
 /// How long a check may take unless the Slayer says otherwise, in seconds.
 pub const DEFAULT_TIME_LIMIT: u64 = 1800;
@@ -129,8 +132,8 @@ impl Proposal {
             None => DEFAULT_TIME_LIMIT,
         };
         let check = parsed.opt("check").map(str::trim);
-        let old = parsed.opt("adopt").map(|file| Old::read(env, file));
-        let old = old.transpose()?;
+        let source = Source::of(parsed, parsed.opt(ADOPT), ADOPT_FROM)?;
+        let old = source.map(|source| Old::read(env, source)).transpose()?;
         let unasked = env.old_store().filter(|store| store.here && old.is_none());
         Ok(Self {
             key,
@@ -182,7 +185,8 @@ impl Proposal {
             line.push_str(&flag("time-limit", &self.time_limit.to_string()));
         }
         if let Some(old) = &self.old {
-            line.push_str(&flag("adopt", &old.file));
+            line.push(' ');
+            line.push_str(&old.source.flags(ADOPT, ADOPT_FROM));
         }
         line.push_str(" --apply");
         line
@@ -222,7 +226,7 @@ impl Proposal {
         if let Some(how) = self.how {
             help.push(format!(
                 "This checkout has an old store. Ask the Slayer whether its beads come along: \
-                 then add `--adopt <file>`. {how}"
+                 then add `--{ADOPT_FROM} .`, or `--{ADOPT} <file>`. {how}"
             ));
         }
         help.extend(self.old.as_ref().and_then(Old::in_pieces));

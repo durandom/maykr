@@ -9,7 +9,7 @@
 use maykr_api::{AdoptedView, Envelope, Part, Reply, Response, Transport, TransportError, Verb};
 use maykr_core::{Backlog, LeftOut, OldBead, ProjectKey};
 
-use crate::adopt::{WORDS, shell};
+use crate::adopt::WORDS;
 
 /// The requests of one adoption. The first is in the hands of whoever sends
 /// it: it may add the Project, too.
@@ -21,7 +21,8 @@ pub struct Pieces {
     pub(crate) left_out: Vec<LeftOut>,
     /// How many old beads there are, the ones of the first piece included.
     pub(crate) beads: usize,
-    /// What brings the rest after a stop: the file, as it was named.
+    /// The words that name where they are from, for the command that brings
+    /// the rest after a stop.
     pub(crate) from: String,
 }
 
@@ -147,7 +148,6 @@ impl Pieces {
 /// The next step after a stop.
 fn again(project: &ProjectKey, from: &str, adds: bool) -> String {
     let words = WORDS.join(" ");
-    let from = shell(from);
     let run = format!("`maykr {words} {project} {from} --apply`");
     match adds {
         // Whether the Project was added is in the error.
