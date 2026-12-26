@@ -150,7 +150,8 @@ made it; `watch` is for restart and for finding writes that went around it.
 
 ## How the Slayer interacts
 
-Mostly in a beads browser, rarely in a harness session.
+Mostly in the HUD, a browser of the work and of every session. From there the Slayer opens a
+session and goes to it.
 
 | Exchange | Direction | Where |
 | --- | --- | --- |
@@ -159,6 +160,7 @@ Mostly in a beads browser, rarely in a harness session.
 | Steering | Slayer → factory | reserved labels and metadata on a bead |
 | Conversation | Slayer ↔ a planning or research role | comments on a bead |
 | Interactive | Slayer ↔ a session | the session's window, mode `interactive` |
+| Session | Slayer → a session of a role | opened and chosen in the HUD or with `maykr open`; an app of the Slayer's is asked to show it |
 
 An interactive planning or research session ends by writing its result down as epics and
 tasks. They are proposals until the Slayer steers them; then the UAC coordinates the work.

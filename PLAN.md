@@ -3242,6 +3242,7 @@ Project, spend metering, Arena fail-over, role memory, Keycard as a block.
       `seat` (a session opened by hand takes the UAC seat and gets the pointers),
       `open` (`maykr seat open`, `u` in the browser: the daemon opens the UAC's session;
       real yolo for it when the role file says `yolo = "opened"`, the Slayer's decision),
+      (since package `surfaces`: `maykr open uac`, `o`),
       `secrets` (sealed values on the daemon's host, `maykr secret list|set|run`),
       `arenas` (a second Arena; who a call without a token is depends on the way it came),
       `watch` (`maykr session list|show`: what runs and its last screen),
@@ -3485,6 +3486,25 @@ Project, spend metering, Arena fail-over, role memory, Keycard as a block.
       Open: nothing of the volume in memory ran on Linux before the CI. No check notices a
       mark that was forgotten. `maykrd check` calls a backup "shipped never" while its first
       copy is still on its way, so the rehearsals stay on the disk.
+      Mended after the first CI run: the test of the build settings names the mux tool itself,
+      because the CI switches it off and the gate refuses that. The volume in memory runs on
+      Linux.
+      Done, package `surfaces`: the Slayer chooses what he opens, sees every session and goes
+      to any of them, in the browser and in the shell. Notes: `docs/build/surfaces.md`.
+      Decided: `o` in the browser opens a box with the role, the harness and yolo, as the role
+      file proposes them; `y` opens it. `u` is gone. `maykr open [<role>]` takes the place of
+      `maykr seat open`, whose error names it. There is no alias.
+      Decided: the view Sessions (`S`) has every session the daemon knows, of all Projects.
+      Enter goes there, and so does `maykr session switch`. The view is asked for when somebody
+      looks and never by the clock. Its title says how old it is and what is missing in it.
+      Decided: a surface says which app was asked, and never that it shows anything. That none
+      was is an answer with its reason, and exit 0.
+      Decided: what lies over a view is a floating box, and fills the screen only on a small
+      terminal. The view beneath stays where it is.
+      Open: for a browser that is always open the list of the sessions could be asked for when
+      its terminal gets the focus. Esc does not leave the box while an opening is on its way.
+      The Slayer has not yet confirmed the seven points of the note ("Decided (please
+      confirm)").
 ## Prerequisites
 
 Needed by step 11 unless noted. All are the Slayer's to grant or do.
