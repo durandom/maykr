@@ -216,7 +216,16 @@ By a second pair of eyes, on `8cef540c`. Each mend has a test that was red befor
 
 ### Checks of the review
 
-CHECKS
+On `e5c84bc`, one after the other, `main` still at `a6781ba`. After it only this table was written.
+
+| Check | Exit | Result | Load at the start |
+|---|---|---|---|
+| `sh scripts/check.sh` | 0 | 3516 passed, 0 failed | 22 |
+| `sh scripts/check.sh --full` | 0 | 4196 passed, 0 failed | 8 |
+| `sh scripts/rehearsal.sh` | 0 | 9 passed, `demo.test: ok` | 3 |
+| the same with `MAYKR_TEST_WT` | 0 | 9 passed, `demo.test: ok` | 5 |
+
+Before that the full check had ended with 101 once, on `ed083f2`: the import that outlives its daemon, see above.
 
 ## Outside the file list
 
