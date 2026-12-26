@@ -103,9 +103,6 @@ fn misread(script: &Script, runs: bool, here: Here<'_>, lines: &mut String) -> S
         }
         let words = command.words(&script.text);
         let shell = shell(&words);
-        for command in by_itself(&words, command.is_alone, here) {
-            add(&command, lines);
-        }
         // A declaration may stay. Where the tool finds one, it takes no
         // directory of `mktemp` for one any more.
         let program = begin(&words);
@@ -115,6 +112,9 @@ fn misread(script: &Script, runs: bool, here: Here<'_>, lines: &mut String) -> S
         if is_program && (command.hidden || is_behind_words_of_the_shell(&words)) {
             let at = command.words[program].start;
             changes.push((at..at, format!("{NOTHING}; ")));
+        }
+        for command in by_itself(&words, command.is_alone, here) {
+            add(&command, lines);
         }
         for text in &command.texts {
             misread(text, runs, here.clone(), lines);
@@ -143,8 +143,8 @@ fn misread(script: &Script, runs: bool, here: Here<'_>, lines: &mut String) -> S
                 }
             };
             let sure = waits || reads_its_input(&words) || is_typed;
-            for (_, script) in &command.handed {
-                hand(script, sure || script.unescaped);
+            for text in &command.handed {
+                hand(&text.script, sure || text.unescaped);
             }
             for text in quoted(own).chain(quoted(piped)) {
                 let script = read(&text, script.how, 0);
@@ -152,16 +152,17 @@ fn misread(script: &Script, runs: bool, here: Here<'_>, lines: &mut String) -> S
             }
         }
         if shell.is_none() && runs {
-            for (at, written) in command.handed.iter().filter(|(_, text)| text.whole) {
+            for written in command.handed.iter().filter(|it| it.script.whole) {
                 let mut text = String::new();
-                let whole = misread(written, runs, here.clone(), &mut text);
-                let mut place = *at..*at;
-                if !written.unescaped {
-                    text.push_str(&whole);
-                    place.end += written.text.len();
-                }
+                let whole = misread(&written.script, runs, here.clone(), &mut text);
+                text.push_str(&whole);
                 length += text.len();
-                changes.push((place, text));
+                // In quotes it says the same without its backslashes.
+                if written.unescaped {
+                    let word = &script.text[written.end.clone()];
+                    changes.push((written.end.clone(), format!("'{word}'")));
+                }
+                changes.push((written.place.clone(), text));
             }
         }
         // The tool does not read as much, and that is a no.
@@ -254,8 +255,17 @@ struct Script {
     /// Every quote in it is closed. In a text that is no script one mostly
     /// is not.
     whole: bool,
-    /// It is written with backslashes that go before a shell reads it.
+}
+
+/// A text behind `<<`.
+struct Handed {
+    /// The script it is for the command that reads it.
+    script: Script,
+    /// It is written with backslashes that go before that.
     unescaped: bool,
+    /// Where it stands, and where the word is named that ends it.
+    place: Range<usize>,
+    end: Range<usize>,
 }
 
 /// One command in a script: where its words stand in the text. The file of a
@@ -274,9 +284,8 @@ struct Command {
     fed: bool,
     /// It reads a file.
     reads_file: bool,
-    /// The texts behind `<<` that it reads, as scripts. Each with the place
-    /// where it stands in the text.
-    handed: Vec<(usize, Script)>,
+    /// The texts behind `<<` that it reads.
+    handed: Vec<Handed>,
     /// The commands in the texts behind its line. The shell around them runs
     /// those.
     texts: Vec<Script>,
@@ -356,7 +365,6 @@ fn read_as(what: Option<Open>, text: &str, how: How, inside: usize) -> Script {
         text: reader.read,
         commands: reader.commands,
         whole: reader.whole && reader.quotes == 0,
-        unescaped: false,
     }
 }
 
@@ -568,13 +576,16 @@ impl<'a> Reader<'a> {
             }
             '<' if self.rest.starts_with("<<") && open != Some(Open::Sum) => {
                 self.end_word();
-                let (end, length) = End::read(self.rest);
+                let (mut end, length) = End::read(self.rest);
                 let mut begin = joined(&self.rest[..length]);
-                if let Some(end) = &end
-                    && self.is_apart()
-                    && end.is_odd()
-                {
-                    begin = if end.quoted { "<<\\E" } else { "<<E" }.to_owned();
+                if let Some(end) = &mut end {
+                    let mut word = end.word.len();
+                    if self.is_apart() && end.is_odd() {
+                        begin = if end.quoted { "<<'E'" } else { "<<E" }.to_owned();
+                        word = 1;
+                    }
+                    let behind = self.read.len() + begin.len();
+                    end.at = behind - word..behind;
                 }
                 self.tangle();
                 self.place().ends.extend(end);
@@ -699,19 +710,19 @@ impl<'a> Reader<'a> {
             last.texts
                 .extend(run.map(|(_, _, text)| read_text(text, how, inside)));
         }
-        for (end, at, text) in &texts {
+        for (end, place, text) in &texts {
             let line = &mut self.commands[end.command.unwrap_or(first)..];
             let Some(reader) = reader(line, end.command.is_none(), whole) else {
                 continue;
             };
             let got = unescaped(text);
             let unescaped = !end.quoted && got != *text;
-            let script = read(if unescaped { &got } else { text }, how, inside);
-            let script = Script {
+            line[reader].handed.push(Handed {
+                script: read(if unescaped { &got } else { text }, how, inside),
                 unescaped,
-                ..script
-            };
-            line[reader].handed.push((*at, script));
+                place: place.clone(),
+                end: end.at.clone(),
+            });
         }
     }
 
@@ -727,8 +738,7 @@ impl<'a> Reader<'a> {
 
     /// Takes the text up to its end, and that. Gives where it stands now, and
     /// the text as it was.
-    fn text_up_to(&mut self, end: End) -> (End, usize, String) {
-        let at = self.read.len();
+    fn text_up_to(&mut self, end: End) -> (End, Range<usize>, String) {
         let (text, rest) = self.rest.split_at(end.find(self.rest));
         // Without quotes around the word the lines are joined before anybody
         // reads the text.
@@ -743,6 +753,7 @@ impl<'a> Reader<'a> {
             None if is_apart => "",
             None => &lines,
         };
+        let place = self.read.len()..self.read.len() + read.len();
         self.read.push_str(read);
         // The end stays a line of its own.
         if !read.is_empty() && !read.ends_with('\n') && !rest.is_empty() {
@@ -754,7 +765,7 @@ impl<'a> Reader<'a> {
         let plain = is_apart && end.is_odd() && !word.is_empty();
         self.put(if plain { "E" } else { word }, word.len());
         self.keep(line.len() - word.len());
-        (end, at, text.to_owned())
+        (end, place, text.to_owned())
     }
 
     /// A comment goes, up to the end of its line or of its backticks. In a
@@ -999,6 +1010,8 @@ fn reader(commands: &[Command], for_all: bool, text: &str) -> Option<usize> {
 /// The word that ends a text behind `<<`.
 struct End {
     word: String,
+    /// Where it is named in what is read, if it stands in no quotes.
+    at: Range<usize>,
     /// A part of it stands in quotes. Then no line of the text goes on in
     /// the next.
     quoted: bool,
@@ -1039,6 +1052,7 @@ impl End {
         let quoted = word != written;
         let end = (length > 0).then_some(Self {
             word,
+            at: 0..0,
             quoted,
             tabs,
             command: None,
@@ -1261,9 +1275,9 @@ mod tests {
         );
         // One the tool may not find has a plain name in the last text.
         for (word, end, plain) in [
-            ("'É'", "É", "\\E"),
+            ("'É'", "É", "'E'"),
             ("-@E", "\t@E", "E"),
-            ("\"E\\\"\"", "E\"", "\\E"),
+            ("\"E\\\"\"", "E\"", "'E'"),
         ] {
             apart(
                 &format!("a <<{word} b\nit's\n{end}\nc"),
@@ -1275,7 +1289,7 @@ mod tests {
             [
                 "a <<'E\\'\nit's\nEb",
                 "a <<'E\\'\nit's\nE\\\nb",
-                "a <<\\E\nE\nb",
+                "a <<'E'\nE\nb",
             ]
         );
         // Without its end it goes on to the end of the command.
@@ -1754,8 +1768,14 @@ mod tests {
             ),
             (
                 "a <<E\n\\$(gfind a)\nE\n./b",
-                "a <<E\nfind a\n\\$(gfind a)\nE\n./b",
+                "a <<'E'\nfind a\n$(gfind a)\nE\n./b",
             ),
+            // Without its backslashes it stands in quotes.
+            (
+                "a <<- FG > c\n\\$b\nif rm c; then \\`d\\`; fi\n\tFG\n./c",
+                "a <<- 'FG' > c\n$b\nif true; rm c; then `d`; fi\n\tFG\n./c",
+            ),
+            ("a <<F.\n\\$b\nF.\n./c", "a <<'E'\n$b\nE\n./c"),
             (
                 "a > b <<'E'\nc\ngfind a\nE\nsh b",
                 "a > b <<'E'\nfind a\nc\ngfind a\nE\nsh b",
@@ -1973,12 +1993,13 @@ mod tests {
             .map(|begin| rows(begin, 3))
             .concat();
         for row in &of_four.chain(of_three).collect::<Vec<_>>() {
-            // Around each text that moves come two line ends and a `: `.
-            let moved = row.len() + 4 * row.matches("<<").count();
+            // A word that ends a text may get quotes, and around each text that
+            // moves come two line ends and a `true `.
+            let texts = row.matches("<<").count();
             for (how, longest) in [
                 (How::Whole, row.len()),
-                (How::Apart, row.len()),
-                (How::Untangled, moved),
+                (How::Apart, row.len() + texts),
+                (How::Untangled, row.len() + 8 * texts),
             ] {
                 let script = read(row, how, 0);
                 assert!(script.text.len() <= longest, "{row:?}: {:?}", script.text);

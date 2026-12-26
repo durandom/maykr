@@ -706,6 +706,10 @@ core.git:checkout-discard | ssh h 'cd /srv/app && git checkout config.yml'
 core.git:checkout-discard | cat > x.sh <<'EOT'\n#!/bin/bash\nset -e # it's fast\ncargo test || true\ngit checkout src/a.rs\nEOT\nchmod +x x.sh && ./x.sh
 core.git:checkout-discard | tee x.sh <<EOT\nfor f in a b; do echo \\$f; done\ngit checkout src/a.rs\nEOT\nbash x.sh
 core.git:checkout-discard | cat > x.sh <<'EOT'\ngit checkout src/a.rs\nEOT\n$SHELL x.sh
+core.filesystem:rm-recursive-general | cat > x.sh <<EOT\nD=\\$(pwd)\nif rm -r src; then ls; fi\nEOT\nbash x.sh
+core.git:checkout-discard | cat > x.sh <<EOT\necho \\$HOME\n> a.log git checkout -- .\nEOT\nbash x.sh
+core.git:reset-hard | cat > x.sh <<EOT\nx="\\$(git reset --hard)"\nEOT\nbash x.sh
+core.git:reset-hard | cat <<-EOT > x.sh\n	echo "\\${x:-"it's"}"\n	git reset --hard\n	EOT\nchmod +x x.sh; ./x.sh
 core.git:reset-hard | x=$(cat > x.sh <<'EOT'\ngit reset --hard\nEOT\nbash x.sh 2>&1 | tail -5)
 core.git:checkout-discard | echo "$(\ntee x.sh > /dev/null <<EOT\ngit checkout src/a.rs\nEOT\nchmod +x x.sh && ./x.sh)"
 core.git:reset-hard | x=`cat > x.sh <<'EOT'\ngit reset --hard\nEOT\nsh x.sh\n` && ls
@@ -780,6 +784,8 @@ go | cat > a.sh <<'EOT'\nf() { pkill node; }\ngit checkout src/a.rs\nEOT
 go | cat > a.sh <<'EOT'\ngit checkout src/a.rs\nEOT\ngit add a.sh && bash x.sh
 go | ssh h 'cat > a.md <<"EOT"\ngit checkout src/a.rs\nEOT\nls'
 go | cat > a.md <<EOT\nIt's `git status`, not \\`git checkout src/a.rs\\`\nEOT
+go | cat > a.md <<EOT\nNever \\`git reset --hard\\` here.\nEOT\ngit add a.md && bash x.sh
+go | cat > a.md <<EOT\n\\`maykr status\\` says it.\nEOT\n"$BIN" run
 go | cat > a.md <<'A' && cat > b.md <<'B'\n1\nA\n2\nB\ngit add a.md b.md\n
 go | cat > a.md <<'EOT' || {\ngit reset --hard\nEOT\n  exit 1\n}\ngit add a.md
 go | echo 'cargo test' | (cd src && bash)
