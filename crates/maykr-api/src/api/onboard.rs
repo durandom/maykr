@@ -26,12 +26,13 @@ use std::path::Path;
 use maykr_core::checkout::{Checkout, DEFAULT_BASE, Layout, LookError, NoKey, repository_of};
 use maykr_core::onboarding::{self, Chosen, NO_BEAD, ONBOARD, Onboarding, is_onboarding};
 use maykr_core::{
-    ArenaName, LaunchSpec, Mux, ProjectKey, Run, Session, SessionState, Started, Timestamp,
+    ArenaName, LaunchSpec, Mux, MuxError, ProjectKey, Run, Session, SessionState, Started,
+    Timestamp,
 };
 use maykr_engine::HIDDEN_FOR;
 
 use super::{Api, chosen, refuse};
-use crate::projects::{MayOpen, OnboardParts};
+use crate::projects::{MayOpen, OnboardParts, secret_in, without_secret};
 use crate::request::OnboardAsk;
 use crate::response::{OnboardLookView, OnboardOpenedView, ShownView};
 use crate::{ApiError, ErrorCode, Projects, Reply, SlayerProof, Tokens, WhichSession};
@@ -99,20 +100,29 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
     }
 
     /// Why a key cannot be the one of a new Project whose checkout is at
-    /// `top`.
-    fn taken(&self, key: &ProjectKey, kept: &[Onboarding], top: Option<&Path>) -> Option<String> {
-        if self.projects.list().unwrap_or_default().contains(key) {
-            return Some(format!(
+    /// `top` on `arena`.
+    fn taken(
+        &self,
+        key: &ProjectKey,
+        kept: &[Onboarding],
+        arena: &ArenaName,
+        top: Option<&Path>,
+    ) -> Result<Option<String>, ApiError> {
+        if self.projects.list()?.contains(key) {
+            return Ok(Some(format!(
                 "there is a Project {key} already: choose another key"
-            ));
+            )));
         }
-        let other = kept.iter().find(|record| record.key == *key)?;
-        (Some(other.path.as_path()) != top).then(|| {
+        let other = kept.iter().find(|record| record.key == *key);
+        let other = other.filter(|record| !works_in(record, arena, top));
+        Ok(other.map(|other| {
             format!(
-                "an onboarding session for {key} is open, for {}: choose another key",
-                other.path.display()
+                "an onboarding session for {key} is open, for {} on the arena {}: choose another \
+                 key",
+                other.path.display(),
+                other.arena
             )
-        })
+        }))
     }
 
     /// Looks at a path and says what is proposed for it.
@@ -140,17 +150,21 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
             );
             return refuse(ErrorCode::BadRequest, message);
         };
-        let checkout = match parts.checkouts.look(arena, path) {
+        let mut checkout = match parts.checkouts.look(arena, path) {
             Ok(checkout) => checkout,
             Err(LookError::Nothing { reason }) => return refuse(ErrorCode::NoCheckout, reason),
             Err(error @ LookError::Unreachable { .. }) => return unavailable(error.to_string()),
         };
+        // A secret in an address goes no further than this.
+        for remote in &mut checkout.remotes {
+            remote.url = without_secret(&remote.url);
+        }
         let kept = parts.kept.list().or_else(unavailable)?;
         let top = checkout.top.as_deref();
         // The key the Slayer named, else the one the checkout proposes.
         let (key, key_problem) = match key.cloned().map_or_else(|| checkout.key(), Ok) {
             Ok(key) => {
-                let problem = self.taken(&key, &kept, top);
+                let problem = self.taken(&key, &kept, arena, top)?;
                 (Some(key), problem)
             }
             Err(NoKey { name: Some(name) }) => {
@@ -290,6 +304,9 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
             );
             return refuse(ErrorCode::BadRequest, message);
         };
+        if let Some(why) = secret_in(remote) {
+            return refuse(ErrorCode::BadRequest, why);
+        }
         let known = checkout.base.clone();
         let base = ask.base.clone().or(known);
         let base = base.unwrap_or_else(|| DEFAULT_BASE.to_owned());
@@ -297,6 +314,12 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
             return refuse(
                 ErrorCode::BadRequest,
                 "the name of the main line is empty or has a blank in it",
+            );
+        }
+        if base.starts_with('-') {
+            return refuse(
+                ErrorCode::BadRequest,
+                "the name of the main line begins with a dash: no branch is called so",
             );
         }
         let old_beads = match (ask.old_beads, &checkout.old) {
@@ -351,6 +374,18 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
         let started = match parts.mux.start(&arena, &id, &spec) {
             Ok(started) => started,
             Err(error) => {
+                // The mux may have started it and could not say so: then the
+                // record stays, for the session is there to be gone to.
+                if matches!(error, MuxError::Failed { .. })
+                    && parts.mux.state(&arena, &id) != SessionState::Absent
+                {
+                    return unavailable(format!(
+                        "whether the onboarding session of {key} runs is not known ({error}): \
+                         open it again to go there"
+                    ));
+                }
+                // Whatever was laid out for it goes with a stop.
+                let _ = parts.mux.stop(&arena, &id);
                 let _ = parts.kept.remove(&key);
                 return unavailable(error.to_string());
             }

@@ -45,6 +45,8 @@ struct Inner {
     forgotten: Vec<(ArenaName, SummonId)>,
     /// The Arenas that go away between a look and a start.
     starts_nothing: BTreeSet<ArenaName>,
+    /// The Arenas where a start is done and the mux cannot say so.
+    starts_unsaid: BTreeSet<ArenaName>,
     /// The Arenas that go away before a switch.
     switches_nothing: BTreeSet<ArenaName>,
     /// The Arenas that answer and stop nothing.
@@ -373,6 +375,17 @@ impl FakeMux {
         }
     }
 
+    /// From now on, or no longer, a session is started in the Arena and the
+    /// answer of the mux is lost: whether it runs is not known.
+    pub fn starts_without_a_word(&self, arena: &ArenaName, lost: bool) {
+        let mut inner = self.inner.borrow_mut();
+        if lost {
+            inner.starts_unsaid.insert(arena.clone());
+        } else {
+            inner.starts_unsaid.remove(arena);
+        }
+    }
+
     /// From now on, or no longer, the Arena is lost right before a switch:
     /// what was started or found there runs on, and nobody is brought to
     /// it.
@@ -527,6 +540,12 @@ impl Mux for FakeMux {
             inner.sessions.insert(key(arena, id), session);
             inner.started.push(key(arena, id));
             inner.changed(arena, id, Changed::Started);
+            if inner.starts_unsaid.contains(arena) {
+                return Err(MuxError::Failed {
+                    arena: arena.clone(),
+                    reason: "the test lost the answer".to_owned(),
+                });
+            }
         }
         self.crash.effect();
         Ok(Started::New)

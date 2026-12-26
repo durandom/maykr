@@ -197,7 +197,13 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
         which: &WhichSession,
         caller: &Caller,
     ) -> Result<Reply, ApiError> {
-        // An onboarding session is in no Project.
+        // The seat says which Project this is about.
+        let about = request.clone().in_project(which.seat().project.clone());
+        // An onboarding session is in no Project, and whoever sits in a
+        // seat reads in their own only.
+        if matches!(caller, Caller::Seat { .. }) {
+            self.project_of(&about, caller)?;
+        }
         if let Some((mux, arena, session)) = self.onboarding_session(which)? {
             let seen = self.look(&mux, &arena, session);
             let screen = self.screen(&mux, &seen);
@@ -206,8 +212,6 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
                 screen,
             });
         }
-        // The seat says which Project this is about.
-        let about = request.clone().in_project(which.seat().project.clone());
         let parts = self.projects.open(&self.project_of(&about, caller)?)?;
         let (arena, session) = meant(&parts.mux, &parts.config, which)?;
 

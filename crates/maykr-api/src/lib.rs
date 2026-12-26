@@ -32,7 +32,7 @@ pub use identity::{
 pub use mint::Minting;
 pub use projects::{
     Added, ByHand, Declaration, MayOpen, OnboardParts, Parts, Placed, ProjectError, Projects,
-    holds_credential,
+    holds_credential, secret_in, without_secret,
 };
 pub use request::{OnboardAsk, Part, Request, Since, TerminalClaim, Verb, WhichSession, Who};
 pub use response::{

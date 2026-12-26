@@ -270,7 +270,7 @@ fn the_prefix_of_an_old_store_is_the_key_and_a_key_that_is_taken_is_said() {
     assert_eq!(
         problem.as_deref(),
         Some(
-            "an onboarding session for widget is open, for /home/tester/work/widget: choose another key"
+            "an onboarding session for widget is open, for /home/tester/work/widget on the arena ganymede: choose another key"
         )
     );
 }
@@ -964,4 +964,161 @@ fn a_session_of_a_seat_opens_and_closes_no_onboarding_session() {
         assert_eq!(w.refused(&session, verb), ErrorCode::NotSlayer);
     }
     assert_eq!(w.projects.checkouts().looks(), 0);
+}
+
+#[test]
+fn a_session_of_a_seat_does_not_read_the_screen_of_an_onboarding_session() {
+    let w = super::world();
+    w.projects.onboards_in(&ganymede(), may());
+    w.projects.checkouts().make(&ganymede(), widget());
+    let open = Verb::OnboardOpen {
+        ask: ask("~/work/widget"),
+    };
+    w.call(&w.slayer(), open).expect("it opens");
+    let session = w.sentinel_at_work(&w.one);
+
+    // It works for the Slayer, in no Project: what stands there is not for
+    // a seat of another one.
+    let show = |which| Verb::SessionShow { session: which };
+    let by_seat = WhichSession::Seat(seat(&parsed("widget")));
+    let by_summon = WhichSession::Summon(summon(&parsed("widget")));
+    for which in [by_seat, by_summon] {
+        assert_eq!(
+            w.refused(&session, show(which.clone())),
+            ErrorCode::OtherProject
+        );
+        w.call(&w.slayer(), show(which)).expect("the Slayer looks");
+    }
+}
+
+#[test]
+fn one_key_has_one_checkout_on_all_arenas() {
+    let f = field();
+    f.projects.onboards_in(&triton(), may());
+    f.projects.checkouts().make(&triton(), widget());
+    f.open("~/work/widget").expect("it opens");
+
+    // The same path on another host is another checkout.
+    let there = OnboardAsk {
+        arena: Some(triton()),
+        ..ask("~/work/widget")
+    };
+    let (refused, message) = code(f.open_with(there));
+
+    assert_eq!(refused, ErrorCode::InUse);
+    assert_eq!(
+        message,
+        "an onboarding session for widget is open, for /home/tester/work/widget on the arena \
+         ganymede: choose another key"
+    );
+    let kept = f.projects.onboardings().list().expect("the records");
+    assert_eq!((kept.len(), &kept[0].arena), (1, &ganymede()));
+    assert_eq!(f.projects.mux().started().len(), 1);
+}
+
+#[test]
+fn an_address_with_a_secret_in_it_is_not_shown_and_not_taken() {
+    let f = field();
+    let secret = "https://me:s3cret@forge.example/acme/gadget.git";
+    f.projects.checkouts().make(
+        &ganymede(),
+        Made {
+            dir: "work/gadget".to_owned(),
+            remotes: vec![
+                ("fork".to_owned(), FORK.to_owned()),
+                ("origin".to_owned(), secret.to_owned()),
+            ],
+            ..widget()
+        },
+    );
+
+    let looked = f.look("~/work/gadget").expect("a checkout");
+
+    let shown = format!("{looked:?}");
+    assert!(!shown.contains("s3cret"), "{shown}");
+    let origin = &looked.checkout.remotes[1];
+    assert_eq!(origin.url, "https://me:***@forge.example/acme/gadget.git");
+    assert_eq!(looked.key, Some(parsed("gadget")));
+    // It would stand in the first message of the session, where every
+    // program of the host reads it, and in the files of the Project.
+    let (refused, message) = code(f.open("~/work/gadget"));
+    assert_eq!(refused, ErrorCode::BadRequest);
+    assert!(
+        message.contains("the address of the remote origin holds a secret")
+            && message.contains("git remote set-url origin")
+            && !message.contains("s3cret"),
+        "{message}"
+    );
+    assert_eq!(f.kept(), [""; 0]);
+    // The other remote has none.
+    let fork = OnboardAsk {
+        remote: Some("fork".to_owned()),
+        ..ask("~/work/gadget")
+    };
+    assert!(f.open_with(fork).is_ok());
+}
+
+#[test]
+fn a_main_line_that_reads_as_a_flag_is_refused() {
+    let f = field();
+    let flag = OnboardAsk {
+        base: Some("--apply".to_owned()),
+        ..ask("~/work/widget")
+    };
+    let (refused, message) = code(f.open_with(flag));
+    assert_eq!(refused, ErrorCode::BadRequest);
+    assert!(message.contains("begins with a dash"), "{message}");
+}
+
+#[test]
+fn a_start_nobody_can_tell_of_keeps_its_record_when_the_session_runs() {
+    let f = field();
+    let mux = f.projects.mux();
+    mux.starts_without_a_word(&ganymede(), true);
+
+    let (refused, message) = code(f.open("~/work/widget"));
+
+    assert_eq!(refused, ErrorCode::Unavailable);
+    assert!(message.contains("open it again to go there"), "{message}");
+    assert_eq!(f.kept(), ["widget"]);
+    // The same again goes there, and nothing is started twice.
+    mux.starts_without_a_word(&ganymede(), false);
+    let again = f.open("~/work/widget").expect("the one that runs");
+    assert_eq!(again.started, None);
+    assert_eq!(mux.started().len(), 1);
+}
+
+#[test]
+fn a_start_that_failed_leaves_no_directory_behind() {
+    let f = field();
+    let mux = f.projects.mux();
+    mux.starts_nothing(&ganymede(), true);
+
+    assert_eq!(code(f.open("~/work/widget")).0, ErrorCode::Unavailable);
+
+    assert_eq!(f.kept(), [""; 0]);
+    // What was laid out for the start goes with a stop.
+    assert_eq!(
+        mux.told_to_stop(),
+        [(ganymede(), summon(&parsed("widget")))]
+    );
+}
+
+#[test]
+fn the_project_may_get_another_key_than_the_session_has() {
+    // The old ids turned out to begin with another word than the key that
+    // was chosen, and the Slayer takes that word.
+    let f = field();
+    f.open("~/work/widget").expect("it opens");
+
+    f.declare("wd");
+
+    assert_eq!(f.tend(2), None);
+    assert_eq!(f.kept(), ["widget"]);
+    let about = Request::new(opening("uac")).in_project(parsed("wd"));
+    let uac = f.api().handle(&about, &f.slayer, t(3)).into_result();
+    assert!(matches!(uac, Ok(Reply::SeatOpened(_))), "{uac:?}");
+    assert!(f.close("widget"));
+    assert_eq!(f.kept(), [""; 0]);
+    assert_eq!(f.projects.mux().running().len(), 1);
 }

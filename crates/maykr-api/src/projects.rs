@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 
+use maykr_core::checkout::Remote;
 use maykr_core::rule::RuleSet;
 use maykr_core::steering::Steering;
 use maykr_core::{
@@ -141,6 +142,34 @@ pub fn holds_credential(remote: &str) -> bool {
     authority
         .rsplit_once('@')
         .is_some_and(|(user, _)| user.contains(':'))
+}
+
+/// The address of a remote as it can be shown: a secret in it is not.
+pub fn without_secret(remote: &str) -> String {
+    let split = remote
+        .split_once("://")
+        .filter(|_| holds_credential(remote));
+    let Some((scheme, rest)) = split else {
+        return remote.to_owned();
+    };
+    let (authority, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
+    let (login, host) = authority.rsplit_once('@').unwrap_or(("", authority));
+    let user = login.split(':').next().unwrap_or_default();
+    format!("{scheme}://{user}:***@{host}{path}")
+}
+
+/// Why the repository of a remote cannot be onboarded, when its address
+/// carries a secret: it would stand in the files of the Project, and in
+/// the first message of the onboarding session.
+pub fn secret_in(remote: &Remote) -> Option<String> {
+    holds_credential(&remote.url).then(|| {
+        let name = &remote.name;
+        format!(
+            "the address of the remote {name} holds a secret, and it would stand in the files of \
+             the Project. Take it out with `git remote set-url {name} <address>`, let git's \
+             credential helper keep it, and look again"
+        )
+    })
 }
 
 /// One file of a Project's configuration that a declaration is for.
