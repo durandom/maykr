@@ -439,6 +439,17 @@ fn a_seat_taken_by_hand_is_told_what_a_session_of_the_coordinating_role_is_told(
     let files = files::load(&it.site.home, &project, &known()).unwrap();
     let uac = &files.setups[files.rules.coordinator()];
     assert_eq!(by_hand.prompt, told(uac));
+
+    // The guard is for the sessions the daemon starts. This one it does not
+    // start: without the tool the seat is there to take all the same, and
+    // nothing is asked of the Arena for it.
+    for arena in [ganymede(), triton()] {
+        fs::remove_file(it.program(&arena, "guard")).unwrap();
+    }
+    let before = it.far.calls().len();
+    let by_hand = rest.by_hand(&project).expect("a hand on terminals");
+    assert_eq!(by_hand.prompt, told(uac));
+    assert_eq!(it.far.calls().len(), before);
 }
 
 /// What the Slayer can have opened, and what he is proposed, is what the

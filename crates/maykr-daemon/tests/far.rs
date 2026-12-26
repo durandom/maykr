@@ -11,14 +11,14 @@ use std::rc::Rc;
 
 use maykr_core::harness_config::{Host, Profile};
 use maykr_core::{
-    ArenaExec, ArenaName, Call, ExecError, GuardCall, LaunchSpec, Mux, MuxError, Ran, Secret,
-    SessionState, Started, SummonId, env,
+    ArenaExec, ArenaName, Call, CheckReport, ExecError, GuardCall, LaunchSpec, Mux, MuxError, Ran,
+    Secret, SessionState, Started, SummonId, ToolVersion, env,
 };
 use maykr_daemon::allowed::Allowed;
 use maykr_daemon::launch::{
     CONVERSATION, Ground, Place, Placing, TOKEN as TOKEN_FILE, session_dir,
 };
-use maykr_daemon::tools::LocalExec;
+use maykr_daemon::tools::{LocalExec, Recipe, Site};
 use maykr_daemon::{ArenaFiles, Contacts, Launching, RoleSetup, Setup};
 use maykr_testkit::arena_exec_contract::ArenaExecBench;
 use maykr_testkit::{Crash, FakeHarness, FakeMux, FarArena};
@@ -751,6 +751,24 @@ impl ArenaExec for Timed {
     }
 }
 
+/// A program that says what it is asked.
+struct Echo;
+
+impl Recipe for Echo {
+    fn binary(&self) -> &'static str {
+        "echo"
+    }
+    fn version_call(&self, binary: &str) -> Call {
+        Call::new(binary, &["1.2"])
+    }
+    fn read_version(&self, said: &str) -> Option<String> {
+        Some(said.trim().to_owned())
+    }
+    fn check(&self, _: &Site, _: &str, _: &ToolVersion) -> CheckReport {
+        unreachable!("it is only asked for its version")
+    }
+}
+
 #[test]
 fn a_command_that_only_moves_files_there_gets_little_time() {
     let scratch = Scratch::new("far");
@@ -759,7 +777,10 @@ fn a_command_that_only_moves_files_there_gets_little_time() {
     let files = ArenaFiles::new(Rc::clone(&way) as Rc<dyn ArenaExec>, triton());
     files.private_dir(&far.path("work")).unwrap();
     files.write_private(&far.path("work/file"), "text").unwrap();
+    // A program that is asked for its version may hang.
+    let said = files.new_enough(&Echo, "/bin/echo");
+    assert_eq!(said, Ok("1.2".to_owned()));
     let given = way.1.take();
-    assert_eq!(given.len(), 2);
+    assert_eq!(given.len(), 3);
     assert!(given.iter().all(|left| *left <= maykr_api::FILE_CALL));
 }

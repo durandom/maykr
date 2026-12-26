@@ -29,7 +29,7 @@ use maykr_core::{
 use maykr_daemon::allowed::Allowed;
 use maykr_daemon::launch::{Ground, Place, Placing};
 use maykr_daemon::programs::{ArenaPrograms, PROGRAMS};
-use maykr_daemon::tools::{LocalExec, new_enough};
+use maykr_daemon::tools::LocalExec;
 use maykr_daemon::{ArenaFiles, Contacts, Home, guard_rules};
 use maykr_forge_git::GitForge;
 use maykr_guard_dcg::{RULES_FILE, TRIAL, rules_file, shipped};
@@ -267,8 +267,7 @@ fn harness_obeys_a_guard(arena: &ArenaName, seats: &ArenaSeats) -> Result<(), St
         return Ok(());
     };
     let path = program.display().to_string();
-    let files = files_of(arena, seats);
-    let asked = new_enough(files.exec(), arena, &ClaudeRelease::new(), &path);
+    let asked = files_of(arena, seats).new_enough(&ClaudeRelease::new(), &path);
     asked.map(|_| ()).map_err(|why| {
         format!(
             "nothing is started on the arena {arena} with the {HARNESS} at {path}: {why}. Install a newer one there; where the daemon places it: maykr tool upgrade {HARNESS} --arena {arena}"
