@@ -481,6 +481,20 @@ before it.
 What still goes stands in "What the guard does not see". Nobody has run the tool on Linux or behind a real
 harness: see "More" and "`guard3` and `pi`".
 
+### Checks
+
+On commit `84ff078`, with `main` at `5b3d4b7`, one after the other. After it only this note changed. `main`
+was merged twice, both times without a conflict.
+
+| Check | Exit | Tests |
+|---|---|---|
+| `sh scripts/check.sh`, first run | 1 | 3,470 passed, 0 failed, 668 left out. Red for loose objects in `target/debug/deps`. They came from builds of this branch before `main` brought the profile that keeps them out. The build directory was cleared once, as the check says |
+| `sh scripts/check.sh`, second run | 0 | 3,470 passed, 0 failed, 668 left out |
+| `sh scripts/check.sh --full` | 0 | 4,138 passed, 0 failed, none left out; 92 lines "not run" for want of a second host, another tool or a switch, and these count as passed |
+| `sh scripts/rehearsal.sh` | 0 | 9 passed, `demo.test.sh` ok |
+
+16 tests of the full check asked dcg 0.18.1 itself.
+
 ## Wording for the other files
 
 `PLAN.md`, step 1, the list of backend names: add `dcg`. The same in the rule about the core in
