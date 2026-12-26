@@ -11,6 +11,11 @@
 //! next adoption brings the rest and nothing twice: a second record of the
 //! same creation would be one the adapter cannot read, so no bead that is
 //! there ever comes into an import.
+//!
+//! An import leaves many times its size behind: the engine keeps what every
+//! single write replaced. So the store is cleaned after one in earnest. The
+//! tool's clean keeps every bead, the journal and the engine's own history,
+//! and one that is killed leaves the store as it was: `docs/build/pieces.md`.
 
 use std::path::Path;
 
@@ -21,15 +26,26 @@ use serde_json::{Value, json};
 
 use crate::envelope::Envelope;
 use crate::journal::{DATA, Projection};
+use crate::tool::HOUSEKEEPING;
 use crate::{BdStore, StoreError, beside_of, check_label, check_title, forget, unavailable};
 
 /// The import, with its rows on standard input.
 const IMPORT: &[&str] = &["import", "--json", "-"];
 
+/// Takes away what nothing in the store refers to any more. Without the
+/// first flag the tool also deletes beads that were closed long ago.
+const CLEAN: &[&str] = &["gc", "--skip-decay", "--force"];
+
 impl BdStore {
     /// `BeadStore::adopt`.
     pub(crate) fn bring(&self, beads: &[OldBead], at: Timestamp) -> Result<Adopted, BeadError> {
-        let held: Vec<Bead> = self.current()?.beads().cloned().collect();
+        // An import runs on when the daemon that began it dies. So what is
+        // there is read anew, and not taken from what this daemon wrote.
+        let (held, head) = {
+            let read = self.latest()?;
+            let held: Vec<Bead> = read.beads().cloned().collect();
+            (held, read.head())
+        };
         let adoption = Adoption::of(&held, beads)?;
         if adoption.new.is_empty() {
             return Ok(adoption.made());
@@ -45,6 +61,14 @@ impl BdStore {
         let actor = envelope.text().map_err(nothing)?;
         self.rehearse(&actor, &rows, &adoption.new)
             .map_err(|error| nothing(error.to_string()))?;
+        // A bead that came since would be made a second time.
+        if self.latest()?.head() != head {
+            return Err(nothing(
+                "the store changed meanwhile, as an import does that a daemon before this one \
+                 began; the same adoption again brings the rest"
+                    .to_owned(),
+            ));
+        }
 
         let done = self.write(envelope, IMPORT, Some(&rows));
         // The journal says what is there, whatever the tool said.
@@ -65,6 +89,10 @@ impl BdStore {
         let left_out = left_out(&read, &adoption.new);
         let mut done = adoption.made();
         done.dropped.extend(left_out);
+        // The beads are there. That it takes too much room is no reason to
+        // say that they are not.
+        let cleaned = self.call(HOUSEKEEPING, CLEAN, None);
+        done.not_cleaned = cleaned.err().map(|error| error.to_string());
         Ok(done)
     }
 

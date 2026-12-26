@@ -7,29 +7,38 @@ branch does not touch. The wording proposed for both stands at the end.
 
 ## How it is used
 
-On the host where the old store is, its own tool writes the beads into a file:
+As the Slayer, on the host where the old store is, and in its checkout:
+
+    maykr onboard --adopt-from .                               # preview, with the old beads
+    maykr onboard --check "<command>" --adopt-from . --apply   # the Project and its old beads
+    maykr project adopt <project> --from-store <directory>     # a Project that is there: preview
+    maykr project adopt <project> --from-store <directory> --apply
+
+The CLI has the tool of the old store make a file with the beads, reads it and removes it. The tool
+is the `bd` on your `PATH`; `--old-tool <path>` names another one. Or in two steps, with a file
+made by hand:
 
     bd --readonly export --include-infra -o <file>
-
-Then, as the Slayer:
-
-    maykr onboard --adopt <file>                               # preview, with the old beads
-    maykr onboard --check "<command>" --adopt <file> --apply   # the Project and its old beads
-    maykr project adopt <project> <file>                       # a Project that is there: preview
+    maykr onboard --check "<command>" --adopt <file> --apply
     maykr project adopt <project> <file> --apply
 
 - A preview asks the daemon nothing. It shows how many beads there are, the open ones with their
-  titles, and what stays behind.
-- `--apply` is one request. The answer says how many came over and names every bead and every
-  link that did not. The tracker of the Project gets the same as a comment, with at most twenty
-  names of a sort.
+  titles, what stays behind, and in how many pieces they would go. From a directory `--apply` has
+  the store exported anew, so what was written there after the preview comes over too. The preview
+  says so.
+- `--apply` sends the beads in pieces of some 350, one after the other, and says after each how far
+  it is. Each takes five to ten seconds, and in between the daemon answers others. The answer says
+  how many came over and names every bead and every link that did not. The tracker of the Project
+  gets the same as one comment at the end, with at most twenty names of a sort.
 - The same command may be run again. A bead that came over before is not touched, and none comes
   twice.
-- `maykr onboard` says so when the checkout has an old store, and how the file is made. So does
-  `maykr project adopt` without a file, or with one that is not there.
+- After a stop, whatever stopped it, whole pieces are there. The error says how many beads came
+  over and which command brings the rest. When it stopped at a go, put a hold above first.
+- `maykr onboard` says so when the checkout has an old store, and names both ways. So does
+  `maykr project adopt` without old beads.
 - `maykr list --label adopted --state open` shows what could be work. Nothing starts without a go.
 
-Keep the file outside the checkout, and remove it afterwards. It holds every old bead.
+Keep a file made by hand outside the checkout, and remove it afterwards. It holds every old bead.
 
 ## Done
 
@@ -45,13 +54,17 @@ Keep the file outside the checkout, and remove it afterwards. It holds every old
 - The check of a new version of the tool has a case for it. A version that takes no old beads is
   not taken into use.
 - A new crate, `adapters/old-store`, reads the file. It knows what an export looks like and what
-  becomes of an old bead. It does not open the old store and runs no tool.
+  becomes of an old bead. It does not open the old store. For the CLI it can have the old tool
+  export one.
 - The API has the verb `project_adopt`, and `project_declare` may carry old beads. Both are the
   Slayer's.
 - The CLI has the commands above. Only its `main.rs` uses the reader. The library gets it as a
   function, and its tests use a made-up one.
 - One test goes the whole way with the real tool: an old store made with it, the export as the
   CLI says it, the reader, and the request that adds the Project and brings its beads.
+
+Later came the pieces, the clean after an import and the way from a directory: see
+`docs/build/pieces.md`.
 
 No dependency came in from outside, and no configuration.
 
@@ -81,7 +94,7 @@ No dependency came in from outside, and no configuration.
 - The mark of an adopted bead is the metadata entry `adopted`. The label of the same name is for
   finding such beads. Neither is reserved: whoever takes the entry off makes the bead one that a
   later adoption takes for another bead with that id. It is left alone and named then.
-- A second old bead with the id of a first counts as one whose id is taken.
+- A second old bead with the id of a first counts as one whose id is taken. The reader gives none.
 - A link is not made when its other end did not come over, when a bead would lie below itself, or
   when it would wait for itself. It is named with both ids, not with its sort.
 - What the tool leaves out on its own is named the same way. It takes a ring over a parent and a
@@ -98,12 +111,27 @@ No dependency came in from outside, and no configuration.
   how many came over and that the same command brings the rest.
 - When a Project was added and its old beads fail, the Project stays, and the error says both.
 - The comment on the tracker is written after every adoption that went well, also when nothing
-  new came. When it cannot be written, the error says that the beads are there.
-- Of the 4 MiB of a request, 64 KiB are kept for the rest of it. A file with more is refused with
-  its size, in the preview already.
-- A file that is missing, wrong or too large is a wrong command line: nothing is sent, and the
-  command ends with 2.
+  new came. Pieces are one adoption: the last request has it written. When it cannot be written,
+  the error says that the beads are there.
+- A piece ends where its import would take more than about three seconds, or at half a request. A
+  bead comes in the same piece as its parent and what it waits for, or in a later one.
+- Of the 4 MiB of a request, 64 KiB are kept for the rest of it. A single bead that needs more is
+  refused by its id, in the preview already.
+- A file that is missing or wrong, a bead that is too large and an export that fails or is empty
+  are a wrong command line: nothing is sent, and the command ends with 2.
+- After every import the store is cleaned. When that fails the beads are there all the same, and
+  the answer says that the store takes more room than it needs.
 - The preview shows a hundred open beads and counts the rest. `--json` has all of them.
+- An id that begins with a dash, a title of more than 500 bytes and an id or a label of more than
+  255 characters are refused while the file is read, before anything is sent. The daemon would
+  refuse them only at their piece.
+- A file that names a bead twice is refused: an old store holds each once, so another may be missing.
+- An export of a store maykr keeps for a Project is refused: it is no old store. It is known by the
+  names of the writers and by the mark `adopted`.
+- The old tool gets none of its own variables (`BEADS_*`, `BD_*`) but the ones that say who asks,
+  and no `GIT_DIR`, `GIT_COMMON_DIR` or `GIT_WORK_TREE`: the directory named is the one that counts.
+- When the same command brings the rest after a stop, it also names the links that were not made
+  before the stop.
 - In the file, a line that is no bead is left out and counted. A line that cannot be read stops
   all of it. The error names the line by its number and does not repeat it.
 - The entry `adopted` names no owner, no assignee and no author. The names of old authors stand
@@ -122,21 +150,22 @@ No dependency came in from outside, and no configuration.
 6. There is no backup before an adoption, but a rehearsal on a copy. There is no undo.
 7. A later adoption that would put a bead below a go is refused until a hold is above it. The go
    would cover beads the Slayer has not seen here.
-8. The file is the only way in. maykr does not run the old tool. That costs one more command per
-   project, once, and works on every host and with a central server too.
+8. A file is the only thing that reaches the daemon, and the daemon runs no old tool and opens no
+   old store. The CLI may have the old tool make the file, for the caller and with the caller's
+   rights, when a command line names the directory. A session may not.
 9. The released CLI has an adapter crate in it now, the first one.
 
 ## Open
 
-- **A big project does not come over.** Two limits stand in the way.
-  - One request holds 4,032 KiB of beads, between 1,300 and 3,000 of them. More is refused before
-    anything is sent.
-  - One call of the tool may take 45 s. An import that needs longer fails in the rehearsal, and
-    nothing is written. On the machine of the build this limit was met first, somewhere between
-    1,600 and 2,700 beads: see the table below. A quiet host takes more, so it is worth another
-    try there.
-  - Do not split the file by hand: a link to a bead of another piece is lost. Sending pieces is to
-    be built when such a project is to come over.
+- The limits that are left are those of a single bead: 4,032 KiB, and what the tool imports in 45 s,
+  which is some 40,000 comments. The first is refused before anything is sent. The second fails in
+  the rehearsal of its piece, and the pieces before it are there.
+- Do not split a file by hand: a link to a bead of another part may be lost. The CLI cuts it so that
+  none is.
+- Of beads in several rings over parents and dependencies, one request may lose a link that pieces
+  keep. Every link that is not made is named.
+- A bead that the store refuses for a reason nobody knows yet stops the adoption at its piece. The
+  ones before it have come over.
 - Which other projects come over, and when.
 
 ## What the tool showed
@@ -166,7 +195,7 @@ All with version 1.4.2, in throwaway directories, with made-up beads.
   its id no label and no closing. The call fails and says so. Such an id is not refused: the tool
   makes none.
 
-How long one adoption takes, from the command to its answer: the CLI over a real socket, the API
+How long an adoption in one request took, before there were pieces, from the command to its answer: the CLI over a real socket, the API
 and the store adapter, with made-up beads of about 1.5 KB. Several builds ran on the machine, so a
 quiet one is faster. (The design measured 7.5 s for one import of 1,000 beads and 25 s for 3,000;
 here one of 1,000 took 17 to 19 s.)
@@ -177,6 +206,8 @@ here one of 1,000 took 17 to 19 s.)
 | 1,000 | 1.5 MiB | 38 s | 1 s |
 | 1,600 | 2.4 MiB | 61 s | 1 s |
 | 2,700 | 4.1 MiB | refused after 46 s, nothing written | |
+
+In pieces 2,500 came over in under a minute, see `docs/build/pieces.md`.
 
 The last one met the limit of one call in four tries out of four, also when the machine had less
 to do. Its request of 3.6 MiB got over the socket whole. Nothing of the copy stayed.
@@ -204,8 +235,8 @@ to do. Its request of 3.6 MiB got over the socket whole. Nothing of the copy sta
 
 - Every adopted bead shows the time of its adoption. When it was made and closed over there stands
   in the entry `adopted`.
-- The daemon answers nobody while it adopts. A few beads take about three seconds, 1,600 took a
-  minute on a busy machine.
+- The daemon answers nobody while it adopts a piece, five to ten seconds. Between two pieces it
+  does.
 
 ## For whoever merges this
 

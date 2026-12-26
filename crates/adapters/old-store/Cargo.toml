@@ -11,3 +11,7 @@ serde_json = "1"
 # Reads the times in an export.
 time = { version = "0.3", features = ["parsing"] }
 maykr-core = { path = "../../maykr-core" }
+
+[dev-dependencies]
+# Says which tests were not run, for want of the tool.
+maykr-testkit = { path = "../../maykr-testkit" }

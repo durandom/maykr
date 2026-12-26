@@ -74,6 +74,9 @@ enum Broken {
     /// Where it should open the copy of the store it opens another one,
     /// which is whole and holds nothing.
     Elsewhere,
+    /// Its clean takes beads away that were closed long ago, whatever it is
+    /// told.
+    Forgetful,
 }
 
 /// A script that says it is `bd` of another version and is the real
@@ -88,6 +91,9 @@ fn stand_in(says: &str, broken: Option<Broken>, log: &Path) -> String {
                 return format!(
                     "case \"$BEADS_DIR\" in */beads.next) BEADS_DIR='{log}.other/beads'; export BEADS_DIR;; esac\n"
                 );
+            }
+            Broken::Forgetful => {
+                return format!("if [ \"$1\" = gc ]; then exec '{real}' gc --force; fi\n");
             }
             Broken::Command(command) => command,
             Broken::Store(name) => return format!(
@@ -571,9 +577,35 @@ fn a_version_that_takes_no_old_beads_is_not_taken_into_use() {
     };
     // The journal and the backup are checked with an old bead in the store.
     assert_eq!(case.name, SMOKE_CASES[4]);
-    assert_eq!(SMOKE_CASES.len(), 7);
+    assert_eq!(SMOKE_CASES.len(), 8);
     let why = case.failure.as_deref().unwrap_or_default();
     assert!(why.contains("import is broken in this build"), "{why}");
+}
+
+/// The clean after old beads must take away what nobody uses and nothing
+/// else. A version that reads its flags in another way is found out by a bead
+/// that was closed long ago.
+#[test]
+#[ignore = "full check: needs the real bd"]
+fn a_version_whose_clean_fails_or_deletes_old_beads_is_not_taken_into_use() {
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
+    }
+    for (broken, said) in [
+        (Broken::Command("gc"), "gc is broken in this build"),
+        (Broken::Forgetful, "old-3"),
+    ] {
+        let bench = Bench::new();
+        bench.with_real_in_use();
+        bench.publish_stand_in(NEXT, Some(broken));
+        let refused = bench.upgrade(&[REAL, NEXT]);
+        let Upgrade::CheckFailed { failed, .. } = &refused else {
+            panic!("the check fails: {refused:?}");
+        };
+        assert_eq!(failed[0].name, SMOKE_CASES[5], "{failed:?}");
+        let why = failed[0].failure.as_deref().unwrap_or_default();
+        assert!(why.contains(said), "{why}");
+    }
 }
 
 #[test]

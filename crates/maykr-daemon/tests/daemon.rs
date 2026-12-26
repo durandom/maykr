@@ -490,6 +490,7 @@ fn a_project_that_got_old_beads_is_beaten_at_once() {
             beads: vec![OldBead::new(parsed("old-1"), BeadKind::Task, "Old")],
             ..Backlog::default()
         },
+        part: maykr_api::Part::All,
     };
     stage.ok(&stage.slayer, adopt);
     assert_eq!(stage.turns(), [one]);

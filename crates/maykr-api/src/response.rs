@@ -556,7 +556,7 @@ pub struct SummonView {
 }
 
 /// What came of the old beads that were handed in.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AdoptedView {
     /// So many came over now and are open.
     pub open: u32,
@@ -569,6 +569,31 @@ pub struct AdoptedView {
     /// The links that were not made: the other end did not come over, or a
     /// bead would lie below itself or wait for itself.
     pub dropped: Vec<Link>,
+    /// Why the store could not be cleaned afterwards. The beads are there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub not_cleaned: Option<String>,
+}
+
+impl AdoptedView {
+    /// How many beads were made.
+    pub fn came(&self) -> u32 {
+        self.open.saturating_add(self.closed)
+    }
+
+    /// What came of this and of the piece that was sent after it.
+    #[must_use]
+    pub fn and(mut self, next: Self) -> Self {
+        // A store that was cleaned later is clean.
+        if next.came() > 0 || next.not_cleaned.is_some() {
+            self.not_cleaned = next.not_cleaned.clone();
+        }
+        self.open = self.open.saturating_add(next.open);
+        self.closed = self.closed.saturating_add(next.closed);
+        self.there = self.there.saturating_add(next.there);
+        self.taken.extend(next.taken);
+        self.dropped.extend(next.dropped);
+        self
+    }
 }
 
 /// A bead that is not closed on a report, because its head has not landed.

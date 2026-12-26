@@ -1,7 +1,7 @@
 //! Old beads through the API: the Slayer has them copied into a Project
 //! that is there, or hands them in when the Project is declared.
 
-use maykr_api::{AdoptedView, ApiError, Credentials, ErrorCode, Reply, Request, Verb};
+use maykr_api::{AdoptedView, ApiError, Credentials, ErrorCode, Part, Reply, Request, Verb};
 use maykr_core::protocol::ADOPTED;
 use maykr_core::{
     Actor, Backlog, BeadFilter, BeadId, BeadKind, BeadStore, Comment, LeftOut, Link, NewBead,
@@ -37,6 +37,7 @@ fn adopt(w: &World, backlog: Backlog) -> Verb {
     Verb::ProjectAdopt {
         project: w.project.clone(),
         backlog,
+        part: Part::All,
     }
 }
 
@@ -47,6 +48,7 @@ fn view(open: u32, closed: u32, there: u32) -> AdoptedView {
         there,
         taken: Vec::new(),
         dropped: Vec::new(),
+        not_cleaned: None,
     }
 }
 
@@ -82,6 +84,7 @@ fn only_the_slayer_adopts() {
     let elsewhere = Verb::ProjectAdopt {
         project: parsed("nowhere"),
         backlog: backlog(),
+        part: Part::All,
     };
     assert_eq!(w.refused(&slayer, elsewhere), ErrorCode::NoProject);
 }
@@ -248,6 +251,7 @@ fn declare(backlog: Option<Backlog>) -> Request {
         project: parsed("shop"),
         declaration: declaration(),
         backlog,
+        part: Part::All,
     })
 }
 
@@ -332,6 +336,7 @@ fn a_project_that_was_added_stays_and_the_error_says_so() {
     let adopt = Request::new(Verb::ProjectAdopt {
         project: shop,
         backlog: first,
+        part: Part::All,
     });
     assert!(call(adopt, 3).is_ok());
     let again = call(declare(Some(backlog())), 4);
@@ -343,4 +348,126 @@ fn a_project_that_was_added_stays_and_the_error_says_so() {
         ),
         "{again:?}"
     );
+}
+
+fn part(w: &World, beads: Vec<OldBead>, left_out: Vec<LeftOut>, part: Part) -> Verb {
+    Verb::ProjectAdopt {
+        project: w.project.clone(),
+        backlog: Backlog { beads, left_out },
+        part,
+    }
+}
+
+/// Many old beads come in several requests. The tracker is told once, by the
+/// last one, and what it says is what came of all of them.
+#[test]
+fn the_tracker_is_told_once_what_came_of_all_the_pieces() {
+    let w = world();
+    let slayer = w.slayer();
+    let gone = OldBead {
+        dependencies: [parsed("shop-9")].into(),
+        ..closed("shop-2")
+    };
+    let mut before = AdoptedView::default();
+    for (seconds, beads) in [(1, vec![closed("shop-1"), gone]), (2, vec![old("shop-3")])] {
+        let request = part(&w, beads, Vec::new(), Part::Piece);
+        let answer = w.call_at(&slayer, request, t(seconds));
+        let Ok(Reply::ProjectAdopted { adopted, .. }) = answer else {
+            panic!("not adopted: {answer:?}");
+        };
+        before = before.and(adopted);
+        assert_eq!(told(&w), [], "not before the last one");
+    }
+    let link = Link {
+        from: parsed("shop-2"),
+        to: parsed("shop-9"),
+    };
+    let expected = AdoptedView {
+        dropped: vec![link],
+        ..view(1, 2, 0)
+    };
+    assert_eq!(before, expected);
+
+    // It may bring beads itself. The answer says what this one did.
+    let last = Part::Last { before };
+    let request = part(&w, vec![old("shop-4")], backlog().left_out, last);
+    let answer = w.call_at(&slayer, request, t(3));
+
+    let expected = Reply::ProjectAdopted {
+        project: w.project.clone(),
+        adopted: view(1, 0, 0),
+        left_out: backlog().left_out,
+    };
+    assert_eq!(answer, Ok(expected));
+    let [note] = &told(&w)[..] else {
+        panic!("one comment: {:?}", told(&w));
+    };
+    assert_eq!(
+        note.text,
+        "Old beads came over: 4 (2 open, 2 closed). There already: 0.\n\
+         Left out: 2 agent beads, 1 steering labels.\n\
+         Links that were not made: shop-2 to shop-9."
+    );
+}
+
+#[test]
+fn a_project_is_added_with_the_first_piece_and_its_tracker_is_not_told_yet() {
+    let (projects, tokens, proof) = empty();
+    let mut api = api_over(&projects, &tokens, &proof);
+    let slayer = login(&mut api, &proof, t(0));
+    let Verb::ProjectDeclare {
+        project,
+        declaration,
+        backlog,
+        ..
+    } = declare(Some(backlog())).verb
+    else {
+        unreachable!()
+    };
+    let request = Request::new(Verb::ProjectDeclare {
+        project: project.clone(),
+        declaration,
+        backlog,
+        part: Part::Piece,
+    });
+
+    let answer = api.handle(&request, &slayer, t(1)).into_result();
+
+    let Ok(Reply::ProjectDeclared {
+        created: true,
+        tracker,
+        adopted: Some(adopted),
+        ..
+    }) = answer
+    else {
+        panic!("not declared: {answer:?}");
+    };
+    assert_eq!(adopted, view(1, 2, 0));
+    let tracker = projects.store(&project).show(&tracker).unwrap();
+    assert_eq!(tracker.comments, []);
+}
+
+/// A client that sends everything at once says nothing of parts, as before.
+#[test]
+fn a_request_without_a_part_is_all_of_it() {
+    let verb = Verb::ProjectAdopt {
+        project: parsed("shop"),
+        backlog: Backlog::default(),
+        part: Part::All,
+    };
+    let text = serde_json::to_string(&verb).unwrap();
+    assert!(!text.contains("part"), "{text}");
+    assert_eq!(serde_json::from_str::<Verb>(&text).unwrap(), verb);
+}
+
+#[test]
+fn a_store_that_was_cleaned_by_a_later_piece_is_clean() {
+    let dirty = |open| AdoptedView {
+        not_cleaned: Some("the disk is full".to_owned()),
+        ..view(open, 0, 0)
+    };
+    assert_eq!(dirty(1).and(view(1, 0, 0)), view(2, 0, 0));
+    // A piece that brought nothing cleaned nothing either.
+    assert_eq!(dirty(1).and(view(0, 0, 0)), dirty(1));
+    assert_eq!(view(1, 0, 0).and(dirty(1)), dirty(2));
 }

@@ -237,6 +237,7 @@ fn the_slayer_declares_a_project_and_it_is_written_down_and_added_in_one_step() 
         project: parsed("widget"),
         declaration,
         backlog: None,
+        part: maykr_api::Part::All,
     };
 
     let answer = api.handle(&Request::new(declare(declaration())), &slayer, t(1));
@@ -340,6 +341,7 @@ fn a_declaration_that_is_wrong_is_refused_before_anything_is_written_down() {
             project: project.clone(),
             declaration,
             backlog: None,
+            part: maykr_api::Part::All,
         };
         let Response::Refused(error) = api.handle(&Request::new(verb), &slayer, t(1)) else {
             panic!("declared: {why}");
@@ -367,6 +369,7 @@ fn a_declaration_of_a_project_that_cannot_be_added_is_taken_back() {
             project: parsed("widget"),
             declaration,
             backlog: None,
+            part: maykr_api::Part::All,
         })
     };
     projects.refuse_adds(Some("the remote does not answer"));

@@ -471,6 +471,7 @@ fn every_verb(w: &World) -> Vec<Verb> {
             project: parsed("another"),
             declaration: declaration(),
             backlog: Some(Backlog::default()),
+            part: maykr_api::Part::All,
         },
         Verb::ProjectAdopt {
             project: w.project.clone(),
@@ -478,6 +479,7 @@ fn every_verb(w: &World) -> Vec<Verb> {
                 beads: vec![OldBead::new(parsed("old-1"), BeadKind::Task, "Old")],
                 left_out: Vec::new(),
             },
+            part: maykr_api::Part::All,
         },
         Verb::ProjectList {},
         Verb::WorktreeShow {

@@ -48,5 +48,8 @@ serde_json = "1"
 ratatui = { version = "0.30.2", default-features = false }
 maykr-hud = { path = "../../maykr-hud" }
 maykr-git-lab = { path = "../git-lab" }
+# Old beads on their whole way: the command line, and what reads the export.
+maykr-cli = { path = "../../maykr-cli" }
+maykr-old-store = { path = "../old-store" }
 # The Arena with a file system of its own, and a mux in memory.
 maykr-testkit = { path = "../../maykr-testkit" }

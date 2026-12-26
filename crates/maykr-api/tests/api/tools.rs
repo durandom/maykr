@@ -381,6 +381,7 @@ fn old_beads_are_not_adopted_while_an_upgrade_copies_the_work() {
         maykr_api::Request::new(Verb::ProjectAdopt {
             project: w.project.clone(),
             backlog,
+            part: maykr_api::Part::All,
         })
     };
     let wanted = maykr_api::Request::new(upgrade("work-store"));

@@ -15,12 +15,12 @@ use maykr_core::{
     VariableName,
 };
 
-use crate::adopt;
 use crate::again::{After, after};
 use crate::args::{Command, Parsed};
 use crate::credential::NOT_SHOWN;
 use crate::seat;
 use crate::toon::{CLIP, Cell, Toon, clip, span, time};
+use crate::{adopt, onboard};
 use crate::{commands, opening, session};
 
 /// How much of a text a row of a table shows before it cuts.
@@ -71,9 +71,16 @@ impl Ctx<'_> {
         }
     }
 
+    /// Whether the command has the tool of an old store export them.
+    fn exports(&self) -> bool {
+        adopt::runs_the_tool(self.command.path, self.parsed)
+    }
+
     /// Whether the command brings old beads.
     fn adopts(&self) -> bool {
-        self.is(&adopt::WORDS) || self.parsed.has("adopt")
+        self.is(&adopt::WORDS)
+            || self.parsed.has(onboard::ADOPT)
+            || self.parsed.has(adopt::ADOPT_FROM)
     }
 
     fn full(&self) -> bool {
@@ -541,6 +548,14 @@ fn adopted(
         hints.push(
             "A link in `dropped` was not made: the other bead did not come over, or one of them \
              would wait for itself"
+                .to_owned(),
+        );
+    }
+    if let Some(why) = &adopted.not_cleaned {
+        out.text(0, "not_cleaned", why);
+        hints.push(
+            "The beads are there. Only the clean of the store after them failed: it takes more \
+             room on the disk until old beads come over the next time"
                 .to_owned(),
         );
     }
@@ -1204,6 +1219,11 @@ pub fn advice(error: &ApiError, ctx: Option<&Ctx>) -> Vec<String> {
             "to see the secrets, who each is for and whether it has a value",
         )],
         // Some of them may be there: `Unavailable` says nothing of that.
+        ErrorCode::Unavailable if ctx.is_some_and(Ctx::exports) => vec![
+            "The same command may be run again, no bead comes twice. When the store does not take \
+             a bead, correct it in the old store, or make a file without it and name that"
+                .to_owned(),
+        ],
         ErrorCode::Unavailable if ctx.is_some_and(Ctx::adopts) => vec![
             "The same command may be run again, no bead comes twice. When the store does not take \
              a bead, take its line out of the file first"
