@@ -22,8 +22,8 @@ use std::ops::Range;
 use std::path::Path;
 
 use crate::apart::{
-    behind_words_of_the_shell, by_itself, is, is_terminal, may_run_a_text, quoted, reads_its_input,
-    shell, starts_a_shell, unquoted,
+    begin, by_itself, is, is_behind_words_of_the_shell, is_of_the_shell, is_terminal,
+    may_run_a_text, quoted, reads_its_input, shell, starts_a_shell, unquoted,
 };
 use crate::checkout::Here;
 use crate::rules::LONGEST;
@@ -50,7 +50,7 @@ pub(crate) fn texts(command: &str, dir: &Path, home: Option<&Path>) -> Vec<Strin
     for how in [How::Apart, How::Untangled] {
         let apart = read(begun, how, 0);
         let mut lines = String::new();
-        let whole = misread(&apart, false, Here::new(dir, home), 0, &mut lines);
+        let whole = misread(&apart, false, Here::new(dir, home), &mut lines);
         if whole == texts[1] {
             lines.pop();
         } else {
@@ -74,8 +74,7 @@ pub(crate) fn texts(command: &str, dir: &Path, home: Option<&Path>) -> Vec<Strin
 /// quotes by the command that is piped into it. It stands there once more where
 /// that shell gets or takes something else than is written, where it can be
 /// nothing but its script, and where it is typed in another terminal. A shell
-/// that `waits` may be handed any text of its script. `inside` says how many
-/// scripts are around this one.
+/// that `waits` may be handed any text of its script.
 ///
 /// Gives the text of the script. What somebody else than a shell gets behind
 /// `<<` may be written to a file, and run later. The tool knows whether it is.
@@ -83,20 +82,14 @@ pub(crate) fn texts(command: &str, dir: &Path, home: Option<&Path>) -> Vec<Strin
 /// anything in this script, or in one around it, `runs` a text at all. And where
 /// it misses a program that something before it hides, it finds it behind a
 /// command of its own.
-fn misread(
-    script: &Script,
-    runs: bool,
-    here: Here<'_>,
-    inside: usize,
-    lines: &mut String,
-) -> String {
+fn misread(script: &Script, runs: bool, here: Here<'_>, lines: &mut String) -> String {
     // What stands in the place of a part of the text.
     let mut changes: Vec<(Range<usize>, String)> = Vec::new();
     let mut length = 0;
     // What a bracket changes counts in it alone: one for each around a command.
     // The words are those of the commands that a pipe comes from.
     let mut places = vec![(here, Vec::new())];
-    let waits = inside < DEEPEST && script.commands.iter().any(|it| it.waits(&script.text));
+    let waits = script.commands.iter().any(|it| it.waits(&script.text));
     let may_run = |command: &Command| may_run_a_text(&command.words(&script.text));
     let runs = runs || script.commands.iter().any(may_run);
     for command in &script.commands {
@@ -109,25 +102,28 @@ fn misread(
             piped.clear();
         }
         let words = command.words(&script.text);
-        let shell = shell(&words).filter(|_| inside < DEEPEST);
+        let shell = shell(&words);
         for command in by_itself(&words, command.is_alone, here) {
             add(&command, lines);
         }
         // A declaration may stay. Where the tool finds one, it takes no
         // directory of `mktemp` for one any more.
-        let first = (command.hidden && !DECLARATIONS.contains(&words[0])).then_some(0);
-        for word in first.into_iter().chain(behind_words_of_the_shell(&words)) {
-            let at = command.words[word].start;
+        let program = begin(&words);
+        let is_program = words
+            .get(program)
+            .is_some_and(|word| !DECLARATIONS.contains(word));
+        if is_program && (command.hidden || is_behind_words_of_the_shell(&words)) {
+            let at = command.words[program].start;
             changes.push((at..at, format!("{NOTHING}; ")));
         }
         for text in &command.texts {
-            misread(text, runs, here.clone(), inside + 1, lines);
+            misread(text, runs, here.clone(), lines);
         }
         if shell.is_some() || waits {
             let own = &words[shell.map_or(0, |shell| shell + 1)..];
             let piped = if shell.is_some() { &piped[..] } else { &[] };
             let mut hand = |script: &Script, once_more: bool| {
-                let text = misread(script, runs, here.clone(), inside + 1, lines);
+                let text = misread(script, runs, here.clone(), lines);
                 if script.whole && (once_more || text != script.text) {
                     add(&text, lines);
                 }
@@ -144,7 +140,7 @@ fn misread(
         if shell.is_none() && runs {
             for (at, written) in command.handed.iter().filter(|(_, text)| text.whole) {
                 let mut text = String::new();
-                let whole = misread(written, runs, here.clone(), inside + 1, &mut text);
+                let whole = misread(written, runs, here.clone(), &mut text);
                 let mut place = *at..*at;
                 if !written.unescaped {
                     text.push_str(&whole);
@@ -521,17 +517,17 @@ impl<'a> Reader<'a> {
             '}' if matches!(open, Some(Open::Brace { .. })) => drop(self.open.pop()),
             '(' if self.before == '$' => self.enter(Open::Bracket, false),
             _ if in_word => {}
+            // It opens what a function does, as in `f(){ a; }`.
+            '{' if self.read.ends_with("()") => {
+                self.end_word();
+                self.place().word = Some(self.read.len());
+            }
             '#' if BLANKS.contains(&self.before) || "`;&|()<>".contains(self.before) => {
                 return self.comment();
             }
             '(' if self.before == '(' || open == Some(Open::Sum) => self.open.push(Open::Sum),
             '(' => {
-                // Behind `f() ` it holds what the function does. At the
-                // beginning, what is hidden there is so in it.
-                let hidden = match self.place().words.last().cloned() {
-                    Some(last) => self.read[last].ends_with("()"),
-                    None => self.place().hidden,
-                };
+                let hidden = self.hides_a_group();
                 self.tangle();
                 self.enter(Open::Group, hidden);
             }
@@ -769,6 +765,23 @@ impl<'a> Reader<'a> {
         });
     }
 
+    /// Whether the tool misses some commands in a `(…)` that begins here. So it
+    /// does behind `f()` and behind words of the shell. At the beginning of a
+    /// command, what is hidden there is so in it.
+    fn hides_a_group(&mut self) -> bool {
+        let end = self.read.len();
+        let begun = self.place().word.filter(|begin| *begin < end);
+        let mut words = self.place().words.clone();
+        words.extend(begun.map(|begin| begin..end));
+        let words: Vec<&str> = words.into_iter().map(|word| &self.read[word]).collect();
+        // `((` begins a sum.
+        !self.rest.starts_with("((")
+            && match words.last() {
+                Some(last) => last.ends_with("()") || words.iter().all(is_of_the_shell),
+                None => self.places.last().is_some_and(|place| place.hidden),
+            }
+    }
+
     /// Notes where a command ends whose line goes on. The second half of `&&`
     /// is no end of its own.
     fn mark(&mut self) {
@@ -838,9 +851,11 @@ impl<'a> Reader<'a> {
             }
         }
         self.end_word();
-        let place = self.place();
-        place.hidden |= place.words.is_empty();
-        place.is_file = true;
+        let words = self.place().words.clone();
+        let words: Vec<&str> = words.into_iter().map(|word| &self.read[word]).collect();
+        let is_before = begin(&words) == words.len();
+        self.place().hidden |= is_before;
+        self.place().is_file = true;
     }
 
     fn end_word(&mut self) {
@@ -1573,8 +1588,8 @@ mod tests {
             ("a &>b c >| d <e f", &["a|c|f"]),
             // Before it, a redirection hides the program.
             (
-                "a; >b c d; 2>/e/f g <h; (i) >j",
-                &["a", "!c|d", "!g", "i", "(i)"],
+                "a; >b c d; 2>/e/f g <h; (i) >j; if A=1 >k l; m >n o",
+                &["a", "!c|d", "!g", "i", "(i)", "!if|A=1|l", "m|o"],
             ),
             // The tool may not see the last word of a bracket.
             (
@@ -1589,7 +1604,20 @@ mod tests {
             // Behind a brace, and behind a word of `case`.
             ("f() { a b; c; }", &["f()", "!a|b", "c", "}"]),
             ("function f { a; }", &["function|f", "!a", "}"]),
+            (
+                "f(){ a; }; f(){\na; }",
+                &["f()", "!a", "}", "f()", "a", "}"],
+            ),
             ("f() (a; b)", &["!a", "b", "f()|(a; b)"]),
+            // And in a group behind that, or behind a word of the shell.
+            (
+                "f()(a); !(b); if ! (c)",
+                &["!a", "f()(a)", "!b", "!(b)", "!c", "if|!|(c)"],
+            ),
+            (
+                "ls !(a); b=(c d); if ((e))",
+                &["a", "ls|!(a)", "c|d", "b=(c d)", "(e", "if|((e))"],
+            ),
             ("(a) && (b)", &["a", "(a)", "b", "(b)"]),
             (
                 "case $x in a|b) c d; e ;; *) f ;; esac; g",
@@ -1626,8 +1654,12 @@ mod tests {
             ("sh -c \"sh -c \\\"grm b\\\"\"", "rm b"),
             ("ssh h 'f() { a; }' 'gfind c'", "f() { true; a; }\nfind c"),
             (
-                "f() { local a; }; g() { b; }",
-                "f() { local a; }; g() { true; b; }",
+                "f() { local a; }; g() { declare b; }; h() { b; }",
+                "f() { local a; }; g() { declare b; }; h() { true; b; }",
+            ),
+            (
+                "f() { export a; }; g() { readonly b; }; h() { typeset b; }; i() { c; }",
+                "f() { export a; }; g() { readonly b; }; h() { typeset b; }; i() { true; c; }",
             ),
             ("sh a <<< 'gfind a'", "find a"),
             ("sh a <<'E'\ngfind a\nE", "find a"),
@@ -1645,6 +1677,18 @@ mod tests {
             ),
             ("a <<E && b\n(c) $(gfind \"$(d)\")\nE", "d\nfind \"$(d)\""),
             ("x=\"$(a <<E\n`gfind b`\nE\n)\"", "find b"),
+            // What stands behind a bracket is for the commands in it.
+            (
+                "{ ssh b; } <<'E'\ngfind a\nE",
+                "find a\n{ true; ssh b; } <<'E'\ngfind a\nE",
+            ),
+            ("(b; ssh c) <<'E'\ngfind a\nE", "find a"),
+            ("if b; then ssh c; fi <<'E'\ngfind a\nE", "find a"),
+            ("for b in c; do ssh $b; done <<'E'\ngfind a\nE", "find a"),
+            (
+                "case b in c) echo; ssh d;; esac <<'E'\ngfind a\nE",
+                "find a\ncase b in c) true; echo; ssh d;; esac <<'E'\ngfind a\nE",
+            ),
             // What can be nothing but its script stands there in any case.
             ("sh <<'E'\na\nE", "a"),
             ("a <<E | sudo sh -s b\nc\nE", "c"),
@@ -1691,6 +1735,20 @@ mod tests {
             ("echo 'a # b' | sh", "a "),
             // Where they are none, they stay.
             ("sh -c \"a # it's\" \"it's # b\"", "a "),
+            // A variable may name the program, and its first words. The words
+            // of a list have lost their quotes.
+            ("G=git; $G a 'b c'", "git a 'b c'"),
+            ("G=\"b -c d\"\nif \"${G}\" a; then e; fi", "b -c d a"),
+            ("G=a; $G -- b", "b\na -- b\nb"),
+            // A function may take some words for itself, and run the others.
+            (
+                "f() {\nif \"$@\"; then b; fi\n}\nf a 'b c' --d ./e",
+                "a 'b c' --d ./e\n./e",
+            ),
+            (
+                "function g() {\nsudo -n $*\n}\nA=1 g a b c d e",
+                "a b c d e\nb c d e\nc d e\nd e",
+            ),
             // What is typed in another terminal stands there in any case.
             (
                 "a tmux send-keys 'b c' Enter",
@@ -1706,7 +1764,12 @@ mod tests {
             // Where words of the shell hide a program, another command between
             // them says the same.
             ("if rm a; then rm b; fi", "if true; rm a; then rm b; fi"),
-            ("a && ! A=1 sudo rm $(b)", "a && ! A=1 true; sudo rm $(b)"),
+            ("f() { ! A=1 rm a; }", "f() { ! A=1 true; rm a; }"),
+            ("if >a A=1 b; then c; fi", "if >a A=1 true; b; then c; fi"),
+            (
+                "a && ! A=1 sudo rm $(b)",
+                "rm $(b)\na && ! A=1 true; sudo rm $(b)",
+            ),
             (
                 "a | while time -p trap b; do c; done",
                 "a | while time -p true; trap b; do c; done",
@@ -1727,6 +1790,19 @@ mod tests {
             // This shell has a script of its own.
             "echo 'a b' | sh c",
             "echo 'a b' | ssh h 'c'",
+            // This function only says its words, and no other runs them.
+            "f() {\necho \"$@\"\n}\nf a b",
+            "f() {\na\n}\nf a b",
+            "f() {\n\"$@\"\n}\ng a b",
+            // Nothing stands behind these that could be hidden.
+            "f() { A=1; }",
+            "if (( a > b )); then c; fi",
+            // Nobody knows what these are, or how their words were written.
+            "$G a",
+            "G=a; $G/b c; $(d) e",
+            "G=(a b); ${G[@]} c",
+            "G=$(a); $G b",
+            "G=\"b `a`\"; $G c",
             // The name of a shell is not its script.
             "echo \"$SHELL\"",
             "'sh'",

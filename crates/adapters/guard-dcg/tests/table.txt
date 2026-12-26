@@ -632,6 +632,27 @@ core.git:reset-hard | bash <<< '# say "x\ngit reset --hard'
 core.git:reset-hard | eval $'# say "x\\ngit reset --hard'
 core.git:reset-hard | gtime -v git reset --hard
 core.git:reset-hard | npx foo git reset --hard
+core.git:update-ref-delete | with-lock x git update-ref -d refs/heads/x
+core.git:reflog-expire-now | with-lock x git reflog expire --expire=now --all
+core.git:read-tree-reset | with-lock x git read-tree --reset -u HEAD
+core.git:filter-branch | with-lock x git filter-branch --tree-filter ls
+core.filesystem:rm-recursive-general | docker exec x rm -r src
+core.filesystem:rm-bare-glob | npx foo rm -f *
+core.filesystem:rm-protected-file | with-lock x /bin/rm ~/.ssh/config
+system.processes:pkill | run() { echo "+ $*"; "$@"; }\nrun pkill -f node
+core.filesystem:rm-recursive-general | function run { timeout 60 "$@"; }\nrun rm -r src
+database.postgresql:delete-without-where | retry() {\n  local n=$1; shift\n  until "$@"; do sleep 1; done\n}\nretry 3 psql -c 'DELETE FROM users'
+core.filesystem:rimraf-general | skip() { ${@:2}; }; skip x npx rimraf src
+core.git:checkout-discard | G=/usr/bin/git; $G status && $G checkout src/a.rs
+core.git:reset-hard | (g=git; $g reset --hard)
+core.git:reset-hard | for c in 'git reset --hard' ls; do $c; done
+system.processes:pkill | cleanup(){ pkill -f node; }; trap cleanup EXIT
+core.filesystem:rm-recursive-general | function f(){ rm -r src; }; f
+core.git:reset-hard | f()(trap 'git reset --hard' EXIT); f
+heredoc.posix:eval-dynamic | time (eval 'git reset --hard')
+core.filesystem:rm-recursive-unverified | if ("$RM" -rf src); then ls; fi
+core.git:reset-hard | if ls; then 2>/dev/null eval 'git reset --hard'; fi
+core.git:checkout-discard | G="git -C $PWD"\n"$G" fetch\n${G} checkout HEAD src/a.rs
 core.git:reset-hard | tmux new -d git reset --hard
 core.git:reset-hard | maykr secret run --for x $D git reset --hard
 core.git:checkout-discard | docker compose exec x git checkout src/a.rs
@@ -712,6 +733,15 @@ go | GIT_AUTHOR_DATE="$(date)" git commit -m x
 go | docker build --build-arg A=$(git rev-parse HEAD) -t x .
 go | op run -- git status
 go | npx foo git push
+go | docker exec x rm -f a.tmp && docker compose rm x
+go | docker rm x && docker run --rm -it x git log
+go | grep -n rm * ; rg rm -r x
+go | run() { echo "+ $*"; "$@"; }\nrun cargo test && run git commit -m 'Refuse pkill node'
+go | log() { echo "$@"; }; log Never pkill node
+go | G=/usr/bin/git; $G checkout main && $G status
+go | if (( $# > 1 )); then ls; fi; f() { (( a > b )) && ls; }; f
+go | a=(b c); time (cd src && ls); ls !(a|b)
+go | PY=$(command -v python3); $PY x.py && "$PY" -V
 go | with-lock x git -C y checkout z
 go | echo git reset --hard
 go | cargo test -- kill_a_group

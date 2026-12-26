@@ -7,7 +7,7 @@
 //! and by what the script says before it, and at the name: no branch is called
 //! `src/`, and hardly one `a.rs`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::mem::replace;
 use std::path::{Path, PathBuf};
 
@@ -27,6 +27,10 @@ pub(crate) struct Here<'a> {
     /// The home of the user, for `~`.
     home: Option<&'a Path>,
     values: HashMap<String, String>,
+    /// The function that began last.
+    function: String,
+    /// Those that run the words they are given: `f() { "$@"; }`.
+    run_words: HashSet<String>,
 }
 
 impl<'a> Here<'a> {
@@ -37,6 +41,8 @@ impl<'a> Here<'a> {
             pushed: Vec::new(),
             home,
             values: HashMap::new(),
+            function: String::new(),
+            run_words: HashSet::new(),
         }
     }
 
@@ -76,8 +82,30 @@ impl<'a> Here<'a> {
                     self.set(name, &said);
                 }
             }
+            ["function", name, ..] | [name, "()"] => self.function = name.replace("()", ""),
+            [name] if name.ends_with("()") => self.function = name.replace("()", ""),
+            command if runs_given_words(command) => {
+                self.run_words.insert(self.function.clone());
+            }
             _ => {}
         }
+    }
+
+    /// What the script said the variable is that names the program of a
+    /// command: `git` in `G=git; $G status`. Not where a command fills it, and
+    /// not for a list, whose words have lost their quotes here.
+    pub(crate) fn program(&self, words: &[&str]) -> Option<&str> {
+        let word = words.get(begin(words))?;
+        let (name, behind) = variable(word.trim_matches('"').strip_prefix('$')?);
+        let is_one = behind.is_empty() && !word.contains('[');
+        let value = self.values.get(name).filter(|_| is_one)?;
+        (!value.contains(['(', '`'])).then_some(value)
+    }
+
+    /// Whether the program of a command is a function that runs its words.
+    pub(crate) fn runs_its_words(&self, words: &[&str]) -> bool {
+        let program = words.get(begin(words));
+        program.is_some_and(|name| self.run_words.contains(*name))
     }
 
     /// Goes to a directory. Where nobody knows that one, it stays.
@@ -145,6 +173,32 @@ impl<'a> Here<'a> {
                 || ends_like_a_file(&name)
                 || LISTS.iter().any(|lists| name.contains(lists))
                 || self.path(word).exists())
+    }
+}
+
+/// Whether a command runs the words that the function around it is given. It
+/// may do so by one of a few programs that start another.
+fn runs_given_words(words: &[&str]) -> bool {
+    let given = ["$@", "$*", "${@", "${*"];
+    let is_given = |word: &&str| {
+        let word = word.trim_start_matches('"');
+        given.iter().any(|given| word.starts_with(given))
+    };
+    let starters = [
+        "caffeinate",
+        "env",
+        "exec",
+        "nice",
+        "nohup",
+        "sudo",
+        "timeout",
+    ];
+    match words {
+        [program, others @ ..] => {
+            is_given(program)
+                || starters.iter().any(|name| is(program, name)) && others.iter().any(is_given)
+        }
+        [] => false,
     }
 }
 
