@@ -8,11 +8,13 @@
 //! A person may interrupt this, and a process that is ended cleans up
 //! nothing. So a watcher is started before the tool. It holds the
 //! other end of a pipe, and when that closes, whatever closed it, it ends
-//! the tool and takes the directory away.
+//! the tool and takes the directory away. Should the watcher be ended with
+//! the command, the next export takes away what they left.
 
+use std::ffi::OsStr;
 use std::fs;
 use std::io::{ErrorKind, Write};
-use std::os::unix::fs::DirBuilderExt;
+use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
@@ -30,9 +32,27 @@ const TOOL: &str = "bd";
 /// What it is told, before the name of the file.
 const EXPORT: [&str; 4] = ["--readonly", "export", "--include-infra", "-o"];
 
-/// Variables that would have it open another store than the one in the
-/// directory it runs in.
-const ELSEWHERE: [&str; 4] = ["BEADS_DIR", "BEADS_DB", "BD_DB", "BEADS_DATABASE"];
+/// Whether a variable could have it open another store than the one in the
+/// directory it runs in. Its own name a directory, a server, a database on
+/// one and the way they are kept, and there are more with every version. So
+/// it gets none of them but the ones that say who asks. In a worktree it has
+/// git tell it where the main checkout is, and git listens to variables too.
+fn leads_elsewhere(name: &OsStr) -> bool {
+    const WHO: [&str; 8] = [
+        "BEADS_DOLT_SERVER_USER",
+        "BEADS_DOLT_PASSWORD",
+        "BEADS_DOLT_CREDENTIAL_COMMAND",
+        "BEADS_CREDENTIALS_FILE",
+        "BEADS_PROXIED_SERVER_EXTERNAL_PASSWORD",
+        "BEADS_HTTP_TOKEN",
+        "BEADS_HTTP_TOKEN_COMMAND",
+        "BD_DISABLE_METRICS",
+    ];
+    const GIT: [&str; 3] = ["GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE"];
+    let bytes = name.as_encoded_bytes();
+    let its_own = bytes.starts_with(b"BEADS_") || bytes.starts_with(b"BD_");
+    its_own && !WHO.iter().any(|who| name == *who) || GIT.iter().any(|git| name == *git)
+}
 
 /// How long an export may take. One of ten thousand beads takes seconds.
 const PATIENCE: Duration = Duration::from_secs(600);
@@ -115,6 +135,7 @@ impl Private {
             ));
         }
         let dir = new_directory(&temp)?;
+        clear_away(&temp, &dir);
         let watcher = Command::new("/bin/sh")
             .args(["-c", WATCH, "sh"])
             .arg(&dir)
@@ -154,8 +175,8 @@ impl Private {
         let err = out.try_clone().map_err(|error| error.to_string())?;
         let mut command = Command::new(program);
         command.args(EXPORT).arg(file).current_dir(place);
-        for variable in ELSEWHERE {
-            command.env_remove(variable);
+        for (name, _) in std::env::vars_os().filter(|(name, _)| leads_elsewhere(name)) {
+            command.env_remove(name);
         }
         let tool = command
             .stdin(Stdio::null())
@@ -203,12 +224,47 @@ impl Drop for Private {
     }
 }
 
+/// What the name of such a directory begins with. The number of the process
+/// that made it follows, and a number of its own.
+const NAME: &str = "maykr-old-";
+
+/// Takes away the directories of runs that have ended. Only what the owner
+/// of `own` made goes, and nothing behind a link.
+fn clear_away(temp: &Path, own: &Path) {
+    let Ok(me) = fs::metadata(own).map(|own| own.uid()) else {
+        return;
+    };
+    for entry in fs::read_dir(temp).into_iter().flatten().flatten() {
+        let name = entry.file_name();
+        let words = name.to_str().and_then(|name| name.strip_prefix(NAME));
+        let numbers = words.and_then(|words| words.split_once('-'));
+        let Some((Ok(pid), Ok(_))) = numbers.map(|(p, n)| (p.parse::<u32>(), n.parse::<u32>()))
+        else {
+            continue;
+        };
+        // Of the entry itself: a link is not followed.
+        let mine = entry.metadata().is_ok_and(|e| e.is_dir() && e.uid() == me);
+        if mine && !runs(pid) {
+            let _ = fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
+/// Whether a process of the caller's has this number. When nobody can say,
+/// it has.
+fn runs(pid: u32) -> bool {
+    let mut asked = Command::new("/bin/kill");
+    asked.args(["-0", &pid.to_string()]);
+    asked.stdout(Stdio::null()).stderr(Stdio::null());
+    asked.status().map_or(true, |status| status.success())
+}
+
 /// A new directory of a name nobody has, for the caller alone.
 fn new_directory(temp: &Path) -> Result<PathBuf, String> {
     static NEXT: AtomicU32 = AtomicU32::new(0);
     loop {
         let n = NEXT.fetch_add(1, Ordering::Relaxed);
-        let dir = temp.join(format!("maykr-old-{}-{n}", std::process::id()));
+        let dir = temp.join(format!("{NAME}{}-{n}", std::process::id()));
         match fs::DirBuilder::new().mode(0o700).create(&dir) {
             Ok(()) => return Ok(dir),
             // Whoever made it, it is not this one's.

@@ -977,13 +977,6 @@ fn the_binary_has_the_tool_on_the_path_make_the_file_and_removes_it() {
     assert!(stdout(&out).contains("Error: locked"), "{}", stdout(&out));
     assert!(shop.is_clean());
 
-    // A variable that names another store is not for this one.
-    let shop = OldShop::new("from-elsewhere", "echo \"in ${BEADS_DIR-the directory}\"");
-    let mut command = shop.command(&[]);
-    let out = command.env("BEADS_DIR", "/elsewhere").output().unwrap();
-    let said = "the export is empty (in the directory)";
-    assert!(stdout(&out).contains(said), "{}", stdout(&out));
-
     // In a session the tool is not even started.
     let shop = OldShop::new("from-session", "");
     let mut command = shop.command(&["--apply"]);
@@ -991,6 +984,70 @@ fn the_binary_has_the_tool_on_the_path_make_the_file_and_removes_it() {
     assert_eq!(out.status.code(), Some(1));
     assert!(stdout(&out).contains("not_slayer"), "{}", stdout(&out));
     assert!(!shop.at("calls").exists());
+}
+
+/// The directory on the command line is the one that counts. The tool takes
+/// a store from a variable of its own, a server and a database from others,
+/// and in a worktree it asks git where the main checkout is.
+#[test]
+fn no_variable_leads_the_tool_to_another_store() {
+    let names = "env | cut -d= -f1 | grep -E '^(BEADS|BD|GIT)_' | sort | tr '\\n' ' '";
+    let shop = OldShop::new("from-elsewhere", names);
+    let mut command = shop.command(&[]);
+    for name in [
+        "BEADS_DIR",
+        "BEADS_DB",
+        "BD_DB",
+        "BEADS_DOLT_DATA_DIR",
+        "BEADS_DOLT_SERVER_DATABASE",
+        "BEADS_DOLT_SERVER_HOST",
+        "BEADS_DOLT_SERVER_PORT",
+        "BEADS_DOLT_SERVER_MODE",
+        "BEADS_DOLT_SHARED_SERVER",
+        "GIT_DIR",
+        "GIT_COMMON_DIR",
+        "GIT_WORK_TREE",
+        // These say who asks, not where.
+        "BEADS_DOLT_SERVER_USER",
+        "BEADS_DOLT_PASSWORD",
+        "BD_DISABLE_METRICS",
+    ] {
+        command.env(name, "1");
+    }
+    let out = command.output().unwrap();
+    let said =
+        "the export is empty (BD_DISABLE_METRICS BEADS_DOLT_PASSWORD BEADS_DOLT_SERVER_USER)";
+    assert!(stdout(&out).contains(said), "{}", stdout(&out));
+}
+
+/// When the watcher is ended together with the command nobody is left to
+/// clean up. The next run does.
+#[test]
+fn what_an_ended_run_left_behind_goes_with_the_next_run() {
+    let shop = OldShop::new("left-behind", "exit 1");
+    let mut ended = Command::new("/usr/bin/true").spawn().unwrap();
+    ended.wait().unwrap();
+    let (ended, here) = (ended.id(), std::process::id());
+    let tmp = shop.at("tmp");
+    let left = tmp.join(format!("maykr-old-{ended}-0"));
+    // Somebody is at it, it is no name of ours, and it is only a link.
+    let running = tmp.join(format!("maykr-old-{here}-0"));
+    let other = tmp.join("maykr-old-beads");
+    for dir in [&left, &running, &other] {
+        fs::create_dir(dir).unwrap();
+        fs::write(dir.join("old.jsonl"), "old beads").unwrap();
+    }
+    let link = tmp.join(format!("maykr-old-{ended}-1"));
+    std::os::unix::fs::symlink(&other, &link).unwrap();
+
+    shop.command(&[]).output().unwrap();
+
+    assert!(shop.at("calls").exists(), "the tool ran");
+    assert!(!left.exists());
+    for kept in [&running, &other, &link] {
+        assert!(kept.join("old.jsonl").exists(), "{}", kept.display());
+    }
+    assert_eq!(fs::read_dir(&tmp).unwrap().count(), 3);
 }
 
 /// Whoever is interrupted cleans up nothing. The file goes all the same, and
