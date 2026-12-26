@@ -50,6 +50,8 @@ What is wrong is said in the box, in words, and nothing opens:
 - the path does not begin with `/` or `~`, is not there, or is no git checkout;
 - the repository has no remote: a Project needs one, its work lands there;
 - it is a bare repository without worktrees: there are no files to work in;
+- it lies in a directory maykr keeps for itself, such as the worktree of a seat;
+- the address of the remote has a password or a token in it;
 - the key is no key, is the key of a Project, or is the key of another onboarding session;
 - the checkout is being onboarded already: then `y` goes to that session;
 - the Arena does not answer, or the daemon has none it can onboard in.
@@ -72,9 +74,10 @@ repository and writes nothing. It reads:
   lists them;
 - an old bead store: `.beads` in the checkout, or in `.bare`. From its files, when they say it:
   what its ids begin with and how many beads its last export has. A store of the current tool
-  keeps both in its database, which only the tool opens. Then the box says that a store is there
-  and that the key proposed is the repository's name. The preview in the session runs the tool
-  and names the ids.
+  says the first and not the second. Where neither is said, the box says that a store is there
+  and that the key proposed is the repository's name. The preview in the session runs the tool,
+  counts the beads, and says first when their ids begin with another word than the key: then you
+  choose the key there, before anything is written.
 
 `maykr onboard` in a checkout uses the same look, on this device.
 
@@ -95,7 +98,7 @@ first message names what the box chose and tells it to follow `maykr guide onboa
 5. the status card of the Project;
 6. it says that `o` opens the UAC, and ends with `maykr onboard close <key>`.
 
-**It holds no seat.** Every `maykr` command it runs is yours, exactly as in an agent you opened by
+**It holds no seat.** With yolo off it asks you before every `maykr` command but the guides. Every `maykr` command it runs is yours, exactly as in an agent you opened by
 hand in the checkout. There is no trust model for now (the Slayer, 2026-12-26). The guide holds
 the agent to "show a preview, and only the Slayer applies a go", and nothing in the daemon
 enforces it. When a trust model comes, every step of this session that only the Slayer may do
@@ -125,10 +128,11 @@ with its Project. It ends in one of four ways, and each leaves nothing of it:
 - **The login on the device the session runs on.** The session is the Slayer by the login file in
   its home, as an agent opened by hand is. Where the daemon trusts its own host nothing is needed.
   On a far Arena `maykr login` has to be done there once, and `maykr` has to be on the `PATH`.
-- **The harness's own trust in the directory.** A harness that asks whether it may work in a
-  directory it has not seen asks in the session.
-- **A change of the key after the session is open.** The mux session and the record have the key
-  as their name. End the session and open it again with the other key.
+- **The harness's trust in the directory.** The daemon marks the checkout as trusted for the
+  harness of that user, as for every session, and it stays so afterwards. Take it out there if you
+  do not want it.
+- **The name of the session after another key was chosen in it.** The mux session and the record
+  keep the first key. The session is closed by that one.
 
 ## Not built
 
@@ -140,8 +144,8 @@ with its Project. It ends in one of four ways, and each leaves nothing of it:
 - **Schedules.** Nothing is asked about when work may run.
 - **Several repositories in one go**, and a list of repositories to choose from. The path is
   typed.
-- **A look that runs the old tool.** The daemon does not, so a store of the current tool is found
-  but not counted in the box.
+- **A look that runs the old tool.** The daemon does not, so the beads of a store of the current
+  tool are not counted in the box.
 
 ## Decided (please confirm)
 
@@ -151,7 +155,8 @@ Listed with their reasons in `docs/build/newproject.md`. The ones an owner will 
   is the repository's name, and the old ids keep their own beginning when they come over.
 - With a `.bare` layout the session works in the directory around the worktrees, not in one of
   them.
-- With yolo off the session may read without asking and asks for everything else.
+- With yolo off the session may read without asking and asks for everything else, also before
+  every `maykr` command but the guides.
 - The guard is as strict in your own checkout as in a Sentinel's worktree.
 - `n` is the key, in every view. It is named on the key lines of Projects and Briefing only: the
   others are full on 80 columns.

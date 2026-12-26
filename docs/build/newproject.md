@@ -15,7 +15,7 @@ test kit.
 - **One look at a path** (`maykr-core/src/checkout.rs`: `Checkout`, `Layout`, `Remote`, `OldStore`, and
   the facade `Checkouts`). It says whether the path is in a git checkout, which layout it has, its
   remotes, the main line, the repository on the forge, the files that hint at a check, and whether an
-  old bead store is there. It has a contract of eleven cases (`maykr-testkit/src/checkouts_contract.rs`),
+  old bead store is there. It has a contract of thirteen cases (`maykr-testkit/src/checkouts_contract.rs`),
   a fake, and one real adapter, `adapters/checkout-git`: one script of plain `/bin/sh` and `git`, run
   on the Arena through the same `ArenaExec` the daemon reaches its Arenas with. It runs no program of
   the repository and writes nothing.
@@ -260,10 +260,11 @@ daemon: a token of a seat is not the Slayer.
 3. **With `.bare` and worktrees beside it the session works in the directory around them**, not in one
    worktree: none of them is the repository's main line for certain.
 4. **The look asks the remote for its main line only when the checkout does not say it**, once, for at
-   most five seconds, and the whole look on the daemon's own host may take twenty. Meanwhile the
+   most five seconds, and the whole look on the daemon's own host may take ten. Meanwhile the
    daemon answers nobody else.
 5. **The session runs as the coordinating role maykr ships**: its harness, its rights, yolo as the box
-   says. With yolo off it may read without asking and asks for everything else. The model and the tier
+   says. With yolo off it may read and open a guide without asking, and asks for everything else, also
+   for every other command of `maykr`. The model and the tier
    of that role are not used: the harness's own default is.
 6. **The guard is as strict in the Slayer's own checkout as in a worktree**: what it refuses elsewhere
    it refuses here, and the session asks.
@@ -278,36 +279,30 @@ daemon: a token of a seat is not the Slayer.
 11. **A key that was typed and not looked at is taken back** when the line is left with Up or Down.
     Only Enter has the daemon look.
 12. **A store whose files do not say what its ids begin with gets the repository's name as the key
-    proposed**, and the box says so. The daemon runs no tool to find out.
+    proposed**, and the box says so. The daemon runs no tool to find out. Since the review it reads the
+    beginning from what a store of the current tool calls its database (see "Review").
 13. **In the launcher the session's bead is the word `onboarding`**: the launch file needs one, and
     no bead is its work.
 
 ## Open
 
-- **A store of the current tool names neither its prefix nor its beads in a file.** The look then
-  says only that a store is there. The demo and the rehearsal write an export beside it, as an older
-  store has one. Whether the look should read the store's own configuration instead needs a look at a
-  real one, which this package may not take.
+- **How many beads a store of the current tool has stands in no file.** The look says what the ids
+  begin with, and the preview of the session counts.
 - **The login on a far Arena.** The session is the Slayer by the login file in its home. Where the
   daemon trusts its own host nothing is needed; elsewhere `maykr login` has to be done on that device
   first, and `maykr` and the old tool have to be on the `PATH` there. Not run against a second host.
-- **The harness's own trust in the checkout's directory** is the harness's business. A real harness
-  was never started here.
+- **The checkout stays trusted by the harness.** The daemon writes it into the state of the user, as
+  for every session, and takes nothing out again. A real harness was never started here.
 - **No `SSH_AUTH_SOCK` for the question to the remote.** A remote that needs an agent for its key
   does not answer the look, and `main` is assumed, in yellow.
-- **The key cannot be changed inside the session.** The mux session and the record have it as their
-  name.
+- **The mux session and the record keep the key they were opened with**, also when the Project is
+  made with another one in the session.
 - **The words of a refusal for a harness that may not run** speak of "the role onboard", which is no
   role file.
-- **A click in the box** has no test: the lines are chosen with the keys.
-- **`maykr-hud/src/terminal.rs`**, the one line that hands a key with the control key on, has no
-  test: it is the terminal's side.
-- **The composition in `adapters/maykrd/src/onboard.rs` has no test of its own.** The scene of the
-  rehearsal holds it (see the faults below).
 - **Several repositories at once, a group under one coordinator, hosts beyond the role's Arena and
   schedules** are not built (`docs/port/newproject.md`, "Not built").
 
-## Tested
+## Tested, by the builder
 
 On `1ba0d86`, the merge of the reviewed `guard2` and `pieces`. After it only this note changed. Each
 check was run alone, with the real store tool and the real guard tool named in `MAYKR_TEST_BD` and
@@ -346,8 +341,7 @@ ended by its process numbers.
   UAC of the new Project.
 - New tests marked `full check`: nine, each because it runs the real `git`. Eight are in
   `adapters/checkout-git/tests/look.rs`, one in `maykr-cli/tests/binary.rs`.
-- Not covered: a real harness, a second host, a real repository, a click in the box, and the one line
-  of `terminal.rs`.
+- Not covered: a real harness, a second host, a real repository.
 
 ## Outside the file list
 
@@ -386,8 +380,12 @@ becomes the UAC of the Project" stands. A new entry after it:
       Decided: one function looks at a checkout, for `maykr onboard` and for the daemon (facade
       `Checkouts`, adapter `checkout-git`). It runs no program of the repository and writes nothing.
       Decided: the session ends with its last step, `maykr onboard close <key>`.
-      Open: a store of the current tool names no prefix in a file the look may read; then the key
-      proposed is the repository's name.
+      Decided: the key proposed is what the ids of the old store begin with, read from its files. Where
+      it differs from the key, the session settles the key with the Slayer before anything is written.
+      Decided: every `maykr` command of the session has the rights of the Slayer. So without yolo its
+      harness asks before each one but the guides.
+      Open: the daemon answers nobody while it looks: usually a tenth of a second, five seconds more
+      where a remote is silent, ten at most on its own host and 45 on another.
       Open: a group of repositories under one coordinator, the hosts a Project may run on beyond the
       Arena of each role, and schedules.
 
@@ -410,3 +408,89 @@ covers it now, with the real store tool and an old store.
 
 `crates/maykr-hud/README.md` has the keys `n` and `x`, the section "A new Project", and the path of
 the demo.
+
+## Review
+
+A second pair of eyes tried to break the package. `main` (`a9f84d3`) is merged in. It met no conflict.
+
+### Broken, and mended
+
+Each has a test that was red before, but for the preview of the old ids, which was written with its test
+and then held against a planted fault.
+
+| Where | What was wrong | The test |
+|---|---|---|
+| rights without yolo | The harness let every `maykr` command go without a question, as in a seat, whose token says what it may. Here each has the rights of the Slayer: `--apply`, `secrets`, a go. Now only `maykr guide` goes unasked. The harness that cannot ask about one is refused without yolo. | `a_session_with_the_rights_of_the_slayer_asks_before_it_uses_them`, `an_onboarding_session_without_yolo_asks_for_everything_but_reading`, `without_yolo_it_is_given_no_session_with_the_rights_of_the_slayer` |
+| look, own directories | The clone and the worktrees of another Project, and the daemon's state, were taken for a checkout of the Slayer's. | `an_onboarding_takes_the_clone_of_a_person_and_none_of_the_daemons_own` |
+| `look.sh`, injection | A line break in the address of a remote could add a fact of its own, also the directory to work in. | `an_address_over_two_lines_puts_no_fact_of_its_own_in_the_answer`, `a_repository_whose_facts_cannot_be_told_apart_or_shown_is_refused` |
+| `look.sh`, `core.worktree` | The settings of a repository could send the session to a directory nobody named. | `a_checkout_whose_settings_put_its_files_elsewhere_is_refused` |
+| `look.sh`, layouts | A worktree of a repository that lies elsewhere, or of a bare one, gave a wrong directory. `.bare` without worktrees was accepted. | `a_worktree_of_a_repository_that_lies_elsewhere_is_its_own_top`, `a_worktree_of_a_bare_repository_is_taken_itself`, `a_bare_directory_without_any_worktree_has_no_files_to_work_in` |
+| `look.sh`, main line | It was misread beside a local branch `origin/main`, and taken when it was gone. | `the_main_line_is_read_beside_a_local_branch_of_the_same_name`, `a_main_line_that_is_gone_from_the_checkout_is_asked_of_the_remote` |
+| old ids | A store of the current tool does say what its ids begin with, in `metadata.json`. A name with `_` in it is not taken: the tool writes `-` and `.` so too. | `the_prefix_is_read_from_what_the_store_calls_its_database` |
+| old ids and the key | Nobody said before the `--apply` that they differ. The preview says it first, and the guide settles the key there. The session goes on with the other key. | `onboard_says_first_that_the_old_ids_begin_with_another_word_than_the_key`, `the_guide_to_onboard_settles_the_key_before_the_apply`, `the_project_may_get_another_key_than_the_session_has` |
+| guide | It did not say what to do in a checkout with work in it. | `the_guide_to_onboard_touches_nothing_of_a_checkout_that_is_being_worked_in` |
+| a seat's session | It could read the screen of an onboarding session. | `a_session_of_a_seat_does_not_read_the_screen_of_an_onboarding_session` |
+| record | The same key and path on another Arena replaced the record of the first. | `one_key_has_one_checkout_on_all_arenas` |
+| start | A start with a lost answer dropped the record of a session that ran. A failed one left its directory. | `a_start_nobody_can_tell_of_keeps_its_record_when_the_session_runs`, `a_start_that_failed_leaves_no_directory_behind` |
+| record | One that cannot be read stops every opening, and nothing said what ends that. | `a_file_that_is_no_record_is_said_and_hides_no_other` |
+| address | A password in the address of a remote went to the screen, the record and the first message. | `an_address_with_a_secret_in_it_is_not_shown_and_not_taken`, `an_address_with_a_secret_is_said_before_the_yes_and_y_opens_nothing`, `an_address_with_a_secret_is_a_problem_of_the_preview_and_is_not_printed` |
+| base | One that begins with a dash was taken. | `a_main_line_that_reads_as_a_flag_is_refused` |
+| box | In a long path of wide characters the cursor left the line. | `a_path_longer_than_its_line_shows_the_part_around_the_cursor` |
+
+New tests for what was right: a click in the box, a control key (`terminal.rs`), and the composition in
+`adapters/maykrd/src/onboard.rs` (six in `tests/far.rs`). Eleven faults were planted there one at a time.
+One got by, a work directory declared through a link; its test was widened and notices it now. Two more
+in the preview's words about the old ids were noticed. The rehearsal's old store has no export any more:
+its prefix comes from the store itself.
+
+### Tried, and it held
+
+- Paths with blanks, quotes, `$(…)`, globs, a dash first, a backslash; links, dead ones too; `..`, the home,
+  `/`; a detached HEAD, an empty repository, several remotes and none.
+- Hostile git settings: no program named there runs, nor does an `ext::` remote. A remote that never answers
+  costs its patience and leaves no program. The script runs under two other shells.
+- The three verbs are the Slayer's only. The guard is tried before the start and stands in the settings.
+- A mux session a person made with the name of the key is used, and what they have in it stays (`mux-rex`,
+  `a_session_a_person_made_with_the_name_of_the_project_is_used`,
+  `stopping_the_last_agent_leaves_the_session_and_what_a_person_has_in_it`).
+
+### What the look costs
+
+Usually 0.08 to 0.10 s. The daemon answers nobody meanwhile: the browser, a Session and a beat wait. `y`
+looks once more. A silent remote adds five seconds. The limit on the daemon's own host is ten seconds now; on
+another host it is the 45 of every command there. A client waits 110 s, so none gives up for a look.
+
+### What an agent in this session can do that a seat cannot
+
+Everything the Slayer can with `maykr` where they are logged in: declare a Project and bring beads in, give a
+go and answer decisions, set secrets, open and stop sessions, upgrade tools, and read every Project. It
+pushes with the Slayer's own `git` credentials and works in their own checkout, not in a worktree. No token
+bounds it and no landing checks it. With yolo only the guide and the guard stand before that. The guard stops
+destructive commands and none of `maykr`. Without yolo the Slayer is asked before each.
+
+### The points to confirm
+
+1. `n` and `x`: yes.
+2. The two verbs: yes.
+3. `.bare`: yes, and only with a worktree beside it.
+4. The look's limits: yes with ten seconds for twenty.
+5. The coordinating role's rights: yes, but not its leave to run `maykr` unasked.
+6. The guard as strict as elsewhere: yes.
+7. `git` stays the Slayer's: yes. It is also what makes a push possible that no seat could make.
+8. The record stays while the tab is hidden: yes.
+9. The refusal is the daemon's: yes.
+10. The guide names no tool: yes.
+11. A key not looked at is taken back: yes.
+12. The repository's name without a prefix: yes, as the last resort only.
+13. The bead word `onboarding`: yes.
+14. The old tool through the `PATH`, the daemon's own last: yes. On another host it has to be on the `PATH`
+    there.
+
+### Open
+
+- The record of a session on an Arena that is no longer declared cannot be closed: declare the Arena again,
+  or remove the file by hand.
+- A repository that is a Project already under another key is not recognised.
+- On another host `work` declared through a link is compared as it is written.
+- The checkout stays trusted by the harness after the session.
+- No real harness, no second host.
