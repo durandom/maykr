@@ -1386,7 +1386,8 @@ No human types into a session in any of them.
       Decided: what a Session reads. The adapter renders one settings file into the
       session's directory, and the documented precedence does the rest: `--settings` wins
       over every file source and `--setting-sources ""` loads none of them. The file holds
-      the managed keys and the fleeting defaults of the layers, the role's permissions, and
+      the managed keys and the fleeting defaults of the layers, the role's permissions, one
+      hook, the guard, asked before every command (package `guard2`), and
       what a Session has unless a layer declares the key: `autoMemoryEnabled: false`,
       `disableClaudeAiConnectors: true`, `env.DISABLE_AUTOUPDATER: "1"`,
       `feedbackSurveyRate: 0`, `tui: "default"`. A secret is never rendered. A profile that
@@ -3567,7 +3568,8 @@ Project, spend metering, Arena fail-over, role memory, Keycard as a block.
       within two minutes.
       Open: the twelve looks at a real app, the script on a real old home, and the run on
       two hosts. No scene has a second harness to choose: the daemon knows one.
-      Done, package `guard1`: the guard is there and nothing asks it yet. `Guard`
+      Done, package `guard1`: the guard is there and nothing asked it yet (`guard2`, below,
+      wires it). `Guard`
       (`maykr-core/src/guard.rs`) judges a command before it runs: a go, a no with another
       way, or no answer, which is a no. `crates/adapters/guard-dcg` asks dcg 0.18.1 by the
       rules in its `guard.toml`; the daemon places the tool by checksum. A harness runs
@@ -3589,14 +3591,41 @@ Project, spend metering, Arena fail-over, role memory, Keycard as a block.
       no rights to those two companies, their affiliates and whoever acts for them, and
       forbids making the tool available to them. maykr does not hold or pass on the tool:
       the daemon and the CI fetch the maker's release by checksum. That maykr uses it is the
-      Slayer's decision (2026-12-25), taken before anybody had read the text of the rider.
-      Open, for the Slayer: the rider; the rule
+      Slayer's decision (2026-12-25), taken before anybody had read the text of the rider,
+      and said again with the rider known (2026-12-26).
+      Open, for the Slayer: the rule
       `core.filesystem:redirect-truncate-dynamic-path`, which makes most false alarms
       (builder and reviewer recommend `let`); the groups of rules that are off (`strict_git`,
       containers, databases, clouds and others, listed in the note).
       Open: what the guard does not see (`make reset`, a script fetched and then run, words
       that come from elsewhere; the list is in the note). Nobody ran the Linux build of the
       tool before the CI.
+      Done, package `guard2`: the guard is asked before every command of every Session the
+      daemon starts with claude, whatever the role and in yolo too. `Ask::guard` holds the
+      words; claude runs them as a `PreToolUse` hook that blocks on every failure. claude
+      must be 2.1.295 or newer for that, and a start asks. `guard.toml` says what is
+      stopped, for all and per Project; without it the shipped rules count. The daemon
+      places the tool (`maykr tool upgrade dcg`) and, before every start, tries the very
+      words of the hook on the Arena: `git status` must go and `git reset --hard` must not,
+      or nothing starts. A seat taken by hand has no guard. codex and pi follow (`guard3`,
+      `pi`). Notes: `docs/build/guard2.md`; for the owner of a host, with the steps from
+      the tabs version to the guard: `docs/port/guard.md`.
+      Decided: a profile that names `disableAllHooks`, or a variable that switches hooks
+      off, is refused, and so is a hook of a layer the program would not read. A
+      `guard.toml` that cannot be read is an error, never the shipped rules. The directory
+      of a Session's rules is made anew at every start.
+      Decided (please confirm): `"core.git:reset-hard" = "let"` is refused, since the trial
+      before a start needs that rule; a harness refuses to plan a Session without a guard;
+      only a running daemon places the tool, so after the programs are put in place no
+      Session starts until `maykr tool upgrade dcg` has run, and `maykrd check` names it.
+      Open: no real claude was seen asking the guard (`harness-claude/tests/real.rs` was
+      not run), nor the refusal arriving in one. The daemon's own placing of the real tool
+      was tested with a stand-in. A Session started before the guard has none until it
+      ends. A new `maykr-shim` put in place while a Session runs can get that Session a no
+      to almost every command until it ends. A link between the worktree and the home is
+      not seen. What gets past the hook: commands a skill runs while it loads, a layer's
+      hook that rewrites a command after the guard judged it, managed settings of the host
+      that switch hooks off.
 ## Prerequisites
 
 Needed by step 11 unless noted. All are the Slayer's to grant or do.
