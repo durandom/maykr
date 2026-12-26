@@ -24,6 +24,7 @@ mod id;
 mod ledger;
 mod mux;
 mod old_bead;
+pub mod onboarding;
 pub mod pieces;
 pub mod protocol;
 mod reaction;
@@ -63,6 +64,7 @@ pub use mux::{
     SessionView, Source, Started, Switched, Told,
 };
 pub use old_bead::{Adopted, Adoption, Backlog, LeftOut, Link, OldBead, OldComment};
+pub use onboarding::{Onboarding, Onboardings};
 pub use reaction::{InboxKind, Reaction, ReactionName};
 pub use report::{Report, WaitingOn};
 pub use seat::SeatAddress;

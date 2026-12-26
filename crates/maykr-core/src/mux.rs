@@ -62,6 +62,11 @@ pub struct Run {
     /// launcher of the daemon hands it to the harness, and hands a mux
     /// none.
     pub model: Option<String>,
+    /// What the session is told first, where it is not what every session
+    /// of a seat is told: an onboarding session holds no seat and fetches
+    /// no brief. It is for whoever plans the command: the launcher of the
+    /// daemon hands it to the harness, and hands a mux none.
+    pub first: Option<String>,
 }
 
 /// A text that must not be shown: a session token. Its debug form hides

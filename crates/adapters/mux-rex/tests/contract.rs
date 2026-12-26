@@ -1788,6 +1788,7 @@ fn shown(id: &SummonId, dir: &std::path::Path) -> LaunchSpec {
         daemon: Some("tcp:ganymede:7411".to_owned()),
         opened: None,
         model: None,
+        first: None,
     };
     spec
 }

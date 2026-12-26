@@ -99,3 +99,9 @@ pub mod checkouts_contract;
 mod fake_checkouts;
 
 pub use fake_checkouts::{FakeCheckouts, FakeCheckoutsBench, Made, MadeOld};
+
+// What the daemon keeps of the sessions that onboard a repository.
+mod fake_onboardings;
+pub mod onboardings_contract;
+
+pub use fake_onboardings::FakeOnboardings;
