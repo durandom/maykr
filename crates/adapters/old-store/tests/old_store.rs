@@ -490,6 +490,24 @@ fn a_line_that_cannot_be_read_is_named_and_nothing_comes_over() {
             wrong(json!({ "dependencies": [{ "depends_on_id": 1 }] })),
             "depends_on_id of a link is no text",
         ),
+        // What the store here does not take. It would stop the adoption
+        // only at the piece the bead is in, with others there already.
+        (
+            wrong(json!({ "id": "-private" })),
+            "the id begins with a dash, and the store here reads that as an option",
+        ),
+        (
+            wrong(json!({ "id": "\u{fc}".repeat(256) })),
+            "the id has 256 characters, and the store here holds 255",
+        ),
+        (
+            wrong(json!({ "title": "\u{fc}".repeat(251) })),
+            "the title takes 502 bytes, and the store here holds 500",
+        ),
+        (
+            wrong(json!({ "labels": ["fits", "\u{fc}".repeat(256)] })),
+            "a label has 256 characters, and the store here holds 255",
+        ),
     ];
     for (line, why) in cases {
         let good = row("shop-1", json!({}));
@@ -500,6 +518,50 @@ fn a_line_that_cannot_be_read_is_named_and_nothing_comes_over() {
     let bare = json!({ "id": "shop-1", "title": "T", "notes": "private" });
     let error = read(&text(&[bare])).unwrap_err();
     assert_eq!(error, "line 1 cannot be read: the bead has no time");
+}
+
+/// An old store holds an id once. A file that has it twice is not all of the
+/// store: as many lines as beads, and another bead is missing.
+#[test]
+fn a_file_that_names_a_bead_twice_is_refused() {
+    let rows = ["shop-1", "shop-2", "shop-1"].map(|id| row(id, json!({})));
+    assert_eq!(
+        read(&text(&rows)).unwrap_err(),
+        "line 3 cannot be read: its bead stands in line 1 already. An old store holds each once, \
+         so another one may be missing: export it anew"
+    );
+}
+
+/// The longest there may be of each: the real tool took these.
+#[test]
+fn what_the_store_here_just_holds_comes_over() {
+    let (id, title, label) = ("i".repeat(255), "t".repeat(500), "\u{fc}".repeat(255));
+    let bead = bead(json!({ "id": id, "title": title, "labels": [label] }));
+    assert_eq!((bead.id.as_str(), &bead.title), (&*id, &title));
+    assert!(bead.labels.contains(&label));
+}
+
+/// A store of maykr's own is no old store. Its tracker would come over as a
+/// task, and what is steered, owned and answered there as plain words.
+#[test]
+fn an_export_of_a_store_maykr_keeps_is_refused() {
+    let made = json!({ "created_by": "at=1798000001000 by=slayer" });
+    let adopted = json!({ "metadata": { "data": { "adopted": "task, closed" } } });
+    let wrote = json!({ "comments": [{
+        "author": "at=1798000001000 by=maykrd", "text": "private", "created_at": "2026-01-02T08:00:00Z",
+    }] });
+    for more in [made, adopted, wrote] {
+        let error = read(&text(&[row("shop-1", json!({})), row("shop-2", more)])).unwrap_err();
+        assert_eq!(
+            error,
+            "line 2 cannot be read: maykr wrote this bead. The store is one maykr keeps for a \
+             Project, and no old one"
+        );
+    }
+    // Somebody may be called so, and keep entries of any name.
+    let more =
+        json!({ "created_by": "by=ada", "metadata": { "data": { "x": 1 }, "adopted": "y" } });
+    assert_eq!(backlog(&[row("shop-1", more)]).beads.len(), 1);
 }
 
 #[test]

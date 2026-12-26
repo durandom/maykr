@@ -39,7 +39,13 @@ const CLEAN: &[&str] = &["gc", "--skip-decay", "--force"];
 impl BdStore {
     /// `BeadStore::adopt`.
     pub(crate) fn bring(&self, beads: &[OldBead], at: Timestamp) -> Result<Adopted, BeadError> {
-        let held: Vec<Bead> = self.current()?.beads().cloned().collect();
+        // An import runs on when the daemon that began it dies. So what is
+        // there is read anew, and not taken from what this daemon wrote.
+        let (held, head) = {
+            let read = self.latest()?;
+            let held: Vec<Bead> = read.beads().cloned().collect();
+            (held, read.head())
+        };
         let adoption = Adoption::of(&held, beads)?;
         if adoption.new.is_empty() {
             return Ok(adoption.made());
@@ -55,6 +61,14 @@ impl BdStore {
         let actor = envelope.text().map_err(nothing)?;
         self.rehearse(&actor, &rows, &adoption.new)
             .map_err(|error| nothing(error.to_string()))?;
+        // A bead that came since would be made a second time.
+        if self.latest()?.head() != head {
+            return Err(nothing(
+                "the store changed meanwhile, as an import does that a daemon before this one \
+                 began; the same adoption again brings the rest"
+                    .to_owned(),
+            ));
+        }
 
         let done = self.write(envelope, IMPORT, Some(&rows));
         // The journal says what is there, whatever the tool said.

@@ -146,7 +146,15 @@ impl BdStore {
             behind: Cell::new(true),
         };
         store.catch_up()?;
-        store.check_covered()?;
+        // An import that a daemon before this one began may still write:
+        // then the journal has more to tell than when it was read.
+        while let Err(error) = store.check_covered() {
+            let head = store.read.borrow().head();
+            store.catch_up()?;
+            if store.read.borrow().head() == head {
+                return Err(error);
+            }
+        }
         Ok(store)
     }
 

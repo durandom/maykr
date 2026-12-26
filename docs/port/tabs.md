@@ -4,6 +4,9 @@ What a person reads before the first install of the maykr that keeps every Proje
 mux. First what is different, then the steps on the host in their order, then the settings of the app, the
 twelve looks only a person can take, and what is known not to work.
 
+A host that has the tabs already and no guard yet needs none of these steps, but those in `docs/port/guard.md`,
+"From the tabs version to the guard".
+
 The rehearsal played all of it with stand-ins (`docs/build/rehearse.md`). No real app and no real model was
 part of that.
 
@@ -90,22 +93,23 @@ everything between step 3 and step 9 is done in one go, with no daemon running. 
    ```
 
    It names every file and line that is still wrong; put it right and run it again. As long as it names a
-   problem, do not start the daemon: what cannot be put right now is a reason for the way back below. One line is
-   an exception, `guard: … is no program`, on this host and on every other Arena: only a daemon that runs
-   can put that right, in step 9. Look at
-   three lines besides: `opened by hand` names `uac` and `pm`, `to show a session` names your app as connected,
+   problem, do not start the daemon: what cannot be put right now is a reason for the way back below. Two lines are
+   exceptions, since only a daemon that runs can put them right, in step 9: `guard: … is no program`, on this
+   host and on every other Arena, and `the program behind the shims, …, is not the guard of this release` on another
+   Arena where the daemon places `maykr`. Look at three lines besides: `opened by hand` names `uac` and `pm`, `to show a session` names your app as connected,
    and the line about roles without checks says what you expect.
-9. **Start the daemon**: `maykrd service start`. **Then place the guard's tool at once**, on every Arena:
+9. **Start the daemon**: `maykrd service start`. **Then place the guard's tool at once**, on every Arena. Where the
+   daemon places `maykr` on another Arena, that comes first: the program beside it asks the guard.
 
    ```
+   maykr tool upgrade maykr --arena <arena>
    maykr tool upgrade dcg
    maykrd check
    ```
 
    It is fetched from its release page. The check now says for each Arena "the guard answers: dcg 0.18.1 …" and
    names no problem. Until then nothing starts there: a summon that waited is tried three times in a quarter of an hour,
-   and then you get a notice. Another Arena needs the new `maykr` first (`maykr tool upgrade maykr --arena <arena>`):
-   the program beside it asks the guard.
+   and then you get a notice.
 
    Close every HUD that is open and start it again: an old one
    does not know the keys.

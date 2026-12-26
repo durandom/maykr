@@ -1018,13 +1018,6 @@ fn the_binary_has_the_tool_on_the_path_make_the_file_and_removes_it() {
     assert!(stdout(&out).contains("Error: locked"), "{}", stdout(&out));
     assert!(shop.is_clean());
 
-    // A variable that names another store is not for this one.
-    let shop = OldShop::new("from-elsewhere", "echo \"in ${BEADS_DIR-the directory}\"");
-    let mut command = shop.command(&[]);
-    let out = command.env("BEADS_DIR", "/elsewhere").output().unwrap();
-    let said = "the export is empty (in the directory)";
-    assert!(stdout(&out).contains(said), "{}", stdout(&out));
-
     // In a session the tool is not even started.
     let shop = OldShop::new("from-session", "");
     let mut command = shop.command(&["--apply"]);
@@ -1034,11 +1027,65 @@ fn the_binary_has_the_tool_on_the_path_make_the_file_and_removes_it() {
     assert!(!shop.at("calls").exists());
 }
 
+/// The directory on the command line is the one that counts. The tool takes
+/// a store from variables of its own, and in a worktree it asks git where the
+/// main checkout is. The reader's tests know every variable.
+#[test]
+fn no_variable_leads_the_tool_to_another_store() {
+    let names = "env | cut -d= -f1 | grep -E '^(BEADS|GIT)_' | sort | tr '\\n' ' '";
+    let shop = OldShop::new("from-elsewhere", names);
+    let mut command = shop.command(&[]);
+    for name in ["BEADS_DIR", "BEADS_DB", "GIT_COMMON_DIR", "GIT_PAGER"] {
+        command.env(name, "1");
+    }
+    let out = command.output().unwrap();
+    let said = "the export is empty (GIT_PAGER)";
+    assert!(stdout(&out).contains(said), "{}", stdout(&out));
+}
+
+/// When the watcher is ended together with the command nobody is left to
+/// clean up. The next run does.
+#[test]
+fn what_an_ended_run_left_behind_goes_with_the_next_run() {
+    let shop = OldShop::new("left-behind", "exit 1");
+    let mut ended = Command::new("/usr/bin/true").spawn().unwrap();
+    ended.wait().unwrap();
+    let (ended, here) = (ended.id(), std::process::id());
+    let tmp = shop.at("tmp");
+    let left = tmp.join(format!("maykr-old-{ended}-0"));
+    // Somebody is at it, it is no name of ours, and it is only a link.
+    let running = tmp.join(format!("maykr-old-{here}-0"));
+    let other = tmp.join("maykr-old-beads");
+    for dir in [&left, &running, &other] {
+        fs::create_dir(dir).unwrap();
+        fs::write(dir.join("old.jsonl"), "old beads").unwrap();
+    }
+    let link = tmp.join(format!("maykr-old-{ended}-1"));
+    std::os::unix::fs::symlink(&other, &link).unwrap();
+
+    shop.command(&[]).output().unwrap();
+
+    assert!(shop.at("calls").exists(), "the tool ran");
+    assert!(!left.exists());
+    for kept in [&running, &other, &link] {
+        assert!(kept.join("old.jsonl").exists(), "{}", kept.display());
+    }
+    assert_eq!(fs::read_dir(&tmp).unwrap().count(), 3);
+}
+
 /// Whoever is interrupted cleans up nothing. The file goes all the same, and
 /// so does the tool: also when nobody could have heard the signal.
 #[test]
 fn an_interrupt_while_the_tool_runs_leaves_neither_the_file_nor_the_tool() {
     for signal in ["INT", "TERM", "HUP", "KILL"] {
+        // A shell has what it starts in the background ignore an interrupt,
+        // and whatever that starts ignores it too.
+        let line = format!("kill -s {signal} $$; echo ignored");
+        let asked = Command::new("/bin/sh").args(["-c", &line]).output();
+        if !asked.unwrap().stdout.is_empty() {
+            maykr_testkit::not_run(&format!("SIG{signal} is ignored where this runs"));
+            continue;
+        }
         let does = "echo half > \"$out\"\necho $$ > \"$0.pid\"\nexec sleep 600";
         let shop = OldShop::new(&format!("interrupted-{signal}"), does);
         let mut child = shop.command(&["--apply"]).spawn().unwrap();

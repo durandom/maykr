@@ -219,6 +219,45 @@ fn two_old_beads_with_one_id_stay_together() {
     assert_eq!((held, done), adopt(&[beads.to_vec()]));
 }
 
+/// The answers of a run that was stopped are lost. So the run that brings the
+/// rest names every link that is not there, also one of a bead that came
+/// before the stop: nothing else would ever say so.
+#[test]
+fn after_a_stop_the_next_run_names_the_links_that_were_lost_before_it() {
+    let beads = [
+        after("a", &["gone"]),
+        below("b", "nowhere"),
+        after("c", &["d"]),
+        after("d", &["c"]),
+        after("e", &["a"]),
+        after("f", &["e", "deleted"]),
+    ];
+    let whole = adopt(&[beads.to_vec()]).1.dropped;
+    assert_eq!(whole.len(), 4);
+    let cut = cut(&beads, single());
+    for stop in 0..=cut.len() {
+        let mut store = FakeBeadStore::new();
+        for piece in &cut[..stop] {
+            store.adopt(piece, T0).unwrap();
+        }
+        let answers = cut.iter().map(|piece| store.adopt(piece, T0).unwrap());
+        let mut said: Vec<Link> = answers.flat_map(|done| done.dropped).collect();
+        said.sort_by_key(|link| (link.from.clone(), link.to.clone()));
+        assert_eq!(said, whole, "stopped after {stop}");
+    }
+
+    // A link somebody took away here since then was made once.
+    let mut store = FakeBeadStore::new();
+    store.adopt(&beads, T0).unwrap();
+    let (e, a) = (id("e"), id("a"));
+    store
+        .remove_dependency(&maykr_core::Actor::Slayer, &e, &a, T0)
+        .unwrap();
+    let mut said = store.adopt(&beads, T0).unwrap().dropped;
+    said.sort_by_key(|link| (link.from.clone(), link.to.clone()));
+    assert_eq!(said, whole);
+}
+
 /// Numbers that look random and are the same in every run.
 struct Dice(u64);
 

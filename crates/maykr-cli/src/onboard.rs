@@ -219,7 +219,7 @@ impl Proposal {
                  along: then add `--{ADOPT_FROM} {dir}`, or `--{ADOPT} <file>`. {how}"
             ));
         }
-        help.extend(self.old.as_ref().and_then(Old::in_pieces));
+        help.extend(self.old.iter().flat_map(Old::to_know));
         if self.missing().is_empty() {
             help.push(format!(
                 "Show this to the Slayer. On their yes run `{}`",

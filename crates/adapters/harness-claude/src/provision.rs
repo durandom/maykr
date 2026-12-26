@@ -46,7 +46,8 @@ pub const NO_BACKGROUND_UPDATE: (&str, &str) = ("DISABLE_AUTOUPDATER", "1");
 /// a guard that fails would let the command run.
 pub const OLDEST: Minimum = Minimum {
     version: "2.1.295",
-    needed_for: "the harness's own reports of its status",
+    needed_for: "the harness's own reports of its status and for a guard that stops a command \
+                 when it fails",
 };
 
 /// The file of the tool in the directory of a version.

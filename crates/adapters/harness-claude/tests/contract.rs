@@ -48,6 +48,14 @@ fn declare(ask: &mut Ask, name: &str, setting: Setting) {
     ask.profile.declare(key(name), setting).expect("a key");
 }
 
+/// The variables every plan sets, and no other.
+const IN_THE_ENVIRONMENT: [&str; 4] = [
+    "CLAUDE_CODE_DISABLE_TERMINAL_TITLE",
+    "CLAUDE_CODE_SAFE_MODE",
+    "CLAUDE_CODE_SIMPLE",
+    "PATH",
+];
+
 /// What the settings say of the guard, word for word.
 fn guard_entry(ask: &Ask) -> serde_json::Value {
     json!({
@@ -132,6 +140,69 @@ fn a_profile_cannot_switch_hooks_off() {
     }
 }
 
+/// In bare mode and in safe mode the program runs no hook, one of the file
+/// `--settings` names as little as any other, and a variable is enough for
+/// either.
+#[test]
+fn no_variable_switches_the_guard_off() {
+    let modes = ["CLAUDE_CODE_SIMPLE", "CLAUDE_CODE_SAFE_MODE"];
+    // Whatever the Arena gives every program: the plan's word replaces it.
+    for yolo in [false, true] {
+        let (_, plan) = planned(&harness(), |ask| ask.yolo = yolo);
+        for mode in modes {
+            assert_eq!(plan.env.get(mode).map(String::as_str), Some("0"), "{mode}");
+        }
+    }
+    // And no layer says anything about them, by its name or in a table.
+    for mode in modes {
+        let said = refused(|ask| {
+            let name = format!("env.{mode}");
+            declare(ask, &name, Setting::Managed(text("1")));
+        });
+        assert!(said.contains(mode), "{said}");
+        assert!(said.contains("the guard is a hook"), "{said}");
+        let said = refused(|ask| {
+            let table = from_json(&json!({ "EDITOR": "vi", mode: "1" })).unwrap();
+            declare(ask, "env", Setting::Managed(table));
+        });
+        assert!(said.contains(mode), "{said}");
+    }
+}
+
+/// A file with a value the program does not take may count for nothing as a
+/// whole, and the guard is in it.
+#[test]
+fn hooks_the_program_would_not_read_are_refused() {
+    let good = json!({ "type": "command", "command": "theirs" });
+    for (hooks, says) in [
+        (json!({ "Stop": "none" }), "hooks.Stop"),
+        (json!({ "Stop": ["none"] }), "hooks.Stop"),
+        (json!({ "Stop": [good.clone()] }), "hooks.Stop"),
+        (
+            json!({ "PreToolUse": [{ "hooks": good.clone() }] }),
+            "hooks.PreToolUse",
+        ),
+        (
+            json!({ "PreToolUse": [{ "hooks": ["theirs"] }] }),
+            "hooks.PreToolUse",
+        ),
+        (
+            json!({ "PreToolUse": [{ "hooks": [{ "command": "theirs" }] }] }),
+            "hooks.PreToolUse",
+        ),
+        (
+            json!({ "PreToolUse": [{ "matcher": 5, "hooks": [good.clone()] }] }),
+            "hooks.PreToolUse",
+        ),
+    ] {
+        let said = refused(|ask| {
+            declare(ask, "hooks", Setting::Managed(from_json(&hooks).unwrap()));
+        });
+        assert!(said.contains("the guard cannot be asked"), "{said}");
+        assert!(said.contains(says), "{said}");
+    }
+}
+
 #[test]
 fn a_session_is_the_normal_terminal_program_with_the_role_as_its_first_message() {
     let (ask, plan) = planned(&harness(), |_| {});
@@ -208,7 +279,7 @@ fn the_path_of_a_session_is_the_one_it_is_given_and_nothing_else() {
     // The shims come first, so they are what a session finds.
     assert_eq!(plan.env["PATH"], "/opt/maykr/shims:/usr/bin");
     let names: Vec<&str> = plan.env.keys().map(String::as_str).collect();
-    assert_eq!(names, ["CLAUDE_CODE_DISABLE_TERMINAL_TITLE", "PATH"]);
+    assert_eq!(names, IN_THE_ENVIRONMENT);
 
     let mut relative = harness();
     relative.path.push("bin".into());
@@ -284,7 +355,7 @@ fn yolo_skips_the_checks_and_shows_no_warning() {
     assert!(has(&plan, &["--strict-mcp-config"]));
     assert!(has(&plan, &["--no-chrome"]));
     let names: Vec<&str> = plan.env.keys().map(String::as_str).collect();
-    assert_eq!(names, ["CLAUDE_CODE_DISABLE_TERMINAL_TITLE", "PATH"]);
+    assert_eq!(names, IN_THE_ENVIRONMENT);
     assert_eq!(settings["env"], json!({ "DISABLE_AUTOUPDATER": "1" }));
 }
 
