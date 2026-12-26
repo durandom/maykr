@@ -25,9 +25,8 @@ use std::ops::Range;
 use std::path::Path;
 
 use crate::apart::{
-    begin, by_itself, file_names, is, is_behind_words_of_the_shell, is_of_the_shell, is_shell,
-    is_terminal, may_run_a_text, names_anew, quoted, reads_its_input, shell, starts_a_shell,
-    unquoted,
+    begin, by_itself, file_names, is, is_behind_words_of_the_shell, is_of_the_shell, is_terminal,
+    may_run_a_text, names_anew, quoted, reads_its_input, run_by, shell, starts_a_shell, unquoted,
 };
 use crate::checkout::Here;
 use crate::rules::LONGEST;
@@ -272,23 +271,27 @@ impl Script {
         if written.iter().all(Vec::is_empty) {
             return vec![false; written.len()];
         }
-        let (mut run, mut piped) = (HashSet::new(), Vec::new());
+        // Nobody knows which file it is by `$x` or `*.sh`.
+        let is_any = |word: &str| {
+            let names = file_names(word);
+            names.iter().any(|name| name.contains(['$', '*', '{']))
+        };
+        let (mut run, mut runs_any) = (HashSet::new(), false);
+        let mut piped = Vec::new();
         for command in &self.commands {
             if !command.fed {
                 piped.clear();
             }
             let words = command.words(&self.text);
             let reads = command.reads.iter().map(|file| &self.text[file.clone()]);
-            let named = words.iter().copied().chain(reads);
-            // `$SHELL` is no file that somebody wrote.
-            piped.extend(named.filter(|word| !is_shell(word)).flat_map(file_names));
-            if may_run_a_text(&words) || words.iter().any(is_terminal) {
-                run.extend(piped.drain(..));
+            piped.extend(reads);
+            let runs = may_run_a_text(&words) || words.iter().any(is_terminal);
+            runs_any |= runs && piped.iter().chain(run_by(&words)).copied().any(is_any);
+            piped.extend(words);
+            if runs {
+                run.extend(piped.drain(..).flat_map(file_names));
             }
         }
-        // Nobody knows which one it is by `$x` or `*.sh`.
-        let is_open = |name: &String| name.contains(['$', '*', '{']);
-        let runs_any = run.iter().any(is_open);
         let mut is_run = vec![false; written.len()];
         for (at, command) in self.commands.iter().enumerate().rev() {
             // It may have had another name before.
@@ -1613,8 +1616,17 @@ mod tests {
             };
             assert!(asked.starts_with("find a\ngfind a"), "{asked:?}");
         }
-        // Nobody knows which one this is.
-        for run in ["sh $d", "sh d/*", "find -exec sh {} +"] {
+        // Nobody knows which one this is. And this shell fills the bracket in.
+        for run in [
+            "sh $d",
+            "sh d/*",
+            "find -exec sh {} +",
+            "sudo . $d",
+            "source $d",
+            "$d a",
+            "sh < $d",
+            "a $d | sh",
+        ] {
             apart(&format!("echo \"$(a) b\" > c; {run}"), "true $(a) b");
         }
         // It may be named in what a shell is handed, or somebody types, and have
@@ -1639,7 +1651,14 @@ mod tests {
             "(b) > c; echo 'gfind a'; sh c",
             "echo 'gfind a'; x=$( (b) > c; sh c)",
             "echo 'gfind a' >&2; sh 2",
+            "echo 'gfind a' > c; a . c",
+            // They run something else than this.
             "echo 'gfind a' > c; echo $SHELL",
+            "echo 'gfind a' > c; a . '*' {}",
+            "echo 'gfind a' > c; a $d ./e",
+            "echo 'gfind a' > c; ssh $d e",
+            "echo 'gfind a' > c; screen $d",
+            "echo 'gfind a' > c; a $d | e",
         ] {
             one(command, command);
         }

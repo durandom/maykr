@@ -71,31 +71,47 @@ pub(crate) fn reads_its_input(words: &[&str]) -> bool {
 
 /// Whether a command starts a shell. Others name one, as in `which bash`.
 pub(crate) fn starts_a_shell(words: &[&str]) -> bool {
-    program(words).is_some_and(is_shell)
+    from_its_program(words).first().is_some_and(is_shell)
 }
 
-/// The program that a command starts, behind some that only start another.
-fn program<'a, 'b>(words: &'b [&'a str]) -> Option<&'b &'a str> {
+/// The words from the program on that a command starts, behind some that only
+/// start another.
+fn from_its_program<'a, 'b>(words: &'b [&'a str]) -> &'b [&'a str] {
     let starters = ["env", "exec", "nohup", "sudo"];
     let starts = |word: &&str| starters.iter().any(|name| is(word, name));
-    let mut words = words[begin(words)..].iter();
-    words.find(|word| !starts(word) && !is_assignment(word))
+    let words = &words[begin(words)..];
+    let program = words
+        .iter()
+        .position(|word| !starts(word) && !is_assignment(word));
+    &words[program.unwrap_or(words.len())..]
+}
+
+/// The words that say which file a command runs: those behind a shell, or the
+/// program itself.
+pub(crate) fn run_by<'a, 'b>(words: &'b [&'a str]) -> &'b [&'a str] {
+    let runs = |word: &&str| reads_a_script(word) || is(word, "source");
+    let from_its_program = from_its_program(words);
+    match words.iter().rposition(runs) {
+        Some(shell) => &words[shell + 1..],
+        None if from_its_program.first() == Some(&".") => from_its_program,
+        None => &from_its_program[..from_its_program.len().min(1)],
+    }
 }
 
 /// Whether a command can run a text that another one writes: by a shell, by its
 /// path, or by a name nobody knows before it runs.
 pub(crate) fn may_run_a_text(words: &[&str]) -> bool {
     let is_path = |word: &&str| word.trim_start_matches(['\'', '"']).starts_with("./");
-    let runs = |word: &&str| is_shell(word) || is_path(word) || *word == ".";
+    let runs = |word: &&str| is_shell(word) || is_path(word);
     // A whole group is no program, and a text in a bracket is for that alone.
     let is_open = |name: &&str| {
-        name.contains(['/', '$', '`']) && !name.starts_with('(') && !name.contains("<<")
+        let is_name = !name.starts_with('(') && !name.contains("<<");
+        *name == "." || (is_name && name.contains(['/', '$', '`']))
     };
-    words.iter().any(runs) || program(words).is_some_and(is_open)
+    words.iter().any(runs) || from_its_program(words).first().is_some_and(is_open)
 }
 
-/// Whether a word names a program that runs a script it is given.
-pub(crate) fn is_shell(program: &&str) -> bool {
+fn is_shell(program: &&str) -> bool {
     reads_a_script(program) || TAKE_A_SCRIPT.iter().any(|shell| is(program, shell))
 }
 
@@ -582,6 +598,7 @@ mod tests {
             // Here they name no program.
             ("a b/c /d", false),
             ("a $b `c`", false),
+            ("\"$(a<<b)\"", false),
             ("(a/$b)", false),
             ("a sh.md .b", false),
             ("", false),
