@@ -4,8 +4,10 @@
 // Each of the two needs parts the other does not.
 #![allow(dead_code)]
 
+mod before;
 mod hooks;
 mod hosted;
+mod person;
 mod phone;
 
 use std::fs;
@@ -19,6 +21,7 @@ use std::time::{Duration, Instant};
 use maykr_core::Timestamp;
 use maykr_daemon::Home;
 use maykr_mux_rex::Server;
+use maykrd::compose::{TheDaemon, compose};
 use serde_json::Value;
 
 use crate::forge::Forge;
@@ -107,6 +110,19 @@ fn alive(pid: u32) -> bool {
     let mut probe = Command::new("/bin/kill");
     probe.args(["-0", &pid.to_string()]).stderr(Stdio::null());
     run(&mut probe).status.success()
+}
+
+/// Whether a session the stand-in played runs under this number. That one
+/// does is not enough: on a busy host every number is given out again
+/// within two minutes. Asked with `pgrep`, for `ps` belongs to another user
+/// and cannot be run where the rehearsal is held to this host.
+fn is_a_standin(pid: u32) -> bool {
+    let mut look = Command::new("/usr/bin/pgrep");
+    let out = run(look.args(["-f", "examples/standin"]));
+    // 1 is none. Anything else is no answer, and none is not taken for it.
+    assert!(matches!(out.status.code(), Some(0 | 1)), "pgrep: {out:?}");
+    let pids = String::from_utf8_lossy(&out.stdout);
+    pids.lines().any(|line| line.trim() == pid.to_string())
 }
 
 /// Starts the mux server, waits until this process is gone, then ends the
@@ -235,7 +251,7 @@ pub struct Slayer {
 
 impl Slayer {
     /// The same Slayer, at work on another Project.
-    fn on(&self, project: &str) -> Self {
+    pub fn on(&self, project: &str) -> Self {
         Self {
             project: project.to_owned(),
             ..self.clone()
@@ -291,6 +307,15 @@ impl Slayer {
             );
             std::thread::sleep(Duration::from_millis(200));
         }
+    }
+
+    /// One command that must be refused: its exit code and all it said.
+    pub fn refused(&self, args: &[&str]) -> (i32, String) {
+        let out = run(&mut self.command(args));
+        let said = [out.stdout, out.stderr].concat();
+        let said = String::from_utf8_lossy(&said).into_owned();
+        assert!(!out.status.success(), "maykr {}: {said}", args.join(" "));
+        (out.status.code().unwrap_or(-1), said)
     }
 
     /// Previews a steering action and applies what the preview showed.
@@ -486,10 +511,11 @@ impl Stage {
         // The stand-in in place of the harness's program.
         let harness = stage.path("bin/harness");
         let script = format!(
-            "#!/bin/sh\n{}STANDIN_LOG='{}' STANDIN_TOKENS='{}' STANDIN_PLAY='{}' exec '{}' \"$@\"\n",
+            "#!/bin/sh\n{}STANDIN_LOG='{}' STANDIN_TOKENS='{}' STANDIN_HOLD='{}' STANDIN_PLAY='{}' exec '{}' \"$@\"\n",
             stage.forge.every_way_out(),
             stage.path("standin.log").display(),
             stage.path("tokens-handed-out").display(),
+            stage.path("hold").display(),
             if play == Play::Ten { "ten" } else { "one" },
             built("examples/standin").display()
         );
@@ -737,18 +763,23 @@ impl Stage {
         pid
     }
 
+    /// The daemon the process would make over this home, made here.
+    fn composed(&self) -> TheDaemon {
+        let home = Home::from_env(|name| match name {
+            "MAYKR_CONFIG_DIR" => Some(self.config.display().to_string()),
+            "MAYKR_STATE_DIR" => Some(self.state.display().to_string()),
+            _ => None,
+        });
+        compose(&home.unwrap()).unwrap().daemon
+    }
+
     /// How many commands one beat sends to the second Arena. The process
     /// of the daemon rests meanwhile, so that nobody else asks for a beat,
     /// and the daemon it would make is made here. It beats twice: the
     /// first time takes up what waited, the second one is counted.
     pub fn commands_of_a_beat(&mut self) -> usize {
         self.halt_daemon();
-        let home = Home::from_env(|name| match name {
-            "MAYKR_CONFIG_DIR" => Some(self.config.display().to_string()),
-            "MAYKR_STATE_DIR" => Some(self.state.display().to_string()),
-            _ => None,
-        });
-        let mut daemon = maykrd::compose::compose(&home.unwrap()).unwrap().daemon;
+        let mut daemon = self.composed();
         let mut sent = Vec::new();
         for rhythm in [0, 1000] {
             let now = maykrd::run::clock().unix_millis() + rhythm;
@@ -772,10 +803,11 @@ impl Stage {
         // Every session the stand-in played has ended.
         let pids: Vec<u32> = self.standin().iter().filter_map(Line::pid).collect();
         let asked = Instant::now();
-        while pids.iter().any(|pid| alive(*pid)) && asked.elapsed() < Duration::from_secs(10) {
+        while pids.iter().any(|pid| is_a_standin(*pid)) && asked.elapsed() < Duration::from_secs(10)
+        {
             std::thread::sleep(Duration::from_millis(100));
         }
-        let left: Vec<&u32> = pids.iter().filter(|pid| alive(**pid)).collect();
+        let left: Vec<&u32> = pids.iter().filter(|pid| is_a_standin(**pid)).collect();
         assert!(left.is_empty(), "sessions outlived the rehearsal: {left:?}");
         println!(
             "rehearsal: stopped and gone: maykrd ({pid}), {} mux servers, {} stand-in sessions",
@@ -920,7 +952,17 @@ impl Stage {
     pub fn plays(&self, seat: &str) -> bool {
         let log = self.standin();
         let mut pids = log.iter().filter(|line| line.seat == seat);
-        pids.any(|line| line.pid().is_some_and(alive))
+        pids.any(|line| line.pid().is_some_and(is_a_standin))
+    }
+
+    /// From now on a session of the daemon's own that has done its work
+    /// holds its report back, until `sessions_report`.
+    pub fn sessions_hold_their_report(&self) {
+        fs::write(self.path("hold"), "").unwrap();
+    }
+
+    pub fn sessions_report(&self) {
+        fs::remove_file(self.path("hold")).unwrap();
     }
 
     /// How many sessions of a seat reported.

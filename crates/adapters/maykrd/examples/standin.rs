@@ -18,6 +18,8 @@
 //! `STANDIN_LOG` names a file it appends what it did to, one line each;
 //! `STANDIN_TOKENS` one it appends the token of its session to, for the
 //! rehearsal to look for in everything else;
+//! `STANDIN_HOLD` a file: while it is there a session that has done its work
+//! does not report, so it is at work for as long as the rehearsal needs;
 //! `STANDIN_PLAY` is `ten` for the part with two Arenas, where a Sentinel
 //! asks the coordinating role by post and waits for the answer.
 
@@ -54,7 +56,11 @@ const OPENED: &str = "The Slayer opened this Session";
 
 /// How long a session the Slayer opened waits at its input box for the
 /// next pointer: longer than its part of the rehearsal takes.
-const OPEN: Duration = Duration::from_secs(300);
+/// The demo is looked at by a person, and that may take a while.
+const OPEN: Duration = Duration::from_secs(3600);
+
+/// How long a session holds its report back at most.
+const HELD: Duration = Duration::from_secs(120);
 
 /// The input box of a harness that waits for its user, empty.
 const EMPTY_BOX: &str = "An answer.\n\n\
@@ -228,9 +234,10 @@ impl Me {
             }
             let mails = brief["mail"].as_array().map_or(0, Vec::len);
             self.note(&format!("fetched its brief: {mails} mail"));
-            self.handle(&brief);
-            self.note("reports done");
-            if !self.maykr(&["report", "done"]).is_null() {
+            let report = self.handle(&brief);
+            let report = report.unwrap_or_else(|| vec!["done".to_owned()]);
+            self.note(&format!("reports {}", report.join(" ")));
+            if !self.maykr(&reporting(&report)).is_null() {
                 self.note("saw the answer to its report");
             }
         }
@@ -287,6 +294,7 @@ impl Me {
             let plan = format!("The plan is the Mission {mission}.");
             self.maykr(&["notify", &idea, &plan, "--kind", "reply"]);
         }
+        self.handle_mail();
         None
     }
 
@@ -450,6 +458,12 @@ impl Me {
     }
 }
 
+/// The command that reports.
+fn reporting(report: &[String]) -> Vec<&str> {
+    let words = report.iter().map(String::as_str);
+    std::iter::once("report").chain(words).collect()
+}
+
 fn to_the_terminal(text: &str) -> std::io::Result<()> {
     let mut tty = std::fs::OpenOptions::new().write(true).open("/dev/tty")?;
     tty.write_all(text.as_bytes())
@@ -518,10 +532,12 @@ fn main() {
         }
     }
     let report = report.unwrap_or_else(|| vec!["done".to_owned()]);
-    let mut line = vec!["report"];
-    line.extend(report.iter().map(String::as_str));
+    let held = std::time::Instant::now();
+    while std::path::Path::new(&var("STANDIN_HOLD")).exists() && held.elapsed() < HELD {
+        std::thread::sleep(Duration::from_millis(100));
+    }
     me.note(&format!("reports {}", report.join(" ")));
-    let answer = me.maykr(&line);
+    let answer = me.maykr(&reporting(&report));
     if !answer.is_null() {
         me.note("saw the answer to its report");
     }

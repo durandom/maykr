@@ -614,3 +614,280 @@ fn an_arena_that_stops_answering_in_the_middle_holds_up_nobody() {
     stage.close_the_forge();
     stage.no_secret_of_the_forge_is_anywhere();
 }
+
+/// How many lines of the sessions of a seat begin so.
+fn said(stage: &Stage, seat: &str, what: &str) -> usize {
+    let log = stage.standin();
+    let said = log.iter().filter(|line| line.seat == seat);
+    said.filter(|line| line.what.starts_with(what)).count()
+}
+
+/// The Slayer chooses in the browser: another role than the first, and
+/// other than its file says whether the checks of the harness are off.
+/// What stood on the screen is what starts, and it counts for that one
+/// session. He sees the sessions of every Project in one list and goes to
+/// one, from there and from the shell. No app is connected on the stage, so
+/// he is told where the session is, and that is no failure.
+#[test]
+fn the_slayer_chooses_whom_to_open_and_goes_from_one_session_to_another() {
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
+    }
+    let mut stage = Stage::new("choose", Play::One);
+    stage.has_another_project("gadget");
+    // The home was set up before all this: what `docs/port/tabs.md` tells a
+    // person to do with it is done.
+    stage.is_brought_over_from_before();
+    stage.start_daemon();
+    let slayer = stage.login();
+    slayer.ok(&["project", "add", "widget"]);
+    let gadget = slayer.on("gadget");
+    gadget.ok(&["project", "add", "gadget"]);
+    let (uac, pm) = ("uac@widget", "pm@widget");
+    let minutes = |n: u64| Duration::from_secs(n * 60);
+
+    // 1. The shell lists what can be opened, and says no with a way on: to
+    //    the words of before, to a role with a seat per bead, to a harness
+    //    this daemon does not have. Nothing was started by any of it.
+    let offered = slayer.ok(&["open"]);
+    let offers = offered["openings"].as_array().expect("openings");
+    let offers: Vec<_> = offers
+        .iter()
+        .map(|offer| (offer["seat"].as_str().unwrap(), offer["yolo"] == true))
+        .collect();
+    assert_eq!(offers, [(uac, true), (pm, false)], "{offered}");
+    let (code, no) = slayer.refused(&["seat", "open"]);
+    assert_eq!(code, 2, "{no}");
+    assert!(no.contains("Run `maykr open uac`"), "{no}");
+    let (code, no) = slayer.refused(&["open", "sentinel"]);
+    assert_eq!(code, 1, "{no}");
+    assert!(no.contains("opened by hand there: pm, uac"), "{no}");
+    let (code, no) = slayer.refused(&["open", "uac", "--harness", "codex"]);
+    assert_eq!(code, 1, "{no}");
+    assert!(no.contains("can be opened on claude"), "{no}");
+    assert!(stage.standin().is_empty() && stage.tabs().is_empty());
+
+    // 2. In the browser: the PM with yolo, which its file does not propose,
+    //    and the UAC without, which its file does.
+    let mut browser = Browser::open(stage.client_env());
+    browser.wait(&stage, "gadget", minutes(1));
+    let asked = stage.calls("seat_open");
+    browser.opens_in("widget");
+    let box_ = browser.key(KeyCode::Right);
+    assert!(
+        box_.contains("‹ pm ›") && box_.contains("‹ off ›"),
+        "{box_}"
+    );
+    assert!(box_.contains("the only one that may run it"), "{box_}");
+    browser.key(KeyCode::Down);
+    browser.key(KeyCode::Down);
+    let box_ = browser.key(KeyCode::Right);
+    assert!(box_.contains("‹ on ›"), "{box_}");
+    assert_eq!(stage.calls("seat_open"), asked, "opened without a yes");
+    let open = browser.press('y');
+    assert!(open.contains("pm of widget is open."), "{open}");
+    assert!(
+        open.contains("started with yolo, on the harness claude"),
+        "{open}"
+    );
+    assert!(
+        open.contains("the tab `pm` in the session `widget`"),
+        "{open}"
+    );
+    let foot = browser.key(KeyCode::Esc);
+    let says = "pm of widget is open (claude, yolo on) · not shown: no app is connected";
+    assert!(foot.contains(says), "{foot}");
+
+    browser.opens_in("widget");
+    browser.key(KeyCode::Down);
+    browser.key(KeyCode::Down);
+    let box_ = browser.key(KeyCode::Right);
+    assert!(
+        box_.contains("‹ uac ›") && box_.contains("‹ off ›"),
+        "{box_}"
+    );
+    let open = browser.press('y');
+    assert!(open.contains("uac of widget is open."), "{open}");
+    assert!(open.contains("started without yolo"), "{open}");
+    browser.key(KeyCode::Esc);
+    let there = gadget.ok(&["open", "uac"]);
+    assert_eq!(there["started"]["yolo"], true, "{there}");
+
+    // What started is what was chosen, each in a tab of its Project's
+    // session. The proposal is as it was.
+    stage.wait("the opened sessions to see what waits", minutes(1), || {
+        let sits = |seat| said(&stage, seat, "0 summons wait for the seat") == 1;
+        (sits(uac) && sits(pm) && sits("uac@gadget")).then_some(())
+    });
+    for (seat, mode) in [
+        (pm, "permission mode bypassPermissions"),
+        (uac, "permission mode default"),
+        ("uac@gadget", "permission mode bypassPermissions"),
+    ] {
+        assert_eq!(said(&stage, seat, "started in "), 1, "{seat}");
+        assert_eq!(said(&stage, seat, mode), 1, "{seat}");
+    }
+    assert_eq!(stage.tabs(), ["gadget/uac", "widget/pm", "widget/uac"]);
+    assert_eq!(slayer.ok(&["open"]), offered);
+
+    // 3. All of them are in one list. Enter asks to go to the one of the
+    //    line, and the shell does the same.
+    let list = browser.press('S');
+    let rows: Vec<&str> = list.lines().filter(|l| l.contains("ganymede")).collect();
+    let of = |project: &str, role: &str| {
+        let is = |row: &&str| row.split_whitespace().skip(1).take(2).eq([project, role]);
+        let at = rows.iter().position(is);
+        at.unwrap_or_else(|| panic!("no line of {role} of {project}:\n{list}"))
+    };
+    assert_eq!(rows.len(), 3, "{list}");
+    of("widget", "uac");
+    of("widget", "pm");
+    let line = of("gadget", "uac");
+    browser.key(KeyCode::Home);
+    for _ in 0..line {
+        browser.key(KeyCode::Down);
+    }
+    assert_eq!(stage.calls("session_switch"), 0);
+    let went = browser.key(KeyCode::Enter);
+    let says = "uac of gadget · not shown: no app is connected to the mux of ganymede";
+    assert!(went.contains(says), "{went}");
+    assert_eq!(stage.calls("session_switch"), 1);
+    let went = slayer.ok(&["session", "switch", pm]);
+    assert_eq!(went["seat"], pm, "{went}");
+    assert_eq!(went["shown"]["is"], "no", "{went}");
+    assert_eq!(
+        went["shown"]["why"],
+        "no app is connected to the mux of ganymede"
+    );
+    assert_eq!(stage.calls("session_switch"), 2);
+
+    // 4. He leaves both seats: the sessions are stopped, and nothing of
+    //    them is left, no tab and no directory.
+    assert_eq!(stage.session_directories("widget").len(), 2);
+    for seat in [uac, pm] {
+        assert_eq!(slayer.ok(&["seat", "leave", seat])["stops"], true);
+    }
+    stage.wait("nothing to be left of the two", minutes(1), || {
+        let gone = !stage.plays(uac) && !stage.plays(pm);
+        (gone && stage.session_directories("widget").is_empty()).then_some(())
+    });
+    assert_eq!(stage.tabs(), ["gadget/uac"]);
+
+    // 5. Mail for the free seat: the daemon starts a session by itself, and
+    //    what the Slayer chose for his own does not count for it. While it
+    //    is at work he opens the role: nothing is started, he is taken to
+    //    the one that runs, and is told that it does not stay.
+    stage.sessions_hold_their_report();
+    slayer.ok(&["post", pm, "Is the plan up to date?"]);
+    stage.wait("a session of the daemon's own", minutes(1), || {
+        (said(&stage, pm, "brief ") == 1).then_some(())
+    });
+    assert_eq!(said(&stage, pm, "permission mode dontAsk"), 1);
+    assert_eq!(said(&stage, pm, "the Slayer opened this session"), 1);
+    browser.opens_in("widget");
+    browser.key(KeyCode::Right);
+    let open = browser.press('y');
+    assert!(open.contains("pm of widget was open already"), "{open}");
+    assert!(open.contains("until it reports"), "{open}");
+    let foot = browser.key(KeyCode::Esc);
+    let says = "pm of widget was open already, and ends with its report · not shown";
+    assert!(foot.contains(says), "{foot}");
+    let again = slayer.ok(&["open", "pm", "--yolo", "on"]);
+    assert!(again.get("started").is_none(), "{again}");
+    assert_eq!(again["stays"], false, "{again}");
+    assert!(stage.plays(pm));
+    assert_eq!(said(&stage, pm, "started in "), 2, "it was started twice");
+    assert_eq!(stage.tabs(), ["gadget/uac", "widget/pm"]);
+
+    // It reports, and ends as every session of the daemon's does.
+    stage.sessions_report();
+    stage.wait("nothing to be left of it either", minutes(1), || {
+        let ended = said(&stage, pm, "saw the answer to its report") == 1 && !stage.plays(pm);
+        (ended && stage.session_directories("widget").is_empty()).then_some(())
+    });
+    assert_eq!(said(&stage, pm, "started in "), 2);
+    stage.every_report_was_answered(0);
+    stage.no_secret_in_any_output();
+
+    stage.stop_daemon();
+    stage.close_the_forge();
+}
+
+/// A person closes the tab of a session in an app. The mux hides it then
+/// and lets its program run on, for the close can be undone. So the seat
+/// gets no other session, by the daemon or by hand, until the time is over
+/// in which it may run on.
+#[test]
+fn a_tab_a_person_closes_leaves_its_seat_empty_until_nothing_can_run_on() {
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
+    }
+    let mut stage = Stage::new("closed", Play::One);
+    stage.start_daemon();
+    let slayer = stage.login();
+    slayer.ok(&["project", "add", "widget"]);
+    let seat = "uac@widget";
+    let minutes = |n: u64| Duration::from_secs(n * 60);
+    // Long enough for some beats of the daemon.
+    let beats = || std::thread::sleep(Duration::from_secs(4));
+
+    slayer.ok(&["open", "uac"]);
+    stage.wait("the opened session to see what waits", minutes(1), || {
+        (said(&stage, seat, "0 summons wait for the seat") == 1).then_some(())
+    });
+    assert_eq!(stage.tabs(), ["widget/uac"]);
+
+    // 1. The tab is gone, the program works on, and the daemon misses it.
+    //    Mail waits, and the Slayer who opens the role is told why not.
+    let app = stage.a_person_closes_the_tab_of(seat);
+    assert!(stage.tabs().is_empty());
+    stage.wait("the daemon to miss the session", minutes(1), || {
+        stage.is_missed(seat).then_some(())
+    });
+    slayer.ok(&["post", seat, "Where does the widget stand?"]);
+    beats();
+    assert!(stage.plays(seat), "the mux did not keep the program");
+    let nothing_starts = |stage: &Stage| {
+        assert_eq!(said(stage, seat, "started in "), 1, "it was started twice");
+        let (code, no) = slayer.refused(&["open", "uac"]);
+        assert_eq!(code, 1, "{no}");
+        assert!(no.contains("is gone from the arena ganymede"), "{no}");
+        assert!(stage.tabs().is_empty());
+    };
+    nothing_starts(&stage);
+
+    // 2. A minute later, for a daemon that was started again, it is so
+    //    still. And when the clock of the host jumps ahead by more than the
+    //    whole time: no more of it has passed for the mux than before.
+    stage.is_missed_for(seat, Duration::from_secs(60));
+    beats();
+    nothing_starts(&stage);
+    stage.the_clock_jumps_ahead(Duration::from_secs(600));
+    nothing_starts(&stage);
+    assert!(stage.plays(seat));
+    // The mux lets go of the program, and tells nobody.
+    drop(app);
+    stage.wait("the mux to end the program", minutes(1), || {
+        (!stage.plays(seat)).then_some(())
+    });
+    beats();
+    nothing_starts(&stage);
+
+    // 3. The time is over: the seat is free, and the mail brings a session
+    //    of the daemon's own. Of the closed one nothing is left.
+    stage.is_missed_for(seat, Duration::from_secs(95));
+    stage.wait("a session for the mail", minutes(2), || {
+        (stage.sessions_reported(seat) == 1).then_some(())
+    });
+    assert_eq!(said(&stage, seat, "started in "), 2);
+    assert_eq!(said(&stage, seat, "the Slayer opened this session"), 1);
+    stage.wait("nothing to be left of either", minutes(1), || {
+        let gone = !stage.plays(seat) && stage.tabs().is_empty();
+        (gone && stage.session_directories("widget").is_empty()).then_some(())
+    });
+    assert_eq!(said(&stage, seat, "started in "), 2);
+    stage.every_report_was_answered(0);
+
+    stage.stop_daemon();
+    stage.close_the_forge();
+}

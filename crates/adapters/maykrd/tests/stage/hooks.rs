@@ -79,7 +79,7 @@ impl Stage {
     /// Ends the daemon in order, for it reads its configuration when it
     /// starts. A daemon that is killed leaves its last call of the store's
     /// tool behind, beside the first of the next one.
-    fn end_daemon(&mut self) {
+    pub(super) fn end_daemon(&mut self) {
         let mut daemon = self.daemon.take().expect("a daemon to end");
         must(Command::new("/bin/kill").args(["-TERM", &daemon.id().to_string()]));
         assert!(daemon.wait().unwrap().success());
@@ -178,6 +178,11 @@ impl Stage {
         fs::write(project.join("forge.toml"), remote).unwrap();
         approve(&project, approved);
         project
+    }
+
+    /// A second Project beside the one of the play, with no hook.
+    pub fn has_another_project(&self, name: &str) {
+        self.project_with(name, "", &[]);
     }
 
     fn wake(&self, slayer: &Slayer) {
