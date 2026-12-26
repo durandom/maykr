@@ -2,8 +2,9 @@
 
 A repository becomes a Project from the browser: the Slayer chooses a path and a few settings in the
 HUD, and the rest of the onboarding happens in a session the daemon opens for it. Branch
-`b-newproject`, on top of `1c7d2cd`: `main` (`a6781ba`) with the packages `guard2` and `pieces`, which
-are under review elsewhere. For the owner the same is told in `docs/port/newproject.md`.
+`b-newproject`, begun on `1c7d2cd`: `main` (`a6781ba`) with the packages `guard2` and `pieces` as they
+were built. Their reviewed heads, `5cfbc7c` and `972fefd`, are merged in (`1ba0d86`); the merge met no
+conflict. For the owner the same is told in `docs/port/newproject.md`.
 
 This file stands in for the entries in `PLAN.md` and `MANIFEST.md`. Neither was edited. What they
 should get is at the end. The names in the drawings are made up. In the tests they are those of the
@@ -245,7 +246,8 @@ daemon: a token of a seat is not the Slayer.
 - **The old tool reaches the session through the `PATH`.** In a session the daemon started the shims
   stand first. A shim hands a call on when its session has no token, so the tool is found when it
   stands anywhere behind them: the directory of the daemon's own store tool is the last entry of the
-  session's `PATH`. The rehearsal goes this way with the real programs.
+  session's `PATH`. The rehearsal goes this way with the real programs, also since the review of
+  `pieces` has the tool run with a closed environment.
 - **The repository's own instruction files are changed on a branch**, shown as a diff first, and never
   pushed without a yes for that push.
 
@@ -307,6 +309,20 @@ daemon: a token of a seat is not the Slayer.
 
 ## Tested
 
+On `1ba0d86`, the merge of the reviewed `guard2` and `pieces`. After it only this note changed. Each
+check was run alone, with the real store tool and the real guard tool named in `MAYKR_TEST_BD` and
+`MAYKR_TEST_DCG`.
+
+| Check | Exit | What it says |
+|---|---|---|
+| `sh scripts/check.sh` | 0 | 3648 passed, 0 failed; 705 are left to the full check |
+| `sh scripts/check.sh --full` | 0 | 4353 passed, 0 failed, none left out; 94 said they did not run, each for a tool or a second host that was not named |
+| `sh scripts/rehearsal.sh` | 0 | 11 scenes passed, the one of this package among them, and the test of the demo |
+
+Before the merge, on `08c2106`, `sh scripts/check.sh` ended with 0 (3636 passed). The full check
+hung there in a test of `pieces` that waits for an interrupt, which its review mended; that run was
+ended by its process numbers.
+
 - **Test first, and where not.** The look (core, contract, fake, adapter), the launcher's first text,
   the record, the box and the guide each had their failing test before their code. Not so: the tests
   of the API's three verbs and of the two commands were written before the code and first run after
@@ -335,8 +351,8 @@ daemon: a token of a seat is not the Slayer.
 
 ## Outside the file list
 
-`guard2` and `pieces` are under review. What was changed in files they wrote, each because this
-package needed it:
+`guard2` and `pieces` were under review while this was built. What was changed in files they wrote,
+each because this package needed it:
 
 - `maykr-cli/src/onboard.rs` (74 lines in, 65 out): the reading of the checkout went to the shared
   look. What the command prints is the same; its tests in `tests/cli/onboard.rs` and `adopt.rs` got
