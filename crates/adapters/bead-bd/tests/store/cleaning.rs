@@ -4,6 +4,7 @@
 
 use std::fs;
 use std::path::Path;
+use std::time::Duration;
 
 use maykr_bead_bd::BdStore;
 use maykr_core::{
@@ -62,7 +63,11 @@ fn live_in(store: &mut BdStore, rounds: u64) {
         store.add_label(&uac, &bead, "risky", at(4)).unwrap();
         if let Some(last) = &last {
             store.add_dependency(&uac, &bead, last, at(5)).unwrap();
+            store.add_dependency(&uac, last, &epic, at(5)).unwrap();
+            store.remove_dependency(&uac, last, &epic, at(5)).unwrap();
         }
+        let next = seat(SENTINEL);
+        store.assign(&uac, &bead, &next, at(6)).unwrap();
         let update = BeadUpdate::new().set_metadata("head", format!("{n:040}"));
         store.update(&Actor::Daemon, &bead, update, at(6)).unwrap();
         let to = seat("uac@maykr");
@@ -70,9 +75,9 @@ fn live_in(store: &mut BdStore, rounds: u64) {
             .comment(&worker, &bead, Some(&to), "Seen.", at(7))
             .unwrap();
         let claim = store.claim(&worker, &bead, &seat(SENTINEL), at(900), at(8));
-        store
-            .release(&worker, &bead, claim.unwrap(), at(9))
-            .unwrap();
+        let claim = claim.unwrap();
+        store.renew(&worker, &bead, claim, at(950), at(9)).unwrap();
+        store.release(&worker, &bead, claim, at(9)).unwrap();
         store
             .record_fact(&Actor::Daemon, &bead, Fact::TimerFired, at(10))
             .unwrap();
@@ -185,4 +190,25 @@ fn a_clean_that_fails_is_named_and_the_beads_are_there() {
     // The next import that works cleans for both.
     let done = store.adopt(&many("more", 1), t(2)).unwrap();
     assert_eq!(done.not_cleaned, None);
+}
+
+/// A clean that does not come back is given up like every call of the tool,
+/// and one that is killed has taken nothing away.
+#[test]
+#[ignore = "full check: needs the real bd"]
+fn a_clean_that_hangs_is_given_up_and_the_beads_are_there() {
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
+    }
+    let (scratch, dir) = new_store_dir("clean-hangs");
+    let (hangs, _) = stand_in_for("gc", &scratch, "exec sleep 600");
+    let mut store = BdStore::open(&hangs.patience(Duration::from_secs(15)), &dir).unwrap();
+
+    let done = store.adopt(&many("shop", 5), t(1)).unwrap();
+
+    assert_eq!(done.new.len(), 5);
+    let why = done.not_cleaned.expect("a reason");
+    assert!(why.ends_with("gc gave no answer within 15s"), "{why}");
+    let store = BdStore::open(&tool(), &dir).unwrap();
+    assert_eq!(store.list(&BeadFilter::default()).unwrap().len(), 5);
 }
