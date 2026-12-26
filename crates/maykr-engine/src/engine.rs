@@ -34,6 +34,8 @@ pub struct Engine<S, M, L, G, F> {
     pub(crate) rules: RuleSet,
     pub(crate) config: Config,
     pub(crate) pacing: Pacing,
+    /// By how much the clock ran ahead since the last tick (`hidden`).
+    pub(crate) ahead: Duration,
 }
 
 /// Why an entry point did nothing at all. The ledger is as it was.
@@ -166,6 +168,7 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
             rules,
             config,
             pacing: Pacing::default(),
+            ahead: Duration::ZERO,
         })
     }
 

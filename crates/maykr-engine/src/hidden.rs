@@ -78,6 +78,27 @@ pub(crate) fn may_run_on(
 }
 
 impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
+    /// The same engine, told that the clock it is handed the time of ran
+    /// ahead by so much since the last tick: more time is gone on it than
+    /// has passed. A host that slept does that, and one whose time is put
+    /// right. Whoever keeps a closed terminal counts on as before, so its
+    /// time is not over for that.
+    #[must_use]
+    pub fn after_a_jump_ahead(mut self, by: Duration) -> Self {
+        self.ahead = by;
+        self
+    }
+
+    /// Takes a jump of the clock out of the time the sessions are gone.
+    pub(crate) fn keep_the_time(&self, state: &mut LedgerState, now: Timestamp) {
+        if self.ahead.is_zero() {
+            return;
+        }
+        for since in state.ran.values_mut().flatten() {
+            *since = later(*since, self.ahead).min(now);
+        }
+    }
+
     /// Whether a seat is one of this Project whose sessions run in the Arena.
     fn is_in(&self, seat: &SeatAddress, arena: &ArenaName) -> bool {
         let role = self.role(seat);

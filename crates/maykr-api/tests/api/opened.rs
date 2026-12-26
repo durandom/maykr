@@ -6,7 +6,10 @@
 //! holds no token: the session gets its own at its launch, as every session
 //! does.
 
+use std::cell::Cell;
 use std::collections::BTreeMap;
+use std::rc::Rc;
+use std::time::Duration;
 
 use maykr_api::wire::{answer_of, written};
 use maykr_api::{
@@ -1281,4 +1284,39 @@ fn a_seat_taken_by_hand_is_reminded_with_every_brief_too() {
     let said = hints(&w, &session, Verb::Brief { summon: None });
 
     assert_eq!(said, [Hint::Limits {}]);
+}
+
+/// The clock of the wall jumps: the host slept, or its time was put right.
+/// The app counts on as before, so the person can still undo the close.
+#[test]
+fn a_clock_that_jumps_ahead_ends_no_session_that_may_run_on() {
+    let w = world();
+    let (opened, session) = opened(&w);
+    let steady = Rc::new(Cell::new(Duration::ZERO));
+    let reads = Rc::clone(&steady);
+    let mut api = w.api().beside_a_steady_clock(move || reads.get());
+    let mut at = |second: u64, passed: u64| {
+        steady.set(Duration::from_secs(passed));
+        api.beat(t(second)).tokens_killed
+    };
+    at(2, 2);
+    w.projects.mux().close_in_app(&ganymede(), &opened.summon);
+    at(4, 4);
+
+    // An hour is gone on the wall, and two seconds have passed. A save that
+    // fails right then loses nothing of it.
+    const HOUR: u64 = 3600;
+    w.projects.ledger(&w.project).fail_on_save(1);
+    at(HOUR + 6, 6);
+    for passed in [8, 60, 4 + HIDDEN - 1] {
+        assert_eq!(at(HOUR + passed, passed), 0, "after {passed} seconds");
+    }
+    assert_eq!(w.projects.mux().told_to_stop(), []);
+    assert_eq!(seated(&w, &w.project), [uac()]);
+    assert!(w.call(&session, Verb::Home {}).is_ok());
+
+    // It waits its time and no longer.
+    w.projects.mux().vanish(&ganymede(), &opened.summon);
+    assert_eq!(at(HOUR + 4 + HIDDEN + 1, 4 + HIDDEN + 1), 1);
+    assert_eq!(seated(&w, &w.project), []);
 }

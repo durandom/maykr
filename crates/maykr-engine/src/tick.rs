@@ -174,6 +174,7 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
         // this one's to stop.
         let ours = |seat: &SeatAddress| seat.project == self.config.project;
         (state.ran).retain(|id, _| ours(id.seat()) && self.role(id.seat()).is_some());
+        self.keep_the_time(state, now);
         let arenas: BTreeSet<&ArenaName> = self.config.roles.values().map(|r| &r.arena).collect();
         for arena in arenas {
             match self.mux.list(arena) {
