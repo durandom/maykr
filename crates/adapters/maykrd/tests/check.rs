@@ -67,6 +67,7 @@ impl Scratch {
             "harness" => says("--version", "2.1.295 (Claude Code)"),
             "mux" => answers(&connected(&["laptop"])),
             "guard" => guard::TOOL.to_owned(),
+            "shim" => guard::SHIM.to_owned(),
             _ => "#!/bin/false\n".to_owned(),
         };
         let path = self.write(&format!("bin/{name}"), &text);
@@ -497,6 +498,49 @@ fn a_program_that_is_no_guard_is_named() {
             .collect();
         one(&found, "arena ganymede", says);
         assert!(found[0].contains("put version 0.18.1 there"), "{found:#?}");
+    }
+}
+
+/// The program behind the shims is what a harness asks. One from before there
+/// was a guard says no to everything, one that is something else may say yes
+/// to everything. It is said whether the tool is there or not.
+#[test]
+fn a_program_behind_the_shims_that_is_no_guard_is_named() {
+    let own = |s: &Scratch| {
+        let named = format!("guard = \"{}\"\n", s.path("bin/guard").display());
+        edit(s, "config/tools.toml", &named, "");
+    };
+    for (text, says) in [
+        (
+            guard::OLD_SHIM,
+            "about `maykr brief` it ended with exit code 2",
+        ),
+        (
+            "#!/bin/false\n",
+            "about `maykr brief` it ended with exit code 1",
+        ),
+        (
+            "#!/bin/sh\n",
+            "about `git reset --hard` it ended with exit code 0",
+        ),
+    ] {
+        let scratch = complete();
+        fs::write(scratch.path("bin/shim"), text).unwrap();
+        let report = check(&scratch.home());
+        let found = problems(&report);
+        one(&found, "arena ganymede", says);
+        assert!(found[0].contains("bin/shim"), "{found:#?}");
+        assert!(found[0].contains("the same release"), "{found:#?}");
+        // Nothing there is called a guard that answers.
+        assert!(
+            !report.to_string().contains("the guard answers"),
+            "{report}"
+        );
+
+        own(&scratch);
+        let found = problems(&check(&scratch.home()));
+        assert_eq!(found.len(), 2, "{found:#?}");
+        assert!(found.iter().any(|line| line.contains(says)), "{found:#?}");
     }
 }
 

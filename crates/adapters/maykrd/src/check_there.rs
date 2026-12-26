@@ -4,7 +4,8 @@
 //! the directories, the programs and the logins a session needs are there,
 //! and whether the forge can be read from there. Three programs are run
 //! there, git, the harness and the mux's tool, to say their version. The
-//! guard's tool judges two commands by its own rules and runs neither. The
+//! guard's tool judges two commands by its own rules and runs neither, and
+//! the program behind the shims is asked about two in the same way. The
 //! mux is asked for its sessions and for the apps that are connected, and
 //! while a daemon runs here, maykr there asks whether it answers. Nothing is
 //! written there and nothing is left running. A state file or a credential
@@ -14,6 +15,7 @@
 use std::path::Path;
 use std::rc::Rc;
 
+use maykr_core::guard::Question;
 use maykr_core::harness_config::Host;
 use maykr_core::{ArenaExec, Call, Mux, MuxError, ProjectKey};
 use maykr_daemon::arenas::{ARENAS, Arena, Arenas};
@@ -29,11 +31,13 @@ use maykr_guard_dcg::{TRIAL, judges};
 use maykr_harness_claude::NAME as HARNESS;
 use maykr_harness_claude::provision::ClaudeRelease;
 use maykr_mux_rex::{Apps, RexMux, RexRelease, TOOL_NAME as MUX};
+use maykr_shims::guard::{WITHOUT_RULES, call, question};
 
 use crate::arena_tools::{MAYKR, mend_guard, programs_on};
 use crate::check::{Finding, Report, Status, daemon_runs};
 use crate::compose;
 use crate::rest::{FAR_GIT_SSH, known, place};
+use crate::seats::{how_it_ended, said_by};
 use crate::ways::{Ways, is_here, way};
 
 /// `$1` is the home, `$2` the work directory, `$3` the state file of the
@@ -160,6 +164,7 @@ fn check_one(
         let own = programs.on(&arena.name, false);
         let lacking = check_programs(arena, &files, there, own.as_ref(), &name, report);
         let good = check_versions(arena, &*exec, there, &name, report);
+        check_asking(&files, &there.shim, report);
         if let Some(guard) = &there.guard {
             answers = check_guard(&files, guard, " there", report);
         }
@@ -278,6 +283,45 @@ pub(crate) fn check_guard(
             None
         }
     }
+}
+
+/// Whether the program behind the shims is one a harness can ask before a
+/// command: it is asked about two for which it needs no rules, so nothing has
+/// to be written first. One of another release that asks the tool for another
+/// version is not noticed here, but before a start. One that is no program is
+/// named elsewhere.
+pub(crate) fn check_asking(files: &ArenaFiles, shim: &Path, report: &mut Report) -> bool {
+    let name = format!("arena {}", files.arena());
+    let shown = shim.display().to_string();
+    if !files.lacking(&[shim]).is_ok_and(|none| none.is_empty()) {
+        return false;
+    }
+    let guard = call(&shown, "/nonexistent", "/nonexistent");
+    for (command, may_run) in WITHOUT_RULES {
+        let asked = question(&Question {
+            command: command.to_owned(),
+            dir: "/".into(),
+        });
+        let ran = files.run(&Call::new(&shown, &guard.command[1..]).stdin(&asked));
+        let ended = match ran {
+            Err(error) => {
+                report.fix(Status::Wrong, name, error, "run the check again");
+                return false;
+            }
+            Ok(ran) if ran.code == Some(said_by(may_run)) => continue,
+            Ok(ran) => how_it_ended(ran.code),
+        };
+        let message = format!(
+            "the program behind the shims, {shown}, is not the guard of this release: asked about `{command}` it {ended}"
+        );
+        let fix = format!(
+            "put {MAYKR}-shim of the same release as the daemon there; where the daemon places it: maykr tool upgrade {MAYKR} --arena {}",
+            files.arena()
+        );
+        report.fix(Status::Wrong, name, message, fix);
+        return false;
+    }
+    true
 }
 
 /// Asks the programs that have an oldest version for theirs, on whichever

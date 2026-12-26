@@ -114,6 +114,11 @@ impl ArenaFiles {
         &self.arena
     }
 
+    /// The way to the Arena, for whoever asks a program there.
+    pub fn exec(&self) -> &dyn ArenaExec {
+        &*self.exec
+    }
+
     /// Runs a command and gives what came of it. An error is an Arena that
     /// was not reached.
     pub fn run(&self, call: &Call) -> Result<Ran, String> {

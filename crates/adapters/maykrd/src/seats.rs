@@ -29,11 +29,13 @@ use maykr_core::{
 use maykr_daemon::allowed::Allowed;
 use maykr_daemon::launch::{Ground, Place, Placing};
 use maykr_daemon::programs::{ArenaPrograms, PROGRAMS};
-use maykr_daemon::tools::LocalExec;
+use maykr_daemon::tools::{LocalExec, new_enough};
 use maykr_daemon::{ArenaFiles, Contacts, Home, guard_rules};
 use maykr_forge_git::GitForge;
 use maykr_guard_dcg::{RULES_FILE, TRIAL, rules_file, shipped};
-use maykr_shims::guard::{call, question};
+use maykr_harness_claude::NAME as HARNESS;
+use maykr_harness_claude::provision::ClaudeRelease;
+use maykr_shims::guard::{NO, call, question};
 use maykr_shims::{ACTIVATE, ACTIVATE_SCRIPT, Session, TOOLS, materialise, session_env};
 use maykr_worktree_wt::WtWorktrees;
 
@@ -47,10 +49,18 @@ pub const SHIMS: &str = "shims";
 /// directory. Nothing else lies in it.
 pub const GUARD: &str = "guard";
 
-/// The exit code of a guard that lets a command go, and that of one that
-/// stops it.
-const GO: i32 = 0;
-const NO: i32 = 2;
+/// The exit code with which a guard says whether a command may run.
+pub(crate) fn said_by(may_run: bool) -> i32 {
+    if may_run { 0 } else { i32::from(NO) }
+}
+
+/// How a guard ended, for the text of a finding or a refusal.
+pub(crate) fn how_it_ended(code: Option<i32>) -> String {
+    code.map_or_else(
+        || "was ended by a signal".to_owned(),
+        |code| format!("ended with exit code {code}"),
+    )
+}
 
 /// Who makes the worktrees of an Arena.
 #[derive(Debug, Clone)]
@@ -238,6 +248,34 @@ pub fn guard_rules(home: &Home, project: Option<&ProjectKey>) -> Result<GuardRul
     Ok(rules)
 }
 
+/// The files of an Arena, on every host in the same way: by commands of the
+/// user the sessions run as.
+fn files_of(arena: &ArenaName, seats: &ArenaSeats) -> ArenaFiles {
+    match &seats.ground {
+        Some(ground) => ground.files.clone(),
+        None => {
+            let exec = LocalExec::new(arena.clone(), &seats.host.home);
+            ArenaFiles::new(Rc::new(exec), arena.clone())
+        }
+    }
+}
+
+/// Asks the harness for its version. One that is too old takes a guard that
+/// fails for a yes, and nobody would see it.
+fn harness_obeys_a_guard(arena: &ArenaName, seats: &ArenaSeats) -> Result<(), String> {
+    let Some(program) = seats.programs.harness.get(HARNESS) else {
+        return Ok(());
+    };
+    let path = program.display().to_string();
+    let files = files_of(arena, seats);
+    let asked = new_enough(files.exec(), arena, &ClaudeRelease::new(), &path);
+    asked.map(|_| ()).map_err(|why| {
+        format!(
+            "nothing is started on the arena {arena} with the {HARNESS} at {path}: {why}. Install a newer one there; where the daemon places it: maykr tool upgrade {HARNESS} --arena {arena}"
+        )
+    })
+}
+
 /// Writes what the guard of a session is told into a directory of its own,
 /// and tries the guard. Gives the words the harness is to run.
 fn guard_answers(
@@ -252,20 +290,15 @@ fn guard_answers(
             "nothing is started on the arena {arena}: it has no guard"
         ));
     };
-    // Every host in the same way: by a command of the user the sessions run
-    // as.
-    let files = match &seats.ground {
-        Some(ground) => ground.files.clone(),
-        None => {
-            let exec = LocalExec::new(arena.clone(), &seats.host.home);
-            ArenaFiles::new(Rc::new(exec), arena.clone())
-        }
-    };
+    let files = files_of(arena, seats);
     // In a directory with the home in it, the files of the user would count
     // as the work of the session.
     let own = (!seats.host.home.starts_with(worktree)).then_some(worktree);
     let rules = rules_file(&seats.guard, own)?;
+    // What a start before this one left there goes: the tool looks into this
+    // directory, and through a link it would look into another.
     let dir = session_dir.join(GUARD);
+    files.remove_dir(&dir)?;
     files.private_dir(&dir)?;
     files.write_private(&dir.join(RULES_FILE), &rules)?;
 
@@ -281,7 +314,7 @@ fn guard_answers(
             dir: worktree.to_owned(),
         });
         let ran = files.run(&Call::new(program, words).stdin(&asked))?;
-        if ran.code == Some(if may_run { GO } else { NO }) {
+        if ran.code == Some(said_by(may_run)) {
             continue;
         }
         let must = if may_run {
@@ -289,10 +322,7 @@ fn guard_answers(
         } else {
             "does not stop it"
         };
-        let end = ran.code.map_or_else(
-            || "was ended by a signal".to_owned(),
-            |code| format!("ended with exit code {code}"),
-        );
+        let end = how_it_ended(ran.code);
         return Err(format!(
             "nothing is started on the arena {arena}, since its guard does not answer as one: asked about `{command}`, {program} {end} and {must}: {}. `maykrd check` looks at the guard's tool at {}; {}. The program behind the shims has to be of the same release as this daemon",
             ran.said().trim_end_matches('.'),
@@ -365,6 +395,9 @@ impl Placing for Seats {
             ));
         };
         programs_are_there(arena, seats, harness)?;
+        if harness.harness == HARNESS {
+            harness_obeys_a_guard(arena, seats)?;
+        }
         let programs = &seats.programs;
         let tree = (seats.clone.fresh(&spec.seat)).map_err(|error| error.to_string())?;
         let shims = session_dir.join(SHIMS);

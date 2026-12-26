@@ -2,11 +2,12 @@
 //! is missing or wrong, one line each with what to do.
 //!
 //! It opens nothing for writing, makes no directory and listens nowhere.
-//! On this host it runs five programs: the one that reaches another host,
+//! On this host it runs six programs: the one that reaches another host,
 //! git and the harness for their versions alone, the mux's tool, which asks
 //! the server for its sessions and for the apps that are connected, and the
 //! guard's tool, which judges two commands by its own rules, runs neither,
-//! and says which names of `guard.toml` it knows. No server is started by
+//! and says which names of `guard.toml` it knows, and the program behind the
+//! shims, which is asked about two commands too. No server is started by
 //! that. An Arena that is another host is asked by
 //! commands that only look (`check_there`). A key file is asked for its
 //! kind and its mode and is never read, and of a secret it is asked whether
@@ -248,13 +249,14 @@ fn check_programs_here(own: &Home, arena: &Arena, programs: &Programs, report: &
     };
     let exec = LocalExec::new(arena.name.clone(), home);
     check_there::check_versions(arena, &exec, &there, &name, report);
+    let files = ArenaFiles::new(Rc::new(exec), arena.name.clone());
+    let asks = check_there::check_asking(&files, &there.shim, report);
     let guard = there.guard.as_deref();
     // One the file names at its top and that is not there is named already.
     let named = |path: &&Path| programs.guard.as_deref() == Some(*path);
     if let Some(guard) = guard.filter(|path| !named(path) || is_program(path).is_ok()) {
-        let files = ArenaFiles::new(Rc::new(exec), arena.name.clone());
         let answers = check_there::check_guard(&files, guard, "", report);
-        report.0.extend(answers);
+        report.0.extend(answers.filter(|_| asks));
     }
 }
 

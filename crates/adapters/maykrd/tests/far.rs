@@ -72,6 +72,9 @@ cat >/dev/null
 echo '{"sessions":{}}'
 "#;
 
+/// What stands for the harness on either host: it says its version.
+const HARNESS_THERE: &str = "#!/bin/sh\n[ \"$*\" = --version ] && echo '2.1.295 (Claude Code)'\n";
+
 /// A daemon's home and two Arenas: ganymede is this host, triton another.
 struct Site {
     lab: Lab,
@@ -92,12 +95,11 @@ impl Site {
         };
         let home = Home::from_env(var).unwrap();
         let far = lab.dir("far");
-        let harness = "#!/bin/sh\n[ \"$*\" = --version ] && echo '2.1.295 (Claude Code)'\n";
         for (name, text) in [
             ("maykr", "#!/bin/false\n"),
             ("maykr-shim", guard::SHIM),
             ("guard", guard::TOOL),
-            ("harness", harness),
+            ("harness", HARNESS_THERE),
         ] {
             program(&far.join("bin").join(name), text);
             program(&lab.dir("daemon/bin").join(name), text);
@@ -1100,6 +1102,52 @@ fn the_guard_is_asked_on_the_arena() {
     assert!(text.contains(&format!("{}/**", tree.display())), "{text}");
 }
 
+/// A start that is tried again finds the directory of the one before. What
+/// lies in the place of the rules, a link or a list of exceptions, is gone
+/// before they are written: the tool takes the directory for its own.
+#[test]
+#[ignore = "full check: needs the real git"]
+fn nothing_from_before_lies_beside_the_rules_of_a_session() {
+    let mut it = far();
+    let own = place::sessions(&it.site.home, &"widget".parse().unwrap());
+    let there = it.far.path("work/widget/sessions");
+    for arena in [ganymede(), triton()] {
+        let (id, spec) = summon(1);
+        let dir = if arena == triton() {
+            it.far.real(&session_dir(&there, &id))
+        } else {
+            session_dir(&own, &id)
+        };
+        let elsewhere = it.site.lab.dir("daemon").join(format!("elsewhere-{arena}"));
+        write(&elsewhere.join("dcg/allowlist.toml"), "from before\n");
+        fs::create_dir_all(&dir).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, dir.join("guard")).unwrap();
+
+        assert_eq!(it.launching.start(&arena, &id, &spec), Ok(Started::New));
+
+        let rules = dir.join("guard");
+        assert!(!rules.is_symlink(), "{arena}");
+        assert_eq!(below(&rules), [rules.join("rules.toml")], "{arena}");
+        // What the link led to is somebody else's, and stays.
+        assert_eq!(below(&elsewhere).len(), 2, "{arena}");
+    }
+}
+
+/// Before that version the program does not know what a hook that fails has to
+/// stop, and lets the command run.
+#[test]
+#[ignore = "full check: needs the real git"]
+fn nothing_starts_on_a_harness_that_goes_on_when_the_guard_fails() {
+    let old = "#!/bin/sh\n[ \"$*\" = --version ] && echo '2.1.294 (Claude Code)'\n";
+    for text in [old, "#!/bin/sh\nexit 1\n"] {
+        for said in refused_with("harness", |path| program(path, text)) {
+            assert!(said.contains("nothing is started"), "{said}");
+            assert!(said.contains("bin/harness"), "{said}");
+            assert!(said.contains("maykr tool upgrade claude"), "{said}");
+        }
+    }
+}
+
 /// Starts a session on either host after `breaks` changed its program of
 /// this name, and gives what was said. Nothing may start.
 fn refused_with(name: &str, breaks: impl Fn(&Path)) -> Vec<String> {
@@ -1144,10 +1192,7 @@ fn nothing_starts_where_the_guard_does_not_answer() {
     }
     // A program behind the shims from before there was a guard: no to both,
     // or an end the harness would take for a failure.
-    for old in [
-        "#!/bin/sh\necho 'guard is none of bd, git' >&2\nexit 2\n",
-        "#!/bin/false\n",
-    ] {
+    for old in [guard::OLD_SHIM, "#!/bin/false\n"] {
         for said in refused_with("maykr-shim", |path| program(path, old)) {
             assert!(said.contains("does not let it go"), "{said}");
             assert!(said.contains("the same release as this daemon"), "{said}");
@@ -1290,7 +1335,7 @@ fn a_harness_whose_program_is_not_there_is_not_started_and_no_tab_is_made() {
         assert_eq!(below(&it.site.lab.dir(host)), before);
 
         // Put there, the next start goes well.
-        program(&harness, "#!/bin/false\n");
+        program(&harness, HARNESS_THERE);
         assert_eq!(it.launching.start(&arena, &id, &spec), Ok(Started::New));
     }
 }
@@ -1537,7 +1582,11 @@ fn an_arena_with_everything_there_is_ok_and_the_check_only_reads() {
 #[ignore = "full check: needs the real git"]
 fn what_is_missing_on_an_arena_gets_one_line_with_what_to_do() {
     type Break = fn(&Site);
-    let cases: [(&str, Break); 16] = [
+    let cases: [(&str, Break); 17] = [
+        // From before there was a guard.
+        ("bin/maykr-shim, is not the guard of this release", |s| {
+            program(&s.lab.dir("far").join("bin/maykr-shim"), guard::OLD_SHIM);
+        }),
         ("bin/guard is no program there", |s| {
             fs::remove_file(s.lab.dir("far").join("bin/guard")).unwrap();
         }),
