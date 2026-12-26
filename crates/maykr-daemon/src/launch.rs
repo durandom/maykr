@@ -22,6 +22,10 @@
 //! it cannot keep it, and the file goes when the session is stopped or
 //! forgotten.
 //!
+//! Every session has a guard, which its harness asks before every command
+//! (`maykr_core::guard`). Whoever places a session says which, and gives none
+//! a place where the guard does not answer.
+//!
 //! The model the engine chose goes no further either: it is the harness's
 //! to put into the command, and the mux behind is handed none. The engine
 //! knew which harness starts: the name is a word of that one.
@@ -42,6 +46,7 @@ use std::io::{self, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
 
+use maykr_core::guard::GuardCall;
 use maykr_core::harness::{Ask, Conversation, Plan, PlanFile};
 use maykr_core::harness_config::Host;
 use maykr_core::{
@@ -122,6 +127,8 @@ pub struct Setup {
     /// The user whose harness the sessions run with: the harness is made
     /// to trust the directory there before a session starts.
     pub host: Host,
+    /// What the harness of a session runs before every command.
+    pub guard: GuardCall,
     /// Where a session reaches the daemon: `unix:<path>` or
     /// `tcp:<host>:<port>`.
     pub daemon: String,
@@ -137,6 +144,9 @@ pub struct Place {
     pub work_dir: PathBuf,
     /// The user whose harness the session runs with in that Arena.
     pub host: Host,
+    /// What the harness runs before every command of the session there. It
+    /// was tried on that Arena, and answers.
+    pub guard: GuardCall,
     /// What the session gets in its environment beyond what its harness
     /// planned. A variable both name is the place's.
     pub env: BTreeMap<String, String>,
@@ -145,8 +155,8 @@ pub struct Place {
     pub daemon: Option<String>,
 }
 
-/// Gives a session its place before it starts: makes its directory, and
-/// whatever else has to be there. Called again for a start under the same
+/// Gives a session its place before it starts: makes its directory, sees
+/// that its guard answers, and makes whatever else has to be there. Called again for a start under the same
 /// summon: it finds what it made.
 pub trait Placing {
     /// `session_dir` is the session's own directory in the state tree,
@@ -330,6 +340,7 @@ impl<M: Mux, H: Harness + HarnessConfig> Launching<M, H> {
             None => Place {
                 work_dir: self.setup.work_dir.clone(),
                 host: self.setup.host.clone(),
+                guard: self.setup.guard.clone(),
                 env: BTreeMap::new(),
                 daemon: None,
             },
@@ -346,6 +357,7 @@ impl<M: Mux, H: Harness + HarnessConfig> Launching<M, H> {
             // The Slayer sits at the window of a session they opened.
             asks: role.asks || opened.is_some(),
             yolo,
+            guard: place.guard,
             model: spec.run.model.take(),
             conversation: Conversation::Fresh,
             profile: profile.clone(),

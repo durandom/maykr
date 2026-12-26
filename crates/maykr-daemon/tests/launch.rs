@@ -15,9 +15,9 @@ use maykr_core::harness_config::{
 };
 use maykr_core::steering::{Guarded, Steering};
 use maykr_core::{
-    Actor, ArenaName, BeadKind, BeadStore, Harness, HarnessConfig, HarnessError, LaunchSpec, Mux,
-    MuxError, NewBead, ProjectKey, RoleName, SeatAddress, Seated, Secret, SessionState, Started,
-    SummonId, Switched, Timestamp, env,
+    Actor, ArenaName, BeadKind, BeadStore, GuardCall, Harness, HarnessConfig, HarnessError,
+    LaunchSpec, Mux, MuxError, NewBead, ProjectKey, RoleName, SeatAddress, Seated, Secret,
+    SessionState, Started, SummonId, Switched, Timestamp, env,
 };
 use maykr_daemon::allowed::{Allowed, Known, NotAllowed};
 use maykr_daemon::arenas::ARENAS;
@@ -96,6 +96,13 @@ fn host() -> Host {
     }
 }
 
+/// A guard, which says whose it is.
+fn guard(of: &str) -> GuardCall {
+    GuardCall {
+        command: vec!["/opt/maykr/bin/guard".to_owned(), of.to_owned()],
+    }
+}
+
 fn setup(scratch: &Scratch) -> Setup {
     let sentinel: RoleName = "sentinel".parse().expect("a role name");
     let mut next = 0u128;
@@ -104,6 +111,7 @@ fn setup(scratch: &Scratch) -> Setup {
         sessions: scratch.path().join("state/projects/maykr/sessions"),
         work_dir: PathBuf::from("/work/maykr"),
         host: host(),
+        guard: guard("setup"),
         daemon: "unix:/run/maykr/daemon.sock".to_owned(),
         salt: Box::new(move || {
             next += 1;
@@ -190,7 +198,10 @@ fn the_files_of_the_plan_lie_in_the_sessions_own_directory_for_its_owner_alone()
     let text = std::fs::read_to_string(&file).unwrap();
     // What the role may do, that nobody is asked, and the configuration
     // its role file's harness is declared to have.
-    assert_eq!(text, "may: read shell\nunlisted: deny\nupdates = \"off\"\n");
+    assert_eq!(
+        text,
+        "may: read shell\nunlisted: deny\nguard: /opt/maykr/bin/guard\tsetup\nupdates = \"off\"\n"
+    );
     // What the session is told is its first message, not a file.
     assert!(!text.contains("You are the test's sentinel."), "{text}");
     // The name of the conversation is kept for a session that resumes it.
@@ -266,7 +277,10 @@ fn uac_started(yolo_alone: &[&str], opened: Option<Choice>) -> (String, String) 
 fn a_uac_the_daemon_starts_by_itself_runs_as_before() {
     let (first, file) = uac_started(&[], None);
 
-    assert_eq!(file, "may: read\nunlisted: deny\nupdates = \"off\"\n");
+    assert_eq!(
+        file,
+        "may: read\nunlisted: deny\nguard: /opt/maykr/bin/guard\tsetup\nupdates = \"off\"\n"
+    );
     assert!(
         first.ends_with(&format!("You are the test's UAC.\n\n{OPENING}")),
         "{first:?}"
@@ -347,7 +361,7 @@ fn an_opened_session_is_told_who_sits_there_and_what_a_report_does_not_end() {
     // The Slayer chose yolo, and sits at the window.
     assert_eq!(
         file,
-        "may: read\nunlisted: ask\nchecks: off\nupdates = \"off\"\n"
+        "may: read\nunlisted: ask\nchecks: off\nguard: /opt/maykr/bin/guard\tsetup\nupdates = \"off\"\n"
     );
 }
 
@@ -357,7 +371,10 @@ fn an_opened_session_without_yolo_asks_the_person_who_opened_it() {
 
     // What the role may not do is asked of the Slayer, not denied in
     // silence, and no check is off.
-    assert_eq!(file, "may: read\nunlisted: ask\nupdates = \"off\"\n");
+    assert_eq!(
+        file,
+        "may: read\nunlisted: ask\nguard: /opt/maykr/bin/guard\tsetup\nupdates = \"off\"\n"
+    );
     assert!(first.ends_with(OPENED), "{first:?}");
 }
 
@@ -445,6 +462,7 @@ impl maykr_daemon::launch::Placing for Noting {
         Ok(maykr_daemon::launch::Place {
             work_dir: PathBuf::from("/work/maykr"),
             host: host(),
+            guard: guard("noting"),
             env: BTreeMap::new(),
             daemon: None,
         })
@@ -492,7 +510,7 @@ fn the_harness_named_at_the_start_plans_it() {
     assert_eq!(two.trusted(), (0, 1));
     assert_eq!(
         two.file(),
-        "may: read shell\nunlisted: ask\nlevel = \"high\"\n"
+        "may: read shell\nunlisted: ask\nguard: /opt/maykr/bin/guard\tnoting\nlevel = \"high\"\n"
     );
     // Whoever makes the place hears which one it is, provider and all.
     assert_eq!(*two.placed.borrow(), [entry("beta:north")]);
@@ -507,7 +525,7 @@ fn without_a_name_the_role_file_decides() {
     assert_eq!(two.trusted(), (1, 0));
     assert_eq!(
         two.file(),
-        "may: read shell\nunlisted: deny\nupdates = \"off\"\n"
+        "may: read shell\nunlisted: deny\nguard: /opt/maykr/bin/guard\tnoting\nupdates = \"off\"\n"
     );
     assert_eq!(*two.placed.borrow(), [entry("alpha")]);
 }
@@ -1230,6 +1248,7 @@ impl maykr_daemon::launch::Placing for PerSeat {
             host: Host {
                 home: PathBuf::from(format!("/home/{arena}")),
             },
+            guard: guard(arena.as_str()),
             env: [("PATH", "/shims:/usr/bin")]
                 .into_iter()
                 .chain(self.more)
@@ -1281,6 +1300,41 @@ fn a_session_with_a_place_of_its_own_works_and_is_trusted_there_with_what_the_pl
     assert_eq!(harness.trusted(&host()), Vec::<PathBuf>::new());
     let token = std::fs::read_to_string(&run.env[env::TOKEN_FILE]).unwrap();
     assert_eq!(token.trim(), TOKEN);
+}
+
+/// The harness is asked with the guard of the place, and what that is
+/// differs from one Arena to the next. It is in what the program reads.
+#[test]
+fn the_guard_of_the_place_reaches_the_harness() {
+    let scratch = Scratch::new("launch");
+    let sessions = scratch.path().join("state/projects/maykr/sessions");
+    let written = |id: &SummonId| {
+        std::fs::read_to_string(session_dir(&sessions, id).join(FakeHarness::FILE)).unwrap()
+    };
+    let placing = PerSeat {
+        asked: std::rc::Rc::default(),
+        refuse: false,
+        more: None,
+    };
+    let mut launching = Launching::new(FakeMux::new(), FakeHarness::new(), setup(&scratch))
+        .placing(Box::new(placing));
+    let ganymede = "ganymede".parse().unwrap();
+    for (arena, yolo) in [(triton(), false), (triton(), true), (ganymede, true)] {
+        let id = id();
+        let mut spec = spec(&id);
+        spec.run.opened = Some(Choice {
+            harness: "fake".to_owned(),
+            yolo,
+        });
+
+        launching.start(&arena, &id, &spec).unwrap();
+
+        let words = guard(arena.as_str()).command.join("\t");
+        let file = written(&id);
+        assert!(file.contains(&format!("guard: {words}\n")), "{file}");
+        assert_eq!(file.matches("guard: ").count(), 1, "{file}");
+        launching.stop(&arena, &id).unwrap();
+    }
 }
 
 #[test]

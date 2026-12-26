@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 
 use maykr_core::guard::Question;
 use maykr_git_lab::Scratch;
-use maykr_shims::guard::{call, question};
+use maykr_shims::guard::{WITHOUT_RULES, call, question};
 use serde_json::{Value, json};
 
 /// The last line of a refusal: where to go with it.
@@ -401,6 +401,17 @@ fn a_plain_maykr_call_needs_no_tool() {
     ] {
         assert_eq!(stage.about(command), go(), "{command:?}");
     }
+}
+
+/// `maykrd check` asks these where neither the tool nor the rules are there.
+#[test]
+fn whoever_only_looks_hears_a_go_and_a_no_without_the_tool() {
+    let stage = Stage::new("guard-look");
+    for (command, may_run) in WITHOUT_RULES {
+        let said = stage.about(command).code;
+        assert_eq!(said, Some(if may_run { 0 } else { 2 }), "{command}");
+    }
+    assert!(!stage.dir().join("rules.toml").exists() && !stage.tool().exists());
 }
 
 #[test]

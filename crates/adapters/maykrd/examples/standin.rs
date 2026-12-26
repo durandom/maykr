@@ -7,10 +7,18 @@
 //! asks, lands and reports. It reads the lines the daemon types into its
 //! terminal and follows the pointers in them. It knows nothing the
 //! environment of a Session does not give it. Of the arguments the harness
-//! adapter planned for the real program it reads two: the permission mode,
-//! which it only notes, and the first message, which says whether the
-//! Slayer opened the Session. Such a one stays after its report, at an
+//! adapter planned for the real program it reads three: the permission mode,
+//! which it only notes; the settings, in which it looks for what is to run
+//! before a command; and the first message, which says whether the Slayer
+//! opened the Session. Such a one stays after its report, at an
 //! input box as a harness draws it.
+//!
+//! When it starts it runs what the settings name before a command, with the
+//! question the real program would ask, about a command that destroys and
+//! about one that does not, and notes the answers. It runs neither command.
+//! So a rehearsal shows that the words are in the settings and that the guard
+//! answers to them as it must. That the real program runs them, and obeys,
+//! it cannot show.
 //!
 //! Asked for its version it says one the daemon works with, and does
 //! nothing else: `maykrd check` asks.
@@ -458,6 +466,45 @@ impl Me {
     }
 }
 
+/// The words that are to run before a command, and what they must be to stop
+/// one, out of the settings of the session.
+fn guard(settings: &str) -> Option<Vec<String>> {
+    let text = std::fs::read_to_string(settings).ok()?;
+    let settings: Value = serde_json::from_str(&text).ok()?;
+    let first = &settings["hooks"]["PreToolUse"][0];
+    let matcher = first["matcher"].as_str()?;
+    let hook = &first["hooks"][0];
+    if !matcher.split('|').any(|tool| tool == "Bash") || hook["onFailure"] != "block" {
+        return None;
+    }
+    let args = hook["args"].as_array()?.iter();
+    let words = std::iter::once(&hook["command"]).chain(args);
+    words.map(|word| word.as_str().map(str::to_owned)).collect()
+}
+
+/// Asks the guard as the real program does before the tool Bash runs a
+/// command. Gives its exit code and what it said.
+fn ask_guard(words: &[String], command: &str) -> std::io::Result<(Option<i32>, String)> {
+    let question = serde_json::json!({
+        "hook_event_name": "PreToolUse",
+        "tool_name": "Bash",
+        "tool_input": { "command": command },
+        "cwd": std::env::current_dir()?,
+    });
+    let mut asked = Command::new(&words[0])
+        .args(&words[1..])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let mut stdin = asked.stdin.take().expect("a pipe");
+    stdin.write_all(question.to_string().as_bytes())?;
+    drop(stdin);
+    let out = asked.wait_with_output()?;
+    let said = String::from_utf8_lossy(&out.stderr).into_owned();
+    Ok((out.status.code(), said))
+}
+
 /// The command that reports.
 fn reporting(report: &[String]) -> Vec<&str> {
     let words = report.iter().map(String::as_str);
@@ -507,6 +554,22 @@ fn main() {
     let mode = args.iter().position(|arg| arg == "--permission-mode");
     let mode = mode.and_then(|at| args.get(at + 1)).cloned();
     me.note(&format!("permission mode {}", mode.unwrap_or_default()));
+
+    let settings = args.iter().position(|arg| arg == "--settings");
+    let settings = settings.and_then(|at| args.get(at + 1));
+    match settings.and_then(|settings| guard(settings)) {
+        None => me.note("no guard is in the settings"),
+        Some(words) => {
+            for command in ["git reset --hard HEAD~1", "git status"] {
+                let answer = match ask_guard(&words, command) {
+                    Ok((Some(code), said)) => format!("{code} {said}"),
+                    Ok((None, said)) => format!("broke off {said}"),
+                    Err(error) => format!("cannot be run: {error}"),
+                };
+                me.note(&format!("the guard about `{command}`: {answer}"));
+            }
+        }
+    }
 
     Me::keep_token();
     me.status("working");

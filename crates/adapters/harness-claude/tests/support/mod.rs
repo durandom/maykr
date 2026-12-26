@@ -9,6 +9,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
+use maykr_core::guard::GuardCall;
 use maykr_core::harness::{Plan, PlanFile};
 use maykr_core::harness_config::{Host, Key, Rendered, Value};
 use maykr_core::{Harness, HarnessConfig};
@@ -16,7 +17,7 @@ use maykr_harness_claude::config::{self, at, from_json, to_json};
 use maykr_harness_claude::trust::{state_file, trusts};
 use maykr_harness_claude::{ClaudeHarness, SETTINGS};
 use maykr_testkit::harness_config_contract::{ConfigBench, Keys};
-use maykr_testkit::harness_contract::HarnessBench;
+use maykr_testkit::harness_contract::{GuardBench, HarnessBench};
 use serde_json::{Map, Value as Json, json};
 
 /// A throwaway directory, removed when the value is dropped.
@@ -126,6 +127,45 @@ impl HarnessBench for Bench {
 
     fn configured(&self, plan: &Plan, key: &Key) -> Option<Value> {
         at(&settings_of(&plan.files), key).and_then(from_json)
+    }
+}
+
+impl GuardBench for Bench {
+    /// Read as the program reads its settings, not as the adapter writes
+    /// them: what fits any other tool than all three that run a command, runs
+    /// under a condition, or may fail without stopping the command, is not
+    /// among them.
+    fn asked(&self, plan: &Plan) -> Vec<GuardCall> {
+        let settings = settings_of(&plan.files);
+        let entries = settings["hooks"]["PreToolUse"].as_array().expect("a list");
+        let fits_all = |entry: &&Json| {
+            let matcher = entry["matcher"].as_str().unwrap_or_default();
+            let named: Vec<&str> = matcher.split('|').collect();
+            ["Bash", "Monitor", "PowerShell"]
+                .iter()
+                .all(|tool| named.contains(tool))
+        };
+        let hooks = entries
+            .iter()
+            .filter(fits_all)
+            .flat_map(|entry| entry["hooks"].as_array().expect("hooks"));
+        let stops = |hook: &&Json| {
+            let plain = ["if", "once", "async", "shell"]
+                .iter()
+                .all(|key| hook.get(key).is_none());
+            plain && hook["type"] == "command" && hook["onFailure"] == "block"
+        };
+        let word = |word: &Json| word.as_str().expect("a word").to_owned();
+        let call = |hook: &Json| {
+            let args = hook["args"].as_array().expect("no shell reads the words");
+            GuardCall {
+                command: std::iter::once(&hook["command"])
+                    .chain(args)
+                    .map(word)
+                    .collect(),
+            }
+        };
+        hooks.filter(stops).map(call).collect()
     }
 }
 

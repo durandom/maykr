@@ -272,6 +272,17 @@ pub fn tools(
             tool: Box::new(InstallerTool::new(site(harness)?, ClaudeRelease::new())),
             backup: None,
         });
+        // The table of an Arena counts here as it does for its sessions.
+        let there = programs.on(&arena.name, true);
+        let placed = there.as_ref().and_then(|there| there.guard.as_deref());
+        let own = maykr_guard_dcg::provision::TOOL_NAME;
+        let (guard, tool) = arena_tools::guard(site(own)?, &home.tools(), placed)?;
+        tools = tools.with(ManagedTool {
+            name: name(guard)?,
+            arena: arena.name.clone(),
+            tool,
+            backup: None,
+        });
         if programs.worktrees.is_some() {
             let tool = maykr_worktree_wt::TOOL_NAME;
             tools = tools.with(ManagedTool {

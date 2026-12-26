@@ -5,13 +5,17 @@
 //! maykr_testkit::harness_contract!(|| Box::new(MyBench::new()));
 //! ```
 //!
+//! The cases about the guard are a list of their own, for the harnesses that
+//! ask it (`harness_guard_contract!`, with a `GuardBench`).
+//!
 //! A plan is words until a program runs it, and the contract runs none:
 //! it reads the plan. What only the real program can show (that it stops
 //! at no question, that it acts on the first message) is the adapter's
 //! own test against that program.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
+use maykr_core::guard::GuardCall;
 use maykr_core::harness::{Ask, Conversation, ConversationId, May, Plan};
 use maykr_core::harness_config::{Key, Profile, Setting, Value};
 use maykr_core::{Harness, SummonId};
@@ -31,6 +35,14 @@ pub trait HarnessBench {
     /// What the program of `plan` would read for a key of its
     /// configuration.
     fn configured(&self, plan: &Plan, key: &Key) -> Option<Value>;
+}
+
+/// What the cases about the guard need besides.
+pub trait GuardBench: HarnessBench {
+    /// What the program of `plan` runs before every command of its shell,
+    /// whatever the command is and whatever it runs by. Each stops the
+    /// command unless it ends with exit code 0. The first comes first.
+    fn asked(&self, plan: &Plan) -> Vec<GuardCall>;
 }
 
 /// Lists the cases once; see `bead_contract`.
@@ -71,6 +83,52 @@ cases![
     what_of_the_host_still_reaches_a_session_is_named,
 ];
 
+/// A case about the guard, and its name.
+pub type GuardCase = (&'static str, fn(&mut dyn GuardBench));
+
+/// Every case about the guard, by name.
+pub const GUARD_CASES: &[GuardCase] = &[
+    (
+        "the_guard_is_asked_before_every_command_in_yolo_too",
+        the_guard_is_asked_before_every_command_in_yolo_too,
+    ),
+    (
+        "a_session_without_a_guard_is_not_planned",
+        a_session_without_a_guard_is_not_planned,
+    ),
+];
+
+/// Expands to one test per case about the guard. The argument is as for
+/// `harness_contract!`, and gives a `GuardBench`.
+#[macro_export]
+macro_rules! harness_guard_contract {
+    ($make:expr) => {
+        #[test]
+        fn the_guard_is_asked_before_every_command_in_yolo_too() {
+            $crate::harness_contract::run_guard_case(
+                "the_guard_is_asked_before_every_command_in_yolo_too",
+                &mut *($make)(),
+            );
+        }
+
+        #[test]
+        fn a_session_without_a_guard_is_not_planned() {
+            $crate::harness_contract::run_guard_case(
+                "a_session_without_a_guard_is_not_planned",
+                &mut *($make)(),
+            );
+        }
+    };
+}
+
+/// Runs one case about the guard on a new bench, as `run_case` does.
+pub fn run_guard_case(name: &str, bench: &mut dyn GuardBench) {
+    let Some((_, case)) = GUARD_CASES.iter().find(|(case, _)| *case == name) else {
+        panic!("the Harness contract has no case {name:?} about the guard");
+    };
+    case(bench);
+}
+
 /// Runs one case of the contract on a new bench. Panics when the harness
 /// breaks the contract, and when there is no case of that name.
 pub fn run_case(name: &str, bench: &mut dyn HarnessBench) {
@@ -94,6 +152,15 @@ fn summon() -> SummonId {
         .expect("a summon id")
 }
 
+/// The guard of a session, with a word in it that a shell would read as two.
+fn guard_in(session_dir: &Path) -> GuardCall {
+    let rules = session_dir.join("guard").display().to_string();
+    let words = ["/opt/maykr/bin/shim", "guard", "/opt/a tool/judge", &rules];
+    GuardCall {
+        command: words.map(str::to_owned).to_vec(),
+    }
+}
+
 /// A question for a new session of a Sentinel, with its files in
 /// `session_dir` and nothing declared.
 pub fn ask_in(session_dir: PathBuf) -> Ask {
@@ -108,6 +175,7 @@ pub fn ask_in(session_dir: PathBuf) -> Ask {
         may: vec![May::Read, May::Write, May::Shell],
         asks: false,
         yolo: false,
+        guard: guard_in(&session_dir),
         model: None,
         conversation: Conversation::Fresh,
         profile: Profile::default(),
@@ -329,4 +397,40 @@ fn what_of_the_host_still_reaches_a_session_is_named(bench: &mut dyn HarnessBenc
     once.sort();
     once.dedup();
     assert_eq!(names.len(), once.len(), "{names:?}");
+}
+
+// The cases about the guard.
+
+fn the_guard_is_asked_before_every_command_in_yolo_too(bench: &mut dyn GuardBench) {
+    let every = ask_in(bench.session_dir());
+    let earlier = ConversationId("0f6d2c1e-7a3b-4c5d-8e9f-a1b2c3d4e5f6".to_owned());
+    for of in 0..16 {
+        let is = |bit: u32| of & (1 << bit) != 0;
+        let mut ask = every.clone();
+        ask.yolo = is(0);
+        ask.asks = is(1);
+        if is(2) {
+            ask.may = Vec::new();
+        }
+        if is(3) {
+            ask.conversation = Conversation::Resume(earlier.clone());
+        }
+
+        let plan = bench.harness().plan(&ask);
+        let plan = plan.unwrap_or_else(|error| panic!("no plan for {ask:?}: {error}"));
+
+        // Word for word, and nothing else: nobody declared more.
+        assert_eq!(bench.asked(&plan), [ask.guard.clone()], "{ask:?}");
+    }
+}
+
+fn a_session_without_a_guard_is_not_planned(bench: &mut dyn GuardBench) {
+    let mut ask = ask_in(bench.session_dir());
+    // None at all, and one that the PATH of the session would find.
+    for none in [vec![], vec!["guard".to_owned()]] {
+        ask.guard.command = none;
+        let refused = bench.harness().plan(&ask);
+        let refused = refused.expect_err("nothing would be asked").to_string();
+        assert!(refused.contains("guard"), "{refused}");
+    }
 }

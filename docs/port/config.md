@@ -127,7 +127,8 @@ What has to come first:
 
 1. Nothing of 1.0's. The take-over does not wait for its end (Slayer, 2026-12-25). The keys it
    writes, `statusLine` among them, are held by it until then.
-2. The guard against destructive commands, as a port of its own. Without it a take-over keeps a
+2. The guard against destructive commands for the Slayer's own claude. There is one now, for the
+   Sessions of the daemon alone (`docs/port/guard.md`). Without one for the host a take-over keeps a
    hook that calls 1.0, or loses the guard.
 3. A look that shows every write. Done with `held`: `drift` names the default of a fleeting key
    that is missing, too.

@@ -13,6 +13,8 @@ use maykr_api::FILE_CALL;
 use maykr_bounded::Job;
 use maykr_core::{ArenaExec, ArenaName, Call, Ran};
 
+use crate::tools::{Recipe, new_enough};
+
 /// The files of one Arena, reached through its commands.
 #[derive(Clone)]
 pub struct ArenaFiles {
@@ -112,6 +114,13 @@ impl ArenaFiles {
 
     pub fn arena(&self) -> &ArenaName {
         &self.arena
+    }
+
+    /// Asks a program there whether its version will do, in as little time.
+    /// `Err` is what is wrong.
+    pub fn new_enough(&self, recipe: &dyn Recipe, program: &str) -> Result<String, String> {
+        let _short = Job::begin(FILE_CALL);
+        new_enough(&*self.exec, &self.arena, recipe, program)
     }
 
     /// Runs a command and gives what came of it. An error is an Arena that

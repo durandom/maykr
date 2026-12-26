@@ -4,6 +4,9 @@ What a person reads before the first install of the maykr that keeps every Proje
 mux. First what is different, then the steps on the host in their order, then the settings of the app, the
 twelve looks only a person can take, and what is known not to work.
 
+A host that has the tabs already and no guard yet needs none of these steps, but those in `docs/port/guard.md`,
+"From the tabs version to the guard".
+
 The rehearsal played all of it with stand-ins (`docs/build/rehearse.md`). No real app and no real model was
 part of that.
 
@@ -22,6 +25,9 @@ part of that.
 - **A role that has a session of the daemon's own already is not started twice.** You are taken to the one
   that runs, and told that it ends with its report.
 - **A session that is stopped leaves nothing**: no tab and no directory.
+- **Every session on claude asks a guard before each command**, with yolo and without. It refuses what destroys and
+  cannot be brought back (`docs/port/guard.md`). Without its tool on an Arena no session starts there: step 9
+  places it.
 - **The mux shows you another session only when you ask for it.** Which of your apps follows is the line
   `apps` in `daemon.toml`. Without it all of them do.
 
@@ -87,10 +93,25 @@ everything between step 3 and step 9 is done in one go, with no daemon running. 
    ```
 
    It names every file and line that is still wrong; put it right and run it again. As long as it names a
-   problem, do not start the daemon: what cannot be put right now is a reason for the way back below. Look at
-   three lines besides: `opened by hand` names `uac` and `pm`, `to show a session` names your app as connected,
+   problem, do not start the daemon: what cannot be put right now is a reason for the way back below. Two lines are
+   exceptions, since only a daemon that runs can put them right, in step 9: `guard: … is no program`, on this
+   host and on every other Arena, and `the program behind the shims, …, is not the guard of this release` on another
+   Arena where the daemon places `maykr`. Look at three lines besides: `opened by hand` names `uac` and `pm`, `to show a session` names your app as connected,
    and the line about roles without checks says what you expect.
-9. **Start the daemon**: `maykrd service start`. Close every HUD that is open and start it again: an old one
+9. **Start the daemon**: `maykrd service start`. **Then place the guard's tool at once**, on every Arena. Where the
+   daemon places `maykr` on another Arena, that comes first: the program beside it asks the guard.
+
+   ```
+   maykr tool upgrade maykr --arena <arena>
+   maykr tool upgrade dcg
+   maykrd check
+   ```
+
+   It is fetched from its release page. The check now says for each Arena "the guard answers: dcg 0.18.1 …" and
+   names no problem. Until then nothing starts there: a summon that waited is tried three times in a quarter of an hour,
+   and then you get a notice.
+
+   Close every HUD that is open and start it again: an old one
    does not know the keys.
 10. **Take the twelve looks** below.
 
@@ -204,7 +225,9 @@ from an agent to the HUD, for which the app has its own key or its list of sessi
 - **Nobody can say that an app shows a session**, only that it was asked. No real app was ever asked.
 - **The harness is claude.** codex and pi are not offered: their packages come later. The box shows that there is
   one to choose.
-- **There is no guard against destructive commands yet.** With yolo a session can do whatever its account can.
+- **The guard against destructive commands has holes** (`docs/port/guard.md`, "What it does not see"), and that a real
+  claude asks it was not seen yet. What it lets go, a session with yolo can do as far as its account can. A session
+  you gave a seat with `maykr seat take` has no guard.
 - **`S` does not follow by itself.** It is asked for when you open the view, after an opening, after Enter, and with
   `r`. How old it is stands above it.
 - **How a session runs that was open before is not said**, neither its harness nor yolo.

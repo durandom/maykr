@@ -8,19 +8,22 @@
 //! ```
 //!
 //! A program the configuration calls "managed" is placed; one it gives a
-//! path is a person's, and is checked where it is. git is always checked
-//! and never placed. The mux's tool is not among them: `maykrd check` asks
+//! path is a person's, and is checked where it is. The guard's tool is the
+//! other way round: it is placed unless the configuration gives it a path.
+//! On the daemon's own host its copy lies in the same way below the tools of
+//! the state tree. git is always checked and never placed. The mux's tool is not among them: `maykrd check` asks
 //! it for its version.
 
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use maykr_core::{ArenaExec, Call, CheckReport, Tool, ToolVersion};
+use maykr_core::{ArenaExec, ArenaName, Call, CheckReport, Tool, ToolVersion};
 use maykr_daemon::Programs;
 use maykr_daemon::arenas::Arena;
 use maykr_daemon::programs::{ArenaPrograms, MANAGED, PROGRAMS, Placed, is_managed};
 use maykr_daemon::tools::{AtPath, InstallerTool, PlacedTool, Recipe, ReleaseTool, Site};
 use maykr_forge_git::provision::{self as git, GitRelease};
+use maykr_guard_dcg::provision::{DcgRelease, TOOL_NAME as GUARD, VERSION, dcg_tool};
 use maykr_harness_claude::NAME as HARNESS;
 use maykr_harness_claude::provision::{self as harness, ClaudeRelease};
 use maykr_shims::TOOLS;
@@ -95,14 +98,36 @@ fn root(work: &Path) -> PathBuf {
     work.join(place::THERE).join("tools")
 }
 
-/// What stays the path of a tool whatever its version.
-fn stable(work: &Path, tool: &str) -> PathBuf {
-    root(work).join("use").join(tool)
+/// What stays the path of a tool whatever its version. `tools` is where the
+/// tools of its host are kept.
+fn stable(tools: &Path, tool: &str) -> PathBuf {
+    tools.join("use").join(tool)
 }
 
-/// The programs an Arena gives its sessions, each by its path there.
-/// `None`: the Arena is another host, and nobody said what is there.
-pub fn programs_on(arena: &Arena, programs: &Programs) -> Result<Option<ArenaPrograms>, String> {
+/// Whether the guard's tool at this path is one the daemon placed.
+pub fn is_own_guard(path: &Path) -> bool {
+    path.ends_with(stable(Path::new("tools"), GUARD).join(GUARD))
+}
+
+/// What to do when the guard's tool at `path` is not there or is none.
+pub fn mend_guard(arena: &ArenaName, path: &Path) -> String {
+    if is_own_guard(path) {
+        format!("the daemon places it: maykr tool upgrade {GUARD} --arena {arena}")
+    } else {
+        format!(
+            "a person places it, as guard in {PROGRAMS} says: put version {VERSION} there, or leave guard out, and the daemon places its own"
+        )
+    }
+}
+
+/// The programs an Arena gives its sessions, each by its path there. `own`
+/// is where the daemon keeps the tools of its own host. `None`: the Arena is
+/// another host, and nobody said what is there.
+pub fn programs_on(
+    arena: &Arena,
+    programs: &Programs,
+    own: &Path,
+) -> Result<Option<ArenaPrograms>, String> {
     let here = is_here(arena);
     let Some(there) = programs.on(&arena.name, here) else {
         return Ok(None);
@@ -115,7 +140,8 @@ pub fn programs_on(arena: &Arena, programs: &Programs) -> Result<Option<ArenaPro
         };
         return Err(format!("[arena.{}] in {PROGRAMS} {why}", arena.name));
     }
-    let work = arena.work.as_ref().filter(|_| !here);
+    let far = arena.work.as_ref().filter(|_| !here);
+    let far = far.map(|work| root(work));
     let settled = there.settled(|which| {
         let (tool, file) = match which {
             Placed::Maykr => (MAYKR, MAYKR),
@@ -123,8 +149,10 @@ pub fn programs_on(arena: &Arena, programs: &Programs) -> Result<Option<ArenaPro
             Placed::Harness(HARNESS) => (harness::TOOL_NAME, harness::TOOL_NAME),
             Placed::Harness(_) => return None,
             Placed::Worktrees => (wt::TOOL_NAME, wt::TOOL_NAME),
+            Placed::Guard if here => return Some(stable(own, GUARD).join(GUARD)),
+            Placed::Guard => (GUARD, GUARD),
         };
-        Some(stable(work?, tool).join(file))
+        Some(stable(far.as_ref()?, tool).join(file))
     });
     let settled = settled.map_err(|error| {
         let why = if here {
@@ -139,6 +167,25 @@ pub fn programs_on(arena: &Arena, programs: &Programs) -> Result<Option<ArenaPro
 
 /// A tool of another host, and its name.
 pub type Named = (&'static str, Box<dyn Tool>);
+
+/// The guard's tool on a host: placed in `site`, with a path below `tools`
+/// that stays, or one a person put at `path`.
+pub fn guard(site: Site, tools: &Path, path: Option<&Path>) -> Result<Named, String> {
+    let tool: Box<dyn Tool> = match path {
+        None => {
+            let stable = stable(tools, GUARD).display().to_string();
+            let site = site.with_stable(&stable);
+            Box::new(dcg_tool(site.map_err(|error| error.to_string())?))
+        }
+        Some(path) => {
+            let human = format!(
+                "put version {VERSION} there; or leave guard out of {PROGRAMS}, and the daemon places it"
+            );
+            Box::new(PlacedTool::new(site, AtPath::new(DcgRelease, path, &human)))
+        }
+    };
+    Ok((GUARD, tool))
+}
 
 /// The tools of an Arena that is another host, by name. `exec` runs the
 /// commands there.
@@ -155,7 +202,7 @@ pub fn tools(
         Site::new(Rc::clone(exec), arena.name.clone(), &root).map_err(|error| error.to_string())
     };
     let placed = |name: &str| {
-        let stable = stable(work, name).display().to_string();
+        let stable = stable(&root(work), name).display().to_string();
         site(name)?
             .with_stable(&stable)
             .map_err(|error| error.to_string())
@@ -206,6 +253,7 @@ pub fn tools(
             },
         ));
     }
+    tools.push(guard(site(GUARD)?, &root(work), there.guard.as_deref())?);
     let source = AtPath::new(GitRelease, &there.git, git::HUMAN);
     let tool = PlacedTool::new(site(git::TOOL_NAME)?, source);
     tools.push((git::TOOL_NAME, Box::new(tool)));

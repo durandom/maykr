@@ -99,6 +99,82 @@ const OF_THE_ROLE: &[&str] = &[
     "skipDangerousModePermissionPrompt",
 ];
 
+/// The key that switches every hook off, the guard with them. No profile may
+/// say anything about it, for a Session.
+const HOOKS_OFF: &str = "disableAllHooks";
+
+/// The variables that, set to `1`, start the program in bare mode and in safe
+/// mode. In either it runs no hook, one of the file `--settings` names as
+/// little as any other (headless, "Start faster with bare mode";
+/// debug-your-config). The plan sets both to `0`, which is off (env-vars,
+/// "Variables"), whatever the Arena gives every program, and no profile may
+/// say anything about them.
+pub(crate) const NO_HOOKS: [&str; 2] = ["CLAUDE_CODE_SIMPLE", "CLAUDE_CODE_SAFE_MODE"];
+
+/// The event of the program before a tool runs.
+const BEFORE_A_TOOL: &str = "PreToolUse";
+
+/// The tools that run a command.
+const COMMANDS: &str = "Bash|Monitor|PowerShell";
+
+/// How long the program waits for the guard, in seconds: twice as long as
+/// the guard takes at most.
+const GUARD_PATIENCE: u32 = 10;
+
+/// The hooks of a Session, one entry for each event: the guard, before every
+/// command, whatever the role and in yolo too. The words are spawned as they
+/// are, without a shell. Unless the hook ends with 0 the command does not
+/// run: exit code 2 is a no by itself, and `onFailure` makes one of every
+/// other end, of a program that is not there and of one that hangs. Without
+/// it the program would go on (hooks, "Block the action when a hook fails").
+fn hooks(ask: &Ask) -> Result<[(&'static str, Json); 1], String> {
+    let (program, words) = ask.guard.words()?;
+    let guard = json!({
+        "type": "command",
+        "command": program,
+        "args": words,
+        "timeout": GUARD_PATIENCE,
+        "onFailure": "block",
+    });
+    let entry = json!({ "matcher": COMMANDS, "hooks": [guard] });
+    Ok([(BEFORE_A_TOOL, entry)])
+}
+
+/// Whether an entry of an event is one as the program reads it: a table with
+/// a list of hooks, each of a type, and a matcher that is a text.
+fn is_entry(entry: &Json) -> bool {
+    let matcher = entry.get("matcher").is_none_or(Json::is_string);
+    let hooks = entry.get("hooks").and_then(Json::as_array);
+    let typed = |hook: &Json| hook.get("type").is_some_and(Json::is_string);
+    matcher && hooks.is_some_and(|hooks| hooks.iter().all(typed))
+}
+
+/// Puts the hooks of the daemon before what a layer declares. A value the
+/// program does not take can cost the whole file, the guard with it
+/// (settings, "Fix a broken settings file"): so what a layer declares has to
+/// look like hooks. The other keys of a profile are not looked at that way.
+fn put_hooks(settings: &mut Map<String, Json>, ask: &Ask) -> Result<(), String> {
+    let declared = settings.get("hooks").and_then(Json::as_object);
+    for (event, entries) in declared.into_iter().flatten() {
+        let entries = entries.as_array();
+        let entries = entries.ok_or_else(|| format!("hooks.{event} is no list"))?;
+        if !entries.iter().all(is_entry) {
+            return Err(format!(
+                "hooks.{event} holds something that is no entry with a list of hooks, each with \
+                 its type"
+            ));
+        }
+    }
+    for (event, entry) in hooks(ask)? {
+        let events = settings.entry("hooks").or_insert_with(|| json!({}));
+        let events = events.as_object_mut().ok_or("hooks is no table")?;
+        let entries = events.entry(event).or_insert_with(|| json!([]));
+        let entries = entries.as_array_mut().ok_or("the event is no list")?;
+        entries.insert(0, entry);
+    }
+    Ok(())
+}
+
 /// The mode without checks (yolo), as `--permission-mode` names it. The
 /// program calls `--dangerously-skip-permissions` its equivalent.
 const YOLO: &str = "bypassPermissions";
@@ -126,7 +202,8 @@ const LEAKS: &[(&str, &str)] = &[
         "the settings of the Arena's administrator win over every other source and cannot be \
          left out: /Library/Application Support/ClaudeCode/managed-settings.json on a Mac, \
          /etc/claude-code/managed-settings.json on Linux, the managed-settings.d beside each, \
-         and a device profile",
+         and a device profile. With allowManagedHooksOnly or disableAllHooks there the guard is \
+         not asked",
     ),
     (
         "server-managed settings",
@@ -229,6 +306,29 @@ pub(crate) fn session(ask: &Ask) -> Result<(Map<String, Json>, Vec<Leak>), Confi
             )));
         }
     }
+    let hooks_off: Key = HOOKS_OFF.parse().expect("a key");
+    if declared(&hooks_off) {
+        return Err(refused(format!(
+            "the profile declares {HOOKS_OFF}, and the guard is a hook: no session is started \
+             without it"
+        )));
+    }
+    let in_env = |name: &str| {
+        profile.settings().any(|(key, setting)| {
+            let table = setting.value().map(to_json);
+            match key.names() {
+                [env] if env == "env" => table.is_some_and(|table| table.get(name).is_some()),
+                [env, variable, ..] => env == "env" && variable == name,
+                _ => false,
+            }
+        })
+    };
+    if let Some(name) = NO_HOOKS.iter().find(|name| in_env(name)) {
+        return Err(refused(format!(
+            "the profile declares env.{name}, which can start the program without hooks, and the \
+             guard is a hook: no session is started without it"
+        )));
+    }
     if let Some(skill) = profile.skills().first() {
         return Err(refused(format!(
             "the profile lists the skill {skill:?}, and the program loads no skill for one \
@@ -269,6 +369,9 @@ pub(crate) fn session(ask: &Ask) -> Result<(Map<String, Json>, Vec<Leak>), Confi
             ))
         })?;
     }
+
+    put_hooks(&mut settings, ask)
+        .map_err(|why| refused(format!("the guard cannot be asked: {why}")))?;
 
     // The CLI is every role's.
     let mut allow = vec![format!("Bash({CLI})"), format!("Bash({CLI} *)")];

@@ -51,7 +51,14 @@ const FOR_THE_TOOL: Duration = Duration::from_millis(4500);
 
 /// The exit code of a no. A harness gives the agent what standard error says
 /// with this one.
-const NO: u8 = 2;
+pub const NO: u8 = 2;
+
+/// Two commands about which every guard says the same where neither the tool
+/// nor the rules are there, and whether each may run: a plain call of the CLI,
+/// and one that is asked about. Whoever only looks at this program can ask it
+/// these and write nothing first. One from before there was a guard says no
+/// to the first.
+pub const WITHOUT_RULES: [(&str, bool); 2] = [("maykr brief", true), ("git reset --hard", false)];
 
 /// A go, or the text of a no.
 type Answer = Result<(), String>;

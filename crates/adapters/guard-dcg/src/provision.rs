@@ -18,7 +18,7 @@ use crate::there::{TRIAL, judged};
 pub const TOOL_NAME: &str = "dcg";
 
 /// The version the table was asked with, and the only one that is asked.
-pub(crate) const VERSION: &str = "0.18.1";
+pub const VERSION: &str = "0.18.1";
 
 /// Where its archives lie.
 const ADDRESS: &str =

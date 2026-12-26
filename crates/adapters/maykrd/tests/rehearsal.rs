@@ -184,6 +184,7 @@ fn scenario_1_from_an_idea_to_a_closed_mission_with_the_daemon_killed_on_the_way
         said("typed: ") > 0 && said("Fetch its brief: ") > 0,
         "a pointer was typed to a session"
     );
+    stage.every_session_has_its_guard();
     stage.every_report_was_answered(1);
     stage.the_forge_was_pushed_to_with_tokens(&tasks);
     stage.every_worktree_was_set_up_once();
@@ -400,6 +401,7 @@ fn the_slayer_opens_the_uac_from_the_browser_and_mail_reaches_it() {
     assert_eq!(of(&stage, "the Slayer opened this session"), 1);
     assert_eq!(of(&stage, "permission mode bypassPermissions"), 1);
     assert_eq!(of(&stage, "permission mode dontAsk"), 1);
+    stage.every_session_has_its_guard();
     stage.every_report_was_answered(0);
     stage.no_secret_in_any_output();
 
@@ -505,6 +507,7 @@ fn scenario_10_two_arenas_on_one_host() {
         ) >= 1
     );
     stage.second_arena_is_apart();
+    stage.every_session_has_its_guard();
     stage.every_report_was_answered(0);
     let tasks = [task];
     stage.the_forge_was_pushed_to_with_tokens(&tasks);
@@ -605,6 +608,7 @@ fn an_arena_that_stops_answering_in_the_middle_holds_up_nobody() {
     // No start left a second token beside the one of its session.
     let tokens = stage.tokens_on_triton();
     assert!(tokens.iter().all(|name| name == "token"), "{tokens:?}");
+    stage.every_session_has_its_guard();
     stage.every_report_was_answered(0);
     // Nor did it run a hook a second time in the worktree it had begun.
     stage.every_worktree_was_set_up_once();
@@ -620,6 +624,65 @@ fn said(stage: &Stage, seat: &str, what: &str) -> usize {
     let log = stage.standin();
     let said = log.iter().filter(|line| line.seat == seat);
     said.filter(|line| line.what.starts_with(what)).count()
+}
+
+/// In a session the Slayer opened, with the checks of its harness off, a
+/// command that destroys is refused. The program in it is the stand-in: it
+/// takes the words out of the settings of its session and runs them with the
+/// question the real program asks. So this proves that the words are there,
+/// before every command and to block on a failure, and that they answer as
+/// they must. That the real program runs them and obeys is proven by nothing
+/// here: `real.rs` of its adapter asks it, when somebody lets it.
+///
+/// Then the guard's tool goes away. The session that runs is told no for
+/// everything, and no other starts.
+#[test]
+fn a_command_that_destroys_is_refused_in_an_opened_session_without_checks() {
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
+    }
+    let mut stage = Stage::new("guard", Play::One);
+    stage.start_daemon();
+    let slayer = stage.login();
+    slayer.ok(&["project", "add", "widget"]);
+    let (uac, pm) = ("uac@widget", "pm@widget");
+
+    let open = slayer.ok(&["open", "uac", "--yolo", "on"]);
+    assert_eq!(open["started"]["yolo"], true, "{open}");
+    stage.wait(
+        "the opened session to see what waits",
+        Duration::from_secs(60),
+        || (said(&stage, uac, "0 summons wait for the seat") == 1).then_some(()),
+    );
+    assert_eq!(said(&stage, uac, "permission mode bypassPermissions"), 1);
+    stage.every_session_has_its_guard();
+    // The no says which rule it is, and what to do instead.
+    let log = stage.standin();
+    let no = log
+        .iter()
+        .find(|line| line.what.contains("git reset --hard"));
+    let no = &no.expect("it asked").what;
+    assert!(no.contains("core.git:reset-hard"), "{no}");
+    assert!(no.contains("maykr ask"), "{no}");
+
+    // Without the tool nothing starts, and the reason reaches the Slayer.
+    let words = stage.guard_words("widget");
+    stage.takes_the_guard_away();
+    let (_, refused) = slayer.refused(&["open", "pm"]);
+    assert!(refused.contains("without a guard"), "{refused}");
+    assert_eq!(said(&stage, pm, "started in "), 0);
+    // The one that runs gets a no for everything.
+    let (code, answer) = stage::ask_guard(&words, "git status");
+    assert_eq!(code, Some(2), "{answer}");
+    assert!(answer.contains("the guard did not answer"), "{answer}");
+    assert!(stage.plays(uac));
+
+    assert_eq!(slayer.ok(&["seat", "leave", uac])["stops"], true);
+    stage.wait("nothing to be left of it", Duration::from_secs(60), || {
+        (!stage.plays(uac)).then_some(())
+    });
+    stage.stop_daemon();
+    stage.close_the_forge();
 }
 
 /// The Slayer chooses in the browser: another role than the first, and
@@ -812,6 +875,7 @@ fn the_slayer_chooses_whom_to_open_and_goes_from_one_session_to_another() {
         (ended && stage.session_directories("widget").is_empty()).then_some(())
     });
     assert_eq!(said(&stage, pm, "started in "), 2);
+    stage.every_session_has_its_guard();
     stage.every_report_was_answered(0);
     stage.no_secret_in_any_output();
 
@@ -899,6 +963,7 @@ fn a_tab_a_person_closes_leaves_its_seat_empty_until_nothing_can_run_on() {
         (gone && stage.session_directories("widget").is_empty()).then_some(())
     });
     assert_eq!(said(&stage, seat, "started in "), 2);
+    stage.every_session_has_its_guard();
     stage.every_report_was_answered(0);
 
     stage.stop_daemon();

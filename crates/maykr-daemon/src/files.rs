@@ -5,6 +5,7 @@
 //! <config>/arenas.toml       the Arenas and what each can do (see `arenas`)
 //! <config>/tools.toml        the program of each harness on each Arena (see `programs`)
 //! <config>/harness/           the configuration of each harness (see `profiles`)
+//! <config>/guard.toml        what the guard stops and lets go (see `guard_rules`)
 //! <config>/projects/<project>/
 //!     rules.toml           the rule file; without one, the default set
 //!     limits.toml          the cap and the bounds of the daemon
@@ -14,6 +15,7 @@
 //!                          role may do, whether the Slayer may have one opened
 //!     harness/             the Project's and its roles' layers of a harness's
 //!                          configuration
+//!     guard.toml           the Project's word about the guard
 //! ```
 //!
 //! No function here takes the path of a repository: a rule, a role or a

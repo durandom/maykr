@@ -21,10 +21,10 @@ secret = [
 # The daemon decides when a tool is upgraded: no update in the background,
 # and none while a Session runs.
 "env.DISABLE_AUTOUPDATER" = "1"
-# The hooks are the daemon's to declare. It needs none: agents are steered
-# by shims, the daemon delivers through the mux, the mux reports the end of
-# a program, and the program reports its status to the mux by itself. A hook
-# nobody declared here is drift, unless [held] names its owner.
+# The hooks are the daemon's to declare. A Session gets one, which the daemon
+# adds by itself, before whatever stands here: the guard, asked before every
+# command (see guard.toml). No layer can take it away. A host gets none: there
+# a hook nobody declared here is drift, unless [held] names its owner.
 hooks = {}
 # The line at the foot of the terminal: model, effort, context and branch,
 # and in a Session its role and its bead. The program is a part of maykr.

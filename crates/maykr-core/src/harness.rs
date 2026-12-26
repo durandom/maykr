@@ -20,9 +20,14 @@
 //!   answers: a mux hands the token to the program in its environment
 //!   (`LaunchSpec::environment`).
 //!
-//! A harness is not asked before a tool call and not at the end of a
-//! turn. Agents are steered by shims and by the answers of the CLI; the
-//! daemon delivers by typing a pointer through the mux; and that the
+//! - Before every command its shell runs, the program asks the guard
+//!   (`Ask::guard`, see `guard`), whatever the Role and in yolo too. The
+//!   answer is given on the Arena, without the daemon, and no answer is a
+//!   no.
+//!
+//! Nothing else is asked of a harness before a tool call, and nothing at the
+//! end of a turn. Agents are steered by shims and by the answers of the CLI;
+//! the daemon delivers by typing a pointer through the mux; and that the
 //! program of a Session is over is what the mux reports.
 
 use std::collections::BTreeMap;
@@ -31,6 +36,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+use crate::guard::GuardCall;
 use crate::harness_config::{Leak, Profile};
 use crate::{BeadId, RoleName, SeatAddress, SummonId};
 
@@ -117,6 +123,9 @@ pub struct Ask {
     /// they opened the Session, or the role file lists this harness for the
     /// Sessions the daemon starts by itself.
     pub yolo: bool,
+    /// What the program runs before every command of its shell, in yolo
+    /// too. There is no Session without one.
+    pub guard: GuardCall,
     /// The model, as the harness names it. `None` is the harness's own
     /// choice.
     pub model: Option<String>,
@@ -231,6 +240,9 @@ mod tests {
             may: Vec::new(),
             asks: false,
             yolo: false,
+            guard: GuardCall {
+                command: vec!["/bin/guard".to_owned()],
+            },
             model: None,
             conversation: Conversation::Fresh,
             profile: Profile::default(),

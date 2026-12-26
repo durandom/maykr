@@ -39,6 +39,7 @@ use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use maykr_core::guard::GuardCall;
 use maykr_core::harness::{Ask, Conversation, May};
 use maykr_core::harness_config::Profile;
 use maykr_core::{
@@ -298,6 +299,10 @@ fn session(may: &[May], yolo: bool) -> Option<Done> {
         may: may.to_vec(),
         asks: false,
         yolo,
+        // It asks none yet.
+        guard: GuardCall {
+            command: Vec::new(),
+        },
         model: Some(models.budget),
         conversation: Conversation::Fresh,
         profile,

@@ -1,7 +1,10 @@
 //! `maykrd check` and `maykrd init` over throwaway homes: what is missing or
 //! wrong is said, nothing is written, no secret is shown, and nothing is
-//! run but git and the harness, to say their versions, and the mux's tool,
-//! which is a stand-in here: no server is asked.
+//! run but git and the harness, to say their versions, the guard's tool,
+//! which runs nothing, and the mux's tool, which is a stand-in here: no
+//! server is asked.
+
+mod guard;
 
 use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
@@ -63,6 +66,8 @@ impl Scratch {
             "git" => says("version", "git version 2.38.0"),
             "harness" => says("--version", "2.1.295 (Claude Code)"),
             "mux" => answers(&connected(&["laptop"])),
+            "guard" => guard::TOOL.to_owned(),
+            "shim" => guard::SHIM.to_owned(),
             _ => "#!/bin/false\n".to_owned(),
         };
         let path = self.write(&format!("bin/{name}"), &text);
@@ -114,7 +119,7 @@ fn complete() -> Scratch {
         scratch.path("mux.sock").display()
     );
     scratch.write("config/arenas.toml", &arenas);
-    let names = ["store", "mux", "git", "maykr", "shim"];
+    let names = ["store", "mux", "git", "maykr", "shim", "guard"];
     let mut programs: String = names
         .iter()
         .map(|name| format!("{name} = \"{}\"\n", scratch.program(name).display()))
@@ -424,6 +429,187 @@ fn edit(s: &Scratch, name: &str, from: &str, to: &str) {
     let text = fs::read_to_string(s.path(name)).unwrap();
     assert!(text.contains(from), "{name} has no {from}");
     fs::write(s.path(name), text.replace(from, to)).unwrap();
+}
+
+const OWN_GUARD: &str = "state/tools/use/dcg/dcg";
+
+/// Puts the guard's tool where the daemon keeps its own copy.
+fn place_guard(s: &Scratch, text: &str) {
+    let path = s.write(OWN_GUARD, text);
+    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+#[test]
+fn a_missing_guard_is_named_with_its_fix() {
+    // The daemon's own copy, which no file names.
+    let scratch = complete();
+    let leave_out = |s: &Scratch| {
+        let named = format!("guard = \"{}\"\n", s.path("bin/guard").display());
+        edit(s, "config/tools.toml", &named, "");
+    };
+    let found = after(&scratch, leave_out);
+    let own = scratch.path(OWN_GUARD);
+    one(
+        &found,
+        "arena ganymede",
+        &format!("guard: {} is no program", own.display()),
+    );
+    let fix = "maykr tool upgrade dcg --arena ganymede";
+    assert!(found[0].contains(fix), "{found:#?}");
+    // Placed, it answers.
+    place_guard(&scratch, guard::TOOL);
+    let report = check(&scratch.home());
+    assert_eq!(problems(&report), [""; 0], "{report}");
+    let says = "the guard answers: dcg 0.18.1 lets `git status` go and stops `git reset --hard`";
+    let lines = report.about("arena ganymede");
+    assert!(lines.iter().any(|line| line.message == says), "{report}");
+
+    // One a person named, and it is not there: one line, and it says so.
+    let scratch = complete();
+    let found = after(&scratch, |s| fs::remove_file(s.path("bin/guard")).unwrap());
+    one(&found, "tools.toml", "the guard's tool (guard)");
+}
+
+/// It is there, and it is no guard: it lets everything go, stops
+/// everything, is of another version, or says nothing.
+#[test]
+fn a_program_that_is_no_guard_is_named() {
+    for (text, says) in [
+        (
+            guard::TOOL.replace("'git reset --hard'*)", "'no such command'*)"),
+            "it lets `git reset --hard` go",
+        ),
+        (
+            guard::TOOL.replace("'git reset --hard'*)", "git*)"),
+            "it stops `git status`",
+        ),
+        (
+            guard::TOOL.replace("0.18.1", "0.16.0"),
+            "not of version 0.18.1",
+        ),
+        ("#!/bin/sh\n".to_owned(), "nobody can read"),
+    ] {
+        let scratch = complete();
+        // The names of the rules cannot be asked of the last one.
+        fs::write(scratch.path("bin/guard"), text).unwrap();
+        let found = after(&scratch, |_| {});
+        let found: Vec<String> = (found.into_iter())
+            .filter(|line| line.starts_with("arena"))
+            .collect();
+        one(&found, "arena ganymede", says);
+        assert!(found[0].contains("put version 0.18.1 there"), "{found:#?}");
+    }
+}
+
+/// The program behind the shims is what a harness asks. One from before there
+/// was a guard says no to everything, one that is something else may say yes
+/// to everything. It is said whether the tool is there or not.
+#[test]
+fn a_program_behind_the_shims_that_is_no_guard_is_named() {
+    let own = |s: &Scratch| {
+        let named = format!("guard = \"{}\"\n", s.path("bin/guard").display());
+        edit(s, "config/tools.toml", &named, "");
+    };
+    for (text, says) in [
+        (
+            guard::OLD_SHIM,
+            "about `maykr brief` it ended with exit code 2",
+        ),
+        (
+            "#!/bin/false\n",
+            "about `maykr brief` it ended with exit code 1",
+        ),
+        (
+            "#!/bin/sh\n",
+            "about `git reset --hard` it ended with exit code 0",
+        ),
+    ] {
+        let scratch = complete();
+        fs::write(scratch.path("bin/shim"), text).unwrap();
+        let report = check(&scratch.home());
+        let found = problems(&report);
+        one(&found, "arena ganymede", says);
+        assert!(found[0].contains("bin/shim"), "{found:#?}");
+        assert!(found[0].contains("the same release"), "{found:#?}");
+        // Nothing there is called a guard that answers.
+        assert!(
+            !report.to_string().contains("the guard answers"),
+            "{report}"
+        );
+
+        own(&scratch);
+        let found = problems(&check(&scratch.home()));
+        assert_eq!(found.len(), 2, "{found:#?}");
+        assert!(found.iter().any(|line| line.contains(says)), "{found:#?}");
+    }
+}
+
+#[test]
+fn a_rule_the_tool_does_not_know_is_named() {
+    let slip = |name: &'static str, from: &'static str, to: &'static str| {
+        let scratch = complete();
+        after(&scratch, |s| edit(s, name, from, to))
+    };
+    let shipped = "\"core.git:branch-delete\" = \"let\"";
+    let wrong = "\"core.git:branch-delet\" = \"let\"";
+    // Once, although the rules of the Project have it too.
+    let found = slip("config/guard.toml", shipped, wrong);
+    one(
+        &found,
+        "guard.toml",
+        "no rule is called core.git:branch-delet -> correct the name",
+    );
+    let found = slip("config/guard.toml", "\"system.processes\"", "\"system.x\"");
+    one(&found, "guard.toml", "no group of rules is called system.x");
+    // A file the daemon would not open a Project with.
+    let found = slip("config/guard.toml", "clean = [", "clean = [\"a/b\", ");
+    one(&found, "guard.toml", "plain names of directories");
+    let found = slip(
+        "config/guard.toml",
+        shipped,
+        "\"core.git:reset-hard\" = \"let\"",
+    );
+    one(
+        &found,
+        "guard.toml",
+        "core.git:reset-hard cannot be let: before every start",
+    );
+    let found = slip("config/guard.toml", "packs = [", "pack = [");
+    one(&found, "guard.toml", "correct guard.toml");
+}
+
+#[test]
+fn what_a_project_says_about_the_guard_is_looked_at_with_what_is_said_for_all() {
+    let project = "config/projects/widget/guard.toml";
+    let with = |all: &str, own: &str| {
+        let scratch = complete();
+        scratch.write("config/guard.toml", all);
+        scratch.write(project, own);
+        problems(&check(&scratch.home()))
+    };
+    let rule = "[rules]\n\"strict_git:rebase\" = \"let\"\n";
+    let group = "packs = [\"strict_git\"]\n";
+    let idle = "strict_git:rebase counts for nothing: its group is not on";
+    // The Project speaks of a group that is on for all, and the other way
+    // round: both count for something.
+    assert_eq!(with(group, rule), [""; 0]);
+    assert_eq!(with(rule, group), [""; 0]);
+    // Nobody turns it on.
+    one(&with("", rule), "project widget", idle);
+    one(&with(rule, ""), "guard.toml", idle);
+    one(
+        &with("", "[rule]\n"),
+        "project widget",
+        "correct guard.toml",
+    );
+
+    // Without the file for all the shipped rules count, and that is said.
+    let scratch = complete();
+    fs::remove_file(scratch.path("config/guard.toml")).unwrap();
+    let report = check(&scratch.home());
+    assert_eq!(problems(&report), [""; 0], "{report}");
+    let said = &report.about("guard.toml")[0].message;
+    assert!(said.contains("the rules maykr ships count"), "{said}");
 }
 
 /// The daemon would not open the Project, and the check says it before it
@@ -892,8 +1078,11 @@ fn init_writes_the_shipped_files_once_and_never_over_what_is_there() {
     let home = scratch.home();
     let widget = "widget".parse().unwrap();
     let first = init(&home, None).unwrap();
-    assert_eq!(first.len(), 1);
+    assert_eq!(first.len(), 2);
     assert!(first[0].starts_with("written") && first[0].ends_with("harness/claude.toml"));
+    assert!(first[1].starts_with("written") && first[1].ends_with("config/guard.toml"));
+    let guard = fs::read_to_string(scratch.path("config/guard.toml")).unwrap();
+    assert_eq!(guard, maykr_guard_dcg::SHIPPED);
     // The Slayer changes the file; a second init leaves it alone.
     let profile = scratch.path("config/harness/claude.toml");
     fs::write(&profile, "# mine\n").unwrap();

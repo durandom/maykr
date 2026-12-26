@@ -12,8 +12,8 @@
 //! What it shows that no fake can: that the installed program, started
 //! as the plan says in a terminal of the mux, stops at no question, acts
 //! on its first message, has the settings of the session's file in force
-//! (a variable of its `env` and the rule that lets it run `maykr`), tells
-//! the mux its status by itself, and writes its transcript where it always
+//! (a variable of its `env` and the rule that lets it run `maykr`), asks the
+//! guard before its command, tells the mux its status by itself, and writes its transcript where it always
 //! does.
 //!
 //! The mux is the real adapter on a server of this test alone: its own
@@ -39,6 +39,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::time::{Duration, Instant};
 
+use maykr_core::guard::GuardCall;
 use maykr_core::harness::{Ask, Conversation, Plan};
 use maykr_core::harness_config::{Host, Layers, Profile, Trusted};
 use maykr_core::{
@@ -48,7 +49,7 @@ use maykr_core::{
 use maykr_harness_claude::trust::{is_trusted, state_file};
 use maykr_harness_claude::{ClaudeHarness, PROFILE};
 use maykr_mux_rex::{RexMux, Server};
-use serde_json::{Value as Json, json};
+use serde_json::Value as Json;
 use support::{STATE, Scratch, object, one_project_more, settings_of};
 
 /// The variable that switches the test on: `1` or `home`.
@@ -350,6 +351,15 @@ fn the_real_program_starts_without_a_question_and_acts_on_its_first_message() {
     std::fs::write(&maykr, script).expect("a script");
     std::fs::set_permissions(&maykr, std::fs::Permissions::from_mode(0o755)).expect("a program");
 
+    // A stand-in for the guard: it notes what it is asked, and lets it go.
+    let (guard, noted) = (bin.join("guard"), scratch.0.join("asked"));
+    let script = format!("#!/bin/sh\ncat >>'{}'\n", noted.display());
+    std::fs::write(&guard, script).expect("a script");
+    std::fs::set_permissions(&guard, std::fs::Permissions::from_mode(0o755)).expect("a program");
+    let guard = GuardCall {
+        command: vec![guard.display().to_string()],
+    };
+
     // The configuration: the global layer maykr ships, and a role layer
     // with the one setting the test looks for.
     let salt = maykr_daemon::launch::random().expect("random bytes");
@@ -383,6 +393,7 @@ fn the_real_program_starts_without_a_question_and_acts_on_its_first_message() {
         may: Vec::new(),
         asks: false,
         yolo: false,
+        guard: guard.clone(),
         model: Some("haiku".to_owned()),
         conversation: Conversation::Fresh,
         profile: layers.effective().expect("layers"),
@@ -454,7 +465,7 @@ fn the_real_program_starts_without_a_question_and_acts_on_its_first_message() {
         }
     }
     // The status the program has told its terminal by now: nothing told it
-    // to, and the session has no hook.
+    // to: its one hook is the guard, which says nothing.
     let mut status = mux.view(&arena, &summon).status;
     for _ in 0..50 {
         if status.source == Source::Tool && status.what != ProgramStatus::Working {
@@ -523,7 +534,8 @@ fn the_real_program_starts_without_a_question_and_acts_on_its_first_message() {
     assert!(first.contains("Run `maykr brief` now"), "{first}");
 
     // The daemon knows what the program does, from the program itself.
-    assert_eq!(settings_of(&plan.files)["hooks"], json!({}));
+    let hooks = &settings_of(&plan.files)["hooks"];
+    assert_eq!(hooks.as_object().map(|hooks| hooks.len()), Some(1));
     assert_eq!(status.source, Source::Tool, "{status:?}");
     if screen.contains("Not logged in") {
         let login = ProgramStatus::Blocked(BlockedOn::Login);
@@ -539,6 +551,9 @@ fn the_real_program_starts_without_a_question_and_acts_on_its_first_message() {
         answered,
         "the first message was not acted on within the time"
     );
+    // The guard was asked about it before it ran.
+    let noted = std::fs::read_to_string(&noted).expect("the guard was asked");
+    assert!(noted.contains("maykr brief"), "{noted}");
     // The variable of the settings' `env` reached the tool, and the rule
     // for the CLI let it run.
     let said = format!("brief: probe={nonce}");

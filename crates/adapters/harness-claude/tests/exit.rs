@@ -27,7 +27,9 @@ use maykr_api::{
 use maykr_cli::Env;
 use maykr_core::harness::PlanFile;
 use maykr_core::harness_config::{Host, Profile};
-use maykr_core::{ArenaName, ProjectKey, RoleName, SummonId, Tier, Timestamp, Worktrees, env};
+use maykr_core::{
+    ArenaName, GuardCall, ProjectKey, RoleName, SummonId, Tier, Timestamp, Worktrees, env,
+};
 use maykr_daemon::allowed::Known;
 use maykr_daemon::arenas::ARENAS;
 use maykr_daemon::files::{self, DEFAULT_ROLES};
@@ -91,6 +93,9 @@ impl Projects for Factory {
             sessions: self.sessions.clone(),
             work_dir: self.work_dir.clone(),
             host: self.host.clone(),
+            guard: GuardCall {
+                command: vec!["/opt/maykr/bin/maykr-shim".to_owned(), "guard".to_owned()],
+            },
             daemon: self.daemon.clone(),
             salt: Box::new(|| random().expect("random bytes")),
         };
@@ -604,13 +609,17 @@ fn a_session_is_started_as_the_terminal_program_with_its_role_as_the_first_messa
         assert_eq!(Some(conversation.trim()), launched.option("--session-id"));
 
         // The settings are what the layers declare (here the shipped
-        // global one) and what the role may do. No hook is in them.
+        // global one) and what the role may do. The one hook in them is the
+        // guard.
         let file = PlanFile {
             text: std::fs::read_to_string(&settings).unwrap(),
             path: settings,
         };
         let settings = settings_of(&[file]);
-        assert_eq!(settings["hooks"], serde_json::json!({}));
+        let hooks = settings["hooks"].as_object().expect("the hooks");
+        assert_eq!(hooks.len(), 1, "{hooks:?}");
+        let guard = &hooks["PreToolUse"][0]["hooks"][0];
+        assert_eq!(guard["command"], "/opt/maykr/bin/maykr-shim");
         assert_eq!(settings["env"]["DISABLE_AUTOUPDATER"], "1");
         assert_eq!(settings["statusLine"]["command"], "maykr-statusline");
         assert_eq!(settings["theme"], "dark");

@@ -3,7 +3,7 @@
 # Project full of example work, and `maykr-hud` in front of it. It plays on
 # the stage of the rehearsal (scripts/rehearsal.sh): a mux server of its
 # own, a stand-in for the forge on the loopback, a stand-in program in place
-# of the model. Nothing is installed; nothing of this host's own maykr is
+# of the model, and one in place of the guard's tool. Nothing is installed; nothing of this host's own maykr is
 # read or written. When the browser is left, all of it is gone.
 #
 #   MAYKR_TEST_BD=/path/to/the/work/store/tool sh scripts/demo.sh

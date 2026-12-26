@@ -6,6 +6,8 @@
 //! half uses a stand-in for `ssh`, a script that runs the command here in
 //! another home. No connection is made by any of them.
 
+mod guard;
+
 use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -19,8 +21,8 @@ use maykr_core::harness_config::{Host, Profile, Setting};
 use maykr_core::steering::{Action, Guarded, Steering};
 use maykr_core::{
     Actor, ArenaExec, ArenaName, BeadId, BeadKind, BeadState, BeadStore, Call, ChangeSeq,
-    LaunchSpec, LedgerState, Mux, NewBead, OPENED, ProjectKey, SeatAddress, Seated, Secret,
-    SessionId, SessionState, Stall, Started, SummonId, Timestamp, WorktreeError,
+    GuardCall, LaunchSpec, LedgerState, Mux, NewBead, OPENED, ProjectKey, SeatAddress, Seated,
+    Secret, SessionId, SessionState, Stall, Started, SummonId, Timestamp, WorktreeError,
 };
 use maykr_daemon::launch::{TOKEN as TOKEN_FILE, session_dir, told};
 use maykr_daemon::programs::ArenaPrograms;
@@ -70,6 +72,9 @@ cat >/dev/null
 echo '{"sessions":{}}'
 "#;
 
+/// What stands for the harness on either host: it says its version.
+const HARNESS_THERE: &str = "#!/bin/sh\n[ \"$*\" = --version ] && echo '2.1.295 (Claude Code)'\n";
+
 /// A daemon's home and two Arenas: ganymede is this host, triton another.
 struct Site {
     lab: Lab,
@@ -90,11 +95,11 @@ impl Site {
         };
         let home = Home::from_env(var).unwrap();
         let far = lab.dir("far");
-        let harness = "#!/bin/sh\n[ \"$*\" = --version ] && echo '2.1.295 (Claude Code)'\n";
         for (name, text) in [
             ("maykr", "#!/bin/false\n"),
-            ("maykr-shim", "#!/bin/false\n"),
-            ("harness", harness),
+            ("maykr-shim", guard::SHIM),
+            ("guard", guard::TOOL),
+            ("harness", HARNESS_THERE),
         ] {
             program(&far.join("bin").join(name), text);
             program(&lab.dir("daemon/bin").join(name), text);
@@ -118,20 +123,22 @@ impl Site {
         write(&config.join("daemon.toml"), "listen = \"127.0.0.1:7411\"\n");
         // Without the stand-in, a call of ssh could only fail.
         let own = format!(
-            "store = \"/bin/ls\"\nmux = \"{}\"\ngit = \"{}\"\nmaykr = \"{}\"\nshim = \"{}\"\nproof = \"/bin/ls\"\npath = [\"/usr/bin\", \"/bin\"]\nssh = \"{}\"\n\n[harness]\nclaude = \"{}\"\n\n",
+            "store = \"/bin/ls\"\nmux = \"{}\"\ngit = \"{}\"\nmaykr = \"{}\"\nshim = \"{}\"\nguard = \"{}\"\nproof = \"/bin/ls\"\npath = [\"/usr/bin\", \"/bin\"]\nssh = \"{}\"\n\n[harness]\nclaude = \"{}\"\n\n",
             dir("daemon/bin/mux"),
             lab.program().display(),
             dir("daemon/bin/maykr"),
             dir("daemon/bin/maykr-shim"),
+            dir("daemon/bin/guard"),
             dir("daemon/bin/ssh"),
             dir("daemon/bin/harness"),
         );
         let table = format!(
-            "[arena.triton]\nmux = \"{}\"\ngit = \"{}\"\nmaykr = \"{}\"\nshim = \"{}\"\npath = [\"/usr/bin\", \"/bin\"]\n\n[arena.triton.harness]\nclaude = \"{}\"\n",
+            "[arena.triton]\nmux = \"{}\"\ngit = \"{}\"\nmaykr = \"{}\"\nshim = \"{}\"\nguard = \"{}\"\npath = [\"/usr/bin\", \"/bin\"]\n\n[arena.triton.harness]\nclaude = \"{}\"\n",
             there("bin/mux"),
             there("bin/git"),
             there("bin/maykr"),
             there("bin/maykr-shim"),
+            there("bin/guard"),
             there("bin/harness"),
         );
         write(&config.join("tools.toml"), &format!("{own}{table}"));
@@ -432,6 +439,17 @@ fn a_seat_taken_by_hand_is_told_what_a_session_of_the_coordinating_role_is_told(
     let files = files::load(&it.site.home, &project, &known()).unwrap();
     let uac = &files.setups[files.rules.coordinator()];
     assert_eq!(by_hand.prompt, told(uac));
+
+    // The guard is for the sessions the daemon starts. This one it does not
+    // start: without the tool the seat is there to take all the same, and
+    // nothing is asked of the Arena for it.
+    for arena in [ganymede(), triton()] {
+        fs::remove_file(it.program(&arena, "guard")).unwrap();
+    }
+    let before = it.far.calls().len();
+    let by_hand = rest.by_hand(&project).expect("a hand on terminals");
+    assert_eq!(by_hand.prompt, told(uac));
+    assert_eq!(it.far.calls().len(), before);
 }
 
 /// What the Slayer can have opened, and what he is proposed, is what the
@@ -521,10 +539,7 @@ fn release(site: &Site, version: &str) -> String {
         &build.join("maykr"),
         &format!("#!/bin/sh\n[ \"$1\" = --version ] && echo {version}\n"),
     );
-    program(
-        &build.join("maykr-shim"),
-        "#!/bin/sh\necho 'one of bd, git' >&2\nexit 2\n",
-    );
+    program(&build.join("maykr-shim"), guard::SHIM);
     program(&build.join("maykr-statusline"), "#!/bin/sh\necho a line\n");
     let releases = site.lab.dir("daemon/releases");
     fs::create_dir_all(&releases).unwrap();
@@ -603,7 +618,8 @@ fn a_managed_program_is_placed_there_and_a_session_then_runs_it_by_a_path_that_s
         .map(|tool| (tool.name.to_string(), tool.state))
         .collect();
     let not = |name: &str| (name.to_owned(), ToolState::NotInUse);
-    assert_eq!(listed, [not("maykr"), not("claude"), not("git")]);
+    let all = [not("maykr"), not("claude"), not("dcg"), not("git")];
+    assert_eq!(listed, all);
     let mut upgrade = |name: &str| {
         let done = tools.upgrade(&name.parse().unwrap(), None, &Nobody);
         done.unwrap().remove(0).outcome
@@ -653,6 +669,55 @@ fn a_managed_program_is_placed_there_and_a_session_then_runs_it_by_a_path_that_s
     assert!(!it.far.leaked());
 }
 
+/// Without the key `guard` the daemon's own copy is meant, on its own host
+/// too. No archive is fetched here: the version lies there already, and the
+/// daemon checks it and takes it into use.
+#[test]
+#[ignore = "full check: needs the real git"]
+fn the_daemon_places_the_guard_where_the_sessions_look_for_it() {
+    let it = far();
+    for arena in [ganymede(), triton()] {
+        let named = it.program(&arena, "guard");
+        let named = if arena == triton() {
+            it.far.path("bin/guard")
+        } else {
+            named
+        };
+        let line = format!("guard = \"{}\"\n", named.display());
+        it.site.edit("tools.toml", &line, "");
+    }
+    let own = it.site.home.tools();
+    let there = it.site.lab.dir("far/work/.maykr/tools");
+    for tools in [&own, &there] {
+        program(&tools.join("dcg/0.18.1/dcg"), guard::TOOL);
+    }
+
+    let shared = it.site.shared(Rc::new(it.far.clone()));
+    let store = maykr_bead_bd::Tool::new("/bin/ls", it.site.home.state()).unwrap();
+    let backups = compose::backups(&it.site.home, &shared.daemon, store).unwrap();
+    let backups = Rc::new(std::cell::RefCell::new(backups));
+    let (home, ways) = (&it.site.home, &shared.ways);
+    let mut tools = compose::tools(home, &shared.arenas, &shared.programs, ways, &backups).unwrap();
+    let dcg = "dcg".parse().unwrap();
+    let done = tools.upgrade(&dcg, None, &Nobody).unwrap();
+
+    let arenas: Vec<ArenaName> = done.iter().map(|done| done.arena.clone()).collect();
+    assert_eq!(arenas, [ganymede(), triton()]);
+    for (done, tools) in done.iter().zip([&own, &there]) {
+        assert!(done.outcome.good(), "{done:?}");
+        let arena = shared.arenas.get(&done.arena).unwrap();
+        let programs = maykrd::arena_tools::programs_on(arena, &shared.programs, &own);
+        let guard = programs.unwrap().unwrap().guard.unwrap();
+        let real = if done.arena == triton() {
+            it.far.real(&guard)
+        } else {
+            guard
+        };
+        assert_eq!(real, tools.join("use/dcg/dcg"));
+        assert_eq!(fs::read_to_string(real).unwrap(), guard::TOOL);
+    }
+}
+
 /// The harness finds the program of the shipped status line by its name,
 /// so it lies beside the CLI. The script packs what the daemon looks for in
 /// an archive: one that lacks a program is refused.
@@ -688,14 +753,15 @@ fn on_the_daemons_own_host_no_program_is_managed_by_this_word() {
     programs.arenas.insert(ganymede.clone(), table);
     let arena = shared.arenas.get(&ganymede).unwrap();
 
-    let refused = maykrd::arena_tools::programs_on(arena, &programs).unwrap_err();
+    let refused =
+        maykrd::arena_tools::programs_on(arena, &programs, &it.site.home.tools()).unwrap_err();
 
     assert!(
         refused.contains("own host") && refused.contains("[arena.ganymede]"),
         "{refused}"
     );
     programs.arenas.insert(ganymede, plain);
-    assert!(maykrd::arena_tools::programs_on(arena, &programs).is_ok());
+    assert!(maykrd::arena_tools::programs_on(arena, &programs, &it.site.home.tools()).is_ok());
 }
 
 /// The daemon asks the mux of its own host with its own tool, and that of
@@ -708,7 +774,7 @@ fn the_table_of_an_arena_names_its_mux_when_it_is_another_host_and_only_then() {
     let mut programs = shared.programs.clone();
     let refused = |programs: &Programs, name: &str| {
         let arena = shared.arenas.get(&name.parse().unwrap()).unwrap();
-        maykrd::arena_tools::programs_on(arena, programs).unwrap_err()
+        maykrd::arena_tools::programs_on(arena, programs, &it.site.home.tools()).unwrap_err()
     };
     let table = programs.arenas[&triton()].clone();
 
@@ -960,8 +1026,267 @@ fn an_arena_without_a_program_starts_nothing_and_says_which() {
         "nothing was begun"
     );
     // Put there, the next launch goes well.
-    program(&it.far.real(&shim), "#!/bin/false\n");
+    program(&it.far.real(&shim), guard::SHIM);
     it.launching.start(&triton(), &id, &spec).unwrap();
+}
+
+/// The words the harness runs before every command, as the settings of a
+/// session on this disk say it.
+fn hook_words(settings: &Path) -> Vec<String> {
+    let text = fs::read_to_string(settings).unwrap();
+    let settings: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let guard = &settings["hooks"]["PreToolUse"][0]["hooks"][0];
+    let args = guard["args"].as_array().unwrap().iter();
+    let words = std::iter::once(&guard["command"]).chain(args);
+    words.map(|w| w.as_str().unwrap().to_owned()).collect()
+}
+
+/// The very words the harness will run are run before, where it will run
+/// them, with the rules of this session.
+#[test]
+#[ignore = "full check: needs the real git"]
+fn the_guard_is_asked_on_the_arena() {
+    let mut it = far();
+    let own = "clean = [\"of-the-project\"]\n";
+    write(
+        &it.site.home.config().join("projects/widget/guard.toml"),
+        own,
+    );
+    it.again();
+    let (id, spec) = summon(1);
+
+    assert_eq!(it.launching.start(&triton(), &id, &spec), Ok(Started::New));
+
+    let dir = session_dir(&it.far.path("work/widget/sessions"), &id);
+    let there = it.far.path("bin");
+    let words = [
+        there.join("maykr-shim"),
+        PathBuf::from("guard"),
+        there.join("guard"),
+        dir.join("guard"),
+    ];
+    let words = words.map(|word| word.display().to_string());
+    let calls = it.far.calls();
+    let asked = calls.iter().filter(|call| call.program == words[0]);
+    let asked: Vec<&Call> = asked.collect();
+    assert_eq!(asked.len(), 2, "{asked:?}");
+    let tree = it.mux.launched(&triton(), &id).unwrap().run.dir.unwrap();
+    for (call, command) in asked.iter().zip(["git status", "git reset --hard"]) {
+        assert_eq!(call.args, words[1..]);
+        let question = call.stdin.as_deref().unwrap();
+        let question: serde_json::Value = serde_json::from_str(question).unwrap();
+        assert_eq!(question["tool_input"]["command"], command);
+        assert_eq!(question["cwd"], tree.to_str().unwrap());
+    }
+    assert_eq!(hook_words(&it.far.real(&dir.join("settings.json"))), words);
+
+    // Its rules: the shipped ones, what the Project adds, and its worktree.
+    // Nothing else lies beside them, and they are its user's alone.
+    let rules = it.far.real(&dir.join("guard"));
+    assert_eq!(below(&rules), [rules.join("rules.toml")]);
+    let text = fs::read_to_string(rules.join("rules.toml")).unwrap();
+    for says in ["containers.docker", "**/of-the-project", "**/target"] {
+        assert!(text.contains(says), "{says}: {text}");
+    }
+    assert!(text.contains(&format!("{}/**", tree.display())), "{text}");
+
+    // On the daemon's own host in the same way.
+    assert_eq!(
+        it.launching.start(&ganymede(), &id, &spec),
+        Ok(Started::New)
+    );
+    let dir = session_dir(
+        &place::sessions(&it.site.home, &"widget".parse().unwrap()),
+        &id,
+    );
+    let own = it.site.lab.dir("daemon/bin");
+    let words = [
+        own.join("maykr-shim"),
+        PathBuf::from("guard"),
+        own.join("guard"),
+        dir.join("guard"),
+    ];
+    let words = words.map(|word| word.display().to_string());
+    assert_eq!(hook_words(&dir.join("settings.json")), words);
+    let tree = it.mux.launched(&ganymede(), &id).unwrap().run.dir.unwrap();
+    let text = fs::read_to_string(dir.join("guard/rules.toml")).unwrap();
+    assert!(text.contains(&format!("{}/**", tree.display())), "{text}");
+}
+
+/// A start that is tried again finds the directory of the one before. What
+/// lies in the place of the rules, a link or a list of exceptions, is gone
+/// before they are written: the tool takes the directory for its own.
+#[test]
+#[ignore = "full check: needs the real git"]
+fn nothing_from_before_lies_beside_the_rules_of_a_session() {
+    let mut it = far();
+    let own = place::sessions(&it.site.home, &"widget".parse().unwrap());
+    let there = it.far.path("work/widget/sessions");
+    for arena in [ganymede(), triton()] {
+        let (id, spec) = summon(1);
+        let dir = if arena == triton() {
+            it.far.real(&session_dir(&there, &id))
+        } else {
+            session_dir(&own, &id)
+        };
+        let elsewhere = it.site.lab.dir("daemon").join(format!("elsewhere-{arena}"));
+        write(&elsewhere.join("dcg/allowlist.toml"), "from before\n");
+        fs::create_dir_all(&dir).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, dir.join("guard")).unwrap();
+
+        assert_eq!(it.launching.start(&arena, &id, &spec), Ok(Started::New));
+
+        let rules = dir.join("guard");
+        assert!(!rules.is_symlink(), "{arena}");
+        assert_eq!(below(&rules), [rules.join("rules.toml")], "{arena}");
+        // What the link led to is somebody else's, and stays.
+        assert_eq!(below(&elsewhere).len(), 2, "{arena}");
+    }
+}
+
+/// Before that version the program does not know what a hook that fails has to
+/// stop, and lets the command run.
+#[test]
+#[ignore = "full check: needs the real git"]
+fn nothing_starts_on_a_harness_that_goes_on_when_the_guard_fails() {
+    let old = "#!/bin/sh\n[ \"$*\" = --version ] && echo '2.1.294 (Claude Code)'\n";
+    for text in [old, "#!/bin/sh\nexit 1\n"] {
+        for said in refused_with("harness", |path| program(path, text)) {
+            assert!(said.contains("nothing is started"), "{said}");
+            assert!(said.contains("bin/harness"), "{said}");
+            assert!(said.contains("maykr tool upgrade claude"), "{said}");
+        }
+    }
+}
+
+/// Starts a session on either host after `breaks` changed its program of
+/// this name, and gives what was said. Nothing may start.
+fn refused_with(name: &str, breaks: impl Fn(&Path)) -> Vec<String> {
+    let mut it = far();
+    let mut said = Vec::new();
+    for arena in [ganymede(), triton()] {
+        let path = it.program(&arena, name);
+        let good = fs::read_to_string(&path).unwrap();
+        breaks(&path);
+        let (id, spec) = summon(1);
+
+        let refused = it.launching.start(&arena, &id, &spec);
+
+        said.push(refused.unwrap_err().to_string());
+        assert_eq!(it.mux.list(&arena), Ok(Vec::new()));
+        // Put right, the next start goes well.
+        program(&path, &good);
+        assert_eq!(it.launching.start(&arena, &id, &spec), Ok(Started::New));
+    }
+    said
+}
+
+#[test]
+#[ignore = "full check: needs the real git"]
+fn nothing_starts_where_the_guard_does_not_answer() {
+    // The tool is not there: said before anything is made.
+    for said in refused_with("guard", |path| fs::remove_file(path).unwrap()) {
+        assert!(said.contains("without a guard"), "{said}");
+        assert!(said.contains("bin/guard is no program there"), "{said}");
+        assert!(said.contains("put version 0.18.1 there"), "{said}");
+    }
+    // It is there and says nothing anybody can read.
+    for said in refused_with("guard", |path| program(path, "#!/bin/sh\nexit 9\n")) {
+        for part in [
+            "`git status`",
+            "ended with exit code 2 and does not let it go",
+            "the guard did not answer",
+            "maykrd check",
+        ] {
+            assert!(said.contains(part), "{said}");
+        }
+    }
+    // A program behind the shims from before there was a guard: no to both,
+    // or an end the harness would take for a failure.
+    for old in [guard::OLD_SHIM, "#!/bin/false\n"] {
+        for said in refused_with("maykr-shim", |path| program(path, old)) {
+            assert!(said.contains("does not let it go"), "{said}");
+            assert!(said.contains("the same release as this daemon"), "{said}");
+        }
+    }
+}
+
+#[test]
+#[ignore = "full check: needs the real git"]
+fn nothing_starts_where_it_lets_everything_through() {
+    // The tool lets go what it must stop.
+    let blind = guard::TOOL.replace("'git reset --hard'*)", "'no such command'*)");
+    for said in refused_with("guard", |path| program(path, &blind)) {
+        let must = "asked about `git reset --hard`";
+        assert!(said.contains(must), "{said}");
+        assert!(
+            said.contains("ended with exit code 0 and does not stop it"),
+            "{said}"
+        );
+    }
+    // The program that asks it does, and one whose no is not the one that
+    // the harness hands to the agent.
+    let shims = [
+        "#!/bin/true\n".replace("/bin/true", "/usr/bin/true"),
+        guard::SHIM.replace("exit 2; }", "exit 1; }"),
+    ];
+    for shim in shims {
+        for said in refused_with("maykr-shim", |path| program(path, &shim)) {
+            assert!(said.contains("does not stop it"), "{said}");
+        }
+    }
+}
+
+/// The files of the user would count as the work of the session, and could
+/// be written over by their whole path.
+#[test]
+#[ignore = "full check: needs the real git"]
+fn a_worktree_with_the_home_in_it_opens_nothing() {
+    let mut it = far();
+    let tree = it.far.path("work/widget/worktrees");
+    let (id, spec) = summon(1);
+    it.launching.start(&triton(), &id, &spec).unwrap();
+    let worktree = it.mux.launched(&triton(), &id).unwrap().run.dir.unwrap();
+    assert!(worktree.starts_with(&tree));
+    it.launching.stop(&triton(), &id).unwrap();
+
+    // The user of the Arena lives in the worktree of the seat.
+    let home = worktree.join("home");
+    write(&it.far.real(&home).join(".claude.json"), "{}");
+    let was = it.far.path("home/agent").display().to_string();
+    let config = it.site.home.config().join("arenas.toml");
+    let text = fs::read_to_string(&config).unwrap();
+    fs::write(&config, text.replace(&was, home.to_str().unwrap())).unwrap();
+    it.again();
+    // The harness is not made to trust such a directory either, so no
+    // session comes of it. The rules were written before that.
+    assert!(it.launching.start(&triton(), &id, &spec).is_err());
+
+    let dir = session_dir(&it.far.path("work/widget/sessions"), &id);
+    let rules = it.far.real(&dir.join("guard/rules.toml"));
+    let rules = fs::read_to_string(rules).unwrap();
+    assert!(!rules.contains(worktree.to_str().unwrap()), "{rules}");
+    assert!(rules.contains("**/target"), "{rules}");
+}
+
+#[test]
+#[ignore = "full check: needs the real git"]
+fn a_file_about_the_guard_that_is_refused_opens_no_project() {
+    let it = far();
+    for (text, says) in [
+        ("allow = [\"rm -rf src\"]\n", "guard.toml"),
+        ("clean = [\"a/b\"]\n", "plain names of directories"),
+        (
+            "[rules]\n\"core.git:reset-hard\" = \"let\"\n",
+            "core.git:reset-hard cannot be let",
+        ),
+    ] {
+        let file = it.site.home.config().join("projects/widget/guard.toml");
+        write(&file, text);
+        let mut rest = Rest::new(it.site.shared(Rc::new(it.far.clone())));
+        let refused = rest.add(&"widget".parse().unwrap()).expect_err(text);
+        assert!(refused.to_string().contains(says), "{refused}");
+    }
 }
 
 /// `tools.toml` names a second harness on both hosts, and it lies on
@@ -1021,7 +1346,7 @@ fn a_harness_whose_program_is_not_there_is_not_started_and_no_tab_is_made() {
         assert_eq!(below(&it.site.lab.dir(host)), before);
 
         // Put there, the next start goes well.
-        program(&harness, "#!/bin/false\n");
+        program(&harness, HARNESS_THERE);
         assert_eq!(it.launching.start(&arena, &id, &spec), Ok(Started::New));
     }
 }
@@ -1085,6 +1410,9 @@ fn with_two_harnesses(it: &Far) -> Launching<FakeMux, ArenaHarness> {
         sessions: sessions.clone(),
         work_dir: sessions.clone(),
         host: Host { home: sessions },
+        guard: GuardCall {
+            command: Vec::new(),
+        },
         daemon: "unix:/no/daemon.sock".to_owned(),
         salt: Box::new(|| 7),
     };
@@ -1253,8 +1581,10 @@ fn an_arena_with_everything_there_is_ok_and_the_check_only_reads() {
     let lines = report.about("arena triton");
     assert_eq!(lines[0].status, Status::Ok, "{report}");
     assert_eq!(lines[1].status, Status::Note, "{report}");
-    let checked = "it checks only: maykr and claude and git and rex";
+    let checked = "it checks only: maykr and claude and dcg and git and rex";
     assert!(lines[1].message.contains(checked), "{report}");
+    let guard = "lets `git status` go and stops `git reset --hard`";
+    assert!(lines[2].message.contains(guard), "{report}");
     let after = (below(&site.lab.dir("far")), below(&site.lab.dir("daemon")));
     assert_eq!(after, before);
 }
@@ -1263,7 +1593,25 @@ fn an_arena_with_everything_there_is_ok_and_the_check_only_reads() {
 #[ignore = "full check: needs the real git"]
 fn what_is_missing_on_an_arena_gets_one_line_with_what_to_do() {
     type Break = fn(&Site);
-    let cases: [(&str, Break); 13] = [
+    let cases: [(&str, Break); 17] = [
+        // From before there was a guard.
+        ("bin/maykr-shim, is not the guard of this release", |s| {
+            program(&s.lab.dir("far").join("bin/maykr-shim"), guard::OLD_SHIM);
+        }),
+        ("bin/guard is no program there", |s| {
+            fs::remove_file(s.lab.dir("far").join("bin/guard")).unwrap();
+        }),
+        ("the guard does not answer as one", |s| {
+            program(&s.lab.dir("far").join("bin/guard"), "#!/bin/sh\n");
+        }),
+        // The daemon's own copy there, and what places it.
+        (
+            "work/.maykr/tools/use/dcg/dcg is no program there -> the daemon places it: maykr tool upgrade dcg --arena triton",
+            |s| {
+                let guard = s.lab.dir("far").join("bin/guard").display().to_string();
+                s.edit("tools.toml", &format!("guard = \"{guard}\"\n"), "");
+            },
+        ),
         ("names no mux", |s| {
             let mux = s.lab.dir("far").join("bin/mux").display().to_string();
             s.edit("tools.toml", &format!("mux = \"{mux}\"\n"), "");
