@@ -173,6 +173,8 @@ for sessions in "$state"/projects/*/sessions; do
 done
 ```
 
+- **After it the UAC is proposed with yolo**, unless its file said `never`: that is what maykr ships. If you want to
+  be asked instead, write `yolo = false` below `[open]` in `uac.toml`. In the box you can change it each time.
 - What `[tiers]` and `[held]` mean stands in `docs/port/tiers.md` and `docs/port/beside.md`. Look at the three
   models: they are those maykr ships.
 - A Project whose `uac.toml` was written by a person and names no tier or model runs on the model the harness
@@ -266,5 +268,7 @@ from an agent to the HUD, for which the app has its own key or its list of sessi
 - **Esc does not leave the box while an opening is on its way**, for up to 110 seconds when the daemon says nothing.
 - **A session on another Arena can be shown only by an app that is connected to the mux of that host.**
 - **At most 64 tabs in a Project**, unless the server of the mux is started with another limit.
+- **Before you give a role another mux** (`mux` of its Arena, or another Arena on the same host), stop its
+  sessions. The daemon looks for them in the new one only and starts a second session after 90 seconds.
 - **Two daemons on one server of the mux stop each other's sessions**, unless `namespace` in their `daemon.toml`
   differs.
