@@ -27,7 +27,7 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode};
 use rustls::pki_types::pem::PemObject;
@@ -384,9 +384,21 @@ impl Forge {
         let _ = server.join();
     }
 
-    /// Whether its port is free again.
+    /// Whether its port is free again. It is asked for a while: the system
+    /// may give the number to another program for a moment, as the port a
+    /// call of its own comes from.
     pub fn is_gone(&self) -> bool {
-        self.server.is_none() && TcpListener::bind(("127.0.0.1", self.port)).is_ok()
+        if self.server.is_some() {
+            return false;
+        }
+        let begun = Instant::now();
+        while TcpListener::bind(("127.0.0.1", self.port)).is_err() {
+            if begun.elapsed() > Duration::from_secs(5) {
+                return false;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        true
     }
 
     pub fn port(&self) -> u16 {

@@ -94,6 +94,20 @@ impl Set<'_> {
         })
     }
 
+    /// Has a session of a role opened for the Slayer. While one of the
+    /// daemon's own is there he is taken to that one, or refused once it
+    /// has reported: then it is tried again.
+    fn open(&self, role: &str) -> Option<()> {
+        self.stage
+            .wait(&format!("{role} to be open"), PATIENCE, || {
+                if self.over.is() {
+                    return Some(None);
+                }
+                let opened = self.slayer.ask(&["open", role])?;
+                (opened["stays"] == true).then_some(Some(()))
+            })
+    }
+
     /// Fills the Project. What a role would have written is written by the
     /// stand-in sessions; the rest is the Slayer's.
     fn fill(&self) -> Option<()> {
@@ -148,6 +162,7 @@ impl Set<'_> {
         self.item("decision", &second)?;
         let third = idea("A dark widget", "For the evening.")?;
         self.ok(&["label", "add", &third, "later"])?;
+        self.open("pm")?;
 
         let beads = self.ok(&["list"])?;
         let mut beads = beads["beads"].as_array().expect("beads").iter();

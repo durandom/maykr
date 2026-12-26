@@ -88,6 +88,24 @@ impl Browser {
         panic!("{bead} is not on the screen:\n{}", self.look());
     }
 
+    /// Has the browser ask what can be opened in a Project: its line among
+    /// the Projects, then `o`. Gives the box with its question.
+    pub fn opens_in(&mut self, project: &str) -> String {
+        let title = format!("Open a session in {project} ");
+        self.press('p');
+        self.key(KeyCode::Home);
+        for _ in 0..10 {
+            let screen = self.press('o');
+            if screen.contains(&title) {
+                assert!(screen.contains("Shall it be opened?"), "{screen}");
+                return screen;
+            }
+            self.key(KeyCode::Esc);
+            self.key(KeyCode::Down);
+        }
+        panic!("{project} is no line of the Projects:\n{}", self.look());
+    }
+
     fn bead(&self) -> Option<BeadId> {
         self.hud.bead().map(|(_, bead)| bead)
     }
