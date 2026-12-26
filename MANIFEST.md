@@ -201,8 +201,8 @@ tasks. They are proposals until the Slayer steers them; then the UAC coordinates
 - 2.0 is a new repository, Rust, built test-first by a plain Claude session with `PLAN.md`,
   without vega 1.0 tooling. Code worth keeping is copied from 1.0.
 - 2.0 is a new, separate operation with few Projects. No migration is forced. The Slayer,
-  2026-12-24: the old beads of a project can be adopted once, from a file its old store
-  exported (`maykr onboard --adopt`, `maykr project adopt`).
+  2026-12-24: the old beads of a project can be adopted once, from an export of the old
+  tool, which the command line may have made (`maykr onboard --adopt`, `maykr project adopt`).
 - Work store: a thin facade; `bd` does ready, claim and dependencies natively.
 - Post between agents runs over beads. No NATS.
 - Mux: `rex` first; no herdr in 2.0.
@@ -249,7 +249,9 @@ tasks. They are proposals until the Slayer steers them; then the UAC coordinates
   original output and exit code. A refusal names the reason and the command to use instead,
   on stderr. If the daemon cannot be reached, a shim lets the call through and says so. This
   works the same for every harness. What a shim lets slip is caught where it counts: the
-  daemon checks every report and every landing.
+  daemon checks every report and every landing. One thing is asked before every command:
+  whether it destroys what nothing brings back (Slayer, 2026-12-25). The answer is given on
+  the Arena, without the daemon. No answer is a no.
 - The daemon delivers. It knows each Session's state through the Mux and types a short
   pointer into the Session ("you have mail; run `maykr inbox`"); the content stays in the
   work store. vega 1.0 did this only on its old multiplexer, which could refuse a send to a
