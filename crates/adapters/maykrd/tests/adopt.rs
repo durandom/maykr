@@ -510,3 +510,61 @@ fn what_comes_in_pieces_is_what_comes_in_one_request() {
         is_as_exported(&whole[&bead.id], bead, None);
     }
 }
+
+/// The daemon dies in the middle of a piece, at another moment each time: in
+/// the rehearsal, in the import in earnest, in the clean. What the tool was
+/// at may go on without it. The same command brings the rest every time, and
+/// the store ends as after one run that nobody disturbed.
+#[test]
+#[ignore = "full check: needs the real bd and git, and takes minutes"]
+fn a_daemon_killed_in_the_middle_of_a_piece_loses_nothing_and_doubles_nothing() {
+    let Some(tool) = store_tool() else {
+        return;
+    };
+    let mut place = Place::new(tool);
+    place.old_store(&rows(700, 2));
+    let file = place.path("old.jsonl");
+    let words = maykr_old_store::HOW.split('`').nth(1).unwrap();
+    let words = words.replace("<file>", file.to_str().unwrap());
+    let words: Vec<&str> = words.split(' ').skip(1).collect();
+    place.old(&words, None);
+    tie_a_ring(&file, ["shop-41", "shop-42", "shop-643"]);
+    let old = maykr_old_store::read_file(&file).unwrap().beads;
+    let file = file.to_str().unwrap().to_owned();
+    let line = ["project", "adopt", "shop", &file, "--apply"];
+    let env = place.env();
+    place.start();
+    place.onboard("shop");
+
+    for after in [700, 1800, 2600, 3400, 4200, 5000, 6000] {
+        let daemon = place.daemon.as_ref().expect("a daemon").id().to_string();
+        let killer = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(after));
+            let killed = Command::new("/bin/kill").args(["-KILL", &daemon]).status();
+            assert!(killed.unwrap().success());
+        });
+        let begun = Instant::now();
+        let out = run(&line, &env, &mut *connect(&env));
+        println!("{after} ms: {:?}, {}", begun.elapsed(), out.stdout.trim());
+        killer.join().unwrap();
+        place.kill();
+        place.start();
+    }
+    let out = run(&line, &env, &mut *connect(&env));
+    assert_eq!(out.code, 0, "{}", out.stdout);
+    println!("at last: {}", out.stdout.trim());
+
+    place.kill();
+    let held = place.held("shop");
+    assert_eq!(held.len(), old.len() + 1);
+    let whole = maykr_core::Adoption::of(&[], &old).unwrap().dropped;
+    let [lost] = &whole[..] else {
+        panic!("one link of the ring: {whole:?}");
+    };
+    for bead in &old {
+        let not = (bead.id == lost.from).then_some(&lost.to);
+        is_as_exported(&held[&bead.id], bead, not);
+    }
+    let said: Value = serde_json::from_str(&out.stdout).unwrap();
+    assert_eq!(said["adopted"]["dropped"], json!(whole), "named to the end");
+}
