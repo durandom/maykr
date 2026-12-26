@@ -126,7 +126,8 @@ By a second pair of eyes, on `8cef540c`. Each mend has a test that was red befor
 - **The old tool could still be led to another store** (`efd3bd5`, `export.rs`). In a worktree the real tool asks
   git where the store is: with `GIT_COMMON_DIR` set it exported another store and said nothing. A database on a server
   is named by a variable too. Of `BEADS_*` and `BD_*` only the ones that say who asks are left now, and the three of git
-  are gone. Test: `no_variable_leads_the_tool_to_another_store`.
+  are gone. Tests: `no_variable_leads_the_tool_to_another_store`,
+  `only_a_variable_that_says_who_asks_reaches_the_tool`.
 - **The old beads stayed in the directory for temporary files** when the watcher was killed with the command
   (`efd3bd5`). The next export removes such directories: by our name, of the same owner, of a process that has ended, and
   nothing behind a link. Test: `what_an_ended_run_left_behind_goes_with_the_next_run`.
@@ -139,6 +140,8 @@ By a second pair of eyes, on `8cef540c`. Each mend has a test that was red befor
 - **After a stop, links that were not made before it were named nowhere** (`old_bead.rs`): their beads were there, and
   the next run said nothing of them, on the tracker neither.
   Test: `after_a_stop_the_next_run_names_the_links_that_were_lost_before_it`.
+- **The test of an interrupt hung for ten minutes** where the check runs in the background of a shell: there an interrupt
+  is ignored, and by everything the shell starts. It says "not run" for that one signal now.
 - **Texts for a directory** (`adopt.rs`, `render.rs`). The preview did not say that `--apply` exports anew. And whoever
   named a directory was told to take a line out of a file there is not.
   Tests: `from_a_directory_the_beads_come_as_from_a_file`, `an_export_that_fails_is_a_wrong_command_line_and_nothing_is_sent`.

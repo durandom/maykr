@@ -987,36 +987,18 @@ fn the_binary_has_the_tool_on_the_path_make_the_file_and_removes_it() {
 }
 
 /// The directory on the command line is the one that counts. The tool takes
-/// a store from a variable of its own, a server and a database from others,
-/// and in a worktree it asks git where the main checkout is.
+/// a store from variables of its own, and in a worktree it asks git where the
+/// main checkout is. The reader's tests know every variable.
 #[test]
 fn no_variable_leads_the_tool_to_another_store() {
     let names = "env | cut -d= -f1 | grep -E '^(BEADS|BD|GIT)_' | sort | tr '\\n' ' '";
     let shop = OldShop::new("from-elsewhere", names);
     let mut command = shop.command(&[]);
-    for name in [
-        "BEADS_DIR",
-        "BEADS_DB",
-        "BD_DB",
-        "BEADS_DOLT_DATA_DIR",
-        "BEADS_DOLT_SERVER_DATABASE",
-        "BEADS_DOLT_SERVER_HOST",
-        "BEADS_DOLT_SERVER_PORT",
-        "BEADS_DOLT_SERVER_MODE",
-        "BEADS_DOLT_SHARED_SERVER",
-        "GIT_DIR",
-        "GIT_COMMON_DIR",
-        "GIT_WORK_TREE",
-        // These say who asks, not where.
-        "BEADS_DOLT_SERVER_USER",
-        "BEADS_DOLT_PASSWORD",
-        "BD_DISABLE_METRICS",
-    ] {
+    for name in ["BEADS_DIR", "BD_DB", "GIT_COMMON_DIR", "BD_DISABLE_METRICS"] {
         command.env(name, "1");
     }
     let out = command.output().unwrap();
-    let said =
-        "the export is empty (BD_DISABLE_METRICS BEADS_DOLT_PASSWORD BEADS_DOLT_SERVER_USER)";
+    let said = "the export is empty (BD_DISABLE_METRICS)";
     assert!(stdout(&out).contains(said), "{}", stdout(&out));
 }
 
@@ -1055,6 +1037,14 @@ fn what_an_ended_run_left_behind_goes_with_the_next_run() {
 #[test]
 fn an_interrupt_while_the_tool_runs_leaves_neither_the_file_nor_the_tool() {
     for signal in ["INT", "TERM", "HUP", "KILL"] {
+        // A shell has what it starts in the background ignore an interrupt,
+        // and whatever that starts ignores it too.
+        let line = format!("kill -s {signal} $$; echo ignored");
+        let asked = Command::new("/bin/sh").args(["-c", &line]).output();
+        if !asked.unwrap().stdout.is_empty() {
+            maykr_testkit::not_run(&format!("SIG{signal} is ignored where this runs"));
+            continue;
+        }
         let does = "echo half > \"$out\"\necho $$ > \"$0.pid\"\nexec sleep 600";
         let shop = OldShop::new(&format!("interrupted-{signal}"), does);
         let mut child = shop.command(&["--apply"]).spawn().unwrap();

@@ -319,6 +319,38 @@ mod tests {
     }
 
     #[test]
+    fn only_a_variable_that_says_who_asks_reaches_the_tool() {
+        for name in [
+            "BEADS_DIR",
+            "BEADS_DB",
+            "BD_DB",
+            "BD_BACKEND",
+            "BEADS_CENTRAL_CONFIG",
+            "BEADS_DOLT_DATA_DIR",
+            "BEADS_DOLT_SERVER_DATABASE",
+            "BEADS_DOLT_SERVER_HOST",
+            "BEADS_DOLT_SERVER_MODE",
+            "BEADS_DOLT_SERVER_PORT",
+            "BEADS_DOLT_SHARED_SERVER",
+            "GIT_DIR",
+            "GIT_COMMON_DIR",
+            "GIT_WORK_TREE",
+        ] {
+            assert!(leads_elsewhere(OsStr::new(name)), "{name}");
+        }
+        for name in [
+            "BEADS_DOLT_PASSWORD",
+            "BEADS_DOLT_SERVER_USER",
+            "BD_DISABLE_METRICS",
+            "HOME",
+            "PATH",
+            "GIT_SSH_COMMAND",
+        ] {
+            assert!(!leads_elsewhere(OsStr::new(name)), "{name}");
+        }
+    }
+
+    #[test]
     fn what_a_tool_says_becomes_one_line_that_is_not_too_long() {
         assert_eq!(
             shortened(b"Error: no\n\n  Hint: yes\n"),
