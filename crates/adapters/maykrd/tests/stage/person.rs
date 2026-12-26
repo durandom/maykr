@@ -10,7 +10,7 @@ use maykr_core::{Ledger, LedgerState, SummonId, Timestamp};
 use maykr_daemon::FileLedger;
 use maykr_mux_rex::Server;
 
-use super::{Stage, must, run};
+use super::{MuxServer, Stage, must, run};
 
 /// Lua: every tab that holds a terminal of the daemon's, as
 /// `<session>/<tab>`, one in a line. A tab is a window of the mux.
@@ -75,10 +75,10 @@ impl Drop for App {
 }
 
 impl Stage {
-    /// The tool of the mux with a script, against the server of the first
-    /// Arena and no other.
-    fn mux_script(&self, script: &str, args: &serde_json::Value) -> Command {
-        let server = Server::socket(&self.servers[0].1.socket).unwrap();
+    /// The tool of the mux with a script, against one of the private servers
+    /// and no other.
+    fn mux_script(&self, on: &MuxServer, script: &str, args: &serde_json::Value) -> Command {
+        let server = Server::socket(&on.socket).unwrap();
         let mut rex = Command::new("rex");
         for (name, _) in std::env::vars_os() {
             if name.as_encoded_bytes().starts_with(b"REX_") {
@@ -95,30 +95,55 @@ impl Stage {
             .stderr(Stdio::null());
         let args = args.to_string();
         // The arguments go in as the adapter hands in its own.
-        let file = self.path("m-ganymede/script.args");
+        let file = on.dir.join("script.args");
         fs::write(&file, args).unwrap();
         rex.stdin(fs::File::open(&file).unwrap());
         rex
     }
 
-    /// The tabs of the daemon's sessions, as `<session of the mux>/<tab>`.
+    /// The tabs of the daemon's sessions, as `<session of the mux>/<tab>`, on
+    /// every Arena.
     pub fn tabs(&self) -> Vec<String> {
-        let note = self.path("m-ganymede/tabs");
-        must(&mut self.mux_script(TABS, &serde_json::json!({ "note": note })));
-        let mut tabs: Vec<String> = fs::read_to_string(&note)
-            .unwrap()
-            .lines()
-            .map(str::to_owned)
-            .collect();
+        let mut tabs = Vec::new();
+        for (_, server) in &self.servers {
+            let note = server.dir.join("tabs");
+            let args = serde_json::json!({ "note": note });
+            must(&mut self.mux_script(server, TABS, &args));
+            let found = fs::read_to_string(&note).unwrap();
+            tabs.extend(found.lines().map(str::to_owned));
+        }
         tabs.sort();
         tabs
+    }
+
+    /// The PM of the play works in an Arena of its own on this host, with a
+    /// server of its own. No other role is there, and no other Project.
+    pub fn the_planner_has_its_own_arena(&mut self, name: &str) {
+        let dir = self.path(&format!("a-{name}"));
+        fs::create_dir_all(dir.join("home")).unwrap();
+        fs::write(dir.join("home/.claude.json"), "{}\n").unwrap();
+        let server = MuxServer::start(self.path(&format!("m-{name}")));
+        let mut declared = fs::read_to_string(self.config.join("arenas.toml")).unwrap();
+        declared.push_str(&format!(
+            "[[arena]]\nname = \"{name}\"\nhome = \"{0}/home\"\nwork = \"{0}/work\"\nmux = \"socket:{1}\"\n",
+            dir.display(),
+            server.socket.display()
+        ));
+        fs::write(self.config.join("arenas.toml"), declared).unwrap();
+        self.servers.push((name.to_owned(), server));
+        let role = self.config.join("projects/widget/roles/pm.toml");
+        let text = fs::read_to_string(&role).unwrap();
+        fs::write(&role, format!("arena = \"{name}\"\n{text}")).unwrap();
     }
 
     /// A person closes the tab of a seat in an app.
     pub fn a_person_closes_the_tab_of(&self, seat: &str) -> App {
         let note = self.path("m-ganymede/closed");
         let args = serde_json::json!({ "of": format!(":{seat} "), "note": note });
-        let app = App(self.mux_script(CLOSES, &args).spawn().expect("rex"));
+        let app = App(self
+            .mux_script(&self.servers[0].1, CLOSES, &args)
+            .spawn()
+            .expect("rex"));
         let closed = self.wait("the tab to be closed", Duration::from_secs(30), || {
             let closed = fs::read_to_string(&note).ok()?;
             closed.ends_with('\n').then_some(closed)

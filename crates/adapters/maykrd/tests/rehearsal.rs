@@ -635,6 +635,9 @@ fn the_slayer_chooses_whom_to_open_and_goes_from_one_session_to_another() {
     }
     let mut stage = Stage::new("choose", Play::One);
     stage.has_another_project("gadget");
+    // One session is where no session of the other Project can be: a list
+    // that asks the Arenas of one Project alone would lack it.
+    stage.the_planner_has_its_own_arena("workshop");
     // The home was set up before all this: what `docs/port/tabs.md` tells a
     // person to do with it is done.
     stage.is_brought_over_from_before();
@@ -733,7 +736,10 @@ fn the_slayer_chooses_whom_to_open_and_goes_from_one_session_to_another() {
     // 3. All of them are in one list. Enter asks to go to the one of the
     //    line, and the shell does the same.
     let list = browser.press('S');
-    let rows: Vec<&str> = list.lines().filter(|l| l.contains("ganymede")).collect();
+    let rows: Vec<&str> = list
+        .lines()
+        .filter(|l| l.contains("ganymede") || l.contains("workshop"))
+        .collect();
     let of = |project: &str, role: &str| {
         let is = |row: &&str| row.split_whitespace().skip(1).take(2).eq([project, role]);
         let at = rows.iter().position(is);
@@ -757,7 +763,7 @@ fn the_slayer_chooses_whom_to_open_and_goes_from_one_session_to_another() {
     assert_eq!(went["shown"]["is"], "no", "{went}");
     assert_eq!(
         went["shown"]["why"],
-        "no app is connected to the mux of ganymede"
+        "no app is connected to the mux of workshop"
     );
     assert_eq!(stage.calls("session_switch"), 2);
 
