@@ -1067,6 +1067,26 @@ fn a_stopped_session_leaves_no_directory_behind() {
     assert!(beside.is_dir());
 }
 
+/// Something else stands where the directory was: the link goes, and nothing
+/// it leads to.
+#[test]
+fn a_link_in_the_place_of_the_directory_is_not_followed_by_a_stop() {
+    let scratch = Scratch::new("launch-stop");
+    let (mut launching, _mux) = launching(&scratch);
+    launching.start(&triton(), &id(), &spec(&id())).unwrap();
+    let dir = session_dir(&scratch.path().join("state/projects/maykr/sessions"), &id());
+    let person = scratch.path().join("person");
+    used(&dir, &person);
+    std::fs::rename(&dir, scratch.path().join("moved")).unwrap();
+    std::os::unix::fs::symlink(&person, &dir).unwrap();
+
+    launching.stop(&triton(), &id()).unwrap();
+
+    assert!(std::fs::symlink_metadata(&dir).is_err());
+    let notes = std::fs::read_to_string(person.join("notes"));
+    assert_eq!(notes.unwrap(), "mine");
+}
+
 #[test]
 fn a_session_that_ended_by_itself_keeps_its_directory_until_it_is_forgotten() {
     let scratch = Scratch::new("launch-stop");
