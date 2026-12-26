@@ -365,6 +365,68 @@ fn an_opened_session_is_told_who_sits_there_and_what_a_report_does_not_end() {
     );
 }
 
+/// A session that is given its first text holds no seat: it is told what
+/// its own role says and that text, and nothing of what a seat is told.
+#[test]
+fn a_session_with_a_first_text_of_its_own_is_told_that_and_not_what_a_seat_is_told() {
+    let scratch = Scratch::new("launch-first");
+    let mut setup = setup(&scratch);
+    let onboard = RoleSetup {
+        prompt: "You bring a repository in.\n".to_owned(),
+        ..role()
+    };
+    setup
+        .roles
+        .insert("onboard".parse().expect("a role"), onboard);
+    let mux = FakeMux::new();
+    let mut launching = Launching::new(mux.clone(), FakeHarness::new(), setup);
+    let id: SummonId = "0:onboard:onboard@widget".parse().expect("a summon id");
+    let mut spec = LaunchSpec::for_summon(&id, &"onboarding".parse().expect("a bead id"));
+    spec.run.opened = Some(choice("fake", false));
+    spec.run.first = Some("- key: widget\nRun `maykr guide onboard` now.".to_owned());
+
+    assert_eq!(launching.start(&ganymede(), &id, &spec), Ok(Started::New));
+
+    let run = mux.launched(&ganymede(), &id).expect("a session").run;
+    let first = run.command.last().expect("a first message");
+    assert_eq!(
+        first,
+        "You bring a repository in.\n\n- key: widget\nRun `maykr guide onboard` now."
+    );
+    assert!(!first.contains("maykr brief"), "{first}");
+    // It is in the command, and the mux is handed it no second time.
+    assert_eq!(run.first, None);
+    // No token is written for it.
+    assert!(!run.env.contains_key("MAYKR_TOKEN_FILE"), "{:?}", run.env);
+}
+
+/// One role may be run with something else in one Arena: there its own
+/// setup counts, and everywhere else the one of the role.
+#[test]
+fn a_role_with_a_setup_of_its_own_in_an_arena_is_run_with_that_there() {
+    let scratch = Scratch::new("launch-arena");
+    let mux = FakeMux::new();
+    let there = RoleSetup {
+        prompt: "You are the role on triton.\n".to_owned(),
+        ..role()
+    };
+    let role_name: RoleName = "sentinel".parse().expect("a role");
+    let mut launching = Launching::new(mux.clone(), FakeHarness::new(), setup(&scratch)).role_on(
+        triton(),
+        role_name,
+        there,
+    );
+    let first = |launching: &mut Launching<FakeMux, FakeHarness>, arena: &ArenaName| {
+        let id = id();
+        launching.start(arena, &id, &spec(&id)).expect("it starts");
+        let run = mux.launched(arena, &id).expect("a session").run;
+        run.command.last().expect("a first message").clone()
+    };
+
+    assert!(first(&mut launching, &triton()).contains("You are the role on triton."));
+    assert!(!first(&mut launching, &ganymede()).contains("You are the role on triton."));
+}
+
 #[test]
 fn an_opened_session_without_yolo_asks_the_person_who_opened_it() {
     let (first, file) = uac_started(&[], Some(choice("fake", false)));

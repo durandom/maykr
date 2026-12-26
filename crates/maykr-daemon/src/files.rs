@@ -86,27 +86,85 @@ impl ProjectFiles {
     pub fn openings(&self) -> BTreeMap<RoleName, MayOpen> {
         let mut openings = BTreeMap::new();
         for (role, setup) in &self.setups {
-            let Some(open) = setup.open else {
-                continue;
-            };
-            let mut may = MayOpen {
-                harness: setup.harness.clone(),
-                harnesses: Vec::new(),
-                yolo: open.yolo,
-                refused: BTreeMap::new(),
-            };
-            for answer in &setup.harnesses {
-                match answer {
-                    Ok(allowed) => may.harnesses.push(allowed.harness.clone()),
-                    Err(not) => {
-                        may.refused.insert(not.harness.clone(), not.to_string());
-                    }
-                }
+            if let Some(may) = setup.may_open() {
+                openings.insert(role.clone(), may);
             }
-            openings.insert(role.clone(), may);
         }
         openings
     }
+}
+
+/// What an onboarding session is told about itself, in place of what a
+/// role file tells a session in a seat. Its first message says what the
+/// Slayer chose.
+pub const ONBOARD_PROMPT: &str = "\
+You run in maykr's onboarding session of one repository: you and the Slayer, the one human
+maykr works for, bring it into maykr as a Project. The Slayer sits at this window and talks
+to you here.
+
+Your work
+- `maykr guide onboard` says every step. Follow it, with what the Slayer chose: that stands
+  in your first message.
+- You work in the Slayer's own checkout of the repository, and not in a copy. Change only
+  what the guide names, and show the Slayer every change before you make it.
+
+What is different here
+- You hold no seat: every `maykr` command you run is the Slayer's own, as if they had typed
+  it. So you show a preview, and only on their yes you run the same command with `--apply`.
+- There is no bead for this work, no brief and no report, and nothing leaves through mail.
+  What counts is what `maykr` answers and what the Slayer says here.
+- Some tools answer with a hint on stderr: a line that begins with `maykr:`. Do what it
+  says. Do not work around it.
+
+Never
+- Never run a command with `--apply`, and never commit, without the Slayer's yes to what you
+  showed. Never read silence as a yes.
+- Never push: not to a main line and not to a branch, unless the Slayer says so for that
+  one push.
+- Run no program of the repository before the Slayer says so: its check command is tried
+  when they named it, and not before.
+- Never open another session, and never start another agent.
+";
+
+/// What an onboarding session is run with in one Arena. It belongs to no
+/// Project, so no role file of one says it: it runs as the coordinating
+/// role that maykr ships is opened by the Slayer, with that harness and
+/// that proposal for yolo, and is told what is its own (`ONBOARD_PROMPT`).
+/// What it may not do it asks the Slayer, who sits at its window.
+///
+/// Of the configuration of a harness only what is declared for every host
+/// counts for it. Which harness may run it is asked by the programs of
+/// the Arena, as for a role.
+pub fn onboard(home: &Home, arena: &Arena, known: &[Known]) -> Result<RoleSetup, FilesError> {
+    let rules = RuleSet::default_set();
+    let coordinator = rules.coordinator();
+    let shipped = PathBuf::from(format!("{ROLES}/{coordinator}.toml, as maykr ships it"));
+    let mut files = DEFAULT_ROLES.iter();
+    let Some((_, text)) = files.find(|(name, _)| *name == coordinator.as_str()) else {
+        return Err(invalid(&shipped, "maykr ships no such file"));
+    };
+    let mut role = role(text).map_err(|error| invalid(&shipped, error))?;
+    let setup = role.setup().map_err(|error| invalid(&shipped, error))?;
+    let Some(mut setup) = setup else {
+        return Err(invalid(&shipped, "it names no harness"));
+    };
+    setup.prompt = ONBOARD_PROMPT.to_owned();
+    setup.asks = true;
+    // The daemon starts none by itself.
+    setup.yolo_alone.clear();
+    let names = known.iter().map(|known| known.name.as_str());
+    let names = names.chain([setup.harness.as_str()]);
+    setup.profiles = declared_for(home, None, names)?;
+    let programs = programs::load(home)?;
+    let here = arena.reached() == Some(Reach::Here);
+    let there = programs.as_ref().and_then(|all| all.on(&arena.name, here));
+    let there = there.map(|there| there.harness).unwrap_or_default();
+    // No Project has a line of harnesses for it: the key is in no answer.
+    let Ok(nobody) = maykr_core::onboarding::ONBOARD.parse::<ProjectKey>() else {
+        return Err(invalid(&shipped, "the word for no Project is no key"));
+    };
+    setup.harnesses = allowed::harnesses(known, arena, &there, &setup.profiles, &nobody, None);
+    Ok(setup)
 }
 
 /// What a session of a role is run with.
@@ -146,6 +204,28 @@ pub struct RoleSetup {
 }
 
 impl RoleSetup {
+    /// What the Slayer is proposed when he has a session of the role
+    /// opened, with what may run it and why the others may not. `None`:
+    /// nobody opens the role by hand.
+    pub fn may_open(&self) -> Option<MayOpen> {
+        let open = self.open?;
+        let mut may = MayOpen {
+            harness: self.harness.clone(),
+            harnesses: Vec::new(),
+            yolo: open.yolo,
+            refused: BTreeMap::new(),
+        };
+        for answer in &self.harnesses {
+            match answer {
+                Ok(allowed) => may.harnesses.push(allowed.harness.clone()),
+                Err(not) => {
+                    may.refused.insert(not.harness.clone(), not.to_string());
+                }
+            }
+        }
+        Some(may)
+    }
+
     /// The entry of a harness that may run the role, or why it may not.
     pub fn allows(&self, harness: &str) -> Result<&Allowed, NotAllowed> {
         let named = |answer: &Result<Allowed, NotAllowed>| match answer {
@@ -417,8 +497,7 @@ fn no_model(home: &Home, harness: &str, left_out: &[Tier], table: bool) -> Strin
 /// can say what.
 fn declared_for<'n>(
     home: &Home,
-    project: &ProjectKey,
-    role: &RoleName,
+    of: Option<(&ProjectKey, &RoleName)>,
     harnesses: impl Iterator<Item = &'n str>,
 ) -> Result<BTreeMap<String, Profile>, FilesError> {
     let mut found = BTreeMap::new();
@@ -433,6 +512,13 @@ fn declared_for<'n>(
         if found.contains_key(harness) || !global.exists() {
             continue;
         }
+        let Some((project, role)) = of else {
+            // A Session that belongs to no Project: the one layer.
+            if let Some(global) = profiles::global(home, harness)? {
+                found.insert(harness.to_owned(), global);
+            }
+            continue;
+        };
         let layers = profiles::layers(home, project, role, harness)?;
         let laid = layers.effective().map_err(|error| {
             let what = format!(
@@ -551,7 +637,7 @@ pub fn load(
         if let Some(mut setup) = setup {
             let names = known.iter().map(|known| known.name.as_str());
             let names = names.chain([setup.harness.as_str()]);
-            setup.profiles = declared_for(home, project, &name, names)?;
+            setup.profiles = declared_for(home, Some((project, &name)), names)?;
             stand_for = Some(tiers(home, &setup, &model).map_err(|error| invalid(&path, error))?);
             let described = declared.as_ref().and_then(|arenas| arenas.get(&arena));
             let described = described.cloned();

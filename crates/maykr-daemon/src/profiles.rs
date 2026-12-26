@@ -231,6 +231,13 @@ pub fn for_hosts(home: &Home, harness: &str) -> Result<ForHosts, FilesError> {
     Ok(declared)
 }
 
+/// What is declared for `harness` for every host and every Session, and
+/// nothing narrower: for a Session that belongs to no Project. `None`: its
+/// file is not there.
+pub fn global(home: &Home, harness: &str) -> Result<Option<Profile>, FilesError> {
+    layer(&global_file(home, harness))
+}
+
 /// The three layers of the configuration of `harness` for the Sessions of
 /// one role of one Project.
 pub fn layers(

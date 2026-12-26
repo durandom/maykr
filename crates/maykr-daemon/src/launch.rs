@@ -215,6 +215,9 @@ pub struct Launching<M, H> {
     /// program of one lies elsewhere on each, and so does what it trusts.
     harnesses: BTreeMap<(ArenaName, String), H>,
     setup: Setup,
+    /// What a role is run with in one Arena, where that is not what
+    /// `setup` says for it everywhere.
+    roles_on: BTreeMap<(ArenaName, RoleName), RoleSetup>,
     placing: Option<Box<dyn Placing>>,
 }
 
@@ -271,8 +274,18 @@ impl<M: Mux, H: Harness + HarnessConfig> Launching<M, H> {
             spare: None,
             harnesses: BTreeMap::new(),
             setup,
+            roles_on: BTreeMap::new(),
             placing: None,
         }
+    }
+
+    /// The same launcher, running this role in one Arena with a setup of
+    /// its own: where what may run it differs from Arena to Arena and no
+    /// role file places it in one of them.
+    #[must_use]
+    pub fn role_on(mut self, arena: ArenaName, role: RoleName, setup: RoleSetup) -> Self {
+        self.roles_on.insert((arena, role), setup);
+        self
     }
 
     /// The same launcher, asking `placing` where each session works, in
@@ -303,7 +316,8 @@ impl<M: Mux, H: Harness + HarnessConfig> Launching<M, H> {
         id: &SummonId,
         spec: &LaunchSpec,
     ) -> Result<LaunchSpec, String> {
-        let Some(role) = self.setup.roles.get(&spec.role) else {
+        let own = self.roles_on.get(&(arena.clone(), spec.role.clone()));
+        let Some(role) = own.or_else(|| self.setup.roles.get(&spec.role)) else {
             return Err(format!(
                 "the role file of {} names no prompt and no harness: nothing says how to run it",
                 spec.role
@@ -346,13 +360,20 @@ impl<M: Mux, H: Harness + HarnessConfig> Launching<M, H> {
             },
         };
         let mut spec = spec.clone();
+        // A session that is given its first text holds no seat: it is told
+        // what its own role says and that text, and nothing of what a
+        // session in a seat is told.
+        let (prompt, opening) = match spec.run.first.take() {
+            Some(first) => (role.prompt.clone(), first),
+            None => (told(role), opened.map_or(OPENING, |_| OPENED).to_owned()),
+        };
         let ask = Ask {
             role: spec.role.clone(),
             seat: spec.seat.clone(),
             bead: spec.bead.clone(),
             brief: spec.brief.clone(),
-            prompt: told(role),
-            opening: opened.map_or(OPENING, |_| OPENED).to_owned(),
+            prompt,
+            opening,
             may: role.may.clone(),
             // The Slayer sits at the window of a session they opened.
             asks: role.asks || opened.is_some(),
