@@ -31,7 +31,7 @@ impl Bench {
     fn new(private: bool) -> Option<Self> {
         static NEXT: AtomicU32 = AtomicU32::new(0);
         if let Some(why) = forge::lacking(&git_program()) {
-            println!("the stand-in for the forge is left out: {why}");
+            maykr_testkit::not_run(&why);
             return None;
         }
         let name = format!(
@@ -146,6 +146,7 @@ fn update(by: &str, repository: &str, branch: &str, taken: bool) -> Update {
 }
 
 #[test]
+#[ignore = "full check: needs the real git and openssl"]
 fn a_push_needs_a_token_and_the_main_line_takes_the_landing_identity_alone() {
     let Some(bench) = Bench::new(true) else {
         return;
@@ -174,6 +175,7 @@ fn a_push_needs_a_token_and_the_main_line_takes_the_landing_identity_alone() {
 }
 
 #[test]
+#[ignore = "full check: needs the real git and openssl"]
 fn a_token_of_the_mint_works_on_its_one_repository_and_until_its_end() {
     for private in [true, false] {
         let Some(bench) = Bench::new(private) else {

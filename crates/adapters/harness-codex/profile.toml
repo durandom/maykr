@@ -3,7 +3,14 @@
 # start for <config>/harness/codex.toml; a Project and a Role may lay
 # their own file over it, and the narrower one wins.
 #
-# A key is the harness's own name for a setting in its config.toml.
+# A key is the harness's own name for a setting in its config.toml; a key
+# with a dot in it is written in quotes. Every key has one of three kinds.
+# The table [held], at the end, is about the files of a host alone.
+#
+# What only a Session needs is not here, since it would count for the
+# Slayer's own use too: the daemon gives it to the program by itself. And
+# what a role may do is in its role file: no key about the sandbox, about
+# approvals or about the search of the web may stand here.
 
 # Secret: whole tables, since they may hold tokens. They have no value here,
 # are never written and never shown.
@@ -15,3 +22,26 @@ secret = ["mcp_servers", "model_providers"]
 # The daemon decides when a tool is upgraded: no look for a new version at
 # the start.
 check_for_update_on_startup = false
+
+# The model each tier stands for. It is no setting: the daemon reads it when
+# it starts a Session, for the tier of the role or of a label on the bead.
+# No name of the harness follows the newest model of its kind. When one of
+# these has a successor, the harness asks at every start whether to switch:
+# the check of the tool says so, and the newer name goes here.
+[tiers]
+flagship = "gpt-6.3-astra"
+balanced = "gpt-6.1-sol"
+budget = "gpt-6.1-terra"
+
+# Held: keys of a host's file that somebody else writes. There the daemon
+# neither writes them nor calls them drift. A Session still gets what is
+# declared above. An empty table means: nobody else. Without the table the
+# daemon writes no settings of a host at all.
+#
+# "<owner>" = ["<key>", ...]. A key has one owner, and lies neither above nor
+# below a declared one. When an owner has left the hosts, its line goes, and
+# the daemon writes those of the keys that are declared.
+[held]
+"vega 1.0" = ["tui.status_line", "tui.status_line_use_colors", "tui.theme"]
+# What it was told about each hook: whether it may run.
+"codex" = ["hooks.state"]

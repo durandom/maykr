@@ -219,7 +219,7 @@ fn a_ring_by_hand_says_whether_it_arrived() {
 fn store_tool() -> Option<PathBuf> {
     let tool = std::env::var("MAYKR_TEST_BD").unwrap_or_default();
     if tool == "skip" {
-        println!("left out: MAYKR_TEST_BD=skip");
+        maykr_testkit::not_run(&"MAYKR_TEST_BD=skip");
         return None;
     }
     let tool = PathBuf::from(tool);
@@ -340,6 +340,7 @@ fn a_decision_waits(ahead: u16, long: u16) -> Option<(Lab, Site, String)> {
 /// A decision in the real work store, the daemon as it runs, and the
 /// program of the file.
 #[test]
+#[ignore = "full check: needs the real bd and git"]
 fn a_decision_in_the_work_store_rings_with_the_program_of_the_file() {
     // Quiet for one minute, half a day from now.
     let Some((_lab, site, decision)) = a_decision_waits(12 * 60, 1) else {
@@ -370,6 +371,7 @@ fn a_decision_in_the_work_store_rings_with_the_program_of_the_file() {
 
 /// The daemon as it runs asks its host what time it is.
 #[test]
+#[ignore = "full check: needs the real bd and git"]
 fn in_the_quiet_hours_of_the_host_a_decision_is_seen_and_nothing_rings() {
     // Quiet since an hour ago, for an hour to come.
     let Some((_lab, site, decision)) = a_decision_waits(23 * 60, 2 * 60) else {

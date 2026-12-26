@@ -170,6 +170,7 @@ exit 255"#;
 /// while there is still time to say it: a call of the mux has nine
 /// seconds, and one that is cut off before is one nobody knows of.
 #[test]
+#[ignore = "full check: waits for seconds of real time"]
 fn a_host_that_does_not_answer_never_began() {
     let bench = Bench::doing(NOBODY_THERE);
     let _call_of_the_mux = maykr_bounded::Job::begin(Duration::from_secs(9));
@@ -237,6 +238,7 @@ fn group_of(bench: &Bench) -> u32 {
 }
 
 #[test]
+#[ignore = "full check: waits for seconds of real time"]
 fn a_command_that_is_given_up_on_is_ended_on_the_other_host_when_the_connection_ends() {
     let mut bench = Bench::doing(FAR);
     // The limit on the far side is minutes away: what ends the command is
@@ -269,6 +271,7 @@ fn a_command_that_is_given_up_on_is_ended_on_the_other_host_when_the_connection_
 }
 
 #[test]
+#[ignore = "full check: waits for seconds of real time"]
 fn a_command_is_ended_on_the_other_host_when_its_time_is_up_and_the_connection_only_seems_to_live()
 {
     // The far side sees no end of the connection: the stand-in for the

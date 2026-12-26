@@ -268,14 +268,15 @@ impl Drop for Bench {
     }
 }
 
-maykr_testkit::terminals_contract!(|| Box::new(Bench::on(server())), unless skipped);
+maykr_testkit::terminals_contract!(#[ignore = "full check: needs the real rex"] || Box::new(Bench::on(server())), unless skipped);
 
 const POINTER: &str = "A new summon waits for your seat.";
 
 #[test]
+#[ignore = "full check: needs the real rex"]
 fn a_terminal_a_restarted_server_brought_back_is_another_one() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     let dir = KeptDir::new("back");
     let server = PrivateServer::start_again_in(&dir);
@@ -317,9 +318,10 @@ fn a_terminal_a_restarted_server_brought_back_is_another_one() {
 }
 
 #[test]
+#[ignore = "full check: needs the real rex"]
 fn a_screen_that_stands_as_it_was_seen_takes_no_text_once_another_program_is_in_front() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     let mut bench = Bench::on(server());
     let ganymede = arena("ganymede");
@@ -346,9 +348,10 @@ fn a_screen_that_stands_as_it_was_seen_takes_no_text_once_another_program_is_in_
 }
 
 #[test]
+#[ignore = "full check: needs the real rex"]
 fn a_terminal_whose_program_is_over_is_absent() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     let mut bench = Bench::on(server());
     let ganymede = arena("ganymede");
@@ -375,9 +378,10 @@ fn a_terminal_whose_program_is_over_is_absent() {
 }
 
 #[test]
+#[ignore = "full check: needs the real rex"]
 fn a_program_that_became_another_one_is_not_the_one_the_terminal_was_found_with() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     let mut bench = Bench::on(server());
     let ganymede = arena("ganymede");
@@ -406,9 +410,10 @@ fn a_program_that_became_another_one_is_not_the_one_the_terminal_was_found_with(
 }
 
 #[test]
+#[ignore = "full check: needs the real rex"]
 fn the_name_a_program_finds_in_its_environment_is_the_one_its_terminal_is_found_by() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     let mut bench = Bench::on(server());
     let name = bench.shell();
@@ -428,9 +433,10 @@ fn the_name_a_program_finds_in_its_environment_is_the_one_its_terminal_is_found_
 }
 
 #[test]
+#[ignore = "full check: needs the real rex"]
 fn a_name_that_is_no_name_of_a_terminal_is_not_asked_about() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     let mut bench = Bench::on(server());
     let opened = bench.open();
@@ -448,9 +454,10 @@ fn a_name_that_is_no_name_of_a_terminal_is_not_asked_about() {
 }
 
 #[test]
+#[ignore = "full check: needs the real rex"]
 fn an_arena_that_is_away_says_so_when_a_terminal_is_looked_for() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     let bench = Bench::on(server());
     let nereid = arena("nereid");

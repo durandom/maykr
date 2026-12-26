@@ -58,7 +58,7 @@ impl Kind {
     pub(crate) fn dir(self, host: &Host) -> PathBuf {
         host.home.join(match self {
             Self::Claude => claude::DIR,
-            Self::Codex => maykr_harness_codex::DIR,
+            Self::Codex => maykr_harness_codex::config::DIR,
             Self::Pi => maykr_harness_pi::DIR,
         })
     }
@@ -66,7 +66,7 @@ impl Kind {
     pub(crate) fn instructions_file(self, host: &Host) -> PathBuf {
         match self {
             Self::Claude => claude::instructions_file(host),
-            Self::Codex => maykr_harness_codex::instructions_file(host),
+            Self::Codex => maykr_harness_codex::config::instructions_file(host),
             Self::Pi => maykr_harness_pi::instructions_file(host),
         }
     }

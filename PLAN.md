@@ -27,7 +27,14 @@ No human types into a session in any of them.
 - A backend name outside its adapter fails the check.
 - Code may be copied from vega 1.0 (`../vega`) when it fits a contract here; it arrives with
   its tests or gets them first.
-- One step at a time. A step is done when its exit test passes and `check` is green.
+- The everyday check is `sh scripts/check.sh`: no real tool, no waiting on a clock, about a
+  minute. A test that needs either carries `#[ignore = "full check: <why>"]`, and nothing else
+  does.
+- Whoever changes an adapter runs its marked tests too, before he hands over:
+  `sh scripts/in-memory-tmp.sh cargo test -p <crate> -- --include-ignored`.
+- `main` takes only a tree whose `sh scripts/gate.sh` ended with 0: the full check, and the
+  rehearsal with plain git's worktrees and with those of the worktree tool.
+- One step at a time. A step is done when its exit test passes and the gate is green.
 
 ## Steps
 
@@ -3447,6 +3454,37 @@ Project, spend metering, Arena fail-over, role memory, Keycard as a block.
       Open: `[held]` counts for every host, so a settings file is taken whole when vega 1.0 has left the last one.
       Open: when nobody holds `hooks` any more, `maykrd apply` takes every hook of a host. Which of them maykr declares
       then is to be decided before the line `"others"` goes.
+      Done, package `codex`: the harness adapter for codex. It plans a start as the normal
+      terminal program, with every setting as an option and no file; trusts the directory before
+      the start by one entry at the end of `config.toml`, under the lock of vega 1.0; keeps the
+      settings of a host by the rules of `held`; and checks a version by trying every command line
+      a role can give, offline. Nothing calls it before `room`. Notes: `docs/build/codex.md`.
+      Decided: a codex session without a shell runs in the program's own sandbox with the network
+      on, since the socket of the daemon is closed without it. One with a shell has no sandbox. No
+      hook runs until `guard3`.
+      Decided: what codex cannot be given for one session (a skill, a plugin, a hook, a trusted
+      directory) is refused.
+      Open: no session of the real program was started. What it has to show is a list in
+      `docs/build/codex.md`.
+      Found in the review and mended: a repository the Slayer trusts could open any path to a
+      role that only reads, and three places could put a directory before the shims. A session
+      gets a sandbox under a name nobody can guess, and its `PATH` lies over all others. The
+      adapter of claude no longer trusts a repository that lies around the home.
+      Open: a role without `web` on codex still reaches the network; other variables of a
+      session can be set by `~/.codex/.env`; the servers and rules a repository brings load.
+      Done, package `fast`: the check has two tiers and a gate (the Slayer, 2026-12-25: the
+      tests must be fast). `sh scripts/check.sh` is the everyday check, `--full` runs every
+      test and is what CI runs, `sh scripts/gate.sh` runs the full check and both rehearsals at
+      once. The files of the tests lie on a volume in memory. Notes: `docs/build/fast.md`.
+      Decided: one mark, `#[ignore = "full check: <why>"]`, and only on a test that runs a real
+      tool, waits for seconds or starts hundreds of processes. The check names at its end every
+      test that did nothing because its tool is switched off.
+      This overtakes three calls named in earlier steps: "the check is `sh scripts/check.sh`"
+      is the everyday check now; the run on a second host (`MAYKR_TEST_REX_SSH`) needs
+      `--full`; `cargo test -p maykr-exec-ssh --test real` needs `-- --include-ignored`.
+      Open: nothing of the volume in memory ran on Linux before the CI. No check notices a
+      mark that was forgotten. `maykrd check` calls a backup "shipped never" while its first
+      copy is still on its way, so the rehearsals stay on the disk.
 ## Prerequisites
 
 Needed by step 11 unless noted. All are the Slayer's to grant or do.

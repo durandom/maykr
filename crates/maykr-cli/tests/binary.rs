@@ -231,6 +231,7 @@ fn in_a_terminal_a_seat_was_taken_in_the_token_of_the_seat_goes_before_the_login
 }
 
 #[test]
+#[ignore = "full check: needs the real git"]
 fn a_take_tells_the_daemon_its_terminal_the_processes_above_it_and_the_project_of_its_checkout() {
     use maykr_api::{ApiError, Credentials, ErrorCode, Request, Response, Verb};
     use maykr_git_lab::{clean_env, git_program};
@@ -496,6 +497,7 @@ mod forge_token {
     }
 
     #[test]
+    #[ignore = "full check: needs the real git"]
     fn the_git_of_a_session_gets_its_token_from_the_daemon_and_only_for_its_repository() {
         let scratch = Scratch::new("forge-token");
         let socket = scratch.0.join("d.sock");
@@ -504,7 +506,8 @@ mod forge_token {
         let own = fill(&scratch, &socket, &session, "slayer/maykr.git");
         let other = fill(&scratch, &socket, &session, "slayer/other.git");
 
-        let minted = minted.recv().unwrap();
+        // A git that fails asks nobody, and the daemon goes on waiting.
+        let minted = minted.recv_timeout(Duration::from_secs(30)).unwrap();
         // One token was minted, for the repository of the Project, and git
         // has it as the password of an https remote.
         let [(secret, repository)] = &minted[..] else {
@@ -582,6 +585,7 @@ mod forge_token {
     }
 
     #[test]
+    #[ignore = "full check: needs the real git"]
     fn the_git_of_a_session_without_a_brief_does_not_commit() {
         // The shim, the binary and the daemon together: the line the shim
         // reads is the line this CLI prints.
@@ -604,6 +608,7 @@ mod forge_token {
     }
 
     #[test]
+    #[ignore = "full check: needs the real git"]
     fn without_a_daemon_the_git_of_a_session_commits_and_says_so_in_one_line() {
         let scratch = Scratch::new("shim-no-daemon");
         let socket = scratch.0.join("none.sock");
@@ -626,6 +631,7 @@ mod forge_token {
     }
 
     #[test]
+    #[ignore = "full check: needs the real git"]
     fn without_a_daemon_git_gets_nothing() {
         let scratch = Scratch::new("forge-token-gone");
         let socket = scratch.0.join("none.sock");
@@ -842,9 +848,11 @@ fn the_binary_reads_old_beads_and_knows_how_their_file_is_made() {
     let how = maykr_old_store::HOW;
     assert!(stdout(&out).contains(how), "{}", stdout(&out));
 
+    // The answer does not come from git, so there is none.
     let onboard = || {
         let mut command = Command::new(env!("CARGO_BIN_EXE_maykr"));
-        command.arg("onboard").current_dir(&scratch.0).env_clear();
+        command.arg("onboard").current_dir(&scratch.0);
+        command.env_clear().env("PATH", "/nowhere");
         stdout(&command.output().expect("the binary runs"))
     };
     // The top of a checkout: above it nobody looks.

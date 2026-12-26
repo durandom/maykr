@@ -44,7 +44,7 @@ fn harness_bench() -> Bench {
     Bench::stand_in(ganymede, triton, ganymede.no_server())
 }
 
-maykr_testkit::mux_contract!(|| Box::new(harness_bench()), unless skipped);
+maykr_testkit::mux_contract!(#[ignore = "full check: needs the real rex"] || Box::new(harness_bench()), unless skipped);
 
 fn id() -> SummonId {
     "42:r4-assign:sentinel@maykr/maykr-12"
@@ -133,9 +133,10 @@ fn marked(bench: &Bench, server: &PrivateServer, id: &SummonId) -> (String, Stri
 // Whose a terminal is: the mark of the server.
 
 #[test]
+#[ignore = "full check: needs the real rex"]
 fn the_mark_of_the_server_differs_after_its_restart() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     // A server that is started again brings every terminal back under its
     // label, with a shell in place of the program. All that tells such a
@@ -174,9 +175,10 @@ fn the_mark_of_the_server_differs_after_its_restart() {
 // Where a person finds a session: among the tabs of its Project.
 
 #[test]
+#[ignore = "full check: needs the real rex"]
 fn two_agents_of_a_project_share_its_session_and_have_a_tab_each() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     let mut bench = bench(&["cat"]);
     let (ganymede, project) = (arena("ganymede"), project());
@@ -203,9 +205,10 @@ fn two_agents_of_a_project_share_its_session_and_have_a_tab_each() {
 }
 
 #[test]
+#[ignore = "full check: needs the real rex"]
 fn the_tab_has_the_short_name_and_the_pane_the_long_one() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     let mut bench = bench(&["cat"]);
     let project = project();
@@ -229,9 +232,10 @@ fn the_tab_has_the_short_name_and_the_pane_the_long_one() {
 }
 
 #[test]
+#[ignore = "full check: needs the real rex"]
 fn the_tab_keeps_its_name_when_the_program_in_it_sets_a_title() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     // A harness gives its terminal a title as it likes, the way a shell
     // does.
@@ -259,9 +263,10 @@ fn the_tab_keeps_its_name_when_the_program_in_it_sets_a_title() {
 }
 
 #[test]
+#[ignore = "full check: needs the real rex"]
 fn a_session_a_person_made_with_the_name_of_the_project_is_used() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     let mut bench = bench(&["cat"]);
     let project = project();
@@ -283,9 +288,10 @@ fn a_session_a_person_made_with_the_name_of_the_project_is_used() {
 }
 
 #[test]
+#[ignore = "full check: needs the real rex"]
 fn of_two_sessions_with_the_name_the_one_with_an_agent_is_used() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     let mut bench = bench(&["cat"]);
     let (ganymede, project) = (arena("ganymede"), project());
@@ -322,9 +328,10 @@ fn of_two_sessions_with_the_name_the_one_with_an_agent_is_used() {
 }
 
 #[test]
+#[ignore = "full check: needs the real rex"]
 fn a_session_whose_name_only_resembles_the_project_is_not_used() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     let mut bench = bench(&["cat"]);
     let project = project();
@@ -362,9 +369,10 @@ fn a_session_whose_name_only_resembles_the_project_is_not_used() {
 }
 
 #[test]
+#[ignore = "full check: needs the real rex"]
 fn a_start_leaves_the_active_tab_as_it_was() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     let mut bench = bench(&["cat"]);
     let (ganymede, project) = (arena("ganymede"), project());
@@ -393,9 +401,10 @@ fn a_start_leaves_the_active_tab_as_it_was() {
 }
 
 #[test]
+#[ignore = "full check: needs the real rex"]
 fn stopping_the_last_agent_leaves_the_session_and_what_a_person_has_in_it() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     let mut bench = bench(&["cat"]);
     let (ganymede, project) = (arena("ganymede"), project());
@@ -430,9 +439,10 @@ fn stopping_the_last_agent_leaves_the_session_and_what_a_person_has_in_it() {
 }
 
 #[test]
+#[ignore = "full check: needs the real rex"]
 fn a_pane_a_person_added_to_the_tab_of_an_agent_survives_its_stop() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     let mut bench = bench(&["cat"]);
     let (ganymede, project) = (arena("ganymede"), project());
@@ -462,9 +472,10 @@ fn a_pane_a_person_added_to_the_tab_of_an_agent_survives_its_stop() {
 }
 
 #[test]
+#[ignore = "full check: needs the real rex"]
 fn a_start_clears_what_an_ended_one_left_under_the_id() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     let mut bench = bench(&["cat"]);
     let (ganymede, project) = (arena("ganymede"), project());
@@ -490,9 +501,10 @@ fn a_start_clears_what_an_ended_one_left_under_the_id() {
 }
 
 #[test]
+#[ignore = "full check: needs the real rex"]
 fn an_agent_whose_tab_was_moved_to_another_session_is_still_found() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     let mut bench = bench(&["cat"]);
     let (ganymede, project) = (arena("ganymede"), project());
@@ -529,9 +541,10 @@ fn an_agent_whose_tab_was_moved_to_another_session_is_still_found() {
 }
 
 #[test]
+#[ignore = "full check: needs the real rex"]
 fn an_agent_whose_terminal_was_taken_out_of_its_window_is_still_the_session() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     let mut bench = bench(&["cat"]);
     let (ganymede, project) = (arena("ganymede"), project());
@@ -569,9 +582,10 @@ fn an_agent_whose_terminal_was_taken_out_of_its_window_is_still_the_session() {
 }
 
 #[test]
+#[ignore = "full check: needs the real rex"]
 fn two_namespaces_with_one_project_share_its_session_and_see_only_their_own() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     let (mut ours, mut theirs) = (bench(&["cat"]), bench(&["cat"]));
     let (ganymede, project) = (arena("ganymede"), project());
@@ -658,9 +672,10 @@ fn every_look_stops(bench: &mut Bench, id: &SummonId) -> Vec<String> {
 }
 
 #[test]
+#[ignore = "full check: needs the real rex"]
 fn a_session_of_an_earlier_maykr_that_is_still_open_stops_every_look() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     let mut bench = bench(&["cat"]);
     let (ganymede, id) = started(&mut bench);
@@ -698,9 +713,10 @@ fn a_session_of_an_earlier_maykr_that_is_still_open_stops_every_look() {
 }
 
 #[test]
+#[ignore = "full check: needs the real rex"]
 fn any_label_of_the_old_form_stops_the_look_whatever_instance_wrote_it() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     let server = &servers().0;
     // Of a server that ran before this one: the form is the namespace, a
@@ -726,9 +742,10 @@ fn any_label_of_the_old_form_stops_the_look_whatever_instance_wrote_it() {
 }
 
 #[test]
+#[ignore = "full check: needs the real rex"]
 fn a_label_that_only_begins_like_one_of_an_earlier_maykr_stops_nothing() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     let mut bench = bench(&["cat"]);
     let (ganymede, id) = started(&mut bench);
@@ -775,9 +792,10 @@ fn a_label_that_only_begins_like_one_of_an_earlier_maykr_stops_nothing() {
 }
 
 #[test]
+#[ignore = "full check: needs the real rex"]
 fn a_pane_a_person_named_is_none_of_ours() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     let mut bench = bench(&["cat"]);
     let (ganymede, project) = (arena("ganymede"), project());
@@ -820,9 +838,10 @@ fn a_pane_a_person_named_is_none_of_ours() {
 }
 
 #[test]
+#[ignore = "full check: needs the real rex"]
 fn what_is_no_terminal_is_none_of_ours_whatever_its_label() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     let mut bench = bench(&["cat"]);
     let (ganymede, project) = (arena("ganymede"), project());
@@ -872,9 +891,10 @@ fn what_is_no_terminal_is_none_of_ours_whatever_its_label() {
 // brought back.
 
 #[test]
+#[ignore = "full check: needs the real rex"]
 fn a_terminal_closed_for_undoing_is_hidden_from_every_look_while_its_program_runs_on() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     // The program says who it is and then reads on, as an agent works on.
     let dir = support::KeptDir::new("hidden");
@@ -962,9 +982,10 @@ fn no_ids(arguments: &serde_json::Value) -> Vec<serde_json::Value> {
 }
 
 #[test]
+#[ignore = "full check: needs the real rex"]
 fn a_stop_that_names_no_session_ends_none() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     let mut bench = bench(&["cat"]);
     let (ganymede, project) = (arena("ganymede"), project());
@@ -997,9 +1018,10 @@ fn a_stop_that_names_no_session_ends_none() {
 }
 
 #[test]
+#[ignore = "full check: needs the real rex"]
 fn a_forgetting_or_a_start_that_names_no_session_takes_no_record_away() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     let mut bench = bench(&["sh", "-c", "exit 3"]);
     let (ganymede, project) = (arena("ganymede"), project());
@@ -1061,9 +1083,10 @@ local rex = setmetatable({
 "#;
 
 #[test]
+#[ignore = "full check: needs the real rex"]
 fn a_stop_ends_a_terminal_that_is_moved_while_it_is_stopped() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     let mut bench = bench(&["cat"]);
     let (ganymede, project) = (arena("ganymede"), project());
@@ -1107,9 +1130,10 @@ fn a_stop_ends_a_terminal_that_is_moved_while_it_is_stopped() {
 }
 
 #[test]
+#[ignore = "full check: needs the real rex"]
 fn nothing_is_typed_into_a_program_that_is_over() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     // A terminal whose program has ended takes what is written to it
     // without a word, and drops it. So the mux says that nothing runs.
@@ -1135,9 +1159,10 @@ fn nothing_is_typed_into_a_program_that_is_over() {
 // the record. A session that was stopped leaves none.
 
 #[test]
+#[ignore = "full check: needs the real rex"]
 fn a_program_that_ends_leaves_its_exit_code() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     let exited = |code| SessionState::Ended(Ending::Exited { code: Some(code) });
 
@@ -1146,9 +1171,10 @@ fn a_program_that_ends_leaves_its_exit_code() {
 }
 
 #[test]
+#[ignore = "full check: needs the real rex"]
 fn a_program_that_a_signal_ended_leaves_no_code() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     assert_eq!(
         ended("kill -9 $$"),
@@ -1168,9 +1194,10 @@ fn terminals_of_the_mux(bench: &Bench, server: &PrivateServer) -> usize {
 }
 
 #[test]
+#[ignore = "full check: needs the real rex"]
 fn a_stopped_session_leaves_no_terminal_behind_and_its_id_is_free() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     let mut bench = bench(&["cat"]);
     let (ganymede, id) = started(&mut bench);
@@ -1205,9 +1232,10 @@ fn runs(pid: &str) -> bool {
 }
 
 #[test]
+#[ignore = "full check: needs the real rex"]
 fn a_stop_ends_a_program_that_ignores_the_hang_up_and_its_child() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     // Who is stopped is absent, and its seat is free: nothing of it may run
     // on. Not where a person has a terminal beside it, either.
@@ -1244,9 +1272,10 @@ fn a_stop_ends_a_program_that_ignores_the_hang_up_and_its_child() {
 }
 
 #[test]
+#[ignore = "full check: needs the real rex"]
 fn a_session_whose_terminal_someone_closed_is_absent_and_its_id_is_free() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     let mut bench = bench(&["cat"]);
     let ganymede = arena("ganymede");
@@ -1279,9 +1308,10 @@ fn a_session_whose_terminal_someone_closed_is_absent_and_its_id_is_free() {
 }
 
 #[test]
+#[ignore = "full check: needs the real rex"]
 fn what_a_person_has_beside_a_terminal_that_is_closed_stays_whatever_is_asked_for_next() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     let mut bench = bench(&["cat"]);
     let (ganymede, id) = started(&mut bench);
@@ -1311,9 +1341,10 @@ fn what_a_person_has_beside_a_terminal_that_is_closed_stays_whatever_is_asked_fo
 }
 
 #[test]
+#[ignore = "full check: needs the real rex"]
 fn after_a_restart_of_the_server_the_shell_in_its_place_is_not_the_agent() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     // rex restores its sessions when it starts again, each terminal with a
     // shell in place of the program it ran. That shell is not the session.
@@ -1400,9 +1431,10 @@ return assert(rex.call("session.create", {
 "#;
 
 #[test]
+#[ignore = "full check: needs the real rex"]
 fn a_program_that_asks_to_be_brought_back_after_a_restart_is_not_in_a_session_of_maykrs() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     // rex brings a program back by itself when the program asked for it
     // and a rule trusts its command. The daemon starts its sessions
@@ -1495,9 +1527,10 @@ return trusted
 // One session under one id: also on the server, whatever a person does there.
 
 #[test]
+#[ignore = "full check: needs the real rex"]
 fn what_is_left_to_a_person_lies_under_the_id_no_more() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     let mut bench = bench(&["cat"]);
     let (ganymede, id) = started(&mut bench);
@@ -1568,9 +1601,10 @@ return assert(rex.call("session.new_window", {
 "#;
 
 #[test]
+#[ignore = "full check: needs the real rex"]
 fn two_that_run_under_one_id_are_one_session_to_every_verb_and_a_stop_ends_both() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     // A daemon that is killed while a start is under way leaves that start
     // to the server, and makes it again when it is back. So the server can
@@ -1609,9 +1643,10 @@ fn two_that_run_under_one_id_are_one_session_to_every_verb_and_a_stop_ends_both(
 }
 
 #[test]
+#[ignore = "full check: needs the real rex"]
 fn of_two_under_one_id_the_one_that_runs_is_the_session() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     // Once the later one ends by itself, once the earlier one: the stand-in
     // for a harness ends itself, and `cat` only shows that line.
@@ -1637,9 +1672,10 @@ fn of_two_under_one_id_the_one_that_runs_is_the_session() {
 }
 
 #[test]
+#[ignore = "full check: needs the real rex"]
 fn two_that_ended_under_one_id_go_with_one_forgetting_or_one_start() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     let mut bench = bench(&["cat"]);
     let (ganymede, id) = (arena("ganymede"), id());
@@ -1662,9 +1698,10 @@ fn two_that_ended_under_one_id_go_with_one_forgetting_or_one_start() {
 }
 
 #[test]
+#[ignore = "full check: needs the real rex"]
 fn what_a_restart_of_the_server_left_goes_without_what_a_person_had_beside_it() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     // After a restart a shell sits in every terminal, also in the one the
     // program had. That one goes. The ones beside it are somebody's still.
@@ -1707,9 +1744,10 @@ fn what_a_restart_of_the_server_left_goes_without_what_a_person_had_beside_it() 
 // What a session is handed, and what it is sent.
 
 #[test]
+#[ignore = "full check: needs the real rex"]
 fn a_session_is_handed_its_launch_spec_and_shows_its_seat() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     let show = r#"echo "$MAYKR_ROLE|$MAYKR_SEAT|$MAYKR_BEAD"; echo "$MAYKR_BRIEF|${VEGA_SEAT:-none}"; exec cat"#;
     let mut bench = bench(&["sh", "-c", show]);
@@ -1758,9 +1796,10 @@ fn shown(id: &SummonId, dir: &std::path::Path) -> LaunchSpec {
 const TOKEN: &str = "handed-token-not-a-secret";
 
 #[test]
+#[ignore = "full check: needs the real rex"]
 fn the_program_of_the_launch_spec_runs_in_its_directory_with_token_and_daemon_in_its_environment() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     // The mux's own program would end at once: the launch spec's runs.
     let mut bench = bench(&["false"]);
@@ -1811,9 +1850,10 @@ fn the_program_of_the_launch_spec_runs_in_its_directory_with_token_and_daemon_in
 }
 
 #[test]
+#[ignore = "full check: needs the real rex"]
 fn a_directory_that_is_not_there_fails_the_start_and_leaves_no_session() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     let mut bench = bench(&["cat"]);
     let (ganymede, id) = (arena("ganymede"), id());
@@ -1833,9 +1873,10 @@ fn a_directory_that_is_not_there_fails_the_start_and_leaves_no_session() {
 }
 
 #[test]
+#[ignore = "full check: needs the real rex"]
 fn a_server_that_saves_its_sessions_keeps_what_it_saves_from_other_users() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     use std::os::unix::fs::PermissionsExt;
     let dir = support::KeptDir::new("saved");
@@ -1884,9 +1925,10 @@ fn a_server_that_saves_its_sessions_keeps_what_it_saves_from_other_users() {
 }
 
 #[test]
+#[ignore = "full check: needs the real rex"]
 fn a_sent_text_arrives_as_it_is_and_is_entered() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     let mut bench = bench(&["cat"]);
     let (ganymede, id) = started(&mut bench);
@@ -1907,9 +1949,10 @@ fn a_sent_text_arrives_as_it_is_and_is_entered() {
 // What a session says and shows.
 
 #[test]
+#[ignore = "full check: needs the real rex"]
 fn a_program_that_reports_nothing_has_an_unknown_status_and_its_screen_is_read_all_the_same() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     let mut bench = harness_bench();
     let (ganymede, id) = started(&mut bench);
@@ -1933,9 +1976,10 @@ fn a_program_that_reports_nothing_has_an_unknown_status_and_its_screen_is_read_a
 }
 
 #[test]
+#[ignore = "full check: needs the real rex"]
 fn a_script_that_is_attached_to_the_session_of_rex_is_nobody_who_looks() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     let mut bench = bench(&["cat"]);
     let (ganymede, project) = (arena("ganymede"), project());
@@ -1957,9 +2001,10 @@ fn a_script_that_is_attached_to_the_session_of_rex_is_nobody_who_looks() {
 }
 
 #[test]
+#[ignore = "full check: needs the real rex"]
 fn the_screen_is_read_with_its_styling_so_dim_text_is_told_from_typed_text() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     let mut bench = harness_bench();
     let (ganymede, id) = started(&mut bench);
@@ -1981,9 +2026,10 @@ fn the_screen_is_read_with_its_styling_so_dim_text_is_told_from_typed_text() {
 }
 
 #[test]
+#[ignore = "full check: needs the real rex"]
 fn a_gap_that_a_program_left_on_its_screen_is_still_a_gap_without_the_styling() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     // A tab, a column further to the right, and a step after a colour:
     // nothing is drawn in between.
@@ -2008,9 +2054,10 @@ fn a_gap_that_a_program_left_on_its_screen_is_still_a_gap_without_the_styling() 
 }
 
 #[test]
+#[ignore = "full check: needs the real rex"]
 fn only_the_end_of_a_long_output_is_read_and_the_input_box_is_found_in_it() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     // Far more than one answer of the server holds, then an input box.
     let rule = "─".repeat(40);
@@ -2033,9 +2080,10 @@ fn only_the_end_of_a_long_output_is_read_and_the_input_box_is_found_in_it() {
 }
 
 #[test]
+#[ignore = "full check: needs the real rex"]
 fn a_typing_looks_only_at_the_input_box_not_at_what_changes_around_it() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     let mut bench = harness_bench();
     let (ganymede, id) = started(&mut bench);
@@ -2068,9 +2116,10 @@ fn a_typing_looks_only_at_the_input_box_not_at_what_changes_around_it() {
 }
 
 #[test]
+#[ignore = "full check: needs the real rex"]
 fn a_session_that_a_restart_of_the_server_took_shows_nothing_and_is_forgotten() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     let dir = support::KeptDir::new("lost");
     let server = PrivateServer::start_again_in(&dir);
@@ -2103,9 +2152,10 @@ fn a_session_that_a_restart_of_the_server_took_shows_nothing_and_is_forgotten() 
 }
 
 #[test]
+#[ignore = "full check: needs the real rex"]
 fn forgetting_an_ended_session_makes_room_on_a_server_that_is_full() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     // Every session of a Project is a window of one session of rex.
     let small = PrivateServer::start("two windows", &["--max-windows", "2"]);
@@ -2136,9 +2186,10 @@ fn forgetting_an_ended_session_makes_room_on_a_server_that_is_full() {
 }
 
 #[test]
+#[ignore = "full check: needs the real rex"]
 fn a_start_that_fails_leaves_the_record_of_how_the_one_before_ended() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     // A session of rex with room for one window: the record of a session
     // that ended takes it.
@@ -2172,9 +2223,10 @@ fn a_start_that_fails_leaves_the_record_of_how_the_one_before_ended() {
 // What is not maykr's.
 
 #[test]
+#[ignore = "full check: needs the real rex"]
 fn a_mux_sees_and_stops_only_the_sessions_of_its_namespace() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     let (mut ours, mut theirs) = (bench(&["cat"]), bench(&["cat"]));
     let (ganymede, id) = started(&mut ours);
@@ -2194,9 +2246,10 @@ fn a_mux_sees_and_stops_only_the_sessions_of_its_namespace() {
 }
 
 #[test]
+#[ignore = "full check: needs the real rex"]
 fn a_terminal_in_the_namespace_that_the_mux_did_not_write_stops_the_list() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     let server = &servers().0;
     // A label that begins like one of the namespace and is none: without
@@ -2237,9 +2290,10 @@ fn a_terminal_in_the_namespace_that_the_mux_did_not_write_stops_the_list() {
 }
 
 #[test]
+#[ignore = "full check: needs the real rex"]
 fn a_mark_in_capital_letters_is_none_this_mux_wrote() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     let mut bench = bench(&["cat"]);
     let (ganymede, id) = started(&mut bench);
@@ -2277,9 +2331,10 @@ fn a_mark_in_capital_letters_is_none_this_mux_wrote() {
 // A server that is there and does not do it.
 
 #[test]
+#[ignore = "full check: needs the real rex"]
 fn a_server_that_refuses_a_session_fails_the_start_and_can_still_be_reached() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     // Its directory has a space in its name: the address of the socket
     // carries it escaped. It takes one window in a session, and so one
@@ -2314,9 +2369,10 @@ fn a_server_that_refuses_a_session_fails_the_start_and_can_still_be_reached() {
 }
 
 #[test]
+#[ignore = "full check: needs the real rex"]
 fn a_private_server_ends_when_its_test_lets_go_of_it() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     let server = PrivateServer::start("short", &[]);
     let dir = server.dir().to_owned();

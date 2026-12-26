@@ -285,6 +285,7 @@ fn the_shim_program_is_a_tool_only_by_the_name_of_one() {
 // The work store tool.
 
 #[test]
+#[ignore = "full check: needs the real git"]
 fn in_a_session_the_work_store_tool_is_denied_and_nothing_is_run() {
     let host = Host::new("bd-denied");
 
@@ -303,6 +304,7 @@ fn in_a_session_the_work_store_tool_is_denied_and_nothing_is_run() {
 }
 
 #[test]
+#[ignore = "full check: needs the real git"]
 fn the_denial_names_the_maykr_command_for_what_was_asked() {
     let host = Host::new("bd-hints");
     let cases: [(&[&str], &str); 12] = [
@@ -341,6 +343,7 @@ fn the_denial_names_the_maykr_command_for_what_was_asked() {
 }
 
 #[test]
+#[ignore = "full check: needs the real git"]
 fn outside_a_session_the_work_store_tool_is_the_one_of_the_host() {
     let host = Host::new("bd-through");
 
@@ -371,6 +374,7 @@ fn outside_a_session_the_work_store_tool_is_the_one_of_the_host() {
 }
 
 #[test]
+#[ignore = "full check: needs the real git"]
 fn a_shim_never_runs_itself_and_says_when_the_tool_is_not_there() {
     let host = Host::new("bd-none");
     // The shims are on PATH twice, once by another name, and no `bd`.
@@ -402,6 +406,7 @@ fn a_shim_never_runs_itself_and_says_when_the_tool_is_not_there() {
 // The guard of the main checkout.
 
 #[test]
+#[ignore = "full check: needs the real git"]
 fn in_a_session_a_commit_in_the_main_checkout_is_refused() {
     let host = Host::new("git-refused");
     host.stage(&host.main, "changed in the main checkout\n");
@@ -427,6 +432,7 @@ fn in_a_session_a_commit_in_the_main_checkout_is_refused() {
 }
 
 #[test]
+#[ignore = "full check: needs the real git"]
 fn the_guard_finds_the_main_checkout_however_the_call_names_it() {
     let host = Host::new("git-named");
     host.stage(&host.main, "changed\n");
@@ -490,6 +496,7 @@ fn the_guard_finds_the_main_checkout_however_the_call_names_it() {
 // No work without a claim.
 
 #[test]
+#[ignore = "full check: needs the real git"]
 fn in_a_session_that_may_work_a_seat_commits_in_its_own_worktree() {
     let host = Host::new("git-worktree");
     host.stage(&host.worktree, "the work of the seat\n");
@@ -514,6 +521,7 @@ fn in_a_session_that_may_work_a_seat_commits_in_its_own_worktree() {
 }
 
 #[test]
+#[ignore = "full check: needs the real git"]
 fn without_a_claim_a_commit_is_refused_with_the_reason_and_the_command_to_use() {
     let host = Host::new("git-no-claim");
     host.stage(&host.worktree, "work nobody asked for\n");
@@ -549,6 +557,7 @@ fn without_a_claim_a_commit_is_refused_with_the_reason_and_the_command_to_use() 
 }
 
 #[test]
+#[ignore = "full check: needs the real git"]
 fn under_a_hold_nothing_is_published_and_after_it_the_push_is_the_real_one() {
     let host = Host::new("git-push");
     let push = [
@@ -606,6 +615,7 @@ fn under_a_hold_nothing_is_published_and_after_it_the_push_is_the_real_one() {
 }
 
 #[test]
+#[ignore = "full check: needs the real git"]
 fn when_the_daemon_cannot_be_asked_the_call_goes_through_with_one_line() {
     let host = Host::new("git-open");
     let commit = |host: &Host, env: &[(&str, &str)], nth: usize| {
@@ -654,6 +664,7 @@ fn when_the_daemon_cannot_be_asked_the_call_goes_through_with_one_line() {
 }
 
 #[test]
+#[ignore = "full check: needs the real git"]
 fn a_maykr_that_does_not_answer_is_waited_for_only_so_long() {
     use maykr_shims::ask::{Answer, ask};
     use std::time::{Duration, Instant};
@@ -677,6 +688,7 @@ fn a_maykr_that_does_not_answer_is_waited_for_only_so_long() {
 }
 
 #[test]
+#[ignore = "full check: needs the real git"]
 fn in_a_session_everything_else_is_the_real_git_with_its_output_and_its_exit_code() {
     let host = Host::new("git-through");
     // Nothing here is the daemon's concern: a "no" changes nothing.
@@ -727,6 +739,7 @@ fn in_a_session_everything_else_is_the_real_git_with_its_output_and_its_exit_cod
 }
 
 #[test]
+#[ignore = "full check: needs the real git"]
 fn a_repository_that_is_not_the_sessions_is_none_of_the_shims_business() {
     let host = Host::new("git-other");
     // What the test suite of a Project does: a repository of its own, with
@@ -753,6 +766,7 @@ fn a_repository_that_is_not_the_sessions_is_none_of_the_shims_business() {
 }
 
 #[test]
+#[ignore = "full check: needs the real git"]
 fn outside_a_session_the_shim_is_not_there() {
     let host = Host::new("git-outside");
     host.says(NO_BRIEF, 1);
@@ -786,6 +800,7 @@ fn outside_a_session_the_shim_is_not_there() {
 }
 
 #[test]
+#[ignore = "full check: needs the real git"]
 fn the_shims_are_found_first_on_the_path_of_a_session() {
     let host = Host::new("path");
     host.stage(&host.main, "changed\n");
@@ -915,6 +930,7 @@ fn the_environment_of_a_session_puts_the_shims_first_and_names_the_worktree() {
 }
 
 #[test]
+#[ignore = "full check: needs the real git"]
 fn the_git_of_a_session_asks_maykr_for_its_credential_and_nobody_else() {
     let host = Host::new("credential");
     let maykr = helper(&host, "username=x-token\\npassword=from-the-daemon\\n");
@@ -964,6 +980,7 @@ fn the_git_of_a_session_asks_maykr_for_its_credential_and_nobody_else() {
 }
 
 #[test]
+#[ignore = "full check: needs the real git"]
 fn a_helper_that_has_nothing_ends_the_asking() {
     let host = Host::new("credential-none");
     let maykr = helper(&host, "quit=true\\n");

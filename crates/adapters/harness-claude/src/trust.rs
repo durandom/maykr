@@ -72,14 +72,20 @@ fn set_trust(state: &mut Map<String, Value>, path: &str) -> bool {
 /// The paths to write so that the program started at `spot` does not ask,
 /// given what the state trusts already.
 fn wanted(state: &Map<String, Value>, spot: &Spot) -> Result<Vec<String>, ConfigError> {
-    let (dir, top, home) = (&*spot.dir, &*spot.top, &*spot.home);
+    let (dir, top) = (&*spot.dir, &*spot.top);
+    // An entry covers everything below its directory.
+    let holds_the_home = |place: &Path| spot.home.starts_with(place);
     let text = |path: &Path| match path.to_str() {
         Some(text) => Ok(text.to_owned()),
         None => Err(refused(format!("{} is not text", path.display()))),
     };
-    if dir == home || top == home {
-        let why = "the harness keeps no trust for a home directory: a session works below it";
-        return Err(refused(format!("{}: {why}", dir.display())));
+    if holds_the_home(top) {
+        return Err(refused(format!(
+            "a session in {} needs trust for {}, and that would cover the whole home: it works in a \
+             directory below the home, and in no repository around it",
+            dir.display(),
+            top.display()
+        )));
     }
     let mut wanted = Vec::new();
     // The program's own walk: the directory and what lies above it, up to
@@ -89,7 +95,7 @@ fn wanted(state: &Map<String, Value>, spot: &Spot) -> Result<Vec<String>, Config
     if !trusted? {
         wanted.push(text(top)?);
     }
-    if let Some(main) = spot.main.as_deref().filter(|main| *main != home) {
+    if let Some(main) = spot.main.as_deref().filter(|main| !holds_the_home(main)) {
         let main = text(main)?;
         if !trusts(state, &main) {
             wanted.push(main);
@@ -420,6 +426,32 @@ mod tests {
             matches!(refused, ConfigError::Refused { .. }),
             "{refused:?}"
         );
+    }
+
+    /// Its entry would cover the whole home as well.
+    #[test]
+    fn a_repository_around_the_home_is_trusted_neither_as_a_top_nor_as_a_main_checkout() {
+        let scratch = Scratch::new("{}");
+        let gitdir = scratch.dir(".git/worktrees/fix");
+        for dir in [scratch.dir("home/work"), scratch.dir("beside")] {
+            let refused = scratch.trust(&dir).unwrap_err();
+            assert!(
+                matches!(refused, ConfigError::Refused { .. }),
+                "{refused:?}"
+            );
+            // It names what would be trusted.
+            let around = scratch.0.display().to_string();
+            assert!(refused.to_string().contains(&around), "{refused}");
+        }
+        assert_eq!(fs::read_to_string(scratch.file()).unwrap(), "{}");
+        // Its worktree is trusted for itself.
+        let worktree = scratch.dir("trees/fix");
+        let text = format!("gitdir: {}\n", gitdir.display());
+        fs::write(worktree.join(".git"), text).unwrap();
+        assert_eq!(scratch.trust(&worktree), Ok(Trusted::New));
+        let state = scratch.state();
+        assert!(trusts(&state, key(&worktree)) && !trusts(&state, key(&scratch.0)));
+        assert_eq!(scratch.trust(&worktree), Ok(Trusted::Already));
     }
 
     /// What lies in a directory says of which repository it is a worktree,

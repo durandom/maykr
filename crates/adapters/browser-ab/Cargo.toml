@@ -12,3 +12,4 @@ maykr-core = { path = "../../maykr-core" }
 [dev-dependencies]
 # Reads what the real tool says of its background programs.
 serde_json = "1"
+maykr-testkit = { path = "../../maykr-testkit" }

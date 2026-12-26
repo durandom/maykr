@@ -1,16 +1,14 @@
 [package]
 name = "maykr-harness-codex"
-description = "The Harness facade over codex. Not built yet: a shell with its name and its profile that refuses every plan."
+description = "The Harness facade over codex. How a session is started as the normal terminal program, the settings it is given, the trust for the directory it works in, and the check of a version."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
-# What the adapter will need is named here already. The package that builds
-# it then changes neither this file nor the lock file, which all share.
 [dependencies]
 serde_json = "1"
-# Sets a key in the text of a TOML file and leaves the rest as it is.
+# Says where a key stands in the text of a TOML file.
 toml_edit = "0.25"
 maykr-core = { path = "../../maykr-core" }
 # The steps that put a tool on a host, and the way to another host's files.
@@ -19,9 +17,6 @@ maykr-daemon = { path = "../../maykr-daemon" }
 maykr-harness-files = { path = "../harness-files" }
 
 [dev-dependencies]
-# A session that calls the daemon: the same stage as the first adapter's.
-maykr-api = { path = "../../maykr-api" }
-maykr-cli = { path = "../../maykr-cli" }
 # The manager of the tools: installing the program is tested through it.
 maykr-engine = { path = "../../maykr-engine" }
 # The real test starts the real program in a server of its own.

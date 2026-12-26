@@ -129,13 +129,13 @@ impl WorktreesBench for FarLab {
     }
 }
 
-maykr_testkit::worktrees_contract!(|| Box::new(FarLab::new()), unless skipped);
+maykr_testkit::worktrees_contract!(#[ignore = "full check: needs the real wt"] || Box::new(FarLab::new()), unless skipped);
 
 #[test]
+#[ignore = "full check: needs the real wt"]
 fn the_projects_hooks_run_there_once() {
     if let Some(reason) = skipped() {
-        eprintln!("not run: {reason}");
-        return;
+        return maykr_testkit::not_run(&reason);
     }
     let mut lab = FarLab::new();
     let first = seat("sentinel@maykr/maykr-12");

@@ -74,10 +74,10 @@ fn daemon(
 }
 
 #[test]
+#[ignore = "full check: needs the real bd"]
 fn a_project_that_is_added_gets_a_work_store_in_the_daemons_home_and_a_new_start_opens_it() {
     if let Some(why) = skipped() {
-        eprintln!("not run: {why}");
-        return;
+        return maykr_testkit::not_run(&why);
     }
     let scratch = Scratch::new("projects");
     let home = home(&scratch);
@@ -203,10 +203,10 @@ fn a_project_that_is_added_gets_a_work_store_in_the_daemons_home_and_a_new_start
 }
 
 #[test]
+#[ignore = "full check: needs the real bd"]
 fn a_seat_taken_by_hand_gets_what_the_projects_behind_the_stores_give() {
     if let Some(why) = skipped() {
-        eprintln!("not run: {why}");
-        return;
+        return maykr_testkit::not_run(&why);
     }
     let scratch = Scratch::new("by-hand");
     let home = home(&scratch);
@@ -222,10 +222,10 @@ fn a_seat_taken_by_hand_gets_what_the_projects_behind_the_stores_give() {
 }
 
 #[test]
+#[ignore = "full check: needs the real bd"]
 fn what_can_be_opened_is_what_the_projects_behind_the_stores_say() {
     if let Some(why) = skipped() {
-        eprintln!("not run: {why}");
-        return;
+        return maykr_testkit::not_run(&why);
     }
     let scratch = Scratch::new("openings");
     let home = home(&scratch);
@@ -246,10 +246,10 @@ fn what_can_be_opened_is_what_the_projects_behind_the_stores_say() {
 }
 
 #[test]
+#[ignore = "full check: needs the real bd"]
 fn adding_reports_new_only_for_a_store_it_made() {
     if let Some(why) = skipped() {
-        eprintln!("not run: {why}");
-        return;
+        return maykr_testkit::not_run(&why);
     }
     let scratch = Scratch::new("projects-add");
     let home = home(&scratch);
@@ -310,10 +310,10 @@ fn old_checkout(scratch: &Scratch) -> (PathBuf, [BeadId; 4]) {
 /// The way the Slayer goes: the export as `HOW` says it, then one request
 /// that adds the Project and brings its old beads along.
 #[test]
+#[ignore = "full check: needs the real bd"]
 fn a_made_up_old_store_comes_over_whole() {
     if let Some(why) = skipped() {
-        eprintln!("not run: {why}");
-        return;
+        return maykr_testkit::not_run(&why);
     }
     let scratch = Scratch::new("old-store");
     let (checkout, [epic, door, cart, board]) = old_checkout(&scratch);

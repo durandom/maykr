@@ -8,9 +8,10 @@ use crate::support::{
 };
 
 #[test]
+#[ignore = "full check: needs the real bd"]
 fn a_backup_restores_into_a_new_directory_with_every_bead_and_the_whole_journal() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     let mut store = new_store();
     let slayer = Actor::Slayer;
@@ -75,9 +76,10 @@ fn a_backup_restores_into_a_new_directory_with_every_bead_and_the_whole_journal(
 }
 
 #[test]
+#[ignore = "full check: needs the real bd"]
 fn a_restore_refuses_a_place_where_something_is_and_a_backup_that_is_none() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     let store = new_store();
     let scratch = Scratch::new("restore");
