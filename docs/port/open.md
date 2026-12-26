@@ -197,8 +197,9 @@ Rehearsal:
     repository, pushes to no main line, and lands only with `maykr land`".
 13. What yolo removes: the session can run every command and change every file of the account
     it runs under. It can steer by dropping its token where `trust = "none"`, write into the
-    Slayer's checkouts, and push past the gate where the forge lets that account. The text of
-    the role is the only fence. The documentation advises the mode for containers and VMs only.
+    Slayer's checkouts, and push past the gate where the forge lets that account. Two fences are
+    left: the text of the role, and the guard, which stops a command that destroys what nothing
+    brings back (`docs/port/guard.md`). The documentation advises the mode for containers and VMs only.
 14. Under `trust = "none"` every caller without a token is the Slayer. A session that drops its
     token could open a session as well as say go.
 15. A daemon from before this piece cannot read a ledger with an opened seat. Leave the seat

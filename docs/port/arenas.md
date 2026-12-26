@@ -217,7 +217,8 @@ What a person must provide on a second host:
    login.
 2. The mux's tool, and its server as a service of that account that outlives a logout (on Linux:
    lingering). Its path goes into `[arena.<name>] mux` of `tools.toml`.
-3. git, a login of the harness, and an archive of maykr for that platform.
+3. git, a login of the harness, and an archive of maykr for that platform. The guard's tool is placed by
+   the daemon (`maykr tool upgrade dcg --arena <name>`); on Linux `xz` has to be there for that.
 4. An address of the daemon's host that is reached from there, for `listen` and for `daemon` in
    `arenas.toml`. `reach` and `mux` say how the daemon gets there.
 

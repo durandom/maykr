@@ -146,7 +146,8 @@ login.
 - A second `seat take` from the same terminal is allowed and gives a new token.
 - The session in a taken seat runs without the role's limits and without shims. Its harness can
   do what the Slayer's shell can, a push past the gate included. The text of the role is the
-  only fence.
+  only fence: the guard is not asked either, since that session runs on the Slayer's own settings
+  (`docs/port/guard.md`).
 - The names are `take` and `leave`. Claim and release mean beads here.
 - A dot is no sign of a terminal's name for the CLI. Rex uses none today.
 
