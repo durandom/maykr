@@ -827,9 +827,7 @@ impl<'a> Reader<'a> {
     /// commands.
     fn begins_a_sum(&self) -> bool {
         let before = self.read.strip_suffix('(');
-        self.before == '('
-            && before.is_some_and(|it| !it.ends_with(['<', '>', '=']))
-            && is_a_sum(self.rest)
+        before.is_some_and(|it| !it.ends_with(['<', '>', '='])) && is_a_sum(self.rest)
     }
 
     /// Notes where a command ends whose line goes on. The second half of `&&`
@@ -1690,8 +1688,8 @@ mod tests {
             ("a <(b c) d", &["b|c", "a|d"]),
             // Two brackets are no sum there, but three are one in a bracket.
             (
-                "a <((b c)) >((d); e) =((f))",
-                &["b|c", "(b c)", "d", "(d)", "e", "f", "(f)", "a|=((f))"],
+                "a <((b c)) >((d)) =((e))",
+                &["b|c", "(b c)", "d", "(d)", "e", "(e)", "a|=((e))"],
             ),
             ("a <(((b < c)))", &["(b", "((b < c))", "a"]),
             // A sum has both its ends side by side, or it is none.
