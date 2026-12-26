@@ -244,6 +244,55 @@ fn the_guide_to_onboard_leaves_the_go_to_the_slayer() {
     }
 }
 
+/// The same guide serves the onboarding session the daemon opens and an
+/// agent the Slayer opened by hand in the checkout.
+#[test]
+fn the_guide_to_onboard_is_for_the_session_the_daemon_opens_too() {
+    let text = read("onboard");
+    for must in [
+        // Where it is read, and what the session was told already.
+        "`maykr onboard open <path> --apply`",
+        "your first message names what the Slayer chose",
+        "key, remote, base, old beads or not",
+        "do not ask for them again",
+        // The old beads go with the Project, in the one apply.
+        "`--adopt-from <directory>`",
+        "the one `--apply` brings the Project and its old beads",
+        // The repository's own word to agents is changed with a yes, on a
+        // branch, and never pushed without one.
+        "`AGENTS.md`",
+        "the files they include",
+        "`maykr guide` for the ways, `maykr ready` for what can start",
+        "Show the diff",
+        "commit it on a branch of its own",
+        "Never push without a yes for that one push",
+        // The status card, then the UAC, then the end.
+        "`maykr briefing` names the command that writes it",
+        "`o` in `maykr-hud`",
+        "`maykr onboard close <key>`",
+        // And the rule it began with.
+        "you show a preview, and only the Slayer applies a go",
+    ] {
+        assert!(text.contains(must), "{must:?} is not in {text}");
+    }
+    // The steps come in this order.
+    let order = [
+        "Run `maykr onboard`",
+        "Choose the check",
+        "ends with `--apply`",
+        "instruction files",
+        "status card",
+        "`maykr open uac`",
+        "`maykr onboard close <key>`",
+    ];
+    let mut from = 0;
+    for step in order {
+        let at = text[from..].find(step);
+        let at = at.unwrap_or_else(|| panic!("{step:?} does not come in its turn:\n{text}"));
+        from += at;
+    }
+}
+
 /// A seat can be taken by hand still. A way that is told is the one that
 /// needs no terminal opened before.
 #[test]
