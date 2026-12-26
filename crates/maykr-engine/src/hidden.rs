@@ -27,7 +27,7 @@ use std::time::Duration;
 
 use maykr_core::{
     ArenaName, BY_HAND, BeadStore, Forge, Gate, Ledger, LedgerError, LedgerState, Mux, SeatAddress,
-    Session, SummonId, Timestamp,
+    Session, SessionState, SummonId, Timestamp,
 };
 
 use crate::Engine;
@@ -133,7 +133,9 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
     ///
     /// The look of this very tick has to have missed it, too. While an Arena
     /// does not list its sessions, the person may undo the close, and the
-    /// stop would end a session that is at work again.
+    /// stop would end a session that is at work again. And it is asked about
+    /// once more right before the stop: what else a tick does may lie
+    /// between the two.
     pub(crate) fn stop_what_is_gone(
         &mut self,
         state: &mut LedgerState,
@@ -152,6 +154,10 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
         for (arena, id) in self.left(Stage::Endings, gone, |(_, id)| id.to_string()) {
             if self.enough(Stage::Endings, || id.to_string()) {
                 break;
+            }
+            // Back, or nobody can tell: the next look says which.
+            if self.mux.state(&arena, &id) != SessionState::Absent {
+                continue;
             }
             if self.mux.stop(&arena, &id).is_ok() {
                 state.ran.remove(&id);

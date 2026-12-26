@@ -503,6 +503,32 @@ fn a_daemon_killed_anywhere_while_a_session_may_run_on_starts_no_second_and_leav
     }
 }
 
+/// Between the look of a tick and its stop lies whatever else the tick does.
+/// A session that is back by then is at work.
+#[test]
+fn a_close_that_is_undone_right_after_the_look_costs_no_session() {
+    let w = world();
+    let id = w.at_work(&w.one, "s-1");
+    w.mux.close_in_app(&triton(), &id);
+    tick(&w, 3);
+    let (mux, back) = (w.mux.clone(), id.clone());
+    let undone = move || {
+        mux.undo_close(&triton(), &back);
+        Duration::ZERO
+    };
+    let pace = Pace {
+        elapsed: Rc::new(undone),
+        changes: Duration::MAX,
+        beat: Duration::MAX,
+    };
+
+    (w.engine().paced(pace, None).tick(t(3 + HIDDEN))).unwrap();
+
+    assert_eq!(w.mux.told_to_stop(), []);
+    assert_eq!(tick(&w, 4 + HIDDEN).crashed, []);
+    assert_eq!(w.mux.running(), [(triton(), id)]);
+}
+
 /// The ledger of another Project, copied or damaged: what it names is not
 /// this Project's to stop, and its session may be at work.
 #[test]
