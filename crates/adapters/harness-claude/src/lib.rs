@@ -67,7 +67,8 @@
 //!   and are not used. Bare mode is documented for scripted calls: other
 //!   tools, and authentication that does not "work normally". Safe mode
 //!   is made to switch customizations off, and what the daemon declares
-//!   (settings, plugins, the guard) is exactly that.
+//!   (settings, plugins, the guard) is exactly that. Neither runs a hook, so
+//!   the variables that switch them on are set to `0` (`config::NO_HOOKS`).
 //!
 //! What stops a start with a question, and how each is avoided, is listed
 //! in `PLAN.md` under step 9, "Rework 2026-12-23".
@@ -158,16 +159,17 @@ impl HarnessConfig for ClaudeHarness {
         for dir in &self.path {
             dirs.push(text(dir)?);
         }
+        let off = [SILENT].into_iter().chain(config::NO_HOOKS);
+        let mut env: BTreeMap<String, String> =
+            off.map(|name| (name.to_owned(), "0".to_owned())).collect();
+        env.insert("PATH".to_owned(), dirs.join(":"));
         Ok(Rendered {
             files: vec![PlanFile {
                 path: file,
                 text: host::text_of(&settings),
             }],
             args,
-            env: BTreeMap::from([
-                ("PATH".to_owned(), dirs.join(":")),
-                (SILENT.to_owned(), "0".to_owned()),
-            ]),
+            env,
             instructions: ask.profile.instructions(),
             leaks,
         })
