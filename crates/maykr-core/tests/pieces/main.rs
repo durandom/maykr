@@ -72,7 +72,8 @@ fn adopt(requests: &[Vec<OldBead>]) -> (BTreeMap<BeadId, Bead>, Adopted) {
     }
     all.new.sort();
     all.taken.sort();
-    all.dropped.sort_by_key(|link| (link.from.clone(), link.to.clone()));
+    all.dropped
+        .sort_by_key(|link| (link.from.clone(), link.to.clone()));
     let held = store.list(&BeadFilter::default()).expect("the beads");
     let held = held.into_iter().map(|mut bead| {
         // The number of a comment is its place in the journal.
@@ -312,7 +313,10 @@ fn a_long_chain_is_cut_in_no_time() {
     beads.push(old("n0"));
     let begun = Instant::now();
     let cut = cut(&beads, at_most(Duration::from_secs(3)));
-    assert!(begun.elapsed() < Duration::from_secs(20), "it takes too long");
+    assert!(
+        begun.elapsed() < Duration::from_secs(20),
+        "it takes too long"
+    );
     assert!(cut.len() > 5, "{}", cut.len());
     let mut here = BTreeSet::new();
     for piece in &cut {

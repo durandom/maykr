@@ -309,6 +309,7 @@ impl Proposal {
                 time_limit: self.time_limit,
             },
             backlog: self.old.map(|old| old.backlog),
+            part: maykr_api::Part::All,
         })
     }
 }

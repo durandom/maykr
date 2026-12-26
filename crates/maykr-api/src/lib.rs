@@ -33,7 +33,7 @@ pub use mint::Minting;
 pub use projects::{
     Added, ByHand, Declaration, MayOpen, Parts, Placed, ProjectError, Projects, holds_credential,
 };
-pub use request::{Request, Since, TerminalClaim, Verb, WhichSession, Who};
+pub use request::{Part, Request, Since, TerminalClaim, Verb, WhichSession, Who};
 pub use response::{
     AdoptedView, AffectedView, ApiError, BeadRow, BeadView, BriefView, BriefingView, CommentView,
     EffectiveView, EntryView, ErrorCode, Home, InboxView, LoginView, LoneCommitView, MailView,

@@ -28,6 +28,7 @@ pub(crate) fn bring<S: BeadStore>(
         there: count(done.there.len()),
         taken: done.taken,
         dropped: done.dropped,
+        not_cleaned: done.not_cleaned,
     })
 }
 
@@ -61,10 +62,12 @@ fn words(adopted: &AdoptedView, left_out: &[LeftOut]) -> String {
         there,
         taken,
         dropped,
+        // The one who asked is told. It says nothing about the beads.
+        not_cleaned: _,
     } = adopted;
     let mut lines = vec![format!(
         "Old beads came over: {} ({open} open, {closed} closed). There already: {there}.",
-        open.saturating_add(*closed)
+        adopted.came()
     )];
     let mut line = |start: &str, names: Vec<String>| {
         if !names.is_empty() {

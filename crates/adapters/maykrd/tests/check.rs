@@ -1163,6 +1163,7 @@ fn the_daemon_writes_a_declared_project_into_its_own_configuration() {
         project: project.clone(),
         declaration: declared(),
         backlog: None,
+        part: maykr_api::Part::All,
     });
     let now = Timestamp::from_unix_millis(1_798_000_000_000);
 

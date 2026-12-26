@@ -145,6 +145,7 @@ fn with_apply_the_beads_come_over_and_the_answer_says_which_did_not() {
                 there: 3,
                 taken: vec![here.clone()],
                 dropped: Vec::new(),
+                not_cleaned: None,
             },
             left_out: Vec::new(),
         },

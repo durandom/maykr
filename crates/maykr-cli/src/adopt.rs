@@ -152,7 +152,11 @@ pub fn plan(parsed: &Parsed, env: &Env, json: bool) -> Result<Plan, String> {
     let old = Old::read(env, file)?;
     if parsed.has("apply") {
         let backlog = old.backlog;
-        return Ok(Plan::Send(Verb::ProjectAdopt { project, backlog }));
+        return Ok(Plan::Send(Verb::ProjectAdopt {
+            project,
+            backlog,
+            part: maykr_api::Part::All,
+        }));
     }
     let help = [format!(
         "Show this to the Slayer. On their yes run `maykr {} {project} {} --apply`",
