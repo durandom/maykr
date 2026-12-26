@@ -5,6 +5,8 @@
 #![allow(dead_code)]
 
 mod before;
+#[path = "../guard/mod.rs"]
+mod guard;
 mod hooks;
 mod hosted;
 mod person;
@@ -47,11 +49,40 @@ pub fn text(value: &Value) -> String {
         .to_owned()
 }
 
+/// Puts a stand-in for the guard's tool there, with the real program behind
+/// the shims to ask it. The real tool is what `tests/real.rs` of the guard's
+/// adapter asks.
+fn place_guard(path: &Path) {
+    fs::write(path, guard::TOOL).unwrap();
+    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
 /// Which part is played.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Play {
     One,
     Ten,
+}
+
+/// Runs the words of a guard with a question about a command. Gives the exit
+/// code and what was said.
+pub fn ask_guard(words: &[String], command: &str) -> (Option<i32>, String) {
+    let question = serde_json::json!({
+        "tool_name": "Bash", "tool_input": { "command": command }, "cwd": "/",
+    });
+    let mut guard = Command::new(&words[0])
+        .args(&words[1..])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = guard.stdin.take().unwrap();
+    stdin.write_all(question.to_string().as_bytes()).unwrap();
+    drop(stdin);
+    let out = guard.wait_with_output().unwrap();
+    let said = String::from_utf8_lossy(&out.stderr).into_owned();
+    (out.status.code(), said)
 }
 
 fn run(command: &mut Command) -> Output {
@@ -598,14 +629,17 @@ impl Stage {
                 None
             }
         };
+        let guard = stage.path("bin/guard");
+        place_guard(&guard);
         let mut programs = format!(
-            "ssh = \"{}\"\nstore = \"{}\"\nmux = \"{}\"\ngit = \"{}\"\nmaykr = \"{}\"\nshim = \"{}\"\npath = [\"{}\", \"/usr/bin\", \"/bin\"]\n\n[harness]\nclaude = \"{}\"\n",
+            "ssh = \"{}\"\nstore = \"{}\"\nmux = \"{}\"\ngit = \"{}\"\nmaykr = \"{}\"\nshim = \"{}\"\nguard = \"{}\"\npath = [\"{}\", \"/usr/bin\", \"/bin\"]\n\n[harness]\nclaude = \"{}\"\n",
             ssh.display(),
             wrapper.display(),
             on_path("rex").display(),
             git.display(),
             own.join("maykr").display(),
             built("maykr-shim").display(),
+            guard.display(),
             git_program().parent().unwrap().display(),
             harness.display()
         );
@@ -626,10 +660,11 @@ impl Stage {
             let tools = far.join("tools");
             stage.session_programs(&tools);
             fs::copy(built("maykr-shim"), bin.join("maykr-shim")).unwrap();
+            place_guard(&bin.join("guard"));
             fs::copy(&harness, bin.join("harness")).unwrap();
             std::os::unix::fs::symlink(on_path("rex"), bin.join("rex")).unwrap();
             programs.push_str(&format!(
-                "\n[arena.triton]\nmux = \"{0}/rex\"\ngit = \"{1}/git\"\nmaykr = \"{1}/maykr\"\nshim = \"{0}/maykr-shim\"\npath = [\"/usr/bin\", \"/bin\"]\n\n[arena.triton.harness]\nclaude = \"{0}/harness\"\n",
+                "\n[arena.triton]\nmux = \"{0}/rex\"\ngit = \"{1}/git\"\nmaykr = \"{1}/maykr\"\nshim = \"{0}/maykr-shim\"\nguard = \"{0}/guard\"\npath = [\"/usr/bin\", \"/bin\"]\n\n[arena.triton.harness]\nclaude = \"{0}/harness\"\n",
                 bin.display(),
                 tools.display()
             ));
@@ -969,6 +1004,40 @@ impl Stage {
     pub fn sessions_reported(&self, seat: &str) -> usize {
         let reported = |line: &&Line| line.seat == seat && line.what.starts_with("reports ");
         self.standin().iter().filter(reported).count()
+    }
+
+    /// Checks that every session that started found the guard in its settings,
+    /// and that it said no to what destroys and nothing to the other.
+    pub fn every_session_has_its_guard(&self) {
+        let log = self.standin();
+        let count = |what: &str| log.iter().filter(|l| l.what.starts_with(what)).count();
+        let started = count("started in ");
+        assert!(started > 0, "no session started");
+        let no = "the guard about `git reset --hard HEAD~1`: 2 maykr: refused: ";
+        assert_eq!(count(no), started, "{log:#?}");
+        assert_eq!(count("the guard about `git status`: 0 "), started);
+    }
+
+    /// The words the harness of the one session of a Project runs before a
+    /// command, as its settings say them.
+    pub fn guard_words(&self, project: &str) -> Vec<String> {
+        let sessions = self.session_directories(project);
+        assert_eq!(sessions.len(), 1, "{sessions:?}");
+        let dir = self.state.join("projects").join(project).join("sessions");
+        let settings = dir.join(&sessions[0]).join("settings.json");
+        let settings = fs::read_to_string(settings).unwrap();
+        let settings: Value = serde_json::from_str(&settings).unwrap();
+        let hook = &settings["hooks"]["PreToolUse"][0]["hooks"][0];
+        let args = hook["args"].as_array().unwrap().iter();
+        std::iter::once(&hook["command"])
+            .chain(args)
+            .map(text)
+            .collect()
+    }
+
+    /// Takes the guard's tool off the daemon's own host.
+    pub fn takes_the_guard_away(&self) {
+        fs::remove_file(self.path("bin/guard")).unwrap();
     }
 
     /// Checks that every session saw the answer to its report, but at most
