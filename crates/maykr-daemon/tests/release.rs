@@ -655,6 +655,7 @@ fn a_download_that_needs_longer_than_one_piece_goes_on_where_it_was() {
 }
 
 #[test]
+#[ignore = "full check: waits for seconds of real time"]
 fn a_download_that_does_not_move_or_never_ends_is_given_up_on_and_leaves_nothing() {
     for (bytes, why) in [(0, "nothing more came"), (1000, "it is given up on")] {
         let hosts = Hosts::new("stuck");
@@ -838,20 +839,16 @@ fn moves(call: &Call) -> bool {
         .is_some_and(|script| script.contains("mv "))
 }
 
-fn die_and_repair(what: &str, prepared: &[&str], act: impl Fn(&Hosts, Rc<dyn ArenaExec>)) {
-    // Once without a death, to learn which commands there are.
-    let hosts = Hosts::new(what);
-    for version in prepared {
-        assert!(hosts.upgrade(version, &nobody()).good());
-    }
-    let there = hosts.scratch.path().join("there/home/work");
-    let kept = hosts.scratch.path().join("kept");
-    let copy = |from: &Path, to: &Path| {
-        let _ = fs::remove_dir_all(to);
-        let copied = Command::new("/bin/cp").arg("-R").arg(from).arg(to).status();
-        assert!(copied.unwrap().success());
+fn die_and_repair(what: &str, prepared: &[&str], act: impl Fn(&Hosts, Rc<dyn ArenaExec>) + Sync) {
+    let made = || {
+        let hosts = Hosts::new(what);
+        for version in prepared {
+            assert!(hosts.upgrade(version, &nobody()).good());
+        }
+        hosts
     };
-    copy(&there, &kept);
+    // Once without a death, to learn which commands there are.
+    let hosts = made();
     let start = hosts.far.calls().len();
     act(&hosts, Rc::new(hosts.far.clone()));
     let calls = hosts.far.calls()[start..].to_vec();
@@ -868,6 +865,32 @@ fn die_and_repair(what: &str, prepared: &[&str], act: impl Fn(&Hosts, Rc<dyn Are
     }
     assert!(deaths.iter().filter(|death| death.line.is_some()).count() > 15);
 
+    // Every death is a story of its own. They are played side by side, each
+    // lane on two hosts of its own.
+    const SIDE_BY_SIDE: usize = 8;
+    std::thread::scope(|scope| {
+        for lane in 0..SIDE_BY_SIDE {
+            let deaths = deaths.iter().copied().skip(lane).step_by(SIDE_BY_SIDE);
+            let (made, act) = (&made, &act);
+            scope.spawn(move || die_each(&made(), deaths, act));
+        }
+    });
+}
+
+/// Every one of these deaths from the same start, and what is left of it.
+fn die_each(
+    hosts: &Hosts,
+    deaths: impl Iterator<Item = Death>,
+    act: impl Fn(&Hosts, Rc<dyn ArenaExec>),
+) {
+    let there = hosts.scratch.path().join("there/home/work");
+    let kept = hosts.scratch.path().join("kept");
+    let copy = |from: &Path, to: &Path| {
+        let _ = fs::remove_dir_all(to);
+        let copied = Command::new("/bin/cp").arg("-R").arg(from).arg(to).status();
+        assert!(copied.unwrap().success());
+    };
+    copy(&there, &kept);
     for death in deaths {
         copy(&kept, &there);
         let mortal = Mortal {
@@ -875,7 +898,7 @@ fn die_and_repair(what: &str, prepared: &[&str], act: impl Fn(&Hosts, Rc<dyn Are
             death,
             seen: RefCell::new(0),
         };
-        act(&hosts, Rc::new(mortal));
+        act(hosts, Rc::new(mortal));
 
         // What the sessions would run is whole, and passed its check.
         let runs = hosts

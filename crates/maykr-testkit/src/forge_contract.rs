@@ -49,15 +49,23 @@ macro_rules! cases {
         /// Expands to one test per case of the Forge contract. The argument
         /// is an expression that can be called without arguments and gives a
         /// new bench in a box.
+        ///
+        /// A mark in front of the expression goes on every case:
+        /// `#[ignore = "..."]` keeps a contract that needs a real tool out of
+        /// the everyday check. See `docs/build/fast.md`.
         #[macro_export]
         macro_rules! forge_contract {
-            ($make:expr) => {
+            (#[$mark:meta] $make:expr) => {
                 $(
                     #[test]
+                    #[$mark]
                     fn $name() {
                         $crate::forge_contract::run_case(stringify!($name), &mut *($make)());
                     }
                 )+
+            };
+            ($make:expr) => {
+                $crate::forge_contract!(#[cfg(test)] $make);
             };
         }
     };

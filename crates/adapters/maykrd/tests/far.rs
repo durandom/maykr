@@ -240,6 +240,7 @@ fn summon(seq: u32) -> (SummonId, LaunchSpec) {
 }
 
 #[test]
+#[ignore = "full check: needs the real git"]
 fn everything_of_a_session_is_made_on_its_arena_and_removed_there() {
     let mut it = far();
     let daemon = it.site.lab.dir("daemon");
@@ -311,6 +312,7 @@ fn everything_of_a_session_is_made_on_its_arena_and_removed_there() {
 /// here they would be the daemon's own, and its sessions would start on
 /// the daemon's host.
 #[test]
+#[ignore = "full check: needs the real git"]
 fn the_mux_of_an_arena_is_asked_over_there_whatever_its_word() {
     let it = far();
     let tool = it.far.path("bin/mux").display().to_string();
@@ -337,6 +339,7 @@ fn the_mux_of_an_arena_is_asked_over_there_whatever_its_word() {
 }
 
 #[test]
+#[ignore = "full check: needs the real git"]
 fn every_session_is_given_a_browser_of_its_own_and_nothing_is_made_for_it() {
     let mut it = far();
     // The daemon's own host, and another one.
@@ -362,6 +365,7 @@ fn every_session_is_given_a_browser_of_its_own_and_nothing_is_made_for_it() {
 }
 
 #[test]
+#[ignore = "full check: needs the real git"]
 fn work_that_is_nowhere_else_is_never_removed() {
     let mut it = far();
     let (id, spec) = summon(1);
@@ -393,6 +397,7 @@ fn work_that_is_nowhere_else_is_never_removed() {
 /// of the role would be told. Its terminal is looked for with the mux of
 /// the daemon, on the server of the role's Arena.
 #[test]
+#[ignore = "full check: needs the real git"]
 fn a_seat_taken_by_hand_is_told_what_a_session_of_the_coordinating_role_is_told() {
     let it = far();
     let project: ProjectKey = "widget".parse().unwrap();
@@ -412,6 +417,7 @@ fn a_seat_taken_by_hand_is_told_what_a_session_of_the_coordinating_role_is_told(
 /// role files say: the shipped one of the UAC has a table for it. They are
 /// read when the daemon starts.
 #[test]
+#[ignore = "full check: needs the real git"]
 fn what_can_be_opened_is_what_the_role_files_say_when_the_daemon_starts() {
     let it = far();
     let project: ProjectKey = "widget".parse().unwrap();
@@ -448,6 +454,7 @@ fn what_can_be_opened_is_what_the_role_files_say_when_the_daemon_starts() {
 /// No session of such a role could be started: the Slayer hears it when the
 /// daemon starts, and not from a session that does not come.
 #[test]
+#[ignore = "full check: needs the real git"]
 fn a_role_on_a_harness_that_may_not_run_refuses_the_project_and_says_which() {
     let project: ProjectKey = "widget".parse().unwrap();
     let refused = |change: fn(&Site)| {
@@ -549,6 +556,7 @@ fn arena_tools(it: &Far) -> Tools {
 }
 
 #[test]
+#[ignore = "full check: needs the real git"]
 fn a_managed_program_is_placed_there_and_a_session_then_runs_it_by_a_path_that_stays() {
     let mut it = far();
     let config = it.site.lab.dir("daemon/config/tools.toml");
@@ -647,6 +655,7 @@ fn a_release_has_the_status_line_beside_the_cli() {
 }
 
 #[test]
+#[ignore = "full check: needs the real git"]
 fn on_the_daemons_own_host_no_program_is_managed_by_this_word() {
     let it = far();
     let shared = it.site.shared(Rc::new(it.far.clone()));
@@ -672,6 +681,7 @@ fn on_the_daemons_own_host_no_program_is_managed_by_this_word() {
 /// The daemon asks the mux of its own host with its own tool, and that of
 /// another host with the tool there.
 #[test]
+#[ignore = "full check: needs the real git"]
 fn the_table_of_an_arena_names_its_mux_when_it_is_another_host_and_only_then() {
     let it = far();
     let shared = it.site.shared(Rc::new(it.far.clone()));
@@ -825,6 +835,7 @@ impl Played {
 }
 
 #[test]
+#[ignore = "full check: needs the real git"]
 fn the_worktree_of_a_landed_seat_is_removed_on_its_arena_after_its_time() {
     let played = Played::new();
     let (_, tree) = played.landed();
@@ -862,6 +873,7 @@ fn the_worktree_of_a_landed_seat_is_removed_on_its_arena_after_its_time() {
 }
 
 #[test]
+#[ignore = "full check: needs the real git"]
 fn an_arena_without_a_program_starts_nothing_and_says_which() {
     let mut it = far();
     let shim = it.far.path("bin/maykr-shim");
@@ -885,6 +897,7 @@ fn an_arena_without_a_program_starts_nothing_and_says_which() {
 /// A harness that is named there and lies nowhere stops the sessions that
 /// run on it, and no other.
 #[test]
+#[ignore = "full check: needs the real git"]
 fn a_start_there_asks_for_the_program_of_its_own_harness_and_of_no_other() {
     let mut it = far();
     let gone = it.far.path("bin/gone");
@@ -908,6 +921,7 @@ fn a_start_there_asks_for_the_program_of_its_own_harness_and_of_no_other() {
 }
 
 #[test]
+#[ignore = "full check: needs the real git"]
 fn an_arena_nobody_described_opens_no_project() {
     for (file, from, to, says) in [
         (
@@ -972,6 +986,7 @@ fn about_triton(report: &Report) -> Vec<String> {
 }
 
 #[test]
+#[ignore = "full check: needs the real git"]
 fn an_arena_with_everything_there_is_ok_and_the_check_only_reads() {
     let site = checked();
     let before = (below(&site.lab.dir("far")), below(&site.lab.dir("daemon")));
@@ -987,6 +1002,7 @@ fn an_arena_with_everything_there_is_ok_and_the_check_only_reads() {
 }
 
 #[test]
+#[ignore = "full check: needs the real git"]
 fn what_is_missing_on_an_arena_gets_one_line_with_what_to_do() {
     type Break = fn(&Site);
     let cases: [(&str, Break); 13] = [
@@ -1051,6 +1067,7 @@ fn what_is_missing_on_an_arena_gets_one_line_with_what_to_do() {
 /// Nobody else would say so: a server that does not run is no absence of
 /// the Arena, and only the daemon's log tells of it.
 #[test]
+#[ignore = "full check: needs the real git"]
 fn the_check_says_when_no_mux_server_answers_there() {
     let site = checked();
     let mux = site.lab.dir("far").join("bin/mux");
@@ -1074,6 +1091,7 @@ fn the_check_says_when_no_mux_server_answers_there() {
 /// stands on the one answer about its tool: no second question, which the
 /// way there might not carry, stands between that answer and the mux.
 #[test]
+#[ignore = "full check: needs the real git"]
 fn the_tool_of_the_mux_says_its_version_once_and_then_the_mux_is_asked() {
     let site = checked();
     let far = site.lab.dir("far");
@@ -1100,6 +1118,7 @@ fn the_tool_of_the_mux_says_its_version_once_and_then_the_mux_is_asked() {
 /// A question nobody answered is no word that the tool is not there, which
 /// another line would have named: its version and its mux were not asked.
 #[test]
+#[ignore = "full check: needs the real git"]
 fn a_tool_nobody_could_ask_about_is_said_and_the_arena_is_not_called_ok() {
     let site = checked();
     let far = site.lab.dir("far").display().to_string();
@@ -1130,6 +1149,7 @@ fn a_tool_nobody_could_ask_about_is_said_and_the_arena_is_not_called_ok() {
 
 /// Its mux was not asked, so nobody may read that it answered.
 #[test]
+#[ignore = "full check: needs the real git"]
 fn an_arena_that_names_no_mux_is_not_said_to_be_ok() {
     let site = checked();
     site.edit("arenas.toml", "mux = \"own\"\nreach", "reach");
@@ -1144,6 +1164,7 @@ fn an_arena_that_names_no_mux_is_not_said_to_be_ok() {
 /// started: a wrong one costs three starts. Only a daemon that runs can
 /// answer.
 #[test]
+#[ignore = "full check: needs the real git"]
 fn the_check_asks_from_there_whether_the_daemon_answers() {
     let site = checked();
     let asked = site.lab.dir("far").join("asked");
@@ -1181,6 +1202,7 @@ fn the_check_asks_from_there_whether_the_daemon_answers() {
 /// The line about the programs names it. That it could not ask the daemon
 /// either is no second finding.
 #[test]
+#[ignore = "full check: needs the real git"]
 fn while_a_daemon_runs_a_maykr_that_is_no_program_there_is_named_once() {
     type Break = fn(&Path);
     let cases: [Break; 2] = [
@@ -1203,6 +1225,7 @@ fn while_a_daemon_runs_a_maykr_that_is_no_program_there_is_named_once() {
 
 /// It asked nobody, so nobody may read that the daemon answered.
 #[test]
+#[ignore = "full check: needs the real git"]
 fn a_maykr_that_cannot_be_run_there_is_not_said_to_reach_the_daemon() {
     let site = checked();
     fs::create_dir_all(site.home.state()).unwrap();
@@ -1225,6 +1248,7 @@ fn a_maykr_that_cannot_be_run_there_is_not_said_to_reach_the_daemon() {
 }
 
 #[test]
+#[ignore = "full check: needs the real git"]
 fn a_login_that_is_not_seen_is_a_note_and_what_is_in_the_state_is_not_shown() {
     let site = checked();
     let state = site.lab.dir("far").join("home/agent/.claude.json");
@@ -1237,6 +1261,7 @@ fn a_login_that_is_not_seen_is_a_note_and_what_is_in_the_state_is_not_shown() {
 }
 
 #[test]
+#[ignore = "full check: needs the real git"]
 fn a_table_for_an_arena_nobody_declared_is_named() {
     let site = checked();
     let path = site.lab.dir("daemon/config/tools.toml");
@@ -1263,6 +1288,7 @@ fn others_came_and_went(played: &Played) {
 }
 
 #[test]
+#[ignore = "full check: needs the real git"]
 fn the_worktree_of_a_landed_seat_outlives_the_session_the_mux_forgets() {
     let played = Played::new();
     let (id, tree) = played.landed();
@@ -1278,6 +1304,7 @@ fn the_worktree_of_a_landed_seat_outlives_the_session_the_mux_forgets() {
 }
 
 #[test]
+#[ignore = "full check: needs the real git"]
 fn the_worktree_of_an_open_bead_outlives_the_session_the_mux_forgets() {
     let played = Played::new();
     let (id, tree) = played.landed_or(false);
@@ -1382,6 +1409,7 @@ impl Left {
 }
 
 #[test]
+#[ignore = "full check: needs the real git"]
 fn what_a_dropped_project_left_goes_after_a_week_and_its_record_stays() {
     let left = Left::new();
     left.it.mux.end(&triton(), &left.id);
@@ -1412,6 +1440,7 @@ fn what_a_dropped_project_left_goes_after_a_week_and_its_record_stays() {
 }
 
 #[test]
+#[ignore = "full check: needs the real git"]
 fn a_dropped_project_loses_nothing_that_is_nowhere_else() {
     type Do = fn(&Left);
     let cases: [(&str, Do, Do, &str); 5] = [
@@ -1486,6 +1515,7 @@ fn a_dropped_project_loses_nothing_that_is_nowhere_else() {
 }
 
 #[test]
+#[ignore = "full check: needs the real git"]
 fn a_project_somebody_may_need_is_not_taken_for_dropped() {
     // Its session runs on.
     let left = Left::new();
@@ -1522,6 +1552,7 @@ fn a_project_somebody_may_need_is_not_taken_for_dropped() {
 }
 
 #[test]
+#[ignore = "full check: needs the real git"]
 fn a_removal_the_daemon_died_in_is_finished_by_the_next_one() {
     let left = Left::new();
     left.it.mux.end(&triton(), &left.id);

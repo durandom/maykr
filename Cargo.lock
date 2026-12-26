@@ -683,6 +683,7 @@ name = "maykr-browser-ab"
 version = "0.0.0"
 dependencies = [
  "maykr-core",
+ "maykr-testkit",
  "serde_json",
 ]
 
@@ -829,8 +830,6 @@ dependencies = [
 name = "maykr-harness-codex"
 version = "0.0.0"
 dependencies = [
- "maykr-api",
- "maykr-cli",
  "maykr-core",
  "maykr-daemon",
  "maykr-engine",

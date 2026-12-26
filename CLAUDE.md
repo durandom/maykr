@@ -31,13 +31,33 @@ before any work. `docs/scenarios.md` is the stress test behind both.
 
 ## Build
 
-One check, the same locally and in CI:
+One check, the same locally and in CI, in two tiers:
 
 ```
-sh scripts/check.sh
+sh scripts/check.sh          # the everyday check, about a minute
+sh scripts/check.sh --full   # every test there is
 ```
 
 It runs `cargo fmt --check`, clippy with warnings as errors, the tests and the backend-name
-check (`scripts/check-backend-names.sh`, with its own test). `mise run check` runs the same
-script. The script sets `CARGO_TARGET_DIR` to `target/` in this repository itself; a bare
-`cargo` call outside it must set it too.
+check (`scripts/check-backend-names.sh`, with its own test). `mise run check` and
+`mise run check-full` run the same script. The script sets `CARGO_TARGET_DIR` to `target/` in
+this repository itself; a bare `cargo` call outside it must set it too.
+
+## How to test
+
+- While you work: `sh scripts/check.sh`, or `cargo test -p <crate>`. Both leave out what
+  carries `#[ignore = "full check: ..."]`.
+- When you change an adapter: its marked tests too, with
+  `cargo test -p <crate> -- --include-ignored`. In front of it,
+  `sh scripts/in-memory-tmp.sh` keeps their files in memory: many times faster.
+- Before `main` takes a tree: `sh scripts/gate.sh`, with `MAYKR_TEST_BD` and `MAYKR_TEST_WT`
+  naming the two tools by absolute paths. It runs the full check and both rehearsals at once,
+  and ends with 0 when all three did. Until then leave the tree alone.
+- Mark a new test when it runs a real tool (git too), waits for seconds of real time, or
+  starts hundreds of processes: `#[ignore = "full check: needs the real git"]`. No other test
+  is marked. A contract takes the mark as its first words:
+  `forge_contract!(#[ignore = "full check: ..."] || ...)`.
+- A test that finds its tool switched off returns through `maykr_testkit::not_run(&why)`. The
+  check shows these lines at its end; read them.
+
+The switches (`MAYKR_TEST_*`) and the numbers are in `docs/build/fast.md`.

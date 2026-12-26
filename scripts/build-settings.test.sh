@@ -5,7 +5,8 @@ set -eu
 
 here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 tmp=$(CDPATH='' cd -- "$(mktemp -d)" && pwd -P)
-trap 'rm -rf "$tmp"' EXIT
+ended=
+trap 'rm -rf "$tmp"; [ -n "$ended" ] || exit 1' EXIT
 failed=0
 
 # holds <label> <command>: the command succeeds. Else the last output is shown.
@@ -35,7 +36,7 @@ done
 
 # In cargo's place: says what it was told, then does what $does says. The
 # others are what the scripts ask for before they build.
-printf '#!/bin/sh\necho "$CARGO_INCREMENTAL $CARGO_TARGET_DIR"\neval "$does"\n' >"$tmp/bin/cargo"
+printf '#!/bin/sh\necho "$CARGO_INCREMENTAL $CARGO_TARGET_DIR" >&2\neval "$does"\n' >"$tmp/bin/cargo"
 for tool in git rex store; do
     printf '#!/bin/sh\n' >"$tmp/bin/$tool"
 done
@@ -53,8 +54,12 @@ run() {
     script=$3
     shift 3
     code=0
-    # $caller is several words.
-    env $caller PATH="$tmp/bin:$PATH" does="$does" MAYKR_TEST_BD="$tmp/bin/store" \
+    # $caller is several words. There is nothing to keep in memory. The tools
+    # are named here: a caller may have switched one off, and the gate
+    # refuses that before it builds.
+    env $caller PATH="$tmp/bin:$PATH" does="$does" MAYKR_TMP_IN_MEMORY=no \
+        MAYKR_TEST_BD="$tmp/bin/store" MAYKR_TEST_WT="$tmp/bin/store" \
+        MAYKR_TEST_REX="$tmp/bin/rex" \
         sh "$root/scripts/$script" "$@" >"$tmp/out" 2>&1 || code=$?
 }
 
@@ -63,11 +68,12 @@ builds_here() {
     for caller in "$otherwise" "$nothing"; do
         run "$caller" 'exit 9' "$@"
         holds "$1 builds here and not incrementally, called by env $caller" \
-            test "$code $(cat "$tmp/out")" = "9 0 $root/target"
+            test "$code $(grep -v '^gate: ' "$tmp/out")" = "9 0 $root/target"
     done
 }
 builds_here check.sh
 builds_here demo.sh
+builds_here gate.sh
 builds_here rehearsal.sh
 builds_here release.sh "$tmp/archive"
 
@@ -112,4 +118,5 @@ if [ "$failed" -ne 0 ]; then
     echo "build-settings.test.sh: FAILED"
     exit 1
 fi
+ended=1
 echo "build-settings.test.sh: all passed"

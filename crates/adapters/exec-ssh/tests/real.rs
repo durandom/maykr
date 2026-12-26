@@ -39,4 +39,4 @@ impl ArenaExecBench for Real {
     }
 }
 
-maykr_testkit::arena_exec_contract!(|| Box::new(Real::new()), unless skipped);
+maykr_testkit::arena_exec_contract!(#[ignore = "full check: needs the real ssh, and only when asked"] || Box::new(Real::new()), unless skipped);

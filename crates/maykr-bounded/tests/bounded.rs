@@ -48,6 +48,7 @@ fn number_in(file: &Path) -> u32 {
 }
 
 #[test]
+#[ignore = "full check: starts hundreds of processes"]
 fn what_is_given_up_on_is_gone_however_many_children_it_is_starting() {
     // The moment it is cut off is another one each time.
     for wait in [40, 55, 70, 85, 100, 115, 130, 145] {
@@ -66,6 +67,7 @@ fn what_is_given_up_on_is_gone_however_many_children_it_is_starting() {
 }
 
 #[test]
+#[ignore = "full check: starts hundreds of processes"]
 fn a_group_is_ended_until_it_is_empty() {
     use std::os::unix::process::CommandExt;
     let scratch = Scratch::new();
