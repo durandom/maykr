@@ -1535,6 +1535,7 @@ mod tests {
         // One that has a text of its own, or reads a file, does not wait.
         for command in [
             "sh <<'E'\na\nE\necho 'b c'",
+            "sh <<'E' | ssh d 'b c'\na\nE",
             "(sh) <<'E'\na\nE\necho 'b c'",
             "echo 'a' | sh; echo 'b c'",
             "sh < a; echo 'b c'",
