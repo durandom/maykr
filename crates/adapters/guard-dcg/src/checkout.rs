@@ -251,19 +251,29 @@ pub(crate) fn files_checked_out(words: &[&str], here: &Here<'_>) -> Option<usize
         return None;
     }
     let files = match named[..] {
-        [] => flags.iter().any(|flag| flag.starts_with("--pathspec")),
+        [] => false,
         [word] => here.is_file(word) || words[..git].iter().any(adds_words),
         // Behind a commit stand files.
         _ => true,
     };
-    files.then_some(at)
+    // Their names may stand in another one.
+    let elsewhere = flags.iter().any(|flag| flag.starts_with("--pathspec"));
+    (files || elsewhere).then_some(at)
 }
 
 /// Where git is told what to do, behind its own flags. It is the first word.
 pub(crate) fn command_of_git(words: &[&str]) -> Option<usize> {
     let mut at = 1;
     while words.get(at)?.starts_with('-') {
-        let takes_a_word = ["-C", "-c", "--git-dir", "--work-tree", "--namespace"];
+        let takes_a_word = [
+            "-C",
+            "-c",
+            "--attr-source",
+            "--config-env",
+            "--git-dir",
+            "--namespace",
+            "--work-tree",
+        ];
         at += 1 + usize::from(takes_a_word.contains(&words[at]));
     }
     Some(at)
@@ -337,6 +347,14 @@ mod tests {
                 "git checkout --pathspec-from-file=a",
                 "git checkout -- --pathspec-from-file=a",
             ),
+            (
+                "git checkout HEAD --pathspec-from-file a",
+                "git checkout -- HEAD --pathspec-from-file a",
+            ),
+            (
+                "git checkout HEAD --pathspec-from-file=a",
+                "git checkout -- HEAD --pathspec-from-file=a",
+            ),
             // However git is called.
             ("/a/git checkout ./b", "/a/git checkout -- ./b"),
             ("sudo 'git' checkout ./b", "sudo 'git' checkout -- ./b"),
@@ -347,6 +365,10 @@ mod tests {
             (
                 "git --git-dir a --work-tree b --namespace c checkout ./d",
                 "git --git-dir a --work-tree b --namespace c checkout -- ./d",
+            ),
+            (
+                "git --attr-source a --config-env b=C checkout ./d",
+                "git --attr-source a --config-env b=C checkout -- ./d",
             ),
             // The words may come from elsewhere.
             ("xargs git checkout x", "xargs git checkout -- x"),

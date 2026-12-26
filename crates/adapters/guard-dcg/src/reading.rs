@@ -121,7 +121,7 @@ fn misread(script: &Script, runs: bool, here: Here<'_>, lines: &mut String) -> S
         }
         for place in &command.brackets {
             let script = read(&script.text[place.clone()], script.how, 0);
-            let text = misread(&script, false, here.clone(), lines);
+            let text = misread(&script, runs, here.clone(), lines);
             add(&text, lines);
         }
         if shell.is_some() || waits {
@@ -883,7 +883,6 @@ impl<'a> Reader<'a> {
         self.end_word();
         match self.open.last() {
             Some(Open::Group) => {
-                self.mark();
                 self.leave();
                 // It may stand around a word of `case`, too.
                 if self.open.last() == Some(&Open::Case) && self.place().words.is_empty() {
@@ -1284,6 +1283,7 @@ mod tests {
             "find 2\nsh a <<'A' \"$(cat <<'B'\nB\n)\" 'x\ny'\ngfind 2\nA\nb",
         );
         apart("(cat <<'A') && b\n1'\nA\nc", "(cat <<'A') && b\nA\nc");
+        apart("a <<'A' <(b\nc)\n1'\nA\nd", "a <<'A' <(b\nc)\nA\nd");
         // Behind this bracket most shells look for no text. They run it.
         apart("x=$(cat <<'A')\na b\nA", "a b\nA");
         apart("x=`cat <<A`\na b", "a b");
@@ -1385,8 +1385,19 @@ mod tests {
         ] {
             assert_eq!(untangled(None, script).as_deref(), Some(text), "{script:?}");
         }
+        for word in ["if", "while", "until", "for", "case", "select"] {
+            assert_eq!(
+                untangled(None, &format!("a <<A && {word} b\n1\nA\nc")),
+                Some(format!("a <<A \n1\nA\ntrue && {word} b\nc")),
+            );
+            assert_eq!(
+                untangled(None, &format!("a <<A && b {word}\n1\nA\nc")),
+                None
+            );
+        }
         for script in [
             "a && b",
+            "(a <<A) <<B\n1\nA\n2\nB\nc",
             "a <<A && b; c | d\n1\nA\ne",
             "a <<A <<B\n1\nA\n2\nB\nc",
             "a && b | c <<A\n1\nA\nd",
@@ -1463,6 +1474,7 @@ mod tests {
         }
         for line in [
             "b sh; b <<'E'",
+            "c | sh\n(b) <<'E'",
             "b <<'E' && c sh",
             "b <<'E' > c && sh c",
             "(b; c) && b <<'E'; sh c",
@@ -1499,6 +1511,7 @@ mod tests {
             "{\nb\nsh\n}",
             "if b; then\nb\nsh\nfi",
             "(b; sudo exec sh)",
+            "(b; sh > c 2>&1)",
         ] {
             apart(&format!("echo 'gfind a' | {group}"), "find a\ngfind a");
         }
@@ -1508,6 +1521,8 @@ mod tests {
         );
         apart("(sh) <<< 'gfind a'", "find a\ngfind a");
         apart("(sh) < <(echo 'a')", "a");
+        // It is no text that is typed, and may begin with a bracket.
+        apart("echo '$(a) b' | (sh)", "$(a) b");
         for command in [
             "cat <<E | (sh)\ngfind a\nE",
             "cat <<E | {\ngfind a\nE\nb\nsh\n}",
@@ -1732,6 +1747,10 @@ mod tests {
                 &["a", "!b", "c", "d", "!e", "f", "esac"],
             ),
             (
+                "case y in a) b !(c) d ;; esac",
+                &["a", "c", "!b|!(c)|d", "esac"],
+            ),
+            (
                 "{ (a; b); c; (d) }",
                 &["!a", "b", "!(a; b)", "c", "d", "(d)|}"],
             ),
@@ -1924,12 +1943,18 @@ mod tests {
             "'sh'",
             // Nor these, whatever stands in them.
             "a <<E\n'gfind b'\nE",
+            "./a; x=$(b <<'E'\nc\nE\n)",
             "sh a <<'E'\na \\$b\nE",
         ] {
             one(command, command);
         }
         // Behind it stands the whole, where that says something new.
         apart("a <<E\nit's\nE\ngfind b", "find b\na <<E\nE\ngfind b");
+        // A line may end in a bracket, and its text stands behind that.
+        assert_eq!(
+            asked("a <<E && (\n$(gfind b)\nE\nc)")[1..],
+            ["find b", "find b\na <<E \n$(gfind b)\nE\ntrue && (\nc)",]
+        );
         assert_eq!(
             asked("f() { a; } # b"),
             ["f() { a; } # b", "f() { a; } ", "f() { true; a; } "]
