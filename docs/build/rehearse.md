@@ -2,8 +2,8 @@
 
 The last package of the wave "tabs". The rehearsal and the demo play what `mux`, `daemon` and `surfaces`
 built: a human opens a session of a role from the HUD, sees every session, and goes to one. It is the gate
-of the first install with tabs. Branch `b-rehearse`, on `main` (`03c7e42`) with `surfaces` and the reviewed
-`b-daemon` (`f3ab0aa`).
+of the first install with tabs. Branch `b-rehearse`, on `main` (`5fbf22c`), which has `surfaces` and the
+reviewed `daemon`.
 
 What a person reads before that install is `docs/port/tabs.md`. This file stands in for the entries in
 `PLAN.md` and `MANIFEST.md`. Neither was edited.
@@ -88,7 +88,8 @@ I did not see the failure itself again. So this is the only explanation that fit
 Now the test notes when each process began, while the demo runs, and a process counts as left only when number and
 beginning are the same. There is no waiting and no second try, so a process that is left for a moment is
 still an error. The test proves its own look at each run: a process that runs is seen, and a stranger with the
-number of an ended one is not blamed. With a daemon that the stage leaves behind it was red (see "Faults").
+number of an ended one is not blamed. With a program that the demo starts, names
+and leaves behind it was red ("process 99534 still runs: sleep 600").
 
 ## Faults found in the product
 
@@ -128,7 +129,36 @@ tries again.
 - `tests/stage/person.rs` and the tests of the mux adapter each have a script that closes a tab as an app does.
   The one of the adapter stands in its own test support, which no other crate can use.
 
-TESTED
+## Tested
+
+RESULTS
+
+**Seen red.** The product was there before the scenes, so a scene could not be red for want of it. Instead a fault was
+planted in the product, one at a time and taken out at once, and the scene played. Each one ended red, at the
+line that belongs to it:
+
+| Fault | Seen by |
+|---|---|
+| `compose.rs` does not hand the daemon its steady clock | closed tab: started twice, after the jump |
+| `HIDDEN_FOR` is 20 s | closed tab: started twice, a minute after the close |
+| the time is never over | closed tab: no session for the mail |
+| an opening does not ask whether something may run on | closed tab: the UAC opens beside the hidden program |
+| a stop leaves the directory of the session | choice: something is left of the two |
+| the daemon drops the choice of yolo | choice: the box says yolo, the session does not |
+| the daemon's own session runs in yolo | choice: its mode |
+| a session that runs is said to stay | choice: the word that it ends with its report |
+| an opening beside the daemon's own is refused | choice: he is not taken to it |
+| the list has the first Project only | choice: the lines of `S` |
+| the HUD opens the first role whatever is chosen | choice: another role is opened |
+| the HUD sends the proposal instead of the choice | choice: yolo |
+| Enter in `S` sends nothing | choice: no "not shown" at the foot |
+| a tab has the raw name of the seat | choice: the tabs |
+| all Projects share one group in the mux | choice: the tabs |
+| `maykr seat open` does not name `maykr open` | choice: its text |
+| the script of `tabs.md` forgets the PM | choice: `maykrd check` |
+
+The first try at "the list has the first Project only" went unseen: it cut a list that the daemon uses for something
+else. The second one cut the right one.
 
 ## Outside the file list
 
