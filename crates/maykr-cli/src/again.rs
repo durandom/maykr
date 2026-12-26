@@ -54,6 +54,7 @@ pub fn after(verb: &Verb) -> After {
         | Verb::SessionShow { .. }
         | Verb::SessionSwitch { .. }
         | Verb::Openings {}
+        | Verb::OnboardLook { .. }
         | Verb::ToolList {}
         | Verb::ToolCheck { .. }
         // Fetching a brief twice gives the same brief.
@@ -119,5 +120,13 @@ pub fn after(verb: &Verb) -> After {
             comes_to: "a session that is open is not opened twice, and the answer says where it is"
                 .to_owned(),
         },
+        Verb::OnboardOpen { .. } => look(
+            "session list",
+            "the onboarding session, if it was opened: `onboard@<key>`",
+        ),
+        Verb::OnboardClose { key } => look(
+            "session list",
+            &format!("whether onboard@{key} is still there"),
+        ),
     }
 }

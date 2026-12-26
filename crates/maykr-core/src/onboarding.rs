@@ -13,7 +13,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use crate::checkout::{Checkout, Layout, OldStore};
+use crate::checkout::{Checkout, Layout};
 use crate::harness::Choice;
 use crate::{ArenaName, ChangeSeq, ProjectKey, RoleName, RuleId, SeatAddress, SummonId, Timestamp};
 
@@ -107,20 +107,6 @@ fn shell(word: &str) -> String {
     format!("'{}'", word.replace('\'', "'\\''"))
 }
 
-/// What an old store says of itself, in words.
-fn says(old: &OldStore) -> String {
-    let ids = old.prefix.as_ref();
-    let ids = ids.map(|prefix| format!("its ids begin with `{prefix}`"));
-    let beads = old.beads;
-    let beads = beads.map(|beads| format!("{beads} beads in its last export"));
-    let said: Vec<String> = ids.into_iter().chain(beads).collect();
-    if said.is_empty() {
-        String::new()
-    } else {
-        format!(" ({})", said.join(", "))
-    }
-}
-
 impl Chosen<'_> {
     /// The preview the session begins with: `maykr onboard` with what was
     /// chosen. The check is not among it: it is found with the Slayer.
@@ -156,7 +142,7 @@ impl Chosen<'_> {
                 format!(
                     "yes, from the old store in {}{}",
                     old.dir.display(),
-                    says(old)
+                    old.says()
                 )
             }
             (Some(old), false) => format!(

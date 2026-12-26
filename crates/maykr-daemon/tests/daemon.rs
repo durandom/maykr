@@ -18,8 +18,8 @@ use std::str::FromStr;
 use std::time::Duration;
 
 use maykr_api::{
-    Added, Answer, Api, ApiError, Credentials, ErrorCode, Hint, Lookup, MayOpen, Parts,
-    ProjectError, Projects, Reply, Request, Response, Settings, Tokens, Verb,
+    Added, Answer, Api, ApiError, Credentials, ErrorCode, Hint, Lookup, MayOpen, OnboardParts,
+    Parts, ProjectError, Projects, Reply, Request, Response, Settings, Tokens, Verb,
 };
 use maykr_core::rule::{RuleSet, SeatScope};
 use maykr_core::steering::{Action, Steering};
@@ -29,10 +29,11 @@ use maykr_core::{
     SeatAddress, SummonId, Timestamp, Worktrees,
 };
 use maykr_daemon::backups::{Backups, Copies, Inline, Plan};
-use maykr_daemon::{Daemon, FileLedger, FileTokens, Turn};
+use maykr_daemon::{Daemon, FileLedger, FileOnboardings, FileTokens, ONBOARDING, Turn};
 use maykr_engine::{Config, DEFAULT_MAX_HOPS, Pumped, RoleConfig, Step, Ticked, pointer};
 use maykr_testkit::{
-    Crash, FakeForge, FakeGate, FakeMux, FakeProof, FakeShipping, FakeWorktrees, SharedBeadStore,
+    Crash, FakeCheckouts, FakeForge, FakeGate, FakeMux, FakeProof, FakeShipping, FakeWorktrees,
+    SharedBeadStore,
 };
 use scratch::Scratch;
 
@@ -110,6 +111,8 @@ struct Factory {
     mux: FakeMux,
     crash: Crash,
     state: PathBuf,
+    /// The repositories of the one Arena, for a look at a path.
+    checkouts: FakeCheckouts,
 }
 
 impl Factory {
@@ -119,6 +122,7 @@ impl Factory {
             mux: FakeMux::new().crashing(crash),
             crash: crash.clone(),
             state,
+            checkouts: FakeCheckouts::new(),
         }
     }
 
@@ -208,6 +212,17 @@ impl Projects for Factory {
             refused: BTreeMap::new(),
         };
         BTreeMap::from([(parsed("uac"), may)])
+    }
+
+    /// One Arena, with the records as files in the state of the daemon.
+    fn onboarding(&self) -> Result<OnboardParts<FakeMux>, String> {
+        let may = self.openings(&parsed("any")).remove(&parsed("uac"));
+        Ok(OnboardParts {
+            mux: self.mux.clone(),
+            checkouts: Box::new(self.checkouts.clone()),
+            kept: Box::new(FileOnboardings::new(self.state.join(ONBOARDING))),
+            arenas: vec![(parsed("ganymede"), may.expect("the coordinating role"))],
+        })
     }
 
     fn worktrees(&self, project: &ProjectKey, _: &ArenaName) -> Option<Box<dyn Worktrees>> {
@@ -1435,4 +1450,78 @@ fn an_arena_that_stays_away_reaches_the_inbox_once_and_as_soon_as_there_is_one()
         .filter(|text| text.contains("The arena triton does not answer"))
         .collect();
     assert_eq!(told.len(), 1, "{told:?}");
+}
+
+/// A chore that says each time that it had a turn.
+#[derive(Debug)]
+struct Counting(Rc<Cell<u32>>);
+
+impl maykr_daemon::Chore for Counting {
+    fn turn(&mut self, _: Timestamp) -> Option<String> {
+        self.0.set(self.0.get() + 1);
+        None
+    }
+}
+
+/// An onboarding session belongs to no Project, so no beat looks after it:
+/// the daemon does, between two beats and once per rhythm.
+#[test]
+fn an_onboarding_session_that_ended_is_let_go_between_two_beats() {
+    let stage = Stage::new();
+    let arena: ArenaName = parsed("ganymede");
+    stage.factory.checkouts.arena(&arena, "/home/tester");
+    let made = maykr_testkit::Made {
+        dir: "work/widget".to_owned(),
+        remotes: vec![(
+            "origin".to_owned(),
+            "git@forge.example:acme/widget.git".to_owned(),
+        )],
+        ..maykr_testkit::Made::default()
+    };
+    stage.factory.checkouts.make(&arena, made);
+    let ask = maykr_api::OnboardAsk {
+        path: "~/work/widget".to_owned(),
+        ..maykr_api::OnboardAsk::default()
+    };
+    let Reply::OnboardOpened(opened) = stage.ok(&stage.slayer, Verb::OnboardOpen { ask }) else {
+        panic!("not opened");
+    };
+    // The record is a file in the state of the daemon, for its owner alone.
+    let record = stage.factory.state.join(ONBOARDING).join("widget.json");
+    assert!(record.is_file());
+    let tidy = || stage.daemon.borrow_mut().tidy(stage.now());
+
+    // It runs: there is nothing to say, however often the daemon looks.
+    assert_eq!(tidy(), None);
+    stage.pass(RHYTHM);
+    assert_eq!(tidy(), None);
+
+    stage.factory.mux.end(&arena, &opened.summon);
+    // Within one rhythm the mux is asked once.
+    assert_eq!(tidy(), None);
+    stage.pass(RHYTHM);
+    let line = tidy().expect("it ended");
+    assert_eq!(
+        line,
+        "the onboarding session of widget has ended: nothing of it is kept"
+    );
+    assert!(!record.exists());
+    assert_eq!(stage.factory.mux.forgotten(), [(arena, opened.summon)]);
+    stage.pass(RHYTHM);
+    assert_eq!(tidy(), None);
+}
+
+#[test]
+fn the_chore_has_its_turn_beside_the_onboarding_sessions() {
+    let stage = Stage::new();
+    let turns = Rc::new(Cell::new(0));
+    let daemon = build(&stage.factory, &stage.tokens, &stage.proof)
+        .with_chore(Box::new(Counting(Rc::clone(&turns))));
+    *stage.daemon.borrow_mut() = daemon;
+
+    for _ in 0..3 {
+        assert_eq!(stage.daemon.borrow_mut().tidy(stage.now()), None);
+    }
+
+    assert_eq!(turns.get(), 3);
 }

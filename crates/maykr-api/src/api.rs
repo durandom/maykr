@@ -520,6 +520,11 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
                 let (harness, from) = (harness.as_deref(), asked_from.as_deref());
                 self.seat_open(&project, role, harness, *yolo, from, now)
             }
+            Verb::OnboardLook { path, arena, key } => {
+                self.onboard_look(path, arena.as_ref(), key.as_ref())
+            }
+            Verb::OnboardOpen { ask } => self.onboard_open(ask, now),
+            Verb::OnboardClose { key } => self.onboard_close(key, now),
             Verb::Sessions {} => self.sessions(request, &caller),
             Verb::SessionShow { session } => self.session_show(request, session, &caller),
             Verb::SessionSwitch {
@@ -1880,7 +1885,10 @@ fn in_project<P: Projects, T: Tokens>(
         | Verb::SeatTake { .. }
         | Verb::SeatLeave { .. }
         | Verb::Openings {}
-        | Verb::SeatOpen { .. } => {
+        | Verb::SeatOpen { .. }
+        | Verb::OnboardLook { .. }
+        | Verb::OnboardOpen { .. }
+        | Verb::OnboardClose { .. } => {
             let message = format!("{} is not about one project", verb.name());
             refuse(ErrorCode::BadRequest, message)
         }
@@ -2244,3 +2252,6 @@ mod history;
 
 // What waits for the Slayer in one Project, for the daemon's bell.
 mod waiting;
+
+// A repository that shall become a Project.
+mod onboard;

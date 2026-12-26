@@ -181,6 +181,9 @@ pub struct Seats {
     pub arenas: BTreeMap<ArenaName, ArenaSeats>,
     /// Which of the Arenas on other hosts answer.
     pub contacts: Contacts,
+    /// These are the places of onboarding sessions (see `onboard`): each
+    /// works in the checkout its launch names, and no worktree is made.
+    pub in_checkout: bool,
 }
 
 /// The session's `PATH` behind its shims: the directory of its CLI, then
@@ -245,6 +248,7 @@ fn guard_answers(
     seats: &ArenaSeats,
     session_dir: &Path,
     worktree: &Path,
+    its_own: bool,
 ) -> Result<GuardCall, String> {
     let programs = &seats.programs;
     let Some(tool) = &programs.guard else {
@@ -262,8 +266,9 @@ fn guard_answers(
         }
     };
     // In a directory with the home in it, the files of the user would count
-    // as the work of the session.
-    let own = (!seats.host.home.starts_with(worktree)).then_some(worktree);
+    // as the work of the session. And so they would in a checkout of the
+    // user's own.
+    let own = (its_own && !seats.host.home.starts_with(worktree)).then_some(worktree);
     let rules = rules_file(&seats.guard, own)?;
     let dir = session_dir.join(GUARD);
     files.private_dir(&dir)?;
@@ -366,7 +371,13 @@ impl Placing for Seats {
         };
         programs_are_there(arena, seats, harness)?;
         let programs = &seats.programs;
-        let tree = (seats.clone.fresh(&spec.seat)).map_err(|error| error.to_string())?;
+        let work = if self.in_checkout {
+            let named = spec.run.dir.clone();
+            named.ok_or("an onboarding session is started without the checkout it works in")?
+        } else {
+            let tree = seats.clone.fresh(&spec.seat);
+            tree.map_err(|error| error.to_string())?.path
+        };
         let shims = session_dir.join(SHIMS);
         match &seats.ground {
             Some(ground) => shims_there(&ground.files, &shims, &programs.shim)?,
@@ -375,21 +386,26 @@ impl Placing for Seats {
 
         let path = std::env::join_paths(session_path(programs))
             .map_err(|error| format!("the PATH of the session cannot be put together: {error}"))?;
-        let guard = guard_answers(arena, seats, session_dir, &tree.path)?;
+        let guard = guard_answers(arena, seats, session_dir, &work, !self.in_checkout)?;
         let session = Session {
             shims,
             path,
-            worktree: tree.path.clone(),
+            worktree: work.clone(),
             maykr: programs.maykr.clone(),
         };
         let mut env = BTreeMap::from(maykr_browser_ab::session_env(id));
         for (name, value) in session_env(&session) {
             let name = text("the name of a variable", name)?;
+            // In the Slayer's own checkout `git` stays the Slayer's: its
+            // credentials are not replaced by those of a seat.
+            if self.in_checkout && name.starts_with("GIT_") {
+                continue;
+            }
             let value = text(&format!("the value of {name}"), value)?;
             env.insert(name, value);
         }
         Ok(Place {
-            work_dir: tree.path,
+            work_dir: work,
             host: seats.host.clone(),
             guard,
             env,

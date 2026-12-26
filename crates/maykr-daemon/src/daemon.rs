@@ -60,6 +60,8 @@ pub struct Daemon<P, T, V> {
     /// When the Slayer was last to be told something and could not be.
     not_told: Option<Timestamp>,
     chore: Option<Box<dyn Chore>>,
+    /// When the onboarding sessions were last looked after.
+    tended: Option<Timestamp>,
     /// The intake of the pager, when one is asked.
     alarms: Option<Alarms>,
     /// What rings the Slayer, when something does.
@@ -108,6 +110,7 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Daemon<P, T, V> {
             refusals: Refusals::default(),
             not_told: None,
             chore: None,
+            tended: None,
             alarms: None,
             bell: None,
         }
@@ -128,11 +131,22 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Daemon<P, T, V> {
         self
     }
 
-    /// One piece of the chore, if one is due.
+    /// What the daemon does between two beats: once per rhythm a look
+    /// after the onboarding sessions, which belong to no Project and so to
+    /// no beat, and one piece of the chore, if one is due.
     pub fn tidy(&mut self, now: Timestamp) -> Option<String> {
-        let chore = self.chore.as_mut()?;
         let _job = Job::begin(JOB);
-        chore.turn(now)
+        let due = self.tended.is_none_or(|last| {
+            let since = now.unix_millis().saturating_sub(last.unix_millis());
+            u128::from(since) >= self.rhythm.as_millis()
+        });
+        if due {
+            self.tended = Some(now);
+            if let Some(line) = self.api.tend_onboardings(now) {
+                return Some(line);
+            }
+        }
+        self.chore.as_mut()?.turn(now)
     }
 
     /// The same daemon, looking after these Arenas on other hosts.

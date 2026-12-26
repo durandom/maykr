@@ -138,6 +138,15 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
             }
         }
 
+        // An onboarding session belongs to no Project: its Arena is asked
+        // though no role may run there.
+        if let Some((mux, there)) = self.onboarding_arenas(only.as_ref()) {
+            let mux = Rc::new(mux);
+            for arena in there {
+                arenas.entry(arena).or_insert_with(|| Rc::clone(&mux));
+            }
+        }
+
         // Every list first: when the time is over, each session is named.
         let mut rows = Vec::new();
         let mut found = Vec::new();
@@ -188,6 +197,15 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
         which: &WhichSession,
         caller: &Caller,
     ) -> Result<Reply, ApiError> {
+        // An onboarding session is in no Project.
+        if let Some((mux, arena, session)) = self.onboarding_session(which)? {
+            let seen = self.look(&mux, &arena, session);
+            let screen = self.screen(&mux, &seen);
+            return Ok(Reply::SessionShown {
+                session: Box::new(seen.row()),
+                screen,
+            });
+        }
         // The seat says which Project this is about.
         let about = request.clone().in_project(which.seat().project.clone());
         let parts = self.projects.open(&self.project_of(&about, caller)?)?;
@@ -213,6 +231,17 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
         from: Option<&str>,
         caller: &Caller,
     ) -> Result<Reply, ApiError> {
+        // An onboarding session is in no Project, and nobody took it by
+        // hand.
+        if let Some((mut mux, arena, session)) = self.onboarding_session(which)? {
+            let shown = ShownView::of(mux.switch_to(&arena, &session.id, from));
+            return Ok(Reply::SessionSwitched(Box::new(SwitchedView {
+                seat: session.spec.seat,
+                summon: session.id,
+                arena,
+                shown,
+            })));
+        }
         // The seat says which Project this is about.
         let about = request.clone().in_project(which.seat().project.clone());
         let project = self.project_of(&about, caller)?;

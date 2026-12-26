@@ -267,6 +267,9 @@ fn a_session_is_refused_every_verb_of_the_slayer() {
         "seat_take",
         "openings",
         "seat_open",
+        "onboard_look",
+        "onboard_open",
+        "onboard_close",
     ];
     assert_eq!(refused, only_the_slayer);
     assert_eq!(w.changes(), before);

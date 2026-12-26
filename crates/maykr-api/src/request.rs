@@ -10,9 +10,9 @@ use std::str::FromStr;
 
 use maykr_core::steering::Action;
 use maykr_core::{
-    Actor, Backlog, BeadId, BeadKind, BeadState, ChangeSeq, ClaimNumber, InboxKind, ParseError,
-    ProjectKey, Purpose, Report, Repository, RoleName, SeatAddress, SecretName, SummonId,
-    Timestamp,
+    Actor, ArenaName, Backlog, BeadId, BeadKind, BeadState, ChangeSeq, ClaimNumber, InboxKind,
+    ParseError, ProjectKey, Purpose, Report, Repository, RoleName, SeatAddress, SecretName,
+    SummonId, Timestamp,
 };
 use serde::{Deserialize, Serialize};
 
@@ -548,6 +548,67 @@ pub enum Verb {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         asked_from: Option<String>,
     },
+    /// Looks at a path on an Arena, for a repository that shall become a
+    /// Project: what is there, and what the daemon proposes for it. Changes
+    /// nothing, on the Arena or in the daemon, and runs no program of the
+    /// repository. A surface asks before it offers the Slayer the choice.
+    OnboardLook {
+        /// Absolute, or with `~` for the home on the Arena.
+        path: String,
+        /// `None`: the first Arena an onboarding session can run in.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        arena: Option<ArenaName>,
+        /// The key the Slayer would give the Project: the answer says
+        /// whether it can be used. `None`: the one that is proposed.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        key: Option<ProjectKey>,
+    },
+    /// Has the daemon open the onboarding session of a checkout, and
+    /// brings it before the Slayer as `SessionSwitch` does. The session
+    /// holds no seat and gets no token: what it calls the daemon for is the
+    /// Slayer's own. No Project comes of the opening. When one is open for
+    /// the checkout already nothing is started, and he is brought to that
+    /// one.
+    OnboardOpen {
+        ask: OnboardAsk,
+    },
+    /// Ends the onboarding session of a key. Nothing of it stays. That
+    /// none is open is no error.
+    OnboardClose {
+        key: ProjectKey,
+    },
+}
+
+/// What the Slayer chose for an onboarding session. Whatever is left open
+/// is what a look at the path proposes.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OnboardAsk {
+    /// Absolute, or with `~` for the home on the Arena.
+    pub path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub arena: Option<ArenaName>,
+    /// The key the Project is to have.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<ProjectKey>,
+    /// A remote of the checkout, by its name or by its address.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote: Option<String>,
+    /// The name of the main line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<String>,
+    /// Whether the beads of the old store come along. `None`: they do
+    /// where there is one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub old_beads: Option<bool>,
+    /// See `SeatOpen`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub harness: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub yolo: Option<bool>,
+    /// See `SessionSwitch`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asked_from: Option<String>,
 }
 
 /// Where a command says it runs: a terminal of the mux, and below what.
@@ -632,6 +693,9 @@ impl Verb {
         "seat_leave",
         "openings",
         "seat_open",
+        "onboard_look",
+        "onboard_open",
+        "onboard_close",
     ];
 
     pub const fn name(&self) -> &'static str {
@@ -698,6 +762,9 @@ impl Verb {
             Self::SeatLeave { .. } => "seat_leave",
             Self::Openings {} => "openings",
             Self::SeatOpen { .. } => "seat_open",
+            Self::OnboardLook { .. } => "onboard_look",
+            Self::OnboardOpen { .. } => "onboard_open",
+            Self::OnboardClose { .. } => "onboard_close",
         }
     }
 
@@ -735,6 +802,7 @@ impl Verb {
             | Self::Sessions {}
             | Self::SessionShow { .. }
             | Self::SessionSwitch { .. }
+            | Self::OnboardLook { .. }
             | Self::ToolList {}
             | Self::ToolCheck { .. }
             | Self::ToolUpgrade { .. }
@@ -768,7 +836,9 @@ impl Verb {
             | Self::Land { .. }
             | Self::SeatTake { .. }
             | Self::SeatLeave { .. }
-            | Self::SeatOpen { .. } => true,
+            | Self::SeatOpen { .. }
+            | Self::OnboardOpen { .. }
+            | Self::OnboardClose { .. } => true,
         }
     }
 
@@ -802,7 +872,10 @@ impl Verb {
             | Self::SessionSwitch { .. }
             | Self::SeatTake { .. }
             | Self::Openings {}
-            | Self::SeatOpen { .. } => Who::Slayer,
+            | Self::SeatOpen { .. }
+            | Self::OnboardLook { .. }
+            | Self::OnboardOpen { .. }
+            | Self::OnboardClose { .. } => Who::Slayer,
             Self::Logout {}
             | Self::Home {}
             | Self::Post { .. }

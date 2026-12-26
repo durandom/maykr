@@ -12,6 +12,7 @@ mod history;
 mod identity;
 mod login;
 mod onboard;
+mod onboarding;
 mod open;
 mod output;
 mod scenarios;
@@ -525,6 +526,8 @@ impl Busy {
                 "true",
                 "--apply",
             ],
+            vec!["onboard", "open", "~/work/widget"],
+            vec!["onboard", "close", "widget"],
             vec!["worktree", "show", &seat_two],
             vec!["worktree", "discard", &seat_two, "0000000000000000"],
             vec!["tool", "check", "mux"],

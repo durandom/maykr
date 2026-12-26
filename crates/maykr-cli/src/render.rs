@@ -21,7 +21,7 @@ use crate::credential::NOT_SHOWN;
 use crate::seat;
 use crate::toon::{CLIP, Cell, Toon, clip, span, time};
 use crate::{adopt, onboard};
-use crate::{commands, opening, session};
+use crate::{commands, onboarding, opening, session};
 
 /// How much of a text a row of a table shows before it cuts.
 const ROW_CLIP: usize = 200;
@@ -451,6 +451,14 @@ pub fn reply(reply: &Reply, ctx: &Ctx) -> String {
         }
         Reply::Openings { openings } => opening::list(&mut out, &mut hints, openings, ctx),
         Reply::SeatOpened(opened) => opening::opened(&mut out, &mut hints, opened, ctx),
+        // Shown by `onboarding::preview`, with what was chosen laid over it.
+        Reply::OnboardLook(_) => {}
+        Reply::OnboardOpened(opened) => onboarding::opened(&mut out, &mut hints, opened, ctx),
+        Reply::OnboardClosed {
+            key,
+            was_open,
+            hidden,
+        } => onboarding::closed(&mut out, &mut hints, key, *was_open, *hidden),
         Reply::SeatLeft {
             seat,
             was_taken,
@@ -1163,7 +1171,19 @@ pub fn advice(error: &ApiError, ctx: Option<&Ctx>) -> Vec<String> {
         ErrorCode::NoSeat if ctx.is_some_and(|ctx| ctx.is(&opening::OPEN)) => {
             vec![run("open", "to see the roles you can open")]
         }
+        ErrorCode::NoHarness if ctx.is_some_and(|ctx| ctx.is(&onboarding::OPEN)) => vec![
+            "Leave `--apply` out to see which harnesses may run an onboarding session there"
+                .to_owned(),
+        ],
         ErrorCode::NoHarness => vec![run("open", "to see which harnesses may run each role")],
+        ErrorCode::InUse if ctx.is_some_and(|ctx| ctx.is(&onboarding::OPEN)) => {
+            vec![run("session list", "to see the onboarding sessions that are open")]
+        }
+        ErrorCode::NoCheckout => vec![
+            "Name the directory of a git checkout on the Arena, by its whole path or with `~` \
+             for the home there"
+                .to_owned(),
+        ],
         ErrorCode::NoTerminal => vec![
             "A seat is taken from inside the session that fills it: have the agent you started in a terminal of the mux run `maykr seat take`".to_owned(),
         ],

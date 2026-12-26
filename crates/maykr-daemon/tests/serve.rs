@@ -17,8 +17,8 @@ use std::time::{Duration, Instant};
 
 use maykr_api::wire::{answer_of, request_line, written};
 use maykr_api::{
-    Added, Api, CameFrom, Credentials, Envelope, MayOpen, Parts, ProjectError, Projects, Reply,
-    Request, Response, Settings, Tokens, Transport, Verb,
+    Added, Api, CameFrom, Credentials, Envelope, MayOpen, OnboardParts, Parts, ProjectError,
+    Projects, Reply, Request, Response, Settings, Tokens, Transport, Verb,
 };
 use maykr_core::rule::SeatScope;
 use maykr_core::{
@@ -131,6 +131,10 @@ impl Projects for Slowed {
 
     fn openings(&self, project: &ProjectKey) -> BTreeMap<RoleName, MayOpen> {
         self.inner.openings(project)
+    }
+
+    fn onboarding(&self) -> Result<OnboardParts<Self::Mux>, String> {
+        self.inner.onboarding()
     }
 
     fn worktrees(&self, project: &ProjectKey, arena: &ArenaName) -> Option<Box<dyn Worktrees>> {

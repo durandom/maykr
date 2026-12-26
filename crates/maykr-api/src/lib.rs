@@ -31,9 +31,10 @@ pub use identity::{
 };
 pub use mint::Minting;
 pub use projects::{
-    Added, ByHand, Declaration, MayOpen, Parts, Placed, ProjectError, Projects, holds_credential,
+    Added, ByHand, Declaration, MayOpen, OnboardParts, Parts, Placed, ProjectError, Projects,
+    holds_credential,
 };
-pub use request::{Part, Request, Since, TerminalClaim, Verb, WhichSession, Who};
+pub use request::{OnboardAsk, Part, Request, Since, TerminalClaim, Verb, WhichSession, Who};
 pub use response::{
     AdoptedView, AffectedView, ApiError, BeadRow, BeadView, BriefView, BriefingView, CommentView,
     EffectiveView, EntryView, ErrorCode, Home, InboxView, LoginView, LoneCommitView, MailView,
@@ -54,3 +55,6 @@ pub use response::{CheckCaseView, RunningView, ToolCheckView, ToolUpgradeView, T
 
 // The sessions, as whoever looks at them sees them.
 pub use response::{ArenaRow, ScreenView, SessionRow, ToldView};
+
+// A repository that shall become a Project.
+pub use response::{OnboardLookView, OnboardOpenedView};

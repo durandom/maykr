@@ -14,7 +14,9 @@ use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use maykr_api::{Added, ByHand, Declaration, MayOpen, Parts, Placed, ProjectError, Projects};
+use maykr_api::{
+    Added, ByHand, Declaration, MayOpen, OnboardParts, Parts, Placed, ProjectError, Projects,
+};
 use maykr_core::harness_config::Host;
 use maykr_core::steering::Steering;
 use maykr_core::{ArenaName, GuardCall, Mux, ProjectKey, RoleName, Worktrees};
@@ -34,6 +36,7 @@ use maykr_worktree_wt::{Config as TreeConfig, Wt, WtWorktrees};
 
 use crate::arena_tools::programs_on;
 use crate::dropped::Held;
+use crate::onboard::Onboard;
 use crate::seats::{ArenaClone, ArenaSeats, Seats, Trees, guard_rules, session_path};
 use crate::ways::{Ways, is_here};
 
@@ -84,6 +87,8 @@ pub struct Rest {
     shared: Shared,
     opened: BTreeMap<ProjectKey, Result<Opened, String>>,
     held: Held,
+    /// What onboarding sessions are opened with, or why none is.
+    onboard: Result<Onboard, String>,
 }
 
 /// The directories of a Project in the state tree, beside its work store.
@@ -129,7 +134,7 @@ pub mod place {
 /// Gives every start a number nobody can guess: from the system, or,
 /// should the system have none at that moment, from the number the daemon
 /// drew from the system when it started.
-fn salt(seed: u128) -> Box<dyn FnMut() -> u128> {
+pub(crate) fn salt(seed: u128) -> Box<dyn FnMut() -> u128> {
     let mut starts: u128 = 0;
     Box::new(move || {
         starts += 1;
@@ -286,7 +291,11 @@ impl Shared {
     }
 
     /// The harness as an Arena has it.
-    fn harness(&self, arena: &ArenaName, programs: &ArenaPrograms) -> Result<ArenaHarness, String> {
+    pub(crate) fn harness(
+        &self,
+        arena: &ArenaName,
+        programs: &ArenaPrograms,
+    ) -> Result<ArenaHarness, String> {
         let Some(program) = programs.harness.get(HARNESS) else {
             return Err(format!(
                 "{} names no program for the harness {HARNESS} on the arena {arena}",
@@ -393,6 +402,7 @@ impl Rest {
     /// front tell which there are.
     pub fn new(shared: Shared) -> Self {
         Self {
+            onboard: shared.onboard(),
             shared,
             opened: BTreeMap::new(),
             held: Held::default(),
@@ -523,6 +533,11 @@ impl Projects for Rest {
             Some(Ok(opened)) => opened.files.openings(),
             _ => BTreeMap::new(),
         }
+    }
+
+    fn onboarding(&self) -> Result<OnboardParts<TheMux>, String> {
+        let held = self.onboard.as_ref().map_err(String::clone)?;
+        self.shared.onboard_parts(held)
     }
 
     fn worktrees(&self, project: &ProjectKey, arena: &ArenaName) -> Option<Box<dyn Worktrees>> {

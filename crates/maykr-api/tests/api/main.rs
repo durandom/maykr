@@ -11,6 +11,7 @@ mod history;
 mod identity;
 mod inbox;
 mod look;
+mod onboard;
 mod opened;
 mod projects;
 mod seating;
@@ -515,6 +516,20 @@ fn every_verb(w: &World) -> Vec<Verb> {
         Verb::SeatLeave { seat: Some(uac()) },
         Verb::Openings {},
         opening("uac"),
+        Verb::OnboardLook {
+            path: "~/work/widget".to_owned(),
+            arena: None,
+            key: None,
+        },
+        Verb::OnboardOpen {
+            ask: maykr_api::OnboardAsk {
+                path: "~/work/widget".to_owned(),
+                ..maykr_api::OnboardAsk::default()
+            },
+        },
+        Verb::OnboardClose {
+            key: parsed("widget"),
+        },
     ];
     // Every verb there is, once: a new verb must be added here to compile
     // into the tests below.

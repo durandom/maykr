@@ -77,9 +77,15 @@ fn every_example_of_the_help_is_a_command_line_that_makes_one_request() {
             let made = sent_in(&adopt::env(), &line).request.verb;
             // With a role `open` opens, without one it lists.
             let opens = command.path == ["open"] && line.get(1) == Some(&"uac");
+            // And with `--apply` `onboard open` opens, without it it looks.
+            let applies = command.path == ["onboard", "open"] && line.contains(&"--apply");
             let own = (command.build)(&Default::default()).map(|verb| verb.name());
             if let Ok(own) = own {
-                let own = if opens { "seat_open" } else { own };
+                let own = match (opens, applies) {
+                    (true, _) => "seat_open",
+                    (_, true) => "onboard_open",
+                    _ => own,
+                };
                 assert_eq!(made.name(), own, "{example}");
             }
         }
@@ -106,6 +112,9 @@ fn every_verb_of_the_api_has_a_command() {
     made.insert(sent_in(&env, &everywhere).request.verb.name());
     // And what can be opened: `open` without a role.
     made.insert(sent_in(&env, &["open"]).request.verb.name());
+    // And the opening of an onboarding session: the look with `--apply`.
+    let opening = ["onboard", "open", "~/work/widget", "--apply"];
+    made.insert(sent_in(&env, &opening).request.verb.name());
     let verbs: BTreeSet<&str> = Verb::NAMES.iter().copied().collect();
     assert_eq!(made, verbs);
     // And the lines of the tests are one per command.

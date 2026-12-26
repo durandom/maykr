@@ -107,6 +107,23 @@ pub struct OldStore {
     pub beads: Option<u32>,
 }
 
+impl OldStore {
+    /// What its files say of it, in words and in brackets, for the end of
+    /// a sentence that names it. Nothing where no file says anything.
+    pub fn says(&self) -> String {
+        let ids = self.prefix.as_ref();
+        let ids = ids.map(|prefix| format!("its ids begin with `{prefix}`"));
+        let beads = self.beads;
+        let beads = beads.map(|beads| format!("{beads} beads in its last export"));
+        let said: Vec<String> = ids.into_iter().chain(beads).collect();
+        if said.is_empty() {
+            String::new()
+        } else {
+            format!(" ({})", said.join(", "))
+        }
+    }
+}
+
 /// What a look at a path found.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Checkout {

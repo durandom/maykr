@@ -998,6 +998,7 @@ dependencies = [
  "maykr-bell-program",
  "maykr-bounded",
  "maykr-browser-ab",
+ "maykr-checkout-git",
  "maykr-cli",
  "maykr-client",
  "maykr-core",

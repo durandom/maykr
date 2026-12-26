@@ -6,8 +6,8 @@ use std::collections::BTreeMap;
 use maykr_core::rule::RuleSet;
 use maykr_core::steering::Steering;
 use maykr_core::{
-    ArenaName, BeadStore, Forge, Gate, Ledger, Mux, ProjectKey, Repository, RoleName, Terminals,
-    Worktrees,
+    ArenaName, BeadStore, Checkouts, Forge, Gate, Ledger, Mux, Onboardings, ProjectKey, Repository,
+    RoleName, Terminals, Worktrees,
 };
 use maykr_engine::Config;
 use serde::{Deserialize, Serialize};
@@ -51,6 +51,22 @@ pub struct MayOpen {
     /// The harnesses the daemon knows that may not run it, each with a text
     /// that says why and what to change.
     pub refused: BTreeMap<String, String>,
+}
+
+/// What the daemon has for a repository that is no Project yet: where it
+/// looks at one, and what opens and keeps the onboarding sessions.
+pub struct OnboardParts<M> {
+    /// The mux the onboarding sessions run in, with what starts them: on
+    /// every Arena of `arenas`.
+    pub mux: M,
+    /// The look at a path on one of these Arenas.
+    pub checkouts: Box<dyn Checkouts>,
+    /// The records of the onboarding sessions.
+    pub kept: Box<dyn Onboardings>,
+    /// The Arenas an onboarding session can run in, the one that is
+    /// proposed first, each with what such a session may run as there: as
+    /// a session of the coordinating role that the Slayer opens.
+    pub arenas: Vec<(ArenaName, MayOpen)>,
 }
 
 /// What `add` found.
@@ -214,6 +230,14 @@ pub trait Projects {
     /// others and forgot to pass this on would refuse every opening, and the
     /// refusal would send the Slayer to a role file that is right.
     fn openings(&self, project: &ProjectKey) -> BTreeMap<RoleName, MayOpen>;
+
+    /// What an onboarding session is looked for, opened and kept with. An
+    /// error says why this daemon opens none.
+    ///
+    /// There is no default, as for `openings`: Projects that wrap others
+    /// and forgot to pass this on would open no onboarding session, and
+    /// the refusal would send the Slayer to a configuration that is right.
+    fn onboarding(&self) -> Result<OnboardParts<Self::Mux>, String>;
 
     /// The clone of a Project in an Arena, with the worktrees its sessions
     /// work in. `None` when the daemon has no hand on it, or the Project or

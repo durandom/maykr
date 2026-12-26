@@ -21,8 +21,8 @@ use std::thread;
 use std::time::Duration;
 
 use maykr_api::{
-    Added, Api, Credentials, MayOpen, Parts, ProjectError, Projects, Reply, Request, Response,
-    Settings, Tokens, Verb,
+    Added, Api, Credentials, MayOpen, OnboardParts, Parts, ProjectError, Projects, Reply, Request,
+    Response, Settings, Tokens, Verb,
 };
 use maykr_cli::Env;
 use maykr_core::harness::PlanFile;
@@ -113,6 +113,10 @@ impl Projects for Factory {
 
     fn openings(&self, _: &ProjectKey) -> BTreeMap<RoleName, MayOpen> {
         self.openings.clone()
+    }
+
+    fn onboarding(&self) -> Result<OnboardParts<Self::Mux>, String> {
+        Err("this factory opens none".to_owned())
     }
 
     fn worktrees(&self, project: &ProjectKey, arena: &ArenaName) -> Option<Box<dyn Worktrees>> {

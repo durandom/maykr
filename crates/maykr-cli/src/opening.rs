@@ -45,7 +45,7 @@ pub fn no_choice(parsed: &Parsed) -> Result<(), String> {
     }
 }
 
-const fn on_or_off(on: bool) -> &'static str {
+pub(crate) const fn on_or_off(on: bool) -> &'static str {
     if on { "on" } else { "off" }
 }
 
@@ -66,7 +66,7 @@ fn names(names: &[String]) -> String {
 /// Whether an app was asked to show a session. One that was is said to be
 /// asked: that it did as it was asked, nobody can see. The reason why none
 /// was is said whole, in one line.
-fn shown(shown: &ShownView) -> String {
+pub(crate) fn shown(shown: &ShownView) -> String {
     match shown {
         ShownView::Yes { apps } => format!("asked {} to show it", names(apps)),
         ShownView::No { why } => {

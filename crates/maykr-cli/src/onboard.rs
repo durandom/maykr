@@ -211,19 +211,7 @@ impl Proposal {
                 None => (String::new(), ".".to_owned()),
                 Some(old) => {
                     let dir = old.dir.display().to_string();
-                    let ids = old
-                        .prefix
-                        .as_ref()
-                        .map(|prefix| format!("its ids begin with `{prefix}`"));
-                    let beads = old
-                        .beads
-                        .map(|beads| format!("{beads} beads in its last export"));
-                    let says: Vec<String> = ids.into_iter().chain(beads).collect();
-                    let says = match says.is_empty() {
-                        true => String::new(),
-                        false => format!(" ({})", says.join(", ")),
-                    };
-                    (format!(" in {dir}{says}"), shell(&dir))
+                    (format!(" in {dir}{}", old.says()), shell(&dir))
                 }
             };
             help.push(format!(
