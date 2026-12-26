@@ -20,14 +20,77 @@ fail() {
 # Runs the demo with a temporary directory of the test's own.
 demo() { TMPDIR="$tmp/t" sh scripts/demo.sh "$@"; }
 
-# No process the demo named still runs, and its directory is gone.
-nothing_is_left() {
-    [ -s "$tmp/pids" ] || fail "$1: the demo named no process"
-    for pid in $(cat "$tmp/pids"); do
-        ! kill -0 "$pid" 2>/dev/null || fail "$1: process $pid still runs"
+# When a process began. With its number that is one process and no other: on a
+# busy host every number is given out again within two minutes, and the one of
+# a program that has ended may be a stranger's by the time it is looked for.
+began() { LC_ALL=C ps -o lstart= -p "$1" 2>/dev/null | tr -s ' ' | sed 's/ $//'; }
+
+# Waits until the demo has named its processes, and notes which they are.
+# Not a command of the demo's: those may not run `ps`, which is another user's.
+name_them() {
+    until cat "$tmp"/t/*/s/pids >"$tmp/pids" 2>/dev/null && [ -s "$tmp/pids" ]; do
+        [ -z "${1:-}" ] || kill -0 "$1" 2>/dev/null || fail "it ended before it named a process"
+        sleep 1
     done
+    for pid in $(cat "$tmp/pids"); do
+        echo "$pid $(began "$pid")"
+    done >"$tmp/named.new"
+    mv "$tmp/named.new" "$tmp/named"
+}
+
+# No process the demo named still runs. There is no waiting here: when the
+# demo says that everything is stopped, it is.
+none_runs() {
+    [ -s "$tmp/named" ] || fail "$1: the demo named no process"
+    while read -r pid since; do
+        [ -n "$since" ] || fail "$1: process $pid was named and did not run"
+        [ "$(began "$pid")" != "$since" ] ||
+            fail "$1: process $pid still runs: $(ps -o command= -p "$pid")"
+    done <"$tmp/named"
+    rm "$tmp/named"
+}
+
+# The demo names its daemon and its servers alone. What else it started, a
+# session or a child of one, in whatever group, has its directory on its
+# command line, and no process of anybody else has.
+nobody_is_of_it() {
+    others=$(pgrep -fl "$tmp/t/" || :)
+    [ -z "$others" ] || fail "$1: still runs: $others"
+}
+
+# Nor is anything of its directory there.
+nothing_is_left() {
+    none_runs "$1"
+    nobody_is_of_it "$1"
     [ -z "$(ls -A "$tmp/t")" ] || fail "$1: left behind: $(ls -A "$tmp/t")"
-    rm "$tmp/pids"
+}
+
+# The look itself: it sees a process that runs, and takes one that has the
+# number of an ended one for a stranger.
+sleep 60 &
+left=$!
+echo "$left $(began "$left")" >"$tmp/named"
+! (none_runs "the look") 2>/dev/null || fail "a process that runs is not seen"
+echo "$left Thu Jan 1 00:00:00 1970" >"$tmp/named"
+(none_runs "the look") || fail "a stranger with the number of an ended process is blamed"
+kill "$left"
+wait "$left" 2>/dev/null || :
+perl -e 'setpgrp(0, 0); sleep 60' "$tmp/t/x" &
+left=$!
+until pgrep -f "$tmp/t/x" >/dev/null; do kill -0 "$left" && sleep 1; done
+! (nobody_is_of_it "the look") 2>/dev/null || fail "a process nobody named is not seen"
+kill "$left"
+wait "$left" 2>/dev/null || :
+
+# Runs the demo with this command in the browser's place, and notes what it
+# started meanwhile.
+watched() {
+    name_them &
+    names=$!
+    code=0
+    demo "$@" >"$tmp/out" 2>&1 || code=$?
+    kill "$names" 2>/dev/null || :
+    wait "$names" 2>/dev/null || :
 }
 
 # Without the store tool it says what is missing and starts nothing.
@@ -40,14 +103,16 @@ grep -q MAYKR_TEST_BD "$tmp/out" || fail "it does not name MAYKR_TEST_BD"
 # The example work is there, for every view. The code of the command that
 # ran in the browser's place is the code of the demo.
 cat >"$tmp/asks" <<END
-cat "\$MAYKR_DEMO/pids" >'$tmp/pids'
+until [ -e '$tmp/named' ]; do sleep 1; done
 maykr inbox --json >'$tmp/inbox' &&
 maykr list --json --fields steering >'$tmp/list' &&
-maykr briefing --json >'$tmp/briefing' || exit 1
+maykr briefing --json >'$tmp/briefing' &&
+maykr open --json >'$tmp/openings' &&
+maykr session list --json >'$tmp/sessions' &&
+maykr open uac --json >'$tmp/opened' || exit 1
 exit 7
 END
-code=0
-demo -- sh "$tmp/asks" >"$tmp/out" 2>&1 || code=$?
+watched -- sh "$tmp/asks"
 [ "$code" = 7 ] || fail "the demo ended with $code"
 has() {
     # Without blanks: how the answer is laid out does not matter.
@@ -64,6 +129,12 @@ for title in 'Ship the widget' 'Tidy up the widget' 'A dark widget' \
 done
 has list '"hold":'
 has list '"state":"closed"'
+# A session is open for the view of them, and the UAC is there to be opened.
+has openings '"role":"uac"'
+has openings '"role":"pm"'
+has sessions '"seat":"pm@widget"'
+has opened '"seat":"uac@widget"'
+has opened '"started":'
 nothing_is_left "after a normal end"
 
 # Ctrl-C in the middle of the set-up: as at a terminal, every process of
@@ -71,10 +142,7 @@ nothing_is_left "after a normal end"
 TMPDIR="$tmp/t" perl -e 'setpgrp(0, 0); $SIG{INT} = "DEFAULT"; exec @ARGV or die' \
     sh scripts/demo.sh -- true >"$tmp/out" 2>&1 &
 demo=$!
-until cp "$tmp"/t/*/s/pids "$tmp/pids" 2>/dev/null && [ -s "$tmp/pids" ]; do
-    kill -0 "$demo" 2>/dev/null || fail "it ended before the Ctrl-C"
-    sleep 1
-done
+name_them "$demo"
 kill -INT "-$demo"
 code=0
 wait "$demo" || code=$?
@@ -83,7 +151,7 @@ wait "$demo" || code=$?
 nothing_is_left "after Ctrl-C"
 
 # --keep keeps the directory, says where, and leaves no process.
-demo --keep -- sh "$tmp/asks" >"$tmp/out" 2>&1 || :
+watched --keep -- sh "$tmp/asks"
 kept=$(sed -n 's/^demo: kept: //p' "$tmp/out")
 [ -d "$kept" ] || fail "--keep kept nothing"
 rm -rf "$kept"

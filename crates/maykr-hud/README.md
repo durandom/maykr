@@ -48,6 +48,14 @@ where the session is, and how it ends (`maykr seat leave <seat>`).
 
 A session that is open already is not opened twice: you go to it, and what you
 chose does not count. So when an answer is lost, `o` and `y` again do no harm.
+One the daemon started by itself is gone to in the same way, and the box says that
+it ends with its report. The choice counts for the one session it was made for:
+the next box proposes what the role file says, and a session the daemon starts by
+itself never runs as you chose.
+
+When the tab of a session is closed in an app, its role is refused for 90 seconds:
+the app may still bring it back, and its program works on meanwhile. To end a
+session, quit its program or run `maykr seat leave <seat>`.
 
 ## All sessions
 
@@ -67,7 +75,10 @@ Enter, and with `r`. How old it is stands above it.
 
 To try it without an install: `MAYKR_TEST_BD=<work store tool> sh scripts/demo.sh`
 in a terminal. It makes a throwaway daemon with one Project full of example
-work and opens the browser on it. `q`, and all of it is gone.
+work and opens the browser on it. A session of the PM is open there: `S` shows
+it. `o` and `y` open the UAC. No app is connected to the mux of the demo, so
+each jump says that nothing was shown, and where the session is. `q`, and all of
+it is gone.
 
 ## Taken from beads-tui
 
