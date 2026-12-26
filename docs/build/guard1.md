@@ -40,7 +40,7 @@ owner's decision.
 
 ## The real table
 
-`crates/adapters/guard-dcg/tests/table.txt` holds 813 commands: 491 are refused, by 90 rules, and 322
+`crates/adapters/guard-dcg/tests/table.txt` holds 814 commands: 491 are refused, by 90 rules, and 323
 go. The tool judged each as written there, with the rules maykr ships, for a Session whose worktree is
 `/home/x/.trees/p1`. Asking runs none of them.
 
@@ -341,7 +341,8 @@ that sees one is noticed.
   `curl -o x.sh … && sh x.sh`\*, `crontab x.txt`. One that the same command writes and then runs is seen.
   Not so in these cases:
   - It runs without a shell or a path: a `Makefile` by `<<` and then `make x`; `echo '…' > x; PATH=.:$PATH x`.
-  - A variable names it for the writing alone: `S=x.sh; echo '…' > "$S"; bash x.sh`.
+  - A variable names it for the writing alone: `S=x.sh; echo '…' > "$S"; bash x.sh`. Or for the run alone,
+    and it is called like a document: `echo '…' > x.txt; for f in *; do sh "$f"; done`.
   - It is written in the text for another shell and runs outside of that, `sh -c "echo '…' > x.sh"; sh x.sh`\*
     and the same with `ssh h`; or it runs in one by `<<`, `bash <<E` with `sh x.sh` in it\*.
   - A program makes it up: `python3 -c 'open("x.sh", "w").write("…")'; sh x.sh`.
@@ -387,10 +388,9 @@ that sees one is noticed.
 - A directory of `mktemp -d` that a function deletes, `cleanup() { rm -rf "$T"; }`\*, or whose deletion an
   `if` asks about, `if ! rm -rf "$T"; then`\*. In a script without either it goes.
 - A document by `<<` with a line that begins with a destructive command, where another one stands on its line
-  (`cat > a.md <<'A' && cat > b.md <<'B'`\*), or beside `[[ … ]]`, `[ … ]` or `eval`. The same line in a
-  message (`git commit -m "$(cat <<'A' …)"`) beside `xargs`. And one by `<<` or `printf` beside a program that a
-  variable names (`"$BIN" run`), or a shell with an open name in its words (`sh -c 'ls *.rs'`). This file is
-  another one: it is full of odd quotes.
+  (`cat > a.md <<'A' && cat > b.md <<'B'`\*), or beside `[[ … ]]`, `[ … ]`, `eval`, a program that a variable
+  names (`"$BIN" run`) or words for a shell (`sh -c 'ls *.rs'`). The same line in a message
+  (`git commit -m "$(cat <<'A' …)"`) beside `xargs`. This file is another one: it is full of odd quotes.
 
 ### More
 
@@ -487,5 +487,5 @@ harness: see "More" and "`guard3` and `pi`".
 > **The guard is there and nothing asks it yet.** `Guard` (`maykr-core/src/guard.rs`) judges a command
 > before it runs: a go, a no with another way, or no answer, which is a no. `crates/adapters/guard-dcg`
 > asks dcg 0.18.1 by the rules in its `guard.toml`; the daemon places the tool by checksum. A harness
-> runs `maykr-shim guard <tool> <directory>`; exit 0 is the only go. 813 commands were asked of the real
+> runs `maykr-shim guard <tool> <directory>`; exit 0 is the only go. 814 commands were asked of the real
 > tool (`MAYKR_TEST_DCG`). Details, and what it does not see: `docs/build/guard1.md`.

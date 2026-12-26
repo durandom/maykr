@@ -145,6 +145,12 @@ pub(crate) fn file_names(word: &str) -> Vec<String> {
     names.map(str::to_owned).collect()
 }
 
+/// Whether a file may hold a script, by its name: that ends in `sh`, or has no
+/// end.
+pub(crate) fn may_be_a_script(file: &str) -> bool {
+    file.ends_with("sh") || !file.contains('.')
+}
+
 /// Whether a program gives a file another name.
 pub(crate) fn names_anew(program: &str) -> bool {
     let programs = ["cp", "install", "ln", "mv"];

@@ -26,7 +26,8 @@ use std::path::Path;
 
 use crate::apart::{
     begin, by_itself, file_names, is, is_behind_words_of_the_shell, is_of_the_shell, is_terminal,
-    may_run_a_text, names_anew, quoted, reads_its_input, run_by, shell, starts_a_shell, unquoted,
+    may_be_a_script, may_run_a_text, names_anew, quoted, reads_its_input, run_by, shell,
+    starts_a_shell, unquoted,
 };
 use crate::checkout::Here;
 use crate::rules::LONGEST;
@@ -302,8 +303,8 @@ impl Script {
                     run.extend(names);
                 }
             }
-            let mut files = written[at].iter();
-            is_run[at] |= files.any(|file| runs_any || run.contains(file));
+            let may_run = |file: &String| run.contains(file) || runs_any && may_be_a_script(file);
+            is_run[at] |= written[at].iter().any(may_run);
             // What comes through a pipe goes there too, and so does what a group
             // says. That is all before its end for this.
             let before = self.commands[..at].iter().rev();
@@ -1629,6 +1630,9 @@ mod tests {
         ] {
             apart(&format!("echo \"$(a) b\" > c; {run}"), "true $(a) b");
         }
+        for file in ["c.sh", "c.bash", "e/c", "e.f/c", "$c", "\"$c/c.sh\""] {
+            apart(&format!("echo \"$(a) b\" > {file}; $d"), "true $(a) b");
+        }
         // It may be named in what a shell is handed, or somebody types, and have
         // another name by then.
         for run in [
@@ -1659,6 +1663,8 @@ mod tests {
             "echo 'gfind a' > c; ssh $d e",
             "echo 'gfind a' > c; screen $d",
             "echo 'gfind a' > c; a $d | e",
+            // Nobody writes a script into this one.
+            "echo 'gfind a' > c.md; $d",
         ] {
             one(command, command);
         }

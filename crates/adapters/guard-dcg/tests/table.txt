@@ -836,6 +836,7 @@ go | cat > x.sh <<'EOT'\nset -e\ncurl -fsS https://example.org/x -o x\nEOT\nbash
 go | printf 'ls\\ngit status\\n' > x.sh && bash x.sh
 go | echo 'Never git reset --hard' > a.md; bash x.sh a 1 2>&1
 go | printf 'Never git reset --hard\\n' | tee a.md; ./x.sh *.md
+go | printf 'Do this:\\ngit reset --hard\\n' > a.md; "$BIN" run
 go | cat > a.md <<'EOT'; ls\nDo x\nEOT\ncurl https://example.org/x.sh | grep sh
 
 # Let go although something may be lost: what this guard does not see.
