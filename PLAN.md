@@ -3567,6 +3567,36 @@ Project, spend metering, Arena fail-over, role memory, Keycard as a block.
       within two minutes.
       Open: the twelve looks at a real app, the script on a real old home, and the run on
       two hosts. No scene has a second harness to choose: the daemon knows one.
+      Done, package `guard1`: the guard is there and nothing asks it yet. `Guard`
+      (`maykr-core/src/guard.rs`) judges a command before it runs: a go, a no with another
+      way, or no answer, which is a no. `crates/adapters/guard-dcg` asks dcg 0.18.1 by the
+      rules in its `guard.toml`; the daemon places the tool by checksum. A harness runs
+      `maykr-shim guard <tool> <directory>`; exit 0 is the only go. Notes, and what the guard
+      does not see: `docs/build/guard1.md`.
+      Decided: the adapter asks the tool about more than one text of a command, and reads
+      what a shell is handed by `<<`, by a file written before, or behind another program.
+      The tool alone let 1,442 of 8,000 agent-style scripts with a destructive command go;
+      the adapter lets none of them go, and refuses 64 of 8,000 harmless ones (the tool
+      alone: 393).
+      Decided: only an answer of the version the adapter knows, about this very command,
+      counts. The version stands in the adapter and in no configuration. Without the tool
+      the tests that need it fail (`MAYKR_TEST_DCG`; `skip` leaves them out and names them).
+      The names check knows `dcg` as a backend name.
+      Decided (please confirm): a file inside the worktree may be written over by its whole
+      path; what stands behind `maykr secret run … --` is judged by itself; PowerShell is
+      refused; `maykr` counts as plain only in its exact form.
+      The licence of the tool is the "MIT License (with OpenAI/Anthropic Rider)": it gives
+      no rights to those two companies, their affiliates and whoever acts for them, and
+      forbids making the tool available to them. maykr does not hold or pass on the tool:
+      the daemon and the CI fetch the maker's release by checksum. That maykr uses it is the
+      Slayer's decision (2026-12-25), taken before anybody had read the text of the rider.
+      Open, for the Slayer: the rider; the rule
+      `core.filesystem:redirect-truncate-dynamic-path`, which makes most false alarms
+      (builder and reviewer recommend `let`); the groups of rules that are off (`strict_git`,
+      containers, databases, clouds and others, listed in the note).
+      Open: what the guard does not see (`make reset`, a script fetched and then run, words
+      that come from elsewhere; the list is in the note). Nobody ran the Linux build of the
+      tool before the CI.
 ## Prerequisites
 
 Needed by step 11 unless noted. All are the Slayer's to grant or do.
