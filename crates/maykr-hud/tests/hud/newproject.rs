@@ -156,6 +156,34 @@ fn n_asks_for_a_path_and_enter_has_the_daemon_look() {
     assert_eq!(state(&factory, "wd"), SessionState::Absent);
 }
 
+/// A store of today keeps no file that names its ids: the daemon runs no
+/// tool to look, so the key is the repository's name, and the box says that
+/// the old ids may begin otherwise.
+#[test]
+fn an_old_store_that_does_not_say_what_its_ids_begin_with_is_said() {
+    let mut m = bench();
+    let ganymede = parsed("ganymede");
+    let silent = Made {
+        dir: "work/gadget".to_owned(),
+        remotes: vec![("origin".to_owned(), FORK.to_owned())],
+        old: Some(MadeOld::default()),
+        ..Made::default()
+    };
+    m.desk.factory.projects.checkouts().make(&ganymede, silent);
+
+    m.desk.press("n~/work/gadget");
+    let screen = m.desk.enter();
+
+    let (_, lines) = boxed(&screen, BOX);
+    assert!(line(&lines, "key").contains(" gadget "), "{screen}");
+    let says = "its name; the old ids may begin otherwise";
+    assert!(line(&lines, "key").contains(says), "{screen}");
+    let says = "An old bead store is in it. No file of it says what its ids begin with, and the \
+                daemon runs no tool to look: the preview in the session names them.";
+    assert!(flat(&lines).contains(says), "{screen}");
+    assert!(line(&lines, "old beads").contains("‹ bring them ›"));
+}
+
 #[test]
 fn the_path_is_edited_as_a_person_expects() {
     let mut m = bench();

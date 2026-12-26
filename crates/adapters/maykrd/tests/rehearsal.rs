@@ -969,3 +969,166 @@ fn a_tab_a_person_closes_leaves_its_seat_empty_until_nothing_can_run_on() {
     stage.stop_daemon();
     stage.close_the_forge();
 }
+
+/// A repository becomes a Project the whole way: a clone with an old store
+/// in the home of the Arena, the look from the shell, the box "New Project"
+/// in the browser, the onboarding session the daemon opens in that clone,
+/// the stand-in doing what `maykr guide onboard` says with the real `maykr`,
+/// `git` and old tool behind its shims, the Project there with its old
+/// beads, the session gone with nothing left, and the UAC of the new
+/// Project opened after it.
+#[test]
+fn the_slayer_brings_a_repository_in_and_its_onboarding_session_does_the_rest() {
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
+    }
+    let mut stage = Stage::new("newcomer", Play::One);
+    let clone = stage.a_clone_with_an_old_store("depot", "dp", 3);
+    let main_before = stage.git_in(&clone, &["rev-parse", "main"]);
+    stage.start_daemon();
+    let slayer = stage.login();
+    // The session holds no seat and gets no token: it is the Slayer by
+    // their login on the device it runs on, as an agent opened by hand is.
+    stage.the_slayer_is_logged_in_where_the_sessions_run();
+    slayer.ok(&["project", "add", "widget"]);
+    let seat = "onboard@dp";
+    let minutes = |n: u64| Duration::from_secs(n * 60);
+
+    // 1. The look, from the shell: what would be opened, and nothing is.
+    let look = slayer.ok(&["onboard", "open", "~/src/depot"]);
+    assert_eq!(look["type"], "onboarding_preview", "{look}");
+    assert_eq!(look["key"], "dp", "{look}");
+    assert_eq!(look["remote"], "origin", "{look}");
+    assert_eq!(look["address"], stage.forge.address("depot"), "{look}");
+    assert_eq!(look["base"], "main", "{look}");
+    assert_eq!(look["checkout"], clone.display().to_string(), "{look}");
+    assert_eq!(look["old_store"]["prefix"], "dp", "{look}");
+    assert!(look.get("problems").is_none(), "{look}");
+    assert_eq!(stage.calls("onboard_open"), 0);
+    // A path with nothing in it is said, and so is a key that is taken.
+    let (code, no) = slayer.refused(&["onboard", "open", "~/src/nothing"]);
+    assert_eq!(code, 1, "{no}");
+    assert!(no.contains("there is no"), "{no}");
+    let taken = slayer.ok(&["onboard", "open", "~/src/depot", "--key", "widget"]);
+    let problems = taken["problems"].to_string();
+    assert!(
+        problems.contains("there is a Project widget already"),
+        "{taken}"
+    );
+
+    // 2. The box in the browser: the path, what the daemon found, and `y`.
+    let mut browser = Browser::open(stage.client_env());
+    browser.wait(&stage, "No Briefing is written yet", minutes(1));
+    browser.press('n');
+    for letter in "~/src/depot".chars() {
+        browser.press(letter);
+    }
+    let found = browser.key(KeyCode::Enter);
+    for part in [
+        "what the ids of the old beads begin with",
+        "/stand--in/depot.git",
+        "‹ bring them ›",
+        "as the checkout says",
+        "Shall the onboarding session be opened?",
+    ] {
+        assert!(found.contains(part), "no {part:?}:\n{found}");
+    }
+    assert_eq!(stage.calls("onboard_open"), 0, "opened without a yes");
+    assert!(stage.standin().is_empty() && stage.tabs().is_empty());
+    assert!(stage.kept_of_onboarding().is_empty());
+    let open = browser.press('y');
+    assert!(
+        open.contains("The onboarding session of dp is open."),
+        "{open}"
+    );
+    assert!(open.contains("maykr onboard close dp"), "{open}");
+    browser.key(KeyCode::Esc);
+
+    // 3. The session follows the guide to its last step, which ends it.
+    stage.wait("the onboarding session to end itself", minutes(3), || {
+        (said(&stage, seat, "ends the session with its last step") == 1).then_some(())
+    });
+    let of = |what: &str| said(&stage, seat, what);
+    // It works in the clone itself, with no token, and its guard answers.
+    assert_eq!(of(&format!("started in {} ", clone.display())), 1);
+    assert_eq!(of("an onboarding session: it holds no seat"), 1);
+    assert_eq!(of("it was given a token"), 0);
+    assert_eq!(of("permission mode bypassPermissions"), 1);
+    // The preview, then the Project and its old beads in one apply. The old
+    // tool was found behind the shims: three beads were read.
+    assert_eq!(of("the preview of dp misses [\"check\"]"), 1);
+    assert_eq!(
+        of("the preview with the check: 2 open and 1 closed old beads"),
+        1
+    );
+    let declared = "the Project dp is declared: created true, 2 open and 1 closed old beads";
+    assert_eq!(of(declared), 1);
+    assert_eq!(of("committed the word to agents on maykr-onboarding"), 1);
+    assert_eq!(of("wrote the status card"), 1);
+    assert_eq!(of("was not stopped by its last step"), 0);
+
+    // 4. The Project is there, with its old beads and its status card.
+    let depot = slayer.on("dp");
+    let old = depot.ok(&["list", "--label", "adopted", "--state", "open"]);
+    let old = old["beads"].as_array().expect("beads");
+    let mut titles: Vec<String> = old.iter().map(|bead| stage::text(&bead["title"])).collect();
+    titles.sort();
+    assert_eq!(titles, ["Old bead 2", "Old bead 3"]);
+    let card = depot.ok(&["briefing"]);
+    assert!(
+        card.to_string()
+            .contains("The depot is in maykr with its old beads"),
+        "{card}"
+    );
+    // The repository: the word to agents is changed on a branch of its
+    // own, the main line is as it was, and nothing was pushed.
+    let word = stage.git_in(&clone, &["show", "maykr-onboarding:AGENTS.md"]);
+    assert!(
+        word.contains("`maykr ready`") && !word.contains("bd "),
+        "{word}"
+    );
+    assert_eq!(stage.git_in(&clone, &["rev-parse", "main"]), main_before);
+    let pushed = stage.forge.updates();
+    let pushed: Vec<_> = pushed
+        .iter()
+        .filter(|update| update.repository == "depot")
+        .collect();
+    assert!(pushed.is_empty(), "{pushed:#?}");
+
+    // 5. Of the session nothing is left: no tab, no program, no record, no
+    //    file, and no line among the sessions.
+    stage.wait(
+        "nothing to be left of the onboarding session",
+        minutes(1),
+        || {
+            let gone = !stage.plays(seat) && stage.tabs().is_empty();
+            (gone && stage.kept_of_onboarding().is_empty()).then_some(())
+        },
+    );
+    let sessions = slayer.ok(&["session", "list"]);
+    assert!(!sessions.to_string().contains("onboard@dp"), "{sessions}");
+    // Its key is free again: a look proposes no session to go to, and says
+    // that the Project is there.
+    let again = slayer.ok(&["onboard", "open", "~/src/depot"]);
+    assert!(again["open"].is_null(), "{again}");
+    assert!(
+        again["problems"]
+            .to_string()
+            .contains("there is a Project dp already")
+    );
+
+    // 6. `o` and `y` open the UAC of the new Project.
+    browser.opens_in("dp");
+    let open = browser.press('y');
+    assert!(open.contains("uac of dp is open."), "{open}");
+    stage.wait(
+        "the UAC of the new Project to see what waits",
+        minutes(1),
+        || (said(&stage, "uac@dp", "0 summons wait for the seat") == 1).then_some(()),
+    );
+    assert_eq!(stage.tabs(), ["dp/uac"]);
+    stage.every_session_has_its_guard();
+
+    stage.stop_daemon();
+    stage.close_the_forge();
+}

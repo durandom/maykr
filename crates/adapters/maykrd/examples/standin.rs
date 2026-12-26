@@ -13,6 +13,12 @@
 //! opened the Session. Such a one stays after its report, at an
 //! input box as a harness draws it.
 //!
+//! In an onboarding session (`onboards`) it holds no seat and has no
+//! token. It does what `maykr guide onboard` says, with the commands its
+//! first message names, and stands for the yes of the Slayer too: the
+//! preview, the Project with its old beads, the word to agents on a branch,
+//! the status card, and the command that ends it.
+//!
 //! When it starts it runs what the settings name before a command, with the
 //! question the real program would ask, about a command that destroys and
 //! about one that does not, and notes the answers. It runs neither command.
@@ -92,6 +98,10 @@ impl Me {
     /// Keeps the token of the session where the rehearsal finds it: the
     /// daemon's own store does not tell it.
     fn keep_token() {
+        // An onboarding session has none.
+        if var("MAYKR_TOKEN_FILE").is_empty() {
+            return;
+        }
         let file = std::fs::OpenOptions::new()
             .append(true)
             .create(true)
@@ -250,6 +260,108 @@ impl Me {
             }
         }
         self.note("nothing was typed for a long time: the session ends");
+    }
+
+    /// One `maykr` command of the onboarding, answered in JSON: the last
+    /// line it printed. `Null` when it was refused.
+    fn says(&self, args: &[&str]) -> Value {
+        let mut line = args.to_vec();
+        line.push("--json");
+        let (code, out) = self.run("maykr", &line);
+        if code != 0 {
+            self.note(&format!("refused: {}", out.trim()));
+            return Value::Null;
+        }
+        let last = out.lines().rev().find(|line| !line.trim().is_empty());
+        last.and_then(|line| serde_json::from_str(line).ok())
+            .unwrap_or(Value::Null)
+    }
+
+    /// The part of an onboarding session: the steps of `maykr guide
+    /// onboard`, with what the first message names. The Slayer of the
+    /// rehearsal says yes to each.
+    fn onboards(&self, first: &str) {
+        self.note("an onboarding session: it holds no seat");
+        if !var("MAYKR_TOKEN_FILE").is_empty() || !var("MAYKR_TOKEN").is_empty() {
+            self.note("it was given a token");
+        }
+        let (code, guide) = self.run("maykr", &["guide", "onboard"]);
+        if code != 0 || !guide.contains("only the Slayer applies a go") {
+            self.note("the guide cannot be read: the session ends");
+            return;
+        }
+        let lines = first.lines().map(str::trim);
+        let preview = lines
+            .clone()
+            .find(|line| line.starts_with("maykr onboard --key "));
+        let close = first
+            .split('`')
+            .find(|part| part.starts_with("maykr onboard close "));
+        let (Some(preview), Some(close)) = (preview, close) else {
+            self.note("the first message names no preview and no end: the session ends");
+            return;
+        };
+        let chosen: Vec<&str> = preview.split_whitespace().skip(1).collect();
+
+        // 1. The preview: it writes nothing, and says what is missing.
+        let shown = self.says(&chosen);
+        let key = shown["project"].as_str().unwrap_or_default().to_owned();
+        self.note(&format!("the preview of {key} misses {}", shown["missing"]));
+        // 2. and 3. The check the Slayer named, and the one apply.
+        let check = ["--check", "test -f README.md"];
+        let shown = self.says(&[&chosen[..], &check].concat());
+        let old = &shown["adopt"]["old_beads"];
+        self.note(&format!(
+            "the preview with the check: {} open and {} closed old beads",
+            old["open"], old["closed"]
+        ));
+        let done = self.says(&[&chosen[..], &check, &["--apply"]].concat());
+        if done.is_null() {
+            self.note("the Project was not declared: the session ends");
+            return;
+        }
+        let tracker = done["tracker"].as_str().unwrap_or_default().to_owned();
+        let came = &done["adopted"];
+        self.note(&format!(
+            "the Project {key} is declared: created {}, {} open and {} closed old beads came over",
+            done["created"], came["open"], came["closed"]
+        ));
+
+        // 4. The repository's own word to agents, on a branch, not pushed.
+        let word = std::fs::read_to_string("AGENTS.md").unwrap_or_default();
+        if word.contains("bd ") {
+            let new = "# For agents\n\nThis repository is a Project of maykr. Run `maykr guide` \
+                       for the ways and `maykr ready` to see what can start.\n";
+            let me = [
+                "-c",
+                "user.name=The Slayer",
+                "-c",
+                "user.email=slayer@example.invalid",
+            ];
+            self.git(&["checkout", "-q", "-b", "maykr-onboarding"]);
+            let written = std::fs::write("AGENTS.md", new).is_ok();
+            let (shown, _) = self.git(&["diff", "--stat"]);
+            self.git(&["add", "AGENTS.md"]);
+            let commit = ["commit", "-q", "-m", "Send agents to maykr"];
+            let (code, _) = self.git(&[&me[..], &commit].concat());
+            if written && shown == 0 && code == 0 {
+                self.note("committed the word to agents on maykr-onboarding, and pushed nothing");
+            }
+        }
+
+        // 5. The status card, by the command the briefing names.
+        let card = "briefing=The depot is in maykr with its old beads. Nothing runs yet.";
+        let wrote = self.says(&["update", &tracker, "--set", card, "--project", &key]);
+        if !wrote.is_null() {
+            self.note("wrote the status card");
+        }
+
+        // 7. The last step ends the session: the daemon stops this program.
+        self.note("ends the session with its last step");
+        let words: Vec<&str> = close.split_whitespace().skip(1).collect();
+        self.run("maykr", &words);
+        std::thread::sleep(STAYS);
+        self.note("was not stopped by its last step");
     }
 
     /// The next pointer the daemon types, if one comes in time.
@@ -574,6 +686,10 @@ fn main() {
     Me::keep_token();
     me.status("working");
     // The last argument is the first message.
+    if me.role == "onboard" {
+        me.onboards(args.last().map_or("", String::as_str));
+        return;
+    }
     if args.last().is_some_and(|first| first.contains(OPENED)) {
         me.note("the Slayer opened this session");
         me.sits();

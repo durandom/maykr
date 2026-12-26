@@ -206,9 +206,14 @@ fn note(form: &NewProject, entry: Entry) -> Option<(String, Color)> {
                 path.rsplit('/').next().unwrap_or(path).to_owned()
             });
             let name = name.or_else(|| found.checkout.name.clone());
+            let named = name.is_some_and(|name| name.eq_ignore_ascii_case(&key));
             if prefix == Some(key.as_str()) {
                 "what the ids of the old beads begin with"
-            } else if name.is_some_and(|name| name.eq_ignore_ascii_case(&key)) {
+            } else if named && old.is_some() && prefix.is_none() {
+                // No file of the store says it, and no tool is run to look.
+                let says = "its name; the old ids may begin otherwise";
+                return Some((says.to_owned(), YELLOW));
+            } else if named {
                 "the name of the repository"
             } else {
                 return None;
@@ -275,6 +280,12 @@ fn facts(found: &OnboardLookView) -> String {
             old.dir.display().to_string()
         };
         says.push_str(&format!(" An old bead store is in {at}{}.", old.says()));
+        if old.prefix.is_none() {
+            says.push_str(
+                " No file of it says what its ids begin with, and the daemon runs no tool to \
+                 look: the preview in the session names them.",
+            );
+        }
     }
     words::line(&says)
 }
