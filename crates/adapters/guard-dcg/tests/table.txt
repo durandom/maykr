@@ -693,6 +693,8 @@ core.git:checkout-discard | echo "git checkout src/a.rs" | { sh; }
 core.filesystem:rm-rf-general | f() { ssh h bash; }; echo 'rm -rf src' | f
 core.git:checkout-discard | (cd src; bash) <<< 'git checkout src/a.rs'
 core.git:clean-force | bash < <(echo 'A=$(date) git clean -fd')
+core.git:checkout-discard | diff <((cd src && git checkout a.rs)) b
+core.git:checkout-discard | ((git checkout src/a.rs) 2>&1 | tail -3)
 core.git:checkout-discard | git -C "$W" checkout src/a.rs
 core.git:checkout-discard | git -C "$(git rev-parse --show-toplevel)" checkout src/a.rs
 core.git:checkout-discard | git checkout "$PWD/src/a.rs"

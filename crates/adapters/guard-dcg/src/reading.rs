@@ -563,7 +563,7 @@ impl<'a> Reader<'a> {
             '#' if BLANKS.contains(&self.before) || "`;&|()<>".contains(self.before) => {
                 return self.comment();
             }
-            '(' if self.before == '(' || open == Some(Open::Sum) => self.open.push(Open::Sum),
+            '(' if open == Some(Open::Sum) || self.begins_a_sum() => self.open.push(Open::Sum),
             '(' => {
                 let hidden = self.hides_a_group();
                 self.tangle();
@@ -816,12 +816,20 @@ impl<'a> Reader<'a> {
         let mut words = self.place().words.clone();
         words.extend(begun.map(|begin| begin..end));
         let words: Vec<&str> = words.into_iter().map(|word| &self.read[word]).collect();
-        // `((` begins a sum.
-        !self.rest.starts_with("((")
+        !self.rest.strip_prefix('(').is_some_and(is_a_sum)
             && match words.last() {
                 Some(last) => last.ends_with("()") || words.iter().all(is_of_the_shell),
                 None => self.places.last().is_some_and(|place| place.hidden),
             }
+    }
+
+    /// Whether the second `(` of a sum comes next. Both of `<((a))` are for
+    /// commands.
+    fn begins_a_sum(&self) -> bool {
+        let before = self.read.strip_suffix('(');
+        self.before == '('
+            && before.is_some_and(|it| !it.ends_with(['<', '>', '=']))
+            && is_a_sum(self.rest)
     }
 
     /// Notes where a command ends whose line goes on. The second half of `&&`
@@ -1005,6 +1013,17 @@ fn reader(commands: &[Command], for_all: bool, text: &str) -> Option<usize> {
         shell(&words).map(|_| reads_its_input(&words))
     };
     (0..commands.len()).filter(may_read).max_by_key(best)
+}
+
+/// Whether the second `(` of `((` stands here, and numbers behind it. A shell
+/// tells it by the end of that one, which has another `)` right behind it.
+fn is_a_sum(text: &str) -> bool {
+    let mut depth = 0;
+    let end = text.find(|c: char| {
+        depth += i32::from(c == '(') - i32::from(c == ')');
+        depth == 0
+    });
+    text.starts_with('(') && end.is_none_or(|at| text[at + 1..].starts_with(')'))
 }
 
 /// The word that ends a text behind `<<`.
@@ -1653,6 +1672,30 @@ mod tests {
             ),
             ("a 2 >b 3<c", &["a|2"]),
             ("a <(b c) d", &["b|c", "a|d"]),
+            // Two brackets are no sum there, but three are one in a bracket.
+            (
+                "a <((b c)) >((d); e) =((f))",
+                &["b|c", "(b c)", "d", "(d)", "e", "f", "(f)", "a|=((f))"],
+            ),
+            ("a <(((b < c)))", &["(b", "((b < c))", "a"]),
+            // A sum has both its ends side by side, or it is none.
+            (
+                "((a b) | c); x=$((d e); f)",
+                &[
+                    "a|b",
+                    "(a b)",
+                    "c",
+                    "((a b) | c)",
+                    "d|e",
+                    "(d e)",
+                    "f",
+                    "x=$((d e); f)",
+                ],
+            ),
+            (
+                "if ((a) || b); then ((c",
+                &["!a", "!(a)", "b", "if|((a) || b)", "(c", "then|((c"],
+            ),
             ("a <<E b\nc; d\nE\ne", &["a|b", "e"]),
             ("a <<<b c", &["a|b|c"]),
             ("a <<< 'b c' > d", &["a|'b c'"]),
