@@ -94,7 +94,8 @@ pub(crate) fn may_run_a_text(words: &[&str]) -> bool {
     words.iter().any(runs) || program(words).is_some_and(is_open)
 }
 
-fn is_shell(program: &&str) -> bool {
+/// Whether a word names a program that runs a script it is given.
+pub(crate) fn is_shell(program: &&str) -> bool {
     reads_a_script(program) || TAKE_A_SCRIPT.iter().any(|shell| is(program, shell))
 }
 
@@ -116,6 +117,22 @@ pub(crate) fn is_terminal(program: &&str) -> bool {
 pub(crate) fn quoted(words: &[&str]) -> impl Iterator<Item = String> {
     let quoted = words.iter().filter(|word| word.contains(['\'', '"']));
     quoted.map(|word| unquoted(word))
+}
+
+/// The names of the files that a word may hold, each without its directory. It
+/// is one, or a script that names some.
+pub(crate) fn file_names(word: &str) -> Vec<String> {
+    let text = unquoted(word);
+    let paths = text.split(|c: char| c.is_whitespace() || "\"'();&|<>=".contains(c));
+    let names = paths.map(|path| path.rsplit('/').next().unwrap_or(path));
+    let names = names.filter(|name| !name.is_empty());
+    names.map(str::to_owned).collect()
+}
+
+/// Whether a program gives a file another name.
+pub(crate) fn names_anew(program: &str) -> bool {
+    let programs = ["cp", "install", "ln", "mv"];
+    programs.iter().any(|name| is(program, name))
 }
 
 /// The programs that read a script as their input, or in one of their words.

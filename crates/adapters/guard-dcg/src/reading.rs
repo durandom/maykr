@@ -18,12 +18,14 @@
 //! - Some commands it knows only at some places, or in some words (`apart`).
 
 use std::borrow::Cow;
+use std::collections::HashSet;
 use std::ops::Range;
 use std::path::Path;
 
 use crate::apart::{
-    begin, by_itself, is, is_behind_words_of_the_shell, is_of_the_shell, is_terminal,
-    may_run_a_text, quoted, reads_its_input, shell, starts_a_shell, unquoted,
+    begin, by_itself, file_names, is, is_behind_words_of_the_shell, is_of_the_shell, is_shell,
+    is_terminal, may_run_a_text, names_anew, quoted, reads_its_input, shell, starts_a_shell,
+    unquoted,
 };
 use crate::checkout::Here;
 use crate::rules::LONGEST;
@@ -50,11 +52,11 @@ pub(crate) fn texts(command: &str, dir: &Path, home: Option<&Path>) -> Vec<Strin
     for how in [How::Apart, How::Untangled] {
         let apart = read(begun, how, 0);
         let mut lines = String::new();
-        let whole = misread(&apart, false, Here::new(dir, home), &mut lines);
-        if whole == texts[1] {
-            lines.pop();
-        } else {
+        let (whole, is_new) = misread(&apart, false, Here::new(dir, home), &mut lines);
+        if is_new || apart.text != texts[1] {
             lines.push_str(&whole);
+        } else {
+            lines.pop();
         }
         texts.push(lines);
     }
@@ -76,15 +78,17 @@ pub(crate) fn texts(command: &str, dir: &Path, home: Option<&Path>) -> Vec<Strin
 /// nothing but its script, and where it is typed in another terminal. A shell
 /// that `waits` may be handed any text of its script.
 ///
-/// Gives the text of the script. What somebody else than a shell gets behind
-/// `<<` may be written to a file, and run later. The tool knows whether it is.
-/// So the commands that it misreads in there stand right before that text, if
-/// anything in this script, or in one around it, `runs` a text at all. And where
-/// it misses a program that something before it hides, it finds it behind a
-/// command of its own.
-fn misread(script: &Script, runs: bool, here: Here<'_>, lines: &mut String) -> String {
+/// Gives the text of the script, and whether it says something new. What
+/// somebody else than a shell gets behind `<<` may be written to a file, and run
+/// later. Mostly the tool knows whether it is. So the commands that it misreads
+/// in there stand right before that text, if anything in this script, or in one
+/// around it, `runs` a text at all. And where it misses a program that something
+/// before it hides, it finds it behind a command of its own.
+fn misread(script: &Script, runs: bool, here: Here<'_>, lines: &mut String) -> (String, bool) {
     // What stands in the place of a part of the text.
     let mut changes: Vec<(Range<usize>, String)> = Vec::new();
+    // Where a text stands that is in `lines`. Twice may be too much for the tool.
+    let mut handed = Vec::new();
     let mut length = 0;
     // What a bracket changes counts in it alone: one for each around a command.
     // The words are those of the commands that a pipe comes from.
@@ -92,7 +96,7 @@ fn misread(script: &Script, runs: bool, here: Here<'_>, lines: &mut String) -> S
     let waits = script.commands.iter().any(|it| it.waits(&script.text));
     let may_run = |command: &Command| may_run_a_text(&command.words(&script.text));
     let runs = runs || script.commands.iter().any(may_run);
-    for command in &script.commands {
+    for (command, is_run) in script.commands.iter().zip(script.run_later()) {
         places.truncate(command.shared + 1);
         while places.len() <= command.depth {
             places.extend(places.last().cloned());
@@ -119,42 +123,42 @@ fn misread(script: &Script, runs: bool, here: Here<'_>, lines: &mut String) -> S
         for text in &command.texts {
             misread(text, runs, here.clone(), lines);
         }
-        for place in &command.brackets {
-            let script = read(&script.text[place.clone()], script.how, 0);
-            let text = misread(&script, runs, here.clone(), lines);
-            add(&text, lines);
-        }
-        if shell.is_some() || waits {
-            let own = &words[shell.map_or(0, |shell| shell + 1)..];
-            let piped = if shell.is_some() { &piped[..] } else { &[] };
+        if shell.is_some() || waits || is_run {
             let is_typed = words.iter().any(is_terminal);
+            let sure = waits || is_run || is_typed || reads_its_input(&words);
             let mut hand = |script: &Script, once_more: bool| {
-                let text = misread(script, runs, here.clone(), lines);
-                let once_more = once_more
-                    || text != script.text
-                    || runs_what_it_writes(&script.commands, &script.text);
-                if script.whole && once_more {
-                    // This shell fills the bracket in. What it says is typed, and
-                    // it is no program.
-                    if is_typed && (text.starts_with("$(") || text.starts_with('`')) {
+                let (text, is_new) = misread(script, runs, here.clone(), lines);
+                let is_new = script.whole && (once_more || is_new);
+                if is_new {
+                    // This shell fills the bracket in. What it says is typed or
+                    // written, and it is no program.
+                    let is_filled = text.starts_with("$(") || text.starts_with('`');
+                    if is_filled && (is_typed || is_run) {
                         lines.extend([NOTHING, " "]);
                     }
                     add(&text, lines);
                 }
+                is_new
             };
-            let sure = waits || reads_its_input(&words) || is_typed;
             for text in &command.handed {
-                hand(&text.script, sure || text.unescaped);
+                if hand(&text.script, sure || text.unescaped) {
+                    handed.push((text.place.clone(), String::new()));
+                }
             }
-            for text in quoted(own).chain(quoted(piped)) {
+            let (own, said) = match shell {
+                Some(shell) => (&words[shell + 1..], &piped[..]),
+                None => (&[][..], &words[..]),
+            };
+            // `echo` and `printf` say the end of a line so.
+            let said = quoted(said).map(|text| text.replace("\\n", "\n"));
+            for text in quoted(own).chain(said) {
                 let script = read(&text, script.how, 0);
                 hand(&script, sure || script.text != text);
             }
-        }
-        if shell.is_none() && runs {
+        } else if runs {
             for written in command.handed.iter().filter(|it| it.script.whole) {
                 let mut text = String::new();
-                let whole = misread(&written.script, runs, here.clone(), &mut text);
+                let (whole, _) = misread(&written.script, runs, here.clone(), &mut text);
                 text.push_str(&whole);
                 length += text.len();
                 // In quotes it says the same without its backslashes.
@@ -162,7 +166,9 @@ fn misread(script: &Script, runs: bool, here: Here<'_>, lines: &mut String) -> S
                     let word = &script.text[written.end.clone()];
                     changes.push((written.end.clone(), format!("'{word}'")));
                 }
-                changes.push((written.place.clone(), text));
+                if text != script.text[written.place.clone()] {
+                    changes.push((written.place.clone(), text));
+                }
             }
         }
         // The tool does not read as much, and that is a no.
@@ -173,6 +179,8 @@ fn misread(script: &Script, runs: bool, here: Here<'_>, lines: &mut String) -> S
         here.follow(&words, piped);
         piped.extend(words);
     }
+    let is_new = !changes.is_empty();
+    changes.append(&mut handed);
     changes.sort_by_key(|(place, _)| place.start);
     let mut whole = String::with_capacity(script.text.len() + length);
     let mut taken = 0;
@@ -182,15 +190,7 @@ fn misread(script: &Script, runs: bool, here: Here<'_>, lines: &mut String) -> S
         taken = place.end;
     }
     whole.push_str(&script.text[taken..]);
-    whole
-}
-
-/// Whether one of these commands writes a text behind `<<` that another may run.
-/// Where they stand in `$(…)` or in quotes the tool does not find the two.
-fn runs_what_it_writes(commands: &[Command], text: &str) -> bool {
-    let writes = |it: &Command| !it.handed.is_empty() && shell(&it.words(text)).is_none();
-    let runs = |it: &Command| may_run_a_text(&it.words(text));
-    commands.iter().any(writes) && commands.iter().any(runs)
+    (whole, is_new)
 }
 
 /// A command that does nothing. Beside a `:` the tool takes some documents for
@@ -257,6 +257,63 @@ struct Script {
     whole: bool,
 }
 
+impl Script {
+    /// For each of its commands whether what it says is a script that runs
+    /// later: it goes to a file, and a command that can run a text names that, or
+    /// gets it through a pipe. The tool knows most of them itself, but not in a
+    /// `$(…)`, in what a shell is handed, where `echo` writes them, and behind
+    /// some words that have nothing to do with them.
+    fn run_later(&self) -> Vec<bool> {
+        let written = self.commands.iter().map(|it| it.written(&self.text));
+        let written: Vec<Vec<String>> = written.collect();
+        if written.iter().all(Vec::is_empty) {
+            return vec![false; written.len()];
+        }
+        let (mut run, mut piped) = (HashSet::new(), Vec::new());
+        for command in &self.commands {
+            if !command.fed {
+                piped.clear();
+            }
+            let words = command.words(&self.text);
+            let reads = command.reads.iter().map(|file| &self.text[file.clone()]);
+            let named = words.iter().copied().chain(reads);
+            // `$SHELL` is no file that somebody wrote.
+            piped.extend(named.filter(|word| !is_shell(word)).flat_map(file_names));
+            if may_run_a_text(&words) || words.iter().any(is_terminal) {
+                run.extend(piped.drain(..));
+            }
+        }
+        // Nobody knows which one it is by `$x` or `*.sh`.
+        let is_open = |name: &String| name.contains(['$', '*', '{']);
+        let runs_any = run.iter().any(is_open);
+        let mut is_run = vec![false; written.len()];
+        for (at, command) in self.commands.iter().enumerate().rev() {
+            // It may have had another name before.
+            let words = command.words(&self.text);
+            if words.iter().any(|word| names_anew(word)) {
+                let names: Vec<_> = words.iter().flat_map(|word| file_names(word)).collect();
+                if names.last().is_some_and(|name| run.contains(name)) {
+                    run.extend(names);
+                }
+            }
+            let mut files = written[at].iter();
+            is_run[at] |= files.any(|file| runs_any || run.contains(file));
+            // What comes through a pipe goes there too, and so does what a group
+            // says. That is all before its end for this.
+            let before = self.commands[..at].iter().rev();
+            let with_it = if !is_run[at] {
+                0
+            } else if command.closes(&self.text) {
+                before.take_while(|it| it.depth >= command.depth).count()
+            } else {
+                usize::from(command.fed)
+            };
+            is_run[at - with_it..at].fill(true);
+        }
+        is_run
+    }
+}
+
 /// A text behind `<<`.
 struct Handed {
     /// The script it is for the command that reads it.
@@ -282,16 +339,14 @@ struct Command {
     shared: usize,
     /// It reads what the one before it says.
     fed: bool,
-    /// It reads a file.
-    reads_file: bool,
+    /// The files that it reads, and those that it writes, by a redirection.
+    reads: Vec<Range<usize>>,
+    writes: Vec<Range<usize>>,
     /// The texts behind `<<` that it reads.
     handed: Vec<Handed>,
     /// The commands in the texts behind its line. The shell around them runs
     /// those.
     texts: Vec<Script>,
-    /// Where in the text each `$(…)` stands that it holds and that runs what it
-    /// writes.
-    brackets: Vec<Range<usize>>,
 }
 
 impl Command {
@@ -299,10 +354,21 @@ impl Command {
         self.words.iter().map(|word| &text[word.clone()]).collect()
     }
 
+    /// The names of the files that it writes. A device keeps nothing.
+    fn written(&self, text: &str) -> Vec<String> {
+        let words = self.words(text);
+        let tee = words.iter().position(|word| is(word, "tee"));
+        let by_tee = tee.map_or(&[][..], |tee| &words[tee + 1..]);
+        let files = self.writes.iter().map(|file| &text[file.clone()]);
+        let files = files.chain(by_tee.iter().copied());
+        let kept = files.filter(|file| !file.starts_with("/dev/"));
+        kept.flat_map(file_names).collect()
+    }
+
     /// Whether it is a shell that reads its script from nothing that stands with
     /// it. Then the group or the function around it gets that.
     fn waits(&self, text: &str) -> bool {
-        let given = self.fed || self.reads_file || !self.handed.is_empty();
+        let given = self.fed || !self.reads.is_empty() || !self.handed.is_empty();
         let words = self.words(text);
         !given && starts_a_shell(&words) && reads_its_input(&words)
     }
@@ -449,22 +515,18 @@ enum Open {
 /// The command that is being read at one place.
 #[derive(Default)]
 struct Place {
-    /// Where the place begins in what is read, and the number of its first
-    /// command.
-    begin: (usize, usize),
     words: Vec<Range<usize>>,
     /// Where the word begins that is being read.
     word: Option<usize>,
     /// The next word is the file of a redirection.
     is_file: bool,
-    reads_file: bool,
+    reads: Vec<Range<usize>>,
+    writes: Vec<Range<usize>>,
     hidden: bool,
     /// The texts that begin behind this line.
     ends: Vec<End>,
     /// The number of the first command on this line.
     line: usize,
-    /// What `Command` says of them.
-    brackets: Vec<Range<usize>>,
 }
 
 impl<'a> Reader<'a> {
@@ -804,7 +866,6 @@ impl<'a> Reader<'a> {
         }
         self.open.push(open);
         self.places.push(Place {
-            begin: (self.read.len() + 1, self.commands.len()),
             hidden,
             ends,
             line,
@@ -871,13 +932,6 @@ impl<'a> Reader<'a> {
         }
         // Behind `$(cat <<E)` most shells look for no text any more.
         self.missing |= !place.ends.is_empty();
-        let (begin, first) = place.begin;
-        let commands = &mut self.commands[first..];
-        if runs_what_it_writes(commands, &self.read) {
-            // Those in it are found again when it is read.
-            commands.iter_mut().for_each(|it| it.brackets.clear());
-            around.brackets.push(begin..self.read.len());
-        }
     }
 
     /// A `)`. Where no bracket is open it stands behind a word of `case`.
@@ -925,8 +979,16 @@ impl<'a> Reader<'a> {
             return;
         };
         if std::mem::take(&mut place.is_file) {
-            let is_read = self.read[..begin].trim_end().ends_with('<');
-            place.reads_file |= is_read && !self.read[begin..].starts_with('(');
+            let before = self.read[..begin].trim_end();
+            let files = if before.ends_with('<') {
+                &mut place.reads
+            } else {
+                &mut place.writes
+            };
+            // `2>&1` names none, and in `<(…)` stand commands.
+            if !before.ends_with('&') && !self.read[begin..].starts_with('(') {
+                files.push(begin..end);
+            }
             return;
         }
         let words = &mut place.words;
@@ -957,8 +1019,8 @@ impl<'a> Reader<'a> {
         let depth = self.places.len() - 1;
         let place = self.place();
         let hidden = std::mem::take(&mut place.hidden);
-        let reads_file = std::mem::take(&mut place.reads_file);
-        let brackets = std::mem::take(&mut place.brackets);
+        let reads = std::mem::take(&mut place.reads);
+        let writes = std::mem::take(&mut place.writes);
         let words = std::mem::take(&mut place.words);
         let Some(first) = words.first() else {
             return;
@@ -980,10 +1042,10 @@ impl<'a> Reader<'a> {
             depth,
             shared: std::mem::replace(&mut self.shared, depth),
             fed,
-            reads_file,
+            reads,
+            writes,
             handed: Vec::new(),
             texts: Vec::new(),
-            brackets,
         };
         // What stands behind a bracket belongs to the commands in it.
         if !command.closes(&self.read) {
@@ -1438,21 +1500,14 @@ mod tests {
         // So it is in every script that stands in another.
         let commands = "a <<A && b <<B\n1\nA\nB\n";
         let untangled = "a <<A \n1\nA\ntrue && b <<B\nB\n";
-        for (command, text) in [
-            (
-                format!("sh <<'E'\n{commands}E"),
-                format!("sh <<'E'\n{untangled}E"),
-            ),
-            (
-                format!("sh -c '{commands}'"),
-                format!("sh -c '{untangled}'"),
-            ),
-            (format!("sh -c \"{commands}\""), untangled.trim().to_owned()),
+        for command in [
+            format!("sh <<'E'\n{commands}E"),
+            format!("sh -c '{commands}'"),
+            format!("sh -c \"{commands}\""),
         ] {
-            assert!(
-                asked(&command).iter().any(|asked| asked.contains(&text)),
-                "{command:?}"
-            );
+            let texts = asked(&command);
+            let holds = |text: &String| text.contains(untangled.trim());
+            assert!(texts.iter().any(holds), "{texts:?}");
         }
     }
 
@@ -1473,6 +1528,11 @@ mod tests {
             "b <<'E' | (c sh)",
             "b <<'E' | { (c; d sh); }",
             "b <<'E' | $(c sh) d",
+            // One that is written to a file goes to what runs that.
+            "b <<'E' > c && sh c",
+            "b >> d/c <<'E'; sudo ./c",
+            "b <<'E' | d | tee -a c; (e; sh < c)",
+            "(b <<'E'; d) > \"$D/c\"; cat \"$D/c\" | sh",
         ] {
             let texts = asked(&format!("{line}\ngfind a\nE"));
             assert!(texts[1].starts_with("find a\n"), "{texts:?}");
@@ -1481,10 +1541,11 @@ mod tests {
             "b sh; b <<'E'",
             "c | sh\n(b) <<'E'",
             "b <<'E' && c sh",
-            "b <<'E' > c && sh c",
             "(b; c) && b <<'E'; sh c",
             "b <<'E' && c | b sh",
-            "b <<'E' > c && ./c",
+            "b <<'E' > c && d c; sh d",
+            "b <<'E' | c > d; b <<< c; ./c",
+            "b <<'E' > /dev/tty; . /dev/tty",
             ". ./d; b <<'E'",
             "sudo /c/d; b <<'E'",
         ] {
@@ -1504,6 +1565,46 @@ mod tests {
             panic!("nothing is asked");
         };
         assert!(asked.contains("\nfind a\ngfind a\nF"), "{asked:?}");
+    }
+
+    #[test]
+    fn what_a_command_says_is_a_script_where_that_runs_later() {
+        for command in [
+            "echo 'gfind a' > c; sh c",
+            "printf 'gfind a\\n' | b | tee /d/c && . c",
+            "{ b; echo 'gfind a'; } >> c; ./c",
+        ] {
+            let [_, asked] = &asked(command)[..] else {
+                panic!("not two texts for {command:?}");
+            };
+            assert!(asked.starts_with("find a\ngfind a"), "{asked:?}");
+        }
+        // Nobody knows which one this is.
+        for run in ["sh $d", "for d in *; do ./$d; done", "find -exec sh {} +"] {
+            apart(&format!("echo \"$(a) b\" > c; {run}"), "true $(a) b");
+        }
+        // It may be named in what a shell is handed, or somebody types, and have
+        // another name by then.
+        for run in [
+            "sh -c './c d'",
+            "ssh d \"cd e; sh c\"",
+            "tmux new 'e/c'",
+            "cp e/c /f/ && sh /f/c",
+            "ln -s e/c d; mv d f; ./f",
+        ] {
+            let texts = asked(&format!("b > e/c <<'E'\nd\nE\n{run}"));
+            assert!(texts[1].starts_with('d'), "{texts:?}");
+        }
+        for command in [
+            "echo 'gfind a' > c; sh d",
+            "echo 'gfind a' > c; cat c",
+            "echo 'gfind a' > c; mv c d; sh e",
+            "echo 'gfind a'; sh c > c",
+            "(b) > c; echo 'gfind a'; sh c",
+            "echo 'gfind a' > c; echo $SHELL",
+        ] {
+            one(command, command);
+        }
     }
 
     #[test]
@@ -1820,15 +1921,15 @@ mod tests {
             // Another text on the line takes none away.
             ("(sh a <<'E'\ngfind a\nE\n) <<'F'\nb\nF", "find a"),
             ("(a <<E\n`gfind b`\nE\n) <<F\nc\nF", "find b"),
-            // In a `$(…)` it looks for no text that is written and then run.
-            ("a; x=$(b <<'E'\nc\nE\nsh d); e", "b <<'E'\nc\nE\nsh d"),
-            ("(a `b <<'E'\nc\nE\n./d`)", "b <<'E'\nc\nE\n./d"),
-            ("sh -c 'a <<E\nb\nE\n. c'", "a <<E\nb\nE\n. c"),
+            // So what is written to a file and then run, wherever that is.
+            ("a; x=$(b <<'E' > d\nc\nE\nsh d); e", "c"),
+            ("(a `b > d <<'E'\nc\nE\n./d`)", "c"),
+            ("sh -c 'a <<E > c\nb\nE\n. c'", "b"),
             (
-                "a \"$(b $(c <<E\ngfind d\nE\nsh e))\"",
-                "c <<E\nfind d\ngfind d\nE\nsh e\nb $(c <<E\nfind d\ngfind d\nE\nsh e)\na \"$(b $(c <<E\nfind d\ngfind d\nE\nsh e))\"",
+                "a \"$(b $(c <<E >d\ngfind e\nE\nsh d))\"",
+                "find e\ngfind e",
             ),
-            // Whether the file is run that a text is written to, the tool knows.
+            // Whether another text is run, the tool knows.
             ("sh b; a <<E\nxargs", "sh b; a <<E\nxargs x\nxargs"),
             (
                 "a <<'E'\n`gfind a`\nE\n./b",
@@ -1840,13 +1941,13 @@ mod tests {
             ),
             // Without its backslashes it stands in quotes.
             (
-                "a <<- FG > c\n\\$b\nif rm c; then \\`d\\`; fi\n\tFG\n./c",
-                "a <<- 'FG' > c\n$b\nif true; rm c; then `d`; fi\n\tFG\n./c",
+                "a <<- FG > c\n\\$b\nif rm c; then \\`d\\`; fi\n\tFG\n./d",
+                "a <<- 'FG' > c\n$b\nif true; rm c; then `d`; fi\nFG\n./d",
             ),
             ("a <<F.\n\\$b\nF.\n./c", "a <<'E'\n$b\nE\n./c"),
             (
-                "a > b <<'E'\nc\ngfind a\nE\nsh b",
-                "a > b <<'E'\nfind a\nc\ngfind a\nE\nsh b",
+                "a > b <<'E'\nc\ngfind a\nE\nsh d",
+                "a > b <<'E'\nfind a\nc\ngfind a\nE\nsh d",
             ),
             (
                 "a <<'E'\nb <<'F'\ngfind c\nF\nE\n./d",
