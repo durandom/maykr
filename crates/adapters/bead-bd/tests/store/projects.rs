@@ -348,6 +348,7 @@ fn a_made_up_old_store_comes_over_whole() {
             time_limit: 60,
         },
         backlog: Some(backlog),
+        part: maykr_api::Part::All,
     });
     let answer = daemon(&home, &tokens).handle(&declare, &slayer, T0);
     let expected = AdoptedView {
@@ -356,6 +357,7 @@ fn a_made_up_old_store_comes_over_whole() {
         there: 0,
         taken: Vec::new(),
         dropped: Vec::new(),
+        not_cleaned: None,
     };
     assert!(
         matches!(&answer, Response::Done(Reply::ProjectDeclared { adopted: Some(adopted), .. })

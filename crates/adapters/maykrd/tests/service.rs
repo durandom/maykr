@@ -1444,6 +1444,7 @@ fn a_daemon_started_again_after_a_kill_has_the_work_it_had() {
             time_limit: 60,
         },
         backlog: None,
+        part: maykr_api::Part::All,
     }));
     let create = Request::new(Verb::Create {
         kind: BeadKind::Task,

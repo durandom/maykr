@@ -17,7 +17,30 @@ use maykr_core::{
 use serde::{Deserialize, Serialize};
 
 use crate::projects::Declaration;
+use crate::response::AdoptedView;
 use crate::secrets::SecretValue;
+
+/// Which part of an adoption a request carries. A request with a piece does
+/// what one with all of them does, but for the comment on the tracker: that
+/// is written once, by the last one, and it says what came of all.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum Part {
+    /// All of it. Nothing went before and nothing follows.
+    #[default]
+    All,
+    /// A piece, and a request follows.
+    Piece,
+    /// The last one. What came of the pieces before it, for the tracker: the
+    /// daemon remembers nothing of them.
+    Last { before: AdoptedView },
+}
+
+impl Part {
+    pub fn is_all(&self) -> bool {
+        *self == Self::All
+    }
+}
 
 /// One call to the API.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -402,12 +425,16 @@ pub enum Verb {
         declaration: Declaration,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         backlog: Option<Backlog>,
+        #[serde(default, skip_serializing_if = "Part::is_all")]
+        part: Part,
     },
     /// Copies the beads of an old store into the store of a Project that is
     /// there: every one that did not come over before. Nothing starts by it.
     ProjectAdopt {
         project: ProjectKey,
         backlog: Backlog,
+        #[serde(default, skip_serializing_if = "Part::is_all")]
+        part: Part,
     },
     ProjectList {},
 

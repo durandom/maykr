@@ -68,11 +68,16 @@ fn made(ids: &[&str]) -> Adopted {
 
 /// The real binary, but for `import`: there the lines given are run, and
 /// what they do not end goes on to the real one. Every import is written
-/// down in `<home>/imports-<name>`, by the store it was made on.
+/// down, by the store it was made on.
 fn stand_in(scratch: &Scratch, import: &str) -> (Tool, PathBuf) {
-    let (script, log) = (scratch.path().join("bd"), scratch.path().join("imports"));
+    stand_in_for("import", scratch, import)
+}
+
+/// The same for any one command.
+pub fn stand_in_for(command: &str, scratch: &Scratch, lines: &str) -> (Tool, PathBuf) {
+    let (script, log) = (scratch.path().join("bd"), scratch.path().join("calls"));
     let text = format!(
-        "#!/bin/sh\nreal='{}'\nif [ \"$1\" = import ]; then\necho \"$BEADS_DIR\" >> '{}'\n{import}\nfi\nexec \"$real\" \"$@\"\n",
+        "#!/bin/sh\nreal='{}'\nif [ \"$1\" = {command} ]; then\necho \"$BEADS_DIR\" >> '{}'\n{lines}\nfi\nexec \"$real\" \"$@\"\n",
         program().display(),
         log.display(),
     );

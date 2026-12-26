@@ -205,12 +205,15 @@ const WRITE: &str = "beads are created, changed, labelled, linked and commented"
 const CLAIM: &str = "a claim is taken, renewed and released, and an old claim number is refused";
 const CLOSE: &str = "a bead is closed and opened again, and a fact is recorded";
 const ADOPT: &str = "old beads come over with their ids, links and comments, and take a child";
+/// The clean after an import may take nothing away that is in use. That it
+/// did not shows in the two cases after this one.
+const CLEAN: &str = "the store is cleaned after old beads, and keeps one closed long ago";
 const JOURNAL: &str = "the journal gives every change, and the store opened again reads the same";
 const BACKUP: &str = "a backup restores into a new directory with every bead and the whole journal";
 
 /// The cases of the check, in the order they are run. A case that fails
 /// ends the check: the ones after it build on it.
-pub const SMOKE_CASES: &[&str] = &[CREATE, WRITE, CLAIM, CLOSE, ADOPT, JOURNAL, BACKUP];
+pub const SMOKE_CASES: &[&str] = &[CREATE, WRITE, CLAIM, CLOSE, ADOPT, CLEAN, JOURNAL, BACKUP];
 
 /// A time in the throwaway store.
 const fn t(seconds: u64) -> Timestamp {
@@ -268,6 +271,9 @@ pub fn smoke(tool: &Tool, dir: &Path) -> CheckReport {
         return report;
     }
     if !run(&mut report, adopt(&mut store)) {
+        return report;
+    }
+    if !run(&mut report, clean(tool, &mut store)) {
         return report;
     }
     if !run(&mut report, journal(tool, &store)) {
@@ -420,6 +426,27 @@ fn adopt(store: &mut BdStore) -> Step {
     let new = NewBead::new(BeadKind::Task, "New below old").parent(id("old-1"));
     store.create(&Actor::Slayer, new, t(24)).map_err(said)?;
     Ok(())
+}
+
+/// A bead that was closed three years before is what the tool's clean takes
+/// away when nobody tells it not to.
+fn clean(tool: &Tool, store: &mut BdStore) -> Step {
+    let id: BeadId = "old-3".parse().expect("a bead id");
+    let done = OldBead {
+        closed: true,
+        ..OldBead::new(id.clone(), BeadKind::Task, "Old, done long ago")
+    };
+    let long_ago = Timestamp::from_unix_millis(1_700_000_000_000);
+    let came = store.adopt(&[done], long_ago).map_err(said)?;
+    if let Some(why) = came.not_cleaned {
+        return Err(format!("the store was not cleaned: {why}"));
+    }
+    let again = BdStore::open(tool, store.dir()).map_err(said)?;
+    let held = again.show(&id).map_err(said)?;
+    must(
+        held.state == BeadState::Closed,
+        "the bead closed long ago is not closed",
+    )
 }
 
 fn journal(tool: &Tool, store: &BdStore) -> Step {

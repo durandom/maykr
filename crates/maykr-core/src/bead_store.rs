@@ -399,6 +399,9 @@ pub trait BeadStore {
     ///
     /// An error may leave some of the new beads here. The same beads handed
     /// in again bring the rest.
+    ///
+    /// More beads than one call can take are handed in as `pieces` cuts them,
+    /// one piece a call: that comes to the same as one call with all of them.
     fn adopt(&mut self, beads: &[OldBead], at: Timestamp) -> Result<Adopted, BeadError>;
 
     /// The changes with a number greater than `cursor`, in order. Numbers

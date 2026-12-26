@@ -40,8 +40,13 @@ fn main() -> ExitCode {
     let has_old_store = |dir: std::path::PathBuf| maykr_old_store::is_there(&dir);
     env = env.with_old_store(OldStore {
         read: maykr_old_store::read_file,
+        export: maykr_old_store::export,
         how: maykr_old_store::HOW,
         here: onboards && std::env::current_dir().is_ok_and(has_old_store),
+    });
+    // Many old beads take minutes. Whoever waits sees how far they are.
+    env = env.telling(|line| {
+        let _ = writeln!(std::io::stderr(), "{line}");
     });
     let mut transport = connect(&env);
     // `git` asks for a credential: its question is on stdin.

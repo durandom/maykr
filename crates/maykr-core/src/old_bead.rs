@@ -111,6 +111,9 @@ pub struct Adopted {
     pub taken: Vec<BeadId>,
     /// The links of new beads that were not made.
     pub dropped: Vec<Link>,
+    /// Why the store could not be cleaned after the beads were made. They
+    /// are all there; it only takes more room than it needs.
+    pub not_cleaned: Option<String>,
 }
 
 /// An adoption worked out before anything is written.
@@ -200,6 +203,7 @@ impl Adoption {
             there: self.there,
             taken: self.taken,
             dropped: self.dropped,
+            not_cleaned: None,
         }
     }
 }

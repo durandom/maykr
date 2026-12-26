@@ -12,7 +12,9 @@
 //! each time.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::time::Duration;
 
+use maykr_core::pieces::{Limits, pieces};
 use maykr_core::protocol::ADOPTED;
 use maykr_core::{
     Actor, Adopted, Bead, BeadError, BeadFilter, BeadId, BeadKind, BeadState, BeadStore,
@@ -148,6 +150,7 @@ cases![
     a_link_to_a_bead_that_did_not_come_over_is_dropped_and_named,
     a_link_to_an_id_in_use_is_dropped_and_named,
     a_link_the_store_would_refuse_is_dropped_and_named,
+    old_beads_in_pieces_come_to_what_one_call_makes_of_them,
     an_adopted_bead_takes_every_later_write_and_a_child,
     a_tracker_is_never_adopted,
     every_verb_refuses_an_unknown_id,
@@ -2252,6 +2255,57 @@ fn a_link_the_store_would_refuse_is_dropped_and_named(store: &mut dyn BeadStore)
     wanted[3] = BTreeSet::from([id("shop-5")]);
     wanted[4] = BTreeSet::from([id("shop-6")]);
     assert_eq!(waits, wanted);
+}
+
+/// Every bead in a piece of its own, handed in twice over but for the last:
+/// a call that broke off is asked again.
+fn old_beads_in_pieces_come_to_what_one_call_makes_of_them(store: &mut dyn BeadStore) {
+    let closed = |bead: OldBead| OldBead {
+        closed: true,
+        ..bead
+    };
+    let beads = vec![
+        old_waiting("shop-1", &["shop-4", "shop-3"]),
+        old_below("shop-2", "shop-3"),
+        // An epic that is done, above and behind ones that are not.
+        closed(old_below("shop-3", "shop-5")),
+        closed(old_waiting("shop-4", &["shop-5"])),
+        old("shop-5"),
+        // A ring: the link that closes it is not made.
+        old_waiting("shop-6", &["shop-7"]),
+        old_waiting("shop-7", &["shop-8"]),
+        old_waiting("shop-8", &["shop-6"]),
+    ];
+    let limits = Limits {
+        work: Duration::ZERO,
+        length: usize::MAX,
+        request: usize::MAX,
+    };
+    let cut = pieces(beads.clone(), limits, |_| 0).expect("pieces");
+    assert_eq!(cut.len(), beads.len());
+
+    let mut dropped = Vec::new();
+    for (n, piece) in (0..).zip(&cut) {
+        let done = store.adopt(piece, t(n)).unwrap();
+        assert_eq!((done.new.len(), done.not_cleaned), (1, None));
+        dropped.extend(done.dropped);
+        let again = store.adopt(piece, t(n)).unwrap();
+        assert_eq!((again.new.len(), again.there.len()), (0, 1));
+    }
+
+    assert_eq!(dropped, [link("shop-8", "shop-6")]);
+    for given in &beads {
+        let held = store.show(&given.id).unwrap();
+        let mut waits = given.dependencies.clone();
+        if given.id == id("shop-8") {
+            waits.clear();
+        }
+        assert_eq!(
+            (held.parent, held.dependencies),
+            (given.parent.clone(), waits)
+        );
+        assert_eq!(held.state == BeadState::Closed, given.closed);
+    }
 }
 
 /// Nothing sets an adopted bead apart from one made here but its mark.

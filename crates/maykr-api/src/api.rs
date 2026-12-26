@@ -26,7 +26,7 @@ use crate::identity::{
 };
 use crate::mint::Minting;
 use crate::projects::{Added, MayOpen, ProjectError, Projects};
-use crate::request::{Request, TerminalClaim, Verb, Who};
+use crate::request::{Part, Request, TerminalClaim, Verb, Who};
 use crate::response::{
     AdoptedView, ApiError, BeadRow, BeadView, BriefView, BriefingView, ErrorCode, Home, InboxView,
     LoginView, LoneCommitView, MailView, OpeningView, PreviewView, Reply, Response, RulesView,
@@ -457,6 +457,7 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
                 project,
                 declaration,
                 backlog,
+                part,
             } => {
                 if let Some(why) = declaration.wrong() {
                     return refuse(ErrorCode::BadRequest, why);
@@ -469,7 +470,8 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
                         tracker,
                     }) => {
                         let old = backlog.as_ref();
-                        let adopted = old.map(|old| self.project_adopt(&project, old, true, now));
+                        let adopted =
+                            old.map(|old| self.project_adopt(&project, old, part, true, now));
                         Ok(Reply::ProjectDeclared {
                             project,
                             created,
@@ -488,9 +490,13 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
                     }
                 }
             }
-            Verb::ProjectAdopt { project, backlog } => Ok(Reply::ProjectAdopted {
+            Verb::ProjectAdopt {
+                project,
+                backlog,
+                part,
+            } => Ok(Reply::ProjectAdopted {
                 project: project.clone(),
-                adopted: self.project_adopt(project, backlog, false, now)?,
+                adopted: self.project_adopt(project, backlog, part, false, now)?,
                 left_out: backlog.left_out.clone(),
             }),
             Verb::WorktreeShow { seat } => self.worktree(seat, None),
@@ -683,12 +689,13 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
     }
 
     /// Copies old beads into the store of a Project and says on its tracker
-    /// what came of it. `added`: the same request added the Project. It
+    /// what came of it, unless another piece follows. `added`: the same request added the Project. It
     /// stays, whatever comes of its old beads, and the error says so.
     fn project_adopt(
         &mut self,
         project: &ProjectKey,
         backlog: &Backlog,
+        part: &Part,
         added: bool,
         now: Timestamp,
     ) -> Result<AdoptedView, ApiError> {
@@ -709,7 +716,12 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
             }
             error
         })?;
-        adopt::tell(store, &tracker, &adopted, &backlog.left_out, now)?;
+        let all = match part {
+            Part::Piece => return Ok(adopted),
+            Part::All => adopted.clone(),
+            Part::Last { before } => before.clone().and(adopted.clone()),
+        };
+        adopt::tell(store, &tracker, &all, &backlog.left_out, now)?;
         Ok(adopted)
     }
 

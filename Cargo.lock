@@ -911,6 +911,7 @@ name = "maykr-old-store"
 version = "0.0.0"
 dependencies = [
  "maykr-core",
+ "maykr-testkit",
  "serde_json",
  "time",
 ]
@@ -986,6 +987,7 @@ dependencies = [
  "maykr-bell-program",
  "maykr-bounded",
  "maykr-browser-ab",
+ "maykr-cli",
  "maykr-client",
  "maykr-core",
  "maykr-daemon",
@@ -1002,6 +1004,7 @@ dependencies = [
  "maykr-harness-pi",
  "maykr-hud",
  "maykr-mux-rex",
+ "maykr-old-store",
  "maykr-pager-pagerduty",
  "maykr-shims",
  "maykr-testkit",
