@@ -23,6 +23,7 @@ mod id;
 mod ledger;
 mod mux;
 mod old_bead;
+pub mod pieces;
 pub mod protocol;
 mod reaction;
 mod report;
