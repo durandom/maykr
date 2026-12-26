@@ -80,7 +80,8 @@ trap 'exit 143' TERM
 trap 'exit 129' HUP
 
 echo "demo: setting up in $dir: about a minute; q leaves the browser"
-echo "demo: once it is up, in another terminal, as the Slayer: $dir/s/as-slayer maykr inbox"
+echo "demo: in the browser S shows the sessions, and o opens one: the UAC is there to be opened"
+echo "demo: once it is up, in another terminal, as the Slayer: $dir/s/as-slayer maykr open"
 MAYKR_REHEARSAL_KEEP=1 sh scripts/loopback-only.sh demo \
     "$MAYKR_BUILT/examples/demo" "$dir/s" >"$dir/log" 2>&1 &
 stage=$!
