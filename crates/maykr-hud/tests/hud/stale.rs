@@ -2,7 +2,9 @@
 //! if it were fresh. And it hears of what happened without asking for
 //! everything all the time.
 
+use maykr_api::WhichSession;
 use maykr_core::{Actor, BeadStore};
+use maykr_hud::Ask;
 use ratatui::crossterm::event::KeyCode;
 
 use super::{Desk, Factory, Fault, mission, parsed};
@@ -40,6 +42,46 @@ fn without_a_daemon_nothing_is_shown_and_it_is_said_why() {
     let screen = m.desk.press("b");
     assert!(screen.contains("Ship the skeleton"), "{screen}");
     assert!(!screen.contains("Add the workspace"), "{screen}");
+}
+
+/// Whichever answer does not come: what is on the screen is not known any
+/// more, and that is said at once.
+#[test]
+fn any_question_that_is_lost_says_that_the_daemon_is_away() {
+    for ask in [
+        Ask::Openings(parsed("maykr")),
+        Ask::Open {
+            project: parsed("maykr"),
+            role: parsed("uac"),
+            harness: "alpha".to_owned(),
+            yolo: false,
+        },
+        Ask::Sessions,
+        Ask::Switch(WhichSession::Summon(parsed("41:r2-comment:uac@maykr"))),
+    ] {
+        let mut m = mission();
+        m.desk.factory.fault.set(Some(Fault::Gone));
+        let told = m.desk.source.answer(ask.clone());
+        m.desk.hud.told(told);
+        let screen = m.desk.screen();
+        assert!(
+            screen.contains("The daemon cannot be reached"),
+            "{ask:?}:\n{screen}"
+        );
+        assert!(!screen.contains("Ship the skeleton"), "{ask:?}:\n{screen}");
+    }
+}
+
+/// What was said before the daemon went is as old as all the rest.
+#[test]
+fn a_message_from_before_goes_with_what_was_shown() {
+    let mut m = mission();
+    m.desk.press("oy");
+    let screen = m.desk.key(KeyCode::Esc);
+    assert!(screen.contains("uac of maykr is open"), "{screen}");
+    m.desk.factory.fault.set(Some(Fault::Gone));
+    let screen = m.desk.pass(5);
+    assert!(!screen.contains("uac of maykr is open"), "{screen}");
 }
 
 /// The daemon is back, and the Project is not read yet: what was known

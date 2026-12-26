@@ -1,15 +1,12 @@
 //! The data layer: asks the daemon through its API, and nobody else.
 
 use maykr_api::{
-    Envelope, ErrorCode, Reply, Request, Response, SeatOpenedView, Transport, TransportError, Verb,
+    Envelope, ErrorCode, OpeningView, Reply, Request, Response, SeatOpenedView, SwitchedView,
+    Transport, TransportError, Verb, WhichSession,
 };
-use maykr_core::{ChangeSeq, ParseError, ProjectKey};
+use maykr_core::{ChangeSeq, ProjectKey, RoleName};
 
-use crate::ask::{Ask, Detail, Snapshot, Source, Told, Trouble, Write};
-
-/// The role a session is opened for: the one the shipped rules name as the
-/// one that coordinates a Project.
-const COORDINATES: &str = "uac";
+use crate::ask::{Ask, Detail, Sessions, Snapshot, Source, Told, Trouble, Write};
 
 /// The daemon behind a transport.
 ///
@@ -36,8 +33,8 @@ where
     }
 
     /// The same way to the daemon, for a browser that runs in a terminal of
-    /// the mux: the daemon is told its name with an opening, so that the app
-    /// of that terminal can show the session.
+    /// the mux: the daemon is told its name with an opening and with a jump,
+    /// so that the app of that terminal can be asked to show the session.
     #[must_use]
     pub fn asked_from(mut self, terminal: Option<String>) -> Self {
         self.terminal = terminal;
@@ -106,18 +103,57 @@ where
         }
     }
 
-    /// Has a session of the UAC opened, on the harness and with the checks
-    /// its role file names.
-    fn open(&mut self, project: &ProjectKey) -> Result<Box<SeatOpenedView>, Trouble> {
-        let role = COORDINATES.parse();
+    fn openings(&mut self, project: &ProjectKey) -> Result<Vec<OpeningView>, Trouble> {
+        match self.call(Some(project), Verb::Openings {})? {
+            Reply::Openings { openings } => Ok(openings),
+            other => Err(odd(&other)),
+        }
+    }
+
+    /// Has a session opened. What the Slayer saw on the screen is asked
+    /// for, also where it is what the role file says: that may have
+    /// changed since.
+    fn open(
+        &mut self,
+        project: &ProjectKey,
+        role: &RoleName,
+        harness: String,
+        yolo: bool,
+    ) -> Result<Box<SeatOpenedView>, Trouble> {
         let verb = Verb::SeatOpen {
-            role: role.map_err(|error: ParseError| Trouble::Garbled(error.to_string()))?,
-            harness: None,
-            yolo: None,
+            role: role.clone(),
+            harness: Some(harness),
+            yolo: Some(yolo),
             asked_from: self.terminal.clone(),
         };
         match self.call(Some(project), verb)? {
             Reply::SeatOpened(opened) => Ok(opened),
+            other => Err(odd(&other)),
+        }
+    }
+
+    fn sessions(&mut self) -> Result<Box<Sessions>, Trouble> {
+        match self.call(None, Verb::Sessions {})? {
+            Reply::Sessions {
+                arenas,
+                sessions,
+                problems,
+            } => Ok(Box::new(Sessions {
+                arenas,
+                sessions,
+                problems,
+            })),
+            other => Err(odd(&other)),
+        }
+    }
+
+    fn switch(&mut self, session: WhichSession) -> Result<Box<SwitchedView>, Trouble> {
+        let verb = Verb::SessionSwitch {
+            session,
+            asked_from: self.terminal.clone(),
+        };
+        match self.call(None, verb)? {
+            Reply::SessionSwitched(switched) => Ok(switched),
             other => Err(odd(&other)),
         }
     }
@@ -261,9 +297,27 @@ where
                 }
             }
             Ask::Write { project, write } => Told::Written(self.write(&project, write)),
-            Ask::Open(project) => {
-                let opened = self.open(&project);
-                Told::Opened(project, opened)
+            Ask::Openings(project) => {
+                let openings = self.openings(&project);
+                Told::Openings(project, openings)
+            }
+            Ask::Open {
+                project,
+                role,
+                harness,
+                yolo,
+            } => {
+                let opened = self.open(&project, &role, harness, yolo);
+                Told::Opened {
+                    project,
+                    role,
+                    opened,
+                }
+            }
+            Ask::Sessions => Told::Sessions(self.sessions()),
+            Ask::Switch(session) => {
+                let switched = self.switch(session.clone());
+                Told::Switched(session, switched)
             }
         }
     }

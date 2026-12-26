@@ -533,7 +533,7 @@ fn a_session_the_slayer_opens_runs_on_the_model_of_the_tier_its_role_file_names(
         let models = shipped.models().expect("every tier").expect("a table");
         caller.slayer(&["project", "add", project]);
 
-        let opened = caller.slayer(&["seat", "open"]);
+        let opened = caller.slayer(&["open", "uac"]);
 
         // The one session of the seat is the one that was opened, and the
         // shipped role file of the UAC names its tier.

@@ -498,6 +498,7 @@ impl Busy {
             vec!["project", "list"],
             vec!["session", "list"],
             vec!["session", "show", &seat_two],
+            vec!["session", "switch", &seat_two],
             vec!["tool", "list"],
             vec!["health"],
             vec!["login"],
@@ -528,9 +529,9 @@ impl Busy {
             vec!["worktree", "discard", &seat_two, "0000000000000000"],
             vec!["tool", "check", "mux"],
             vec!["tool", "upgrade", "mux"],
+            vec!["open", "uac"],
             vec!["seat", "take"],
             vec!["seat", "leave"],
-            vec!["seat", "open"],
         ];
         let owned = |line: Vec<&str>| line.into_iter().map(str::to_owned).collect();
         lines.into_iter().map(owned).collect()

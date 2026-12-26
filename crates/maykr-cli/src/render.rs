@@ -5,10 +5,9 @@ use std::fmt::Display;
 
 use maykr_api::{
     AdoptedView, ApiError, BeadRow, BeadView, BriefView, BriefingView, EntryView, ErrorCode, Home,
-    InboxView, MailView, OpeningView, PreviewView, Reply, RuleView, RulesView, SeatOpenedView,
-    SecretView, ShownView, StaysOpen, SteeringView, SummonView, Verb, WaitView, WorktreeView,
+    InboxView, MailView, PreviewView, Reply, RuleView, RulesView, SecretView, StaysOpen,
+    SteeringView, SummonView, Verb, WaitView, WorktreeView,
 };
-use maykr_core::harness::Choice;
 use maykr_core::protocol::ADOPTED;
 use maykr_core::rule::WhyNot;
 use maykr_core::{
@@ -22,7 +21,7 @@ use crate::args::{Command, Parsed};
 use crate::credential::NOT_SHOWN;
 use crate::seat;
 use crate::toon::{CLIP, Cell, Toon, clip, span, time};
-use crate::{commands, session};
+use crate::{commands, opening, session};
 
 /// How much of a text a row of a table shows before it cuts.
 const ROW_CLIP: usize = 200;
@@ -91,7 +90,7 @@ pub(crate) fn at(when: Timestamp) -> String {
 }
 
 /// The members of a list in one cell.
-fn joined<T: Display>(items: &[T]) -> Cell {
+pub(crate) fn joined<T: Display>(items: &[T]) -> Cell {
     let items: Vec<String> = items.iter().map(ToString::to_string).collect();
     Cell::text(items.join("|"))
 }
@@ -390,11 +389,11 @@ pub fn reply(reply: &Reply, ctx: &Ctx) -> String {
             }
             let create = format!("create epic \"<title>\" --project {project}");
             hints.push(format!("Run `maykr {create}` to plan the first Mission"));
-            // Onboarding takes no seat by itself: it is one more command.
-            hints.push(format!(
-                "Run `maykr seat take --project {project}` in a session you opened to coordinate \
-                 the Project from it"
-            ));
+            // Onboarding opens no session by itself: it is one more command.
+            hints.push(slayer_only(&format!(
+                "Run `maykr open uac --project {project}` to open the UAC and talk to it about \
+                 the Project"
+            )));
         }
         Reply::ProjectAdopted {
             project,
@@ -428,17 +427,8 @@ pub fn reply(reply: &Reply, ctx: &Ctx) -> String {
         Reply::SessionShown { session, screen } => {
             session::show(&mut out, &mut hints, session, screen, ctx);
         }
-        // No command asks for the next two yet.
-        Reply::Openings { openings } => self::openings(&mut out, openings),
         Reply::SessionSwitched(switched) => {
-            out.text(0, "seat", &switched.seat);
-            out.text(0, "arena", &switched.arena);
-            out.text(0, "session", &switched.summon);
-            let shown = match &switched.shown {
-                ShownView::Yes { apps } => apps.join(", "),
-                ShownView::No { why } => format!("no: {why}"),
-            };
-            out.text(0, "shown", shown);
+            opening::switched(&mut out, &mut hints, switched, ctx);
         }
         Reply::Tools { tools } => self::tools(&mut out, &mut hints, tools),
         Reply::ToolChecks { checks } => tool_checks(&mut out, &mut hints, checks, ctx),
@@ -457,7 +447,8 @@ pub fn reply(reply: &Reply, ctx: &Ctx) -> String {
             hints.push(ctx.run("brief", "to see the summons that wait"));
             hints.push(ctx.run("seat leave", "to give the seat back"));
         }
-        Reply::SeatOpened(opened) => seat_opened(&mut out, &mut hints, opened, ctx),
+        Reply::Openings { openings } => opening::list(&mut out, &mut hints, openings, ctx),
+        Reply::SeatOpened(opened) => opening::opened(&mut out, &mut hints, opened, ctx),
         Reply::SeatLeft {
             seat,
             was_taken,
@@ -487,80 +478,8 @@ pub fn reply(reply: &Reply, ctx: &Ctx) -> String {
 
 /// A next step that is the Slayer's to take. An agent that was started by
 /// hand reads it too, and nothing refuses it that step.
-fn slayer_only(step: &str) -> String {
+pub(crate) fn slayer_only(step: &str) -> String {
     format!("{step} (Slayer only)")
-}
-
-/// What the Slayer can have opened, and what the role files propose.
-fn openings(out: &mut Toon, openings: &[OpeningView]) {
-    let row = |opening: &OpeningView| {
-        vec![
-            Cell::text(&opening.seat),
-            Cell::text(&opening.arena),
-            Cell::text(&opening.harness),
-            Cell::text(opening.harnesses.join(" ")),
-            Cell::bare(opening.yolo),
-        ]
-    };
-    let rows: Vec<Vec<Cell>> = openings.iter().map(row).collect();
-    if rows.is_empty() {
-        out.plain(0, "openings", "0 roles have a table [open]");
-    } else {
-        let fields = ["seat", "arena", "harness", "harnesses", "yolo"];
-        out.table(0, "openings", &fields, &rows);
-    }
-}
-
-/// A session the daemon opened for the Slayer: where to switch to, how it
-/// was asked to start, and what ends it. The mode is what was asked for:
-/// what the harness made of it shows in the session alone, and the answer
-/// says where.
-fn seat_opened(out: &mut Toon, hints: &mut Vec<String>, opened: &SeatOpenedView, ctx: &Ctx) {
-    let SeatOpenedView {
-        seat,
-        summon,
-        arena,
-        started,
-        // Neither is printed yet: every session that is opened stays, and
-        // `--json` says which app shows it.
-        stays: _,
-        shown: _,
-    } = opened;
-    out.text(0, "seat", seat);
-    out.text(0, "arena", arena);
-    out.text(0, "session", summon);
-    hints.push(format!(
-        "Switch to the window {seat} in the mux of the Arena {arena} to talk to it"
-    ));
-    match started {
-        Some(Choice { yolo: true, .. }) => {
-            out.plain(0, "opened", "true");
-            out.plain(0, "mode", "started with yolo");
-            hints.push(
-                "Its status line says `bypass permissions on` when the checks of its harness \
-                 are off: the daemon asked for that and cannot see it"
-                    .to_owned(),
-            );
-        }
-        Some(Choice { yolo: false, .. }) => {
-            out.plain(0, "opened", "true");
-            out.plain(0, "mode", "started asking");
-            hints.push(format!(
-                "It asks you before what its role may not do; `yolo = true` under [open] in \
-                 roles/{}.toml of the Project switches the checks of its harness off, from the \
-                 next start of the daemon",
-                seat.role
-            ));
-        }
-        // How that one runs is not said: its role file may have changed.
-        None => {
-            out.plain(0, "opened", "false (no-op: one was open already)");
-        }
-    }
-    hints.push(ctx.run(
-        &format!("seat leave {seat}"),
-        "to end it; it ends too when you quit its program",
-    ));
 }
 
 /// The summons that wait for a seat the Slayer filled.
@@ -1227,10 +1146,14 @@ pub fn advice(error: &ApiError, ctx: Option<&Ctx>) -> Vec<String> {
             "This terminal holds a seat taken by hand: its commands are the seat's, and only the Slayer does this".to_owned(),
             run("seat leave", "first, or ask from another terminal"),
         ],
-        ErrorCode::InUse if ctx.is_some_and(|ctx| ctx.is(&seat::TAKE) || ctx.is(&seat::OPEN)) => vec![
+        ErrorCode::InUse if ctx.is_some_and(|ctx| ctx.is(&seat::TAKE) || ctx.is(&opening::OPEN)) => vec![
             "A session of the daemon gives the seat back once it has reported and its program is gone: ask again then".to_owned(),
             run("seat leave <seat>", "to give back a seat that another terminal holds, or to end a session the daemon opened for it"),
         ],
+        ErrorCode::NoSeat if ctx.is_some_and(|ctx| ctx.is(&opening::OPEN)) => {
+            vec![run("open", "to see the roles you can open")]
+        }
+        ErrorCode::NoHarness => vec![run("open", "to see which harnesses may run each role")],
         ErrorCode::NoTerminal => vec![
             "A seat is taken from inside the session that fills it: have the agent you started in a terminal of the mux run `maykr seat take`".to_owned(),
         ],

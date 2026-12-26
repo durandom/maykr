@@ -16,6 +16,7 @@ pub mod guide;
 pub mod hints;
 pub mod history;
 pub mod onboard;
+pub mod opening;
 pub mod render;
 pub mod seat;
 pub mod secret;
@@ -253,9 +254,9 @@ fn answered(args: &[String], env: &Env, transport: &mut dyn Transport) -> Output
     if let Verb::SeatTake { terminal } = &mut verb {
         *terminal = seat::claim(env);
     }
-    // A session that is opened is shown by the app of that terminal, where
-    // the mux knows one.
-    if let Verb::SeatOpen { asked_from, .. } = &mut verb {
+    // The app of that terminal is asked to show the session, where the mux
+    // knows one.
+    if let Verb::SeatOpen { asked_from, .. } | Verb::SessionSwitch { asked_from, .. } = &mut verb {
         *asked_from = env.terminal().map(str::to_owned);
     }
     let named = globals.project.as_deref();

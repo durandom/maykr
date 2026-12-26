@@ -6,9 +6,12 @@
 
 use std::fmt;
 
-use maykr_api::{BeadRow, BeadView, BriefingView, InboxView, PreviewView, SeatOpenedView};
+use maykr_api::{
+    ArenaRow, BeadRow, BeadView, BriefingView, InboxView, OpeningView, PreviewView, ProjectProblem,
+    SeatOpenedView, SessionRow, SwitchedView, WhichSession,
+};
 use maykr_core::steering::Action;
-use maykr_core::{BeadId, Change, ChangeSeq, ProjectKey};
+use maykr_core::{BeadId, Change, ChangeSeq, ProjectKey, RoleName};
 
 /// One question or one write, about one Project at most.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,10 +43,21 @@ pub enum Ask {
         project: ProjectKey,
         write: Write,
     },
-    /// Has the daemon open a session of the UAC of a Project, for the
-    /// Slayer to sit at. Not a `Write`: what the daemon answers is what
-    /// the Slayer needs, the name to switch to.
-    Open(ProjectKey),
+    /// Which roles of a Project the Slayer can have opened, and how.
+    Openings(ProjectKey),
+    /// Has the daemon open a session of a role, for the Slayer to sit at,
+    /// as he chose it. Not a `Write`: what the daemon answers is what he
+    /// needs, where the session is.
+    Open {
+        project: ProjectKey,
+        role: RoleName,
+        harness: String,
+        yolo: bool,
+    },
+    /// Every session there is, of all Projects, and what each does.
+    Sessions,
+    /// Has an app of the Slayer's asked to show a session.
+    Switch(WhichSession),
 }
 
 /// What the browser writes on a bead. It has no other.
@@ -85,6 +99,16 @@ pub struct Snapshot {
     pub inbox: Vec<InboxView>,
 }
 
+/// The sessions the daemon knows, and what it could not look at.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Sessions {
+    pub arenas: Vec<ArenaRow>,
+    /// In the order of the daemon: what waits for somebody first, what has
+    /// ended last.
+    pub sessions: Vec<SessionRow>,
+    pub problems: Vec<ProjectProblem>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Detail {
     pub bead: BeadView,
@@ -113,9 +137,19 @@ pub enum Told {
         preview: Result<Box<PreviewView>, Trouble>,
     },
     Written(Result<(), Trouble>),
-    /// Where the session of the UAC of a Project is, and how it was asked
-    /// to start when it was started just now.
-    Opened(ProjectKey, Result<Box<SeatOpenedView>, Trouble>),
+    /// What can be opened in a Project: the role that coordinates it first,
+    /// when it can.
+    Openings(ProjectKey, Result<Vec<OpeningView>, Trouble>),
+    /// Where the session of a role is, how it was asked to start when it
+    /// was started just now, and whether an app was asked to show it.
+    Opened {
+        project: ProjectKey,
+        role: RoleName,
+        opened: Result<Box<SeatOpenedView>, Trouble>,
+    },
+    Sessions(Result<Box<Sessions>, Trouble>),
+    /// Whether an app was asked to show the session.
+    Switched(WhichSession, Result<Box<SwitchedView>, Trouble>),
 }
 
 /// Why there is no answer.

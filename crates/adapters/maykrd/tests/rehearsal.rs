@@ -325,19 +325,19 @@ fn the_slayer_opens_the_uac_from_the_browser_and_mail_reaches_it() {
         said.filter(|line| line.what.starts_with(what)).count()
     };
 
-    // 1. `u` says what it does and asks nothing of the daemon; `y` opens
-    //    the session, and the answer names what to switch to.
+    // 1. `o` says what would be opened and opens nothing; `y` opens the
+    //    session, and the answer says where it is.
     let mut browser = Browser::open(stage.client_env());
     browser.wait(&stage, "No Briefing is written yet", minutes(1));
-    let review = browser.press('u');
-    assert!(review.contains("Open a session of the UAC in widget"));
+    let review = browser.press('o');
+    assert!(review.contains("Open a session in widget"), "{review}");
     assert!(review.contains("Shall it be opened?"), "{review}");
     assert_eq!(stage.calls("seat_open"), 0);
     let open = browser.press('y');
-    assert!(open.contains("The UAC of widget is open."), "{open}");
+    assert!(open.contains("uac of widget is open."), "{open}");
     assert!(open.contains("started with yolo"), "{open}");
     // Asked once more, at the shell: the same session, and none is started.
-    let again = slayer.ok(&["seat", "open"]);
+    let again = slayer.ok(&["open", "uac"]);
     assert!(again.get("started").is_none(), "{again}");
     let id = stage::text(&again["summon"]);
     assert!(id.ends_with(":opened:uac@widget"), "{id}");

@@ -9,8 +9,8 @@ use maykr_api::{SecretValue, Verb};
 use maykr_core::steering::Action;
 use maykr_core::{ChangeSeq, ClaimNumber, InboxKind, Report, WaitingOn};
 
-use crate::args::{Command, Flag, For, Parsed, typed};
-use crate::history;
+use crate::args::{Command, Flag, For, Parsed};
+use crate::{history, opening};
 
 /// How many beads a list gives when no limit is named.
 pub const DEFAULT_LIMIT: u32 = 100;
@@ -28,10 +28,6 @@ pub const LIST_FIELDS: &[&str] = &[
     "owner",
     STEERING,
 ];
-
-/// The role `maykr seat open` has a session opened for: the one the
-/// shipped rules name as the one that coordinates a Project.
-const COORDINATES: &str = "uac";
 
 /// The field that says what steering makes of a bead.
 pub const STEERING: &str = "steering";
@@ -728,6 +724,24 @@ pub static COMMANDS: &[Command] = &[
         },
     },
     Command {
+        path: &["session", "switch"],
+        who: For::Slayer,
+        does: "Go to a session: the app that is connected to the mux of its Arena is asked to show it; of a seat the one that runs, else the last that ended by itself",
+        args: &[("seat|summon", true)],
+        flags: &[],
+        examples: &[
+            "maykr session switch sentinel@maykr/maykr-7",
+            "maykr session switch 41:r4-assign:sentinel@maykr/maykr-7",
+        ],
+        // The terminal is added in `run`: it comes from the environment.
+        build: |p| {
+            Ok(Verb::SessionSwitch {
+                session: p.typed(0)?,
+                asked_from: None,
+            })
+        },
+    },
+    Command {
         path: &["tool", "list"],
         who: For::Both,
         does: "List the tools the daemon drives: the version in use and the one that could be installed",
@@ -995,6 +1009,42 @@ pub static COMMANDS: &[Command] = &[
         build: |_| Err("a Project is proposed from its checkout".to_owned()),
     },
     Command {
+        path: &opening::OPEN,
+        who: For::Slayer,
+        does: "Open a session of a role for you to talk to, in the mux of its Arena, and go there; it stays after a report, until `maykr seat leave`. One that is open is not opened twice: you go to that one. Without a role: list the roles you can open and what their role files propose",
+        args: &[("role", false)],
+        flags: &[
+            Flag::value(
+                "harness",
+                "name",
+                "The harness that runs it (default: the one its role file names)",
+            ),
+            Flag::value(
+                "yolo",
+                "on|off",
+                "on: it can do whatever the account it runs under can, also while nobody looks; off: it asks you before what its role may not do (default: what its role file proposes)",
+            ),
+        ],
+        examples: &[
+            "maykr open",
+            "maykr open uac",
+            "maykr open uac --yolo off --project maykr",
+        ],
+        // The terminal is added in `run`: it comes from the environment.
+        build: |p| {
+            if p.args.is_empty() {
+                opening::no_choice(p)?;
+                return Ok(Verb::Openings {});
+            }
+            Ok(Verb::SeatOpen {
+                role: p.typed(0)?,
+                harness: p.opt("harness").map(str::to_owned),
+                yolo: opening::yolo(p)?,
+                asked_from: None,
+            })
+        },
+    },
+    Command {
         path: &["seat", "take"],
         who: For::Slayer,
         does: "Make the session you opened in this terminal the one of the role that coordinates the Project: run from inside that session, in a checkout of the Project or with --project",
@@ -1007,7 +1057,7 @@ pub static COMMANDS: &[Command] = &[
     Command {
         path: &["seat", "leave"],
         who: For::Both,
-        does: "Give back a seat that was taken by hand, or end the session the daemon opened for a seat; without a name the one of this terminal, whose commands are the Slayer's again afterwards",
+        does: "Give back a seat that was taken by hand, or end the session the daemon opened for a seat; without a name the seat of this terminal, whose commands are the Slayer's again afterwards, and in any other terminal the seat of the role that coordinates the Project",
         args: &[("seat", false)],
         flags: &[],
         examples: &["maykr seat leave", "maykr seat leave uac@maykr"],
@@ -1018,23 +1068,6 @@ pub static COMMANDS: &[Command] = &[
                 Some(p.typed(0)?)
             };
             Ok(Verb::SeatLeave { seat })
-        },
-    },
-    Command {
-        path: &["seat", "open"],
-        who: For::Slayer,
-        does: "Have the daemon open a session of the role that coordinates the Project, in the mux of the role's Arena, for you to switch to and talk to; it stays after a report, until `maykr seat leave`. One that is open is not opened twice: the answer says where it is",
-        args: &[],
-        flags: &[],
-        examples: &["maykr seat open", "maykr seat open --project maykr"],
-        // The terminal is added in `run`: it comes from the environment.
-        build: |_| {
-            Ok(Verb::SeatOpen {
-                role: typed(COORDINATES)?,
-                harness: None,
-                yolo: None,
-                asked_from: None,
-            })
         },
     },
     Command {

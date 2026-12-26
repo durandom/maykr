@@ -3,7 +3,7 @@
 use maykr_core::{Actor, BeadStore, InboxKind};
 use ratatui::crossterm::event::KeyCode;
 
-use super::{Desk, mission, parsed};
+use super::{Desk, at, mission, parsed};
 
 #[test]
 fn the_beads_are_a_tree_that_folds_filters_and_leaves_closed_ones_out() {
@@ -132,6 +132,30 @@ fn the_inbox_is_over_all_projects() {
     assert!(m.desk.screen().contains("another"));
 }
 
+/// It is of all Projects and needs none that is open: reading them anew
+/// does not take it off the screen.
+#[test]
+fn the_inbox_stays_though_no_project_is_open() {
+    let m = mission();
+    let factory = m.desk.factory.clone();
+    let token = m.desk.login.borrow().clone();
+    factory.add_project(token.as_deref().unwrap(), "another");
+    let mut api = factory.api();
+    api.tell(
+        Some(&parsed("maykr")),
+        "A tool was not upgraded.",
+        factory.now(),
+    )
+    .unwrap();
+    let mut desk = Desk::over(factory, token, None);
+    desk.settle();
+    desk.press("i");
+
+    let screen = desk.press("r");
+
+    assert!(screen.contains("A tool was not upgraded."), "{screen}");
+}
+
 /// The place is kept by what is selected, not by its number: a new line
 /// above does not move the keys to another bead.
 #[test]
@@ -246,16 +270,6 @@ fn a_project_named_at_the_start_is_opened() {
     let mut desk = Desk::over(m.desk.factory.clone(), Some(token), Some("nowhere"));
     let screen = desk.settle();
     assert!(screen.contains("There is no Project nowhere"), "{screen}");
-}
-
-/// Where a text is on the screen.
-fn at(screen: &str, text: &str) -> (u16, u16) {
-    let mut lines = screen.lines().enumerate();
-    let found = lines.find_map(|(y, line)| {
-        let x = line[..line.find(text)?].chars().count();
-        Some((u16::try_from(x).unwrap(), u16::try_from(y).unwrap()))
-    });
-    found.unwrap_or_else(|| panic!("no {text:?}:\n{screen}"))
 }
 
 #[test]

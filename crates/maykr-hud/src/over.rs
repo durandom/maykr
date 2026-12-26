@@ -1,14 +1,15 @@
 //! What lies over a view and takes every key: a text or a choice of the
 //! Slayer's on its way to the daemon, the preview of a steering action,
-//! and the opening of a session of the UAC.
+//! and the opening of a session.
 //!
 //! All go the same way: it is shown whole, `y` sends it, once.
 
-use maykr_api::{PreviewView, SeatOpenedView};
+use maykr_api::{OpeningView, PreviewView, SeatOpenedView};
 use maykr_core::steering::Action;
 use maykr_core::{BeadId, ProjectKey};
 
-use crate::ask::{Trouble, Write};
+use crate::ask::{Ask, Trouble, Write};
+use crate::words;
 
 /// What is written.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -225,21 +226,149 @@ impl Steer {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Opens {
-    /// What it means is on the screen.
-    Review,
-    /// It is on its way.
-    Sent,
-    /// What the daemon said: where the session is. It stays on the screen
-    /// until the Slayer leaves it, for the name to switch to is in it.
-    Open(Box<SeatOpenedView>),
-    /// It was refused, or nobody knows.
-    Failed(Trouble),
+/// The lines of the choice before a session is opened, from the top.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Field {
+    Role,
+    Harness,
+    Yolo,
 }
 
-/// A session of the UAC of a Project, for the Slayer to sit at, on its
-/// way from the key to the yes and to what the daemon said.
+impl Field {
+    pub const ALL: [Self; 3] = [Self::Role, Self::Harness, Self::Yolo];
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Role => "role",
+            Self::Harness => "harness",
+            Self::Yolo => "yolo",
+        }
+    }
+}
+
+/// What the Slayer chooses of what can be opened: a role, and how it runs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Pick {
+    /// What can be opened, as the daemon said it. Never empty.
+    openings: Vec<OpeningView>,
+    /// The place of the role among them.
+    role: usize,
+    pub harness: String,
+    pub yolo: bool,
+    /// The line the arrows act upon, by its place.
+    pub line: usize,
+}
+
+impl Pick {
+    /// The first of what can be opened, as its role file says it. `None`
+    /// when nothing can.
+    pub fn new(openings: Vec<OpeningView>) -> Option<Self> {
+        if openings.is_empty() {
+            return None;
+        }
+        let mut pick = Self {
+            openings,
+            role: 0,
+            harness: String::new(),
+            yolo: false,
+            line: 0,
+        };
+        pick.by_its_file();
+        Some(pick)
+    }
+
+    /// The role chosen, and what its file says.
+    pub fn opening(&self) -> &OpeningView {
+        &self.openings[self.role]
+    }
+
+    /// Harness and yolo as the file of the role names them. A harness that
+    /// may not run is not proposed where another one may.
+    fn by_its_file(&mut self) {
+        let opening = &self.openings[self.role];
+        let first = if opening.harnesses.contains(&opening.harness) {
+            None
+        } else {
+            opening.harnesses.first()
+        };
+        self.harness = first.unwrap_or(&opening.harness).clone();
+        self.yolo = opening.yolo;
+    }
+
+    /// What there is to choose from on a line, and what is chosen.
+    pub fn choices(&self, field: Field) -> (Vec<&str>, &str) {
+        match field {
+            Field::Role => {
+                let roles = self.openings.iter().map(|opening| opening.role.as_str());
+                (roles.collect(), self.opening().role.as_str())
+            }
+            Field::Harness => {
+                let harnesses = self.opening().harnesses.iter().map(String::as_str);
+                (harnesses.collect(), &self.harness)
+            }
+            Field::Yolo => (vec!["off", "on"], words::on_or_off(self.yolo)),
+        }
+    }
+
+    /// Takes the next choice of the line, or the one before; behind the
+    /// last comes the first. Says whether anything is another one now.
+    pub fn change(&mut self, forward: bool) -> bool {
+        let field = Field::ALL[self.line];
+        let (choices, chosen) = self.choices(field);
+        let of = choices.len();
+        let at = choices.iter().position(|choice| *choice == chosen);
+        let next = match at {
+            Some(at) if forward => (at + 1) % of,
+            Some(at) => (at + of - 1) % of,
+            None => 0,
+        };
+        if of == 0 || at == Some(next) {
+            return false;
+        }
+        match field {
+            Field::Role => {
+                self.role = next;
+                self.by_its_file();
+            }
+            Field::Harness => self.harness = choices[next].to_owned(),
+            Field::Yolo => self.yolo = !self.yolo,
+        }
+        true
+    }
+
+    /// What is sent for it: everything as it is on the screen.
+    pub fn ask(&self, project: ProjectKey) -> Ask {
+        Ask::Open {
+            project,
+            role: self.opening().role.clone(),
+            harness: self.harness.clone(),
+            yolo: self.yolo,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Opens {
+    /// The daemon is asked what can be opened.
+    Asking,
+    /// It did not say.
+    Unknown(Trouble),
+    /// It says that no role is opened by hand.
+    Nothing,
+    /// The Slayer chooses, and reads what it means.
+    Pick(Pick),
+    /// It is on its way.
+    Sent(Pick),
+    /// What the daemon said, when no app was asked to show the session. It
+    /// stays on the screen until the Slayer leaves it, for where the session
+    /// is stands in it.
+    Open(Box<SeatOpenedView>),
+    /// It was refused, or nobody knows.
+    Failed(Pick, Trouble),
+}
+
+/// A session of a Project, for the Slayer to sit at, on its way from the
+/// key to the yes and to what the daemon said.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Opening {
     pub project: ProjectKey,

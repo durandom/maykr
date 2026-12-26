@@ -7,7 +7,7 @@
 
 use maykr_api::{ArenaRow, ProjectProblem, ScreenView, SessionRow, ToldView};
 
-use crate::render::Ctx;
+use crate::render::{Ctx, slayer_only};
 use crate::toon::{Cell, Toon, span};
 
 fn age(told: &ToldView) -> Cell {
@@ -167,4 +167,9 @@ pub fn show(
     }
     let bead = format!("show {}", session.bead);
     hints.push(ctx.run(&bead, "for the bead it was woken for"));
+    // Where a terminal is, one can go to it.
+    if !matches!(screen, ScreenView::Gone {}) {
+        let switch = format!("session switch {}", ctx.parsed.arg(0));
+        hints.push(slayer_only(&ctx.run(&switch, "to go to it")));
+    }
 }

@@ -4,10 +4,7 @@
 //! the pinned line of keys and the reading of a review to its end come
 //! from beads-tui (`NOTICE.md`).
 
-use maykr_api::{
-    AffectedView, BeadRow, BeadView, BriefingView, InboxView, SeatOpenedView, SteeringView,
-};
-use maykr_core::harness::Choice;
+use maykr_api::{AffectedView, BeadRow, BeadView, BriefingView, InboxView, SteeringView};
 use maykr_core::steering::{Action, is_reserved_metadata};
 use maykr_core::{BeadState, ChangeKind, InboxKind};
 use ratatui::Frame;
@@ -15,12 +12,15 @@ use ratatui::crossterm::event::KeyCode;
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Padding, Paragraph, Wrap};
+use ratatui::widgets::{Block, Clear, Padding, Paragraph, Wrap};
 
 use crate::ask::{Detail, Trouble};
 use crate::hud::{Hud, Known, Link, OLD, RETRY, View};
-use crate::over::{Editor, Kind, Opening, Opens, Stage, Steer, Step};
+use crate::over::{Editor, Kind, Stage, Steer, Step};
 use crate::{tree, words, work};
+
+mod opening;
+mod sessions;
 
 const INK: Color = Color::Rgb(205, 214, 244);
 const MUTED: Color = Color::Rgb(127, 132, 156);
@@ -33,6 +33,17 @@ const RED: Color = Color::Rgb(243, 139, 168);
 
 /// How many lines of the Briefing are pinned.
 const PINNED: u16 = 3;
+
+/// The most columns a box takes: a longer line is hard to read.
+const WIDE: u16 = 100;
+
+/// How many lines a box has room for at least: it does not change its size
+/// with every line that is typed and with every step.
+const LEAST: u16 = 5;
+
+/// On a terminal with fewer columns or fewer lines than this a box takes
+/// all of it.
+const SMALL: (u16, u16) = (70, 20);
 
 /// What lies at a place of the screen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -110,30 +121,42 @@ fn panes(area: Rect, first: u16) -> (Rect, Rect) {
     (panes[0], panes[1])
 }
 
-/// Draws the whole screen.
+/// Draws the whole screen: the view, and the box that lies over it, if one
+/// does.
 pub fn draw(frame: &mut Frame, hud: &Hud) -> Seen {
     let mut seen = Seen::default();
+    if !hud.covered() {
+        draw_view(frame, hud, &mut seen);
+        return seen;
+    }
+    // Where what lies beneath was drawn is not noted: nothing of it can be
+    // clicked, and its text stays where it is.
+    draw_view(frame, hud, &mut Seen::default());
+    let screen = frame.area();
+    let beneath = Style::default().add_modifier(Modifier::DIM);
+    frame.buffer_mut().set_style(screen, beneath);
     if let Some(editor) = &hud.editor {
         draw_editor(frame, hud, editor, &mut seen);
     } else if let Some(steer) = &hud.steer {
         draw_steer(frame, hud, steer, &mut seen);
     } else if let Some(opening) = &hud.opening {
-        draw_opening(frame, hud, opening, &mut seen);
-    } else {
-        draw_view(frame, hud, &mut seen);
+        opening::draw(frame, hud, opening, &mut seen);
     }
     seen
 }
 
 fn draw_view(frame: &mut Frame, hud: &Hud, seen: &mut Seen) {
-    let [head, body, foot] = Layout::vertical([
+    let says = foot_lines(hud, frame.area());
+    let [head, body, foot, keys] = Layout::vertical([
         Constraint::Length(2),
         Constraint::Fill(1),
-        Constraint::Length(2),
+        Constraint::Length(u16::try_from(says.len()).unwrap_or(u16::MAX)),
+        Constraint::Length(1),
     ])
     .areas(frame.area());
     draw_head(frame, head, hud, seen);
-    draw_foot(frame, foot, hud, seen);
+    frame.render_widget(Paragraph::new(says), foot);
+    draw_view_keys(frame, keys, hud, seen);
     match &hud.link {
         Link::Down { why, .. } => return draw_down(frame, body, why),
         Link::Asking => {
@@ -146,6 +169,9 @@ fn draw_view(frame: &mut Frame, hud: &Hud, seen: &mut Seen) {
     }
     if hud.view == View::Inbox && hud.pages.is_empty() {
         return draw_inbox(frame, body, hud, seen);
+    }
+    if hud.view == View::Sessions {
+        return sessions::draw(frame, body, hud, seen);
     }
     let Some(known) = hud.known() else {
         let none = " No Project is open: `p` shows them.";
@@ -251,6 +277,7 @@ fn draw_head(frame: &mut Frame, area: Rect, hud: &Hud, seen: &mut Seen) {
         ('w', View::Work, "Work".to_owned()),
         ('i', View::Inbox, inbox),
         ('v', View::Briefing, "Briefing".to_owned()),
+        ('S', View::Sessions, "Sessions".to_owned()),
     ];
     let mut spans = Vec::new();
     let mut x = area.x;
@@ -269,15 +296,24 @@ fn draw_head(frame: &mut Frame, area: Rect, hud: &Hud, seen: &mut Seen) {
         x = x.saturating_add(width);
         spans.push(span);
     }
-    let project = hud.open.as_ref().map_or("no Project", |open| open.as_str());
+    // The sessions are those of all Projects, and say their age themselves.
+    let all = hud.view == View::Sessions;
+    let project = match &hud.open {
+        _ if all => "all Projects",
+        Some(open) => open.as_str(),
+        None => "no Project",
+    };
     let mut state = vec![Span::styled(format!(" {project} "), bold(INK))];
     if let Link::Up { heard } = &hud.link {
         let quiet = hud.now.unix_millis().saturating_sub(heard.unix_millis());
-        if quiet >= OLD {
+        // A look at the sessions may take that long, and the view says that
+        // it is under way.
+        let looks = all && hud.asks_for_sessions();
+        if quiet >= OLD && !looks {
             let age = words::span(*heard, hud.now);
             let old = format!("not heard from the daemon for {age}: this may be out of date");
             state.push(Span::styled(old, bold(RED)));
-        } else {
+        } else if !all {
             state.push(Span::styled("as the daemon has it now", fg(MUTED)));
         }
     }
@@ -285,8 +321,10 @@ fn draw_head(frame: &mut Frame, area: Rect, hud: &Hud, seen: &mut Seen) {
     frame.render_widget(Paragraph::new(lines), area);
 }
 
-fn draw_foot(frame: &mut Frame, area: Rect, hud: &Hud, seen: &mut Seen) {
-    let [says, keys] = Layout::vertical([Constraint::Length(1), Constraint::Length(1)]).areas(area);
+/// What stands above the keys: what came of the last one, else the last
+/// thing that happened. It is one line, and more where a message needs
+/// them: a reason is read to its last word.
+fn foot_lines(hud: &Hud, screen: Rect) -> Vec<Line<'static>> {
     let filter = hud.known().map_or("", |known| &known.place.shown.filter);
     let line = if hud.typing {
         Line::from(vec![
@@ -294,7 +332,16 @@ fn draw_foot(frame: &mut Frame, area: Rect, hud: &Hud, seen: &mut Seen) {
             Span::styled("▏  enter keeps it · esc clears it", fg(MUTED)),
         ])
     } else if let Some(message) = &hud.message {
-        Line::styled(format!(" {}", words::line(message)), fg(YELLOW))
+        let width = screen.width.saturating_sub(2);
+        // The head and the keys stay.
+        let room = usize::from(screen.height.saturating_sub(3)).max(1);
+        let mut lines = wrapped(&words::line(message), width);
+        if lines.len() > room {
+            let rest = lines.split_off(room - 1).join(" ");
+            lines.push(fit(&rest, usize::from(width)));
+        }
+        let line = |line: String| Line::styled(format!(" {line}"), fg(YELLOW));
+        return lines.into_iter().map(line).collect();
     } else if let Some(news) = hud.news.as_ref().filter(|_| !hud.is_down()) {
         let what = words::change(&news.what);
         let ago = words::ago(news.at, hud.now);
@@ -303,7 +350,11 @@ fn draw_foot(frame: &mut Frame, area: Rect, hud: &Hud, seen: &mut Seen) {
     } else {
         Line::default()
     };
-    frame.render_widget(line, says);
+    vec![line]
+}
+
+/// The keys of the view that is on the screen.
+fn draw_view_keys(frame: &mut Frame, area: Rect, hud: &Hud, seen: &mut Seen) {
     let named: &[(&str, KeyCode)] = if hud.is_down() {
         &[("r ask again", KeyCode::Char('r'))]
     } else if !hud.pages.is_empty() {
@@ -335,6 +386,11 @@ fn draw_foot(frame: &mut Frame, area: Rect, hud: &Hud, seen: &mut Seen) {
                 ("r read anew", KeyCode::Char('r')),
             ],
             View::Briefing => &[OPEN, ("r read anew", KeyCode::Char('r'))],
+            View::Sessions => &[
+                ("enter go there", KeyCode::Enter),
+                OPEN,
+                ("r read anew", KeyCode::Char('r')),
+            ],
             View::Beads => &[
                 ("enter open", KeyCode::Enter),
                 ("g go", KeyCode::Char('g')),
@@ -342,6 +398,7 @@ fn draw_foot(frame: &mut Frame, area: Rect, hud: &Hud, seen: &mut Seen) {
                 ("G go back", KeyCode::Char('G')),
                 ("H hold off", KeyCode::Char('H')),
                 ("c comment", KeyCode::Char('c')),
+                OPEN,
                 ("+ label", KeyCode::Char('+')),
                 ("- label", KeyCode::Char('-')),
                 ("/ find", KeyCode::Char('/')),
@@ -356,20 +413,20 @@ fn draw_foot(frame: &mut Frame, area: Rect, hud: &Hud, seen: &mut Seen) {
                 ("G go back", KeyCode::Char('G')),
                 ("H hold off", KeyCode::Char('H')),
                 ("c comment", KeyCode::Char('c')),
+                OPEN,
                 ("+ label", KeyCode::Char('+')),
                 ("- label", KeyCode::Char('-')),
-                OPEN,
             ],
         }
     };
     let quit = [("q quit", KeyCode::Char('q'))];
+    let [_, keys] = Layout::horizontal([Constraint::Length(1), Constraint::Fill(1)]).areas(area);
     draw_keys(frame, keys, named.iter().chain(&quit), seen);
 }
 
-/// The key that has a session of the UAC opened, as the line of keys names
-/// it where there is room for it. It asks first (`draw_opening`): a key on
-/// the screen can be clicked.
-const OPEN: (&str, KeyCode) = ("u open the UAC", KeyCode::Char('u'));
+/// The key that has a session opened, as the line of keys names it. It
+/// asks first (`opening`): a key on the screen can be clicked.
+const OPEN: (&str, KeyCode) = ("o open a session", KeyCode::Char('o'));
 
 /// The line of keys. One that does not fit whole is not shown and cannot
 /// be clicked.
@@ -382,7 +439,7 @@ fn draw_keys<'a>(
     if area.height == 0 {
         return;
     }
-    let mut x = area.x.saturating_add(1);
+    let mut x = area.x;
     for (name, key) in keys {
         let span = Span::styled((*name).to_owned(), fg(MUTED));
         let width = u16::try_from(span.width()).unwrap_or(u16::MAX);
@@ -456,20 +513,69 @@ fn fit(text: &str, width: usize) -> String {
     if Span::raw(text.as_str()).width() <= width {
         return text;
     }
-    let mut fitted = String::new();
-    let mut left = width.saturating_sub(1);
-    for c in text.chars() {
-        let wide = Span::raw(c.to_string()).width();
-        if wide > left {
-            break;
-        }
-        left -= wide;
-        fitted.push(c);
-    }
+    let mut fitted = upto(text.chars(), width.saturating_sub(1));
     if width > 0 {
         fitted.push('…');
     }
     fitted
+}
+
+/// So many of these characters as fit into this width. They are measured
+/// together: some are wider beside each other than each for itself.
+fn upto(chars: impl Iterator<Item = char>, width: usize) -> String {
+    let mut taken = String::new();
+    for c in chars {
+        taken.push(c);
+        if Span::raw(taken.as_str()).width() > width {
+            taken.pop();
+            break;
+        }
+    }
+    taken
+}
+
+/// One line of at most this width out of several pieces, and as wide as
+/// that: what it is marked with goes to its end.
+fn one_row(pieces: Vec<Span<'static>>, width: u16) -> Line<'static> {
+    let mut left = usize::from(width);
+    let mut row = Vec::new();
+    for piece in pieces {
+        let fitted = fit(&piece.content, left);
+        left -= Span::raw(fitted.as_str()).width();
+        row.push(Span::styled(fitted, piece.style));
+    }
+    row.push(Span::raw(" ".repeat(left)));
+    Line::from(row)
+}
+
+/// A text in lines of at most this width, cut between its words where it
+/// can be. For a list, where a line is one line of the screen.
+fn wrapped(text: &str, width: u16) -> Vec<String> {
+    let width = usize::from(width);
+    let wide = |text: &str| Span::raw(text).width();
+    let mut lines = Vec::new();
+    for text in words::lines(text) {
+        let mut line = String::new();
+        for word in text.split(' ') {
+            if !line.is_empty() && wide(&line) + 1 + wide(word) <= width {
+                line.push(' ');
+                line.push_str(word);
+                continue;
+            }
+            if !line.is_empty() {
+                lines.push(std::mem::take(&mut line));
+            }
+            // A word that is longer than a line goes over several.
+            for c in word.chars() {
+                if !line.is_empty() && wide(&line) + wide(c.encode_utf8(&mut [0; 4])) > width {
+                    lines.push(std::mem::take(&mut line));
+                }
+                line.push(c);
+            }
+        }
+        lines.push(line);
+    }
+    lines
 }
 
 fn briefing_title(card: &BriefingView, hud: &Hud) -> String {
@@ -876,7 +982,7 @@ fn notice(hud: &Hud, says: Option<(String, Color)>) -> Line<'static> {
         Link::Down { why, .. } => (format!("{}.", down(why).0), RED),
         _ => (String::new(), INK),
     });
-    Line::styled(format!(" {}", words::line(&says)), bold(color))
+    Line::styled(words::line(&says), bold(color))
 }
 
 fn failed(why: &Trouble) -> (String, Color) {
@@ -887,24 +993,134 @@ fn failed(why: &Trouble) -> (String, Color) {
     (format!("Not done: {why}"), RED)
 }
 
-/// A screen that lies over everything: a title, a text or choices, a
-/// notice, and the keys.
-fn over_areas(frame: &Frame) -> [Rect; 4] {
-    Layout::vertical([
-        Constraint::Length(1),
-        Constraint::Fill(1),
-        Constraint::Length(2),
-        Constraint::Length(1),
-    ])
-    .areas(frame.area())
+/// What a box holds between its title and its notice.
+enum Body {
+    /// A text, moved so far down.
+    Text(Vec<Line<'static>>, u16),
+    /// What is asked, lines to choose from, and the one chosen.
+    List(String, Vec<Line<'static>>, usize),
 }
 
-fn over_notice(frame: &mut Frame, area: Rect, line: Line<'static>) {
-    frame.render_widget(Paragraph::new(line).wrap(Wrap { trim: false }), area);
+/// What a box says beneath that, and the keys it takes: the notice first.
+type Says = (Option<(String, Color)>, &'static [(&'static str, KeyCode)]);
+
+/// The key that leaves a box.
+const LEAVE: (&str, KeyCode) = ("esc leave", KeyCode::Esc);
+
+/// Whether a box takes all of this screen.
+const fn is_small(screen: Rect) -> bool {
+    screen.width < SMALL.0 || screen.height < SMALL.1
+}
+
+/// How many columns the text of a box has on this screen: the frame and a
+/// blank inside of it are off on each side.
+fn inside(screen: Rect) -> u16 {
+    let width = if is_small(screen) {
+        screen.width
+    } else {
+        WIDE.min(screen.width - 4)
+    };
+    width.saturating_sub(4)
+}
+
+/// Draws a box in the middle of the screen, over whatever is there: a
+/// title, a text or choices, a notice, and the keys. It is as high as what
+/// is in it, as far as the screen allows. `says` is asked what to say when
+/// the text was read to its end (`true`), and when it was not. Gives where
+/// the text is.
+fn draw_box(
+    frame: &mut Frame,
+    hud: &Hud,
+    title: &str,
+    body: Body,
+    says: impl Fn(bool) -> Says,
+    seen: &mut Seen,
+) -> Rect {
+    let screen = frame.area();
+    let small = is_small(screen);
+    let inside = inside(screen);
+    let width = if small { screen.width } else { inside + 4 };
+    let high = |text: Vec<Line<'static>>| {
+        let text = Paragraph::new(text).wrap(Wrap { trim: false });
+        u16::try_from(text.line_count(inside)).unwrap_or(u16::MAX)
+    };
+    let lines = match &body {
+        Body::Text(lines, _) => high(lines.clone()),
+        Body::List(asked, lines, _) => {
+            let asked = match wrapped(asked, inside).len() {
+                0 => 0,
+                lines => lines + 1,
+            };
+            u16::try_from(asked + lines.len()).unwrap_or(u16::MAX)
+        }
+    };
+    // It does not change its size when the end of the text is reached.
+    let notes = [false, true].map(|end| match notice(hud, says(end).0) {
+        nothing if nothing.width() == 0 => 0,
+        note => high(vec![note]),
+    });
+    let notes = notes.into_iter().max().unwrap_or_default();
+    // Two lines of frame, a blank one above the notice, and the keys.
+    let wanted = lines.max(LEAST).saturating_add(notes).saturating_add(4);
+    let height = if small {
+        screen.height
+    } else {
+        wanted.min(screen.height - 4)
+    };
+    let area = Rect {
+        x: screen.x + (screen.width - width) / 2,
+        y: screen.y + (screen.height - height) / 2,
+        width,
+        height,
+    };
+    frame.render_widget(Clear, area);
+    let title = fit(title, usize::from(inside));
+    let block = panel(format!(" {title} ")).border_style(fg(MAUVE));
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    // Where there is not room for everything, the text has the most of it.
+    let notes = notes.min(inner.height.saturating_sub(1) / 2);
+    let blank = u16::from(inner.height >= notes + 6);
+    let [text, _, note, keys] = Layout::vertical([
+        Constraint::Fill(1),
+        Constraint::Length(blank),
+        Constraint::Length(notes),
+        Constraint::Length(1),
+    ])
+    .areas(inner);
+    match body {
+        Body::Text(lines, scroll) => draw_text(frame, text, Block::new(), lines, scroll, seen),
+        Body::List(asked, lines, at) => {
+            let mut all: Vec<_> = wrapped(&asked, text.width)
+                .into_iter()
+                .map(|line| (None, Line::styled(line, bold(INK))))
+                .collect();
+            if !all.is_empty() {
+                all.push((None, Line::default()));
+            }
+            let lines = lines.into_iter().enumerate();
+            all.extend(lines.map(|(at, line)| (Some(at), line)));
+            draw_list(frame, text, Block::new(), all, at, seen);
+        }
+    }
+    let (says, named) = says(seen.end);
+    let says = Paragraph::new(notice(hud, says)).wrap(Wrap { trim: false });
+    frame.render_widget(says, note);
+    draw_keys(frame, keys, named.iter(), seen);
+    text
+}
+
+/// What a box says of a text that is not read to its end.
+fn to_the_end() -> (String, Color) {
+    ("It is longer: ↓ read to the end first.".to_owned(), YELLOW)
+}
+
+/// What a box says while what was confirmed is with the daemon.
+fn on_its_way() -> (String, Color) {
+    ("On its way to the daemon…".to_owned(), BLUE)
 }
 
 fn draw_editor(frame: &mut Frame, hud: &Hud, editor: &Editor, seen: &mut Seen) {
-    let [head, body, says, keys] = over_areas(frame);
     let what = match &editor.kind {
         Kind::Comment => "Comment on",
         Kind::LabelAdd => "Add a label to",
@@ -912,25 +1128,24 @@ fn draw_editor(frame: &mut Frame, hud: &Hud, editor: &Editor, seen: &mut Seen) {
         Kind::Answer => "Answer",
         Kind::Dismiss { .. } => "Take out of the Inbox",
     };
-    let title = format!(
-        " {what} {} in {} · {}",
-        editor.bead,
-        editor.project,
-        words::line(&editor.title)
-    );
-    frame.render_widget(Line::styled(title, bold(MAUVE)), head);
-    let mut lines = Vec::new();
-    match (&editor.step, &editor.kind) {
+    let mut title = format!("{what} {} in {}", editor.bead, editor.project);
+    // What is asked has no room in a title: it stands in the box.
+    let asked = if editor.kind == Kind::Answer {
+        editor.title.clone()
+    } else {
+        title.push_str(&format!(" · {}", editor.title));
+        String::new()
+    };
+    let body = match (&editor.step, &editor.kind) {
         (Step::Choose, kind) => {
-            for (at, choice) in editor.choices.iter().enumerate() {
-                let line = option_line(choice, editor.recommended == Some(at));
-                lines.push((Some(at), line));
-            }
+            let choices = editor.choices.iter().enumerate();
+            let mut lines: Vec<_> = choices
+                .map(|(at, choice)| option_line(choice, editor.recommended == Some(at)))
+                .collect();
             if *kind == Kind::Answer {
-                let own = Line::styled("an answer of your own", fg(MUTED));
-                lines.push((Some(editor.choices.len()), own));
+                lines.push(Line::styled("an answer of your own", fg(MUTED)));
             }
-            draw_list(frame, body, panel(String::new()), lines, editor.at, seen);
+            Body::List(asked, lines, editor.at)
         }
         (step, kind) => {
             let mut lines = match (kind, editor.picked()) {
@@ -961,55 +1176,42 @@ fn draw_editor(frame: &mut Frame, hud: &Hud, editor: &Editor, seen: &mut Seen) {
                     last.spans.push(Span::styled("▏", fg(MAUVE)));
                 }
             }
+            if !asked.is_empty() {
+                let mut above = plain(&asked);
+                above.push(Line::default());
+                lines.splice(0..0, above);
+            }
             // The end of what is typed is where it is typed.
-            let scroll = if typing { u16::MAX } else { hud.scroll };
-            draw_text(frame, body, panel(String::new()), lines, scroll, seen);
+            let scroll = if typing { u16::MAX } else { hud.over_scroll };
+            Body::Text(lines, scroll)
         }
-    }
-    let error = editor.error.clone().map(|error| (error, RED));
-    let to_the_end = ("It is longer: ↓ read to the end first.".to_owned(), YELLOW);
-    let (notes, named): (_, &[(&str, KeyCode)]) = match &editor.step {
-        Step::Choose => (
-            error,
-            &[
-                ("enter choose", KeyCode::Enter),
-                ("esc leave", KeyCode::Esc),
-            ],
-        ),
-        Step::Type => (
-            error,
-            &[
-                ("enter review", KeyCode::Enter),
-                ("esc leave", KeyCode::Esc),
-            ],
-        ),
-        Step::Review if !seen.end => (error.or(Some(to_the_end)), &[("esc leave", KeyCode::Esc)]),
-        Step::Review if matches!(editor.kind, Kind::Dismiss { .. }) => (
-            error,
-            &[("y send", KeyCode::Char('y')), ("esc leave", KeyCode::Esc)],
-        ),
-        Step::Review => (
-            error,
-            &[
-                ("y send", KeyCode::Char('y')),
-                ("backspace change", KeyCode::Backspace),
-                ("esc leave", KeyCode::Esc),
-            ],
-        ),
-        Step::Sent => (Some(("On its way to the daemon…".to_owned(), BLUE)), &[]),
-        Step::Failed(why) if why.may_be_done() => {
-            (Some(failed(why)), &[("esc leave", KeyCode::Esc)])
-        }
-        Step::Failed(why) => (
-            Some(failed(why)),
-            &[
-                ("backspace change", KeyCode::Backspace),
-                ("esc leave", KeyCode::Esc),
-            ],
-        ),
     };
-    over_notice(frame, says, notice(hud, notes));
-    draw_keys(frame, keys, named.iter(), seen);
+    let says = |end: bool| -> Says {
+        let error = editor.error.clone().map(|error| (error, RED));
+        match &editor.step {
+            Step::Choose => (error, &[("enter choose", KeyCode::Enter), LEAVE]),
+            Step::Type => (error, &[("enter review", KeyCode::Enter), LEAVE]),
+            Step::Review if !end => (error.or(Some(to_the_end())), &[LEAVE]),
+            Step::Review if matches!(editor.kind, Kind::Dismiss { .. }) => {
+                (error, &[("y send", KeyCode::Char('y')), LEAVE])
+            }
+            Step::Review => (
+                error,
+                &[
+                    ("y send", KeyCode::Char('y')),
+                    ("backspace change", KeyCode::Backspace),
+                    LEAVE,
+                ],
+            ),
+            Step::Sent => (Some(on_its_way()), &[]),
+            Step::Failed(why) if why.may_be_done() => (Some(failed(why)), &[LEAVE]),
+            Step::Failed(why) => (
+                Some(failed(why)),
+                &[("backspace change", KeyCode::Backspace), LEAVE],
+            ),
+        }
+    };
+    draw_box(frame, hud, &title, body, says, seen);
 }
 
 /// `fact` has two blanks after the name; a name that ends with a colon
@@ -1028,20 +1230,17 @@ impl PatchSpace for Line<'static> {
 }
 
 fn draw_steer(frame: &mut Frame, hud: &Hud, steer: &Steer, seen: &mut Seen) {
-    let [head, body, says, keys] = over_areas(frame);
     let title = format!(
-        " {} · {} in {} · {}",
+        "{} · {} in {} · {}",
         steer.name(),
         steer.bead,
         steer.project,
-        words::line(&steer.title)
+        steer.title
     );
     let title = match steer.action {
         Action::Go | Action::Hold => title.replacen(" · ", " on ", 1),
         Action::ClearGo | Action::ClearHold => title,
     };
-    frame.render_widget(Line::styled(title, bold(MAUVE)), head);
-    let leave = ("esc leave", KeyCode::Esc);
     let mut lines = Vec::new();
     if let Stage::Shown { preview, again } = &steer.stage {
         if *again {
@@ -1052,123 +1251,23 @@ fn draw_steer(frame: &mut Frame, hud: &Hud, steer: &Steer, seen: &mut Seen) {
         }
         lines.extend(preview_lines(preview));
     }
-    draw_text(frame, body, panel(String::new()), lines, hud.scroll, seen);
-    let (notes, named): (_, &[(&str, KeyCode)]) = match &steer.stage {
-        Stage::Asking { .. } => (
-            Some(("Asking what it would do…".to_owned(), BLUE)),
-            &[leave],
-        ),
-        Stage::Shown { .. } if !seen.end => (
-            Some(("It is longer: ↓ read to the end first.".to_owned(), YELLOW)),
-            &[leave],
-        ),
-        Stage::Shown { .. } => (
-            Some(("Shall this be done?".to_owned(), YELLOW)),
-            &[("y do it", KeyCode::Char('y')), leave],
-        ),
-        Stage::Applying => (Some(("On its way to the daemon…".to_owned(), BLUE)), &[]),
-        Stage::Failed(why) => (Some(failed(why)), &[leave]),
-    };
-    over_notice(frame, says, notice(hud, notes));
-    draw_keys(frame, keys, named.iter(), seen);
-}
-
-/// What the Slayer is told before a session of the UAC is opened. Every
-/// line is short enough to stand whole in a pane of 100 columns.
-const OPENING: [&str; 6] = [
-    "The daemon opens a terminal in the mux of the UAC's Arena, with the UAC of this Project in it.",
-    "It stays until you leave it. The mail and the reports for the seat go to it too.",
-    "",
-    "With yolo = true under [open] in the role file of the UAC its harness checks nothing:",
-    "it can do whatever the account it runs under can, also while nobody looks.",
-    "Without that line it asks you first.",
-];
-
-/// What the daemon said of a session it opened, or of one that was open.
-/// The mode is what was asked for: what the harness made of it, only the
-/// session itself shows, and the line says where.
-fn opened_lines(opened: &SeatOpenedView) -> Vec<Line<'static>> {
-    let SeatOpenedView {
-        seat,
-        summon,
-        arena,
-        started,
-        // Neither is shown yet: every session that is opened stays, and the
-        // lines say how to get to it.
-        stays: _,
-        shown: _,
-    } = opened;
-    let project = &seat.project;
-    let head = match started {
-        Some(_) => format!("The UAC of {project} is open."),
-        None => format!("The UAC of {project} was open already: nothing was started."),
-    };
-    let mut lines = vec![
-        Line::styled(head, bold(INK)),
-        fact("  switch to", format!("{seat}  ({summon})")),
-        fact("  arena    ", format!("{arena}, in its mux")),
-    ];
-    match started {
-        Some(Choice { yolo: true, .. }) => lines.push(fact(
-            "  mode     ",
-            "started with yolo: its status line says \"bypass permissions on\" when the checks are off",
-        )),
-        Some(Choice { yolo: false, .. }) => {
-            lines.push(fact(
-                "  mode     ",
-                "started asking: it asks you before what its role may not do",
-            ));
-            // The line that switches the checks off was named before the
-            // yes. Whoever has just written it is told why it did not count.
-            let counts = "A line added to the role file counts from the next start of the daemon.";
-            lines.push(Line::styled(counts, fg(MUTED)));
-        }
-        // How that one runs is not said: its role file may have changed.
-        None => {}
-    }
-    let ends = format!("It ends when you quit its program, or with `maykr seat leave {seat}`.");
-    lines.push(Line::styled(ends, fg(MUTED)));
-    lines
-}
-
-fn draw_opening(frame: &mut Frame, hud: &Hud, opening: &Opening, seen: &mut Seen) {
-    let [head, body, says, keys] = over_areas(frame);
-    let title = format!(" Open a session of the UAC in {}", opening.project);
-    frame.render_widget(Line::styled(title, bold(MAUVE)), head);
-    let lines = match &opening.stage {
-        Opens::Open(opened) => opened_lines(opened),
-        _ => {
-            let lines = OPENING.iter();
-            lines.map(|line| Line::styled(*line, fg(INK))).collect()
+    let says = |end: bool| -> Says {
+        match &steer.stage {
+            Stage::Asking { .. } => (
+                Some(("Asking what it would do…".to_owned(), BLUE)),
+                &[LEAVE],
+            ),
+            Stage::Shown { .. } if !end => (Some(to_the_end()), &[LEAVE]),
+            Stage::Shown { .. } => (
+                Some(("Shall this be done?".to_owned(), YELLOW)),
+                &[("y do it", KeyCode::Char('y')), LEAVE],
+            ),
+            Stage::Applying => (Some(on_its_way()), &[]),
+            Stage::Failed(why) => (Some(failed(why)), &[LEAVE]),
         }
     };
-    draw_text(frame, body, panel(String::new()), lines, hud.scroll, seen);
-    let leave = ("esc leave", KeyCode::Esc);
-    let again = ("u ask again", KeyCode::Char('u'));
-    let (notes, named): (_, &[(&str, KeyCode)]) = match &opening.stage {
-        // The notice says why not, when the daemon cannot be reached.
-        Opens::Review if hud.is_down() => (None, &[leave]),
-        Opens::Review if !seen.end => (
-            Some(("It is longer: ↓ read to the end first.".to_owned(), YELLOW)),
-            &[leave],
-        ),
-        Opens::Review => (
-            Some(("Shall it be opened?".to_owned(), YELLOW)),
-            &[("y open", KeyCode::Char('y')), leave],
-        ),
-        Opens::Sent => (Some(("On its way to the daemon…".to_owned(), BLUE)), &[]),
-        Opens::Open(_) => (None, &[leave]),
-        Opens::Failed(why) if why.may_be_done() => {
-            let unknown = format!(
-                "Whether it was opened is not known: press `u` again, a session that is open is \
-                 not opened twice. ({why})"
-            );
-            (Some((unknown, RED)), &[again, leave])
-        }
-        Opens::Failed(why) => (Some((format!("Not opened: {why}"), RED)), &[again, leave]),
-    };
-    over_notice(frame, says, notice(hud, notes));
-    draw_keys(frame, keys, named.iter(), seen);
+    let body = Body::Text(lines, hud.over_scroll);
+    draw_box(frame, hud, &title, body, says, seen);
 }
 
 fn preview_lines(preview: &maykr_api::PreviewView) -> Vec<Line<'static>> {
