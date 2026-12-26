@@ -157,8 +157,9 @@ line that belongs to it:
 | `maykr seat open` does not name `maykr open` | choice: its text |
 | the script of `tabs.md` forgets the PM | choice: `maykrd check` |
 
-The first try at "the list has the first Project only" went unseen: it cut a list that the daemon uses for something
-else. The second one cut the right one.
+One fault goes unseen here: when the list opens only the first Project to learn its Arenas, it still shows the
+sessions of both, for the two Projects of the stage share one Arena. `one_project_that_cannot_be_read_does_not_hide_the_sessions_of_the_others`
+in `maykr-api` went red with it. The fault in the table narrows the question to one Project instead.
 
 ## Outside the file list
 
