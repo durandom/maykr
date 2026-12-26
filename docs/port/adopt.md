@@ -23,7 +23,9 @@ made by hand:
     maykr project adopt <project> <file> --apply
 
 - A preview asks the daemon nothing. It shows how many beads there are, the open ones with their
-  titles, what stays behind, and in how many pieces they would go.
+  titles, what stays behind, and in how many pieces they would go. From a directory `--apply` has
+  the store exported anew, so what was written there after the preview comes over too. The preview
+  says so.
 - `--apply` sends the beads in pieces of some 350, one after the other, and says after each how far
   it is. Each takes five to ten seconds, and in between the daemon answers others. The answer says
   how many came over and names every bead and every link that did not. The tracker of the Project
@@ -120,6 +122,15 @@ No dependency came in from outside, and no configuration.
 - After every import the store is cleaned. When that fails the beads are there all the same, and
   the answer says that the store takes more room than it needs.
 - The preview shows a hundred open beads and counts the rest. `--json` has all of them.
+- An id that begins with a dash, a title of more than 500 bytes and an id or a label of more than
+  255 characters are refused while the file is read, before anything is sent. The daemon would
+  refuse them only at their piece.
+- An export of a store maykr keeps for a Project is refused: it is no old store. It is known by the
+  names of the writers and by the mark `adopted`.
+- The old tool gets none of its own variables (`BEADS_*`, `BD_*`) but the ones that say who asks,
+  and no `GIT_DIR`, `GIT_COMMON_DIR` or `GIT_WORK_TREE`: the directory named is the one that counts.
+- When the same command brings the rest after a stop, it also names the links that were not made
+  before the stop.
 - In the file, a line that is no bead is left out and counted. A line that cannot be read stops
   all of it. The error names the line by its number and does not repeat it.
 - The entry `adopted` names no owner, no assignee and no author. The names of old authors stand
@@ -150,10 +161,10 @@ No dependency came in from outside, and no configuration.
   the rehearsal of its piece, and the pieces before it are there.
 - Do not split a file by hand: a link to a bead of another part may be lost. The CLI cuts it so that
   none is.
-- A ring that lies over parents and dependencies, and over two pieces, may lose another of its links
-  than it would in one request. Every link that is not made is named.
-- A wrong bead (a blank title, a dash in front of its id) in a later piece stops the adoption there.
-  The ones before it have come over.
+- Of beads in several rings over parents and dependencies, one request may lose a link that pieces
+  keep. Every link that is not made is named.
+- A bead that the store refuses for a reason nobody knows yet stops the adoption at its piece. The
+  ones before it have come over.
 - Which other projects come over, and when.
 
 ## What the tool showed

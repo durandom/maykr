@@ -65,7 +65,8 @@ Neither was edited.
   piece is written.
 - Each run from a directory exports anew. Whoever works in the old store between the preview and `--apply`
   gets what is there then.
-- When the watcher itself is killed together with the command, the file stays, in a directory only the caller may enter.
+- When the watcher itself is killed together with the command, the file stays, in a directory only the caller may enter,
+  until the next export from a directory. (Until the review: for good.)
 - The clean runs after an adoption only. A store that grows by daily work is not cleaned.
 - An export by an older version of the tool (1.3.4) was not tried, and neither was a real old store. Linux was not tried.
 
@@ -116,6 +117,85 @@ because the first form did not build or hung by itself.
 | from a directory: who may, which tool, the private file, the watcher, failures | 15 |
 | the clean: whether, where, with which flags, when it fails, the check of a version | 6 |
 
+## Review
+
+By a second pair of eyes, on `8cef540c`. Each mend has a test that was red before it.
+
+### Broken and mended
+
+- **The old tool could still be led to another store** (`efd3bd5`, `export.rs`). In a worktree the real tool asks
+  git where the store is: with `GIT_COMMON_DIR` set it exported another store and said nothing. A database on a server
+  is named by a variable too. Of `BEADS_*` and `BD_*` only the ones that say who asks are left now, and the three of git
+  are gone. Test: `no_variable_leads_the_tool_to_another_store`.
+- **The old beads stayed in the directory for temporary files** when the watcher was killed with the command
+  (`efd3bd5`). The next export removes such directories: by our name, of the same owner, of a process that has ended, and
+  nothing behind a link. Test: `what_an_ended_run_left_behind_goes_with_the_next_run`.
+- **A bead the store does not take stopped the adoption half way** (`58afc74`, `mapping.rs`): a dash in front of its id, a
+  title over 500 bytes, an id or a label over 255 characters. The reader refuses it before anything is sent.
+  Tests: `a_line_that_cannot_be_read_is_named_and_nothing_comes_over`, `what_the_store_here_just_holds_comes_over`.
+- **An export of a store maykr keeps came over as an old one** (`58afc74`), its tracker as a task. It is refused.
+  Test: `an_export_of_a_store_maykr_keeps_is_refused`. `--from-store` on the directory of such a store ends before
+  that: the tool finds no store there.
+- **After a stop, links that were not made before it were named nowhere** (`old_bead.rs`): their beads were there, and
+  the next run said nothing of them, on the tracker neither.
+  Test: `after_a_stop_the_next_run_names_the_links_that_were_lost_before_it`.
+- **Texts for a directory** (`adopt.rs`, `render.rs`). The preview did not say that `--apply` exports anew. And whoever
+  named a directory was told to take a line out of a file there is not.
+  Tests: `from_a_directory_the_beads_come_as_from_a_file`, `an_export_that_fails_is_a_wrong_command_line_and_nothing_is_sent`.
+
+### Attacked, and it held
+
+- **A kill in the middle of a piece**, at seven moments, with the import of the tool going on without its daemon: every
+  bead, link and comment as exported, none twice (`a_daemon_killed_in_the_middle_of_a_piece_loses_nothing_and_doubles_nothing`).
+- **Two adoptions at once**, of the same file and of another one with some of the same ids, begun before each request
+  (`two_adoptions_at_once_bring_every_bead_once`). Each command writes its comment on the tracker.
+- **Rings, with the real tool.** One ring of three over a parent and two dependencies, in all six orders of the file:
+  the same link is lost in one request and in pieces, and the same again in a second run. Of 40 random tangles of
+  nine beads 39 came out the same in one request and in two ways of cutting. In the other one, with two rings in each other,
+  the single request lost one link more than the pieces. A bead that is there is not touched, so a later run
+  makes no second choice. By hand, not kept as a test.
+- **The weight.** 60 KB of text with 2,300 comments, 50 labels a bead and 40 links a bead took 0.7 to 1.2 times
+  what the cut reckons, and 600 KB with 2,300 comments 1.6 times. The worst was 1.8 MB with 1,000 comments: 4.3 s where 1.3
+  were reckoned. With 30 busy processes (load 32 to 38) a full piece was imported in 8.0 to 8.8 s. The limit is 45 s.
+- **The wait of others.** While 1,100 beads came over, a second client asked for a list all the time: it waited 5.6
+  to 6.4 s, one piece and never two (load 5). The command line and the HUD wait 110 s, so neither reports the daemon gone.
+- **The clean.** Killed at 18 moments: export and journal were the same each time, and cleaning again made the store
+  small. The long history has assignments, renewals and removed links now too. One that hangs is given up
+  after the 45 s of a call and named (`a_clean_that_hangs_is_given_up_and_the_beads_are_there`).
+- **What the clean removes.** The builder is right: the tool only counts the commits (94 before, 94 after) and hints at
+  another command that squashes them. What goes is what no commit and no table refers to: the states between two commits
+  that every single write of an import leaves.
+- **The names.** The test that forbids `--from` is `identity.rs` of the CLI, and its reason holds. Help, hints and
+  `docs/port/adopt.md` use the real names.
+- **The product's own shim for the tool** passes the call on outside a session. In one nothing is run at all.
+
+### Open, for the owner
+
+- **A commit in a session** asks the daemon for ten seconds at most, and goes through unasked with one line after that. A
+  piece that takes longer (the builder saw 11.9 s) opens that gap. It is the rule for a daemon that is away, and the daemon
+  checks the report later. Cheap, if it matters: `PIECE.work` at two seconds instead of three. That makes half as many
+  pieces again, each a third shorter.
+- **The tracker is told once by each command that goes through**, also by one that finds everything there. So was it before
+  this package, and a test asks for it. Whoever runs a finished adoption again reads two comments.
+- **An adoption killed between its last import and the clean** leaves the store large until the next adoption.
+- **A stop without an answer** says how many beads are known to be there. The piece in hand may have come too. The help
+  line says that it is not known.
+- **A title over 500 bytes** in an old store refuses the file, and the error names the line. No export of a real store
+  was looked at for it.
+
+### The points to confirm
+
+1. The CLI runs the old tool: yes. A session is refused before, and the environment is closed now.
+2. The names: yes.
+3. Three seconds: yes for the limit of a call. Two would be kinder to sessions, see above.
+4. The tracker at the end: yes. The links lost before a stop are in it now.
+5. A failed clean does not fail the adoption: yes.
+6. A wrong bead in a later piece: hardly left. What the store is known to refuse is refused before anything is sent.
+
+### Checks of the review
+
+CHECKS
+
 ## Outside the file list
 
 - `maykr-client`: `Env` hands over a function that exports, and has a place for progress.
@@ -129,7 +209,8 @@ because the first form did not build or hung by itself.
       Decided: the daemon keeps nothing between two pieces. A stop leaves whole pieces, and the same command brings
       the rest.
       Decided: the CLI may run the old tool for the Slayer. The daemon never does, and a session may not have it done.
-      Open: the first adoption of a real store.
+      Decided: what the store cannot take, and an export of a store maykr keeps, is refused before anything is sent.
+      Open: the first adoption of a real store. Whether a piece is two seconds instead of three.
 
 `MANIFEST.md`, in place of "from a file the old tool exported" in the sentence on old beads: "from an export of the old
 tool, which the command line may have made".
