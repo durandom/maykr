@@ -415,8 +415,10 @@ A second pair of eyes tried to break the package. `main` (`a9f84d3`) is merged i
 
 ### Broken, and mended
 
-Each has a test that was red before, but for the preview of the old ids, which was written with its test
-and then held against a planted fault.
+Each has a test that was red before, with four exceptions. The preview of the old ids was written with its
+test and then held against planted faults. Written with their code and never seen red: the two contract tests
+of the harnesses for a session with the rights of the Slayer (the test of the composition was red for the
+first of them), and the words that say what removes a broken record.
 
 | Where | What was wrong | The test |
 |---|---|---|
