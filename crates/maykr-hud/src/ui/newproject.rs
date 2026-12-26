@@ -13,7 +13,7 @@ use ratatui::text::{Line, Span};
 use super::opening::told;
 use super::{
     BLUE, Body, Hit, INK, LEAVE, MAUVE, MUTED, RED, SURFACE, Says, Seen, YELLOW, bold, draw_box,
-    fg, fit, inside, on_its_way, one_row, plain, to_the_end,
+    fg, fit, inside, on_its_way, one_row, plain, to_the_end, upto,
 };
 use crate::hud::Hud;
 use crate::onboard::{BRING, Ending, Entry, NewProject, Onboards};
@@ -84,7 +84,7 @@ pub(super) fn draw(frame: &mut Frame, hud: &Hud, form: &NewProject, seen: &mut S
             // The notice says why not, when the daemon cannot be reached.
             (Onboards::Fill, _) if hud.is_down() => (error, &[LEAVE, LINE, CHANGE]),
             (Onboards::Fill, _) if form.problem().is_some() => {
-                let problem = form.problem().cloned().map(|problem| (problem, RED));
+                let problem = form.problem().map(|problem| (problem, RED));
                 (error.or(problem), &[TYPE, LEAVE, LINE, CHANGE])
             }
             (Onboards::Fill, _) if !end => {
@@ -114,12 +114,12 @@ pub(super) fn draw(frame: &mut Frame, hud: &Hud, form: &NewProject, seen: &mut S
 /// A text with the cursor in it, in so many columns: where it is longer,
 /// the part around the cursor.
 fn typed(before: &str, after: &str, room: usize) -> Vec<Span<'static>> {
-    let before: Vec<char> = before.chars().collect();
-    let after: Vec<char> = after.chars().collect();
-    let kept = before.len().min(room.saturating_sub(1));
-    let before: String = before[before.len() - kept..].iter().collect();
-    let rest = room.saturating_sub(kept + 1).min(after.len());
-    let after: String = after[..rest].iter().collect();
+    // In columns, and not in letters: some are two columns wide.
+    let room = room.saturating_sub(1);
+    let before = upto(before.chars().rev(), room);
+    let before: String = before.chars().rev().collect();
+    let left = room.saturating_sub(Span::raw(before.as_str()).width());
+    let after = upto(after.chars(), left);
     vec![
         Span::styled(before, fg(INK)),
         Span::styled("▏", fg(MAUVE)),

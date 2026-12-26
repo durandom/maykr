@@ -128,3 +128,33 @@ fn input(hud: &mut Hud, event: Event) -> bool {
     }
     true
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn press(hud: &mut Hud, code: KeyCode, modifiers: KeyModifiers) -> bool {
+        input(hud, Event::Key(KeyEvent::new(code, modifiers)))
+    }
+
+    /// With the control key a letter edits the line that is typed. It is
+    /// never the letter itself.
+    #[test]
+    fn a_control_key_edits_the_path_and_is_no_letter_of_it() {
+        let mut hud = Hud::new(None, now());
+        for letter in "n~/work/old".chars() {
+            assert!(press(&mut hud, KeyCode::Char(letter), KeyModifiers::NONE));
+        }
+
+        assert!(press(&mut hud, KeyCode::Char('w'), KeyModifiers::CONTROL));
+
+        let path = |hud: &Hud| hud.newproject.as_ref().expect("the box").path.text();
+        assert_eq!(path(&hud), "~/work/");
+        // Another key held with it is another chord, and changes nothing.
+        let both = KeyModifiers::CONTROL | KeyModifiers::ALT;
+        assert!(press(&mut hud, KeyCode::Char('u'), both));
+        assert_eq!(path(&hud), "~/work/");
+        // The way out of everything.
+        assert!(!press(&mut hud, KeyCode::Char('c'), KeyModifiers::CONTROL));
+    }
+}

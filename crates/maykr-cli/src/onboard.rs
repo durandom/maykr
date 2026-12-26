@@ -157,9 +157,34 @@ impl Proposal {
         line
     }
 
+    /// What there is to decide before the Project is there, when the old ids
+    /// begin with something else than its key.
+    fn other_beginning(&self) -> Option<String> {
+        let key = self.key.as_ref()?;
+        let old = self.old.as_ref()?.beginning()?;
+        if old == key.as_str() {
+            return None;
+        }
+        let other = match old.parse::<ProjectKey>() {
+            Ok(old) => format!(
+                "Ask the Slayer before any `--apply` which key it shall be: `--key {old}` in this \
+                 line makes old and new alike. An onboarding session goes on with it, and is still \
+                 closed by the key it was opened with"
+            ),
+            Err(_) => {
+                "That is no key a Project can have: tell the Slayer before any `--apply`".to_owned()
+            }
+        };
+        Some(format!(
+            "The old ids begin with `{old}-` and stay as they are, and the key is `{key}`: new \
+             beads get `{key}-`. {other}"
+        ))
+    }
+
     /// What to do next, most pressing first.
     fn help(&self) -> Vec<String> {
         let mut help = Vec::new();
+        help.extend(self.other_beginning());
         if self.remote.is_none() {
             help.push(
                 "Run it in the checkout of the Project, or name where its repository is with \

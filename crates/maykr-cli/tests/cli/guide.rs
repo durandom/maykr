@@ -295,6 +295,41 @@ fn the_guide_to_onboard_is_for_the_session_the_daemon_opens_too() {
 
 /// A seat can be taken by hand still. A way that is told is the one that
 /// needs no terminal opened before.
+/// The old ids are seen for certain only when the old tool was run, and the
+/// key cannot be changed once the Project is there.
+#[test]
+fn the_guide_to_onboard_settles_the_key_before_the_apply() {
+    let text = read("onboard");
+    let asks = text
+        .find("old ids that have another word than the key")
+        .expect("it is said");
+    let applies = text.find("On the Slayer's yes run the command line");
+    assert!(Some(asks) < applies, "{text}");
+    for must in [
+        "the preview with the other `--key`",
+        "`maykr onboard close <key>`: the key of your first message",
+    ] {
+        assert!(text.contains(must), "{must:?} is not in {text}");
+    }
+}
+
+/// The checkout is the Slayer's own, with whatever they left in it.
+#[test]
+fn the_guide_to_onboard_touches_nothing_of_a_checkout_that_is_being_worked_in() {
+    let text = read("onboard");
+    for must in [
+        "`git status`",
+        "Never stash, reset or clean",
+        "name the files you changed in the commit",
+        "has changes of the Slayer's",
+        "back to the branch",
+        "For a main line that takes no push, offer to push the branch",
+        "the worktree of the base",
+    ] {
+        assert!(text.contains(must), "{must:?} is not in {text}");
+    }
+}
+
 #[test]
 fn the_guide_to_onboard_names_the_command_that_opens_the_uac_and_whose_it_is() {
     let text = read("onboard");

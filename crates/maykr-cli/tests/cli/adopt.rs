@@ -1080,3 +1080,41 @@ fn a_session_has_no_old_store_exported() {
     }
     assert_eq!(exports(), []);
 }
+
+/// The daemon cannot always tell what the old ids begin with. The preview
+/// reads them: whoever sits there decides before anything is written.
+#[test]
+fn onboard_says_first_that_the_old_ids_begin_with_another_word_than_the_key() {
+    let w = nobody();
+    let help = |flags: &[&str]| -> Vec<String> {
+        let line = [
+            &[
+                "onboard",
+                "--remote",
+                "/srv/spellkave.git",
+                "--check",
+                "true",
+            ][..],
+            flags,
+            &["--json"],
+        ];
+        let said = json_of(&w.run_in(&env(), &line.concat()));
+        let help = said["help"].as_array().expect("help").clone();
+        help.iter().map(|line| text(line).to_owned()).collect()
+    };
+
+    let said = help(&["--adopt-from", "../shop"]);
+    assert_eq!(
+        said[0],
+        "The old ids begin with `shop-` and stay as they are, and the key is `spellkave`: new \
+         beads get `spellkave-`. Ask the Slayer before any `--apply` which key it shall be: \
+         `--key shop` in this line makes old and new alike. An onboarding session goes on with \
+         it, and is still closed by the key it was opened with"
+    );
+
+    // With that key there is nothing to decide, nor without old beads.
+    for flags in [&["--adopt-from", "../shop", "--key", "shop"][..], &[]] {
+        let said = help(flags).join("\n");
+        assert!(!said.contains("The old ids begin"), "{said}");
+    }
+}

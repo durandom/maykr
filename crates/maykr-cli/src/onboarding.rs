@@ -11,7 +11,7 @@
 //! Who may do this is for the daemon to say, as for every command: a
 //! session is refused there, before anything is looked at.
 
-use maykr_api::{OnboardAsk, OnboardLookView, OnboardOpenedView, Verb};
+use maykr_api::{OnboardAsk, OnboardLookView, OnboardOpenedView, Verb, secret_in};
 use maykr_core::ProjectKey;
 use maykr_core::checkout::Remote;
 use maykr_core::onboarding::ONBOARD;
@@ -121,6 +121,7 @@ impl<'a> Preview<'a> {
                 names.join(", ")
             ));
         }
+        problems.extend(remote.and_then(secret_in));
         let harness = parsed.opt("harness").unwrap_or(&view.harness);
         if !view.harnesses.iter().any(|name| name == harness) {
             problems.push(match &view.harnesses[..] {

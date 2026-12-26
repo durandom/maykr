@@ -370,3 +370,27 @@ fn a_line_that_cannot_be_meant_is_refused_before_the_daemon_is_asked() {
     }
     assert_eq!(shell.w.projects.checkouts().looks(), 0);
 }
+
+#[test]
+fn an_address_with_a_secret_is_a_problem_of_the_preview_and_is_not_printed() {
+    let shell = field("secret");
+    let secret = "https://me:s3cret@forge.example/acme/gadget.git";
+    let made = Made {
+        dir: "work/gadget".to_owned(),
+        remotes: vec![("origin".to_owned(), secret.to_owned())],
+        ..Made::default()
+    };
+    shell.w.projects.checkouts().make(&ganymede(), made);
+
+    let said = shell.json(&["onboard", "open", "~/work/gadget"]);
+
+    let problem = text(&said["problems"][0]);
+    assert!(
+        problem.starts_with("the address of the remote origin holds a secret"),
+        "{problem}"
+    );
+    assert!(!said.to_string().contains("s3cret"), "{said}");
+    let opened = shell.run(&["onboard", "open", "~/work/gadget", "--apply"]);
+    assert_eq!(opened.code, 1);
+    assert!(!opened.stdout.contains("s3cret"), "{}", opened.stdout);
+}

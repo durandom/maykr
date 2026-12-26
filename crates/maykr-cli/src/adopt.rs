@@ -8,6 +8,7 @@
 //! environment and to nobody here. Without `--apply`
 //! the daemon is asked nothing: what would come over is shown.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Duration;
 
@@ -203,6 +204,18 @@ impl Old {
             from: self.source.words(),
         };
         Plan::SendAll(first(backlog, Part::Piece), pieces)
+    }
+
+    /// What most of the old ids begin with, before their last dash.
+    pub fn beginning(&self) -> Option<&str> {
+        let mut found: BTreeMap<&str, usize> = BTreeMap::new();
+        for bead in &self.backlog.beads {
+            if let Some((beginning, _)) = bead.id.as_str().rsplit_once('-') {
+                *found.entry(beginning).or_default() += 1;
+            }
+        }
+        let most = found.into_iter().max_by_key(|(_, count)| *count);
+        most.map(|(beginning, _)| beginning)
     }
 
     /// What there is to say in a preview: that nothing of it is kept where

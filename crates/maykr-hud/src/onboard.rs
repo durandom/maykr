@@ -5,7 +5,7 @@
 //! Nothing is asked here but what the opening needs. The rest of the
 //! onboarding happens in the session.
 
-use maykr_api::{OnboardAsk, OnboardLookView, OnboardOpenedView};
+use maykr_api::{OnboardAsk, OnboardLookView, OnboardOpenedView, secret_in};
 use maykr_core::{ArenaName, ProjectKey};
 use ratatui::crossterm::event::KeyCode;
 
@@ -459,8 +459,12 @@ impl NewProject {
     }
 
     /// Why a yes would not count, in the daemon's words.
-    pub fn problem(&self) -> Option<&String> {
-        self.usable()?.key_problem.as_ref()
+    pub fn problem(&self) -> Option<String> {
+        let found = self.usable()?;
+        let mut remotes = found.checkout.remotes.iter();
+        let chosen = remotes.find(|remote| remote.name == self.remote);
+        let key = found.key_problem.clone();
+        key.or_else(|| chosen.and_then(secret_in))
     }
 
     /// What is sent for it: everything as it is on the screen. For a

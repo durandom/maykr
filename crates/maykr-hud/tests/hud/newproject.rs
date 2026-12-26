@@ -834,3 +834,99 @@ fn the_other_drawings_on_80_columns() {
         picture(&screen, title)
     );
 }
+
+#[test]
+fn a_path_longer_than_its_line_shows_the_part_around_the_cursor() {
+    let mut m = bench();
+    m.desk.press("n");
+    // Each of these letters is two columns wide.
+    let wide = "漢".repeat(60);
+    m.desk.hud.paste(&format!("~/{wide}/end"));
+
+    let screen = m.desk.screen();
+    let shown = line(&boxed(&screen, BOX).1, "path").to_owned();
+    assert!(shown.contains("/end▏"), "{shown}");
+    m.desk.key(KeyCode::Left);
+    let screen = m.desk.screen();
+    let shown = line(&boxed(&screen, BOX).1, "path").to_owned();
+    assert!(shown.contains("/en▏d"), "{shown}");
+    m.desk.key(KeyCode::Home);
+    let screen = m.desk.screen();
+    let shown = line(&boxed(&screen, BOX).1, "path").to_owned();
+    assert!(shown.contains("▏~/漢"), "{shown}");
+}
+
+/// Where a line of the box is on the screen.
+fn spot(screen: &str, name: &str) -> (u16, u16) {
+    let ((x, y), lines) = boxed(screen, BOX);
+    let at = lines
+        .iter()
+        .position(|line| line.starts_with(&format!("│ {name}")));
+    let at = at.unwrap_or_else(|| panic!("no line {name:?}:\n{screen}"));
+    (x + 4, y + u16::try_from(at).expect("a row"))
+}
+
+#[test]
+fn a_click_goes_to_a_line_and_one_more_changes_it_and_none_opens() {
+    let mut m = bench();
+    let factory = m.desk.factory.clone();
+    looked(&mut m);
+    // The box is as high as what it says: each click looks for its line.
+    let click = |m: &mut Mission, name: &str| {
+        let (x, y) = spot(&m.desk.screen(), name);
+        m.desk.hud.click(x, y);
+        m.desk.settle();
+        m.desk.screen()
+    };
+
+    let screen = click(&mut m, "yolo");
+    assert!(line(&boxed(&screen, BOX).1, "yolo").contains("‹ on ›"));
+    let screen = click(&mut m, "yolo");
+    assert!(line(&boxed(&screen, BOX).1, "yolo").contains("‹ off ›"));
+    // A line that is typed in is begun by the second click, and keeps the
+    // keys and the clicks from then on.
+    click(&mut m, "base");
+    let screen = click(&mut m, "base");
+    assert!(line(&boxed(&screen, BOX).1, "base").contains("trunk▏"));
+    click(&mut m, "yolo");
+    let screen = m.desk.press("s");
+    assert!(line(&boxed(&screen, BOX).1, "base").contains("trunks▏"));
+
+    assert_eq!(asked(&factory, "onboard_open"), 0);
+    assert_eq!(asked(&factory, "onboard_look"), 1);
+}
+
+#[test]
+fn an_address_with_a_secret_is_said_before_the_yes_and_y_opens_nothing() {
+    let mut m = bench();
+    let factory = m.desk.factory.clone();
+    let secret = "https://me:s3cret@forge.example/acme/gadget.git";
+    factory.projects.checkouts().make(
+        &parsed("ganymede"),
+        Made {
+            dir: "work/gadget".to_owned(),
+            remotes: vec![
+                ("fork".to_owned(), FORK.to_owned()),
+                ("origin".to_owned(), secret.to_owned()),
+            ],
+            ..widget()
+        },
+    );
+    m.desk.press("n~/work/gadget");
+
+    let screen = m.desk.enter();
+
+    let says = flat(&boxed(&screen, BOX).1);
+    assert!(says.contains("the address of the remote origin holds a secret"));
+    assert!(!screen.contains("s3cret") && !says.contains("y open"));
+    m.desk.press("y");
+    assert_eq!(asked(&factory, "onboard_open"), 0);
+    // Another remote is another address.
+    m.desk.key(KeyCode::Down);
+    let screen = m.desk.key(KeyCode::Right);
+    let says = flat(&boxed(&screen, BOX).1);
+    assert!(
+        says.contains("Shall the onboarding session be opened?"),
+        "{screen}"
+    );
+}
