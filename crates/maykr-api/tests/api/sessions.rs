@@ -630,6 +630,35 @@ fn a_session_whose_summon_the_ledger_has_finished_is_stopped_at_the_next_beat() 
     assert_eq!(w.tokens.lookup(&token), Ok(Lookup::Dead));
 }
 
+/// A seat waits for a session that is gone and that the daemon did not stop
+/// (`maykr_engine::HIDDEN_FOR`). This one it did stop, and the ledger has to
+/// say so before it does.
+#[test]
+fn a_seat_whose_session_a_beat_stopped_is_free_at_once() {
+    let w = world();
+    let seat = sentinel(&w.one);
+    w.sentinel_at_work(&w.one);
+    let summon = w.running(&seat).expect("it runs");
+    let ledger = w.projects.ledger(&w.project);
+    let mut state = ledger.state();
+    assert!(state.intents.remove(&summon).is_some());
+    ledger.set(state);
+
+    // It cannot be written down: the session is left as it is.
+    ledger.fail_on_save(1);
+    assert_eq!(w.api().beat(t(2)).tokens_killed, 0);
+    assert_eq!(w.projects.mux().stopped(), []);
+    assert_eq!(w.running(&seat), Some(summon.clone()));
+
+    assert_eq!(w.api().beat(t(3)).tokens_killed, 1);
+    assert_eq!(w.projects.mux().stopped(), [(triton(), summon.clone())]);
+    let mail = post(&seat, "Have a look at this again.");
+    w.call_at(&w.slayer(), mail, t(4)).unwrap();
+    w.beat(t(4));
+    let next = w.running(&seat).expect("the seat is woken");
+    assert_ne!(next, summon);
+}
+
 #[test]
 fn a_session_at_work_keeps_its_program_and_its_token_through_the_beats() {
     let w = world();
@@ -652,10 +681,17 @@ fn a_session_is_not_stopped_while_the_ledger_cannot_be_read() {
     w.sentinel_at_work(&w.one);
     // Unknown stops: nobody is taken for finished on a ledger that says
     // nothing.
+    let summon = w.running(&seat).expect("it runs");
     w.projects.ledger(&w.project).fail_on_load();
     let beat = w.api().beat(t(2));
     assert_eq!(beat.tokens_killed, 0);
     assert!(w.running(&seat).is_some());
+
+    // Nor is one that is gone taken for over: the ledger would say whether
+    // it may run on.
+    w.projects.mux().vanish(&triton(), &summon);
+    assert_eq!(w.api().beat(t(3)).tokens_killed, 0);
+    assert_eq!(w.projects.mux().forgotten(), []);
 }
 
 #[test]

@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use maykr_core::harness::Choice;
-use maykr_core::rule::RuleSet;
+use maykr_core::rule::{RuleSet, SeatScope};
 use maykr_core::steering::{
     Guarded, PreviewToken, SteeringError, is_reserved_label, is_reserved_metadata,
 };
@@ -17,7 +17,7 @@ use maykr_core::{
 };
 use maykr_engine::{
     BriefError, Config, DiscardError, Engine, EngineError, NoWork, Opened, Pumped, SeatError,
-    Ticked,
+    Ticked, stop_session,
 };
 
 use crate::adopt;
@@ -750,8 +750,9 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
     /// The terminal is looked for in the Arena of that role, by the name
     /// the caller gives, and is taken only while the caller runs below the
     /// program in front of it. A terminal holds one seat, over all
-    /// Projects. The token is minted before the ledger is written, and is
-    /// dead again when the seat is not taken after all.
+    /// Projects; one that cannot be opened stands in the way only while a
+    /// seat of it is taken by hand. The token is minted before the ledger is
+    /// written, and is dead again when the seat is not taken after all.
     fn seat_take(
         &mut self,
         project: &ProjectKey,
@@ -788,8 +789,21 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
         // A terminal holds one seat, over all Projects: the ledger of each
         // says which seats are taken.
         for other in self.projects.list()? {
-            let ledger = self.projects.open(&other)?.ledger.load();
-            let ledger = ledger.map_err(EngineError::Ledger)?;
+            let ledger = match self.projects.open(&other) {
+                Ok(parts) => parts.ledger.load().map_err(EngineError::Ledger)?,
+                // Its ledger cannot be asked. That counts only while a seat
+                // of it is taken by hand, and then a token says so.
+                Err(error) => match self.by_hand_in(&other)? {
+                    Some(taken) => {
+                        let message = format!(
+                            "nobody can say whether the terminal holds the seat {taken}, which \
+                             is taken by hand: {error}"
+                        );
+                        return refuse(ErrorCode::Unavailable, message);
+                    }
+                    None => continue,
+                },
+            };
             for (taken, held) in &ledger.seated {
                 // A seat the daemon opened a session for holds no terminal.
                 let Some(holds) = &held.terminal else {
@@ -836,6 +850,7 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
             terminal: Some(terminal),
             tracker,
             since: now,
+            choice: None,
         };
         let done = open(&self.projects, &mut self.tokens, project)
             .and_then(|mut shop| Ok(shop.engine.take_seat(&seat, taken, now)?));
@@ -855,12 +870,21 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
         Ok(Reply::SeatTaken(Box::new(view)))
     }
 
+    /// A seat of a Project that is taken by hand, as the tokens know it.
+    fn by_hand_in(&self, project: &ProjectKey) -> Result<Option<SeatAddress>, TokenError> {
+        let live = self.tokens.sessions()?.into_iter();
+        let mut taken = live.filter(|grant| {
+            grant.summon.rule().as_str() == BY_HAND && grant.seat.project == *project
+        });
+        Ok(taken.next().map(|grant| grant.seat))
+    }
+
     /// What the Slayer can have opened in a Project. It is what the
     /// configuration says: no mux is asked, so that an Arena is away is for
     /// the opening to say.
     fn openings(&self, project: &ProjectKey) -> Result<Reply, ApiError> {
         let parts = self.projects.open(project)?;
-        let found = self.projects.openings(project).into_iter();
+        let found = self.may_open(project, &parts.config).into_iter();
         let mut openings: Vec<OpeningView> = found
             .filter_map(|(role, may)| {
                 let arena = parts.config.roles.get(&role)?.arena.clone();
@@ -883,12 +907,28 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
         Ok(Reply::Openings { openings })
     }
 
+    /// The roles of a Project the Slayer can have a session opened for:
+    /// their role files let him, and the Project has one seat of each. The
+    /// list he is shown and the opening go by the same answer.
+    fn may_open(&self, project: &ProjectKey, config: &Config) -> BTreeMap<RoleName, MayOpen> {
+        let mut may = self.projects.openings(project);
+        may.retain(|role, _| {
+            let role = config.roles.get(role);
+            role.is_some_and(|role| role.scope == SeatScope::Project)
+        });
+        may
+    }
+
     /// Has a session of a role of a Project opened, for the Slayer to sit
     /// at, and brings him there. `from` names the terminal he asks from.
     ///
     /// Which role and which harness is settled before anything else is
     /// done. What he chose wins, each by itself; what he left open is what
     /// the role file says.
+    ///
+    /// Where a session of the seat runs already, none is started and he is
+    /// brought to that one. Is it one the daemon started by itself, the
+    /// answer says that it does not stay: it ends with its report.
     ///
     /// Who mints, kills: the token is minted here, before the ledger is
     /// written, and handed to the engine, which hands it to the session at
@@ -910,29 +950,16 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
         now: Timestamp,
     ) -> Result<Reply, ApiError> {
         let mut parts = self.projects.open(project)?;
-        let coordinator = parts.rules.coordinator();
-        if role != coordinator {
-            let message = format!(
-                "the role {role} is not one the Slayer has a session opened for: in the project \
-                 {project} that is {coordinator} alone"
-            );
+        let mut may = self.may_open(project, &parts.config);
+        let (Some(may), Some(held)) = (may.remove(role), parts.config.roles.get(role)) else {
+            let message = not_opened(project, role, &parts.config, &may);
             return refuse(ErrorCode::NoSeat, message);
-        }
+        };
+        let arena = held.arena.clone();
         let seat = SeatAddress {
             role: role.clone(),
             project: project.clone(),
             bead: None,
-        };
-        let Some(arena) = parts.config.roles.get(role).map(|role| role.arena.clone()) else {
-            return refuse(ErrorCode::NoSeat, format!("there is no seat {seat}"));
-        };
-        let Some(may) = self.projects.openings(project).remove(role) else {
-            let message = format!(
-                "the role {role} is not opened by hand: roles/{role}.toml of the project {project} \
-                 has no table [open]. Add one as its last table. It counts from the next start of \
-                 maykrd"
-            );
-            return refuse(ErrorCode::NoSeat, message);
         };
         let choice = chosen(role, &may, harness, yolo)?;
         let ledger = parts.ledger.load().map_err(EngineError::Ledger)?;
@@ -952,6 +979,8 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
             terminal: None,
             tracker,
             since: now,
+            // The engine writes it down with the seat.
+            choice: None,
         };
         let token = Secret::new(minted.token.clone());
         let asked = choice.clone();
@@ -1219,13 +1248,16 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
     }
 
     /// Ends what is over. The token of every session of the Project dies
-    /// that the mux says has ended or is absent. And a session that still
-    /// runs although the ledger no longer knows the summon it was started
-    /// under is stopped, and its token dies: its report was recorded, or
-    /// its bead was closed, and the daemon that did it died before it
-    /// could end the session, or could not reach the mux then. A session
-    /// nobody can ask about, and every session while the ledger cannot be
-    /// read, is left as it is: unknown stops.
+    /// that the mux says has ended or is absent. One that is absent is
+    /// forgotten before, and what it left in its Arena goes with it. And a
+    /// session that still runs although the ledger no longer knows the
+    /// summon it was started under is stopped, and its token dies: its
+    /// report was recorded, or its bead was closed, and the daemon that did
+    /// it died before it could end the session, or could not reach the mux
+    /// then. A session nobody can ask about is left as it is: unknown stops.
+    /// So is one that is gone and may run on (`LedgerState::ran`): the
+    /// engine stops it once more when its time is over. While the ledger
+    /// cannot be read, only a session that has ended is over.
     ///
     /// A session the Slayer opened by hand is no program of the daemon's,
     /// and no mux is asked about it: its token lives for as long as the
@@ -1246,12 +1278,13 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
         project: &ProjectKey,
         from: Option<&SessionId>,
     ) -> (u32, Option<SessionId>) {
-        let (Ok(parts), Ok(live)) = (self.projects.open(project), self.tokens.sessions()) else {
+        let (Ok(mut parts), Ok(live)) = (self.projects.open(project), self.tokens.sessions())
+        else {
             return (0, None);
         };
         let first = live.iter().position(|grant| Some(&grant.session) == from);
         let mut looked = false;
-        let ledger = parts.ledger.load().ok();
+        let mut ledger = parts.ledger.load().ok();
         let mut mux = seating(&self.projects, project, parts.mux, ledger.as_ref());
         let mut killed = 0;
         for grant in live.into_iter().skip(first.unwrap_or(0)) {
@@ -1273,24 +1306,30 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
             let Some(role) = parts.config.roles.get(&grant.seat.role) else {
                 continue;
             };
-            let gone = match mux.state(&role.arena, &grant.summon) {
-                SessionState::Ended(_) | SessionState::Absent => true,
-                SessionState::Running => {
-                    let ledger = ledger.as_ref();
-                    let filled = ledger.and_then(|ledger| ledger.seated.get(&grant.seat));
-                    match filled.filter(|filled| filled.id == grant.summon) {
+            let (arena, id) = (&role.arena, &grant.summon);
+            let gone = match (mux.state(arena, id), &mut ledger) {
+                (SessionState::Ended(_), _) => true,
+                (SessionState::Absent, Some(ledger)) if !ledger.ran.contains_key(id) => {
+                    // What cannot be cleared away there does no harm. A
+                    // token that lives on for nobody would.
+                    let _ = mux.forget(arena, id);
+                    true
+                }
+                (SessionState::Running, Some(ledger)) => {
+                    let filled = ledger.seated.get(&grant.seat);
+                    match filled.filter(|filled| filled.id == *id) {
                         // The Slayer sits at what runs under this id.
                         Some(filled) => filled.session != grant.session,
+                        None if ledger.intents.contains_key(id) => false,
+                        // A program that could not be stopped keeps its
+                        // token: the next beat tries again.
                         None => {
-                            let finished = ledger
-                                .is_some_and(|ledger| !ledger.intents.contains_key(&grant.summon));
-                            // A program that could not be stopped keeps its
-                            // token: the next beat tries again.
-                            finished && mux.stop(&role.arena, &grant.summon).is_ok()
+                            let at = (&mut mux, &mut parts.ledger);
+                            stop_session(at, ledger, arena, id) == Ok(true)
                         }
                     }
                 }
-                SessionState::Unknown { .. } => false,
+                _ => false,
             };
             if gone && self.tokens.end_session(&grant.session).is_ok() {
                 killed += 1;
@@ -1810,6 +1849,36 @@ fn in_project<P: Projects, T: Tokens>(
             let message = format!("{} is not about one project", verb.name());
             refuse(ErrorCode::BadRequest, message)
         }
+    }
+}
+
+/// Why a role is not one the Slayer has a session opened for, what would
+/// change that, and which roles are (`may`).
+fn not_opened(
+    project: &ProjectKey,
+    role: &RoleName,
+    config: &Config,
+    may: &BTreeMap<RoleName, MayOpen>,
+) -> String {
+    let why = match config.roles.get(role).map(|role| role.scope) {
+        None => format!("the project {project} has no role {role}."),
+        Some(SeatScope::Bead) => format!(
+            "the role {role} of the project {project} has one seat per bead, and only a role \
+             with one seat for the Project is opened by hand."
+        ),
+        Some(SeatScope::Project) => format!(
+            "the role {role} is not opened by hand: roles/{role}.toml of the project {project} \
+             has no table [open]. Add one as its last table. It counts from the next start of \
+             maykrd."
+        ),
+    };
+    let names: Vec<&str> = may.keys().map(RoleName::as_str).collect();
+    match &names[..] {
+        [] => format!("{why} So far no role is opened by hand there."),
+        names => format!(
+            "{why} These are opened by hand there: {}.",
+            names.join(", ")
+        ),
     }
 }
 

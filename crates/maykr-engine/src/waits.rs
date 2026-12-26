@@ -42,8 +42,9 @@ pub struct Wait {
 pub struct Waits {
     /// What waits longest comes first.
     pub waits: Vec<Wait>,
-    /// The Arenas the last tick could not ask. What is said of the sessions
-    /// there is what was known before.
+    /// The Arenas that did not say at the last tick which sessions they
+    /// have: they could not be asked, or they refused. What is said of the
+    /// sessions there is what was known before.
     pub unknown: Vec<ArenaName>,
 }
 
@@ -90,9 +91,11 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
             waits.extend(self.silence(&state, seat, seen)?);
         }
         waits.sort_by_key(|wait| wait.since);
+        let mut unknown = state.unreachable;
+        unknown.extend(state.refused.into_keys());
         Ok(Waits {
             waits,
-            unknown: state.unreachable.into_iter().collect(),
+            unknown: unknown.into_iter().collect(),
         })
     }
 
@@ -216,6 +219,7 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
         let seat = id.seat();
         let bead = &intent.bead;
         let arena = self.role(seat).map(|role| &role.arena);
+        let refused = arena.and_then(|arena| state.refused.get(arena).zip(Some(arena)));
         let arena = arena.filter(|arena| state.unreachable.contains(arena));
         let (on, since, why, next) = if let Some(by) = hold(&self.store, bead, seat)? {
             let why = format!("a hold on {by}");
@@ -225,6 +229,10 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
             (slayer(), stalled.since, why, next)
         } else if let Some(arena) = arena {
             let why = format!("the Arena {arena} could not be asked");
+            (arena.to_string(), intent.intended_at, why, show(bead))
+        } else if let Some((reason, arena)) = refused {
+            // The reason names what has to be put right there.
+            let why = format!("it lists no Sessions: {reason}");
             (arena.to_string(), intent.intended_at, why, show(bead))
         } else if state.ending.contains_key(seat) {
             let why = "its Session has reported and is not gone yet".to_owned();

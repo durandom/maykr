@@ -14,22 +14,25 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use maykr_api::{MayOpen, Projects};
-use maykr_core::harness_config::{Profile, Setting};
+use maykr_core::harness::Choice;
+use maykr_core::harness_config::{Host, Profile, Setting};
 use maykr_core::steering::{Action, Guarded, Steering};
 use maykr_core::{
     Actor, ArenaExec, ArenaName, BeadId, BeadKind, BeadState, BeadStore, Call, ChangeSeq,
-    LaunchSpec, LedgerState, Mux, NewBead, ProjectKey, SeatAddress, SessionId, SessionState,
-    Started, SummonId, Timestamp, WorktreeError,
+    LaunchSpec, LedgerState, Mux, NewBead, OPENED, ProjectKey, SeatAddress, Seated, Secret,
+    SessionId, SessionState, Started, SummonId, Timestamp, WorktreeError,
 };
 use maykr_daemon::launch::{TOKEN as TOKEN_FILE, session_dir, told};
 use maykr_daemon::programs::ArenaPrograms;
 use maykr_daemon::tools::{LocalExec, Recipe, Site as ToolSite};
-use maykr_daemon::{Chore, DaemonConfig, Home, Programs, arenas, files, programs};
+use maykr_daemon::{
+    Chore, DaemonConfig, Home, Known, Launching, Programs, Setup, arenas, files, programs,
+};
 use maykr_engine::{
-    Cleared, Engine, LANDED_KEPT, ManagedTool, Running, Sessions, ToolState, Tools, Upgrade,
+    Cleared, Engine, LANDED_KEPT, ManagedTool, Opened, Running, Sessions, ToolState, Tools, Upgrade,
 };
 use maykr_git_lab::Lab;
-use maykr_harness_claude::{ArenaHarness, PROFILE};
+use maykr_harness_claude::{ArenaHarness, ClaudeHarness, PROFILE};
 use maykr_testkit::{FakeForge, FakeGate, FakeLedger, FakeMux, FarArena, SharedBeadStore};
 use maykrd::arena_tools::MaykrRelease;
 use maykrd::check::{Report, Status, check};
@@ -37,8 +40,15 @@ use maykrd::compose;
 use maykrd::dropped::{DROPPED_KEPT, Dropped, Held, NOTE};
 use maykrd::init::init;
 use maykrd::rest::{Rest, Shared, known, place};
+use maykrd::seats::session_path;
 use maykrd::ways::Ways;
 
+/// The daemon's own host.
+fn ganymede() -> ArenaName {
+    "ganymede".parse().unwrap()
+}
+
+/// Another one.
 fn triton() -> ArenaName {
     "triton".parse().unwrap()
 }
@@ -89,7 +99,9 @@ impl Site {
             program(&far.join("bin").join(name), text);
             program(&lab.dir("daemon/bin").join(name), text);
         }
+        // The server of neither host is asked: this answers in its place.
         program(&far.join("bin/mux"), MUX_THERE);
+        program(&lab.dir("daemon/bin/mux"), MUX_THERE);
         std::os::unix::fs::symlink(lab.program(), far.join("bin/git")).unwrap();
         write(&far.join("home/agent/.claude.json"), "{}");
         write(&lab.dir("daemon/arena/home/.claude.json"), "{}");
@@ -106,7 +118,8 @@ impl Site {
         write(&config.join("daemon.toml"), "listen = \"127.0.0.1:7411\"\n");
         // Without the stand-in, a call of ssh could only fail.
         let own = format!(
-            "store = \"/bin/ls\"\nmux = \"/bin/ls\"\ngit = \"{}\"\nmaykr = \"{}\"\nshim = \"{}\"\nproof = \"/bin/ls\"\npath = [\"/usr/bin\", \"/bin\"]\nssh = \"{}\"\n\n[harness]\nclaude = \"{}\"\n\n",
+            "store = \"/bin/ls\"\nmux = \"{}\"\ngit = \"{}\"\nmaykr = \"{}\"\nshim = \"{}\"\nproof = \"/bin/ls\"\npath = [\"/usr/bin\", \"/bin\"]\nssh = \"{}\"\n\n[harness]\nclaude = \"{}\"\n\n",
+            dir("daemon/bin/mux"),
             lab.program().display(),
             dir("daemon/bin/maykr"),
             dir("daemon/bin/maykr-shim"),
@@ -187,10 +200,20 @@ struct Far {
     site: Site,
     far: FarArena,
     mux: FakeMux,
-    launching: maykr_daemon::Launching<FakeMux, ArenaHarness>,
+    launching: Launching<FakeMux, ArenaHarness>,
 }
 
 impl Far {
+    /// Where a program of an Arena lies on this disk.
+    fn program(&self, arena: &ArenaName, name: &str) -> PathBuf {
+        let host = if *arena == ganymede() {
+            "daemon"
+        } else {
+            "far"
+        };
+        self.site.lab.dir(host).join("bin").join(name)
+    }
+
     /// The daemon starts anew: the files are read as they are now.
     fn again(&mut self) {
         let shared = self.site.shared(Rc::new(self.far.clone()));
@@ -235,7 +258,7 @@ fn summon(seq: u32) -> (SummonId, LaunchSpec) {
         .parse()
         .unwrap();
     let mut spec = LaunchSpec::for_summon(&id, &"widget-1".parse().unwrap());
-    spec.run.token = Some(maykr_core::Secret::new(TOKEN));
+    spec.run.token = Some(Secret::new(TOKEN));
     (id, spec)
 }
 
@@ -295,17 +318,15 @@ fn everything_of_a_session_is_made_on_its_arena_and_removed_there() {
     );
     assert!(run.token.is_none() && !given.contains(TOKEN));
 
-    // Stopped, the token is gone at once and the rest is there for a look.
+    // Stopped, its directory is gone with all that lay in it. The worktree
+    // is the engine's to remove, by its own rule.
     it.launching.stop(&triton(), &id).unwrap();
-    assert!(!there(&dir).join(TOKEN_FILE).exists() && there(&dir).is_dir());
-
-    // Over and forgotten: its directory is gone. The worktree is the
-    // engine's to remove, by its own rule.
-    it.mux.end(&triton(), &id);
-    it.launching.forget(&triton(), &id).unwrap();
     assert!(!there(&dir).exists());
     assert!(there(&tree).join(".git").is_file());
     assert!(there(&work.join("clone")).exists());
+    // Forgotten after that, there is nothing left to do.
+    assert_eq!(it.launching.forget(&triton(), &id), Ok(()));
+    assert!(there(&tree).join(".git").is_file());
 }
 
 /// `own` and a socket are servers of the host of the Arena. Asked from
@@ -414,8 +435,8 @@ fn a_seat_taken_by_hand_is_told_what_a_session_of_the_coordinating_role_is_told(
 }
 
 /// What the Slayer can have opened, and what he is proposed, is what the
-/// role files say: the shipped one of the UAC has a table for it. They are
-/// read when the daemon starts.
+/// role files say: the shipped ones of the PM and the UAC have a table for
+/// it. They are read when the daemon starts.
 #[test]
 #[ignore = "full check: needs the real git"]
 fn what_can_be_opened_is_what_the_role_files_say_when_the_daemon_starts() {
@@ -428,27 +449,26 @@ fn what_can_be_opened_is_what_the_role_files_say_when_the_daemon_starts() {
         rest.add(&project).unwrap();
         rest
     };
-    let uac = |yolo| {
-        let may = MayOpen {
-            harness: "claude".to_owned(),
-            harnesses: vec!["claude".to_owned()],
-            yolo,
-            refused: BTreeMap::new(),
-        };
-        BTreeMap::from([("uac".parse().unwrap(), may)])
+    let may = |yolo| MayOpen {
+        harness: "claude".to_owned(),
+        harnesses: vec!["claude".to_owned()],
+        yolo,
+        refused: BTreeMap::new(),
     };
+    let pm = || ("pm".parse().unwrap(), may(false));
+    let uac = |yolo| ("uac".parse().unwrap(), may(yolo));
     let role = "projects/widget/roles/uac.toml";
     let rest = start();
 
-    assert_eq!(rest.openings(&project), uac(true));
+    assert_eq!(rest.openings(&project), [pm(), uac(true)].into());
 
     it.site.edit(role, "\nyolo = true\n", "\n");
-    assert_eq!(rest.openings(&project), uac(true));
+    assert_eq!(rest.openings(&project), [pm(), uac(true)].into());
     let rest = start();
-    assert_eq!(rest.openings(&project), uac(false));
+    assert_eq!(rest.openings(&project), [pm(), uac(false)].into());
     // Without the table nobody opens it.
     it.site.edit(role, "\n[open]\n", "\n");
-    assert_eq!(start().openings(&project), BTreeMap::new());
+    assert_eq!(start().openings(&project), [pm()].into());
 }
 
 /// No session of such a role could be started: the Slayer hears it when the
@@ -710,13 +730,8 @@ fn at(second: u64) -> Timestamp {
     Timestamp::from_unix_millis(second * 1000)
 }
 
-type TheEngine = Engine<
-    SharedBeadStore,
-    maykr_daemon::Launching<FakeMux, ArenaHarness>,
-    FakeLedger,
-    FakeGate,
-    FakeForge,
->;
+type TheEngine =
+    Engine<SharedBeadStore, Launching<FakeMux, ArenaHarness>, FakeLedger, FakeGate, FakeForge>;
 
 /// The engine over the launcher and the Projects of the daemon, with
 /// triton as an Arena of its own file system. Work store, mux, ledger,
@@ -834,6 +849,54 @@ impl Played {
     }
 }
 
+/// A role of the Slayer's own: a file in the Project, and nothing in the
+/// code of maykr that knows its name.
+#[test]
+#[ignore = "full check: needs the real git"]
+fn a_role_nobody_shipped_is_opened_from_its_file_alone() {
+    let mut played = Played::new();
+    let roles = played.it.site.home.config().join("projects/widget/roles");
+    write(
+        &roles.join("scribe.toml"),
+        "scope = \"project\"\nneeds = []\nmay = [\"read\"]\n\
+         prompt = \"You are the Scribe: you keep the minutes.\"\n\n\
+         [harness]\nname = \"claude\"\ntier = \"budget\"\n\n[open]\nyolo = true\n",
+    );
+    // The daemon starts anew.
+    let site = &played.it.site;
+    played.rest = Rest::new(site.shared(Rc::new(played.it.far.clone())));
+    played.rest.add(&played.project).unwrap();
+    let may = played.rest.openings(&played.project);
+    let may = &may[&"scribe".parse().unwrap()];
+    assert_eq!((may.harness.as_str(), may.yolo), ("claude", true));
+
+    let seat: SeatAddress = "scribe@widget".parse().unwrap();
+    let choice = Choice {
+        harness: may.harness.clone(),
+        yolo: may.yolo,
+    };
+    let summon: SummonId = format!("1:{OPENED}:{seat}").parse().unwrap();
+    let opened = Seated {
+        id: summon.clone(),
+        session: "s-1".parse().unwrap(),
+        arena: ganymede(),
+        terminal: None,
+        tracker: "widget-0".parse().unwrap(),
+        since: at(1),
+        choice: None,
+    };
+    let token = Secret::new(TOKEN);
+    let started = (played.engine()).open_seat(&seat, opened, choice.clone(), token, at(1));
+
+    assert_eq!(started, Ok(Opened::New));
+    let run = played.it.mux.launched(&ganymede(), &summon).unwrap().run;
+    let said = run.command.join(" ");
+    for part in ["You are the Scribe", "bypassPermissions"] {
+        assert!(said.contains(part), "{part} is not in {said}");
+    }
+    assert_eq!(run.opened, Some(choice));
+}
+
 #[test]
 #[ignore = "full check: needs the real git"]
 fn the_worktree_of_a_landed_seat_is_removed_on_its_arena_after_its_time() {
@@ -894,30 +957,191 @@ fn an_arena_without_a_program_starts_nothing_and_says_which() {
     it.launching.start(&triton(), &id, &spec).unwrap();
 }
 
-/// A harness that is named there and lies nowhere stops the sessions that
-/// run on it, and no other.
+/// `tools.toml` names a second harness on both hosts, and it lies on
+/// neither. It is asked for by nobody.
 #[test]
 #[ignore = "full check: needs the real git"]
-fn a_start_there_asks_for_the_program_of_its_own_harness_and_of_no_other() {
+fn the_one_program_of_a_start_is_asked_for_and_a_missing_other_one_stops_nothing() {
     let mut it = far();
     let gone = it.far.path("bin/gone");
-    let table = "[arena.triton.harness]\n";
-    let more = format!("{table}other = \"{}\"\n", gone.display());
-    it.site.edit("tools.toml", table, &more);
+    for table in ["\n[harness]\n", "\n[arena.triton.harness]\n"] {
+        let more = format!("{table}other = \"{}\"\n", gone.display());
+        it.site.edit("tools.toml", table, &more);
+    }
     it.again();
-    let (id, spec) = summon(1);
-
-    let started = it.launching.start(&triton(), &id, &spec);
-
-    assert_eq!(started, Ok(Started::New));
+    for arena in [ganymede(), triton()] {
+        let (id, spec) = summon(1);
+        assert_eq!(it.launching.start(&arena, &id, &spec), Ok(Started::New));
+        // Its own is looked for at every start.
+        fs::remove_file(it.program(&arena, "harness")).unwrap();
+        let (id, spec) = summon(2);
+        let refused = it.launching.start(&arena, &id, &spec).unwrap_err();
+        let said = refused.to_string();
+        assert!(said.contains("the harness claude is no program"), "{said}");
+    }
     let asked = format!("{:?}", it.far.calls());
     assert!(!asked.contains(gone.to_str().unwrap()), "{asked}");
-    // Its own is looked for at every start.
-    fs::remove_file(it.far.real(&it.far.path("bin/harness"))).unwrap();
-    let (id, spec) = summon(2);
-    let refused = it.launching.start(&triton(), &id, &spec).unwrap_err();
-    let said = refused.to_string();
-    assert!(said.contains("the harness claude is no program"), "{said}");
+}
+
+/// Else a terminal would show an error, and stand for a session that has
+/// ended. Nothing at all is made for one that could not run, on the
+/// daemon's own host or on another.
+#[test]
+#[ignore = "full check: needs the real git"]
+fn a_harness_whose_program_is_not_there_is_not_started_and_no_tab_is_made() {
+    let mut it = far();
+    for (arena, host, table) in [
+        (ganymede(), "daemon", "[harness]"),
+        (triton(), "far", "[arena.triton]"),
+    ] {
+        let harness = it.program(&arena, "harness");
+        fs::remove_file(&harness).unwrap();
+        let before = below(&it.site.lab.dir(host));
+        let (id, spec) = summon(1);
+
+        let refused = it.launching.start(&arena, &id, &spec).unwrap_err();
+
+        let said = refused.to_string();
+        let what =
+            format!("the arena {arena} lacks what a session needs: the harness claude is no");
+        assert!(said.contains(&what), "{said}");
+        // And where to say where it is.
+        assert!(
+            said.contains(table) && said.contains("tools.toml"),
+            "{said}"
+        );
+        assert_eq!(it.mux.list(&arena), Ok(Vec::new()));
+        assert_eq!(below(&it.site.lab.dir(host)), before);
+
+        // Put there, the next start goes well.
+        program(&harness, "#!/bin/false\n");
+        assert_eq!(it.launching.start(&arena, &id, &spec), Ok(Started::New));
+    }
+}
+
+/// Two harnesses, as a daemon with a second adapter knows them.
+fn two_known() -> Vec<Known> {
+    let mut two = known();
+    two.push(Known {
+        name: "other".to_owned(),
+        several: false,
+    });
+    two
+}
+
+/// The launcher of such a daemon over both hosts. The second harness is the
+/// adapter there is, under another name and with a program of its own.
+fn with_two_harnesses(it: &Far) -> Launching<FakeMux, ArenaHarness> {
+    let own = it.program(&ganymede(), "other");
+    let there = it.far.path("bin/other");
+    for (table, program) in [("[harness]", own), ("[arena.triton.harness]", there)] {
+        let table = format!("\n{table}\n");
+        let more = format!("{table}other = \"{}\"\n", program.display());
+        it.site.edit("tools.toml", &table, &more);
+    }
+    let profiles = it.site.home.config().join("harness");
+    fs::copy(profiles.join("claude.toml"), profiles.join("other.toml")).unwrap();
+    let shared = it.site.shared(Rc::new(it.far.clone()));
+    let project = "widget".parse().unwrap();
+    let files = files::load(&it.site.home, &project, &two_known()).unwrap();
+    let seats = shared.seats(&project, &files).unwrap();
+    let sessions = place::sessions(&it.site.home, &project);
+    let setup = Setup {
+        roles: files.setups,
+        sessions: sessions.clone(),
+        work_dir: sessions.clone(),
+        host: Host { home: sessions },
+        daemon: "unix:/no/daemon.sock".to_owned(),
+        salt: Box::new(|| 7),
+    };
+    let mut launching = Launching::by_name(it.mux.clone(), setup);
+    for (arena, seats) in &seats.arenas {
+        for (name, program) in &seats.programs.harness {
+            let harness = ClaudeHarness {
+                program: program.clone(),
+                path: session_path(&seats.programs),
+            };
+            let harness = match &seats.ground {
+                Some(ground) => ArenaHarness::on(harness, ground.files.clone()),
+                None => ArenaHarness::here(harness),
+            };
+            launching = launching.harness_on(arena.clone(), name, harness);
+        }
+    }
+    launching.placing(Box::new(seats))
+}
+
+/// The program of the second harness lies on neither host. What the Slayer
+/// opens on it does not start; what runs on the other one does.
+#[test]
+#[ignore = "full check: needs the real git"]
+fn a_harness_that_is_missing_stops_no_session_of_another_one() {
+    let it = far();
+    let mut launching = with_two_harnesses(&it);
+    let chosen = |seq, harness: &str| {
+        let (id, mut spec) = summon(seq);
+        spec.run.opened = Some(Choice {
+            harness: harness.to_owned(),
+            yolo: false,
+        });
+        (id, spec)
+    };
+    for arena in [ganymede(), triton()] {
+        let (id, spec) = chosen(1, "other");
+        let refused = launching.start(&arena, &id, &spec).unwrap_err();
+        let said = refused.to_string();
+        assert!(said.contains("the harness other is no program"), "{said}");
+        assert_eq!(it.mux.list(&arena), Ok(Vec::new()));
+
+        let (beside, spec) = chosen(2, "claude");
+        assert_eq!(launching.start(&arena, &beside, &spec), Ok(Started::New));
+
+        // Once its program is there, the first one starts with that.
+        program(&it.program(&arena, "other"), "#!/bin/false\n");
+        let (id, spec) = chosen(1, "other");
+        assert_eq!(launching.start(&arena, &id, &spec), Ok(Started::New));
+        let ran = |id| it.mux.launched(&arena, id).unwrap().run.command.remove(0);
+        assert!(ran(&id).ends_with("/bin/other"), "{}", ran(&id));
+        assert!(ran(&beside).ends_with("/bin/harness"), "{}", ran(&beside));
+    }
+}
+
+/// The daemon has its adapter and it is declared, but `tools.toml` names no
+/// program for it where the role runs: the Slayer is not offered it, and
+/// reads what to add.
+#[test]
+#[ignore = "full check: needs the real git"]
+fn a_harness_without_a_program_on_the_arena_is_not_offered() {
+    let it = far();
+    let profiles = it.site.home.config().join("harness");
+    fs::copy(profiles.join("claude.toml"), profiles.join("other.toml")).unwrap();
+    let project: ProjectKey = "widget".parse().unwrap();
+    let uac = || {
+        let files = files::load(&it.site.home, &project, &two_known()).unwrap();
+        let role = "uac".parse().unwrap();
+        files.openings().remove(&role).expect("it can be opened")
+    };
+    // That it lies on the other host is nothing to a role that runs here.
+    let line = "other = \"/no/such/program\"\n";
+    let there = "\n[arena.triton.harness]\n";
+    it.site.edit("tools.toml", there, &format!("{there}{line}"));
+
+    let may = uac();
+
+    assert_eq!(may.harnesses, ["claude"]);
+    let why = &may.refused["other"];
+    for part in [
+        "may not run in the arena ganymede",
+        "[harness]",
+        "tools.toml",
+    ] {
+        assert!(why.contains(part), "{why}");
+    }
+    let here = "\n[harness]\n";
+    it.site.edit("tools.toml", here, &format!("{here}{line}"));
+    let may = uac();
+    assert_eq!(may.harnesses, ["claude", "other"]);
+    assert!(may.refused.is_empty(), "{may:?}");
 }
 
 #[test]
@@ -1089,30 +1313,37 @@ fn the_check_says_when_no_mux_server_answers_there() {
 
 /// Every question is one login there. And what the check says of the mux
 /// stands on the one answer about its tool: no second question, which the
-/// way there might not carry, stands between that answer and the mux.
+/// way there might not carry, stands between that answer and the mux. It is
+/// asked for its sessions, and then for the apps that are connected to it.
 #[test]
 #[ignore = "full check: needs the real git"]
 fn the_tool_of_the_mux_says_its_version_once_and_then_the_mux_is_asked() {
     let site = checked();
-    let far = site.lab.dir("far");
-    let (versions, sessions) = (far.join("versions"), far.join("sessions"));
-    let noting = |file: &Path| format!("echo asked >>'{}'", file.display());
+    let asked = site.lab.dir("far").join("asked");
+    let noted = asked.display();
     let tool = MUX_THERE
         .replace(
             "echo 'rex 1.0.1'",
-            &format!("{}; echo 'rex 1.0.1'", noting(&versions)),
+            &format!("echo version >>'{noted}'; echo 'rex 1.0.1'"),
         )
         .replace(
             "cat >/dev/null\n",
-            &format!("cat >/dev/null\n{}\n", noting(&sessions)),
+            &format!("cat >>'{noted}'; echo >>'{noted}'\n"),
         );
-    program(&far.join("bin/mux"), &tool);
+    program(&site.lab.dir("far").join("bin/mux"), &tool);
 
     let report = check(&site.home);
 
     assert_eq!(report.problems(), 0, "{report}");
-    let asked = |file: &Path| fs::read_to_string(file).unwrap_or_default().lines().count();
-    assert_eq!((asked(&versions), asked(&sessions)), (1, 1), "{report}");
+    let asked = fs::read_to_string(asked).unwrap();
+    let asked: Vec<&str> = asked.lines().collect();
+    assert_eq!(asked.len(), 3, "{asked:?}");
+    for (question, about) in asked.iter().zip(["version", "\"survey\"", "\"apps\""]) {
+        assert!(question.contains(about), "{asked:?}");
+    }
+    let lines = report.about("arena triton");
+    let apps = "to show a session, every connected app is asked: none is connected";
+    assert!(lines.iter().any(|line| line.message == apps), "{report}");
 }
 
 /// A question nobody answered is no word that the tool is not there, which

@@ -20,7 +20,7 @@ use maykr_core::{
 use maykr_engine::{Config, EngineError};
 
 use super::{Api, Caller, count, refuse, seating};
-use crate::response::{ArenaRow, ScreenView, SessionRow, ShownView, SwitchedView};
+use crate::response::{ArenaRow, ProjectProblem, ScreenView, SessionRow, ShownView, SwitchedView};
 use crate::{ApiError, ErrorCode, Projects, Reply, Request, SlayerProof, Tokens, WhichSession};
 
 /// Why a look was not begun.
@@ -106,7 +106,8 @@ fn meant<M: Mux>(
 
 impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
     /// The sessions of one Project, or, for the Slayer who names none, all
-    /// there are on the Arenas of every Project.
+    /// there are on the Arenas of every Project. One that cannot be opened is
+    /// named beside them, with the reason.
     pub(super) fn sessions(&self, request: &Request, caller: &Caller) -> Result<Reply, ApiError> {
         let only = match (caller, &request.project) {
             (Caller::Slayer { .. }, None) => None,
@@ -118,8 +119,18 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
         };
         // An Arena that two Projects share is asked once.
         let mut arenas: BTreeMap<ArenaName, Rc<P::Mux>> = BTreeMap::new();
+        let mut problems = Vec::new();
         for project in &projects {
-            let parts = self.projects.open(project)?;
+            let parts = match self.projects.open(project) {
+                Ok(parts) => parts,
+                Err(error) if only.is_some() => return Err(error.into()),
+                // It hides the sessions of no other.
+                Err(error) => {
+                    let (project, problem) = (project.clone(), error.to_string());
+                    problems.push(ProjectProblem { project, problem });
+                    continue;
+                }
+            };
             let mux = Rc::new(parts.mux);
             for role in parts.config.roles.values() {
                 let known = arenas.entry(role.arena.clone());
@@ -166,8 +177,7 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
         Ok(Reply::Sessions {
             arenas: rows,
             sessions: seen.into_iter().map(Looked::row).collect(),
-            // One that cannot be opened has refused the whole question.
-            problems: Vec::new(),
+            problems,
         })
     }
 

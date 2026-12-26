@@ -19,7 +19,8 @@ use crate::Engine;
 use crate::pace::Stage;
 
 /// How many ended sessions of a Project are kept in an Arena for a look.
-pub const ENDED_KEPT: usize = 8;
+/// Each is a dead tab beside those the Slayer works in, so they are few.
+pub const ENDED_KEPT: usize = 3;
 
 impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
     /// Forgets the ended sessions of the Project but the newest

@@ -14,6 +14,7 @@ mod ending;
 mod flows;
 mod forget;
 mod gate;
+mod hidden;
 mod hold;
 mod hops;
 mod inbox;
@@ -44,10 +45,12 @@ use maykr_core::rule::{RuleSet, SeatScope};
 use maykr_core::steering::{Action, Guarded, Steering};
 use maykr_core::{
     Actor, ArenaName, BeadId, BeadKind, BeadState, BeadStore, ChangeKind, ChangeSeq, CommitId,
-    GateRun, InboxKind, Intent, LandingResult, LedgerState, Mux, NewBead, Owner, ParseError,
-    Report, SeatAddress, SessionId, SummonId, Timestamp, Verdict,
+    GateRun, InboxKind, Intent, LandingResult, LedgerState, Models, Mux, NewBead, Owner,
+    ParseError, Report, SeatAddress, SessionId, SummonId, Timestamp, Verdict,
 };
-use maykr_engine::{Brief, Config, DEFAULT_MAX_HOPS, Engine, InboxItem, RoleConfig, pointer};
+use maykr_engine::{
+    Brief, Config, DEFAULT_MAX_HOPS, Engine, InboxItem, RoleConfig, Tiers, pointer,
+};
 use maykr_testkit::{Crash, FakeForge, FakeGate, FakeLedger, FakeMux, SharedBeadStore};
 
 const T0: Timestamp = Timestamp::from_unix_millis(1_798_000_000_000);
@@ -152,6 +155,26 @@ fn config() -> Config {
         max_hops: DEFAULT_MAX_HOPS,
         hold_deadline: Duration::from_secs(HOLD_DEADLINE),
         silent_after: Duration::ZERO,
+    }
+}
+
+/// What the tiers stand for in these tests: on `some-agent`, which every
+/// role names, and on `other-agent`. A third harness has no such table.
+fn tiers() -> Tiers {
+    let models = |[flagship, balanced, budget]: [&str; 3]| Models {
+        flagship: flagship.to_owned(),
+        balanced: balanced.to_owned(),
+        budget: budget.to_owned(),
+    };
+    Tiers {
+        harness: "some-agent".to_owned(),
+        models: BTreeMap::from([
+            (
+                "some-agent".to_owned(),
+                models(["large", "medium", "small"]),
+            ),
+            ("other-agent".to_owned(), models(["vast", "fair", "tiny"])),
+        ]),
     }
 }
 

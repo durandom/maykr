@@ -47,7 +47,7 @@ fn spent_starts_are_told_to_the_slayer_once() {
     let w = world();
     let id = started(&w);
     for second in 2..6 {
-        w.mux.vanish(&triton(), &id);
+        w.mux.end(&triton(), &id);
         beat(&w, second, 1);
     }
 
@@ -61,7 +61,7 @@ fn a_post_starts_a_seat_again_whose_starts_are_spent() {
     let w = world();
     let id = started(&w);
     for second in 2..6 {
-        w.mux.vanish(&triton(), &id);
+        w.mux.end(&triton(), &id);
         beat(&w, second, 1);
     }
     let seat = sentinel(&w.one);

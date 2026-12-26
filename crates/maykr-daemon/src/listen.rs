@@ -6,6 +6,10 @@
 //!     rhythm = 2                    seconds a Project rests between two beats
 //!     log_calls = true              a line per answered request in the log
 //!     namespace = "maykr"            first part of session and branch names
+//!     apps = ["laptop"]             the apps that are asked to show a session,
+//!                                   by the labels they were given; without the
+//!                                   line every one that is connected, with []
+//!                                   none
 //!     trust = "none"                who a call by the socket without a token
 //!                                   is: nobody ("login", the default) or the
 //!                                   Slayer
@@ -133,6 +137,7 @@ struct File {
     rhythm: Option<u64>,
     log_calls: Option<bool>,
     namespace: Option<String>,
+    apps: Option<Vec<String>>,
     trust: Option<String>,
     author: Option<Author>,
     backup: Option<BackupFile>,
@@ -221,6 +226,10 @@ pub struct DaemonConfig {
     /// the mux and of the branches of the seats. `None`: what each tool's
     /// adapter uses when told nothing.
     pub namespace: Option<String>,
+    /// The apps that are asked to show a session which is opened or gone
+    /// to, by the labels a person gave them. `None`: every app that is
+    /// connected to the mux. A list with nothing in it: no app.
+    pub apps: Option<Vec<String>>,
     /// Who a call by the socket without a token is. Unless the file says
     /// otherwise, nobody: the Slayer logs in.
     pub trust: Trust,
@@ -237,6 +246,7 @@ impl Default for DaemonConfig {
             rhythm: crate::DEFAULT_RHYTHM,
             log_calls: false,
             namespace: None,
+            apps: None,
             trust: Trust::default(),
             author: Author::default(),
             backup: BackupConfig::default(),
@@ -305,6 +315,7 @@ impl DaemonConfig {
             rhythm: file.rhythm.map_or(default.rhythm, Duration::from_secs),
             log_calls: file.log_calls.unwrap_or(default.log_calls),
             namespace: file.namespace,
+            apps: file.apps,
             trust,
             author,
         })

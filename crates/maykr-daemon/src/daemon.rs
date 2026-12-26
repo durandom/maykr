@@ -3,10 +3,11 @@
 //!
 //! This is the whole of what the process does between two looks at its
 //! queue, generic over the facades and handed the time. It holds the API
-//! and, beside it, only when each Project was last beaten and which ones a
-//! request has written to since. Neither matters after a restart: a
-//! daemon that is built anew beats every Project at once, and the engine
-//! below finds in the ledger and the work store where it stood.
+//! and, beside it, only when each Project was last beaten, which ones a
+//! request has written to since, and what the Slayer is still to be told
+//! or was. None of it matters after a restart: a daemon that is built anew
+//! beats every Project at once, and the engine below finds in the ledger
+//! and the work store where it stood.
 //!
 //! One Project is beaten per turn. So a request never waits for more
 //! than the turn in hand, whichever Project that turn is for, and a
@@ -21,13 +22,14 @@ use maykr_api::{
     Answer, Api, Beaten, Credentials, ErrorCode, JOB, Projects, Request, SlayerProof, Tokens, Verb,
 };
 use maykr_bounded::Job;
-use maykr_core::{Incident, ProjectKey, Timestamp};
+use maykr_core::{ArenaName, Incident, ProjectKey, Timestamp};
 use maykr_engine::{Alarmed, Step};
 
 use crate::alarms::{Alarms, Next};
 use crate::away::Contacts;
 use crate::backups::{About, Backups};
 use crate::bell::{Ringing, Rung};
+use crate::refusals::Refusals;
 
 /// How long a Project waits for its next beat when nobody writes to it,
 /// unless the daemon's own file says otherwise.
@@ -53,6 +55,8 @@ pub struct Daemon<P, T, V> {
     backups: Option<Rc<RefCell<Backups>>>,
     /// The Arenas on other hosts, as far as they are watched.
     contacts: Option<Contacts>,
+    /// The Arenas that do not list their sessions.
+    refusals: Refusals,
     /// When the Slayer was last to be told something and could not be.
     not_told: Option<Timestamp>,
     chore: Option<Box<dyn Chore>>,
@@ -101,6 +105,7 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Daemon<P, T, V> {
             stirred: BTreeSet::new(),
             backups: None,
             contacts: None,
+            refusals: Refusals::default(),
             not_told: None,
             chore: None,
             alarms: None,
@@ -146,28 +151,49 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Daemon<P, T, V> {
     }
 
     /// One look at the Arenas on other hosts, if one is due
-    /// (`Contacts::turn`), and what the Slayer has to hear of them. Gives a
-    /// line for the log.
+    /// (`Contacts::turn`), and what the Slayer has to hear of every Arena:
+    /// that it is away, or why it lists no sessions. Gives a line for the
+    /// log.
     pub fn look(&mut self, now: Timestamp) -> Option<String> {
-        let contacts = self.contacts.clone()?;
         let _job = Job::begin(JOB);
-        let mut lines: Vec<String> = contacts.turn().into_iter().collect();
+        let contacts = self.contacts.clone();
+        let mut lines: Vec<String> = contacts.iter().filter_map(Contacts::turn).collect();
         if !self.tells_later(now) {
-            for (arena, text) in contacts.untold() {
-                match self.api.tell(None, &text, now) {
-                    Ok(()) => {
+            if let Some(contacts) = contacts {
+                for (arena, text) in contacts.untold() {
+                    if self.tells(&arena, &text, now, &mut lines) {
                         contacts.told(&arena);
-                        lines.push(format!("arena {arena}: the Slayer was told"));
                     }
-                    Err(error) => {
-                        self.not_told = Some(now);
-                        let why = error.message;
-                        lines.push(format!("arena {arena}: the Slayer cannot be told: {why}"));
-                    }
+                }
+            }
+            for refusal in self.refusals.untold(now) {
+                if self.tells(&refusal.arena, &refusal.notice(), now, &mut lines) {
+                    self.refusals.told(refusal);
                 }
             }
         }
         (!lines.is_empty()).then(|| lines.join("; "))
+    }
+
+    /// Tells the Slayer something of an Arena, and the log whether he has
+    /// it. Gives that, too.
+    fn tells(
+        &mut self,
+        arena: &ArenaName,
+        text: &str,
+        now: Timestamp,
+        lines: &mut Vec<String>,
+    ) -> bool {
+        let told = self.api.tell(None, text, now);
+        lines.push(match &told {
+            Ok(()) => format!("arena {arena}: the Slayer was told"),
+            Err(error) => {
+                self.not_told = Some(now);
+                let why = &error.message;
+                format!("arena {arena}: the Slayer cannot be told: {why}")
+            }
+        });
+        told.is_ok()
     }
 
     /// One job of the backups, if one is due (`Backups::turn`), and what
@@ -404,6 +430,10 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Daemon<P, T, V> {
         self.beaten.insert(project.clone(), now);
         let _job = Job::begin(JOB);
         let (beaten, tokens_killed) = self.api.beat_project(&project, now);
+        // A Project that could not be beaten asked no Arena.
+        let nobody = BTreeMap::new();
+        let refused = (beaten.as_ref()).map_or(&nobody, |(_, ticked)| &ticked.refused);
+        self.refusals.hear(&project, refused, now);
         // The next one goes on with the rhythm. It counts from when this one
         // began, so after a beat that long it is due already, behind the
         // Projects that wait longer.
@@ -433,8 +463,8 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Daemon<P, T, V> {
 impl Turn {
     /// What of the turn is worth a line in the daemon's log: a Project
     /// that could not be beaten, a save that failed, an Arena that could
-    /// not be asked, what was started or found, and why a session was not
-    /// started. `None`: a quiet beat.
+    /// not be asked or lists no sessions, what was started or found, and why
+    /// a session was not started. `None`: a quiet beat.
     /// No line holds a token or the text of a bead.
     pub fn line(&self) -> Option<String> {
         let (pumped, ticked) = match &self.beaten {
@@ -450,12 +480,12 @@ impl Turn {
         if !pumped.summons.is_empty() {
             said.push(format!("{} summons", pumped.summons.len()));
         }
+        let on_one_line = |reason: &str| reason.split_whitespace().collect::<Vec<_>>().join(" ");
         // The pump and the tick may both have tried.
         let mut why = BTreeSet::new();
         for (summon, step) in pumped.summons.iter().chain(&ticked.summons) {
             if let Step::Unknown { reason } = step {
-                let reason = reason.split_whitespace().collect::<Vec<_>>().join(" ");
-                why.insert(format!("{summon}: {reason}"));
+                why.insert(format!("{summon}: {}", on_one_line(reason)));
             }
         }
         said.extend(why);
@@ -482,6 +512,10 @@ impl Turn {
         if !ticked.unreachable.is_empty() {
             let arenas: Vec<&str> = ticked.unreachable.iter().map(|a| a.as_str()).collect();
             said.push(format!("cannot ask {}", arenas.join(", ")));
+        }
+        for (arena, reason) in &ticked.refused {
+            let reason = on_one_line(reason);
+            said.push(format!("{arena} does not list its sessions: {reason}"));
         }
         for (summon, stall) in &ticked.stalled {
             said.push(format!("{summon} stalled: {stall:?}"));

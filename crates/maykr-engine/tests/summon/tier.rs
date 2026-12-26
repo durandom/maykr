@@ -1,19 +1,11 @@
 //! Which model a session is started with: what its role says, unless a
-//! label on the bead of its seat asks for another tier.
+//! label on the bead of its seat asks for another tier. One the Slayer opens
+//! may run on another harness than its role names (`opened`).
 
-use maykr_core::{Actor, ArenaName, BeadId, BeadStore, Models, SummonId, Tier};
+use maykr_core::{Actor, ArenaName, BeadId, BeadStore, SummonId, Tier};
 use maykr_engine::{ModelChoice, Pending, Step};
 
-use super::{World, parsed, sentinel, summon, t, uac, world};
-
-/// The models of the tests' harness.
-fn models() -> Models {
-    Models {
-        flagship: "large".to_owned(),
-        balanced: "medium".to_owned(),
-        budget: "small".to_owned(),
-    }
-}
+use super::{World, parsed, sentinel, summon, t, tiers, uac, world};
 
 /// The Sentinels run on what `says` says, and their harness has a model for
 /// every tier.
@@ -21,7 +13,7 @@ fn sentinels_run(says: ModelChoice) -> World {
     let mut w = world();
     let role = w.config.roles.get_mut(&parsed("sentinel")).unwrap();
     role.model = says;
-    role.tiers = Some(models());
+    role.tiers = Some(tiers());
     w
 }
 
@@ -79,7 +71,7 @@ fn without_a_label_the_tier_of_the_role_counts() {
     let mut w = sentinels_run(ModelChoice::Tier(Tier::Balanced));
     let role = w.config.roles.get_mut(&parsed("uac")).unwrap();
     role.model = ModelChoice::Tier(Tier::Flagship);
-    role.tiers = Some(models());
+    role.tiers = Some(tiers());
     let (epic, one) = (w.go_on_a_new_epic("One more Mission"), w.assign(&w.one));
 
     w.engine().pump(t(1)).unwrap();
@@ -136,7 +128,7 @@ fn a_seat_without_a_bead_takes_what_its_role_says_whatever_the_bead_it_is_woken_
     let mut w = world();
     let role = w.config.roles.get_mut(&parsed("uac")).unwrap();
     role.model = ModelChoice::Tier(Tier::Flagship);
-    role.tiers = Some(models());
+    role.tiers = Some(tiers());
     // Not even a label nobody can read keeps the coordinator from coming.
     w.label(&w.one, "tier:budget");
     w.label(&w.two, "tier:huge");

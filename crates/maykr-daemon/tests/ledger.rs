@@ -7,6 +7,7 @@ mod scratch;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 
+use maykr_core::harness::Choice;
 use maykr_core::{
     BeadId, ChangeSeq, Intent, Ledger, LedgerError, LedgerState, SummonId, Timestamp,
 };
@@ -181,6 +182,42 @@ fn a_ledger_with_a_seat_taken_by_hand_still_loads() {
     ledger.save(&state).unwrap();
     let written = fs::read_to_string(&path).unwrap();
     assert!(written.contains(TAKEN), "{written}");
+}
+
+/// What a daemon wrote of a session it had opened before it kept what the
+/// Slayer chose for it.
+const OPENED: &str = r#"{"id":"7:opened:uac@maykr","session":"s8","arena":"ganymede","tracker":"maykr-1","since":1798000000000}"#;
+
+#[test]
+fn a_ledger_that_does_not_say_what_an_opened_session_runs_as_still_loads() {
+    let scratch = Scratch::new("ledger");
+    let path = scratch.path().join("ledger.json");
+    let seat = "uac@maykr".parse().expect("a seat address");
+    let load = |seated: &str| {
+        fs::write(&path, with_seat(seated)).unwrap();
+        FileLedger::new(&path).load().unwrap().seated[&seat].clone()
+    };
+
+    let before = load(OPENED);
+    assert_eq!((before.terminal, before.choice), (None, None));
+
+    // The form it has now.
+    let chosen = r#""choice":{"harness":"some-agent","yolo":true}}"#;
+    let now = OPENED.replace("1798000000000}", &format!("1798000000000,{chosen}"));
+    let choice = Choice {
+        harness: "some-agent".to_owned(),
+        yolo: true,
+    };
+    let read = load(&now);
+    assert_eq!(read.choice, Some(choice));
+    let mut state = LedgerState {
+        cursor: ChangeSeq(7),
+        ..LedgerState::default()
+    };
+    state.seated.insert(seat, read);
+    FileLedger::new(&path).save(&state).unwrap();
+    let written = fs::read_to_string(&path).unwrap();
+    assert!(written.contains(&now), "{written}");
 }
 
 #[test]
