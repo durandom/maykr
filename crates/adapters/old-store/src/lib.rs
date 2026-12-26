@@ -1,11 +1,13 @@
 //! The old store of a project: the beads its tool kept before the project
 //! came to maykr.
 //!
-//! maykr does not open that store and runs none of its tools. The tool
-//! exports the beads into a file, and this crate reads the file into
+//! maykr does not open that store, and the daemon runs none of its tools. The
+//! tool exports the beads into a file, and this crate reads the file into
 //! maykr's own types. It is the only place that knows what an export looks
-//! like, and `mapping` says what becomes of an old bead.
+//! like, and `mapping` says what becomes of an old bead. For a caller who
+//! names where the store is, `export` has the tool make the file.
 
+mod export;
 mod mapping;
 
 use std::fs;
@@ -13,6 +15,7 @@ use std::path::Path;
 
 use maykr_core::Backlog;
 
+pub use export::export;
 pub use mapping::read;
 
 /// How the file is made, for whoever is asked for it.
