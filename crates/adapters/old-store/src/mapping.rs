@@ -11,7 +11,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use maykr_core::protocol::INBOX;
+use maykr_core::protocol::{ADOPTED, INBOX};
 use maykr_core::steering::is_reserved_label;
 use maykr_core::{Backlog, BeadId, BeadKind, LeftOut, OldBead, OldComment, Timestamp};
 use serde_json::{Map, Value};
@@ -48,6 +48,12 @@ const LINKS: usize = 3;
 
 /// How many characters of one old word go into the words of a bead.
 const WORD: usize = 100;
+
+/// How many characters the store here holds of an id and of a label.
+const NAME: usize = 255;
+
+/// How many bytes it holds of a title.
+const TITLE: usize = 500;
 
 /// Reads an export: the beads that come over, the oldest first, and how
 /// much of what stays behind.
@@ -101,6 +107,12 @@ fn read_line(
         return Ok(None);
     }
     let old = Fields::of(&value, "the bead")?;
+    if is_ours(&old) {
+        return Err(
+            "maykr wrote this bead. The store is one maykr keeps for a Project, and no old one"
+                .to_owned(),
+        );
+    }
     let (kind, state) = (old.text("issue_type")?, old.text("status")?);
     let kind = if kind.is_empty() { "task" } else { kind };
     let state = if state.is_empty() { "open" } else { state };
@@ -125,6 +137,18 @@ fn read_line(
     if title.trim().is_empty() {
         return Err("the bead has no title".to_owned());
     }
+    if id.as_str().starts_with('-') {
+        return Err(
+            "the id begins with a dash, and the store here reads that as an option".to_owned(),
+        );
+    }
+    holds(
+        "the id has",
+        id.as_str().chars().count(),
+        "characters",
+        NAME,
+    )?;
+    holds("the title takes", title.len(), "bytes", TITLE)?;
     for key in ["owner", "assignee"] {
         let named = !old.text(key)?.trim().is_empty();
         left.count("owners and assignees", usize::from(named));
@@ -153,6 +177,38 @@ fn read_line(
     Ok(Some((old.time("created_at")?, bead)))
 }
 
+/// Whether maykr wrote a bead: into a store it keeps for a Project. There
+/// the one who made a bead, and the author of a comment, is a time and a
+/// name (`Envelope` of the store adapter), and a bead that came over has
+/// the mark of that among the entries.
+fn is_ours(old: &Fields) -> bool {
+    let wrote = |by: Option<&Value>| {
+        let words = by.and_then(Value::as_str).and_then(|by| by.split_once(' '));
+        words.is_some_and(|(at, by)| {
+            let at = at.strip_prefix("at=");
+            at.is_some_and(|at| at.parse::<u64>().is_ok()) && by.starts_with("by=")
+        })
+    };
+    let comments = old.get("comments").and_then(Value::as_array);
+    let mut authors = comments.into_iter().flatten().map(|c| c.get("author"));
+    let entries = old.get("metadata").and_then(|held| held.get("data"));
+    wrote(old.get("created_by"))
+        || authors.any(wrote)
+        || entries.is_some_and(|held| held.get(ADOPTED).is_some())
+}
+
+/// Fails when the store here has no room for a text of this length. Its
+/// tool would say so itself, but only at the piece the bead is in, and the
+/// pieces before that one would be there.
+fn holds(what: &str, length: usize, of: &str, most: usize) -> Result<(), String> {
+    if length <= most {
+        return Ok(());
+    }
+    Err(format!(
+        "{what} {length} {of}, and the store here holds {most}"
+    ))
+}
+
 /// The kind a bead has here. Every kind that is not one of ours is a task.
 /// So is a decision that is open: here that is a question in the Inbox with
 /// a seat that waits for the answer.
@@ -177,6 +233,7 @@ fn labels(old: &Fields, left: &mut Left) -> Result<BTreeSet<String>, String> {
         } else if label == INBOX {
             left.count("inbox labels", 1);
         } else if !label.is_empty() {
+            holds("a label has", label.chars().count(), "characters", NAME)?;
             labels.insert(label.to_owned());
         }
     }
