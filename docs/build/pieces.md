@@ -86,6 +86,18 @@ memory, two or more builds on the machine (load 4 to 10): a quiet host is faster
 
 ## Tested
 
+On commit `f2e500a`, one after the other, judged by the exit code, while others built on the machine. What came
+after changes this file only.
+
+| Check | Exit | Result | Time |
+|---|---|---|---|
+| `sh scripts/check.sh` | 0 | 3508 passed, 0 failed | under 3 min |
+| `sh scripts/check.sh --full` | 0 | 4184 passed, 0 failed | about 12 min |
+| `sh scripts/rehearsal.sh` | 0 | 9 passed, 0 failed, scenes 741 s, `demo.test: ok` | about 15 min |
+
+The first one ran just before that commit, on the same tree but for a line of this file. The full check names 92 tests it
+did not run, for want of a second host and the like. None of them is of this package.
+
 **The whole way** (`crates/adapters/maykrd/tests/adopt.rs`, full check): an old store of 2,500 made-up beads made with
 the real tool and exported as the CLI says, with one ring. It goes over the socket to a daemon in a throwaway home. The
 daemon is killed before the third piece, and the same command brings the rest. Every bead is compared with the export:
