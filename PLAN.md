@@ -3548,6 +3548,25 @@ Project, spend metering, Arena fail-over, role memory, Keycard as a block.
       stop the role's sessions before such a change. A jump of the clock while no daemon
       runs is not seen. The wiring of the steady clock in `maykrd` has no test. The Slayer
       has not yet confirmed the seven points of the note, the 90 seconds among them.
+      Mended after the CI run of that landing: the test of the forge stand-in asks for five
+      seconds whether its port is free again; one try was red once on Linux and green on the
+      second run of the same commit.
+      Done, package `rehearse`: the rehearsal and the demo play the opener, the list of all
+      sessions, the way to one, and a tab a person closes. Notes: `docs/build/rehearse.md`.
+      What a person does before the first install with tabs: `docs/port/tabs.md`.
+      Decided: the files of an old home are changed by `scripts/before-tabs.sh`. It has
+      tests of its own (`tests/before_tabs.rs`), and the rehearsal runs it on a home of
+      before, which `maykrd check` passes afterwards. It ends at once when a daemon runs
+      over the home, keeps a copy of the configuration, changes each file in one step, and
+      names every file it changed with the old value of `yolo` and the new one.
+      Decided (please confirm): a role file of the UAC that never had the line `yolo` gets
+      `yolo = true` from the script, as `docs/build/iface.md` says; until now such a UAC
+      asked. The other way is one word in the script.
+      Decided: whoever asks whether a process is left asks for its beginning or its program
+      too, never for its number alone. On a busy host every number is given out again
+      within two minutes.
+      Open: the twelve looks at a real app, the script on a real old home, and the run on
+      two hosts. No scene has a second harness to choose: the daemon knows one.
 ## Prerequisites
 
 Needed by step 11 unless noted. All are the Slayer's to grant or do.
