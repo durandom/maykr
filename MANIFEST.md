@@ -162,6 +162,7 @@ session and goes to it.
 | Conversation | Slayer ↔ a planning or research role | comments on a bead |
 | Interactive | Slayer ↔ a session | the session's window, mode `interactive` |
 | Session | Slayer → a session of a role | opened and chosen in the HUD or with `maykr open`; an app of the Slayer's is asked to show it |
+| Onboarding | Slayer → a new Project | a path and a few settings in the HUD (`n`) or with `maykr onboard open`; the rest in an onboarding session the daemon opens in the checkout |
 
 An interactive planning or research session ends by writing its result down as epics and
 tasks. They are proposals until the Slayer steers them; then the UAC coordinates the work.
@@ -203,6 +204,8 @@ tasks. They are proposals until the Slayer steers them; then the UAC coordinates
 - 2.0 is a new, separate operation with few Projects. No migration is forced. The Slayer,
   2026-12-24: the old beads of a project can be adopted once, from an export of the old
   tool, which the command line may have made (`maykr onboard --adopt`, `maykr project adopt`).
+- A Project is one repository. It is brought in from the HUD; its onboarding session holds no
+  seat and acts as the Slayer until there is a trust model (the Slayer, 2026-12-26).
 - Work store: a thin facade; `bd` does ready, claim and dependencies natively.
 - Post between agents runs over beads. No NATS.
 - Mux: `rex` first; no herdr in 2.0.

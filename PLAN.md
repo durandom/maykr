@@ -3231,8 +3231,44 @@ Project, spend metering, Arena fail-over, role memory, Keycard as a block.
       can find it.
       Open: `maykr guide`, the guides in the program as `vega skills` had them, and a stub
       skill once 1.0 no longer owns the harness's skills.
-      Open: no run with the real work store covers `onboard`; the rehearsal adds its Project
-      the old way.
+      Done, package `newproject`: a repository becomes a Project from the browser. `n` asks for
+      a path on the Arena; the daemon looks at it and proposes key, remote, base, Arena, old
+      beads, harness and yolo; `y` opens an onboarding session in the checkout, which follows
+      `maykr guide onboard` with the Slayer. The same from the shell: `maykr onboard open <path>`,
+      `maykr onboard close <key>`. `x` among the sessions ends one. The Slayer, 2026-12-26: the
+      browser only takes a path and a few settings; most of the onboarding is done in a session.
+      Notes: `docs/build/newproject.md`, `docs/port/newproject.md`.
+      Decided: the onboarding session holds no seat. Its commands are the Slayer's, as in an
+      agent opened by hand. With a trust model every step of it that only the Slayer may do
+      becomes a confirmation in the HUD.
+      Decided: the Project comes to be only by the session's `maykr onboard … --apply`. Until
+      then the daemon keeps one record of the session and nothing else, and a session that ends
+      leaves nothing.
+      Decided: one function looks at a checkout, for `maykr onboard` and for the daemon (facade
+      `Checkouts`, adapter `checkout-git`). It runs no program of the repository and writes
+      nothing. It refuses the clone and the worktrees of another Project, the daemon's own
+      state, a repository whose settings put its files elsewhere, and an address with a secret.
+      Decided: the session ends with its last step, `maykr onboard close <key>`.
+      Decided: the key proposed is what the ids of the old store begin with, read from its
+      files. Where it differs from the key, the session settles the key with the Slayer before
+      anything is written.
+      Decided: every `maykr` command of the session has the rights of the Slayer. So without
+      yolo its harness asks before each one but the guides, and a harness that cannot ask is
+      refused without yolo.
+      Decided (please confirm): fourteen points, in `docs/build/newproject.md`; the review
+      says yes to each, with ten seconds for the look on the daemon's own host.
+      Open: with yolo only the guide and the guard stand between the session and everything
+      the Slayer can do with `maykr`, and it pushes with the Slayer's own `git` credentials.
+      Open: the daemon answers nobody while it looks: usually a tenth of a second, five
+      seconds more where a remote is silent, ten at most on its own host and 45 on another.
+      Open: the record of a session on an Arena that is no longer declared cannot be closed; a
+      repository that is a Project already under another key is not recognised; the checkout
+      stays trusted by the harness after the session.
+      Open: a group of repositories under one coordinator, the hosts a Project may run on
+      beyond the Arena of each role, and schedules.
+      Open: no real harness and no second host ran it.
+      The rehearsal covers `onboard` with the real work store and an old store now (scene
+      `the_slayer_brings_a_repository_in_and_its_onboarding_session_does_the_rest`).
 - [x] 13. **Port from vega 1.0, first bundle.** The Slayer, 2026-12-24: port as much of
       vega 1.0 as is worth it, with many agents at once. Each piece was designed, cut by a
       critic, built test-first on a branch of its own and then attacked by a reviewer. What
