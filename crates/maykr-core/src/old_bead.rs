@@ -109,7 +109,8 @@ pub struct Adopted {
     /// The ones whose id another bead has. That bead was not touched, and
     /// the old one did not come over.
     pub taken: Vec<BeadId>,
-    /// The links of new beads that were not made.
+    /// The links that were not made: of new beads, and of the ones that came
+    /// over before where such a link still cannot be made.
     pub dropped: Vec<Link>,
     /// Why the store could not be cleaned after the beads were made. They
     /// are all there; it only takes more room than it needs.
@@ -145,6 +146,10 @@ impl Adoption {
     /// - the bead would wait for itself, over others or because it waits
     ///   for a bead above or below it.
     ///
+    /// A bead that is there is not touched, and a link it lacks is named by
+    /// the same rule: whoever brings the rest after a stop never saw the
+    /// answers from before. One that was taken away here since is not.
+    ///
     /// A tracker among the old beads refuses all of them.
     pub fn of(held: &[Bead], old: &[OldBead]) -> Result<Self, BeadError> {
         if let Some(tracker) = old.iter().find(|bead| bead.kind == BeadKind::Tracker) {
@@ -155,9 +160,13 @@ impl Adoption {
         let held: BTreeMap<&BeadId, &Bead> = held.iter().map(|bead| (&bead.id, bead)).collect();
         let mut done = Self::default();
         let mut new = BTreeSet::new();
+        let mut before = BTreeMap::new();
         for bead in old {
             match held.get(&bead.id) {
-                Some(here) if came_over(here) => done.there.push(bead.id.clone()),
+                Some(here) if came_over(here) => {
+                    done.there.push(bead.id.clone());
+                    before.entry(&bead.id).or_insert((bead, *here));
+                }
                 Some(_) => done.taken.push(bead.id.clone()),
                 None if new.insert(&bead.id) => done.new.push(bead.clone()),
                 None => done.taken.push(bead.id.clone()),
@@ -193,6 +202,15 @@ impl Adoption {
                 }
             }
         }
+        for (bead, here) in before.into_values() {
+            for on in bead.parent.iter().chain(&bead.dependencies) {
+                let made = here.parent.as_ref() == Some(on) || here.dependencies.contains(on);
+                if !made && (!came(on) || leads_to(&held, on, &bead.id)) {
+                    let (from, to) = (bead.id.clone(), on.clone());
+                    done.dropped.push(Link { from, to });
+                }
+            }
+        }
         Ok(done)
     }
 
@@ -206,6 +224,22 @@ impl Adoption {
             not_cleaned: None,
         }
     }
+}
+
+/// Whether a bead of the store is `other`, lies below it or waits for it,
+/// directly or through others.
+fn leads_to(held: &BTreeMap<&BeadId, &Bead>, from: &BeadId, other: &BeadId) -> bool {
+    let mut seen = BTreeSet::new();
+    let mut todo = vec![from];
+    while let Some(id) = todo.pop() {
+        if id == other {
+            return true;
+        }
+        if let Some(bead) = held.get(id).filter(|_| seen.insert(id)) {
+            todo.extend(bead.parent.iter().chain(&bead.dependencies));
+        }
+    }
+    false
 }
 
 /// The links between beads, as far as they matter to a new one.
