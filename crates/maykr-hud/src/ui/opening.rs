@@ -27,6 +27,9 @@ const ASK: (&str, KeyCode) = ("o ask again", KeyCode::Char('o'));
 /// too.
 const VALUE: usize = 24;
 
+/// The columns before it: the name of the line and an arrow.
+const BEFORE: u16 = 11;
+
 /// The columns the name of a fact takes, with the blanks behind it.
 const NAME: u16 = 11;
 
@@ -42,10 +45,10 @@ pub(super) fn draw(frame: &mut Frame, hud: &Hud, opening: &Opening, seen: &mut S
              from the next start of the daemon."
         )),
         Opens::Pick(pick) => choice(pick, true, width)
-            .chain(meaning(project, pick))
+            .chain(meaning(project, pick, width))
             .collect(),
         Opens::Sent(pick) => choice(pick, false, width)
-            .chain(meaning(project, pick))
+            .chain(meaning(project, pick, width))
             .collect(),
         Opens::Failed(pick, why) => {
             let says = if why.may_be_done() {
@@ -157,8 +160,9 @@ fn note(pick: &Pick, field: Field) -> Option<(String, Color)> {
     Some((says.to_owned(), MUTED))
 }
 
-/// What it means to open what is chosen.
-fn meaning(project: &ProjectKey, pick: &Pick) -> Vec<Line<'static>> {
+/// What it means to open what is chosen. A harness whose name is cut on its
+/// line is named here: a yes is for what can be read.
+fn meaning(project: &ProjectKey, pick: &Pick, width: u16) -> Vec<Line<'static>> {
     let opening = pick.opening();
     let mut lines = vec![Line::default()];
     lines.extend(plain(&format!(
@@ -167,6 +171,10 @@ fn meaning(project: &ProjectKey, pick: &Pick) -> Vec<Line<'static>> {
         opening.seat.title(),
         opening.arena
     )));
+    let room = VALUE.min(usize::from(width.saturating_sub(BEFORE)));
+    if Span::raw(pick.harness.as_str()).width() > room {
+        lines.extend(plain(&format!("It runs on the harness {}.", pick.harness)));
+    }
     if pick.yolo {
         let all = "With yolo on it can do whatever the account it runs under can, also while \
                    nobody looks.";

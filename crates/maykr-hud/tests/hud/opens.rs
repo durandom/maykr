@@ -1149,3 +1149,80 @@ fn long_names_in_the_box_are_cut_cleanly() {
     assert!(lines[3].starts_with("│ yolo     ‹ off ›"), "{screen}");
     assert!(lines[1].ends_with("… │"), "the note is cut:\n{screen}");
 }
+
+/// Two harnesses whose names differ at their end look the same on their
+/// line. The text beneath says which one a yes would take, whole.
+#[test]
+fn a_harness_whose_name_is_cut_is_named_whole_before_the_yes() {
+    let mut m = mission();
+    let factory = m.desk.factory.clone();
+    let (first, second) = (
+        "a-harness-of-a-long-name-one",
+        "a-harness-of-a-long-name-two",
+    );
+    lets_open(&factory, "uac", first, &[first, second], false);
+    m.desk.press("o");
+    m.desk.key(KeyCode::Down);
+
+    let screen = m.desk.key(KeyCode::Right);
+
+    let (_, lines) = boxed(&screen, "Open a session");
+    assert!(
+        flat(&lines).contains(&format!("It runs on the harness {second}.")),
+        "{screen}"
+    );
+    // Where it stands on its line whole it is not said twice.
+    lets_open(&factory, "uac", "alpha", &["alpha", second], false);
+    m.desk.key(KeyCode::Esc);
+    let screen = m.desk.press("o");
+    assert!(!screen.contains("It runs on the harness"), "{screen}");
+    // On a small terminal it is cut earlier.
+    let short = "a-harness-of-ours";
+    lets_open(&factory, "uac", short, &[short, "alpha"], false);
+    m.desk.key(KeyCode::Esc);
+    m.desk.size = (30, 40);
+    let screen = m.desk.press("o");
+    let (_, lines) = boxed(&screen, "Open a session");
+    assert!(flat(&lines).contains(short), "{screen}");
+}
+
+/// The end was on the screen, and then the terminal got smaller: what a yes
+/// would do is not all there any more, and so it does not count.
+#[test]
+fn a_box_that_no_longer_shows_its_end_takes_no_yes() {
+    let mut m = mission();
+    let factory = m.desk.factory.clone();
+    several(&factory);
+    let screen = m.desk.press("o");
+    assert!(screen.contains("Shall it be opened?"), "{screen}");
+
+    m.desk.size = (60, 9);
+    let screen = m.desk.screen();
+
+    assert!(screen.contains("read to the end"), "{screen}");
+    m.desk.press("y");
+    assert_eq!(asked(&factory), 0);
+    m.desk.size = (120, 40);
+    m.desk.screen();
+    // No key but the one that says yes opens one.
+    let others = ('!'..='~').filter(|key| *key != 'y').map(KeyCode::Char);
+    let named = [
+        KeyCode::Enter,
+        KeyCode::Tab,
+        KeyCode::BackTab,
+        KeyCode::Backspace,
+    ];
+    let named = named
+        .into_iter()
+        .chain([KeyCode::Delete, KeyCode::Insert, KeyCode::F(1)]);
+    for key in others.chain(named).chain([KeyCode::Char(' ')]) {
+        m.desk.key(key);
+        assert_eq!(asked(&factory), 0, "{key:?}");
+    }
+    // Pasted it is a text, and none is asked for.
+    m.desk.hud.paste("y");
+    m.desk.settle();
+    assert_eq!(asked(&factory), 0);
+    m.desk.press("yy");
+    assert_eq!(asked(&factory), 1);
+}
