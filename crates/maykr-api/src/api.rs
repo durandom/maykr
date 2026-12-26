@@ -34,6 +34,7 @@ use crate::response::{
     WorktreeView,
 };
 use crate::seating::Seating;
+use crate::steady::Steady;
 
 /// The metadata entry of the tracker bead that holds the Briefing.
 pub const BRIEFING: &str = "briefing";
@@ -80,8 +81,9 @@ impl Default for Settings {
 /// The API of the daemon, over the Projects, the token store and the proof
 /// of the Slayer.
 ///
-/// It reads no clock and keeps nothing in memory between two requests:
-/// built anew over the same three, it answers as before.
+/// It is handed the time and keeps nothing in memory between two requests
+/// that an answer depends on: built anew over the same three, it answers as
+/// before.
 #[derive(Debug)]
 pub struct Api<P, T, V> {
     /// The tools the adapters drive. None, unless `with_tools` named them.
@@ -99,6 +101,8 @@ pub struct Api<P, T, V> {
     /// Where the last beat of a Project stopped because its time was over.
     /// Lost with the process, and nothing is lost with it.
     stopped: BTreeMap<ProjectKey, Stopped>,
+    /// By what a jump of the clock is told from time that has passed.
+    steady: Option<Steady>,
     /// The upgrade of a tool that is under way, in pieces.
     upgrading: Option<Upgrading>,
 }
@@ -294,6 +298,7 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
             secrets: None,
             pace: None,
             stopped: BTreeMap::new(),
+            steady: None,
             upgrading: None,
         }
     }
@@ -1098,12 +1103,21 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
         }
         let done = (|| {
             let mut shop = open(&self.projects, &mut self.tokens, project)?;
+            if let Some(steady) = &self.steady {
+                shop.engine = shop.engine.after_a_jump_ahead(steady.ahead(project, now));
+            }
             if let Some(pace) = &self.pace {
                 shop.engine = shop.engine.paced(pace.clone(), last.tick);
             }
             let pumped = shop.engine.pump(now)?;
             let more = shop.engine.cut().is_some();
             let ticked = shop.engine.tick(now)?;
+            // A jump the ledger has not taken in is told to the next tick.
+            if let Some(steady) = &mut self.steady
+                && ticked.not_saved.is_none()
+            {
+                steady.ticked(project, now);
+            }
             stopped.tick = shop.engine.cut().cloned();
             stopped.engine = more || stopped.tick.is_some();
             Ok((pumped, ticked))
@@ -1125,6 +1139,15 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
     #[must_use]
     pub fn paced(mut self, pace: maykr_engine::Pace) -> Self {
         self.pace = Some(pace);
+        self
+    }
+
+    /// The same API, handed beside the time of every beat a clock that
+    /// counts what passes while the host is awake and that nobody sets. By
+    /// it a beat knows when the time it is handed has jumped ahead.
+    #[must_use]
+    pub fn beside_a_steady_clock(mut self, clock: impl Fn() -> Duration + 'static) -> Self {
+        self.steady = Some(Steady::new(clock));
         self
     }
 

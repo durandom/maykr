@@ -456,3 +456,94 @@ fn a_session_of_a_role_that_is_gone_is_waited_for_by_nobody() {
     assert_eq!(ticked.stalled, [(id, Stall::NoSeat)]);
     assert!(w.ledger.state().ran.is_empty());
 }
+
+/// Killed after any single step from the first look that misses the session
+/// to the start of the next one, the daemon that comes up goes on. The seat
+/// never has two sessions, the close can be undone for as long as the app
+/// keeps it, and in the end the seat has one.
+#[test]
+fn a_daemon_killed_anywhere_while_a_session_may_run_on_starts_no_second_and_leaves_no_dead_seat() {
+    // Undone within the time, or never.
+    for undone in [true, false] {
+        let mut points = 0;
+        for point in 1.. {
+            let w = world();
+            let id = w.at_work(&w.one, "s-1");
+            w.mux.close_in_app(&triton(), &id);
+            w.crash.after(point);
+            let mut died = false;
+            for second in 3..=5 + HIDDEN {
+                if second == 60 {
+                    if undone {
+                        w.mux.undo_close(&triton(), &id);
+                    } else {
+                        w.mux.vanish(&triton(), &id);
+                    }
+                }
+                died |= Crash::catch(|| beat(&w, second, 1)).is_err();
+                assert!(w.mux.running().len() <= 1, "point {point}: two at {second}");
+            }
+            w.crash.disarm();
+            beat(&w, 6 + HIDDEN, 3);
+
+            assert_eq!(w.mux.running().len(), 1, "point {point}: a dead seat");
+            let sessions = if undone { 1 } else { 2 };
+            assert_eq!(w.mux.started().len(), sessions, "point {point}");
+            if undone {
+                assert_eq!(w.mux.told_to_stop(), [], "point {point}");
+            }
+            if !died {
+                break;
+            }
+            points = point;
+        }
+        // Undone: the look that misses it, and the look that finds it. Else
+        // the end of the first and the start of the second as well.
+        assert!(points >= if undone { 2 } else { 6 }, "only {points} points");
+    }
+}
+
+/// Between the look of a tick and its stop lies whatever else the tick does.
+/// A session that is back by then is at work.
+#[test]
+fn a_close_that_is_undone_right_after_the_look_costs_no_session() {
+    let w = world();
+    let id = w.at_work(&w.one, "s-1");
+    w.mux.close_in_app(&triton(), &id);
+    tick(&w, 3);
+    let (mux, back) = (w.mux.clone(), id.clone());
+    let undone = move || {
+        mux.undo_close(&triton(), &back);
+        Duration::ZERO
+    };
+    let pace = Pace {
+        elapsed: Rc::new(undone),
+        changes: Duration::MAX,
+        beat: Duration::MAX,
+    };
+
+    (w.engine().paced(pace, None).tick(t(3 + HIDDEN))).unwrap();
+
+    assert_eq!(w.mux.told_to_stop(), []);
+    assert_eq!(tick(&w, 4 + HIDDEN).crashed, []);
+    assert_eq!(w.mux.running(), [(triton(), id)]);
+}
+
+/// The ledger of another Project, copied or damaged: what it names is not
+/// this Project's to stop, and its session may be at work.
+#[test]
+fn a_session_of_another_project_is_never_stopped_for_being_gone() {
+    let w = world();
+    let theirs: SummonId = parsed("7:r4-assign:sentinel@orrery/orrery-1");
+    let spec = maykr_core::LaunchSpec::for_summon(&theirs, &parsed("orrery-1"));
+    w.mux.clone().start(&triton(), &theirs, &spec).unwrap();
+    let mut state = w.ledger.state();
+    state.ran.insert(theirs.clone(), Some(t(1)));
+    w.ledger.set(state);
+
+    beat(&w, 2 + HIDDEN, 3);
+
+    assert_eq!(w.mux.told_to_stop(), []);
+    assert_eq!(w.mux.running(), [(triton(), theirs)]);
+    assert!(w.ledger.state().ran.is_empty());
+}

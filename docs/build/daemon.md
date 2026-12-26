@@ -70,6 +70,11 @@ pub const HIDDEN_FOR: Duration = Duration::from_secs(90);
 /// Notes that the daemon ends the session, saves that, and stops it. `Ok(true)`: it went through.
 pub fn stop_session((mux, ledger): (&mut impl Mux, &mut impl Ledger), state: &mut LedgerState,
                     arena: &ArenaName, id: &SummonId) -> Result<bool, LedgerError>;
+/// More time is gone on the clock than has passed: taken out of the time sessions are gone.
+pub fn after_a_jump_ahead(self, by: Duration) -> Self;                       // of `Engine`
+
+// maykr-api/src/api.rs, of `Api`: a clock nobody sets, to tell such a jump
+pub fn beside_a_steady_clock(self, clock: impl Fn() -> Duration + 'static) -> Self;
 
 // maykr-engine/src/tick.rs, in `Ticked`, beside `unreachable`
 pub refused: BTreeMap<ArenaName, String>,
@@ -176,9 +181,10 @@ older daemon would read the new one and pass over what it does not know.
 - **A lease is not renewed while a session may run on.** Half of it is always left when the session
   goes. So only a lease shorter than three minutes can run out in that time.
 - **A tool upgrade does not count a session that may run on.** It looks at the list of the mux.
-- **A host that sleeps.** The 90 seconds go by the clock of the wall. If the timer of the mux stands still
-  while the host sleeps, a session that was closed right before may run on for the rest of its minute
-  beside a new one. Not tried. A host that daemons run on should not sleep.
+- **A host that sleeps.** A jump of the clock ahead, as after a sleep or when the time is put right, is
+  taken out of the 90 seconds while the daemon runs (see "Review"). A jump while no daemon runs, or
+  across its restart, is not seen: a session that was closed right before may then run on for the rest of
+  its minute beside a new one.
 - **A close that waits while the input box holds a draft** (critic, question 4) is not built.
 - **Two daemons with one namespace on one server of the mux** stop the sessions of each other
   (`docs/build/mux.md`, "Open"). `namespace` in `daemon.toml` keeps them apart. Nothing checks it: neither
@@ -311,6 +317,81 @@ little as that takes:
 - `second_arena_is_apart` asked whether the directory of the Sentinel lies on the second Arena and on
   no other. Scenario 10 asks that now while the Sentinel works (`the_sentinel_lives_on_the_second_arena`),
   and at the end that it is gone, for which it waits up to 30 s.
+
+## Review
+
+By a second pair of eyes, on `665b2b0`. Each fault has a commit of its own, with a test that was red before
+the mend.
+
+### Broken and mended
+
+- **A session of another Project was stopped for being gone** (`3902824`, `tick.rs`), when the ledger
+  named one, as a copied or damaged ledger may. In a sound one that does not happen.
+  Test: `a_session_of_another_project_is_never_stopped_for_being_gone`.
+- **A close that was undone between the look and the second stop cost the session** (`894dbd5`,
+  `hidden.rs`). The mux is asked for that one session right before the stop now, and only "absent" lets it
+  go on. Test: `a_close_that_is_undone_right_after_the_look_costs_no_session`.
+- **A clock that jumped ahead ended the 90 seconds at once** (`3dcd0b5`, `maykr-api/src/steady.rs`, new).
+  The seat then got a second session beside the hidden one. Every beat compares the clock with one
+  that nobody sets, and a jump of a second or more is taken out of the time a session is gone.
+  Test: `a_clock_that_jumps_ahead_ends_no_session_that_may_run_on`. That `maykrd` hands in the second
+  clock (`compose.rs`) is held by no test.
+- **The timing test of `serve.rs`** (`146887e`), `a_request_waits_for_one_slow_beat_at_most_...`, counts the
+  beats between the sending and the answer and reads no clock for it. Under a load of 30 busy processes
+  the old one was red in 3 of 180 runs, the new one in none of 180. With the fault it is for (a second
+  beat before the queue is looked at) the new one was red in 8 of 8.
+
+### Attacked, and it held
+
+- **A kill at every point** while a session may run on, with the close undone and not: no second session, no
+  dead seat (`a_daemon_killed_anywhere_while_a_session_may_run_on_starts_no_second_and_leaves_no_dead_seat`).
+  A clock that was set back makes no seat wait longer.
+- **The sweep of the tokens** saves the ledger it loaded at its start. Nothing else can write in between: one
+  thread owns every ledger, one daemon owns a home, and the sweep itself calls only the mux and the
+  tokens there. By reading, not by a test.
+- **A program that is missing on the daemon's own host** uses up a start, as the tab that failed did before.
+  Three tries, one notice, nothing made
+  (`a_summon_whose_harness_is_not_there_is_tried_three_times_and_told_once`).
+- **Opening by hand**: twice, against the daemon's own start, refused half way, a role without `[open]`, a
+  harness that may not run. The choice is only recorded and reaches no later start of the daemon's. No
+  fault found; the tests were there.
+- **The directory of a stopped session.** Its path is always one name below `sessions`, made from an id that
+  was parsed. A link inside it, and now a link in its own place, is removed and not followed, here and
+  there (`a_link_in_the_place_of_the_directory_...`, two tests).
+- **Homes the stricter check stops.** The check is no part of the start: a daemon that ran goes on running.
+  `maykrd check` now ends with 1 where the mux server of the daemon's own host does not run at that
+  moment, where it refuses its list (a stray terminal with the label of the namespace), and where a
+  session of the earlier form is open. A bad label in `apps` stops the start, but no older daemon took
+  that key, so no home has one. A half table of tiers in `harness/claude.toml` beside a role that
+  names another harness refuses the Project.
+
+### Open, for the owner
+
+- **90 seconds or another number**: "Decided (please confirm)", 1 and 2.
+- **The notice about a missing program does not name it.** It says that a session "was started 3 times" and
+  that none fetched the brief. The reason is in the log alone.
+- **Another mux for a role on the same host while its session runs.** The new one lists nothing, so after 90
+  seconds the daemon stops the session there, where it is not, and removes the directory of the one that
+  works on in the old mux. A second session starts beside it, as it did before this package, only at
+  once. Found by reading. Until it is decided: stop the sessions of a role before its Arena is changed.
+- **A clock that jumps while no daemon runs** is not seen (above, "Open").
+- **A clock set back right after a report** keeps the seat for as long as it was set back: the grace after a
+  report goes by the clock. That was so before this package.
+
+### Checks of the review
+
+On `0bba801`, tree `f3650015`, with `main` at `03c7e42` merged in. After it only this section was written.
+
+| Check | Exit | What it says |
+|---|---|---|
+| `sh scripts/check.sh` | **101** | format and lints pass; it stops at the first red test, that of `maykr-cli` |
+| its tests again with `--no-fail-fast` | **101** | 3272 passed, 2 failed, 648 left for the full check |
+| `sh scripts/check.sh --full` | **101** | 3920 passed, 2 failed |
+| the six script steps a red test keeps it from, one by one | 0 | |
+| `sh scripts/rehearsal.sh` | 0 | 7 passed; the demo is ok. With the worktrees of plain git: no worktree tool was named |
+
+The two red ones are those of `surfaces` named under "Tested", each time and no other. Because of them no
+run of `check.sh` ended with 0 here: that is still to be seen once both packages are together.
 
 ## Outside the file list
 

@@ -579,6 +579,24 @@ fn a_stopped_session_leaves_no_directory_behind() {
     assert!(!kept.exists());
 }
 
+#[test]
+fn a_link_in_the_place_of_the_directory_there_is_not_followed_by_a_stop() {
+    let mut stage = stage();
+    let id = id(42);
+    stage.launching.start(&triton(), &id, &spec(&id)).unwrap();
+    let dir = (stage.far).real(&session_dir(&stage.far.path("work/sessions"), &id));
+    let person = stage.far.real(&stage.far.path("home/agent/own"));
+    fs::create_dir_all(&person).unwrap();
+    fs::write(person.join("notes"), "mine").unwrap();
+    fs::rename(&dir, dir.with_extension("moved")).unwrap();
+    std::os::unix::fs::symlink(&person, &dir).unwrap();
+
+    stage.launching.stop(&triton(), &id).unwrap();
+
+    assert!(fs::symlink_metadata(&dir).is_err());
+    assert_eq!(fs::read_to_string(person.join("notes")).unwrap(), "mine");
+}
+
 /// The program is over, whatever becomes of its files. The mux has it no
 /// more, so nobody would stop it a second time for them.
 #[test]

@@ -20,7 +20,7 @@ use maykr_core::steering::{Action, Guarded, Steering};
 use maykr_core::{
     Actor, ArenaExec, ArenaName, BeadId, BeadKind, BeadState, BeadStore, Call, ChangeSeq,
     LaunchSpec, LedgerState, Mux, NewBead, OPENED, ProjectKey, SeatAddress, Seated, Secret,
-    SessionId, SessionState, Started, SummonId, Timestamp, WorktreeError,
+    SessionId, SessionState, Stall, Started, SummonId, Timestamp, WorktreeError,
 };
 use maykr_daemon::launch::{TOKEN as TOKEN_FILE, session_dir, told};
 use maykr_daemon::programs::ArenaPrograms;
@@ -800,8 +800,8 @@ impl Played {
         self.landed_or(true)
     }
 
-    /// As `landed`; without `land` the bead stays open, its work published.
-    fn landed_or(&self, land: bool) -> (SummonId, PathBuf) {
+    /// A task with a go, handed to a Sentinel on triton; no beat came yet.
+    fn assigned(&self) -> BeadId {
         let mut store = self.store.clone();
         let epic = NewBead::new(BeadKind::Epic, "Ship the widget");
         let epic = store.create(&Actor::Slayer, epic, at(0)).unwrap();
@@ -820,6 +820,13 @@ impl Played {
         });
         let seat: SeatAddress = format!("sentinel@widget/{bead}").parse().unwrap();
         store.assign(&Actor::Slayer, &bead, &seat, at(0)).unwrap();
+        bead
+    }
+
+    /// As `landed`; without `land` the bead stays open, its work published.
+    fn landed_or(&self, land: bool) -> (SummonId, PathBuf) {
+        let bead = self.assigned();
+        let seat: SeatAddress = format!("sentinel@widget/{bead}").parse().unwrap();
         self.beat(1);
         let running = self.it.mux.list(&triton()).unwrap();
         let running = running.into_iter().find(|session| session.running);
@@ -1017,6 +1024,33 @@ fn a_harness_whose_program_is_not_there_is_not_started_and_no_tab_is_made() {
         program(&harness, "#!/bin/false\n");
         assert_eq!(it.launching.start(&arena, &id, &spec), Ok(Started::New));
     }
+}
+
+/// A daemon tries such a start as often as any other, says so once, and makes
+/// nothing meanwhile.
+#[test]
+#[ignore = "full check: needs the real git"]
+fn a_summon_whose_harness_is_not_there_is_tried_three_times_and_told_once() {
+    let played = Played::new();
+    fs::remove_file(played.it.program(&triton(), "harness")).unwrap();
+    let bead = played.assigned();
+    let before = below(&played.it.site.lab.dir("far"));
+
+    let mut told = Vec::new();
+    for second in 1..=8 {
+        let mut engine = played.engine();
+        engine.pump(at(second)).unwrap();
+        told.extend(engine.tick(at(second)).unwrap().stalled);
+    }
+
+    let state = played.ledger.state();
+    let mut intents = state.intents.values();
+    let intent = intents.find(|intent| intent.bead == bead).unwrap();
+    assert_eq!(intent.starts, 3);
+    let why: Vec<Stall> = told.into_iter().map(|(_, why)| why).collect();
+    assert_eq!(why, [Stall::StartsSpent]);
+    assert_eq!(played.it.mux.started(), []);
+    assert_eq!(below(&played.it.site.lab.dir("far")), before);
 }
 
 /// Two harnesses, as a daemon with a second adapter knows them.

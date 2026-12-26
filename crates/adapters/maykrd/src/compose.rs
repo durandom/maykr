@@ -6,6 +6,7 @@ use std::fs;
 use std::io::ErrorKind;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::time::Instant;
 
 use maykr_api::{Api, BEAT, CHANGES, Settings, Trust};
 use maykr_bead_bd::{BdProjects, BdRelease, Tool, recover_stores};
@@ -412,6 +413,9 @@ pub fn compose(home: &Home) -> Result<Composed, String> {
         changes: CHANGES,
         beat: BEAT,
     });
+    // An `Instant` goes on while the host is awake, and nobody sets it.
+    let begun = Instant::now();
+    api = api.beside_a_steady_clock(move || begun.elapsed());
     if config.backup.to.is_none() {
         notes.push(format!(
             "no [backup] to in {DAEMON_FILE}: the backups stay on this host and are lost with it"

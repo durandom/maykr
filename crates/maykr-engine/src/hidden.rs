@@ -27,7 +27,7 @@ use std::time::Duration;
 
 use maykr_core::{
     ArenaName, BY_HAND, BeadStore, Forge, Gate, Ledger, LedgerError, LedgerState, Mux, SeatAddress,
-    Session, SummonId, Timestamp,
+    Session, SessionState, SummonId, Timestamp,
 };
 
 use crate::Engine;
@@ -78,6 +78,27 @@ pub(crate) fn may_run_on(
 }
 
 impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
+    /// The same engine, told that the clock it is handed the time of ran
+    /// ahead by so much since the last tick: more time is gone on it than
+    /// has passed. A host that slept does that, and one whose time is put
+    /// right. Whoever keeps a closed terminal counts on as before, so its
+    /// time is not over for that.
+    #[must_use]
+    pub fn after_a_jump_ahead(mut self, by: Duration) -> Self {
+        self.ahead = by;
+        self
+    }
+
+    /// Takes a jump of the clock out of the time the sessions are gone.
+    pub(crate) fn keep_the_time(&self, state: &mut LedgerState, now: Timestamp) {
+        if self.ahead.is_zero() {
+            return;
+        }
+        for since in state.ran.values_mut().flatten() {
+            *since = later(*since, self.ahead).min(now);
+        }
+    }
+
     /// Whether a seat is one of this Project whose sessions run in the Arena.
     fn is_in(&self, seat: &SeatAddress, arena: &ArenaName) -> bool {
         let role = self.role(seat);
@@ -133,7 +154,9 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
     ///
     /// The look of this very tick has to have missed it, too. While an Arena
     /// does not list its sessions, the person may undo the close, and the
-    /// stop would end a session that is at work again.
+    /// stop would end a session that is at work again. And it is asked about
+    /// once more right before the stop: what else a tick does may lie
+    /// between the two.
     pub(crate) fn stop_what_is_gone(
         &mut self,
         state: &mut LedgerState,
@@ -152,6 +175,10 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
         for (arena, id) in self.left(Stage::Endings, gone, |(_, id)| id.to_string()) {
             if self.enough(Stage::Endings, || id.to_string()) {
                 break;
+            }
+            // Back, or nobody can tell: the next look says which.
+            if self.mux.state(&arena, &id) != SessionState::Absent {
+                continue;
             }
             if self.mux.stop(&arena, &id).is_ok() {
                 state.ran.remove(&id);
