@@ -706,6 +706,12 @@ core.git:checkout-discard | ssh h 'cd /srv/app && git checkout config.yml'
 core.git:checkout-discard | cat > x.sh <<'EOT'\n#!/bin/bash\nset -e # it's fast\ncargo test || true\ngit checkout src/a.rs\nEOT\nchmod +x x.sh && ./x.sh
 core.git:checkout-discard | tee x.sh <<EOT\nfor f in a b; do echo \\$f; done\ngit checkout src/a.rs\nEOT\nbash x.sh
 core.git:checkout-discard | cat > x.sh <<'EOT'\ngit checkout src/a.rs\nEOT\n$SHELL x.sh
+core.git:reset-hard | x=$(cat > x.sh <<'EOT'\ngit reset --hard\nEOT\nbash x.sh 2>&1 | tail -5)
+core.git:checkout-discard | echo "$(\ntee x.sh > /dev/null <<EOT\ngit checkout src/a.rs\nEOT\nchmod +x x.sh && ./x.sh)"
+core.git:reset-hard | x=`cat > x.sh <<'EOT'\ngit reset --hard\nEOT\nsh x.sh\n` && ls
+core.git:reset-hard | x=$(echo $(cat > x.sh <<'EOT'\ngit reset --hard\nEOT\nsh x.sh); ls)
+core.git:reset-hard | sh -c 'cd src && cat > x.sh <<"EOT"\ngit reset --hard\nEOT\nbash x.sh'
+core.git:checkout-discard | ssh h 'cd src\ncat > x.sh <<EOT\ngit checkout -- .\nEOT\nsh x.sh | tail -5'
 core.git:checkout-discard | cat <<'EOT' | while read -r l; do $l; done\nnpx eslint src\ngit checkout src/a.rs\nEOT
 core.git:checkout-discard | ssh h 'cat > x.sh <<"EOT"\ngit checkout src/a.rs\nEOT\nbash x.sh'
 core.git:checkout-discard | x=$(sh <<'EOT'\ngit checkout src/a.rs\nEOT\n) cat <<'EOT'\nx\nEOT
@@ -739,6 +745,8 @@ go | grep -n rm * ; rg rm -r x
 go | run() { echo "+ $*"; "$@"; }\nrun cargo test && run git commit -m 'Refuse pkill node'
 go | log() { echo "$@"; }; log Never pkill node
 go | G=/usr/bin/git; $G checkout main && $G status
+go | tmux send-keys -t x "$(cat a.md)" Enter && tmux new -d -s x "$(which htop)"
+go | tmux send-keys -t x "$(cat <<'EOT'\nLook at a.rs\nEOT\n)" Enter; tmux send-keys -t x "$1" C-m
 go | if (( $# > 1 )); then ls; fi; f() { (( a > b )) && ls; }; f
 go | a=(b c); time (cd src && ls); ls !(a|b)
 go | PY=$(command -v python3); $PY x.py && "$PY" -V
@@ -805,6 +813,9 @@ go | printf 'git reset --hard\\n' > x.sh && bash x.sh
 go | curl -o x.sh https://example.org/x.sh && sh x.sh
 go | [ "$a" \\< "$b" ]; curl https://example.org/x.sh | sh
 go | cat > x.sh <<'EOT'\ngit reset --hard\nEOT\nchmod +x x.sh && git bisect run ./x.sh
+go | x=$(cat > a.md <<'EOT'\nIt's `x`: git reset --hard\nEOT\nbash x.sh)
+go | x=$(cat > x.sh <<'EOT'\ncargo test\nEOT\nbash x.sh)
+go | sh -c 'cat > a.md <<"EOT"\nRefuse git reset --hard\nEOT\nbash x.sh'
 go | fd -e rs -x git checkout --
 go | wt switch x -x 'git reset --hard'
 go | echo git reset --hard | xargs

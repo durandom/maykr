@@ -485,6 +485,46 @@ mod tests {
     }
 
     #[test]
+    fn a_function_that_runs_its_words_is_known() {
+        let runs = |script: &[&str], command: &str| {
+            let words = |command: &str| command.split(' ').map(str::to_owned).collect();
+            let mut here = nowhere();
+            for command in script {
+                let words: Vec<String> = words(command);
+                here.follow(&words.iter().map(String::as_str).collect::<Vec<_>>(), &[]);
+            }
+            let words: Vec<String> = words(command);
+            here.runs_its_words(&words.iter().map(String::as_str).collect::<Vec<_>>())
+        };
+        for begins in ["f()", "f ()", "function f", "function f()", "function f ()"] {
+            let script = &[begins, "\"$@\"", "}", "g()", "a"];
+            assert!(runs(script, "f b"), "{begins}");
+            assert!(runs(script, "if ! A=1 f b"), "{begins}");
+            assert!(!runs(script, "g b"), "{begins}");
+        }
+        for (command, does) in [
+            ("$@", true),
+            ("\"$*\"", true),
+            ("${@:2}", true),
+            ("\"${*}\" a", true),
+            ("if \"$@\"", true),
+            ("caffeinate -i \"$@\"", true),
+            ("env A=1 $@", true),
+            ("exec \"$@\"", true),
+            ("nice -n 5 \"$@\"", true),
+            ("nohup \"$@\"", true),
+            ("/usr/bin/sudo -n $*", true),
+            ("timeout 60 \"$@\"", true),
+            // It says them, or starts something else.
+            ("echo \"$@\"", false),
+            ("env A=1 b", false),
+            ("$1", false),
+        ] {
+            assert_eq!(runs(&["f()", command], "f b"), does, "{command}");
+        }
+    }
+
+    #[test]
     fn what_a_script_says_before_a_checkout_counts_in_it() {
         let scratch = Scratch::new("guard-values");
         let dir = scratch.path();

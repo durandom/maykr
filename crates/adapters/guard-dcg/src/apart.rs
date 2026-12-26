@@ -87,8 +87,10 @@ fn program<'a, 'b>(words: &'b [&'a str]) -> Option<&'b &'a str> {
 pub(crate) fn may_run_a_text(words: &[&str]) -> bool {
     let is_path = |word: &&str| word.trim_start_matches(['\'', '"']).starts_with("./");
     let runs = |word: &&str| is_shell(word) || is_path(word) || *word == ".";
-    // A whole group is no program.
-    let is_open = |name: &&str| name.contains(['/', '$', '`']) && !name.starts_with('(');
+    // A whole group is no program, and a text in a bracket is for that alone.
+    let is_open = |name: &&str| {
+        name.contains(['/', '$', '`']) && !name.starts_with('(') && !name.contains("<<")
+    };
     words.iter().any(runs) || program(words).is_some_and(is_open)
 }
 
@@ -437,6 +439,11 @@ mod tests {
             ("env A=$(b) c", "c"),
             // Behind a program that starts another one.
             ("a -- b c", "b c"),
+            ("a -- ./b", "./b"),
+            ("a -- /b", "/b"),
+            ("a -- ~/b", "~/b"),
+            ("a -- $b c", "$b c"),
+            ("a -- \\b c", "\\b c"),
             ("a -b c -- /d/e --f", "/d/e --f"),
             ("a -- gtimeout 5 b", "a -- timeout 5 b\ntimeout 5 b"),
             ("a -- git log -- b", "git log -- b"),
