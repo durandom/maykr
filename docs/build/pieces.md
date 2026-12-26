@@ -1,0 +1,123 @@
+# Build: pieces
+
+Old beads come over from a store of any size. The command line cuts them into pieces and sends one after the
+other. The store is cleaned after each import. And the Slayer needs one command, not two: the command line can
+have the old tool make the file. Branch `b-pieces`, on `main` (`a6781ba`).
+
+What a person reads is `docs/port/adopt.md`. This file stands in for the entries in `PLAN.md` and `MANIFEST.md`.
+Neither was edited.
+
+## What was built
+
+- **The cut** (`maykr-core/src/pieces.rs`), a pure function. A bead comes in the same piece as its parent and
+  what it waits for, or in a later one. The link that closes a ring does not count for the order, but it stays on the
+  bead, so the daemon names it as it does today. A piece ends at an amount of work (3 s, some 350 beads) or at half
+  a request. The work was measured: 2.4 ms for a bead, 2.3 ms for a link, 1.3 ms for a comment. A single bead that no
+  request holds is refused by its id before anything is sent.
+- **The request** has a field `part`: all of it, a piece, or the last one. There is no new verb, and the daemon keeps
+  nothing between two requests. The last request has no beads. It carries the sums, and the tracker gets its
+  one comment from it.
+- **The command line** (`maykr-cli/src/pieces.rs`) says in the preview how many pieces there will be, tells on
+  standard error after each how far it is, and gives the same sums at the end as one request would. `onboard` adds the
+  Project with the first piece. An error says which piece failed, how many beads came over, that the
+  Project is there, and which command brings the rest.
+- **The guard** judges every piece. When a go came to lie above old beads between two pieces, the next one is
+  refused, and the error says to put a hold above first.
+- **The clean** (`bd gc --skip-decay --force`) runs in the store adapter after each import that brought
+  something, and not on the copy of the rehearsal. When it fails the beads are there, and the answer names it. The check
+  of a new version of the tool has a case for it.
+- **From a directory**: `maykr project adopt <project> --from-store <directory>`, `maykr onboard --adopt-from
+  <directory>`, and `--old-tool <path>` with either. The command line runs the export that `docs/port/adopt.md`
+  names, with the caller's rights, into a new directory only the caller may enter. The file is gone before anything
+  is sent. A watcher, started before the tool, ends the tool and removes the directory when the command is
+  interrupted or killed.
+
+## Decided
+
+- The daemon opens no old store and runs no old tool, as before. A file's content is the only thing that reaches it.
+- A session is refused (`not_slayer`, exit 1) before the tool runs. A failing, missing or empty export is a wrong
+  command line (exit 2) with the tool's own words and the way by hand.
+- `BEADS_DIR` and its like are taken from the tool's environment: the directory named is the one that counts.
+- `--skip-decay` is needed. Without it the tool deletes beads that were closed more than 90 days ago.
+- The clean does not shorten the history of the store, whatever the help of the tool says. A store with 189
+  commits had 189 afterwards, and its journal, its export and its backup were the same.
+- The interrupted clean loses nothing: it was killed at 25 moments between 0.05 and 0.8 s. The journal and the export
+  were the same each time, and of the 13 stores that were cleaned again all became small.
+
+## Decided (please confirm)
+
+1. **The CLI may run the old tool** for the Slayer, when a command line names the directory. This replaces point 8 of
+   `docs/port/adopt.md`, which said that a file is the only way in.
+2. **The names**: `--from-store` and `--adopt-from`. Plain `--from` was asked for, and a test forbids it: no command has
+   a flag that could say who is calling, and `from` is on its list.
+3. **A piece is three seconds of import**, so five to twelve seconds on the build machine, for it is done
+   twice. In that time the daemon answers nobody.
+4. **The tracker is told once**, at the end. After a stop nothing stands there until the command is run again.
+5. **A failed clean does not fail the adoption.** The answer names it.
+6. **A wrong bead in a later piece** (blank title, dash in front of its id) stops midway. In one request it
+   refused all. The pieces before it stay.
+
+## Open
+
+- A ring that lies over parents and dependencies, and over two pieces, may lose another of its links than in one
+  request. No parent and no bead is lost by it, and each link is named. The same when an id of the ring is in use here.
+- One bead with some 40,000 comments may outlast the 45 s of a call. Its rehearsal fails then, and nothing of its
+  piece is written.
+- Each run from a directory exports anew. Whoever works in the old store between the preview and `--apply`
+  gets what is there then.
+- When the watcher itself is killed together with the command, the file stays, in a directory only the caller may enter.
+- The clean runs after an adoption only. A store that grows by daily work is not cleaned.
+- An export by an older version of the tool (1.3.4) was not tried, and neither was a real old store. Linux was not tried.
+
+## Measured
+
+Made-up beads of about 1.5 KB with a parent, two comments and some dependencies. An unoptimized build, the store in
+memory, two or more builds on the machine (load 4 to 10): a quiet host is faster.
+
+| Beads | Pieces | One piece | All | Store at the end |
+|---|---|---|---|---|
+| 2,500 | 7 | 5.7 to 9.8 s | about 55 s | 19 MB |
+| 4,000 | 12 | 6.1 to 11.9 s | about 111 s | 41 MB |
+
+- "All" adds the two runs of the test, before and after its stop. The last request, which tells the tracker, takes 5 s of it.
+- With 4,000 beads the store was 56 to 143 MB before each clean and 2 to 40 MB after it. A clean took a second or less.
+- 2,000 beads in one import, without a clean between: 394 MB before and 11 MB after.
+- A piece that is there already takes 0.1 to 0.8 s when the command is run again.
+
+## Tested
+
+**The whole way** (`crates/adapters/maykrd/tests/adopt.rs`, full check): an old store of 2,500 made-up beads made with
+the real tool and exported as the CLI says, with one ring. It goes over the socket to a daemon in a throwaway home. The
+daemon is killed before the third piece, and the same command brings the rest. Every bead is compared with the export:
+text, state, labels, comments, parent and links. One link is not there, the one a single request would leave out. A second
+test compares 60 heavy beads, brought from the directory in pieces, with the same beads brought in one request.
+
+**Seen red.** 44 faults were planted one at a time and taken out at once. 43 were noticed at the first try. One was not:
+the tool saw a variable that names another store. A test was added, and it notices it. Two of the 44 had to be written anew,
+because the first form did not build or hung by itself.
+
+| Where | Faults |
+|---|---|
+| the cut: order, rings, weight, a bead too large, doubles | 9 |
+| the requests and what is said: sums, stop, progress, the last request, the next command | 10 |
+| what the daemon tells the tracker and sums up | 4 |
+| from a directory: who may, which tool, the private file, the watcher, failures | 15 |
+| the clean: whether, where, with which flags, when it fails, the check of a version | 6 |
+
+## Outside the file list
+
+- `maykr-client`: `Env` hands over a function that exports, and has a place for progress.
+- `maykr-api/src/bounds.rs`: the comment on the bound of one store call.
+
+## Wording for PLAN.md
+
+      Done, package `pieces`: old beads come over from a store of any size, in ordered pieces, and the store is
+      cleaned after each import. `--from-store` and `--adopt-from` have the old tool make the file. Notes:
+      `docs/build/pieces.md`.
+      Decided: the daemon keeps nothing between two pieces. A stop leaves whole pieces, and the same command brings
+      the rest.
+      Decided: the CLI may run the old tool for the Slayer. The daemon never does, and a session may not have it done.
+      Open: the first adoption of a real store.
+
+`MANIFEST.md`, in place of "from a file the old tool exported" in the sentence on old beads: "from an export of the old
+tool, which the command line may have made".
