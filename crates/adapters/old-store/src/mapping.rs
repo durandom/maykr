@@ -60,12 +60,22 @@ const TITLE: usize = 500;
 pub fn read(text: &str) -> Result<Backlog, String> {
     let mut left = Left::default();
     let mut beads = Vec::new();
+    let mut lines = BTreeMap::new();
     for (index, line) in text.lines().enumerate() {
         if line.trim().is_empty() {
             continue;
         }
         let bead = read_line(line, &mut left)
             .map_err(|error| format!("line {} cannot be read: {error}", index + 1))?;
+        if let Some((_, bead)) = &bead
+            && let Some(first) = lines.insert(bead.id.clone(), index + 1)
+        {
+            return Err(format!(
+                "line {} cannot be read: its bead stands in line {first} already. An old store \
+                 holds each once, so another one may be missing: export it anew",
+                index + 1
+            ));
+        }
         beads.extend(bead);
     }
     beads.sort_by_key(|(created, _)| *created);

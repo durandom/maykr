@@ -520,6 +520,18 @@ fn a_line_that_cannot_be_read_is_named_and_nothing_comes_over() {
     assert_eq!(error, "line 1 cannot be read: the bead has no time");
 }
 
+/// An old store holds an id once. A file that has it twice is not all of the
+/// store: as many lines as beads, and another bead is missing.
+#[test]
+fn a_file_that_names_a_bead_twice_is_refused() {
+    let rows = ["shop-1", "shop-2", "shop-1"].map(|id| row(id, json!({})));
+    assert_eq!(
+        read(&text(&rows)).unwrap_err(),
+        "line 3 cannot be read: its bead stands in line 1 already. An old store holds each once, \
+         so another one may be missing: export it anew"
+    );
+}
+
 /// The longest there may be of each: the real tool took these.
 #[test]
 fn what_the_store_here_just_holds_comes_over() {

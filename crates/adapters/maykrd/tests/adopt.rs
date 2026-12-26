@@ -550,11 +550,11 @@ fn a_daemon_killed_in_the_middle_of_a_piece_loses_nothing_and_doubles_nothing() 
         place.kill();
         place.start();
     }
-    // What the last daemon began may still write. Then the next one says that
-    // the same command is to be run again.
+    // What the last daemon began may still write, to the store or to the copy
+    // of the rehearsal. Then the next one writes nothing and says so.
     let mut out = run(&line, &env, &mut *connect(&env));
     for _ in 0..20 {
-        if !out.stdout.contains("the store changed meanwhile") {
+        if !out.stdout.contains("no old bead was written") {
             break;
         }
         thread::sleep(Duration::from_secs(1));

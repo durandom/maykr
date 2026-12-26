@@ -146,6 +146,9 @@ By a second pair of eyes, on `8cef540c`. Each mend has a test that was red befor
   cost it a link. The journal is read again now before the store is given up, and right before the import in earnest:
   when something came, nothing is written and the error says to run the same command again. Tests:
   `a_store_an_earlier_import_still_writes_to_can_be_opened`, `beads_an_earlier_import_brings_meanwhile_are_not_made_twice`.
+- **A file that names a bead twice passed for a whole one** (`mapping.rs`). It has as many lines as the store has beads, and
+  another bead is missing. It is refused now, with both lines named. See the first point under "Open".
+  Test: `a_file_that_names_a_bead_twice_is_refused`.
 - **The test of an interrupt hung for ten minutes** where the check runs in the background of a shell: there an interrupt
   is ignored, and by everything the shell starts. It says "not run" for that one signal now.
 - **Texts for a directory** (`adopt.rs`, `render.rs`). The preview did not say that `--apply` exports anew. And whoever
@@ -180,6 +183,14 @@ By a second pair of eyes, on `8cef540c`. Each mend has a test that was red befor
 
 ### Open, for the owner
 
+- **One thing seen and not explained.** Two of the first six runs of the kill test under load ended with 699 of 700 old
+  beads there and one counted as taken, or with a first piece of 371 where it is always 372. An export with one bead twice and
+  another missing would explain every number, and nothing else found does. But the files were gone, and some 130 exports
+  of fresh stores under load were all right, and so were 22 more runs of the kill test. If it is that, the reader
+  stops it now. If it is not, the kill test will be red again: it compares every bead.
+- **The rehearsal of a daemon that died** may still write to its copy when the next one makes its own in the same
+  place. The next rehearsal fails then ("no old bead was written", with the tool's words on a conflict). Nothing is lost, and
+  the same command works a moment later. Seen in 2 of 28 runs.
 - **A commit in a session** asks the daemon for ten seconds at most, and goes through unasked with one line after that. A
   piece that takes longer (the builder saw 11.9 s) opens that gap. It is the rule for a daemon that is away, and the daemon
   checks the report later. Cheap, if it matters: `PIECE.work` at two seconds instead of three. That makes half as many

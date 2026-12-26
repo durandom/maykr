@@ -94,7 +94,7 @@ No dependency came in from outside, and no configuration.
 - The mark of an adopted bead is the metadata entry `adopted`. The label of the same name is for
   finding such beads. Neither is reserved: whoever takes the entry off makes the bead one that a
   later adoption takes for another bead with that id. It is left alone and named then.
-- A second old bead with the id of a first counts as one whose id is taken.
+- A second old bead with the id of a first counts as one whose id is taken. The reader gives none.
 - A link is not made when its other end did not come over, when a bead would lie below itself, or
   when it would wait for itself. It is named with both ids, not with its sort.
 - What the tool leaves out on its own is named the same way. It takes a ring over a parent and a
@@ -125,6 +125,7 @@ No dependency came in from outside, and no configuration.
 - An id that begins with a dash, a title of more than 500 bytes and an id or a label of more than
   255 characters are refused while the file is read, before anything is sent. The daemon would
   refuse them only at their piece.
+- A file that names a bead twice is refused: an old store holds each once, so another may be missing.
 - An export of a store maykr keeps for a Project is refused: it is no old store. It is known by the
   names of the writers and by the mark `adopted`.
 - The old tool gets none of its own variables (`BEADS_*`, `BD_*`) but the ones that say who asks,
