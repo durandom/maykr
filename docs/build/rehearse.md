@@ -238,3 +238,14 @@ The faults of the script were mended in one commit: it was written anew, as `scr
 **Open, for the owner.** The script proposes yolo for a UAC whose file never had the line. By the comment maykr shipped
 then, such a file meant "ask". It follows `docs/build/iface.md`, says so for each file, and the text names it. The other
 way is one word in the script (`none:uac`).
+
+**Tested.** On commit `784958c`, tree `bce1302`, one after the other, judged by the exit code. `main` was still
+`5fbf22c`. What came after adds this table only.
+
+| Check | Exit | Result | Time |
+|---|---|---|---|
+| `sh scripts/check.sh` | 0 | 3380 passed, 0 failed | 174 s |
+| `sh scripts/check.sh --full` | 0 | 4029 passed, 0 failed | 684 s |
+| `sh scripts/rehearsal.sh` | 0 | 9 passed (8 scenes and one test of the stage), `demo.test: ok` | 1022 s, scenes 831 s |
+
+The rehearsal with `MAYKR_TEST_WT` was not run in the review.
