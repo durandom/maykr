@@ -391,6 +391,9 @@ that sees one is noticed.
   (`cat > a.md <<'A' && cat > b.md <<'B'`\*), or beside `[[ … ]]`, `[ … ]`, `eval`, a program that a variable
   names (`"$BIN" run`) or words for a shell (`sh -c 'ls *.rs'`). The same line in a message
   (`git commit -m "$(cat <<'A' …)"`) beside `xargs`. This file is another one: it is full of odd quotes.
+- What is too long for the tool: a script of 14 KB in the words of `python3 -c` or `node -e`, a document of
+  12 KB beside `"$BIN" run`, and a command of git from 64 KB on, its text by `<<` included. The way out is a
+  file: written by `<<` in a call of its own, and then `python3 x.py` or `git commit -F a.md`.
 
 ### More
 
