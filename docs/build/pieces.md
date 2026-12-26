@@ -140,6 +140,12 @@ By a second pair of eyes, on `8cef540c`. Each mend has a test that was red befor
 - **After a stop, links that were not made before it were named nowhere** (`old_bead.rs`): their beads were there, and
   the next run said nothing of them, on the tracker neither.
   Test: `after_a_stop_the_next_run_names_the_links_that_were_lost_before_it`.
+- **An import runs on when its daemon dies, and the next daemon did not reckon with it** (`bead-bd/src/lib.rs`,
+  `adopt.rs`). The full check found it. The store could not be opened when a bead came between the look into the journal and
+  the count, and the Project was "not available". And an adoption asked for again too soon made a bead a second time, which
+  cost it a link. The journal is read again now before the store is given up, and right before the import in earnest:
+  when something came, nothing is written and the error says to run the same command again. Tests:
+  `a_store_an_earlier_import_still_writes_to_can_be_opened`, `beads_an_earlier_import_brings_meanwhile_are_not_made_twice`.
 - **The test of an interrupt hung for ten minutes** where the check runs in the background of a shell: there an interrupt
   is ignored, and by everything the shell starts. It says "not run" for that one signal now.
 - **Texts for a directory** (`adopt.rs`, `render.rs`). The preview did not say that `--apply` exports anew. And whoever
@@ -181,6 +187,8 @@ By a second pair of eyes, on `8cef540c`. Each mend has a test that was red befor
 - **The tracker is told once by each command that goes through**, also by one that finds everything there. So was it before
   this package, and a test asks for it. Whoever runs a finished adoption again reads two comments.
 - **An adoption killed between its last import and the clean** leaves the store large until the next adoption.
+- **Between that last look and the import** a bead of the earlier import may still come: a few hundredths of a second. To
+  close it the daemon would have to wait for the end of a tool it did not start.
 - **A stop without an answer** says how many beads are known to be there. The piece in hand may have come too. The help
   line says that it is not known.
 - **A title over 500 bytes** in an old store refuses the file, and the error names the line. No export of a real store

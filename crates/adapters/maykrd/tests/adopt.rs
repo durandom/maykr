@@ -550,7 +550,16 @@ fn a_daemon_killed_in_the_middle_of_a_piece_loses_nothing_and_doubles_nothing() 
         place.kill();
         place.start();
     }
-    let out = run(&line, &env, &mut *connect(&env));
+    // What the last daemon began may still write. Then the next one says that
+    // the same command is to be run again.
+    let mut out = run(&line, &env, &mut *connect(&env));
+    for _ in 0..20 {
+        if !out.stdout.contains("the store changed meanwhile") {
+            break;
+        }
+        thread::sleep(Duration::from_secs(1));
+        out = run(&line, &env, &mut *connect(&env));
+    }
     assert_eq!(out.code, 0, "{}", out.stdout);
     println!("at last: {}", out.stdout.trim());
 
