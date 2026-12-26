@@ -4,8 +4,9 @@
 
 use maykr_api::Declaration;
 use maykr_cli::{Env, TOKEN_ENV};
-use maykr_client::checkout::Checkout;
+use maykr_client::checkout::{Checkout, Remote};
 use maykr_core::ProjectKey;
+use maykr_core::checkout::OldStore;
 use serde_json::{Value, json};
 
 use super::{BIN, World, empty, mission, nobody, parsed, text};
@@ -14,9 +15,10 @@ use super::{BIN, World, empty, mission, nobody, parsed, text};
 fn checkout() -> Checkout {
     Checkout {
         name: Some("widget.fix-login".to_owned()),
-        remote: Some("git@forge.example:Acme/Widget.git".to_owned()),
+        remotes: vec![Remote::origin("git@forge.example:Acme/Widget.git")],
         base: Some("trunk".to_owned()),
         signs: vec!["scripts/check.sh".to_owned(), "Cargo.toml".to_owned()],
+        ..Checkout::default()
     }
 }
 
@@ -229,7 +231,7 @@ fn outside_a_checkout_onboard_says_what_is_missing_and_apply_declares_nothing() 
 fn a_name_that_is_no_key_is_said_and_a_path_on_this_host_names_no_repository() {
     let w = nobody();
     let dotted = Checkout {
-        remote: Some("https://forge.example/acme/web.site.git".to_owned()),
+        remotes: vec![Remote::origin("https://forge.example/acme/web.site.git")],
         ..checkout()
     };
     let (_, said) = onboard(&w, None, Some(dotted), &["--check", "true"]);
@@ -244,9 +246,8 @@ fn a_name_that_is_no_key_is_said_and_a_path_on_this_host_names_no_repository() {
     // A remote that is a directory: its name is the key, and no forge is named.
     let local = Checkout {
         name: Some("elsewhere".to_owned()),
-        remote: Some("/srv/git/Tools.git".to_owned()),
-        base: None,
-        signs: Vec::new(),
+        remotes: vec![Remote::origin("/srv/git/Tools.git")],
+        ..Checkout::default()
     };
     let (_, said) = onboard(&w, None, Some(local), &[]);
     assert_eq!(said["project"], "tools");
@@ -271,4 +272,74 @@ fn a_session_onboards_no_project() {
     assert_eq!(code, 1, "{said}");
     assert_eq!(said["error"]["code"], "not_slayer");
     assert_eq!(m.w.projects.declared(&parsed("widget")), None);
+}
+
+/// The same look serves the box of the HUD: what it proposes there, it
+/// proposes here.
+#[test]
+fn the_prefix_of_an_old_store_is_the_key_that_is_proposed() {
+    let w = nobody();
+    let with_old = |prefix: Option<&str>, beads| Checkout {
+        old: Some(OldStore {
+            dir: "/work/widget/.bare".into(),
+            prefix: prefix.map(str::to_owned),
+            beads,
+        }),
+        ..checkout()
+    };
+
+    let (_, said) = onboard(&w, None, Some(with_old(Some("wd"), Some(41))), &[]);
+    assert_eq!(said["project"], "wd");
+    assert_eq!(
+        said["old_store"],
+        json!({"dir": "/work/widget/.bare", "prefix": "wd", "beads": 41})
+    );
+    // A key that is named wins, and a store that does not say its prefix
+    // leaves the name of the repository.
+    let (_, said) = onboard(
+        &w,
+        None,
+        Some(with_old(Some("wd"), None)),
+        &["--key", "other"],
+    );
+    assert_eq!(said["project"], "other");
+    let (_, said) = onboard(&w, None, Some(with_old(None, None)), &[]);
+    assert_eq!(said["project"], "widget");
+    assert_eq!(said["old_store"], json!({"dir": "/work/widget/.bare"}));
+    // Without an old store nothing is said of one.
+    let (_, said) = onboard(&w, None, Some(checkout()), &[]);
+    assert_eq!(said.get("old_store"), None);
+}
+
+#[test]
+fn origin_is_proposed_among_several_remotes_and_the_others_are_offered() {
+    let w = nobody();
+    let several = Checkout {
+        remotes: vec![
+            Remote {
+                name: "fork".to_owned(),
+                url: "git@forge.example:me/gadget.git".to_owned(),
+            },
+            Remote::origin("git@forge.example:Acme/Widget.git"),
+        ],
+        ..checkout()
+    };
+
+    let (_, said) = onboard(&w, None, Some(several.clone()), &["--check", "true"]);
+
+    assert_eq!(said["remote"], "git@forge.example:Acme/Widget.git");
+    assert_eq!(said["project"], "widget");
+    let offered = "This checkout has 2 remotes, and `origin` is proposed. For another name its \
+                   address with `--remote`: fork git@forge.example:me/gadget.git";
+    assert!(help(&said).contains(&offered), "{said}");
+    // The key goes with the remote that is named.
+    let other = ["--remote", "git@forge.example:me/gadget.git"];
+    let (_, said) = onboard(&w, None, Some(several), &other);
+    assert_eq!(said["project"], "gadget");
+    // One remote is not offered.
+    let (_, said) = onboard(&w, None, Some(checkout()), &[]);
+    assert!(
+        !help(&said).iter().any(|line| line.contains("remotes")),
+        "{said}"
+    );
 }

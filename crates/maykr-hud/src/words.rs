@@ -1,7 +1,7 @@
 //! Words for people: an age, a change, and a text without what a terminal
 //! would obey.
 
-use maykr_api::{SeatOpenedView, SessionRow, ShownView};
+use maykr_api::{OnboardOpenedView, SeatOpenedView, SessionRow, ShownView};
 use maykr_core::{ChangeKind, LandingResult, SeatAddress, Timestamp, Verdict};
 
 /// How long ago something was, in its largest unit.
@@ -89,6 +89,20 @@ pub fn opened(opened: &SeatOpenedView) -> String {
     if !opened.stays {
         says.push_str(", and ends with its report");
     }
+    format!("{says} · {}", shown(&opened.shown))
+}
+
+/// What came of the opening of an onboarding session, in one line.
+pub fn onboarded(opened: &OnboardOpenedView) -> String {
+    let key = &opened.key;
+    let says = match &opened.started {
+        Some(started) => {
+            let yolo = on_or_off(started.yolo);
+            let harness = line(&started.harness);
+            format!("the onboarding session of {key} is open ({harness}, yolo {yolo})")
+        }
+        None => format!("the onboarding session of {key} was open already"),
+    };
     format!("{says} · {}", shown(&opened.shown))
 }
 

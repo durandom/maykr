@@ -186,7 +186,7 @@ fn meaning(project: &ProjectKey, pick: &Pick, width: u16) -> Vec<Line<'static>> 
 
 /// A line of what the daemon said: its name, then what it says. A long one
 /// goes on beneath itself.
-fn told(name: &str, says: &str, width: u16) -> Vec<Line<'static>> {
+pub(super) fn told(name: &str, says: &str, width: u16) -> Vec<Line<'static>> {
     let room = width.saturating_sub(NAME).max(NAME);
     let lines = wrapped(says, room).into_iter().enumerate();
     let line = |(at, line): (usize, String)| {

@@ -3,11 +3,12 @@
 
 use std::collections::BTreeMap;
 
+use maykr_core::checkout::Remote;
 use maykr_core::rule::RuleSet;
 use maykr_core::steering::Steering;
 use maykr_core::{
-    ArenaName, BeadStore, Forge, Gate, Ledger, Mux, ProjectKey, Repository, RoleName, Terminals,
-    Worktrees,
+    ArenaName, BeadStore, Checkouts, Forge, Gate, Ledger, Mux, Onboardings, ProjectKey, Repository,
+    RoleName, Terminals, Worktrees,
 };
 use maykr_engine::Config;
 use serde::{Deserialize, Serialize};
@@ -51,6 +52,22 @@ pub struct MayOpen {
     /// The harnesses the daemon knows that may not run it, each with a text
     /// that says why and what to change.
     pub refused: BTreeMap<String, String>,
+}
+
+/// What the daemon has for a repository that is no Project yet: where it
+/// looks at one, and what opens and keeps the onboarding sessions.
+pub struct OnboardParts<M> {
+    /// The mux the onboarding sessions run in, with what starts them: on
+    /// every Arena of `arenas`.
+    pub mux: M,
+    /// The look at a path on one of these Arenas.
+    pub checkouts: Box<dyn Checkouts>,
+    /// The records of the onboarding sessions.
+    pub kept: Box<dyn Onboardings>,
+    /// The Arenas an onboarding session can run in, the one that is
+    /// proposed first, each with what such a session may run as there: as
+    /// a session of the coordinating role that the Slayer opens.
+    pub arenas: Vec<(ArenaName, MayOpen)>,
 }
 
 /// What `add` found.
@@ -125,6 +142,34 @@ pub fn holds_credential(remote: &str) -> bool {
     authority
         .rsplit_once('@')
         .is_some_and(|(user, _)| user.contains(':'))
+}
+
+/// The address of a remote as it can be shown: a secret in it is not.
+pub fn without_secret(remote: &str) -> String {
+    let split = remote
+        .split_once("://")
+        .filter(|_| holds_credential(remote));
+    let Some((scheme, rest)) = split else {
+        return remote.to_owned();
+    };
+    let (authority, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
+    let (login, host) = authority.rsplit_once('@').unwrap_or(("", authority));
+    let user = login.split(':').next().unwrap_or_default();
+    format!("{scheme}://{user}:***@{host}{path}")
+}
+
+/// Why the repository of a remote cannot be onboarded, when its address
+/// carries a secret: it would stand in the files of the Project, and in
+/// the first message of the onboarding session.
+pub fn secret_in(remote: &Remote) -> Option<String> {
+    holds_credential(&remote.url).then(|| {
+        let name = &remote.name;
+        format!(
+            "the address of the remote {name} holds a secret, and it would stand in the files of \
+             the Project. Take it out with `git remote set-url {name} <address>`, let git's \
+             credential helper keep it, and look again"
+        )
+    })
 }
 
 /// One file of a Project's configuration that a declaration is for.
@@ -214,6 +259,14 @@ pub trait Projects {
     /// others and forgot to pass this on would refuse every opening, and the
     /// refusal would send the Slayer to a role file that is right.
     fn openings(&self, project: &ProjectKey) -> BTreeMap<RoleName, MayOpen>;
+
+    /// What an onboarding session is looked for, opened and kept with. An
+    /// error says why this daemon opens none.
+    ///
+    /// There is no default, as for `openings`: Projects that wrap others
+    /// and forgot to pass this on would open no onboarding session, and
+    /// the refusal would send the Slayer to a configuration that is right.
+    fn onboarding(&self) -> Result<OnboardParts<Self::Mux>, String>;
 
     /// The clone of a Project in an Arena, with the worktrees its sessions
     /// work in. `None` when the daemon has no hand on it, or the Project or

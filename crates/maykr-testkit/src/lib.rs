@@ -93,3 +93,15 @@ pub mod bell_contract;
 mod fake_bell;
 
 pub use fake_bell::FakeBell;
+
+// What a look at a path finds, for a repository that shall become a Project.
+pub mod checkouts_contract;
+mod fake_checkouts;
+
+pub use fake_checkouts::{FakeCheckouts, FakeCheckoutsBench, Made, MadeOld};
+
+// What the daemon keeps of the sessions that onboard a repository.
+mod fake_onboardings;
+pub mod onboardings_contract;
+
+pub use fake_onboardings::FakeOnboardings;

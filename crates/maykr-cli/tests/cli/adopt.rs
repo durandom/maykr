@@ -9,7 +9,7 @@ use maykr_api::{
     Credentials, Envelope, InMemory, Part, Request, Response, Transport, TransportError, Verb,
 };
 use maykr_cli::{Env, OldStore, Output, TOKEN_ENV};
-use maykr_client::checkout::Checkout;
+use maykr_client::checkout::{Checkout, Remote};
 use maykr_core::{Actor, Backlog, Bead, BeadId, BeadKind, BeadStore, LeftOut, OldBead, OldComment};
 use serde_json::{Value, json};
 
@@ -420,9 +420,9 @@ fn after_a_failed_adoption_the_next_step_is_the_same_command() {
 fn shop() -> Checkout {
     Checkout {
         name: Some("shop".to_owned()),
-        remote: Some("git@forge.example:acme/shop.git".to_owned()),
+        remotes: vec![Remote::origin("git@forge.example:acme/shop.git")],
         base: Some("main".to_owned()),
-        signs: Vec::new(),
+        ..Checkout::default()
     }
 }
 
@@ -450,6 +450,31 @@ fn onboard_names_the_flag_where_the_checkout_has_an_old_store() {
     assert!(help(true, &[]).contains(&named));
     // Without one, or when it is there already, nothing is said of it.
     assert!(!help(false, &[]).contains(&named));
+    // Where the look found the store, the flag names its directory, and
+    // what its files say is said.
+    let found = Checkout {
+        old: Some(maykr_core::checkout::OldStore {
+            dir: "/work/the shop/.bare".into(),
+            prefix: Some("shop".to_owned()),
+            beads: Some(3),
+        }),
+        ..shop()
+    };
+    let store = OldStore {
+        read,
+        export,
+        how: HOW,
+        here: false,
+    };
+    let env = Env::new(BIN).with_old_store(store).in_checkout(found);
+    let said = json_of(&w.run_in(&env, &["onboard", "--json"]));
+    let there = format!(
+        "This checkout has an old store in /work/the shop/.bare (its ids begin with `shop`, 3 \
+         beads in its last export). Ask the Slayer whether its beads come along: then add \
+         `--adopt-from '/work/the shop/.bare'`, or `--adopt <file>`. {HOW}"
+    );
+    let lines = said["help"].as_array().expect("help");
+    assert!(lines.iter().any(|line| text(line) == there), "{said}");
     let along = help(true, &["--check", "true", "--adopt", "../old.jsonl"]);
     assert_eq!(
         along,
@@ -1054,4 +1079,42 @@ fn a_session_has_no_old_store_exported() {
         assert_eq!(json_of(&out)["error"]["code"], "not_slayer");
     }
     assert_eq!(exports(), []);
+}
+
+/// The daemon cannot always tell what the old ids begin with. The preview
+/// reads them: whoever sits there decides before anything is written.
+#[test]
+fn onboard_says_first_that_the_old_ids_begin_with_another_word_than_the_key() {
+    let w = nobody();
+    let help = |flags: &[&str]| -> Vec<String> {
+        let line = [
+            &[
+                "onboard",
+                "--remote",
+                "/srv/spellkave.git",
+                "--check",
+                "true",
+            ][..],
+            flags,
+            &["--json"],
+        ];
+        let said = json_of(&w.run_in(&env(), &line.concat()));
+        let help = said["help"].as_array().expect("help").clone();
+        help.iter().map(|line| text(line).to_owned()).collect()
+    };
+
+    let said = help(&["--adopt-from", "../shop"]);
+    assert_eq!(
+        said[0],
+        "The old ids begin with `shop-` and stay as they are, and the key is `spellkave`: new \
+         beads get `spellkave-`. Ask the Slayer before any `--apply` which key it shall be: \
+         `--key shop` in this line makes old and new alike. An onboarding session goes on with \
+         it, and is still closed by the key it was opened with"
+    );
+
+    // With that key there is nothing to decide, nor without old beads.
+    for flags in [&["--adopt-from", "../shop", "--key", "shop"][..], &[]] {
+        let said = help(flags).join("\n");
+        assert!(!said.contains("The old ids begin"), "{said}");
+    }
 }

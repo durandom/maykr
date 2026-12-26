@@ -102,3 +102,8 @@ pub use secrets_file::{FileSecrets, SECRETS};
 
 // What rings the Slayer for a decision nobody answers.
 pub mod bell;
+
+// What the daemon keeps of the sessions that onboard a repository.
+mod onboardings_file;
+
+pub use onboardings_file::{FileOnboardings, ONBOARDING};

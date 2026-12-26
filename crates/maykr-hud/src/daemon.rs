@@ -1,8 +1,8 @@
 //! The data layer: asks the daemon through its API, and nobody else.
 
 use maykr_api::{
-    Envelope, ErrorCode, OpeningView, Reply, Request, Response, SeatOpenedView, SwitchedView,
-    Transport, TransportError, Verb, WhichSession,
+    Envelope, ErrorCode, OnboardAsk, OnboardOpenedView, OpeningView, Reply, Request, Response,
+    SeatOpenedView, SwitchedView, Transport, TransportError, Verb, WhichSession,
 };
 use maykr_core::{ChangeSeq, ProjectKey, RoleName};
 
@@ -154,6 +154,15 @@ where
         };
         match self.call(None, verb)? {
             Reply::SessionSwitched(switched) => Ok(switched),
+            other => Err(odd(&other)),
+        }
+    }
+
+    /// Has an onboarding session opened, as it stood in the box.
+    fn onboard(&mut self, mut ask: OnboardAsk) -> Result<Box<OnboardOpenedView>, Trouble> {
+        ask.asked_from.clone_from(&self.terminal);
+        match self.call(None, Verb::OnboardOpen { ask })? {
+            Reply::OnboardOpened(opened) => Ok(opened),
             other => Err(odd(&other)),
         }
     }
@@ -318,6 +327,36 @@ where
             Ask::Switch(session) => {
                 let switched = self.switch(session.clone());
                 Told::Switched(session, switched)
+            }
+            Ask::Look { path, arena, key } => {
+                let look = Verb::OnboardLook {
+                    path: path.clone(),
+                    arena: arena.clone(),
+                    key: key.clone(),
+                };
+                let looked = match self.call(None, look) {
+                    Ok(Reply::OnboardLook(looked)) => Ok(looked),
+                    Ok(other) => Err(odd(&other)),
+                    Err(trouble) => Err(trouble),
+                };
+                Told::Looked {
+                    path,
+                    arena,
+                    key,
+                    looked,
+                }
+            }
+            Ask::Onboard(ask) => Told::Onboarded(self.onboard(*ask)),
+            Ask::EndOnboarding(key) => {
+                let close = Verb::OnboardClose { key: key.clone() };
+                let ended = match self.call(None, close) {
+                    Ok(Reply::OnboardClosed {
+                        was_open, hidden, ..
+                    }) => Ok((was_open, hidden)),
+                    Ok(other) => Err(odd(&other)),
+                    Err(trouble) => Err(trouble),
+                };
+                Told::OnboardingEnded(key, ended)
             }
         }
     }

@@ -81,6 +81,8 @@ trap 'exit 129' HUP
 
 echo "demo: setting up in $dir: about a minute; q leaves the browser"
 echo "demo: in the browser S shows the sessions, and o opens one: the UAC is there to be opened"
+echo "demo: n brings a repository in: its path is ~/src/depot, then Enter and y. Its onboarding"
+echo "demo:   session is a stand-in that says yes to everything: soon the Project dp is there"
 echo "demo: once it is up, in another terminal, as the Slayer: $dir/s/as-slayer maykr open"
 MAYKR_REHEARSAL_KEEP=1 sh scripts/loopback-only.sh demo \
     "$MAYKR_BUILT/examples/demo" "$dir/s" >"$dir/log" 2>&1 &

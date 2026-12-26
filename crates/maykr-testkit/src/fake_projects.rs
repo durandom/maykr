@@ -2,14 +2,17 @@ use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use maykr_api::{Added, ByHand, Declaration, MayOpen, Parts, Placed, ProjectError, Projects};
+use maykr_api::{
+    Added, ByHand, Declaration, MayOpen, OnboardParts, Parts, Placed, ProjectError, Projects,
+};
 use maykr_core::rule::RuleSet;
 use maykr_core::steering::Steering;
 use maykr_core::{ArenaName, ProjectKey, RoleName, Worktrees};
 use maykr_engine::Config;
 
 use crate::{
-    FakeForge, FakeGate, FakeLedger, FakeMux, FakeTerminals, FakeWorktrees, SharedBeadStore,
+    FakeCheckouts, FakeForge, FakeGate, FakeLedger, FakeMux, FakeOnboardings, FakeTerminals,
+    FakeWorktrees, SharedBeadStore,
 };
 
 /// The Projects of a factory in memory: per Project a work store, a ledger,
@@ -37,6 +40,12 @@ pub struct FakeProjects {
     no_hand: Rc<Cell<bool>>,
     /// How often the factory was asked for its hand on terminals.
     asked: Rc<Cell<u32>>,
+    /// The repositories on the Arenas, for a look at a path.
+    checkouts: FakeCheckouts,
+    /// The records of the onboarding sessions.
+    onboardings: FakeOnboardings,
+    /// The Arenas an onboarding session can run in, and as what.
+    onboards_in: Rc<RefCell<Vec<(ArenaName, MayOpen)>>>,
 }
 
 #[derive(Debug, Clone)]
@@ -67,7 +76,32 @@ impl FakeProjects {
             no_add: Rc::default(),
             no_hand: Rc::default(),
             asked: Rc::default(),
+            checkouts: FakeCheckouts::new(),
+            onboardings: FakeOnboardings::new(),
+            onboards_in: Rc::default(),
         }
+    }
+
+    /// The home of the user on every Arena an onboarding session can run
+    /// in.
+    pub const HOME: &'static str = "/home/tester";
+
+    /// From now on the daemon can open onboarding sessions in this Arena,
+    /// each as `may` says. The first Arena named is the one it proposes.
+    /// Until one is named it opens none.
+    pub fn onboards_in(&self, arena: &ArenaName, may: MayOpen) {
+        self.checkouts.arena(arena, Self::HOME);
+        self.onboards_in.borrow_mut().push((arena.clone(), may));
+    }
+
+    /// The repositories on the Arenas: what a look at a path finds.
+    pub fn checkouts(&self) -> FakeCheckouts {
+        self.checkouts.clone()
+    }
+
+    /// The records of the onboarding sessions.
+    pub fn onboardings(&self) -> FakeOnboardings {
+        self.onboardings.clone()
     }
 
     fn with<V>(&self, project: &ProjectKey, read: impl FnOnce(&mut Project) -> V) -> V {
@@ -303,6 +337,15 @@ impl Projects for FakeProjects {
         let inner = self.inner.borrow();
         let held = inner.get(project);
         held.map_or_else(BTreeMap::new, |held| held.openings.clone())
+    }
+
+    fn onboarding(&self) -> Result<OnboardParts<FakeMux>, String> {
+        Ok(OnboardParts {
+            mux: self.mux.clone(),
+            checkouts: Box::new(self.checkouts.clone()),
+            kept: Box::new(self.onboardings.clone()),
+            arenas: self.onboards_in.borrow().clone(),
+        })
     }
 
     fn worktrees(&self, project: &ProjectKey, arena: &ArenaName) -> Option<Box<dyn Worktrees>> {

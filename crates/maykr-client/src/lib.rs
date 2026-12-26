@@ -202,14 +202,6 @@ impl Env {
         self
     }
 
-    /// The same environment, with the checkout the process runs in. It is
-    /// asked for only when a Project is onboarded: it costs processes.
-    #[must_use]
-    pub fn in_this_directory(mut self) -> Self {
-        self.checkout = checkout::Checkout::here();
-        self
-    }
-
     /// The checkout the client runs in, when it was asked for and is one.
     pub fn checkout(&self) -> Option<&checkout::Checkout> {
         self.checkout.as_ref()

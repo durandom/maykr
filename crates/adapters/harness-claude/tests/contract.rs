@@ -330,6 +330,27 @@ fn a_role_that_asks_waits_for_the_person_at_the_window() {
     assert_eq!(permissions["denyInsteadOfPrompting"], json!(false));
 }
 
+/// The daemon holds a seat to what its token may. A session without a seat
+/// has the rights of the Slayer: `maykr … --apply` is theirs to say yes to.
+#[test]
+fn a_session_with_the_rights_of_the_slayer_asks_before_it_uses_them() {
+    let (_, plan) = planned(&harness(), |ask| {
+        ask.asks = true;
+        ask.as_slayer = true;
+        ask.may = vec![May::Read];
+    });
+
+    let allow = &settings_of(&plan.files)["permissions"]["allow"];
+    let guides = json!([
+        "Bash(maykr guide)",
+        "Bash(maykr guide *)",
+        "Read",
+        "Glob",
+        "Grep"
+    ]);
+    assert_eq!(*allow, guides);
+}
+
 /// The key the program counts as the acceptance of its warning about the
 /// mode without checks.
 const ACCEPTED: &str = "skipDangerousModePermissionPrompt";

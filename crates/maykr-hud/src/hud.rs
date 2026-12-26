@@ -13,15 +13,17 @@
 //! clock. How old they are stands above them.
 
 use maykr_api::{
-    BeadRow, InboxView, OpeningView, SeatOpenedView, SessionRow, ShownView, SwitchedView,
-    WhichSession,
+    BeadRow, InboxView, OnboardOpenedView, OpeningView, SeatOpenedView, SessionRow, ShownView,
+    SwitchedView, WhichSession,
 };
+use maykr_core::onboarding::is_onboarding;
 use maykr_core::protocol::INBOX;
 use maykr_core::steering::{Action, is_reserved_label};
 use maykr_core::{BeadId, Change, ChangeSeq, InboxKind, ProjectKey, RoleName, SummonId, Timestamp};
 use ratatui::crossterm::event::KeyCode;
 
 use crate::ask::{Ask, Detail, Sessions, Snapshot, Told, Trouble, Write};
+use crate::onboard::{Ending, Entry, NewProject, Onboards};
 use crate::over::{Editor, Field, Kind, Opening, Opens, Pick, Stage, Steer, Step};
 use crate::tree::{self, Shown};
 use crate::ui::{Hit, Seen};
@@ -168,6 +170,8 @@ pub struct Hud {
     pub(crate) editor: Option<Editor>,
     pub(crate) steer: Option<Steer>,
     pub(crate) opening: Option<Opening>,
+    pub(crate) newproject: Option<NewProject>,
+    pub(crate) ending: Option<Ending>,
     /// What came of the last key.
     pub(crate) message: Option<String>,
     /// The last thing that happened in the open Project.
@@ -210,6 +214,8 @@ impl Hud {
             editor: None,
             steer: None,
             opening: None,
+            newproject: None,
+            ending: None,
             message: None,
             news: None,
             reading: false,
@@ -259,7 +265,11 @@ impl Hud {
 
     /// Whether a box lies over the view. It takes every key then.
     pub(crate) const fn covered(&self) -> bool {
-        self.editor.is_some() || self.steer.is_some() || self.opening.is_some()
+        self.editor.is_some()
+            || self.steer.is_some()
+            || self.opening.is_some()
+            || self.newproject.is_some()
+            || self.ending.is_some()
     }
 
     /// How far down the text is that can be moved: the one of the box, and
@@ -356,6 +366,9 @@ impl Hud {
                 | Told::Openings(..)
                 | Told::Opened { .. }
                 | Told::Switched(..)
+                | Told::Looked { .. }
+                | Told::Onboarded(_)
+                | Told::OnboardingEnded(..)
         );
         let trouble = match &told {
             Told::Projects(Err(why))
@@ -372,7 +385,12 @@ impl Hud {
                 opened: Err(why), ..
             }
             | Told::Sessions(Err(why))
-            | Told::Switched(_, Err(why)) => Some(why.clone()),
+            | Told::Switched(_, Err(why))
+            | Told::Looked {
+                looked: Err(why), ..
+            }
+            | Told::Onboarded(Err(why))
+            | Told::OnboardingEnded(_, Err(why)) => Some(why.clone()),
             _ => None,
         };
         match trouble.filter(Trouble::nothing_is_known) {
@@ -459,6 +477,25 @@ impl Hud {
             Told::Switched(session, switched) => {
                 self.sessions_behind = true;
                 self.switched(&session, switched);
+            }
+            Told::Looked {
+                path,
+                arena,
+                key,
+                looked,
+            } => {
+                if let Some(form) = &mut self.newproject {
+                    form.looked(&(path, arena, key), looked);
+                    self.cover();
+                }
+            }
+            Told::Onboarded(opened) => {
+                self.sessions_behind = true;
+                self.onboarded(opened);
+            }
+            Told::OnboardingEnded(key, ended) => {
+                self.sessions_behind = true;
+                self.ended(&key, ended);
             }
         }
     }
@@ -761,6 +798,12 @@ impl Hud {
         if self.opening.is_some() {
             return self.opening_key(key);
         }
+        if self.newproject.is_some() {
+            return self.newproject_key(key);
+        }
+        if self.ending.is_some() {
+            return self.ending_key(key);
+        }
         if self.typing {
             return self.filter_key(key);
         }
@@ -836,6 +879,11 @@ impl Hud {
             KeyCode::Char('a') => self.answer(),
             KeyCode::Char('d') => self.dismiss(),
             KeyCode::Char('o') => self.open_session(),
+            KeyCode::Char('n') => {
+                self.newproject = Some(NewProject::new());
+                self.cover();
+            }
+            KeyCode::Char('x') if self.view == View::Sessions => self.end_onboarding(),
             _ if self.view == View::Beads && self.pages.is_empty() => self.tree_key(key),
             _ => {}
         }
@@ -884,9 +932,28 @@ impl Hud {
         }
     }
 
+    /// A key that was pressed with the control key. It edits the line that
+    /// is typed in the box "New Project", and does nothing anywhere else.
+    pub fn chord(&mut self, key: KeyCode) {
+        if let Some(form) = &mut self.newproject
+            && form.stage == Onboards::Fill
+            && let Some(typed) = form.typed_mut()
+        {
+            typed.chord(key);
+            form.error = None;
+        }
+    }
+
     /// A text that was pasted. It is never a key.
     pub fn paste(&mut self, text: &str) {
-        if let Some(editor) = &mut self.editor {
+        if let Some(form) = &mut self.newproject {
+            if form.stage == Onboards::Fill
+                && let Some(typed) = form.typed_mut()
+            {
+                typed.add(text);
+                form.error = None;
+            }
+        } else if let Some(editor) = &mut self.editor {
             if editor.step == Step::Type {
                 editor.add(text);
             }
@@ -1221,6 +1288,225 @@ impl Hud {
         }
     }
 
+    // A new Project.
+
+    fn newproject_key(&mut self, key: KeyCode) {
+        let down = self.is_down();
+        let Some(form) = &mut self.newproject else {
+            return;
+        };
+        match (&form.stage, key) {
+            // It is on its way: whoever leaves now does not hear of it.
+            (Onboards::Sent, _) => return,
+            // A look writes nothing: whoever leaves it loses nothing.
+            (Onboards::Looking(_) | Onboards::Open(_), KeyCode::Esc) => {
+                self.newproject = None;
+                self.to_write = None;
+                return;
+            }
+            (Onboards::Looking(_), _) => return,
+            (Onboards::Open(_), _) => {
+                match key {
+                    KeyCode::Up | KeyCode::Char('k') => self.move_text(-1),
+                    KeyCode::Down | KeyCode::Char('j') => self.move_text(1),
+                    KeyCode::PageUp => self.move_text(-10),
+                    KeyCode::PageDown => self.move_text(10),
+                    _ => {}
+                }
+                return;
+            }
+            (Onboards::Fill, _) => {}
+        }
+        let entry = form.entry();
+        if let Some(before) = form.typing.clone() {
+            match key {
+                // Nothing was found yet: there is nothing to go back to.
+                KeyCode::Esc if form.found.is_none() && entry == Entry::Path => {
+                    self.newproject = None;
+                    self.to_write = None;
+                }
+                KeyCode::Esc => form.take_back(),
+                KeyCode::Up | KeyCode::Down | KeyCode::Enter => {
+                    let text = form.typed(entry).map(|typed| typed.text());
+                    let same = text.as_deref() == Some(before.as_str());
+                    if entry == Entry::Base {
+                        // A base that is no name is the one that stood there.
+                        let none = text.is_none_or(|text| text.trim().is_empty());
+                        if none {
+                            form.take_back();
+                        }
+                        form.typing = None;
+                    } else if key == KeyCode::Enter && !(same && form.found.is_some()) {
+                        // The daemon looks at the path, or at the key.
+                        match form.look() {
+                            Ok(ask) => {
+                                form.typing = None;
+                                self.to_write = Some(ask);
+                            }
+                            Err(why) => form.error = Some(why),
+                        }
+                    } else if same {
+                        form.typing = None;
+                    } else if entry == Entry::Path {
+                        form.typing = None;
+                        form.stale();
+                    } else {
+                        // A key nobody looked at is not chosen.
+                        form.take_back();
+                    }
+                    if key != KeyCode::Enter && form.typing.is_none() {
+                        let lines = form.entries().len();
+                        let by = if key == KeyCode::Up { -1 } else { 1 };
+                        form.line = stepped(form.line, by, lines);
+                    }
+                    self.cover();
+                }
+                key => {
+                    if let Some(typed) = form.typed_mut()
+                        && typed.key(key)
+                    {
+                        form.error = None;
+                    }
+                }
+            }
+            return;
+        }
+        let lines = form.entries().len();
+        match key {
+            KeyCode::Esc => {
+                self.newproject = None;
+                self.to_write = None;
+            }
+            KeyCode::Char('y')
+                if !down && self.seen.end && (form.usable().is_some() || form.open().is_some()) =>
+            {
+                if let Some(problem) = form.problem() {
+                    form.error = Some(format!("Not opened: {problem}"));
+                } else {
+                    self.to_write = Some(Ask::Onboard(Box::new(form.ask())));
+                    form.stage = Onboards::Sent;
+                    form.error = None;
+                }
+            }
+            KeyCode::Enter if entry.typed() => form.begin(),
+            KeyCode::Left | KeyCode::Right => {
+                if form.change(key == KeyCode::Right) {
+                    form.error = None;
+                    // Another Arena is another place: the daemon looks there.
+                    if entry == Entry::Arena {
+                        match form.look() {
+                            Ok(ask) => self.to_write = Some(ask),
+                            Err(why) => form.error = Some(why),
+                        }
+                    }
+                    self.cover();
+                }
+            }
+            // Past the last line the way down goes on through the text, and
+            // back the same way.
+            KeyCode::Down | KeyCode::Char('j') if form.line + 1 < lines => form.line += 1,
+            KeyCode::Up | KeyCode::Char('k') if self.over_scroll == 0 && form.line > 0 => {
+                form.line -= 1;
+            }
+            KeyCode::Up | KeyCode::Char('k') => self.move_text(-1),
+            KeyCode::Down | KeyCode::Char('j') => self.move_text(1),
+            KeyCode::PageUp => self.move_text(-10),
+            KeyCode::PageDown => self.move_text(10),
+            _ => {}
+        }
+    }
+
+    /// What came of the opening of an onboarding session. The box goes when
+    /// an app was asked to show it; else it stays, for it says where the
+    /// session is. After a no everything that was chosen is still there.
+    fn onboarded(&mut self, told: Result<Box<OnboardOpenedView>, Trouble>) {
+        let Some(form) = &mut self.newproject else {
+            return;
+        };
+        if form.stage != Onboards::Sent {
+            return;
+        }
+        match told {
+            Ok(opened) => {
+                self.message = Some(words::onboarded(&opened));
+                if matches!(opened.shown, ShownView::Yes { .. }) {
+                    self.newproject = None;
+                    return;
+                }
+                form.stage = Onboards::Open(opened);
+            }
+            Err(why) => {
+                form.stage = Onboards::Fill;
+                form.error = Some(if why.may_be_done() {
+                    format!(
+                        "Whether it was opened is not known. Press `y` again: one that is open \
+                         is not opened twice. ({why})"
+                    )
+                } else {
+                    format!("Not opened: {why}")
+                });
+            }
+        }
+        self.cover();
+    }
+
+    /// Asks whether the onboarding session of the line shall end. Nothing
+    /// ends before the yes.
+    fn end_onboarding(&mut self) {
+        let Some(row) = self.selected() else {
+            return;
+        };
+        if is_onboarding(&row.seat) {
+            let key = row.seat.project.clone();
+            self.ending = Some(Ending { key, sent: false });
+            self.cover();
+        } else {
+            let seat = &row.seat;
+            self.message = Some(format!(
+                "`x` ends an onboarding session only. A session in a seat ends with `maykr seat \
+                 leave {seat}`, or when its program is quit."
+            ));
+        }
+    }
+
+    fn ending_key(&mut self, key: KeyCode) {
+        let down = self.is_down();
+        let Some(ending) = &mut self.ending else {
+            return;
+        };
+        match key {
+            // It is on its way: whoever leaves now does not hear of it.
+            _ if ending.sent => {}
+            KeyCode::Esc => self.ending = None,
+            KeyCode::Char('y') if !down && self.seen.end => {
+                self.to_write = Some(Ask::EndOnboarding(ending.key.clone()));
+                ending.sent = true;
+            }
+            _ => {}
+        }
+    }
+
+    /// What came of the end of an onboarding session: the foot says it.
+    fn ended(&mut self, key: &ProjectKey, told: Result<(bool, bool), Trouble>) {
+        if !matches!(&self.ending, Some(ending) if ending.key == *key && ending.sent) {
+            return;
+        }
+        self.ending = None;
+        self.message = Some(match told {
+            Ok((true, false)) => format!("The onboarding session of {key} is ended."),
+            Ok((true, true)) => format!(
+                "The tab of the onboarding session of {key} is closed already: the daemon lets \
+                 go of it within two minutes."
+            ),
+            Ok((false, _)) => format!("No onboarding session of {key} was open."),
+            Err(why) if why.may_be_done() => format!(
+                "Whether the onboarding session of {key} was ended is not known: `r` reads the \
+                 list anew."
+            ),
+            Err(why) => format!("The onboarding session of {key} is not ended: {why}"),
+        });
+    }
+
     /// A click on a line of the choice goes to it, one more changes it.
     fn click_choice(&mut self, line: usize) {
         if let Some(opening) = &mut self.opening
@@ -1362,6 +1648,26 @@ impl Hud {
                 }
                 if self.opening.is_some() {
                     return self.click_choice(line);
+                }
+                if let Some(form) = &mut self.newproject {
+                    // A click goes to a line, one more changes it. A line
+                    // that is typed in keeps the keys.
+                    if form.stage == Onboards::Fill && form.typing.is_none() {
+                        if form.line == line {
+                            let key = if form.entry().typed() {
+                                KeyCode::Enter
+                            } else {
+                                KeyCode::Right
+                            };
+                            self.key(key);
+                        } else if line < form.entries().len() {
+                            form.line = line;
+                        }
+                    }
+                    return;
+                }
+                if self.ending.is_some() {
+                    return;
                 }
                 if !self.pages.is_empty() {
                     let again = self.related_at == line;

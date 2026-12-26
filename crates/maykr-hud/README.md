@@ -20,6 +20,8 @@ Slayer's.
 | `c` `+` `-` | comment, add a label, take one off |
 | `a` `d` | in the Inbox or on a bead that is in it: answer, dismiss |
 | `o` | open a session to sit at: choose its role, harness and yolo, `y` opens it |
+| `n` | a new Project: a path, what the daemon finds there, `y` opens its onboarding session |
+| `x` | among the sessions: end the onboarding session of the line, after a `y` |
 | `/` `x` `s` space | in the beads: find, all again, closed ones too, fold |
 | `r` | read everything anew |
 | `q` | quit |
@@ -57,6 +59,37 @@ When the tab of a session is closed in an app, its role is refused for 90 second
 the app may still bring it back, and its program works on meanwhile. To end a
 session, quit its program or run `maykr seat leave <seat>`.
 
+## A new Project
+
+`n` brings a repository in. The box asks for one thing first: the path of its
+checkout on the Arena the daemon onboards in. `~` is your home there. The path
+is a line you type in: left, right, Home, End, Backspace and Delete do what they
+do elsewhere, a paste goes where the cursor is, and with the control key `a` `e`
+go to the ends, `w` takes the last part off, `u` and `k` all of one side.
+
+Enter has the daemon look. It runs nothing of the repository and writes nothing.
+What is wrong is said in the box, and nothing opens: no checkout, no remote, a
+bare repository. Else the box shows what it found and proposes: the key (what
+the ids of an old bead store begin with, else the name of the repository), the
+remote (`origin` where there are several), the base, the Arena, whether the old
+beads come along, and the harness and yolo of the onboarding session, as for the
+UAC. Up and down go from line to line, left and right take another choice,
+Enter types in a line. A key you type is looked at by the daemon; one that is
+taken is said, and `y` does not count until it is another one. Another Arena is
+looked at when you choose it.
+
+`y` opens the onboarding session: the tab `onboard` in the mux session that has
+the key as its name, in the checkout itself. An app of yours is asked to show
+it, as with `o`. The session holds no seat: every `maykr` command it runs is
+yours. The Project comes to be only when you say yes to its `maykr onboard …
+--apply`. A box you leave, or a session that ends before that, leaves nothing
+behind. Nothing else is asked here: the check command, the secrets and the
+alarms are found in the session, with you.
+
+The session is listed among the others (`S`), Enter goes to it, and `x` ends
+it, after a `y`. It ends by itself with its last step, `maykr onboard close
+<key>`. After that `o` opens the UAC of the new Project.
+
 ## All sessions
 
 `S` shows every session the daemon knows, of all Projects: who it is, on which
@@ -77,8 +110,11 @@ To try it without an install: `MAYKR_TEST_BD=<work store tool> sh scripts/demo.s
 in a terminal. It makes a throwaway daemon with one Project full of example
 work and opens the browser on it. A session of the PM is open there: `S` shows
 it. `o` and `y` open the UAC. No app is connected to the mux of the demo, so
-each jump says that nothing was shown, and where the session is. `q`, and all of
-it is gone.
+each jump says that nothing was shown, and where the session is. A repository
+that is no Project yet lies there too: `n`, the path `~/src/depot`, Enter and
+`y` open its onboarding session. In the demo that session is a stand-in which
+says yes to everything, so after some seconds the Project `dp` is there with
+three old beads, and its session is gone. `q`, and all of it is gone.
 
 ## Taken from beads-tui
 

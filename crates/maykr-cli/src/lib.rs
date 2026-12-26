@@ -16,6 +16,7 @@ pub mod guide;
 pub mod hints;
 pub mod history;
 pub mod onboard;
+pub mod onboarding;
 pub mod opening;
 pub mod pieces;
 pub mod render;
@@ -284,6 +285,9 @@ fn answered(
     // knows one.
     if let Verb::SeatOpen { asked_from, .. } | Verb::SessionSwitch { asked_from, .. } = &mut verb {
         *asked_from = env.terminal().map(str::to_owned);
+    }
+    if let Verb::OnboardOpen { ask } = &mut verb {
+        ask.asked_from = env.terminal().map(str::to_owned);
     }
     let named = globals.project.as_deref();
     let project = match named.or_else(|| env.var(PROJECT_ENV)) {
@@ -559,7 +563,10 @@ fn answered(
         Reply::ToolUpgrades { upgrades } if upgrades.iter().any(|done| !done.good) => ERROR,
         _ => OK,
     };
-    let stdout = if json {
+    let stdout = if let Reply::OnboardLook(view) = &reply {
+        // The look, with what was chosen on the command line laid over it.
+        onboarding::preview(view, &parsed, json)
+    } else if json {
         let line = serde_json::to_string(&reply).unwrap_or_default();
         format!("{line}\n")
     } else {

@@ -688,10 +688,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "maykr-checkout-git"
+version = "0.0.0"
+dependencies = [
+ "maykr-core",
+ "maykr-daemon",
+ "maykr-git-lab",
+ "maykr-testkit",
+]
+
+[[package]]
 name = "maykr-cli"
 version = "0.0.0"
 dependencies = [
  "maykr-api",
+ "maykr-checkout-git",
  "maykr-client",
  "maykr-core",
  "maykr-daemon",
@@ -987,6 +998,7 @@ dependencies = [
  "maykr-bell-program",
  "maykr-bounded",
  "maykr-browser-ab",
+ "maykr-checkout-git",
  "maykr-cli",
  "maykr-client",
  "maykr-core",

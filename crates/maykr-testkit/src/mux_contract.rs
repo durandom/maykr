@@ -343,6 +343,7 @@ pub fn full_spec(id: &SummonId, on: &str) -> LaunchSpec {
         opened: None,
         // A mux is handed none (see `Run::model`).
         model: None,
+        first: None,
     };
     spec
 }

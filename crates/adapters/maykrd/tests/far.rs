@@ -2184,3 +2184,253 @@ fn a_removal_the_daemon_died_in_is_finished_by_the_next_one() {
     assert!(said.contains("are removed"), "{said}");
     assert!(left.gone() && left.record_is_kept());
 }
+
+/// The onboarding sessions of `it`, over the double of the mux.
+fn onboarding(it: &Far) -> Launching<FakeMux, ArenaHarness> {
+    let shared = it.site.shared(Rc::new(it.far.clone()));
+    let held = shared.onboard().expect("it opens onboarding sessions");
+    shared
+        .onboard_launching(&held, it.mux.clone())
+        .expect("what starts them")
+}
+
+/// An onboarding session in `dir`, as the daemon has one started.
+fn onboards(dir: &Path, yolo: bool) -> (SummonId, LaunchSpec) {
+    let key: ProjectKey = "gadget".parse().unwrap();
+    let id = maykr_core::onboarding::summon(&key);
+    let bead: BeadId = maykr_core::onboarding::NO_BEAD.parse().unwrap();
+    let mut spec = LaunchSpec::for_summon(&id, &bead);
+    spec.run.dir = Some(dir.to_owned());
+    spec.run.first = Some("Run `maykr guide onboard`".to_owned());
+    spec.run.opened = Some(Choice {
+        harness: maykr_harness_claude::NAME.to_owned(),
+        yolo,
+    });
+    (id, spec)
+}
+
+/// Where a path of an Arena lies on this disk.
+fn on_disk(it: &Far, arena: &ArenaName, path: &Path) -> PathBuf {
+    if *arena == ganymede() {
+        path.to_owned()
+    } else {
+        it.far.real(path)
+    }
+}
+
+/// A clone a person has in the home of an Arena, as that Arena names it.
+fn a_clone(it: &Far, arena: &ArenaName) -> PathBuf {
+    let clone = if *arena == ganymede() {
+        it.site.lab.dir("daemon/arena/home").join("gadget")
+    } else {
+        it.far.path("home/agent/gadget")
+    };
+    let real = on_disk(it, arena, &clone);
+    fs::create_dir_all(&real).unwrap();
+    it.site.lab.git(&real, &["init", "-q", "-b", "main"]);
+    clone
+}
+
+/// It works in the clone itself, and is given nothing a seat has: no token,
+/// no credentials for git, no worktree. What it is given beside it is what
+/// every session is: the shims, the guard.
+#[test]
+#[ignore = "full check: needs the real git"]
+fn an_onboarding_session_works_in_the_clone_with_the_guard_and_without_a_seat() {
+    let it = far();
+    for arena in [ganymede(), triton()] {
+        let clone = a_clone(&it, &arena);
+        let real = |path: &Path| on_disk(&it, &arena, path);
+        let before = below(&real(&clone));
+        let mut launching = onboarding(&it);
+        let (id, spec) = onboards(&clone, true);
+
+        assert_eq!(launching.start(&arena, &id, &spec), Ok(Started::New));
+
+        let run = it.mux.launched(&arena, &id).unwrap().run;
+        assert_eq!(run.dir.as_ref(), Some(&clone));
+        assert_eq!(below(&real(&clone)), before, "written into the clone");
+        assert!(run.token.is_none());
+        for name in run.env.keys() {
+            let seat = name.starts_with("GIT_") || name.contains("TOKEN");
+            assert!(!seat, "{name} on {arena}");
+        }
+        // Its files lie with the daemon's, and not with the user's.
+        let sessions = if arena == ganymede() {
+            it.site.home.state().join("onboarding/sessions")
+        } else {
+            it.far.path("work/.maykr/onboarding/sessions")
+        };
+        let dir = session_dir(&sessions, &id);
+        assert!(real(&dir.join("shims/git")).is_symlink(), "{dir:?}");
+        // The guard stands before its commands, and the clone is no
+        // worktree of its own in which it may delete what it likes.
+        let words = hook_words(&real(&dir.join("settings.json")));
+        let guard = words.last().expect("the directory of its guard");
+        let rules = fs::read_to_string(real(&Path::new(guard).join("rules.toml"))).unwrap();
+        assert!(!rules.contains(clone.to_str().unwrap()), "{rules}");
+        assert!(format!("{:?}", run.command).contains("maykr guide onboard"));
+        // Its harness asks no question about the directory: the daemon has
+        // answered it in the state of the user, as for every session.
+        let state = if arena == ganymede() {
+            it.site.lab.dir("daemon/arena/home").join(".claude.json")
+        } else {
+            it.far.real(&it.far.path("home/agent/.claude.json"))
+        };
+        let trusted = fs::read_to_string(state).unwrap();
+        assert!(trusted.contains("hasTrustDialogAccepted"), "{trusted}");
+
+        launching.stop(&arena, &id).unwrap();
+        assert!(!real(&dir).exists());
+        assert_eq!(below(&real(&clone)), before);
+    }
+}
+
+/// The tool of an old store stands last on the PATH of the daemon's own
+/// host, behind every shim. Another host has only its own directories.
+#[test]
+#[ignore = "full check: needs the real git"]
+fn the_old_tool_stands_behind_everything_else_an_onboarding_session_finds() {
+    let it = far();
+    let tool = it.site.lab.dir("daemon/tools").join("store");
+    program(&tool, "#!/bin/false\n");
+    it.site.edit(
+        "tools.toml",
+        "store = \"/bin/ls\"",
+        &format!("store = \"{}\"", tool.display()),
+    );
+    for arena in [ganymede(), triton()] {
+        let clone = a_clone(&it, &arena);
+        let mut launching = onboarding(&it);
+        let (id, spec) = onboards(&clone, true);
+        launching.start(&arena, &id, &spec).unwrap();
+        let run = it.mux.launched(&arena, &id).unwrap().run;
+        let beside = tool.parent().unwrap().to_str().unwrap();
+        let with = run.env.iter().filter(|(_, value)| value.contains(beside));
+        let with: Vec<_> = with.collect();
+        if arena == ganymede() {
+            assert_eq!(with.len(), 1, "{:?}", run.env);
+            assert!(with[0].1.ends_with(&format!(":{beside}")), "{with:?}");
+        } else {
+            assert!(with.is_empty(), "{with:?}");
+        }
+    }
+}
+
+/// The trial of the guard goes before its start too.
+#[test]
+#[ignore = "full check: needs the real git"]
+fn no_onboarding_session_starts_where_the_guard_does_not_answer() {
+    let it = far();
+    let clone = a_clone(&it, &ganymede());
+    program(&it.program(&ganymede(), "guard"), "#!/bin/sh\nexit 0\n");
+    let mut launching = onboarding(&it);
+    let (id, spec) = onboards(&clone, true);
+
+    let refused = launching.start(&ganymede(), &id, &spec).unwrap_err();
+
+    assert!(refused.to_string().contains("guard"), "{refused}");
+    assert_eq!(it.mux.started(), []);
+}
+
+/// With yolo off it reads, and asks the Slayer for everything else.
+#[test]
+#[ignore = "full check: needs the real git"]
+fn an_onboarding_session_without_yolo_asks_for_everything_but_reading() {
+    let it = far();
+    let clone = a_clone(&it, &ganymede());
+    let mut launching = onboarding(&it);
+    let (id, spec) = onboards(&clone, false);
+    launching.start(&ganymede(), &id, &spec).unwrap();
+    let run = it.mux.launched(&ganymede(), &id).unwrap().run;
+    let mode = ["--permission-mode", "default"];
+    assert!(
+        run.command.windows(2).any(|at| at == mode),
+        "{:?}",
+        run.command
+    );
+    let dir = session_dir(&it.site.home.state().join("onboarding/sessions"), &id);
+    let settings = fs::read_to_string(dir.join("settings.json")).unwrap();
+    let settings: serde_json::Value = serde_json::from_str(&settings).unwrap();
+    // Its CLI has the rights of the Slayer: only the guide goes unasked.
+    let guide = ["Bash(maykr guide)", "Bash(maykr guide *)"];
+    let allow = serde_json::json!([guide[0], guide[1], "Read", "Glob", "Grep"]);
+    assert_eq!(settings["permissions"]["allow"], allow);
+}
+
+/// What the daemon looks at with, and what it does not take for a clone of
+/// a person's.
+#[test]
+#[ignore = "full check: needs the real git"]
+fn an_onboarding_takes_the_clone_of_a_person_and_none_of_the_daemons_own() {
+    let it = far();
+    // Declared through a link, as a directory on another disk often is.
+    let work = it.site.lab.dir("daemon/arena/work");
+    let link = it.site.lab.dir("daemon/arena").join("linked");
+    std::os::unix::fs::symlink(&work, &link).unwrap();
+    let declared = |dir: &Path| format!("work = \"{}\"", dir.display());
+    it.site
+        .edit("arenas.toml", &declared(&work), &declared(&link));
+    let rest = Rest::new(it.site.shared(Rc::new(it.far.clone())));
+    let parts = rest.onboarding().expect("it opens onboarding sessions");
+    let names: Vec<&ArenaName> = parts.arenas.iter().map(|(arena, _)| arena).collect();
+    assert_eq!(names, [&ganymede(), &triton()]);
+    let look = |arena: &ArenaName, dir: &Path| parts.checkouts.look(arena, dir.to_str().unwrap());
+    let made = |arena: &ArenaName, dir: &Path| {
+        let real = on_disk(&it, arena, dir);
+        fs::create_dir_all(&real).unwrap();
+        it.site.lab.git(&real, &["init", "-q", "-b", "main"]);
+    };
+    let found = look(&ganymede(), &a_clone(&it, &ganymede())).unwrap();
+    assert_eq!(found.name.as_deref(), Some("gadget"));
+    // On another host it is asked over there, and with the git of there.
+    let gone = look(&triton(), &it.far.path("home/agent/nothing")).unwrap_err();
+    assert!(gone.to_string().contains("there is no"), "{gone}");
+    let asked = format!("{:?}", it.far.calls().last());
+    let git = it.far.path("bin/git").display().to_string();
+    assert!(asked.contains(&git), "{asked}");
+
+    // A worktree of a session, and what lies in the daemon's own tree.
+    let state = it.site.home.state().to_owned();
+    for dir in [
+        work.join("widget/worktrees/sentinel"),
+        work.join("widget/clone"),
+        state.join("projects/widget/repo"),
+        it.site.lab.dir("daemon/config"),
+    ] {
+        made(&ganymede(), &dir);
+        let refused = look(&ganymede(), &dir);
+        let said = refused.expect_err("it is the daemon's own").to_string();
+        assert!(said.contains("maykr keeps"), "{said}");
+    }
+    // What only begins with the same letters is a person's.
+    let beside = it.site.lab.dir("daemon/arena/work-of-mine");
+    made(&ganymede(), &beside);
+    assert!(look(&ganymede(), &beside).is_ok());
+}
+
+/// An Arena that lacks what a session needs is left out, and a daemon that
+/// has none says of each what it lacks.
+#[test]
+#[ignore = "full check: needs the real git"]
+fn an_arena_without_a_mux_onboards_nothing_and_the_daemon_says_why() {
+    let it = far();
+    it.site.edit("arenas.toml", "mux = \"own\"\n", "");
+    let shared = it.site.shared(Rc::new(it.far.clone()));
+    let parts = shared.onboard_parts(&shared.onboard().unwrap()).unwrap();
+    let names: Vec<&ArenaName> = parts.arenas.iter().map(|(arena, _)| arena).collect();
+    assert_eq!(names, [&triton()]);
+    let said = parts.checkouts.look(&ganymede(), "~/gadget").unwrap_err();
+    assert!(
+        said.to_string()
+            .contains("no onboarding session runs there")
+    );
+
+    it.site.edit("arenas.toml", "mux = \"own\"\n", "");
+    let shared = it.site.shared(Rc::new(it.far.clone()));
+    let why = shared.onboard().unwrap_err();
+    for arena in ["ganymede", "triton"] {
+        let says = format!("the arena {arena}: it names no mux in arenas.toml");
+        assert!(why.contains(&says), "{why}");
+    }
+}

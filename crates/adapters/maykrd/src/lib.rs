@@ -35,6 +35,7 @@ pub mod compose;
 pub mod drift;
 pub mod dropped;
 pub mod init;
+pub mod onboard;
 pub mod rest;
 pub mod ring;
 pub mod run;

@@ -508,6 +508,84 @@ fn what_may_run_a_role_is_asked_when_its_files_are_read_and_kept_with_it() {
     assert_eq!(says("pm", "beta", "updates"), None);
 }
 
+/// An onboarding session belongs to no Project: no role file of one says
+/// how it runs. It runs as the coordinating role maykr ships is opened, and
+/// is told what is its own.
+#[test]
+fn an_onboarding_session_runs_as_the_shipped_coordinating_role_is_opened() {
+    let scratch = Scratch::new("roles");
+    let home = home_on_two_hosts(&scratch, "", "");
+    let known = known(&["alpha", "beta", "gamma"]);
+    let arenas = maykr_daemon::arenas::load(&home).unwrap().expect("arenas");
+    let on = |arena: &str| {
+        let arena = arenas.get(&arena.parse().unwrap()).expect("declared");
+        files::onboard(&home, arena, &known).unwrap()
+    };
+
+    let near = on("ganymede");
+
+    let coordinator = setup(&shipped(), "uac").clone();
+    assert_eq!(near.harness, coordinator.harness);
+    assert_eq!(near.open, coordinator.open);
+    assert_eq!(near.may, coordinator.may);
+    // The Slayer sits at its window: what it may not do, it asks him.
+    assert!(near.asks);
+    assert_eq!(near.yolo_alone, [""; 0]);
+    assert_eq!(near.prompt, files::ONBOARD_PROMPT);
+    // Each harness by the programs of the Arena it runs in, with what is
+    // declared for every host: no Project has a layer for it.
+    let runs = |setup: &RoleSetup| {
+        let may = setup.harnesses.iter().flatten();
+        may.map(ToString::to_string).collect::<Vec<_>>()
+    };
+    assert_eq!(runs(&near), ["alpha"]);
+    assert_eq!(runs(&on("triton")), ["beta"]);
+    assert_eq!(near.harnesses.len(), 3, "each that is known has an answer");
+    let profiles: Vec<&String> = near.profiles.keys().collect();
+    assert_eq!(profiles, ["alpha", "beta"]);
+    let level = near.profiles["beta"]
+        .get(&"level".parse().unwrap())
+        .cloned();
+    assert_eq!(
+        level,
+        Some(Setting::Managed(Value::String("of beta".to_owned())))
+    );
+    let updates = near.profiles["beta"].get(&"updates".parse().unwrap());
+    assert_eq!(
+        updates, None,
+        "the layer of a role of a Project is not its own"
+    );
+
+    // What the box is proposed: the one of the role file where that may
+    // run there, else the first that may.
+    let may = near.may_open().expect("it is opened by hand");
+    assert_eq!(may.yolo, coordinator.open.expect("opened").yolo);
+    assert_eq!(may.harnesses, ["alpha"]);
+    assert_eq!(may.refused.len(), 2);
+}
+
+#[test]
+fn what_an_onboarding_session_is_told_is_its_own() {
+    let prompt = files::ONBOARD_PROMPT;
+    let said = prompt.split_whitespace().collect::<Vec<_>>().join(" ");
+    for must in [
+        "You hold no seat",
+        "every `maykr` command you run is the Slayer's own",
+        "`maykr guide onboard`",
+        "show a preview",
+        "Never push",
+        "Run no program of the repository before the Slayer says so",
+    ] {
+        assert!(said.contains(must), "it does not say {must:?}");
+    }
+    // What a session in a seat is told does not hold here.
+    for of_a_seat in ["maykr brief", "maykr report", HOUSE] {
+        assert!(!prompt.contains(of_a_seat), "{of_a_seat:?}");
+    }
+    assert!(prompt.lines().all(|line| line.len() <= 100));
+    assert!(prompt.ends_with('\n'));
+}
+
 /// Where an Arena on another host has no table of its own, nobody said what
 /// lies there, and the programs of the daemon's own host are not meant.
 #[test]

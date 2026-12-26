@@ -675,3 +675,18 @@ fn the_shipped_profile_says_who_writes_what() {
     let named: Vec<&str> = Tier::ALL.iter().map(|tier| models.of(*tier)).collect();
     assert_eq!(named, ["gpt-6.3-astra", "gpt-6.1-sol", "gpt-6.1-terra"]);
 }
+
+/// Its sandbox lets the CLI reach the daemon without a question.
+#[test]
+fn without_yolo_it_is_given_no_session_with_the_rights_of_the_slayer() {
+    let why = refused(|ask| {
+        ask.asks = true;
+        ask.as_slayer = true;
+    });
+    assert!(why.contains("open it with yolo on"), "{why}");
+    let (_, plan) = planned(&harness(), |ask| {
+        ask.as_slayer = true;
+        ask.yolo = true;
+    });
+    assert!(!plan.command.is_empty());
+}

@@ -169,6 +169,7 @@ impl CodexRelease {
             opening: String::new(),
             may: may.to_vec(),
             asks,
+            as_slayer: false,
             yolo,
             // Nothing of it is in a command yet, and no session is started.
             guard: GuardCall {

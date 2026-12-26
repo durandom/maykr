@@ -20,9 +20,24 @@ fn main() -> ExitCode {
     if args.iter().any(|word| word == "login") {
         env = env.on_this_host();
     }
+    // The checkout the command runs in is looked at only where it is
+    // needed: the look costs processes.
     let onboards = args.first().is_some_and(|word| word == onboard::WORD);
-    if onboards {
-        env = env.in_this_directory();
+    let takes = args.windows(2).any(|words| words == seat::TAKE);
+    let here = if onboards || takes {
+        std::env::current_dir()
+            .ok()
+            .and_then(|dir| maykr_checkout_git::here(&dir))
+    } else {
+        None
+    };
+    // An old store is said where the look found one, and in the directory
+    // itself where nothing could look.
+    let beside = |dir: std::path::PathBuf| maykr_old_store::is_there(&dir);
+    let has_old_store = here.as_ref().is_some_and(|checkout| checkout.old.is_some())
+        || std::env::current_dir().is_ok_and(beside);
+    if let Some(checkout) = here {
+        env = env.in_checkout(checkout);
     }
     // In a terminal of the mux, a seat taken by hand there has a token of
     // its own. Taking one needs the Project of the checkout and the
@@ -30,19 +45,18 @@ fn main() -> ExitCode {
     if let Some(name) = maykr_terminal::name() {
         env = env.in_terminal(name);
     }
-    if args.windows(2).any(|words| words == seat::TAKE) {
-        env = env.in_this_directory().run_under(maykr_terminal::above());
+    if takes {
+        env = env.run_under(maykr_terminal::above());
     }
     // The value of a secret comes from a pipe.
     if secret::wants_a_value(&args) {
         env = env.with_stdin();
     }
-    let has_old_store = |dir: std::path::PathBuf| maykr_old_store::is_there(&dir);
     env = env.with_old_store(OldStore {
         read: maykr_old_store::read_file,
         export: maykr_old_store::export,
         how: maykr_old_store::HOW,
-        here: onboards && std::env::current_dir().is_ok_and(has_old_store),
+        here: onboards && has_old_store,
     });
     // Many old beads take minutes. Whoever waits sees how far they are.
     env = env.telling(|line| {

@@ -17,7 +17,9 @@ use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use maykr_api::{Added, ByHand, Declaration, MayOpen, Parts, Placed, ProjectError, Projects};
+use maykr_api::{
+    Added, ByHand, Declaration, MayOpen, OnboardParts, Parts, Placed, ProjectError, Projects,
+};
 use maykr_core::{
     Actor, Adopted, ArenaName, Bead, BeadError, BeadFilter, BeadId, BeadStore, BeadUpdate, Change,
     ChangeSeq, ClaimNumber, Fact, NewBead, OldBead, ProjectKey, RoleName, SeatAddress, Timestamp,
@@ -323,6 +325,10 @@ impl<P: Projects> Projects for BdProjects<P> {
 
     fn openings(&self, project: &ProjectKey) -> BTreeMap<RoleName, MayOpen> {
         self.rest.openings(project)
+    }
+
+    fn onboarding(&self) -> Result<OnboardParts<P::Mux>, String> {
+        self.rest.onboarding()
     }
 
     fn worktrees(&self, project: &ProjectKey, arena: &ArenaName) -> Option<Box<dyn Worktrees>> {

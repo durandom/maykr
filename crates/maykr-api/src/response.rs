@@ -7,6 +7,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
+use maykr_core::checkout::Checkout;
 use maykr_core::harness::Choice;
 use maykr_core::rule::{Explanation as RuleExplanation, MatchContext, Outcome};
 use maykr_core::steering::{Action, Effective, Explanation, Preview};
@@ -179,6 +180,10 @@ codes! {
     /// No secret can be given: none is declared for the purpose or for the
     /// Arena, or one that is due has no value.
     NoSecret => "no_secret",
+    /// The path holds no repository that an onboarding session can be
+    /// opened for: nothing is there, it is no git checkout, it has no
+    /// remote, or it has no files to work in.
+    NoCheckout => "no_checkout",
     /// Something behind the API could not be asked. Nothing is known:
     /// unknown stops. Try again.
     Unavailable => "unavailable",
@@ -428,6 +433,23 @@ pub enum Reply {
     /// A session is there for the Slayer to sit at: the daemon started it
     /// just now, or one ran for the seat before.
     SeatOpened(Box<SeatOpenedView>),
+    /// What a look at a path found, and what is proposed for it.
+    OnboardLook(Box<OnboardLookView>),
+    /// An onboarding session is there for the Slayer to sit at: the daemon
+    /// started it just now, or it was open already.
+    OnboardOpened(Box<OnboardOpenedView>),
+    /// The onboarding session of a key is over.
+    OnboardClosed {
+        key: ProjectKey,
+        /// False: none was open.
+        was_open: bool,
+        /// The mux does not list it though nobody stopped it: its tab may
+        /// have been closed by hand, and may come back. The daemon lets go
+        /// of it when the time for that is over, and opens no other for the
+        /// key until then.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        hidden: bool,
+    },
     /// The summons of a seat taken by hand that are not finished, oldest
     /// first: the answer to a brief asked for without an id. None is no
     /// error: such a seat is filled whether a summon waits or not.
@@ -497,6 +519,64 @@ pub struct SeatOpenedView {
     /// The session stays until he leaves the seat or it is gone. `false`:
     /// it is one the daemon started by itself, and it ends with its report.
     pub stays: bool,
+    pub shown: ShownView,
+}
+
+/// What a look at a path found, and what the daemon proposes for the
+/// onboarding of its repository. Every part of the proposal can be chosen
+/// otherwise.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OnboardLookView {
+    /// The Arena that was looked at.
+    pub arena: ArenaName,
+    /// Every Arena an onboarding session can run in, the first one first.
+    pub arenas: Vec<ArenaName>,
+    /// What is there: the layout, the remotes, the signs, the old store.
+    pub checkout: Checkout,
+    /// The key that is proposed: the prefix of the old store, else the
+    /// name of the repository. `None`: nothing names one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<ProjectKey>,
+    /// Why the key cannot be used as it is, or why there is none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key_problem: Option<String>,
+    /// The name of the remote that is proposed: `origin`, else the first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote: Option<String>,
+    /// The main line that is proposed: what the checkout knows, else what
+    /// the remote says, else `main`.
+    pub base: String,
+    /// The repository on the forge the proposed remote stands for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repository: Option<Repository>,
+    /// What the session runs as unless the Slayer chooses otherwise: as a
+    /// session of the coordinating role that he opens.
+    pub harness: String,
+    /// Every harness that may run it there, the preferred one first.
+    pub harnesses: Vec<String>,
+    pub yolo: bool,
+    /// Why no onboarding session can be opened for what is there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refused: Option<String>,
+    /// The key of the onboarding session that is open for this checkout.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub open: Option<ProjectKey>,
+}
+
+/// An onboarding session for the Slayer to sit at, and where he finds it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OnboardOpenedView {
+    /// The key the Project is to have: the mux session is called so.
+    pub key: ProjectKey,
+    /// The id the mux lists it by, in a tab called `onboard`.
+    pub summon: SummonId,
+    pub arena: ArenaName,
+    /// The checkout it works in: its top directory.
+    pub path: String,
+    /// What it was asked to run as, when it was started just now. `None`:
+    /// it was open already and nothing was started.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started: Option<Choice>,
     pub shown: ShownView,
 }
 

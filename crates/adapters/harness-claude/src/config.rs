@@ -373,8 +373,14 @@ pub(crate) fn session(ask: &Ask) -> Result<(Map<String, Json>, Vec<Leak>), Confi
     put_hooks(&mut settings, ask)
         .map_err(|why| refused(format!("the guard cannot be asked: {why}")))?;
 
-    // The CLI is every role's.
-    let mut allow = vec![format!("Bash({CLI})"), format!("Bash({CLI} *)")];
+    // The CLI is every role's. With the rights of the Slayer only what
+    // reads a guide goes without a question.
+    let cli = if ask.as_slayer {
+        format!("{CLI} guide")
+    } else {
+        CLI.to_owned()
+    };
+    let mut allow = vec![format!("Bash({cli})"), format!("Bash({cli} *)")];
     for may in &ask.may {
         let tools: &[&str] = match may {
             May::Read => &["Read", "Glob", "Grep"],

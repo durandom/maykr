@@ -12,6 +12,7 @@ mod actor;
 mod bead;
 mod bead_store;
 mod change;
+pub mod checkout;
 pub mod env;
 mod error;
 mod forge;
@@ -23,6 +24,7 @@ mod id;
 mod ledger;
 mod mux;
 mod old_bead;
+pub mod onboarding;
 pub mod pieces;
 pub mod protocol;
 mod reaction;
@@ -44,6 +46,7 @@ pub use change::{
     Change, ChangeKind, ChangeName, ChangeSeq, ClaimNumber, EndName, Fact, LandingName,
     LandingResult, SessionEnd, Timestamp, Verdict,
 };
+pub use checkout::{Checkout, Checkouts, LookError};
 pub use error::ParseError;
 pub use forge::{Forge, ForgeError};
 pub use forge_token::{FORGE_TOKEN_MAX_LIFE, ForgeToken, ForgeTokenError, ForgeTokens, Repository};
@@ -61,6 +64,7 @@ pub use mux::{
     SessionView, Source, Started, Switched, Told,
 };
 pub use old_bead::{Adopted, Adoption, Backlog, LeftOut, Link, OldBead, OldComment};
+pub use onboarding::{Onboarding, Onboardings};
 pub use reaction::{InboxKind, Reaction, ReactionName};
 pub use report::{Report, WaitingOn};
 pub use seat::SeatAddress;

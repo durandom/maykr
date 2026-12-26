@@ -10,7 +10,7 @@ use maykr_core::steering::Action;
 use maykr_core::{ChangeSeq, ClaimNumber, InboxKind, Report, WaitingOn};
 
 use crate::args::{Command, Flag, For, Parsed};
-use crate::{history, opening};
+use crate::{history, onboarding, opening};
 
 /// How many beads a list gives when no limit is named.
 pub const DEFAULT_LIMIT: u32 = 100;
@@ -1030,6 +1030,64 @@ pub static COMMANDS: &[Command] = &[
         ],
         // Made in `onboard::plan`: it needs the checkout, too.
         build: |_| Err("a Project is proposed from its checkout".to_owned()),
+    },
+    Command {
+        path: &onboarding::OPEN,
+        who: For::Slayer,
+        does: "Show what the onboarding session of the repository at a path on the Arena would be opened with; with --apply the daemon opens it in that checkout, as the tab `onboard`, and you go there. It follows `maykr guide onboard` with you; the Project comes to be when it runs `maykr onboard --apply` on your yes. One that is open is not opened twice",
+        args: &[("path", true)],
+        flags: &[
+            Flag::value(
+                "key",
+                "key",
+                "The key of the Project (default: the prefix of its old store, else the name of its repository)",
+            ),
+            Flag::value(
+                "remote",
+                "name",
+                "The remote of the checkout that is its repository, by name or address (default: origin)",
+            ),
+            Flag::value(
+                "base",
+                "branch",
+                "Its main line (default: the one the checkout or the remote names, else main)",
+            ),
+            Flag::value(
+                "arena",
+                "name",
+                "The Arena the path is on (default: the first that runs onboarding sessions)",
+            ),
+            Flag::value(
+                "harness",
+                "name",
+                "The harness that runs the session (default: the one the UAC is opened with)",
+            ),
+            Flag::value(
+                "yolo",
+                "on|off",
+                "on: it can do whatever the account it runs under can; off: it asks you before it writes or runs a command (default: as for the UAC)",
+            ),
+            Flag::switch(
+                "no-old-beads",
+                "Leave the beads of the checkout's old store where they are",
+            ),
+            Flag::switch("apply", "Open the session"),
+        ],
+        examples: &[
+            "maykr onboard open ~/src/widget",
+            "maykr onboard open ~/src/widget --key wd --yolo off --apply",
+        ],
+        // The terminal is added in `run`: it comes from the environment.
+        build: onboarding::open,
+    },
+    Command {
+        path: &onboarding::CLOSE,
+        who: For::Slayer,
+        does: "End the onboarding session of a key: its program is stopped and nothing of it is kept. The last step of `maykr guide onboard`; a Project that came of it stays",
+        args: &[("key", true)],
+        flags: &[],
+        examples: &["maykr onboard close widget"],
+        build: |p| Ok(Verb::OnboardClose { key: p.typed(0)? }),
     },
     Command {
         path: &opening::OPEN,

@@ -7,11 +7,12 @@
 use std::fmt;
 
 use maykr_api::{
-    ArenaRow, BeadRow, BeadView, BriefingView, InboxView, OpeningView, PreviewView, ProjectProblem,
-    SeatOpenedView, SessionRow, SwitchedView, WhichSession,
+    ArenaRow, BeadRow, BeadView, BriefingView, InboxView, OnboardAsk, OnboardLookView,
+    OnboardOpenedView, OpeningView, PreviewView, ProjectProblem, SeatOpenedView, SessionRow,
+    SwitchedView, WhichSession,
 };
 use maykr_core::steering::Action;
-use maykr_core::{BeadId, Change, ChangeSeq, ProjectKey, RoleName};
+use maykr_core::{ArenaName, BeadId, Change, ChangeSeq, ProjectKey, RoleName};
 
 /// One question or one write, about one Project at most.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -58,6 +59,17 @@ pub enum Ask {
     Sessions,
     /// Has an app of the Slayer's asked to show a session.
     Switch(WhichSession),
+    /// What is at a path of an Arena, and what the daemon proposes for the
+    /// onboarding of the repository there. It writes nothing.
+    Look {
+        path: String,
+        arena: Option<ArenaName>,
+        key: Option<ProjectKey>,
+    },
+    /// Has the daemon open an onboarding session, as the Slayer chose it.
+    Onboard(Box<OnboardAsk>),
+    /// Has the onboarding session of a key ended.
+    EndOnboarding(ProjectKey),
 }
 
 /// What the browser writes on a bead. It has no other.
@@ -150,6 +162,19 @@ pub enum Told {
     Sessions(Result<Box<Sessions>, Trouble>),
     /// Whether an app was asked to show the session.
     Switched(WhichSession, Result<Box<SwitchedView>, Trouble>),
+    /// What a look found. Says what it was asked for: the Slayer may have
+    /// typed another path meanwhile.
+    Looked {
+        path: String,
+        arena: Option<ArenaName>,
+        key: Option<ProjectKey>,
+        looked: Result<Box<OnboardLookView>, Trouble>,
+    },
+    /// Where the onboarding session is, and whether an app was asked to
+    /// show it.
+    Onboarded(Result<Box<OnboardOpenedView>, Trouble>),
+    /// Whether one was open, and whether its tab was closed by hand.
+    OnboardingEnded(ProjectKey, Result<(bool, bool), Trouble>),
 }
 
 /// Why there is no answer.

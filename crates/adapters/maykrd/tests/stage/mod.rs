@@ -9,6 +9,7 @@ mod before;
 mod guard;
 mod hooks;
 mod hosted;
+mod newcomer;
 mod person;
 mod phone;
 

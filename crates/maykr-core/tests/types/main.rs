@@ -4,12 +4,14 @@
 mod actor;
 mod bead;
 mod change;
+mod checkout;
 mod forge_token;
 mod harness;
 mod harness_config;
 mod ids;
 mod launch;
 mod old_bead;
+mod onboarding;
 mod pager;
 mod reaction;
 mod report;

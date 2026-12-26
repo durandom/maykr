@@ -109,6 +109,7 @@ maykr list --json --fields steering >'$tmp/list' &&
 maykr briefing --json >'$tmp/briefing' &&
 maykr open --json >'$tmp/openings' &&
 maykr session list --json >'$tmp/sessions' &&
+maykr onboard open '~/src/depot' --json >'$tmp/look' &&
 maykr open uac --json >'$tmp/opened' || exit 1
 exit 7
 END
@@ -135,6 +136,12 @@ has openings '"role":"pm"'
 has sessions '"seat":"pm@widget"'
 has opened '"seat":"uac@widget"'
 has opened '"started":'
+# A repository that is no Project yet is there to be brought in.
+has look '"type":"onboarding_preview"'
+has look '"key":"dp"'
+has look '"prefix":"dp"'
+grep -q "n brings a repository in: its path is ~/src/depot" "$tmp/out" ||
+    fail "the demo does not name the path to try"
 nothing_is_left "after a normal end"
 
 # Ctrl-C in the middle of the set-up: as at a terminal, every process of

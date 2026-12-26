@@ -14,6 +14,7 @@
 pub mod ask;
 mod daemon;
 mod hud;
+mod onboard;
 mod over;
 pub mod terminal;
 pub mod tree;

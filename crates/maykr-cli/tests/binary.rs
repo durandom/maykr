@@ -282,6 +282,47 @@ fn a_take_tells_the_daemon_its_terminal_the_processes_above_it_and_the_project_o
     assert!(!home.exists(), "something was written");
 }
 
+/// The look `maykr onboard` takes is the one the daemon takes at a path
+/// named in the HUD: the layout, the remotes and the old store.
+#[test]
+#[ignore = "full check: needs the real git"]
+fn onboard_looks_at_the_checkout_it_is_run_in_and_writes_nothing() {
+    use maykr_git_lab::{clean_env, git_program};
+
+    let scratch = Scratch::new("look");
+    let home = scratch.0.join("home");
+    let checkout = scratch.0.join("checkout");
+    fs::create_dir_all(checkout.join("src")).unwrap();
+    let checkout = checkout.canonicalize().unwrap();
+    let address = "git@forge.example:acme/widget.git";
+    for args in [&["init", "-q"][..], &["remote", "add", "origin", address]] {
+        let mut git = Command::new(git_program());
+        git.args(args).env_clear().envs(clean_env(&home));
+        assert!(git.current_dir(&checkout).status().unwrap().success());
+    }
+    // An old store that says its prefix in the id of a bead.
+    fs::create_dir_all(checkout.join(".beads")).unwrap();
+    fs::write(checkout.join(".beads/last-touched"), "shop-u8f\n").unwrap();
+
+    let mut command = Command::new(env!("CARGO_BIN_EXE_maykr"));
+    command.args(["onboard", "--json"]).env_clear();
+    command.envs(clean_env(&home));
+    let out = command
+        .current_dir(checkout.join("src"))
+        .output()
+        .expect("it runs");
+
+    assert_eq!(out.status.code(), Some(0), "{}", stdout(&out));
+    let said: serde_json::Value = serde_json::from_str(&stdout(&out)).expect("JSON");
+    // The prefix of the old store is the key, not the name of the repository.
+    assert_eq!(said["project"], "shop");
+    assert_eq!(said["remote"], address);
+    assert_eq!(said["old_store"]["dir"], checkout.to_str().unwrap());
+    let flag = format!("`--adopt-from {}`", checkout.display());
+    assert!(stdout(&out).contains(&flag), "{}", stdout(&out));
+    assert!(!home.exists(), "something was written");
+}
+
 /// The mux knows by that name which app the Slayer looks at.
 #[test]
 fn an_opening_and_a_switch_tell_the_daemon_their_terminal() {
