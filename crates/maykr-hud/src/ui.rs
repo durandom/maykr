@@ -513,20 +513,25 @@ fn fit(text: &str, width: usize) -> String {
     if Span::raw(text.as_str()).width() <= width {
         return text;
     }
-    let mut fitted = String::new();
-    let mut left = width.saturating_sub(1);
-    for c in text.chars() {
-        let wide = Span::raw(c.to_string()).width();
-        if wide > left {
-            break;
-        }
-        left -= wide;
-        fitted.push(c);
-    }
+    let mut fitted = upto(text.chars(), width.saturating_sub(1));
     if width > 0 {
         fitted.push('…');
     }
     fitted
+}
+
+/// So many of these characters as fit into this width. They are measured
+/// together: some are wider beside each other than each for itself.
+fn upto(chars: impl Iterator<Item = char>, width: usize) -> String {
+    let mut taken = String::new();
+    for c in chars {
+        taken.push(c);
+        if Span::raw(taken.as_str()).width() > width {
+            taken.pop();
+            break;
+        }
+    }
+    taken
 }
 
 /// One line of at most this width out of several pieces, and as wide as

@@ -960,10 +960,10 @@ fn a_choice_that_is_gone_is_no_other_one() {
 }
 
 /// The id of a bead is any text without a blank: it may be of characters
-/// that take two columns.
+/// that take two columns, or take them only together with the next.
 #[test]
 fn names_of_wide_characters_break_no_line() {
-    for bead in ["作業の番号が長い".repeat(4)] {
+    for bead in ["作業の番号が長い".repeat(4), "❤\u{fe0f}".repeat(30)] {
         let id = format!("41:r4-assign:sentinel@maykr/{bead}");
         let rows = vec![row(&id, "ganymede"), row("42:r3-post:uac@maykr", "triton")];
         for width in 20..=90 {

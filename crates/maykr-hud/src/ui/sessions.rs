@@ -7,7 +7,7 @@ use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
 
 use super::{
-    BLUE, INK, MUTED, RED, Seen, YELLOW, bold, draw_list, fg, fit, one_row, panel, wrapped,
+    BLUE, INK, MUTED, RED, Seen, YELLOW, bold, draw_list, fg, fit, one_row, panel, upto, wrapped,
 };
 use crate::ask::Sessions;
 use crate::hud::Hud;
@@ -203,17 +203,4 @@ fn without_its_middle(name: &str, width: usize) -> String {
     // What a wide character at the end left over is the beginning's.
     let first = upto(name.chars(), kept - Span::raw(last.as_str()).width());
     format!("{first}…{last}")
-}
-
-/// So many of these characters as fit into this width.
-fn upto(chars: impl Iterator<Item = char>, width: usize) -> String {
-    let mut taken = String::new();
-    for c in chars {
-        taken.push(c);
-        if Span::raw(taken.as_str()).width() > width {
-            taken.pop();
-            break;
-        }
-    }
-    taken
 }
