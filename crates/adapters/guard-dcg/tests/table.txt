@@ -739,6 +739,7 @@ core.git:reset-hard | cat > a.md <<'Ü'\nIt's done\nÜ\ngit reset --hard
 core.git:reset-hard | echo "$(echo "it's")" 'x y' && git reset --hard
 core.git:reset-hard | echo "${x:-"it's"}" && git reset --hard
 heredoc.python:shutil_rmtree | ls # It's old\npython3 - <<'EOT'\nimport shutil\ns = "it's"\nshutil.rmtree("src")\nEOT
+core.git:reset-hard | git commit -m "$(cat <<-'EOF'\n	Do x\n	EOF\n)"\necho "$(\ngit reset --hard\n)"
 
 # The same forms with something harmless in them.
 go | A=$(date) git status
@@ -817,6 +818,7 @@ go | echo 'git is fine' | ssh h 'cat > a.md'
 go | x=$(cat > a.md <<'EOT'\nIt's `x`: git reset --hard\nEOT\nbash x.sh)
 go | x=$(cat > x.sh <<'EOT'\ncargo test\nEOT\nbash x.sh)
 go | sh -c 'cat > a.md <<"EOT"\nRefuse git reset --hard\nEOT\nbash x.sh'
+go | git commit -m "$(cat <<-'EOF'\n	Do x\n	EOF\n)"\necho "$(\ngit status --short\n)"
 
 # Let go although something may be lost: what this guard does not see.
 go | docker exec x pkill node

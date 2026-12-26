@@ -762,8 +762,13 @@ impl<'a> Reader<'a> {
         self.rest = rest;
         let line = rest.split_inclusive('\n').next().unwrap_or_default();
         let word = line.trim_end_matches('\n');
-        let plain = is_apart && end.is_odd() && !word.is_empty();
-        self.put(if plain { "E" } else { word }, word.len());
+        let plain = match word {
+            _ if !is_apart || word.is_empty() => word,
+            _ if end.is_odd() => "E",
+            // The tool may not find it behind these, and they may go.
+            _ => word.trim_start_matches('\t'),
+        };
+        self.put(plain, word.len());
         self.keep(line.len() - word.len());
         (end, place, text.to_owned())
     }
@@ -1261,6 +1266,8 @@ mod tests {
         ] {
             let text = format!("{head}\nit's \"it\n# x (#1)\n E\n{end}\n");
             let command = format!("{text}ls # don't");
+            // Behind tabs the tool may not find the end.
+            let end = end.trim_start_matches('\t');
             let taken_out = format!("{head}\n{end}\nls ");
             assert_eq!(asked(&command), [command, format!("{text}ls "), taken_out]);
         }
@@ -1271,7 +1278,7 @@ mod tests {
             [
                 command,
                 "cat <<A <<-'B' \n1'\nA\n2\"\n\tB\nx ",
-                "cat <<A <<-'B' \nA\n\tB\nx ",
+                "cat <<A <<-'B' \nA\nB\nx ",
             ]
         );
         // In a bracket begin the ones that stand there, and the others behind
