@@ -36,9 +36,10 @@ pub struct Made {
     pub worktrees: Vec<String>,
     /// Its remotes, each with its address, in their order.
     pub remotes: Vec<(String, String)>,
-    /// The main line of the first remote, as the checkout knows it.
+    /// The main line of the remote that is proposed, as the checkout
+    /// knows it.
     pub head: Option<String>,
-    /// What the first remote says its main line is, when it is asked. A
+    /// What that remote says its main line is, when it is asked. A
     /// bench that needs a remote that answers puts its own address there.
     pub remote_says: Option<String>,
     /// Which files it holds in its top directory; with a `.bare`, in the

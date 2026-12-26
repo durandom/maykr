@@ -1,0 +1,18 @@
+[package]
+name = "maykr-checkout-git"
+description = "The Checkouts facade on plain git: one look at a path on an Arena, for a repository that shall become a Project. It writes nothing and runs no program of the repository."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+maykr-core = { path = "../../maykr-core" }
+
+[dev-dependencies]
+# Runs the look on this host, in a home of the test.
+maykr-daemon = { path = "../../maykr-daemon" }
+# The git of the system, clean of everything the host configures.
+maykr-git-lab = { path = "../git-lab" }
+# The contract of the Checkouts facade, which the fake passes too.
+maykr-testkit = { path = "../../maykr-testkit" }
