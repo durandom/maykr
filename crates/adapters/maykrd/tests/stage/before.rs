@@ -1,6 +1,6 @@
-//! A home that was set up before there were tabs, and the hand steps of
-//! `docs/port/tabs.md` that bring it over: the script in that text is run as
-//! a person copies it from there.
+//! A home that was set up before there were tabs, and the script that brings
+//! it over, as `docs/port/tabs.md` tells a person to. What the script does to
+//! other homes is in `tests/before_tabs.rs`.
 
 use std::fs;
 use std::path::Path;
@@ -8,12 +8,13 @@ use std::process::Command;
 
 use super::{Stage, must, run};
 
-const STEPS: &str = include_str!("../../../../../docs/port/tabs.md");
+const SCRIPT: &str = include_str!("../../../../../scripts/before-tabs.sh");
 
 /// What the role file of the UAC had above its tables.
 const OLD_YOLO: &str = "may = [\"read\"]\n\
     # A session of the UAC that the Slayer opens (`maykr seat open`) runs with the checks of\n\
-    # its harness off: it can do whatever the account it runs in can.\n\
+    # its harness off: it can do whatever the account it runs in can. With \"never\", or without\n\
+    # the line, it asks the Slayer instead. A session the daemon starts by itself never runs so.\n\
     yolo = \"opened\"\n";
 
 /// Cuts a file off before a line, which must be there.
@@ -52,12 +53,10 @@ impl Stage {
         assert!(!check.status.success(), "an old home passes:\n{said}");
         assert!(said.contains("Take the line `yolo` out"), "{said}");
 
-        let script = STEPS.split("```sh\n").nth(1).expect("the script");
-        let script = script.split("```").next().unwrap();
         let steps = || {
             let mut steps = Command::new("/bin/sh");
             steps
-                .args(["-c", script])
+                .args(["-c", SCRIPT])
                 .env_clear()
                 .env("PATH", "/usr/bin:/bin")
                 .env("HOME", self.path("daemon-home"))

@@ -57,14 +57,20 @@ everything between step 3 and step 9 is done in one go, with no daemon running. 
 
    On every other Arena the same. A session of the old form that is still open stops the new daemon on that
    Arena: it starts, stops and types nothing there, and its log and `maykrd check` name the tab to close.
-5. **Run the script below**, once. It copies the configuration beside itself first, so there is a way back.
-   Then it changes the role files of every Project, adds to `harness/claude.toml` what a file of before lacks,
-   and removes the directories of the old sessions on this host.
+5. **Run the script** `scripts/before-tabs.sh` of the checkout the new programs were built from. It needs
+   nothing else of that checkout, so on another host a copy of the file will do:
+
+   ```
+   sh scripts/before-tabs.sh
+   ```
+
+   What it does stands below. Read its lines: each file it changed is named, with the old value of `yolo`
+   and the new one. A line that begins with `BY HAND` is yours to do.
 6. **On every other Arena** remove the directories of the old sessions there. `<work>` is the line `work` of
    that Arena in `arenas.toml`:
 
    ```
-   rm -r <work>/<project>/sessions
+   rm -r "<work>/<project>/sessions"
    ```
 
 7. **Say which app follows you**, when not all shall. In `daemon.toml`, above its first table:
@@ -80,101 +86,36 @@ everything between step 3 and step 9 is done in one go, with no daemon running. 
    maykrd check
    ```
 
-   It names every file and line that is still wrong; put it right and run it again. Look at three lines
-   besides: `opened by hand` names `uac` and `pm`, `to show a session` names your app as connected, and the
-   line about roles without checks says what you expect.
+   It names every file and line that is still wrong; put it right and run it again. As long as it names a
+   problem, do not start the daemon: what cannot be put right now is a reason for the way back below. Look at
+   three lines besides: `opened by hand` names `uac` and `pm`, `to show a session` names your app as connected,
+   and the line about roles without checks says what you expect.
 9. **Start the daemon**: `maykrd service start`. Close every HUD that is open and start it again: an old one
    does not know the keys.
 10. **Take the twelve looks** below.
 
-### The script of step 5
+### What the script of step 5 does
 
-Copy it into a file, `before-tabs.sh`, and run `sh before-tabs.sh`. It is for a home in the usual place. One
-that was moved is named as the daemon knows it, by `MAYKR_CONFIG_DIR` and `MAYKR_STATE_DIR`. It refuses to run
-twice, and touches no file that is as it should be.
+It is for a home in the usual place. One that was moved is named as the daemon knows it, by
+`MAYKR_CONFIG_DIR` and `MAYKR_STATE_DIR`. It writes in those two directories, beside the first one, and where
+a link in it leads. It uses nothing but the tools of the system.
 
-```sh
-#!/bin/sh
-set -eu
-config=${MAYKR_CONFIG_DIR:-$HOME/.config/maykr}
-state=${MAYKR_STATE_DIR:-$HOME/.local/state/maykr}
-[ -d "$config/projects" ] || { echo "no Projects below $config" >&2; exit 1; }
-[ ! -e "$config.before-tabs" ] || { echo "it ran already: $config.before-tabs" >&2; exit 1; }
-cp -Rp "$config" "$config.before-tabs"
+1. It ends at once when a daemon runs over the home, or when it ran already.
+2. It copies the configuration to `~/.config/maykr.before-tabs`. Of a link the copy holds the file it leads to.
+3. In every role file the line `yolo` of before goes, with the comment maykr shipped above it. A role with one
+   seat for the Project gets `[open]` as its last table: `yolo = true` for `"opened"`, `yolo = false` for
+   `"never"`. Without the old line only `uac` and `pm` get it, as maykr ships them: the UAC with yolo, the PM
+   without.
+4. `harness/claude.toml` gets `statusLine`, `[tiers]` and `[held]`, each where it lacks it.
+5. The directories of the old sessions on this host go.
 
-# The new text goes into the file that is there: its mode and a link stay.
-into() { cat "$1.new" >"$1" && rm "$1.new" && echo "changed: $1"; }
+Everything else in these files stays as it was written, comments and order too, and a file that is as it should
+be is not touched. A file is changed in one step, so an interrupted run leaves none half-written: run the script
+again, and it goes on. The first copy is kept.
 
-# The old line `yolo = ...` goes, with the comment that stands right above it.
-without_old_yolo() {
-    awk '/^#/ { held = held $0 "\n"; next }
-        /^yolo[ \t]*=/ && !table { held = ""; next }
-        /^\[/ { table = 1 }
-        { printf "%s%s\n", held, $0; held = "" }
-        END { printf "%s", held }' "$1" >"$1.new"
-    if cmp -s "$1" "$1.new"; then rm "$1.new"; else into "$1"; fi
-}
-
-# The table [open], as the last one of the file.
-with_open() {
-    ! grep -q '^\[open\]' "$1" || return 0
-    { cat "$1"; printf '\n[open]\nyolo = %s\n' "$2"; } >"$1.new"
-    into "$1"
-}
-
-for roles in "$config"/projects/*/roles; do
-    if [ -f "$roles/uac.toml" ]; then
-        # "never" was a no of yours, and stays one.
-        yolo=true
-        ! grep -q '^yolo *= *"never"' "$roles/uac.toml" || yolo=false
-        without_old_yolo "$roles/uac.toml"
-        with_open "$roles/uac.toml" "$yolo"
-    fi
-    [ ! -f "$roles/pm.toml" ] || with_open "$roles/pm.toml" false
-done
-
-# What a configuration of the harness of before does not have.
-claude=$config/harness/claude.toml
-if [ -f "$claude" ]; then
-    if ! grep -q '^statusLine' "$claude"; then
-        awk '{ print }
-            /^\[managed\]/ { print "statusLine = { type = \"command\", command = \"maykr-statusline\" }" }' \
-            "$claude" >"$claude.new"
-        into "$claude"
-    fi
-    if ! grep -q '^\[tiers\]' "$claude"; then
-        { cat "$claude"; printf '\n[tiers]\nflagship = "opus"\nbalanced = "sonnet"\nbudget = "haiku"\n'; } \
-            >"$claude.new"
-        into "$claude"
-    fi
-    if ! grep -q '^\[held\]' "$claude"; then
-        { cat "$claude"; cat <<'HELD'; } >"$claude.new"
-
-[held]
-"vega 1.0" = [
-    "statusLine",
-    "theme",
-    "outputStyle",
-    "includeCoAuthoredBy",
-    "autoCompactEnabled",
-    "cleanupPeriodDays",
-    "enabledPlugins.vega-hooks@vega-local",
-    "extraKnownMarketplaces.vega-local",
-]
-"others" = ["hooks"]
-HELD
-        into "$claude"
-    fi
-fi
-
-# The directories of the old sessions: nothing would forget them any more.
-for sessions in "$state"/projects/*/sessions; do
-    [ ! -d "$sessions" ] || { rm -r "$sessions" && echo "removed: $sessions"; }
-done
-```
-
-- **After it the UAC is proposed with yolo**, unless its file said `never`: that is what maykr ships. If you want to
-  be asked instead, write `yolo = false` below `[open]` in `uac.toml`. In the box you can change it each time.
+- **After it the UAC is proposed with yolo**, unless its file said `never`. That holds for a file without the line,
+  too, where an opened UAC asked you until now: the script says `was: no line yolo`. If you want to be asked,
+  write `yolo = false` below `[open]` in `uac.toml`. In the box you can change it each time.
 - What `[tiers]` and `[held]` mean stands in `docs/port/tiers.md` and `docs/port/beside.md`. Look at the three
   models: they are those maykr ships.
 - A Project whose `uac.toml` was written by a person and names no tier or model runs on the model the harness
@@ -185,15 +126,18 @@ done
 
 ### The way back
 
-Stop the new daemon, close the tabs it made (the new form is not seen by the old daemon either), then:
+Leave every seat, stop the new daemon, and close the tabs it made: the old daemon does not see the new form either.
+Then, for a home in the usual place:
 
 ```
 mv ~/.config/maykr ~/.config/maykr.after-tabs
 mv ~/.config/maykr.before-tabs ~/.config/maykr
+rm -f ~/.config/maykr.before-tabs.unfinished
 ```
 
 and put the old programs back. The ledger is read by both: the old daemon passes over what it does not know. The
-directories of the old sessions are gone, and nothing needs them.
+directories of the old sessions are gone, and nothing needs them. Where the configuration or a file in it was a link,
+it is a file now, and what the link led to is still the changed one: `~/.config/maykr.after-tabs` has the links.
 
 ## To set once in the app
 
