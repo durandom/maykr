@@ -3,6 +3,7 @@
 //! would see is drawn into a buffer and read as text.
 
 mod boxes;
+mod newproject;
 mod opens;
 mod orders;
 mod sessions;

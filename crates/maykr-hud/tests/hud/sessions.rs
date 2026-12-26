@@ -215,7 +215,7 @@ fn the_sessions_of_all_projects_are_listed_what_waits_first() {
     let lines: Vec<&str> = screen.lines().collect();
     assert!(lines[0].ends_with(" S Sessions"), "{screen}");
     assert_eq!(lines[1], " all Projects");
-    let keys = " enter go there  o open a session  r read anew  q quit";
+    let keys = " enter go there  o open a session  x end onboarding  r read anew  q quit";
     assert_eq!(lines[23], keys);
     // What waits for somebody is seen from afar, and what is over is not.
     let color = |m: &mut Mission, text: &str| {

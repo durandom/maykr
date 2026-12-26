@@ -111,6 +111,8 @@ fn input(hud: &mut Hud, event: Event) -> bool {
         }) => {
             if (modifiers - KeyModifiers::SHIFT).is_empty() {
                 hud.key(code);
+            } else if modifiers == KeyModifiers::CONTROL {
+                hud.chord(code);
             }
             // The way out of everything, a write that is on its way too.
             return !(modifiers == KeyModifiers::CONTROL && code == KeyCode::Char('c'));

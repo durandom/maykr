@@ -19,6 +19,7 @@ use crate::hud::{Hud, Known, Link, OLD, RETRY, View};
 use crate::over::{Editor, Kind, Stage, Steer, Step};
 use crate::{tree, words, work};
 
+mod newproject;
 mod opening;
 mod sessions;
 
@@ -141,6 +142,10 @@ pub fn draw(frame: &mut Frame, hud: &Hud) -> Seen {
         draw_steer(frame, hud, steer, &mut seen);
     } else if let Some(opening) = &hud.opening {
         opening::draw(frame, hud, opening, &mut seen);
+    } else if let Some(form) = &hud.newproject {
+        newproject::draw(frame, hud, form, &mut seen);
+    } else if let Some(ending) = &hud.ending {
+        newproject::draw_ending(frame, hud, ending, &mut seen);
     }
     seen
 }
@@ -376,6 +381,7 @@ fn draw_view_keys(frame: &mut Frame, area: Rect, hud: &Hud, seen: &mut Seen) {
             View::Projects => &[
                 ("enter open", KeyCode::Enter),
                 OPEN,
+                NEW,
                 ("r read anew", KeyCode::Char('r')),
             ],
             View::Inbox => &[
@@ -385,10 +391,11 @@ fn draw_view_keys(frame: &mut Frame, area: Rect, hud: &Hud, seen: &mut Seen) {
                 OPEN,
                 ("r read anew", KeyCode::Char('r')),
             ],
-            View::Briefing => &[OPEN, ("r read anew", KeyCode::Char('r'))],
+            View::Briefing => &[OPEN, NEW, ("r read anew", KeyCode::Char('r'))],
             View::Sessions => &[
                 ("enter go there", KeyCode::Enter),
                 OPEN,
+                ("x end onboarding", KeyCode::Char('x')),
                 ("r read anew", KeyCode::Char('r')),
             ],
             View::Beads => &[
@@ -427,6 +434,10 @@ fn draw_view_keys(frame: &mut Frame, area: Rect, hud: &Hud, seen: &mut Seen) {
 /// The key that has a session opened, as the line of keys names it. It
 /// asks first (`opening`): a key on the screen can be clicked.
 const OPEN: (&str, KeyCode) = ("o open a session", KeyCode::Char('o'));
+
+/// The key that brings a repository in: it asks for a path first, and
+/// opens nothing before the yes (`newproject`).
+const NEW: (&str, KeyCode) = ("n new Project", KeyCode::Char('n'));
 
 /// The line of keys. One that does not fit whole is not shown and cannot
 /// be clicked.
