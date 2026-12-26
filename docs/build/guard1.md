@@ -421,7 +421,8 @@ that sees one is noticed.
   in each, 2 of 2,232 go: both run in a container. With 20 harmless ones 36 of 3,720 are refused, 24 of them
   `rm -rf target`.
 - **Real texts**: the commit messages, documents and scripts of this repository and of vega 1.0, as an agent
-  commits and writes them, 5,837 commands. 53 are refused, and none that the tool alone lets go. It refuses 86.
+  commits and writes them, 7,025 commands. 63 are refused, and none that the tool alone lets go. It refuses
+  104.
 - **The shells as judges.** Random scripts with a harmless marker in them. Where bash or zsh ran the marker,
   the guard was asked about the same text with a destructive command in its place. Of 20,337 texts 42 go. 30
   of them hold ``"`echo it\\'s`"``, and in the others quotes stand three deep, or a text by `<<` holds one that
