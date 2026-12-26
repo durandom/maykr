@@ -958,3 +958,55 @@ fn a_choice_that_is_gone_is_no_other_one() {
     m.desk.enter();
     went(&factory, &[&board.asks, &board.works]);
 }
+
+/// The id of a bead is any text without a blank: it may be of characters
+/// that take two columns.
+#[test]
+fn names_of_wide_characters_break_no_line() {
+    for bead in ["作業の番号が長い".repeat(4)] {
+        let id = format!("41:r4-assign:sentinel@maykr/{bead}");
+        let rows = vec![row(&id, "ganymede"), row("42:r3-post:uac@maykr", "triton")];
+        for width in 20..=90 {
+            let (mut m, _) = told(all(rows.clone()), (width, 24));
+            let buffer = m.desk.drawn();
+            // Where the second name of each line ends, the third begins.
+            let begins = |text: &str| {
+                let rows = buffer.content.chunks(usize::from(width));
+                rows.into_iter().find_map(|cells| {
+                    (0..cells.len()).find(|&x| {
+                        let rest: String = cells[x..].iter().map(|cell| cell.symbol()).collect();
+                        rest.starts_with(text)
+                    })
+                })
+            };
+            if width >= 60 {
+                assert_eq!(begins("ganymede"), begins("triton"), "{width}: {bead}");
+            }
+        }
+    }
+}
+
+/// Hundreds of them: the choice is always on the screen, and Enter goes to
+/// the one that is marked.
+#[test]
+fn of_hundreds_of_sessions_the_chosen_one_is_on_the_screen() {
+    let rows: Vec<SessionRow> = (0..500)
+        .map(|n| {
+            row(
+                &format!("{}:r4-assign:sentinel@maykr/b-{n:03}", n + 1),
+                "triton",
+            )
+        })
+        .collect();
+    let (mut m, _) = told(all(rows), (80, 24));
+    for (key, bead) in [
+        (KeyCode::End, "b-499"),
+        (KeyCode::Up, "b-498"),
+        (KeyCode::Home, "b-000"),
+        (KeyCode::Down, "b-001"),
+    ] {
+        m.desk.hud.key(key);
+        let screen = m.desk.screen();
+        assert!(screen.contains(&format!("sentinel {bead}")), "{screen}");
+    }
+}

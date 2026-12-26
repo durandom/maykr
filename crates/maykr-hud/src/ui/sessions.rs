@@ -197,10 +197,23 @@ fn without_its_middle(name: &str, width: usize) -> String {
     if Span::raw(name).width() <= width || width == 0 {
         return fit(name, width);
     }
-    let chars: Vec<char> = name.chars().collect();
     let kept = width - 1;
-    let (first, last) = (kept.div_ceil(2), kept / 2);
-    let front: String = chars[..first.min(chars.len())].iter().collect();
-    let back: String = chars[chars.len().saturating_sub(last)..].iter().collect();
-    format!("{front}…{back}")
+    let last = upto(name.chars().rev(), kept / 2);
+    let last: String = last.chars().rev().collect();
+    // What a wide character at the end left over is the beginning's.
+    let first = upto(name.chars(), kept - Span::raw(last.as_str()).width());
+    format!("{first}…{last}")
+}
+
+/// So many of these characters as fit into this width.
+fn upto(chars: impl Iterator<Item = char>, width: usize) -> String {
+    let mut taken = String::new();
+    for c in chars {
+        taken.push(c);
+        if Span::raw(taken.as_str()).width() > width {
+            taken.pop();
+            break;
+        }
+    }
+    taken
 }
