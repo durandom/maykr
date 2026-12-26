@@ -21,8 +21,8 @@ use maykr_core::harness_config::{Host, Profile, Setting};
 use maykr_core::steering::{Action, Guarded, Steering};
 use maykr_core::{
     Actor, ArenaExec, ArenaName, BeadId, BeadKind, BeadState, BeadStore, Call, ChangeSeq,
-    LaunchSpec, LedgerState, Mux, NewBead, OPENED, ProjectKey, SeatAddress, Seated, Secret,
-    SessionId, SessionState, Stall, Started, SummonId, Timestamp, WorktreeError,
+    GuardCall, LaunchSpec, LedgerState, Mux, NewBead, OPENED, ProjectKey, SeatAddress, Seated,
+    Secret, SessionId, SessionState, Stall, Started, SummonId, Timestamp, WorktreeError,
 };
 use maykr_daemon::launch::{TOKEN as TOKEN_FILE, session_dir, told};
 use maykr_daemon::programs::ArenaPrograms;
@@ -1017,6 +1017,222 @@ fn an_arena_without_a_program_starts_nothing_and_says_which() {
     it.launching.start(&triton(), &id, &spec).unwrap();
 }
 
+/// The words the harness runs before every command, as the settings of a
+/// session on this disk say it.
+fn hook_words(settings: &Path) -> Vec<String> {
+    let text = fs::read_to_string(settings).unwrap();
+    let settings: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let guard = &settings["hooks"]["PreToolUse"][0]["hooks"][0];
+    let args = guard["args"].as_array().unwrap().iter();
+    let words = std::iter::once(&guard["command"]).chain(args);
+    words.map(|w| w.as_str().unwrap().to_owned()).collect()
+}
+
+/// The very words the harness will run are run before, where it will run
+/// them, with the rules of this session.
+#[test]
+#[ignore = "full check: needs the real git"]
+fn the_guard_is_asked_on_the_arena() {
+    let mut it = far();
+    let own = "clean = [\"of-the-project\"]\n";
+    write(
+        &it.site.home.config().join("projects/widget/guard.toml"),
+        own,
+    );
+    it.again();
+    let (id, spec) = summon(1);
+
+    assert_eq!(it.launching.start(&triton(), &id, &spec), Ok(Started::New));
+
+    let dir = session_dir(&it.far.path("work/widget/sessions"), &id);
+    let there = it.far.path("bin");
+    let words = [
+        there.join("maykr-shim"),
+        PathBuf::from("guard"),
+        there.join("guard"),
+        dir.join("guard"),
+    ];
+    let words = words.map(|word| word.display().to_string());
+    let calls = it.far.calls();
+    let asked = calls.iter().filter(|call| call.program == words[0]);
+    let asked: Vec<&Call> = asked.collect();
+    assert_eq!(asked.len(), 2, "{asked:?}");
+    let tree = it.mux.launched(&triton(), &id).unwrap().run.dir.unwrap();
+    for (call, command) in asked.iter().zip(["git status", "git reset --hard"]) {
+        assert_eq!(call.args, words[1..]);
+        let question = call.stdin.as_deref().unwrap();
+        let question: serde_json::Value = serde_json::from_str(question).unwrap();
+        assert_eq!(question["tool_input"]["command"], command);
+        assert_eq!(question["cwd"], tree.to_str().unwrap());
+    }
+    assert_eq!(hook_words(&it.far.real(&dir.join("settings.json"))), words);
+
+    // Its rules: the shipped ones, what the Project adds, and its worktree.
+    // Nothing else lies beside them, and they are its user's alone.
+    let rules = it.far.real(&dir.join("guard"));
+    assert_eq!(below(&rules), [rules.join("rules.toml")]);
+    let text = fs::read_to_string(rules.join("rules.toml")).unwrap();
+    for says in ["containers.docker", "**/of-the-project", "**/target"] {
+        assert!(text.contains(says), "{says}: {text}");
+    }
+    assert!(text.contains(&format!("{}/**", tree.display())), "{text}");
+
+    // On the daemon's own host in the same way.
+    assert_eq!(
+        it.launching.start(&ganymede(), &id, &spec),
+        Ok(Started::New)
+    );
+    let dir = session_dir(
+        &place::sessions(&it.site.home, &"widget".parse().unwrap()),
+        &id,
+    );
+    let own = it.site.lab.dir("daemon/bin");
+    let words = [
+        own.join("maykr-shim"),
+        PathBuf::from("guard"),
+        own.join("guard"),
+        dir.join("guard"),
+    ];
+    let words = words.map(|word| word.display().to_string());
+    assert_eq!(hook_words(&dir.join("settings.json")), words);
+    let tree = it.mux.launched(&ganymede(), &id).unwrap().run.dir.unwrap();
+    let text = fs::read_to_string(dir.join("guard/rules.toml")).unwrap();
+    assert!(text.contains(&format!("{}/**", tree.display())), "{text}");
+}
+
+/// Starts a session on either host after `breaks` changed its program of
+/// this name, and gives what was said. Nothing may start.
+fn refused_with(name: &str, breaks: impl Fn(&Path)) -> Vec<String> {
+    let mut it = far();
+    let mut said = Vec::new();
+    for arena in [ganymede(), triton()] {
+        let path = it.program(&arena, name);
+        let good = fs::read_to_string(&path).unwrap();
+        breaks(&path);
+        let (id, spec) = summon(1);
+
+        let refused = it.launching.start(&arena, &id, &spec);
+
+        said.push(refused.unwrap_err().to_string());
+        assert_eq!(it.mux.list(&arena), Ok(Vec::new()));
+        // Put right, the next start goes well.
+        program(&path, &good);
+        assert_eq!(it.launching.start(&arena, &id, &spec), Ok(Started::New));
+    }
+    said
+}
+
+#[test]
+#[ignore = "full check: needs the real git"]
+fn nothing_starts_where_the_guard_does_not_answer() {
+    // The tool is not there: said before anything is made.
+    for said in refused_with("guard", |path| fs::remove_file(path).unwrap()) {
+        assert!(said.contains("without a guard"), "{said}");
+        assert!(said.contains("bin/guard is no program there"), "{said}");
+        assert!(said.contains("put version 0.18.1 there"), "{said}");
+    }
+    // It is there and says nothing anybody can read.
+    for said in refused_with("guard", |path| program(path, "#!/bin/sh\nexit 9\n")) {
+        for part in [
+            "`git status`",
+            "ended with exit code 2 and does not let it go",
+            "the guard did not answer",
+            "maykrd check",
+        ] {
+            assert!(said.contains(part), "{said}");
+        }
+    }
+    // A program behind the shims from before there was a guard: no to both,
+    // or an end the harness would take for a failure.
+    for old in [
+        "#!/bin/sh\necho 'guard is none of bd, git' >&2\nexit 2\n",
+        "#!/bin/false\n",
+    ] {
+        for said in refused_with("maykr-shim", |path| program(path, old)) {
+            assert!(said.contains("does not let it go"), "{said}");
+            assert!(said.contains("the same release as this daemon"), "{said}");
+        }
+    }
+}
+
+#[test]
+#[ignore = "full check: needs the real git"]
+fn nothing_starts_where_it_lets_everything_through() {
+    // The tool lets go what it must stop.
+    let blind = guard::TOOL.replace("'git reset --hard'*)", "'no such command'*)");
+    for said in refused_with("guard", |path| program(path, &blind)) {
+        let must = "asked about `git reset --hard`";
+        assert!(said.contains(must), "{said}");
+        assert!(
+            said.contains("ended with exit code 0 and does not stop it"),
+            "{said}"
+        );
+    }
+    // The program that asks it does, and one whose no is not the one that
+    // the harness hands to the agent.
+    let shims = [
+        "#!/bin/true\n".replace("/bin/true", "/usr/bin/true"),
+        guard::SHIM.replace("exit 2; }", "exit 1; }"),
+    ];
+    for shim in shims {
+        for said in refused_with("maykr-shim", |path| program(path, &shim)) {
+            assert!(said.contains("does not stop it"), "{said}");
+        }
+    }
+}
+
+/// The files of the user would count as the work of the session, and could
+/// be written over by their whole path.
+#[test]
+#[ignore = "full check: needs the real git"]
+fn a_worktree_with_the_home_in_it_opens_nothing() {
+    let mut it = far();
+    let tree = it.far.path("work/widget/worktrees");
+    let (id, spec) = summon(1);
+    it.launching.start(&triton(), &id, &spec).unwrap();
+    let worktree = it.mux.launched(&triton(), &id).unwrap().run.dir.unwrap();
+    assert!(worktree.starts_with(&tree));
+    it.launching.stop(&triton(), &id).unwrap();
+
+    // The user of the Arena lives in the worktree of the seat.
+    let home = worktree.join("home");
+    write(&it.far.real(&home).join(".claude.json"), "{}");
+    let was = it.far.path("home/agent").display().to_string();
+    let config = it.site.home.config().join("arenas.toml");
+    let text = fs::read_to_string(&config).unwrap();
+    fs::write(&config, text.replace(&was, home.to_str().unwrap())).unwrap();
+    it.again();
+    // The harness is not made to trust such a directory either, so no
+    // session comes of it. The rules were written before that.
+    assert!(it.launching.start(&triton(), &id, &spec).is_err());
+
+    let dir = session_dir(&it.far.path("work/widget/sessions"), &id);
+    let rules = it.far.real(&dir.join("guard/rules.toml"));
+    let rules = fs::read_to_string(rules).unwrap();
+    assert!(!rules.contains(worktree.to_str().unwrap()), "{rules}");
+    assert!(rules.contains("**/target"), "{rules}");
+}
+
+#[test]
+#[ignore = "full check: needs the real git"]
+fn a_file_about_the_guard_that_is_refused_opens_no_project() {
+    let it = far();
+    for (text, says) in [
+        ("allow = [\"rm -rf src\"]\n", "guard.toml"),
+        ("clean = [\"a/b\"]\n", "plain names of directories"),
+        (
+            "[rules]\n\"core.git:reset-hard\" = \"let\"\n",
+            "core.git:reset-hard cannot be let",
+        ),
+    ] {
+        let file = it.site.home.config().join("projects/widget/guard.toml");
+        write(&file, text);
+        let mut rest = Rest::new(it.site.shared(Rc::new(it.far.clone())));
+        let refused = rest.add(&"widget".parse().unwrap()).expect_err(text);
+        assert!(refused.to_string().contains(says), "{refused}");
+    }
+}
+
 /// `tools.toml` names a second harness on both hosts, and it lies on
 /// neither. It is asked for by nobody.
 #[test]
@@ -1138,6 +1354,9 @@ fn with_two_harnesses(it: &Far) -> Launching<FakeMux, ArenaHarness> {
         sessions: sessions.clone(),
         work_dir: sessions.clone(),
         host: Host { home: sessions },
+        guard: GuardCall {
+            command: Vec::new(),
+        },
         daemon: "unix:/no/daemon.sock".to_owned(),
         salt: Box::new(|| 7),
     };

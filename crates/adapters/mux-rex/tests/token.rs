@@ -18,7 +18,8 @@ use std::path::{Path, PathBuf};
 use maykr_core::harness::{Ask, Plan};
 use maykr_core::harness_config::{Applied, ConfigError, Drift, Host, Profile, Rendered, Trusted};
 use maykr_core::{
-    Harness, HarnessConfig, HarnessError, LaunchSpec, Mux, Secret, SessionState, Started, SummonId,
+    GuardCall, Harness, HarnessConfig, HarnessError, LaunchSpec, Mux, Secret, SessionState,
+    Started, SummonId,
 };
 use maykr_daemon::{Launching, RoleSetup, Setup};
 use maykr_testkit::FakeHarness;
@@ -121,6 +122,9 @@ fn the_server_keeps_the_environment_of_a_session_for_good_and_never_its_token() 
         work_dir: dir.path().to_owned(),
         host: Host {
             home: dir.path().join("home"),
+        },
+        guard: GuardCall {
+            command: vec!["/bin/guard".to_owned()],
         },
         daemon: "unix:/no/such/daemon.sock".to_owned(),
         salt: Box::new(|| 7),

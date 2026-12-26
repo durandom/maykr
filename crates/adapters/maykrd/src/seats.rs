@@ -1,6 +1,11 @@
 //! The place of one session: the worktree of its seat in its Arena, the
-//! shims in front of its tools, a name for its browsers, and the user whose
-//! harness it runs with.
+//! shims in front of its tools, the guard before its commands, a name for its
+//! browsers, and the user whose harness it runs with.
+//!
+//! The guard is tried before every start, on the Arena and by the very words
+//! the harness will run: it must let one command go and stop another. Where
+//! it does not, nothing starts. In a session that runs already the guard that
+//! went away says no to every command but a plain call of the CLI.
 //!
 //! An Arena that is another host has a ground of its own. Everything of a
 //! session is made there by commands, and its clone is opened when the
@@ -15,23 +20,37 @@ use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+use maykr_core::guard::{Question, Stance};
 use maykr_core::harness_config::Host;
 use maykr_core::{
-    ArenaName, CommitId, LaunchSpec, SeatAddress, SummonId, Unpublished, Worktree, WorktreeError,
-    Worktrees,
+    ArenaName, Call, CommitId, GuardCall, GuardRules, LaunchSpec, ProjectKey, SeatAddress,
+    SummonId, Unpublished, Worktree, WorktreeError, Worktrees,
 };
 use maykr_daemon::allowed::Allowed;
 use maykr_daemon::launch::{Ground, Place, Placing};
 use maykr_daemon::programs::{ArenaPrograms, PROGRAMS};
-use maykr_daemon::{ArenaFiles, Contacts};
+use maykr_daemon::tools::LocalExec;
+use maykr_daemon::{ArenaFiles, Contacts, Home, guard_rules};
 use maykr_forge_git::GitForge;
+use maykr_guard_dcg::{RULES_FILE, TRIAL, rules_file, shipped};
+use maykr_shims::guard::{call, question};
 use maykr_shims::{ACTIVATE, ACTIVATE_SCRIPT, Session, TOOLS, materialise, session_env};
 use maykr_worktree_wt::WtWorktrees;
 
+use crate::arena_tools::mend_guard;
 use crate::check::is_program;
 
 /// The name of the directory of the shims in a session's own directory.
 pub const SHIMS: &str = "shims";
+
+/// The name of the directory with the guard's rules in a session's own
+/// directory. Nothing else lies in it.
+pub const GUARD: &str = "guard";
+
+/// The exit code of a guard that lets a command go, and that of one that
+/// stops it.
+const GO: i32 = 0;
+const NO: i32 = 2;
 
 /// Who makes the worktrees of an Arena.
 #[derive(Debug, Clone)]
@@ -150,6 +169,8 @@ pub struct ArenaSeats {
     pub daemon: String,
     /// The programs there.
     pub programs: ArenaPrograms,
+    /// What the guard of its sessions is told.
+    pub guard: GuardRules,
     /// Where the files of its sessions lie, when it is another host.
     pub ground: Option<Ground>,
 }
@@ -199,6 +220,89 @@ fn shims_there(files: &ArenaFiles, shims: &Path, shim: &Path) -> Result<(), Stri
     files.write_private(&shims.join(ACTIVATE), ACTIVATE_SCRIPT)
 }
 
+/// The rule that stops the second command of the trial. Whoever lets it go
+/// would have no session start.
+const TRIED_BY: &str = "core.git:reset-hard";
+
+/// What the guard of the sessions of a Project is told, or, without a
+/// Project, what counts for all. An error is a file that is refused.
+pub fn guard_rules(home: &Home, project: Option<&ProjectKey>) -> Result<GuardRules, String> {
+    let rules = guard_rules::load(home, project, shipped()).map_err(|error| error.to_string())?;
+    let refused = |error: String| format!("{} is refused: {error}", guard_rules::GUARD_RULES);
+    rules_file(&rules, None).map_err(refused)?;
+    if rules.rules.get(TRIED_BY) == Some(&Stance::Let) {
+        return Err(refused(format!(
+            "{TRIED_BY} cannot be let: before every start the daemon tries the guard with a command that this rule stops"
+        )));
+    }
+    Ok(rules)
+}
+
+/// Writes what the guard of a session is told into a directory of its own,
+/// and tries the guard. Gives the words the harness is to run.
+fn guard_answers(
+    arena: &ArenaName,
+    seats: &ArenaSeats,
+    session_dir: &Path,
+    worktree: &Path,
+) -> Result<GuardCall, String> {
+    let programs = &seats.programs;
+    let Some(tool) = &programs.guard else {
+        return Err(format!(
+            "nothing is started on the arena {arena}: it has no guard"
+        ));
+    };
+    // Every host in the same way: by a command of the user the sessions run
+    // as.
+    let files = match &seats.ground {
+        Some(ground) => ground.files.clone(),
+        None => {
+            let exec = LocalExec::new(arena.clone(), &seats.host.home);
+            ArenaFiles::new(Rc::new(exec), arena.clone())
+        }
+    };
+    // In a directory with the home in it, the files of the user would count
+    // as the work of the session.
+    let own = (!seats.host.home.starts_with(worktree)).then_some(worktree);
+    let rules = rules_file(&seats.guard, own)?;
+    let dir = session_dir.join(GUARD);
+    files.private_dir(&dir)?;
+    files.write_private(&dir.join(RULES_FILE), &rules)?;
+
+    let word = |path: &Path| {
+        let text = path.to_str().map(str::to_owned);
+        text.ok_or_else(|| format!("{} is no path in text", path.display()))
+    };
+    let guard = call(&word(&programs.shim)?, &word(tool)?, &word(&dir)?);
+    let (program, words) = guard.words()?;
+    for (command, may_run) in TRIAL {
+        let asked = question(&Question {
+            command: command.to_owned(),
+            dir: worktree.to_owned(),
+        });
+        let ran = files.run(&Call::new(program, words).stdin(&asked))?;
+        if ran.code == Some(if may_run { GO } else { NO }) {
+            continue;
+        }
+        let must = if may_run {
+            "does not let it go"
+        } else {
+            "does not stop it"
+        };
+        let end = ran.code.map_or_else(
+            || "was ended by a signal".to_owned(),
+            |code| format!("ended with exit code {code}"),
+        );
+        return Err(format!(
+            "nothing is started on the arena {arena}, since its guard does not answer as one: asked about `{command}`, {program} {end} and {must}: {}. `maykrd check` looks at the guard's tool at {}; {}. The program behind the shims has to be of the same release as this daemon",
+            ran.said().trim_end_matches('.'),
+            tool.display(),
+            mend_guard(arena, tool)
+        ));
+    }
+    Ok(guard)
+}
+
 /// Asks the Arena for every program a session on this harness needs, before
 /// anything is made for it: another host by a command, the daemon's own by
 /// a look at its disk. A session without its program would be a terminal
@@ -224,6 +328,14 @@ fn programs_are_there(
     let named: Vec<String> = named
         .map(|(what, path)| format!("{what} is no program at {}", path.display()))
         .collect();
+    let guard = seats.programs.guard.as_deref();
+    if let Some(guard) = guard.filter(|_| lacking.iter().all(|path| guard == Some(*path))) {
+        return Err(format!(
+            "nothing is started on the arena {arena} without a guard: {} is no program there; {}",
+            guard.display(),
+            mend_guard(arena, guard)
+        ));
+    }
     let help = if seats.ground.is_some() {
         format!(
             "What {PROGRAMS} calls managed the daemon places: maykr tool upgrade <name> --arena {arena}. Install the rest there, or name where it is under [arena.{arena}]"
@@ -263,6 +375,7 @@ impl Placing for Seats {
 
         let path = std::env::join_paths(session_path(programs))
             .map_err(|error| format!("the PATH of the session cannot be put together: {error}"))?;
+        let guard = guard_answers(arena, seats, session_dir, &tree.path)?;
         let session = Session {
             shims,
             path,
@@ -278,6 +391,7 @@ impl Placing for Seats {
         Ok(Place {
             work_dir: tree.path,
             host: seats.host.clone(),
+            guard,
             env,
             daemon: Some(seats.daemon.clone()),
         })

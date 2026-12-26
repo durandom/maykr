@@ -969,8 +969,8 @@ fn maykr_ships_a_role_file_for_pm_uac_and_sentinel_that_the_daemon_loads() {
         ] {
             assert!(prompt.contains(must), "{name} does not say {must:?}");
         }
-        // No tool call is refused before the brief any more: nothing asks
-        // before a tool call.
+        // No tool call is refused before the brief any more: only the guard
+        // is asked before one, and it knows nothing of briefs.
         for gone in ["tool call", "is refused", "Until you have fetched"] {
             assert!(!prompt.contains(gone), "{name} still says {gone:?}");
         }

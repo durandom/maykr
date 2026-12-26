@@ -6,15 +6,17 @@
 //! and its first task as the first message. A person may attach to the
 //! terminal and type at any time; nothing else is a different start.
 //!
-//! The adapter writes no hook. Agents are steered by shims that answer on
-//! standard error, the daemon delivers by typing a pointer through the
-//! mux, and the mux says when the program has ended.
+//! The adapter writes one hook: before every command the program asks the
+//! guard (`Ask::guard`), in yolo too, and a guard that fails stops the command
+//! (`config`). Everything else needs none. Agents are steered by shims that
+//! answer on standard error, the daemon delivers by typing a pointer through
+//! the mux, and the mux says when the program has ended.
 //!
 //! Its status the program reports by itself (terminal-config, "See session
 //! status in your terminal"; from 2.1.295): it asks its terminal whether
 //! that keeps a status (OSC 7501) and then tells it, without a setting,
 //! that it is idle, works, is done, or waits, the trust question before
-//! any hook could run included. A hook could not do it: hooks run without
+//! any hook could run included. A hook could not say it: hooks run without
 //! a controlling terminal, so nothing they write to `/dev/tty` arrives
 //! (hooks, "Emit terminal notifications"), and the program passes on no
 //! such report for them. Both were seen in the real test.
@@ -52,13 +54,20 @@
 //!   Deny rules and a hook that denies are said to hold in the mode
 //!   (permission-modes, hooks-guide; as read for the design on
 //!   2026-12-24, not read again).
+//! - A `PreToolUse` hook in the file `--settings` names runs before every
+//!   tool call its matcher fits, whatever the mode. With `args` the program
+//!   is spawned without a shell. Exit code 2 stops the call and gives the
+//!   model what is on standard error; `onFailure: "block"` (from 2.1.295)
+//!   makes every other failure and a timeout stop it too. The commands of
+//!   a skill that run while it loads are no tool calls (hooks; read on
+//!   2026-12-26).
 //! - `--no-chrome` keeps the browser extension out, and the question
 //!   about it.
 //! - `--bare` and `--safe-mode` would be the short way to a clean start
 //!   and are not used. Bare mode is documented for scripted calls: other
 //!   tools, and authentication that does not "work normally". Safe mode
 //!   is made to switch customizations off, and what the daemon declares
-//!   (settings, plugins, hooks if any) is exactly that.
+//!   (settings, plugins, the guard) is exactly that.
 //!
 //! What stops a start with a question, and how each is avoided, is listed
 //! in `PLAN.md` under step 9, "Rework 2026-12-23".

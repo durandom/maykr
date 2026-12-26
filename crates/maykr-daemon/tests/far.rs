@@ -11,8 +11,8 @@ use std::rc::Rc;
 
 use maykr_core::harness_config::{Host, Profile};
 use maykr_core::{
-    ArenaExec, ArenaName, Call, ExecError, LaunchSpec, Mux, MuxError, Ran, Secret, SessionState,
-    Started, SummonId, env,
+    ArenaExec, ArenaName, Call, ExecError, GuardCall, LaunchSpec, Mux, MuxError, Ran, Secret,
+    SessionState, Started, SummonId, env,
 };
 use maykr_daemon::allowed::Allowed;
 use maykr_daemon::launch::{
@@ -240,6 +240,13 @@ struct Two {
     contacts: Contacts,
 }
 
+/// The guard of a place, which says where it is.
+fn guard(of: &str) -> GuardCall {
+    GuardCall {
+        command: vec![format!("/{of}/guard")],
+    }
+}
+
 impl Placing for Two {
     fn place(
         &mut self,
@@ -266,6 +273,7 @@ impl Placing for Two {
                     self.here.join("home")
                 },
             },
+            guard: guard(if away { "far" } else { "here" }),
             env: BTreeMap::new(),
             daemon: away.then(|| "tcp:100.64.0.5:7411".to_owned()),
         })
@@ -322,6 +330,7 @@ fn stage_by(scratch: Scratch, far: FarArena, way: Rc<dyn ArenaExec>, contacts: C
         host: Host {
             home: daemon.join("nobody"),
         },
+        guard: guard("nobody"),
         daemon: "unix:/run/maykr/daemon.sock".to_owned(),
         salt: Box::new(|| 7),
     };

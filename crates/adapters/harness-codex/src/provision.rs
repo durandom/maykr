@@ -24,6 +24,7 @@
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
+use maykr_core::guard::GuardCall;
 use maykr_core::harness::{Ask, Conversation, May};
 use maykr_core::harness_config::Profile;
 use maykr_core::{Call, CheckReport, Harness, Ran, SummonId, Tier, ToolVersion};
@@ -169,6 +170,10 @@ impl CodexRelease {
             may: may.to_vec(),
             asks,
             yolo,
+            // Nothing of it is in a command yet, and no session is started.
+            guard: GuardCall {
+                command: Vec::new(),
+            },
             model: model.map(|(_, model)| model),
             conversation: Conversation::Fresh,
             profile: self.profile.clone(),

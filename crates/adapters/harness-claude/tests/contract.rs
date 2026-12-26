@@ -7,12 +7,14 @@ mod support;
 use maykr_core::harness::{Ask, Conversation, ConversationId, May, Plan};
 use maykr_core::harness_config::{Profile, Setting, Value};
 use maykr_core::{Harness, Tier};
+use maykr_harness_claude::config::from_json;
 use maykr_harness_claude::{ClaudeHarness, FIRST_MESSAGE_LIMIT, PROFILE, SETTINGS};
 use maykr_testkit::harness_contract::{OPENING, PROMPT, ask};
 use serde_json::json;
 use support::{Bench, harness, key, settings_of, text};
 
 maykr_testkit::harness_contract!(|| Box::new(Bench::new()));
+maykr_testkit::harness_guard_contract!(|| Box::new(Bench::new()));
 
 mod configuration {
     use super::Bench;
@@ -44,6 +46,90 @@ fn has(plan: &Plan, option: &[&str]) -> bool {
 
 fn declare(ask: &mut Ask, name: &str, setting: Setting) {
     ask.profile.declare(key(name), setting).expect("a key");
+}
+
+/// What the settings say of the guard, word for word.
+fn guard_entry(ask: &Ask) -> serde_json::Value {
+    json!({
+        "matcher": "Bash|Monitor|PowerShell",
+        "hooks": [{
+            "type": "command",
+            "command": "/opt/maykr/bin/shim",
+            "args": [
+                "guard",
+                "/opt/a tool/judge",
+                ask.session_dir.join("guard"),
+            ],
+            "timeout": 10,
+            "onFailure": "block",
+        }],
+    })
+}
+
+/// A hook that fails in any other way than exit code 2 would let the command
+/// run: a program that is gone, one that hangs, one that breaks off.
+#[test]
+fn a_guard_that_fails_blocks() {
+    for yolo in [false, true] {
+        let (ask, plan) = planned(&harness(), |ask| ask.yolo = yolo);
+
+        let hooks = &settings_of(&plan.files)["hooks"];
+
+        assert_eq!(hooks["PreToolUse"], json!([guard_entry(&ask)]));
+        let guard = &hooks["PreToolUse"][0]["hooks"][0];
+        assert_eq!(guard["onFailure"], json!("block"));
+        // It has a limit, and one the guard keeps to: 5 s.
+        assert_eq!(guard["timeout"], json!(10));
+        // In the background it could stop nothing.
+        assert_eq!(guard.get("async"), None);
+    }
+}
+
+#[test]
+fn the_guard_stands_before_what_a_layer_declares() {
+    let theirs =
+        |of: &str| json!({ "matcher": of, "hooks": [{ "type": "command", "command": "theirs" }] });
+    let declared = |hooks: serde_json::Value| Setting::Managed(from_json(&hooks).unwrap());
+
+    // As one table, and by the name of the event.
+    let table = json!({ "PreToolUse": [theirs("Bash"), theirs("Edit")], "Stop": [theirs("")] });
+    let (ask, plan) = planned(&harness(), |ask| {
+        declare(ask, "hooks", declared(table));
+    });
+    let hooks = &settings_of(&plan.files)["hooks"];
+    let before = json!([guard_entry(&ask), theirs("Bash"), theirs("Edit")]);
+    assert_eq!(hooks["PreToolUse"], before);
+    assert_eq!(hooks["Stop"], json!([theirs("")]));
+
+    let (ask, plan) = planned(&harness(), |ask| {
+        declare(ask, "hooks.PreToolUse", declared(json!([theirs("Bash")])));
+    });
+    let hooks = &settings_of(&plan.files)["hooks"];
+    assert_eq!(
+        hooks["PreToolUse"],
+        json!([guard_entry(&ask), theirs("Bash")])
+    );
+}
+
+#[test]
+fn a_profile_cannot_switch_hooks_off() {
+    for setting in [
+        Setting::Managed(Value::Boolean(true)),
+        Setting::Fleeting(Value::Boolean(true)),
+        // Nothing is to be said about it at all.
+        Setting::Managed(Value::Boolean(false)),
+        Setting::Secret,
+    ] {
+        let said = refused(|ask| declare(ask, "disableAllHooks", setting));
+        assert!(said.contains("disableAllHooks"), "{said}");
+        assert!(said.contains("the guard is a hook"), "{said}");
+    }
+    // Nor by something that is no list of hooks.
+    for name in ["hooks", "hooks.PreToolUse"] {
+        let said = refused(|ask| declare(ask, name, Setting::Managed(text("none"))));
+        assert!(said.contains("the guard cannot be asked"), "{said}");
+        assert!(said.contains(name), "{said}");
+    }
 }
 
 #[test]
@@ -93,9 +179,12 @@ fn a_session_loads_nothing_the_arena_user_has_set_up_for_themselves() {
     assert_eq!(settings["env"], json!({ "DISABLE_AUTOUPDATER": "1" }));
     assert_eq!(settings["feedbackSurveyRate"], json!(0));
     assert_eq!(settings["tui"], json!("default"));
-    // No hook unless a layer declares one: nothing asks the daemon before
-    // a tool call, at the end of a turn or at the end of the program.
-    assert_eq!(settings.get("hooks"), None);
+    // One hook, the guard, and no other unless a layer declares one: nothing
+    // asks the daemon before a tool call, at the end of a turn or at the end
+    // of the program.
+    let hooks = settings["hooks"].as_object().unwrap();
+    assert_eq!(hooks.len(), 1, "{hooks:?}");
+    assert_eq!(hooks["PreToolUse"], json!([guard_entry(&ask)]));
 }
 
 #[test]
@@ -304,7 +393,7 @@ fn a_fresh_session_names_its_conversation_and_a_resumed_one_the_earlier() {
 
 #[test]
 fn what_the_layers_declare_lies_over_what_a_session_has_by_itself() {
-    let (_, plan) = planned(&harness(), |ask| {
+    let (ask, plan) = planned(&harness(), |ask| {
         declare(ask, "env.DISABLE_AUTOUPDATER", Setting::Managed(text("0")));
         declare(ask, "env.EDITOR", Setting::Managed(text("vi")));
         declare(
@@ -332,7 +421,10 @@ fn what_the_layers_declare_lies_over_what_a_session_has_by_itself() {
         json!({ "DISABLE_AUTOUPDATER": "0", "EDITOR": "vi" })
     );
     assert_eq!(settings["autoMemoryEnabled"], json!(true));
-    assert_eq!(settings["hooks"], json!({}));
+    assert_eq!(
+        settings["hooks"],
+        json!({ "PreToolUse": [guard_entry(&ask)] })
+    );
     assert_eq!(settings["theme"], json!("dark"));
     // A declared rule of the permissions stands beside the role's.
     assert_eq!(settings["permissions"]["deny"], json!(["Read(.env)"]));

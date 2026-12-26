@@ -9,6 +9,7 @@ use maykr_testkit::harness_contract::{HarnessBench, ask};
 use maykr_testkit::{FakeHarness, FakeHarnessBench};
 
 maykr_testkit::harness_contract!(|| Box::new(FakeHarnessBench::new()));
+maykr_testkit::harness_guard_contract!(|| Box::new(FakeHarnessBench::new()));
 
 mod configuration {
     use maykr_testkit::FakeHarnessBench;

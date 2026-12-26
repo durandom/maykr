@@ -7,13 +7,14 @@ use std::collections::BTreeSet;
 
 use maykr_core::GuardRules;
 use maykr_daemon::arenas::Arenas;
-use maykr_daemon::guard_rules::{GUARD_RULES, load};
+use maykr_daemon::guard_rules::GUARD_RULES;
 use maykr_daemon::tools::LocalExec;
 use maykr_daemon::{ArenaFiles, Home, Programs, files};
-use maykr_guard_dcg::{rules_file, shipped, unknown};
+use maykr_guard_dcg::unknown;
 
 use crate::arena_tools::programs_on;
 use crate::check::{Report, Status, is_program};
+use crate::seats::guard_rules;
 use crate::ways::is_here;
 
 /// Answers with a sentence for each name that counts for nothing. `None`:
@@ -103,10 +104,7 @@ fn read(
     name: &str,
     report: &mut Report,
 ) -> Option<BTreeSet<String>> {
-    let rules = load(home, project, shipped());
-    let rules = rules.map_err(|error| error.to_string());
-    let rules = rules.and_then(|rules| rules_file(&rules, None).map(|_| rules));
-    let rules = match rules {
+    let rules = match guard_rules(home, project) {
         Ok(rules) => rules,
         Err(error) => {
             report.fix(Status::Wrong, name, error, format!("correct {GUARD_RULES}"));

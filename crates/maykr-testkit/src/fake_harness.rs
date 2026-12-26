@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+use maykr_core::guard::GuardCall;
 use maykr_core::harness::{Ask, Conversation, ConversationId, Plan, PlanFile};
 use maykr_core::harness_config::{
     Applied, ConfigError, Differs, Drift, Host, Key, Profile, Rendered, Setting, Trusted, Value,
@@ -10,7 +11,7 @@ use maykr_core::harness_config::{
 use maykr_core::{Harness, HarnessConfig, HarnessError};
 
 use crate::harness_config_contract::{ConfigBench, Keys};
-use crate::harness_contract::HarnessBench;
+use crate::harness_contract::{GuardBench, HarnessBench};
 
 /// A harness in memory. It passes the contracts in `harness_contract`
 /// and `harness_config_contract`.
@@ -101,6 +102,9 @@ impl HarnessConfig for FakeHarness {
         if ask.yolo {
             text.push_str("checks: off\n");
         }
+        let guard = ask.guard.words();
+        guard.map_err(|reason| ConfigError::Refused { reason })?;
+        text.push_str(&format!("guard: {}\n", ask.guard.command.join("\t")));
         for (key, setting) in ask.profile.settings() {
             // A secret has no value to render.
             if let Some(value) = setting.value() {
@@ -307,6 +311,17 @@ impl HarnessBench for FakeHarnessBench {
     fn configured(&self, plan: &Plan, key: &Key) -> Option<Value> {
         let text = &plan.files.first()?.text;
         said(text, key)
+    }
+}
+
+impl GuardBench for FakeHarnessBench {
+    fn asked(&self, plan: &Plan) -> Vec<GuardCall> {
+        let lines = plan.files.iter().flat_map(|file| file.text.lines());
+        let guards = lines.filter_map(|line| line.strip_prefix("guard: "));
+        let call = |line: &str| GuardCall {
+            command: line.split('\t').map(str::to_owned).collect(),
+        };
+        guards.map(call).collect()
     }
 }
 

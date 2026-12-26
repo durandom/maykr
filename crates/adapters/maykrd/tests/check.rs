@@ -520,6 +520,16 @@ fn a_rule_the_tool_does_not_know_is_named() {
     // A file the daemon would not open a Project with.
     let found = slip("config/guard.toml", "clean = [", "clean = [\"a/b\", ");
     one(&found, "guard.toml", "plain names of directories");
+    let found = slip(
+        "config/guard.toml",
+        shipped,
+        "\"core.git:reset-hard\" = \"let\"",
+    );
+    one(
+        &found,
+        "guard.toml",
+        "core.git:reset-hard cannot be let: before every start",
+    );
     let found = slip("config/guard.toml", "packs = [", "pack = [");
     one(&found, "guard.toml", "correct guard.toml");
 }

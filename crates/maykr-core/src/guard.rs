@@ -108,6 +108,21 @@ pub struct GuardCall {
     pub command: Vec<String>,
 }
 
+impl GuardCall {
+    /// The program and its words. An error when no program is named by its
+    /// whole path: a Session with such a guard is not planned, since it would
+    /// run whatever its `PATH` finds under that name, or nothing.
+    pub fn words(&self) -> Result<(&str, &[String]), String> {
+        match self.command.split_first() {
+            Some((program, words)) if program.starts_with('/') => Ok((program, words)),
+            Some((program, _)) => Err(format!(
+                "the guard of the session is {program:?}, which is no whole path of a program"
+            )),
+            None => Err("the session has no guard: nothing would be asked".to_owned()),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -157,6 +172,24 @@ mod tests {
         ] {
             let refused = GuardRules::parse(slip).expect_err(slip);
             assert!(refused.contains(named), "{slip:?}: {refused}");
+        }
+    }
+
+    #[test]
+    fn the_words_of_a_guard_begin_with_the_whole_path_of_its_program() {
+        let call = |words: &[&str]| GuardCall {
+            command: words.iter().map(|word| (*word).to_owned()).collect(),
+        };
+        let guard = call(&["/bin/guard", "a b", "c"]);
+        let rest = ["a b".to_owned(), "c".to_owned()];
+        assert_eq!(guard.words(), Ok(("/bin/guard", &rest[..])));
+        for (none, says) in [
+            (call(&[]), "has no guard"),
+            (call(&["guard"]), "\"guard\", which is no whole path"),
+            (call(&[""]), "\"\", which is no whole path"),
+        ] {
+            let refused = none.words().unwrap_err();
+            assert!(refused.contains(says), "{refused}");
         }
     }
 

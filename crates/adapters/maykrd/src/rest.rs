@@ -17,7 +17,7 @@ use std::rc::Rc;
 use maykr_api::{Added, ByHand, Declaration, MayOpen, Parts, Placed, ProjectError, Projects};
 use maykr_core::harness_config::Host;
 use maykr_core::steering::Steering;
-use maykr_core::{ArenaName, Mux, ProjectKey, RoleName, Worktrees};
+use maykr_core::{ArenaName, GuardCall, Mux, ProjectKey, RoleName, Worktrees};
 use maykr_daemon::allowed::Known;
 use maykr_daemon::arenas::{Arena, Arenas};
 use maykr_daemon::launch::{self, Ground, Launching, Setup};
@@ -34,7 +34,7 @@ use maykr_worktree_wt::{Config as TreeConfig, Wt, WtWorktrees};
 
 use crate::arena_tools::programs_on;
 use crate::dropped::Held;
-use crate::seats::{ArenaClone, ArenaSeats, Seats, Trees, session_path};
+use crate::seats::{ArenaClone, ArenaSeats, Seats, Trees, guard_rules, session_path};
 use crate::ways::{Ways, is_here};
 
 /// The mux of a Project: the real one, with the launcher in front.
@@ -226,6 +226,8 @@ impl Shared {
         };
         let config = self.forge_config(git.clone(), file, dir.join("clone"), dir.join("worktrees"));
         let (tool, approved) = (programs.worktrees.clone(), approved.to_vec());
+        // Said when the Project is opened, and not at a launch.
+        let guard = guard_rules(&self.home, Some(project))?;
         let clone = ArenaClone::later(move || {
             let forge = GitForge::open(config.clone()).map_err(|error| error.to_string())?;
             let Some(tool) = &tool else {
@@ -253,6 +255,7 @@ impl Shared {
             host: Host { home },
             daemon,
             programs,
+            guard,
             ground,
         })
     }
@@ -308,7 +311,7 @@ impl Shared {
         seats: Seats,
         sessions: &Path,
     ) -> Result<Launching<M, ArenaHarness>, String> {
-        // The one directory and the one user of the setup are never used:
+        // The one directory, user and guard of the setup are never used:
         // every session is given its place.
         let setup = Setup {
             roles: files.setups.clone(),
@@ -316,6 +319,10 @@ impl Shared {
             work_dir: sessions.to_owned(),
             host: Host {
                 home: sessions.to_owned(),
+            },
+            // No harness plans a session with it.
+            guard: GuardCall {
+                command: Vec::new(),
             },
             daemon: format!("unix:{}", self.home.socket().display()),
             salt: salt(self.seed),
