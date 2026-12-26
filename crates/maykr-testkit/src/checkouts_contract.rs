@@ -82,6 +82,8 @@ cases![
     a_linked_worktree_is_resolved_to_its_main_checkout,
     a_bare_directory_with_its_worktrees_beside_it_is_taken_whole,
     a_bare_repository_alone_has_no_directory_to_work_in,
+    a_bare_directory_without_any_worktree_has_no_files_to_work_in,
+    a_worktree_of_a_bare_repository_is_taken_itself,
     the_main_line_is_what_the_checkout_knows_else_what_its_remote_says,
     an_old_store_says_what_its_files_say_and_no_more,
     a_tilde_is_the_home_of_the_arenas_user,
@@ -264,6 +266,32 @@ fn a_bare_repository_alone_has_no_directory_to_work_in(bench: &mut dyn Checkouts
     assert_eq!(found.name.as_deref(), Some("widget.git"));
     assert_eq!(names(&found), [("origin", FORGE)]);
     assert_eq!(found.signs, Vec::<String>::new());
+}
+
+fn a_bare_directory_without_any_worktree_has_no_files_to_work_in(bench: &mut dyn CheckoutsBench) {
+    bench.make(&Made {
+        layout: Layout::BareWithWorktrees,
+        ..widget("work/gadget")
+    });
+
+    for path in ["work/gadget", "work/gadget/.bare"] {
+        let found = look(bench, path);
+        assert_eq!((found.layout, found.top.as_ref()), (Layout::Bare, None));
+        assert_eq!(found.name.as_deref(), Some("gadget"));
+    }
+}
+
+fn a_worktree_of_a_bare_repository_is_taken_itself(bench: &mut dyn CheckoutsBench) {
+    bench.make(&Made {
+        layout: Layout::Bare,
+        worktrees: words(&["work/feature"]),
+        ..widget("srv/widget.git")
+    });
+
+    let found = look(bench, "work/feature");
+
+    assert_eq!(found.layout, Layout::LoneWorktree);
+    assert_eq!(found.top, Some(bench.home().join("work/feature")));
 }
 
 fn the_main_line_is_what_the_checkout_knows_else_what_its_remote_says(

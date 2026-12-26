@@ -116,6 +116,16 @@ impl<E: ArenaExec> Checkouts for GitCheckouts<E> {
     }
 }
 
+/// Of a repository with such a name in it no fact can be told from another.
+fn unreadable(path: &str) -> LookError {
+    LookError::Nothing {
+        reason: format!(
+            "a name or an address of the repository at {path} has a line break or another \
+             character in it that cannot be shown: nothing is opened for it"
+        ),
+    }
+}
+
 /// Why a path holds nothing to onboard, by the word the look said.
 fn refusal(arena: &ArenaName, word: &str, path: &str, said: Option<&str>) -> Option<LookError> {
     Some(match word {
@@ -127,6 +137,13 @@ fn refusal(arena: &ArenaName, word: &str, path: &str, said: Option<&str>) -> Opt
             let said = said.filter(|said| !said.contains("not a git repository"));
             LookError::no_repository(arena, path, said)
         }
+        "lines" => unreadable(path),
+        "elsewhere" => LookError::Nothing {
+            reason: format!(
+                "the repository at {path} on the arena {arena} puts its files in another \
+                 directory (`core.worktree`): name a clone that has its files beside it"
+            ),
+        },
         "git" => LookError::Nothing {
             reason: format!("no `git` is found on the arena {arena}: a look needs one"),
         },
@@ -154,6 +171,7 @@ pub fn read(arena: &ArenaName, answer: &str) -> Result<Checkout, LookError> {
                 layout = Some(match value {
                     "plain" => Layout::Plain,
                     "worktree" => Layout::Worktree,
+                    "lone_worktree" => Layout::LoneWorktree,
                     "bare_with_worktrees" => Layout::BareWithWorktrees,
                     "bare" => Layout::Bare,
                     _ => return Err(odd(line)),
@@ -181,6 +199,11 @@ pub fn read(arena: &ArenaName, answer: &str) -> Result<Checkout, LookError> {
         let path = path.unwrap_or_default();
         let refused = refusal(arena, &word, &path, said.as_deref());
         return Err(refused.unwrap_or_else(|| odd(&format!("no\t{word}"))));
+    }
+    // What was no text is shown as something else than it is, and nothing
+    // could work in a directory of that name.
+    if answer.contains(char::REPLACEMENT_CHARACTER) {
+        return Err(unreadable(&path.unwrap_or_default()));
     }
     let Some(layout) = layout else {
         return Err(odd(answer.trim_end()));

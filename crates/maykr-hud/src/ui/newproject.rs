@@ -256,6 +256,7 @@ fn facts(found: &OnboardLookView) -> String {
     let lies = match checkout.layout {
         Layout::Plain => "is a plain clone",
         Layout::Worktree => "is the main checkout of the worktree that was named: a clone",
+        Layout::LoneWorktree => "is a worktree of a repository without a main checkout",
         Layout::BareWithWorktrees => {
             "holds a bare repository (`.bare`) and its worktrees beside it: a clone"
         }

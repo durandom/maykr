@@ -144,6 +144,7 @@ fn every_layout_has_words_a_person_reads() {
     let said: Vec<&str> = [
         Layout::Plain,
         Layout::Worktree,
+        Layout::LoneWorktree,
         Layout::BareWithWorktrees,
         Layout::Bare,
     ]
@@ -155,6 +156,7 @@ fn every_layout_has_words_a_person_reads() {
         [
             "a plain clone",
             "a linked worktree: its main checkout is taken",
+            "a linked worktree of a repository without a main checkout: it is taken itself",
             "a bare repository (`.bare`) with its worktrees beside it",
             "a bare repository: it has no files to work in",
         ]

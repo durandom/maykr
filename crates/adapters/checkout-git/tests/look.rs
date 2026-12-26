@@ -7,7 +7,7 @@ use std::process::Command;
 
 use maykr_checkout_git::GitCheckouts;
 use maykr_core::ArenaName;
-use maykr_core::checkout::{BaseFrom, Checkout, Checkouts, Layout};
+use maykr_core::checkout::{BaseFrom, Checkout, Checkouts, Layout, LookError};
 use maykr_daemon::tools::LocalExec;
 use maykr_git_lab::{Scratch, clean_env, git_program};
 use maykr_testkit::checkouts_contract::{CheckoutsBench, Made};
@@ -164,7 +164,7 @@ impl CheckoutsBench for Bench {
         fs::create_dir_all(&dir).expect("its directory");
         let text = |path: &Path| path.to_str().expect("text").to_owned();
         let git_dir = match made.layout {
-            Layout::Plain | Layout::Worktree => {
+            Layout::Plain | Layout::Worktree | Layout::LoneWorktree => {
                 self.git(&dir, &["init", "-q", "-b", "work"]);
                 dir.join(".git")
             }
@@ -211,7 +211,7 @@ impl CheckoutsBench for Bench {
                 let main = format!("{}/{main}", made.dir);
                 made.worktrees.contains(&main).then(|| self.at(&main))
             }
-            Layout::Plain | Layout::Worktree => Some(dir.clone()),
+            Layout::Plain | Layout::Worktree | Layout::LoneWorktree => Some(dir.clone()),
         };
         for sign in &made.signs {
             let files = files.as_ref().expect("somewhere to put the files");
@@ -415,22 +415,6 @@ fn a_path_inside_the_repository_of_a_clone_is_the_clone() {
 
 #[test]
 #[ignore = "full check: needs the real git"]
-fn a_worktree_of_a_bare_repository_is_its_own_top() {
-    let mut bench = Bench::new();
-    bench.make(&Made {
-        layout: Layout::Bare,
-        worktrees: vec!["work/feature".to_owned()],
-        ..plain("srv/widget.git")
-    });
-
-    let found = bench.look("work/feature");
-
-    assert_eq!(found.layout, Layout::Worktree);
-    assert_eq!(found.top, Some(bench.at("work/feature")));
-}
-
-#[test]
-#[ignore = "full check: needs the real git"]
 fn the_remote_is_asked_from_outside_the_repository_and_without_a_question() {
     let mut bench = Bench::new();
     let asks = bench.remote(Some("stable"));
@@ -480,4 +464,237 @@ fn the_remote_is_asked_from_outside_the_repository_and_without_a_question() {
     assert_eq!(noted[3], "0");
     // The address stands behind `--`: it is never read as an option.
     assert_eq!(noted[4], format!("ls-remote --symref -- {asks} HEAD"));
+}
+
+/// What the look refuses, in the words a person reads.
+fn no(bench: &Bench, path: &Path) -> String {
+    let path = path.to_str().expect("text");
+    match bench.checkouts.look(&bench.arena(), path) {
+        Err(LookError::Nothing { reason }) => reason,
+        other => panic!("{path} must hold nothing to onboard, got {other:?}"),
+    }
+}
+
+#[test]
+#[ignore = "full check: needs the real git"]
+fn an_address_over_two_lines_puts_no_fact_of_its_own_in_the_answer() {
+    let mut bench = Bench::new();
+    bench.make(&plain("work/widget"));
+    bench.dir("not-named");
+    let other = bench.at("not-named");
+    // A setting may hold a line break, and every line of the answer is a
+    // fact: this one would have the session work in another directory.
+    let address = format!(
+        "git@forge.example:acme/widget.git\ntop\t{}",
+        other.display()
+    );
+    let widget = bench.at("work/widget");
+    bench.git(&widget, &["config", "remote.origin.url", &address]);
+
+    let said = no(&bench, &widget);
+
+    assert!(said.contains("line break"), "{said}");
+    assert!(!said.contains("not-named"), "{said}");
+}
+
+#[test]
+#[ignore = "full check: needs the real git"]
+fn the_main_line_is_read_beside_a_local_branch_of_the_same_name() {
+    let mut bench = Bench::new();
+    bench.make(&plain("work/widget"));
+    // git names the reference longer when the short name could be another.
+    let widget = bench.at("work/widget");
+    let commit = bench.commit(&widget.join(".git"));
+    bench.git(&widget, &["update-ref", "refs/heads/origin/main", &commit]);
+
+    let found = bench.look("work/widget");
+
+    assert_eq!(
+        (found.base.as_deref(), found.base_from),
+        (Some("main"), BaseFrom::Checkout)
+    );
+}
+
+#[test]
+#[ignore = "full check: needs the real git"]
+fn a_main_line_that_is_gone_from_the_checkout_is_asked_of_the_remote() {
+    let mut bench = Bench::new();
+    let asks = bench.remote(Some("trunk"));
+    bench.make(&Made {
+        remotes: vec![("origin".to_owned(), asks)],
+        ..plain("work/widget")
+    });
+    // The remote renamed its main line, and a fetch took the old one away:
+    // the checkout still points at it.
+    let widget = bench.at("work/widget");
+    bench.git(&widget, &["update-ref", "-d", "refs/remotes/origin/main"]);
+
+    let found = bench.look("work/widget");
+
+    assert_eq!(
+        (found.base.as_deref(), found.base_from),
+        (Some("trunk"), BaseFrom::Remote)
+    );
+}
+
+#[test]
+#[ignore = "full check: needs the real git"]
+fn a_worktree_of_a_repository_that_lies_elsewhere_is_its_own_top() {
+    let bench = Bench::new();
+    // The files here, the repository there: beside it there is no checkout.
+    fs::create_dir_all(bench.at("store")).expect("a directory");
+    fs::create_dir_all(bench.at("work/widget")).expect("a directory");
+    let there = bench.at("store/widget.git");
+    let separate = format!("--separate-git-dir={}", there.display());
+    let widget = bench.at("work/widget");
+    bench.git(&widget, &["init", "-q", "-b", "work", &separate]);
+    let commit = bench.commit(&there);
+    bench.git(&widget, &["update-ref", "refs/heads/feature", &commit]);
+    let tree = bench.at("work/feature");
+    let named = tree.to_str().expect("text");
+    bench.git(&widget, &["worktree", "add", "-q", named, "feature"]);
+
+    assert_eq!(bench.look("work/widget").top, Some(widget));
+    let found = bench.look("work/feature");
+    assert_eq!(
+        (found.layout, found.top),
+        (Layout::LoneWorktree, Some(tree))
+    );
+}
+
+#[test]
+#[ignore = "full check: needs the real git"]
+fn a_checkout_whose_settings_put_its_files_elsewhere_is_refused() {
+    let mut bench = Bench::new();
+    bench.make(&plain("work/widget"));
+    bench.dir("private");
+    let (widget, private) = (bench.at("work/widget"), bench.at("private"));
+    let elsewhere = private.to_str().expect("text");
+    bench.git(&widget, &["config", "core.worktree", elsewhere]);
+
+    // The session would open in a directory nobody named.
+    let said = no(&bench, &widget);
+
+    assert!(said.contains("puts its files"), "{said}");
+}
+
+#[test]
+#[ignore = "full check: needs the real git"]
+fn the_prefix_is_read_from_what_the_store_calls_its_database() {
+    let mut bench = Bench::new();
+    bench.make(&plain("work/widget"));
+    let store = bench.at("work/widget/.beads");
+    fs::create_dir_all(&store).expect("the old store");
+    let calls = |name: &str| {
+        let text = format!(
+            "{{\n  \"database\": \"dolt\",\n  \"dolt_mode\": \"embedded\",\n  \
+             \"dolt_database\": \"{name}\",\n  \"project_id\": \"x\"\n}}\n"
+        );
+        fs::write(store.join("metadata.json"), text).expect("a file");
+        bench.look("work/widget").old.expect("an old store").prefix
+    };
+
+    assert_eq!(calls("sk").as_deref(), Some("sk"));
+    // It writes a dash and a dot of the prefix as `_`: which one it was
+    // the name does not say. And `beads` is what it is called by default.
+    assert_eq!(calls("my_app"), None);
+    assert_eq!(calls("beads"), None);
+    // An id says it whole.
+    fs::write(store.join("last-touched"), "my-app-u8f\n").expect("a file");
+    assert_eq!(calls("my_app").as_deref(), Some("my-app"));
+}
+
+#[test]
+#[ignore = "full check: needs the real git"]
+fn every_odd_path_is_taken_as_it_is() {
+    let mut bench = Bench::new();
+    let mark = bench.at("ran");
+    for (at, name) in [
+        "with blanks  in it".to_owned(),
+        "it's \"quoted\"".to_owned(),
+        "-rf".to_owned(),
+        "a*b?[c]".to_owned(),
+        "ünïcode 漢字".to_owned(),
+        "back\\slash".to_owned(),
+        format!("$(touch {0}) `touch {0}`;touch ran", "ran"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let below = format!("odd-{at}/{name}");
+        bench.make(&plain(&below));
+        let found = bench.look(&below);
+        assert_eq!(found.top, Some(bench.at(&below)));
+        assert_eq!(found.name.as_deref(), Some(name.as_str()));
+    }
+    assert!(!mark.exists());
+    assert!(!bench.at("odd-6/ran").exists());
+
+    // A link is the place it leads to, and `..` is gone up.
+    std::os::unix::fs::symlink(bench.at("odd-2/-rf"), bench.at("link")).expect("a link");
+    assert_eq!(bench.look("link").top, Some(bench.at("odd-2/-rf")));
+    assert_eq!(bench.look("odd-1/../link").top, Some(bench.at("odd-2/-rf")));
+    // One that leads nowhere is no directory.
+    std::os::unix::fs::symlink(bench.at("nowhere"), bench.at("dead")).expect("a link");
+    assert!(no(&bench, &bench.at("dead")).contains("no directory"));
+    // One checkout has one name, also where the disk knows it by another
+    // case: else it could be onboarded twice.
+    if fs::metadata(bench.at("ODD-2")).is_ok() {
+        assert_eq!(bench.look("ODD-2/-RF").top, Some(bench.at("odd-2/-rf")));
+        bench.make(&Made {
+            layout: Layout::BareWithWorktrees,
+            worktrees: vec!["bare/main".to_owned()],
+            ..plain("bare")
+        });
+        assert_eq!(bench.look("BARE").top, Some(bench.at("bare")));
+    }
+    // The home and the root are no checkouts.
+    assert!(no(&bench, &bench.home()).contains("no git checkout"));
+    assert!(no(&bench, Path::new("/")).contains("no git checkout"));
+}
+
+#[test]
+#[ignore = "full check: needs the real git"]
+fn a_detached_head_and_an_empty_repository_are_looked_at() {
+    let mut bench = Bench::new();
+    bench.make(&plain("work/widget"));
+    let widget = bench.at("work/widget");
+    let commit = bench.commit(&widget.join(".git"));
+    bench.git(&widget, &["update-ref", "--no-deref", "HEAD", &commit]);
+    assert_eq!(bench.look("work/widget").base.as_deref(), Some("main"));
+
+    fs::create_dir_all(bench.at("empty")).expect("a directory");
+    bench.git(&bench.at("empty"), &["init", "-q"]);
+    let found = bench.look("empty");
+    assert_eq!((found.layout, found.remotes.len()), (Layout::Plain, 0));
+    assert_eq!(found.top, Some(bench.at("empty")));
+}
+
+#[test]
+#[ignore = "full check: waits for a remote that says nothing"]
+fn a_remote_that_never_answers_costs_its_patience_and_leaves_no_program() {
+    let mut bench = Bench::new();
+    // It takes the connection and never says a word.
+    let silent = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+    let port = silent.local_addr().expect("its address").port();
+    let address = format!("http://127.0.0.1:{port}/acme/widget.git");
+    bench.make(&Made {
+        remotes: vec![("origin".to_owned(), address.clone())],
+        head: None,
+        ..plain("work/widget")
+    });
+    bench.checkouts = bench.checkouts.clone().with_patience(2);
+
+    let begun = std::time::Instant::now();
+    let found = bench.look("work/widget");
+    let took = begun.elapsed();
+
+    assert_eq!((found.base, found.base_from), (None, BaseFrom::Nobody));
+    assert!(took < std::time::Duration::from_secs(6), "it took {took:?}");
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    let mut ps = Command::new("/bin/ps");
+    let all = ps.args(["-axww", "-o", "command="]).output().expect("ps");
+    let all = String::from_utf8_lossy(&all.stdout).into_owned();
+    let left: Vec<&str> = all.lines().filter(|line| line.contains(&address)).collect();
+    assert!(left.is_empty(), "{left:?}");
 }

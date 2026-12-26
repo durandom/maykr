@@ -136,9 +136,17 @@ fn found(home: &Path, made: &Made, path: &Path) -> Option<Checkout> {
     let in_tree = made.worktrees.iter().map(|tree| home.join(tree));
     let in_tree = in_tree.clone().find(|tree| path.starts_with(tree));
     let (layout, top) = match (made.layout, &in_tree) {
-        (Layout::Plain | Layout::Worktree, Some(_)) => (Layout::Worktree, Some(dir.clone())),
-        (Layout::Plain | Layout::Worktree, None) if path.starts_with(&dir) => {
+        (Layout::Plain | Layout::Worktree | Layout::LoneWorktree, Some(_)) => {
+            (Layout::Worktree, Some(dir.clone()))
+        }
+        (Layout::Plain | Layout::Worktree | Layout::LoneWorktree, None)
+            if path.starts_with(&dir) =>
+        {
             (Layout::Plain, Some(dir.clone()))
+        }
+        // A `.bare` alone has no files either.
+        (Layout::BareWithWorktrees, _) if made.worktrees.is_empty() && path.starts_with(&dir) => {
+            (Layout::Bare, None)
         }
         (Layout::BareWithWorktrees, _) if in_tree.is_some() || path == dir => {
             (Layout::BareWithWorktrees, Some(dir.clone()))
@@ -147,7 +155,7 @@ fn found(home: &Path, made: &Made, path: &Path) -> Option<Checkout> {
             (Layout::BareWithWorktrees, Some(dir.clone()))
         }
         // A worktree of a bare repository has no main checkout.
-        (Layout::Bare, Some(tree)) => (Layout::Worktree, Some(tree.clone())),
+        (Layout::Bare, Some(tree)) => (Layout::LoneWorktree, Some(tree.clone())),
         (Layout::Bare, None) if path.starts_with(&dir) => (Layout::Bare, None),
         _ => return None,
     };
@@ -179,7 +187,7 @@ fn found(home: &Path, made: &Made, path: &Path) -> Option<Checkout> {
                 Vec::new()
             }
         }
-        Layout::Plain | Layout::Worktree => in_order().collect(),
+        Layout::Plain | Layout::Worktree | Layout::LoneWorktree => in_order().collect(),
     };
     let old = made.old.as_ref().map(|old| OldStore {
         dir: if old.in_bare {

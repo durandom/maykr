@@ -212,3 +212,22 @@ fn a_path_with_a_line_break_is_refused_before_anything_is_asked() {
     );
     assert_eq!(exec.calls().len(), 0);
 }
+
+#[test]
+fn a_repository_whose_facts_cannot_be_told_apart_or_shown_is_refused() {
+    let path = "path\t/home/tester/work/widget";
+    let said = nothing(&[path, "no\tlines"]);
+    assert!(
+        said.contains("/home/tester/work/widget has a line break"),
+        "{said}"
+    );
+    // A name that is no text would be another directory by the time a
+    // session is opened in it.
+    let odd = "top\t/home/tester/work/wid\u{fffd}get";
+    assert_eq!(nothing(&[path, "layout\tplain", odd]), said);
+    let said = nothing(&[path, "no\telsewhere"]);
+    assert!(
+        said.contains("puts its files in another directory"),
+        "{said}"
+    );
+}

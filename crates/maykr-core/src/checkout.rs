@@ -41,6 +41,9 @@ pub enum Layout {
     /// A worktree beside its main checkout. The main checkout is what is
     /// taken: `Checkout::top` names it.
     Worktree,
+    /// A worktree of a repository that has no main checkout. The worktree
+    /// itself is taken.
+    LoneWorktree,
     /// A bare repository in a directory `.bare`, and its worktrees beside
     /// it. The directory around them is what is taken.
     BareWithWorktrees,
@@ -54,6 +57,9 @@ impl Layout {
         match self {
             Self::Plain => "a plain clone",
             Self::Worktree => "a linked worktree: its main checkout is taken",
+            Self::LoneWorktree => {
+                "a linked worktree of a repository without a main checkout: it is taken itself"
+            }
             Self::BareWithWorktrees => "a bare repository (`.bare`) with its worktrees beside it",
             Self::Bare => "a bare repository: it has no files to work in",
         }
