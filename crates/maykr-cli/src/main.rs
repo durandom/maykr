@@ -43,6 +43,10 @@ fn main() -> ExitCode {
         how: maykr_old_store::HOW,
         here: onboards && std::env::current_dir().is_ok_and(has_old_store),
     });
+    // Many old beads take minutes. Whoever waits sees how far they are.
+    env = env.telling(|line| {
+        let _ = writeln!(std::io::stderr(), "{line}");
+    });
     let mut transport = connect(&env);
     // `git` asks for a credential: its question is on stdin.
     let output = if args.first().is_some_and(|word| word == credential::WORD) {

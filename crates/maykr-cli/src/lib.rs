@@ -17,6 +17,7 @@ pub mod hints;
 pub mod history;
 pub mod onboard;
 pub mod opening;
+pub mod pieces;
 pub mod render;
 pub mod seat;
 pub mod secret;
@@ -54,6 +55,8 @@ pub enum Plan {
     Show(String),
     /// The daemon is asked this.
     Send(Verb),
+    /// The daemon is asked this first, and then for the rest.
+    SendAll(Verb, pieces::Pieces),
 }
 
 /// What one run of the CLI gave.
@@ -130,7 +133,7 @@ fn help_all() -> String {
     out.plain(
         0,
         "stderr",
-        "in a session, at most two lines `hint: ...` on what matters to it now; stdout and the exit code are the same without them",
+        "in a session, at most two lines `hint: ...` on what matters to it now; when many old beads come over, a line for each piece; stdout and the exit code are the same without them",
     );
     out.help(&[
         "Run `maykr <command> --help` for one command".to_owned(),
@@ -182,7 +185,7 @@ fn help_group(word: &str) -> String {
 }
 
 /// Runs the CLI once: reads the command line, asks the daemon at most
-/// once, and gives what to print and the exit code. `args` are the
+/// once (many old beads are the exception: `pieces`), and gives what to print and the exit code. `args` are the
 /// arguments without the name of the program.
 ///
 /// What the daemon adds to its answer for a Session (`hints`) goes to
@@ -190,15 +193,23 @@ fn help_group(word: &str) -> String {
 /// with and without it.
 pub fn run(args: &[String], env: &Env, transport: &mut dyn Transport) -> Output {
     let mut transport = hints::Hinted::new(transport);
-    let mut output = answered(args, env, &mut transport);
+    let mut said = String::new();
+    let mut output = answered(args, env, &mut transport, &mut said);
+    output.stderr.insert_str(0, &said);
     output
         .stderr
         .push_str(&hints::lines(&transport.into_hints()));
     output
 }
 
-/// `run`, without the hints.
-fn answered(args: &[String], env: &Env, transport: &mut dyn Transport) -> Output {
+/// `run`, without the hints. How far a long command is goes to `said` where
+/// nobody reads along.
+fn answered(
+    args: &[String],
+    env: &Env,
+    transport: &mut dyn Transport,
+    said: &mut String,
+) -> Output {
     // What stands behind `--` is no flag of maykr.
     let mut flags = args.iter().take_while(|arg| *arg != "--");
     let json_asked = flags.any(|arg| arg == "--json");
@@ -217,6 +228,7 @@ fn answered(args: &[String], env: &Env, transport: &mut dyn Transport) -> Output
     };
 
     // The request, checked before the daemon is asked anything.
+    let mut pieces = None;
     let mut verb = match command {
         None => Verb::Home {},
         // A guide is text of the program, as the help is.
@@ -238,6 +250,10 @@ fn answered(args: &[String], env: &Env, transport: &mut dyn Transport) -> Output
             };
             match plan {
                 Ok(Plan::Send(verb)) => verb,
+                Ok(Plan::SendAll(first, rest)) => {
+                    pieces = Some(rest);
+                    first
+                }
                 Ok(Plan::Show(stdout)) => return Output::ok(stdout),
                 Err(message) => return usage(json, &Usage::of(command, message)),
             }
@@ -315,7 +331,7 @@ fn answered(args: &[String], env: &Env, transport: &mut dyn Transport) -> Output
             return failure(json, "login_file", &reason, &[help], ERROR);
         }
     };
-    let envelope = Envelope {
+    let mut envelope = Envelope {
         token,
         request: Request { project, verb },
     };
@@ -336,7 +352,23 @@ fn answered(args: &[String], env: &Env, transport: &mut dyn Transport) -> Output
     }
     let head = head.finish();
 
-    let answer = transport.call(&envelope);
+    let mut tell = |line: &str| match env.tells() {
+        Some(tells) => tells(line),
+        None => said.push_str(&format!("{line}\n")),
+    };
+    let (answer, stopped) = match pieces {
+        None => (transport.call(&envelope), None),
+        Some(pieces) => {
+            let sent = pieces.send(&mut envelope, transport, &mut tell);
+            (sent.answer, sent.stopped)
+        }
+    };
+    // An error in one of several requests says how far it was before.
+    let said_so_far = |message: String| match &stopped {
+        Some(stopped) => format!("{}: {message}", stopped.far),
+        None => message,
+    };
+    let go_on = stopped.as_ref().map(|stopped| stopped.next.clone());
     let silent = matches!(answer, Err(TransportError::NoAnswer { .. }));
     // A logout takes the login off this device, whatever the daemon says.
     let forgotten = match kept {
@@ -364,8 +396,10 @@ fn answered(args: &[String], env: &Env, transport: &mut dyn Transport) -> Output
             let mut help = render::advice(&error, Some(&ctx));
             help.extend(gone);
             help.extend(off);
+            help.extend(go_on);
             let code = error.code.as_str();
-            let mut out = failure(json, code, &error.message, &help, ERROR);
+            let message = said_so_far(error.message);
+            let mut out = failure(json, code, &message, &help, ERROR);
             out.stdout.insert_str(0, &head);
             return out;
         }
@@ -403,7 +437,9 @@ fn answered(args: &[String], env: &Env, transport: &mut dyn Transport) -> Output
                     )
                 });
             }
-            let mut out = failure(json, code, &error.to_string(), &help, ERROR);
+            help.extend(go_on);
+            let message = said_so_far(error.to_string());
+            let mut out = failure(json, code, &message, &help, ERROR);
             out.stdout.insert_str(0, &head);
             return out;
         }

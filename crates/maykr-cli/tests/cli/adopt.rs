@@ -4,10 +4,12 @@
 
 use std::path::Path;
 
-use maykr_api::{Envelope, Response, Transport, TransportError};
+use maykr_api::{
+    Credentials, Envelope, InMemory, Part, Request, Response, Transport, TransportError, Verb,
+};
 use maykr_cli::{Env, OldStore, Output, TOKEN_ENV};
 use maykr_client::checkout::Checkout;
-use maykr_core::{Actor, Backlog, BeadKind, BeadStore, LeftOut, OldBead};
+use maykr_core::{Actor, Backlog, Bead, BeadId, BeadKind, BeadStore, LeftOut, OldBead, OldComment};
 use serde_json::{Value, json};
 
 use super::{BIN, World, empty, mission, nobody, parsed, project, text};
@@ -17,6 +19,33 @@ pub const HOW: &str = "Ask the old tool for a file. Keep it outside the checkout
 
 fn old(id: &str, title: &str) -> OldBead {
     OldBead::new(parsed(id), BeadKind::Task, title)
+}
+
+/// Sixty old beads with a long log each, more than one request may bring: all
+/// of them below an epic that stands last. Two wait for each other, one for a
+/// bead that is not there, and one has the id of the tracker here.
+fn great() -> Vec<OldBead> {
+    let said = |n: usize| OldComment {
+        at: super::T0,
+        text: format!("ada: {n}"),
+    };
+    let on = |n: usize| match n {
+        1 => vec![parsed("shop-2")],
+        2 => vec![parsed("shop-1")],
+        3 => vec![parsed("gone-1")],
+        _ => Vec::new(),
+    };
+    let bead = |n: usize| OldBead {
+        closed: n.is_multiple_of(2),
+        parent: Some(parsed("shop-0")),
+        dependencies: on(n).into_iter().collect(),
+        comments: (0..100).map(said).collect(),
+        ..old(&format!("shop-{n}"), "One of many")
+    };
+    let mut beads: Vec<OldBead> = (1..59).map(bead).collect();
+    beads.push(old("bead-1", "The id of the tracker"));
+    beads.push(OldBead::new(parsed("shop-0"), BeadKind::Epic, "All of it"));
+    beads
 }
 
 /// The files there are, by their names.
@@ -41,6 +70,7 @@ fn read(path: &Path) -> Result<Backlog, String> {
         ],
         "odd title.jsonl" => vec![old("shop-1", "\u{1b}[31mRed\u{7}\nand\u{9b}2J more\u{0}")],
         "many.jsonl" => (0..140).map(|n| old(&format!("shop-{n}"), "One")).collect(),
+        "great.jsonl" => great(),
         "huge.jsonl" => vec![OldBead {
             description: "x".repeat(4 * 1024 * 1024),
             ..old("shop-1", "Long")
@@ -83,6 +113,7 @@ fn without_apply_the_daemon_is_asked_nothing_and_the_open_beads_are_shown() {
          project: shop\n\
          from: ../old.jsonl\n\
          old_beads: 3 (2 open, 1 closed)\n\
+         pieces: 1\n\
          open[2]{bead,kind,title}:\n  \
            shop-7qd,epic,Open the shop\n  \
            shop-3,task,\"Say hello, and mean it\"\n\
@@ -191,7 +222,7 @@ fn a_file_that_is_missing_or_wrong_is_said_before_the_daemon_is_asked() {
 }
 
 #[test]
-fn a_backlog_too_large_for_one_request_is_refused_before_it_is_sent() {
+fn a_bead_too_large_for_one_request_is_named_before_anything_is_sent() {
     struct Never;
     impl Transport for Never {
         fn call(&mut self, _: &Envelope) -> Result<Response, TransportError> {
@@ -219,8 +250,13 @@ fn a_backlog_too_large_for_one_request_is_refused_before_it_is_sent() {
         let args: Vec<String> = line.iter().map(|arg| (*arg).to_owned()).collect();
         let out = maykr_cli::run(&args, &env(), &mut Never);
         assert_eq!(out.code, 2, "{line:?}: {}", out.stdout);
-        // How large it is, how much is allowed, and what not to do about it.
-        for said in ["4097 KiB", "4032 KiB", "nothing was sent", "Do not split"] {
+        // Which one, how large it is, how much is allowed, and what to do.
+        for said in [
+            "old bead shop-1 in huge.jsonl takes 4097 KiB",
+            "holds 4032 KiB",
+            "nothing was sent",
+            "take its line out",
+        ] {
             assert!(out.stdout.contains(said), "{said}: {}", out.stdout);
         }
     }
@@ -401,7 +437,7 @@ fn onboard_names_the_flag_where_the_checkout_has_an_old_store() {
 }
 
 #[test]
-fn onboard_shows_the_old_beads_and_brings_them_along_in_one_request() {
+fn onboard_shows_the_old_beads_and_brings_them_along() {
     let w = empty();
     let env = slayer(&w).in_checkout(shop());
     let flags = ["onboard", "--check", "true", "--adopt", "../old.jsonl"];
@@ -410,6 +446,7 @@ fn onboard_shows_the_old_beads_and_brings_them_along_in_one_request() {
     let part = "time_limit: 1800 s\n\
                 from: ../old.jsonl\n\
                 old_beads: 3 (2 open, 1 closed)\n\
+                pieces: 1\n\
                 open[2]{bead,kind,title}:\n";
     assert!(out.stdout.contains(part), "{}", out.stdout);
     assert_eq!(w.slayer(&["project", "list"])["projects"], json!([]));
@@ -443,4 +480,291 @@ fn without_a_reader_nothing_is_adopted() {
     let out = w.run_in(&Env::new(BIN), &line);
     assert_eq!(out.code, 2);
     assert!(out.stdout.contains("reads no old store"), "{}", out.stdout);
+}
+
+/// The daemon, asked by a CLI that sends several requests. Before each the
+/// test may do something, and it says whether the daemon is there at all.
+struct Between<'a, F: FnMut(usize) -> bool> {
+    w: &'a World,
+    before: F,
+    /// How many beads each request had, and which part it was.
+    asked: Vec<(usize, Part)>,
+}
+
+impl<'a, F: FnMut(usize) -> bool> Between<'a, F> {
+    fn new(w: &'a World, before: F) -> Self {
+        let asked = Vec::new();
+        Self { w, before, asked }
+    }
+
+    fn run(&mut self, env: &Env, line: &[&str]) -> Output {
+        let args: Vec<String> = line.iter().map(|arg| (*arg).to_owned()).collect();
+        maykr_cli::run(&args, env, self)
+    }
+}
+
+impl<F: FnMut(usize) -> bool> Transport for Between<'_, F> {
+    fn call(&mut self, envelope: &Envelope) -> Result<Response, TransportError> {
+        if let Verb::ProjectAdopt { backlog, part, .. }
+        | Verb::ProjectDeclare {
+            backlog: Some(backlog),
+            part,
+            ..
+        } = &envelope.request.verb
+        {
+            self.asked.push((backlog.beads.len(), part.clone()));
+        }
+        if !(self.before)(self.asked.len()) {
+            let waited = std::time::Duration::from_secs(110);
+            return Err(TransportError::NoAnswer { waited });
+        }
+        let mut api = self.w.api();
+        let now = self.w.now();
+        InMemory::new(|request: &Request, who: &Credentials| api.answer(request, who, now))
+            .call(envelope)
+    }
+}
+
+const GREAT: [&str; 5] = ["project", "adopt", "maykr", "great.jsonl", "--apply"];
+
+/// The old beads a store holds, by what an adoption says of them.
+fn held(w: &World, project: &str) -> Vec<Bead> {
+    let all = w.projects.store(&parsed(project)).list(&Default::default());
+    let old = |bead: &Bead| bead.id.as_str().starts_with("shop-") && !bead.labels.is_empty();
+    let mut beads: Vec<Bead> = all.unwrap().into_iter().filter(old).collect();
+    for comment in beads.iter_mut().flat_map(|bead| &mut bead.comments) {
+        comment.seq = maykr_core::ChangeSeq(0);
+    }
+    beads.sort_by(|one, other| one.id.cmp(&other.id));
+    beads
+}
+
+/// What one request would have made of the same beads.
+fn at_once() -> (Vec<Bead>, maykr_core::Adopted) {
+    let (w, _) = project();
+    let done = w.store().adopt(&great(), w.now()).unwrap();
+    (held(&w, "maykr"), done)
+}
+
+#[test]
+fn the_preview_says_how_many_pieces_there_will_be() {
+    let w = nobody();
+    let line = ["project", "adopt", "shop", "great.jsonl"];
+    let out = w.run_in(&env(), &line);
+    assert!(out.stdout.contains("\npieces: 3\n"), "{}", out.stdout);
+    let help = "With --apply the old beads go to the daemon in 3 pieces, one after the other";
+    assert!(out.stdout.contains(help), "{}", out.stdout);
+    let line = [&line[..], &["--json"]].concat();
+    assert_eq!(json_of(&w.run_in(&env(), &line))["pieces"], 3);
+    let line = ["onboard", "--adopt", "great.jsonl"];
+    let out = w.run_in(&env(), &line);
+    assert!(out.stdout.contains("\npieces: 3\n"), "{}", out.stdout);
+    assert!(out.stdout.contains(help), "{}", out.stdout);
+}
+
+#[test]
+fn many_old_beads_go_in_pieces_and_the_answer_is_that_of_one_request() {
+    let (w, tracker) = project();
+    let mut daemon = Between::new(&w, |_| true);
+
+    let out = daemon.run(&slayer(&w), &[&GREAT[..], &["--json"]].concat());
+
+    assert_eq!(out.code, 0, "{}", out.stdout);
+    let (whole, once) = at_once();
+    assert_eq!(held(&w, "maykr"), whole);
+    // The last one brings nothing: it has the tracker told.
+    let [first, second, third, last] = &daemon.asked[..] else {
+        panic!("{:?}", daemon.asked);
+    };
+    assert_eq!(first.0 + second.0 + third.0, great().len());
+    for piece in [first, second, third] {
+        assert_eq!(piece.1, Part::Piece);
+    }
+    assert!(matches!(last, (0, Part::Last { .. })));
+    // One line of JSON, with the sums.
+    assert_eq!(out.stdout.lines().count(), 1);
+    let said = json_of(&out);
+    assert_eq!(said["type"], "project_adopted");
+    let adopted = &said["adopted"];
+    assert_eq!(adopted["open"], 30);
+    assert_eq!(adopted["closed"], 29);
+    assert_eq!(adopted["there"], 0);
+    assert_eq!(adopted["taken"], json!(["bead-1"]));
+    let mut dropped: Vec<Value> = adopted["dropped"].as_array().unwrap().clone();
+    dropped.sort_by_key(|link| text(&link["from"]).to_owned());
+    let mut expected = once.dropped;
+    expected.sort_by(|one, other| one.from.cmp(&other.from));
+    assert_eq!(expected.len(), 2);
+    assert_eq!(Value::from(dropped), json!(expected));
+    assert_eq!(said["left_out"][0]["what"], "agent beads");
+    // Whoever waits hears after each piece how far it is.
+    let mut there = 0;
+    let lines = (1..).zip([first, second, third]).map(|(n, piece)| {
+        there += piece.0;
+        // The one whose id is in use did not come.
+        let here = there - usize::from(there == 60);
+        format!("adopt: piece {n} of 3 is done, {here} of 60 old beads are there\n")
+    });
+    let lines: String = lines.collect();
+    assert!(
+        there == 60 && lines == out.stderr,
+        "{lines}\n{}",
+        out.stderr
+    );
+    // The tracker is told once, all of it.
+    let comments = w.store().show(&tracker).unwrap().comments;
+    let [note] = &comments[..] else {
+        panic!("one comment: {comments:?}");
+    };
+    let start = "Old beads came over: 59 (30 open, 29 closed). There already: 0.\n\
+                 Left out: 2 agent beads, 1 steering labels.\n\
+                 Left out, their id is in use here: bead-1.\n\
+                 Links that were not made: ";
+    assert!(note.text.starts_with(start), "{}", note.text);
+}
+
+/// A daemon that ends, a cable that is pulled: what was sent is there, and
+/// the same command finds it and brings the rest.
+#[test]
+fn a_stop_between_two_pieces_is_finished_by_the_same_command() {
+    for stop in 1..=4 {
+        let (w, tracker) = project();
+        let out = Between::new(&w, |n| n < stop).run(&slayer(&w), &GREAT);
+        assert_eq!(out.code, 1, "{}", out.stdout);
+        assert_eq!(out.stderr.lines().count(), stop - 1);
+        let there = held(&w, "maykr").len();
+        let far = match stop {
+            4 => format!(
+                "all 3 pieces came over, {there} of 60 old beads, but the tracker was not told: "
+            ),
+            _ => format!("{there} of 60 old beads came over, and then piece {stop} of 3 failed: "),
+        };
+        assert!(out.stdout.contains(&far), "{far}\n{}", out.stdout);
+        let next = "`maykr project adopt maykr great.jsonl --apply` brings the rest";
+        assert!(out.stdout.contains(next), "{}", out.stdout);
+        assert_eq!(w.store().show(&tracker).unwrap().comments, []);
+
+        let out = Between::new(&w, |_| true).run(&slayer(&w), &GREAT);
+
+        assert_eq!(out.code, 0, "{}", out.stdout);
+        let said = format!("\nthere_already: {there}\n");
+        assert!(out.stdout.contains(&said), "{said}{}", out.stdout);
+        assert_eq!(held(&w, "maykr"), at_once().0);
+        assert_eq!(w.store().show(&tracker).unwrap().comments.len(), 1);
+    }
+}
+
+/// The Slayer looks at what came and gives a go while the rest is under way.
+#[test]
+fn a_go_between_two_pieces_stops_the_next_and_a_hold_lets_the_rest_come() {
+    let (w, _) = project();
+    let epic: BeadId = parsed("shop-0");
+    let out = Between::new(&w, |n| {
+        if n == 3 {
+            w.steer(&["go"], &epic);
+        }
+        true
+    })
+    .run(&slayer(&w), &[&GREAT[..], &["--json"]].concat());
+
+    assert_eq!(out.code, 1, "{}", out.stdout);
+    let there = held(&w, "maykr").len();
+    assert!(there > 20 && there < 50, "{there}");
+    let error = json_of(&out);
+    assert_eq!(error["error"]["code"], "refused");
+    let message = text(&error["error"]["message"]);
+    let start = format!("{there} of 60 old beads came over, and then piece 3 of 3 failed: ");
+    assert!(message.starts_with(&start), "{message}");
+    assert!(message.contains("put a hold on shop-0"), "{message}");
+    let next = "`maykr project adopt maykr great.jsonl --apply` brings the rest, after what the \
+                error asks for: no bead comes twice";
+    assert_eq!(error["help"], json!([next]));
+
+    w.steer(&["hold"], &epic);
+    let out = Between::new(&w, |_| true).run(&slayer(&w), &GREAT);
+    assert_eq!(out.code, 0, "{}", out.stdout);
+    assert_eq!(held(&w, "maykr").len(), 59);
+}
+
+const ONBOARD: [&str; 10] = [
+    "onboard",
+    "--key",
+    "shop",
+    "--remote",
+    "/srv/shop.git",
+    "--check",
+    "true",
+    "--adopt",
+    "great.jsonl",
+    "--apply",
+];
+
+#[test]
+fn a_new_project_comes_with_the_first_piece_and_the_rest_follow() {
+    let w = empty();
+    let mut daemon = Between::new(&w, |_| true);
+    let out = daemon.run(&slayer(&w), &ONBOARD);
+    assert_eq!(out.code, 0, "{}", out.stdout);
+    assert_eq!(daemon.asked.len(), 4);
+    // The answer is that of an onboarding, with the sums of all pieces.
+    let part = "  gate.toml,written\n\
+                adopted: 59 (30 open, 29 closed)\n\
+                there_already: 0\n\
+                left_out[2]{what,count}:\n";
+    assert!(out.stdout.starts_with("project: shop\ncreated: true\n"));
+    assert!(out.stdout.contains(part), "{}", out.stdout);
+    assert_eq!(held(&w, "shop"), at_once().0);
+}
+
+#[test]
+fn an_error_in_a_later_piece_says_that_the_project_is_there() {
+    let w = empty();
+    let out = Between::new(&w, |n| n < 3).run(&slayer(&w), &ONBOARD);
+    assert_eq!(out.code, 1);
+    let there = held(&w, "shop").len();
+    let far = format!(
+        "project shop is there, {there} of 60 old beads came over, and then piece 3 of 3 failed"
+    );
+    assert!(there > 20 && out.stdout.contains(&far), "{}", out.stdout);
+    let next = "maykr project adopt shop great.jsonl --apply";
+    assert!(out.stdout.contains(next), "{}", out.stdout);
+    let words: Vec<&str> = next.split(' ').skip(1).collect();
+    let out = Between::new(&w, |_| true).run(&slayer(&w), &words);
+    assert_eq!(out.code, 0, "{}", out.stdout);
+    assert_eq!(held(&w, "shop"), at_once().0);
+
+    // Before the first answer nobody knows whether the Project is there.
+    let w = empty();
+    let out = Between::new(&w, |_| false).run(&slayer(&w), &ONBOARD);
+    assert!(!out.stdout.contains("shop is there"), "{}", out.stdout);
+    let far = "0 of 60 old beads came over, and then piece 1 of 3 failed: ";
+    assert!(out.stdout.contains(far), "{}", out.stdout);
+    let next = "When the Project is there, `maykr project adopt shop great.jsonl --apply` brings";
+    assert!(out.stdout.contains(next), "{}", out.stdout);
+}
+
+/// The beads are there: it is no error, and it is said.
+#[test]
+fn a_store_that_was_not_cleaned_is_named_in_the_answer() {
+    let answer = maykr_api::Reply::ProjectAdopted {
+        project: parsed("maykr"),
+        adopted: maykr_api::AdoptedView {
+            open: 1,
+            not_cleaned: Some("the disk is full".to_owned()),
+            ..Default::default()
+        },
+        left_out: Vec::new(),
+    };
+    let ctx = maykr_cli::render::Ctx {
+        command: maykr_cli::commands::command(&["project", "adopt"]).unwrap(),
+        parsed: &Default::default(),
+        project: None,
+        by_hand: false,
+    };
+    let said = maykr_cli::render::reply(&answer, &ctx);
+    assert!(said.contains("\nnot_cleaned: the disk is full\n"), "{said}");
+    assert!(
+        said.contains("The beads are there. Only the clean"),
+        "{said}"
+    );
 }

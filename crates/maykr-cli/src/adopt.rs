@@ -7,14 +7,17 @@
 //! the daemon is asked nothing: what would come over is shown.
 
 use std::path::Path;
+use std::time::Duration;
 
-use maykr_api::Verb;
+use maykr_api::{Part, Verb};
 use maykr_client::Env;
+use maykr_core::pieces::{Limits, pieces};
 use maykr_core::{Backlog, LeftOut, OldBead, ProjectKey};
 use maykr_daemon::MAX_LINE;
 
 use crate::Plan;
 use crate::args::Parsed;
+use crate::pieces::Pieces;
 use crate::toon::{Cell, Toon};
 
 /// The words of the command of its own.
@@ -24,6 +27,16 @@ pub const WORDS: [&str; 2] = ["project", "adopt"];
 /// line, and the daemon reads none that is longer than `MAX_LINE`. What is
 /// left is for the rest of the request.
 const ROOM: u64 = MAX_LINE - 64 * KIB;
+
+/// How much one request of several may be. The daemon has the import done
+/// twice for each, once to try it, and answers nobody else meanwhile. Three
+/// seconds of work are some 350 beads of the usual sort; on a machine that is
+/// five times slower the import is still far from the limit of one call.
+const PIECE: Limits = Limits {
+    work: Duration::from_secs(3),
+    length: ROOM as usize / 2,
+    request: ROOM as usize,
+};
 
 const KIB: u64 = 1024;
 
@@ -44,6 +57,8 @@ pub(crate) fn shell(word: &str) -> String {
 pub(crate) struct Old {
     pub file: String,
     pub backlog: Backlog,
+    /// The beads as they are sent, one request for each. One at least.
+    pieces: Vec<Vec<OldBead>>,
 }
 
 impl Old {
@@ -54,19 +69,58 @@ impl Old {
             return Err("this client reads no old store".to_owned());
         };
         let backlog = (store.read)(Path::new(file))?;
-        let line = serde_json::to_string(&backlog).map_err(|error| error.to_string())?;
-        let size = line.len() as u64;
-        if size > ROOM {
-            return Err(format!(
-                "the old beads in {file} take {} KiB, and one request holds {} KiB: nothing was \
-                 sent. Do not split the file by hand: a link to a bead of another piece would be \
-                 lost",
-                size.div_ceil(KIB),
+        // A bead that cannot be written cannot be sent either.
+        let length =
+            |bead: &OldBead| serde_json::to_string(bead).map_or(usize::MAX, |s| s.len() + 1);
+        let pieces = pieces(backlog.beads.clone(), PIECE, length).map_err(|long| {
+            format!(
+                "old bead {} in {file} takes {} KiB, and one request holds {} KiB: nothing was \
+                 sent. Shorten it in the file, or take its line out",
+                long.bead,
+                (long.length as u64).div_ceil(KIB),
                 ROOM / KIB
-            ));
-        }
+            )
+        })?;
         let file = file.to_owned();
-        Ok(Self { file, backlog })
+        Ok(Self {
+            file,
+            backlog,
+            pieces,
+        })
+    }
+
+    /// The requests that bring them. `first` makes the one with the first
+    /// piece, or with all of them when that is one.
+    pub fn send(self, project: ProjectKey, first: impl FnOnce(Backlog, Part) -> Verb) -> Plan {
+        if self.pieces.len() < 2 {
+            return Plan::Send(first(self.backlog, Part::All));
+        }
+        let beads = self.backlog.beads.len();
+        let mut rest = self.pieces;
+        let backlog = Backlog {
+            beads: rest.remove(0),
+            left_out: Vec::new(),
+        };
+        let pieces = Pieces {
+            project,
+            rest,
+            left_out: self.backlog.left_out,
+            beads,
+            from: self.file,
+        };
+        Plan::SendAll(first(backlog, Part::Piece), pieces)
+    }
+
+    /// What there is to say of several pieces before they are sent.
+    pub fn in_pieces(&self) -> Option<String> {
+        let many = self.pieces.len();
+        (many > 1).then(|| {
+            format!(
+                "With --apply the old beads go to the daemon in {many} pieces, one after the \
+                 other: give the command some minutes. A stop leaves whole pieces, and the same \
+                 command brings the rest"
+            )
+        })
     }
 
     /// The ones that were not done, and how many were.
@@ -82,6 +136,7 @@ impl Old {
         let (open, closed) = self.sorted();
         out.text(0, "from", &self.file);
         out.plain(0, "old_beads", count(open.len(), closed));
+        out.plain(0, "pieces", self.pieces.len());
         if !open.is_empty() {
             let rows: Vec<Vec<Cell>> = open
                 .iter()
@@ -115,6 +170,7 @@ impl Old {
         serde_json::json!({
             "from": self.file,
             "old_beads": { "open": open.len(), "closed": closed },
+            "pieces": self.pieces.len(),
             "open": open.iter().map(row).collect::<Vec<_>>(),
             "left_out": self.backlog.left_out,
         })
@@ -151,23 +207,24 @@ pub fn plan(parsed: &Parsed, env: &Env, json: bool) -> Result<Plan, String> {
     }
     let old = Old::read(env, file)?;
     if parsed.has("apply") {
-        let backlog = old.backlog;
-        return Ok(Plan::Send(Verb::ProjectAdopt {
-            project,
+        let first = |backlog, part| Verb::ProjectAdopt {
+            project: project.clone(),
             backlog,
-            part: maykr_api::Part::All,
-        }));
+            part,
+        };
+        return Ok(old.send(project.clone(), first));
     }
-    let help = [format!(
+    let next = format!(
         "Show this to the Slayer. On their yes run `maykr {} {project} {} --apply`",
         WORDS.join(" "),
         shell(file)
-    )];
+    );
+    let help: Vec<String> = old.in_pieces().into_iter().chain([next]).collect();
     if json {
         let mut line = old.json();
         line["type"] = "adopt_preview".into();
         line["project"] = project.as_str().into();
-        line["help"] = help.to_vec().into();
+        line["help"] = help.into();
         return Ok(Plan::Show(format!("{line}\n")));
     }
     let mut out = Toon::new();

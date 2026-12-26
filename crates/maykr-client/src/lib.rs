@@ -79,6 +79,8 @@ pub struct Env {
     piped: Option<Secret>,
     /// What reads old beads. `None`: this client reads none.
     old_store: Option<OldStore>,
+    /// What says how far a long command is, while it is at it.
+    tells: Option<fn(&str)>,
 }
 
 /// Whose token a call goes with.
@@ -106,6 +108,7 @@ impl Env {
             seats: None,
             piped: None,
             old_store: None,
+            tells: None,
         }
     }
 
@@ -219,6 +222,19 @@ impl Env {
     /// What reads old beads, when this client can.
     pub fn old_store(&self) -> Option<OldStore> {
         self.old_store
+    }
+
+    /// The same environment, in which somebody reads along: a command that
+    /// takes long hands this a line now and then.
+    #[must_use]
+    pub fn telling(mut self, tells: fn(&str)) -> Self {
+        self.tells = Some(tells);
+        self
+    }
+
+    /// What says how far a long command is, when somebody reads along.
+    pub fn tells(&self) -> Option<fn(&str)> {
+        self.tells
     }
 
     /// The same environment, on a device of this name.
@@ -349,6 +365,7 @@ impl Env {
             seats,
             piped: None,
             old_store: None,
+            tells: None,
         }
     }
 

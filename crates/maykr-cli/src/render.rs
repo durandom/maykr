@@ -544,6 +544,14 @@ fn adopted(
                 .to_owned(),
         );
     }
+    if let Some(why) = &adopted.not_cleaned {
+        out.text(0, "not_cleaned", why);
+        hints.push(
+            "The beads are there. Only the clean of the store after them failed: it takes more \
+             room on the disk until old beads come over the next time"
+                .to_owned(),
+        );
+    }
     hints.push(format!(
         "Run `maykr list --label {ADOPTED} --state open --project {project}`. Nothing starts \
          without a go"

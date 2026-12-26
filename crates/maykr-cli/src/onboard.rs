@@ -11,7 +11,7 @@
 //! look. Nor are old beads taken along unasked: where the checkout has an
 //! old store, the preview says so.
 
-use maykr_api::{Declaration, Verb};
+use maykr_api::{Declaration, Part, Verb};
 use maykr_client::Env;
 use maykr_client::checkout::Checkout;
 use maykr_core::{ProjectKey, Repository};
@@ -225,6 +225,7 @@ impl Proposal {
                  then add `--adopt <file>`. {how}"
             ));
         }
+        help.extend(self.old.as_ref().and_then(Old::in_pieces));
         if self.missing().is_empty() {
             help.push(format!(
                 "Show this to the Slayer. On their yes run `{}`",
@@ -287,8 +288,9 @@ impl Proposal {
         out.finish()
     }
 
-    /// The request that declares it. An error says what is missing.
-    fn declare(self) -> Result<Verb, String> {
+    /// The request that declares it, and the ones behind it when many old
+    /// beads come along. An error says what is missing.
+    fn declare(self) -> Result<Plan, String> {
         let missing = self.missing();
         let (Some(project), Some(remote), Some(check)) = (self.key, self.remote, self.check) else {
             return Err(format!(
@@ -299,17 +301,23 @@ impl Proposal {
         };
         let mut command: Vec<String> = SHELL.map(str::to_owned).into();
         command.push(check);
-        Ok(Verb::ProjectDeclare {
+        let declaration = Declaration {
+            remote,
+            base: self.base,
+            repository: self.repository,
+            check: command,
+            time_limit: self.time_limit,
+        };
+        let key = project.clone();
+        let declare = |backlog, part| Verb::ProjectDeclare {
             project,
-            declaration: Declaration {
-                remote,
-                base: self.base,
-                repository: self.repository,
-                check: command,
-                time_limit: self.time_limit,
-            },
-            backlog: self.old.map(|old| old.backlog),
-            part: maykr_api::Part::All,
+            declaration,
+            backlog,
+            part,
+        };
+        Ok(match self.old {
+            None => Plan::Send(declare(None, Part::All)),
+            Some(old) => old.send(key, |backlog, part| declare(Some(backlog), part)),
         })
     }
 }
@@ -319,7 +327,7 @@ impl Proposal {
 pub fn plan(parsed: &Parsed, env: &Env, json: bool) -> Result<Plan, String> {
     let proposal = Proposal::new(parsed, env)?;
     if parsed.has("apply") {
-        return proposal.declare().map(Plan::Send);
+        return proposal.declare();
     }
     Ok(Plan::Show(proposal.show(json)))
 }
