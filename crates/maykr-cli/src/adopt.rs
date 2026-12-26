@@ -162,11 +162,18 @@ impl Old {
         let pieces = pieces(backlog.beads.clone(), PIECE, length).map_err(|long| {
             format!(
                 "old bead {} from {} takes {} KiB, and one request holds {} KiB: nothing was \
-                 sent. Shorten it in the file, or take its line out",
+                 sent. {}",
                 long.bead,
                 source.place(),
                 (long.length as u64).div_ceil(KIB),
-                ROOM / KIB
+                ROOM / KIB,
+                match &source {
+                    Source::File(_) => "Shorten it in the file, or take its line out".to_owned(),
+                    Source::Store { .. } => format!(
+                        "Shorten it there, or make a file, take its line out and name the file. {}",
+                        store.how
+                    ),
+                }
             )
         })?;
         Ok(Self {
@@ -198,16 +205,26 @@ impl Old {
         Plan::SendAll(first(backlog, Part::Piece), pieces)
     }
 
-    /// What there is to say of several pieces before they are sent.
-    pub fn in_pieces(&self) -> Option<String> {
+    /// What there is to say in a preview: that nothing of it is kept where
+    /// the tool is asked, and that there are several pieces.
+    pub fn to_know(&self) -> Vec<String> {
+        let mut help = Vec::new();
+        if matches!(self.source, Source::Store { .. }) {
+            help.push(
+                "--apply has the store exported anew: what is written there after this preview \
+                 comes over too. The answer counts what came"
+                    .to_owned(),
+            );
+        }
         let many = self.pieces.len();
-        (many > 1).then(|| {
-            format!(
+        if many > 1 {
+            help.push(format!(
                 "With --apply the old beads go to the daemon in {many} pieces, one after the \
                  other: give the command some minutes. A stop leaves whole pieces, and the same \
                  command brings the rest"
-            )
-        })
+            ));
+        }
+        help
     }
 
     /// The ones that were not done, and how many were.
@@ -307,7 +324,8 @@ pub fn plan(parsed: &Parsed, env: &Env, json: bool) -> Result<Plan, String> {
         WORDS.join(" "),
         old.source.words()
     );
-    let help: Vec<String> = old.in_pieces().into_iter().chain([next]).collect();
+    let mut help = old.to_know();
+    help.push(next);
     if json {
         let mut line = old.json();
         line["type"] = "adopt_preview".into();

@@ -803,8 +803,12 @@ fn from_a_directory_the_beads_come_as_from_a_file() {
     let out = w.run_in(&env(), &line);
     assert_eq!(out.code, 0, "{}", out.stdout);
     assert_eq!(exports(), [("../shop".to_owned(), None)]);
+    // Nothing is kept from the preview, and whoever says yes is told.
+    let anew = "help[2]:\n  --apply has the store exported anew: what is written there after this \
+                preview comes over too. The answer counts what came\n  ";
+    assert!(out.stdout.contains(anew), "{}", out.stdout);
     assert_eq!(
-        out.stdout,
+        out.stdout.replace(anew, "help[1]: "),
         by_file
             .stdout
             .replace("from: ../old.jsonl", "from: ../shop")
@@ -832,6 +836,7 @@ fn from_a_directory_the_beads_come_as_from_a_file() {
     let line = ["onboard", "--check", "true", "--adopt-from", "."];
     let out = w.run_in(&env().in_checkout(shop()), &line);
     assert!(out.stdout.contains("\nfrom: .\n"), "{}", out.stdout);
+    assert!(out.stdout.contains("exported anew"), "{}", out.stdout);
     let next = "--check true --adopt-from . --apply`";
     assert!(out.stdout.contains(next), "{}", out.stdout);
     assert_eq!(exports().len(), 1);
@@ -843,7 +848,9 @@ struct LoginFile(std::path::PathBuf);
 
 impl LoginFile {
     fn new() -> Self {
-        let name = format!("maykr-adopt-login-{}", std::process::id());
+        static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let name = format!("maykr-adopt-login-{}-{n}", std::process::id());
         Self(std::env::temp_dir().join(name))
     }
 
@@ -914,6 +921,57 @@ fn an_export_that_fails_is_a_wrong_command_line_and_nothing_is_sent() {
     assert_eq!(out.code, 2);
     let said = "old bead shop-1 from ../huge takes 4097 KiB";
     assert!(out.stdout.contains(said), "{}", out.stdout);
+    // There is no file to take a line out of. The way to one is named.
+    let said = "Shorten it there, or make a file, take its line out and name the file";
+    assert!(out.stdout.contains(said), "{}", out.stdout);
+    assert!(out.stdout.contains(HOW), "{}", out.stdout);
+
+    // The same when the store here does not take one.
+    let login = LoginFile::new();
+    let (w, _) = project();
+    w.store().refuse_comments(Some("the disk is full"));
+    let line = [
+        "project",
+        "adopt",
+        "maykr",
+        "--from-store",
+        "../shop",
+        "--apply",
+    ];
+    let out = w.run_in(&login.of(&w), &line);
+    assert_eq!(out.code, 1, "{}", out.stdout);
+    let next = "When the store does not take a bead, correct it in the old store, or make a file \
+                without it and name that";
+    assert!(out.stdout.contains(next), "{}", out.stdout);
+}
+
+/// Two shells at once, with the same file and with another one that has some
+/// of the same ids. The daemon does one request after the other, so every
+/// bead comes once, whoever brings it, and each command tells the tracker
+/// once.
+#[test]
+fn two_adoptions_at_once_bring_every_bead_once() {
+    for (other, all) in [("great.jsonl", 59), ("many.jsonl", 140)] {
+        for between in 1..=4 {
+            let (w, tracker) = project();
+            let second = ["project", "adopt", "maykr", other, "--apply"];
+            let out = Between::new(&w, |n| {
+                if n == between {
+                    let out = Between::new(&w, |_| true).run(&slayer(&w), &second);
+                    assert_eq!(out.code, 0, "{}", out.stdout);
+                }
+                true
+            })
+            .run(&slayer(&w), &GREAT);
+            assert_eq!(out.code, 0, "{}", out.stdout);
+            let held = held(&w, "maykr");
+            assert_eq!(held.len(), all);
+            if other == GREAT[3] {
+                assert_eq!(held, at_once().0);
+            }
+            assert_eq!(w.store().show(&tracker).unwrap().comments.len(), 2);
+        }
+    }
 }
 
 #[test]

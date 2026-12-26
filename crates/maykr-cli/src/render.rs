@@ -71,6 +71,11 @@ impl Ctx<'_> {
         }
     }
 
+    /// Whether the command has the tool of an old store export them.
+    fn exports(&self) -> bool {
+        adopt::runs_the_tool(self.command.path, self.parsed)
+    }
+
     /// Whether the command brings old beads.
     fn adopts(&self) -> bool {
         self.is(&adopt::WORDS)
@@ -1214,6 +1219,11 @@ pub fn advice(error: &ApiError, ctx: Option<&Ctx>) -> Vec<String> {
             "to see the secrets, who each is for and whether it has a value",
         )],
         // Some of them may be there: `Unavailable` says nothing of that.
+        ErrorCode::Unavailable if ctx.is_some_and(Ctx::exports) => vec![
+            "The same command may be run again, no bead comes twice. When the store does not take \
+             a bead, correct it in the old store, or make a file without it and name that"
+                .to_owned(),
+        ],
         ErrorCode::Unavailable if ctx.is_some_and(Ctx::adopts) => vec![
             "The same command may be run again, no bead comes twice. When the store does not take \
              a bead, take its line out of the file first"
