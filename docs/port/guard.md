@@ -148,7 +148,7 @@ that wants to can change the rules in the directory of its Session.
   `0` is off is from the documentation.
 - **A value in a profile that claude does not take**, such as a text where it wants a number. claude may then leave out the
   whole settings file, the guard with it, after a question at the window. The daemon looks at the shape of `hooks` alone. So after
-  a change of `harness/claude.toml` look at the next Session: `/status` there names what did not load.
+  a change of `harness/claude.toml` look at the next Session: `/hooks` there must list the guard.
 - **Whether claude asks at all** was shown by no real Session yet. The daemon proves that the guard answers; the
   first look at a real one is yours:
 

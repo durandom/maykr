@@ -97,7 +97,8 @@ harness_guard_contract!(|| Box::new(Bench::new()));
   version shows a warning about an event it does not know, and stops at it. It can be added when the oldest version goes up.
 - **A hook of a layer that rewrites a command** (`updatedInput`) may change it after the guard judged it. maykr ships none.
 - **A policy of the host** can switch hooks off (`allowManagedHooksOnly`, `disableAllHooks`). `leaks` says so. Nothing looks for it.
-- **`maykrd check` does not notice an old `maykr-shim`.** For that it would have to write rules. The trial before a start does.
+- **`maykrd check` notices a `maykr-shim` from before the guard** (since the review), but not one that belongs to another version of the
+  tool. For that it would have to write rules. The trial before a start does.
 - **On the daemon's own host the `maykr-shim` is a person's**, and the daemon places the tool. Both go up together, or no Session starts.
 - **The archive needs `xz` on Linux.** Nothing checks that before the upgrade fails.
 - The trial costs two more commands at a start, on another Arena two more round trips.
@@ -150,3 +151,84 @@ The step that `guard1` words ("The guard is there and nothing asks it yet") gets
 > before every start, tries the very words of the hook on the Arena: `git status` must go and `git reset --hard` must not, or nothing
 > starts. A seat taken by hand has no guard. That a real claude asks was not seen yet. codex and pi follow. Details:
 > `docs/build/guard2.md`, `docs/port/guard.md`.
+
+## Review
+
+A second pair of eyes tried to break the package, on `b23b68e`. Each mend was red before it.
+
+### Broken, and mended
+
+- **A profile could switch every hook off by a variable.** claude runs no hook in bare mode and in safe mode, not even one from
+  `--settings`, and `CLAUDE_CODE_SIMPLE` or `CLAUDE_CODE_SAFE_MODE` is enough for that. A profile that names one is refused, and the
+  daemon sets both to `0`. Test: `no_variable_switches_the_guard_off`.
+- **A slip in a hook of a layer went into the settings file.** claude may leave out a whole file it cannot read, the guard with
+  it. Each event must be a list of entries with typed hooks. Test: `hooks_the_program_would_not_read_are_refused`.
+- **A claude older than 2.1.295 was started.** It does not know `onFailure`, so a guard that breaks off lets the command run. The trial
+  cannot see that. A start asks for the version now, within the time of a command that looks after files.
+  Tests: `nothing_starts_on_a_harness_that_goes_on_when_the_guard_fails`, `a_command_that_only_moves_files_there_gets_little_time`.
+- **A `guard.toml` that is a link to nowhere counted as none**, and the shipped rules were taken without a word. It is an
+  error. Test: `a_file_that_cannot_be_read_is_an_error_and_not_the_shipped_rules`.
+- **What lay in the `guard` directory of a Session from before stayed there.** It is made anew before the rules are written.
+  Test: `nothing_from_before_lies_beside_the_rules_of_a_session`.
+- **`maykrd check` said "the guard answers" with a `maykr-shim` from before the guard**, and then nothing started. That is what a
+  host has after half an upgrade. The check asks that program two questions that need no rules, and names it.
+  Tests: `a_program_behind_the_shims_that_is_no_guard_is_named`, a case in `what_is_missing_on_an_arena_gets_one_line_with_what_to_do`,
+  `whoever_only_looks_hears_a_go_and_a_no_without_the_tool`.
+- **The steps for a host that has the tabs already were missing.** They are in `docs/port/guard.md`, "From the tabs version to the
+  guard". In `docs/port/tabs.md`, step 9 named the upgrade of `maykr` on another Arena after that of the tool. It comes first.
+
+### The hook, the trial and the check, as if untested
+
+43 faults were put in, one at a time: 13 in the hook and what a profile may say, 13 in the trial and the rules of a Session, 15 in the
+check and where the tool lies, 2 in the files of the daemon crate. Each was noticed by a test about that very thing. Most of the faults in the
+builder's own lines were noticed by the builder's own tests. What those tests missed is the list above: they asked whether the hook is there and
+answers, and not whether claude would run it, nor what is said about the program behind the shims.
+
+### Tried, and it held
+
+- **The words of the settings are the words of the trial**: one value, made once. A word added after the trial is noticed.
+- **Every way to a start goes through the trial**: a Sentinel, a UAC that is opened, a restart, this host and another. No start resumes a
+  conversation today. A Session that runs is left alone, and so are its files.
+- **Rules**: half-written ones are not possible (written beside and moved, with the count of bytes). A Project's file can add and
+  can open single rules, but not empty the shipped ones, and not open the rule the trial needs. An unknown key is an error.
+- **A layer** cannot remove the hook, put one before it, or give its event another shape.
+- **A worktree that has the home in it** is not named to the guard, and nothing starts there.
+- **A seat taken by hand** is given a terminal and a text, and nothing of the guard is asked for it, with the tool there or away
+  (`a_seat_taken_by_hand_is_told_what_a_session_of_the_coordinating_role_is_told`, extended). It does not stand against the upgrade of the
+  tool either. No other way to a Session goes past `Seats::place`.
+- **The stand-in for the tool** stops `git reset --hard` and lets the rest go. A tool that lets all go starts nothing in the tests. The
+  rehearsal proves what the note says and no more: the hook is in the settings, blocks on failure, and its words answer. The program
+  in the Session asks because it was written to.
+
+### Open
+
+- **A value of a profile that claude does not take**, outside `hooks`, may cost the whole settings file. Only a real claude can say.
+- That `0` switches the two modes off is from its documentation. No real claude was asked: `tests/real.rs` was not run.
+- Whether a worktree has the home in it is told by the text of the two paths. A link between them is not seen.
+- Programs replaced while a Session runs change what that Session asks. With another version of the tool it gets a no for
+  everything until it ends. The steps say so.
+- A Session from before the guard has none until it ends. Nothing names such a one: the steps have it ended first.
+- A start asks claude for its version: one more command.
+
+### The points to confirm
+
+1. Keep. Without it no Session of the Project would start, for a reason nobody understands.
+2. Keep. One rule about the key is easier to say than two.
+3. Keep. It is what makes a way past the trial fail too.
+4. Fine as it is: nothing starts in between, the check names it, and the steps say what to do.
+
+### Checks
+
+On commit `9b5f85a`, with `main` at `a6781ba`, one after the other. After it only this note and one sentence of `docs/port/guard.md`
+changed, and `sh scripts/check.sh` was run once more on that.
+
+| Check | Exit | Tests |
+|---|---|---|
+| `sh scripts/check.sh` | 0 | 3,493 passed, 0 failed, 676 left out |
+| `sh scripts/check.sh --full` | 0 | 4,169 passed, 0 failed, none left out; 93 lines "not run", which count as passed |
+| `sh scripts/rehearsal.sh` | 0 | 10 passed, `demo.test.sh` ok |
+| the same with `MAYKR_TEST_WT` set | 0 | 10 passed, `demo.test.sh` ok |
+
+`MANIFEST.md`: the wording above stands. `PLAN.md`: in the wording above, after "or nothing starts.", add:
+
+> claude must be 2.1.295 or newer for that, and a start asks.
