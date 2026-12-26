@@ -3626,6 +3626,20 @@ Project, spend metering, Arena fail-over, role memory, Keycard as a block.
       not seen. What gets past the hook: commands a skill runs while it loads, a layer's
       hook that rewrites a command after the guard judged it, managed settings of the host
       that switch hooks off.
+      Done, package `pieces`: old beads come over from a store of any size, in ordered
+      pieces, and the store is cleaned after each import. `--from-store` (`maykr project
+      adopt`) and `--adopt-from` (`maykr onboard`) have the old tool make the file. Notes:
+      `docs/build/pieces.md`; for the Slayer: `docs/port/adopt.md`.
+      Decided: the daemon keeps nothing between two pieces. A stop leaves whole pieces, and
+      the same command brings the rest.
+      Decided: the CLI may run the old tool for the Slayer, with a closed environment. The
+      daemon never does, and a session may not have it done.
+      Decided: what the store cannot take, and an export of a store maykr keeps, is refused
+      before anything is sent.
+      Open: the first adoption of a real store. Whether a piece is two seconds instead of
+      three (above ten seconds a commit in a Session goes through unasked). One run of the
+      kill test once ended a bead short and nobody could make it happen again; the reader
+      now stops an export that names a bead twice, and the kill test stays to show it.
 ## Prerequisites
 
 Needed by step 11 unless noted. All are the Slayer's to grant or do.
