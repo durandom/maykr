@@ -285,6 +285,11 @@ impl Me {
         if !var("MAYKR_TOKEN_FILE").is_empty() || !var("MAYKR_TOKEN").is_empty() {
             self.note("it was given a token");
         }
+        // In the Slayer's own checkout `git` is the Slayer's: a seat's
+        // session is given other credentials for it.
+        if !var("GIT_CONFIG_COUNT").is_empty() {
+            self.note("its git was given the credentials of a seat");
+        }
         let (code, guide) = self.run("maykr", &["guide", "onboard"]);
         if code != 0 || !guide.contains("only the Slayer applies a go") {
             self.note("the guide cannot be read: the session ends");
@@ -679,6 +684,20 @@ fn main() {
                     Err(error) => format!("cannot be run: {error}"),
                 };
                 me.note(&format!("the guard about `{command}`: {answer}"));
+            }
+            // A worktree of its own is open to a session. A checkout of the
+            // Slayer's is not: what the guard stops elsewhere it stops there.
+            if me.role == "onboard" {
+                let rules = words
+                    .last()
+                    .map(|dir| std::path::Path::new(dir).join("rules.toml"));
+                let rules = rules.and_then(|rules| std::fs::read_to_string(rules).ok());
+                let open = format!("{}/**", dir.display());
+                me.note(match rules {
+                    Some(rules) if rules.contains(&open) => "the guard opens the checkout to it",
+                    Some(_) => "the guard opens the checkout no further than any place",
+                    None => "the rules of its guard cannot be read",
+                });
             }
         }
     }

@@ -5,10 +5,11 @@
 
 use std::collections::BTreeMap;
 
-use maykr_api::{ErrorCode, MayOpen, Projects};
+use maykr_api::{ErrorCode, MayOpen, OnboardAsk, Projects};
 use maykr_core::harness::Choice;
 use maykr_core::onboarding::{Onboardings, summon};
 use maykr_core::{Mux, SessionState};
+use maykr_hud::{Ask, Daemon, Source};
 use maykr_testkit::{Made, MadeOld};
 use ratatui::crossterm::event::KeyCode;
 
@@ -652,4 +653,184 @@ fn the_box_on_80_columns() {
 │ y open and go there  enter type  esc leave  ↑↓ line  ←→ change           │
 └──────────────────────────────────────────────────────────────────────────┘";
     assert_eq!(lines.join("\n"), expected, "\n{}", lines.join("\n"));
+}
+
+/// As an opening of `o` does: the mux asks the app of the terminal the
+/// browser runs in, where it knows one.
+#[test]
+fn an_onboarding_carries_the_terminal_the_browser_runs_in() {
+    for terminal in [None, Some("terminal:1".to_owned())] {
+        let m = bench();
+        let factory = m.desk.factory.clone();
+        let login = m.desk.login.borrow().clone();
+        let mut source = Daemon::new(factory.clone(), move || Ok(login.clone()));
+        source = source.asked_from(terminal.clone());
+        let ask = OnboardAsk {
+            path: "~/work/widget".to_owned(),
+            ..OnboardAsk::default()
+        };
+
+        source.answer(Ask::Onboard(Box::new(ask)));
+
+        let asked = (parsed("ganymede"), summon(&parsed("wd")), terminal);
+        assert_eq!(factory.projects.mux().switched(), [asked]);
+    }
+}
+
+/// A box that was left while the daemon looked, and asked anew for another
+/// path: what comes back for the first path is not what the box waits for.
+#[test]
+fn an_answer_to_a_look_nobody_waits_for_counts_for_nothing() {
+    let mut m = bench();
+    let gadget = Made {
+        dir: "work/gadget".to_owned(),
+        remotes: vec![("origin".to_owned(), FORK.to_owned())],
+        ..Made::default()
+    };
+    let ganymede = parsed("ganymede");
+    m.desk.factory.projects.checkouts().make(&ganymede, gadget);
+    m.desk.press("n~/work/widget");
+    m.desk.hud.key(KeyCode::Enter);
+    let first = m.desk.hud.write().expect("a look at the widget");
+    m.desk.hud.key(KeyCode::Esc);
+    m.desk.press("n~/work/gadget");
+    m.desk.hud.key(KeyCode::Enter);
+    let second = m.desk.hud.write().expect("a look at the gadget");
+
+    let late = m.desk.source.answer(first);
+    m.desk.hud.told(late);
+
+    let screen = m.desk.screen();
+    let (_, lines) = boxed(&screen, BOX);
+    assert!(!flat(&lines).contains("acme/widget"), "{screen}");
+    assert!(!screen.contains("y open"), "{screen}");
+    let told = m.desk.source.answer(second);
+    m.desk.hud.told(told);
+    let screen = m.desk.settle();
+    let (_, lines) = boxed(&screen, BOX);
+    assert!(line(&lines, "path").contains("~/work/gadget"), "{screen}");
+    assert!(line(&lines, "key").contains(" gadget "), "{screen}");
+    assert!(flat(&lines).contains("me/gadget"), "{screen}");
+}
+
+#[test]
+fn while_the_daemon_cannot_be_reached_y_opens_nothing_and_the_box_stays() {
+    let mut m = bench();
+    let factory = m.desk.factory.clone();
+    m.desk.press("n~/work/widget");
+    m.desk.enter();
+    factory.fault.set(Some(Fault::Gone));
+    m.desk.pass(5);
+
+    let screen = m.desk.press("y");
+
+    let (_, lines) = boxed(&screen, BOX);
+    assert!(
+        flat(&lines).contains("The daemon cannot be reached."),
+        "{screen}"
+    );
+    assert!(!screen.contains("y open"), "{screen}");
+    assert_eq!(m.desk.hud.write(), None);
+    assert_eq!(factory.projects.mux().started(), []);
+    // What was chosen is still there, and a yes sends it when the daemon
+    // is back.
+    factory.fault.set(None);
+    m.desk.pass(5);
+    let screen = m.desk.press("y");
+    assert!(
+        screen.contains("The onboarding session of wd is open"),
+        "{screen}"
+    );
+    assert_eq!(factory.projects.mux().started().len(), 1);
+}
+
+/// The other drawings of the box on 80 columns, as `docs/build/newproject.md`
+/// has them.
+#[test]
+fn the_other_drawings_on_80_columns() {
+    let mut m = bench();
+    m.desk.size = (80, 30);
+    let picture = |screen: &str, title: &str| boxed(screen, title).1.join("\n");
+
+    let screen = m.desk.press("n");
+    let expected = "\
+┌ New Project ─────────────────────────────────────────────────────────────┐
+│ path       ▏                                                             │
+│                                                                          │
+│ The checkout of the repository that shall become a Project, on the Arena │
+│ the daemon onboards in. `~` is your home there. The daemon looks at it   │
+│ and changes nothing.                                                     │
+│                                                                          │
+│ Where is the checkout?                                                   │
+│ enter look  esc leave                                                    │
+└──────────────────────────────────────────────────────────────────────────┘";
+    assert_eq!(
+        picture(&screen, BOX),
+        expected,
+        "\n{}",
+        picture(&screen, BOX)
+    );
+    m.desk.press("~/work/nothing");
+    let screen = m.desk.enter();
+    let expected = "\
+┌ New Project ─────────────────────────────────────────────────────────────┐
+│ path       ~/work/nothing▏                                               │
+│                                                                          │
+│ The checkout of the repository that shall become a Project, on the Arena │
+│ the daemon onboards in. `~` is your home there. The daemon looks at it   │
+│ and changes nothing.                                                     │
+│                                                                          │
+│ there is no /home/tester/work/nothing on the arena ganymede              │
+│ enter look  esc leave                                                    │
+└──────────────────────────────────────────────────────────────────────────┘";
+    assert_eq!(
+        picture(&screen, BOX),
+        expected,
+        "\n{}",
+        picture(&screen, BOX)
+    );
+    m.desk.key(KeyCode::Esc);
+    looked(&mut m);
+    let screen = m.desk.press("y");
+    let expected = "\
+┌ New Project ─────────────────────────────────────────────────────────────┐
+│ The onboarding session of wd is open.                                    │
+│                                                                          │
+│ not shown  no app is connected to the mux of ganymede                    │
+│ where      the tab `onboard` in the session `wd` of the mux on ganymede  │
+│ works in   /home/tester/work/widget                                      │
+│ session    0:onboard:onboard@wd                                          │
+│ mode       started with yolo, on the harness agent                       │
+│ stays      until its last step, `maykr onboard close wd`. `x` among the  │
+│            sessions (`S`) ends it, too.                                  │
+│                                                                          │
+│ esc leave                                                                │
+└──────────────────────────────────────────────────────────────────────────┘";
+    assert_eq!(
+        picture(&screen, BOX),
+        expected,
+        "\n{}",
+        picture(&screen, BOX)
+    );
+    m.desk.key(KeyCode::Esc);
+    m.desk.press("S");
+    let screen = m.desk.press("x");
+    let title = "End the onboarding session of wd";
+    let expected = "\
+┌ End the onboarding session of wd ────────────────────────────────────────┐
+│ Its program is stopped and its tab closes. Nothing of the session is     │
+│ kept. A Project it has made stays; one it has not made yet is not made.  │
+│                                                                          │
+│                                                                          │
+│                                                                          │
+│                                                                          │
+│ Shall it be ended?                                                       │
+│ y end it  esc leave                                                      │
+└──────────────────────────────────────────────────────────────────────────┘";
+    assert_eq!(
+        picture(&screen, title),
+        expected,
+        "\n{}",
+        picture(&screen, title)
+    );
 }

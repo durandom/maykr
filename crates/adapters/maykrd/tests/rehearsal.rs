@@ -1053,6 +1053,11 @@ fn the_slayer_brings_a_repository_in_and_its_onboarding_session_does_the_rest() 
     assert_eq!(of(&format!("started in {} ", clone.display())), 1);
     assert_eq!(of("an onboarding session: it holds no seat"), 1);
     assert_eq!(of("it was given a token"), 0);
+    assert_eq!(of("its git was given the credentials of a seat"), 0);
+    assert_eq!(
+        of("the guard opens the checkout no further than any place"),
+        1
+    );
     assert_eq!(of("permission mode bypassPermissions"), 1);
     // The preview, then the Project and its old beads in one apply. The old
     // tool was found behind the shims: three beads were read.

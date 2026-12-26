@@ -180,6 +180,22 @@ fn what_was_chosen_is_laid_over_the_look_and_goes_into_the_command_to_run() {
     assert_eq!(shell.w.projects.mux().started(), []);
 }
 
+/// What the preview showed is what `--apply` opens.
+#[test]
+fn old_beads_that_shall_stay_are_not_named_to_the_session() {
+    let shell = field("stay");
+    let line = ["onboard", "open", PATH, "--no-old-beads", "--apply"];
+
+    shell.toon(&line);
+
+    let mux = shell.w.projects.mux();
+    let launched = mux.launched(&ganymede(), &summon(&parsed("wd")));
+    let first = launched.expect("launched").run.first.expect("a text");
+    assert!(!first.contains("--adopt-from"), "{first}");
+    let stays = "- old beads: no: the old store in /home/tester/work/widget stays as it is";
+    assert!(first.contains(stays), "{first}");
+}
+
 #[test]
 fn what_is_wrong_is_said_in_the_preview_and_no_command_is_offered() {
     let shell = field("wrong");
