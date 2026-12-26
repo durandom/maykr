@@ -15,7 +15,7 @@ use maykr_api::{
     Settings, Transport, TransportError, Trust,
 };
 use maykr_cli::{Env, Output, TOKEN_ENV, login};
-use maykr_client::checkout::Checkout;
+use maykr_client::checkout::{Checkout, Remote};
 use maykr_core::ProjectKey;
 use maykr_testkit::FakeProjects;
 use serde_json::{Value, json};
@@ -267,7 +267,7 @@ fn outside_a_checkout_the_project_must_be_named() {
     // In a checkout it is the Project of its repository.
     let checkout = Checkout {
         name: Some("other-seat".to_owned()),
-        remote: Some("https://forge.example/acme/other.git".to_owned()),
+        remotes: vec![Remote::origin("https://forge.example/acme/other.git")],
         ..Checkout::default()
     };
     let there = terminal.clone().in_checkout(checkout);
@@ -285,7 +285,7 @@ fn outside_a_checkout_the_project_must_be_named() {
     // A checkout of a repository the factory does not know takes nothing.
     assert_eq!(w.run_in(&there, &["seat", "leave"]).code, 0);
     let unknown = Checkout {
-        remote: Some("https://forge.example/acme/unknown.git".to_owned()),
+        remotes: vec![Remote::origin("https://forge.example/acme/unknown.git")],
         ..Checkout::default()
     };
     let out = w.run_in(&terminal.in_checkout(unknown), &["seat", "take", "--json"]);

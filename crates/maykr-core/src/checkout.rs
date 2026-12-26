@@ -68,6 +68,16 @@ pub struct Remote {
     pub url: String,
 }
 
+impl Remote {
+    /// The remote `origin` at an address.
+    pub fn origin(url: &str) -> Self {
+        Self {
+            name: "origin".to_owned(),
+            url: url.to_owned(),
+        }
+    }
+}
+
 /// Who said what the main line is called.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

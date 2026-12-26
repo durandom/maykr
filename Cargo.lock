@@ -702,6 +702,7 @@ name = "maykr-cli"
 version = "0.0.0"
 dependencies = [
  "maykr-api",
+ "maykr-checkout-git",
  "maykr-client",
  "maykr-core",
  "maykr-daemon",

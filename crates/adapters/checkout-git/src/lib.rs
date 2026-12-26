@@ -11,12 +11,13 @@
 //! The same look serves the daemon, for a path the Slayer names in the
 //! HUD, and the CLI, for the directory `maykr onboard` is run in.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 
 use maykr_core::checkout::{
     BaseFrom, Checkout, Checkouts, Layout, LookError, OldStore, Remote, SIGNS,
 };
-use maykr_core::{ArenaExec, ArenaName, Call, ExecError};
+use maykr_core::{ArenaExec, ArenaName, Call, ExecError, Ran};
 
 /// The look itself.
 const SCRIPT: &str = include_str!("look.sh");
@@ -187,4 +188,37 @@ pub fn read(arena: &ArenaName, answer: &str) -> Result<Checkout, LookError> {
     found.layout = layout;
     found.old = old.map(|dir| OldStore { dir, prefix, beads });
     Ok(found)
+}
+
+/// Runs a command on this host as the process itself: in its environment,
+/// with its rights, and with nothing to read. For a client that looks at
+/// the directory it is run in; the daemon looks through the way to its
+/// Arena.
+#[derive(Debug, Clone, Copy, Default)]
+struct ThisHost;
+
+impl ArenaExec for ThisHost {
+    fn run(&self, arena: &ArenaName, call: &Call) -> Result<Ran, ExecError> {
+        let mut command = Command::new(&call.program);
+        command
+            .args(&call.args)
+            .envs(&call.env)
+            .stdin(Stdio::null());
+        let output = command.output().map_err(|error| ExecError::Unreachable {
+            arena: arena.clone(),
+            reason: format!("{} cannot be run: {error}", call.program),
+        })?;
+        Ok(Ran {
+            code: output.status.code(),
+            stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+        })
+    }
+}
+
+/// The checkout a directory of this host lies in, looked at as the
+/// process itself. `None`: it lies in none, or nothing can look.
+pub fn here(dir: &Path) -> Option<Checkout> {
+    let arena: ArenaName = "here".parse().ok()?;
+    GitCheckouts::new(ThisHost).look(&arena, dir.to_str()?).ok()
 }

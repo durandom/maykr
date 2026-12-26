@@ -14,6 +14,7 @@
 use maykr_api::{Declaration, Part, Verb};
 use maykr_client::Env;
 use maykr_client::checkout::Checkout;
+use maykr_core::checkout::{NoKey, OldStore, Remote, key_for, repository_of};
 use maykr_core::{ProjectKey, Repository};
 
 use crate::Plan;
@@ -50,82 +51,42 @@ struct Proposal {
     /// How the file with them is made, where the checkout has an old store
     /// and none come along.
     how: Option<&'static str>,
-}
-
-/// The host and the path of a remote, as its address names them. The
-/// forms `git` takes: `https://host/path`, `ssh://user@host:22/path` and
-/// `user@host:path`. A path on this host has neither.
-fn host_and_path(remote: &str) -> Option<(&str, &str)> {
-    let (authority, path) = match remote.split_once("://") {
-        Some((_, rest)) => rest.split_once('/')?,
-        None => {
-            let (authority, path) = remote.split_once(':')?;
-            // `C:\work` and `./a:b` are paths.
-            if !authority.contains('@') || authority.contains('/') {
-                return None;
-            }
-            (authority, path)
-        }
-    };
-    let host = authority
-        .rsplit_once('@')
-        .map_or(authority, |(_, host)| host);
-    // The port of the connection is not part of the repository's name.
-    let host = host.split_once(':').map_or(host, |(name, _)| name);
-    Some((host, path))
-}
-
-/// The repository on the forge a remote stands for, when its address says.
-fn repository_of(remote: &str) -> Option<Repository> {
-    let (host, path) = host_and_path(remote)?;
-    Repository::new(host, path).ok()
-}
-
-/// The name of the repository of a remote: the last part of its path.
-fn name_of(remote: &str) -> Option<&str> {
-    let path = host_and_path(remote).map_or(remote, |(_, path)| path);
-    let last = path.trim_end_matches('/').rsplit('/').next()?;
-    let name = last.strip_suffix(".git").unwrap_or(last);
-    (!name.is_empty()).then_some(name)
-}
-
-/// The name a Project of a repository is proposed under: the name of the
-/// repository first, for a worktree's directory is named after its
-/// branch. In lowercase.
-fn name_for(remote: Option<&str>, directory: Option<&str>) -> Option<String> {
-    let found = remote.and_then(name_of).or(directory);
-    found.map(str::to_ascii_lowercase)
+    /// The old store the look found, with what its files say.
+    old_store: Option<OldStore>,
+    /// The remotes of the checkout, where it has several and none is named.
+    offered: Vec<Remote>,
 }
 
 /// The key of the Project a checkout belongs to, as far as the checkout
 /// says: what `maykr onboard` proposed for it.
 pub fn key_of(checkout: &Checkout) -> Option<ProjectKey> {
-    let name = name_for(checkout.remote.as_deref(), checkout.name.as_deref())?;
-    name.parse().ok()
+    checkout.key().ok()
 }
 
 impl Proposal {
     fn new(parsed: &Parsed, env: &Env) -> Result<Self, String> {
         let checkout = env.checkout();
-        let from_checkout = |part: fn(&Checkout) -> Option<&String>| checkout.and_then(part);
-        let remote = parsed
-            .opt("remote")
-            .or_else(|| from_checkout(|c| c.remote.as_ref()).map(String::as_str));
-        let base = parsed
-            .opt("base")
-            .or_else(|| from_checkout(|c| c.base.as_ref()).map(String::as_str));
+        // `origin` is proposed, and where none is called so, the first.
+        let proposed = checkout.and_then(Checkout::remote);
+        let named = parsed.opt("remote");
+        let remote = named.or_else(|| proposed.map(|remote| remote.url.as_str()));
+        let known = checkout.and_then(|checkout| checkout.base.as_deref());
+        let base = parsed.opt("base").or(known);
+        let old_store = checkout.and_then(|checkout| checkout.old.clone());
         let (key, no_key) = match parsed.typed_opt::<ProjectKey>("key")? {
             Some(key) => (Some(key), None),
             None => {
-                let directory = from_checkout(|c| c.name.as_ref()).map(String::as_str);
-                match name_for(remote, directory) {
-                    None => (None, None),
-                    Some(name) => match name.parse() {
-                        Ok(key) => (Some(key), None),
-                        Err(_) => (None, Some(name)),
-                    },
+                let directory = checkout.and_then(|checkout| checkout.name.as_deref());
+                let prefix = old_store.as_ref().and_then(|old| old.prefix.as_deref());
+                match key_for(remote, directory, prefix) {
+                    Ok(key) => (Some(key), None),
+                    Err(NoKey { name }) => (None, name),
                 }
             }
+        };
+        let offered = match (named, checkout) {
+            (None, Some(checkout)) if checkout.remotes.len() > 1 => checkout.remotes.clone(),
+            _ => Vec::new(),
         };
         let time_limit = match parsed.opt("time-limit") {
             Some(text) => parsed.number(text, "--time-limit")?,
@@ -134,7 +95,9 @@ impl Proposal {
         let check = parsed.opt("check").map(str::trim);
         let source = Source::of(parsed, parsed.opt(ADOPT), ADOPT_FROM)?;
         let old = source.map(|source| Old::read(env, source)).transpose()?;
-        let unasked = env.old_store().filter(|store| store.here && old.is_none());
+        let there = |here: bool| here || old_store.is_some();
+        let unasked = env.old_store();
+        let unasked = unasked.filter(|store| there(store.here) && old.is_none());
         Ok(Self {
             key,
             no_key,
@@ -146,6 +109,8 @@ impl Proposal {
             signs: checkout.map(|c| c.signs.clone()).unwrap_or_default(),
             old,
             how: unasked.map(|store| store.how),
+            old_store,
+            offered,
         })
     }
 
@@ -223,10 +188,47 @@ impl Proposal {
                  lands, run by /bin/sh in a clean tree{found}"
             ));
         }
-        if let Some(how) = self.how {
+        if let Some(remote) = self
+            .offered
+            .iter()
+            .find(|remote| Some(&remote.url) == self.remote.as_ref())
+        {
+            let others = self.offered.iter().filter(|other| *other != remote);
+            let others: Vec<String> = others
+                .map(|other| format!("{} {}", other.name, other.url))
+                .collect();
             help.push(format!(
-                "This checkout has an old store. Ask the Slayer whether its beads come along: \
-                 then add `--{ADOPT_FROM} .`, or `--{ADOPT} <file>`. {how}"
+                "This checkout has {} remotes, and `{}` is proposed. For another name its \
+                 address with `--remote`: {}",
+                self.offered.len(),
+                remote.name,
+                others.join(", ")
+            ));
+        }
+        if let Some(how) = self.how {
+            // Where the look found it, its directory is the one to name.
+            let (found, dir) = match &self.old_store {
+                None => (String::new(), ".".to_owned()),
+                Some(old) => {
+                    let dir = old.dir.display().to_string();
+                    let ids = old
+                        .prefix
+                        .as_ref()
+                        .map(|prefix| format!("its ids begin with `{prefix}`"));
+                    let beads = old
+                        .beads
+                        .map(|beads| format!("{beads} beads in its last export"));
+                    let says: Vec<String> = ids.into_iter().chain(beads).collect();
+                    let says = match says.is_empty() {
+                        true => String::new(),
+                        false => format!(" ({})", says.join(", ")),
+                    };
+                    (format!(" in {dir}{says}"), shell(&dir))
+                }
+            };
+            help.push(format!(
+                "This checkout has an old store{found}. Ask the Slayer whether its beads come \
+                 along: then add `--{ADOPT_FROM} {dir}`, or `--{ADOPT} <file>`. {how}"
             ));
         }
         help.extend(self.old.as_ref().and_then(Old::in_pieces));
@@ -266,6 +268,9 @@ impl Proposal {
             if let Some(old) = &self.old {
                 line["adopt"] = old.json();
             }
+            if let Some(old) = &self.old_store {
+                line["old_store"] = serde_json::json!(old);
+            }
             return format!("{line}\n");
         }
         let mut out = Toon::new();
@@ -281,6 +286,22 @@ impl Proposal {
         out.plain(0, "time_limit", format!("{} s", self.time_limit));
         if let Some(old) = &self.old {
             old.show(&mut out);
+        }
+        if let Some(old) = &self.old_store {
+            let prefix = old
+                .prefix
+                .as_ref()
+                .map(|prefix| format!(", ids begin with {prefix}"));
+            let beads = old
+                .beads
+                .map(|beads| format!(", {beads} beads in its last export"));
+            let says = format!(
+                "{}{}{}",
+                old.dir.display(),
+                prefix.unwrap_or_default(),
+                beads.unwrap_or_default()
+            );
+            out.text(0, "old_store", &says);
         }
         if !self.signs.is_empty() {
             out.list(0, "signs", &self.signs);
