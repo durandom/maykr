@@ -131,7 +131,20 @@ tries again.
 
 ## Tested
 
-RESULTS
+On commit `3c16f48`, tree `7270df7`, one after the other, judged by the exit code. What came after changes this
+file only.
+
+| Check | Exit | Result | Time |
+|---|---|---|---|
+| `sh scripts/check.sh` | 0 | 3369 passed, 0 failed | 251 s |
+| `sh scripts/check.sh --full` | 0 | 4017 passed, 0 failed | 755 s |
+| `sh scripts/rehearsal.sh` | 0 | 9 scenes passed, `demo.test: ok` | 948 s, scenes 772 s |
+| the same with `MAYKR_TEST_WT` | 0 | 9 scenes passed, `demo.test: ok` | 1082 s, scenes 909 s |
+
+The full check names 92 tests it did not run, for want of a second host and the like.
+
+**Time of the rehearsal.** Before: 1022 s, scenes 817 s, with a full build and under more load from others, so the
+two do not compare. What the two scenes add is about 47 and 46 seconds, and 43 and 58 in the second run.
 
 **Seen red.** The product was there before the scenes, so a scene could not be red for want of it. Instead a fault was
 planted in the product, one at a time and taken out at once, and the scene played. Each one ended red, at the
