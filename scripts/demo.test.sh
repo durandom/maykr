@@ -50,9 +50,18 @@ none_runs() {
     rm "$tmp/named"
 }
 
+# The demo names its daemon and its servers alone. What else it started, a
+# session or a child of one, in whatever group, has its directory on its
+# command line, and no process of anybody else has.
+nobody_is_of_it() {
+    others=$(pgrep -fl "$tmp/t/" || :)
+    [ -z "$others" ] || fail "$1: still runs: $others"
+}
+
 # Nor is anything of its directory there.
 nothing_is_left() {
     none_runs "$1"
+    nobody_is_of_it "$1"
     [ -z "$(ls -A "$tmp/t")" ] || fail "$1: left behind: $(ls -A "$tmp/t")"
 }
 
@@ -64,6 +73,12 @@ echo "$left $(began "$left")" >"$tmp/named"
 ! (none_runs "the look") 2>/dev/null || fail "a process that runs is not seen"
 echo "$left Thu Jan 1 00:00:00 1970" >"$tmp/named"
 (none_runs "the look") || fail "a stranger with the number of an ended process is blamed"
+kill "$left"
+wait "$left" 2>/dev/null || :
+perl -e 'setpgrp(0, 0); sleep 60' "$tmp/t/x" &
+left=$!
+until pgrep -f "$tmp/t/x" >/dev/null; do kill -0 "$left" && sleep 1; done
+! (nobody_is_of_it "the look") 2>/dev/null || fail "a process nobody named is not seen"
 kill "$left"
 wait "$left" 2>/dev/null || :
 
