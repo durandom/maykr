@@ -304,6 +304,7 @@ help[1]: Run `maykr open uac`: it took the place of `maykr seat open`
   from the answer: a look may take seconds. While it is asked for again the old list stays and the
   title says "asking again…".
 - What is chosen in the list is chosen by its id. A session that comes or goes moves no choice.
+  When the chosen one itself is gone, none is chosen (see "Review").
 - A second Enter on the same line sends nothing while the first is on its way. An answer about a
   session the Slayer has left for another one is not said.
 - While the daemon cannot be reached no session is shown, as with everything else in the browser. A
@@ -509,3 +510,54 @@ add "(since package `surfaces`: `maykr open uac`, `o`)". Step 16, point 3, stand
 
 `crates/maykr-hud/README.md` is in the list of this package and is written: the keys, "Opening a session" and
 "All sessions".
+
+## Review
+
+A second pair of eyes tried to break the package. `main` (`03c7e42`) is merged in. It met no conflict.
+
+### Broken, and mended
+
+Each with a test that was red before, one commit each.
+
+| Where | What was wrong | The test |
+|---|---|---|
+| `hud.rs`, `session_at` | The chosen session was gone after a new look, and the choice fell to the first line. Enter then sent the app to a session nobody had chosen. Now none is chosen, Enter says so, and the next arrow chooses the first. The end of `a_session_that_comes_or_goes_does_not_move_the_choice` held the old way and was changed. | `a_choice_that_is_gone_is_no_other_one` |
+| `ui/sessions.rs`, `without_its_middle` | A bead id of wide characters was cut to twice its room and pushed the line aside. | `names_of_wide_characters_break_no_line` |
+| `ui.rs`, `fit` | Characters that are wider together than alone were counted too narrow. In a debug build the browser ended with a subtraction overflow. | the same, second name |
+| `ui/opening.rs`, `meaning` | Two harnesses that differ only behind the cut looked the same, and `y` took one of them. The text names a harness whole when its line cuts it. | `a_harness_whose_name_is_cut_is_named_whole_before_the_yes` |
+
+### Tried, and right
+
+- Keys, answers, lost answers and time in thrown orders, sixty runs of 150 steps: no opening without a `y`, none
+  but the one on the screen, no jump without Enter, and nothing that waits for ever. Six runs of 100 steps stay
+  (`tests/hud/orders.rs`).
+- A box that gets smaller while it is open takes no yes. No printable key but `y` opens, nor Enter, Tab, Backspace,
+  Delete, Insert or F1. A pasted `y` does not either, and `yy` opens once.
+- Of five hundred sessions the chosen one is on the screen.
+- The command line from the built program, with a throwaway home and no daemon: the old words with flags, a role and
+  `--json`; flags that are doubled, empty, without a value or without a role. Wrong lines end with 2, a daemon that
+  is not there with 1.
+- The three files outside the list: a comment, one line, and the words of one scene. As small as said.
+- No new test needs the mark of the full check: none runs a real tool, waits on a clock or starts hundreds of
+  processes.
+
+### Open
+
+- **For the Slayer: Esc does not leave the box while an opening is on its way.** A daemon that says nothing holds it
+  for up to 110 s (`CLIENT_WAIT`). Only Ctrl-C leaves, and it ends the browser. Steering and writing do the same,
+  so it was not changed here.
+- `sh scripts/rehearsal.sh` was red once, after its seven scenes had passed: `demo.test: after a normal end: process
+  24112 still runs`. The process was gone when it was looked for. The same tree passed the second time. This
+  branch changes neither the demo nor the stage. The cause is not known. It is not one of the known flakes.
+
+### Checks
+
+On tree `52a4e4d` (commit `793adbd`), one after the other. After it only this note changed.
+
+| Check | Exit | Tests |
+|---|---|---|
+| `sh scripts/check.sh`, first run | 1 | 3298 passed, 0 failed, 643 left out. Red for five `symbols.o` in `target/debug/deps`, left by a linker that was cut off before the review. Those five directories were removed. |
+| `sh scripts/check.sh --full` | 0 | 3941 passed, 0 failed; 90 lines "not run" for want of a second host, a tool or a switch, and these count as passed |
+| `sh scripts/rehearsal.sh`, first run | 1 | 7 scenes passed, `demo.test.sh` red, see "Open" |
+| `sh scripts/check.sh`, second run | 0 | 3298 passed, 0 failed, 643 left out |
+| `sh scripts/rehearsal.sh`, second run | 0 | 7 scenes passed, `demo.test.sh` ok |
