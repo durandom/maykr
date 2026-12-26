@@ -314,10 +314,12 @@ fn a_session_that_comes_or_goes_does_not_move_the_choice() {
     m.desk.press("r");
     m.desk.enter();
     went(&factory, &[&board.works, &fails]);
-    // The one it stands on is gone: it stands on the first then.
+    // The one it stands on is gone: it stands on none, and the next key
+    // chooses the first.
     factory.projects.mux().vanish(&triton(), &fails);
     let screen = m.desk.press("r");
     assert!(pane(&screen)[1].contains("sentinel bead-1"), "{screen}");
+    m.desk.key(KeyCode::Down);
     m.desk.key(KeyCode::Down);
     m.desk.enter();
     went(&factory, &[&board.works, &fails, &board.asks]);
@@ -927,4 +929,32 @@ fn any_size_can_be_drawn() {
     every(&mut m.desk);
     m.desk.enter();
     every(&mut m.desk);
+}
+
+/// The one it stands on is gone, and nobody chose another: Enter goes to
+/// none, for the one that stands first now is not the one he read.
+#[test]
+fn a_choice_that_is_gone_is_no_other_one() {
+    let (mut m, board) = board();
+    let factory = m.desk.factory.clone();
+    m.desk.press("S");
+    m.desk.key(KeyCode::Down);
+    factory.projects.mux().vanish(&triton(), &board.wants);
+    m.desk.press("r");
+
+    let screen = m.desk.enter();
+
+    went(&factory, &[]);
+    let says = "The session that was chosen is not listed any more: choose one with ↑↓.";
+    assert_eq!(foot(&screen), says, "{screen}");
+    // The next key chooses the first, and does no more than that.
+    m.desk.key(KeyCode::Down);
+    went(&factory, &[]);
+    m.desk.enter();
+    went(&factory, &[&board.asks]);
+    // Whoever has left meanwhile and comes back begins at the first, too.
+    factory.projects.mux().vanish(&triton(), &board.asks);
+    m.desk.press("rbS");
+    m.desk.enter();
+    went(&factory, &[&board.asks, &board.works]);
 }

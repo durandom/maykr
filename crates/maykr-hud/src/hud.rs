@@ -668,15 +668,20 @@ impl Hud {
         }
     }
 
-    /// The place of the selected session in the list.
-    fn session_at(&self) -> usize {
-        let selected = |row: &SessionRow| Some(&row.summon) == self.session.as_ref();
-        self.all_sessions().iter().position(selected).unwrap_or(0)
+    /// The place of the selected session in the list: the first until one
+    /// is chosen. `None` when the chosen one is not listed any more: no
+    /// other takes its place by itself, for Enter would go there.
+    fn session_at(&self) -> Option<usize> {
+        let sessions = self.all_sessions();
+        match &self.session {
+            Some(chosen) => sessions.iter().position(|row| row.summon == *chosen),
+            None => (!sessions.is_empty()).then_some(0),
+        }
     }
 
     /// The session the keys act upon.
     fn selected(&self) -> Option<&SessionRow> {
-        self.all_sessions().get(self.session_at())
+        self.all_sessions().get(self.session_at()?)
     }
 
     /// Whether what is said of the sessions is about to be said anew.
@@ -775,6 +780,10 @@ impl Hud {
             _ if self.is_down() => return,
             _ => return self.view_key(key),
         };
+        // A choice that was gone when he left is none he comes back to.
+        if self.view != view && !self.all_sessions().is_empty() && self.selected().is_none() {
+            self.session = None;
+        }
         self.view = view;
         self.turn();
         if view == View::Projects {
@@ -906,7 +915,11 @@ impl Hud {
             }
             View::Sessions => {
                 let sessions = self.all_sessions();
-                let at = stepped(self.session_at(), by, sessions.len());
+                // From nowhere the first step down goes to the first.
+                let at = match self.session_at() {
+                    Some(at) => stepped(at, by, sessions.len()),
+                    None => stepped(0, by.saturating_sub(1), sessions.len()),
+                };
                 self.session = sessions.get(at).map(|row| row.summon.clone());
             }
             View::Beads | View::Work => {
@@ -971,6 +984,10 @@ impl Hud {
             View::Sessions => {
                 if let Some(session) = self.selected().map(|row| row.summon.clone()) {
                     self.go_to(session);
+                } else if !self.all_sessions().is_empty() {
+                    let gone = "The session that was chosen is not listed any more: choose one \
+                                with ↑↓.";
+                    self.message = Some(gone.to_owned());
                 }
             }
             View::Briefing => {}
@@ -1365,12 +1382,13 @@ impl Hud {
         }
     }
 
-    /// The place of the selected line in the list on the screen.
+    /// The place of the selected line in the list on the screen. Behind the
+    /// last one when none is selected.
     pub(crate) fn line(&self) -> usize {
         match self.view {
             View::Projects => self.project_at,
             View::Inbox => self.item_at(),
-            View::Sessions => self.session_at(),
+            View::Sessions => self.session_at().unwrap_or(usize::MAX),
             View::Beads | View::Work => {
                 let bead = self.known().and_then(|known| known.place.bead.as_ref());
                 let listed = self.listed();
