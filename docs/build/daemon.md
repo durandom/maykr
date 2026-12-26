@@ -70,6 +70,11 @@ pub const HIDDEN_FOR: Duration = Duration::from_secs(90);
 /// Notes that the daemon ends the session, saves that, and stops it. `Ok(true)`: it went through.
 pub fn stop_session((mux, ledger): (&mut impl Mux, &mut impl Ledger), state: &mut LedgerState,
                     arena: &ArenaName, id: &SummonId) -> Result<bool, LedgerError>;
+/// More time is gone on the clock than has passed: taken out of the time sessions are gone.
+pub fn after_a_jump_ahead(self, by: Duration) -> Self;                       // of `Engine`
+
+// maykr-api/src/api.rs, of `Api`: a clock nobody sets, to tell such a jump
+pub fn beside_a_steady_clock(self, clock: impl Fn() -> Duration + 'static) -> Self;
 
 // maykr-engine/src/tick.rs, in `Ticked`, beside `unreachable`
 pub refused: BTreeMap<ArenaName, String>,
@@ -176,9 +181,10 @@ older daemon would read the new one and pass over what it does not know.
 - **A lease is not renewed while a session may run on.** Half of it is always left when the session
   goes. So only a lease shorter than three minutes can run out in that time.
 - **A tool upgrade does not count a session that may run on.** It looks at the list of the mux.
-- **A host that sleeps.** The 90 seconds go by the clock of the wall. If the timer of the mux stands still
-  while the host sleeps, a session that was closed right before may run on for the rest of its minute
-  beside a new one. Not tried. A host that daemons run on should not sleep.
+- **A host that sleeps.** A jump of the clock ahead, as after a sleep or when the time is put right, is
+  taken out of the 90 seconds while the daemon runs (see "Review"). A jump while no daemon runs, or
+  across its restart, is not seen: a session that was closed right before may then run on for the rest of
+  its minute beside a new one.
 - **A close that waits while the input box holds a draft** (critic, question 4) is not built.
 - **Two daemons with one namespace on one server of the mux** stop the sessions of each other
   (`docs/build/mux.md`, "Open"). `namespace` in `daemon.toml` keeps them apart. Nothing checks it: neither
