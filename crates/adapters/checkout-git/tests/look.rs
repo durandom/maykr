@@ -698,3 +698,68 @@ fn a_remote_that_never_answers_costs_its_patience_and_leaves_no_program() {
     let left: Vec<&str> = all.lines().filter(|line| line.contains(&address)).collect();
     assert!(left.is_empty(), "{left:?}");
 }
+
+/// Whether a process with this number is there.
+fn lives(process: &str) -> bool {
+    let mut ps = Command::new("/bin/ps");
+    let found = ps.args(["-p", process, "-o", "pid="]).output().expect("ps");
+    !String::from_utf8_lossy(&found.stdout).trim().is_empty()
+}
+
+#[test]
+#[ignore = "full check: waits for a question that is cut off"]
+fn a_question_that_is_cut_off_leaves_none_of_the_programs_it_started() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let mut bench = Bench::new();
+    bench.make(&Made {
+        remotes: vec![(
+            "origin".to_owned(),
+            "http://127.0.0.1:9/acme/widget.git".to_owned(),
+        )],
+        head: None,
+        ..plain("work/widget")
+    });
+    // A git that asks a remote as the real one does on some systems: through
+    // a helper, which has a helper of its own, and neither ends with it.
+    // Like the real ones they write nothing to the one that asked.
+    let started = bench.scratch.path().join("started");
+    let asks = bench.scratch.path().join("git-with-helpers");
+    let script = format!(
+        "#!/bin/sh\n\
+         [ \"$1\" = ls-remote ] || exec '{git}' \"$@\"\n\
+         (\n\
+         \tsleep 600 &\n\
+         \techo \"$!\" >>'{started}'\n\
+         \twait\n\
+         ) >/dev/null 2>&1 &\n\
+         echo \"$!\" >>'{started}'\n\
+         wait\n",
+        git = bench.git.display(),
+        started = started.display(),
+    );
+    fs::write(&asks, script).expect("the stand-in for git");
+    fs::set_permissions(&asks, fs::Permissions::from_mode(0o755)).expect("its rights");
+    bench.checkouts = bench
+        .checkouts
+        .clone()
+        .with_program(asks.to_str().expect("text"))
+        .with_patience(1);
+
+    let begun = std::time::Instant::now();
+    let found = bench.look("work/widget");
+    let took = begun.elapsed();
+    std::thread::sleep(std::time::Duration::from_millis(500));
+
+    let started = fs::read_to_string(&started).expect("what the stand-in started");
+    let started: Vec<&str> = started.lines().collect();
+    let left: Vec<&str> = started.iter().copied().filter(|one| lives(one)).collect();
+    // Whatever this test finds, it leaves nothing running itself.
+    for one in &left {
+        let _ = Command::new("/bin/kill").arg(one).status();
+    }
+    assert_eq!(started.len(), 2, "{started:?}");
+    assert!(left.is_empty(), "still running: {left:?}");
+    assert!(took < std::time::Duration::from_secs(5), "it took {took:?}");
+    assert_eq!((found.base, found.base_from), (None, BaseFrom::Nobody));
+}

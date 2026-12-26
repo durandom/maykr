@@ -3267,6 +3267,13 @@ Project, spend metering, Arena fail-over, role memory, Keycard as a block.
       Open: a group of repositories under one coordinator, the hosts a Project may run on
       beyond the Arena of each role, and schedules.
       Open: no real harness and no second host ran it.
+      Mended before the landing, after a run on Linux: a remote that never answered left the
+      helpers of `git` behind, which wait for the remote and not for the `git` that asked.
+      The look ends what the question started with it now. A test asks through a stand-in
+      with helpers of its own, so the host of the build sees it too.
+      Open: with a stand-in whose helper kept the pipe of the answer open, the look of the
+      unmended script did not come back for five minutes on the bench of the tests. Whether
+      the daemon's own limit cuts such a look off was not tried.
       The rehearsal covers `onboard` with the real work store and an old store now (scene
       `the_slayer_brings_a_repository_in_and_its_onboarding_session_does_the_rest`).
 - [x] 13. **Port from vega 1.0, first bundle.** The Slayer, 2026-12-24: port as much of

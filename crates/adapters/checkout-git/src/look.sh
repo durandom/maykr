@@ -150,6 +150,14 @@ for remote in $(at remote); do
 	fi
 done
 
+# What a process started, and what those started: a number a line.
+below() {
+	for started in $(ps -ax -o pid= -o ppid= | awk -v by="$1" '$2 == by { print $1 }'); do
+		echo "$started"
+		below "$started"
+	done
+}
+
 # The main line: what the checkout knows, else what the remote says.
 base=
 if [ -n "$proposed" ]; then
@@ -175,7 +183,10 @@ if [ -n "$proposed" ]; then
 				sleep "$patience" &
 				nap=$!
 				wait "$nap"
-				kill "$asked" 2>/dev/null
+				# With all it started: the helper of a git that asks over
+				# the web waits for the remote, not for the git before it.
+				# shellcheck disable=SC2046
+				kill $(below "$asked") "$asked" 2>/dev/null
 			) >/dev/null 2>&1 &
 			guard=$!
 			wait "$asked"
