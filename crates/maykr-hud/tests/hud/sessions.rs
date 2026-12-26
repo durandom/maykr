@@ -50,7 +50,7 @@ fn says(
 }
 
 /// Sessions of two Projects, in the order they are listed in.
-struct Board {
+pub(super) struct Board {
     asks: SummonId,
     wants: SummonId,
     works: SummonId,
@@ -59,7 +59,7 @@ struct Board {
 }
 
 /// The Project `maykr` is open, and there is another one.
-fn board() -> (Mission, Board) {
+pub(super) fn board() -> (Mission, Board) {
     let mut m = mission();
     let factory = m.desk.factory.clone();
     let token = m.desk.login.borrow().clone().unwrap();

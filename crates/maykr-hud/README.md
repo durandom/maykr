@@ -56,6 +56,8 @@ Arena, what it does, and for how long. What waits for somebody comes first, the
 longest before the others. What has ended comes last. Enter has an app of yours
 asked to show the session of the line, and the foot says what came of it. An
 Arena that does not answer is a line of its own, and is named above the list.
+When the session you chose is not listed any more, none is chosen: Enter goes
+nowhere until you choose again.
 
 A look at the sessions costs every Arena its time. So the list does not follow
 by itself: it is asked for when you open the view, after an opening, after an
