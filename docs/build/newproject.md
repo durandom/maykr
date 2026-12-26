@@ -494,3 +494,14 @@ destructive commands and none of `maykr`. Without yolo the Slayer is asked befor
 - On another host `work` declared through a link is compared as it is written.
 - The checkout stays trusted by the harness after the session.
 - No real harness, no second host.
+
+### Checks
+
+On `58eda32`, the merged tree. After it only this table was added. One at a time, judged by exit code.
+
+| Check | Exit | What it says |
+|---|---|---|
+| `sh scripts/check.sh` | 0 | 3668 passed, 0 failed; 721 are left to the full check |
+| `sh scripts/check.sh --full` | 0 | 4389 passed, 0 failed; 94 said they did not run, each for a tool or a second host that was not named |
+| `sh scripts/rehearsal.sh` | 0 | 11 scenes passed, and the test of the demo |
+| the same with `MAYKR_TEST_WT` | 0 | 11 scenes passed, and the test of the demo |
