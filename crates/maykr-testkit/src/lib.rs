@@ -93,3 +93,9 @@ pub mod bell_contract;
 mod fake_bell;
 
 pub use fake_bell::FakeBell;
+
+// What a look at a path finds, for a repository that shall become a Project.
+pub mod checkouts_contract;
+mod fake_checkouts;
+
+pub use fake_checkouts::{FakeCheckouts, FakeCheckoutsBench, Made, MadeOld};

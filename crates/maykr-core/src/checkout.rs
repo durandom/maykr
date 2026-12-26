@@ -222,6 +222,44 @@ pub enum LookError {
     Nothing { reason: String },
 }
 
+impl LookError {
+    fn nothing(reason: String) -> Self {
+        Self::Nothing { reason }
+    }
+
+    /// A path that begins neither at the root nor at the home.
+    pub fn not_absolute(path: &str) -> Self {
+        Self::nothing(format!(
+            "{path:?} is no absolute path: begin it with `/`, or with `~` for the home on the \
+             arena"
+        ))
+    }
+
+    /// Nothing is at the path.
+    pub fn missing(arena: &ArenaName, path: &str) -> Self {
+        Self::nothing(format!("there is no {path} on the arena {arena}"))
+    }
+
+    /// Something is at the path, and it is no directory, or one that
+    /// cannot be entered.
+    pub fn no_directory(arena: &ArenaName, path: &str) -> Self {
+        Self::nothing(format!(
+            "{path} on the arena {arena} is no directory that can be entered"
+        ))
+    }
+
+    /// A directory that lies in no repository. `said` is what the tool
+    /// said of it, when it said something.
+    pub fn no_repository(arena: &ArenaName, path: &str, said: Option<&str>) -> Self {
+        let said = said.map(str::trim).filter(|said| !said.is_empty());
+        let said = said.map_or_else(String::new, |said| format!(" ({said})"));
+        Self::nothing(format!(
+            "{path} on the arena {arena} is no git checkout{said}: name the directory of a \
+             clone, of one of its worktrees, or of a bare repository"
+        ))
+    }
+}
+
 /// The Checkouts facade.
 ///
 /// A look writes nothing, on the Arena or anywhere else, and runs no
