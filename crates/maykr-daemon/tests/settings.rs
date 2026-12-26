@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use maykr_api::Trust;
 use maykr_daemon::arenas::{self, ARENAS, Arenas, MuxServer, Reach};
-use maykr_daemon::programs::{self, APPROVALS, PROGRAMS, Programs};
+use maykr_daemon::programs::{self, APPROVALS, PROGRAMS, Placed, Programs};
 use maykr_daemon::{Author, DEFAULT_RHYTHM, DaemonConfig, FilesError, Home};
 use scratch::Scratch;
 
@@ -344,6 +344,62 @@ fn a_refused_programs_file_is_not_repeated_in_the_refusal() {
     let text = "store = \"/s\"\nmux = 7\nsecret-looking-thing = \"hunter2\"\n";
     let refusal = Programs::parse(text).unwrap_err();
     assert!(!refusal.contains("hunter2"), "{refusal}");
+}
+
+#[test]
+fn the_guard_is_named_only_where_a_person_placed_it() {
+    let named = "guard = \"/opt/v/guard\"\n";
+    let programs = Programs::parse(&format!("{named}{PROGRAMS_TEXT}")).unwrap();
+    assert_eq!(programs.guard.as_deref(), Some(Path::new("/opt/v/guard")));
+    let guards = |all: Vec<(String, &Path)>| -> Vec<PathBuf> {
+        let guards = all.into_iter().filter(|(what, _)| what.contains("guard"));
+        guards.map(|(_, path)| path.to_owned()).collect()
+    };
+    assert_eq!(guards(programs.all()), [Path::new("/opt/v/guard")]);
+    // The daemon's own host has what the top of the file says.
+    let here = programs.on(&"ganymede".parse().unwrap(), true).unwrap();
+    assert_eq!(here.guard, programs.guard);
+    assert_eq!(guards(here.all()), [Path::new("/opt/v/guard")]);
+
+    // No word stands for the daemon's own copy, and none for no guard.
+    let table =
+        "[arena.triton]\nmux = \"/m\"\ngit = \"/g\"\nmaykr = \"/v\"\nshim = \"/h\"\npath = []\n";
+    for word in ["managed", "guard", "none", ""] {
+        let named = format!("guard = \"{word}\"\n");
+        for text in [
+            format!("{named}{PROGRAMS_TEXT}"),
+            format!("{PROGRAMS_TEXT}{table}{named}"),
+        ] {
+            let refused = Programs::parse(&text).unwrap_err();
+            assert!(refused.contains("Leave it out"), "{refused}");
+        }
+    }
+}
+
+#[test]
+fn without_the_key_the_daemons_own_copy_is_meant() {
+    let table =
+        "[arena.triton]\nmux = \"/m\"\ngit = \"/g\"\nmaykr = \"/v\"\nshim = \"/h\"\npath = []\n";
+    let (triton, ganymede) = ("triton".parse().unwrap(), "ganymede".parse().unwrap());
+    let own = |which: Placed<'_>| (which == Placed::Guard).then(|| PathBuf::from("/own/guard"));
+
+    let programs = Programs::parse(&format!("{PROGRAMS_TEXT}{table}")).unwrap();
+    for (arena, here) in [(&triton, false), (&ganymede, true)] {
+        let there = programs.on(arena, here).unwrap();
+        assert_eq!(there.guard, None);
+        let settled = there.clone().settled(own).unwrap();
+        assert_eq!(settled.guard.as_deref(), Some(Path::new("/own/guard")));
+        // Where the daemon has none, that is an error and never "none".
+        assert!(there.settled(|_| None).unwrap_err().contains("Guard"));
+    }
+
+    // One a person placed stays, and one Arena says nothing about another.
+    let table = format!("{table}guard = \"/far/guard\"\n");
+    let programs = Programs::parse(&format!("{PROGRAMS_TEXT}{table}")).unwrap();
+    let there = programs.on(&triton, false).unwrap().settled(own).unwrap();
+    assert_eq!(there.guard.as_deref(), Some(Path::new("/far/guard")));
+    let here = programs.on(&ganymede, true).unwrap().settled(own).unwrap();
+    assert_eq!(here.guard.as_deref(), Some(Path::new("/own/guard")));
 }
 
 #[test]

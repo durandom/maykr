@@ -8,6 +8,7 @@
 //!     git   = "/usr/bin/git"
 //!     maykr  = "/opt/maykr/bin/maykr"          the CLI of the sessions
 //!     shim  = "/opt/maykr/bin/maykr-shim"     the program behind their shims
+//!     guard = "/opt/maykr/bin/guard-tool"    judges their commands; as a rule left out
 //!     proof = "/usr/bin/ssh-keygen"          checks the Slayer's signature
 //!     path  = ["/usr/bin", "/bin"]           a session's PATH behind its shims
 //!     ssh   = "/usr/bin/ssh"                 runs the commands on another host
@@ -24,6 +25,7 @@
 //!     git  = "/usr/bin/git"
 //!     maykr = "/opt/maykr/bin/maykr"
 //!     shim = "/opt/maykr/bin/maykr-shim"
+//!     guard = "/opt/maykr/bin/guard-tool"    as a rule left out
 //!     path = ["/usr/bin", "/bin"]
 //!     [arena.triton.harness]                 and [arena.triton.worktrees]
 //!     <name> = "/path/to/its/program"
@@ -40,6 +42,11 @@
 //! "managed" in place of a path: the daemon puts the program there and
 //! knows where. A path is a program a person placed: the daemon checks it
 //! and never changes it. `mux`, `git` and `path` are always paths.
+//!
+//! `guard` is the tool that judges every command of a Session, before it
+//! runs (`maykr_core::guard`). It is named only where a person placed it.
+//! Left out, at the top or in the table of an Arena, it is the copy the
+//! daemon places by itself, and never "no guard".
 //!
 //! An Arena that is another host has nothing of the daemon's: without a
 //! table of its own no session is placed there. An Arena on the daemon's
@@ -85,7 +92,12 @@ pub enum Placed<'a> {
     Harness(&'a str),
     /// The worktree tool.
     Worktrees,
+    /// The tool that judges the commands of the sessions.
+    Guard,
 }
+
+/// What the guard's tool is called where the programs are listed.
+pub const GUARD_IS_FOR: &str = "the guard's tool (guard)";
 
 /// Whether the daemon places this program.
 pub fn is_managed(program: &Path) -> bool {
@@ -100,6 +112,9 @@ pub struct Programs {
     pub git: PathBuf,
     pub maykr: PathBuf,
     pub shim: PathBuf,
+    /// The guard's tool, when a person placed it. `None`: the daemon's own
+    /// copy.
+    pub guard: Option<PathBuf>,
     pub proof: PathBuf,
     /// A session's `PATH` behind its shims and the directory of its CLI.
     pub path: Vec<PathBuf>,
@@ -123,6 +138,9 @@ pub struct ArenaPrograms {
     pub git: PathBuf,
     pub maykr: PathBuf,
     pub shim: PathBuf,
+    /// The guard's tool. `None`: the daemon's own copy there, whose path
+    /// `settled` puts here.
+    pub guard: Option<PathBuf>,
     pub path: Vec<PathBuf>,
     pub harness: BTreeMap<String, PathBuf>,
     pub worktrees: Option<WorktreeProgram>,
@@ -149,6 +167,7 @@ struct File {
     git: PathBuf,
     maykr: PathBuf,
     shim: PathBuf,
+    guard: Option<PathBuf>,
     proof: Option<PathBuf>,
     path: Vec<PathBuf>,
     #[serde(default)]
@@ -183,6 +202,7 @@ struct ArenaFile {
     git: PathBuf,
     maykr: PathBuf,
     shim: PathBuf,
+    guard: Option<PathBuf>,
     path: Vec<PathBuf>,
     #[serde(default)]
     harness: BTreeMap<String, PathBuf>,
@@ -218,6 +238,13 @@ fn absolute_or_managed(what: &str, path: &Path) -> Result<(), String> {
         return Ok(());
     }
     absolute(what, path).map_err(|error| format!("{error}; or {MANAGED:?}: the daemon places it"))
+}
+
+/// The guard's tool where a person placed it. Every other one the daemon
+/// places, so no word stands for that.
+fn placed_guard(guard: Option<&PathBuf>) -> Result<(), String> {
+    let refused = guard.map_or(Ok(()), |guard| absolute("guard", guard));
+    refused.map_err(|error| format!("{error}. Leave it out, and the daemon places it"))
 }
 
 impl ReleaseTable {
@@ -318,6 +345,7 @@ impl ArenaFile {
                 "maykr and shim are placed together: both are {MANAGED:?}, or both are paths"
             ));
         }
+        placed_guard(self.guard.as_ref())?;
         for dir in &self.path {
             absolute("an entry of path", dir)?;
         }
@@ -327,6 +355,7 @@ impl ArenaFile {
             git: self.git,
             maykr: self.maykr,
             shim: self.shim,
+            guard: self.guard,
             path: self.path,
             harness: self.harness,
             worktrees: worktree_program(self.worktrees, absolute_or_managed)?,
@@ -336,7 +365,7 @@ impl ArenaFile {
 
 impl ArenaPrograms {
     /// The same, with the path of every program the daemon places as `at`
-    /// names it. `None` from `at`: it places no such program.
+    /// names it, the guard's among them. `None` from `at`: it places no such program.
     pub fn settled(mut self, at: impl Fn(Placed<'_>) -> Option<PathBuf>) -> Result<Self, String> {
         let settle = |program: &mut PathBuf, which: Placed<'_>| {
             if !is_managed(program) {
@@ -355,6 +384,9 @@ impl ArenaPrograms {
         if let Some(worktrees) = &mut self.worktrees {
             settle(&mut worktrees.program, Placed::Worktrees)?;
         }
+        let mut guard = self.guard.unwrap_or_else(|| MANAGED.into());
+        settle(&mut guard, Placed::Guard)?;
+        self.guard = Some(guard);
         Ok(self)
     }
 
@@ -373,6 +405,9 @@ impl ArenaPrograms {
         ];
         if let Some(mux) = &self.mux {
             all.push(("the mux's tool (mux)".to_owned(), mux.as_path()));
+        }
+        if let Some(guard) = &self.guard {
+            all.push((GUARD_IS_FOR.to_owned(), guard.as_path()));
         }
         for (name, program) in &self.harness {
             all.push((format!("the harness {name}"), program.as_path()));
@@ -400,6 +435,7 @@ impl Programs {
             git: self.git.clone(),
             maykr: self.maykr.clone(),
             shim: self.shim.clone(),
+            guard: self.guard.clone(),
             path: self.path.clone(),
             harness: self.harness.clone(),
             worktrees: self.worktrees.clone(),
@@ -424,6 +460,7 @@ impl Programs {
             .proof
             .unwrap_or_else(|| PathBuf::from(crate::proof::DEFAULT_PROGRAM));
         absolute("proof", &proof)?;
+        placed_guard(file.guard.as_ref())?;
         for dir in &file.path {
             absolute("an entry of path", dir)?;
         }
@@ -449,6 +486,7 @@ impl Programs {
             git: file.git,
             maykr: file.maykr,
             shim: file.shim,
+            guard: file.guard,
             proof,
             path: file.path,
             harness: file.harness,
@@ -482,6 +520,9 @@ impl Programs {
                 self.proof.as_path(),
             ),
         ];
+        if let Some(guard) = &self.guard {
+            all.push((GUARD_IS_FOR.to_owned(), guard.as_path()));
+        }
         for (name, program) in &self.harness {
             all.push((format!("the harness {name}"), program.as_path()));
         }

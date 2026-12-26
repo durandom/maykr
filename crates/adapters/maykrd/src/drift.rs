@@ -29,7 +29,6 @@ use maykr_harness_files::host::{From, refused, set_up};
 use maykr_harness_files::instructions;
 use maykr_harness_pi::PiHarness;
 
-use crate::arena_tools::programs_on;
 use crate::check::cell;
 use crate::ways::{is_here, way};
 
@@ -603,7 +602,7 @@ impl Declared {
     /// its sessions with.
     fn runs(&self, arena: &Arena, kind: Kind) -> bool {
         let programs = self.programs.as_ref();
-        let there = programs.and_then(|programs| programs_on(arena, programs).ok().flatten());
+        let there = programs.and_then(|programs| programs.on(&arena.name, is_here(arena)));
         there.is_some_and(|there| there.harness.contains_key(kind.name()))
     }
 }

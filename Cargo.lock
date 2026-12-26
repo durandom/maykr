@@ -995,6 +995,7 @@ dependencies = [
  "maykr-forge-token-github",
  "maykr-gate-local",
  "maykr-git-lab",
+ "maykr-guard-dcg",
  "maykr-harness-claude",
  "maykr-harness-codex",
  "maykr-harness-files",

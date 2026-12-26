@@ -6,6 +6,8 @@
 //! half uses a stand-in for `ssh`, a script that runs the command here in
 //! another home. No connection is made by any of them.
 
+mod guard;
+
 use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -93,7 +95,8 @@ impl Site {
         let harness = "#!/bin/sh\n[ \"$*\" = --version ] && echo '2.1.295 (Claude Code)'\n";
         for (name, text) in [
             ("maykr", "#!/bin/false\n"),
-            ("maykr-shim", "#!/bin/false\n"),
+            ("maykr-shim", guard::SHIM),
+            ("guard", guard::TOOL),
             ("harness", harness),
         ] {
             program(&far.join("bin").join(name), text);
@@ -118,20 +121,22 @@ impl Site {
         write(&config.join("daemon.toml"), "listen = \"127.0.0.1:7411\"\n");
         // Without the stand-in, a call of ssh could only fail.
         let own = format!(
-            "store = \"/bin/ls\"\nmux = \"{}\"\ngit = \"{}\"\nmaykr = \"{}\"\nshim = \"{}\"\nproof = \"/bin/ls\"\npath = [\"/usr/bin\", \"/bin\"]\nssh = \"{}\"\n\n[harness]\nclaude = \"{}\"\n\n",
+            "store = \"/bin/ls\"\nmux = \"{}\"\ngit = \"{}\"\nmaykr = \"{}\"\nshim = \"{}\"\nguard = \"{}\"\nproof = \"/bin/ls\"\npath = [\"/usr/bin\", \"/bin\"]\nssh = \"{}\"\n\n[harness]\nclaude = \"{}\"\n\n",
             dir("daemon/bin/mux"),
             lab.program().display(),
             dir("daemon/bin/maykr"),
             dir("daemon/bin/maykr-shim"),
+            dir("daemon/bin/guard"),
             dir("daemon/bin/ssh"),
             dir("daemon/bin/harness"),
         );
         let table = format!(
-            "[arena.triton]\nmux = \"{}\"\ngit = \"{}\"\nmaykr = \"{}\"\nshim = \"{}\"\npath = [\"/usr/bin\", \"/bin\"]\n\n[arena.triton.harness]\nclaude = \"{}\"\n",
+            "[arena.triton]\nmux = \"{}\"\ngit = \"{}\"\nmaykr = \"{}\"\nshim = \"{}\"\nguard = \"{}\"\npath = [\"/usr/bin\", \"/bin\"]\n\n[arena.triton.harness]\nclaude = \"{}\"\n",
             there("bin/mux"),
             there("bin/git"),
             there("bin/maykr"),
             there("bin/maykr-shim"),
+            there("bin/guard"),
             there("bin/harness"),
         );
         write(&config.join("tools.toml"), &format!("{own}{table}"));
@@ -521,10 +526,7 @@ fn release(site: &Site, version: &str) -> String {
         &build.join("maykr"),
         &format!("#!/bin/sh\n[ \"$1\" = --version ] && echo {version}\n"),
     );
-    program(
-        &build.join("maykr-shim"),
-        "#!/bin/sh\necho 'one of bd, git' >&2\nexit 2\n",
-    );
+    program(&build.join("maykr-shim"), guard::SHIM);
     program(&build.join("maykr-statusline"), "#!/bin/sh\necho a line\n");
     let releases = site.lab.dir("daemon/releases");
     fs::create_dir_all(&releases).unwrap();
@@ -603,7 +605,8 @@ fn a_managed_program_is_placed_there_and_a_session_then_runs_it_by_a_path_that_s
         .map(|tool| (tool.name.to_string(), tool.state))
         .collect();
     let not = |name: &str| (name.to_owned(), ToolState::NotInUse);
-    assert_eq!(listed, [not("maykr"), not("claude"), not("git")]);
+    let all = [not("maykr"), not("claude"), not("dcg"), not("git")];
+    assert_eq!(listed, all);
     let mut upgrade = |name: &str| {
         let done = tools.upgrade(&name.parse().unwrap(), None, &Nobody);
         done.unwrap().remove(0).outcome
@@ -653,6 +656,55 @@ fn a_managed_program_is_placed_there_and_a_session_then_runs_it_by_a_path_that_s
     assert!(!it.far.leaked());
 }
 
+/// Without the key `guard` the daemon's own copy is meant, on its own host
+/// too. No archive is fetched here: the version lies there already, and the
+/// daemon checks it and takes it into use.
+#[test]
+#[ignore = "full check: needs the real git"]
+fn the_daemon_places_the_guard_where_the_sessions_look_for_it() {
+    let it = far();
+    for arena in [ganymede(), triton()] {
+        let named = it.program(&arena, "guard");
+        let named = if arena == triton() {
+            it.far.path("bin/guard")
+        } else {
+            named
+        };
+        let line = format!("guard = \"{}\"\n", named.display());
+        it.site.edit("tools.toml", &line, "");
+    }
+    let own = it.site.home.tools();
+    let there = it.site.lab.dir("far/work/.maykr/tools");
+    for tools in [&own, &there] {
+        program(&tools.join("dcg/0.18.1/dcg"), guard::TOOL);
+    }
+
+    let shared = it.site.shared(Rc::new(it.far.clone()));
+    let store = maykr_bead_bd::Tool::new("/bin/ls", it.site.home.state()).unwrap();
+    let backups = compose::backups(&it.site.home, &shared.daemon, store).unwrap();
+    let backups = Rc::new(std::cell::RefCell::new(backups));
+    let (home, ways) = (&it.site.home, &shared.ways);
+    let mut tools = compose::tools(home, &shared.arenas, &shared.programs, ways, &backups).unwrap();
+    let dcg = "dcg".parse().unwrap();
+    let done = tools.upgrade(&dcg, None, &Nobody).unwrap();
+
+    let arenas: Vec<ArenaName> = done.iter().map(|done| done.arena.clone()).collect();
+    assert_eq!(arenas, [ganymede(), triton()]);
+    for (done, tools) in done.iter().zip([&own, &there]) {
+        assert!(done.outcome.good(), "{done:?}");
+        let arena = shared.arenas.get(&done.arena).unwrap();
+        let programs = maykrd::arena_tools::programs_on(arena, &shared.programs, &own);
+        let guard = programs.unwrap().unwrap().guard.unwrap();
+        let real = if done.arena == triton() {
+            it.far.real(&guard)
+        } else {
+            guard
+        };
+        assert_eq!(real, tools.join("use/dcg/dcg"));
+        assert_eq!(fs::read_to_string(real).unwrap(), guard::TOOL);
+    }
+}
+
 /// The harness finds the program of the shipped status line by its name,
 /// so it lies beside the CLI. The script packs what the daemon looks for in
 /// an archive: one that lacks a program is refused.
@@ -688,14 +740,15 @@ fn on_the_daemons_own_host_no_program_is_managed_by_this_word() {
     programs.arenas.insert(ganymede.clone(), table);
     let arena = shared.arenas.get(&ganymede).unwrap();
 
-    let refused = maykrd::arena_tools::programs_on(arena, &programs).unwrap_err();
+    let refused =
+        maykrd::arena_tools::programs_on(arena, &programs, &it.site.home.tools()).unwrap_err();
 
     assert!(
         refused.contains("own host") && refused.contains("[arena.ganymede]"),
         "{refused}"
     );
     programs.arenas.insert(ganymede, plain);
-    assert!(maykrd::arena_tools::programs_on(arena, &programs).is_ok());
+    assert!(maykrd::arena_tools::programs_on(arena, &programs, &it.site.home.tools()).is_ok());
 }
 
 /// The daemon asks the mux of its own host with its own tool, and that of
@@ -708,7 +761,7 @@ fn the_table_of_an_arena_names_its_mux_when_it_is_another_host_and_only_then() {
     let mut programs = shared.programs.clone();
     let refused = |programs: &Programs, name: &str| {
         let arena = shared.arenas.get(&name.parse().unwrap()).unwrap();
-        maykrd::arena_tools::programs_on(arena, programs).unwrap_err()
+        maykrd::arena_tools::programs_on(arena, programs, &it.site.home.tools()).unwrap_err()
     };
     let table = programs.arenas[&triton()].clone();
 
@@ -960,7 +1013,7 @@ fn an_arena_without_a_program_starts_nothing_and_says_which() {
         "nothing was begun"
     );
     // Put there, the next launch goes well.
-    program(&it.far.real(&shim), "#!/bin/false\n");
+    program(&it.far.real(&shim), guard::SHIM);
     it.launching.start(&triton(), &id, &spec).unwrap();
 }
 
@@ -1253,8 +1306,10 @@ fn an_arena_with_everything_there_is_ok_and_the_check_only_reads() {
     let lines = report.about("arena triton");
     assert_eq!(lines[0].status, Status::Ok, "{report}");
     assert_eq!(lines[1].status, Status::Note, "{report}");
-    let checked = "it checks only: maykr and claude and git and rex";
+    let checked = "it checks only: maykr and claude and dcg and git and rex";
     assert!(lines[1].message.contains(checked), "{report}");
+    let guard = "lets `git status` go and stops `git reset --hard`";
+    assert!(lines[2].message.contains(guard), "{report}");
     let after = (below(&site.lab.dir("far")), below(&site.lab.dir("daemon")));
     assert_eq!(after, before);
 }
@@ -1263,7 +1318,21 @@ fn an_arena_with_everything_there_is_ok_and_the_check_only_reads() {
 #[ignore = "full check: needs the real git"]
 fn what_is_missing_on_an_arena_gets_one_line_with_what_to_do() {
     type Break = fn(&Site);
-    let cases: [(&str, Break); 13] = [
+    let cases: [(&str, Break); 16] = [
+        ("bin/guard is no program there", |s| {
+            fs::remove_file(s.lab.dir("far").join("bin/guard")).unwrap();
+        }),
+        ("the guard does not answer as one", |s| {
+            program(&s.lab.dir("far").join("bin/guard"), "#!/bin/sh\n");
+        }),
+        // The daemon's own copy there, and what places it.
+        (
+            "work/.maykr/tools/use/dcg/dcg is no program there -> the daemon places it: maykr tool upgrade dcg --arena triton",
+            |s| {
+                let guard = s.lab.dir("far").join("bin/guard").display().to_string();
+                s.edit("tools.toml", &format!("guard = \"{guard}\"\n"), "");
+            },
+        ),
         ("names no mux", |s| {
             let mux = s.lab.dir("far").join("bin/mux").display().to_string();
             s.edit("tools.toml", &format!("mux = \"{mux}\"\n"), "");

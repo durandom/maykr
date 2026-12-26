@@ -2,10 +2,12 @@
 //! is missing or wrong, one line each with what to do.
 //!
 //! It opens nothing for writing, makes no directory and listens nowhere.
-//! On this host it runs four programs: the one that reaches another host,
-//! git and the harness for their versions alone, and the mux's tool, which
-//! asks the server for its sessions and for the apps that are connected.
-//! No server is started by that. An Arena that is another host is asked by
+//! On this host it runs five programs: the one that reaches another host,
+//! git and the harness for their versions alone, the mux's tool, which asks
+//! the server for its sessions and for the apps that are connected, and the
+//! guard's tool, which judges two commands by its own rules, runs neither,
+//! and says which names of `guard.toml` it knows. No server is started by
+//! that. An Arena that is another host is asked by
 //! commands that only look (`check_there`). A key file is asked for its
 //! kind and its mode and is never read, and of a secret it is asked whether
 //! a value lies there. No line repeats the text of a file.
@@ -16,6 +18,7 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
+use std::rc::Rc;
 
 use maykr_core::harness_config::Host;
 use maykr_core::{ArenaName, ProjectKey, Timestamp};
@@ -25,8 +28,8 @@ use maykr_daemon::programs::{self, PROGRAMS};
 use maykr_daemon::proof::{ALLOWED_SIGNERS, DEFAULT_IDENTITY};
 use maykr_daemon::tools::LocalExec;
 use maykr_daemon::{
-    DAEMON_FILE, DaemonConfig, DirShipping, FileSecrets, Home, Programs, ProjectFiles, SECRETS,
-    TARGET_MARK, evidence, files, profiles, utc,
+    ArenaFiles, DAEMON_FILE, DaemonConfig, DirShipping, FileSecrets, Home, Programs, ProjectFiles,
+    SECRETS, TARGET_MARK, evidence, files, profiles, utc,
 };
 use maykr_forge_token_github::Allowlist;
 use maykr_harness_claude::NAME as HARNESS;
@@ -36,7 +39,7 @@ use crate::compose::{backups_dir, fits_the_mux, mint_file, server, tokens_file};
 use crate::rest::known;
 use crate::run::clock;
 use crate::ways::{Ways, is_here};
-use crate::{MINT, check_alarms, check_bell, check_there, compose};
+use crate::{MINT, check_alarms, check_bell, check_guard_rules, check_there, compose};
 
 /// How one thing stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -227,10 +230,11 @@ fn check_programs(home: &Home, report: &mut Report) -> Option<Programs> {
     Some(programs)
 }
 
-/// The versions of the programs the sessions of an Arena on this host use.
-fn check_versions_here(arena: &Arena, programs: &Programs, report: &mut Report) {
+/// The programs the sessions of an Arena on this host use: their versions,
+/// and whether the guard answers.
+fn check_programs_here(own: &Home, arena: &Arena, programs: &Programs, report: &mut Report) {
     let name = format!("arena {}", arena.name);
-    let there = match programs_on(arena, programs) {
+    let there = match programs_on(arena, programs, &own.tools()) {
         Ok(Some(there)) => there,
         Ok(None) => return,
         Err(error) => {
@@ -244,6 +248,14 @@ fn check_versions_here(arena: &Arena, programs: &Programs, report: &mut Report) 
     };
     let exec = LocalExec::new(arena.name.clone(), home);
     check_there::check_versions(arena, &exec, &there, &name, report);
+    let guard = there.guard.as_deref();
+    // One the file names at its top and that is not there is named already.
+    let named = |path: &&Path| programs.guard.as_deref() == Some(*path);
+    if let Some(guard) = guard.filter(|path| !named(path) || is_program(path).is_ok()) {
+        let files = ArenaFiles::new(Rc::new(exec), arena.name.clone());
+        let answers = check_there::check_guard(&files, guard, "", report);
+        report.0.extend(answers);
+    }
 }
 
 /// The daemon's own file. Gives what the rest of the check goes by: that of
@@ -772,7 +784,7 @@ pub fn check_at(home: &Home, now: Timestamp) -> Report {
     let programs = check_programs(home, &mut report);
     if let (Some(arenas), Some(programs)) = (&arenas, &programs) {
         for arena in arenas.list().iter().filter(|arena| is_here(arena)) {
-            check_versions_here(arena, programs, &mut report);
+            check_programs_here(home, arena, programs, &mut report);
             // A tool that is no program is named already.
             if is_program(&programs.mux).is_ok() {
                 let mux = compose::mux(&config, arenas, programs, &Ways::default());
@@ -847,6 +859,7 @@ pub fn check_at(home: &Home, now: Timestamp) -> Report {
     };
 
     check_secrets(home, arenas.as_ref(), &mut report);
+    check_guard_rules::check(home, arenas.as_ref(), programs.as_ref(), &mut report);
 
     check_bell::check(home, &mut report);
 

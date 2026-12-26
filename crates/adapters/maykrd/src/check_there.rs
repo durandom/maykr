@@ -4,6 +4,7 @@
 //! the directories, the programs and the logins a session needs are there,
 //! and whether the forge can be read from there. Three programs are run
 //! there, git, the harness and the mux's tool, to say their version. The
+//! guard's tool judges two commands by its own rules and runs neither. The
 //! mux is asked for its sessions and for the apps that are connected, and
 //! while a daemon runs here, maykr there asks whether it answers. Nothing is
 //! written there and nothing is left running. A state file or a credential
@@ -23,11 +24,13 @@ use maykr_daemon::{
 };
 use maykr_forge_git::Git;
 use maykr_forge_git::provision::GitRelease;
+use maykr_guard_dcg::provision::{TOOL_NAME as GUARD, VERSION};
+use maykr_guard_dcg::{TRIAL, judges};
 use maykr_harness_claude::NAME as HARNESS;
 use maykr_harness_claude::provision::ClaudeRelease;
 use maykr_mux_rex::{Apps, RexMux, RexRelease, TOOL_NAME as MUX};
 
-use crate::arena_tools::{MAYKR, programs_on};
+use crate::arena_tools::{MAYKR, mend_guard, programs_on};
 use crate::check::{Finding, Report, Status, daemon_runs};
 use crate::compose;
 use crate::rest::{FAR_GIT_SSH, known, place};
@@ -112,7 +115,7 @@ fn check_one(
         ),
         Some(_) => {}
     }
-    let there = match programs_on(arena, programs) {
+    let there = match programs_on(arena, programs, &home.tools()) {
         Ok(there) => there,
         Err(error) => {
             report.fix(Status::Wrong, &name, error, "correct the table");
@@ -152,11 +155,14 @@ fn check_one(
     let path = there.as_ref().map_or(&[][..], |there| &there.path);
     look(arena, &files, path, &name, report);
     let runs = daemon_runs(home);
-    let mut apps = None;
+    let (mut apps, mut answers) = (None, None);
     if let Some(there) = &there {
         let own = programs.on(&arena.name, false);
         let lacking = check_programs(arena, &files, there, own.as_ref(), &name, report);
         let good = check_versions(arena, &*exec, there, &name, report);
+        if let Some(guard) = &there.guard {
+            answers = check_guard(&files, guard, " there", report);
+        }
         // A tool of the mux that is none, or too old, is named already.
         if good.contains(&MUX) {
             let ways = Ways::default().with(arena.name.clone(), Rc::clone(&exec));
@@ -170,7 +176,8 @@ fn check_one(
         }
     }
     // An Arena that names no mux is named already.
-    if report.problems() == before && arena.mux.is_some() {
+    let good = report.problems() == before && arena.mux.is_some();
+    if good {
         let reached = if runs {
             "the forge and the daemon"
         } else {
@@ -200,6 +207,8 @@ fn check_one(
             listed(&checked)
         ),
     );
+    // No line calls anything of an Arena ok that is not.
+    report.0.extend(answers.filter(|_| good));
     report.0.extend(apps);
 }
 
@@ -217,11 +226,58 @@ fn who_places(named: &ArenaPrograms) -> (Vec<&'static str>, Vec<&'static str>) {
     let mut all = vec![(MAYKR, is_managed(&named.maykr))];
     all.extend(harness.map(|program| (HARNESS, is_managed(program))));
     all.extend(worktrees.map(|program| (maykr_worktree_wt::TOOL_NAME, is_managed(program))));
+    all.push((GUARD, named.guard.is_none()));
     all.push((maykr_forge_git::provision::TOOL_NAME, false));
     all.push((MUX, false));
     let (placed, checked): (Vec<_>, Vec<_>) = all.into_iter().partition(|(_, placed)| *placed);
     let names = |all: Vec<(&'static str, bool)>| all.into_iter().map(|(name, _)| name).collect();
     (names(placed), names(checked))
+}
+
+/// Whether the guard's tool at `path` answers, and as a guard: asked by its
+/// own rules, so that nothing has to be written first. `at` says where that
+/// is, for the text. Gives the line about one that does, for whoever puts the
+/// lines about the Arena in their order.
+pub(crate) fn check_guard(
+    files: &ArenaFiles,
+    path: &Path,
+    at: &str,
+    report: &mut Report,
+) -> Option<Finding> {
+    let name = format!("arena {}", files.arena());
+    let fix = mend_guard(files.arena(), path);
+    let shown = path.display();
+    match files.lacking(&[path]) {
+        Err(error) => {
+            report.fix(Status::Wrong, name, error, "run the check again");
+            return None;
+        }
+        Ok(lacking) if !lacking.is_empty() => {
+            let message = format!("guard: {shown} is no program{at}");
+            report.fix(Status::Missing, name, message, fix);
+            return None;
+        }
+        Ok(_) => {}
+    }
+    match judges(&shown.to_string(), &mut |call| files.run(call)) {
+        Ok(()) => {
+            let [(goes, _), (stops, _)] = TRIAL;
+            let message = format!(
+                "the guard answers: {GUARD} {VERSION} lets `{goes}` go and stops `{stops}`"
+            );
+            Some(Finding {
+                status: Status::Ok,
+                name,
+                message,
+                fix: String::new(),
+            })
+        }
+        Err(why) => {
+            let message = format!("the guard does not answer as one, {shown}: {why}");
+            report.fix(Status::Wrong, name, message, fix);
+            None
+        }
+    }
 }
 
 /// Asks the programs that have an oldest version for theirs, on whichever
@@ -494,11 +550,18 @@ fn check_programs(
     name: &str,
     report: &mut Report,
 ) -> Vec<std::path::PathBuf> {
+    // The guard has a question of its own (`check_guard`).
+    let but_the_guard = |programs: &ArenaPrograms| ArenaPrograms {
+        guard: None,
+        ..programs.clone()
+    };
     // The same programs in the same order, as the file names them.
     let named: Vec<bool> = named.map_or_else(Vec::new, |named| {
+        let named = but_the_guard(named);
         let all = named.all();
         all.iter().map(|(_, path)| is_managed(path)).collect()
     });
+    let there = &but_the_guard(there);
     let all = there.all();
     let paths: Vec<&Path> = all.iter().map(|(_, path)| *path).collect();
     let mut none = Vec::new();

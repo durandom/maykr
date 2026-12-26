@@ -12,7 +12,9 @@ use maykr_api::{Declaration, Placed};
 use maykr_core::ProjectKey;
 use maykr_daemon::evidence::{FORGE, GATE};
 use maykr_daemon::files::{DEFAULT_LIMITS, DEFAULT_ROLES, LIMITS, ROLES};
+use maykr_daemon::guard_rules::GUARD_RULES;
 use maykr_daemon::{Home, profiles};
+use maykr_guard_dcg::SHIPPED;
 use maykr_harness_claude::{NAME as HARNESS, PROFILE};
 
 /// Writes `text` to `path` unless something is there. Says whether it
@@ -46,10 +48,14 @@ fn line(path: &Path, text: &str) -> Result<String, String> {
     Ok(format!("{how} {}", path.display()))
 }
 
-/// Writes the shipped configuration of the harness, and for `project` the
+/// Writes the shipped configuration of the harness and what the guard stops
+/// and lets go, and for `project` the
 /// shipped role files, each only where no file is. One line per file.
 pub fn init(home: &Home, project: Option<&ProjectKey>) -> Result<Vec<String>, String> {
-    let mut lines = vec![line(&profiles::global_file(home, HARNESS), PROFILE)?];
+    let mut lines = vec![
+        line(&profiles::global_file(home, HARNESS), PROFILE)?,
+        line(&home.config().join(GUARD_RULES), SHIPPED)?,
+    ];
     if let Some(project) = project {
         let roles = home.project_config(project).join(ROLES);
         for (role, text) in DEFAULT_ROLES {

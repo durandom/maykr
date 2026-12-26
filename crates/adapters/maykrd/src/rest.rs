@@ -198,7 +198,7 @@ impl Shared {
         if arena.mux.is_none() {
             return Err(missing("mux"));
         }
-        let programs = programs_on(arena, &self.programs)?.ok_or_else(|| {
+        let programs = programs_on(arena, &self.programs, &self.home.tools())?.ok_or_else(|| {
             format!(
                 "the arena {name} is another host, and {} has no [arena.{name}] with the programs there",
                 programs::PROGRAMS
