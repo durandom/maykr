@@ -2,6 +2,10 @@
 //! Project full of example work. It runs until it is told to end, then
 //! ends everything it started. The browser is not its business.
 //!
+//! A repository that is no Project yet lies in the home of the Arena, with
+//! an old store: `~/src/depot` is a path to try in the box "New Project".
+//! Its onboarding session is the stand-in, which says yes to everything.
+//!
 //! `demo <directory>`: the stage is made there. The file `pids` in it names
 //! the processes, `as-slayer` runs a command with the Slayer's login, and
 //! `ready` is there when the example work is.
@@ -178,6 +182,8 @@ impl Set<'_> {
 fn play(root: &Path) {
     let over = Over::new();
     let mut stage = Stage::at(root, Play::One);
+    // A repository to bring in: `~/src/depot`, with three old beads.
+    stage.a_clone_with_an_old_store("depot", "dp", 3);
     stage.start_daemon();
     let mut pids = vec![std::process::id()];
     pids.extend(stage.pids());
@@ -186,6 +192,8 @@ fn play(root: &Path) {
     fs::rename(root.join("pids.new"), root.join("pids")).unwrap();
 
     let slayer = stage.login();
+    // An onboarding session is the Slayer by their login on the device.
+    stage.the_slayer_is_logged_in_where_the_sessions_run();
     slayer.ok(&["project", "add", "widget"]);
     stage.slayers_shell(&root.join("as-slayer"));
     let set = Set {

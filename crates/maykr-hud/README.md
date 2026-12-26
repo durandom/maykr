@@ -110,8 +110,11 @@ To try it without an install: `MAYKR_TEST_BD=<work store tool> sh scripts/demo.s
 in a terminal. It makes a throwaway daemon with one Project full of example
 work and opens the browser on it. A session of the PM is open there: `S` shows
 it. `o` and `y` open the UAC. No app is connected to the mux of the demo, so
-each jump says that nothing was shown, and where the session is. `q`, and all of
-it is gone.
+each jump says that nothing was shown, and where the session is. A repository
+that is no Project yet lies there too: `n`, the path `~/src/depot`, Enter and
+`y` open its onboarding session. In the demo that session is a stand-in which
+says yes to everything, so after some seconds the Project `dp` is there with
+three old beads, and its session is gone. `q`, and all of it is gone.
 
 ## Taken from beads-tui
 
