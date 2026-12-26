@@ -3640,6 +3640,11 @@ Project, spend metering, Arena fail-over, role memory, Keycard as a block.
       three (above ten seconds a commit in a Session goes through unasked). One run of the
       kill test once ended a bead short and nobody could make it happen again; the reader
       now stops an export that names a bead twice, and the kill test stays to show it.
+      Mended after the CI run of that landing: on Linux an interrupted export left the old
+      tool running. The watcher ended its group with `kill -KILL -- -<group>`, and the
+      shell of that system takes no `--` behind the short form of a signal; it is
+      `kill -s KILL` now. A test runs the watcher in every shell the system has, so the
+      host of the build sees it too.
 ## Prerequisites
 
 Needed by step 11 unless noted. All are the Slayer's to grant or do.

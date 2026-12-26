@@ -63,11 +63,12 @@ const CHARACTERS: usize = 1500;
 
 /// Reads a line with the number of the tool's group, waits for the pipe to
 /// close, and cleans up. A second line says that the tool has ended: its
-/// number may be somebody else's by then.
+/// number may be somebody else's by then. The signal is named with `-s`: one
+/// shell takes no `--` behind `-KILL`.
 const WATCH: &str = r#"
 dir=$1 group= ended=
 read -r group && read -r ended
-[ -z "$group" ] || [ -n "$ended" ] || kill -KILL -- "-$group"
+[ -z "$group" ] || [ -n "$ended" ] || kill -s KILL -- "-$group"
 rm -rf -- "$dir"
 "#;
 
@@ -316,6 +317,52 @@ mod tests {
             assert!(!asked.unwrap().status.success(), "{pid} lives on");
         }
         fs::remove_dir_all(&scratch).unwrap();
+    }
+
+    /// The shell of the system is not the same everywhere, and one of them
+    /// takes no `--` behind the short form of a signal.
+    #[test]
+    fn the_watcher_ends_the_group_in_every_shell_of_the_system() {
+        for shell in ["/bin/sh", "/bin/dash", "/bin/bash"] {
+            if !Path::new(shell).exists() {
+                continue;
+            }
+            let dir = new_directory(&std::env::temp_dir()).expect("a directory");
+            let mut tool = Command::new("/bin/sleep")
+                .arg("600")
+                .process_group(0)
+                .spawn()
+                .expect("a tool");
+            let mut watcher = Command::new(shell)
+                .args(["-c", WATCH, "sh"])
+                .arg(&dir)
+                .stdin(Stdio::piped())
+                .spawn()
+                .expect("a watcher");
+            let mut pipe = watcher.stdin.take().expect("its pipe");
+            writeln!(pipe, "{}", tool.id()).unwrap();
+
+            drop(pipe);
+
+            assert!(watcher.wait().unwrap().success(), "{shell}");
+            let begun = Instant::now();
+            let ended = loop {
+                match tool.try_wait().unwrap() {
+                    Some(ended) => break Some(ended),
+                    None if begun.elapsed() < Duration::from_secs(5) => {
+                        thread::sleep(Duration::from_millis(10));
+                    }
+                    None => break None,
+                }
+            };
+            // A tool that lives on is ended here, so that nothing waits for it.
+            let _ = tool.kill();
+            let _ = tool.wait();
+            let ended = ended.unwrap_or_else(|| panic!("{shell}: the tool lives on"));
+            let signal = std::os::unix::process::ExitStatusExt::signal(&ended);
+            assert_eq!(signal, Some(9), "{shell}");
+            assert!(!dir.exists(), "{shell}");
+        }
     }
 
     #[test]
