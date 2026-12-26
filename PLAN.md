@@ -3505,6 +3505,49 @@ Project, spend metering, Arena fail-over, role memory, Keycard as a block.
       its terminal gets the focus. Esc does not leave the box while an opening is on its way.
       The Slayer has not yet confirmed the seven points of the note ("Decided (please
       confirm)").
+      Done, package `daemon`: the daemon uses the tabs and the opener. Notes:
+      `docs/build/daemon.md`. It landed together with `surfaces`: two tests of the surfaces
+      are red on either alone.
+      Decided: every role with one seat for the Project whose file has `[open]` can be opened
+      by hand. Shipped are `uac`, proposed with yolo, and `pm`, proposed without. A seat is
+      taken by hand for the coordinating role alone.
+      Decided: where a session the daemon started by itself is at work on the seat, the
+      opening starts none and goes there. It stays the daemon's and ends with its report.
+      Decided: a tier is what the harness that starts says it is. The model a role names
+      counts on its own harness alone. The ledger holds what the Slayer chose for an open
+      session.
+      Decided: a stop removes the directory of the session, on every host. One that ended by
+      itself keeps it until it is forgotten; three such are kept in each Arena. A link that
+      stands where the directory was is removed and not followed.
+      Decided (please confirm): a session that is gone without a stop of the daemon's may run
+      on. Its seat gets no other for 90 seconds (`HIDDEN_FOR`), counted by a clock that does
+      not jump, from the first look that missed it. Then it is stopped once more and is over.
+      The ledger holds which sessions run, and a stop is written there before it is made.
+      Decided: an Arena that was reached and does not list its sessions is not away. Its
+      reason is in the log and in `maykr waits` at once, and in the Inbox after a minute.
+      Decided: which apps are asked to show a session is the line `apps` in `daemon.toml`.
+      `maykrd check` prints it with the apps that are connected.
+      Decided (please confirm): the check asks the mux of the daemon's own host. That it does
+      not answer or does not list is a problem, and the check ends with 1.
+      Decided: every host is asked for the one program of a start before anything is made for
+      it.
+      This overtakes: "the tick keeps the newest 8" in steps 8 and 16 (3 now); "a session
+      that ended without a receipt counts like one that is certainly absent" in step 6, for
+      a session that is absent; "the files go when the mux forgets the session" for a session
+      that was stopped; the open point of step 8 on a start whose program does not exist;
+      and the open points of `core` (the directory of a stopped session), `mux` (a tab that
+      a person closes) and `iface` (the coordinating role alone is opened).
+      Needs a hand on a home set up before: `roles/pm.toml` of each Project gets `[open]`
+      with `yolo = false` as its last table. A `[tiers]` table with a tier missing in
+      `harness/claude.toml`, beside a role that names another harness, now refuses the
+      Project: `maykrd check` before the daemon is started anew.
+      Open: no answer says how an open session runs, though the ledger holds it. The notice
+      about a program that is missing says "was started 3 times" and names no program; only
+      the log does. A role that is moved to another mux of the same host while its session
+      runs gets a second session after the wait, and the directory of the first is removed:
+      stop the role's sessions before such a change. A jump of the clock while no daemon
+      runs is not seen. The wiring of the steady clock in `maykrd` has no test. The Slayer
+      has not yet confirmed the seven points of the note, the 90 seconds among them.
 ## Prerequisites
 
 Needed by step 11 unless noted. All are the Slayer's to grant or do.

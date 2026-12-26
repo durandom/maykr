@@ -132,7 +132,8 @@ made it; `watch` is for restart and for finding writes that went around it.
 2. Mux starts a session under that id; starting it twice does nothing.
 3. The receipt is the session's first `maykr` call: it fetches its brief.
 4. After a restart the daemon checks intents without a receipt against Mux. Running: wait.
-   Certainly absent: start again. Unreachable: stop and say why.
+   Certainly over: start again. Gone without a stop of the daemon's: an app may keep it for a
+   while, so wait, stop it once more, then start again. Unreachable: stop and say why.
 5. When a session ends, unread mail for its seat fires a new summon.
 
 ## Steering
