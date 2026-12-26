@@ -15,8 +15,8 @@ real HUD with a screen in memory, a private server of the mux and the stand-in f
 
 **`the_slayer_chooses_whom_to_open_and_goes_from_one_session_to_another`**, on a stage with two Projects:
 
-0. A home of before is brought over by the script in `docs/port/tabs.md`, taken out of that text as a person
-   copies it. `maykrd check` refuses the home before and passes it after.
+0. A home of before is brought over by `scripts/before-tabs.sh`, as `docs/port/tabs.md` says. `maykrd check`
+   refuses the home before and passes it after.
 1. `maykr open` lists the UAC with yolo and the PM without. `maykr seat open` ends with 2 and names the new
    command, a Sentinel is refused with the names of those that can be opened, a harness this daemon does
    not have with those it has. Nothing starts.
@@ -46,7 +46,7 @@ real HUD with a screen in memory, a private server of the mux and the stand-in f
 - **The demo** has a session of the PM open for the view `S`, opened as `maykr open pm` does, and the UAC is
   there to be opened with `o`. `scripts/demo.sh` says so, and names `maykr open`. Its test asks for the list,
   the sessions and an opening.
-- **`docs/port/tabs.md`**: what is different, ten steps on the host with the script for the files, the way back,
+- **`docs/port/tabs.md`**: what is different, ten steps on the host, what the script for the files does, the way back,
   the settings of the app, the twelve looks in plain words, and what does not work yet.
 - **`crates/maykr-hud/README.md`** was checked against the scenes. Added: a session of the daemon's own, that a
   choice counts once, the 90 seconds, and what the demo shows.
@@ -56,6 +56,7 @@ real HUD with a screen in memory, a private server of the mux and the stand-in f
 - **The 90 seconds.** The time a session is gone stands in the ledger (`ran`). `is_missed_for` ends the daemon,
   tells the ledger that it was earlier, and starts the daemon again. The scene with the worktrees did that
   before. A new process has seen no jump of a clock, so the steady clock of the review does not stand in the way.
+  Since the review the last ten seconds pass for the daemon as it runs.
 - **The jump of the clock** (`the_clock_jumps_ahead`). The process rests, and the daemon it would make is made in
   the test by the same `compose` and handed the times. This is the one test that holds the wiring of the steady
   clock in `compose.rs`, which the review of `daemon` missed.
@@ -102,8 +103,8 @@ tries again.
 
 - One stage for all choices and jumps and one for the closed tab, instead of a scene for each sentence: the
   set-up of a stage takes 10 to 25 seconds.
-- The script for the files of an old home stands in `docs/port/tabs.md` and nowhere else, and the rehearsal runs it
-  from there. So the text cannot go stale unseen. It covers what the plan asked for (the role files, the old
+- The script for the files of an old home is `scripts/before-tabs.sh` (before the review it stood in
+  `docs/port/tabs.md`), and the rehearsal runs it. It covers what the plan asked for (the role files, the old
   directories) and `[tiers]`, `[held]` and `statusLine` of `harness/claude.toml`, block 15 of the plan.
 - An old `yolo = "never"` becomes `yolo = false`. A file that never had the line gets `yolo = true`, as
   `docs/build/iface.md` says.
@@ -168,11 +169,10 @@ line that belongs to it:
 | a tab has the raw name of the seat | choice: the tabs |
 | all Projects share one group in the mux | choice: the tabs |
 | `maykr seat open` does not name `maykr open` | choice: its text |
-| the script of `tabs.md` forgets the PM | choice: `maykrd check` |
+| the script for an old home forgets the PM | choice: `maykrd check` |
 
-One fault goes unseen here: when the list opens only the first Project to learn its Arenas, it still shows the
-sessions of both, for the two Projects of the stage share one Arena. `one_project_that_cannot_be_read_does_not_hide_the_sessions_of_the_others`
-in `maykr-api` went red with it. The fault in the table narrows the question to one Project instead.
+One fault went unseen here: when the list opens only the first Project to learn its Arenas, it still showed the
+sessions of both, for the two Projects of the stage shared one Arena. Since the review the scene sees it.
 
 ## Outside the file list
 
@@ -183,9 +183,58 @@ in `maykr-api` went red with it. The fault in the table narrows the question to 
       Done, package `rehearse`: the rehearsal and the demo play the opener, the list of all sessions, the way to one,
       and a tab a person closes. Notes: `docs/build/rehearse.md`. What a person does before the first install with
       tabs, with a script for the files of an old home: `docs/port/tabs.md`.
-      Decided: the rehearsal runs that script out of the text, on a home of before, and `maykrd check` passes it.
+      Decided: that script is `scripts/before-tabs.sh`. It has tests of its own (`tests/before_tabs.rs`), and the
+      rehearsal runs it on a home of before, which `maykrd check` passes afterwards.
       Decided: whoever asks whether a process is left asks for its beginning or its program too, never for its
       number alone. On a busy host every number is given out again within two minutes.
       Open: the twelve looks at a real app, and the run on two hosts.
 
 `MANIFEST.md`: nothing beyond what `daemon` and `surfaces` ask for.
+
+## Review
+
+By another agent, on top of `5e63981`. Read the sections above with this one: where they differ, this one holds.
+
+**Mended.** Each was seen red first.
+
+| Where | Fault | Seen now by |
+|---|---|---|
+| the script for an old home | `yolo` went on where the file said `'never'` in single quotes, or had a tab or a blank in front | `a_no_stays_a_no_however_it_is_written` |
+| | interrupted, it left a file half-written, refused the second run, and between its two writes of `uac.toml` a "never" was lost | `a_run_that_is_interrupted_leaves_no_half_file_and_the_next_one_ends_it`, killed at each step in turn |
+| | a comment of a person above the old line went with it | `what_a_person_wrote_stays_where_it_stands` |
+| | a second `[tiers]`, `[held]` or `statusLine` beside one in other words, also beside `tiers = { .. }`, which `maykrd check` itself tells a person to write | `a_table_that_is_there_in_other_words_is_not_written_twice` |
+| | `[open]` for a `uac.toml` without a prompt, which refuses the Project; the old line stayed in every other role file | `a_project_with_other_roles_is_brought_over_too` |
+| | the copy held links and not what they led to, so there was no way back for a linked file or home | `a_file_or_a_whole_configuration_that_is_a_link_..` |
+| | a home named with a slash at its end was copied into itself | `a_home_named_with_a_slash_at_its_end_..` |
+| | it removed the directories of the sessions under a daemon that ran | `nothing_is_changed_while_a_daemon_runs_over_the_home` |
+| | it did not say what it did with `yolo` | the first two tests of `tests/before_tabs.rs` |
+| `docs/port/tabs.md` | 90 lines to copy by hand; no word on a check that stays red, on an interrupted run, on links; nothing said that a UAC without the old line asked until now | read |
+| closed tab | green with a steady clock that stands still, with which a running daemon never ends the wait: only the restart was played | the last ten seconds pass for a running daemon |
+| choice | green when `S` learns its Arenas from the first Project alone | the PM has an Arena and a server of its own |
+| `scripts/demo.test.sh` | a process the demo started and never named, a session or one in another group, was not looked for | `nobody_is_of_it`: the directory of the demo on a command line |
+
+The faults of the script were mended in one commit: it was written anew, as `scripts/before-tabs.sh`.
+
+**Planted, and seen without a change:**
+
+| Fault | Red |
+|---|---|
+| the yolo of the last opening counts for the daemon's own session | choice: its mode |
+| a daemon that starts forgets which sessions ran | closed tab: started twice, after the restart |
+| `HIDDEN_FOR` is 0 s | closed tab: the session is never missed |
+| `HIDDEN_FOR` is 600 s | closed tab: no second session |
+| a switch is logged twice | choice: the count |
+| the directory of a stopped session stays on the second Arena | scenario 10 |
+| a role without `[open]` can be opened | `what_can_be_opened_is_told_..` in `maykr-daemon/tests/roles.rs`, no scene |
+
+**Looked at and left.**
+
+- `demo.test.sh` compares the second in which a process began. To be fooled, a number would have to be given out
+  again within that second.
+- `opens_in` and the PM that the demo opens are small and do what they say.
+- Time: the two scenes take 48 to 60 seconds each. Of that, 12 are three fixed rests of four seconds in
+  which nothing may start, and about 8 the seconds that now pass for real. The set-up is most of the rest.
+
+**Open, for the owner.** The script proposes yolo for a UAC whose file never had the line. By the comment maykr shipped
+then, such a file meant "ask". It follows `docs/build/iface.md`, says so for each file, and the text names it. The other
+way is one word in the script (`none:uac`).
