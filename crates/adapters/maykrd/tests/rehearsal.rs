@@ -15,7 +15,7 @@ mod browser;
 mod forge;
 mod stage;
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ratatui::crossterm::event::KeyCode;
 
@@ -879,9 +879,16 @@ fn a_tab_a_person_closes_leaves_its_seat_empty_until_nothing_can_run_on() {
     beats();
     nothing_starts(&stage);
 
-    // 3. The time is over: the seat is free, and the mail brings a session
-    //    of the daemon's own. Of the closed one nothing is left.
-    stage.is_missed_for(seat, Duration::from_secs(95));
+    // 3. The last ten seconds pass for a daemon that runs: it finds by itself
+    //    that the time is over, and not because it was started again. Then the
+    //    seat is free, and the mail brings a session of the daemon's own. Of
+    //    the closed one nothing is left.
+    let began = Instant::now();
+    stage.is_missed_for(seat, Duration::from_secs(80));
+    stage.wait("a second session", minutes(2), || {
+        (said(&stage, seat, "started in ") == 2).then_some(())
+    });
+    assert!(began.elapsed() >= Duration::from_secs(10), "too early");
     stage.wait("a session for the mail", minutes(2), || {
         (stage.sessions_reported(seat) == 1).then_some(())
     });
