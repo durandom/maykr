@@ -174,6 +174,7 @@ pub fn ask_in(session_dir: PathBuf) -> Ask {
         opening: OPENING.to_owned(),
         may: vec![May::Read, May::Write, May::Shell],
         asks: false,
+        as_slayer: false,
         yolo: false,
         guard: guard_in(&session_dir),
         model: None,

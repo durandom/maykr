@@ -298,6 +298,7 @@ fn session(may: &[May], yolo: bool) -> Option<Done> {
             .to_owned(),
         may: may.to_vec(),
         asks: false,
+        as_slayer: false,
         yolo,
         // It asks none yet.
         guard: GuardCall {

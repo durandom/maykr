@@ -118,6 +118,11 @@ pub struct Ask {
     /// window. `true`: the person at the window is asked, and the Session
     /// waits for them.
     pub asks: bool,
+    /// The session holds no seat, and what it runs of the CLI it runs with
+    /// the rights of the Slayer. So the CLI is not allowed as it is to a
+    /// role, whose token says what it may: but for the guides, a command
+    /// of it is what every other command is.
+    pub as_slayer: bool,
     /// The checks of the harness are off (yolo): every tool call is made
     /// without a question, whatever `may` says. The Slayer chose it when
     /// they opened the Session, or the role file lists this harness for the
@@ -239,6 +244,7 @@ mod tests {
             opening: opening.to_owned(),
             may: Vec::new(),
             asks: false,
+            as_slayer: false,
             yolo: false,
             guard: GuardCall {
                 command: vec!["/bin/guard".to_owned()],

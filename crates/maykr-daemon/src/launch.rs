@@ -363,6 +363,7 @@ impl<M: Mux, H: Harness + HarnessConfig> Launching<M, H> {
         // A session that is given its first text holds no seat: it is told
         // what its own role says and that text, and nothing of what a
         // session in a seat is told.
+        let as_slayer = spec.run.first.is_some();
         let (prompt, opening) = match spec.run.first.take() {
             Some(first) => (role.prompt.clone(), first),
             None => (told(role), opened.map_or(OPENING, |_| OPENED).to_owned()),
@@ -377,6 +378,7 @@ impl<M: Mux, H: Harness + HarnessConfig> Launching<M, H> {
             may: role.may.clone(),
             // The Slayer sits at the window of a session they opened.
             asks: role.asks || opened.is_some(),
+            as_slayer,
             yolo,
             guard: place.guard,
             model: spec.run.model.take(),

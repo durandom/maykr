@@ -16,7 +16,7 @@
 //! It is read once, when the daemon starts, like a Project.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -25,12 +25,12 @@ use maykr_checkout_git::GitCheckouts;
 use maykr_core::checkout::{Checkout, Checkouts, LookError};
 use maykr_core::harness_config::Host;
 use maykr_core::onboarding::ONBOARD;
-use maykr_core::{ArenaExec, ArenaName, Call, ExecError, GuardCall, Ran, RoleName};
+use maykr_core::{ArenaExec, ArenaName, Call, ExecError, GuardCall, Mux, Ran, RoleName};
 use maykr_daemon::arenas::Arena;
 use maykr_daemon::launch::{Ground, Launching, Setup};
 use maykr_daemon::tools::LocalExec;
 use maykr_daemon::{FileOnboardings, ONBOARDING, RoleSetup, Watched, files, programs};
-use maykr_harness_claude::NAME as HARNESS;
+use maykr_harness_claude::{ArenaHarness, NAME as HARNESS};
 
 use crate::arena_tools::programs_on;
 use crate::rest::{Shared, TheMux, known, place, salt};
@@ -39,7 +39,7 @@ use crate::ways::is_here;
 
 /// How long a look at a path may take on the daemon's own host. The
 /// daemon answers nobody else meanwhile.
-const LOOK: Duration = Duration::from_secs(20);
+const LOOK: Duration = Duration::from_secs(10);
 
 /// The directory below which every onboarding session has its own, beside
 /// the records.
@@ -55,17 +55,45 @@ impl ArenaExec for Through {
     }
 }
 
-/// The look, on each Arena through its own way and with its own git.
+/// The look at one Arena, through its own way and with its own git.
+#[derive(Clone)]
+struct Look {
+    git: GitCheckouts<Through>,
+    /// The directories maykr keeps there for itself: its clones, the
+    /// worktrees of the seats, its state. What lies in them is no checkout
+    /// of the Slayer's, and it goes when its Session ends.
+    own: Vec<PathBuf>,
+}
+
+/// The look, on each Arena.
 #[derive(Clone, Default)]
-struct Looks(BTreeMap<ArenaName, GitCheckouts<Through>>);
+struct Looks(BTreeMap<ArenaName, Look>);
+
+/// The path without a link in it, as the look names the top of a checkout.
+/// What is not made yet stands as it was declared.
+fn without_links(path: &Path) -> PathBuf {
+    path.canonicalize().unwrap_or_else(|_| path.to_owned())
+}
 
 impl Checkouts for Looks {
     fn look(&self, arena: &ArenaName, path: &str) -> Result<Checkout, LookError> {
-        match self.0.get(arena) {
-            Some(checkouts) => checkouts.look(arena, path),
-            None => Err(LookError::Unreachable {
+        let Some(look) = self.0.get(arena) else {
+            return Err(LookError::Unreachable {
                 arena: arena.clone(),
                 reason: "no onboarding session runs there".to_owned(),
+            });
+        };
+        let found = look.git.look(arena, path)?;
+        let top = found.top.as_deref().map(Path::new);
+        let own = (look.own.iter()).find(|own| top.is_some_and(|top| top.starts_with(own)));
+        match own {
+            None => Ok(found),
+            Some(own) => Err(LookError::Nothing {
+                reason: format!(
+                    "{path} on the arena {arena} lies in {}, which maykr keeps for itself: name the \
+                     checkout you work in",
+                    own.display()
+                ),
             }),
         }
     }
@@ -184,8 +212,13 @@ impl Shared {
                 }
             };
             let git = seats.programs.git.display().to_string();
-            let look = GitCheckouts::new(Through(exec)).with_program(git);
-            held.looks.0.insert(name.clone(), look);
+            let git = GitCheckouts::new(Through(exec)).with_program(git);
+            let mut own: Vec<PathBuf> = arena.work.iter().cloned().collect();
+            if is_here(arena) {
+                own.extend([self.home.state().to_owned(), self.home.config().to_owned()]);
+                own = own.iter().map(|path| without_links(path)).collect();
+            }
+            held.looks.0.insert(name.clone(), Look { git, own });
             held.seats.arenas.insert(name.clone(), seats);
             held.setups.insert(name.clone(), setup);
             held.arenas.push((name.clone(), may));
@@ -199,8 +232,12 @@ impl Shared {
         Ok(held)
     }
 
-    /// The parts for one request, from what was read.
-    pub fn onboard_parts(&self, held: &Onboard) -> Result<OnboardParts<TheMux>, String> {
+    /// What starts onboarding sessions with this mux, from what was read.
+    pub fn onboard_launching<M: Mux>(
+        &self,
+        held: &Onboard,
+        mux: M,
+    ) -> Result<Launching<M, ArenaHarness>, String> {
         let Ok(role) = ONBOARD.parse::<RoleName>() else {
             return Err("the name of the onboarding session is no role name".to_owned());
         };
@@ -219,7 +256,6 @@ impl Shared {
             daemon: format!("unix:{}", self.home.socket().display()),
             salt: salt(self.seed),
         };
-        let mux = Watched::new(self.mux.clone(), self.ways.contacts());
         let mut launching = Launching::by_name(mux, setup);
         for (arena, setup) in &held.setups {
             let Some(seats) = held.seats.arenas.get(arena) else {
@@ -230,8 +266,14 @@ impl Shared {
                 .harness_on(arena.clone(), HARNESS, harness)
                 .role_on(arena.clone(), role.clone(), setup.clone());
         }
+        Ok(launching.placing(Box::new(held.seats.clone())))
+    }
+
+    /// The parts for one request, from what was read.
+    pub fn onboard_parts(&self, held: &Onboard) -> Result<OnboardParts<TheMux>, String> {
+        let mux = Watched::new(self.mux.clone(), self.ways.contacts());
         Ok(OnboardParts {
-            mux: launching.placing(Box::new(held.seats.clone())),
+            mux: self.onboard_launching(held, mux)?,
             checkouts: Box::new(held.looks.clone()),
             kept: Box::new(FileOnboardings::new(self.home.state().join(ONBOARDING))),
             arenas: held.arenas.clone(),

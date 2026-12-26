@@ -80,6 +80,7 @@ fn a_file_that_is_no_record_is_said_and_hides_no_other() {
 
     let refused = bench.kept.list().expect_err("a record cannot be read");
     assert!(refused.contains("gadget.json"), "{refused}");
+    assert!(refused.contains("maykr onboard close gadget"), "{refused}");
     // The one that cannot be read can still be removed, and then the rest
     // is there.
     bench

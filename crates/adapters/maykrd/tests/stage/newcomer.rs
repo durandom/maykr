@@ -87,9 +87,8 @@ impl Stage {
         };
         let rows: Vec<String> = (1..=beads).map(row).collect();
         self.old_tool(&clone, &["import", "-"], &(rows.join("\n") + "\n"));
-        // Its last export, as a store that was in use has one: what a look
-        // reads without the tool.
-        self.old_tool(&clone, &["export", "-o", ".beads/issues.jsonl"], "");
+        // No export of it lies there: what its ids begin with, a look reads
+        // from what the store says of itself.
 
         let tool = std::env::var_os("MAYKR_TEST_BD").map(PathBuf::from);
         let script = format!(

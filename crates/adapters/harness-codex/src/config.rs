@@ -320,6 +320,15 @@ fn permission(harness: &CodexHarness, ask: &Ask) -> Result<Vec<String>, ConfigEr
     if ask.yolo {
         return Ok(vec![YOLO.to_owned()]);
     }
+    if ask.as_slayer {
+        // Its sandbox reaches the daemon, and it asks about a command that
+        // wants out of the sandbox: one of the CLI does not.
+        return Err(refused(
+            "without yolo it asks about no command of maykr, and in this session each one has the \
+             rights of the Slayer: open it with yolo on, or on another harness"
+                .to_owned(),
+        ));
+    }
     let mut words = Vec::new();
     if ask.may.contains(&May::Shell) {
         // Inside a sandbox a worktree cannot commit, since its git

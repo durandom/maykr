@@ -61,11 +61,14 @@ impl Onboardings for FileOnboardings {
                 Err(error) if error.kind() == ErrorKind::NotFound => continue,
                 Err(error) => return Err(failed(&path, "cannot be read", error)),
             };
+            // One such file stops every opening, so it says what ends that.
+            let mend = |why: String| format!("{why}. `maykr onboard close {key}` removes it");
             let record: Onboarding = serde_json::from_str(&text)
-                .map_err(|error| failed(&path, "is no record of an onboarding session", error))?;
+                .map_err(|error| failed(&path, "is no record of an onboarding session", error))
+                .map_err(mend)?;
             if record.key != key {
                 let other = format!("it is the record of {}", record.key);
-                return Err(failed(&path, "is refused", other));
+                return Err(mend(failed(&path, "is refused", other)));
             }
             found.push(record);
         }
