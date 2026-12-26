@@ -991,14 +991,14 @@ fn the_binary_has_the_tool_on_the_path_make_the_file_and_removes_it() {
 /// main checkout is. The reader's tests know every variable.
 #[test]
 fn no_variable_leads_the_tool_to_another_store() {
-    let names = "env | cut -d= -f1 | grep -E '^(BEADS|BD|GIT)_' | sort | tr '\\n' ' '";
+    let names = "env | cut -d= -f1 | grep -E '^(BEADS|GIT)_' | sort | tr '\\n' ' '";
     let shop = OldShop::new("from-elsewhere", names);
     let mut command = shop.command(&[]);
-    for name in ["BEADS_DIR", "BD_DB", "GIT_COMMON_DIR", "BD_DISABLE_METRICS"] {
+    for name in ["BEADS_DIR", "BEADS_DB", "GIT_COMMON_DIR", "GIT_PAGER"] {
         command.env(name, "1");
     }
     let out = command.output().unwrap();
-    let said = "the export is empty (BD_DISABLE_METRICS)";
+    let said = "the export is empty (GIT_PAGER)";
     assert!(stdout(&out).contains(said), "{}", stdout(&out));
 }
 
