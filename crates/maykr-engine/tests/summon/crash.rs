@@ -230,9 +230,10 @@ fn without_a_crash_the_scenario_has_the_side_effects_the_loops_go_through() {
 
         assert_eq!(ran.crashes, 0);
         // The save of cursor and intent, the save of the count, the start,
-        // the claim, the save of the receipt, the save of the cursor past
-        // the claim. If this number falls, the loops below got shorter.
-        assert_eq!(ran.effects, 6, "{way:?}");
+        // the save that it runs, the claim, the save of the receipt, the
+        // save of the cursor past the claim. If this number falls, the loops
+        // below got shorter.
+        assert_eq!(ran.effects, 7, "{way:?}");
         one_session_one_owner_and_the_wake_arrived(&ran, &id, "no crash");
     }
 }

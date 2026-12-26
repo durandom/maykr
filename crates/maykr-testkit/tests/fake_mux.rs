@@ -208,6 +208,78 @@ fn a_session_that_vanished_is_certainly_absent() {
     assert_eq!(mux.list(&triton).unwrap(), []);
 }
 
+/// As the real mux shows it: a terminal a person closed in an app is kept
+/// for undoing the close, with its program at work, and nothing names it.
+#[test]
+fn a_session_closed_in_an_app_runs_on_where_no_request_finds_it() {
+    let (mut mux, triton, id) = running();
+    let here = [(triton.clone(), id.clone())];
+    mux.send(&triton, &id, "First.").unwrap();
+
+    mux.close_in_app(&triton, &id);
+
+    assert_eq!(mux.state(&triton, &id), SessionState::Absent);
+    assert_eq!(mux.list(&triton).unwrap(), []);
+    assert_eq!(mux.view(&triton, &id).state, SessionState::Absent);
+    let sent = mux.send(&triton, &id, "Second.");
+    assert_eq!(sent, Err(MuxError::NotRunning { id: id.clone() }));
+    // A stop finds nothing to stop, and says that it is done.
+    mux.stop(&triton, &id).unwrap();
+    assert_eq!((mux.stopped(), mux.told_to_stop()), (vec![], here.to_vec()));
+    assert_eq!(mux.running(), here, "what is true is another thing");
+
+    // The close is undone: it is there as it was.
+    mux.undo_close(&triton, &id);
+    assert_eq!(mux.state(&triton, &id), SessionState::Running);
+    assert_eq!(mux.sent(&triton, &id), ["First."]);
+    // Closed again, and nobody undid it in time: its program is over.
+    mux.close_in_app(&triton, &id);
+    mux.vanish(&triton, &id);
+    assert_eq!(mux.running(), []);
+    mux.undo_close(&triton, &id);
+    assert_eq!(mux.running(), [], "nothing comes back");
+}
+
+#[test]
+fn a_start_under_the_id_of_a_hidden_session_makes_a_second_one() {
+    let (mut mux, triton, id) = running();
+    mux.close_in_app(&triton, &id);
+
+    assert_eq!(mux.start(&triton, &id, &spec(&id)), Ok(Started::New));
+
+    let twice = [(triton.clone(), id.clone()), (triton.clone(), id.clone())];
+    assert_eq!(mux.running(), twice);
+    // One of the two is found and stopped.
+    mux.stop(&triton, &id).unwrap();
+    assert_eq!(mux.running(), twice[..1]);
+}
+
+#[test]
+fn a_mux_that_refuses_to_list_its_sessions_says_why_and_does_the_rest() {
+    let (mut mux, triton, id) = running();
+    let why = "the terminal labelled \"notes\" lies in the namespace";
+    mux.refuses_lists(&triton, Some(why));
+
+    let refused = MuxError::Failed {
+        arena: triton.clone(),
+        reason: why.to_owned(),
+    };
+    assert_eq!(mux.list(&triton), Err(refused));
+    assert_eq!(mux.state(&triton, &id), SessionState::Running);
+    mux.send(&triton, &id, "First.").unwrap();
+    assert_eq!(mux.list(&arena("ganymede")), Ok(Vec::new()));
+    // Away is away, whatever it would say.
+    mux.make_unreachable(&triton);
+    let away = mux.list(&triton);
+    assert!(
+        matches!(away, Err(MuxError::Unreachable { .. })),
+        "{away:?}"
+    );
+    mux.make_reachable(&triton);
+    mux.refuses_lists(&triton, None);
+    assert_eq!(mux.list(&triton).unwrap().len(), 1);
+}
+
 #[test]
 fn an_arena_taken_off_the_network_keeps_its_sessions_and_hides_them() {
     let (mut mux, triton, id) = running();
@@ -266,6 +338,42 @@ fn a_test_sees_what_was_stopped_though_the_mux_has_it_no_more() {
     // Nothing is left of what it was started with or sent.
     assert_eq!(mux.launched(&triton, &id), None);
     assert_eq!(mux.list(&triton).unwrap().len(), 1);
+}
+
+#[test]
+fn a_test_sees_what_was_to_be_forgotten_whether_there_was_something_or_not() {
+    let (mut mux, triton, id) = running();
+    let nowhere = summon("7:r3-post:uac@maykr");
+    assert_eq!(mux.forgotten(), []);
+
+    // One that runs, one the mux does not have, and an Arena that is away.
+    mux.forget(&triton, &id).unwrap();
+    mux.forget(&triton, &nowhere).unwrap();
+    mux.make_unreachable(&triton);
+    assert!(mux.forget(&triton, &id).is_err());
+
+    let asked = |id: &SummonId| (triton.clone(), id.clone());
+    assert_eq!(mux.forgotten(), [asked(&id), asked(&nowhere), asked(&id)]);
+    mux.make_reachable(&triton);
+    assert_eq!(mux.state(&triton, &id), SessionState::Running);
+}
+
+#[test]
+fn a_mux_that_forgets_nothing_keeps_the_session_and_says_why() {
+    let (mux, triton, id) = running();
+    mux.end(&triton, &id);
+    mux.forgets_nothing(&triton, true);
+
+    let refused = mux.clone().forget(&triton, &id);
+
+    assert!(
+        matches!(refused, Err(MuxError::Failed { .. })),
+        "{refused:?}"
+    );
+    assert_ne!(mux.state(&triton, &id), SessionState::Absent);
+    mux.forgets_nothing(&triton, false);
+    assert_eq!(mux.clone().forget(&triton, &id), Ok(()));
+    assert_eq!(mux.state(&triton, &id), SessionState::Absent);
 }
 
 #[test]

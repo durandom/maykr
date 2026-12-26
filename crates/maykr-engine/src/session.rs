@@ -385,13 +385,13 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
         let Some(reported) = state.ending.get(seat).copied() else {
             return Ok(true);
         };
-        let gone = match self.session_of(seat) {
+        let gone = match self.session_of(state, seat) {
             Err(_) => false,
             Ok((_, None)) => true,
             Ok((arena, Some(session))) => {
                 now >= later(reported, REPORT_GRACE)
-                    && self.mux.stop(&arena, &session.id).is_ok()
-                    && matches!(self.session_of(seat), Ok((_, None)))
+                    && self.stop_session(state, &arena, &session.id)?
+                    && matches!(self.session_of(state, seat), Ok((_, None)))
             }
         };
         if gone {
@@ -551,7 +551,7 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
             if self.enough(Stage::Sessions, || seat.to_string()) {
                 break;
             }
-            match self.session_of(seat) {
+            match self.session_of(state, seat) {
                 Ok((_, None)) => {}
                 Ok((arena, Some(session))) => {
                     self.watch(state, seat, (&arena, &session.id), now, ticked)?;
@@ -637,7 +637,7 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
             if owner.seat.project != self.config.project {
                 continue;
             }
-            if let Ok((_, Some(_))) = self.session_of(&owner.seat) {
+            if let Ok((_, Some(_))) = self.session_of(state, &owner.seat) {
                 if owner.lease_until < later(now, self.config.lease / 2) {
                     let until = later(now, self.config.lease);
                     let daemon = Actor::Daemon;

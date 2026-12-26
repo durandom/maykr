@@ -538,6 +538,79 @@ fn a_session_that_is_forgotten_leaves_nothing_there() {
     assert!(tree.is_dir());
 }
 
+#[test]
+fn a_stopped_session_leaves_no_directory_behind() {
+    let mut stage = stage();
+    // What is not the session's: the worktree of its seat, and what a
+    // person has there. A link in its directory leads to each.
+    let (tree, person) = (
+        stage.far.path("work/tree"),
+        stage.far.path("home/agent/own"),
+    );
+    let (first, second) = (id(42), id(43));
+    let dir = |id| session_dir(&stage.far.path("work/sessions"), id);
+    let (dir, beside) = (dir(&first), dir(&second));
+    for id in [&first, &second] {
+        stage.launching.start(&triton(), id, &spec(id)).unwrap();
+    }
+    for theirs in [&tree, &person] {
+        fs::create_dir_all(stage.far.real(theirs)).unwrap();
+        fs::write(stage.far.real(&theirs.join("notes")), "mine").unwrap();
+        let link = stage.far.real(&dir).join(theirs.file_name().unwrap());
+        std::os::unix::fs::symlink(stage.far.real(theirs), link).unwrap();
+    }
+
+    stage.launching.stop(&triton(), &first).unwrap();
+
+    assert!(!stage.far.real(&dir).exists());
+    assert!(stage.far.real(&beside).join(TOKEN_FILE).is_file());
+    for theirs in [&tree, &person] {
+        let notes = fs::read_to_string(stage.far.real(&theirs.join("notes")));
+        assert_eq!(notes.unwrap(), "mine", "{theirs:?}");
+    }
+    assert!(!stage.far.leaked());
+
+    // One that ended by itself keeps its directory until it is forgotten.
+    stage.mux.end(&triton(), &second);
+    stage.launching.stop(&triton(), &second).unwrap();
+    let kept = stage.far.real(&beside);
+    assert!(kept.join(CONVERSATION).is_file() && !kept.join(TOKEN_FILE).exists());
+    stage.launching.forget(&triton(), &second).unwrap();
+    assert!(!kept.exists());
+}
+
+#[test]
+fn a_link_in_the_place_of_the_directory_there_is_not_followed_by_a_stop() {
+    let mut stage = stage();
+    let id = id(42);
+    stage.launching.start(&triton(), &id, &spec(&id)).unwrap();
+    let dir = (stage.far).real(&session_dir(&stage.far.path("work/sessions"), &id));
+    let person = stage.far.real(&stage.far.path("home/agent/own"));
+    fs::create_dir_all(&person).unwrap();
+    fs::write(person.join("notes"), "mine").unwrap();
+    fs::rename(&dir, dir.with_extension("moved")).unwrap();
+    std::os::unix::fs::symlink(&person, &dir).unwrap();
+
+    stage.launching.stop(&triton(), &id).unwrap();
+
+    assert!(fs::symlink_metadata(&dir).is_err());
+    assert_eq!(fs::read_to_string(person.join("notes")).unwrap(), "mine");
+}
+
+/// The program is over, whatever becomes of its files. The mux has it no
+/// more, so nobody would stop it a second time for them.
+#[test]
+fn a_stop_that_went_well_stays_one_when_the_files_there_cannot_be_reached() {
+    let mut stage = stage();
+    let id = id(42);
+    stage.launching.start(&triton(), &id, &spec(&id)).unwrap();
+    stage.far.away(true);
+
+    assert_eq!(stage.launching.stop(&triton(), &id), Ok(()));
+
+    assert_eq!(stage.mux.state(&triton(), &id), SessionState::Absent);
+}
+
 /// The Arena, and the daemon that may die right after each command there.
 struct Counted(FarArena, Crash);
 

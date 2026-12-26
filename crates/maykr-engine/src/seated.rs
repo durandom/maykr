@@ -4,11 +4,12 @@
 //! a terminal of his own, and makes it the session of the coordinating
 //! role's seat (`take_seat`). Or he has the daemon open one for him
 //! (`open_seat`), which starts it through the mux as it starts every
-//! session. The ledger holds either (`LedgerState::seated`), and the mux
-//! of the Project lists the session as the running session of the seat.
-//! So everything else stays as it is: a summon for the seat finds a
-//! running session and is typed into it as a pointer, and no second
-//! session is started.
+//! session. That goes for every role with one seat for the Project: which
+//! of them he may open, their role files say, and who calls has asked. The
+//! ledger holds either (`LedgerState::seated`), and the mux of the Project
+//! lists the session as the running session of the seat. So everything
+//! else stays as it is: a summon for the seat finds a running session and
+//! is typed into it as a pointer, and no second session is started.
 //!
 //! What differs from a session the daemon started by itself:
 //!
@@ -44,14 +45,19 @@ use maykr_core::{
 use thiserror::Error;
 
 use crate::Engine;
+use crate::hidden::may_run_on;
 
 /// Why a seat was not filled, or not left. Nothing runs that did not run
 /// before.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum SeatError {
-    /// Only the seat of the coordinating role of the Project is filled by
-    /// the Slayer, in the Arena of that role.
-    #[error("only the seat of the coordinating role of the Project is taken by hand or opened")]
+    /// The Slayer fills only a seat there is one of in the Project, in the
+    /// Arena of its role. By hand he takes only that of the coordinating
+    /// role.
+    #[error(
+        "only a seat of the Project without a bead is opened, in the Arena of its role, and only \
+         that of the coordinating role is taken by hand"
+    )]
     NoSuchSeat,
     /// The seat is filled.
     #[error("the seat is in use: {0}")]
@@ -113,23 +119,22 @@ pub enum Opened {
     /// started. This is what the ledger holds of it.
     Already(Box<Seated>),
     /// One the daemon started by itself runs for the seat, under this id:
-    /// nothing was started, and the ledger is as it was. It ends with its
-    /// report, as every session of the daemon's own does. No engine
-    /// answers this yet: such a seat is in use (`HeldBy::Session`).
+    /// nothing was started, and the ledger is as it was. It is not made one
+    /// of the Slayer's: it ends with its report, as every session of the
+    /// daemon's own does.
     Runs { id: SummonId },
 }
 
 impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
     /// The Arena a seat is filled in by the Slayer: the one of its role,
-    /// for the seat of the coordinating role of the Project, when the
-    /// session is to be there.
+    /// for a seat this Project has one of, when the session is to be there.
     fn slayers(&self, seat: &SeatAddress, filled: &Seated) -> Result<ArenaName, SeatError> {
-        let coordinates = seat.role == *self.rules.coordinator()
-            && seat.project == self.config.project
-            && seat.bead.is_none();
+        // A seat without a bead that fits is one of a role with one seat for
+        // the Project.
+        let fits = seat.bead.is_none() && self.configured(seat).is_ok();
         let arena = self.role(seat).map(|role| role.arena.clone());
         arena
-            .filter(|arena| coordinates && *arena == filled.arena)
+            .filter(|arena| fits && *arena == filled.arena)
             .ok_or(SeatError::NoSuchSeat)
     }
 
@@ -145,7 +150,8 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
 
     /// Makes a session the Slayer opened the session of a seat: writes down
     /// what fills the seat from now on. Whoever calls has found the
-    /// terminal and made the token of the session.
+    /// terminal and made the token of the session. Only the seat of the
+    /// coordinating role is taken so.
     ///
     /// A seat is not taken while anything else fills it: a session of the
     /// daemon, one that reported and is not gone, one that has a summon
@@ -164,6 +170,9 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
         taken: Seated,
         now: Timestamp,
     ) -> Result<Option<Seated>, SeatError> {
+        if seat.role != *self.rules.coordinator() {
+            return Err(SeatError::NoSuchSeat);
+        }
         let arena = self.slayers(seat, &taken)?;
         let unknown = |reason: String| SeatError::Unknown { reason };
         let mut state = self.ledger.load()?;
@@ -193,6 +202,9 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
             };
             return Err(SeatError::InUse(held));
         }
+        if let Some(why) = may_run_on(&state, seat, &arena, &sessions) {
+            return Err(unknown(why));
+        }
         if Self::unfinished(&state, seat) {
             return Err(SeatError::InUse(HeldBy::Unfinished));
         }
@@ -205,18 +217,26 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
 
     /// Opens a session for a seat, for the Slayer to sit at: writes down
     /// what fills the seat from now on, and starts the session through the
-    /// mux, with the token whoever calls has made for it. That the Slayer
-    /// opened it, and what they chose for it, goes with it to whoever plans
-    /// its program (`Run::opened`). It runs on the model its role names, as
-    /// a session the daemon starts for the seat by itself does: the seat has
-    /// no bead, so no label is asked. The model is for the harness the role
-    /// names. Whether that one was chosen, no engine knows: whoever plans
-    /// the program leaves the model out on another.
+    /// mux, with the token whoever calls has made for it. The seat is one
+    /// the Project has one of, whatever its role. That the Slayer opened it,
+    /// and what they chose for it, goes with it to whoever plans its program
+    /// (`Run::opened`), and is kept beside the seat. It runs on the model
+    /// its role names, as a session the daemon starts for the seat by itself
+    /// does, or on what that comes to on the harness they chose
+    /// (`RoleConfig::model_for`): the seat has no bead, so no label is asked.
     ///
     /// A seat is not opened while anything else fills it, as it is not
     /// taken then. One that is open already, and runs, is not opened
     /// twice: the answer is what the ledger holds of it, so the Slayer can
-    /// ask where it is after an answer that was lost.
+    /// ask where it is after an answer that was lost. And where a session
+    /// the daemon started by itself is at work, that is the session of the
+    /// seat: none is started beside it, and the answer names it, so that he
+    /// can go there. It stays what it was: how it runs and when it ends was
+    /// settled at its start.
+    ///
+    /// A session of the seat that ended by itself keeps its terminal, with
+    /// what it showed last. Once the new one runs, that has served its time
+    /// and is forgotten: else two terminals of one name stood side by side.
     ///
     /// The ledger is written before the start. A daemon that dies in
     /// between leaves a seat without a session, which the next tick gives
@@ -239,34 +259,37 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
             return Err(SeatError::InUse(HeldBy::Ending));
         }
         let sessions = self.mux.list(&arena);
-        let sessions = sessions.map_err(|error| unknown(error.to_string()))?;
-        let running = sessions
-            .into_iter()
-            .find(|session| session.running && session.spec.seat == *seat);
-        if let Some(session) = running {
+        let mut sessions = sessions.map_err(|error| unknown(error.to_string()))?;
+        sessions.retain(|session| session.spec.seat == *seat);
+        if let Some(session) = sessions.iter().find(|session| session.running) {
             let held = state.seated.get(seat);
             let held = held.filter(|held| held.id == session.id);
-            let held = match held.map(|held| &held.terminal) {
-                Some(None) => {
-                    let open = Box::new(state.seated[seat].clone());
-                    return Ok(Opened::Already(open));
-                }
-                Some(Some(holds)) => HeldBy::Terminal {
+            return match held.map(|held| (held, &held.terminal)) {
+                Some((open, None)) => Ok(Opened::Already(Box::new(open.clone()))),
+                Some((_, Some(holds))) => Err(SeatError::InUse(HeldBy::Terminal {
                     name: holds.name.clone(),
-                },
-                None => HeldBy::Session { id: session.id },
+                })),
+                None => Ok(Opened::Runs {
+                    id: session.id.clone(),
+                }),
             };
-            return Err(SeatError::InUse(held));
+        }
+        if let Some(why) = may_run_on(&state, seat, &arena, &sessions) {
+            return Err(unknown(why));
         }
         if Self::unfinished(&state, seat) {
             return Err(SeatError::InUse(HeldBy::Unfinished));
         }
         // Asked before anything is written: where nobody can tell the
         // model, the seat stays as it was.
-        let model = self.model(seat);
+        let model = self.model(seat, Some(&choice.harness));
         let model = model.map_err(|why| unknown(format!("the session was not started: {why}")))?;
         (self.vacate(&mut state, seat, now)).map_err(|error| unknown(error.to_string()))?;
-        state.seated.insert(seat.clone(), opened.clone());
+        let kept = Seated {
+            choice: Some(choice.clone()),
+            ..opened.clone()
+        };
+        state.seated.insert(seat.clone(), kept);
         self.ledger.save(&state)?;
         let mut spec = LaunchSpec::for_summon(&opened.id, &opened.tracker);
         spec.run.token = Some(token);
@@ -274,7 +297,20 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
         spec.run.model = model;
         let why = match self.mux.start(&arena, &opened.id, &spec) {
             Ok(Started::New) => {
+                // It runs, and those before it have ended. What does not get
+                // into the ledger now, the next tick sees.
+                state
+                    .ran
+                    .retain(|id, _| !sessions.iter().any(|old| old.id == *id));
+                state.ran.insert(opened.id.clone(), None);
+                let _ = self.ledger.save(&state);
                 let _ = self.settle(&mut state);
+                // The new one may run under the id of the last: that one is
+                // gone then, and the id is not to be forgotten. What cannot
+                // be forgotten now, the tick does (`tidy`).
+                for old in sessions.iter().filter(|old| old.id != opened.id) {
+                    let _ = self.mux.forget(&arena, &old.id);
+                }
                 return Ok(Opened::New);
             }
             // The look just now showed none: whose it is, nobody knows.

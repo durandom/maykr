@@ -14,6 +14,7 @@ mod config;
 mod deliver;
 mod engine;
 mod forget;
+mod hidden;
 mod hold;
 mod inbox;
 mod landing;
@@ -31,11 +32,12 @@ pub use alarms::Alarmed;
 pub use brief::{Brief, BriefError};
 pub use config::{
     Config, ConfigError, DEFAULT_HOLD_DEADLINE, DEFAULT_MAX_HOPS, DEFAULT_SILENT_AFTER,
-    ModelChoice, RoleConfig,
+    ModelChoice, RoleConfig, Tiers,
 };
 pub use deliver::NotTyped;
 pub use engine::{Engine, EngineError, Pumped, pointer};
 pub use forget::ENDED_KEPT;
+pub use hidden::{HIDDEN_FOR, stop_session};
 pub use hold::HOLD_TEXT;
 pub use inbox::{INBOX, INBOX_ENTRY, InboxItem, OPTIONS, RECOMMENDATION, REPLY_TO};
 pub use pace::{Cut, Pace};

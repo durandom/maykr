@@ -381,6 +381,17 @@ fn a_summon_that_is_not_carried_out_says_why() {
     let why = format!("the Arena {arena} could not be asked");
     the_row(&w, (arena.as_str(), 5), &why, "maykr show");
 
+    // It is there and does not say what runs there. The reason is all a
+    // person has to put it right.
+    let w = world();
+    let stray = "the terminal labelled \"notes\" is none of this mux: close it";
+    w.projects.mux().refuses_lists(&triton(), Some(stray));
+    assigned(&w, &w.one);
+    let why = format!("it lists no Sessions: {stray}");
+    the_row(&w, (arena.as_str(), 5), &why, "maykr show");
+    // What is said of the sessions there is old here, too.
+    assert_eq!(waits(&w, None, 1000).1, [triton()]);
+
     // The cap: before its first Session, and after one that was lost.
     let w = world();
     w.projects.configure(&w.project, |config| config.cap = 0);

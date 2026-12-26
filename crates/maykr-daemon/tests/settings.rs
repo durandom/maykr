@@ -81,6 +81,8 @@ fn a_daemon_file_with_a_rhythm_of_zero_an_empty_name_or_an_unknown_key_is_refuse
         "[backup]\nto = \"dir:backups\"\n",
         "[backup]\nto = \"ssh:other:/backups\"\n",
         "[backup]\noften = 1\n",
+        // One label without the brackets is no list.
+        "apps = \"laptop\"\n",
     ] {
         write(&home.config().join("daemon.toml"), text);
         let refused = DaemonConfig::read(&home);
@@ -88,6 +90,31 @@ fn a_daemon_file_with_a_rhythm_of_zero_an_empty_name_or_an_unknown_key_is_refuse
             matches!(refused, Err(FilesError::Invalid { .. })),
             "{text}: {refused:?}"
         );
+    }
+}
+
+/// Which apps are asked to show a session that is opened or gone to. A
+/// list without a label is an answer, too: none. The labels are handed on
+/// as they stand: what an app can be called is the mux's to say.
+#[test]
+fn the_apps_that_show_a_session_are_all_those_the_file_names_or_none() {
+    let scratch = Scratch::new("settings");
+    let home = home(&scratch);
+    assert_eq!(DaemonConfig::read(&home).unwrap().apps, None);
+    for (text, apps) in [
+        ("rhythm = 2\n", None),
+        ("apps = []\n", Some(vec![])),
+        (
+            "apps = [\"laptop\", \"The one upstairs\"]\n",
+            Some(vec!["laptop", "The one upstairs"]),
+        ),
+    ] {
+        write(&home.config().join("daemon.toml"), text);
+        let read = DaemonConfig::read(&home).unwrap().apps;
+        let read = read
+            .as_ref()
+            .map(|apps| apps.iter().map(String::as_str).collect());
+        assert_eq!(read, apps, "{text}");
     }
 }
 

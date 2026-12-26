@@ -44,6 +44,10 @@ use maykr_testkit::{FakeProjects, FakeProof, FakeTokens};
 
 const T0: Timestamp = Timestamp::from_unix_millis(1_798_000_000_000);
 
+/// How many seconds a session may run on that is gone without a stop of the
+/// daemon's.
+const HIDDEN: u64 = maykr_engine::HIDDEN_FOR.as_secs();
+
 /// A time some seconds after `T0`.
 const fn t(seconds: u64) -> Timestamp {
     Timestamp::from_unix_millis(T0.unix_millis() + seconds * 1000)

@@ -54,6 +54,7 @@ impl Bench {
             terminal: Some(self.found.clone()),
             tracker: tracker(),
             since: t(0),
+            choice: None,
         };
         ledger.seated.insert(uac(), taken);
         ledger
@@ -280,6 +281,7 @@ fn opened(b: &Bench) -> (LedgerState, SummonId) {
         terminal: None,
         tracker: tracker(),
         since: t(0),
+        choice: None,
     };
     ledger.seated.insert(uac(), filled);
     (ledger, id)

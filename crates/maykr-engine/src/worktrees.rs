@@ -123,7 +123,7 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
         if comes || state.ending.contains_key(seat) {
             return Some(true);
         }
-        let (_, session) = self.session_of(seat).ok()?;
+        let (_, session) = self.session_of(state, seat).ok()?;
         Some(session.is_some())
     }
 

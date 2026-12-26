@@ -17,6 +17,7 @@ mod projects;
 mod request;
 mod response;
 mod seating;
+mod steady;
 pub mod wire;
 
 pub use answer::{Answer, Hint, MAX_HINTS};

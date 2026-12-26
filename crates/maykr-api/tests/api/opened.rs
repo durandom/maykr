@@ -1,12 +1,15 @@
-//! A seat the daemon opened: the Slayer asks for a session of the
-//! coordinating role, and the daemon starts it through the mux, for him to
-//! sit at. It holds its seat until he leaves it or it is gone. What can be
-//! opened, and on which harness, the daemon's configuration says. The answer
-//! says where the session is, how it was asked to start and whether an app
-//! shows it, and holds no token: the session gets its own at its launch, as
-//! every session does.
+//! A seat the daemon opened: the Slayer asks for a session of a role, and
+//! the daemon starts it through the mux, for him to sit at. It holds its
+//! seat until he leaves it or it is gone. What can be opened, and on which
+//! harness, the daemon's configuration says. The answer says where the
+//! session is, how it was asked to start and whether an app shows it, and
+//! holds no token: the session gets its own at its launch, as every session
+//! does.
 
+use std::cell::Cell;
 use std::collections::BTreeMap;
+use std::rc::Rc;
+use std::time::Duration;
 
 use maykr_api::wire::{answer_of, written};
 use maykr_api::{
@@ -19,7 +22,7 @@ use maykr_core::{Actor, Mux, ProjectKey, Report, SeatAddress, SessionState, Summ
 use maykr_engine::pointer;
 use maykr_testkit::FakeProjects;
 
-use super::{World, ganymede, opening, parsed, t, uac, world};
+use super::{HIDDEN, World, ganymede, opening, parsed, t, triton, uac, world};
 
 fn answered(w: &World, verb: Verb, second: u64) -> Result<SeatOpenedView, ApiError> {
     match w.call_at(&w.slayer(), verb, t(second))? {
@@ -114,6 +117,12 @@ fn lets_open(w: &World, role: &str, harnesses: &[&str], yolo: bool) {
     });
 }
 
+/// The credentials of the token that was minted last, before this look. The
+/// fake numbers its tokens, and one more is minted to read the number.
+fn minted_last(w: &World) -> Credentials {
+    Credentials::token(format!("session-token-{:04}", minted(w) - 1))
+}
+
 /// How many tokens were minted so far. The fake counts them, and one more
 /// is minted to read the number.
 fn minted(w: &World) -> u64 {
@@ -140,8 +149,10 @@ fn what_can_be_opened_is_told_with_its_harnesses_and_the_coordinating_role_first
     let w = world();
     lets_open(&w, "pm", &["beta"], false);
     lets_open(&w, "uac", &["alpha", "beta"], true);
-    // A role the Project does not have is none to open.
+    // A role the Project does not have is none to open, nor is one with a
+    // seat per bead.
     lets_open(&w, "herald", &["alpha"], false);
+    lets_open(&w, "sentinel", &["alpha"], false);
 
     let told = openings(&w);
 
@@ -219,6 +230,48 @@ fn the_slayer_has_a_session_of_the_coordinating_role_opened() {
     // Nothing waits for the seat, and the session is told so.
     let asked = w.call(&session, Verb::Brief { summon: None });
     assert_eq!(asked, Ok(Reply::Summons { summons: vec![] }));
+}
+
+/// Which roles there are the daemon does not know by itself: it asks the
+/// Project what its role files say.
+#[test]
+fn every_role_whose_file_lets_him_is_opened_by_the_slayer() {
+    let w = world();
+    lets_open(&w, "pm", &["beta"], true);
+    let mux = w.projects.mux();
+
+    for role in ["pm", "uac"] {
+        let seat: SeatAddress = parsed(&format!("{role}@maykr"));
+
+        let opened = answered(&w, opening(role), 1).expect("the seat is free");
+
+        assert_eq!((&opened.seat, opened.stays), (&seat, true));
+        assert_eq!(opened.summon.seat(), &seat);
+        let launched = mux.launched(&ganymede(), &opened.summon).expect("launched");
+        assert_eq!((&launched.seat, &launched.role), (&seat, &parsed(role)));
+        assert_eq!(launched.run.opened, opened.started);
+        // Its token is one of a session in that seat, and of no other.
+        let session = launched_with(&w, &opened.summon);
+        let Ok(Reply::Home(home)) = w.call(&session, Verb::Home {}) else {
+            panic!("the token opens nothing");
+        };
+        assert!(matches!(&home.actor, Actor::Seat { seat: its, .. } if *its == seat));
+        assert_eq!(live(&w, &seat), 1);
+    }
+
+    // Both stand side by side, each in its seat.
+    let pm: SeatAddress = parsed("pm@maykr");
+    assert_eq!(seated(&w, &w.project), [pm.clone(), uac()]);
+    assert_eq!(mux.started().len(), 2);
+
+    // And each is left by itself, the one by its name.
+    let left = w.call_at(&w.slayer(), Verb::SeatLeave { seat: Some(pm) }, t(2));
+    let ended = matches!(left, Ok(Reply::SeatLeft { stops: true, .. }));
+    assert!(ended, "{left:?}");
+    w.beat(t(60));
+    assert_eq!(seated(&w, &w.project), [uac()]);
+    assert_eq!(mux.stopped().len(), 1);
+    assert!(w.running(&uac()).is_some());
 }
 
 /// What the session was started with that was opened by this verb, as the
@@ -448,6 +501,146 @@ fn an_opening_goes_there_and_says_so() {
 }
 
 #[test]
+fn a_session_that_is_open_is_gone_to_and_none_is_started() {
+    let w = world();
+    lets_open(&w, "pm", &["beta"], true);
+    w.projects.mux().shows(&ganymede(), &["laptop"]);
+    let first = answered(&w, opening("pm"), 1).expect("the seat is free");
+    let tokens = w.tokens.sessions().unwrap();
+
+    // He chooses something else this time. That counts for nothing: a
+    // session is there, and he is brought to it.
+    let verb = Verb::SeatOpen {
+        role: parsed("pm"),
+        harness: Some("beta".to_owned()),
+        yolo: Some(false),
+        asked_from: Some("terminal:2".to_owned()),
+    };
+    let second = answered(&w, verb, 2).expect("it is open");
+
+    let wanted = SeatOpenedView {
+        started: None,
+        ..first.clone()
+    };
+    assert_eq!(second, wanted);
+    assert!(matches!(second.shown, ShownView::Yes { .. }));
+    let from = Some("terminal:2".to_owned());
+    let there = [(first.summon.clone(), None), (first.summon, from)];
+    assert_eq!(switched(&w), there);
+    assert_eq!(w.projects.mux().started().len(), 1);
+    assert_eq!(w.tokens.sessions().unwrap(), tokens);
+}
+
+/// The daemon woke the seat by itself, and the Slayer wants to be there.
+#[test]
+fn a_session_of_the_daemons_own_is_gone_to_and_said_to_end_with_its_report() {
+    let w = world();
+    let mux = w.projects.mux();
+    mux.shows(&ganymede(), &["laptop"]);
+    mail(&w, "A report is in.");
+    w.beat(t(1));
+    let own = w.running(&uac()).expect("a session of the daemon");
+    let tokens = w.tokens.sessions().unwrap();
+    let session = w.session(&uac());
+
+    let there = open_at(&w, 2).expect("he is brought there");
+
+    assert_eq!((&there.seat, &there.arena), (&uac(), &ganymede()));
+    assert_eq!(there.summon, own);
+    // Nothing was started, and it will not stay: it ends with its report.
+    assert_eq!((there.started, there.stays), (None, false));
+    let apps = vec!["laptop".to_owned()];
+    assert_eq!(there.shown, ShownView::Yes { apps });
+    assert_eq!(switched(&w), [(own.clone(), None)]);
+    assert_eq!(mux.started().len(), 1);
+    // It is not made one of his. Its token is the one it had, and it does
+    // what it was woken for.
+    assert_eq!(seated(&w, &w.project), []);
+    assert_eq!(w.tokens.sessions().unwrap(), tokens);
+    let Ok(Reply::Brief(brief)) = w.call(&session, Verb::Brief { summon: None }) else {
+        panic!("no brief");
+    };
+    let handled = Verb::Ack {
+        mail: brief.mail[0].id,
+    };
+    w.call(&session, handled).expect("handled");
+    let reported = w.call(&session, done());
+    let ends = matches!(reported, Ok(Reply::Reported { goes_on: false, .. }));
+    assert!(ends, "{reported:?}");
+
+    // While its program goes, nothing is opened. Then the seat is free.
+    let refused = open_at(&w, 2).expect_err("it ends");
+    assert_eq!(refused.code, ErrorCode::InUse);
+    w.beat(t(60));
+    assert_eq!(mux.stopped(), [(ganymede(), own)]);
+    let opened = open_at(&w, 61).expect("the seat is free");
+    assert!(opened.started.is_some() && opened.stays);
+}
+
+/// No app is there, or the one that is there does not do it. Where the
+/// session is stands in the answer, whatever became of the opening.
+#[test]
+fn an_opening_nobody_could_be_shown_is_open_and_says_where() {
+    let w = world();
+    lets_open(&w, "pm", &["alpha"], false);
+    mail(&w, "A report is in.");
+    w.beat(t(1));
+    let own = w.running(&uac()).expect("a session of the daemon");
+
+    let new = answered(&w, opening("pm"), 2).expect("the seat is free");
+    let open = answered(&w, opening("pm"), 3).expect("it is open");
+    let runs = open_at(&w, 4).expect("one runs");
+
+    let pm: SeatAddress = parsed("pm@maykr");
+    for (view, seat, summon) in [
+        (&new, &pm, &new.summon),
+        (&open, &pm, &new.summon),
+        (&runs, &uac(), &own),
+    ] {
+        let ShownView::No { why } = &view.shown else {
+            panic!("nobody shows it: {view:?}");
+        };
+        assert!(why.contains("no app is connected"), "{why}");
+        assert_eq!((&view.seat, &view.summon), (seat, summon));
+        assert_eq!(view.arena, ganymede());
+        assert_eq!(w.running(seat).as_ref(), Some(summon));
+    }
+    assert_eq!(w.projects.mux().switched().len(), 3);
+}
+
+/// Only an action of the Slayer brings a session before him.
+#[test]
+fn no_beat_shows_a_session_to_anybody() {
+    let w = world();
+    for arena in [ganymede(), triton()] {
+        w.projects.mux().shows(&arena, &["laptop"]);
+    }
+    let (opened, session) = opened(&w);
+    let asked = switched(&w);
+    assert_eq!(asked, [(opened.summon.clone(), None)]);
+
+    // A Sentinel starts, mail is typed, a report comes in, a session ends.
+    let sentinel = w.sentinel_at_work(&w.one);
+    mail(&w, "A report is in.");
+    w.beat(t(2));
+    let summon = Some(waiting(&w).remove(0));
+    w.call(&session, Verb::Brief { summon }).expect("a brief");
+    w.call(&sentinel, Verb::Brief { summon: None })
+        .expect("a brief");
+    w.call(&sentinel, done()).expect("reported");
+    w.call(&session, done()).expect("reported");
+    for second in 3..20 {
+        w.beat(t(second));
+    }
+    w.projects.mux().end(&ganymede(), &opened.summon);
+    w.beat(t(20));
+    w.beat(t(21));
+
+    assert!(!w.projects.mux().stopped().is_empty());
+    assert_eq!(switched(&w), asked);
+}
+
+#[test]
 fn the_terminal_the_slayer_asked_from_reaches_the_mux() {
     let w = world();
     let from = |name: &str| Some(name.to_owned());
@@ -527,32 +720,46 @@ fn a_switch_that_fails_leaves_the_opening_open_and_says_why() {
 // What does not open.
 
 #[test]
-fn a_role_that_is_not_opened_by_hand_is_refused_and_the_refusal_names_the_one_that_is() {
+fn a_role_that_is_not_opened_by_hand_is_refused_and_the_answer_names_those_that_are() {
     let w = world();
     let slayer = w.slayer();
-    // Whatever its role file says: the daemon opens the coordinating role
-    // and no other yet.
-    lets_open(&w, "pm", &["alpha"], false);
     let before = minted(&w);
-
-    for role in ["pm", "sentinel", "herald"] {
+    // Nor is the ledger looked at: that it cannot be read is not said.
+    w.projects.ledger(&w.project).fail_on_load();
+    let refused = |role: &str, says: &[&str], not: &[&str]| {
         let refused = w.call(&slayer, opening(role)).expect_err(role);
         assert_eq!(refused.code, ErrorCode::NoSeat, "{role}");
-        let message = refused.message;
-        assert!(message.contains(role), "{message}");
-        assert!(message.contains("uac"), "{message}");
-    }
+        for word in says {
+            assert!(refused.message.contains(word), "{word}: {refused}");
+        }
+        for word in not {
+            assert!(!refused.message.contains(word), "{word}: {refused}");
+        }
+    };
 
-    // And that one only while its role file says so: the refusal names
-    // what is to stand there.
+    // Its role file does not say so: the answer names what is to stand
+    // there, and which roles can be opened as it is.
+    let file = ["roles/pm.toml", "[open]", "next start"];
+    refused("pm", &file, &["no role"]);
+    refused("pm", &["the role pm", "opened by hand there: uac"], &[]);
+    // A role with one seat per bead: no table would change that. And one
+    // the Project does not have. Neither is among those that can be opened,
+    // whatever is said of it.
+    lets_open(&w, "sentinel", &["alpha"], false);
+    lets_open(&w, "herald", &["alpha"], false);
+    let per_bead = ["the role sentinel", "one seat per bead", "there: uac"];
+    refused("sentinel", &per_bead, &["[open]", "herald"]);
+    refused("herald", &["no role herald", "there: uac"], &["[open]"]);
+
+    // The coordinating role is one like the others.
     (w.projects).configure_openings(&w.project, BTreeMap::clear);
-    let refused = w.call(&slayer, opening("uac")).expect_err("no table");
-    assert_eq!(refused.code, ErrorCode::NoSeat);
-    assert!(refused.message.contains("[open]"), "{}", refused.message);
-    assert!(refused.message.contains("roles/uac.toml"));
+    lets_open(&w, "pm", &["alpha"], false);
+    refused("uac", &["roles/uac.toml", "[open]", "there: pm"], &[]);
+    (w.projects).configure_openings(&w.project, BTreeMap::clear);
+    let none = "no role is opened by hand there";
+    refused("uac", &["roles/uac.toml", none], &[]);
 
     assert_eq!(w.projects.mux().started(), []);
-    assert_eq!(seated(&w, &w.project), []);
     assert_eq!(minted(&w), before + 1);
 }
 
@@ -604,21 +811,52 @@ fn a_harness_that_is_not_there_is_refused_before_a_token_is_minted() {
     assert_eq!(w.projects.mux().started(), []);
 }
 
+/// A token is minted before the engine is asked, for the session it may
+/// start. When it starts none, nobody holds that token, and it is worth
+/// nothing.
+#[test]
+fn a_token_minted_for_an_opening_that_starts_nothing_is_dead() {
+    // One the Slayer had opened runs.
+    let already = world();
+    opened(&already);
+    // One the daemon started by itself runs.
+    let runs = world();
+    mail(&runs, "A report is in.");
+    runs.beat(t(1));
+
+    for (w, stays) in [(already, true), (runs, false)] {
+        let before = w.tokens.sessions().unwrap();
+        let session = w.session(&uac());
+
+        let there = open_at(&w, 2).expect("he is brought there");
+
+        assert_eq!((there.started, there.stays), (None, stays));
+        assert!(is_dead(&w, &minted_last(&w)), "stays: {stays}");
+        // The token of the session that runs is as good as before.
+        assert_eq!(w.tokens.sessions().unwrap(), before);
+        assert!(w.call(&session, Verb::Home {}).is_ok());
+    }
+}
+
 #[test]
 fn a_refused_or_failed_opening_leaves_no_token_and_no_seat() {
-    // The session the daemon started by itself is at work.
+    // A terminal of the Slayer's own holds the seat.
     let w = world();
-    mail(&w, "A report is in.");
-    w.beat(t(1));
-    let own = w.running(&uac()).expect("a session of the daemon");
+    w.projects.terminals().open(&ganymede(), "terminal:1", 4711);
+    let terminal = Some(TerminalClaim {
+        name: "terminal:1".to_owned(),
+        under: vec![4711],
+    });
+    let take = Verb::SeatTake { terminal };
+    w.call(&w.slayer(), take).expect("the seat is free");
     let before = w.tokens.sessions().unwrap();
     let refused = open_at(&w, 2).expect_err("in use");
     assert_eq!(refused.code, ErrorCode::InUse);
-    // The refusal names the session that fills the seat.
-    let id = own.to_string();
-    assert!(refused.message.contains(&id), "{}", refused.message);
+    // The refusal names what fills the seat.
+    assert!(refused.message.contains("terminal:1"), "{refused}");
     assert_eq!(w.tokens.sessions().unwrap(), before);
-    assert_eq!(seated(&w, &w.project), []);
+    assert!(is_dead(&w, &minted_last(&w)));
+    assert_eq!(w.projects.mux().started(), []);
 
     // The ledger does not take it.
     let w = world();
@@ -798,15 +1036,19 @@ fn the_next_mail_goes_into_the_same_session_after_its_report() {
 #[test]
 fn the_token_of_an_opened_session_dies_with_its_terminal() {
     type Gone = fn(&World, &SummonId);
-    // The Slayer quits its program, or its terminal is closed.
+    // The Slayer quits its program, or its terminal was closed so long ago
+    // that nothing keeps it any more.
     let quit: Gone = |w, id| w.projects.mux().end(&ganymede(), id);
-    let closed: Gone = |w, id| w.projects.mux().vanish(&ganymede(), id);
+    let closed: Gone = |w, id| {
+        w.projects.mux().vanish(&ganymede(), id);
+        w.beat(t(2));
+    };
     for gone in [quit, closed] {
         let w = world();
         let (opened, session) = opened(&w);
         gone(&w, &opened.summon);
 
-        let beat = w.api().beat(t(2));
+        let beat = w.api().beat(t(2 + HIDDEN));
 
         assert_eq!(beat.tokens_killed, 1);
         assert!(is_dead(&w, &session));
@@ -814,13 +1056,47 @@ fn the_token_of_an_opened_session_dies_with_its_terminal() {
         // The next mail starts a session of the daemon, which is not one
         // the Slayer opened.
         mail(&w, "A report is in.");
-        w.beat(t(3));
+        w.beat(t(3 + HIDDEN));
         let own = w.running(&uac()).expect("a session of the daemon");
         assert_ne!(own, opened.summon);
         let mux = w.projects.mux();
         let launched = mux.launched(&ganymede(), &own).expect("launched");
         assert_eq!(launched.run.opened, None);
     }
+}
+
+/// He closes the tab of the session in an app, which keeps it for a while,
+/// with its agent at work. As long as that may be, its token lives and its
+/// files stay: it may still report. Then the daemon forgets it.
+#[test]
+fn a_session_closed_in_the_app_takes_its_files_and_its_token_with_it() {
+    let closed = || {
+        let w = world();
+        let (opened, session) = opened(&w);
+        w.projects.mux().close_in_app(&ganymede(), &opened.summon);
+        for second in [2, 2 + HIDDEN - 1] {
+            assert_eq!(w.api().beat(t(second)).tokens_killed, 0, "at {second}");
+        }
+        assert!(w.call(&session, Verb::Home {}).is_ok());
+        assert_eq!(w.projects.mux().forgotten(), []);
+        assert_eq!(seated(&w, &w.project), [uac()]);
+        w.projects.mux().vanish(&ganymede(), &opened.summon);
+        (w, opened.summon, session)
+    };
+    let (w, summon, session) = closed();
+
+    let beat = w.api().beat(t(2 + HIDDEN));
+
+    assert_eq!(beat.tokens_killed, 1);
+    assert!(is_dead(&w, &session));
+    assert_eq!(w.projects.mux().forgotten(), [(ganymede(), summon)]);
+    assert_eq!(seated(&w, &w.project), []);
+
+    // What cannot be cleared away keeps no token alive.
+    let (w, _, session) = closed();
+    w.projects.mux().forgets_nothing(&ganymede(), true);
+    assert_eq!(w.api().beat(t(2 + HIDDEN)).tokens_killed, 1);
+    assert!(is_dead(&w, &session));
 }
 
 #[test]
@@ -1008,4 +1284,39 @@ fn a_seat_taken_by_hand_is_reminded_with_every_brief_too() {
     let said = hints(&w, &session, Verb::Brief { summon: None });
 
     assert_eq!(said, [Hint::Limits {}]);
+}
+
+/// The clock of the wall jumps: the host slept, or its time was put right.
+/// The app counts on as before, so the person can still undo the close.
+#[test]
+fn a_clock_that_jumps_ahead_ends_no_session_that_may_run_on() {
+    let w = world();
+    let (opened, session) = opened(&w);
+    let steady = Rc::new(Cell::new(Duration::ZERO));
+    let reads = Rc::clone(&steady);
+    let mut api = w.api().beside_a_steady_clock(move || reads.get());
+    let mut at = |second: u64, passed: u64| {
+        steady.set(Duration::from_secs(passed));
+        api.beat(t(second)).tokens_killed
+    };
+    at(2, 2);
+    w.projects.mux().close_in_app(&ganymede(), &opened.summon);
+    at(4, 4);
+
+    // An hour is gone on the wall, and two seconds have passed. A save that
+    // fails right then loses nothing of it.
+    const HOUR: u64 = 3600;
+    w.projects.ledger(&w.project).fail_on_save(1);
+    at(HOUR + 6, 6);
+    for passed in [8, 60, 4 + HIDDEN - 1] {
+        assert_eq!(at(HOUR + passed, passed), 0, "after {passed} seconds");
+    }
+    assert_eq!(w.projects.mux().told_to_stop(), []);
+    assert_eq!(seated(&w, &w.project), [uac()]);
+    assert!(w.call(&session, Verb::Home {}).is_ok());
+
+    // It waits its time and no longer.
+    w.projects.mux().vanish(&ganymede(), &opened.summon);
+    assert_eq!(at(HOUR + 4 + HIDDEN + 1, 4 + HIDDEN + 1), 1);
+    assert_eq!(seated(&w, &w.project), []);
 }

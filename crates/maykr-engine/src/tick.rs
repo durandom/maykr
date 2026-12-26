@@ -1,11 +1,11 @@
 //! The tick: the engine looks at every summon that is not settled and asks
 //! the mux what became of it.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use maykr_core::{
-    ArenaName, BeadId, BeadStore, Forge, Gate, Ledger, LedgerError, LedgerState, Mux, SeatAddress,
-    Stall, SummonId, Timestamp,
+    ArenaName, BeadId, BeadStore, Forge, Gate, Ledger, LedgerError, LedgerState, Mux, MuxError,
+    SeatAddress, Stall, SummonId, Timestamp,
 };
 
 use crate::engine::later;
@@ -33,6 +33,11 @@ pub struct Ticked {
     /// Nothing is started or stopped there and no session there is taken
     /// for crashed; what does not need them goes on.
     pub unreachable: Vec<ArenaName>,
+    /// The Arenas of the Project that were asked at this tick and would not
+    /// say which sessions they have, with the reason. Nothing is started or
+    /// stopped there either. But they are not away: the reason says what has
+    /// to be put right, and nobody but a person can do it.
+    pub refused: BTreeMap<ArenaName, String>,
     /// A save failed and the tick stopped there. What it had done by then
     /// stands; the next tick finds it and takes up the rest.
     pub not_saved: Option<LedgerError>,
@@ -43,8 +48,10 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
     /// with what the mux says, for every intent that has neither a receipt
     /// nor a refusal.
     ///
-    /// First the facts that are put down are recorded, and the programs of
-    /// sessions that reported a while ago are stopped. Then every seat with
+    /// First every Arena is asked which sessions it has. Then the facts that
+    /// are put down are recorded, and the programs of sessions that reported
+    /// a while ago are stopped, and once more those that are gone without a
+    /// stop of the daemon's (`hidden`). Then every seat with
     /// a session in work is asked about: a session that is gone without a
     /// report has crashed, and the fact goes on its bead; one that stopped
     /// without a report is reminded (`silence`). Then the leases: renewed
@@ -66,22 +73,20 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
     /// and says where (`cut`): the next tick goes on there.
     pub fn tick(&mut self, now: Timestamp) -> Result<Ticked, EngineError> {
         let mut state = self.ledger.load()?;
+        let new = self.look(&mut state, now);
         let mut ticked = Ticked {
             summons: Vec::new(),
             stalled: Vec::new(),
             crashed: Vec::new(),
             silent: Vec::new(),
             expired: Vec::new(),
-            unreachable: self.unreachable(),
+            unreachable: state.unreachable.iter().cloned().collect(),
+            refused: state.refused.clone(),
             not_saved: None,
         };
-        let cut_off = BTreeSet::from_iter(ticked.unreachable.iter().cloned());
-        if state.unreachable != cut_off {
-            state.unreachable = cut_off;
-            if let Err(error) = self.ledger.save(&state) {
-                ticked.not_saved = Some(error);
-                return Ok(ticked);
-            }
+        if new && let Err(error) = self.ledger.save(&state) {
+            ticked.not_saved = Some(error);
+            return Ok(ticked);
         }
         for stage in self.pace_tick() {
             if self.over(stage, String::new) {
@@ -90,6 +95,7 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
             let done = match stage {
                 Stage::Endings => self
                     .settle(&mut state)
+                    .and_then(|()| self.stop_what_is_gone(&mut state, now))
                     .and_then(|()| self.endings(&mut state, now)),
                 Stage::Sessions => self.sessions(&mut state, now, &mut ticked),
                 // `leases` goes on with the worktrees.
@@ -143,13 +149,45 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
         Ok(())
     }
 
-    /// The Arenas of the Project that cannot be asked now, by name.
-    fn unreachable(&self) -> Vec<ArenaName> {
+    /// Asks every Arena of the Project which sessions it has, and notes in
+    /// the state what each says, or that it does not. Gives whether that
+    /// changed anything.
+    ///
+    /// An Arena that is away and one that refuses to answer are two things.
+    /// The first comes back by itself. The second was reached, and says what
+    /// is in the way there.
+    fn look(&self, state: &mut LedgerState, now: Timestamp) -> bool {
+        let known = |state: &LedgerState| {
+            let LedgerState {
+                unreachable,
+                refused,
+                ran,
+                ..
+            } = state;
+            (unreachable.clone(), refused.clone(), ran.clone())
+        };
+        let before = known(state);
+        state.unreachable.clear();
+        state.refused.clear();
+        // Of a role that is gone nobody can ask for a session. And one of
+        // another Project, in a ledger that was copied or damaged, is not
+        // this one's to stop.
+        let ours = |seat: &SeatAddress| seat.project == self.config.project;
+        (state.ran).retain(|id, _| ours(id.seat()) && self.role(id.seat()).is_some());
+        self.keep_the_time(state, now);
         let arenas: BTreeSet<&ArenaName> = self.config.roles.values().map(|r| &r.arena).collect();
-        let cut_off = arenas
-            .into_iter()
-            .filter(|arena| self.mux.list(arena).is_err());
-        cut_off.cloned().collect()
+        for arena in arenas {
+            match self.mux.list(arena) {
+                Ok(sessions) => self.note_sessions(state, arena, &sessions, now),
+                Err(MuxError::Failed { reason, .. }) => {
+                    state.refused.insert(arena.clone(), reason);
+                }
+                Err(MuxError::Unreachable { .. } | MuxError::NotRunning { .. }) => {
+                    state.unreachable.insert(arena.clone());
+                }
+            }
+        }
+        known(state) != before
     }
 
     fn reconcile(
@@ -171,7 +209,7 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
         }
         let fired_at = state.intents.get(id).and_then(|intent| intent.fired_at);
         if let Some(fired_at) = fired_at {
-            match self.session_of(seat) {
+            match self.session_of(state, seat) {
                 // Unknown stops: neither a second session nor a notice.
                 Err(reason) => return Ok(Step::Unknown { reason }),
                 // The session of the seat was pointed to it: the pointer

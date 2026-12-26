@@ -132,7 +132,7 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
             // It has reported: it works no more and is stopped anyway.
             return Ok(Stop::Done);
         }
-        let (arena, session) = match self.session_of(&owner.seat) {
+        let (arena, session) = match self.session_of(state, &owner.seat) {
             Ok((arena, Some(session))) => (arena, session),
             Ok((_, None)) => return Ok(Stop::Done),
             // Unknown stops: the Arena is asked again at the next tick.
@@ -140,9 +140,10 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
         };
         let deadline = state.reactions[at].deadline;
         if deadline.is_some_and(|deadline| now >= deadline) {
-            return Ok(match self.mux.stop(&arena, &session.id) {
-                Ok(()) => Stop::Done,
-                Err(_) => Stop::Wait,
+            return Ok(if self.stop_session(state, &arena, &session.id)? {
+                Stop::Done
+            } else {
+                Stop::Wait
             });
         }
         if state.reactions[at].told {

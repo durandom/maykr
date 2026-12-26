@@ -1,6 +1,7 @@
 //! `maykrd check` and `maykrd init` over throwaway homes: what is missing or
 //! wrong is said, nothing is written, no secret is shown, and nothing is
-//! run but git and the harness, to say their versions.
+//! run but git and the harness, to say their versions, and the mux's tool,
+//! which is a stand-in here: no server is asked.
 
 use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
@@ -55,11 +56,13 @@ impl Scratch {
 
     /// A file that is a program to whoever only looks at it. Nothing in
     /// these tests runs it: it would fail. git and the harness are asked
-    /// for their version, and for nothing else.
+    /// for their version, and for nothing else; the mux's tool for the
+    /// sessions of its server and for the apps that are connected.
     fn program(&self, name: &str) -> PathBuf {
         let text = match name {
             "git" => says("version", "git version 2.38.0"),
             "harness" => says("--version", "2.1.295 (Claude Code)"),
+            "mux" => answers(&connected(&["laptop"])),
             _ => "#!/bin/false\n".to_owned(),
         };
         let path = self.write(&format!("bin/{name}"), &text);
@@ -77,6 +80,22 @@ impl Drop for Scratch {
 /// A program that answers one question and fails at every other.
 fn says(asked: &str, answer: &str) -> String {
     format!("#!/bin/sh\n[ \"$*\" = {asked} ] || exit 1\necho '{answer}'\n")
+}
+
+/// What stands for the mux's tool: it gives this answer whatever it is
+/// asked, as the script of the adapter would give it.
+fn answers(answer: &str) -> String {
+    format!("#!/bin/sh\ncat >/dev/null\necho '{answer}'\n")
+}
+
+/// The answer of a server with no session and with these apps, by their
+/// labels.
+fn connected(apps: &[&str]) -> String {
+    let app = |label: &&str| {
+        format!("{{\"id\":\"client:{label}\",\"kind\":\"app\",\"label\":\"{label}\"}}")
+    };
+    let apps: Vec<String> = apps.iter().map(app).collect();
+    format!("{{\"sessions\":{{}},\"clients\":[{}]}}", apps.join(","))
 }
 
 const MARK: &str = "THIS-IS-THE-PRIVATE-KEY-OF-THE-TEST";
@@ -435,6 +454,169 @@ fn a_role_on_a_harness_that_may_not_run_is_said_with_what_to_do() {
     }
 }
 
+/// A finding is one line, and what is missing is a table with three. What
+/// the line shows is typed into the file as it stands there, but for the
+/// names of the models.
+#[test]
+fn a_table_that_is_missing_can_be_typed_from_the_line_of_the_check() {
+    let scratch = complete();
+    let file = scratch.path("config/harness/claude.toml");
+    let shipped = fs::read_to_string(&file).unwrap();
+    let (above, below) = shipped.split_once("\n[tiers]\n").unwrap();
+    let (_, below) = below.split_once("\n\n").unwrap();
+    let bare = format!("{above}\n{below}");
+    fs::write(&file, &bare).unwrap();
+
+    let text = check(&scratch.home()).to_string();
+
+    let mut lines = text.lines();
+    let line = lines.find(|line| line.contains("has no model for"));
+    let line = line.unwrap_or_else(|| panic!("{text}"));
+    let from = line.find("tiers = {").unwrap_or_else(|| panic!("{line}"));
+    let to = from + line[from..].find('}').unwrap();
+    let typed = line[from..=to].replace("<model>", "medium");
+    fs::write(&file, format!("{typed}\n{bare}")).unwrap();
+    assert_eq!(problems(&check(&scratch.home())), [""; 0], "{typed}");
+}
+
+/// The lines of the check about the Project that begin like this.
+fn of_widget(scratch: &Scratch, begins: &str) -> Vec<Finding> {
+    let Report(all) = check(&scratch.home());
+    let about = |line: &Finding| line.name == "project widget" && line.message.starts_with(begins);
+    all.into_iter().filter(about).collect()
+}
+
+/// The one line of the check about the Project that begins like this.
+fn line_of_widget(scratch: &Scratch, begins: &str) -> Finding {
+    let mut found = of_widget(scratch, begins);
+    assert_eq!(found.len(), 1, "{begins}: {found:#?}");
+    found.remove(0)
+}
+
+/// What the Slayer can open, and how it is proposed to him, without a look
+/// into every role file.
+#[test]
+fn the_check_names_the_roles_that_are_opened_by_hand() {
+    let scratch = complete();
+    let begins = "opened by hand: ";
+    let line = line_of_widget(&scratch, begins);
+    assert_eq!(
+        line.message,
+        format!("{begins}pm (claude), uac (claude, yolo)")
+    );
+    assert_eq!((line.status, line.fix.as_str()), (Status::Ok, ""));
+
+    // Something else that is wrong with the Project takes nothing of it.
+    let pm = "config/projects/widget/roles/pm.toml";
+    edit(&scratch, pm, "\nyolo = false\n", "\nyolo = true\n");
+    fs::remove_file(scratch.path("config/projects/widget/gate.toml")).unwrap();
+    let line = line_of_widget(&scratch, begins);
+    assert_eq!(
+        line.message,
+        format!("{begins}pm (claude, yolo), uac (claude, yolo)")
+    );
+
+    // Without the table nobody opens a role, and the line says that too.
+    for role in ["pm", "uac"] {
+        let file = format!("config/projects/widget/roles/{role}.toml");
+        let text = fs::read_to_string(scratch.path(&file)).unwrap();
+        let (rest, _) = text.split_once("\n[open]\n").unwrap();
+        fs::write(scratch.path(&file), rest).unwrap();
+    }
+    let line = line_of_widget(&scratch, begins);
+    assert_eq!(line.message, format!("{begins}none"));
+}
+
+/// Nobody sits at such a session, and nothing it does is asked: the Slayer
+/// sees where that is so without a look into every role file.
+#[test]
+fn the_check_names_every_role_the_daemon_starts_without_checks() {
+    let begins = "without checks by itself: ";
+    let sentinel = "config/projects/widget/roles/sentinel.toml";
+    let scratch = complete();
+    edit(&scratch, sentinel, "\nyolo = [\"codex\"]\n", "\n");
+    let line = line_of_widget(&scratch, begins);
+    assert_eq!(line.message, format!("{begins}none"));
+    assert_eq!((line.status, line.fix.as_str()), (Status::Ok, ""));
+
+    // In force for two roles: a line to read, and nothing is wrong.
+    edit(
+        &scratch,
+        sentinel,
+        "\n[harness]\n",
+        "\n[harness]\nyolo = [\"claude\"]\n",
+    );
+    edit(
+        &scratch,
+        "config/projects/widget/roles/pm.toml",
+        "\n[harness]\n",
+        "\n[harness]\nyolo = [\"claude\"]\n",
+    );
+    let line = line_of_widget(&scratch, begins);
+    assert_eq!(
+        line.message,
+        format!("{begins}pm on claude, sentinel on claude")
+    );
+    assert_eq!(line.status, Status::Note);
+    assert_eq!(problems(&check(&scratch.home())), [""; 0]);
+}
+
+/// The shipped file of the Sentinel lists one this maykrd cannot run yet. A
+/// word that is written wrong looks the same: it can take yolo away and
+/// never bring it, and somebody has to say so.
+#[test]
+fn a_name_in_the_list_that_is_no_harness_counts_for_nothing_and_the_check_names_it() {
+    let begins = "without checks by itself: ";
+    let scratch = complete();
+    let line = line_of_widget(&scratch, begins);
+    assert_eq!(
+        line.message,
+        format!(
+            "{begins}none; sentinel lists codex and runs on claude; codex is no harness this \
+             maykrd has: there it counts for nothing"
+        )
+    );
+    assert_eq!(line.status, Status::Note);
+    assert!(line.fix.contains("it has: claude"), "{line:?}");
+    assert_eq!(problems(&check(&scratch.home())), [""; 0]);
+
+    // Beside one that counts, it is still named, and takes nothing of it.
+    let sentinel = "config/projects/widget/roles/sentinel.toml";
+    edit(&scratch, sentinel, "[\"codex\"]", "[\"claud\", \"claude\"]");
+    let line = line_of_widget(&scratch, begins);
+    assert_eq!(
+        line.message,
+        format!(
+            "{begins}sentinel on claude; claud is no harness this maykrd has: there it counts for \
+             nothing"
+        )
+    );
+}
+
+/// A Sentinel on that harness runs as vega 1.0 ran it. No other shipped
+/// role has a line that could bring it there, and none runs so on the
+/// harness it names.
+#[test]
+fn of_the_shipped_roles_only_the_sentinel_runs_without_checks_by_itself_and_only_on_codex() {
+    let scratch = complete();
+    let widget = "widget".parse().unwrap();
+    let files = files::load(&scratch.home(), &widget, &known()).unwrap();
+    let alone = files.setups.iter();
+    let alone: Vec<(&str, Vec<&str>)> = alone
+        .map(|(role, setup)| {
+            let on = setup.yolo_alone.iter().map(String::as_str).collect();
+            (role.as_str(), on)
+        })
+        .collect();
+    assert_eq!(
+        alone,
+        [("pm", vec![]), ("sentinel", vec!["codex"]), ("uac", vec![])]
+    );
+    for (role, setup) in &files.setups {
+        assert_eq!(setup.harness, "claude", "{role}");
+    }
+}
+
 /// A line about the harness would send the reader to a file in which
 /// nothing is wrong, or say the same thing once more for every role.
 #[test]
@@ -484,6 +666,116 @@ fn a_program_below_the_oldest_version_that_works_is_said_with_what_to_do() {
         });
         one(&found, "arena ganymede", expected);
         assert!(found[0].contains("install a newer"), "{found:?}");
+    }
+}
+
+/// Which app goes to a session the Slayer opens is a setting, and an app
+/// that is not connected goes nowhere: both can be seen before he waits for
+/// it to jump.
+#[test]
+fn the_check_says_which_apps_are_asked_to_show_a_session() {
+    let every = "to show a session, every connected app is asked: ";
+    let named = "to show a session, the apps named are asked: ";
+    let both = &["laptop", "desk"][..];
+    for (setting, there, status, says) in [
+        ("", both, Status::Ok, format!("{every}laptop, desk")),
+        ("", &[], Status::Note, format!("{every}none is connected")),
+        (
+            "apps = [\"laptop\"]\n",
+            both,
+            Status::Ok,
+            format!("{named}laptop (connected); connected and not asked: desk"),
+        ),
+        (
+            "apps = [\"laptop\", \"tablet\"]\n",
+            &["laptop"],
+            Status::Note,
+            format!("{named}laptop (connected), tablet (not connected)"),
+        ),
+        (
+            "apps = []\n",
+            &["laptop"],
+            Status::Ok,
+            "to show a session, no app is asked: the setting names none; connected and not \
+             asked: laptop"
+                .to_owned(),
+        ),
+    ] {
+        let scratch = complete();
+        scratch.write("config/daemon.toml", setting);
+        scratch.write("bin/mux", &answers(&connected(there)));
+
+        let report = check(&scratch.home());
+
+        let lines = report.about("arena ganymede");
+        let about = |line: &&&Finding| line.message.starts_with("to show a session");
+        let found: Vec<_> = lines.iter().filter(about).collect();
+        assert_eq!(found.len(), 1, "{setting}: {report}");
+        assert_eq!(found[0].message, says);
+        assert_eq!(found[0].status, status, "{setting}: {report}");
+        // Whoever reads that nothing would be shown reads what to do.
+        assert_eq!(found[0].fix.is_empty(), status == Status::Ok, "{report}");
+        assert_eq!(problems(&report), [""; 0], "{setting}");
+    }
+}
+
+/// The daemon does not start with it, so it is said of its file, once and
+/// before it is started.
+#[test]
+fn a_name_the_mux_does_not_take_is_a_fault_of_the_daemons_own_file() {
+    for (text, says) in [
+        (
+            "apps = [\"laptop\", \" \"]\n",
+            "the label of an app is empty",
+        ),
+        ("apps = [\"lap\\u0007top\"]\n", "a control character"),
+        ("namespace = \"Not One\"\n", "the namespace"),
+    ] {
+        let scratch = complete();
+        let found = after(&scratch, |s| {
+            s.write("config/daemon.toml", text);
+        });
+        one(&found, "daemon.toml", says);
+
+        let refused = maykrd::compose::compose(&scratch.home());
+        let refused = refused.err().expect("a daemon with such a name");
+        assert!(refused.contains(says), "{text}: {refused}");
+    }
+}
+
+/// As on another host: the daemon starts no server of a mux, and only its
+/// log would tell why no session starts. A server that answers and will not
+/// list what it has stops them as well, for another reason.
+#[test]
+fn the_check_says_when_the_mux_of_this_host_does_not_answer_or_does_not_list() {
+    let stray =
+        "{\"sessions\":{},\"strays\":[{\"label\":\"maykr@notes\",\"block_id\":\"block:7\"}]}";
+    for (tool, says) in [
+        (
+            "#!/bin/sh\necho 'no server is running' >&2\nexit 4\n".to_owned(),
+            [
+                "its mux does not answer",
+                "no server is running",
+                "the daemon starts none",
+            ],
+        ),
+        (
+            answers(stray),
+            [
+                "its mux does not list its sessions",
+                "maykr@notes",
+                "block:7",
+            ],
+        ),
+    ] {
+        let scratch = complete();
+        let found = after(&scratch, |s| {
+            s.write("bin/mux", &tool);
+        });
+        one(&found, "arena ganymede", says[0]);
+        for part in says {
+            assert!(found[0].contains(part), "{found:#?}");
+        }
     }
 }
 

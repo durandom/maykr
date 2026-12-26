@@ -277,8 +277,9 @@ pub enum Reply {
     Waits {
         /// How many wait, whatever the limit.
         total: u32,
-        /// The Arenas the daemon could not ask when it last looked: what is
-        /// said of the sessions there is what was known before.
+        /// The Arenas that did not say which sessions they have when the
+        /// daemon last looked: what is said of the sessions there is what
+        /// was known before.
         unknown: Vec<ArenaName>,
         waits: Vec<WaitView>,
     },
@@ -380,9 +381,9 @@ pub enum Reply {
         /// What waits for somebody first, and the longest before the
         /// others; what has ended last, the newest first.
         sessions: Vec<SessionRow>,
-        /// The Projects that cannot be opened, so that their sessions are
-        /// missing above. No daemon names one yet: such a Project refuses
-        /// the whole question.
+        /// The Projects that cannot be opened. Their sessions are missing
+        /// above, but for those on an Arena another Project shares. A
+        /// question about one such Project alone is refused.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         problems: Vec<ProjectProblem>,
     },

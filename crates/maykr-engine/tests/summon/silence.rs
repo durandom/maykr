@@ -343,6 +343,25 @@ fn while_a_person_looks_at_it_a_session_is_left_alone() {
     assert_eq!(reminders(&w, &id), 1);
 }
 
+/// While an app is open a mux may not know which session it shows, so of no
+/// session it can tell who looks. That a person may look is no reason to
+/// leave one alone: the reminder goes into an input box that was seen empty,
+/// where it disturbs nobody.
+#[test]
+fn a_silent_session_is_noticed_when_nobody_can_tell_who_looks() {
+    let w = watching();
+    let id = w.at_work(&w.one, "s-1");
+    beats(&w, 10, 60);
+    // The Slayer opens his app. The time of the session goes on.
+    w.mux.attach(&triton(), &id, Attached::Unknown);
+    beats(&w, 70, 120);
+    assert_eq!(reminders(&w, &id), 0);
+    beats(&w, 130, 130);
+    assert_eq!(w.mux.sent(&triton(), &id), [SILENT_TEXT]);
+    beats(&w, 140, 270);
+    assert_eq!(fell_silent(&w, &w.one), 1);
+}
+
 #[test]
 fn a_session_the_daemon_did_not_start_is_left_alone() {
     let w = watching();
