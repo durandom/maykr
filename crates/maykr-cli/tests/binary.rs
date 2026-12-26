@@ -977,6 +977,13 @@ fn the_binary_has_the_tool_on_the_path_make_the_file_and_removes_it() {
     assert!(stdout(&out).contains("Error: locked"), "{}", stdout(&out));
     assert!(shop.is_clean());
 
+    // A variable that names another store is not for this one.
+    let shop = OldShop::new("from-elsewhere", "echo \"in ${BEADS_DIR-the directory}\"");
+    let mut command = shop.command(&[]);
+    let out = command.env("BEADS_DIR", "/elsewhere").output().unwrap();
+    let said = "the export is empty (in the directory)";
+    assert!(stdout(&out).contains(said), "{}", stdout(&out));
+
     // In a session the tool is not even started.
     let shop = OldShop::new("from-session", "");
     let mut command = shop.command(&["--apply"]);
