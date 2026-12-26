@@ -87,6 +87,15 @@ fn a_file_that_cannot_be_read_is_an_error_and_not_the_shipped_rules() {
         assert_eq!(named, path);
         std::fs::remove_file(path).unwrap();
     }
+    // A link that leads nowhere is no missing file: something is declared,
+    // and nobody can say what it stops.
+    for path in [&own, &all] {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(scratch.path().join("gone.toml"), path).unwrap();
+        let refused = load(&home, Some(&widget), shipped()).unwrap_err();
+        assert!(refused.to_string().contains("leads nowhere"), "{refused}");
+        std::fs::remove_file(path).unwrap();
+    }
     // Something is there, and it is no file.
     std::fs::create_dir_all(&all).unwrap();
     let refused = load(&home, None, shipped()).unwrap_err();

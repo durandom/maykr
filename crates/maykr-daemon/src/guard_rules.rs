@@ -24,6 +24,12 @@ pub const GUARD_RULES: &str = "guard.toml";
 fn read(path: PathBuf) -> Result<Option<GuardRules>, FilesError> {
     let text = match fs::read_to_string(&path) {
         Ok(text) => text,
+        // A link that leads nowhere is no missing file: something is declared,
+        // and nobody can say what.
+        Err(error) if error.kind() == ErrorKind::NotFound && path.is_symlink() => {
+            let reason = "it is a link that leads nowhere".to_owned();
+            return Err(FilesError::Unreadable { path, reason });
+        }
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
         Err(error) => {
             let reason = error.to_string();
