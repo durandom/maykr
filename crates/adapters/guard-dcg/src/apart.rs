@@ -357,6 +357,17 @@ mod tests {
         Here::new(Path::new("/nowhere"), None)
     }
 
+    #[test]
+    fn a_word_holds_the_names_of_files() {
+        assert_eq!(file_names("a/b.sh"), ["b.sh"]);
+        assert_eq!(file_names("\"$D/b\""), ["b"]);
+        assert_eq!(file_names("\"$D\"/b"), ["b"]);
+        let script = "'a/b(c;d&e|f<g>h=i\"j\")\tk /'";
+        let names = ["b", "c", "d", "e", "f", "g", "h", "i", "j", "k"];
+        assert_eq!(file_names(script), names);
+        assert_eq!(file_names("\"a 'b'\""), ["a", "b"]);
+    }
+
     /// What is asked about a command, with a blank between two words and a
     /// line break between two texts.
     fn asked(command: &str) -> String {
