@@ -8,6 +8,7 @@
 
 mod adopt;
 mod backup;
+mod cleaning;
 mod journal;
 mod projects;
 mod provisioning;
