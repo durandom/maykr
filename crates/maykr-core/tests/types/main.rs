@@ -4,6 +4,7 @@
 mod actor;
 mod bead;
 mod change;
+mod checkout;
 mod forge_token;
 mod harness;
 mod harness_config;

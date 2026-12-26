@@ -12,6 +12,7 @@ mod actor;
 mod bead;
 mod bead_store;
 mod change;
+pub mod checkout;
 pub mod env;
 mod error;
 mod forge;
@@ -44,6 +45,7 @@ pub use change::{
     Change, ChangeKind, ChangeName, ChangeSeq, ClaimNumber, EndName, Fact, LandingName,
     LandingResult, SessionEnd, Timestamp, Verdict,
 };
+pub use checkout::{Checkout, Checkouts, LookError};
 pub use error::ParseError;
 pub use forge::{Forge, ForgeError};
 pub use forge_token::{FORGE_TOKEN_MAX_LIFE, ForgeToken, ForgeTokenError, ForgeTokens, Repository};
