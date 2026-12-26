@@ -17,7 +17,9 @@
 //!
 //! All shims are one program (`maykr-shim`), built on the shim core of
 //! vega 1.0 (`core`): it finds the original past every shim, hands the
-//! call over by `exec`, and stops a call that comes back to it.
+//! call over by `exec`, and stops a call that comes back to it. The same
+//! program is what a harness asks before it runs a command (`guard`): it
+//! lies on every Arena already.
 //!
 //! Nothing here installs anything. `materialise` puts the shims into a
 //! directory it is given, and `session_env` gives the variables a launch
@@ -37,6 +39,7 @@ pub mod ask;
 pub mod bd;
 pub mod core;
 pub mod git;
+pub mod guard;
 
 use std::ffi::{OsStr, OsString};
 use std::fs;

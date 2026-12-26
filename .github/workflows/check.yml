@@ -26,6 +26,18 @@ jobs:
           echo "14b7d8edd3c45a1799f45bdfdfcf1a57dd85a83ec05432d9bcc8f4eb434d676b  $asset" | sha256sum --check
           tar -xzf "$asset" bd
           echo "MAYKR_TEST_BD=$dir/bd" >> "$GITHUB_ENV"
+      - name: Fetch the guard's tool for the adapter's tests
+        run: |
+          set -eu
+          dir="$RUNNER_TEMP/dcg-0.18.1"
+          mkdir "$dir"
+          cd "$dir"
+          asset=dcg-x86_64-unknown-linux-musl.tar.xz
+          curl --fail --silent --show-error --location --remote-name \
+            "https://github.com/Dicklesworthstone/destructive_command_guard/releases/download/v0.18.1/$asset"
+          echo "ef067df4607f3abfd2da467a28048b8da6a91790f4ad9b51b9f95c14a70ad53a  $asset" | sha256sum --check
+          tar -xJf "$asset" dcg
+          echo "MAYKR_TEST_DCG=$dir/dcg" >> "$GITHUB_ENV"
       - name: Check
         run: sh scripts/check.sh --full
         env:

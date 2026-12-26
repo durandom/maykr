@@ -9,6 +9,7 @@ members = [
     "crates/adapters/forge-token-github",
     "crates/adapters/gate-local",
     "crates/adapters/git-lab",
+    "crates/adapters/guard-dcg",
     "crates/adapters/harness-claude",
     "crates/adapters/harness-codex",
     "crates/adapters/harness-files",

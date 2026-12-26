@@ -1,0 +1,25 @@
+# What the guard stops before a Session runs it: guard.toml of this
+# installation. A Project may lay a file of its own over it. Without a file
+# this text counts.
+
+# The groups of rules that are on, beside those that always are: git, files
+# and disks.
+packs = [
+    "containers.docker",
+    "containers.podman",
+    "database.postgresql",
+    "secrets.onepassword",
+    "system.processes",
+]
+
+# The names of the directories an agent may delete whole, because a build
+# makes them again. Right below the home, in a dot directory there and in a
+# directory of the system, such a directory counts only inside the worktree
+# of the Session.
+clean = [".venv", "__pycache__", "coverage", "dist", "node_modules", "target"]
+
+# Single rules by their names, as a refusal gives them: "let" opens a rule,
+# "stop" closes one that only warns. An exception by the text of a command
+# does not exist: it would open the whole line it fits.
+[rules]
+"core.git:branch-delete" = "let" # git itself refuses what is not merged

@@ -49,6 +49,7 @@ What each call ends with, tried with probes in a copy of the tree:
 | --- | --- | --- |
 | `MAYKR_TEST_BD` | the work store tool, absolute path; `skip` | the tests fail and say so |
 | `MAYKR_TEST_BD_OLD` | an older version of it | not run: 1 test |
+| `MAYKR_TEST_DCG` | the guard's tool, absolute path; `skip` | the tests fail and say so |
 | `MAYKR_TEST_REX` | `skip` leaves the mux tool's tests out; the gate refuses that | the tool is looked for on `PATH` |
 | `MAYKR_TEST_REX_SSH` | `<user>@<host>:<path>`, a mux tool on another host | not run |
 | `MAYKR_TEST_WT` | the worktree tool, absolute path; `skip` | looked for where a package manager puts it; the rehearsal then takes plain git, and does so for a relative path too, which the gate refuses |

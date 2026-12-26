@@ -12,7 +12,7 @@
 # counts and `bdd` does not.
 set -eu
 
-names='bd|dolt|rex|gh|github|claude|codex|pi|herdr|nats|pagerduty'
+names='bd|dolt|rex|gh|github|claude|codex|pi|herdr|nats|pagerduty|dcg'
 pattern="(^|[^[:alnum:]])($names)([^[:alnum:]]|\$)"
 
 root=${1:-$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)}
