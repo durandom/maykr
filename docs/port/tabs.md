@@ -166,10 +166,11 @@ it is a file now, and what the link led to is still the changed one: `~/.config/
 
 - **You may rename a tab and move it to another session.** Nothing reads either. Do not rename the *pane* of an
   agent, whose long name begins with `maykr@`: the daemon knows its sessions by it alone.
-- **To end a session, quit its program or run `maykr seat leave <seat>`.** When you close its tab in the app
-  instead, the mux hides it for a minute, so that you can undo the close, and its program works on. The daemon
-  cannot see it then. It gives the seat no other session for 90 seconds, and says so when you open the role
-  again. The same holds after a restart of the server of the mux.
+- **To end a session, quit its program or run `maykr seat leave <seat>`** (an onboarding session:
+  `maykr onboard close <key>`). When you close its tab in the app instead, the mux hides it for a minute, so that
+  you can undo the close, and its program works on. The daemon cannot see it then. It gives the seat no other
+  session for 90 seconds, and says so when you open the role again. The same holds after a restart of the server
+  of the mux.
 - **When the daemon closes a tab you look at**, five seconds after the report of its agent, the app shows the
   tab beside it, and that may be another agent. What you type next goes there.
 - **A tab that a restart of the mux's server brings back under an agent's name** holds a plain shell. It is the
@@ -235,3 +236,12 @@ from an agent to the HUD, for which the app has its own key or its list of sessi
   sessions. The daemon looks for them in the new one only and starts a second session after 90 seconds.
 - **Two daemons on one server of the mux stop each other's sessions**, unless `namespace` in their `daemon.toml`
   differs.
+- **The onboarding session of a new Project holds no seat** (`n` in the browser, `docs/port/newproject.md`). Its
+  tab is `onboard` in the session that has the key as its name, before there is a Project of that key. No mail
+  reaches it, `maykr seat leave` does not end it (`maykr onboard close <key>` does, and `x` in `S`), and what it
+  runs is the Slayer's own: nothing but the guide holds it to showing a preview first. With a trust model each of
+  those steps becomes a confirmation in the browser.
+- **A real harness was never started in an onboarding session.** How its own question about a directory it has
+  not seen looks in the tab is not known.
+- **The key of an onboarding session cannot be changed while it is open**: the session of the mux has it as its
+  name. End it and open it again.
