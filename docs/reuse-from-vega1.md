@@ -169,6 +169,10 @@ said otherwise. Where only a design doc or a module header was read, the section
   and the follow-ups; notes are appended, never replaced. A session without a human must not
   open a question dialog: `hook.rs` denies it and names the command to ask with.
 - Verdict: **design only**. The texts name 1.0 commands throughout.
+- How large a model: `bead_tier` in `crates/vega-herdr/src/steering/tier.rs` (37) and the policy in
+  `plugins/mux/help/spawn.md`. A `tier:` label on the bead wins; two or an unknown one are an error.
+  **Adapt** (done, `docs/port/tiers.md`). Not taken: a tier from the kind of the bead, a reason that
+  must be given for flagship, the note on the bead before a start.
 
 ## 10. Steering and the Work view
 
@@ -208,16 +212,27 @@ said otherwise. Where only a design doc or a module header was read, the section
 
 - `output_within` in `crates/vega-herdr/src/lib.rs`: a bounded subprocess that drains its pipes
   and kills the process group at the deadline. **Copy** for `ArenaExec` and the adapters.
+- `plugins/history` (354, 6 tests) with `docs/design/history.md`: events copied into a store of
+  their own, read and exported through filters. **Leave**: a work store keeps every change already.
+  **Design only** for the rule: every filter that is given must hold, and `since` is inclusive. For
+  a span **adapt** the checks of `crates/vega-schedule/src/when.rs`: `parse_duration` in
+  `plugins/post` panics when the last character is not ASCII, and overflows on a long number.
 - `crates/vega-ci-watch` (2888): one poller per host, conditional requests, a verdict per head.
   **Adapt** for the Forge's "CI status for a head".
 - `plugins/uac/src/land.rs` (965, 31 tests) and `docs/design/orchestration.md` "UAC landing
   contract": frozen head, receipts, resume without repeating a merge, three push attempts.
   **Design only** for the Forge's `land`; read in the help text, not in the code.
+- `plugins/notify` (2596 with its tests) and `docs/design/notify.md`: what tells the Slayer that
+  something waits. **Copied** for the Bell: `minutes` and the comparison of `is_quiet`
+  (`src/routing.rs`), `strip_controls` with its test (`src/main.rs`). **Design only**: the rules and
+  the times. **Leave** the rest. It never rang a phone, so the times were agreed and not tried.
 - `docs/design/triton-builder.md`, `docs/design/secrets.md` (grants for a key-poor Arena):
   **design only**; headings read.
 - `plugins/browser` and `shims/agent-browser` (about 11,000 together): **design only**. Two facts
   about the tool were taken, no code (`docs/port/browser.md`): a launch knows whose browser it is,
   and 1.0 had to find out. The shared signed-in browser with its relay (`dev/proxy.rs`,
   `dev/shared.rs`, `dev/wire.rs`) waits for an Arena with a desktop.
-- **Leave**: `plugins/bd`, `crates/vega-bd-sync`, NATS post and registry, lanista, capacity,
-  janitor, theme, statusline, uber, Windows.
+- `vega/src/statusline.rs` (1250, 5 tests): the line of a Session in 3 ms, with no child process.
+  **Adapt**: names, bar and branch by hand, the branch reader's test as it is; the rest stays there.
+- **Leave**: `plugins/bd`, `crates/vega-bd-sync`, NATS post and registry, the catalog of lanista,
+  capacity, janitor, theme, uber, Windows.

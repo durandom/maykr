@@ -50,6 +50,8 @@ fn config() -> Config {
         arena: parsed("workshop"),
         scope: SeatScope::Project,
         claims: false,
+        model: Default::default(),
+        tiers: None,
     };
     Config {
         project: parsed("maykr"),
@@ -60,6 +62,7 @@ fn config() -> Config {
         max_starts: 3,
         max_hops: DEFAULT_MAX_HOPS,
         hold_deadline: Duration::from_secs(120),
+        silent_after: Duration::ZERO,
     }
 }
 

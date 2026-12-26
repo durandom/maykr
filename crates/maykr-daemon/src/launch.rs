@@ -1,9 +1,14 @@
 //! The mux in front of the mux that makes a launch spec complete: it asks
-//! the harness of the role how the session is started, writes the files
-//! of that plan into the session's own directory in the state tree, has
-//! the harness trust the directory the session works in, and hands the
-//! mux behind it the program, its environment, its directory and the
-//! address of the daemon.
+//! the harness how the session is started, writes the files of that plan
+//! into the session's own directory in the state tree, has the harness
+//! trust the directory the session works in, and hands the mux behind it
+//! the program, its environment, its directory and the address of the
+//! daemon.
+//!
+//! The harness is the one the Slayer chose for a session he opened, and
+//! the one of the role file for every other. That it may run the role is
+//! no question asked here: the answer came with the files of the Project
+//! (see `allowed`), and one that may not starts nothing.
 //!
 //! Every Session is started the same way: the harness's normal terminal
 //! program, with what the role is told and its first instruction as the
@@ -17,13 +22,19 @@
 //! it cannot keep it, and the file goes when the session is stopped or
 //! forgotten.
 //!
+//! The model the engine chose goes no further either: it is the harness's
+//! to put into the command, and the mux behind is handed none. The engine
+//! knew which harness starts: the name is a word of that one.
+//!
 //! An Arena on another host has a ground of its own (`Placing::ground`):
 //! the files of its sessions, the one of the token too, are written there,
 //! by commands, and nothing of them on the daemon's disk.
 //!
-//! When the mux forgets a session, its directory is removed first,
-//! wherever it lies. The worktree of its seat stays: when that goes is the engine's to decide,
-//! on every Arena.
+//! A session that was stopped leaves nothing behind: the mux has it no more,
+//! and its directory is removed with it, wherever it lies. One that ended by
+//! itself is kept to be looked at, and its directory is removed when it is
+//! forgotten. The worktree of its seat stays: when that goes is the engine's
+//! to decide, on every Arena.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -35,11 +46,14 @@ use maykr_core::harness::{Ask, Conversation, Plan, PlanFile};
 use maykr_core::harness_config::Host;
 use maykr_core::{
     ArenaName, Following, Harness, HarnessConfig, LaunchSpec, Mux, MuxError, ProgramStatus,
-    RoleName, Screen, Seen, Sent, Session, SessionState, SessionView, Started, SummonId, env,
+    RoleName, Screen, Seen, Sent, Session, SessionState, SessionView, Started, SummonId, Switched,
+    env,
 };
 
 use crate::ArenaFiles;
-use crate::files::{RoleSetup, Yolo};
+use crate::allowed::Allowed;
+use crate::files::RoleSetup;
+use crate::profiles;
 
 /// What every session is told, whatever its role, before the prompt of
 /// its role file: the CLI is the channel, the chat is not, and a hint of
@@ -78,8 +92,8 @@ pub const OPENED: &str = "\
 The Slayer opened this Session and talks to you here. This differs from what stands above:
 
 - A report finishes what you were woken for. It ends neither this Session nor your seat.
-- It may be that no tool is held back from you. That is no order: you write no code, change
-  no file in a repository, and stay out of the Slayer's checkouts.
+- It may be that no tool is held back from you. That widens nothing: what your role never does
+  you do not do here either, and you stay out of the Slayer's checkouts.
 - Nothing lands but through `maykr land`. Push nothing to a main line.
 - Call `maykr` as you were started, never as somebody else. Go, hold and answers are the
   Slayer's.
@@ -89,7 +103,8 @@ Run `maykr brief` now, alone on its line: it says what waits for your seat. Read
 `maykr briefing`. Tell the Slayer in a few lines where the Project stands, then wait.";
 
 /// The name of the file in a session's directory that holds the name of
-/// its conversation, for a later session that resumes it.
+/// its conversation. It goes with the directory. No session resumes the
+/// conversation of another yet: for that the name has to be kept by seat.
 pub const CONVERSATION: &str = "conversation";
 
 /// The name of the file in a session's directory that holds its token.
@@ -135,13 +150,16 @@ pub struct Place {
 /// summon: it finds what it made.
 pub trait Placing {
     /// `session_dir` is the session's own directory in the state tree,
-    /// for what the place keeps per session. An error starts nothing.
+    /// for what the place keeps per session. `harness` is the one that
+    /// starts: its program has to be there, and no other's. An error starts
+    /// nothing.
     fn place(
         &mut self,
         arena: &ArenaName,
         id: &SummonId,
         spec: &LaunchSpec,
         session_dir: &Path,
+        harness: &Allowed,
     ) -> Result<Place, String>;
 
     /// Whether anything can be done on an Arena now. An error says that it
@@ -180,10 +198,12 @@ pub fn random() -> io::Result<u128> {
 /// See the head of this file.
 pub struct Launching<M, H> {
     inner: M,
-    harness: H,
-    /// The harness of an Arena that has another than `harness`: its
-    /// program lies elsewhere there, and so does what it trusts.
-    harnesses: BTreeMap<ArenaName, H>,
+    /// The harness for whatever `harnesses` does not have. A daemon has
+    /// none: it names each.
+    spare: Option<H>,
+    /// The harnesses of each Arena, by the names the role files use: the
+    /// program of one lies elsewhere on each, and so does what it trusts.
+    harnesses: BTreeMap<(ArenaName, String), H>,
     setup: Setup,
     placing: Option<Box<dyn Placing>>,
 }
@@ -224,10 +244,21 @@ fn write_private(path: &Path, text: &str) -> io::Result<()> {
 }
 
 impl<M: Mux, H: Harness + HarnessConfig> Launching<M, H> {
+    /// A launcher that starts whatever a role names with this one harness,
+    /// in every Arena: for a test.
     pub fn new(inner: M, harness: H, setup: Setup) -> Self {
         Self {
+            spare: Some(harness),
+            ..Self::by_name(inner, setup)
+        }
+    }
+
+    /// A launcher that has the harnesses it is given with `harness_on`, and
+    /// no other.
+    pub fn by_name(inner: M, setup: Setup) -> Self {
+        Self {
             inner,
-            harness,
+            spare: None,
             harnesses: BTreeMap::new(),
             setup,
             placing: None,
@@ -242,10 +273,10 @@ impl<M: Mux, H: Harness + HarnessConfig> Launching<M, H> {
         self
     }
 
-    /// The same launcher, with a harness of its own for one Arena.
+    /// The same launcher, with the harness of this name in one Arena.
     #[must_use]
-    pub fn harness_on(mut self, arena: ArenaName, harness: H) -> Self {
-        self.harnesses.insert(arena, harness);
+    pub fn harness_on(mut self, arena: ArenaName, name: &str, harness: H) -> Self {
+        self.harnesses.insert((arena, name.to_owned()), harness);
         self
     }
 
@@ -268,11 +299,34 @@ impl<M: Mux, H: Harness + HarnessConfig> Launching<M, H> {
                 spec.role
             ));
         };
+        // For a session the Slayer opened, what he chose counts and nothing
+        // else. For one the daemon starts by itself the role file alone
+        // decides, and it runs without checks (yolo) only on a harness that
+        // file lists.
+        let opened = spec.run.opened.as_ref();
+        let name = opened.map_or(role.harness.as_str(), |choice| choice.harness.as_str());
+        let yolo = match opened {
+            Some(choice) => choice.yolo,
+            None => role.yolo_alone.iter().any(|listed| listed == name),
+        };
+        // Which harness it is and what is declared for it is settled before
+        // anything is made for the session.
+        let allowed = role.allows(name).map_err(|not| not.to_string())?;
+        let Some(profile) = role.profiles.get(name) else {
+            return Err(format!(
+                "nothing is declared for {name}: {}/{name}.toml is not there",
+                profiles::HARNESS
+            ));
+        };
+        let key = (arena.clone(), name.to_owned());
+        let Some(harness) = self.harnesses.get(&key).or(self.spare.as_ref()) else {
+            return Err(format!("this daemon has no {name} in the arena {arena}"));
+        };
         let ground = self.ground(arena);
         let sessions = ground.as_ref().map(|ground| &ground.sessions);
         let dir = session_dir(sessions.unwrap_or(&self.setup.sessions), id);
         let place = match &mut self.placing {
-            Some(placing) => placing.place(arena, id, spec, &dir)?,
+            Some(placing) => placing.place(arena, id, spec, &dir, allowed)?,
             None => Place {
                 work_dir: self.setup.work_dir.clone(),
                 host: self.setup.host.clone(),
@@ -280,30 +334,26 @@ impl<M: Mux, H: Harness + HarnessConfig> Launching<M, H> {
                 daemon: None,
             },
         };
-        // The Slayer sits at the window of a session they opened: it asks
-        // them, and only such a session runs in yolo, when its role file
-        // says so. One the daemon starts by itself never does.
-        let opened = spec.run.opened;
+        let mut spec = spec.clone();
         let ask = Ask {
             role: spec.role.clone(),
             seat: spec.seat.clone(),
             bead: spec.bead.clone(),
             brief: spec.brief.clone(),
             prompt: told(role),
-            opening: if opened { OPENED } else { OPENING }.to_owned(),
+            opening: opened.map_or(OPENING, |_| OPENED).to_owned(),
             may: role.may.clone(),
-            asks: role.asks || opened,
-            yolo: opened && role.yolo == Yolo::Opened,
-            model: role.model.clone(),
+            // The Slayer sits at the window of a session they opened.
+            asks: role.asks || opened.is_some(),
+            yolo,
+            model: spec.run.model.take(),
             conversation: Conversation::Fresh,
-            profile: role.profile.clone(),
+            profile: profile.clone(),
             session_dir: dir.clone(),
             work_dir: place.work_dir.clone(),
             salt: (self.setup.salt)(),
         };
-        let harness = self.harnesses.get(arena).unwrap_or(&self.harness);
         let mut plan = harness.plan(&ask).map_err(|error| error.to_string())?;
-        let mut spec = spec.clone();
         // Out of the launch spec and into a file: see the head of this file.
         let mut token_file = None;
         if let Some(token) = spec.run.token.take() {
@@ -382,29 +432,19 @@ impl<M: Mux, H: Harness + HarnessConfig> Launching<M, H> {
     }
 
     /// Removes the directory of a session, its token with it, on the disk
-    /// it lies on. One that runs keeps it.
-    fn clear(&self, arena: &ArenaName, id: &SummonId) -> Result<(), MuxError> {
-        let listed = self.inner.list(arena)?;
-        let running = |session: &Session| session.id == *id && session.running;
-        if listed.iter().any(running) {
-            return Ok(());
+    /// it lies on. One that is not there is fine. A link in it goes, and what
+    /// it leads to stays.
+    fn remove_dir(&self, arena: &ArenaName, id: &SummonId) -> Result<(), String> {
+        if let Some(ground) = self.ground(arena) {
+            return (ground.files).remove_dir(&session_dir(&ground.sessions, id));
         }
-        let cleared = match self.ground(arena) {
-            Some(ground) => (ground.files).remove_dir(&session_dir(&ground.sessions, id)),
-            None => {
-                let dir = session_dir(&self.setup.sessions, id);
-                match fs::remove_dir_all(&dir) {
-                    Err(error) if error.kind() != io::ErrorKind::NotFound => {
-                        Err(format!("{} cannot be removed: {error}", dir.display()))
-                    }
-                    _ => Ok(()),
-                }
+        let dir = session_dir(&self.setup.sessions, id);
+        match fs::remove_dir_all(&dir) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => {
+                Err(format!("{} cannot be removed: {error}", dir.display()))
             }
-        };
-        cleared.map_err(|reason| MuxError::Failed {
-            arena: arena.clone(),
-            reason,
-        })
+            _ => Ok(()),
+        }
     }
 }
 
@@ -567,9 +607,15 @@ impl<M: Mux, H: Harness + HarnessConfig> Mux for Launching<M, H> {
 
     fn stop(&mut self, arena: &ArenaName, id: &SummonId) -> Result<(), MuxError> {
         self.inner.stop(arena, id)?;
-        // Nobody calls with it any more. A file that cannot be removed now
-        // is removed when the session is forgotten.
-        let _ = self.token_file(arena, id).remove();
+        // Nobody calls with its token any more, and the mux has the session
+        // no more, so nobody has it forgotten: all of it goes now. What
+        // cannot be removed stays, with a token that dies with the session.
+        let _ = match self.inner.state(arena, id) {
+            SessionState::Absent => self.remove_dir(arena, id),
+            // One that ended by itself is listed until it is forgotten, and
+            // the rest of its files goes then.
+            _ => self.token_file(arena, id).remove(),
+        };
         Ok(())
     }
 
@@ -593,8 +639,25 @@ impl<M: Mux, H: Harness + HarnessConfig> Mux for Launching<M, H> {
         self.inner.send_if_unchanged(arena, id, text, seen)
     }
 
+    fn switch_to(
+        &mut self,
+        arena: &ArenaName,
+        id: &SummonId,
+        from: Option<&str>,
+    ) -> Result<Switched, MuxError> {
+        self.inner.switch_to(arena, id, from)
+    }
+
     fn forget(&mut self, arena: &ArenaName, id: &SummonId) -> Result<(), MuxError> {
-        self.clear(arena, id)?;
+        let failed = |reason| MuxError::Failed {
+            arena: arena.clone(),
+            reason,
+        };
+        // One that runs is not forgotten, and needs its files.
+        let running = |session: &Session| session.id == *id && session.running;
+        if !self.inner.list(arena)?.iter().any(running) {
+            self.remove_dir(arena, id).map_err(failed)?;
+        }
         self.inner.forget(arena, id)?;
         // A session that runs is not forgotten, and needs its token.
         if self.inner.state(arena, id) != SessionState::Absent {
@@ -605,10 +668,8 @@ impl<M: Mux, H: Harness + HarnessConfig> Mux for Launching<M, H> {
             // It went with the directory of the session.
             return Ok(());
         }
-        file.remove().map_err(|reason| MuxError::Failed {
-            arena: arena.clone(),
-            reason: format!("the token of {id} cannot be removed: {reason}"),
-        })
+        let removed = file.remove();
+        removed.map_err(|reason| failed(format!("the token of {id} cannot be removed: {reason}")))
     }
 
     fn report_command(&self, status: ProgramStatus) -> Option<String> {

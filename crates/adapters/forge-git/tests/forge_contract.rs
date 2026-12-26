@@ -3,4 +3,7 @@
 
 mod support;
 
-maykr_testkit::forge_contract!(|| Box::new(support::ForgeLab::new()));
+maykr_testkit::forge_contract!(
+    #[ignore = "full check: needs the real git"]
+    || Box::new(support::ForgeLab::new())
+);

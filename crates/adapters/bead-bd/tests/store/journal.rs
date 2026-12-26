@@ -58,9 +58,10 @@ fn life(store: &mut dyn BeadStore) -> BeadId {
 }
 
 #[test]
+#[ignore = "full check: needs the real bd"]
 fn a_daemon_that_is_started_anew_reads_every_bead_and_change_from_the_journal() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     let mut store = new_store();
     let id = life(&mut *store);
@@ -84,9 +85,10 @@ fn a_daemon_that_is_started_anew_reads_every_bead_and_change_from_the_journal() 
 /// The adapter reads the journal only when it is asked something. A daemon
 /// that dies right after a write has never read what it wrote.
 #[test]
+#[ignore = "full check: needs the real bd"]
 fn a_crash_between_a_write_and_reading_the_journal_loses_nothing() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     let mut store = new_store();
     let id = task(&mut *store, "Task");
@@ -139,9 +141,10 @@ fn dies_after_an_update(scratch: &Scratch) -> Tool {
 }
 
 #[test]
+#[ignore = "full check: needs the real bd"]
 fn a_write_whose_answer_never_came_is_found_and_not_made_twice() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     let store = new_store();
     let scratch = Scratch::new("dies");
@@ -167,9 +170,10 @@ fn a_write_whose_answer_never_came_is_found_and_not_made_twice() {
 }
 
 #[test]
+#[ignore = "full check: needs the real bd"]
 fn a_second_reader_of_a_store_finds_what_the_first_wrote() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     let mut first = new_store();
     let id = task(&mut *first, "Task");
@@ -199,9 +203,10 @@ fn a_second_reader_of_a_store_finds_what_the_first_wrote() {
 /// Every change carries its actor. A write that names none of maykr's
 /// cannot be told as a change: unknown stops.
 #[test]
+#[ignore = "full check: needs the real bd"]
 fn a_write_that_went_around_the_adapter_stops_the_reading_and_is_named() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     let mut store = new_store();
     let id = task(&mut *store, "Task");
@@ -241,9 +246,10 @@ fn a_write_that_went_around_the_adapter_stops_the_reading_and_is_named() {
 
 /// A bead from before the journal was switched on is in no record.
 #[test]
+#[ignore = "full check: needs the real bd"]
 fn a_store_with_a_bead_the_journal_does_not_tell_of_is_not_opened() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     let (_scratch, dir) = new_store_dir("uncovered");
     std::fs::write(dir.join("config.yaml"), "events-journal: false\n").unwrap();
@@ -263,9 +269,10 @@ fn a_store_with_a_bead_the_journal_does_not_tell_of_is_not_opened() {
 /// What the adapter answers from its reading of the journal is what `bd`
 /// itself answers when it is asked.
 #[test]
+#[ignore = "full check: needs the real bd"]
 fn the_adapter_and_the_tool_itself_agree_on_a_bead_and_on_what_is_ready() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     let mut store = new_store();
     let slayer = Actor::Slayer;
@@ -341,9 +348,10 @@ fn the_adapter_and_the_tool_itself_agree_on_a_bead_and_on_what_is_ready() {
 }
 
 #[test]
+#[ignore = "full check: needs the real bd"]
 fn changes_of_one_write_are_numbered_within_its_record_of_the_journal() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     let mut store = new_store();
     let id = task(&mut *store, "Task");

@@ -11,7 +11,7 @@
 //!   file sources. So the one file of a Session says everything, but for
 //!   what `LEAKS` names.
 //! - `~/.claude/settings.json` is the settings file of a user, and
-//!   `~/.claude/CLAUDE.md` holds their standing instructions.
+//!   `~/.claude/CLAUDE.md` holds what they tell every session.
 //! - A few keys are no settings: the program keeps them in its state
 //!   file, `~/.claude.json`, beside its login, its bookkeeping and the
 //!   trust for directories (`STATE_KEYS`). No file of a Session can set
@@ -23,11 +23,18 @@
 //!
 //! - `settings.json` and the state file are merged key by key: a managed
 //!   key is written, a fleeting key is written only where it is missing,
-//!   everything else stays as it is, byte for byte.
-//! - `CLAUDE.md` is owned whole, once a layer declares instructions.
+//!   everything else stays as it is, byte for byte. Others write into them
+//!   too. The profile says who holds which key (`Profile::held`): such a
+//!   key is neither written nor looked at, and until the profile says so
+//!   nothing at all is written there.
+//! - `CLAUDE.md` is owned whole, once a text for the host is declared
+//!   (`Profile::host_text`). The first text it held stays beside it for
+//!   good. The instructions of a profile are the Sessions' and not in it.
 //! - A file that is not what the program writes is an error and stays
 //!   untouched; a file is written in one step, and what it held before
-//!   stays beside it as `<file>.maykr-bak`.
+//!   stays beside it as `<file>.maykr-bak`. A link in place of
+//!   `settings.json` or the state file stays, and the file it leads to is
+//!   written: whoever holds a key there writes it there.
 //! - A host whose `~/.claude` is not there has no harness to configure:
 //!   nothing is made up.
 //!
@@ -41,13 +48,13 @@ use maykr_core::harness_config::{
     Applied, ConfigError, Differs, Drift, Host, Key, Leak, Profile, Setting, Value,
 };
 use maykr_harness_files::host::{
-    From, Lock, changed, object_of, refused, replace, text_of, unreadable,
+    From, Lock, changed, object_of, refused, rewrite, set_up, text_of, unreadable,
 };
-use maykr_harness_files::instructions;
 use maykr_harness_files::json_text::Change;
+use maykr_harness_files::{instructions, shown};
 use serde_json::{Map, Value as Json, json};
 
-use crate::trust::state_file;
+use crate::trust::{never_ran, state_file};
 
 /// The directory of the program in the home of its user.
 pub const DIR: &str = ".claude";
@@ -317,16 +324,6 @@ pub(crate) const fn permission_mode(ask: &Ask) -> &'static str {
     }
 }
 
-/// A value for a report. A table or a list is not shown: it may hold
-/// what nobody declared, a login among it.
-fn shown(value: &Json) -> String {
-    match value {
-        Json::Object(members) => format!("a table of {}", members.len()),
-        Json::Array(items) => format!("a list of {}", items.len()),
-        scalar => scalar.to_string(),
-    }
-}
-
 /// How one file of a host stands against the profile.
 struct Merge {
     /// The file after the merge.
@@ -339,7 +336,7 @@ struct Merge {
 }
 
 /// Lays the keys of the profile that `mine` picks over what the file
-/// holds.
+/// holds, but for those that somebody else holds.
 fn merge(
     file: &Path,
     found: Map<String, Json>,
@@ -361,7 +358,7 @@ fn merge(
         path: key.names().to_vec(),
         value: value.clone(),
     };
-    for (key, setting) in profile.settings().filter(|(key, _)| mine(key)) {
+    for (key, setting) in profile.host_settings().filter(|(key, _)| mine(key)) {
         let there = at(&found, key);
         match setting {
             Setting::Managed(wanted) => {
@@ -372,8 +369,8 @@ fn merge(
                 let how = match there {
                     None => Differs::Missing,
                     Some(there) => Differs::Changed {
-                        wanted: shown(&wanted),
-                        found: shown(there),
+                        wanted: shown::declared(&wanted),
+                        found: shown::found(there, &wanted),
                     },
                 };
                 merge.drift.push((key.to_string(), how));
@@ -382,6 +379,7 @@ fn merge(
                 put(&mut merge.object, key, wanted).map_err(|inner| blocked(key, inner))?;
             }
             Setting::Fleeting(default) if there.is_none() => {
+                merge.drift.push((key.to_string(), Differs::Missing));
                 merge.defaulted.push(key.to_string());
                 let default = to_json(default);
                 merge.changes.push(change(key, &default));
@@ -395,8 +393,9 @@ fn merge(
     Ok(merge)
 }
 
-/// The keys the file holds that no layer declares, outermost first: a
-/// table is looked into only where a declared key lies in it.
+/// The keys the settings file holds that no layer declares and nobody is
+/// said to hold, outermost first: a table is looked into only where such a
+/// key lies in it. A declared key of the state file is not declared here.
 fn undeclared(
     found: &Map<String, Json>,
     profile: &Profile,
@@ -411,18 +410,23 @@ fn undeclared(
             let same = names[..shared].iter().eq(path[..shared].iter().copied());
             same && (names.len() > path.len()) == deeper
         };
-        if profile.settings().any(|(key, _)| lies_in(key, false)) {
+        // Whether somebody has a word on this key, or on one deeper in it.
+        let known = |deeper| {
+            let declared = profile.settings().map(|(key, _)| key);
+            let held = profile.held().into_iter().flatten().map(|(key, _)| key);
+            let mut all = declared.filter(|key| !in_state_file(key)).chain(held);
+            all.any(|key| lies_in(key, deeper))
+        };
+        if known(false) {
             continue;
         }
-        let deeper = profile.settings().any(|(key, _)| lies_in(key, true));
         match value.as_object() {
-            Some(inner) if deeper => {
+            Some(inner) if known(true) => {
                 let above: Vec<String> = path.into_iter().cloned().collect();
                 undeclared(inner, profile, &above, out);
             }
-            // Something stands where a table was declared: the managed
-            // key in it is reported as missing.
-            _ if deeper => {}
+            // Something else may stand where the table would be: that is
+            // nobody's either.
             _ => out.push(
                 path.iter()
                     .map(|name| name.as_str())
@@ -433,49 +437,57 @@ fn undeclared(
     }
 }
 
-/// The host has a harness: its directory is there.
-fn set_up(from: From<'_>, host: &Host) -> Result<(), ConfigError> {
-    let dir = host.home.join(DIR);
-    if from.is_dir(&dir)? {
-        return Ok(());
-    }
-    let why = "it is not there: the harness has not been set up for this user";
-    Err(unreadable(&dir, why))
-}
-
-/// Whether a layer declares a key the program keeps in its state file.
+/// Whether the profile has a key for a host that the program keeps in its
+/// state file.
 fn declares_state(profile: &Profile) -> bool {
-    profile.settings().any(|(key, _)| in_state_file(key))
+    profile.host_settings().any(|(key, _)| in_state_file(key))
 }
 
-fn read_state(from: From<'_>, file: &Path) -> Result<String, ConfigError> {
-    let why = "it is not there: the harness has not been run and logged in by this user";
-    from.text(file)?.ok_or_else(|| unreadable(file, why))
+/// The text of a file after the declared keys were laid over what it holds,
+/// and what that changed. No text: it is not there and need not be.
+type Laid = (Option<String>, Merge);
+
+/// Lays the keys of the profile that belong into a file over its text.
+/// `None`: the file is not there.
+type Lay = fn(&Path, Option<&str>, &Profile) -> Result<Laid, ConfigError>;
+
+/// `Lay` for the settings of a host. A file that is not there is made.
+fn lay_settings(file: &Path, text: Option<&str>, profile: &Profile) -> Result<Laid, ConfigError> {
+    let found = text.map(|text| object_of(file, text)).transpose()?;
+    let mine = |key: &Key| !in_state_file(key);
+    let merged = merge(file, found.unwrap_or_default(), profile, mine)?;
+    let new = match text {
+        Some(text) => Some(changed(file, text, &merged.changes, &merged.object)?),
+        None if merged.changes.is_empty() => None,
+        // A file that was not there has no other bytes.
+        None => Some(text_of(&merged.object)),
+    };
+    Ok((new, merged))
 }
 
-/// The state file laid under the declared keys the program keeps there,
-/// and its text after that.
-fn merge_state(file: &Path, profile: &Profile) -> Result<(Merge, String), ConfigError> {
-    let text = read_state(From::Here, file)?;
-    let merged = merge(file, object_of(file, &text)?, profile, in_state_file)?;
-    let new = changed(file, &text, &merged.changes, &merged.object)?;
-    Ok((merged, new))
+/// `Lay` for the state file: the keys the program keeps there. It is never
+/// made up.
+fn lay_state(file: &Path, text: Option<&str>, profile: &Profile) -> Result<Laid, ConfigError> {
+    let text = text.ok_or_else(|| never_ran(file))?;
+    let merged = merge(file, object_of(file, text)?, profile, in_state_file)?;
+    let new = changed(file, text, &merged.changes, &merged.object)?;
+    Ok((Some(new), merged))
 }
 
 /// What of a host differs from the profile. Nothing is written, there or
-/// here.
+/// here. It is worked out as `apply` does it: a file that cannot be written
+/// into has no row that says it will be.
 pub(crate) fn drift(
     from: From<'_>,
     profile: &Profile,
     host: &Host,
 ) -> Result<Vec<Drift>, ConfigError> {
-    set_up(from, host)?;
+    set_up(from, &host.home.join(DIR))?;
     let mut all = Vec::new();
     let file = settings_file(host);
-    let found = from.object(&file)?.unwrap_or_default();
+    let (_, merged) = lay_settings(&file, from.text(&file)?.as_deref(), profile)?;
     let mut strays = Vec::new();
-    undeclared(&found, profile, &[], &mut strays);
-    let merged = merge(&file, found, profile, |key| !in_state_file(key))?;
+    undeclared(&merged.object, profile, &[], &mut strays);
     let strays = strays.into_iter().map(|key| (key, Differs::Undeclared));
     for (key, how) in merged.drift.into_iter().chain(strays) {
         all.push(Drift {
@@ -484,18 +496,13 @@ pub(crate) fn drift(
             how,
         });
     }
-    let wanted = profile.instructions();
-    all.extend(instructions::drift(
-        from,
-        &instructions_file(host),
-        &wanted,
-    )?);
+    let text = profile.host_text();
+    all.extend(instructions::drift(from, &instructions_file(host), text)?);
     if declares_state(profile) {
         // The rest of the state file is the program's own bookkeeping:
         // only the declared keys are looked at.
         let file = state_file(host);
-        let found = object_of(&file, &read_state(from, &file)?)?;
-        let merged = merge(&file, found, profile, in_state_file)?;
+        let (_, merged) = lay_state(&file, from.text(&file)?.as_deref(), profile)?;
         for (key, how) in merged.drift {
             all.push(Drift {
                 file: file.clone(),
@@ -508,46 +515,45 @@ pub(crate) fn drift(
 }
 
 pub(crate) fn apply(profile: &Profile, host: &Host) -> Result<Applied, ConfigError> {
-    let from = From::Here;
-    set_up(from, host)?;
-    let mut applied = Applied::default();
+    set_up(From::Here, &host.home.join(DIR))?;
+    let mut files: Vec<(PathBuf, Lay)> = vec![(settings_file(host), lay_settings)];
+    let state = declares_state(profile).then(|| state_file(host));
+    files.extend(state.iter().map(|file| (file.clone(), lay_state as Lay)));
+
     // Everything is read before anything is written: a file that cannot
     // be read stops the whole of it.
-    let file = settings_file(host);
-    let text = from.text(&file)?;
-    let found = text.as_deref().map(|text| object_of(&file, text));
-    let found = found.transpose()?.unwrap_or_default();
-    let settings = merge(&file, found, profile, |key| !in_state_file(key))?;
-    let new = match &text {
-        Some(text) => changed(&file, text, &settings.changes, &settings.object)?,
-        // A file that was not there has no other bytes.
-        None => text_of(&settings.object),
-    };
-    let wanted = profile.instructions();
-    let differs = instructions::drift(from, &instructions_file(host), &wanted)?;
-    let state = state_file(host);
-    if declares_state(profile) {
-        merge_state(&state, profile)?;
+    let mut differs = Vec::new();
+    for (file, lay) in &files {
+        let text = From::Here.text(file)?;
+        let (_, merged) = lay(file, text.as_deref(), profile)?;
+        differs.extend(merged.set.into_iter().chain(merged.defaulted));
     }
+    // So does a lock that cannot be had: the program rewrites its state file
+    // whenever it likes, but not while somebody else holds the lock of it.
+    let may_write = profile.held().is_some();
+    let state = state.filter(|_| may_write);
+    let _lock = state.map(|file| Lock::take(&file)).transpose()?;
 
-    if !settings.set.is_empty() || !settings.defaulted.is_empty() {
-        replace(&file, &new, true)?;
-        applied.written.push(file);
-        applied.set.extend(settings.set);
-        applied.defaulted.extend(settings.defaulted);
+    // The text goes first: it can still be refused, when what it replaces
+    // cannot be kept.
+    let written = instructions::apply(&instructions_file(host), profile.host_text())?;
+    let mut applied = Applied {
+        written: Vec::from_iter(written),
+        ..Applied::default()
+    };
+    if !may_write {
+        // Nobody has said who else writes there, so any of these keys may
+        // be somebody else's.
+        differs.sort();
+        applied.left = differs;
+        return Ok(applied);
     }
-    if let Some(Drift { file, .. }) = differs {
-        instructions::write(&file, &wanted)?;
-        applied.written.push(file);
-    }
-    if declares_state(profile) {
-        // The program rewrites its state file whenever it likes: merge
-        // again under its lock, into what is there then.
-        let _lock = Lock::take(&state)?;
-        let (merged, new) = merge_state(&state, profile)?;
-        if !merged.set.is_empty() || !merged.defaulted.is_empty() {
-            replace(&state, &new, true)?;
-            applied.written.push(state);
+    // Others write into the settings too, and no lock is common to all of
+    // them: the keys are laid over what is there now.
+    for (file, lay) in files {
+        let merged = rewrite(&file, true, |text| lay(&file, text, profile))?;
+        if !merged.changes.is_empty() {
+            applied.written.push(file);
             applied.set.extend(merged.set);
             applied.defaulted.extend(merged.defaulted);
         }

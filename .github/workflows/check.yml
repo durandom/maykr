@@ -39,7 +39,7 @@ jobs:
           tar -xJf "$asset" dcg
           echo "MAYKR_TEST_DCG=$dir/dcg" >> "$GITHUB_ENV"
       - name: Check
-        run: sh scripts/check.sh
+        run: sh scripts/check.sh --full
         env:
           # The runner has no rex: the Mux adapter's tests against a private
           # rex server are left out here. They run wherever rex is installed.

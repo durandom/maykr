@@ -1,6 +1,11 @@
 [env]
 CARGO_TARGET_DIR = "{{config_root}}/target"
+CARGO_INCREMENTAL = "0"
 
 [tasks.check]
-description = "The one check: fmt, clippy with warnings as errors, tests, backend names"
+description = "The everyday check: fmt, clippy with warnings as errors, the tests without a real tool, backend names"
 run = "sh scripts/check.sh"
+
+[tasks.check-full]
+description = "The full check: the same with every test. What CI runs, and what main takes"
+run = "sh scripts/check.sh --full"

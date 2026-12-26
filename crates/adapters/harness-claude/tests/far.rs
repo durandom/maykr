@@ -214,10 +214,13 @@ fn an_arena_that_is_away_is_no_trust() {
 #[test]
 fn what_differs_on_the_arena_is_told_and_nothing_is_written_there() {
     let stage = Stage::new();
-    let profile = Profile::parse(
-        "instructions = \"Be brief.\"\nsecret = [\"apiKeyHelper\"]\n[managed]\n\"model\" = \"opus\"\n\"tui\" = \"default\"\n\"copyOnSelect\" = true\n[fleeting]\n\"theme\" = \"dark\"\n",
+    let mut profile = Profile::parse(
+        "instructions = \"For a Session.\"\nsecret = [\"apiKeyHelper\"]\n\
+         [managed]\nmodel = \"opus\"\ntui = \"default\"\ncopyOnSelect = true\n\
+         [fleeting]\ntheme = \"dark\"\n[held]\ntool = [\"statusLine\"]\n",
     )
     .unwrap();
+    profile.set_host_text("Be brief.\n");
     let there = |name: &str| stage.far.real(&stage.host.home.join(name));
 
     // Never set up: that is no "nothing differs".
@@ -226,7 +229,8 @@ fn what_differs_on_the_arena_is_told_and_nothing_is_written_there() {
     assert!(refused.to_string().contains("not been set up"), "{refused}");
 
     std::fs::create_dir_all(there(".claude")).unwrap();
-    let settings = "{\"model\": \"haiku\", \"apiKeyHelper\": \"SECRET\", \"other\": \"SECRET\"}";
+    let settings = "{\"model\": \"haiku\", \"apiKeyHelper\": \"SECRET\", \"other\": \"SECRET\", \
+         \"statusLine\": {}}";
     std::fs::write(there(".claude/settings.json"), settings).unwrap();
     stage.write_state("{\"copyOnSelect\": true, \"oauthAccount\": \"SECRET\"}");
     let calls = stage.far.calls().len();
@@ -244,6 +248,7 @@ fn what_differs_on_the_arena_is_told_and_nothing_is_written_there() {
         told,
         [
             ("model", &changed),
+            ("theme", &Differs::Missing),
             ("tui", &Differs::Missing),
             ("other", &Differs::Undeclared),
             ("instructions", &Differs::Missing),
@@ -295,6 +300,20 @@ fn what_the_program_writes_in_between_is_never_lost() {
 }
 
 #[test]
+fn trust_that_the_last_try_brings_is_seen() {
+    let stage = Stage::new();
+    let dir = stage.dir("work");
+    let busy = Busy(stage.far.clone(), stage.state_there(), 2.into());
+    let files = ArenaFiles::new(Rc::new(busy), triton());
+
+    let trusted = ArenaHarness::on(harness(), files).trust(&stage.host, &dir);
+
+    assert_eq!(trusted, Ok(Trusted::New));
+    assert!(stage.trusted(&dir));
+}
+
+#[test]
+#[ignore = "full check: waits for seconds of real time"]
 fn a_lock_the_program_holds_there_is_not_broken() {
     let stage = Stage::new();
     let dir = stage.dir("work");

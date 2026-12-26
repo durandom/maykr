@@ -11,9 +11,9 @@ use maykr_api::{
 };
 use maykr_core::{
     ArenaName, Attached, BlockedOn, Dialog, DialogKind, InputBox, LaunchSpec, Mux, ProgramStatus,
-    SeatAddress, Session, SessionState, SessionView, SummonId, Told,
+    ProjectKey, SeatAddress, Session, SessionState, SessionView, SummonId, Told,
 };
-use maykr_engine::Pace;
+use maykr_engine::{Config, Pace};
 use maykr_testkit::Look;
 use maykr_testkit::mux_contract::Shown;
 
@@ -43,7 +43,14 @@ fn list(w: &World, who: &Credentials) -> Seen {
 
 fn listed(reply: Reply) -> Seen {
     match reply {
-        Reply::Sessions { arenas, sessions } => (arenas, sessions),
+        Reply::Sessions {
+            arenas,
+            sessions,
+            problems,
+        } => {
+            assert_eq!(problems, []);
+            (arenas, sessions)
+        }
         other => panic!("no sessions: {other:?}"),
     }
 }
@@ -253,15 +260,13 @@ fn an_ended_session_is_listed_and_not_viewed() {
 
     let (arenas, sessions) = list(&w, &w.slayer());
 
-    // Which one ended by itself and which one was stopped stands there: no
-    // more than the two lists were asked for.
-    assert_eq!(ids(&sessions), [&stopped, &ended]);
-    let states: Vec<(&str, Option<i32>)> = sessions
-        .iter()
-        .map(|row| (row.state.as_str(), row.exit_code))
-        .collect();
-    assert_eq!(states, [("stopped", None), ("exited", Some(0))]);
-    assert_eq!((arenas[1].running, arenas[1].ended), (Some(0), Some(2)));
+    // How the one that ended by itself did stands in the list, and the one
+    // that was stopped is not there: no more than the two lists were asked
+    // for.
+    assert_eq!(ids(&sessions), [&ended]);
+    let row = &sessions[0];
+    assert_eq!((row.state.as_str(), row.exit_code), ("exited", Some(0)));
+    assert_eq!((arenas[1].running, arenas[1].ended), (Some(0), Some(1)));
     let looks = [Look::List(ganymede()), Look::List(triton())];
     assert_eq!(mux.looks()[before..], looks);
 }
@@ -498,6 +503,59 @@ fn a_session_sees_its_own_project_and_no_other() {
     assert_eq!(theirs.0.summon, others);
 }
 
+/// Whoever opens windows by this list must not go blind because the files of
+/// one Project are wrong.
+#[test]
+fn one_project_that_cannot_be_read_does_not_hide_the_sessions_of_the_others() {
+    let w = world();
+    let slayer = with_other(&w);
+    let other: ProjectKey = parsed("other");
+    // They share an Arena, and the other one has one more of its own.
+    let own = |config: &mut Config| {
+        let uac = config.roles.get_mut(&uac().role).expect("the role");
+        uac.arena = parsed("far-away");
+    };
+    w.projects.configure(&other, own);
+    let ours = started(&w, &triton(), &of_sentinel(4, w.one.as_str()));
+    let others = started(&w, &triton(), OTHERS);
+    w.projects.make_unavailable(&other);
+
+    let Ok(Reply::Sessions {
+        arenas,
+        sessions,
+        problems,
+    }) = w.call(&slayer, Verb::Sessions {})
+    else {
+        panic!("the sessions of the first are known");
+    };
+
+    let [missing] = &problems[..] else {
+        panic!("one is missing: {problems:?}");
+    };
+    assert_eq!(missing.project, other);
+    // In the words the Project itself is refused with.
+    let about = Request::new(Verb::Sessions {}).in_project(other);
+    let refused = w.api().handle(&about, &slayer, t(1)).into_result();
+    let refused = refused.expect_err("it was asked for by name");
+    assert_eq!(refused.code, ErrorCode::Unavailable);
+    assert_eq!(missing.problem, refused.message);
+    // The Arenas are those of the Projects that can be read. What runs there
+    // is named, whosever it is.
+    let asked: Vec<&ArenaName> = arenas.iter().map(|row| &row.arena).collect();
+    assert_eq!(asked, [&ganymede(), &triton()]);
+    assert_eq!(ids(&sessions), [&others, &ours]);
+
+    // With none left there is nothing to list, and that is said too.
+    w.projects.make_unavailable(&w.project);
+    let Ok(Reply::Sessions {
+        sessions, problems, ..
+    }) = w.call(&slayer, Verb::Sessions {})
+    else {
+        panic!("what is missing is known");
+    };
+    assert_eq!((sessions.len(), problems.len()), (0, 2));
+}
+
 #[test]
 fn a_seat_means_its_running_session_and_else_its_newest_ended_one() {
     let w = world();
@@ -552,7 +610,7 @@ fn a_screen_comes_without_escape_sequences() {
 }
 
 #[test]
-fn a_session_that_was_stopped_has_no_screen_and_that_is_no_failed_read() {
+fn a_session_that_was_stopped_is_none_any_more_and_that_is_no_failed_read() {
     let w = world();
     let slayer = w.slayer();
     let mut mux = w.projects.mux();
@@ -560,12 +618,14 @@ fn a_session_that_was_stopped_has_no_screen_and_that_is_no_failed_read() {
     mux.stop(&ganymede(), &id).unwrap();
     let before = mux.looks().len();
 
-    let (row, screen) = show(&w, &slayer, &seat(&uac()));
-
-    assert_eq!((row.state.as_str(), row.problem), ("stopped", None));
-    assert_eq!(screen, ScreenView::Gone {});
-    // Its terminal went when it was stopped: there is nothing to ask for.
-    assert_eq!(mux.looks()[before..], [Look::List(ganymede())]);
+    // By its seat or by its summon: the Arena answered, and has none.
+    for session in [seat(&uac()), WhichSession::Summon(id)] {
+        let refused = w.refused(&slayer, Verb::SessionShow { session });
+        assert_eq!(refused, ErrorCode::NoSuchSession);
+    }
+    // Nothing was asked for beyond the list.
+    let looks = [Look::List(ganymede()), Look::List(ganymede())];
+    assert_eq!(mux.looks()[before..], looks);
 
     // A session that runs and whose screen cannot be read is another
     // thing, and says why.

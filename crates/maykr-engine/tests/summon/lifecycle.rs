@@ -214,15 +214,48 @@ fn a_report_made_twice_is_taken_once() {
 fn a_session_that_reported_and_then_ended_is_no_crash() {
     let w = world();
     let id = w.at_work(&w.one, "s-1");
-    w.engine().report(&s1(), done(), t(9)).unwrap();
+    let waiting = Report::Waiting {
+        on: WaitingOn::Slayer,
+    };
+    w.engine().report(&s1(), waiting.clone(), t(9)).unwrap();
     w.mux.end(&triton(), &id);
 
     let ticked = w.engine().tick(t(10)).unwrap();
 
     assert_eq!(ticked.crashed, []);
-    assert_eq!(w.facts(&w.one), [ended(&sentinel(&w.one), done())]);
+    assert_eq!(w.facts(&w.one), [ended(&sentinel(&w.one), waiting)]);
     assert_eq!(w.engine().pump(t(11)).unwrap().summons, []);
     assert_eq!(w.mux.started().len(), 1);
+}
+
+#[test]
+fn work_that_was_given_up_brings_the_coordinating_role_whose_own_report_wakes_nobody() {
+    let w = world();
+    w.tracker();
+    w.catch_up();
+    w.at_work(&w.one, "s-1");
+    let gave_up = Report::GaveUp {
+        reason: "The test host is gone.".to_owned(),
+    };
+    w.engine().report(&s1(), gave_up, t(3)).unwrap();
+    w.exit(&sentinel(&w.one));
+
+    let told = summon(w.last_change(), "gave-up", &uac());
+    let pumped = w.engine().pump(t(4)).unwrap();
+
+    assert_eq!(pumped.summons, [(told.clone(), Step::Started)]);
+    let brief = w.engine().brief(&told, &parsed("s-2"), t(5)).unwrap();
+    assert_eq!(brief.bead, w.one);
+
+    // It has seen what there is to see. Its report lies on the tracker, and
+    // nobody is started again for that.
+    w.engine().report(&parsed("s-2"), done(), t(6)).unwrap();
+    w.exit(&uac());
+    for second in 7..12 {
+        assert_eq!(w.engine().pump(t(second)).unwrap().summons, []);
+        assert_eq!(w.engine().tick(t(second)).unwrap().summons, []);
+    }
+    assert_eq!(w.mux.started().len(), 2);
 }
 
 #[test]
@@ -627,6 +660,8 @@ fn with_medic() -> (World, SeatAddress) {
         arena: triton(),
         scope: SeatScope::Bead,
         claims: true,
+        model: Default::default(),
+        tiers: None,
     };
     w.config.roles.insert(parsed("medic"), role);
     let medic = parsed(&format!("medic@maykr/{}", w.one));
@@ -672,7 +707,10 @@ fn the_coordinating_role_hands_an_owned_bead_to_another_seat() {
 
         // The claim of the old owner is released by the daemon, and the
         // rule for an assignment wakes the new seat: the bead is free.
-        assert_eq!(pumped.summons, [(id.clone(), Step::Started)], "{by}");
+        assert!(
+            pumped.summons.contains(&(id.clone(), Step::Started)),
+            "{by}"
+        );
         let changes = w.changes_to(&w.one);
         assert!(changes.contains(&(Actor::Daemon, ChangeKind::Released)));
         let brief = w.engine().brief(&id, &parsed("s-2"), t(6)).unwrap();

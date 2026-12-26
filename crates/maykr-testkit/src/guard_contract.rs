@@ -47,22 +47,27 @@ macro_rules! cases {
         /// tool is not installed everywhere. The expression is called
         /// without arguments before each case; when it gives a reason, the
         /// case is not run and says so.
+        ///
+        /// A mark in front of the expression goes on every case:
+        /// `#[ignore = "..."]` keeps a contract that needs a real tool out of
+        /// the everyday check. See `docs/build/fast.md`.
         #[macro_export]
         macro_rules! guard_contract {
-            ($make:expr) => {
-                $crate::guard_contract!($make, unless || None::<String>);
-            };
-            ($make:expr, unless $skip:expr) => {
+            (#[$mark:meta] $make:expr, unless $skip:expr) => {
                 $(
                     #[test]
+                    #[$mark]
                     fn $name() {
                         if let Some(reason) = ($skip)() {
-                            eprintln!("{} was not run: {reason}", stringify!($name));
+                            $crate::not_run(&reason);
                             return;
                         }
                         $crate::guard_contract::run_case(stringify!($name), &mut *($make)());
                     }
                 )+
+            };
+            ($make:expr) => {
+                $crate::guard_contract!(#[cfg(test)] $make, unless || None::<String>);
             };
         }
     };

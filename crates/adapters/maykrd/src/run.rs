@@ -19,7 +19,7 @@ pub fn clock() -> Timestamp {
     Timestamp::from_unix_millis(u64::try_from(millis).unwrap_or(u64::MAX))
 }
 
-fn stamp() -> u64 {
+pub(crate) fn stamp() -> u64 {
     clock().unix_millis()
 }
 
@@ -88,7 +88,7 @@ pub fn run(home: &Home, stop: &AtomicBool, log: &mut dyn Write) -> Result<(), St
         }
         Event::Answered { .. } => {}
         Event::Kept { line, took } => {
-            let others = ["upgrade ", "arena ", "pager: "];
+            let others = ["upgrade ", "arena ", "pager: ", "bell: "];
             let what = if others.iter().any(|other| line.starts_with(other)) {
                 ""
             } else {

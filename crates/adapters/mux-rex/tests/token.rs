@@ -92,9 +92,10 @@ fn holding(dir: &Path, text: &str) -> Vec<PathBuf> {
 }
 
 #[test]
+#[ignore = "full check: needs the real rex"]
 fn the_server_keeps_the_environment_of_a_session_for_good_and_never_its_token() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     let dir = KeptDir::new("token");
     let sessions = dir.path().join("sessions");
@@ -107,12 +108,13 @@ fn the_server_keeps_the_environment_of_a_session_for_good_and_never_its_token() 
             RoleSetup {
                 prompt: "You are the test's sentinel.\n".to_owned(),
                 harness: "fake".to_owned(),
-                model: None,
                 may: Vec::new(),
                 asks: false,
-                yolo: maykr_daemon::files::Yolo::Never,
+                open: None,
+                yolo_alone: Vec::new(),
                 needs: Vec::new(),
-                profile: Profile::default(),
+                profiles: BTreeMap::from([("fake".to_owned(), Profile::default())]),
+                harnesses: vec![Ok("fake".parse().unwrap())],
             },
         )]),
         sessions: sessions.clone(),

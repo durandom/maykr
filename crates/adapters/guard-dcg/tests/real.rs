@@ -19,7 +19,7 @@ use maykr_core::{Guard, GuardRules};
 use maykr_git_lab::Scratch;
 use maykr_guard_dcg::{DcgGuard, RULES_FILE, rules_file, shipped};
 use maykr_testkit::guard_contract::GuardBench;
-use support::{TOOL_ENV, not_run, tool};
+use support::{TOOL_ENV, skipped, tool};
 
 /// The worktree of the Session the table is about: in a dot directory of a
 /// home, where a clean directory counts only inside of it. It does not have
@@ -99,9 +99,8 @@ fn word(judged: &Result<Verdict, NoAnswer>) -> String {
 /// Leaves a test out where there is no tool to ask.
 macro_rules! needs_the_tool {
     () => {
-        if let Some(reason) = not_run() {
-            eprintln!("not run: {reason}");
-            return;
+        if let Some(reason) = skipped() {
+            return maykr_testkit::not_run(&reason);
         }
     };
 }
@@ -132,12 +131,13 @@ impl GuardBench for Bench {
 }
 
 maykr_testkit::guard_contract!(
+    #[ignore = "full check: needs the real dcg"]
     || Box::new(Bench {
         place: Place::new("guard-contract"),
         broken: false,
         guard: None,
     }),
-    unless not_run
+    unless skipped
 );
 
 #[test]
@@ -146,7 +146,8 @@ fn a_run_without_the_tool_is_no_success() {
     let again = |tool: Option<&str>| {
         let mut run = Command::new(std::env::current_exe().expect("this program"));
         run.args(["--exact", "an_everyday_command_may_run"]);
-        run.env_remove(TOOL_ENV).env_remove("GITHUB_ACTIONS");
+        run.arg("--include-ignored");
+        run.env_remove(TOOL_ENV).env_remove("MAYKR_TEST_NOT_RUN");
         run.envs(tool.map(|tool| (TOOL_ENV, tool)));
         run.output().expect("it runs")
     };
@@ -160,6 +161,7 @@ fn a_run_without_the_tool_is_no_success() {
 }
 
 #[test]
+#[ignore = "full check: needs the real dcg"]
 fn every_command_of_the_table_is_judged_as_written() {
     needs_the_tool!();
     let place = Place::new("guard-table");
@@ -179,6 +181,7 @@ fn every_command_of_the_table_is_judged_as_written() {
 }
 
 #[test]
+#[ignore = "full check: needs the real dcg"]
 fn every_command_a_refusal_names_may_run() {
     needs_the_tool!();
     let place = Place::new("guard-instead");
@@ -208,6 +211,7 @@ fn every_command_a_refusal_names_may_run() {
 }
 
 #[test]
+#[ignore = "full check: needs the real dcg"]
 fn no_refusal_names_the_tool_or_a_way_past_it() {
     needs_the_tool!();
     let place = Place::new("guard-words");
@@ -242,6 +246,7 @@ fn no_refusal_names_the_tool_or_a_way_past_it() {
 }
 
 #[test]
+#[ignore = "full check: needs the real dcg"]
 fn nothing_left_by_1_0_opens_a_rule() {
     needs_the_tool!();
     let place = Place::new("guard-leftovers");
@@ -281,6 +286,7 @@ fn nothing_left_by_1_0_opens_a_rule() {
 }
 
 #[test]
+#[ignore = "full check: needs the real dcg"]
 fn rules_the_tool_cannot_read_are_no_answer_and_say_what_is_wrong() {
     needs_the_tool!();
     let place = Place::new("guard-broken-rules");
@@ -313,6 +319,7 @@ fn rules_the_tool_cannot_read_are_no_answer_and_say_what_is_wrong() {
 }
 
 #[test]
+#[ignore = "full check: needs the real dcg"]
 fn a_long_command_is_judged_to_its_end() {
     needs_the_tool!();
     let place = Place::new("guard-long");
@@ -325,6 +332,7 @@ fn a_long_command_is_judged_to_its_end() {
 }
 
 #[test]
+#[ignore = "full check: needs the real dcg"]
 fn a_worktree_below_the_home_of_its_session_is_open_and_the_one_beside_it_is_not() {
     needs_the_tool!();
     let place = Place::new("guard-home");
@@ -349,6 +357,7 @@ fn a_worktree_below_the_home_of_its_session_is_open_and_the_one_beside_it_is_not
 }
 
 #[test]
+#[ignore = "full check: needs the real dcg"]
 fn a_rule_that_only_warns_can_be_closed_and_a_group_can_be_left_out() {
     needs_the_tool!();
     let place = Place::new("guard-stances");

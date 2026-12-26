@@ -337,9 +337,10 @@ fn a_version_that_does_not_report_its_status_is_not_taken_into_use() {
 }
 
 #[test]
+#[ignore = "full check: needs the real claude, and only when asked"]
 fn the_check_passes_on_a_real_program_when_one_is_named() {
     let Ok(real) = std::env::var("MAYKR_TEST_HARNESS") else {
-        return;
+        return maykr_testkit::not_run(&"MAYKR_TEST_HARNESS names no real program");
     };
     assert!(
         Path::new(&real).is_absolute(),

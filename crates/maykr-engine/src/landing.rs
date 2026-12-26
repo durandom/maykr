@@ -7,14 +7,16 @@
 
 use std::collections::BTreeMap;
 
+use maykr_core::steering::{STEER_GO, below, key};
 use maykr_core::{
-    Actor, Bead, BeadError, BeadFilter, BeadId, BeadState, BeadStore, Change, ChangeKind,
+    Actor, Bead, BeadError, BeadFilter, BeadId, BeadKind, BeadState, BeadStore, Change, ChangeKind,
     ChangeSeq, CommitId, Fact, FactIntent, Forge, ForgeError, Gate, GateRun, GateStatus,
     LandingResult, Ledger, LedgerError, LedgerState, Mux, Reaction, ReactionIntent, SeatAddress,
-    SessionId, Timestamp, Verdict,
+    SessionId, Timestamp, Verdict, WaitingOn, field,
 };
 
 use crate::pace::Stage;
+use crate::session::{ended_by, waits_on};
 use crate::{Engine, EngineError};
 
 /// Why the gate runs again for a head that had its verdict.
@@ -49,6 +51,63 @@ struct Judged {
     head: CommitId,
     base: CommitId,
     verdict: Verdict,
+}
+
+/// Whether the Slayer said go by this change. A go given anew, for a bead
+/// that was changed since, writes down what it approves over what it had
+/// approved: the label is there already. A go taken back removes both.
+fn is_go(change: &Change) -> bool {
+    let go = match &change.what {
+        ChangeKind::LabelAdded { label } => label == STEER_GO,
+        ChangeKind::FieldSet {
+            field,
+            before: Some(_),
+            after: Some(_),
+        } => field.starts_with(&field::metadata(&format!("{STEER_GO}."))),
+        _ => false,
+    };
+    go && change.actor == Actor::Slayer
+}
+
+/// Whether the Slayer took away by this change the list of what a narrow go
+/// covers. A go that is given for everything below does that and nothing
+/// else: its label stays. A go that is taken back does it too, and takes its
+/// label first.
+fn uncovers(change: &Change) -> bool {
+    let covers = field::metadata(key::GO_COVERS);
+    let gone = matches!(
+        &change.what,
+        ChangeKind::FieldSet { field, before: Some(_), after: None } if *field == covers
+    );
+    gone && change.actor == Actor::Slayer
+}
+
+/// Puts down the fact that a bead became ready, unless it is there already:
+/// put down and not recorded yet, or recorded behind the change that made
+/// the bead ready and yet to be read. A pump that has no time for all its
+/// changes reads a go, or two beads that closed together, in parts, and the
+/// fact of the first part is recorded by then (`changes` are those of this
+/// pump).
+fn became_ready(
+    state: &mut LedgerState,
+    bead: &Bead,
+    after: ChangeSeq,
+    changes: &[Change],
+    now: Timestamp,
+) {
+    let there = |fact: &FactIntent| fact.bead == bead.id && fact.fact == Fact::BecameReady;
+    let recorded = |later: &Change| {
+        let fact = later.what == ChangeKind::BecameReady && later.actor == Actor::Daemon;
+        fact && later.bead == bead.id && later.seq > after
+    };
+    if !state.facts.iter().any(there) && !changes.iter().any(recorded) {
+        state.facts.push(FactIntent {
+            bead: bead.id.clone(),
+            fact: Fact::BecameReady,
+            at: now,
+            after,
+        });
+    }
 }
 
 impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
@@ -453,12 +512,18 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
         self.ledger.save(state)
     }
 
-    /// A bead closed: every bead that waited for it and now waits for no
-    /// other gets the fact that it became ready, once.
+    /// A bead closed: every bead that waited for it and now waits for nothing
+    /// any more gets the fact that it became ready, once.
+    ///
+    /// A bead without an owner waits for the beads it depends on. A bead with
+    /// one is in work: it waits when its owner reported so, for what the
+    /// owner named, and else not. A decision ends no such wait: its answer
+    /// wakes the seat that asked (R5), and dismissed it wakes nobody.
     pub(crate) fn readied(
         &self,
         state: &mut LedgerState,
         closed: &Change,
+        changes: &[Change],
         now: Timestamp,
     ) -> Result<(), BeadError> {
         let all = self.store.list(&BeadFilter::default())?;
@@ -466,19 +531,73 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
             let found = all.iter().find(|bead| bead.id == *id);
             found.is_none_or(|bead| bead.state == BeadState::Closed)
         };
+        let decided = |bead: &Bead| bead.id == closed.bead && bead.kind == BeadKind::Decision;
+        let decided = all.iter().any(decided);
         let waited = |bead: &&Bead| {
-            bead.state != BeadState::Closed && bead.dependencies.contains(&closed.bead)
+            let over = if bead.owner.is_none() {
+                let depends = bead.dependencies.contains(&closed.bead);
+                depends && bead.dependencies.iter().all(is_closed)
+            } else {
+                let on = waits_on(bead);
+                !decided && on.as_ref().and_then(ended_by) == Some(&closed.bead)
+            };
+            bead.state != BeadState::Closed && over
         };
         for bead in all.iter().filter(waited) {
-            let put_down =
-                |fact: &FactIntent| fact.bead == bead.id && fact.fact == Fact::BecameReady;
-            if bead.dependencies.iter().all(is_closed) && !state.facts.iter().any(put_down) {
-                state.facts.push(FactIntent {
-                    bead: bead.id.clone(),
-                    fact: Fact::BecameReady,
-                    at: now,
-                    after: closed.seq,
-                });
+            became_ready(state, bead, closed.seq, changes, now);
+        }
+        Ok(())
+    }
+
+    /// The Slayer said go: work it covers that could not start or go on for
+    /// want of a go gets the fact that it became ready, and the rules wake
+    /// its seat. That is work a seat was assigned to before, with no owner
+    /// yet, and work whose owner waited for something that closed while
+    /// there was no go. A narrow go that is given for everything below is
+    /// such a go: it covers what it did not before.
+    ///
+    /// Nothing is recorded where the seat is woken anyway: by a summon that
+    /// is on its way, or by an assignment that came after the go and is yet
+    /// to be read (`changes` are those of this pump).
+    pub(crate) fn readied_by_go(
+        &self,
+        state: &mut LedgerState,
+        go: &Change,
+        changes: &[Change],
+        now: Timestamp,
+    ) -> Result<(), BeadError> {
+        let widened = uncovers(go);
+        if !is_go(go) && !widened {
+            return Ok(());
+        }
+        let all = self.store.list(&BeadFilter::default())?;
+        // A go that was taken back has no label any more.
+        let stands = |bead: &Bead| bead.id == go.bead && bead.labels.contains(STEER_GO);
+        if widened && !all.iter().any(stands) {
+            return Ok(());
+        }
+        let is_over = |on: &WaitingOn| {
+            let on = ended_by(on).and_then(|id| all.iter().find(|bead| bead.id == *id));
+            on.is_some_and(|on| on.state == BeadState::Closed && on.kind != BeadKind::Decision)
+        };
+        for bead in below(&all, &go.bead) {
+            let assigned_later = changes.iter().any(|later| {
+                let assigned = matches!(later.what, ChangeKind::Assigned { .. });
+                assigned && later.bead == bead.id && later.seq > go.seq
+            });
+            let seat = match (&bead.owner, &bead.assigned) {
+                (Some(owner), _) if waits_on(bead).as_ref().is_some_and(is_over) => &owner.seat,
+                (None, Some(seat)) if bead.kind.is_work() && !assigned_later => seat,
+                _ => continue,
+            };
+            let on_its_way = state.intents.keys().any(|id| id.seat() == seat);
+            if on_its_way || bead.state == BeadState::Closed {
+                continue;
+            }
+            let explained = self.store.steering().explain(&self.store, &bead.id)?;
+            let free = bead.owner.is_some() || explained.ready();
+            if free && explained.steering.go_in_effect() {
+                became_ready(state, bead, go.seq, changes, now);
             }
         }
         Ok(())

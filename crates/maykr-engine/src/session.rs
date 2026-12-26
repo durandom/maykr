@@ -4,16 +4,19 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
+use maykr_core::steering::ANSWER;
 use maykr_core::{
-    Actor, BeadError, BeadFilter, BeadId, BeadKind, BeadState, BeadStore, BeadUpdate, ChangeKind,
-    CommitId, Fact, FactIntent, Forge, Gate, Ledger, LedgerError, LedgerState, Mux, Report,
-    SeatAddress, SessionEnd, SessionId, Timestamp, WaitingOn,
+    Actor, Bead, BeadError, BeadFilter, BeadId, BeadKind, BeadState, BeadStore, BeadUpdate,
+    ChangeKind, CommitId, Fact, FactIntent, Forge, Gate, Ledger, LedgerError, LedgerState, Mux,
+    Report, SeatAddress, SessionEnd, SessionId, Timestamp, WaitingOn, field,
 };
 use thiserror::Error;
 
 use crate::brief::hold;
-use crate::engine::later;
+use crate::engine::{later, tell};
+use crate::inbox::REPLY_TO;
 use crate::pace::Stage;
+use crate::post::{WHAT_TO_DO, post_command};
 use crate::{Engine, EngineError, Ticked};
 
 pub use maykr_core::protocol::WAITING_ON;
@@ -79,6 +82,27 @@ fn waiting_on(on: &WaitingOn) -> String {
     }
 }
 
+/// What the owner of a bead reported to wait on: `waiting-on` read back.
+pub(crate) fn waits_on(bead: &Bead) -> Option<WaitingOn> {
+    let text = bead.metadata.get(WAITING_ON)?;
+    if text == WAITING_ON_SLAYER {
+        return Some(WaitingOn::Slayer);
+    }
+    let seat = text.parse().map(|seat| WaitingOn::Seat { seat });
+    let bead = |_| text.parse().map(|bead| WaitingOn::Bead { bead });
+    seat.or_else(bead).ok()
+}
+
+/// The bead whose close ends a wait: the one waited for, or that of the
+/// seat waited for. A seat of the Project has none.
+pub(crate) fn ended_by(on: &WaitingOn) -> Option<&BeadId> {
+    match on {
+        WaitingOn::Bead { bead } => Some(bead),
+        WaitingOn::Seat { seat } => seat.bead.as_ref(),
+        WaitingOn::Slayer => None,
+    }
+}
+
 /// The seat a session fills, as the receipts in the ledger say.
 fn seat_of(state: &LedgerState, session: &SessionId) -> Option<SeatAddress> {
     let mut received = state.intents.iter().filter(|(_, intent)| {
@@ -105,6 +129,10 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
     /// with before still counts: it has landed or was given up before a
     /// report without one closes the bead.
     ///
+    /// A wait that could never end is refused, and the session goes on: see
+    /// `check_wait`. A wait on the Slayer with nothing of the seat in the
+    /// Inbox gives a notice there, once.
+    ///
     /// The program of the session is not stopped here: whoever reports is to
     /// see the answer. The first tick after `REPORT_GRACE` stops it, unless
     /// the Slayer opened the session by hand (`seated`).
@@ -123,7 +151,25 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
                 session: session.clone(),
             });
         };
+        if let Report::Waiting { on } = &report {
+            self.check_wait(&state, &seat, on)?;
+        }
         let home = self.home(&seat)?;
+        let on_slayer = Report::Waiting {
+            on: WaitingOn::Slayer,
+        };
+        if report == on_slayer
+            && let Some(home) = &home
+            && self.nobody_knows(&seat, home)?
+        {
+            let told = format!(
+                "{seat} reported that it waits for the Slayer, and nothing of it is in the \
+                 Inbox. `{}` wakes it.",
+                post_command(&seat, WHAT_TO_DO, home)
+            );
+            let last = state.cursor;
+            tell(&mut state, last, home, told, now);
+        }
         if let (Report::Waiting { on }, Some(bead)) = (&report, &seat.bead)
             && home.as_ref() == Some(bead)
         {
@@ -187,6 +233,90 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
             recorded_on: home,
             not_landed,
         })
+    }
+
+    /// Refuses a wait nothing would ever end: for the seat itself or its own
+    /// bead, for a bead that is closed or that is not there, for a seat whose
+    /// bead is closed, and for a seat nobody can fill.
+    ///
+    /// A question of the seat that the Slayer has answered is closed too,
+    /// and that wait ends all the same while the answer is on its way to
+    /// the seat (`answer_to_come`): it is taken.
+    ///
+    /// It is no promise that every other wait ends. Two owners that wait for
+    /// each other never do, and a wait on a seat of the Project ends only
+    /// when that seat posts.
+    fn check_wait(
+        &self,
+        state: &LedgerState,
+        seat: &SeatAddress,
+        on: &WaitingOn,
+    ) -> Result<(), EngineError> {
+        let itself = match on {
+            WaitingOn::Bead { bead } => seat.bead.as_ref() == Some(bead),
+            WaitingOn::Seat { seat: other } => other == seat,
+            WaitingOn::Slayer => false,
+        };
+        if itself {
+            return Err(EngineError::WaitsForItself { seat: seat.clone() });
+        }
+        if let WaitingOn::Seat { seat: other } = on
+            && let Err(why) = self.fits(other)?
+        {
+            let seat = other.clone();
+            return Err(EngineError::NoSuchSeat { seat, why });
+        }
+        if let Some(bead) = ended_by(on) {
+            let awaited = self.store.show(bead)?;
+            if awaited.state == BeadState::Closed && !self.answer_to_come(state, seat, &awaited)? {
+                return Err(BeadError::Closed { id: bead.clone() }.into());
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether a closed bead is a question of this seat whose answer has not
+    /// reached it yet: the Slayer answered the decision, and no session of
+    /// the seat has fetched the brief of the summon that follows from the
+    /// answer. Either the daemon has not read the answer, or that summon
+    /// waits for the seat.
+    ///
+    /// The Slayer answers when he likes, also between the question and the
+    /// report of who asked. The session that then reports that it waits for
+    /// the answer is not wrong: the answer wakes its seat as soon as the
+    /// session is gone, as it does when it comes after the report.
+    fn answer_to_come(
+        &self,
+        state: &LedgerState,
+        seat: &SeatAddress,
+        closed: &Bead,
+    ) -> Result<bool, BeadError> {
+        let asked_by = closed.metadata.get(REPLY_TO);
+        let asked_by = asked_by.and_then(|by| by.parse::<SeatAddress>().ok());
+        let answered = closed.kind == BeadKind::Decision && closed.metadata.contains_key(ANSWER);
+        if !answered || asked_by.as_ref() != Some(seat) {
+            return Ok(false);
+        }
+        let waits = state.intents.iter().any(|(id, intent)| {
+            id.seat() == seat && intent.bead == closed.id && !intent.is_settled()
+        });
+        if waits {
+            return Ok(true);
+        }
+        let answer = field::metadata(ANSWER);
+        let unread = self.store.changes_since(state.cursor)?;
+        Ok(unread.iter().any(|change| {
+            let set = matches!(&change.what, ChangeKind::FieldSet { field, after: Some(_), .. }
+                if *field == answer);
+            change.bead == closed.id && set
+        }))
+    }
+
+    /// Whether a seat that waits for the Slayer waits unseen: nothing of it
+    /// is in the Inbox. Under a hold the Slayer made it stop, and knows.
+    fn nobody_knows(&self, seat: &SeatAddress, home: &BeadId) -> Result<bool, EngineError> {
+        let asked = self.inbox_slayer()?.iter().any(|item| item.is_of(seat));
+        Ok(!asked && hold(&self.store, home, seat)?.is_none())
     }
 
     /// Whether a session may go on working: the check a shim makes at the
@@ -255,13 +385,13 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
         let Some(reported) = state.ending.get(seat).copied() else {
             return Ok(true);
         };
-        let gone = match self.session_of(seat) {
+        let gone = match self.session_of(state, seat) {
             Err(_) => false,
             Ok((_, None)) => true,
             Ok((arena, Some(session))) => {
                 now >= later(reported, REPORT_GRACE)
-                    && self.mux.stop(&arena, &session.id).is_ok()
-                    && matches!(self.session_of(seat), Ok((_, None)))
+                    && self.stop_session(state, &arena, &session.id)?
+                    && matches!(self.session_of(state, seat), Ok((_, None)))
             }
         };
         if gone {
@@ -393,7 +523,8 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
     /// every seat taken by hand. A session that is certainly gone and has
     /// not reported has crashed: its summons are finished and the fact is
     /// put down. A seat whose terminal is certainly closed is free again.
-    /// A session that runs, or one nobody can ask about, is left alone.
+    /// A session that runs is watched (`silence`). One nobody can ask about
+    /// is left alone.
     pub(crate) fn sessions(
         &mut self,
         state: &mut LedgerState,
@@ -409,7 +540,10 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
                 refused.insert(id.seat().clone());
             }
         }
-        let mut changed = false;
+        // What was seen of a session goes with it.
+        let before = state.watched.len();
+        state.watched.retain(|seat, _| in_work.contains(seat));
+        let mut changed = state.watched.len() != before;
         let mut seats: BTreeSet<SeatAddress> = in_work.union(&refused).cloned().collect();
         seats.extend(state.seated.keys().cloned());
         let seats: Vec<SeatAddress> = seats.into_iter().collect();
@@ -417,9 +551,14 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
             if self.enough(Stage::Sessions, || seat.to_string()) {
                 break;
             }
-            let Ok((_, None)) = self.session_of(seat) else {
-                continue;
-            };
+            match self.session_of(state, seat) {
+                Ok((_, None)) => {}
+                Ok((arena, Some(session))) => {
+                    self.watch(state, seat, (&arena, &session.id), now, ticked)?;
+                    continue;
+                }
+                Err(_) => continue,
+            }
             // The session that was refused its brief has ended, as told.
             let before = state.intents.len();
             state
@@ -498,7 +637,7 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
             if owner.seat.project != self.config.project {
                 continue;
             }
-            if let Ok((_, Some(_))) = self.session_of(&owner.seat) {
+            if let Ok((_, Some(_))) = self.session_of(state, &owner.seat) {
                 if owner.lease_until < later(now, self.config.lease / 2) {
                     let until = later(now, self.config.lease);
                     let daemon = Actor::Daemon;

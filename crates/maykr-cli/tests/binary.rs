@@ -231,6 +231,7 @@ fn in_a_terminal_a_seat_was_taken_in_the_token_of_the_seat_goes_before_the_login
 }
 
 #[test]
+#[ignore = "full check: needs the real git"]
 fn a_take_tells_the_daemon_its_terminal_the_processes_above_it_and_the_project_of_its_checkout() {
     use maykr_api::{ApiError, Credentials, ErrorCode, Request, Response, Verb};
     use maykr_git_lab::{clean_env, git_program};
@@ -279,6 +280,54 @@ fn a_take_tells_the_daemon_its_terminal_the_processes_above_it_and_the_project_o
     // This test started the command: it is the process right above it.
     assert_eq!(claim.under.first(), Some(&std::process::id()));
     assert!(!home.exists(), "something was written");
+}
+
+/// The mux knows by that name which app the Slayer looks at.
+#[test]
+fn an_opening_and_a_switch_tell_the_daemon_their_terminal() {
+    use maykr_api::{ApiError, Credentials, ErrorCode, Request, Response, Verb};
+
+    let lines: [&[&str]; 2] = [&["open", "uac"], &["session", "switch", "uac@widget"]];
+    for (n, line) in lines.into_iter().enumerate() {
+        for terminal in [None, Some("terminal:1")] {
+            // Each has a directory of its own: a listener that goes takes
+            // its socket with it, and nobody waits for that.
+            let scratch = Scratch::new(&format!("from-{n}-{}", terminal.is_some()));
+            let socket = scratch.0.join("maykrd.sock");
+            let listener = Listener::bind(&Endpoint::Unix(socket.clone())).expect("bind");
+            let (tell, told) = std::sync::mpsc::channel();
+            thread::spawn(move || {
+                let keep = |request: &Request, _: &Credentials| {
+                    tell.send(request.clone()).unwrap();
+                    Response::Refused(ApiError::new(ErrorCode::NoSeat, "only asked"))
+                };
+                listener.serve_next(keep).expect("serve");
+            });
+
+            // Nothing here comes from git, so there is none.
+            let mut command = Command::new(env!("CARGO_BIN_EXE_maykr"));
+            command.args(line).current_dir(&scratch.0).env_clear();
+            command.env("PATH", "/nowhere");
+            command.env("HOME", scratch.0.join("home"));
+            command.env("MAYKR_DAEMON", format!("unix:{}", socket.display()));
+            if let Some(name) = terminal {
+                command.env(maykr_terminal::NAME_ENV, name);
+            }
+            let out = command.output().expect("it runs");
+
+            // It has its answer, so what it asked is there. A command that
+            // asks nothing fails this test and does not hold it.
+            assert!(stdout(&out).contains("only asked"), "{}", stdout(&out));
+            assert_eq!(out.status.code(), Some(1), "{}", stdout(&out));
+            let asked = told.try_recv().expect("a request").verb;
+            let (Verb::SeatOpen { asked_from, .. } | Verb::SessionSwitch { asked_from, .. }) =
+                asked
+            else {
+                panic!("another verb was sent for {line:?}");
+            };
+            assert_eq!(asked_from.as_deref(), terminal, "{line:?}");
+        }
+    }
 }
 
 #[test]
@@ -375,11 +424,15 @@ mod forge_token {
             arena: "triton".parse().unwrap(),
             scope: SeatScope::Bead,
             claims: true,
+            model: Default::default(),
+            tiers: None,
         };
         let coordinator = RoleConfig {
             arena: "ganymede".parse().unwrap(),
             scope: SeatScope::Project,
             claims: false,
+            model: Default::default(),
+            tiers: None,
         };
         Config {
             project: "maykr".parse().unwrap(),
@@ -394,6 +447,7 @@ mod forge_token {
             max_starts: 3,
             max_hops: DEFAULT_MAX_HOPS,
             hold_deadline: DEFAULT_HOLD_DEADLINE,
+            silent_after: Duration::ZERO,
         }
     }
 
@@ -491,6 +545,7 @@ mod forge_token {
     }
 
     #[test]
+    #[ignore = "full check: needs the real git"]
     fn the_git_of_a_session_gets_its_token_from_the_daemon_and_only_for_its_repository() {
         let scratch = Scratch::new("forge-token");
         let socket = scratch.0.join("d.sock");
@@ -499,7 +554,8 @@ mod forge_token {
         let own = fill(&scratch, &socket, &session, "slayer/maykr.git");
         let other = fill(&scratch, &socket, &session, "slayer/other.git");
 
-        let minted = minted.recv().unwrap();
+        // A git that fails asks nobody, and the daemon goes on waiting.
+        let minted = minted.recv_timeout(Duration::from_secs(30)).unwrap();
         // One token was minted, for the repository of the Project, and git
         // has it as the password of an https remote.
         let [(secret, repository)] = &minted[..] else {
@@ -577,6 +633,7 @@ mod forge_token {
     }
 
     #[test]
+    #[ignore = "full check: needs the real git"]
     fn the_git_of_a_session_without_a_brief_does_not_commit() {
         // The shim, the binary and the daemon together: the line the shim
         // reads is the line this CLI prints.
@@ -599,6 +656,7 @@ mod forge_token {
     }
 
     #[test]
+    #[ignore = "full check: needs the real git"]
     fn without_a_daemon_the_git_of_a_session_commits_and_says_so_in_one_line() {
         let scratch = Scratch::new("shim-no-daemon");
         let socket = scratch.0.join("none.sock");
@@ -621,6 +679,7 @@ mod forge_token {
     }
 
     #[test]
+    #[ignore = "full check: needs the real git"]
     fn without_a_daemon_git_gets_nothing() {
         let scratch = Scratch::new("forge-token-gone");
         let socket = scratch.0.join("none.sock");
@@ -837,9 +896,11 @@ fn the_binary_reads_old_beads_and_knows_how_their_file_is_made() {
     let how = maykr_old_store::HOW;
     assert!(stdout(&out).contains(how), "{}", stdout(&out));
 
+    // The answer does not come from git, so there is none.
     let onboard = || {
         let mut command = Command::new(env!("CARGO_BIN_EXE_maykr"));
-        command.arg("onboard").current_dir(&scratch.0).env_clear();
+        command.arg("onboard").current_dir(&scratch.0);
+        command.env_clear().env("PATH", "/nowhere");
         stdout(&command.output().expect("the binary runs"))
     };
     // The top of a checkout: above it nobody looks.

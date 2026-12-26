@@ -78,10 +78,11 @@ use std::path::{Path, PathBuf};
 use maykr_core::harness::{Ask, Conversation, ConversationId, Plan, PlanFile};
 use maykr_core::harness_config::{Applied, ConfigError, Drift, Host, Profile, Rendered, Trusted};
 use maykr_core::{Harness, HarnessConfig, HarnessError};
-use maykr_harness_files::host;
+use maykr_harness_files::{host, instructions};
 
 pub use arena::ArenaHarness;
 pub use host::BACKUP;
+pub use instructions::FIRST;
 pub use maykr_core::harness::FIRST_MESSAGE_LIMIT;
 
 /// The harness. Every path is one in the Arena.

@@ -5,7 +5,10 @@ use std::collections::BTreeSet;
 use std::rc::Rc;
 use std::time::Duration;
 
-use maykr_core::{ChangeKind, Mux, SessionEnd, SummonId};
+use maykr_core::steering::Action;
+use maykr_core::{
+    Actor, BeadId, BeadKind, BeadStore, BeadUpdate, ChangeKind, Mux, SessionEnd, SummonId,
+};
 use maykr_engine::{Cut, Pace, Pending, Step};
 
 use super::{TestEngine, World, parsed, sentinel, t, triton, world};
@@ -187,4 +190,92 @@ fn an_arena_that_is_lost_before_a_start_uses_no_start_up() {
     let ticked = w.engine().tick(t(23)).expect("tick");
     let spent = Step::Pending(Pending::StartsSpent { starts: 3 });
     assert_eq!(ticked.summons, [(id, spent)]);
+}
+
+// What the pump reads in parts is one thing all the same.
+
+/// How often it was recorded on a bead that it waits for nothing any more,
+/// after beats that each had time for the least there is.
+fn ready_after_short_beats(w: &World, bead: &BeadId) -> usize {
+    let mut beats = Beats::new(w, 100);
+    for _ in 0..40 {
+        beats.beat();
+    }
+    let facts = w.facts(bead).into_iter();
+    facts
+        .filter(|what| *what == ChangeKind::BecameReady)
+        .count()
+}
+
+#[test]
+fn a_go_that_is_read_in_two_parts_starts_the_assigned_work_once() {
+    let w = world();
+    let epic = w.add(BeadKind::Epic, "One more part", None);
+    let task = w.add(BeadKind::Task, "Its first task", Some(&epic));
+    w.steer(Action::Go, &epic);
+    // The Slayer words the epic anew, title and description: the go that is
+    // given for the new text is two changes.
+    let update = BeadUpdate::new()
+        .title("Another part")
+        .description("With the new API.");
+    (w.store())
+        .update(&Actor::Slayer, &epic, update, t(2))
+        .unwrap();
+    w.assign(&task);
+    w.engine().pump(t(3)).expect("pump");
+    w.engine().tick(t(3)).expect("tick");
+    let before = w.changes_to(&epic).len();
+    w.steer(Action::Go, &epic);
+    assert_eq!(w.changes_to(&epic).len(), before + 2);
+
+    assert_eq!(ready_after_short_beats(&w, &task), 1);
+    let started = w.mux.started().into_iter();
+    let seats: Vec<_> = started.map(|(_, id)| id.seat().clone()).collect();
+    assert!(seats.contains(&sentinel(&task)), "{seats:?}");
+}
+
+#[test]
+fn two_beads_that_close_and_are_read_apart_make_what_waited_for_both_ready_once() {
+    let w = world();
+    let third = w.add(BeadKind::Task, "Add the docs", Some(&w.mission));
+    let mut store = w.store();
+    for on in [&w.one, &w.two] {
+        (store.add_dependency(&Actor::Slayer, &third, on, t(1))).unwrap();
+    }
+    w.assign(&third);
+    w.engine().pump(t(2)).expect("pump");
+    w.engine().tick(t(2)).expect("tick");
+    for closed in [&w.one, &w.two] {
+        store.close(&Actor::Slayer, closed, t(3)).unwrap();
+    }
+
+    assert_eq!(ready_after_short_beats(&w, &third), 1);
+    let started = w.mux.started().into_iter();
+    let seats: Vec<_> = started.map(|(_, id)| id.seat().clone()).collect();
+    assert_eq!(seats, [sentinel(&third)]);
+}
+
+#[test]
+fn two_beads_that_close_and_are_read_apart_each_make_ready_what_waited_for_them() {
+    let w = world();
+    let third = w.add(BeadKind::Task, "Add the docs", Some(&w.mission));
+    let fourth = w.add(BeadKind::Task, "Add the examples", Some(&w.mission));
+    let mut store = w.store();
+    for (waits, on) in [(&third, &w.one), (&fourth, &w.two)] {
+        (store.add_dependency(&Actor::Slayer, waits, on, t(1))).unwrap();
+        w.assign(waits);
+    }
+    w.engine().pump(t(2)).expect("pump");
+    w.engine().tick(t(2)).expect("tick");
+    for closed in [&w.one, &w.two] {
+        store.close(&Actor::Slayer, closed, t(3)).unwrap();
+    }
+
+    // The fact of the one is recorded when the other is read: it does not
+    // stand for the fact of the other.
+    assert_eq!(ready_after_short_beats(&w, &third), 1);
+    assert_eq!(ready_after_short_beats(&w, &fourth), 1);
+    let started = w.mux.started().into_iter();
+    let seats: BTreeSet<_> = started.map(|(_, id)| id.seat().clone()).collect();
+    assert_eq!(seats, BTreeSet::from([sentinel(&third), sentinel(&fourth)]));
 }

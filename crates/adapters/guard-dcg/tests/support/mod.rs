@@ -25,7 +25,7 @@ pub fn tool() -> Result<PathBuf, String> {
 }
 
 /// Why the tests against the tool itself are not run, when they are not.
-pub fn not_run() -> Option<String> {
+pub fn skipped() -> Option<String> {
     tool().err()
 }
 

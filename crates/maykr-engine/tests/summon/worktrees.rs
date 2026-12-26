@@ -46,6 +46,19 @@ impl Arena {
         head
     }
 
+    /// What the Slayer is told of a worktree. A session of the scene that
+    /// fetches no brief is told of as well, and is not what is asked here.
+    fn told(&self) -> Vec<(BeadId, InboxKind)> {
+        let items = self.w.engine().inbox_slayer().expect("the Inbox");
+        let about_it = items.into_iter().filter_map(|item| match item {
+            InboxItem::Note { bead, kind, text } => {
+                text.starts_with("The worktree of").then_some((bead, kind))
+            }
+            InboxItem::Decision { .. } => None,
+        });
+        about_it.collect()
+    }
+
     /// The work of the first task landed at second 6 and the bead closed;
     /// its worktree is still there.
     fn landed(&self) -> SeatAddress {
@@ -167,16 +180,7 @@ fn a_worktree_with_unpublished_work_is_never_removed_and_the_slayer_is_told_once
     a.beat(10);
 
     let why = WorktreeError::NotPublished { seat: seat.clone() };
-    let notices = || -> Vec<(BeadId, InboxKind)> {
-        let items = a.w.engine().inbox_slayer().unwrap().into_iter();
-        let about_it = items.filter_map(|item| match item {
-            InboxItem::Note { bead, kind, text } => text
-                .contains("holds work that is not published")
-                .then_some((bead, kind)),
-            InboxItem::Decision { .. } => None,
-        });
-        about_it.collect()
-    };
+    let notices = || a.told();
     for day in 1..=5 {
         let cleared = a.beat(10 + day * LANDED);
         assert_eq!(cleared, Some(Cleared::Kept { why: why.clone() }));
@@ -214,7 +218,7 @@ fn a_clone_that_does_not_answer_is_asked_again_and_nobody_is_told() {
     );
     assert_eq!(a.beat(due + 1), None);
     assert!(a.there(&seat));
-    assert_eq!(a.w.engine().inbox_slayer().unwrap(), []);
+    assert_eq!(a.told(), []);
 
     a.trees.make_available();
     assert_eq!(a.beat(due + 600), Some(Cleared::Removed));
@@ -315,7 +319,7 @@ fn a_kill_at_any_point_leaves_no_worktree_that_a_later_beat_does_not_remove() {
         let what = format!("killed after {point:?}");
         assert!(!a.there(&seat), "{what}: it is still there");
         assert!(a.w.ledger.state().worktrees.is_empty(), "{what}");
-        assert_eq!(a.w.engine().inbox_slayer().unwrap(), [], "{what}");
+        assert_eq!(a.told(), [], "{what}");
         a.w.crash.disarm();
         (a.w.crash.effects() - from, crashes)
     };

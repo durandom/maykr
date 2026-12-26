@@ -31,6 +31,7 @@ mod seat;
 pub mod steering;
 mod summon;
 mod terminals;
+pub mod tier;
 mod worktree;
 
 pub use actor::{Actor, ActorKind};
@@ -51,12 +52,12 @@ pub use harness_config::{ConfigError, HarnessConfig};
 pub use id::{ArenaName, BeadId, CommitId, ProjectKey, RoleName, RuleId, SessionId};
 pub use ledger::{
     BY_HAND, FactIntent, Intent, KeptWorktree, Ledger, LedgerError, LedgerState, OPENED, Pointer,
-    ReactionIntent, Receipt, Refused, Seated, Stall, Stalled,
+    ReactionIntent, Receipt, Refused, Rest, Seated, Stall, Stalled, ToldOfSilence, Watched,
 };
 pub use mux::{
     Attached, BlockedOn, Changed, Dialog, DialogKind, Ending, Following, InputBox, LaunchSpec, Mux,
     MuxError, ProgramStatus, Run, Screen, Secret, Seen, Sent, Session, SessionChange, SessionState,
-    SessionView, Source, Started, Told,
+    SessionView, Source, Started, Switched, Told,
 };
 pub use old_bead::{Adopted, Adoption, Backlog, LeftOut, Link, OldBead, OldComment};
 pub use reaction::{InboxKind, Reaction, ReactionName};
@@ -64,6 +65,7 @@ pub use report::{Report, WaitingOn};
 pub use seat::SeatAddress;
 pub use summon::SummonId;
 pub use terminals::{Program, TerminalError, TerminalId, Terminals};
+pub use tier::{Models, Tier};
 pub use worktree::{LoneCommit, Unpublished, Worktree, WorktreeError, Worktrees};
 
 // The tools an adapter drives, and the commands that put them on a host.
@@ -98,3 +100,8 @@ pub use guard::{Guard, GuardCall, GuardRules};
 mod pager;
 
 pub use pager::{Incident, IncidentId, IncidentStatus, Pager, PagerError, ServiceId};
+
+// What rings the Slayer when something waits for them.
+mod bell;
+
+pub use bell::{Bell, BellError, Ring};

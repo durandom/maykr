@@ -83,9 +83,10 @@ fn stand_in(scratch: &Scratch, import: &str) -> (Tool, PathBuf) {
 }
 
 #[test]
+#[ignore = "full check: needs the real bd"]
 fn a_store_with_adopted_beads_is_opened_anew_and_comes_back_from_a_backup() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     let mut store = new_store();
     let here = task(&mut *store, "Made here");
@@ -124,9 +125,10 @@ fn a_store_with_adopted_beads_is_opened_anew_and_comes_back_from_a_backup() {
 /// The daemon has no way back from a record its adapter cannot read. So
 /// what an import would write is read on a copy before.
 #[test]
+#[ignore = "full check: needs the real bd"]
 fn an_import_that_would_make_the_journal_unreadable_never_reaches_the_store() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     let (scratch, dir) = new_store_dir("unreadable");
     // An import that writes its records under a name of its own.
@@ -154,9 +156,10 @@ fn an_import_that_would_make_the_journal_unreadable_never_reaches_the_store() {
 /// The import in earnest is cut short after a whole piece. The first
 /// answer says how far it came, and the same beads again bring the rest.
 #[test]
+#[ignore = "full check: needs the real bd"]
 fn a_broken_off_adoption_is_finished_by_the_next() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     let (scratch, dir) = new_store_dir("broken-off");
     let import = "case \"$BEADS_DIR\" in *.next) ;; *)\n\
@@ -204,9 +207,10 @@ fn a_broken_off_adoption_is_finished_by_the_next() {
 /// A tool that takes fewer beads than it was given, and fails nowhere, is
 /// found out on the copy: the journal is asked, not the tool.
 #[test]
+#[ignore = "full check: needs the real bd"]
 fn a_tool_that_leaves_beads_out_without_a_word_is_found_out_on_the_copy() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     let (scratch, dir) = new_store_dir("left-out-on-the-copy");
     let import = "case \"$BEADS_DIR\" in *.next)\n\
@@ -228,9 +232,10 @@ fn a_tool_that_leaves_beads_out_without_a_word_is_found_out_on_the_copy() {
 /// The same in earnest, after the copy took them all: the answer is that of
 /// an import that broke off, and never that all of them came.
 #[test]
+#[ignore = "full check: needs the real bd"]
 fn an_import_that_leaves_beads_out_without_a_word_is_told_as_broken_off() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     let (scratch, dir) = new_store_dir("left-out");
     let import = "case \"$BEADS_DIR\" in *.next) ;; *)\n\
@@ -255,9 +260,10 @@ fn an_import_that_leaves_beads_out_without_a_word_is_told_as_broken_off() {
 }
 
 #[test]
+#[ignore = "full check: needs the real bd"]
 fn an_adoption_leaves_nothing_beside_the_store() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     let (scratch, dir) = new_store_dir("beside");
     let mut store = BdStore::open(&tool(), &dir).unwrap();
@@ -295,9 +301,10 @@ fn an_adoption_leaves_nothing_beside_the_store() {
 /// The same beads again are no work for the tool: nothing is copied and
 /// nothing is imported, not even to try it out.
 #[test]
+#[ignore = "full check: needs the real bd"]
 fn an_adoption_that_brings_nothing_new_asks_the_tool_for_no_import() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     let (scratch, dir) = new_store_dir("nothing-new");
     let (counting, log) = stand_in(&scratch, "");
@@ -317,9 +324,10 @@ fn an_adoption_that_brings_nothing_new_asks_the_tool_for_no_import() {
 /// An import keeps a label with a blank in front, and no later call can take
 /// it off again. So the adapter asks of an old bead what it asks of others.
 #[test]
+#[ignore = "full check: needs the real bd"]
 fn an_old_bead_the_tool_would_not_keep_as_given_is_named_and_none_comes_over() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     let mut store = new_store();
     let untitled = OldBead {
@@ -350,9 +358,10 @@ fn an_old_bead_the_tool_would_not_keep_as_given_is_named_and_none_comes_over() {
 /// import takes such an id, and every later call on the bead goes wrong:
 /// `-h` is answered with the help, and that counts as done.
 #[test]
+#[ignore = "full check: needs the real bd"]
 fn an_old_id_the_tool_would_read_as_an_option_is_named_and_none_comes_over() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     let mut store = new_store();
     for odd in ["-h", "--json", "-shop-1"] {
@@ -367,9 +376,10 @@ fn an_old_id_the_tool_would_read_as_an_option_is_named_and_none_comes_over() {
 /// facade does not. It leaves such a link out without failing, and the
 /// journal tells.
 #[test]
+#[ignore = "full check: needs the real bd"]
 fn a_link_only_the_tool_leaves_out_is_named_too() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     let mut store = new_store();
     let beads = [

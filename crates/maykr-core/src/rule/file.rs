@@ -95,6 +95,8 @@ pub struct Trigger {
     pub addressed: Option<bool>,
     /// Session ended: in this way.
     pub end: Option<EndName>,
+    /// Session ended: with a head to land, or without one.
+    pub head: Option<bool>,
     /// Gate verdict: this verdict.
     pub verdict: Option<Verdict>,
     /// Landing result: this result.

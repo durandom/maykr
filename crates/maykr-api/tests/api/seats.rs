@@ -292,6 +292,55 @@ fn a_terminal_holds_one_seat_over_all_projects() {
     assert_eq!(unnamed, ErrorCode::ProjectRequired);
 }
 
+/// The ledger of a Project whose files are wrong cannot be asked which
+/// terminals hold its seats. That matters only where one does.
+#[test]
+fn a_project_that_cannot_be_opened_keeps_no_seat_of_another_from_being_taken() {
+    let w = world();
+    let other: ProjectKey = parsed("other");
+    let add = Verb::ProjectAdd {
+        project: other.clone(),
+    };
+    w.call(&w.slayer(), add).expect("a second project");
+    let take = |project: &ProjectKey, name: &str, program: u32| {
+        let terminal = from(name, program);
+        let request = Request::new(Verb::SeatTake { terminal }).in_project(project.clone());
+        (w.api().handle(&request, &w.slayer(), t(1))).into_result()
+    };
+    // A session runs for it, and in no terminal of the Slayer's.
+    let post = Verb::Post {
+        to: parsed("pm@other"),
+        about: None,
+        text: "Which way?".to_owned(),
+    };
+    let post = Request::new(post).in_project(other.clone());
+    (w.api().handle(&post, &w.slayer(), t(0)).into_result()).expect("mail");
+    w.beat(t(1));
+    assert_eq!(w.tokens.sessions().unwrap().len(), 1);
+    w.projects.make_unavailable(&other);
+    open(&w, NAME, PROGRAM);
+
+    assert!(take(&w.project, NAME, PROGRAM).is_ok());
+
+    // Now one does, and nobody can say which: it may be this very one.
+    let leave = Request::new(Verb::SeatLeave { seat: None }).in_project(w.project.clone());
+    (w.api().handle(&leave, &w.slayer(), t(2)).into_result()).expect("left");
+    w.projects.make_available(&other);
+    open(&w, "terminal:2", 4800);
+    take(&other, "terminal:2", 4800).expect("its seat is free");
+    w.projects.make_unavailable(&other);
+    let tokens = w.tokens.sessions().unwrap();
+
+    let refused = take(&w.project, NAME, PROGRAM).expect_err("nobody can say");
+
+    assert_eq!(refused.code, ErrorCode::Unavailable);
+    for says in ["uac@other", "the project other is not available"] {
+        assert!(refused.message.contains(says), "{refused}");
+    }
+    assert_eq!(w.tokens.sessions().unwrap(), tokens);
+    assert_eq!(seated(&w, &w.project), []);
+}
+
 #[test]
 fn a_terminal_that_is_gone_holds_no_seat_of_another_project() {
     let w = world();

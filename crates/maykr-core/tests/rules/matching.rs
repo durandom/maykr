@@ -172,6 +172,15 @@ fn a_trigger_narrows_by_how_a_session_ended() {
 }
 
 #[test]
+fn a_trigger_narrows_by_whether_a_session_reported_a_head() {
+    let on = |head| format!(r#"on = {{ change = "session_ended", end = "done", head = {head} }}"#);
+    assert!(reacts(&on(true), done(Some(HEAD))));
+    assert!(!reacts(&on(true), done(None)));
+    assert!(reacts(&on(false), done(None)));
+    assert!(!reacts(&on(false), done(Some(HEAD))));
+}
+
+#[test]
 fn a_trigger_narrows_by_verdict_and_by_landing_result() {
     let red = r#"on = { change = "gate_verdict", verdict = "red" }"#;
     assert!(reacts(red, verdict(Verdict::Red)));

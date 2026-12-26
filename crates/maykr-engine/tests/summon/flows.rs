@@ -17,7 +17,7 @@ use maykr_core::{
     Actor, BeadError, BeadFilter, BeadId, BeadKind, BeadState, BeadStore, ChangeKind, ChangeSeq,
     ClaimNumber, CommitId, Report, SeatAddress, SessionEnd, Timestamp, Verdict, WaitingOn,
 };
-use maykr_engine::{EngineError, HOLD_TEXT, NoWork};
+use maykr_engine::{EngineError, HOLD_TEXT, InboxItem, NoWork};
 use maykr_testkit::Crash;
 
 use super::{
@@ -393,7 +393,10 @@ fn the_answer_arrived(ran: &Ran, what: &str) {
     let decision = w.store.show(&decision(w).expect("a decision")).unwrap();
     assert_eq!(decision.state, BeadState::Closed, "{what}");
     assert_eq!(decision.metadata["answer"], "New", "{what}");
-    assert_eq!(engine.inbox_slayer().unwrap(), [], "{what}");
+    // At the slow pace the sessions come late to their briefs: that is told.
+    let late = |item: &InboxItem| matches!(item, InboxItem::Note { text, .. } if text.contains("did not fetch its brief"));
+    let left = engine.inbox_slayer().unwrap();
+    assert!(left.iter().all(late), "{what}: {left:?}");
     assert_eq!(engine.inbox(&uac()).unwrap(), [], "{what}");
     assert_eq!(engine.inbox(&sentinel(&w.two)).unwrap(), [], "{what}");
     // The Sentinel is at work again, as the one owner of its bead.
@@ -662,12 +665,19 @@ fn woken_by(
 }
 
 /// The session of the coordinating role that was started for a summon of
-/// this rule reports done and ends. Tried again after a crash, that session
-/// may be gone and the next one of the seat running: that one is left
-/// alone.
+/// this rule, or has the brief of one, reports done and ends. Tried again
+/// after a crash, that session may be gone and the next one of the seat
+/// running: that one is left alone.
 fn coordinator_ends(w: &World, engine: &mut TestEngine, rule: &str, now: Timestamp) {
-    let started_for = w.session_of(&uac()).map(|(carrier, _)| carrier);
-    if started_for.is_some_and(|carrier| carrier.rule().as_str() == rule) {
+    let Some((carrier, session)) = w.session_of(&uac()) else {
+        return;
+    };
+    let state = w.ledger.state();
+    let has_the_brief = state.intents.iter().any(|(id, intent)| {
+        let receipt = intent.receipt.as_ref();
+        id.rule().as_str() == rule && receipt.is_some_and(|receipt| receipt.session == session)
+    });
+    if carrier.rule().as_str() == rule || has_the_brief {
         report_and_exit(w, engine, &uac(), Report::Done { head: None }, now);
     }
 }
@@ -819,7 +829,15 @@ fn late_mail_flow() -> Vec<Step> {
     const LATE: &str = "Thank you, that is all.";
     let mut steps = landing_flow();
     // Before the coordinating role is woken for the verdict and asks.
-    let rest = steps.split_off(3);
+    let mut rest = steps.split_off(3);
+    // The plain "done" brings the coordinating role as well, so a session of
+    // it may run when the head lands. A pointer the daemon died over is typed
+    // into that one again when its time is over.
+    for step in &mut rest {
+        if step.what == "the coordinating role is woken for the landing" {
+            step.pace = DEADLINE;
+        }
+    }
     steps.push(step(
         "late mail for the Sentinel arrives",
         |w, engine, now| {

@@ -5,8 +5,9 @@
 //!   this host or on another one.
 //! - `json_text`: a key is set in the text of a JSON file, and no other
 //!   byte changes.
-//! - `instructions`: one file is owned whole, and what was there stays
-//!   beside it.
+//! - `instructions`: one file is owned whole, and what was there first
+//!   stays beside it for good.
+//! - `shown`: what a report says of a value, and of one that is written over.
 //! - `checkout`: which checkout a directory belongs to, since that is what
 //!   a harness trusts; and the file it keeps its trust in, on another
 //!   host.
@@ -18,3 +19,4 @@ pub mod checkout;
 pub mod host;
 pub mod instructions;
 pub mod json_text;
+pub mod shown;

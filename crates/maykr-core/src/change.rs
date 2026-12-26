@@ -121,9 +121,13 @@ pub enum ChangeKind {
         result: LandingResult,
     },
     LeaseExpired,
+    /// The session on this bead stayed silent past the daemon's deadline: it
+    /// is at rest without a report, and a reminder did not make it go on.
     TimerFired,
-    /// The bead waits for no other bead any more: the last one it waited
-    /// for was closed.
+    /// Nothing is in the way of the bead any more. Without an owner: the last
+    /// bead it depended on was closed, or it was assigned without a go and
+    /// the Slayer said go. With one: what the owner reported to wait for is
+    /// closed.
     BecameReady,
 }
 
@@ -150,9 +154,13 @@ pub enum Fact {
         result: LandingResult,
     },
     LeaseExpired,
+    /// The session on this bead stayed silent past the daemon's deadline: it
+    /// is at rest without a report, and a reminder did not make it go on.
     TimerFired,
-    /// The bead waits for no other bead any more: the last one it waited
-    /// for was closed.
+    /// Nothing is in the way of the bead any more. Without an owner: the last
+    /// bead it depended on was closed, or it was assigned without a go and
+    /// the Slayer said go. With one: what the owner reported to wait for is
+    /// closed.
     BecameReady,
 }
 

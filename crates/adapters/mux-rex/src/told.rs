@@ -1,5 +1,5 @@
 //! What rex says about a session by itself, in maykr's words: the status its
-//! program reports, and who looks at it.
+//! program reports, and whether anybody can look at it.
 //!
 //! A program reports its status to the terminal it runs in with the Program
 //! Status Protocol (OSC 7501); rex keeps the report as a record of the
@@ -24,13 +24,12 @@ pub(crate) struct Record {
     updated_at: Option<String>,
 }
 
-/// One client attached to a session.
+/// One client attached to the session of rex a terminal is in.
 #[derive(Debug, Clone, Deserialize)]
 pub(crate) struct Client {
     /// What sort of program it is: `app`, `cli`, `agent` or `other`; left
     /// out by a client that did not say.
     kind: Option<String>,
-    since: Option<String>,
 }
 
 /// The status of the program, from the records of its terminal. `now` is
@@ -53,23 +52,26 @@ pub(crate) fn status(records: &[Record], now: SystemTime) -> Told<ProgramStatus>
         // A state of a newer protocol: not one to guess at.
         _ => return Told::by_nobody(ProgramStatus::Unknown),
     };
-    Told::by_tool(status, age(root.updated_at.as_deref(), now))
+    let at = root.updated_at.as_deref();
+    // The moment, and not the text: rex writes it with the offset of its
+    // host, and that changes twice a year.
+    let stamp = at.and_then(since_epoch).map(|at| at.as_nanos().to_string());
+    Told::by_tool(status, age(at, now)).stamped(stamp)
 }
 
-/// Whether a human looks at the session, from the clients attached to it.
+/// Whether a human looks at the session, from the clients attached to the
+/// session of rex its terminal is in.
 ///
-/// A person looks at a session through an app; rex itself hides command
-/// line clients when it lists who is connected, and every call of this
-/// adapter is one. A client of a sort this adapter does not know, or one
-/// that did not say what it is, may be a person's: unknown.
-pub(crate) fn attached(clients: &[Client], now: SystemTime) -> Told<Attached> {
+/// A person looks through an app. But an app is attached to every session
+/// of its server, the one it shows and all the others, and rex has no word
+/// for what an app shows: with an app among the clients nobody can tell. So
+/// this never says yes. With scripts only, nobody looks, and rex says so:
+/// it hides command line clients itself when it lists who is connected, and
+/// every call of this adapter is one. A client of a sort this adapter does
+/// not know, or one that did not say what it is, may be a person's:
+/// unknown too.
+pub(crate) fn attached(clients: &[Client]) -> Told<Attached> {
     let sort = |client: &Client| client.kind.clone().unwrap_or_default();
-    let apps = clients.iter().filter(|client| sort(client) == "app");
-    // Since the first of them came.
-    let longest = apps.map(|app| age(app.since.as_deref(), now)).max();
-    if let Some(since) = longest {
-        return Told::by_tool(Attached::Yes, since);
-    }
     let scripts = |client: &Client| matches!(sort(client).as_str(), "cli" | "agent");
     if clients.iter().all(scripts) {
         // Since when nobody looks, rex does not say.
@@ -214,6 +216,7 @@ mod tests {
             status(&records(&json), now())
         };
         let half_a_minute = Some(Duration::from_secs(30));
+        let stamp = Some("1798064400000000000".to_owned());
         for (state, status) in [
             (r#""working""#, ProgramStatus::Working),
             (r#""idle""#, ProgramStatus::Idle),
@@ -237,8 +240,26 @@ mod tests {
             ),
             (r#""blocked""#, ProgramStatus::Blocked(BlockedOn::Unsaid)),
         ] {
-            assert_eq!(said(state), Told::by_tool(status, half_a_minute), "{state}");
+            let wanted = Told::by_tool(status, half_a_minute).stamped(stamp.clone());
+            assert_eq!(said(state), wanted, "{state}");
         }
+    }
+
+    #[test]
+    fn a_report_is_known_by_its_own_time_whoever_looks_and_whenever() {
+        let stamp = |at: &str, now: SystemTime| {
+            let json = format!(r#"[{{"state":"idle","updated_at":"{at}"}}]"#);
+            status(&records(&json), now).stamp
+        };
+        let first = stamp("2026-12-23T23:20:00.25+01:00", now());
+        assert!(first.is_some());
+        // Looked at later, and written with another offset: the same report.
+        let later = now() + Duration::from_millis(60_007);
+        assert_eq!(stamp("2026-12-23T23:20:00.25+01:00", later), first);
+        assert_eq!(stamp("2026-12-23T22:20:00.250Z", later), first);
+        assert_ne!(stamp("2026-12-23T22:20:00.251Z", later), first);
+        // A time nobody can read names no report.
+        assert_eq!(stamp("soon", now()), None);
     }
 
     #[test]
@@ -262,31 +283,39 @@ mod tests {
     }
 
     #[test]
-    fn an_app_is_a_human_and_a_script_is_not() {
-        let told = |json: &str| attached(&clients(json), now());
+    fn an_open_app_may_show_any_session_so_nobody_can_tell() {
+        let told = |json: &str| attached(&clients(json));
+        // An app is attached to every session of its server, the one it
+        // shows and all the others, and rex has no word for which that is.
+        let unknown = Told::by_nobody(Attached::Unknown);
+        assert_eq!(told(r#"[{"kind":"app"}]"#), unknown);
+        let apps = r#"[{"kind":"cli"},
+            {"kind":"app","since":"2026-12-23T22:20:20Z"},
+            {"kind":"app","since":"2026-12-23T22:19:30Z"}]"#;
+        assert_eq!(told(apps), unknown);
+        // Nobody says it, so nothing says since when.
+        assert_eq!(told(apps).age, None);
+    }
+
+    #[test]
+    fn with_scripts_alone_nobody_looks_and_the_tool_says_so() {
+        let told = |json: &str| attached(&clients(json));
         // Nobody at all, and only scripts: this adapter's own calls among them.
         assert_eq!(told("[]"), Told::by_tool(Attached::No, None));
         assert_eq!(
             told(r#"[{"kind":"cli"},{"kind":"agent"}]"#),
             Told::by_tool(Attached::No, None)
         );
-        // An app, since the first one came.
-        let apps = r#"[{"kind":"cli"},
-            {"kind":"app","since":"2026-12-23T22:20:20Z"},
-            {"kind":"app","since":"2026-12-23T22:19:30Z"}]"#;
-        let a_minute = Some(Duration::from_secs(60));
-        assert_eq!(told(apps), Told::by_tool(Attached::Yes, a_minute));
     }
 
     #[test]
     fn a_client_of_no_known_sort_may_be_a_human() {
-        let told = |json: &str| attached(&clients(json), now());
+        let told = |json: &str| attached(&clients(json));
         let unknown = Told::by_nobody(Attached::Unknown);
         assert_eq!(told(r#"[{"kind":"cli"},{"kind":"other"}]"#), unknown);
         assert_eq!(told(r#"[{"kind":"cli"},{}]"#), unknown);
         assert_eq!(told(r#"[{"kind":"tablet"}]"#), unknown);
-        // An app beside it is a human for sure.
-        let both = told(r#"[{"kind":"other"},{"kind":"app"}]"#);
-        assert_eq!(both.what, Attached::Yes);
+        // An app beside it makes nothing surer.
+        assert_eq!(told(r#"[{"kind":"other"},{"kind":"app"}]"#), unknown);
     }
 }

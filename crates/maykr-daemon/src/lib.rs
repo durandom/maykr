@@ -6,6 +6,7 @@
 //! that wires a clock, the adapters and a listener together comes with the
 //! first install. See `MANIFEST.md`, "The daemon".
 
+pub mod allowed;
 pub mod arenas;
 pub mod evidence;
 pub mod files;
@@ -14,6 +15,7 @@ pub mod launch;
 pub mod profiles;
 pub mod socket;
 
+pub use allowed::{Allowed, Known, NotAllowed};
 pub use files::{FilesError, ProjectFiles, RoleSetup};
 pub use home::{CONFIG_ENV, Home, HomeError, STATE_ENV};
 pub use launch::{Launching, Setup};
@@ -47,6 +49,7 @@ pub use proof::SshProof;
 
 // The daemon itself: one turn at a time, and the process around the turns.
 pub mod daemon;
+mod refusals;
 
 pub use daemon::{Chore, DEFAULT_RHYTHM, Daemon, Heeded, Turn};
 
@@ -76,7 +79,7 @@ mod utc;
 
 pub use backups::{Backups, BeforeAnUpgrade};
 pub use ship_dir::{DirShipping, MARK as TARGET_MARK, copy_tree};
-pub use utc::utc;
+pub use utc::{parse_utc, utc};
 
 // The incidents at the pager, on their way to the Projects they are for.
 pub mod alarms;
@@ -93,3 +96,6 @@ pub use store_switch::StoreSwitch;
 mod secrets_file;
 
 pub use secrets_file::{FileSecrets, SECRETS};
+
+// What rings the Slayer for a decision nobody answers.
+pub mod bell;

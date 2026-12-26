@@ -18,15 +18,15 @@ use std::str::FromStr;
 use std::time::Duration;
 
 use maykr_api::{
-    Added, Answer, Api, ApiError, Credentials, ErrorCode, Hint, Lookup, Parts, ProjectError,
-    Projects, Reply, Request, Response, Settings, Tokens, Verb,
+    Added, Answer, Api, ApiError, Credentials, ErrorCode, Hint, Lookup, MayOpen, Parts,
+    ProjectError, Projects, Reply, Request, Response, Settings, Tokens, Verb,
 };
 use maykr_core::rule::{RuleSet, SeatScope};
 use maykr_core::steering::{Action, Steering};
 use maykr_core::{
     ArenaName, Backlog, BeadId, BeadKind, BeadState, BeadStore, ChangeKind, ChangeSeq, CommitId,
-    Ledger, LedgerError, LedgerState, OldBead, ParseError, ProjectKey, Report, SeatAddress,
-    SummonId, Timestamp, Worktrees,
+    Ledger, LedgerError, LedgerState, OldBead, ParseError, ProjectKey, Report, RoleName,
+    SeatAddress, SummonId, Timestamp, Worktrees,
 };
 use maykr_daemon::backups::{Backups, Copies, Inline, Plan};
 use maykr_daemon::{Daemon, FileLedger, FileTokens, Turn};
@@ -51,6 +51,8 @@ fn config() -> Config {
         arena: parsed(arena),
         scope,
         claims,
+        model: Default::default(),
+        tiers: None,
     };
     Config {
         project: parsed("maykr"),
@@ -65,6 +67,7 @@ fn config() -> Config {
         max_starts: 3,
         max_hops: DEFAULT_MAX_HOPS,
         hold_deadline: Duration::from_secs(120),
+        silent_after: Duration::ZERO,
     }
 }
 
@@ -194,6 +197,17 @@ impl Projects for Factory {
             },
             steering: Steering::default(),
         })
+    }
+
+    /// The coordinating role of every Project, as its shipped file says it.
+    fn openings(&self, _: &ProjectKey) -> BTreeMap<RoleName, MayOpen> {
+        let may = MayOpen {
+            harness: "alpha".to_owned(),
+            harnesses: vec!["alpha".to_owned()],
+            yolo: true,
+            refused: BTreeMap::new(),
+        };
+        BTreeMap::from([(parsed("uac"), may)])
     }
 
     fn worktrees(&self, project: &ProjectKey, _: &ArenaName) -> Option<Box<dyn Worktrees>> {
@@ -557,10 +571,13 @@ fn a_quiet_beat_is_no_line_in_the_log() {
     assert_eq!(turn.line(), None);
 }
 
+/// What a mux says of a terminal that stands in its way.
+const STRAY: &str = "the terminal labelled \"notes\" is none of this mux: close it";
+
 /// A session that is not started says nothing itself: its program never
 /// ran. Why is in the log or nowhere.
 #[test]
-fn why_a_session_was_not_started_is_in_the_log() {
+fn why_a_session_was_not_started_and_which_one_is_silent_is_in_the_log() {
     let summon: SummonId = parsed("7:r3:uac@maykr");
     let reason = "the arena ganymede: the Slayer has not approved 1 of the hook commands";
     let not_started = Step::Unknown {
@@ -577,8 +594,10 @@ fn why_a_session_was_not_started_is_in_the_log() {
         summons: vec![(summon.clone(), not_started)],
         stalled: Vec::new(),
         crashed: Vec::new(),
+        silent: vec![parsed("sentinel@maykr/maykr-12")],
         expired: Vec::new(),
-        unreachable: Vec::new(),
+        unreachable: vec![parsed("rhea")],
+        refused: BTreeMap::from([(parsed("triton"), format!("{STRAY}\n"))]),
         not_saved: None,
     };
     let turn = Turn {
@@ -594,6 +613,11 @@ fn why_a_session_was_not_started_is_in_the_log() {
     let said = format!("{summon}: {reason}");
     assert_eq!(line.matches(&said).count(), 1, "{line}");
     assert!(!line.contains('\n'), "{line}");
+    assert!(line.contains("silent: sentinel@maykr/maykr-12"), "{line}");
+    // One Arena is away, and one is there and has a reason.
+    assert!(line.contains("cannot ask rhea;"), "{line}");
+    let why = format!("triton does not list its sessions: {STRAY}");
+    assert!(line.contains(&why), "{line}");
 }
 
 // The sessions of a small Mission, played against the daemon.
@@ -980,6 +1004,80 @@ fn a_beat_that_was_cut_goes_on_with_the_next_one_after_the_other_projects() {
     assert_eq!(stage.ledger(&maykr).cursor, last.last().unwrap().seq);
 }
 
+/// The Slayer has a session of the UAC opened, and asks again when the daemon
+/// died in the call. Gives the summon it runs under.
+fn open(stage: &Stage, project: &ProjectKey) -> SummonId {
+    let opening = Verb::SeatOpen {
+        role: parsed("uac"),
+        harness: None,
+        yolo: None,
+        asked_from: None,
+    };
+    let request = Request::new(opening).in_project(project.clone());
+    match stage.ask(&stage.slayer, &request).response.into_result() {
+        Ok(Reply::SeatOpened(opened)) => opened.summon,
+        other => panic!("nothing was opened: {other:?}"),
+    }
+}
+
+/// The token is minted before the ledger says that the seat is filled, and
+/// both before the program runs. Wherever the daemon dies in between, there
+/// is one session afterwards, with the token it was started with, and no
+/// other token of the seat lives.
+#[test]
+fn an_opening_the_daemon_dies_in_leaves_one_session_and_one_token() {
+    let opened = |n: u64| {
+        let stage = Stage::new();
+        let project = stage.add_project("maykr");
+        stage.turns();
+        let before = stage.crash.effects();
+        if n > 0 {
+            stage.crash.after(n);
+        }
+        let summon = open(&stage, &project);
+        let effects = stage.crash.effects() - before;
+        assert_eq!(stage.kills.get(), u32::from(n > 0), "killed after {n}");
+
+        // What the dead one left is swept with the next beat.
+        stage.pass(RHYTHM);
+        stage.turns();
+        let running = [(parsed("ganymede"), summon.clone())];
+        assert_eq!(stage.factory.mux.running(), running, "killed after {n}");
+        assert!(stage.token_of(&summon).is_some(), "killed after {n}");
+        let live = stage.tokens.sessions().expect("the tokens");
+        let live: Vec<_> = live.into_iter().map(|grant| grant.summon).collect();
+        assert_eq!(live, std::slice::from_ref(&summon), "killed after {n}");
+        let seated = stage.ledger(&project).seated;
+        let seated: Vec<_> = seated.into_values().map(|seated| seated.id).collect();
+        assert_eq!(seated, [summon], "killed after {n}");
+        effects
+    };
+    let effects = opened(0);
+    assert!(effects >= 2, "{effects} side effects");
+    for n in 1..=effects {
+        opened(n);
+    }
+}
+
+/// The daemon dies right after it minted the token, before the ledger says
+/// anything: nothing holds the token, and it is dead with the next beat.
+#[test]
+fn a_token_nothing_was_started_with_is_dead_after_the_next_beat() {
+    let stage = Stage::new();
+    let project = stage.add_project("maykr");
+    stage.turns();
+    let summon: SummonId = parsed("0:opened:uac@maykr");
+    let mut tokens = stage.tokens.clone();
+    let minted = (tokens.mint_session(summon.seat(), &summon)).expect("the tokens");
+
+    stage.restart();
+    stage.turns();
+
+    assert_eq!(tokens.lookup(&minted.token), Ok(Lookup::Dead));
+    // And the seat is free: it can be opened.
+    open(&stage, &project);
+}
+
 /// How many side effects the daemon has from the go to the rest.
 fn effects_of_a_mission() -> u64 {
     let stage = Stage::new();
@@ -1201,6 +1299,86 @@ fn what_no_project_takes_is_told_when_one_does() {
             .values()
             .any(|entry| entry.contains("Something happened."))
     );
+}
+
+/// An Arena that is there and does not list its sessions comes back only
+/// when a person puts right what its mux complains of. So he hears it, with
+/// the reason, and once for all the Projects that have seats there.
+#[test]
+fn why_an_arena_lists_no_sessions_reaches_the_inbox_once_when_it_stays_so() {
+    let stage = Stage::new();
+    // The first of them takes what is about none.
+    let (argent, maykr) = (stage.add_project("argent"), stage.add_project("maykr"));
+    let refuses = |why: Option<&str>| (stage.factory.mux).refuses_lists(&parsed("triton"), why);
+    // The beats of a time, and what the daemon says to it.
+    let beats = |seconds: u64| {
+        for _ in 0..seconds / RHYTHM.as_secs() {
+            stage.pass(RHYTHM);
+            assert_eq!(stage.turns().len(), 2);
+            let mut daemon = stage.daemon.borrow_mut();
+            if let Some(line) = daemon.look(stage.now()) {
+                assert!(line.contains("the Slayer was told"), "{line}");
+                // With that all is said.
+                assert_eq!(daemon.look(stage.now()), None);
+            }
+        }
+    };
+    let ask = |verb| {
+        let request = Request::new(verb).in_project(argent.clone());
+        let answer = stage.ask(&stage.slayer, &request).response.into_result();
+        answer.expect("an answer")
+    };
+    let inbox = || match ask(Verb::Inbox {}) {
+        Reply::Inbox { items } => items,
+        other => panic!("no inbox: {other:?}"),
+    };
+    // The one notice there is, which he reads and dismisses.
+    let read = || {
+        let items = inbox();
+        let [notice] = &items[..] else {
+            panic!("not one notice: {items:?}");
+        };
+        let bead = notice.bead.clone();
+        ask(Verb::Dismiss { bead });
+        assert_eq!(inbox(), []);
+        notice.text.clone()
+    };
+
+    // A mux that is slow for a moment is no news, and not the next time
+    // either: it is counted from the beginning.
+    for _ in 0..3 {
+        refuses(Some("it gave no answer in time"));
+        beats(40);
+        refuses(None);
+        beats(4);
+    }
+    assert_eq!(inbox(), []);
+
+    // A terminal in its way stays there.
+    refuses(Some(STRAY));
+    beats(60);
+    assert_eq!(inbox(), []);
+    beats(2);
+    let told = read();
+    assert!(told.contains(STRAY) && told.contains("triton"), "{told}");
+    // Nothing is said twice, whichever Project has its beat.
+    beats(300);
+    assert_eq!(inbox(), []);
+
+    // He closes it, and the mux names the next one.
+    let next = "the terminal labelled \"logs\" is none of this mux: close it";
+    refuses(Some(next));
+    beats(62);
+    assert!(read().contains(next));
+
+    // That one goes too, and all is well. What a Project said that can be
+    // opened no more does not stand for ever: the first one is news again.
+    stage.factory.make_unavailable(&maykr);
+    refuses(None);
+    beats(4);
+    refuses(Some(STRAY));
+    beats(62);
+    assert!(read().contains(STRAY));
 }
 
 /// A host nobody ever hears from.

@@ -239,7 +239,7 @@ fn a_version_that_lacks_a_flag_the_adapter_passes_fails_the_check() {
 /// it are switched off.
 fn real(what: &str) -> Option<(Host, WtTool)> {
     if let Some(reason) = support::skipped() {
-        eprintln!("{what} was not run: {reason}");
+        maykr_testkit::not_run(&reason);
         return None;
     }
     let host = Host::new(what);
@@ -249,6 +249,7 @@ fn real(what: &str) -> Option<(Host, WtTool)> {
 }
 
 #[test]
+#[ignore = "full check: needs the real wt"]
 fn the_tool_of_this_machine_says_a_version_the_adapter_can_read() {
     let Some((_host, tool)) = real("wt-real-version") else {
         return;
@@ -260,6 +261,7 @@ fn the_tool_of_this_machine_says_a_version_the_adapter_can_read() {
 }
 
 #[test]
+#[ignore = "full check: needs the real wt"]
 fn the_tool_of_this_machine_has_every_command_and_flag_the_adapter_uses() {
     let Some((host, tool)) = real("wt-real-check") else {
         return;

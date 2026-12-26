@@ -6,14 +6,17 @@ use std::fs;
 use std::io::ErrorKind;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::time::Instant;
 
 use maykr_api::{Api, BEAT, CHANGES, Settings, Trust};
 use maykr_bead_bd::{BdProjects, BdRelease, Tool, recover_stores};
+use maykr_bell_program::ProgramBell;
 use maykr_bounded::Job;
 use maykr_core::{ArenaExec, ArenaName};
 use maykr_daemon::alarms::{self, ALARMS, Alarms};
 use maykr_daemon::arenas::{self, ARENAS, Arenas, MuxServer};
 use maykr_daemon::backups::Courier;
+use maykr_daemon::bell::{self, BELL, BellFile, Plan, Ringing, local_minute};
 use maykr_daemon::programs::{self, PROGRAMS};
 use maykr_daemon::proof::ALLOWED_SIGNERS;
 use maykr_daemon::tools::{ArchiveTool, InstallerTool, LocalExec, PlacedTool, Site};
@@ -70,6 +73,30 @@ pub fn server(place: &MuxServer) -> Result<Server, String> {
     }
 }
 
+/// The mux, told what the daemon's own file says for it: the first part of
+/// the names it gives, and which apps are asked to show a session. It takes
+/// no name that is none.
+fn settled(mut mux: RexMux, config: &DaemonConfig) -> Result<RexMux, String> {
+    if let Some(namespace) = &config.namespace {
+        mux = mux.with_namespace(namespace).map_err(|error| {
+            format!("the namespace in {DAEMON_FILE} is no name for the mux: {error}")
+        })?;
+    }
+    if let Some(apps) = &config.apps {
+        mux = mux
+            .with_apps(apps)
+            .map_err(|error| format!("apps in {DAEMON_FILE} names one that cannot be: {error}"))?;
+    }
+    Ok(mux)
+}
+
+/// Whether the mux takes what the daemon's own file says for it, for
+/// whoever checks that file. No server is asked.
+pub fn fits_the_mux(config: &DaemonConfig) -> Result<(), String> {
+    let mux = RexMux::new(&[maykr_mux_rex::TOOL_NAME]).map_err(|error| error.to_string())?;
+    settled(mux, config).map(drop)
+}
+
 /// The mux over every declared Arena that names its server. That of
 /// another host is asked over there, by the way every command goes and
 /// with the tool there. One whose tool nobody named cannot be reached, and
@@ -83,14 +110,8 @@ pub fn mux(
     // What a session would run that was given no program. The launcher
     // gives every session one, so this is never run.
     let never = [programs.maykr.display().to_string(), "--version".to_owned()];
-    let mut mux = RexMux::new(&never)
-        .map_err(|error| error.to_string())?
-        .with_program(&programs.mux);
-    if let Some(namespace) = &config.namespace {
-        mux = mux
-            .with_namespace(namespace)
-            .map_err(|error| format!("the namespace is no name for the mux: {error}"))?;
-    }
+    let mux = RexMux::new(&never).map_err(|error| error.to_string())?;
+    let mut mux = settled(mux, config)?.with_program(&programs.mux);
     for arena in arenas.list() {
         if let Some(place) = &arena.mux {
             let server =
@@ -139,6 +160,21 @@ pub fn alarms(home: &Home) -> Result<Option<Alarms>, String> {
         format!("{} is refused: {error}", path.display())
     })?;
     Ok(Some(Alarms::new(Box::new(pager), plan.services)))
+}
+
+/// The bell, when its file is there, and when it rings. The program is not
+/// looked at here: one that is gone is a ring that does not arrive, and the
+/// Slayer is told of it.
+pub fn bell(home: &Home) -> Result<Option<(Plan, ProgramBell)>, String> {
+    let file = bell::load(home).map_err(|error| error.to_string())?;
+    Ok(file.map(|BellFile { plan, channel }| {
+        let mut bell = ProgramBell::new(channel.program, channel.args, channel.patience);
+        // A tool keeps below it what it was paired with.
+        if let Some(home) = std::env::var_os("HOME") {
+            bell = bell.at_home(home);
+        }
+        (plan, bell)
+    }))
 }
 
 /// Where the copies of the work are kept on the daemon's own host.
@@ -377,6 +413,9 @@ pub fn compose(home: &Home) -> Result<Composed, String> {
         changes: CHANGES,
         beat: BEAT,
     });
+    // An `Instant` goes on while the host is awake, and nobody sets it.
+    let begun = Instant::now();
+    api = api.beside_a_steady_clock(move || begun.elapsed());
     if config.backup.to.is_none() {
         notes.push(format!(
             "no [backup] to in {DAEMON_FILE}: the backups stay on this host and are lost with it"
@@ -388,6 +427,15 @@ pub fn compose(home: &Home) -> Result<Composed, String> {
         .with_chore(Box::new(dropped));
     if let Some(alarms) = alarms(home)? {
         daemon = daemon.with_alarms(alarms);
+    }
+    match bell(home)? {
+        Some((plan, bell)) => {
+            let minute = Box::new(local_minute);
+            daemon = daemon.with_bell(Ringing::new(home, plan, Box::new(bell), minute));
+        }
+        None => notes.push(format!(
+            "no {BELL}: nobody is rung, and a decision waits in the Inbox until the Slayer looks"
+        )),
     }
     Ok(Composed {
         daemon,

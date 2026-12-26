@@ -2,6 +2,7 @@
 resolver = "3"
 members = [
     "crates/adapters/bead-bd",
+    "crates/adapters/bell-program",
     "crates/adapters/browser-ab",
     "crates/adapters/exec-ssh",
     "crates/adapters/forge-git",
@@ -17,6 +18,7 @@ members = [
     "crates/adapters/old-store",
     "crates/adapters/pager-pagerduty",
     "crates/adapters/shims",
+    "crates/adapters/statusline",
     "crates/adapters/terminal",
     "crates/adapters/maykrd",
     "crates/adapters/worktree-wt",
@@ -36,3 +38,14 @@ version = "0.0.0"
 edition = "2024"
 rust-version = "1.99"
 publish = false
+
+# Line tables keep a backtrace readable. Packed debug information leaves no
+# loose objects beside a program, which macOS keeps otherwise. Tests inherit
+# this. CARGO_INCREMENTAL in the environment beats `incremental`.
+[profile.dev]
+debug = "line-tables-only"
+split-debuginfo = "packed"
+incremental = false
+
+[profile.dev.package."*"]
+debug = false

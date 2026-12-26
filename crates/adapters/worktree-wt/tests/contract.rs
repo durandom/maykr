@@ -11,6 +11,7 @@ use support::skipped;
 
 mod a_clone_the_adapter_made {
     maykr_testkit::worktrees_contract!(
+        #[ignore = "full check: needs the real wt"]
         || Box::new(super::support::WtLab::new()),
         unless super::skipped
     );
@@ -18,6 +19,7 @@ mod a_clone_the_adapter_made {
 
 mod a_clone_with_a_main_checkout {
     maykr_testkit::worktrees_contract!(
+        #[ignore = "full check: needs the real wt"]
         || Box::new(super::support::WtLab::with_main_checkout()),
         unless super::skipped
     );
@@ -25,16 +27,17 @@ mod a_clone_with_a_main_checkout {
 
 mod a_project_with_approved_hooks {
     maykr_testkit::worktrees_contract!(
+        #[ignore = "full check: needs the real wt"]
         || Box::new(super::support::WtLab::with_hooks()),
         unless super::skipped
     );
 }
 
 #[test]
+#[ignore = "full check: needs the real wt"]
 fn a_removal_that_was_cut_off_leaves_no_file_behind_when_it_is_finished() {
     if let Some(why) = skipped() {
-        eprintln!("not run: {why}");
-        return;
+        return maykr_testkit::not_run(&why);
     }
     let mut lab = support::WtLab::new();
     let seat = lab.seat();

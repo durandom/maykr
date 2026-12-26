@@ -43,7 +43,7 @@ fn sent_in(env: &Env, line: &[&str]) -> Envelope {
     envelope.clone()
 }
 
-fn verb(line: &[&str]) -> Verb {
+pub(super) fn verb(line: &[&str]) -> Verb {
     let env = Env::new(BIN).with(TOKEN_ENV, "a-token");
     let envelope = sent_in(&env, line);
     assert_eq!(envelope.token.as_deref(), Some("a-token"));
@@ -75,8 +75,11 @@ fn every_example_of_the_help_is_a_command_line_that_makes_one_request() {
             }
             let line: Vec<&str> = words.iter().map(String::as_str).collect();
             let made = sent_in(&adopt::env(), &line).request.verb;
+            // With a role `open` opens, without one it lists.
+            let opens = command.path == ["open"] && line.get(1) == Some(&"uac");
             let own = (command.build)(&Default::default()).map(|verb| verb.name());
             if let Ok(own) = own {
+                let own = if opens { "seat_open" } else { own };
                 assert_eq!(made.name(), own, "{example}");
             }
         }
@@ -101,6 +104,8 @@ fn every_verb_of_the_api_has_a_command() {
     // So is the logout from every device.
     let everywhere = ["logout", "--everywhere"];
     made.insert(sent_in(&env, &everywhere).request.verb.name());
+    // And what can be opened: `open` without a role.
+    made.insert(sent_in(&env, &["open"]).request.verb.name());
     let verbs: BTreeSet<&str> = Verb::NAMES.iter().copied().collect();
     assert_eq!(made, verbs);
     // And the lines of the tests are one per command.
@@ -359,6 +364,11 @@ fn the_arguments_and_flags_of_a_command_become_the_fields_of_its_verb() {
             },
         ),
         (vec!["ready"], Verb::Ready { limit: Some(100) }),
+        (vec!["waits"], Verb::Waits { limit: Some(100) }),
+        (
+            vec!["waits", "--limit", "5"],
+            Verb::Waits { limit: Some(5) },
+        ),
         (vec!["session", "list"], Verb::Sessions {}),
         (
             vec!["session", "show", "uac@maykr"],
@@ -370,6 +380,49 @@ fn the_arguments_and_flags_of_a_command_become_the_fields_of_its_verb() {
             vec!["session", "show", "41:r4-assign:sentinel@maykr/maykr-7"],
             Verb::SessionShow {
                 session: WhichSession::Summon(parsed("41:r4-assign:sentinel@maykr/maykr-7")),
+            },
+        ),
+        (
+            vec!["session", "switch", "uac@maykr"],
+            Verb::SessionSwitch {
+                session: WhichSession::Seat(parsed("uac@maykr")),
+                asked_from: None,
+            },
+        ),
+        (
+            vec!["session", "switch", "41:r4-assign:sentinel@maykr/maykr-7"],
+            Verb::SessionSwitch {
+                session: WhichSession::Summon(parsed("41:r4-assign:sentinel@maykr/maykr-7")),
+                asked_from: None,
+            },
+        ),
+        (vec!["open"], Verb::Openings {}),
+        (
+            // What is not said is left to the role file.
+            vec!["open", "uac"],
+            Verb::SeatOpen {
+                role: parsed("uac"),
+                harness: None,
+                yolo: None,
+                asked_from: None,
+            },
+        ),
+        (
+            vec!["open", "pm", "--harness", "beta", "--yolo", "on"],
+            Verb::SeatOpen {
+                role: parsed("pm"),
+                harness: Some("beta".to_owned()),
+                yolo: Some(true),
+                asked_from: None,
+            },
+        ),
+        (
+            vec!["open", "pm", "--yolo=off"],
+            Verb::SeatOpen {
+                role: parsed("pm"),
+                harness: None,
+                yolo: Some(false),
+                asked_from: None,
             },
         ),
         (
@@ -394,6 +447,26 @@ fn the_arguments_and_flags_of_a_command_become_the_fields_of_its_verb() {
                 since: ChangeSeq(0),
                 bead: Some(parsed("maykr-7")),
                 limit: Some(100),
+            },
+        ),
+        (
+            vec!["history"],
+            Verb::History {
+                bead: None,
+                who: None,
+                since: None,
+                limit: Some(100),
+            },
+        ),
+        (
+            vec![
+                "history", "--bead", "maykr-1", "--who", "slayer", "--since", "2h", "--limit", "10",
+            ],
+            Verb::History {
+                bead: Some(parsed("maykr-1")),
+                who: Some(maykr_core::Actor::Slayer),
+                since: Some(maykr_api::Since::Span { millis: 7_200_000 }),
+                limit: Some(10),
             },
         ),
         (

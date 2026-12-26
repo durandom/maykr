@@ -8,6 +8,7 @@ mod commands;
 mod credential;
 mod guide;
 mod hints;
+mod history;
 mod identity;
 mod login;
 mod onboard;
@@ -79,6 +80,8 @@ fn config() -> Config {
         arena,
         scope,
         claims,
+        model: Default::default(),
+        tiers: None,
     };
     Config {
         project: parsed("maykr"),
@@ -93,6 +96,7 @@ fn config() -> Config {
         max_starts: 3,
         max_hops: DEFAULT_MAX_HOPS,
         hold_deadline: Duration::from_secs(120),
+        silent_after: Duration::ZERO,
     }
 }
 
@@ -471,7 +475,9 @@ impl Busy {
             vec!["show", &one],
             vec!["list"],
             vec!["ready"],
+            vec!["waits"],
             vec!["changes"],
+            vec!["history"],
             vec!["briefing"],
             vec!["create", "task", "One more", "--parent", &mission],
             vec!["update", &two, "--set", "note=seen"],
@@ -492,6 +498,7 @@ impl Busy {
             vec!["project", "list"],
             vec!["session", "list"],
             vec!["session", "show", &seat_two],
+            vec!["session", "switch", &seat_two],
             vec!["tool", "list"],
             vec!["health"],
             vec!["login"],
@@ -522,9 +529,9 @@ impl Busy {
             vec!["worktree", "discard", &seat_two, "0000000000000000"],
             vec!["tool", "check", "mux"],
             vec!["tool", "upgrade", "mux"],
+            vec!["open", "uac"],
             vec!["seat", "take"],
             vec!["seat", "leave"],
-            vec!["seat", "open"],
         ];
         let owned = |line: Vec<&str>| line.into_iter().map(str::to_owned).collect();
         lines.into_iter().map(owned).collect()

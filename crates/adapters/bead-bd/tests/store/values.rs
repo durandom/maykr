@@ -10,9 +10,10 @@ use crate::support::{
 };
 
 #[test]
+#[ignore = "full check: needs the real bd"]
 fn a_label_is_one_label_whatever_marks_it_holds() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     let mut store = new_store();
     let id = task(&mut *store, "Task");
@@ -52,9 +53,10 @@ fn a_label_is_one_label_whatever_marks_it_holds() {
 /// `bd` cuts blanks off a label and takes no empty one. The adapter does
 /// not store another label than the one it was given.
 #[test]
+#[ignore = "full check: needs the real bd"]
 fn a_label_the_tool_would_not_keep_as_given_is_refused_and_nothing_is_written() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     let mut store = new_store();
     let id = task(&mut *store, "Task");
@@ -70,9 +72,10 @@ fn a_label_the_tool_would_not_keep_as_given_is_refused_and_nothing_is_written() 
 }
 
 #[test]
+#[ignore = "full check: needs the real bd"]
 fn texts_and_metadata_come_back_as_they_were_given() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     let mut store = new_store();
     let description = "--not a flag\n\n  indented\n@not-a-file\ttab\n";
@@ -123,9 +126,10 @@ fn texts_and_metadata_come_back_as_they_were_given() {
 
 /// The adapter says what `bd` stored, never what it was asked to store.
 #[test]
+#[ignore = "full check: needs the real bd"]
 fn what_the_tool_changes_in_a_text_is_told_as_the_tool_has_it() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     let mut store = new_store();
     // A new bead keeps the blanks around its title, a new title loses them.
@@ -153,9 +157,10 @@ fn what_the_tool_changes_in_a_text_is_told_as_the_tool_has_it() {
 }
 
 #[test]
+#[ignore = "full check: needs the real bd"]
 fn a_bead_without_a_title_and_a_comment_without_a_text_are_refused() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     let mut store = new_store();
     let id = task(&mut *store, "Task");
@@ -178,9 +183,10 @@ fn a_bead_without_a_title_and_a_comment_without_a_text_are_refused() {
 }
 
 #[test]
+#[ignore = "full check: needs the real bd"]
 fn an_actor_longer_than_the_tool_stores_is_refused_before_anything_is_written() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     let mut store = new_store();
     let id = task(&mut *store, "Task");
@@ -206,9 +212,10 @@ fn an_actor_longer_than_the_tool_stores_is_refused_before_anything_is_written() 
 /// For `bd` the assignee of an issue in progress is the one who works on
 /// it. For the facade being handed a bead and owning it are two facts.
 #[test]
+#[ignore = "full check: needs the real bd"]
 fn assignment_and_ownership_do_not_touch_each_other() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     let mut store = new_store();
     let id = task(&mut *store, "Task");
@@ -251,9 +258,10 @@ fn assignment_and_ownership_do_not_touch_each_other() {
 /// `bd` refuses both. The first is a wait without end by the facade's own
 /// rule for closing. For the second the facade has no word.
 #[test]
+#[ignore = "full check: needs the real bd"]
 fn a_bead_waits_neither_for_a_bead_above_it_nor_for_one_below_it() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     let mut store = new_store();
     let slayer = Actor::Slayer;
@@ -291,9 +299,10 @@ fn a_bead_waits_neither_for_a_bead_above_it_nor_for_one_below_it() {
 /// The facade lets a bead be closed that still waits for another one;
 /// `bd` does not, unless forced.
 #[test]
+#[ignore = "full check: needs the real bd"]
 fn a_bead_that_waits_for_an_open_one_can_be_closed() {
-    if skipped().is_some() {
-        return;
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
     }
     let mut store = new_store();
     let first = task(&mut *store, "First");

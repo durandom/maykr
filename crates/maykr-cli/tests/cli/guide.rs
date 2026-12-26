@@ -244,6 +244,20 @@ fn the_guide_to_onboard_leaves_the_go_to_the_slayer() {
     }
 }
 
+/// A seat can be taken by hand still. A way that is told is the one that
+/// needs no terminal opened before.
+#[test]
+fn the_guide_to_onboard_names_the_command_that_opens_the_uac_and_whose_it_is() {
+    let text = read("onboard");
+    let opens = "`maykr open uac` opens the UAC to talk to; the Slayer runs it";
+    assert!(text.contains(opens), "{text}");
+    for guide in GUIDES {
+        for old in ["maykr seat open", "maykr seat take"] {
+            assert!(!guide.text.contains(old), "{} names {old}", guide.name);
+        }
+    }
+}
+
 #[test]
 fn the_guide_to_onboard_says_what_a_try_of_the_check_in_the_chat_does_not_show() {
     let text = read("onboard");

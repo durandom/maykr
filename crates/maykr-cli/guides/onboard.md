@@ -29,4 +29,5 @@ With more than one Project every command that is about beads needs `--project <k
 
 Then leave the work to the daemon. It wakes the UAC, which cuts the work and hands each bead to
 a Sentinel in a worktree of its own. What passes the check lands. Do not work on a bead here.
-`maykr briefing` says how it goes, `maykr inbox` what waits for the Slayer.
+`maykr briefing` says how it goes, `maykr inbox` what waits for the Slayer. `maykr open uac` opens
+the UAC to talk to; the Slayer runs it.

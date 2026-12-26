@@ -17,10 +17,10 @@ use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use maykr_api::{Added, ByHand, Declaration, Parts, Placed, ProjectError, Projects};
+use maykr_api::{Added, ByHand, Declaration, MayOpen, Parts, Placed, ProjectError, Projects};
 use maykr_core::{
     Actor, Adopted, ArenaName, Bead, BeadError, BeadFilter, BeadId, BeadStore, BeadUpdate, Change,
-    ChangeSeq, ClaimNumber, Fact, NewBead, OldBead, ProjectKey, SeatAddress, Timestamp,
+    ChangeSeq, ClaimNumber, Fact, NewBead, OldBead, ProjectKey, RoleName, SeatAddress, Timestamp,
     ToolVersion, Worktrees,
 };
 use maykr_daemon::store_switch::{Opener, recover};
@@ -321,8 +321,8 @@ impl<P: Projects> Projects for BdProjects<P> {
         self.rest.by_hand(project)
     }
 
-    fn opens_in_yolo(&self, project: &ProjectKey) -> bool {
-        self.rest.opens_in_yolo(project)
+    fn openings(&self, project: &ProjectKey) -> BTreeMap<RoleName, MayOpen> {
+        self.rest.openings(project)
     }
 
     fn worktrees(&self, project: &ProjectKey, arena: &ArenaName) -> Option<Box<dyn Worktrees>> {

@@ -31,3 +31,13 @@ Never
 
 [harness]
 name = "claude"
+# The model: what [tiers] in the configuration of the harness names for it.
+tier = "flagship"
+
+# The Slayer may have a session of the PM opened, and sit at it.
+# This table is the last one of the file.
+[open]
+# Unless he chooses otherwise the checks of its harness stay on: it asks him before what the PM
+# may not do. With true it runs with them off (yolo): it can do whatever the account it runs in
+# can. A session the daemon starts by itself does not go by this line.
+yolo = false

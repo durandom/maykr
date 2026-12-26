@@ -21,19 +21,21 @@ use std::thread;
 use std::time::Duration;
 
 use maykr_api::{
-    Added, Api, Credentials, Parts, ProjectError, Projects, Reply, Request, Response, Settings,
-    Tokens, Verb,
+    Added, Api, Credentials, MayOpen, Parts, ProjectError, Projects, Reply, Request, Response,
+    Settings, Tokens, Verb,
 };
 use maykr_cli::Env;
 use maykr_core::harness::PlanFile;
-use maykr_core::harness_config::Host;
-use maykr_core::{ArenaName, ProjectKey, SummonId, Timestamp, Worktrees, env};
+use maykr_core::harness_config::{Host, Profile};
+use maykr_core::{ArenaName, ProjectKey, RoleName, SummonId, Tier, Timestamp, Worktrees, env};
+use maykr_daemon::allowed::Known;
 use maykr_daemon::arenas::ARENAS;
 use maykr_daemon::files::{self, DEFAULT_ROLES};
 use maykr_daemon::launch::{
     CONVERSATION, HOUSE, OPENING, TOKEN as TOKEN_FILE, random, session_dir,
 };
 use maykr_daemon::profiles;
+use maykr_daemon::programs::PROGRAMS;
 use maykr_daemon::{
     CONFIG_ENV, Endpoint, Home, Launching, Listener, RoleSetup, STATE_ENV, Setup, SocketTransport,
 };
@@ -55,7 +57,8 @@ const OVER: &str = "the-test-is-over";
 struct Factory {
     inner: FakeProjects,
     harness: ClaudeHarness,
-    roles: BTreeMap<maykr_core::RoleName, RoleSetup>,
+    roles: BTreeMap<RoleName, RoleSetup>,
+    openings: BTreeMap<RoleName, MayOpen>,
     sessions: PathBuf,
     work_dir: PathBuf,
     host: Host,
@@ -101,6 +104,10 @@ impl Projects for Factory {
             config: parts.config,
             steering: parts.steering,
         })
+    }
+
+    fn openings(&self, _: &ProjectKey) -> BTreeMap<RoleName, MayOpen> {
+        self.openings.clone()
     }
 
     fn worktrees(&self, project: &ProjectKey, arena: &ArenaName) -> Option<Box<dyn Worktrees>> {
@@ -271,7 +278,20 @@ fn with_daemon(scenario: impl FnOnce(&Caller, &str) + Send + 'static) {
     let file = profiles::global_file(&home, NAME);
     std::fs::create_dir_all(file.parent().expect("a directory")).expect("the profiles");
     std::fs::write(file, PROFILE).expect("a profile");
-    let files = files::load(&home, &project).expect("the configuration");
+    // Both have the harness. Nothing here runs what the file names.
+    let none = "\"/bin/false\"";
+    let own = format!("git = {none}\nmaykr = {none}\nshim = {none}\npath = []\n");
+    let mut programs = format!("store = {none}\nmux = {none}\n{own}");
+    for arena in ["ganymede", "triton"] {
+        let there = format!("[arena.{arena}]\n{own}[arena.{arena}.harness]\n{NAME} = {none}\n");
+        programs.push_str(&there);
+    }
+    std::fs::write(home.config().join(PROGRAMS), programs).expect("the programs");
+    let known = [Known {
+        name: NAME.to_owned(),
+        several: false,
+    }];
+    let files = files::load(&home, &project, &known).expect("the configuration");
 
     let work_dir = root.join("work");
     std::fs::create_dir_all(&work_dir).expect("a work directory");
@@ -285,6 +305,7 @@ fn with_daemon(scenario: impl FnOnce(&Caller, &str) + Send + 'static) {
         inner: fakes.clone(),
         harness: support::harness(),
         roles: files.setups.clone(),
+        openings: files.openings(),
         sessions: sessions.clone(),
         work_dir: work_dir.clone(),
         host: host.clone(),
@@ -477,6 +498,54 @@ fn a_session_that_ends_without_a_report_is_recorded_as_a_crash() {
 }
 
 #[test]
+fn a_session_runs_on_the_model_of_its_tier_and_a_label_on_its_bead_changes_the_next_one() {
+    with_daemon(|caller, project| {
+        let shipped = Profile::parse(PROFILE).expect("the shipped profile");
+        let models = shipped.models().expect("every tier").expect("a table");
+        let model = |of: &Launched| of.option("--model").map(str::to_owned);
+        let (task, seat) = task_assigned(caller, project);
+
+        // Each on the tier its shipped role file names.
+        let (uac, first) = (caller.next_uac(project), caller.next_session(&seat));
+        assert_eq!(model(&uac).as_deref(), Some(models.of(Tier::Flagship)));
+        assert_eq!(model(&first).as_deref(), Some(models.of(Tier::Balanced)));
+
+        // The UAC labels the bead with the command its prompt names. A
+        // second tier is refused.
+        assert_eq!(caller.agent(&uac, &["brief"]).0, 0);
+        let budget = ["label", "add", &task, "tier:budget"];
+        assert_eq!(caller.agent(&uac, &budget).0, 0);
+        let second = ["label", "add", &task, "tier:flagship"];
+        assert_eq!(caller.refused(&uac, &second), "bad_request");
+
+        // The session that ran was left alone. It ends, and the next one
+        // is on the tier of the label.
+        caller.program_ends(&first);
+        let next = caller.next_session(&seat);
+        assert_eq!(model(&next).as_deref(), Some(models.of(Tier::Budget)));
+    });
+}
+
+#[test]
+fn a_session_the_slayer_opens_runs_on_the_model_of_the_tier_its_role_file_names() {
+    with_daemon(|caller, project| {
+        let shipped = Profile::parse(PROFILE).expect("the shipped profile");
+        let models = shipped.models().expect("every tier").expect("a table");
+        caller.slayer(&["project", "add", project]);
+
+        let opened = caller.slayer(&["open", "uac"]);
+
+        // The one session of the seat is the one that was opened, and the
+        // shipped role file of the UAC names its tier.
+        let uac = caller.next_uac(project);
+        assert_eq!(opened["summon"], uac.id.to_string(), "{opened}");
+        assert_eq!(uac.option("--model"), Some(models.of(Tier::Flagship)));
+        // That file proposes yolo for it, and nobody chose otherwise.
+        assert_eq!(uac.option("--permission-mode"), Some("bypassPermissions"));
+    });
+}
+
+#[test]
 fn a_session_is_started_as_the_terminal_program_with_its_role_as_the_first_message() {
     with_daemon(|caller, project| {
         let (_, seat) = task_assigned(caller, project);
@@ -543,6 +612,7 @@ fn a_session_is_started_as_the_terminal_program_with_its_role_as_the_first_messa
         let settings = settings_of(&[file]);
         assert_eq!(settings["hooks"], serde_json::json!({}));
         assert_eq!(settings["env"]["DISABLE_AUTOUPDATER"], "1");
+        assert_eq!(settings["statusLine"]["command"], "maykr-statusline");
         assert_eq!(settings["theme"], "dark");
         let allow = settings["permissions"]["allow"].as_array().expect("rules");
         assert!(allow.contains(&serde_json::json!("Edit")), "{allow:?}");

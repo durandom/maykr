@@ -35,7 +35,7 @@ use maykr_harness_files::checkout::{self, Spot};
 #[cfg(test)]
 use maykr_harness_files::checkout::{cksum, main_checkout};
 use maykr_harness_files::host::{
-    From, Lock, changed, not_written, object_of, read_object, refused, replace, unreadable,
+    Lock, changed, not_written, object_of, read_object, refused, rewrite, unreadable,
 };
 use maykr_harness_files::json_text::Change;
 use serde_json::{Map, Value, json};
@@ -72,14 +72,20 @@ fn set_trust(state: &mut Map<String, Value>, path: &str) -> bool {
 /// The paths to write so that the program started at `spot` does not ask,
 /// given what the state trusts already.
 fn wanted(state: &Map<String, Value>, spot: &Spot) -> Result<Vec<String>, ConfigError> {
-    let (dir, top, home) = (&*spot.dir, &*spot.top, &*spot.home);
+    let (dir, top) = (&*spot.dir, &*spot.top);
+    // An entry covers everything below its directory.
+    let holds_the_home = |place: &Path| spot.home.starts_with(place);
     let text = |path: &Path| match path.to_str() {
         Some(text) => Ok(text.to_owned()),
         None => Err(refused(format!("{} is not text", path.display()))),
     };
-    if dir == home || top == home {
-        let why = "the harness keeps no trust for a home directory: a session works below it";
-        return Err(refused(format!("{}: {why}", dir.display())));
+    if holds_the_home(top) {
+        return Err(refused(format!(
+            "a session in {} needs trust for {}, and that would cover the whole home: it works in a \
+             directory below the home, and in no repository around it",
+            dir.display(),
+            top.display()
+        )));
     }
     let mut wanted = Vec::new();
     // The program's own walk: the directory and what lies above it, up to
@@ -89,7 +95,7 @@ fn wanted(state: &Map<String, Value>, spot: &Spot) -> Result<Vec<String>, Config
     if !trusted? {
         wanted.push(text(top)?);
     }
-    if let Some(main) = spot.main.as_deref().filter(|main| *main != home) {
+    if let Some(main) = spot.main.as_deref().filter(|main| !holds_the_home(main)) {
         let main = text(main)?;
         if !trusts(state, &main) {
             wanted.push(main);
@@ -124,7 +130,8 @@ fn read(file: &Path) -> Result<Map<String, Value>, ConfigError> {
     read_object(file)?.ok_or_else(|| never_ran(file))
 }
 
-fn never_ran(file: &Path) -> ConfigError {
+/// Why nothing is done with a state file that is not there.
+pub(crate) fn never_ran(file: &Path) -> ConfigError {
     let why = "it is not there: the harness has not been run and logged in by this user";
     unreadable(file, why)
 }
@@ -152,13 +159,13 @@ pub fn trust(file: &Path, dir: &Path, home: &Path) -> Result<Trusted, ConfigErro
         // The program rewrites this file whenever it likes: look again
         // under its lock, and write what was read there.
         let _lock = Lock::take(file)?;
-        let text = From::Here.text(file)?.ok_or_else(|| never_ran(file))?;
-        let state = object_of(file, &text)?;
-        let paths = wanted(&state, &spot)?;
-        if !paths.is_empty() {
-            replace(file, &with_trust(file, &text, state, &paths)?, false)?;
-        }
-        paths
+        rewrite(file, false, |text| {
+            let text = text.ok_or_else(|| never_ran(file))?;
+            let state = object_of(file, text)?;
+            let paths = wanted(&state, &spot)?;
+            let new = with_trust(file, text, state, &paths)?;
+            Ok((Some(new), paths))
+        })?
     };
     let state = read(file)?;
     if let Some(lost) = written.iter().find(|path| !trusts(&state, path)) {
@@ -301,6 +308,24 @@ mod tests {
     }
 
     #[test]
+    fn a_state_file_that_is_a_link_stays_one() {
+        let scratch = Scratch::new("{}");
+        let dir = scratch.dir("work");
+        let theirs = scratch.dir("away").join("state");
+        fs::rename(scratch.file(), &theirs).unwrap();
+        std::os::unix::fs::symlink(&theirs, scratch.file()).unwrap();
+
+        assert_eq!(scratch.trust(&dir), Ok(Trusted::New));
+
+        assert_eq!(fs::read_link(scratch.file()).unwrap(), theirs);
+        let state = read_object(&theirs).unwrap().unwrap();
+        assert!(trusts(&state, key(&dir)));
+        for (dir, holds) in [(scratch.home(), 1), (scratch.dir("away"), 1)] {
+            assert_eq!(fs::read_dir(dir).unwrap().count(), holds);
+        }
+    }
+
+    #[test]
     fn a_state_file_that_is_broken_or_strange_stays_as_it_is() {
         for strange in [
             "{broken",
@@ -367,6 +392,83 @@ mod tests {
             );
         }
         assert_eq!(fs::read_to_string(scratch.file()).unwrap(), "{}");
+    }
+
+    /// A person may keep the home itself in a repository.
+    #[test]
+    fn a_home_that_is_a_repository_is_trusted_neither_as_a_top_nor_as_a_main_checkout() {
+        let scratch = Scratch::new("{}");
+        let home = scratch.home();
+        let gitdir = scratch.dir("home/.git/worktrees/fix");
+        let below = scratch.dir("home/work");
+
+        let refused = scratch.trust(&below).unwrap_err();
+
+        assert!(
+            matches!(refused, ConfigError::Refused { .. }),
+            "{refused:?}"
+        );
+        assert_eq!(fs::read_to_string(scratch.file()).unwrap(), "{}");
+        // Its worktree is trusted for itself.
+        let worktree = scratch.dir("trees/fix");
+        let text = format!("gitdir: {}\n", gitdir.display());
+        fs::write(worktree.join(".git"), text).unwrap();
+        assert_eq!(scratch.trust(&worktree), Ok(Trusted::New));
+        let state = scratch.state();
+        assert!(trusts(&state, key(&worktree)) && !trusts(&state, key(&home)));
+        assert_eq!(scratch.trust(&worktree), Ok(Trusted::Already));
+
+        // Nor is what lies above it trusted for its sake.
+        let scratch = Scratch::new("{}");
+        scratch.dir(".git");
+        let refused = scratch.trust(&scratch.home()).unwrap_err();
+        assert!(
+            matches!(refused, ConfigError::Refused { .. }),
+            "{refused:?}"
+        );
+    }
+
+    /// Its entry would cover the whole home as well.
+    #[test]
+    fn a_repository_around_the_home_is_trusted_neither_as_a_top_nor_as_a_main_checkout() {
+        let scratch = Scratch::new("{}");
+        let gitdir = scratch.dir(".git/worktrees/fix");
+        for dir in [scratch.dir("home/work"), scratch.dir("beside")] {
+            let refused = scratch.trust(&dir).unwrap_err();
+            assert!(
+                matches!(refused, ConfigError::Refused { .. }),
+                "{refused:?}"
+            );
+            // It names what would be trusted.
+            let around = scratch.0.display().to_string();
+            assert!(refused.to_string().contains(&around), "{refused}");
+        }
+        assert_eq!(fs::read_to_string(scratch.file()).unwrap(), "{}");
+        // Its worktree is trusted for itself.
+        let worktree = scratch.dir("trees/fix");
+        let text = format!("gitdir: {}\n", gitdir.display());
+        fs::write(worktree.join(".git"), text).unwrap();
+        assert_eq!(scratch.trust(&worktree), Ok(Trusted::New));
+        let state = scratch.state();
+        assert!(trusts(&state, key(&worktree)) && !trusts(&state, key(&scratch.0)));
+        assert_eq!(scratch.trust(&worktree), Ok(Trusted::Already));
+    }
+
+    /// What lies in a directory says of which repository it is a worktree,
+    /// and that may be somebody else's word.
+    #[test]
+    fn a_directory_cannot_name_another_one_to_be_trusted() {
+        let scratch = Scratch::new("{}");
+        let dir = scratch.dir("unpacked");
+        fs::write(dir.join(".git"), "gitdir: /.git/worktrees/unpacked\n").unwrap();
+
+        assert_eq!(scratch.trust(&dir), Ok(Trusted::New));
+
+        let projects = &scratch.state()["projects"];
+        assert_eq!(
+            *projects,
+            json!({key(&dir): {"hasTrustDialogAccepted": true}})
+        );
     }
 
     // The values `cksum` prints on this host and the check value of POSIX.

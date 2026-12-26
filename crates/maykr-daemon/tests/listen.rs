@@ -298,6 +298,8 @@ fn factory() -> Config {
         arena: "first".parse().unwrap(),
         scope: SeatScope::Project,
         claims: false,
+        model: Default::default(),
+        tiers: None,
     };
     Config {
         project: "maykr".parse().unwrap(),
@@ -308,6 +310,7 @@ fn factory() -> Config {
         max_starts: 3,
         max_hops: DEFAULT_MAX_HOPS,
         hold_deadline: DEFAULT_HOLD_DEADLINE,
+        silent_after: Duration::ZERO,
     }
 }
 

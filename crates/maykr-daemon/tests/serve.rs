@@ -4,6 +4,7 @@
 mod scratch;
 
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixStream;
@@ -14,15 +15,15 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use maykr_api::wire::{answer_of, request_line};
+use maykr_api::wire::{answer_of, request_line, written};
 use maykr_api::{
-    Added, Api, CameFrom, Credentials, Envelope, Parts, ProjectError, Projects, Reply, Request,
-    Response, Settings, Tokens, Transport, Verb,
+    Added, Api, CameFrom, Credentials, Envelope, MayOpen, Parts, ProjectError, Projects, Reply,
+    Request, Response, Settings, Tokens, Transport, Verb,
 };
 use maykr_core::rule::SeatScope;
 use maykr_core::{
-    ArenaName, Ledger, LedgerError, LedgerState, ProjectKey, Timestamp, Tool, ToolVersion, Wanted,
-    Worktrees,
+    ArenaName, Ledger, LedgerError, LedgerState, ProjectKey, RoleName, Timestamp, Tool,
+    ToolVersion, Wanted, Worktrees,
 };
 use maykr_daemon::backups::{Backups, BeforeAnUpgrade, Copies, Plan};
 use maykr_daemon::process::{LOCK, Lock, LockError};
@@ -128,6 +129,10 @@ impl Projects for Slowed {
         })
     }
 
+    fn openings(&self, project: &ProjectKey) -> BTreeMap<RoleName, MayOpen> {
+        self.inner.openings(project)
+    }
+
     fn worktrees(&self, project: &ProjectKey, arena: &ArenaName) -> Option<Box<dyn Worktrees>> {
         self.inner.worktrees(project, arena)
     }
@@ -142,6 +147,8 @@ fn config() -> Config {
         arena: "ganymede".parse().unwrap(),
         scope,
         claims: false,
+        model: Default::default(),
+        tiers: None,
     };
     Config {
         project: key("maykr"),
@@ -152,6 +159,7 @@ fn config() -> Config {
         max_starts: 3,
         max_hops: 4,
         hold_deadline: Duration::from_secs(600),
+        silent_after: Duration::ZERO,
     }
 }
 
@@ -302,52 +310,52 @@ fn a_request_waits_for_one_slow_beat_at_most_however_many_projects_are_slow() {
     );
     let (calls, queue) = mpsc::channel();
     let stop = Arc::new(AtomicBool::new(false));
+    let beats = Arc::new(AtomicUsize::new(0));
     let asker = {
-        let stop = Arc::clone(&stop);
+        let (stop, beats) = (Arc::clone(&stop), Arc::clone(&beats));
         thread::spawn(move || {
-            let mut answered = 0;
+            let mut waits_since = Vec::new();
             for _ in 0..12 {
                 thread::sleep(Duration::from_millis(45));
                 let (call, answer) = call(health());
                 calls.send(call).unwrap();
-                answered += usize::from(answer.recv().is_ok());
+                // Read when the request is in the queue for certain.
+                waits_since.push(beats.load(Ordering::SeqCst));
+                answer.recv().expect("an answer");
             }
             stop.store(true, Ordering::SeqCst);
-            answered
+            waits_since
         })
     };
-    // When each request came and was answered, and when each beat began.
-    let (mut requests, mut beats) = (Vec::new(), Vec::new());
-    serve::run(&mut daemon, &queue, clock, &stop, |event| {
-        let now = Instant::now();
-        match event {
-            Event::Answered { waited, took, .. } => requests.push((now - *took - *waited, now)),
-            Event::Turned { took, .. } => beats.push((now - *took, *took)),
-            Event::Kept { .. } => panic!("this daemon keeps no backups"),
-            Event::Tidied { .. } => panic!("this daemon has no chore"),
+    // How many beats were over when each request was answered, how long it
+    // had waited, and how long the slowest beat took.
+    let (mut over_by, mut longest, mut slowest) = (Vec::new(), Duration::ZERO, Duration::ZERO);
+    serve::run(&mut daemon, &queue, clock, &stop, |event| match event {
+        Event::Answered { waited, .. } => {
+            over_by.push(beats.load(Ordering::SeqCst));
+            longest = longest.max(*waited);
         }
+        Event::Turned { took, .. } => {
+            beats.fetch_add(1, Ordering::SeqCst);
+            slowest = slowest.max(*took);
+        }
+        Event::Kept { .. } => panic!("this daemon keeps no backups"),
+        Event::Tidied { .. } => panic!("this daemon has no chore"),
     });
-    assert_eq!(asker.join().unwrap(), 12);
-    let slowest = beats.iter().map(|(_, took)| *took).max().unwrap();
+    let waits_since = asker.join().unwrap();
+    assert_eq!((waits_since.len(), over_by.len()), (12, 12));
     assert!(slowest >= by, "a slow beat takes its time: {slowest:?}");
-    let longest = requests
-        .iter()
-        .map(|(came, answered)| *answered - *came)
-        .max();
     assert!(
-        longest.unwrap() >= by / 4,
+        longest >= by / 4,
         "no request ever waited: the test shows nothing ({longest:?})"
     );
-    // One job in hand, never two: no beat begins while a request waits.
-    // (The request counts as come a moment after it was made: its sender
-    // notes the time before it sends.)
-    let moment = Duration::from_millis(20);
-    for (came, answered) in &requests {
-        let begun_meanwhile = beats
-            .iter()
-            .filter(|(began, _)| *began > *came + moment && *began < *answered)
-            .count();
-        assert_eq!(begun_meanwhile, 0, "a beat began while a request waited");
+    // One job in hand, never two: that one comes to its end, and then the
+    // request is answered. The beats are counted and no clock is read, so a
+    // busy host changes nothing: a sender that is held up right after it
+    // sent counts too few at worst.
+    for (since, over) in waits_since.iter().zip(&over_by) {
+        let waited_for = over.saturating_sub(*since);
+        assert!(waited_for <= 1, "a request waited for {waited_for} beats");
     }
 }
 
@@ -701,6 +709,27 @@ fn a_line_longer_than_any_request_ends_the_connection_unanswered() {
     assert_eq!(answer, "");
     assert!(server.join().unwrap().is_err());
     assert_eq!(*asked.lock().unwrap(), 0);
+}
+
+#[test]
+fn an_answer_may_be_longer_than_any_request() {
+    // As the whole history is, taken away as JSON.
+    let scratch = Scratch::new("serve-answer");
+    let endpoint = Endpoint::Unix(scratch.path().join("d.sock"));
+    let listener = Listener::bind(&endpoint).unwrap();
+    let version = "x".repeat(2 * MAX_LINE as usize);
+    let answer = Response::Done(Reply::Health { version });
+    let line = written(&answer.clone().into());
+    let server = thread::spawn(move || {
+        let client = listener.accept().unwrap();
+        client.serve(|_| Some(line.clone()))
+    });
+    let envelope = Envelope {
+        request: Request::new(Verb::Health {}),
+        token: None,
+    };
+    assert_eq!(SocketTransport::new(endpoint).call(&envelope), Ok(answer));
+    server.join().unwrap().unwrap();
 }
 
 // The end.

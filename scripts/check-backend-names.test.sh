@@ -5,7 +5,8 @@ set -eu
 here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 check="$here/check-backend-names.sh"
 tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
+ended=
+trap 'rm -rf "$tmp"; [ -n "$ended" ] || exit 1' EXIT
 failed=0
 
 # clean_tree <name>: a core without any backend name. Sets $root.
@@ -97,4 +98,5 @@ if [ "$failed" -ne 0 ]; then
     echo "check-backend-names.test.sh: FAILED"
     exit 1
 fi
+ended=1
 echo "check-backend-names.test.sh: all passed"

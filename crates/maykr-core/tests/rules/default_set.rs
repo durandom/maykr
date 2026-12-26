@@ -5,8 +5,8 @@ use std::collections::BTreeSet;
 
 use maykr_core::rule::{DEFAULT_RULES, MatchContext, Outcome, RuleSet, WhyNot};
 use maykr_core::{
-    Actor, ActorKind, Bead, BeadKind, Change, ChangeKind, InboxKind, LandingResult, Reaction,
-    ReactionName, Report, SessionEnd, Verdict, WaitingOn,
+    Actor, ActorKind, Bead, BeadKind, BeadState, Change, ChangeKind, InboxKind, LandingResult,
+    Reaction, ReactionName, Report, SessionEnd, Verdict, WaitingOn,
 };
 
 use crate::{
@@ -17,7 +17,7 @@ use crate::{
 const SENTINEL: &str = "sentinel@maykr/maykr-12";
 
 /// The ids of the default set, in the order of the file.
-const IDS: [&str; 19] = [
+const IDS: [&str; 23] = [
     "r1",
     "r2",
     "r3",
@@ -34,6 +34,10 @@ const IDS: [&str; 19] = [
     "landing-refused",
     "ready-assigned",
     "ready-unassigned",
+    "wait-over",
+    "gave-up",
+    "nothing-to-land",
+    "silent",
     "alarm",
     "gate",
     "landing",
@@ -189,6 +193,18 @@ fn waiting() -> ChangeKind {
     }
 }
 
+/// The session of a seat ended with the report "gave up".
+fn gave_up_of(seat: &str) -> ChangeKind {
+    ChangeKind::SessionEnded {
+        seat: parsed(seat),
+        end: SessionEnd::Reported {
+            report: Report::GaveUp {
+                reason: "The test host is gone.".to_owned(),
+            },
+        },
+    }
+}
+
 fn landing(result: LandingResult) -> ChangeKind {
     ChangeKind::LandingResult { result }
 }
@@ -314,6 +330,26 @@ fn firing() -> Vec<(&'static str, Scene, Reaction)> {
             "ready-unassigned",
             scene(Actor::Daemon, ChangeKind::BecameReady, task()),
             woken("uac@maykr", "ready-unassigned"),
+        ),
+        (
+            "wait-over",
+            scene(Actor::Daemon, ChangeKind::BecameReady, owned_task()),
+            woken(SENTINEL, "wait-over"),
+        ),
+        (
+            "gave-up",
+            scene(Actor::Daemon, gave_up_of(SENTINEL), owned_task()),
+            woken("uac@maykr", "gave-up"),
+        ),
+        (
+            "nothing-to-land",
+            scene(Actor::Daemon, done(None), owned_task()),
+            woken("uac@maykr", "nothing-to-land"),
+        ),
+        (
+            "silent",
+            scene(Actor::Daemon, ChangeKind::TimerFired, owned_task()),
+            woken("uac@maykr", "silent"),
         ),
         // Nobody said go on what broke outside.
         (
@@ -443,6 +479,36 @@ fn silent() -> Vec<(&'static str, Scene, WhyNot)> {
             scene(Actor::Daemon, ChangeKind::BecameReady, assigned_task()),
             WhyNot::Assigned,
         ),
+        // Nobody owns it: nobody waited for anything.
+        (
+            "wait-over",
+            scene(Actor::Daemon, ChangeKind::BecameReady, assigned_task()),
+            WhyNot::NotOwned,
+        ),
+        // The coordinating role gave up itself: its report is on the tracker.
+        (
+            "gave-up",
+            scene(
+                Actor::Daemon,
+                gave_up_of("uac@maykr"),
+                bead(BeadKind::Tracker),
+            ),
+            WhyNot::BeadKind {
+                kind: BeadKind::Tracker,
+            },
+        ),
+        // There is a head: the gate runs and the landing follows.
+        (
+            "nothing-to-land",
+            scene(Actor::Daemon, done(Some(HEAD)), owned_task()),
+            WhyNot::OtherChange,
+        ),
+        // Nobody works on it any more.
+        (
+            "silent",
+            scene(Actor::Daemon, ChangeKind::TimerFired, assigned_task()),
+            WhyNot::NotOwned,
+        ),
         // A hold on the bead of an incident silences it.
         (
             "alarm",
@@ -516,6 +582,23 @@ fn an_incident_that_rings_a_sixth_time_is_told_to_the_slayer_once() {
     assert_eq!(ring(4).reactions(), [woken("uac@maykr", "alarm")]);
     assert_eq!(ring(5).outcome("alarm"), Outcome::AfterBound(notice()));
     assert_eq!(ring(6).reactions(), []);
+}
+
+#[test]
+fn an_owner_whose_wait_is_over_is_woken_only_with_go() {
+    let over = || scene(Actor::Daemon, ChangeKind::BecameReady, owned_task());
+    // The owner, and not the coordinating role beside it.
+    assert_eq!(over().reactions(), [woken(SENTINEL, "wait-over")]);
+    assert_eq!(over().without_go().reactions(), []);
+    assert_eq!(
+        over().without_go().outcome("wait-over"),
+        Outcome::NotFired(WhyNot::NoGo)
+    );
+    assert_eq!(
+        over().after("wait-over", 10).reactions(),
+        [notice()],
+        "ten wakes on one bead are enough"
+    );
 }
 
 #[test]
@@ -658,6 +741,74 @@ fn a_red_gate_goes_back_to_the_owner_three_times_at_most() {
         assert_eq!(seat, &parsed("uac@maykr"));
         assert_eq!(rule, &parsed(id));
         assert_eq!(red(4).reactions(), [], "{id}");
+    }
+}
+
+#[test]
+fn an_owner_that_gave_up_wakes_the_coordinating_role() {
+    let gave_up = |attempts| {
+        let ended = gave_up_of(SENTINEL);
+        scene(Actor::Daemon, ended, owned_task()).after("gave-up", attempts)
+    };
+    for attempts in [0, 1, 2] {
+        let woken = [woken("uac@maykr", "gave-up")];
+        assert_eq!(gave_up(attempts).reactions(), woken);
+    }
+    assert_eq!(gave_up(3).reactions(), [notice()]);
+    assert_eq!(gave_up(4).reactions(), []);
+    // It is news, as a landing is: nobody starts the work again by it.
+    let woken = [woken("uac@maykr", "gave-up")];
+    assert_eq!(gave_up(0).without_go().reactions(), woken);
+    assert_eq!(gave_up(0).held().reactions(), []);
+}
+
+#[test]
+fn work_with_nothing_to_land_wakes_the_coordinating_role_when_it_is_done() {
+    let woken = [woken("uac@maykr", "nothing-to-land")];
+    let done_with = |bead| scene(Actor::Daemon, done(None), bead);
+    assert_eq!(done_with(owned_task()).reactions(), woken);
+    // The bead may be closed, and nobody's, before the daemon reads that its
+    // session ended.
+    let mut closed = task();
+    closed.state = BeadState::Closed;
+    assert_eq!(done_with(closed).reactions(), woken);
+    // With a head the gate runs, and nothing else happens yet.
+    let head = scene(Actor::Daemon, done(Some(HEAD)), owned_task());
+    let gate = Reaction::RunGate {
+        bead: parsed("maykr-12"),
+        head: parsed(HEAD),
+    };
+    assert_eq!(head.reactions(), [gate]);
+}
+
+#[test]
+fn a_silent_session_wakes_the_coordinating_role_twice_and_then_the_slayer_hears_of_it() {
+    let fell_silent = |attempts| {
+        scene(Actor::Daemon, ChangeKind::TimerFired, owned_task()).after("silent", attempts)
+    };
+    let woken = [woken("uac@maykr", "silent")];
+    for attempts in [0, 1] {
+        assert_eq!(fell_silent(attempts).reactions(), woken);
+    }
+    assert_eq!(fell_silent(2).reactions(), [notice()]);
+    assert_eq!(fell_silent(3).reactions(), []);
+    // It is news: it needs no go.
+    assert_eq!(fell_silent(0).without_go().reactions(), woken);
+    assert_eq!(fell_silent(0).held().reactions(), []);
+}
+
+#[test]
+fn a_report_of_the_coordinating_role_itself_wakes_nobody() {
+    // A seat that owns no bead has the end of its session on the tracker.
+    let done_by_uac = ChangeKind::SessionEnded {
+        seat: parsed("uac@maykr"),
+        end: SessionEnd::Reported {
+            report: Report::Done { head: None },
+        },
+    };
+    for ended in [done_by_uac, gave_up_of("uac@maykr")] {
+        let report = scene(Actor::Daemon, ended, bead(BeadKind::Tracker));
+        assert_eq!(report.reactions(), []);
     }
 }
 

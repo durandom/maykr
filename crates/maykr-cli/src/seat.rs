@@ -18,11 +18,6 @@ use crate::{Env, onboard};
 /// what only a take needs.
 pub const TAKE: [&str; 2] = ["seat", "take"];
 
-/// The two words that have the daemon open a session for the seat. That
-/// one needs no terminal and keeps no token: the daemon starts the session
-/// and hands it its token itself.
-pub const OPEN: [&str; 2] = ["seat", "open"];
-
 /// What differs in a seat taken by hand from one the daemon fills: said
 /// once, when it is taken, after what the role is told.
 pub const BY_HAND: [&str; 4] = [

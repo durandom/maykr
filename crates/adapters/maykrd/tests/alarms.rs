@@ -345,7 +345,7 @@ fn the_check_names_a_project_whose_rules_know_no_alarm() {
 fn store_tool() -> Option<PathBuf> {
     let tool = std::env::var("MAYKR_TEST_BD").unwrap_or_default();
     if tool == "skip" {
-        println!("left out: MAYKR_TEST_BD=skip");
+        maykr_testkit::not_run(&"MAYKR_TEST_BD=skip");
         return None;
     }
     let tool = PathBuf::from(tool);
@@ -361,6 +361,7 @@ fn store_tool() -> Option<PathBuf> {
 /// too long. Here every character of every text has four of them, and the
 /// id is the longest there is.
 #[test]
+#[ignore = "full check: needs the real bd and git"]
 fn the_work_store_takes_the_longest_texts_an_incident_can_have() {
     let Some(tool) = store_tool() else {
         return;
@@ -394,6 +395,7 @@ fn the_work_store_takes_the_longest_texts_an_incident_can_have() {
 /// one that is started after it finds the bead again, closes it, and opens
 /// it when the incident rings again.
 #[test]
+#[ignore = "full check: needs the real bd and git"]
 fn an_incident_wakes_the_uac_over_one_bead_for_every_daemon_and_no_log_holds_its_text() {
     let Some(tool) = store_tool() else {
         return;

@@ -5,22 +5,20 @@
 //! text the program of a session wrote: every line of it stands indented
 //! or behind its key, so none can pass for a line of maykr's own.
 
-use maykr_api::{ArenaRow, ScreenView, SessionRow, ToldView};
+use maykr_api::{ArenaRow, ProjectProblem, ScreenView, SessionRow, ToldView};
 
-use crate::render::Ctx;
+use crate::render::{Ctx, slayer_only};
 use crate::toon::{Cell, Toon, span};
 
 fn age(told: &ToldView) -> Cell {
     Cell::maybe(told.age_ms.map(span))
 }
 
-/// The state of a session in words: how one that ended did, and that one
-/// that was stopped has no terminal left to look at.
+/// The state of a session in words: how one that ended did.
 fn state(session: &SessionRow) -> String {
     match (session.state.as_str(), session.exit_code) {
         ("exited", Some(code)) => format!("exited with code {code}"),
         ("exited", None) => "exited and left no code".to_owned(),
-        ("stopped", _) => "stopped and its terminal closed".to_owned(),
         (state, _) => state.to_owned(),
     }
 }
@@ -105,6 +103,17 @@ pub fn list(
     }
 }
 
+/// The Projects whose sessions are missing in the list, and why.
+pub fn not_listed(out: &mut Toon, problems: &[ProjectProblem]) {
+    let rows: Vec<Vec<Cell>> = problems
+        .iter()
+        .map(|missing| vec![Cell::text(&missing.project), Cell::text(&missing.problem)])
+        .collect();
+    if !rows.is_empty() {
+        out.table(0, "not_listed", &["project", "problem"], &rows);
+    }
+}
+
 pub fn show(
     out: &mut Toon,
     hints: &mut Vec<String>,
@@ -158,4 +167,9 @@ pub fn show(
     }
     let bead = format!("show {}", session.bead);
     hints.push(ctx.run(&bead, "for the bead it was woken for"));
+    // Where a terminal is, one can go to it.
+    if !matches!(screen, ScreenView::Gone {}) {
+        let switch = format!("session switch {}", ctx.parsed.arg(0));
+        hints.push(slayer_only(&ctx.run(&switch, "to go to it")));
+    }
 }

@@ -22,3 +22,5 @@ maykr-guard-dcg = { path = "../guard-dcg" }
 
 [dev-dependencies]
 maykr-git-lab = { path = "../git-lab" }
+# Says which tests did nothing.
+maykr-testkit = { path = "../../maykr-testkit" }

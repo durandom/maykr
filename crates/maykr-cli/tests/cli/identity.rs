@@ -3,7 +3,7 @@
 //! of a session nobody is a seat, for every command there is.
 
 use maykr_api::{Envelope, Response, Transport, TransportError};
-use maykr_cli::args::For;
+use maykr_cli::args::{Command, For};
 use maykr_cli::commands::COMMANDS;
 use maykr_cli::{Env, TOKEN_ENV, USAGE};
 
@@ -235,16 +235,18 @@ fn no_command_has_a_flag_that_says_who_is_calling() {
     let said = [
         "actor", "as", "from", "session", "token", "who", "user", "role", "sudo",
     ];
+    // `--who` exists once: for whose changes the history is searched.
+    let searched = |command: &Command, flag: &str| command.path == ["history"] && flag == "who";
     for command in COMMANDS {
         for flag in command.flags {
             assert!(
-                !said.contains(&flag.name),
+                !said.contains(&flag.name) || searched(command, flag.name),
                 "{} has --{}",
                 command.name(),
                 flag.name
             );
         }
-        for flag in said {
+        for flag in said.into_iter().filter(|flag| !searched(command, flag)) {
             for value in [Some("slayer"), None] {
                 let mut args: Vec<String> = command.path.iter().map(|w| (*w).to_owned()).collect();
                 args.push(format!("--{flag}"));
@@ -269,6 +271,14 @@ fn no_command_has_a_flag_that_says_who_is_calling() {
         b.m.w
             .fails(Some(&b.m.w.slayer), &["report", "waiting", "--slayer"]);
     assert_eq!((exit, code.as_str()), (1, "not_a_seat"));
+    // `--who` says nothing about the caller either: a session that searches
+    // for the Slayer stays in its own Project, and without a token nobody
+    // is let in.
+    let line = ["history", "--who", "slayer", "--project", "other"];
+    let (exit, code) = b.m.w.fails(Some(&b.session), &line);
+    assert_eq!((exit, code.as_str()), (1, "other_project"));
+    let (exit, code) = b.m.w.fails(None, &line);
+    assert_eq!((exit, code.as_str()), (1, "no_token"));
 }
 
 #[test]

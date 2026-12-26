@@ -10,6 +10,7 @@ use maykr_core::steering::Action;
 use maykr_core::{ChangeSeq, ClaimNumber, InboxKind, Report, WaitingOn};
 
 use crate::args::{Command, Flag, For, Parsed};
+use crate::{history, opening};
 
 /// How many beads a list gives when no limit is named.
 pub const DEFAULT_LIMIT: u32 = 100;
@@ -219,7 +220,7 @@ pub static COMMANDS: &[Command] = &[
     Command {
         path: &["ask"],
         who: For::Agent,
-        does: "Ask the Slayer for a decision about a bead",
+        does: "Ask the Slayer for a decision about a bead; question and options may go to their phone: no secret in them",
         args: &[("bead", true), ("question", true)],
         flags: &[
             Flag::many(
@@ -362,14 +363,27 @@ pub static COMMANDS: &[Command] = &[
         },
     },
     Command {
+        path: &["waits"],
+        who: For::Both,
+        does: "Show who waits for whom, since when, why, and what to do about it",
+        args: &[],
+        flags: &[LIMIT],
+        examples: &["maykr waits"],
+        build: |p| Ok(Verb::Waits { limit: limit(p)? }),
+    },
+    Command {
         path: &["changes"],
         who: For::Both,
-        does: "List what happened in the work store, oldest first",
+        does: "Follow what happens in one Project by number, oldest first (`maykr history` looks back by time)",
         args: &[],
         flags: &[
             Flag::value("since", "n", "Only changes after this number (default 0)"),
-            Flag::value("bead", "bead", "Only the changes of this bead: its history"),
-            LIMIT,
+            Flag::value(
+                "bead",
+                "bead",
+                "Only the changes of this bead, without what lies below it",
+            ),
+            Flag::value("limit", "n", "The most to show, the oldest (default 100)"),
         ],
         examples: &["maykr changes --since 120", "maykr changes --bead maykr-7"],
         build: |p| {
@@ -380,6 +394,41 @@ pub static COMMANDS: &[Command] = &[
             Ok(Verb::Changes {
                 since: ChangeSeq(since),
                 bead: p.typed_opt("bead")?,
+                limit: limit(p)?,
+            })
+        },
+    },
+    Command {
+        path: &["history"],
+        who: For::Both,
+        does: "Look back by time over who did what, for the Slayer in every Project (`maykr changes` follows one by number)",
+        args: &[],
+        flags: &[
+            Flag::value("bead", "bead", "Only this bead and everything below it"),
+            Flag::value(
+                "who",
+                "actor",
+                "Only what slayer, maykrd or a seat did; with a seat also the mail to it and what else names it",
+            ),
+            Flag::value(
+                "since",
+                "time",
+                "Only from then on: a span (30m, 2h, 7d) or a time in UTC (2026-12-23T04:26:40Z)",
+            ),
+            Flag::value("limit", "n", "The most to show, the newest (default 100)"),
+            FULL,
+        ],
+        examples: &[
+            "maykr history --since 2h",
+            "maykr history --bead maykr-1 --who slayer",
+            "maykr history --who uac@maykr --since 1d --full",
+            "maykr history --limit <total> --json",
+        ],
+        build: |p| {
+            Ok(Verb::History {
+                bead: p.typed_opt("bead")?,
+                who: p.opt("who").map(history::who).transpose()?,
+                since: p.opt("since").map(history::since).transpose()?,
                 limit: limit(p)?,
             })
         },
@@ -661,7 +710,7 @@ pub static COMMANDS: &[Command] = &[
     Command {
         path: &["session", "show"],
         who: For::Both,
-        does: "Show what a session says and its screen; of a seat the one that runs, else the last that ended",
+        does: "Show what a session says and its screen; of a seat the one that runs, else the last that ended by itself",
         args: &[("seat|summon", true)],
         flags: &[],
         examples: &[
@@ -671,6 +720,24 @@ pub static COMMANDS: &[Command] = &[
         build: |p| {
             Ok(Verb::SessionShow {
                 session: p.typed(0)?,
+            })
+        },
+    },
+    Command {
+        path: &["session", "switch"],
+        who: For::Slayer,
+        does: "Go to a session: the app that is connected to the mux of its Arena is asked to show it; of a seat the one that runs, else the last that ended by itself",
+        args: &[("seat|summon", true)],
+        flags: &[],
+        examples: &[
+            "maykr session switch sentinel@maykr/maykr-7",
+            "maykr session switch 41:r4-assign:sentinel@maykr/maykr-7",
+        ],
+        // The terminal is added in `run`: it comes from the environment.
+        build: |p| {
+            Ok(Verb::SessionSwitch {
+                session: p.typed(0)?,
+                asked_from: None,
             })
         },
     },
@@ -942,6 +1009,42 @@ pub static COMMANDS: &[Command] = &[
         build: |_| Err("a Project is proposed from its checkout".to_owned()),
     },
     Command {
+        path: &opening::OPEN,
+        who: For::Slayer,
+        does: "Open a session of a role for you to talk to, in the mux of its Arena, and go there; it stays after a report, until `maykr seat leave`. One that is open is not opened twice: you go to that one. Without a role: list the roles you can open and what their role files propose",
+        args: &[("role", false)],
+        flags: &[
+            Flag::value(
+                "harness",
+                "name",
+                "The harness that runs it (default: the one its role file names)",
+            ),
+            Flag::value(
+                "yolo",
+                "on|off",
+                "on: it can do whatever the account it runs under can, also while nobody looks; off: it asks you before what its role may not do (default: what its role file proposes)",
+            ),
+        ],
+        examples: &[
+            "maykr open",
+            "maykr open uac",
+            "maykr open uac --yolo off --project maykr",
+        ],
+        // The terminal is added in `run`: it comes from the environment.
+        build: |p| {
+            if p.args.is_empty() {
+                opening::no_choice(p)?;
+                return Ok(Verb::Openings {});
+            }
+            Ok(Verb::SeatOpen {
+                role: p.typed(0)?,
+                harness: p.opt("harness").map(str::to_owned),
+                yolo: opening::yolo(p)?,
+                asked_from: None,
+            })
+        },
+    },
+    Command {
         path: &["seat", "take"],
         who: For::Slayer,
         does: "Make the session you opened in this terminal the one of the role that coordinates the Project: run from inside that session, in a checkout of the Project or with --project",
@@ -954,7 +1057,7 @@ pub static COMMANDS: &[Command] = &[
     Command {
         path: &["seat", "leave"],
         who: For::Both,
-        does: "Give back a seat that was taken by hand, or end the session the daemon opened for a seat; without a name the one of this terminal, whose commands are the Slayer's again afterwards",
+        does: "Give back a seat that was taken by hand, or end the session the daemon opened for a seat; without a name the seat of this terminal, whose commands are the Slayer's again afterwards, and in any other terminal the seat of the role that coordinates the Project",
         args: &[("seat", false)],
         flags: &[],
         examples: &["maykr seat leave", "maykr seat leave uac@maykr"],
@@ -966,15 +1069,6 @@ pub static COMMANDS: &[Command] = &[
             };
             Ok(Verb::SeatLeave { seat })
         },
-    },
-    Command {
-        path: &["seat", "open"],
-        who: For::Slayer,
-        does: "Have the daemon open a session of the role that coordinates the Project, in the mux of the role's Arena, for you to switch to and talk to; it stays after a report, until `maykr seat leave`. One that is open is not opened twice: the answer says where it is",
-        args: &[],
-        flags: &[],
-        examples: &["maykr seat open", "maykr seat open --project maykr"],
-        build: |_| Ok(Verb::SeatOpen {}),
     },
     Command {
         path: &["worktree", "show"],

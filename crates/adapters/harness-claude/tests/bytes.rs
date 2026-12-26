@@ -12,9 +12,10 @@ use std::path::{Path, PathBuf};
 use maykr_core::HarnessConfig;
 use maykr_core::harness_config::{ConfigError, Host, Profile, Setting, Trusted, Value};
 use maykr_harness_claude::config::settings_file;
-use maykr_harness_claude::trust::state_file;
+use maykr_harness_claude::trust::{STATE as STATE_FILE, state_file};
+use maykr_harness_claude::{BACKUP, PROFILE};
 use serde_json::json;
-use support::{STATE, Scratch, harness, key, one_project_more, state_and_trusted, text};
+use support::{SHARED, STATE, Scratch, harness, key, one_project_more, state_and_trusted, text};
 
 struct Stage {
     _scratch: Scratch,
@@ -191,6 +192,46 @@ fn a_worktree_and_its_main_checkout_are_two_entries_and_no_other_change() {
     assert_eq!(read(&state_file(&host)), expected);
 }
 
+/// The program holds the lock of its state file, writes the file in one
+/// step and gives the lock back; `ours` runs from before that.
+fn beside_the_program(file: &Path, theirs: &str, ours: impl FnOnce()) {
+    let (new, lock) = (file.with_extension("new"), file.with_extension("json.lock"));
+    std::fs::write(&new, theirs).unwrap();
+    std::fs::create_dir(&lock).unwrap();
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            std::fs::rename(&new, file).unwrap();
+            std::fs::remove_dir(&lock).unwrap();
+        });
+        ours();
+    });
+    assert!(!lock.exists());
+}
+
+#[test]
+fn what_the_program_writes_while_its_lock_is_waited_for_is_kept() {
+    let stage = Stage::new();
+    let file = state_file(&stage.host);
+    let (theirs, expected) = state_and_trusted(&stage.dir);
+    std::fs::write(&file, "{\"projects\": {}}").unwrap();
+    beside_the_program(&file, &theirs, || {
+        assert_eq!(stage.trust(), Ok(Trusted::New));
+    });
+    assert_eq!(read(&file), expected);
+
+    // A key of the profile that the program keeps there.
+    let profile = Profile::parse("[managed]\ncopyOnSelect = false\n[held]\n").unwrap();
+    std::fs::write(&file, "{}").unwrap();
+    beside_the_program(&file, "{\"counter\": 1.10}", || {
+        let applied = harness().apply(&profile, &stage.host).unwrap();
+        assert_eq!(applied.set, ["copyOnSelect"]);
+    });
+    assert_eq!(read(&file), "{\"counter\": 1.10, \"copyOnSelect\": false}");
+    let kept = stage.host.home.join(format!("{STATE_FILE}{BACKUP}"));
+    assert_eq!(read(&kept), "{\"counter\": 1.10}");
+}
+
 /// What cannot be written into without a guess, and a word of the answer.
 fn unsafe_states(name: &str) -> Vec<(Vec<u8>, &'static str)> {
     let deep = format!("{{\"a\":{}{}}}", "[".repeat(200), "]".repeat(200));
@@ -268,7 +309,7 @@ fn a_managed_key_changes_no_other_byte_of_the_settings_or_of_the_state() {
     std::fs::write(state_file(&host), side(state, false)).unwrap();
     let mut profile = Profile::parse(
         "[managed]\n\"env.DISABLE_AUTOUPDATER\" = \"1\"\nhooks = {}\ncopyOnSelect = false\n\
-         \"sandbox.network.ports\" = [1, 2]\n",
+         \"sandbox.network.ports\" = [1, 2]\n[held]\n",
     )
     .unwrap();
     profile
@@ -282,6 +323,28 @@ fn a_managed_key_changes_no_other_byte_of_the_settings_or_of_the_state() {
 }
 
 #[test]
+fn of_a_settings_file_with_three_owners_only_our_key_changes() {
+    let scratch = Scratch::new("bytes");
+    let host = scratch.host("home");
+    let file = settings_file(&host);
+    let shipped = Profile::parse(PROFILE).unwrap();
+    let ours = |value: &str| format!(",\n    \"DISABLE_AUTOUPDATER\": {value}");
+    let after = SHARED.replace("OURS", &ours("\"1\""));
+
+    // It is not there yet; or a hand has changed it.
+    for before in [String::new(), ours("\"0\""), ours("{\"z\": 1.10}")] {
+        std::fs::write(&file, SHARED.replace("OURS", &before)).unwrap();
+
+        let applied = harness().apply(&shipped, &host).unwrap();
+
+        assert_eq!(applied.set, ["env.DISABLE_AUTOUPDATER"]);
+        assert_eq!(read(&file), after, "{before}");
+        assert!(harness().apply(&shipped, &host).unwrap().is_nothing());
+        assert_eq!(read(&file), after);
+    }
+}
+
+#[test]
 fn settings_that_cannot_be_written_into_safely_stop_the_whole_of_it() {
     let scratch = Scratch::new("bytes");
     let host = scratch.host("home");
@@ -290,17 +353,20 @@ fn settings_that_cannot_be_written_into_safely_stop_the_whole_of_it() {
     let state = "{\"copyOnSelect\": true, \"copyOnSelect\": true}";
     let profile = |text: &str| Profile::parse(text).unwrap();
 
-    let env = profile("[managed]\n\"env.DISABLE_AUTOUPDATER\" = \"1\"\n");
+    let env = profile("[managed]\n\"env.DISABLE_AUTOUPDATER\" = \"1\"\n[held]\n");
     let refused = harness().apply(&env, &host).unwrap_err();
     assert!(refused.to_string().contains("twice"), "{refused}");
     assert_eq!(read(&settings_file(&host)), settings);
+    // The look says so too, and has no row that nobody can write.
+    assert_eq!(harness().drift(&env, &host), Err(refused));
 
     // The state is looked at before the settings are written.
     std::fs::write(settings_file(&host), "{}").unwrap();
     std::fs::write(state_file(&host), state).unwrap();
-    let both = profile("[managed]\ncopyOnSelect = false\ntheme = \"dark\"\n");
+    let both = profile("[managed]\ncopyOnSelect = false\ntheme = \"dark\"\n[held]\n");
     let refused = harness().apply(&both, &host).unwrap_err();
     assert!(refused.to_string().contains("twice"), "{refused}");
+    assert_eq!(harness().drift(&both, &host), Err(refused));
     assert_eq!(read(&settings_file(&host)), "{}");
     assert_eq!(read(&state_file(&host)), state);
 }
@@ -315,7 +381,7 @@ fn a_number_that_is_as_declared_is_no_drift() {
         0.300_000_000_000_000_04,
         5e-324,
     ];
-    let mut profile = Profile::default();
+    let mut profile = Profile::parse("[held]\n").unwrap();
     let all = numbers.iter().map(|number| Value::Float(*number)).collect();
     let all = Setting::Managed(Value::Array(all));
     profile.declare(key("numbers"), all).unwrap();

@@ -29,6 +29,20 @@ fn a_seat_prints_what_it_is_built_from() {
 }
 
 #[test]
+fn the_title_of_a_seat_is_its_role_and_its_bead_when_it_has_one() {
+    for (seat, title) in [
+        ("uac@maykr", "uac"),
+        ("sentinel@token-burn/tb-12", "sentinel tb-12"),
+        ("sentinel@maykr-2/vega-0h4c.106", "sentinel vega-0h4c.106"),
+    ] {
+        let seat: SeatAddress = parsed(seat);
+        assert_eq!(seat.title(), title);
+        // It names no Project, so it can never pass for an address.
+        assert!(seat.title().parse::<SeatAddress>().is_err());
+    }
+}
+
+#[test]
 fn a_seat_rejects_malformed_text() {
     let cases = [
         (

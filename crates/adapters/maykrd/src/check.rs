@@ -1,14 +1,16 @@
 //! `maykrd check`: reads the whole configuration of a home and says what
 //! is missing or wrong, one line each with what to do.
 //!
-//! It opens nothing for writing, makes no directory, runs no program on
-//! this host but the one that reaches another and, for their versions
-//! alone, git and the harness, and listens nowhere. An
-//! Arena that is another host is asked by commands that only look
-//! (`check_there`). A key file is asked for its kind and its mode and is
-//! never read, and of a secret it is asked whether a value lies there. No
-//! line repeats the text of a file.
+//! It opens nothing for writing, makes no directory and listens nowhere.
+//! On this host it runs four programs: the one that reaches another host,
+//! git and the harness for their versions alone, and the mux's tool, which
+//! asks the server for its sessions and for the apps that are connected.
+//! No server is started by that. An Arena that is another host is asked by
+//! commands that only look (`check_there`). A key file is asked for its
+//! kind and its mode and is never read, and of a secret it is asked whether
+//! a value lies there. No line repeats the text of a file.
 
+use std::collections::BTreeSet;
 use std::fmt;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -23,17 +25,18 @@ use maykr_daemon::programs::{self, PROGRAMS};
 use maykr_daemon::proof::{ALLOWED_SIGNERS, DEFAULT_IDENTITY};
 use maykr_daemon::tools::LocalExec;
 use maykr_daemon::{
-    DAEMON_FILE, DaemonConfig, DirShipping, FileSecrets, Home, Programs, SECRETS, TARGET_MARK,
-    evidence, files, profiles, utc,
+    DAEMON_FILE, DaemonConfig, DirShipping, FileSecrets, Home, Programs, ProjectFiles, SECRETS,
+    TARGET_MARK, evidence, files, profiles, utc,
 };
 use maykr_forge_token_github::Allowlist;
 use maykr_harness_claude::NAME as HARNESS;
 
 use crate::arena_tools::{RELEASED, programs_on};
-use crate::compose::{backups_dir, mint_file, server, tokens_file};
+use crate::compose::{backups_dir, fits_the_mux, mint_file, server, tokens_file};
+use crate::rest::known;
 use crate::run::clock;
-use crate::ways::is_here;
-use crate::{MINT, check_alarms, check_there};
+use crate::ways::{Ways, is_here};
+use crate::{MINT, check_alarms, check_bell, check_there, compose};
 
 /// How one thing stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -115,13 +118,23 @@ impl Report {
 }
 
 /// A text as one cell of a line: no comma and no line break ends it early.
+/// A character that moves the cursor, or that nobody sees, is written out:
+/// a name from a file could show a line that is none.
 pub(crate) fn cell(text: &str) -> String {
-    let plain = !text.contains([',', '"', '\n']) && !text.is_empty();
-    if plain {
-        return text.to_owned();
+    let mut flat = String::new();
+    for c in text.chars() {
+        match c {
+            '\n' => flat.push(' '),
+            '"' => flat.push('\''),
+            '\u{2028}' | '\u{2029}' => flat.extend(c.escape_unicode()),
+            c if c.is_control() || profiles::unseen(c) => flat.extend(c.escape_unicode()),
+            c => flat.push(c),
+        }
     }
-    let flat = text.replace('\n', " ").replace('"', "'");
-    format!("\"{flat}\"")
+    if text.contains([',', '"', '\n']) || text.is_empty() {
+        flat = format!("\"{flat}\"");
+    }
+    flat
 }
 
 impl fmt::Display for Report {
@@ -153,7 +166,7 @@ pub(crate) fn daemon_runs(home: &Home) -> bool {
     UnixStream::connect(home.socket()).is_ok()
 }
 
-fn is_program(path: &Path) -> Result<(), &'static str> {
+pub(crate) fn is_program(path: &Path) -> Result<(), &'static str> {
     match fs::metadata(path) {
         Err(_) => Err("is not there"),
         Ok(meta) if !meta.is_file() => Err("is no file"),
@@ -231,6 +244,28 @@ fn check_versions_here(arena: &Arena, programs: &Programs, report: &mut Report) 
     };
     let exec = LocalExec::new(arena.name.clone(), home);
     check_there::check_versions(arena, &exec, &there, &name, report);
+}
+
+/// The daemon's own file. Gives what the rest of the check goes by: that of
+/// a file the daemon does not start with is nobody's setting.
+fn check_daemon_file(home: &Home, report: &mut Report) -> DaemonConfig {
+    let read = DaemonConfig::read(home).map_err(|error| error.to_string());
+    let config = match read.and_then(|config| fits_the_mux(&config).map(|()| config)) {
+        Ok(config) => config,
+        Err(error) => {
+            report.fix(Status::Wrong, DAEMON_FILE, error, "correct the file");
+            return DaemonConfig::default();
+        }
+    };
+    let over = config
+        .listen
+        .map_or_else(String::new, |address| format!(" and on {address}"));
+    let message = format!(
+        "listens on its socket{over}; a project rests {} s between beats",
+        config.rhythm.as_secs()
+    );
+    report.add(Status::Ok, DAEMON_FILE, message);
+    config
 }
 
 /// What the daemon would place on other hosts: whether anybody asks for
@@ -367,6 +402,61 @@ fn check_arenas(home: &Home, report: &mut Report) -> Option<Arenas> {
     Some(arenas)
 }
 
+/// The names, or the word that there is none.
+fn listed(names: &[String]) -> String {
+    if names.is_empty() {
+        return "none".to_owned();
+    }
+    names.join(", ")
+}
+
+/// What the role files of a Project say about whom a person sits at, and
+/// about sessions nobody sits at: the roles the Slayer may have opened, with
+/// what he is proposed, and those the daemon starts without the checks of
+/// their harness (yolo). The lists that are not in force are said, too: one
+/// that is written wrong looks like one for a harness that comes later.
+fn check_roles(name: &str, files: &ProjectFiles, report: &mut Report) {
+    let by_hand = files.setups.iter().filter_map(|(role, setup)| {
+        let yolo = if setup.open?.yolo { ", yolo" } else { "" };
+        Some(format!("{role} ({}{yolo})", setup.harness))
+    });
+    let by_hand: Vec<String> = by_hand.collect();
+    let message = format!("opened by hand: {}", listed(&by_hand));
+    report.add(Status::Ok, name, message);
+
+    let known: Vec<String> = known().into_iter().map(|known| known.name).collect();
+    let (mut alone, mut idle) = (Vec::new(), Vec::new());
+    let mut nobodys = BTreeSet::new();
+    for (role, setup) in &files.setups {
+        let (lists, runs_on) = (&setup.yolo_alone, &setup.harness);
+        if lists.contains(runs_on) {
+            alone.push(format!("{role} on {runs_on}"));
+        } else if !lists.is_empty() {
+            let lists = lists.join(" and ");
+            idle.push(format!("{role} lists {lists} and runs on {runs_on}"));
+        }
+        nobodys.extend(lists.iter().filter(|listed| !known.contains(listed)));
+    }
+    let mut said = vec![format!("without checks by itself: {}", listed(&alone))];
+    said.extend(idle);
+    let no_harness = |name: &&String| {
+        format!("{name} is no harness this maykrd has: there it counts for nothing")
+    };
+    said.extend(nobodys.iter().map(no_harness));
+    let (status, fix) = if nobodys.is_empty() {
+        let quiet = alone.is_empty();
+        let status = if quiet { Status::Ok } else { Status::Note };
+        (status, String::new())
+    } else {
+        let fix = format!(
+            "it has: {}. Correct the name in the role file, or leave it for a maykrd that has it",
+            known.join(", ")
+        );
+        (Status::Note, fix)
+    };
+    report.fix(status, name, said.join("; "), fix);
+}
+
 fn check_project(
     home: &Home,
     project: &ProjectKey,
@@ -377,26 +467,10 @@ fn check_project(
 ) {
     let name = format!("project {project}");
     let before = report.problems();
-    match files::load(home, project) {
+    match files::load(home, project, &known()) {
         Err(error) => report.fix(Status::Wrong, &name, error, "correct the file it names"),
         Ok(files) => {
-            for (role, setup) in &files.setups {
-                if setup.harness != HARNESS {
-                    report.fix(
-                        Status::Wrong,
-                        &name,
-                        format!("the role {role} names the harness {}", setup.harness),
-                        format!("this daemon has only {HARNESS}: name that"),
-                    );
-                } else if programs.is_some_and(|p| !p.harness.contains_key(HARNESS)) {
-                    report.fix(
-                        Status::Missing,
-                        &name,
-                        format!("the role {role} runs with {HARNESS}, which {PROGRAMS} names no program for"),
-                        format!("add {HARNESS} = \"<path>\" under [harness] there"),
-                    );
-                }
-            }
+            check_roles(&name, &files, report);
             for (role, config) in &files.config.roles {
                 let complete = arenas
                     .and_then(|arenas| arenas.get(&config.arena))
@@ -410,19 +484,20 @@ fn check_project(
                         format!("the role {role} runs in the arena {}, which lacks a home, a work directory or a mux", config.arena),
                         format!("complete that arena in {ARENAS}"),
                     );
+                    // Until then nobody can say what may run there.
+                    continue;
                 }
-            }
-            let global = profiles::global_file(home, HARNESS);
-            if !files.setups.is_empty() && !global.is_file() {
-                report.fix(
-                    Status::Missing,
-                    &name,
-                    format!(
-                        "{} is not there: its sessions would run with nothing declared",
-                        global.display()
-                    ),
-                    "run `maykrd init`, which writes the shipped one, and look it over",
-                );
+                let setup = files.setups.get(role);
+                // Without that file no harness has a program, and that is
+                // said on a line of its own.
+                let Some(setup) = setup.filter(|_| programs.is_some()) else {
+                    continue;
+                };
+                // The daemon opens no Project with such a role.
+                if let Err(refused) = setup.allows(&setup.harness) {
+                    let message = format!("the role {role}: {}", refused.message);
+                    report.fix(Status::Wrong, &name, message, refused.fix);
+                }
             }
         }
     }
@@ -692,32 +767,24 @@ pub fn check_at(home: &Home, now: Timestamp) -> Report {
         );
     }
 
-    match DaemonConfig::read(home) {
-        Ok(config) => {
-            let over = config
-                .listen
-                .map_or_else(String::new, |address| format!(" and on {address}"));
-            let message = format!(
-                "listens on its socket{over}; a project rests {} s between beats",
-                config.rhythm.as_secs()
-            );
-            report.add(Status::Ok, maykr_daemon::DAEMON_FILE, message);
-        }
-        Err(error) => report.fix(
-            Status::Wrong,
-            maykr_daemon::DAEMON_FILE,
-            error,
-            "correct the file",
-        ),
-    }
+    let config = check_daemon_file(home, &mut report);
     let arenas = check_arenas(home, &mut report);
     let programs = check_programs(home, &mut report);
     if let (Some(arenas), Some(programs)) = (&arenas, &programs) {
         for arena in arenas.list().iter().filter(|arena| is_here(arena)) {
             check_versions_here(arena, programs, &mut report);
+            // A tool that is no program is named already.
+            if is_program(&programs.mux).is_ok() {
+                let mux = compose::mux(&config, arenas, programs, &Ways::default());
+                let apps = check_there::check_mux(arena, mux, &mut report);
+                report.0.extend(apps);
+            }
         }
         check_releases(programs, &mut report);
-        check_there::check(home, arenas, programs, &mut report);
+        check_there::check(home, &config, arenas, programs, &mut report);
+    }
+    if let Some(arenas) = &arenas {
+        crate::check_texts::check(home, arenas, programs.as_ref(), &mut report);
     }
 
     // Who the Slayer is.
@@ -780,6 +847,8 @@ pub fn check_at(home: &Home, now: Timestamp) -> Report {
     };
 
     check_secrets(home, arenas.as_ref(), &mut report);
+
+    check_bell::check(home, &mut report);
 
     // The Projects: those with a configuration, and those with a store.
     let configured = match files::projects(home) {

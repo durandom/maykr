@@ -666,6 +666,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "maykr-bell-program"
+version = "0.0.0"
+dependencies = [
+ "maykr-bounded",
+ "maykr-core",
+ "maykr-testkit",
+]
+
+[[package]]
 name = "maykr-bounded"
 version = "0.0.0"
 
@@ -674,6 +683,7 @@ name = "maykr-browser-ab"
 version = "0.0.0"
 dependencies = [
  "maykr-core",
+ "maykr-testkit",
  "serde_json",
 ]
 
@@ -834,8 +844,6 @@ dependencies = [
 name = "maykr-harness-codex"
 version = "0.0.0"
 dependencies = [
- "maykr-api",
- "maykr-cli",
  "maykr-core",
  "maykr-daemon",
  "maykr-engine",
@@ -876,6 +884,7 @@ dependencies = [
  "maykr-client",
  "maykr-core",
  "maykr-engine",
+ "maykr-terminal",
  "maykr-testkit",
  "ratatui",
  "serde_json",
@@ -924,8 +933,19 @@ dependencies = [
  "maykr-core",
  "maykr-git-lab",
  "maykr-guard-dcg",
+ "maykr-testkit",
  "memchr",
  "serde_json",
+]
+
+[[package]]
+name = "maykr-statusline"
+version = "0.0.0"
+dependencies = [
+ "maykr-core",
+ "maykr-git-lab",
+ "serde_json",
+ "unicode-width",
 ]
 
 [[package]]
@@ -963,6 +983,7 @@ dependencies = [
  "jsonwebtoken",
  "maykr-api",
  "maykr-bead-bd",
+ "maykr-bell-program",
  "maykr-bounded",
  "maykr-browser-ab",
  "maykr-client",
@@ -975,6 +996,9 @@ dependencies = [
  "maykr-gate-local",
  "maykr-git-lab",
  "maykr-harness-claude",
+ "maykr-harness-codex",
+ "maykr-harness-files",
+ "maykr-harness-pi",
  "maykr-hud",
  "maykr-mux-rex",
  "maykr-pager-pagerduty",

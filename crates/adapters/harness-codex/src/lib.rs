@@ -1,12 +1,60 @@
-//! The Harness facade (`maykr_core::Harness`) over codex: a shell. The
-//! adapter is not built yet. It has the name of the harness and the
-//! profile maykr ships for it, and refuses every plan, so no session is
-//! started with it.
+//! The Harness facade (`maykr_core::Harness`) and the managed
+//! configuration (`maykr_core::HarnessConfig`) over codex.
+//!
+//! A Session of maykr's is one `codex` process: the normal terminal
+//! program in a terminal of the mux, started with what the role is told
+//! and its first task as the first message. A person may attach to the
+//! terminal and type at any time; nothing else is a different start.
+//!
+//! Read from the help of codex 0.180.0 and from its source at the tag
+//! `rust-v0.180.0`, not from memory. No session was started for it: what
+//! only a run can show is for the real test (`tests/real.rs`).
+//!
+//! - `codex [OPTIONS] [PROMPT]` starts the terminal program with a first
+//!   message. `codex resume [OPTIONS] [SESSION_ID] [PROMPT]` continues a
+//!   conversation and sends the message into it. After `--` nothing is an
+//!   option.
+//! - No option names a new conversation: the program gives it its name, and
+//!   a plan does not know it.
+//! - `--no-daemon` keeps the commands of a session in its own process.
+//!   Without it a server that all sessions share runs them, and vega 1.0 saw
+//!   them get the environment of another session.
+//! - No option names a file with settings. They would have to lie in
+//!   `CODEX_HOME`, where the login and the transcripts are. So a plan has no
+//!   file: every setting is an option (`config`), and what of the user's own
+//!   files counts all the same is named (`Plan::leaks`).
+//! - Its status the program tells its terminal by itself, from 0.163.0 on
+//!   (OSC 7501), whenever the terminal keeps one.
+//!
+//! What stops a start with a question, and how each is avoided:
+//!
+//! - whether the directory is trusted: said before the start (`trust`);
+//! - whether hooks shall be trusted: they are off (`config`, `hooks`);
+//! - a new version of the program: a start with a message does not ask, and
+//!   the look for one is off;
+//! - a newer model than the chosen one: nothing prevents it. The check of a
+//!   version names a model of the profile that has a successor
+//!   (`provision`), and the daemon knows the question on the screen.
+//!
+//! How a file of a host is owned, locked and replaced is shared with the
+//! other harnesses (`maykr_harness_files`). Which files, which keys and what
+//! they mean is here.
 
-use std::path::PathBuf;
+mod arena;
+pub mod config;
+pub mod provision;
+pub mod toml_text;
+mod trust;
 
-use maykr_core::harness::{Ask, Plan};
-use maykr_core::{Harness, HarnessError};
+pub use arena::ArenaHarness;
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use maykr_core::harness::{Ask, Conversation, Plan};
+use maykr_core::harness_config::{Applied, ConfigError, Drift, Host, Profile, Rendered, Trusted};
+use maykr_core::{Harness, HarnessConfig, HarnessError};
+use maykr_harness_files::host::{From, refused};
 
 /// The harness. Every path is one in the Arena.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -27,64 +75,85 @@ pub const NAME: &str = "codex";
 /// `<config>/harness/codex.toml`, which only the Slayer changes.
 pub const PROFILE: &str = include_str!("../profile.toml");
 
-impl Harness for CodexHarness {
-    fn plan(&self, _ask: &Ask) -> Result<Plan, HarnessError> {
-        Err(HarnessError::Refused {
-            reason: format!("{NAME} is not built yet, so no session is started with it"),
-        })
+/// The program looks at the background of its terminal once, at its start,
+/// and paints its input box to fit. With this it uses the colours of the
+/// terminal itself, so the box can be read after a change between light and
+/// dark too. From vega 1.0 (`plugins/mux/help/spawn.md`).
+const COLOUR: (&str, &str) = ("FORCE_COLOR", "1");
+
+/// A path as the program is given it.
+fn absolute(path: &Path) -> Result<String, ConfigError> {
+    match path.to_str() {
+        Some(text) if path.is_absolute() => Ok(text.to_owned()),
+        _ => Err(refused(format!(
+            "{} is not an absolute path in text",
+            path.display()
+        ))),
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use maykr_core::harness::{Conversation, ConversationId, May};
-    use maykr_core::harness_config::{Profile, Setting, Value};
-    use maykr_testkit::harness_contract::ask_in;
-
-    use super::*;
-
-    /// No role and no choice of the Slayer gets a session out of it, and
-    /// the answer says which harness it was.
-    #[test]
-    fn the_shell_of_a_harness_that_is_not_built_refuses_every_plan() {
-        let harness = CodexHarness {
-            program: "/opt/arena/bin/codex".into(),
-            path: vec!["/opt/maykr/shims".into(), "/usr/bin".into()],
-        };
-        let resumed = Conversation::Resume(ConversationId::from_salt(7));
-        for may in [vec![], vec![May::Read], vec![May::Write, May::Shell]] {
-            for (asks, yolo) in [(false, false), (true, false), (true, true), (false, true)] {
-                for conversation in [Conversation::Fresh, resumed.clone()] {
-                    let mut ask = ask_in("/arena/sessions/42".into());
-                    ask.may = may.clone();
-                    (ask.asks, ask.yolo) = (asks, yolo);
-                    ask.model = asks.then(|| "a-model".to_owned());
-                    ask.conversation = conversation;
-
-                    let refused = harness.plan(&ask);
-
-                    let said = refused.expect_err("no plan").to_string();
-                    let why = format!("{NAME} is not built yet");
-                    assert!(said.contains(&why), "{said}");
-                }
-            }
-        }
+impl HarnessConfig for CodexHarness {
+    fn render(&self, ask: &Ask) -> Result<Rendered, ConfigError> {
+        Ok(Rendered {
+            // No option names a file: see the head of this file.
+            files: Vec::new(),
+            args: config::session(self, ask)?,
+            env: BTreeMap::from([
+                ("PATH".to_owned(), config::path(self)?),
+                (COLOUR.0.to_owned(), COLOUR.1.to_owned()),
+            ]),
+            instructions: ask.profile.instructions(),
+            leaks: config::leaks(),
+        })
     }
 
-    #[test]
-    fn the_shipped_profile_keeps_tokens_out_and_leaves_upgrades_to_the_daemon() {
-        let profile = Profile::parse(PROFILE).expect("a profile");
-        let declared: Vec<(String, &Setting)> = (profile.settings())
-            .map(|(key, setting)| (key.to_string(), setting))
-            .collect();
-        let off = Setting::Managed(Value::Boolean(false));
-        assert_eq!(
-            declared,
-            [
-                ("check_for_update_on_startup".to_owned(), &off),
-                ("mcp_servers".to_owned(), &Setting::Secret),
-                ("model_providers".to_owned(), &Setting::Secret),
-            ]
-        );
+    fn drift(&self, profile: &Profile, host: &Host) -> Result<Vec<Drift>, ConfigError> {
+        config::drift(From::Here, profile, host)
+    }
+
+    fn apply(&self, profile: &Profile, host: &Host) -> Result<Applied, ConfigError> {
+        config::apply(profile, host)
+    }
+
+    fn trust(&self, host: &Host, dir: &Path) -> Result<Trusted, ConfigError> {
+        trust::trust(host, dir)
+    }
+}
+
+impl Harness for CodexHarness {
+    fn plan(&self, ask: &Ask) -> Result<Plan, HarnessError> {
+        let refused = |error: ConfigError| HarnessError::Refused {
+            reason: error.to_string(),
+        };
+        let word = |text: &str| text.to_owned();
+        let mut command = vec![absolute(&self.program).map_err(refused)?];
+        let earlier = match &ask.conversation {
+            Conversation::Fresh => None,
+            Conversation::Resume(earlier) => Some(earlier.clone()),
+        };
+        if earlier.is_some() {
+            command.push(word("resume"));
+        }
+        command.push(word("--no-daemon"));
+        if let Some(model) = &ask.model {
+            command.extend([word("--model"), model.clone()]);
+        }
+        let rendered = self.render(ask).map_err(refused)?;
+        command.extend(rendered.args);
+
+        let initial_prompt = ask.first_message(&rendered.instructions)?;
+        // After `--` nothing is an option, whatever the text begins with.
+        command.push(word("--"));
+        command.extend(earlier.iter().map(|earlier| earlier.0.clone()));
+        command.push(initial_prompt.clone());
+
+        Ok(Plan {
+            command,
+            env: rendered.env,
+            files: rendered.files,
+            conversation: earlier,
+            initial_prompt,
+            leaks: rendered.leaks,
+        })
     }
 }

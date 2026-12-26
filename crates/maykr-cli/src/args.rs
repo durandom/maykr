@@ -10,7 +10,7 @@ use std::str::FromStr;
 
 use maykr_api::Verb;
 
-use crate::secret;
+use crate::{opening, secret};
 
 /// A flag of a command.
 #[derive(Debug, Clone, Copy)]
@@ -213,7 +213,8 @@ impl Parsed {
     }
 }
 
-fn typed<T>(text: &str) -> Result<T, String>
+/// A text as a value of a type, or what is wrong with it.
+pub fn typed<T>(text: &str) -> Result<T, String>
 where
     T: FromStr,
     T::Err: Display,
@@ -344,6 +345,12 @@ pub fn parse(
         }
         (None, Some(one)) => *one,
         (None, None) => {
+            // The words of the version before, `--help` behind them or not:
+            // the help of `seat` does not say what took their place.
+            if [word.as_str(), second.map_or("", String::as_str)] == opening::BEFORE {
+                let message = format!("unknown command \"{}\"", opening::BEFORE.join(" "));
+                return Err(Usage::new(message, [opening::INSTEAD.to_owned()]));
+            }
             let asks_help = globals.help || args[at..].iter().any(|a| a == "--help" || a == "-h");
             if asks_help {
                 return Ok((globals, Invocation::HelpGroup(group[0].path[0])));

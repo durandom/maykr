@@ -27,7 +27,14 @@ No human types into a session in any of them.
 - A backend name outside its adapter fails the check.
 - Code may be copied from vega 1.0 (`../vega`) when it fits a contract here; it arrives with
   its tests or gets them first.
-- One step at a time. A step is done when its exit test passes and `check` is green.
+- The everyday check is `sh scripts/check.sh`: no real tool, no waiting on a clock, about a
+  minute. A test that needs either carries `#[ignore = "full check: <why>"]`, and nothing else
+  does.
+- Whoever changes an adapter runs its marked tests too, before he hands over:
+  `sh scripts/in-memory-tmp.sh cargo test -p <crate> -- --include-ignored`.
+- `main` takes only a tree whose `sh scripts/gate.sh` ended with 0: the full check, and the
+  rehearsal with plain git's worktrees and with those of the worktree tool.
+- One step at a time. A step is done when its exit test passes and the gate is green.
 
 ## Steps
 
@@ -3235,6 +3242,7 @@ Project, spend metering, Arena fail-over, role memory, Keycard as a block.
       `seat` (a session opened by hand takes the UAC seat and gets the pointers),
       `open` (`maykr seat open`, `u` in the browser: the daemon opens the UAC's session;
       real yolo for it when the role file says `yolo = "opened"`, the Slayer's decision),
+      (since package `surfaces`: `maykr open uac`, `o`),
       `secrets` (sealed values on the daemon's host, `maykr secret list|set|run`),
       `arenas` (a second Arena; who a call without a token is depends on the way it came),
       `watch` (`maykr session list|show`: what runs and its last screen),
@@ -3248,6 +3256,298 @@ Project, spend metering, Arena fail-over, role memory, Keycard as a block.
       the commands of this bundle; an adopted bead may bring the label `alarm`.
       Open: nothing of this bundle ran with the real harness, a second host or a real secret.
       The points under "Decided (please confirm)" of each piece wait for the Slayer.
+- [x] 14. **Port from vega 1.0, second bundle.** Built and attacked as the first; the notes are
+      in `docs/port/<piece>.md`. In this bundle:
+      `history` (look back at what was done, by Project, bead or seat),
+      `notify` (the Bell: a decision that waits and that nobody answers rings the Slayer's
+      phone through a program the Slayer names, twice at most, never in the quiet hours;
+      `maykrd ring` tries it),
+      `service` (`maykrd service`: the host's own job runner starts the daemon at login and
+      again after a failure),
+      `orchestration` (`maykr waits` and the watch: a session that went silent, an owner who
+      waits for a bead long closed, work that was given up and a brief nobody fetched now
+      wake a seat or tell the Slayer; four rules more in the default set).
+      Decided at the merge: the four new rules stand before `alarm`, then `gate`, and
+      `landing` stays last. A closed decision is no longer in the Inbox, so it does not ring.
+      Found by the rehearsal at the merge and mended: a session that asked a question and
+      then reported that it waits for the answer was refused when the Slayer had answered a
+      moment before (a wait for a closed bead), so it never ended. Such a wait is taken while
+      the answer has not reached the seat.
+      Open: the same moment with `maykr report waiting --slayer` is taken, and still tells the
+      Slayer that nothing of it is in the Inbox; `maykr ask` hints `--bead <decision>` where
+      the role files say `--slayer`.
+      Open: the notices and `maykr waits` do not name `maykr session show <seat>`; history
+      by a seat does not show that seat's silence (the timer carries no seat).
+      Open: nothing of this bundle ran with a real phone, the host's real job runner or the
+      real mux. The points under "Decided (please confirm)" of each piece wait for the Slayer.
+- [x] 15. **Port from vega 1.0, third bundle, and the shared file code.** In this bundle:
+      `build-settings` (no build is incremental, debug information is packed, and the check
+      looks for loose object files, so a full build in many worktrees does not fill the disk),
+      `config` (`maykr-statusline`: one line for the foot of the terminal, a third program in
+      every release, named by the shipped harness configuration; details and what was left
+      out in `docs/port/config.md`),
+      `tiers` (a role names a tier, flagship, balanced or budget, or a model; the harness
+      profile says in `[tiers]` which model each tier is; a `tier:` label on the bead of the
+      seat wins; details in `docs/port/tiers.md`),
+      `files` (`crates/adapters/harness-files` holds what every harness adapter does alike
+      with a file of a host: lock, replace in one step, set a key and change no other byte,
+      own an instruction file whole, find the checkout of a directory; `harness-codex` and
+      `harness-pi` are there as shells that refuse every plan, and the names check knows
+      `codex` and `pi`; details in `docs/build/files.md`).
+      Decided at the merge: a session the Slayer opens starts on the model its role names, as
+      a summoned one does. A summon that stood at the cap and is then stopped by its tier
+      label no longer counts as waiting for a place.
+      Decided at the merge: the test that a stopped check leaves no process behind waits up
+      to thirty seconds for the system to take the killed ones away. At a load above twenty
+      the full check was red twice on a sound tree.
+      Needs a hand on a home set up before: `harness/claude.toml` gets `[tiers]` with all
+      three lines at its end, and `statusLine` inside `[managed]`, between the stop of the
+      old daemon and the start of the new one (`docs/port/tiers.md`, `docs/port/config.md`).
+      Without the table `maykr onboard` answers `unavailable` and names the file.
+      `[held]` as it is in the shipped file comes with them, before anything is written on a
+      host. Without that table maykr writes no settings there.
+      `maykrd drift` prints the table that an older file lacks.
+      Open: the look for loose object files is red after a build that was killed in the
+      middle, until `cargo clean`; nothing of `build-settings` ran on Linux before the CI.
+      Open: `ci` (the Gate asks the forge's own checks) is built and not in: two things it
+      takes for granted are not yet read off a real answer of the forge.
+      Not built, by the Slayer's word: `janitor` (a repository of its own), `review`.
+      Open: nothing of this bundle ran with a real model on a tier or the real harness.
+- [ ] 16. **Tabs, any harness, and the HUD as the place to steer from.** The Slayer,
+      2026-12-25. What is decided, before the first piece is in:
+      1. A Project is one session of the mux and every agent of it is a tab there.
+      2. The mux shows another session only when the Slayer asks for it. Which of the
+         Slayer's apps follows is a setting; without it all do.
+      3. One opener for any role replaces `maykr seat open`. By hand: `uac` and `pm`.
+      4. The harness and yolo are chosen at the opening, with defaults from the role file.
+      5. The HUD shows every session the daemon knows and is where the Slayer goes from one
+         to the other. A short choice is a floating box, long reading a page of its own.
+      6. A codex Sentinel runs without the harness's own brakes, as in vega 1.0.
+      7. The daemon knows per host and per Project which harness, and for pi which
+         provider, may run. Both must allow it.
+      8. pi has no permission system of its own. That weaker limit is accepted.
+      9. The guard against destructive commands of vega 1.0 is built in, with its tool. The
+         Slayer decided this knowing the rider of the tool's licence.
+      10. The instruction files of a host name neither vega nor maykr, and the daemon
+          manages them. Now, not when 1.0 ends: both programs run side by side, and vega 1.0
+          is changed where that needs it. This overtakes point 1 under "Left out" in
+          `docs/port/config.md`.
+      11. A settings file two programs write is shared by keys: each owns its keys and
+          leaves the others.
+      12. How hard a model thinks stands in the tiers table beside the model.
+      13. The tests must be fast: a quick check for every change, and the slow runs against
+          real tools only before a landing.
+      14. What the Slayer asks for is begun at once, beside what is still landing.
+      The order of the pieces: `held`, `codex`, `core`, `rules`, `iface`; then `mux`,
+      `daemon`, `surfaces` and a rehearsal, then the first install with tabs; then `guard`,
+      `room`, `effort`, `allowed`, `pi`.
+      Done, package `core`: the Mux facade the rest builds against, its contract (34 cases), its
+      fake, and today's adapter keeping to it. Notes: `docs/build/core.md`.
+      Decided: a stopped session is absent at once and in no list. The mux keeps no record that
+      it was stopped; the daemon knows. What is listed as ended ended by itself, and only of
+      that the tick keeps the newest 8. This overtakes what steps 6 and 8 say of a stopped
+      session and of how a session ended.
+      Decided: `Mux::switch_to` brings a session before the human. It is for an action a person
+      just took and is called by no rule and no tick. `Yes` names the apps that show it, `No`
+      says why none does; neither changes the session. `No` comes within two seconds and is no
+      error, so an app that does not react never makes an Arena count as away.
+      Decided: a seat the Slayer took by hand is not gone to.
+      Decided: the name of a seat for people is `SeatAddress::title`: `uac`, `sentinel tb-12`.
+      Decided: no verb closes a terminal that a person opened beside a session. What is left to
+      them loses the label, so one id has one session on the server too.
+      Open: until package `daemon` a stopped session leaves its directory for good. So nothing is
+      installed before it is in.
+      Open: `daemon` removes that directory at the stop, and the name of the conversation with
+      it. A session that is to resume one needs the name kept per seat.
+      Done, package `held`: a profile names the keys that others hold. maykr and vega 1.0
+      share the settings files of the harnesses, split by keys. `[held]` in the global profile
+      names the keys of the others, by owner; such a key is neither written nor drift on a
+      host, and a Session still gets what is declared for it. A key has one owner and lies
+      neither above nor below a declared one. maykr writes no settings of a host whose
+      profile does not have the table; an empty one says that nobody else writes. The shipped
+      profile names nine keys: eight of vega 1.0, and `hooks`. Notes: `docs/build/held.md`.
+      Decided: the text of a host's instruction file is apart from the instructions of a
+      Session: it is in no profile file and reaches no Session, and the `instructions` of a
+      profile reach no host. The file is owned whole once a text for the host is declared, and
+      left alone otherwise. The first write leaves what was there as `<file>.before-maykr`
+      for good, an empty file where there was nothing.
+      Decided: drift is every managed key that is missing or changed, every default that is
+      not set, and every key no layer declares and nobody holds, named without its value.
+      Decided: a link that leads nowhere in place of such a file is an error and stays. A
+      link in place of a file that others write into stays, and the file it leads to is
+      written. Before the first write everything is read and the lock is taken.
+      This overtakes what step 9 says of the take-over, of drift and of hooks nobody declared;
+      the contract of the configuration has 23 cases.
+      Open: whoever deletes `.before-maykr` gets a new one at the next write, and that can
+      hold maykr's text. On another host a link is still replaced by a file.
+      Done, package `mux`: the rex adapter keeps the sessions of a Project as the tabs of one rex
+      session, and shows a session to the human. Notes: `docs/build/mux.md`.
+      Decided: a session of maykr's is one terminal, in a window of its own, its tab, in the rex
+      session that carries the name of its Project. The label of the terminal is
+      `<namespace>@<mark>/<summon id> <bead>`; the mark is eight hex digits of a sum over the id
+      of the server's instance. The label of the window is the title of the seat. Only the label
+      of the terminal is read back. This overtakes what step 8 says of one rex session for every
+      session, of its label and of the instance label.
+      Decided: the session of a Project is found by its label, which must be the Project key sign
+      for sign. Of several, the one that holds a terminal of the mux, else the first listed. One
+      that a person made is used as it is.
+      Decided: a start makes the tab first and only then closes what an earlier session left
+      under the id. The adapter destroys no session of rex and closes no window: a stop closes
+      the terminal it made, by its id, and the rex session stays, also empty. This overtakes
+      "loses the label" under `core`, and what step 8 says of the order of a start.
+      Decided: a terminal of the earlier form (its label is exactly `<namespace> <id of the
+      instance>`) stops every verb that looks until a person closes it, and the refusal names it
+      by its label and by what rex calls it. A label that only begins so stops nothing. Nothing
+      reads the old form.
+      Decided: which apps go to a session is a setting of the mux, a list of app labels. Nothing
+      set: every connected app. A named app that is not connected is an answer, not an error. An
+      app went when it answered the request and did not refuse; what it shows cannot be read
+      back, so a surface says "asked". A switch answers within 1.5 seconds; cut off, it says no.
+      Decided: with an app open nobody can tell who looks at a session: `attached` is unknown,
+      said by nobody. This overtakes "an `app` client is a human: yes" in step 8.
+      Decided: the adapter follows no Arena, and `follow.rs` is gone. This overtakes what step 8
+      says of `rex events`.
+      Open: no real app was asked yet. The eye checks are in the notes.
+      Open: a tab or a rex session that a person closes in the app runs on, hidden, for a minute
+      (rex 1.0.1; ten by the documentation of a later one). The mux says "absent" for its agents
+      then and cannot stop them; a test holds this. The daemon must not take "absent" for
+      "ended" inside that time.
+      Done, package `iface`: what a surface and the daemon say to each other about opening a
+      session and going to one, the final role file, and the one place that says which harness
+      may run. The wire is closed for the first install. Notes: `docs/build/iface.md`.
+      Decided: the Slayer chooses harness and yolo each time he opens a session. What he leaves
+      out is what the role file says.
+      Decided: what the daemon starts by itself runs without checks only on a harness that the
+      role file lists by name (`[harness] yolo`). The shipped Sentinel lists codex, no other role
+      lists one.
+      Decided: a role can be opened by hand when its file has the table `[open]`. Shipped is the
+      UAC's. The old line `yolo = "opened"` is refused by name, and the refusal says what to
+      write instead. The table is refused on a role with a seat per bead.
+      Decided: `openings` says what can be opened and asks no mux. `session_switch` goes to a
+      session and changes nothing about it. An opening goes there by itself. That no app shows
+      it is part of the answer and no error.
+      Decided: which harness may run is said by one function (`maykr-daemon/src/allowed.rs`),
+      once per role when the files are read. The opener, the launcher, the browser and `maykrd
+      check` go by that answer.
+      Decided: the daemon opens no Project with a role whose own harness may not run.
+      Needs a hand on a home set up before: `roles/uac.toml` of each Project loses the line
+      `yolo = "opened"` and gets `[open]` with `yolo = true` as its last table, between the stop
+      of the old daemon and the start of the new one.
+      Open: the coordinating role alone is opened until package `daemon`. The command line and
+      the browser ask for the role `uac` by that name until package `surfaces`.
+      Done, package `rules`: a person sees how a host differs and puts it right. `maykrd drift` looks at claude, codex
+      and pi. It names what differs, what others hold, and what nobody declared. `maykrd apply` writes the rows of the
+      first table and nothing else. Notes: `docs/build/rules.md`. Who owns what beside vega 1.0, and the steps on a
+      host: `docs/port/beside.md`.
+      Decided: the instruction file of a host is one text of the configuration, byte for byte: `instructions.md`, or a
+      harness's own `harness/<name>.md`. A text that names a product of ours, or is empty, is refused with its line, and
+      then nothing is written on any host. maykr writes no text itself: `maykrd check` has the command that makes a file
+      its own source.
+      Decided: `maykrd check`, `maykrd drift` and `maykrd apply` never show a text of a host, whoever declared its key.
+      They count lines and the entries of a table that go.
+      Decided: a write leaves the mode of a file as it is, and is refused where another user owns the file.
+      Decided: `[held]` stands in the global file alone. In a file of a Project or a Role it is refused, and that file
+      is named.
+      Decided (please confirm): `maykrd apply` ends with 1 as long as anything is left, and is refused inside a Session.
+      Decided (please confirm): a layer that is a link leading nowhere stops every Project that reads it, at the next
+      start of the daemon. `maykrd check` names it.
+      Open: on another host nothing is written yet (package `far`).
+      Open: `[held]` counts for every host, so a settings file is taken whole when vega 1.0 has left the last one.
+      Open: when nobody holds `hooks` any more, `maykrd apply` takes every hook of a host. Which of them maykr declares
+      then is to be decided before the line `"others"` goes.
+      Done, package `codex`: the harness adapter for codex. It plans a start as the normal
+      terminal program, with every setting as an option and no file; trusts the directory before
+      the start by one entry at the end of `config.toml`, under the lock of vega 1.0; keeps the
+      settings of a host by the rules of `held`; and checks a version by trying every command line
+      a role can give, offline. Nothing calls it before `room`. Notes: `docs/build/codex.md`.
+      Decided: a codex session without a shell runs in the program's own sandbox with the network
+      on, since the socket of the daemon is closed without it. One with a shell has no sandbox. No
+      hook runs until `guard3`.
+      Decided: what codex cannot be given for one session (a skill, a plugin, a hook, a trusted
+      directory) is refused.
+      Open: no session of the real program was started. What it has to show is a list in
+      `docs/build/codex.md`.
+      Found in the review and mended: a repository the Slayer trusts could open any path to a
+      role that only reads, and three places could put a directory before the shims. A session
+      gets a sandbox under a name nobody can guess, and its `PATH` lies over all others. The
+      adapter of claude no longer trusts a repository that lies around the home.
+      Open: a role without `web` on codex still reaches the network; other variables of a
+      session can be set by `~/.codex/.env`; the servers and rules a repository brings load.
+      Done, package `fast`: the check has two tiers and a gate (the Slayer, 2026-12-25: the
+      tests must be fast). `sh scripts/check.sh` is the everyday check, `--full` runs every
+      test and is what CI runs, `sh scripts/gate.sh` runs the full check and both rehearsals at
+      once. The files of the tests lie on a volume in memory. Notes: `docs/build/fast.md`.
+      Decided: one mark, `#[ignore = "full check: <why>"]`, and only on a test that runs a real
+      tool, waits for seconds or starts hundreds of processes. The check names at its end every
+      test that did nothing because its tool is switched off.
+      This overtakes three calls named in earlier steps: "the check is `sh scripts/check.sh`"
+      is the everyday check now; the run on a second host (`MAYKR_TEST_REX_SSH`) needs
+      `--full`; `cargo test -p maykr-exec-ssh --test real` needs `-- --include-ignored`.
+      Open: nothing of the volume in memory ran on Linux before the CI. No check notices a
+      mark that was forgotten. `maykrd check` calls a backup "shipped never" while its first
+      copy is still on its way, so the rehearsals stay on the disk.
+      Mended after the first CI run: the test of the build settings names the mux tool itself,
+      because the CI switches it off and the gate refuses that. The volume in memory runs on
+      Linux.
+      Done, package `surfaces`: the Slayer chooses what he opens, sees every session and goes
+      to any of them, in the browser and in the shell. Notes: `docs/build/surfaces.md`.
+      Decided: `o` in the browser opens a box with the role, the harness and yolo, as the role
+      file proposes them; `y` opens it. `u` is gone. `maykr open [<role>]` takes the place of
+      `maykr seat open`, whose error names it. There is no alias.
+      Decided: the view Sessions (`S`) has every session the daemon knows, of all Projects.
+      Enter goes there, and so does `maykr session switch`. The view is asked for when somebody
+      looks and never by the clock. Its title says how old it is and what is missing in it.
+      Decided: a surface says which app was asked, and never that it shows anything. That none
+      was is an answer with its reason, and exit 0.
+      Decided: what lies over a view is a floating box, and fills the screen only on a small
+      terminal. The view beneath stays where it is.
+      Open: for a browser that is always open the list of the sessions could be asked for when
+      its terminal gets the focus. Esc does not leave the box while an opening is on its way.
+      The Slayer has not yet confirmed the seven points of the note ("Decided (please
+      confirm)").
+      Done, package `daemon`: the daemon uses the tabs and the opener. Notes:
+      `docs/build/daemon.md`. It landed together with `surfaces`: two tests of the surfaces
+      are red on either alone.
+      Decided: every role with one seat for the Project whose file has `[open]` can be opened
+      by hand. Shipped are `uac`, proposed with yolo, and `pm`, proposed without. A seat is
+      taken by hand for the coordinating role alone.
+      Decided: where a session the daemon started by itself is at work on the seat, the
+      opening starts none and goes there. It stays the daemon's and ends with its report.
+      Decided: a tier is what the harness that starts says it is. The model a role names
+      counts on its own harness alone. The ledger holds what the Slayer chose for an open
+      session.
+      Decided: a stop removes the directory of the session, on every host. One that ended by
+      itself keeps it until it is forgotten; three such are kept in each Arena. A link that
+      stands where the directory was is removed and not followed.
+      Decided (please confirm): a session that is gone without a stop of the daemon's may run
+      on. Its seat gets no other for 90 seconds (`HIDDEN_FOR`), counted by a clock that does
+      not jump, from the first look that missed it. Then it is stopped once more and is over.
+      The ledger holds which sessions run, and a stop is written there before it is made.
+      Decided: an Arena that was reached and does not list its sessions is not away. Its
+      reason is in the log and in `maykr waits` at once, and in the Inbox after a minute.
+      Decided: which apps are asked to show a session is the line `apps` in `daemon.toml`.
+      `maykrd check` prints it with the apps that are connected.
+      Decided (please confirm): the check asks the mux of the daemon's own host. That it does
+      not answer or does not list is a problem, and the check ends with 1.
+      Decided: every host is asked for the one program of a start before anything is made for
+      it.
+      This overtakes: "the tick keeps the newest 8" in steps 8 and 16 (3 now); "a session
+      that ended without a receipt counts like one that is certainly absent" in step 6, for
+      a session that is absent; "the files go when the mux forgets the session" for a session
+      that was stopped; the open point of step 8 on a start whose program does not exist;
+      and the open points of `core` (the directory of a stopped session), `mux` (a tab that
+      a person closes) and `iface` (the coordinating role alone is opened).
+      Needs a hand on a home set up before: `roles/pm.toml` of each Project gets `[open]`
+      with `yolo = false` as its last table. A `[tiers]` table with a tier missing in
+      `harness/claude.toml`, beside a role that names another harness, now refuses the
+      Project: `maykrd check` before the daemon is started anew.
+      Open: no answer says how an open session runs, though the ledger holds it. The notice
+      about a program that is missing says "was started 3 times" and names no program; only
+      the log does. A role that is moved to another mux of the same host while its session
+      runs gets a second session after the wait, and the directory of the first is removed:
+      stop the role's sessions before such a change. A jump of the clock while no daemon
+      runs is not seen. The wiring of the steady clock in `maykrd` has no test. The Slayer
+      has not yet confirmed the seven points of the note, the 90 seconds among them.
 ## Prerequisites
 
 Needed by step 11 unless noted. All are the Slayer's to grant or do.

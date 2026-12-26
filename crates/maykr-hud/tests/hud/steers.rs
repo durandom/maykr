@@ -176,7 +176,7 @@ fn a_go_is_for_what_was_shown_and_for_nothing_else() {
 #[test]
 fn a_long_preview_is_read_to_its_end_before_it_is_applied() {
     let mut m = mission();
-    m.desk.size = (60, 16);
+    m.desk.size = (60, 12);
     m.desk.press("w");
     m.desk.select(&m.mission.clone());
     let screen = m.desk.press("g");

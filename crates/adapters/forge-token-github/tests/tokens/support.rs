@@ -50,7 +50,13 @@ fn new_pair() -> Pair {
 /// the repository.
 pub fn pairs() -> &'static [Pair; 2] {
     static PAIRS: OnceLock<[Pair; 2]> = OnceLock::new();
-    PAIRS.get_or_init(|| [new_pair(), new_pair()])
+    // Side by side: finding the primes takes seconds in a debug build.
+    PAIRS.get_or_init(|| {
+        std::thread::scope(|scope| {
+            let other = scope.spawn(new_pair);
+            [new_pair(), other.join().expect("a pair of keys")]
+        })
+    })
 }
 
 /// A directory that goes when it is dropped.

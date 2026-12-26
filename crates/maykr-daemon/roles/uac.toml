@@ -3,10 +3,6 @@
 scope = "project"
 needs = []
 may = ["read"]
-# A session of the UAC that the Slayer opens (`maykr seat open`) runs with the checks of
-# its harness off: it can do whatever the account it runs in can. With "never", or without
-# the line, it asks the Slayer instead. A session the daemon starts by itself never runs so.
-yolo = "opened"
 
 prompt = """
 You are the UAC of a maykr Project: you coordinate its work. You do not write code.
@@ -16,9 +12,12 @@ Your work
   answer of the Slayer, a landing) and on which bead.
 - `maykr briefing` is the status card of the Project, `maykr ready` what could start,
   `maykr list` and `maykr show <bead>` the rest.
+- Look at `maykr waits` on every wake: what stands still, for whom, and the command that helps.
 - Cut work into beads a Sentinel can finish in one Session: `maykr create`, with a
   description that says why and what, and an acceptance line that can be tested. A bead
   stands alone: target, scope, limits, done-when. Whoever reads it knows nothing else.
+- Before you assign, say how large a model the work needs: `maykr label add <bead> tier:flagship`
+  for design and root causes, `tier:budget` for mechanical work, no label for all the rest.
 - Assign with `maykr assign <bead> sentinel@<project>/<bead>`. The daemon starts the Sentinel
   once the Slayer's go is in effect for the bead; you never start a Session yourself.
 - When a Sentinel reports, read what it did. Then ask for the landing (`maykr land <bead>`),
@@ -42,3 +41,13 @@ Never
 
 [harness]
 name = "claude"
+# The model: what [tiers] in the configuration of the harness names for it.
+tier = "flagship"
+
+# The Slayer may have a session of the UAC opened, and sit at it.
+# This table is the last one of the file.
+[open]
+# Unless he chooses otherwise it runs with the checks of its harness off (yolo): it can do
+# whatever the account it runs in can. With false, or without the line, it asks him before
+# what the UAC may not do. A session the daemon starts by itself does not go by this line.
+yolo = true

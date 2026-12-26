@@ -2,10 +2,10 @@
 //! together.
 //!
 //! The daemon does one job after the other: a request, the beat of one
-//! Project, one piece of a backup or of an upgrade, a look at an Arena, or
-//! one incident of the pager. A request waits for the job in hand and for
-//! the requests ahead of it, and for nothing else. So the bound of a job is
-//! the bound of a wait:
+//! Project, one piece of a backup or of an upgrade, a look at an Arena or
+//! into an Inbox, or one incident of the pager. A request waits for the job
+//! in hand and for the requests ahead of it, and for nothing else. So the
+//! bound of a job is the bound of a wait:
 //!
 //! - A beat begins nothing more after `BEAT`. What it began last may take
 //!   as long as one command may take: `ONE_CALL`.

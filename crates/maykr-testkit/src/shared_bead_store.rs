@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use maykr_core::{
@@ -16,10 +16,13 @@ use crate::{Crash, FakeBeadStore};
 /// engine, drops the engine and builds a new one over the same beads.
 #[derive(Debug, Clone, Default)]
 pub struct SharedBeadStore {
+    /// How many `show`s from now the one that fails is: 1 is the next.
+    fail_in: Rc<Cell<Option<u64>>>,
     store: Rc<RefCell<FakeBeadStore>>,
     crash: Crash,
     /// Why no comment can be written, while none can.
     no_comment: Rc<RefCell<Option<String>>>,
+    unavailable: Rc<Cell<bool>>,
 }
 
 impl SharedBeadStore {
@@ -41,15 +44,42 @@ impl SharedBeadStore {
         *self.no_comment.borrow_mut() = reason.map(str::to_owned);
     }
 
+    /// From now on the store answers nothing, through no handle.
+    pub fn make_unavailable(&self) {
+        self.unavailable.set(true);
+    }
+
+    fn answers(&self) -> Result<(), BeadError> {
+        if self.unavailable.get() {
+            let reason = "the test took it away".to_owned();
+            return Err(BeadError::Unavailable { reason });
+        }
+        Ok(())
+    }
+
     fn write<T>(
         &mut self,
         verb: impl FnOnce(&mut FakeBeadStore) -> Result<T, BeadError>,
     ) -> Result<T, BeadError> {
+        self.answers()?;
         let result = verb(&mut self.store.borrow_mut());
         if result.is_ok() {
             self.crash.effect();
         }
         result
+    }
+
+    /// The `n`-th `show` from now fails, as of a store that cannot be asked
+    /// just then; 1 is the next one. The ones before and after it go
+    /// through, on every handle.
+    pub fn fail_on_show(&self, n: u64) {
+        assert!(n > 0, "shows are counted from one");
+        self.fail_in.set(Some(n));
+    }
+
+    /// Whether the `show` that is to fail is still to come.
+    pub fn will_fail_a_show(&self) -> bool {
+        self.fail_in.get().is_some()
     }
 }
 
@@ -59,14 +89,27 @@ impl BeadStore for SharedBeadStore {
     }
 
     fn show(&self, id: &BeadId) -> Result<Bead, BeadError> {
+        self.answers()?;
+        match self.fail_in.get() {
+            Some(1) => {
+                self.fail_in.set(None);
+                return Err(BeadError::Unavailable {
+                    reason: "the test made this show fail".to_owned(),
+                });
+            }
+            Some(n) => self.fail_in.set(Some(n - 1)),
+            None => {}
+        }
         self.store.borrow().show(id)
     }
 
     fn list(&self, filter: &BeadFilter) -> Result<Vec<Bead>, BeadError> {
+        self.answers()?;
         self.store.borrow().list(filter)
     }
 
     fn ready(&self) -> Result<Vec<Bead>, BeadError> {
+        self.answers()?;
         self.store.borrow().ready()
     }
 
@@ -199,6 +242,7 @@ impl BeadStore for SharedBeadStore {
     }
 
     fn changes_since(&self, cursor: ChangeSeq) -> Result<Vec<Change>, BeadError> {
+        self.answers()?;
         self.store.borrow().changes_since(cursor)
     }
 }

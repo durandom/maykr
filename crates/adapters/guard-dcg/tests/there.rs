@@ -13,7 +13,7 @@ use maykr_core::{ArenaExec, ArenaName, Call, GuardRules, Ran};
 use maykr_daemon::tools::LocalExec;
 use maykr_git_lab::Scratch;
 use maykr_guard_dcg::{judges, shipped, unknown};
-use support::{not_run, stand_in, tool};
+use support::{skipped, stand_in, tool};
 
 /// Runs a command as the daemon does on an Arena, in a home of its own.
 fn on_an_arena(home: &Path) -> impl FnMut(&Call) -> Result<Ran, String> + use<> {
@@ -191,10 +191,10 @@ fn a_list_nobody_can_read_is_said_and_is_no_empty_list() {
 }
 
 #[test]
+#[ignore = "full check: needs the real dcg"]
 fn the_tool_itself_is_a_guard_by_its_own_rules() {
-    if let Some(reason) = not_run() {
-        eprintln!("not run: {reason}");
-        return;
+    if let Some(reason) = skipped() {
+        return maykr_testkit::not_run(&reason);
     }
     let scratch = Scratch::new("guard-real-there");
     let tool = tool().expect("the tool");
@@ -203,10 +203,10 @@ fn the_tool_itself_is_a_guard_by_its_own_rules() {
 }
 
 #[test]
+#[ignore = "full check: needs the real dcg"]
 fn the_tool_itself_knows_every_name_of_the_shipped_rules_and_of_the_table() {
-    if let Some(reason) = not_run() {
-        eprintln!("not run: {reason}");
-        return;
+    if let Some(reason) = skipped() {
+        return maykr_testkit::not_run(&reason);
     }
     let scratch = Scratch::new("guard-real-names");
     let tool = tool().expect("the tool");

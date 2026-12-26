@@ -603,8 +603,9 @@ fn killed_at_every_point(start: impl Fn() -> World, incident: &Incident) -> Vec<
 fn a_daemon_killed_after_any_write_of_an_alarm_leaves_one_bead_and_one_wake() {
     let worlds = killed_at_every_point(world, &incident(TRIGGERED, "20:11"));
     // The bead, its label, its entries; the cursor with the intent, the
-    // count, the start. If this number falls, the loop got shorter.
-    assert_eq!(worlds.len(), 6);
+    // count, the start, that it runs. If this number falls, the loop got
+    // shorter.
+    assert_eq!(worlds.len(), 7);
     for w in worlds {
         let bead = bead_of(&w);
         assert_eq!(bead.labels, BTreeSet::from([ALARM.to_owned()]));

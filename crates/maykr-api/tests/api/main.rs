@@ -7,6 +7,7 @@ mod alarms;
 mod beads;
 mod forge;
 mod hints;
+mod history;
 mod identity;
 mod inbox;
 mod look;
@@ -17,8 +18,10 @@ mod seats;
 mod secrets;
 mod sessions;
 mod steering;
+mod switch;
 mod tools;
 mod trust;
+mod waits;
 mod wire;
 
 use std::collections::BTreeMap;
@@ -40,6 +43,10 @@ use maykr_engine::{Config, DEFAULT_MAX_HOPS, RoleConfig};
 use maykr_testkit::{FakeProjects, FakeProof, FakeTokens};
 
 const T0: Timestamp = Timestamp::from_unix_millis(1_798_000_000_000);
+
+/// How many seconds a session may run on that is gone without a stop of the
+/// daemon's.
+const HIDDEN: u64 = maykr_engine::HIDDEN_FOR.as_secs();
 
 /// A time some seconds after `T0`.
 const fn t(seconds: u64) -> Timestamp {
@@ -76,6 +83,8 @@ fn config() -> Config {
         arena,
         scope,
         claims,
+        model: Default::default(),
+        tiers: None,
     };
     Config {
         project: parsed("maykr"),
@@ -90,6 +99,7 @@ fn config() -> Config {
         max_starts: 3,
         max_hops: DEFAULT_MAX_HOPS,
         hold_deadline: Duration::from_secs(120),
+        silent_after: Duration::ZERO,
     }
 }
 
@@ -290,6 +300,16 @@ impl World {
     }
 }
 
+/// The Slayer has a session of this role opened, and chooses nothing.
+fn opening(role: &str) -> Verb {
+    Verb::SeatOpen {
+        role: parsed(role),
+        harness: None,
+        yolo: None,
+        asked_from: None,
+    }
+}
+
 /// What the Slayer declares of a Project, complete.
 fn declaration() -> Declaration {
     Declaration {
@@ -367,9 +387,16 @@ fn every_verb(w: &World) -> Vec<Verb> {
             limit: None,
         },
         Verb::Ready { limit: None },
+        Verb::Waits { limit: None },
         Verb::Changes {
             since: ChangeSeq(0),
             bead: None,
+            limit: None,
+        },
+        Verb::History {
+            bead: None,
+            who: None,
+            since: None,
             limit: None,
         },
         Verb::Briefing {},
@@ -464,6 +491,10 @@ fn every_verb(w: &World) -> Vec<Verb> {
         Verb::SessionShow {
             session: WhichSession::Seat(sentinel(&w.one)),
         },
+        Verb::SessionSwitch {
+            session: WhichSession::Seat(sentinel(&w.one)),
+            asked_from: Some("terminal:1".to_owned()),
+        },
         Verb::ToolList {},
         Verb::ToolCheck {
             name: parsed("mux"),
@@ -480,7 +511,8 @@ fn every_verb(w: &World) -> Vec<Verb> {
             }),
         },
         Verb::SeatLeave { seat: Some(uac()) },
-        Verb::SeatOpen {},
+        Verb::Openings {},
+        opening("uac"),
     ];
     // Every verb there is, once: a new verb must be added here to compile
     // into the tests below.

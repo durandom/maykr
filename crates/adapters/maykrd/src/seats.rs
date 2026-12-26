@@ -20,12 +20,15 @@ use maykr_core::{
     ArenaName, CommitId, LaunchSpec, SeatAddress, SummonId, Unpublished, Worktree, WorktreeError,
     Worktrees,
 };
+use maykr_daemon::allowed::Allowed;
 use maykr_daemon::launch::{Ground, Place, Placing};
 use maykr_daemon::programs::{ArenaPrograms, PROGRAMS};
 use maykr_daemon::{ArenaFiles, Contacts};
 use maykr_forge_git::GitForge;
 use maykr_shims::{ACTIVATE, ACTIVATE_SCRIPT, Session, TOOLS, materialise, session_env};
 use maykr_worktree_wt::WtWorktrees;
+
+use crate::check::is_program;
 
 /// The name of the directory of the shims in a session's own directory.
 pub const SHIMS: &str = "shims";
@@ -196,12 +199,24 @@ fn shims_there(files: &ArenaFiles, shims: &Path, shim: &Path) -> Result<(), Stri
     files.write_private(&shims.join(ACTIVATE), ACTIVATE_SCRIPT)
 }
 
-/// Asks the Arena for every program a session needs, before anything is
-/// made for it.
-fn programs_there(files: &ArenaFiles, programs: &ArenaPrograms) -> Result<(), String> {
-    let all = programs.all();
-    let paths: Vec<&Path> = all.iter().map(|(_, path)| *path).collect();
-    let lacking = files.lacking(&paths)?;
+/// Asks the Arena for every program a session on this harness needs, before
+/// anything is made for it: another host by a command, the daemon's own by
+/// a look at its disk. A session without its program would be a terminal
+/// that shows an error. Another harness that is not there is no matter of
+/// this session.
+fn programs_are_there(
+    arena: &ArenaName,
+    seats: &ArenaSeats,
+    harness: &Allowed,
+) -> Result<(), String> {
+    let mut needed = seats.programs.clone();
+    needed.harness.retain(|name, _| *name == harness.harness);
+    let all = needed.all();
+    let mut lacking: Vec<&Path> = all.iter().map(|(_, path)| *path).collect();
+    match &seats.ground {
+        Some(ground) => lacking = ground.files.lacking(&lacking)?,
+        None => lacking.retain(|path| is_program(path).is_err()),
+    }
     if lacking.is_empty() {
         return Ok(());
     }
@@ -209,9 +224,15 @@ fn programs_there(files: &ArenaFiles, programs: &ArenaPrograms) -> Result<(), St
     let named: Vec<String> = named
         .map(|(what, path)| format!("{what} is no program at {}", path.display()))
         .collect();
-    let arena = files.arena();
+    let help = if seats.ground.is_some() {
+        format!(
+            "What {PROGRAMS} calls managed the daemon places: maykr tool upgrade <name> --arena {arena}. Install the rest there, or name where it is under [arena.{arena}]"
+        )
+    } else {
+        format!("Install it there, or name where it is in {PROGRAMS}, a harness under [harness]")
+    };
     Err(format!(
-        "the arena {arena} lacks what a session needs: {}. What {PROGRAMS} calls managed the daemon places: maykr tool upgrade <name> --arena {arena}. Install the rest there, or name where it is under [arena.{arena}]",
+        "the arena {arena} lacks what a session needs: {}. {help}",
         named.join("; ")
     ))
 }
@@ -223,6 +244,7 @@ impl Placing for Seats {
         id: &SummonId,
         spec: &LaunchSpec,
         session_dir: &Path,
+        harness: &Allowed,
     ) -> Result<Place, String> {
         let Some(seats) = self.arenas.get(arena) else {
             return Err(format!(
@@ -230,10 +252,8 @@ impl Placing for Seats {
                  directory and a mux in the arenas file"
             ));
         };
+        programs_are_there(arena, seats, harness)?;
         let programs = &seats.programs;
-        if let Some(ground) = &seats.ground {
-            programs_there(&ground.files, programs)?;
-        }
         let tree = (seats.clone.fresh(&spec.seat)).map_err(|error| error.to_string())?;
         let shims = session_dir.join(SHIMS);
         match &seats.ground {

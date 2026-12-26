@@ -1,9 +1,11 @@
 //! `tick`: what became of the summons that are not settled. Running: wait.
 //! Certainly absent: start again. Unknown: stop and say why.
 
+use std::collections::BTreeMap;
+
 use maykr_core::steering::Action;
 use maykr_core::{Actor, BeadStore, Mux, SessionId, SessionState, Stall, Stalled, SummonId};
-use maykr_engine::{BriefError, Pending, Step, pointer};
+use maykr_engine::{BriefError, HIDDEN_FOR, Pending, Step, pointer};
 use maykr_testkit::Crash;
 
 use super::{DEADLINE, World, ganymede, parsed, t, triton, world};
@@ -54,6 +56,7 @@ fn past_the_receipt_deadline_it_is_notice_worthy_and_no_second_session_starts() 
     assert_eq!(w.mux.running().len(), 1);
 
     // The state stays, the notice is given once, by a new engine too.
+    w.engine().tick(t(99)).unwrap();
     let saved = w.ledger.saved();
     for second in [100, 1000, 100_000] {
         let ticked = w.engine().tick(t(second)).unwrap();
@@ -69,6 +72,7 @@ fn past_the_receipt_deadline_it_is_notice_worthy_and_no_second_session_starts() 
     assert_eq!(w.engine().tick(t(100_002)).unwrap().summons, []);
 }
 
+/// It is certain when the session can have been hidden no longer (`hidden`).
 #[test]
 fn a_session_that_is_certainly_absent_is_started_again_under_the_same_id() {
     let w = world();
@@ -76,8 +80,10 @@ fn a_session_that_is_certainly_absent_is_started_again_under_the_same_id() {
     // The Arena came back from a reboot without it.
     w.mux.vanish(&triton(), &id);
     assert_eq!(w.mux.state(&triton(), &id), SessionState::Absent);
+    w.engine().tick(t(2)).unwrap();
+    let certain = 2 + HIDDEN_FOR.as_secs();
 
-    let ticked = w.engine().tick(t(9)).unwrap();
+    let ticked = w.engine().tick(t(certain)).unwrap();
 
     assert_eq!(ticked.summons, [(id.clone(), Step::Started)]);
     assert_eq!(
@@ -88,9 +94,9 @@ fn a_session_that_is_certainly_absent_is_started_again_under_the_same_id() {
     // The attempt is counted and the deadline runs anew.
     let intent = w.intent(&id);
     assert_eq!(intent.starts, 2);
-    assert_eq!(intent.fired_at, Some(t(9)));
+    assert_eq!(intent.fired_at, Some(t(certain)));
     assert_eq!(
-        w.engine().tick(t(9 + DEADLINE)).unwrap().summons,
+        w.engine().tick(t(certain + DEADLINE)).unwrap().summons,
         [(id, Step::Running)]
     );
 }
@@ -114,14 +120,14 @@ fn starts_for_one_summon_are_bounded() {
     let id = started(&w);
     assert_eq!(w.config.max_starts, 3);
     for second in [2, 3] {
-        w.mux.vanish(&triton(), &id);
+        w.mux.end(&triton(), &id);
         let ticked = w.engine().tick(t(second)).unwrap();
         assert_eq!(ticked.summons, [(id.clone(), Step::Started)]);
     }
     assert_eq!(w.intent(&id).starts, 3);
 
-    // The third session is gone too. That was the last.
-    w.mux.vanish(&triton(), &id);
+    // The third session is over too. That was the last.
+    w.mux.end(&triton(), &id);
     let ticked = w.engine().tick(t(4)).unwrap();
 
     let spent = Step::Pending(Pending::StartsSpent { starts: 3 });
@@ -166,6 +172,54 @@ fn an_arena_that_cannot_be_reached_is_unknown_and_nothing_is_started_twice() {
     let ticked = w.engine().tick(t(100_001)).unwrap();
     assert_eq!(ticked.summons, [(id.clone(), Step::Overdue)]);
     assert_eq!(w.mux.started().len(), 1);
+}
+
+/// What a mux says of a terminal that stands in its way.
+const STRAY: &str = "the terminal labelled \"notes\" is none of this mux: close it";
+
+/// Two reasons for one silence. An Arena that is away comes back by itself;
+/// one that refuses to say what runs there needs somebody to look.
+#[test]
+fn an_arena_that_refuses_to_list_its_sessions_is_not_away_and_says_why() {
+    let w = world();
+    let id = started(&w);
+    let refused = BTreeMap::from([(triton(), STRAY.to_owned())]);
+    w.mux.refuses_lists(&triton(), Some(STRAY));
+
+    // Nothing is started and nothing is stopped there, as with every unknown.
+    for second in [2, 1 + DEADLINE + 1] {
+        let ticked = w.engine().tick(t(second)).unwrap();
+        assert_eq!(
+            (&ticked.unreachable[..], &ticked.refused),
+            (&[][..], &refused)
+        );
+        let [(found, Step::Unknown { reason })] = &ticked.summons[..] else {
+            panic!("the state must be unknown, got: {:?}", ticked.summons);
+        };
+        assert!(*found == id && reason.contains(STRAY), "{reason}");
+        assert_eq!(ticked.stalled, []);
+    }
+    let state = w.ledger.state();
+    assert!(state.unreachable.is_empty());
+    assert_eq!(state.refused, refused);
+    let saved = w.ledger.saved();
+    w.engine().tick(t(100)).unwrap();
+    assert_eq!(w.ledger.saved(), saved, "nothing new is nothing to save");
+
+    // Then it is away: what it would refuse, nobody knows.
+    w.mux.make_unreachable(&triton());
+    let ticked = w.engine().tick(t(101)).unwrap();
+    assert_eq!(
+        (ticked.unreachable, ticked.refused.len()),
+        (vec![triton()], 0)
+    );
+    // And then the terminal in the way is closed.
+    w.mux.make_reachable(&triton());
+    w.mux.refuses_lists(&triton(), None);
+    let ticked = w.engine().tick(t(102)).unwrap();
+    assert_eq!((ticked.unreachable.len(), ticked.refused.len()), (0, 0));
+    assert!(w.ledger.state().refused.is_empty());
+    assert_eq!(w.mux.started(), [(triton(), id)]);
 }
 
 #[test]
@@ -257,13 +311,13 @@ fn a_session_started_right_before_a_crash_is_found_and_was_counted() {
 #[test]
 fn no_crash_makes_a_session_start_more_often_than_allowed() {
     // The daemon dies after every single side effect of every tick, the
-    // session is gone each time, and still the summon gets at most
+    // session is over each time, and still the summon gets at most
     // `max_starts` sessions.
     let w = world();
     let id = w.assign(&w.one);
     for round in 0..40 {
         let second = 2 + round;
-        w.mux.vanish(&triton(), &id);
+        w.mux.end(&triton(), &id);
         w.crash.after(1 + round % 3);
         let _ = Crash::catch(|| {
             let mut engine = w.engine();
@@ -403,9 +457,10 @@ fn a_tick_that_cannot_save_stops_and_the_next_one_goes_on() {
     let first = w.assign(&w.one);
     let second = w.assign(&w.two);
     w.engine().pump(t(1)).unwrap();
-    w.mux.vanish(&triton(), &first);
-    w.mux.vanish(&triton(), &second);
-    w.ledger.fail_on_save(1);
+    w.mux.end(&triton(), &first);
+    w.mux.end(&triton(), &second);
+    // The first save notes that both are over.
+    w.ledger.fail_on_save(2);
 
     let ticked = w.engine().tick(t(2)).unwrap();
 

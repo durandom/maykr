@@ -6,6 +6,7 @@
 
 mod hooks;
 mod hosted;
+mod phone;
 
 use std::fs;
 use std::io::Write;
@@ -1035,8 +1036,12 @@ impl Stage {
         let handed = fs::read_to_string(self.path("tokens-handed-out")).unwrap();
         let wire = fs::read_to_string(self.path("m-triton").join("ssh-stdin.log"));
         let wire = wire.unwrap_or_default();
-        let sessions = fs::read_dir(self.root.join("a-triton/work/widget/sessions"));
-        let sessions = sessions.into_iter().flatten().count();
+        // A stopped session leaves no directory to count: the stand-in says
+        // where it began.
+        let there = format!("started in {}", self.arena_work("triton").display());
+        let sessions = self.standin();
+        let sessions = sessions.iter().filter(|line| line.what.starts_with(&there));
+        let sessions = sessions.count();
         let mut sent = 0;
         for secret in &secrets {
             let times = wire.matches(secret.as_str()).count();
@@ -1074,22 +1079,38 @@ impl Stage {
         );
     }
 
-    /// The second Arena was reached as another host: what was made for its
-    /// sessions is there, nothing of it is in the daemon's own tree, and
-    /// nothing that was sent there names a path of the daemon's host.
-    pub fn second_arena_is_apart(&self) {
-        let names = |dir: PathBuf| -> Vec<String> {
-            let entries = fs::read_dir(&dir).into_iter().flatten().flatten();
-            entries
-                .map(|entry| entry.file_name().to_string_lossy().into_owned())
-                .collect()
+    /// How many Sentinels have a directory of their session here, in the
+    /// daemon's own tree, and there, in the second Arena.
+    fn sentinels(&self) -> (usize, usize) {
+        let count = |dir: PathBuf| {
+            let entries = fs::read_dir(&dir).unwrap_or_else(|e| panic!("{dir:?}: {e}"));
+            let names = entries.map(|entry| entry.unwrap().file_name());
+            names
+                .filter(|name| name.to_string_lossy().contains("sentinel"))
+                .count()
         };
-        let there = names(self.arena_work("triton").join("widget/sessions"));
-        let here = names(self.state.join("projects/widget/sessions"));
-        let sentinels = |names: &[String]| names.iter().filter(|n| n.contains("sentinel")).count();
-        assert!(sentinels(&there) >= 1, "{there:?}");
-        assert_eq!(sentinels(&here), 0, "{here:?}");
-        assert!(!here.is_empty(), "those of the other role are here");
+        (
+            count(self.state.join("projects/widget/sessions")),
+            count(self.arena_work("triton").join("widget/sessions")),
+        )
+    }
+
+    /// While a Sentinel runs in the second Arena: what was made for its
+    /// session is there, and nothing of it is in the daemon's own tree.
+    /// Asked then, for a stopped session leaves no directory.
+    pub fn the_sentinel_lives_on_the_second_arena(&self) {
+        assert_eq!(self.sentinels(), (0, 1));
+    }
+
+    /// The second Arena was reached as another host: what was made for its
+    /// sessions was there and went with them, and nothing that was sent
+    /// there names a path of the daemon's host.
+    pub fn second_arena_is_apart(&self) {
+        self.wait(
+            "the directory of the Sentinel's session to go",
+            Duration::from_secs(30),
+            || (self.sentinels() == (0, 0)).then_some(()),
+        );
         let state = |arena: &str| {
             let file = self
                 .root

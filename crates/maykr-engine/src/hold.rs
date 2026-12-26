@@ -2,7 +2,7 @@
 //! bead it covers is told to checkpoint and stop, and is stopped when it
 //! still runs at the deadline. Clearing a hold wakes the owners again.
 
-use maykr_core::steering::STEER_HOLD;
+use maykr_core::steering::{STEER_HOLD, below};
 use maykr_core::{
     Actor, Bead, BeadError, BeadFilter, BeadId, BeadStore, Change, ChangeKind, Forge, Gate, Ledger,
     LedgerError, LedgerState, Mux, MuxError, Reaction, ReactionIntent, Sent, SummonId, Timestamp,
@@ -85,23 +85,9 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
     /// order of creation.
     fn owned_below(&self, top: &BeadId) -> Result<Vec<Bead>, BeadError> {
         let all = self.store.list(&BeadFilter::default())?;
-        let is_below = |bead: &Bead| {
-            let mut at = bead.parent.as_ref();
-            // A bead has fewer beads above it than there are beads.
-            for _ in 0..all.len() {
-                match at {
-                    Some(parent) if parent == top => return true,
-                    Some(parent) => {
-                        let above = all.iter().find(|bead| bead.id == *parent);
-                        at = above.and_then(|bead| bead.parent.as_ref());
-                    }
-                    None => return false,
-                }
-            }
-            false
-        };
-        let owned = all.iter().filter(|bead| bead.owner.is_some());
-        Ok(owned.filter(|bead| is_below(bead)).cloned().collect())
+        let owned = |bead: &&Bead| bead.id != *top && bead.owner.is_some();
+        let below = below(&all, top).into_iter();
+        Ok(below.filter(owned).cloned().collect())
     }
 
     /// Carries out the stop of the session on a held bead, as far as it can
@@ -146,7 +132,7 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
             // It has reported: it works no more and is stopped anyway.
             return Ok(Stop::Done);
         }
-        let (arena, session) = match self.session_of(&owner.seat) {
+        let (arena, session) = match self.session_of(state, &owner.seat) {
             Ok((arena, Some(session))) => (arena, session),
             Ok((_, None)) => return Ok(Stop::Done),
             // Unknown stops: the Arena is asked again at the next tick.
@@ -154,9 +140,10 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
         };
         let deadline = state.reactions[at].deadline;
         if deadline.is_some_and(|deadline| now >= deadline) {
-            return Ok(match self.mux.stop(&arena, &session.id) {
-                Ok(()) => Stop::Done,
-                Err(_) => Stop::Wait,
+            return Ok(if self.stop_session(state, &arena, &session.id)? {
+                Stop::Done
+            } else {
+                Stop::Wait
             });
         }
         if state.reactions[at].told {

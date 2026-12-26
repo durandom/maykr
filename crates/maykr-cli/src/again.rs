@@ -38,7 +38,9 @@ pub fn after(verb: &Verb) -> After {
         | Verb::Show { .. }
         | Verb::List { .. }
         | Verb::Ready { .. }
+        | Verb::Waits { .. }
         | Verb::Changes { .. }
+        | Verb::History { .. }
         | Verb::Briefing {}
         | Verb::ForgeCredential { .. }
         | Verb::SecretList {}
@@ -50,6 +52,8 @@ pub fn after(verb: &Verb) -> After {
         | Verb::WorktreeShow { .. }
         | Verb::Sessions {}
         | Verb::SessionShow { .. }
+        | Verb::SessionSwitch { .. }
+        | Verb::Openings {}
         | Verb::ToolList {}
         | Verb::ToolCheck { .. }
         // Fetching a brief twice gives the same brief.
@@ -111,7 +115,7 @@ pub fn after(verb: &Verb) -> After {
         Verb::SeatLeave { .. } => After::Twice {
             comes_to: "a seat that is neither taken by hand nor opened stays as it is".to_owned(),
         },
-        Verb::SeatOpen {} => After::Twice {
+        Verb::SeatOpen { .. } => After::Twice {
             comes_to: "a session that is open is not opened twice, and the answer says where it is"
                 .to_owned(),
         },

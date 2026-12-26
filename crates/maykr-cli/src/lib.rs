@@ -4,8 +4,8 @@
 //! The CLI decides nothing and holds nothing. It turns a command line into
 //! one request, sends it with the token of its environment, and prints the
 //! response. Who is calling is for the daemon to say: no command has a way
-//! to name an actor. All of it is the function `run`; the binary is a thin
-//! shell around it.
+//! to name its caller. All of it is the function `run`; the binary is a
+//! thin shell around it.
 
 pub mod adopt;
 pub mod again;
@@ -14,7 +14,9 @@ pub mod commands;
 pub mod credential;
 pub mod guide;
 pub mod hints;
+pub mod history;
 pub mod onboard;
+pub mod opening;
 pub mod render;
 pub mod seat;
 pub mod secret;
@@ -251,6 +253,11 @@ fn answered(args: &[String], env: &Env, transport: &mut dyn Transport) -> Output
     let take = matches!(verb, Verb::SeatTake { .. });
     if let Verb::SeatTake { terminal } = &mut verb {
         *terminal = seat::claim(env);
+    }
+    // The app of that terminal is asked to show the session, where the mux
+    // knows one.
+    if let Verb::SeatOpen { asked_from, .. } | Verb::SessionSwitch { asked_from, .. } = &mut verb {
+        *asked_from = env.terminal().map(str::to_owned);
     }
     let named = globals.project.as_deref();
     let project = match named.or_else(|| env.var(PROJECT_ENV)) {

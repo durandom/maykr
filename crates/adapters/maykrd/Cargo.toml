@@ -17,7 +17,9 @@ path = "src/main.rs"
 maykr-api = { path = "../../maykr-api" }
 maykr-bounded = { path = "../../maykr-bounded" }
 maykr-bead-bd = { path = "../bead-bd" }
+maykr-bell-program = { path = "../bell-program" }
 maykr-browser-ab = { path = "../browser-ab" }
+maykr-client = { path = "../../maykr-client" }
 maykr-core = { path = "../../maykr-core" }
 maykr-daemon = { path = "../../maykr-daemon" }
 maykr-engine = { path = "../../maykr-engine" }
@@ -26,6 +28,9 @@ maykr-forge-git = { path = "../forge-git" }
 maykr-forge-token-github = { path = "../forge-token-github" }
 maykr-gate-local = { path = "../gate-local" }
 maykr-harness-claude = { path = "../harness-claude" }
+maykr-harness-codex = { path = "../harness-codex" }
+maykr-harness-files = { path = "../harness-files" }
+maykr-harness-pi = { path = "../harness-pi" }
 maykr-mux-rex = { path = "../mux-rex" }
 maykr-pager-pagerduty = { path = "../pager-pagerduty" }
 maykr-shims = { path = "../shims" }
@@ -40,7 +45,6 @@ time = { version = "0.3", features = ["formatting"] }
 serde_json = "1"
 # The Slayer's browser, with a screen in memory.
 ratatui = { version = "0.30.2", default-features = false }
-maykr-client = { path = "../../maykr-client" }
 maykr-hud = { path = "../../maykr-hud" }
 maykr-git-lab = { path = "../git-lab" }
 # The Arena with a file system of its own, and a mux in memory.

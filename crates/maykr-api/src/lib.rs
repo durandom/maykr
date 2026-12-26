@@ -17,6 +17,7 @@ mod projects;
 mod request;
 mod response;
 mod seating;
+mod steady;
 pub mod wire;
 
 pub use answer::{Answer, Hint, MAX_HINTS};
@@ -30,14 +31,15 @@ pub use identity::{
 };
 pub use mint::Minting;
 pub use projects::{
-    Added, ByHand, Declaration, Parts, Placed, ProjectError, Projects, holds_credential,
+    Added, ByHand, Declaration, MayOpen, Parts, Placed, ProjectError, Projects, holds_credential,
 };
-pub use request::{Request, TerminalClaim, Verb, WhichSession, Who};
+pub use request::{Request, Since, TerminalClaim, Verb, WhichSession, Who};
 pub use response::{
     AdoptedView, AffectedView, ApiError, BeadRow, BeadView, BriefView, BriefingView, CommentView,
-    EffectiveView, ErrorCode, Home, InboxView, LoginView, LoneCommitView, MailView, OpenedAs,
-    OwnerView, PreviewView, Reply, Response, RuleView, RulesView, SeatOpenedView, SeatTakenView,
-    StaysOpen, SteeringView, SummonView, WorktreeView,
+    EffectiveView, EntryView, ErrorCode, Home, InboxView, LoginView, LoneCommitView, MailView,
+    OpeningView, OwnerView, PreviewView, ProjectProblem, Reply, Response, RuleView, RulesView,
+    SeatOpenedView, SeatTakenView, ShownView, StaysOpen, SteeringView, SummonView, SwitchedView,
+    WaitView, WorktreeView,
 };
 pub use seating::Seating;
 pub use wire::{Envelope, InMemory, Transport, TransportError};

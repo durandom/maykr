@@ -51,8 +51,9 @@ pub fn line(hint: &Hint) -> String {
         ),
         Hint::Mail { waiting: 1 } => "1 mail waits: run `maykr inbox`".to_owned(),
         Hint::Mail { waiting } => format!("{waiting} mails wait: run `maykr inbox`"),
-        Hint::Limits {} => "this session never steers, changes no file in a repository, pushes \
-                            to no main line, and lands only with `maykr land`"
+        Hint::Limits {} => "this session never steers, pushes to no main line, lands only with \
+                            `maykr land`, and changes a file in a repository only when its role \
+                            says so"
             .to_owned(),
     };
     format!("hint: {said}\n")

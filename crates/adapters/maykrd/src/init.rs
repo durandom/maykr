@@ -17,7 +17,7 @@ use maykr_harness_claude::{NAME as HARNESS, PROFILE};
 
 /// Writes `text` to `path` unless something is there. Says whether it
 /// wrote.
-fn place(path: &Path, text: &str) -> Result<bool, String> {
+pub(crate) fn place(path: &Path, text: &str) -> Result<bool, String> {
     let failed = |error: std::io::Error| format!("{} cannot be written: {error}", path.display());
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir).map_err(failed)?;

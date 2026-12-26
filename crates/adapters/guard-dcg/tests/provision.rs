@@ -19,7 +19,7 @@ use maykr_daemon::tools::{
 use maykr_engine::{ManagedTool, Running, Sessions, Tools, Upgrade};
 use maykr_git_lab::Scratch;
 use maykr_guard_dcg::provision::{DcgRelease, TOOL_NAME, release};
-use support::{not_run, stand_in, tool};
+use support::{skipped, stand_in, tool};
 
 const PLATFORMS: [&str; 4] = ["linux-arm64", "linux-x64", "macos-arm64", "macos-x64"];
 
@@ -236,10 +236,10 @@ fn an_older_version_than_the_rules_need_is_not_taken_into_use() {
 }
 
 #[test]
+#[ignore = "full check: needs the real dcg"]
 fn the_tool_itself_passes_the_check_and_is_taken_into_use() {
-    if let Some(reason) = not_run() {
-        eprintln!("not run: {reason}");
-        return;
+    if let Some(reason) = skipped() {
+        return maykr_testkit::not_run(&reason);
     }
     let host = Host::new("guard-real-managed");
     // It lies where an install puts it: the version is the one maykr names,

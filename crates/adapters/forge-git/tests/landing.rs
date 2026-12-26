@@ -21,6 +21,7 @@ fn landed(result: Result<LandingResult, ForgeError>) -> maykr_core::CommitId {
 }
 
 #[test]
+#[ignore = "full check: needs the real git"]
 fn a_head_that_has_the_base_in_it_moves_the_main_line_forward_to_itself() {
     let mut bench = ForgeLab::new();
     let (bead, head) = bench.landing();
@@ -33,6 +34,7 @@ fn a_head_that_has_the_base_in_it_moves_the_main_line_forward_to_itself() {
 }
 
 #[test]
+#[ignore = "full check: needs the real git"]
 fn a_head_that_lacks_the_base_lands_as_one_merge_commit_by_the_coordinator() {
     let mut bench = ForgeLab::new();
     let (bead, head) = bench.landing();
@@ -73,6 +75,7 @@ fn a_head_that_lacks_the_base_lands_as_one_merge_commit_by_the_coordinator() {
 }
 
 #[test]
+#[ignore = "full check: needs the real git"]
 fn a_merged_head_asked_for_again_gives_its_merge_commit_wherever_the_main_line_is() {
     let mut bench = ForgeLab::new();
     let (bead, head) = bench.landing();
@@ -95,6 +98,7 @@ fn a_merged_head_asked_for_again_gives_its_merge_commit_wherever_the_main_line_i
 }
 
 #[test]
+#[ignore = "full check: needs the real git"]
 fn a_conflict_leaves_the_remote_and_the_clone_as_they_were() {
     let mut bench = ForgeLab::new();
     let (bead, head) = bench.conflicting();
@@ -119,6 +123,7 @@ fn a_conflict_leaves_the_remote_and_the_clone_as_they_were() {
 }
 
 #[test]
+#[ignore = "full check: needs the real git"]
 fn a_base_that_moved_is_said_before_anything_is_tried_on_the_old_one() {
     // The verdict was for a base the head does not go onto, and the main
     // line has moved on since. What the head would do on the old base is
@@ -135,6 +140,7 @@ fn a_base_that_moved_is_said_before_anything_is_tried_on_the_old_one() {
 }
 
 #[test]
+#[ignore = "full check: needs the real git"]
 fn a_head_with_no_history_in_common_with_the_base_does_not_land() {
     // An agent began anew on an empty branch. Git calls it a failure, not
     // a conflict; for the landing it is one: the head does not go onto the
@@ -155,6 +161,7 @@ fn a_head_with_no_history_in_common_with_the_base_does_not_land() {
 }
 
 #[test]
+#[ignore = "full check: needs the real git"]
 fn the_remote_itself_takes_a_commit_only_on_the_base_it_was_made_for() {
     // The landing looks at the base and then pushes. Somebody lands in
     // between: the push names the base it expects, and the remote says no.
@@ -183,6 +190,7 @@ fn the_remote_itself_takes_a_commit_only_on_the_base_it_was_made_for() {
 }
 
 #[test]
+#[ignore = "full check: needs the real git"]
 fn a_refusal_of_the_remote_names_what_the_remote_said() {
     let bench = ForgeLab::new();
     let (_, head) = bench.refused();
@@ -202,6 +210,7 @@ fn a_refusal_of_the_remote_names_what_the_remote_said() {
 }
 
 #[test]
+#[ignore = "full check: needs the real git"]
 fn a_head_that_was_never_published_does_not_land_and_the_reason_says_so() {
     let mut bench = ForgeLab::new();
     let onto = bench.forge.base().unwrap();
@@ -219,6 +228,7 @@ fn a_head_that_was_never_published_does_not_land_and_the_reason_says_so() {
 }
 
 #[test]
+#[ignore = "full check: needs the real git"]
 fn a_landing_touches_no_main_checkout() {
     let lab = Lab::new("main");
     let mut forge = forge_with_main_checkout(&lab);
@@ -246,6 +256,7 @@ fn a_landing_touches_no_main_checkout() {
 }
 
 #[test]
+#[ignore = "full check: needs the real git"]
 fn no_git_of_the_adapter_reads_what_the_host_configures() {
     let lab = Lab::new("clean");
     let forge = forge(&lab);
@@ -302,6 +313,7 @@ fn no_git_of_the_adapter_reads_what_the_host_configures() {
 }
 
 #[test]
+#[ignore = "full check: needs the real git"]
 fn no_hook_of_the_clone_runs_for_what_the_adapter_does() {
     use maykr_core::Worktrees;
     use std::os::unix::fs::PermissionsExt;

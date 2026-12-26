@@ -3,19 +3,21 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-use maykr_core::rule::RuleSet;
+use maykr_core::harness::Choice;
+use maykr_core::rule::{RuleSet, SeatScope};
 use maykr_core::steering::{
     Guarded, PreviewToken, SteeringError, is_reserved_label, is_reserved_metadata,
 };
 use maykr_core::{
     Actor, BY_HAND, Backlog, Bead, BeadError, BeadFilter, BeadId, BeadKind, BeadState, BeadStore,
     BeadUpdate, ChangeKind, ChangeSeq, ForgeTokenError, ForgeTokens, InboxKind, Ledger,
-    LedgerState, Mux, NewBead, OPENED, ProjectKey, Repository, SeatAddress, Seated, Secret,
-    SessionId, SessionState, SummonId, TerminalError, Timestamp, WorktreeError, field,
+    LedgerState, Mux, NewBead, OPENED, ProjectKey, Repository, RoleName, SeatAddress, Seated,
+    Secret, SessionId, SessionState, SummonId, TerminalError, Timestamp, WorktreeError, field,
+    tier,
 };
 use maykr_engine::{
     BriefError, Config, DiscardError, Engine, EngineError, NoWork, Opened, Pumped, SeatError,
-    Ticked,
+    Ticked, stop_session,
 };
 
 use crate::adopt;
@@ -23,14 +25,16 @@ use crate::identity::{
     CameFrom, Credentials, Grant, Lookup, SessionGrant, SlayerProof, TokenError, Tokens,
 };
 use crate::mint::Minting;
-use crate::projects::{Added, ProjectError, Projects};
+use crate::projects::{Added, MayOpen, ProjectError, Projects};
 use crate::request::{Request, TerminalClaim, Verb, Who};
 use crate::response::{
     AdoptedView, ApiError, BeadRow, BeadView, BriefView, BriefingView, ErrorCode, Home, InboxView,
-    LoginView, LoneCommitView, MailView, OpenedAs, PreviewView, Reply, Response, RulesView,
-    SeatOpenedView, SeatTakenView, StaysOpen, SteeringView, SummonView, WorktreeView,
+    LoginView, LoneCommitView, MailView, OpeningView, PreviewView, Reply, Response, RulesView,
+    SeatOpenedView, SeatTakenView, ShownView, StaysOpen, SteeringView, SummonView, WaitView,
+    WorktreeView,
 };
 use crate::seating::Seating;
+use crate::steady::Steady;
 
 /// The metadata entry of the tracker bead that holds the Briefing.
 pub const BRIEFING: &str = "briefing";
@@ -77,8 +81,9 @@ impl Default for Settings {
 /// The API of the daemon, over the Projects, the token store and the proof
 /// of the Slayer.
 ///
-/// It reads no clock and keeps nothing in memory between two requests:
-/// built anew over the same three, it answers as before.
+/// It is handed the time and keeps nothing in memory between two requests
+/// that an answer depends on: built anew over the same three, it answers as
+/// before.
 #[derive(Debug)]
 pub struct Api<P, T, V> {
     /// The tools the adapters drive. None, unless `with_tools` named them.
@@ -96,6 +101,8 @@ pub struct Api<P, T, V> {
     /// Where the last beat of a Project stopped because its time was over.
     /// Lost with the process, and nothing is lost with it.
     stopped: BTreeMap<ProjectKey, Stopped>,
+    /// By what a jump of the clock is told from time that has passed.
+    steady: Option<Steady>,
     /// The upgrade of a tool that is under way, in pieces.
     upgrading: Option<Upgrading>,
 }
@@ -291,6 +298,7 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
             secrets: None,
             pace: None,
             stopped: BTreeMap::new(),
+            steady: None,
             upgrading: None,
         }
     }
@@ -492,12 +500,26 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
                 self.seat_take(&project, terminal.as_ref(), now)
             }
             Verb::SeatLeave { seat } => self.seat_leave(request, &caller, seat.as_ref(), now),
-            Verb::SeatOpen {} => {
+            Verb::Openings {} => {
                 let project = self.project_of(request, &caller)?;
-                self.seat_open(&project, now)
+                self.openings(&project)
+            }
+            Verb::SeatOpen {
+                role,
+                harness,
+                yolo,
+                asked_from,
+            } => {
+                let project = self.project_of(request, &caller)?;
+                let (harness, from) = (harness.as_deref(), asked_from.as_deref());
+                self.seat_open(&project, role, harness, *yolo, from, now)
             }
             Verb::Sessions {} => self.sessions(request, &caller),
             Verb::SessionShow { session } => self.session_show(request, session, &caller),
+            Verb::SessionSwitch {
+                session,
+                asked_from,
+            } => self.session_switch(request, session, asked_from.as_deref(), &caller),
             Verb::ForgeCredential { repository } => {
                 let project = self.project_of(request, &caller)?;
                 self.forge_credential(&project, repository, now)
@@ -515,6 +537,23 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
                     items.extend(found.into_iter().map(|item| InboxView::new(&project, item)));
                 }
                 Ok(Reply::Inbox { items })
+            }
+            Verb::History {
+                bead,
+                who,
+                since,
+                limit,
+            } => {
+                let projects = match &caller {
+                    Caller::Slayer { .. } if request.project.is_none() => self.projects.list()?,
+                    _ => vec![self.project_of(request, &caller)?],
+                };
+                let wanted = history::Wanted {
+                    bead: bead.as_ref(),
+                    who: who.as_ref(),
+                    since: since.map(|since| since.moment(now)),
+                };
+                self.history(&projects, &wanted, *limit)
             }
             _ => {
                 let project = self.project_of(request, &caller)?;
@@ -716,8 +755,9 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
     /// The terminal is looked for in the Arena of that role, by the name
     /// the caller gives, and is taken only while the caller runs below the
     /// program in front of it. A terminal holds one seat, over all
-    /// Projects. The token is minted before the ledger is written, and is
-    /// dead again when the seat is not taken after all.
+    /// Projects; one that cannot be opened stands in the way only while a
+    /// seat of it is taken by hand. The token is minted before the ledger is
+    /// written, and is dead again when the seat is not taken after all.
     fn seat_take(
         &mut self,
         project: &ProjectKey,
@@ -754,8 +794,21 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
         // A terminal holds one seat, over all Projects: the ledger of each
         // says which seats are taken.
         for other in self.projects.list()? {
-            let ledger = self.projects.open(&other)?.ledger.load();
-            let ledger = ledger.map_err(EngineError::Ledger)?;
+            let ledger = match self.projects.open(&other) {
+                Ok(parts) => parts.ledger.load().map_err(EngineError::Ledger)?,
+                // Its ledger cannot be asked. That counts only while a seat
+                // of it is taken by hand, and then a token says so.
+                Err(error) => match self.by_hand_in(&other)? {
+                    Some(taken) => {
+                        let message = format!(
+                            "nobody can say whether the terminal holds the seat {taken}, which \
+                             is taken by hand: {error}"
+                        );
+                        return refuse(ErrorCode::Unavailable, message);
+                    }
+                    None => continue,
+                },
+            };
             for (taken, held) in &ledger.seated {
                 // A seat the daemon opened a session for holds no terminal.
                 let Some(holds) = &held.terminal else {
@@ -802,6 +855,7 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
             terminal: Some(terminal),
             tracker,
             since: now,
+            choice: None,
         };
         let done = open(&self.projects, &mut self.tokens, project)
             .and_then(|mut shop| Ok(shop.engine.take_seat(&seat, taken, now)?));
@@ -821,28 +875,98 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
         Ok(Reply::SeatTaken(Box::new(view)))
     }
 
-    /// Has a session of the coordinating role of a Project opened, for the
-    /// Slayer to sit at.
+    /// A seat of a Project that is taken by hand, as the tokens know it.
+    fn by_hand_in(&self, project: &ProjectKey) -> Result<Option<SeatAddress>, TokenError> {
+        let live = self.tokens.sessions()?.into_iter();
+        let mut taken = live.filter(|grant| {
+            grant.summon.rule().as_str() == BY_HAND && grant.seat.project == *project
+        });
+        Ok(taken.next().map(|grant| grant.seat))
+    }
+
+    /// What the Slayer can have opened in a Project. It is what the
+    /// configuration says: no mux is asked, so that an Arena is away is for
+    /// the opening to say.
+    fn openings(&self, project: &ProjectKey) -> Result<Reply, ApiError> {
+        let parts = self.projects.open(project)?;
+        let found = self.may_open(project, &parts.config).into_iter();
+        let mut openings: Vec<OpeningView> = found
+            .filter_map(|(role, may)| {
+                let arena = parts.config.roles.get(&role)?.arena.clone();
+                Some(OpeningView {
+                    seat: SeatAddress {
+                        role: role.clone(),
+                        project: project.clone(),
+                        bead: None,
+                    },
+                    role,
+                    arena,
+                    harness: may.harness,
+                    harnesses: may.harnesses,
+                    yolo: may.yolo,
+                })
+            })
+            .collect();
+        // It keeps the order of the names behind the first.
+        openings.sort_by_key(|opening| opening.role != *parts.rules.coordinator());
+        Ok(Reply::Openings { openings })
+    }
+
+    /// The roles of a Project the Slayer can have a session opened for:
+    /// their role files let him, and the Project has one seat of each. The
+    /// list he is shown and the opening go by the same answer.
+    fn may_open(&self, project: &ProjectKey, config: &Config) -> BTreeMap<RoleName, MayOpen> {
+        let mut may = self.projects.openings(project);
+        may.retain(|role, _| {
+            let role = config.roles.get(role);
+            role.is_some_and(|role| role.scope == SeatScope::Project)
+        });
+        may
+    }
+
+    /// Has a session of a role of a Project opened, for the Slayer to sit
+    /// at, and brings him there. `from` names the terminal he asks from.
+    ///
+    /// Which role and which harness is settled before anything else is
+    /// done. What he chose wins, each by itself; what he left open is what
+    /// the role file says.
+    ///
+    /// Where a session of the seat runs already, none is started and he is
+    /// brought to that one. Is it one the daemon started by itself, the
+    /// answer says that it does not stay: it ends with its report.
     ///
     /// Who mints, kills: the token is minted here, before the ledger is
     /// written, and handed to the engine, which hands it to the session at
     /// its start. It is dead again on every way out that is not a new
     /// session: the seat is in use, the ledger was not written, the start
-    /// failed, or one is open already. After a new start every other token
+    /// failed, or one runs already. After a new start every other token
     /// of the seat is dead.
     ///
-    /// The answer says how the session was asked to start, as the file of
-    /// its role has it. Whether the harness took it, the daemon cannot see.
-    fn seat_open(&mut self, project: &ProjectKey, now: Timestamp) -> Result<Reply, ApiError> {
-        let parts = self.projects.open(project)?;
+    /// The answer says what the session was asked to run as. Whether the
+    /// harness took it, the daemon cannot see. And it says whether an app
+    /// shows it. That none does takes nothing back: the session is open.
+    fn seat_open(
+        &mut self,
+        project: &ProjectKey,
+        role: &RoleName,
+        harness: Option<&str>,
+        yolo: Option<bool>,
+        from: Option<&str>,
+        now: Timestamp,
+    ) -> Result<Reply, ApiError> {
+        let mut parts = self.projects.open(project)?;
+        let mut may = self.may_open(project, &parts.config);
+        let (Some(may), Some(held)) = (may.remove(role), parts.config.roles.get(role)) else {
+            let message = not_opened(project, role, &parts.config, &may);
+            return refuse(ErrorCode::NoSeat, message);
+        };
+        let arena = held.arena.clone();
         let seat = SeatAddress {
-            role: parts.rules.coordinator().clone(),
+            role: role.clone(),
             project: project.clone(),
             bead: None,
         };
-        let Some(arena) = parts.config.roles.get(&seat.role).map(|role| &role.arena) else {
-            return refuse(ErrorCode::NoSeat, format!("there is no seat {seat}"));
-        };
+        let choice = chosen(role, &may, harness, yolo)?;
         let ledger = parts.ledger.load().map_err(EngineError::Ledger)?;
         let Some(tracker) = tracker(&parts.store)? else {
             let message = format!("the project {project} has no tracker bead");
@@ -852,11 +976,6 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
             return refuse(ErrorCode::Unavailable, "the name of an opened seat");
         };
         let id = SummonId::new(ledger.cursor, &rule, &seat);
-        let asked = if self.projects.opens_in_yolo(project) {
-            OpenedAs::Yolo
-        } else {
-            OpenedAs::Asking
-        };
         let minted = self.tokens.mint_session(&seat, &id)?;
         let opened = Seated {
             id: id.clone(),
@@ -865,43 +984,39 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
             terminal: None,
             tracker,
             since: now,
+            // The engine writes it down with the seat.
+            choice: None,
         };
         let token = Secret::new(minted.token.clone());
+        let asked = choice.clone();
         let done = open(&self.projects, &mut self.tokens, project)
-            .and_then(|mut shop| Ok(shop.engine.open_seat(&seat, opened, token, now)?));
-        let view = match done {
-            Ok(Opened::New) => {
-                // A seat has one session: every older token of the seat is
-                // dead.
-                for grant in self.tokens.sessions().unwrap_or_default() {
-                    if grant.seat == seat && grant.session != minted.session {
-                        let _ = self.tokens.end_session(&grant.session);
-                    }
-                }
-                SeatOpenedView {
-                    seat,
-                    summon: id,
-                    arena: arena.clone(),
-                    started: Some(asked),
+            .and_then(|mut shop| Ok(shop.engine.open_seat(&seat, opened, asked, token, now)?));
+        if done == Ok(Opened::New) {
+            // A seat has one session: every older token of the seat is dead.
+            for grant in self.tokens.sessions().unwrap_or_default() {
+                if grant.seat == seat && grant.session != minted.session {
+                    let _ = self.tokens.end_session(&grant.session);
                 }
             }
-            Ok(Opened::Already(open)) => {
-                let _ = self.tokens.kill(&minted.token);
-                SeatOpenedView {
-                    seat,
-                    summon: open.id,
-                    arena: open.arena,
-                    started: None,
-                }
-            }
-            Err(error) => {
-                // Should it not die here, the next beat finds that no
-                // session runs under its id, or that the seat is another's.
-                let _ = self.tokens.kill(&minted.token);
-                return Err(error);
-            }
+        } else {
+            // Should it not die here, the next beat finds that no session
+            // runs under its id, or that the seat is another's.
+            let _ = self.tokens.kill(&minted.token);
+        }
+        let (summon, arena, started, stays) = match done? {
+            Opened::New => (id, arena, Some(choice), true),
+            Opened::Already(open) => (open.id, open.arena, None, true),
+            Opened::Runs { id } => (id, arena, None, false),
         };
-        Ok(Reply::SeatOpened(Box::new(view)))
+        let shown = ShownView::of(parts.mux.switch_to(&arena, &summon, from));
+        Ok(Reply::SeatOpened(Box::new(SeatOpenedView {
+            seat,
+            summon,
+            arena,
+            started,
+            stays,
+            shown,
+        })))
     }
 
     /// Gives a seat back that the Slayer filled, and ends the token of its
@@ -988,12 +1103,21 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
         }
         let done = (|| {
             let mut shop = open(&self.projects, &mut self.tokens, project)?;
+            if let Some(steady) = &self.steady {
+                shop.engine = shop.engine.after_a_jump_ahead(steady.ahead(project, now));
+            }
             if let Some(pace) = &self.pace {
                 shop.engine = shop.engine.paced(pace.clone(), last.tick);
             }
             let pumped = shop.engine.pump(now)?;
             let more = shop.engine.cut().is_some();
             let ticked = shop.engine.tick(now)?;
+            // A jump the ledger has not taken in is told to the next tick.
+            if let Some(steady) = &mut self.steady
+                && ticked.not_saved.is_none()
+            {
+                steady.ticked(project, now);
+            }
             stopped.tick = shop.engine.cut().cloned();
             stopped.engine = more || stopped.tick.is_some();
             Ok((pumped, ticked))
@@ -1015,6 +1139,15 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
     #[must_use]
     pub fn paced(mut self, pace: maykr_engine::Pace) -> Self {
         self.pace = Some(pace);
+        self
+    }
+
+    /// The same API, handed beside the time of every beat a clock that
+    /// counts what passes while the host is awake and that nobody sets. By
+    /// it a beat knows when the time it is handed has jumped ahead.
+    #[must_use]
+    pub fn beside_a_steady_clock(mut self, clock: impl Fn() -> Duration + 'static) -> Self {
+        self.steady = Some(Steady::new(clock));
         self
     }
 
@@ -1138,13 +1271,16 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
     }
 
     /// Ends what is over. The token of every session of the Project dies
-    /// that the mux says has ended or is absent. And a session that still
-    /// runs although the ledger no longer knows the summon it was started
-    /// under is stopped, and its token dies: its report was recorded, or
-    /// its bead was closed, and the daemon that did it died before it
-    /// could end the session, or could not reach the mux then. A session
-    /// nobody can ask about, and every session while the ledger cannot be
-    /// read, is left as it is: unknown stops.
+    /// that the mux says has ended or is absent. One that is absent is
+    /// forgotten before, and what it left in its Arena goes with it. And a
+    /// session that still runs although the ledger no longer knows the
+    /// summon it was started under is stopped, and its token dies: its
+    /// report was recorded, or its bead was closed, and the daemon that did
+    /// it died before it could end the session, or could not reach the mux
+    /// then. A session nobody can ask about is left as it is: unknown stops.
+    /// So is one that is gone and may run on (`LedgerState::ran`): the
+    /// engine stops it once more when its time is over. While the ledger
+    /// cannot be read, only a session that has ended is over.
     ///
     /// A session the Slayer opened by hand is no program of the daemon's,
     /// and no mux is asked about it: its token lives for as long as the
@@ -1165,12 +1301,13 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
         project: &ProjectKey,
         from: Option<&SessionId>,
     ) -> (u32, Option<SessionId>) {
-        let (Ok(parts), Ok(live)) = (self.projects.open(project), self.tokens.sessions()) else {
+        let (Ok(mut parts), Ok(live)) = (self.projects.open(project), self.tokens.sessions())
+        else {
             return (0, None);
         };
         let first = live.iter().position(|grant| Some(&grant.session) == from);
         let mut looked = false;
-        let ledger = parts.ledger.load().ok();
+        let mut ledger = parts.ledger.load().ok();
         let mut mux = seating(&self.projects, project, parts.mux, ledger.as_ref());
         let mut killed = 0;
         for grant in live.into_iter().skip(first.unwrap_or(0)) {
@@ -1192,24 +1329,30 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
             let Some(role) = parts.config.roles.get(&grant.seat.role) else {
                 continue;
             };
-            let gone = match mux.state(&role.arena, &grant.summon) {
-                SessionState::Ended(_) | SessionState::Absent => true,
-                SessionState::Running => {
-                    let ledger = ledger.as_ref();
-                    let filled = ledger.and_then(|ledger| ledger.seated.get(&grant.seat));
-                    match filled.filter(|filled| filled.id == grant.summon) {
+            let (arena, id) = (&role.arena, &grant.summon);
+            let gone = match (mux.state(arena, id), &mut ledger) {
+                (SessionState::Ended(_), _) => true,
+                (SessionState::Absent, Some(ledger)) if !ledger.ran.contains_key(id) => {
+                    // What cannot be cleared away there does no harm. A
+                    // token that lives on for nobody would.
+                    let _ = mux.forget(arena, id);
+                    true
+                }
+                (SessionState::Running, Some(ledger)) => {
+                    let filled = ledger.seated.get(&grant.seat);
+                    match filled.filter(|filled| filled.id == *id) {
                         // The Slayer sits at what runs under this id.
                         Some(filled) => filled.session != grant.session,
+                        None if ledger.intents.contains_key(id) => false,
+                        // A program that could not be stopped keeps its
+                        // token: the next beat tries again.
                         None => {
-                            let finished = ledger
-                                .is_some_and(|ledger| !ledger.intents.contains_key(&grant.summon));
-                            // A program that could not be stopped keeps its
-                            // token: the next beat tries again.
-                            finished && mux.stop(&role.arena, &grant.summon).is_ok()
+                            let at = (&mut mux, &mut parts.ledger);
+                            stop_session(at, ledger, arena, id) == Ok(true)
                         }
                     }
                 }
-                SessionState::Unknown { .. } => false,
+                _ => false,
             };
             if gone && self.tokens.end_session(&grant.session).is_ok() {
                 killed += 1;
@@ -1254,6 +1397,34 @@ fn reserved_label(label: &str) -> Result<(), ApiError> {
     if is_reserved_label(label) {
         let message = format!("the label {label} is steering: it goes through preview and apply");
         return refuse(ErrorCode::Reserved, message);
+    }
+    Ok(())
+}
+
+/// Refuses a tier label the bead would then be stuck with: one that names
+/// no tier, and a second one. No session starts for a bead with either, and
+/// whoever puts it on hears why here and not from the daemon's log.
+fn tier_label<S: BeadStore>(
+    store: &Guarded<S>,
+    bead: &BeadId,
+    label: &str,
+) -> Result<(), ApiError> {
+    match tier::of_label(label) {
+        Ok(None) => return Ok(()),
+        Ok(Some(_)) => {}
+        Err(why) => return refuse(ErrorCode::BadRequest, why.to_string()),
+    }
+    let labels = store.show(bead)?.labels;
+    let another = |other: &&String| *other != label && tier::of_label(other) != Ok(None);
+    if let Some(other) = labels.iter().find(another) {
+        // As one word for a shell, whatever is in it: it may have come past
+        // this check.
+        let word = other.replace('\'', r"'\''");
+        let message = format!(
+            "{bead} carries the tier label {other:?}, and a bead has one: take that one off \
+             first with `maykr label remove {bead} '{word}'`"
+        );
+        return refuse(ErrorCode::BadRequest, message);
     }
     Ok(())
 }
@@ -1461,6 +1632,16 @@ fn in_project<P: Projects, T: Tokens>(
                 beads: beads.iter().map(BeadRow::from).collect(),
             })
         }
+        Verb::Waits { limit } => {
+            let found = engine.waits()?;
+            let (total, waits) = cut(found.waits, *limit);
+            let view = |wait| WaitView::of(wait, now);
+            Ok(Reply::Waits {
+                total,
+                unknown: found.unknown,
+                waits: waits.into_iter().map(view).collect(),
+            })
+        }
         Verb::Changes { since, bead, limit } => {
             let store = engine.store();
             let mut changes = store.changes_since(*since)?;
@@ -1559,6 +1740,7 @@ fn in_project<P: Projects, T: Tokens>(
         }
         Verb::LabelAdd { bead, label } => {
             reserved_label(label)?;
+            tier_label(engine.store(), bead, label)?;
             written(engine.store_mut(), bead, |store| {
                 store.add_label(&actor, bead, label, now)
             })
@@ -1673,21 +1855,80 @@ fn in_project<P: Projects, T: Tokens>(
         | Verb::SecretList {}
         | Verb::SecretEnv { .. }
         | Verb::SecretSet { .. }
+        | Verb::History { .. }
         | Verb::ProjectList {}
         | Verb::WorktreeShow { .. }
         | Verb::WorktreeDiscard { .. }
         | Verb::Sessions {}
         | Verb::SessionShow { .. }
+        | Verb::SessionSwitch { .. }
         | Verb::ToolList {}
         | Verb::ToolCheck { .. }
         | Verb::ToolUpgrade { .. }
         | Verb::SeatTake { .. }
         | Verb::SeatLeave { .. }
-        | Verb::SeatOpen {} => {
+        | Verb::Openings {}
+        | Verb::SeatOpen { .. } => {
             let message = format!("{} is not about one project", verb.name());
             refuse(ErrorCode::BadRequest, message)
         }
     }
+}
+
+/// Why a role is not one the Slayer has a session opened for, what would
+/// change that, and which roles are (`may`).
+fn not_opened(
+    project: &ProjectKey,
+    role: &RoleName,
+    config: &Config,
+    may: &BTreeMap<RoleName, MayOpen>,
+) -> String {
+    let why = match config.roles.get(role).map(|role| role.scope) {
+        None => format!("the project {project} has no role {role}."),
+        Some(SeatScope::Bead) => format!(
+            "the role {role} of the project {project} has one seat per bead, and only a role \
+             with one seat for the Project is opened by hand."
+        ),
+        Some(SeatScope::Project) => format!(
+            "the role {role} is not opened by hand: roles/{role}.toml of the project {project} \
+             has no table [open]. Add one as its last table. It counts from the next start of \
+             maykrd."
+        ),
+    };
+    let names: Vec<&str> = may.keys().map(RoleName::as_str).collect();
+    match &names[..] {
+        [] => format!("{why} So far no role is opened by hand there."),
+        names => format!(
+            "{why} These are opened by hand there: {}.",
+            names.join(", ")
+        ),
+    }
+}
+
+/// What a session the Slayer opens is to run as: what he chose, each by
+/// itself, and what the role file says where he chose nothing. A harness
+/// that may not run the role is refused, whoever named it.
+fn chosen(
+    role: &RoleName,
+    may: &MayOpen,
+    harness: Option<&str>,
+    yolo: Option<bool>,
+) -> Result<Choice, ApiError> {
+    let harness = harness.unwrap_or(&may.harness);
+    if !may.harnesses.iter().any(|name| name == harness) {
+        let why = may.refused.get(harness).cloned().unwrap_or_else(|| {
+            format!("{harness} may not run: this maykrd has no adapter for it.")
+        });
+        let others = match &may.harnesses[..] {
+            [] => format!("No other may run the role {role} either."),
+            others => format!("The role {role} can be opened on {}.", others.join(", ")),
+        };
+        return refuse(ErrorCode::NoHarness, format!("{why} {others}"));
+    }
+    Ok(Choice {
+        harness: harness.to_owned(),
+        yolo: yolo.unwrap_or(may.yolo),
+    })
 }
 
 /// Whether the caller is a session the Slayer sits at, in the seat the
@@ -1764,7 +2005,9 @@ impl From<EngineError> for ApiError {
             EngineError::NoTracker => ErrorCode::NoTracker,
             EngineError::NoSuchMail { .. } | EngineError::NoAuthor { .. } => ErrorCode::NoMail,
             EngineError::NotADecision { .. } => ErrorCode::NotADecision,
-            EngineError::NoAnswer { .. } | EngineError::NotANote => ErrorCode::BadRequest,
+            EngineError::NoAnswer { .. }
+            | EngineError::NotANote
+            | EngineError::WaitsForItself { .. } => ErrorCode::BadRequest,
             EngineError::NoSuchOption { .. } => ErrorCode::NoOption,
             EngineError::Answered { .. } => ErrorCode::Answered,
             EngineError::NotSlayer { .. } => ErrorCode::NotSlayer,
@@ -1983,3 +2226,9 @@ mod look;
 
 // The incidents at the pager.
 mod alarms;
+
+// The changes of every Project, by time.
+mod history;
+
+// What waits for the Slayer in one Project, for the daemon's bell.
+mod waiting;

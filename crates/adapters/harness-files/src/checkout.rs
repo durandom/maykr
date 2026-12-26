@@ -27,7 +27,8 @@ pub struct Spot {
 }
 
 impl Spot {
-    /// The spot on this host.
+    /// The spot on this host. Both paths are absolute: a relative one would
+    /// be looked for where the daemon runs, and `look` refuses it.
     pub fn here(dir: &Path, home: &Path) -> Self {
         let dir = real(dir);
         let top = toplevel(&dir).to_owned();
@@ -56,14 +57,22 @@ fn toplevel(dir: &Path) -> &Path {
 /// The root of the main checkout, when `top` is a worktree of a normal
 /// clone: its `.git` is a file that points into `<root>/.git/worktrees/`.
 pub fn main_checkout(top: &Path) -> Option<PathBuf> {
-    // A directory cannot be read as a text: a main checkout gives none.
-    let text = std::fs::read_to_string(top.join(".git")).ok()?;
-    main_root(top, &text).map(|main| real(&main))
+    let file = top.join(".git");
+    // A main checkout has a directory there. What else is no file came with
+    // the directory too: to read a pipe never ends.
+    if !file.is_file() {
+        return None;
+    }
+    let text = std::fs::read_to_string(file).ok()?;
+    let (main, gitdir) = main_root(top, &text)?;
+    gitdir.is_dir().then(|| real(&main))
 }
 
-/// The root of the main checkout, as the text of a worktree's `.git`
-/// names it.
-fn main_root(top: &Path, text: &str) -> Option<PathBuf> {
+/// The root of the main checkout and what it keeps about the worktree, as
+/// the text of the worktree's `.git` names them. That text came with the
+/// directory and may name any path: it counts, as for git, when what the
+/// main checkout keeps is there.
+fn main_root(top: &Path, text: &str) -> Option<(PathBuf, PathBuf)> {
     let named = text.lines().find_map(|line| line.strip_prefix("gitdir:"))?;
     let gitdir = top.join(named.trim());
     let worktrees = gitdir.parent()?;
@@ -71,7 +80,8 @@ fn main_root(top: &Path, text: &str) -> Option<PathBuf> {
     if worktrees.file_name()? != "worktrees" || common.file_name()? != ".git" {
         return None;
     }
-    common.parent().map(Path::to_owned)
+    let main = common.parent()?.to_owned();
+    Some((main, gitdir))
 }
 
 /// Says where a directory lies and gives a file: `$1` is the home, `$2`
@@ -80,9 +90,14 @@ fn main_root(top: &Path, text: &str) -> Option<PathBuf> {
 /// points to, the checksum of the file; then the file. The exit code says
 /// when there is no such file: the first four lines are there all the
 /// same. The checksum is taken first: a file that is changed while it is
-/// read is noticed when it is replaced.
+/// read is noticed when it is replaced. A name with a line end in it would
+/// be read as that of another directory: it is refused.
 const LOOK: &str = r#"set -eu
-follow() { if [ -d "$1" ]; then (cd -- "$1" && pwd -P); else printf '%s\n' "$1"; fi; }
+follow() { if [ -d "$1" ]; then (cd -P -- "$1" && pwd -P); else printf '%s\n' "$1"; fi; }
+if [ "$( (follow "$1"; follow "$2") | wc -l)" -gt 2 ]; then
+    echo "a line end stands in the name of a directory" >&2
+    exit 1
+fi
 follow "$1"
 dir=$(follow "$2")
 printf '%s\n' "$dir"
@@ -96,8 +111,10 @@ echo
 cksum < "$3"
 cat "$3""#;
 
-/// Follows the links of the directory `$1`.
-const FOLLOW: &str = r#"if [ -d "$1" ]; then cd -- "$1" && pwd -P; else printf '%s\n' "$1"; fi"#;
+/// Follows the links of the main checkout `$1`, and says nothing when what
+/// it keeps about the worktree, the directory `$2`, is not there. Without
+/// `-P`, `cd` takes `link/..` for the directory the link lies in.
+const FOLLOW: &str = r#"if [ -d "$2" ]; then cd -P -- "$1" && pwd -P; fi"#;
 
 /// Puts the text on the standard input in place of the file `$1` in one
 /// step, under the lock `host::Lock` takes on this host, when the file
@@ -172,10 +189,11 @@ pub fn look(
     let (git, sum, held) = (line(), line(), line());
     let main = match main_root(&top, &git) {
         None => None,
-        Some(main) => {
-            let said = files.must("following a link", &Call::sh(FOLLOW, &[text(&main)?]));
+        Some((main, gitdir)) => {
+            let call = Call::sh(FOLLOW, &[text(&main)?, text(&gitdir)?]);
+            let said = files.must("following a link", &call);
             let said = said.map_err(|error| unreadable(file, error))?;
-            Some(PathBuf::from(said.trim_end_matches('\n')))
+            said.strip_suffix('\n').map(PathBuf::from)
         }
     };
     let spot = Spot {
@@ -221,4 +239,51 @@ pub fn cksum(bytes: &[u8]) -> String {
         })
     });
     format!("{} {}", !crc, bytes.len())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::path::Path;
+    use std::process::{Command, Stdio};
+    use std::thread::sleep;
+    use std::time::Duration;
+
+    use super::PUT;
+
+    /// A connection may end while the script waits for a lock, and the text
+    /// may hold a login. Not every shell cleans up when a signal ends it.
+    #[test]
+    fn a_replacing_that_is_ended_there_leaves_nothing_of_the_text() {
+        let dir = std::env::temp_dir().join(format!("maykr-files-ended-{}", std::process::id()));
+        for shell in ["/bin/sh", "/bin/dash"] {
+            if !Path::new(shell).exists() {
+                continue;
+            }
+            fs::create_dir_all(dir.join("state.lock")).unwrap();
+            fs::write(dir.join("state"), "theirs").unwrap();
+            fs::write(dir.join("login"), "ours").unwrap();
+            let file = dir.join("state").display().to_string();
+            let mut script = Command::new(shell)
+                .args(["-c", PUT, "sh", &file, "1 2", "4"])
+                .stdin(fs::File::open(dir.join("login")).unwrap())
+                .stderr(Stdio::null())
+                .spawn()
+                .unwrap();
+            let pid = script.id().to_string();
+            let new = dir.join(format!("state.tmp.maykr.{pid}"));
+            let written = (0..500).any(|_| {
+                sleep(Duration::from_millis(20));
+                fs::read_to_string(&new).is_ok_and(|text| text == "ours")
+            });
+            let ended = Command::new("/bin/sh")
+                .args(["-c", "kill -s TERM \"$1\"", "sh", &pid])
+                .status();
+            let code = script.wait().unwrap();
+            let left = new.exists();
+            fs::remove_dir_all(&dir).unwrap();
+            assert!(written && ended.unwrap().success() && !code.success());
+            assert!(!left, "{shell} leaves it behind");
+        }
+    }
 }

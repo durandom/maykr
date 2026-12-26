@@ -272,6 +272,8 @@ mod between_two_hosts {
             arena: "triton".parse().unwrap(),
             scope: SeatScope::Project,
             claims: false,
+            model: Default::default(),
+            tiers: None,
         };
         Config {
             project: "maykr".parse().unwrap(),
@@ -282,6 +284,7 @@ mod between_two_hosts {
             max_starts: 3,
             max_hops: DEFAULT_MAX_HOPS,
             hold_deadline: DEFAULT_HOLD_DEADLINE,
+            silent_after: Duration::ZERO,
         }
     }
 

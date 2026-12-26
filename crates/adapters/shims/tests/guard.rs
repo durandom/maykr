@@ -293,6 +293,7 @@ fn a_whole_question_is_answered_though_the_pipe_stays_open() {
 }
 
 #[test]
+#[ignore = "full check: waits for seconds of real time"]
 fn a_question_that_never_ends_is_a_no() {
     let stage = Stage::new("guard-endless");
     stage.answers(&[]);
@@ -319,6 +320,7 @@ fn a_question_that_never_ends_is_a_no() {
 }
 
 #[test]
+#[ignore = "full check: waits for seconds of real time"]
 fn a_tool_that_hangs_is_a_no_before_the_harness_gives_up() {
     let stage = Stage::new("guard-hangs");
     stage.script("echo $$ > \"$dir/pid\"\nsleep 600");
@@ -587,11 +589,11 @@ fn the_answer_names_no_way_past_it() {
 }
 
 #[test]
+#[ignore = "full check: needs the real dcg"]
 fn the_shim_and_the_tool_itself_answer_together() {
     let tool = PathBuf::from(std::env::var("MAYKR_TEST_DCG").unwrap_or_default());
     if tool == Path::new("skip") {
-        eprintln!("not run: MAYKR_TEST_DCG=skip");
-        return;
+        return maykr_testkit::not_run(&"MAYKR_TEST_DCG=skip");
     }
     assert!(
         tool.is_absolute() && tool.is_file(),

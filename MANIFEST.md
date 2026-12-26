@@ -107,7 +107,7 @@ Doom names for actors and places, Beads words for work, plain words for mechanis
 | **Session** | One disposable model run that fills a seat. Ends with a report through the CLI: done (with a head), waiting (on what), gave up (why). No report is a crash. Mode `cli` (default) or `interactive`. | report | |
 | **Harness** | A model plus its program. | start with brief, resume same conversation, deliver at a turn boundary, hooks (before each tool call, at session end), end reason | `claude` |
 | **Arena** | A machine where sessions run, with capabilities and a trust level. | list, capabilities, health | ssh over the tailnet |
-| **Mux** | Starts, observes and stops a session in an Arena. A window is optional; watching is not interacting. | start by id (safe to repeat), list, state, send, stop, watch, set mode | `rex` |
+| **Mux** | Starts, observes and stops a session in an Arena. A window is optional; watching is not interacting. | start by id (safe to repeat), list, state, send, stop (nothing is left of it), show it to the human, watch, set mode | `rex` |
 | **Post** | An addressed, durable message between seats. *(proposal)* It is an addressed comment on the bead it concerns; mail without a subject goes on the tracker bead. | send, reply, inbox, ack (= handled) | comments in the work store |
 | **Inbox** | What waits for the Slayer, across Projects: decisions, replies, notices. | ask, notify, list, answer, dismiss | a label on beads |
 | **Summon** | Wakes a seat at least once, with at most one owner taking effect: delivers to its running session or starts one. | intend, fire, receipt, pending, reconcile, cancel | the daemon |
@@ -132,7 +132,8 @@ made it; `watch` is for restart and for finding writes that went around it.
 2. Mux starts a session under that id; starting it twice does nothing.
 3. The receipt is the session's first `maykr` call: it fetches its brief.
 4. After a restart the daemon checks intents without a receipt against Mux. Running: wait.
-   Certainly absent: start again. Unreachable: stop and say why.
+   Certainly over: start again. Gone without a stop of the daemon's: an app may keep it for a
+   while, so wait, stop it once more, then start again. Unreachable: stop and say why.
 5. When a session ends, unread mail for its seat fires a new summon.
 
 ## Steering
@@ -150,7 +151,8 @@ made it; `watch` is for restart and for finding writes that went around it.
 
 ## How the Slayer interacts
 
-Mostly in a beads browser, rarely in a harness session.
+Mostly in the HUD, a browser of the work and of every session. From there the Slayer opens a
+session and goes to it.
 
 | Exchange | Direction | Where |
 | --- | --- | --- |
@@ -159,6 +161,7 @@ Mostly in a beads browser, rarely in a harness session.
 | Steering | Slayer → factory | reserved labels and metadata on a bead |
 | Conversation | Slayer ↔ a planning or research role | comments on a bead |
 | Interactive | Slayer ↔ a session | the session's window, mode `interactive` |
+| Session | Slayer → a session of a role | opened and chosen in the HUD or with `maykr open`; an app of the Slayer's is asked to show it |
 
 An interactive planning or research session ends by writing its result down as epics and
 tasks. They are proposals until the Slayer steers them; then the UAC coordinates the work.
@@ -186,6 +189,11 @@ tasks. They are proposals until the Slayer steers them; then the UAC coordinates
 - Threat model: sloppy agents, not hostile ones. Shims, hooks and the daemon as single
   writer suffice; daemon and agents may share an OS account. Hardening later means moving
   the daemon to its own account, without a redesign.
+- A role file may name harnesses on which the daemon starts the role with their checks off
+  (`yolo`), and may propose it for a session the Slayer opens. Then the text of the role
+  holds the Session, and what the daemon and the forge refuse. A role file is no bound for
+  what the Slayer opens: whoever may ask as the Slayer may switch the checks off. Under
+  `trust = "none"` that is whoever comes by the daemon's socket without a token.
 
 ## Decisions so far (2026-12-23)
 
@@ -271,8 +279,13 @@ tasks. They are proposals until the Slayer steers them; then the UAC coordinates
   put right), fleeting (the daemon sets at most a default and leaves it alone, such as a
   light or dark theme), or secret (a login; never in the configuration). No other tool
   manages these files or installs a hook of its own; the mux tool's own setup for a harness
-  is not run. Hooks are not forbidden; unmanaged ones are. This is taken over one harness
-  and one host at a time, starting with the Sessions the daemon starts.
+  is not run. Hooks are not forbidden; unmanaged ones are. It is taken over one host at a
+  time, and that does not wait for vega 1.0 to end there (Slayer, 2026-12-25). While both
+  run, the global instruction files are the daemon's, whole, and name no product of ours, from one text the Slayer
+  writes; a harness may have a text of its own. A
+  settings file that both write is split by keys: each writes its own, the profile names
+  those that somebody else holds, and those are no drift. The daemon takes such a file
+  whole when 1.0 has left the host.
 - A Role reaches its Session as the initial prompt, the first message of the conversation,
   not as a system prompt or a harness setting. So it works with any harness and can be read
   in the transcript.

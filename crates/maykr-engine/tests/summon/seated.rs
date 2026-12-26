@@ -37,6 +37,7 @@ fn seated(w: &World, tracker: &BeadId, name: &str, session: &str) -> Seated {
         }),
         tracker: tracker.clone(),
         since: t(0),
+        choice: None,
     }
 }
 
@@ -233,6 +234,9 @@ fn a_session_that_took_a_seat_may_work_between_its_summons() {
 fn a_closed_terminal_frees_the_seat_and_the_next_mail_starts_a_session() {
     let w = world();
     let (carrier, tracker) = taken(&w);
+    // Seen there and gone then: the daemon did not start what ran in it, so
+    // nobody waits for its end.
+    w.engine().tick(t(1)).expect("tick");
     close(&w, &carrier);
 
     let ticked = w.engine().tick(t(1)).expect("tick");
@@ -475,4 +479,55 @@ fn only_the_seat_of_the_coordinating_role_of_the_project_is_taken() {
     let refused = w.engine().take_seat(&uac(), elsewhere, t(1));
     assert_eq!(refused, Err(SeatError::NoSuchSeat));
     assert!(w.ledger.state().seated.is_empty());
+}
+
+// The watch.
+
+/// The watch leaves the session of a taken seat alone: the Slayer sits at
+/// it. It has fetched a brief and stands at rest without a report, long past
+/// the time after which a session the daemon started by itself is reminded.
+/// Nothing but the pointer is typed into the terminal, nothing of it is
+/// watched, nobody is told, and its summon stays received.
+#[test]
+fn the_watch_leaves_the_session_of_a_taken_seat_alone() {
+    let mut w = world();
+    w.config.silent_after = std::time::Duration::from_secs(120);
+    let (carrier, _) = taken(&w);
+    let id = mail(&w, 1);
+    w.engine().pump(t(2)).expect("pump");
+    assert_eq!(typed(&w, &carrier), [pointer(&id)]);
+    w.engine().brief(&id, &by_hand(), t(3)).expect("a brief");
+    // The session in the terminal stands at rest and does not report.
+    w.mux
+        .report(&ganymede(), &carrier, maykr_core::ProgramStatus::Idle);
+    for second in (10..=2000).step_by(10) {
+        w.engine().pump(t(second)).unwrap();
+        let ticked = w.engine().tick(t(second)).unwrap();
+        assert_eq!(ticked.silent, [], "second {second}");
+    }
+    assert_eq!(typed(&w, &carrier), [pointer(&id)]);
+    assert!(w.ledger.state().watched.is_empty());
+    assert_eq!(super::notices(&w), []);
+    assert!(w.intent(&id).receipt.is_some());
+}
+
+/// The control: in the same scene a session the daemon started by itself is
+/// reminded. So the scene above would show a watch, and so would the one of
+/// an opened session (`opened.rs`).
+#[test]
+fn control_a_session_of_the_daemon_in_the_same_scene_is_reminded() {
+    let mut w = world();
+    w.config.silent_after = std::time::Duration::from_secs(120);
+    let carrier = w.coordinating("s-1");
+    w.mux
+        .report(&ganymede(), &carrier, maykr_core::ProgramStatus::Idle);
+    for second in (10..=400).step_by(10) {
+        w.engine().pump(t(second)).unwrap();
+        w.engine().tick(t(second)).unwrap();
+    }
+    let sent = typed(&w, &carrier);
+    assert!(
+        sent.iter().any(|text| text == maykr_engine::SILENT_TEXT),
+        "{sent:?}"
+    );
 }

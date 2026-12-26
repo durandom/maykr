@@ -47,7 +47,13 @@ fn a_wrong_command_line_is_refused_by_what_is_wrong() {
     assert_eq!((code, why.contains("--help")), (Some(2), true), "{why}");
     let (code, _) = says(&hud(&["--project", "Not A Key"], &[]));
     assert_eq!(code, Some(2));
+}
+
+#[test]
+fn the_help_says_what_the_browser_shows() {
     let help = hud(&["--help"], &[]);
     assert!(help.status.success());
-    assert!(String::from_utf8_lossy(&help.stdout).starts_with("usage: maykr-hud"));
+    let help = String::from_utf8_lossy(&help.stdout).into_owned();
+    assert!(help.starts_with("usage: maykr-hud"), "{help}");
+    assert!(help.contains("the sessions of all Projects"), "{help}");
 }

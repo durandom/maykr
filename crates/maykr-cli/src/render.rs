@@ -4,14 +4,15 @@
 use std::fmt::Display;
 
 use maykr_api::{
-    AdoptedView, ApiError, BeadRow, BeadView, BriefView, BriefingView, ErrorCode, Home, InboxView,
-    MailView, OpenedAs, PreviewView, Reply, RuleView, RulesView, SeatOpenedView, SecretView,
-    StaysOpen, SteeringView, SummonView, Verb, WorktreeView,
+    AdoptedView, ApiError, BeadRow, BeadView, BriefView, BriefingView, EntryView, ErrorCode, Home,
+    InboxView, MailView, PreviewView, Reply, RuleView, RulesView, SecretView, StaysOpen,
+    SteeringView, SummonView, Verb, WaitView, WorktreeView,
 };
 use maykr_core::protocol::ADOPTED;
 use maykr_core::rule::WhyNot;
 use maykr_core::{
-    Actor, Change, InboxKind, LeftOut, Link, ProjectKey, SecretState, Timestamp, VariableName,
+    Actor, ArenaName, Change, InboxKind, LeftOut, Link, ProjectKey, SecretState, Timestamp,
+    VariableName,
 };
 
 use crate::adopt;
@@ -20,7 +21,7 @@ use crate::args::{Command, Parsed};
 use crate::credential::NOT_SHOWN;
 use crate::seat;
 use crate::toon::{CLIP, Cell, Toon, clip, span, time};
-use crate::{commands, session};
+use crate::{commands, opening, session};
 
 /// How much of a text a row of a table shows before it cuts.
 const ROW_CLIP: usize = 200;
@@ -89,19 +90,25 @@ pub(crate) fn at(when: Timestamp) -> String {
 }
 
 /// The members of a list in one cell.
-fn joined<T: Display>(items: &[T]) -> Cell {
+pub(crate) fn joined<T: Display>(items: &[T]) -> Cell {
     let items: Vec<String> = items.iter().map(ToString::to_string).collect();
     Cell::text(items.join("|"))
 }
 
 /// The JSON form of a tagged value as words: its type, then `key=value`
-/// for what it carries.
+/// for what it carries, a long value cut.
 fn words(value: serde_json::Result<serde_json::Value>) -> String {
+    clipped_words(value, false).0
+}
+
+/// The same, and whether a value was cut. `full` cuts none.
+fn clipped_words(value: serde_json::Result<serde_json::Value>, full: bool) -> (String, bool) {
     use serde_json::Value;
     let Ok(Value::Object(fields)) = value else {
-        return String::new();
+        return (String::new(), false);
     };
     let mut words = Vec::new();
+    let mut cut = false;
     if let Some(Value::String(kind)) = fields.get("type") {
         words.push(kind.clone());
     }
@@ -112,10 +119,11 @@ fn words(value: serde_json::Result<serde_json::Value>) -> String {
             Value::String(text) => text.clone(),
             other => other.to_string(),
         };
-        let (text, _) = clip(&text, 60, false);
+        let (text, clipped) = clip(&text, 60, full);
+        cut |= clipped;
         words.push(format!("{key}={text}"));
     }
-    words.join(" ")
+    (words.join(" "), cut)
 }
 
 fn change_row(change: &Change) -> Vec<Cell> {
@@ -256,6 +264,11 @@ pub fn reply(reply: &Reply, ctx: &Ctx) -> String {
         }
         Reply::Bead(bead) => self::bead(&mut out, &mut hints, bead, ctx),
         Reply::Beads { total, beads } => self::beads(&mut out, &mut hints, *total, beads, ctx),
+        Reply::Waits {
+            total,
+            unknown,
+            waits,
+        } => self::waits(&mut out, &mut hints, (*total, waits), unknown, ctx),
         Reply::Changes { total, changes, .. } => {
             let bead = ctx.parsed.opt("bead");
             if changes.is_empty() {
@@ -273,6 +286,9 @@ pub fn reply(reply: &Reply, ctx: &Ctx) -> String {
                 }
                 hints.push(ctx.run("rule explain <seq>", "to see what the rules make of one"));
             }
+        }
+        Reply::History { total, entries } => {
+            history(&mut out, &mut hints, *total, entries, ctx);
         }
         Reply::Briefing(card) => briefing(&mut out, &mut hints, card, ctx),
         Reply::Created { bead } => {
@@ -373,11 +389,11 @@ pub fn reply(reply: &Reply, ctx: &Ctx) -> String {
             }
             let create = format!("create epic \"<title>\" --project {project}");
             hints.push(format!("Run `maykr {create}` to plan the first Mission"));
-            // Onboarding takes no seat by itself: it is one more command.
-            hints.push(format!(
-                "Run `maykr seat take --project {project}` in a session you opened to coordinate \
-                 the Project from it"
-            ));
+            // Onboarding opens no session by itself: it is one more command.
+            hints.push(slayer_only(&format!(
+                "Run `maykr open uac --project {project}` to open the UAC and talk to it about \
+                 the Project"
+            )));
         }
         Reply::ProjectAdopted {
             project,
@@ -400,11 +416,19 @@ pub fn reply(reply: &Reply, ctx: &Ctx) -> String {
         Reply::WorktreeDiscarded { seat } => {
             out.text(0, "discarded", format!("the worktree of {seat}"));
         }
-        Reply::Sessions { arenas, sessions } => {
+        Reply::Sessions {
+            arenas,
+            sessions,
+            problems,
+        } => {
             session::list(&mut out, &mut hints, arenas, sessions, ctx);
+            session::not_listed(&mut out, problems);
         }
         Reply::SessionShown { session, screen } => {
             session::show(&mut out, &mut hints, session, screen, ctx);
+        }
+        Reply::SessionSwitched(switched) => {
+            opening::switched(&mut out, &mut hints, switched, ctx);
         }
         Reply::Tools { tools } => self::tools(&mut out, &mut hints, tools),
         Reply::ToolChecks { checks } => tool_checks(&mut out, &mut hints, checks, ctx),
@@ -423,7 +447,8 @@ pub fn reply(reply: &Reply, ctx: &Ctx) -> String {
             hints.push(ctx.run("brief", "to see the summons that wait"));
             hints.push(ctx.run("seat leave", "to give the seat back"));
         }
-        Reply::SeatOpened(opened) => seat_opened(&mut out, &mut hints, opened, ctx),
+        Reply::Openings { openings } => opening::list(&mut out, &mut hints, openings, ctx),
+        Reply::SeatOpened(opened) => opening::opened(&mut out, &mut hints, opened, ctx),
         Reply::SeatLeft {
             seat,
             was_taken,
@@ -453,56 +478,8 @@ pub fn reply(reply: &Reply, ctx: &Ctx) -> String {
 
 /// A next step that is the Slayer's to take. An agent that was started by
 /// hand reads it too, and nothing refuses it that step.
-fn slayer_only(step: &str) -> String {
+pub(crate) fn slayer_only(step: &str) -> String {
     format!("{step} (Slayer only)")
-}
-
-/// A session the daemon opened for the Slayer: where to switch to, how it
-/// was asked to start, and what ends it. The mode is what was asked for:
-/// what the harness made of it shows in the session alone, and the answer
-/// says where.
-fn seat_opened(out: &mut Toon, hints: &mut Vec<String>, opened: &SeatOpenedView, ctx: &Ctx) {
-    let SeatOpenedView {
-        seat,
-        summon,
-        arena,
-        started,
-    } = opened;
-    out.text(0, "seat", seat);
-    out.text(0, "arena", arena);
-    out.text(0, "session", summon);
-    hints.push(format!(
-        "Switch to the window {seat} in the mux of the Arena {arena} to talk to it"
-    ));
-    match started {
-        Some(OpenedAs::Yolo) => {
-            out.plain(0, "opened", "true");
-            out.plain(0, "mode", "started with yolo");
-            hints.push(
-                "Its status line says `bypass permissions on` when the checks of its harness \
-                 are off: the daemon asked for that and cannot see it"
-                    .to_owned(),
-            );
-        }
-        Some(OpenedAs::Asking) => {
-            out.plain(0, "opened", "true");
-            out.plain(0, "mode", "started asking");
-            hints.push(format!(
-                "It asks you before what its role may not do; `yolo = \"opened\"` in \
-                 roles/{}.toml of the Project switches the checks of its harness off, from the \
-                 next start of the daemon",
-                seat.role
-            ));
-        }
-        // How that one runs is not said: its role file may have changed.
-        None => {
-            out.plain(0, "opened", "false (no-op: one was open already)");
-        }
-    }
-    hints.push(ctx.run(
-        &format!("seat leave {seat}"),
-        "to end it; it ends too when you quit its program",
-    ));
 }
 
 /// The summons that wait for a seat the Slayer filled.
@@ -902,6 +879,114 @@ fn beads(out: &mut Toon, hints: &mut Vec<String>, total: u32, beads: &[BeadRow],
     }
 }
 
+fn waits(
+    out: &mut Toon,
+    hints: &mut Vec<String>,
+    (total, waits): (u32, &[WaitView]),
+    unknown: &[ArenaName],
+    ctx: &Ctx,
+) {
+    let row = |wait: &WaitView| {
+        let who = wait
+            .who
+            .as_ref()
+            .map_or("nobody".to_owned(), ToString::to_string);
+        let next = match ctx.project {
+            Some(project) => format!("{} --project {project}", wait.next),
+            None => wait.next.clone(),
+        };
+        vec![
+            Cell::text(&wait.bead),
+            Cell::text(who),
+            Cell::text(&wait.on),
+            Cell::text(span(wait.age_ms)),
+            Cell::text(clip(&wait.why, ROW_CLIP, false).0),
+            Cell::text(next),
+        ]
+    };
+    if total > 0 {
+        let rows: Vec<Vec<Cell>> = waits.iter().map(row).collect();
+        let fields = ["bead", "who", "for", "since", "why", "next"];
+        out.plain(0, "count", format!("{} of {total} total", rows.len()));
+        out.table(0, "waits", &fields, &rows);
+    } else if unknown.is_empty() {
+        out.plain(0, "waits", "0 waits, nothing stands still");
+    } else {
+        out.plain(0, "waits", "0 waits known");
+    }
+    if waits.len() < total as usize {
+        let all = format!("waits --limit {total}");
+        hints.push(ctx.run(&all, &format!("for all {total}")));
+    }
+    if !unknown.is_empty() {
+        out.list(0, "unknown", unknown);
+        hints.push(
+            "An Arena under `unknown` could not be asked: what its sessions do is not known"
+                .to_owned(),
+        );
+    }
+}
+
+fn history(out: &mut Toon, hints: &mut Vec<String>, total: u32, entries: &[EntryView], ctx: &Ctx) {
+    if total == 0 {
+        out.plain(0, "history", "0 changes match");
+        return;
+    }
+    let mut cut = false;
+    let rows: Vec<Vec<Cell>> = entries
+        .iter()
+        .map(|entry| {
+            let change = &entry.change;
+            let what = serde_json::to_value(&change.what);
+            let (what, clipped) = clipped_words(what, ctx.full());
+            cut |= clipped;
+            let text = entry.text.as_deref().unwrap_or_default();
+            let (text, clipped) = clip(text, ROW_CLIP, ctx.full());
+            cut |= clipped;
+            vec![
+                Cell::text(at(change.at)),
+                Cell::text(&entry.project),
+                Cell::bare(change.seq),
+                Cell::text(&change.bead),
+                Cell::text(&change.actor),
+                Cell::text(what),
+                Cell::text(text),
+            ]
+        })
+        .collect();
+    out.plain(0, "count", format!("{} of {total} total", entries.len()));
+    let fields = ["at", "project", "seq", "bead", "actor", "what", "text"];
+    out.table(0, "history", &fields, &rows);
+    // The same question again, with another limit or with whole texts.
+    let again = |limit: Option<&str>, full: bool| {
+        let mut line = ctx.command.name();
+        let asked = |flag| (flag, ctx.parsed.opt(flag));
+        let flags = [
+            asked("bead"),
+            asked("who"),
+            asked("since"),
+            ("limit", limit),
+        ];
+        for (flag, value) in flags {
+            if let Some(value) = value {
+                line.push_str(&format!(" --{flag} {value}"));
+            }
+        }
+        if full {
+            line.push_str(" --full");
+        }
+        line
+    };
+    if entries.len() < total as usize {
+        let all = again(Some(&total.to_string()), ctx.full());
+        hints.push(ctx.run(&all, &format!("for all {total}")));
+    }
+    if cut {
+        let whole = again(ctx.parsed.opt("limit"), true);
+        hints.push(ctx.run(&whole, "for the complete texts"));
+    }
+}
+
 fn briefing(out: &mut Toon, hints: &mut Vec<String>, card: &BriefingView, ctx: &Ctx) {
     let Some(text) = &card.text else {
         let none = format!("no status card is written for {}", card.project);
@@ -1061,10 +1146,14 @@ pub fn advice(error: &ApiError, ctx: Option<&Ctx>) -> Vec<String> {
             "This terminal holds a seat taken by hand: its commands are the seat's, and only the Slayer does this".to_owned(),
             run("seat leave", "first, or ask from another terminal"),
         ],
-        ErrorCode::InUse if ctx.is_some_and(|ctx| ctx.is(&seat::TAKE) || ctx.is(&seat::OPEN)) => vec![
+        ErrorCode::InUse if ctx.is_some_and(|ctx| ctx.is(&seat::TAKE) || ctx.is(&opening::OPEN)) => vec![
             "A session of the daemon gives the seat back once it has reported and its program is gone: ask again then".to_owned(),
             run("seat leave <seat>", "to give back a seat that another terminal holds, or to end a session the daemon opened for it"),
         ],
+        ErrorCode::NoSeat if ctx.is_some_and(|ctx| ctx.is(&opening::OPEN)) => {
+            vec![run("open", "to see the roles you can open")]
+        }
+        ErrorCode::NoHarness => vec![run("open", "to see which harnesses may run each role")],
         ErrorCode::NoTerminal => vec![
             "A seat is taken from inside the session that fills it: have the agent you started in a terminal of the mux run `maykr seat take`".to_owned(),
         ],
@@ -1086,6 +1175,7 @@ pub fn advice(error: &ApiError, ctx: Option<&Ctx>) -> Vec<String> {
         }
         ErrorCode::NoProject => vec![run("project list", "to see the Projects")],
         ErrorCode::NotFound => vec![run("list", "to see the beads there are")],
+        ErrorCode::Closed => vec![run("show <bead>", "to see what came of it")],
         ErrorCode::Reserved => vec![
             "Steering goes through `maykr go|hold|clear go|clear hold <bead>` and `maykr apply`"
                 .to_owned(),

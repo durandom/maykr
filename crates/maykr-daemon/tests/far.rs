@@ -9,11 +9,12 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use maykr_core::harness_config::Host;
+use maykr_core::harness_config::{Host, Profile};
 use maykr_core::{
     ArenaExec, ArenaName, Call, ExecError, LaunchSpec, Mux, MuxError, Ran, Secret, SessionState,
     Started, SummonId, env,
 };
+use maykr_daemon::allowed::Allowed;
 use maykr_daemon::launch::{
     CONVERSATION, Ground, Place, Placing, TOKEN as TOKEN_FILE, session_dir,
 };
@@ -175,6 +176,41 @@ fn half_a_text_never_takes_the_place_of_a_file() {
     assert_eq!(fs::read_dir(far.real(&dir)).unwrap().count(), 1);
 }
 
+/// What reading a file there came to, when it did not go well.
+struct Cut(Ran);
+
+impl ArenaExec for Cut {
+    fn run(&self, _: &ArenaName, _: &Call) -> Result<Ran, ExecError> {
+        Ok(self.0.clone())
+    }
+}
+
+/// What came of the file is on the standard output, and it is the person's.
+/// The first line of it is not why nobody could read on.
+#[test]
+fn a_file_that_was_read_in_part_is_not_repeated_in_the_error() {
+    let read = |code, stderr: &str| {
+        let ran = Ran {
+            code,
+            stdout: "{\"apiKeyHelper\": \"NOT-A-REAL-LOGIN\"\n".to_owned(),
+            stderr: stderr.to_owned(),
+        };
+        let files = ArenaFiles::new(Rc::new(Cut(ran)), triton());
+        files.read(Path::new("/home/agent/settings.json"))
+    };
+    for (code, stderr, says) in [
+        (Some(1), "", "exit code 1"),
+        (Some(255), " \n", "exit code 255"),
+        (None, "", "a signal"),
+        (Some(1), "cat: broken\n", "cat: broken"),
+    ] {
+        let refused = read(code, stderr).unwrap_err();
+        assert!(refused.contains(says), "{refused}");
+        assert!(!refused.contains("NOT-A-REAL-LOGIN"), "{refused}");
+    }
+    assert!(read(Some(0), "").unwrap().is_some());
+}
+
 #[test]
 fn a_program_is_looked_for_there_and_not_here() {
     let scratch = Scratch::new("far");
@@ -211,6 +247,7 @@ impl Placing for Two {
         _: &SummonId,
         _: &LaunchSpec,
         dir: &Path,
+        _: &Allowed,
     ) -> Result<Place, String> {
         let away = *arena == triton();
         if away {
@@ -270,12 +307,13 @@ fn stage_by(scratch: Scratch, far: FarArena, way: Rc<dyn ArenaExec>, contacts: C
     let role = RoleSetup {
         prompt: "You are the test's sentinel.\n".to_owned(),
         harness: "fake".to_owned(),
-        model: None,
         may: Vec::new(),
         asks: false,
-        yolo: maykr_daemon::files::Yolo::Never,
+        open: None,
+        yolo_alone: Vec::new(),
         needs: Vec::new(),
-        profile: Default::default(),
+        profiles: BTreeMap::from([("fake".to_owned(), Profile::default())]),
+        harnesses: vec![Ok("fake".parse().expect("an entry"))],
     };
     let setup = Setup {
         roles: BTreeMap::from([("sentinel".parse().unwrap(), role)]),
@@ -294,7 +332,7 @@ fn stage_by(scratch: Scratch, far: FarArena, way: Rc<dyn ArenaExec>, contacts: C
             way,
             contacts,
         }))
-        .harness_on(triton(), there.clone());
+        .harness_on(triton(), "fake", there.clone());
     Stage {
         scratch,
         far,
@@ -498,6 +536,79 @@ fn a_session_that_is_forgotten_leaves_nothing_there() {
     assert_eq!(stage.mux.state(&triton(), &new), SessionState::Absent);
     // The worktree is not the launcher's: the engine removes it.
     assert!(tree.is_dir());
+}
+
+#[test]
+fn a_stopped_session_leaves_no_directory_behind() {
+    let mut stage = stage();
+    // What is not the session's: the worktree of its seat, and what a
+    // person has there. A link in its directory leads to each.
+    let (tree, person) = (
+        stage.far.path("work/tree"),
+        stage.far.path("home/agent/own"),
+    );
+    let (first, second) = (id(42), id(43));
+    let dir = |id| session_dir(&stage.far.path("work/sessions"), id);
+    let (dir, beside) = (dir(&first), dir(&second));
+    for id in [&first, &second] {
+        stage.launching.start(&triton(), id, &spec(id)).unwrap();
+    }
+    for theirs in [&tree, &person] {
+        fs::create_dir_all(stage.far.real(theirs)).unwrap();
+        fs::write(stage.far.real(&theirs.join("notes")), "mine").unwrap();
+        let link = stage.far.real(&dir).join(theirs.file_name().unwrap());
+        std::os::unix::fs::symlink(stage.far.real(theirs), link).unwrap();
+    }
+
+    stage.launching.stop(&triton(), &first).unwrap();
+
+    assert!(!stage.far.real(&dir).exists());
+    assert!(stage.far.real(&beside).join(TOKEN_FILE).is_file());
+    for theirs in [&tree, &person] {
+        let notes = fs::read_to_string(stage.far.real(&theirs.join("notes")));
+        assert_eq!(notes.unwrap(), "mine", "{theirs:?}");
+    }
+    assert!(!stage.far.leaked());
+
+    // One that ended by itself keeps its directory until it is forgotten.
+    stage.mux.end(&triton(), &second);
+    stage.launching.stop(&triton(), &second).unwrap();
+    let kept = stage.far.real(&beside);
+    assert!(kept.join(CONVERSATION).is_file() && !kept.join(TOKEN_FILE).exists());
+    stage.launching.forget(&triton(), &second).unwrap();
+    assert!(!kept.exists());
+}
+
+#[test]
+fn a_link_in_the_place_of_the_directory_there_is_not_followed_by_a_stop() {
+    let mut stage = stage();
+    let id = id(42);
+    stage.launching.start(&triton(), &id, &spec(&id)).unwrap();
+    let dir = (stage.far).real(&session_dir(&stage.far.path("work/sessions"), &id));
+    let person = stage.far.real(&stage.far.path("home/agent/own"));
+    fs::create_dir_all(&person).unwrap();
+    fs::write(person.join("notes"), "mine").unwrap();
+    fs::rename(&dir, dir.with_extension("moved")).unwrap();
+    std::os::unix::fs::symlink(&person, &dir).unwrap();
+
+    stage.launching.stop(&triton(), &id).unwrap();
+
+    assert!(fs::symlink_metadata(&dir).is_err());
+    assert_eq!(fs::read_to_string(person.join("notes")).unwrap(), "mine");
+}
+
+/// The program is over, whatever becomes of its files. The mux has it no
+/// more, so nobody would stop it a second time for them.
+#[test]
+fn a_stop_that_went_well_stays_one_when_the_files_there_cannot_be_reached() {
+    let mut stage = stage();
+    let id = id(42);
+    stage.launching.start(&triton(), &id, &spec(&id)).unwrap();
+    stage.far.away(true);
+
+    assert_eq!(stage.launching.stop(&triton(), &id), Ok(()));
+
+    assert_eq!(stage.mux.state(&triton(), &id), SessionState::Absent);
 }
 
 /// The Arena, and the daemon that may die right after each command there.

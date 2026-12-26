@@ -1,6 +1,7 @@
 //! What the engine reports about a summon: plain data for whoever called.
 
 use maykr_core::{BeadId, ChangeSeq, RuleId, SeatAddress, SummonId};
+use thiserror::Error;
 
 use crate::deliver::NotTyped;
 
@@ -35,8 +36,9 @@ pub enum Step {
     /// The summon was kept under a hold, the hold is gone, and the summon
     /// is not wanted any more. It is taken from the ledger.
     Withdrawn(Withdrawn),
-    /// An Arena or the work store could not be asked. Nothing was done:
-    /// unknown stops.
+    /// An Arena or the work store could not be asked, or nobody can say
+    /// which model the session is to run on. Nothing was done: unknown
+    /// stops.
     Unknown { reason: String },
 }
 
@@ -52,6 +54,8 @@ pub enum Pending {
     Ending,
     /// A session was started for it as often as allowed.
     StartsSpent { starts: u32 },
+    /// Nobody can fill its seat as the daemon is configured now.
+    NoSeat { why: NoSeat },
 }
 
 /// Why a summon that a hold had stopped is not carried out after the hold.
@@ -65,8 +69,9 @@ pub enum Withdrawn {
     NoGo { bead: BeadId },
 }
 
-/// A summon a rule asked for that no session can be started for. It is
-/// reported, not kept: nothing the engine could do later would change it.
+/// A summon a rule asked for that no session can be started for. The Slayer
+/// is told of it. It is not kept: nothing the engine could do later would
+/// change it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Undeliverable {
     /// The change the rule reacted to.
@@ -76,17 +81,17 @@ pub struct Undeliverable {
     pub why: NoSeat,
 }
 
-/// Why no session can be started for a seat.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Why no session can be started for a seat. Its text goes into a notice.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum NoSeat {
-    /// The seat belongs to another Project.
+    #[error("the seat belongs to another Project")]
     OtherProject,
-    /// No role of that name is configured.
+    #[error("no such role is configured")]
     UnknownRole,
-    /// The role has a seat per bead and the address names no bead.
+    #[error("the role has a seat per bead and the address names no bead")]
     BeadMissing,
-    /// The role has one seat for the Project and the address names a bead.
+    #[error("the role has one seat for the Project and the address names a bead")]
     BeadGiven,
-    /// The bead the address names is not in the work store.
+    #[error("the work store has no bead {bead}")]
     NoSuchBead { bead: BeadId },
 }

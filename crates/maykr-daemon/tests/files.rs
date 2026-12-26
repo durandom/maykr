@@ -9,9 +9,9 @@ use std::time::Duration;
 
 use maykr_core::ProjectKey;
 use maykr_core::rule::{DEFAULT_RULES, RuleSet, SeatScope};
-use maykr_daemon::files::{self, LIMITS, ROLES, RULES};
+use maykr_daemon::files::{self, DEFAULT_LIMITS, LIMITS, ProjectFiles, ROLES, RULES};
 use maykr_daemon::{CONFIG_ENV, FilesError, Home, STATE_ENV};
-use maykr_engine::{DEFAULT_HOLD_DEADLINE, DEFAULT_MAX_HOPS};
+use maykr_engine::{DEFAULT_HOLD_DEADLINE, DEFAULT_MAX_HOPS, DEFAULT_SILENT_AFTER};
 use scratch::Scratch;
 
 fn home(scratch: &Scratch) -> Home {
@@ -32,6 +32,12 @@ fn project() -> ProjectKey {
 fn write(path: &Path, text: &str) {
     fs::create_dir_all(path.parent().expect("a parent")).expect("mkdir");
     fs::write(path, text).expect("write");
+}
+
+/// What a daemon reads there. No role of these tests names a harness, so it
+/// needs an adapter for none.
+fn load(home: &Home) -> Result<ProjectFiles, FilesError> {
+    files::load(home, &project(), &[])
 }
 
 const LIMITS_TEXT: &str = "cap = 3\nreceipt_deadline = 60\nlease = 3600\nmax_starts = 3\n";
@@ -61,7 +67,7 @@ fn configured(scratch: &Scratch) -> Home {
 fn limits_and_roles_come_from_the_configuration_tree() {
     let scratch = Scratch::new("files");
     let home = configured(&scratch);
-    let loaded = files::load(&home, &project()).unwrap();
+    let loaded = load(&home).unwrap();
     let config = loaded.config;
     assert_eq!(config.project, project());
     assert_eq!(config.cap, 3);
@@ -70,6 +76,7 @@ fn limits_and_roles_come_from_the_configuration_tree() {
     assert_eq!(config.max_starts, 3);
     assert_eq!(config.max_hops, DEFAULT_MAX_HOPS);
     assert_eq!(config.hold_deadline, DEFAULT_HOLD_DEADLINE);
+    assert_eq!(config.silent_after, DEFAULT_SILENT_AFTER);
     let names: Vec<&str> = config.roles.keys().map(|role| role.as_str()).collect();
     assert_eq!(names, ["pm", "sentinel", "uac"]);
     let sentinel = &config.roles[&"sentinel".parse().unwrap()];
@@ -88,11 +95,22 @@ fn the_optional_bounds_are_read_when_they_are_there() {
     let limits = home.project_config(&project()).join(LIMITS);
     write(
         &limits,
-        &format!("{LIMITS_TEXT}max_hops = 2\nhold_deadline = 30\n"),
+        &format!("{LIMITS_TEXT}max_hops = 2\nhold_deadline = 30\nsilent_after = 0\n"),
     );
-    let config = files::load(&home, &project()).unwrap().config;
+    let config = load(&home).unwrap().config;
     assert_eq!(config.max_hops, 2);
     assert_eq!(config.hold_deadline, Duration::from_secs(30));
+    assert_eq!(config.silent_after, Duration::ZERO, "0 turns the watch off");
+}
+
+#[test]
+fn the_shipped_limits_watch_for_silent_sessions() {
+    let scratch = Scratch::new("files");
+    let home = configured(&scratch);
+    let limits = home.project_config(&project()).join(LIMITS);
+    write(&limits, DEFAULT_LIMITS);
+    let config = load(&home).unwrap().config;
+    assert_eq!(config.silent_after, Duration::from_secs(120));
 }
 
 #[test]
@@ -102,7 +120,7 @@ fn the_rule_file_of_the_project_is_the_one_in_the_configuration_tree() {
     let own = DEFAULT_RULES.replace("coordinator = \"uac\"", "coordinator = \"pm\"");
     assert_ne!(own, DEFAULT_RULES, "the default set names its coordinator");
     write(&home.project_config(&project()).join(RULES), &own);
-    let loaded = files::load(&home, &project()).unwrap();
+    let loaded = load(&home).unwrap();
     assert_eq!(loaded.rules.coordinator().as_str(), "pm");
 }
 
@@ -133,7 +151,7 @@ fn a_rule_file_anywhere_else_is_never_read() {
             "arena = \"ganymede\"\nscope = \"project\"\n",
         );
     }
-    let loaded = files::load(&home, &project()).unwrap();
+    let loaded = load(&home).unwrap();
     assert_eq!(loaded.rules, RuleSet::default_set());
     assert_eq!(loaded.config.cap, 3);
     assert_eq!(loaded.config.roles.len(), 3);
@@ -143,13 +161,13 @@ fn a_rule_file_anywhere_else_is_never_read() {
 fn a_project_without_a_directory_or_without_limits_is_refused() {
     let scratch = Scratch::new("files");
     let home = home(&scratch);
-    let none = files::load(&home, &project());
+    let none = load(&home);
     assert!(
         matches!(none, Err(FilesError::NoProject { .. })),
         "{none:?}"
     );
     fs::create_dir_all(home.project_config(&project())).unwrap();
-    let no_limits = files::load(&home, &project());
+    let no_limits = load(&home);
     assert!(
         matches!(&no_limits, Err(FilesError::Unreadable { path, .. }) if path.ends_with(LIMITS)),
         "{no_limits:?}"
@@ -187,7 +205,7 @@ fn a_file_with_a_problem_refuses_the_whole_configuration_and_names_the_file() {
         let scratch = Scratch::new("files");
         let home = configured(&scratch);
         write(&home.project_config(&project()).join(file), text);
-        let refused = files::load(&home, &project());
+        let refused = load(&home);
         assert!(
             matches!(&refused, Err(FilesError::Invalid { path, .. }) if path.ends_with(named)),
             "{file}: {refused:?}"
@@ -201,7 +219,7 @@ fn a_file_with_a_problem_refuses_the_whole_configuration_and_names_the_file() {
         &role,
         "arena = \"ganymede\"\nscope = \"project\"\nclaims = true\n",
     );
-    let refused = files::load(&home, &project());
+    let refused = load(&home);
     assert!(
         matches!(refused, Err(FilesError::Invalid { .. })),
         "{refused:?}"
@@ -227,7 +245,7 @@ fn the_projects_are_the_directories_of_the_configuration_tree() {
 fn nothing_is_written_by_reading() {
     let scratch = Scratch::new("files");
     let home = configured(&scratch);
-    files::load(&home, &project()).unwrap();
+    load(&home).unwrap();
     files::projects(&home).unwrap();
     assert!(
         !home.state().exists(),

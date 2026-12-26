@@ -345,6 +345,7 @@ fn a_command_with_two_readings_may_run_only_when_both_may() {
 }
 
 #[test]
+#[ignore = "full check: waits for seconds of real time"]
 fn two_readings_take_no_longer_than_one_may() {
     let scratch = Scratch::new("guard-both");
     let dir = scratch.path();

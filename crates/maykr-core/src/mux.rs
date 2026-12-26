@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use thiserror::Error;
 
+use crate::harness::Choice;
 use crate::{ArenaName, BeadId, RoleName, SeatAddress, SummonId, env};
 
 /// What a session is started with: who it is, and how its program is run.
@@ -51,10 +52,16 @@ pub struct Run {
     pub token: Option<Secret>,
     /// Where the daemon listens, as the session's CLI reads it.
     pub daemon: Option<String>,
-    /// The Slayer opened the session and sits at its window: it is told
-    /// so, and it asks them. A session the daemon starts by itself is not
-    /// opened.
-    pub opened: bool,
+    /// `Some`: the Slayer opened the session and sits at its window, and
+    /// this is what they chose for it. It is told so, and it asks them.
+    /// `None`: the daemon starts it by itself, and its role file alone says
+    /// how it runs.
+    pub opened: Option<Choice>,
+    /// The model the program is to run, as its harness names it. `None`
+    /// leaves it to the harness. It is for whoever plans the command: the
+    /// launcher of the daemon hands it to the harness, and hands a mux
+    /// none.
+    pub model: Option<String>,
 }
 
 /// A text that must not be shown: a session token. Its debug form hides
@@ -139,7 +146,7 @@ pub struct Session {
     /// Who it is, as it was started. How its program was run is not
     /// kept: `spec.run` is empty.
     pub spec: LaunchSpec,
-    /// Whether it runs. A session that ended is still listed.
+    /// Whether it runs. A session that ended by itself is still listed.
     pub running: bool,
     /// How it ended, as `Mux::state` says it: nothing while it runs.
     pub ended: Option<Ending>,
@@ -147,14 +154,15 @@ pub struct Session {
 
 /// How a session ended, as far as a mux sees it. Whether the session
 /// reported before it ended is not the mux's to know.
+///
+/// A session that was stopped has no ending: the mux has it no more
+/// (`SessionState::Absent`). That it was stopped, and why, is for whoever
+/// stopped it to keep.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Ending {
     /// Its program ended by itself. `code` is the exit code it left; a
     /// program that a signal ended leaves none.
     Exited { code: Option<i32> },
-    /// It was stopped from outside: by `stop`, or by someone who closed it
-    /// in the Arena.
-    Stopped,
 }
 
 /// What a mux can say about one session. Unknown is an answer of its own:
@@ -162,9 +170,12 @@ pub enum Ending {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SessionState {
     Running,
-    /// It ran under this id and is over.
+    /// It ran under this id and ended by itself. What it left is there
+    /// until the session is forgotten.
     Ended(Ending),
-    /// The Arena was asked and has no session of this id. This is certain.
+    /// The Arena was asked and has no session of this id: none was started
+    /// there, or it was forgotten, or stopped, by `stop` or by someone who
+    /// closed it in the Arena. This is certain.
     Absent,
     /// The Arena could not be asked. Unknown stops.
     Unknown {
@@ -195,6 +206,11 @@ pub struct Told<T> {
     /// clock of whoever said it. `None`: the source does not say since
     /// when. A reading of the screen is as old as the view: zero.
     pub age: Option<Duration>,
+    /// Which statement this is, by whoever made it: it stays the same while
+    /// the statement stands, however often it is looked at, and another
+    /// statement has another one. It is for comparing and says nothing
+    /// else. `None`: the source does not tell its statements apart.
+    pub stamp: Option<String>,
 }
 
 impl<T> Told<T> {
@@ -204,7 +220,13 @@ impl<T> Told<T> {
             what,
             source: Source::Tool,
             age,
+            stamp: None,
         }
+    }
+
+    /// The same statement with the stamp of whoever made it.
+    pub fn stamped(self, stamp: Option<String>) -> Self {
+        Self { stamp, ..self }
     }
 
     /// What a bridge read at the moment of the view.
@@ -213,6 +235,7 @@ impl<T> Told<T> {
             what,
             source: Source::Bridge,
             age: Some(Duration::ZERO),
+            stamp: None,
         }
     }
 
@@ -222,6 +245,7 @@ impl<T> Told<T> {
             what,
             source: Source::Nobody,
             age: None,
+            stamp: None,
         }
     }
 }
@@ -459,6 +483,16 @@ pub enum Sent {
     Changed,
 }
 
+/// What came of bringing a session before the human.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Switched {
+    /// These apps said they show it now, by the names they are connected
+    /// under. Never empty.
+    Yes { apps: Vec<String> },
+    /// None did, and why. Nothing about the session changed.
+    No { why: String },
+}
+
 /// Something about a session changed. It is a hint to look again, with
 /// `Mux::view`; it is not the new state.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -478,7 +512,7 @@ pub enum Changed {
     Clients,
     /// Its program is over, or it was stopped.
     Ended,
-    /// The mux no longer has it.
+    /// The mux no longer has it. A mux may tell this after a stop too.
     Forgotten,
 }
 
@@ -516,12 +550,16 @@ pub enum MuxError {
 /// the Arena it was started in. At most one session runs under an id: this is
 /// what lets the daemon repeat a start after a restart without a second
 /// worker. The mux holds no policy and reads no clock.
+///
+/// A person may open a terminal of their own where the mux keeps a session.
+/// It is theirs: no verb closes it, whatever becomes of the session, and it
+/// is never taken for one.
 pub trait Mux {
     /// Starts a session under `id` in the Arena: the program of `spec.run`
     /// in its directory, with `spec.environment()`. When one already runs
     /// under that id, nothing happens and the answer says so: the first
-    /// launch spec stays. When the session under that id has ended, a new
-    /// one is started in its place.
+    /// launch spec stays. When the session under that id has ended or was
+    /// stopped, a new one is started in its place.
     fn start(
         &mut self,
         arena: &ArenaName,
@@ -529,8 +567,10 @@ pub trait Mux {
         spec: &LaunchSpec,
     ) -> Result<Started, MuxError>;
 
-    /// The sessions of the Arena, running and ended, in no promised order,
-    /// each with who it is (`LaunchSpec::who`) and how it ended.
+    /// The sessions of the Arena, those that run and those that ended by
+    /// themselves, in no promised order, each with who it is
+    /// (`LaunchSpec::who`) and how it ended. One that was stopped is not
+    /// among them.
     fn list(&self, arena: &ArenaName) -> Result<Vec<Session>, MuxError>;
 
     /// What is known about one session.
@@ -539,9 +579,12 @@ pub trait Mux {
     /// Hands a text to a running session.
     fn send(&mut self, arena: &ArenaName, id: &SummonId, text: &str) -> Result<(), MuxError>;
 
-    /// Stops the session. Safe to repeat: stopping a session that has ended,
-    /// or one the Arena does not have, does nothing, and how a session ended
-    /// stays as it was.
+    /// Stops the session: its program is over, and the mux has it no more.
+    /// It is absent from then on and takes no room in the Arena. No other
+    /// session is touched by it, also none of the same Project. Safe to
+    /// repeat: stopping a session the Arena does not have does nothing, and
+    /// one that ended by itself stays listed, as it ended, until it is
+    /// forgotten.
     fn stop(&mut self, arena: &ArenaName, id: &SummonId) -> Result<(), MuxError>;
 
     /// Everything this mux can say about one session now, as one view.
@@ -580,8 +623,30 @@ pub trait Mux {
         })
     }
 
-    /// Forgets a session that has ended: it is absent from then on, and
-    /// takes no room in the Arena. A session that runs is left alone and
+    /// Brings the terminal of a session before the human, in an app they
+    /// look at this mux with. It works while there is a terminal: of a
+    /// session that runs, and of one that ended by itself. `from` is the
+    /// terminal the human sits at, by the name their mux gave it, where it
+    /// is known. It can tell a mux which app they look with; one that does
+    /// not know it goes on without.
+    ///
+    /// Only for an action a person just took. Not shown is an answer, no
+    /// error, and comes within two seconds: no app is there, none did it,
+    /// or the Arena has no such session.
+    fn switch_to(
+        &mut self,
+        arena: &ArenaName,
+        id: &SummonId,
+        from: Option<&str>,
+    ) -> Result<Switched, MuxError> {
+        let _ = (arena, id, from);
+        Ok(Switched::No {
+            why: "this mux shows no session by itself".to_owned(),
+        })
+    }
+
+    /// Forgets a session that ended by itself: it is absent from then on,
+    /// and takes no room in the Arena. A session that runs is left alone and
     /// stays listed; one the Arena does not have is fine. Safe to repeat.
     fn forget(&mut self, arena: &ArenaName, id: &SummonId) -> Result<(), MuxError> {
         let _ = id;

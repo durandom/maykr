@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use maykr_core::SummonId;
 use maykr_core::{ArenaName, Ending, LaunchSpec, Mux, MuxError, Session, SessionState, Started};
-use maykr_core::{Attached, Changed, Dialog, DialogKind, Following, InputBox};
+use maykr_core::{Attached, Changed, Dialog, DialogKind, Following, InputBox, Switched};
 use maykr_core::{ProgramStatus, Screen, Seen, Sent, SessionChange, SessionView, Told};
 
 use crate::Crash;
@@ -31,21 +31,39 @@ pub struct FakeMux {
 #[derive(Debug, Default)]
 struct Inner {
     sessions: BTreeMap<(ArenaName, SummonId), FakeSession>,
+    /// The sessions a person closed in an app that keeps them for a while:
+    /// they run, and no request finds them.
+    hidden: BTreeMap<(ArenaName, SummonId), FakeSession>,
     unreachable: BTreeSet<ArenaName>,
     /// Every start that started a session, in order.
     started: Vec<(ArenaName, SummonId)>,
     /// Every stop that stopped a running session, in order.
     stopped: Vec<(ArenaName, SummonId)>,
+    /// Every stop that got to its Arena, in order.
+    told_to_stop: Vec<(ArenaName, SummonId)>,
+    /// Every session that was to be forgotten, in order.
+    forgotten: Vec<(ArenaName, SummonId)>,
     /// The Arenas that go away between a look and a start.
     starts_nothing: BTreeSet<ArenaName>,
+    /// The Arenas that go away before a switch.
+    switches_nothing: BTreeSet<ArenaName>,
     /// The Arenas that answer and stop nothing.
     stops_nothing: BTreeSet<ArenaName>,
+    /// The Arenas that answer and forget nothing.
+    forgets_nothing: BTreeSet<ArenaName>,
     /// The Arenas whose sessions are listed and cannot be looked at.
     screens_hidden: BTreeSet<ArenaName>,
+    /// The Arenas that are there and list no session, and what they say.
+    lists_refused: BTreeMap<ArenaName, String>,
     /// Every change, in order: what a following reads from.
     changes: Vec<(ArenaName, SessionChange)>,
     /// Every question that changes nothing, in order.
     looks: Vec<Look>,
+    /// Every switch to a session, in order, with where it was asked from.
+    switched: Vec<(ArenaName, SummonId, Option<String>)>,
+    /// The apps that show what they are asked to, by the Arena whose mux
+    /// they are connected to.
+    apps: BTreeMap<ArenaName, Vec<String>>,
 }
 
 /// A question to a mux that changes nothing. To a real one each is a
@@ -67,6 +85,8 @@ struct FakeSession {
     status: ProgramStatus,
     /// How long the status has held.
     age: Duration,
+    /// Counts the reports of the program: the stamp of the last one.
+    reports: u64,
     attached: Attached,
     shown: Shown,
     /// Counts what changed the screen: what a view saw is its number.
@@ -230,10 +250,43 @@ impl FakeMux {
         }
     }
 
-    /// The Arena loses every trace of the session, running or not, as
-    /// after a reboot: it is certainly absent from then on. Nobody is told.
+    /// The Arena loses every trace of the session, running, hidden or
+    /// ended, as after a reboot: it is certainly absent from then on. Nobody
+    /// is told.
     pub fn vanish(&self, arena: &ArenaName, id: &SummonId) {
-        self.inner.borrow_mut().sessions.remove(&key(arena, id));
+        let mut inner = self.inner.borrow_mut();
+        inner.sessions.remove(&key(arena, id));
+        inner.hidden.remove(&key(arena, id));
+    }
+
+    /// A person closes the terminal of the session in an app, and the app
+    /// keeps it for a while so that the close can be undone. Its program
+    /// runs on, and no request finds it: it is absent, a stop has nothing to
+    /// stop, and a start makes a second one under the id. `vanish` is the
+    /// end of that time. Nothing happens when no session runs under the id.
+    pub fn close_in_app(&self, arena: &ArenaName, id: &SummonId) {
+        let mut inner = self.inner.borrow_mut();
+        if inner.running(arena, id).is_some()
+            && let Some(session) = inner.sessions.remove(&key(arena, id))
+        {
+            inner.hidden.insert(key(arena, id), session);
+        }
+    }
+
+    /// The person undoes the close: the session is there as it was. Nothing
+    /// happens when none is hidden under the id.
+    ///
+    /// # Panics
+    ///
+    /// When another one was started under the id meanwhile: two run then,
+    /// which is what nobody may let happen.
+    pub fn undo_close(&self, arena: &ArenaName, id: &SummonId) {
+        let mut inner = self.inner.borrow_mut();
+        if let Some(session) = inner.hidden.remove(&key(arena, id)) {
+            let second = inner.running(arena, id).is_some();
+            assert!(!second, "two sessions run under {id} in {arena}");
+            inner.sessions.insert(key(arena, id), session);
+        }
     }
 
     /// The program of the session reports a status; with `Unknown` it takes
@@ -243,6 +296,7 @@ impl FakeMux {
         if let Some(session) = inner.running(arena, id) {
             session.status = status;
             session.age = Duration::ZERO;
+            session.reports += 1;
             inner.changed(arena, id, Changed::Status);
         }
     }
@@ -297,6 +351,17 @@ impl FakeMux {
         }
     }
 
+    /// From now on, or no longer, the Arena is reached and every session
+    /// there that is to be forgotten is kept, and the mux says why.
+    pub fn forgets_nothing(&self, arena: &ArenaName, broken: bool) {
+        let mut inner = self.inner.borrow_mut();
+        if broken {
+            inner.forgets_nothing.insert(arena.clone());
+        } else {
+            inner.forgets_nothing.remove(arena);
+        }
+    }
+
     /// From now on, or no longer, the Arena is lost between the look at its
     /// sessions and a start: nothing is started there, for certain.
     pub fn starts_nothing(&self, arena: &ArenaName, lost: bool) {
@@ -305,6 +370,18 @@ impl FakeMux {
             inner.starts_nothing.insert(arena.clone());
         } else {
             inner.starts_nothing.remove(arena);
+        }
+    }
+
+    /// From now on, or no longer, the Arena is lost right before a switch:
+    /// what was started or found there runs on, and nobody is brought to
+    /// it.
+    pub fn switches_nothing(&self, arena: &ArenaName, lost: bool) {
+        let mut inner = self.inner.borrow_mut();
+        if lost {
+            inner.switches_nothing.insert(arena.clone());
+        } else {
+            inner.switches_nothing.remove(arena);
         }
     }
 
@@ -317,6 +394,25 @@ impl FakeMux {
         } else {
             inner.screens_hidden.remove(arena);
         }
+    }
+
+    /// From now on the Arena is there and lists no session, for this reason,
+    /// as when a terminal there is taken for one of the mux and is none.
+    /// Every other question is answered. `None`: no longer.
+    pub fn refuses_lists(&self, arena: &ArenaName, why: Option<&str>) {
+        let mut inner = self.inner.borrow_mut();
+        inner.lists_refused.remove(arena);
+        if let Some(why) = why {
+            inner.lists_refused.insert(arena.clone(), why.to_owned());
+        }
+    }
+
+    /// From now on these apps, and no others, are connected to the mux of
+    /// the Arena, and each shows the session it is asked to show. At the
+    /// beginning there is none.
+    pub fn shows(&self, arena: &ArenaName, apps: &[&str]) {
+        let apps = apps.iter().map(|&app| app.to_owned()).collect();
+        self.inner.borrow_mut().apps.insert(arena.clone(), apps);
     }
 
     /// Brings the Arena back.
@@ -353,18 +449,43 @@ impl FakeMux {
         self.inner.borrow().stopped.clone()
     }
 
+    /// Every stop that got to its Arena and was carried out there, in order:
+    /// whether there was a running session to stop or not.
+    pub fn told_to_stop(&self) -> Vec<(ArenaName, SummonId)> {
+        self.inner.borrow().told_to_stop.clone()
+    }
+
+    /// Every session the mux was told to forget, in order: whether it had
+    /// one to forget or not, and whether it could be asked or not.
+    pub fn forgotten(&self) -> Vec<(ArenaName, SummonId)> {
+        self.inner.borrow().forgotten.clone()
+    }
+
+    /// Every switch to a session the mux was asked for, in order, with the
+    /// terminal it was asked from: whether the session was shown or not,
+    /// and whether it could be asked for or not.
+    pub fn switched(&self) -> Vec<(ArenaName, SummonId, Option<String>)> {
+        self.inner.borrow().switched.clone()
+    }
+
     /// Every question that changes nothing the mux was asked, in order,
     /// whether it could be answered or not.
     pub fn looks(&self) -> Vec<Look> {
         self.inner.borrow().looks.clone()
     }
 
-    /// The sessions that run, in every Arena, reachable or not: what is
-    /// true, not what can be known.
+    /// The sessions that run, in every Arena, reachable or not, hidden or
+    /// not: what is true, not what can be known. An id under which two run is
+    /// in it twice.
     pub fn running(&self) -> Vec<(ArenaName, SummonId)> {
         let inner = self.inner.borrow();
-        let running = inner.sessions.iter().filter(|(_, s)| s.running());
-        running.map(|(key, _)| key.clone()).collect()
+        let all = inner.sessions.iter().chain(&inner.hidden);
+        let mut running: Vec<_> = all
+            .filter(|(_, session)| session.running())
+            .map(|(key, _)| key.clone())
+            .collect();
+        running.sort();
+        running
     }
 }
 
@@ -397,6 +518,7 @@ impl Mux for FakeMux {
                 sent: Vec::new(),
                 status: ProgramStatus::Idle,
                 age: Duration::ZERO,
+                reports: 0,
                 attached: Attached::No,
                 shown: Shown::EmptyInput,
                 drawn: 0,
@@ -414,6 +536,12 @@ impl Mux for FakeMux {
         let mut inner = self.inner.borrow_mut();
         inner.looks.push(Look::List(arena.clone()));
         inner.reach(arena)?;
+        if let Some(why) = inner.lists_refused.get(arena) {
+            return Err(MuxError::Failed {
+                arena: arena.clone(),
+                reason: why.clone(),
+            });
+        }
         let here = inner.sessions.iter().filter(|((at, _), _)| at == arena);
         Ok(here
             .map(|((_, id), session)| Session {
@@ -462,10 +590,12 @@ impl Mux for FakeMux {
                     reason: "the test made every stop fail".to_owned(),
                 });
             }
-            match inner.sessions.get_mut(&key(arena, id)) {
-                Some(session) if session.running() => session.end(Ending::Stopped),
-                _ => return Ok(()),
+            inner.told_to_stop.push(key(arena, id));
+            // One that ended by itself keeps its record: nothing is stopped.
+            if inner.running(arena, id).is_none() {
+                return Ok(());
             }
+            inner.sessions.remove(&key(arena, id));
             inner.stopped.push(key(arena, id));
             inner.changed(arena, id, Changed::Ended);
         }
@@ -493,7 +623,8 @@ impl Mux for FakeMux {
             state,
             status: match session.status {
                 ProgramStatus::Unknown => Told::by_nobody(ProgramStatus::Unknown),
-                status => Told::by_tool(status, Some(session.age)),
+                status => Told::by_tool(status, Some(session.age))
+                    .stamped(Some(session.reports.to_string())),
             },
             attached: match session.attached {
                 Attached::Unknown => Told::by_nobody(Attached::Unknown),
@@ -519,12 +650,12 @@ impl Mux for FakeMux {
             });
         }
         match inner.sessions.get(&key(arena, id)) {
-            // A stop closes the terminal; a program that ends leaves it.
-            Some(session) if session.ended != Some(Ending::Stopped) => Ok(Screen {
+            // A program that ends leaves its terminal; a stop leaves none.
+            Some(session) => Ok(Screen {
                 text: session.text(),
                 styled: false,
             }),
-            _ => Err(MuxError::NotRunning { id: id.clone() }),
+            None => Err(MuxError::NotRunning { id: id.clone() }),
         }
     }
 
@@ -554,10 +685,48 @@ impl Mux for FakeMux {
         Ok(Sent::Typed)
     }
 
+    /// No side effect: it changes nothing a daemon that died in the middle
+    /// would have to find again. Who looks at the session stays what the
+    /// test said with `attach`.
+    fn switch_to(
+        &mut self,
+        arena: &ArenaName,
+        id: &SummonId,
+        from: Option<&str>,
+    ) -> Result<Switched, MuxError> {
+        let mut inner = self.inner.borrow_mut();
+        let from = from.map(str::to_owned);
+        inner.switched.push((arena.clone(), id.clone(), from));
+        inner.reach(arena)?;
+        if inner.switches_nothing.contains(arena) {
+            return Err(MuxError::Unreachable {
+                arena: arena.clone(),
+                reason: "the test took it away before the switch".to_owned(),
+            });
+        }
+        if !inner.sessions.contains_key(&key(arena, id)) {
+            let why = format!("the arena {arena} has no session {id}");
+            return Ok(Switched::No { why });
+        }
+        let apps = inner.apps.get(arena).cloned().unwrap_or_default();
+        if apps.is_empty() {
+            let why = format!("no app is connected to the mux of {arena}");
+            return Ok(Switched::No { why });
+        }
+        Ok(Switched::Yes { apps })
+    }
+
     fn forget(&mut self, arena: &ArenaName, id: &SummonId) -> Result<(), MuxError> {
         {
             let mut inner = self.inner.borrow_mut();
+            inner.forgotten.push(key(arena, id));
             inner.reach(arena)?;
+            if inner.forgets_nothing.contains(arena) {
+                return Err(MuxError::Failed {
+                    arena: arena.clone(),
+                    reason: "the test made it forget nothing".to_owned(),
+                });
+            }
             match inner.sessions.get(&key(arena, id)) {
                 Some(session) if !session.running() => {}
                 _ => return Ok(()),
@@ -672,5 +841,12 @@ impl MuxBench for FakeMuxBench {
 
     fn received(&mut self, arena: &ArenaName, id: &SummonId, text: &str) -> bool {
         self.mux.sent(arena, id).iter().any(|sent| sent == text)
+    }
+
+    /// The fake holds nothing but its sessions: nobody opens anything there.
+    fn open_beside(&mut self, _arena: &ArenaName, _id: &SummonId) {}
+
+    fn beside_is_open(&mut self) -> bool {
+        true
     }
 }

@@ -10,14 +10,16 @@ use maykr_core::{
     ChangeName, ChangeSeq, EndName, Forge, Gate, InboxKind, Intent, KeptWorktree, LaunchSpec,
     Ledger, LedgerError, LedgerState, Mux, MuxError, Pointer, Reaction, ReactionIntent,
     SeatAddress, Sent, Session, SessionEnd, SessionId, SessionState, Stall, Stalled, Started,
-    SummonId, Timestamp,
+    SummonId, Timestamp, tier,
 };
 use thiserror::Error;
 
 use crate::brief::hold;
 use crate::deliver::{Due, How, NotTyped, decide, due, waited_out, works};
+use crate::hidden::may_run_on;
 use crate::hold::HOLD_REASON;
 use crate::pace::{Pacing, Stage};
+use crate::post::{WHAT_TO_DO, post_command};
 use crate::step::{NoSeat, Pending, Step, Undeliverable, Withdrawn};
 use crate::{Config, ConfigError, RoleConfig};
 
@@ -32,6 +34,8 @@ pub struct Engine<S, M, L, G, F> {
     pub(crate) rules: RuleSet,
     pub(crate) config: Config,
     pub(crate) pacing: Pacing,
+    /// By how much the clock ran ahead since the last tick (`hidden`).
+    pub(crate) ahead: Duration,
 }
 
 /// Why an entry point did nothing at all. The ledger is as it was.
@@ -46,9 +50,14 @@ pub enum EngineError {
     #[error("no session {session} is in work")]
     NoSession { session: SessionId },
     /// No session can be started for the seat a post is addressed to, so
-    /// nobody would ever read it.
+    /// nobody would ever read it; or for the seat a session waits for, so
+    /// nobody would ever end the wait.
     #[error("there is no seat {seat}")]
     NoSuchSeat { seat: SeatAddress, why: NoSeat },
+    /// A session reported that it waits for its own seat or its own bead.
+    /// That wait would never end.
+    #[error("{seat} cannot wait for itself: name the bead or the seat it needs")]
+    WaitsForItself { seat: SeatAddress },
     /// A post without a subject goes on the tracker bead of the Project,
     /// and the work store holds none.
     #[error("the Project has no tracker bead to put a post without a subject on")]
@@ -112,6 +121,25 @@ pub(crate) fn later(at: Timestamp, by: Duration) -> Timestamp {
     Timestamp::from_unix_millis(at.unix_millis().saturating_add(by))
 }
 
+/// Puts a notice for the Slayer about a bead into the state, and gives the
+/// reaction it is. Read twice, a change gives it twice, and the Inbox has it
+/// once: `put_note` knows a note by its words.
+pub(crate) fn tell(
+    state: &mut LedgerState,
+    change: ChangeSeq,
+    bead: &BeadId,
+    told: String,
+    now: Timestamp,
+) -> Reaction {
+    let notice = Reaction::NotifySlayer {
+        bead: bead.clone(),
+        kind: InboxKind::Notice,
+    };
+    let intent = ReactionIntent::new(change, notice.clone(), told, now);
+    state.reactions.push(intent);
+    notice
+}
+
 /// The text sent to a running session in place of a second session: a
 /// pointer to the summon whose brief it shall fetch.
 pub fn pointer(id: &SummonId) -> String {
@@ -140,6 +168,7 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
             rules,
             config,
             pacing: Pacing::default(),
+            ahead: Duration::ZERO,
         })
     }
 
@@ -235,7 +264,7 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
                 let of_bead = |id: &SummonId| id.seat().bead.as_ref() == Some(&bead.id);
                 state.intents.retain(|id, _| !of_bead(id));
                 // And what waited for it may wait no longer.
-                self.readied(&mut state, change, now)?;
+                self.readied(&mut state, change, &changes, now)?;
             }
             // The gate ran again for a head that was green already,
             // because the base had moved before its landing: the landing
@@ -247,6 +276,7 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
             if !self.hop(&mut state, change, now, &mut pumped) {
                 self.react(&mut state, change, &bead, now, &mut pumped, &mut new)?;
                 self.spread(&mut state, change, now, &mut pumped, &mut new)?;
+                self.readied_by_go(&mut state, change, &changes, now)?;
             }
             state.cursor = change.seq;
         }
@@ -335,8 +365,9 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
             let Reaction::Summon { seat, rule, reason } = reaction else {
                 // The same change read twice gives the same reaction: the
                 // one that is there already stays as it is.
-                let known =
-                    |held: &ReactionIntent| held.change == change.seq && held.reaction == reaction;
+                let known = |held: &ReactionIntent| {
+                    held.change == change.seq && held.reaction == reaction && held.reason == why
+                };
                 if !state.reactions.iter().any(known) {
                     let intent = ReactionIntent::new(change.seq, reaction.clone(), why, now);
                     state.reactions.push(intent);
@@ -345,6 +376,11 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
                 continue;
             };
             if let Err(why) = self.fits(&seat)? {
+                let told = format!(
+                    "Rule {rule} wakes {seat} for this bead, and no session can be started \
+                     for it: {why}."
+                );
+                tell(state, change.seq, &bead.id, told, now);
                 pumped.undeliverable.push(Undeliverable {
                     change: change.seq,
                     rule,
@@ -465,20 +501,11 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
         }
         if *hops == max.saturating_add(1) {
             let bead = &change.bead;
-            let notice = Reaction::NotifySlayer {
-                bead: bead.clone(),
-                kind: InboxKind::Notice,
-            };
             let why = format!(
                 "The mail thread on {bead} was cut after {max} hops: \
                  the post of {from} to {to} is stored and wakes nobody."
             );
-            let known =
-                |held: &ReactionIntent| held.change == change.seq && held.reaction == notice;
-            if !state.reactions.iter().any(known) {
-                let intent = ReactionIntent::new(change.seq, notice.clone(), why, now);
-                state.reactions.push(intent);
-            }
+            let notice = tell(state, change.seq, bead, why, now);
             pumped.reactions.push((change.seq, notice));
         }
         true
@@ -500,22 +527,30 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
 
     /// Whether a session can be started for a seat at all.
     pub(crate) fn fits(&self, seat: &SeatAddress) -> Result<Result<(), NoSeat>, BeadError> {
-        if seat.project != self.config.project {
-            return Ok(Err(NoSeat::OtherProject));
+        if let Err(why) = self.configured(seat) {
+            return Ok(Err(why));
         }
-        let Some(role) = self.config.roles.get(&seat.role) else {
-            return Ok(Err(NoSeat::UnknownRole));
+        let Some(bead) = &seat.bead else {
+            return Ok(Ok(()));
         };
-        Ok(match (role.scope, &seat.bead) {
-            (SeatScope::Project, None) => Ok(()),
+        match self.store.show(bead) {
+            Ok(_) => Ok(Ok(())),
+            Err(BeadError::NotFound { id }) => Ok(Err(NoSeat::NoSuchBead { bead: id })),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Whether the configuration has a seat of this form. Nobody is asked.
+    pub(crate) fn configured(&self, seat: &SeatAddress) -> Result<(), NoSeat> {
+        if seat.project != self.config.project {
+            return Err(NoSeat::OtherProject);
+        }
+        let role = self.role(seat).ok_or(NoSeat::UnknownRole)?;
+        match (role.scope, &seat.bead) {
+            (SeatScope::Project, None) | (SeatScope::Bead, Some(_)) => Ok(()),
             (SeatScope::Project, Some(_)) => Err(NoSeat::BeadGiven),
             (SeatScope::Bead, None) => Err(NoSeat::BeadMissing),
-            (SeatScope::Bead, Some(bead)) => match self.store.show(bead) {
-                Ok(_) => Ok(()),
-                Err(BeadError::NotFound { id }) => Err(NoSeat::NoSuchBead { bead: id }),
-                Err(error) => return Err(error),
-            },
-        })
+        }
     }
 
     /// Carries out one intent and saves what became of it: delivers to the
@@ -561,7 +596,7 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
                 Err(error) => return Ok(unknown(error)),
             }
         }
-        let (arena, running) = match self.session_of(seat) {
+        let (arena, running) = match self.session_of(state, seat) {
             Ok(found) => found,
             Err(reason) => return Ok(Step::Unknown { reason }),
         };
@@ -582,6 +617,8 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
         let running = running.filter(|_| !ended);
 
         if let Some(session) = running {
+            // It needs no place any more: its seat has one.
+            self.mark(state, id, |intent| intent.at_cap = false)?;
             if session.id != *id {
                 // The session of the seat is pointed to it.
                 return self.point(state, id, &arena, &session.id, now);
@@ -596,23 +633,30 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
 
         let starts = intent.starts;
         if starts >= self.config.max_starts {
-            self.mark(state, id, |intent| {
-                let spent = Stall::StartsSpent;
-                if intent.stalled.as_ref().map(|stalled| stalled.why) != Some(spent) {
-                    intent.stalled = Some(Stalled {
-                        why: spent,
-                        since: now,
-                    });
-                }
-            })?;
+            let told = format!(
+                "A session of {seat} was started {starts} times for the summon {id} and none \
+                 fetched the brief. None is started for it again. When what was in the way is \
+                 gone, `{}` starts one.",
+                post_command(seat, WHAT_TO_DO, &intent.bead)
+            );
+            self.stall(state, id, Stall::StartsSpent, told, now)?;
             return Ok(Step::Pending(Pending::StartsSpent { starts }));
         }
         let cap = self.config.cap;
         let running = self.running(state);
         if running >= cap {
+            self.mark(state, id, |intent| intent.at_cap = true)?;
             return Ok(Step::Pending(Pending::AtCap { running, cap }));
         }
-        let spec = LaunchSpec::for_summon(id, &intent.bead);
+        let mut spec = LaunchSpec::for_summon(id, &intent.bead);
+        spec.run.model = match self.model(seat, None) {
+            Ok(model) => model,
+            Err(reason) => {
+                // A place is free: that is not what it waits for any more.
+                self.mark(state, id, |intent| intent.at_cap = false)?;
+                return Ok(Step::Unknown { reason });
+            }
+        };
         // The start makes the worktree of the seat: from this save on it is
         // looked after.
         if seat.bead.is_some() {
@@ -624,8 +668,16 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
             intent.starts += 1;
             intent.fired_at = Some(now);
             intent.stalled = None;
+            intent.at_cap = false;
         })?;
-        Ok(match self.mux.start(&arena, id, &spec) {
+        let started = self.mux.start(&arena, id, &spec);
+        if started.is_ok() {
+            // Should this not get into the ledger, the next tick sees the
+            // session running and writes it down.
+            state.ran.insert(id.clone(), None);
+            let _ = self.ledger.save(state);
+        }
+        Ok(match started {
             Ok(Started::New) => Step::Started,
             Ok(Started::AlreadyExists) => Step::Running,
             // Nothing was done there, for certain: that was no start. An
@@ -761,7 +813,7 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
     /// Records a notice-worthy state of an intent and tells the Slayer of
     /// it, in one save, unless that state is recorded already: it is told
     /// once.
-    fn stall(
+    pub(crate) fn stall(
         &mut self,
         state: &mut LedgerState,
         id: &SummonId,
@@ -776,12 +828,8 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
             return Ok(());
         }
         intent.stalled = Some(Stalled { why, since: now });
-        let notice = Reaction::NotifySlayer {
-            bead: intent.bead.clone(),
-            kind: InboxKind::Notice,
-        };
-        let notice = ReactionIntent::new(id.seq(), notice, told, now);
-        state.reactions.push(notice);
+        let bead = intent.bead.clone();
+        tell(state, id.seq(), &bead, told, now);
         self.ledger.save(state)
     }
 
@@ -835,10 +883,41 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
         self.config.roles.get(&seat.role)
     }
 
+    /// The model the next session of a seat is started with: that of the
+    /// tier a label on the bead of the seat asks for, else what its role
+    /// says. The bead the seat is woken for does not count when it is
+    /// another. `chosen` is the harness the Slayer chose for a session he
+    /// opens; without it the session runs on the one the role names.
+    /// `Ok(None)` leaves the model to the harness. An error says why nobody
+    /// can tell.
+    pub(crate) fn model(
+        &self,
+        seat: &SeatAddress,
+        chosen: Option<&str>,
+    ) -> Result<Option<String>, String> {
+        let Some(role) = self.role(seat) else {
+            return Err(format!("no role {} is configured", seat.role));
+        };
+        let mut label = None;
+        if let Some(id) = &seat.bead {
+            let bead = self.store.show(id).map_err(|error| error.to_string())?;
+            label = tier::labelled(&bead).map_err(|error| format!("bead {id}: {error}"))?;
+        }
+        role.model_for(label, chosen).map_err(|tier| {
+            format!(
+                "{seat} is to run on {}, and the configuration of its harness has no [tiers] \
+                 that say which model that is",
+                tier.label()
+            )
+        })
+    }
+
     /// The Arena of a seat and the session that runs for the seat there, if
-    /// one does. An error says why this cannot be known.
+    /// one does. An error says why this cannot be known: the Arena did not
+    /// say, or a session of the seat is gone that may run on (`hidden`).
     pub(crate) fn session_of(
         &self,
+        state: &LedgerState,
         seat: &SeatAddress,
     ) -> Result<(ArenaName, Option<Session>), String> {
         let Some(role) = self.role(seat) else {
@@ -846,14 +925,19 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
         };
         let arena = role.arena.clone();
         let sessions = self.mux.list(&arena).map_err(|error| error.to_string())?;
-        let mut running = sessions
-            .into_iter()
-            .filter(|session| session.running && session.spec.seat == *seat);
-        Ok((arena, running.next()))
+        let runs = |session: &&Session| session.running && session.spec.seat == *seat;
+        if let Some(session) = sessions.iter().find(runs) {
+            return Ok((arena, Some(session.clone())));
+        }
+        match may_run_on(state, seat, &arena, &sessions) {
+            Some(why) => Err(why),
+            None => Ok((arena, None)),
+        }
     }
 
     /// How many sessions of the Project the daemon has running, over all
     /// its Arenas. A session the Slayer opened by hand is not one of them.
+    /// One that is gone and may run on is.
     ///
     /// An Arena that can be asked is asked. One that cannot is counted from
     /// the ledger: every seat there that a summon was carried out for and
@@ -877,7 +961,7 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
                             && session.spec.seat.project == self.config.project
                             && !by_hand(session)
                     };
-                    sessions.iter().filter(ours).count()
+                    sessions.iter().filter(ours).count() + self.hidden(state, arena, &sessions)
                 }
                 Err(_) => {
                     let there = |seat: &SeatAddress| {
