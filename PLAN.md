@@ -3688,6 +3688,26 @@ Project, spend metering, Arena fail-over, role memory, Keycard as a block.
       shell of that system takes no `--` behind the short form of a signal; it is
       `kill -s KILL` now. A test runs the watcher in every shell the system has, so the
       host of the build sees it too.
+      Done, package `hudhome`: the daemon keeps one standing HUD on its host, in the session
+      `hud` of the mux (the Slayer, 2026-12-27: to start the HUD is maykr's business). After
+      `q` the installed version starts again; a HUD that runs says when a new one is there.
+      `maykrd hud` goes to it, `hud = false` in `daemon.toml` switches it off, `maykrd check`
+      tells how it stands. Notes: `docs/build/hudhome.md`; for the owner:
+      `docs/port/hudhome.md`.
+      Decided: the daemon never starts the mux's server for it. It waits until one is there.
+      Decided (please confirm): the seven points of the note. The HUD is on without a line in
+      the configuration, and other tabs in the session `hud` do not matter.
+      Open: the change from the hand-made loop at the installation, and its return after a
+      restart of the host.
+      Seen in the real world on 2026-12-27, on the daemon's host: `o` and `y` in the HUD
+      opened the UAC and the app went to its tab; a real claude (2.1.358, with yolo) asked the
+      guard and got the no to `git reset --hard`. That closes the open point of `guard2` on
+      both, and the jump among the twelve looks of `docs/port/tabs.md`. The session that builds
+      maykr took the seat of its UAC by hand.
+      Decided (Slayer, 2026-12-27): no Sentinel of maykr starts on the daemon's host. triton is
+      in the configuration as an Arena, with the mux's server as a service of its account. What
+      a first Sentinel there still needs is the bead `maykr-4j0`. From here on new work is on
+      beads in maykr itself, and this plan gets what landed.
 ## Prerequisites
 
 Needed by step 11 unless noted. All are the Slayer's to grant or do.

@@ -116,7 +116,7 @@ Doom names for actors and places, Beads words for work, plain words for mechanis
 | **Clock** | Time events: lease expiry, missing receipt, hold not confirmed. Findings are written as system facts. | at, after, cancel | the daemon |
 | **Limits** | Concurrency and spend per Project. | check, reserve, release | a counter in the daemon |
 | **API** | The one way in for every CLI and HUD, with proof of identity. | call, subscribe | the daemon, over the tailnet |
-| **HUD** | Any surface for the Slayer. | client of the API | CLI, then the btui fork |
+| **HUD** | Any surface for the Slayer. The daemon keeps one standing on its own host. It is no Session: it holds no seat, no token and no bead. | client of the API | CLI, then the btui fork |
 
 ## The daemon
 
