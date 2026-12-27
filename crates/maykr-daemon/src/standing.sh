@@ -8,7 +8,8 @@ daemon=$2
 
 # The server of the mux may have been started inside a session. Nothing of a
 # session reaches the HUD: with a token it would not start, and it is no seat.
-for name in $(env | sed -n 's/^\(MAYKR_[A-Za-z0-9_]*\)=.*/\1/p'); do
+# In the C locale: another one stops at bytes that are no text.
+for name in $(env | LC_ALL=C sed -n 's/^\(MAYKR_[A-Za-z0-9_]*\)=.*/\1/p'); do
     unset "$name"
 done
 export MAYKR_DAEMON="$daemon" MAYKR_HUD_PROGRAM="$program"
@@ -39,6 +40,10 @@ while :; do
         pause=$((pause * 2))
         [ "$pause" -le 30 ] || pause=30
     fi
-    echo "maykr: $program ended with $code. It starts again in $pause s; Ctrl-C starts it now."
+    echo "maykr: $program ended with $code. It starts again in $pause s; Ctrl-C starts it now." || {
+        # The terminal is gone, and the hang-up did not end this shell: it is
+        # ignored where the server of the mux was started so.
+        exit 1
+    }
     sleep "$pause"
 done
