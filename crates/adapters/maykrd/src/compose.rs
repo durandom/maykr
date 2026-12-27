@@ -438,8 +438,9 @@ pub fn compose(home: &Home) -> Result<Composed, String> {
     // Before the other chore: that one may have something to do for long.
     match hud::standing(home, &config, &arenas, &programs) {
         Ok(Some(standing)) => daemon = daemon.with_chore(Box::new(standing)),
-        Ok(None) => {}
-        Err(error) => notes.push(format!("no HUD stands on this host: {error}")),
+        // Where none is wanted, nothing is in its way.
+        Err(error) if config.hud => notes.push(format!("no HUD stands on this host: {error}")),
+        Ok(None) | Err(_) => {}
     }
     daemon = daemon.with_chore(Box::new(dropped));
     if let Some(alarms) = alarms(home)? {

@@ -11,6 +11,16 @@ use thiserror::Error;
 use crate::harness::Choice;
 use crate::{ArenaName, BeadId, ProjectKey, RoleName, SeatAddress, SummonId, env};
 
+/// A terminal that is none of the mux's own (`Mux::beside`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Beside {
+    /// What it is called and where it is, so that a person finds it.
+    pub name: String,
+    /// The process it started, on the host of the Arena. `None`: the mux
+    /// cannot tell.
+    pub pid: Option<u32>,
+}
+
 /// What a session is started with: who it is, and how its program is run.
 ///
 /// A mux keeps who a session is and lists it. How the program is run it
@@ -579,10 +589,10 @@ pub trait Mux {
     fn list(&self, arena: &ArenaName) -> Result<Vec<Session>, MuxError>;
 
     /// What stands in the place where the sessions of a Project are put and
-    /// is none of this mux's: each terminal a person opened there, named so
-    /// that they find it. For whoever is to start something only where
-    /// nobody else is. A place that is not there yet holds nothing.
-    fn beside(&self, arena: &ArenaName, project: &ProjectKey) -> Result<Vec<String>, MuxError> {
+    /// is none of this mux's: each terminal there in which somebody else's
+    /// program runs. For whoever starts something only where the like of it
+    /// does not run already. A place that is not there yet holds nothing.
+    fn beside(&self, arena: &ArenaName, project: &ProjectKey) -> Result<Vec<Beside>, MuxError> {
         let _ = project;
         Err(MuxError::Failed {
             arena: arena.clone(),

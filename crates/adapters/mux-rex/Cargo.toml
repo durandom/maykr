@@ -16,8 +16,6 @@ maykr-core = { path = "../../maykr-core" }
 maykr-daemon = { path = "../../maykr-daemon" }
 
 [dev-dependencies]
-# What keeps the standing HUD: how it does over a real server is tested here.
-maykr-daemon = { path = "../../maykr-daemon" }
 # The manager of the tools: installing the mux's tool is tested through it.
 maykr-engine = { path = "../../maykr-engine" }
 # The way to a real second host, when one is named.

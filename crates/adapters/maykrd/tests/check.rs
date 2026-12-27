@@ -982,7 +982,7 @@ fn the_check_says_how_the_standing_hud_stands_and_what_to_close() {
             answers(taken),
             "",
             Status::Wrong,
-            vec!["taken by", "zsh", "block:7"],
+            vec!["a HUD runs in its place", "zsh", "block:7"],
         ),
         (
             silent,
@@ -1021,6 +1021,19 @@ fn the_check_says_how_the_standing_hud_stands_and_what_to_close() {
             assert!(found[0].message.contains(part), "{part}: {report}");
         }
         assert_eq!(found[0].fix.is_empty(), status == Status::Ok, "{report}");
+    }
+}
+
+/// The way out the check names for a namespace that leaves no room.
+#[test]
+fn a_daemon_that_keeps_no_hud_does_not_complain_that_it_cannot() {
+    let scratch = complete();
+    let long = "namespace = \"a-name-of-thirty-two-characters1\"\n";
+    for (off, notes) in [("", 1), ("hud = false\n", 0)] {
+        scratch.write("config/daemon.toml", &format!("{off}{long}"));
+        let composed = maykrd::compose::compose(&scratch.home()).expect("a daemon");
+        let about = |note: &&String| note.contains("no HUD stands");
+        assert_eq!(composed.notes.iter().filter(about).count(), notes, "{off}");
     }
 }
 

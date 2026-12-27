@@ -123,7 +123,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, Instant, SystemTime};
 
-use maykr_core::{ArenaExec, ProjectKey, SummonId};
+use maykr_core::{ArenaExec, Beside, ProjectKey, SummonId};
 use maykr_core::{ArenaName, Ending, LaunchSpec, Mux, MuxError, Session, SessionState, Started};
 use maykr_core::{Attached, BlockedOn, InputBox, ProgramStatus, Screen, Seen};
 use maykr_core::{Sent, SessionView, Switched, Told};
@@ -240,6 +240,8 @@ pub struct RexMux {
     namespace: String,
     command: Vec<String>,
     patience: Duration,
+    /// The label of a terminal that is given up (`giving_up`).
+    give_up: Option<String>,
     /// In which apps a session is shown.
     apps: apps::Setting,
     arenas: BTreeMap<ArenaName, At>,
@@ -283,6 +285,7 @@ impl RexMux {
                 .map(|word| word.as_ref().to_owned())
                 .collect(),
             patience: DEFAULT_PATIENCE,
+            give_up: None,
             apps: apps::Setting::Every,
             arenas: BTreeMap::new(),
         })
@@ -345,6 +348,16 @@ impl RexMux {
     /// The same mux, letting rex wait this long for a server.
     pub fn with_patience(mut self, patience: Duration) -> Self {
         self.patience = patience;
+        self
+    }
+
+    /// The same mux, leaving what a person has begun to use after a restart
+    /// of the server: a terminal of an earlier instance in which a program
+    /// runs is not closed by a start or a forgetting. It gets this label
+    /// and is no session of maykr's any more. A shell that waits at its
+    /// prompt is closed all the same: nothing tells it from an unused one.
+    pub fn giving_up(mut self, label: &str) -> Self {
+        self.give_up = Some(label.to_owned());
         self
     }
 
@@ -457,7 +470,11 @@ impl RexMux {
 
     /// What the script is told for a verb about the session under `id`.
     fn about(&self, op: &str, id: &SummonId) -> serde_json::Value {
-        json!({ "op": op, "namespace": self.namespace, "id": id.to_string() })
+        let mut about = json!({ "op": op, "namespace": self.namespace, "id": id.to_string() });
+        if let Some(label) = &self.give_up {
+            about["give_up"] = json!(label);
+        }
+        about
     }
 }
 
@@ -561,15 +578,17 @@ impl Mux for RexMux {
         Ok(sessions.into_values().collect())
     }
 
-    fn beside(&self, arena: &ArenaName, project: &ProjectKey) -> Result<Vec<String>, MuxError> {
+    fn beside(&self, arena: &ArenaName, project: &ProjectKey) -> Result<Vec<Beside>, MuxError> {
         let arguments = json!({
             "op": "beside",
             "namespace": self.namespace,
             "project": project,
         });
         let found: BesideAnswer = self.ask(arena, &arguments)?;
-        let told =
-            |other: &Stray| format!("the terminal labelled {:?}{}", other.label, other.place());
+        let told = |other: &Stray| Beside {
+            name: format!("the terminal labelled {:?}{}", other.label, other.place()),
+            pid: other.pid,
+        };
         Ok(found.beside.iter().map(told).collect())
     }
 
@@ -904,8 +923,7 @@ struct BesideAnswer {
     beside: Vec<Stray>,
 }
 
-/// A terminal in the namespace that this mux did not write, and where a
-/// person finds it.
+/// A terminal that this mux did not write, and where a person finds it.
 #[derive(Debug, Deserialize)]
 struct Stray {
     label: String,
@@ -914,6 +932,8 @@ struct Stray {
     /// that session.
     session: Option<String>,
     session_id: Option<String>,
+    /// The process it started. Only `beside` gives it.
+    pid: Option<u32>,
 }
 
 impl Stray {
@@ -1813,6 +1833,7 @@ mod tests {
             "session.list_blocks",
             "session.list_clients",
             "session.new_window",
+            "session.set_block_label",
             "target.resolve",
         ];
         let requests = requests(script);
@@ -1841,6 +1862,13 @@ mod tests {
             if !close.contains("block_id = t.block_id") || close.contains("window_id") {
                 faults.push(format!("a close that names no terminal of a look: {close}"));
             }
+        }
+        // One request takes a label away, of a terminal a look found.
+        let labels = script.split(r#"rex.call("session.set_block_label","#);
+        let labels: Vec<&str> = labels.skip(1).collect();
+        let gives_up = "{ session_id = t.session_id, block_id = t.block_id, label = a.give_up })";
+        if labels.len() != 1 || !labels[0].trim_start().starts_with(gives_up) {
+            faults.push("a label is set that gives no terminal of a look up".to_owned());
         }
         // An app is asked for one thing, to go to a session, and for nothing
         // that changes one: the action stands in the text, once.

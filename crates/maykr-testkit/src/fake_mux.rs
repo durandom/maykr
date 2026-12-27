@@ -4,7 +4,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use maykr_core::{ArenaName, Ending, LaunchSpec, Mux, MuxError, Session, SessionState, Started};
-use maykr_core::{Attached, Changed, Dialog, DialogKind, Following, InputBox, Switched};
+use maykr_core::{Attached, Beside, Changed, Dialog, DialogKind, Following, InputBox, Switched};
 use maykr_core::{ProgramStatus, Screen, Seen, Sent, SessionChange, SessionView, Told};
 use maykr_core::{ProjectKey, SummonId};
 
@@ -35,7 +35,7 @@ struct Inner {
     /// they run, and no request finds them.
     hidden: BTreeMap<(ArenaName, SummonId), FakeSession>,
     /// What a person keeps where the sessions of a Project would be put.
-    by_hand: BTreeMap<(ArenaName, ProjectKey), Vec<String>>,
+    by_hand: BTreeMap<(ArenaName, ProjectKey), Vec<Beside>>,
     unreachable: BTreeSet<ArenaName>,
     /// Every start that started a session, in order.
     started: Vec<(ArenaName, SummonId)>,
@@ -295,12 +295,19 @@ impl FakeMux {
     }
 
     /// A person opens a terminal of this name where the sessions of the
-    /// Project would be put.
-    pub fn open_by_hand(&self, arena: &ArenaName, project: &ProjectKey, name: &str) {
+    /// Project would be put, in which this process runs.
+    pub fn open_by_hand(
+        &self,
+        arena: &ArenaName,
+        project: &ProjectKey,
+        name: &str,
+        pid: Option<u32>,
+    ) {
         let mut inner = self.inner.borrow_mut();
         let place = (arena.clone(), project.clone());
         let there = inner.by_hand.entry(place).or_default();
-        there.push(format!("the terminal {name:?} in {project}"));
+        let name = format!("the terminal {name:?} in {project}");
+        there.push(Beside { name, pid });
     }
 
     /// The person closes what they opened there.
@@ -590,7 +597,7 @@ impl Mux for FakeMux {
             .collect())
     }
 
-    fn beside(&self, arena: &ArenaName, project: &ProjectKey) -> Result<Vec<String>, MuxError> {
+    fn beside(&self, arena: &ArenaName, project: &ProjectKey) -> Result<Vec<Beside>, MuxError> {
         let mut inner = self.inner.borrow_mut();
         inner
             .looks
@@ -891,7 +898,8 @@ impl MuxBench for FakeMuxBench {
     }
 
     fn open_by_hand(&mut self, arena: &ArenaName, project: &ProjectKey) {
-        self.mux.open_by_hand(arena, project, "by hand");
+        let pid = Some(std::process::id());
+        self.mux.open_by_hand(arena, project, "by hand", pid);
     }
 
     /// The fake holds nothing but its sessions: nobody opens anything there.

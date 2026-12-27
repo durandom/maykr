@@ -3,8 +3,10 @@
 
 mod scratch;
 
+use std::ffi::OsStr;
 use std::fs;
 use std::io::Read;
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -221,7 +223,8 @@ fn a_mux_that_does_not_answer_is_waited_for_and_asked_less_often() {
 fn what_a_person_keeps_in_its_place_is_left_alone_and_named() {
     let mut desk = Desk::new();
     let place = standing::place();
-    desk.mux.open_by_hand(&desk.arena, &place, "the old loop");
+    desk.mux
+        .open_by_hand(&desk.arena, &place, "the old loop", None);
     let said = desk.pass(MINUTE * 5);
     assert_eq!(said.len(), 1, "{said:?}");
     assert!(said[0].contains("the old loop"), "{said:?}");
@@ -236,13 +239,131 @@ fn what_a_person_keeps_in_its_place_is_left_alone_and_named() {
     assert_eq!(desk.mux.stopped(), []);
 }
 
+/// What runs in a tab somebody opened. It ends with this value.
+struct Tab(Child);
+
+impl Tab {
+    /// A shell with this program below it, as a loop somebody made has it.
+    fn with(program: &str) -> Self {
+        let inner = format!("/bin/sh -c 'read x; :' {program}; :");
+        let mut shell = Command::new("/bin/sh");
+        shell.args(["-c", &inner]).stdin(Stdio::piped());
+        let shell = shell.spawn().expect("a shell");
+        // The one below it takes a moment.
+        std::thread::sleep(Duration::from_millis(200));
+        Self(shell)
+    }
+
+    fn pid(&self) -> Option<u32> {
+        Some(self.0.id())
+    }
+}
+
+impl Drop for Tab {
+    fn drop(&mut self) {
+        // The end of their input ends both.
+        drop(self.0.stdin.take());
+        let _ = self.0.wait();
+    }
+}
+
+/// A tab of a person, or an agent of a Project that is called like the
+/// place: no HUD runs there, so nothing is there twice.
+#[test]
+fn what_is_no_hud_beside_its_place_does_not_keep_it_away() {
+    let place = standing::place();
+    let tab = Tab::with("notes");
+    for was_there in [false, true] {
+        let mut desk = Desk::new();
+        if was_there {
+            desk.turn();
+        }
+        desk.mux
+            .open_by_hand(&desk.arena, &place, "notes", tab.pid());
+        desk.mux.close_in_app(&desk.arena, &id());
+        let before = desk.starts();
+        // A loop somebody made may be between two runs of its HUD.
+        desk.pass(HIDDEN_FOR - standing::LOOK);
+        assert_eq!(desk.starts(), before, "too early");
+        desk.pass(standing::LOOK * 3);
+        assert_eq!(desk.starts(), before + 1);
+        assert!(desk.runs());
+        assert_eq!(desk.mux.stopped(), []);
+    }
+}
+
+/// A loop somebody made, or the daemon's own under a name a person gave its
+/// terminal.
+#[test]
+fn a_hud_that_runs_in_its_place_under_another_name_is_not_doubled() {
+    let place = standing::place();
+    let mut desk = Desk::new();
+    desk.turn();
+    desk.mux.vanish(&desk.arena, &id());
+    let tab = Tab::with("/some where/maykr-hud");
+    desk.mux
+        .open_by_hand(&desk.arena, &place, "mine", tab.pid());
+    let said = desk.pass(MINUTE * 5);
+    assert_eq!(desk.starts(), 1);
+    assert!(said.len() == 1 && said[0].contains("mine"), "{said:?}");
+
+    // It ends, and in the terminal something else runs.
+    drop(tab);
+    let tab = Tab::with("notes");
+    desk.mux.close_by_hand(&desk.arena, &place);
+    desk.mux
+        .open_by_hand(&desk.arena, &place, "mine", tab.pid());
+    desk.pass(MINUTE);
+    assert_eq!(desk.starts(), 1);
+    desk.pass(MINUTE);
+    assert_eq!(desk.starts(), 2);
+}
+
+#[test]
+fn a_start_whose_answer_is_lost_is_not_made_twice_and_one_that_failed_is_made_again() {
+    let mut desk = Desk::new();
+    desk.mux.starts_without_a_word(&desk.arena, true);
+    let said = desk.turn().expect("it says so");
+    assert!(said.contains("is not started"), "{said}");
+    desk.mux.starts_without_a_word(&desk.arena, false);
+    desk.pass(MINUTE * 5);
+    assert_eq!(desk.starts(), 1);
+
+    let mut desk = Desk::new();
+    desk.mux.starts_nothing(&desk.arena, true);
+    desk.turn();
+    desk.mux.starts_nothing(&desk.arena, false);
+    // The daemon dies there. The next one cannot know that it failed.
+    desk.again(true);
+    desk.pass(MINUTE);
+    assert!(!desk.runs(), "it may run where nobody sees it");
+    desk.pass(MINUTE);
+    assert!(desk.runs());
+}
+
+/// Switched off within the minute in which a person can bring it back.
+#[test]
+fn switched_off_while_its_closed_tab_can_come_back_it_goes_when_it_does() {
+    let mut desk = Desk::new();
+    desk.turn();
+    desk.mux.close_in_app(&desk.arena, &id());
+    desk.again(false);
+    desk.pass(MINUTE);
+    desk.mux.undo_close(&desk.arena, &id());
+    desk.pass(MINUTE);
+    assert!(!desk.runs());
+    let asked = desk.mux.looks().len();
+    desk.pass(MINUTE * 5);
+    assert_eq!(desk.mux.looks().len(), asked, "and that was all");
+}
+
 /// Somebody has opened a tab beside it: that is no reason to give it up.
 #[test]
 fn a_tab_beside_it_does_not_matter_while_it_is_there() {
     let mut desk = Desk::new();
     desk.turn();
     let place = standing::place();
-    desk.mux.open_by_hand(&desk.arena, &place, "a shell");
+    desk.mux.open_by_hand(&desk.arena, &place, "a shell", None);
     assert_eq!(desk.pass(MINUTE), Vec::<String>::new());
     desk.mux.end(&desk.arena, &id());
     desk.pass(MINUTE);
@@ -291,10 +412,10 @@ fn switched_off_the_one_that_was_started_goes_and_nothing_else_is_asked() {
 #[test]
 fn a_look_says_how_it_stands_and_changes_nothing() {
     let mut desk = Desk::new();
-    let stands = |desk: &Desk| standing::stands(&desk.mux, &desk.arena);
-    assert_eq!(stands(&desk), Stands::Gone);
+    let stands = |desk: &Desk| standing::stands(&desk.mux, &desk.arena, Path::new("maykr-hud"));
+    assert_eq!(stands(&desk), Stands::Gone { alone: true });
     let place = standing::place();
-    desk.mux.open_by_hand(&desk.arena, &place, "a shell");
+    desk.mux.open_by_hand(&desk.arena, &place, "a shell", None);
     assert!(matches!(stands(&desk), Stands::InTheWay(others) if others.len() == 1));
     desk.mux.close_by_hand(&desk.arena, &place);
     assert_eq!(desk.starts(), 0);
@@ -316,11 +437,19 @@ struct Loop {
 
 impl Loop {
     fn start(dir: &Path) -> Self {
+        Self::start_in(dir, "exec \"$@\"", "/bin/sh")
+    }
+
+    /// With this shell, started so by another one.
+    fn start_in(dir: &Path, how: &str, with: &str) -> Self {
         let spec = standing::spec(&dir.join("maykr-hud"), "unix:/nowhere/maykrd.sock");
         let command = &spec.run.command;
-        let mut shell = Command::new(&command[0]);
+        let mut shell = Command::new("/bin/sh");
         shell
+            .args(["-c", how, "sh", with])
             .args(&command[1..])
+            // No text: what reads the environment must get over it.
+            .env("BYTES", OsStr::from_bytes(b"\xff\xfe"))
             .envs([
                 ("MAYKR_TOKEN", "no-token-at-all"),
                 ("MAYKR_TOKEN_FILE", "/nowhere"),
@@ -362,20 +491,51 @@ impl Drop for Loop {
     }
 }
 
+/// What /bin/sh is on one host or another, where it is on this one.
+fn shells() -> impl Iterator<Item = &'static str> {
+    let all = ["/bin/sh", "/bin/dash", "/bin/bash"].into_iter();
+    all.filter(|shell| Path::new(shell).exists())
+}
+
 #[test]
 fn nothing_of_a_session_reaches_the_hud() {
     let scratch = Scratch::new("loop");
-    let path = scratch.path().join("maykr-hud");
-    program(&path, "env | grep MAYKR_ | sort; echo done; exec sleep 5");
-    let shell = Loop::start(scratch.path());
-    shell.wait("the HUD", Duration::from_secs(10), |s| s.contains("done"));
-    assert_eq!(
-        shell.screen(),
-        format!(
-            "MAYKR_DAEMON=unix:/nowhere/maykrd.sock\nMAYKR_HUD_PROGRAM={}\ndone\n",
-            path.display()
-        )
-    );
+    for with in shells() {
+        let dir = scratch.path().join(format!("a b'c$ {}", with.len()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("maykr-hud");
+        program(
+            &path,
+            "env | LC_ALL=C grep -a MAYKR_ | sort; echo done; exec sleep 5",
+        );
+        let shell = Loop::start_in(&dir, "exec \"$@\"", with);
+        shell.wait("the HUD", Duration::from_secs(10), |s| s.contains("done"));
+        assert_eq!(
+            shell.screen(),
+            format!(
+                "MAYKR_DAEMON=unix:/nowhere/maykrd.sock\nMAYKR_HUD_PROGRAM={}\ndone\n",
+                path.display()
+            ),
+            "{with}"
+        );
+    }
+}
+
+/// A server of the mux that ignores the hang-up hands that on: then nothing
+/// but its writing tells the loop that its terminal is gone.
+#[test]
+fn a_loop_whose_terminal_is_gone_ends() {
+    let scratch = Scratch::new("loop");
+    program(&scratch.path().join("maykr-hud"), "exit 1");
+    let gone = "trap '' PIPE; \"$@\" | :";
+    for with in shells() {
+        let mut shell = Loop::start_in(scratch.path(), gone, with);
+        let asked = Instant::now();
+        while shell.shell.try_wait().unwrap().is_none() {
+            assert!(asked.elapsed() < Duration::from_secs(10), "{with} goes on");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
 }
 
 #[test]

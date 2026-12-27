@@ -18,8 +18,11 @@
 //! it is gone      a person may have closed its tab, and the mux keeps a
 //!                 closed one for a while with its program at work: the
 //!                 daemon waits as it does for every session (`HIDDEN_FOR`)
-//! somebody else   keeps a terminal in the place: nothing is started, and
-//!                 nothing of theirs is touched
+//! another HUD     runs in the place, which somebody started: nothing is
+//!                 started, and nothing of theirs is touched
+//! something else  is in the place, a tab of a person's or an agent: it does
+//!                 not matter, but the daemon waits as for a closed tab. A
+//!                 loop somebody made may be between two runs of its HUD
 //! nobody can tell the mux does not answer: the daemon waits. It never
 //!                 starts the mux's server
 //! ```
@@ -27,10 +30,12 @@
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::time::Duration;
 
 use maykr_core::{
-    ArenaName, ChangeSeq, LaunchSpec, Mux, ProjectKey, SessionState, Started, SummonId, Timestamp,
+    ArenaName, Beside, ChangeSeq, LaunchSpec, Mux, ProjectKey, SessionState, Started, SummonId,
+    Timestamp,
 };
 use maykr_engine::HIDDEN_FOR;
 
@@ -87,26 +92,95 @@ pub enum Stands {
     Runs,
     /// Its terminal is there, and the loop in it is over.
     Ended,
-    /// Nothing is there. It may have been closed a moment ago.
-    Gone,
-    /// It is not there, and these terminals of somebody else are.
+    /// It is not there. It may have been closed a moment ago. `alone`:
+    /// nobody else has a terminal there either.
+    Gone {
+        alone: bool,
+    },
+    /// It is not there, and in these terminals of somebody else a HUD runs,
+    /// or nobody can tell what does.
     InTheWay(Vec<String>),
     /// The mux did not say.
     Unknown(String),
 }
 
-/// Asks the mux how it stands. Changes nothing.
-pub fn stands(mux: &impl Mux, arena: &ArenaName) -> Stands {
+/// Asks the mux how it stands, the HUD that is `program`. Changes nothing.
+pub fn stands(mux: &impl Mux, arena: &ArenaName, program: &Path) -> Stands {
     match mux.state(arena, &id()) {
         SessionState::Running => Stands::Runs,
         SessionState::Ended(_) => Stands::Ended,
         SessionState::Unknown { reason } => Stands::Unknown(reason),
         SessionState::Absent => match mux.beside(arena, &place()) {
-            Ok(others) if others.is_empty() => Stands::Gone,
-            Ok(others) => Stands::InTheWay(others),
+            Ok(others) => {
+                let alone = others.is_empty();
+                let huds = huds(others, program);
+                if huds.is_empty() {
+                    Stands::Gone { alone }
+                } else {
+                    Stands::InTheWay(huds)
+                }
+            }
             Err(error) => Stands::Unknown(error.to_string()),
         },
     }
+}
+
+/// The terminals among these in which `program` runs, whoever started it,
+/// or in which nobody can tell. By the name of its file: a loop somebody
+/// made may start it from another directory.
+fn huds(others: Vec<Beside>, program: &Path) -> Vec<String> {
+    if others.is_empty() {
+        return Vec::new();
+    }
+    let name = program.file_name().unwrap_or_default().to_string_lossy();
+    let processes = processes();
+    let is_none = |pid| processes.iter().any(|p| p.pid == pid) && !runs(&processes, pid, &name);
+    let huds = others.into_iter();
+    let huds = huds.filter(|other| !other.pid.is_some_and(is_none));
+    huds.map(|other| other.name).collect()
+}
+
+struct Process {
+    pid: u32,
+    parent: u32,
+    command: String,
+}
+
+/// All processes of this host. None, when they cannot be listed.
+fn processes() -> Vec<Process> {
+    let mut ps = Command::new("/bin/ps");
+    let Ok(listed) = ps.args(["-axww", "-o", "pid=,ppid=,args="]).output() else {
+        return Vec::new();
+    };
+    let process = |line: &str| {
+        let (pid, rest) = line.trim_start().split_once(' ')?;
+        let (parent, command) = rest.trim_start().split_once(' ')?;
+        Some(Process {
+            pid: pid.parse().ok()?,
+            parent: parent.parse().ok()?,
+            command: command.to_owned(),
+        })
+    };
+    let listed = String::from_utf8_lossy(&listed.stdout);
+    listed.lines().filter_map(process).collect()
+}
+
+/// Whether `name` stands in the command of a process or of one below it.
+fn runs(processes: &[Process], pid: u32, name: &str) -> bool {
+    let mut under = vec![pid];
+    let mut at = 0;
+    while let Some(&pid) = under.get(at) {
+        at += 1;
+        for process in processes {
+            if process.pid == pid && process.command.contains(name) {
+                return true;
+            }
+            if process.parent == pid && !under.contains(&process.pid) {
+                under.push(process.pid);
+            }
+        }
+    }
+    false
 }
 
 /// See the head of this file.
@@ -150,15 +224,15 @@ impl<M: Mux> Standing<M> {
     /// to wait for the next.
     fn look(&mut self, now: Timestamp) -> (Option<String>, Duration) {
         if !self.on {
-            return self.take_away();
+            return self.take_away(now);
         }
         if !self.program.is_file() {
             let program = self.program.display();
             let line = format!("the standing HUD is not started: {program} is not there");
             return (Some(line), LOOK);
         }
-        let stands = stands(&self.mux, &self.arena);
-        if !matches!(stands, Stands::Gone) {
+        let stands = stands(&self.mux, &self.arena, &self.program);
+        if !matches!(stands, Stands::Gone { .. }) {
             self.gone_at = None;
         }
         match stands {
@@ -168,22 +242,22 @@ impl<M: Mux> Standing<M> {
                 (self.noted().err(), LOOK)
             }
             Stands::Ended => self.start(),
-            Stands::Gone if self.may_be_hidden(now) => {
+            Stands::Gone { alone } if self.may_be_hidden(alone, now) => {
                 let line = format!(
-                    "the standing HUD is gone from the arena {}: when its tab was closed, that \
-                     can be undone for a while. A new one is started after {} seconds",
+                    "the standing HUD is not on the arena {}: one may still run there unseen, for \
+                     a closed tab can be brought back for a while. It is started after {} seconds",
                     self.arena,
                     HIDDEN_FOR.as_secs()
                 );
                 (Some(line), LOOK)
             }
-            Stands::Gone => self.start(),
+            Stands::Gone { .. } => self.start(),
             Stands::InTheWay(others) => {
                 self.gone_for = Duration::ZERO;
                 self.was_taken = true;
                 let line = format!(
-                    "the standing HUD is not started: its place on the arena {} is taken by {}. \
-                     Close it",
+                    "the standing HUD is not started: a HUD runs in its place on the arena {} \
+                     already, in {}. Close it",
                     self.arena,
                     others.join(" and ")
                 );
@@ -199,8 +273,8 @@ impl<M: Mux> Standing<M> {
     /// Whether one that is gone may still run where no request finds it.
     /// The time is counted from look to look: a clock that jumps ahead, or a
     /// host that slept, does not end it.
-    fn may_be_hidden(&mut self, now: Timestamp) -> bool {
-        if !self.was_taken && !self.note.exists() {
+    fn may_be_hidden(&mut self, alone: bool, now: Timestamp) -> bool {
+        if alone && !self.was_taken && !self.note.exists() {
             return false;
         }
         if let Some(last) = self.gone_at {
@@ -250,12 +324,14 @@ impl<M: Mux> Standing<M> {
     }
 
     /// It is switched off: what was started here goes, and nothing else.
-    fn take_away(&mut self) -> (Option<String>, Duration) {
+    fn take_away(&mut self, now: Timestamp) -> (Option<String>, Duration) {
         if !self.note.exists() {
             return (None, LOOK);
         }
         let gone = match self.mux.state(&self.arena, &id()) {
             SessionState::Unknown { reason } => Err(reason),
+            // Its tab was closed: it goes when it comes back within that time.
+            SessionState::Absent if self.may_be_hidden(true, now) => return (None, LOOK),
             SessionState::Absent => Ok(()),
             SessionState::Running => self.mux.stop(&self.arena, &id()).map_err(|e| e.to_string()),
             SessionState::Ended(_) => {

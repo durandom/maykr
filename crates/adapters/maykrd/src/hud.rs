@@ -20,6 +20,10 @@ use crate::ways::{Ways, is_here};
 /// this is shorter than for a session.
 const PATIENCE: Duration = Duration::from_secs(1);
 
+/// What a terminal is called from then on that a restart of the server left
+/// in the place of the HUD, and in which a person has started something.
+const GIVEN_UP: &str = "yours, where the HUD was";
+
 /// What the check calls it.
 const NAME: &str = "standing hud";
 
@@ -45,7 +49,8 @@ pub fn place(
     let mux = compose::mux(config, arenas, programs, &Ways::default())?
         .with_namespace(&format!("{namespace}-{HUD}"))
         .map_err(|error| format!("the namespace in {DAEMON_FILE} is too long for {NAME}: {error}"))?
-        .with_patience(PATIENCE);
+        .with_patience(PATIENCE)
+        .giving_up(GIVEN_UP);
     Ok(Some(Place {
         arena: arena.name.clone(),
         mux,
@@ -93,7 +98,7 @@ pub fn go(home: &Home, from: Option<&str>) -> Result<String, String> {
     let Some(mut place) = place else {
         return Err("there is no standing HUD: no arena is this host and has a mux".to_owned());
     };
-    match standing::stands(&place.mux, &place.arena) {
+    match standing::stands(&place.mux, &place.arena, &place.program) {
         Stands::Runs | Stands::Ended => {}
         stands => {
             let (_, message, fix) = said(&stands);
@@ -124,24 +129,24 @@ fn said(stands: &Stands) -> (Status, String, String) {
             "its terminal is there and nothing runs in it".to_owned(),
             "a daemon that runs starts it within seconds".to_owned(),
         ),
-        Stands::Gone => (
+        Stands::Gone { .. } => (
             Status::Note,
             "it is not there".to_owned(),
             format!(
                 "a daemon that runs starts it within seconds, or after {} seconds when its tab \
-                 may have been closed: a close can be undone for a while",
+                 may have been closed or other tabs are in its place",
                 HIDDEN_FOR.as_secs()
             ),
         ),
         Stands::InTheWay(others) => (
             Status::Wrong,
             format!(
-                "it is not started, for its place is taken by {}",
+                "it is not started, for a HUD runs in its place already, in {}",
                 others.join(" and ")
             ),
             format!(
-                "close what is in the session `{HUD}` of the mux, and the daemon starts it; or \
-                 say hud = false in {DAEMON_FILE}"
+                "close that terminal, and the daemon starts its own; or say hud = false in \
+                 {DAEMON_FILE}"
             ),
         ),
         Stands::Unknown(reason) => (
@@ -183,7 +188,8 @@ pub(crate) fn check(
         return;
     }
     if is_program(&programs.mux).is_ok() {
-        let (status, message, fix) = said(&standing::stands(&place.mux, &place.arena));
+        let (status, message, fix) =
+            said(&standing::stands(&place.mux, &place.arena, &place.program));
         report.fix(status, NAME, message, fix);
     }
 }

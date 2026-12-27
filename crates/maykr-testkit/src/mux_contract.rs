@@ -651,7 +651,8 @@ fn what_a_person_keeps_where_a_project_would_be_is_told_and_what_the_mux_keeps_i
     assert_eq!(bench.mux().beside(&arena, &ours), Ok(Vec::new()));
     let found = bench.mux().beside(&arena, &theirs).expect("an answer");
     assert_eq!(found.len(), 1, "{found:?}");
-    assert!(found[0].contains(theirs.as_str()), "where it is: {found:?}");
+    assert!(found[0].name.contains(theirs.as_str()), "{found:?}");
+    assert!(found[0].pid.is_some(), "what runs there: {found:?}");
     assert!(bench.beside_is_open(), "a look closes nothing");
 
     let nereid = bench.unreachable_arena();

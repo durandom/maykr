@@ -17,6 +17,38 @@ use maykr_daemon::{Chore, Home};
 use maykr_mux_rex::RexMux;
 use support::{KeptDir, PrivateServer, arena, skipped, wait_until};
 
+/// Lua: a person opens a tab in the session `hud` with a shell that runs
+/// `rex.args.loop`.
+const LOOP_BY_HAND: &str = r#"
+local all = assert(rex.call("session.attach_all", { event_scope = "session" }))
+for _, s in ipairs(all.sessions) do
+  if s.label == "hud" then
+    assert(rex.call("session.new_window", { session_id = s.session_id, layout = rex.layout.block{
+      flavor = "com.superlogical.terminal.shell",
+      label = "the old loop",
+      options = { shell = "none", command = { "/bin/sh", "-c", rex.args.loop } },
+    } }))
+  end
+end
+"#;
+
+/// Lua: a person gives the terminal whose label begins with `rex.args.from`
+/// the label `rex.args.to`.
+const LABEL: &str = r#"
+local all = assert(rex.call("session.attach_all", { event_scope = "session" }))
+for _, s in ipairs(all.sessions) do
+  for _, b in ipairs(assert(rex.call("session.list_blocks", { session_id = s.session_id })).blocks) do
+    if b.label:sub(1, #rex.args.from) == rex.args.from then
+      assert(rex.call("session.set_block_label",
+        { session_id = s.session_id, block_id = b.block_id, label = rex.args.to }))
+    end
+  end
+end
+"#;
+
+/// What a terminal is called that is a person's from now on.
+const YOURS: &str = "yours now";
+
 /// A HUD in the place of the real one: it says who it is and what it was
 /// given, and goes when `q` is typed.
 fn install(at: &Path, name: &str) {
@@ -57,8 +89,13 @@ impl Desk {
 
     /// A daemon that is started now, over this server.
     fn daemon(&self, server: &PrivateServer) -> Standing<RexMux> {
-        let (mux, at) = (hud_mux(server), arena("ganymede"));
-        Standing::new(&self.home, mux, at, self.program.clone(), true)
+        self.daemon_that(server, true)
+    }
+
+    /// The same, keeping a HUD or none.
+    fn daemon_that(&self, server: &PrivateServer, on: bool) -> Standing<RexMux> {
+        let (mux, at) = (hud_mux(server).giving_up(YOURS), arena("ganymede"));
+        Standing::new(&self.home, mux, at, self.program.clone(), on)
     }
 
     /// The next look of a daemon.
@@ -82,8 +119,8 @@ fn prefix() -> String {
     format!("maykr-hud@/{} ", standing::id())
 }
 
-fn stands(server: &PrivateServer) -> Stands {
-    standing::stands(&hud_mux(server), &arena("ganymede"))
+fn stands(desk: &Desk, server: &PrivateServer) -> Stands {
+    standing::stands(&hud_mux(server), &arena("ganymede"), &desk.program)
 }
 
 fn shows(server: &PrivateServer, text: &str) {
@@ -132,7 +169,7 @@ fn it_is_there_again_after_a_quit_a_new_daemon_and_a_new_server_and_never_twice(
 
     // It comes back with a shell where the HUD was.
     let server = PrivateServer::start_again_in(&dir);
-    assert_eq!(stands(&server), Stands::Ended);
+    assert_eq!(stands(&desk, &server), Stands::Ended);
     let said = desk.look(&mut daemon).expect("a start");
     assert!(said.contains("is started"), "{said}");
     shows(&server, "HUD two: token=none role=none");
@@ -151,14 +188,92 @@ fn a_session_of_that_name_a_person_made_is_left_as_it_is() {
     let dir = KeptDir::new("standing");
     let mut desk = Desk::new(&dir);
     let server = PrivateServer::start_again_in(&dir);
-    server.session_by_hand("hud", "the old loop");
+    server.session_by_hand("hud", "a tab of theirs");
+    let loops = format!("while :; do '{}'; sleep 1; done", desk.program.display());
+    server.script(LOOP_BY_HAND, &serde_json::json!({ "loop": loops }));
     let mut daemon = desk.daemon(&server);
 
     let said = desk.look(&mut daemon).expect("it says so");
     assert!(said.contains("the old loop"), "{said}");
     assert_eq!(desk.look(&mut daemon), None);
 
-    assert!(matches!(stands(&server), Stands::InTheWay(others) if others.len() == 1));
+    // Only the loop is in the way, not the other tab.
+    let taken = stands(&desk, &server);
+    assert!(
+        matches!(&taken, Stands::InTheWay(others) if others.len() == 1),
+        "{taken:?}"
+    );
     assert_eq!(server.terminals(&prefix()), Vec::<String>::new());
-    assert_eq!(server.tabs_of("hud").len(), 1);
+    assert_eq!(server.tabs_of("hud").len(), 2);
+}
+
+/// A person gives the terminal of the HUD another name, which takes it out
+/// of the daemon's sight, and closes it in the end. A tab of theirs stays.
+#[test]
+#[ignore = "full check: needs the real rex"]
+fn one_under_another_name_is_not_doubled_and_a_tab_beside_it_keeps_none_away() {
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
+    }
+    let dir = KeptDir::new("standing");
+    let mut desk = Desk::new(&dir);
+    let server = PrivateServer::start_again_in(&dir);
+    let session = server.session_by_hand("hud", "a tab of theirs");
+    let mut daemon = desk.daemon(&server);
+    // Each look counts as ten seconds of the ninety.
+    let wait = |desk: &mut Desk, daemon: &mut Standing<RexMux>| {
+        (0..12)
+            .filter_map(|_| desk.look(daemon))
+            .collect::<Vec<_>>()
+    };
+    let said = wait(&mut desk, &mut daemon);
+    assert!(said.last().unwrap().contains("is started"), "{said:?}");
+    shows(&server, "HUD one");
+    let tabs = server.tabs_of("hud");
+    assert_eq!(tabs.len(), 2);
+    assert!(tabs.iter().all(|tab| tab.session_id == session));
+    let front: Vec<_> = tabs.iter().filter(|tab| tab.active).collect();
+    assert_eq!(front[0].panes, ["a tab of theirs"], "nobody is taken away");
+
+    let label = serde_json::json!({ "from": "maykr-hud@", "to": "my hud" });
+    server.script(LABEL, &label);
+    let said = wait(&mut desk, &mut daemon);
+    assert!(said.len() == 1 && said[0].contains("my hud"), "{said:?}");
+    assert_eq!(server.tabs_of("hud").len(), 2);
+}
+
+/// A restart of the server leaves a shell where the HUD was. Unused it makes
+/// room; with a program of a person's in it, it is theirs.
+#[test]
+#[ignore = "full check: needs the real rex"]
+fn what_a_person_started_in_the_shell_a_restart_left_is_not_ended() {
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
+    }
+    for switched_off in [false, true] {
+        let dir = KeptDir::new("standing");
+        let mut desk = Desk::new(&dir);
+        let server = PrivateServer::start_again_in(&dir);
+        let mut daemon = desk.daemon(&server);
+        desk.look(&mut daemon).expect("a start");
+        drop(server);
+
+        let server = PrivateServer::start_again_in(&dir);
+        wait_until("a prompt", || !server.screen(&prefix()).trim().is_empty());
+        server.type_line(&prefix(), "echo work; cat");
+        wait_until("their program", || {
+            server.screen(&prefix()).lines().any(|line| line == "work")
+        });
+        if switched_off {
+            daemon = desk.daemon_that(&server, false);
+        }
+        desk.look(&mut daemon).expect("it says so");
+
+        let tabs = server.tabs_of("hud");
+        let theirs = tabs.iter().filter(|tab| tab.panes == [YOURS]).count();
+        assert_eq!(theirs, 1, "{tabs:?}");
+        let ours = server.terminals(&prefix()).len();
+        assert_eq!(ours, usize::from(!switched_off));
+        assert_eq!(tabs.len(), 1 + ours);
+    }
 }
