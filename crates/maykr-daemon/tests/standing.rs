@@ -8,6 +8,7 @@ use std::fs;
 use std::io::Read;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::PermissionsExt;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
@@ -183,8 +184,46 @@ fn a_close_that_is_undone_brings_no_second_one() {
     assert_eq!(desk.starts(), 1);
     // And the next time the whole wait begins again.
     desk.mux.close_in_app(&desk.arena, &id());
+    desk.pass(HIDDEN_FOR);
+    assert_eq!(desk.starts(), 1);
+}
+
+/// The state tree was put back from a copy, or another daemon started it.
+#[test]
+fn one_that_is_found_running_is_waited_for_like_one_that_was_started() {
+    let mut desk = Desk::new();
+    desk.turn();
+    fs::remove_file(home(&desk.scratch).state().join("standing-hud")).unwrap();
+    desk.pass(MINUTE);
+    desk.mux.close_in_app(&desk.arena, &id());
     desk.pass(MINUTE);
     assert_eq!(desk.starts(), 1);
+}
+
+#[test]
+fn the_wait_begins_anew_when_somebody_elses_hud_was_seen_meanwhile() {
+    let mut desk = Desk::new();
+    let place = standing::place();
+    desk.turn();
+    desk.mux.vanish(&desk.arena, &id());
+    desk.pass(MINUTE);
+    desk.mux
+        .open_by_hand(&desk.arena, &place, "the old loop", None);
+    desk.pass(standing::LOOK * 2);
+    desk.mux.close_by_hand(&desk.arena, &place);
+    desk.pass(MINUTE);
+    assert_eq!(desk.starts(), 1);
+}
+
+#[test]
+fn switched_off_the_terminal_of_one_that_ended_goes_too() {
+    let mut desk = Desk::new();
+    desk.turn();
+    desk.mux.end(&desk.arena, &id());
+    desk.again(false);
+    desk.turn();
+    let state = desk.mux.state(&desk.arena, &id());
+    assert_eq!(state, SessionState::Absent);
 }
 
 #[test]
@@ -245,9 +284,12 @@ struct Tab(Child);
 impl Tab {
     /// A shell with this program below it, as a loop somebody made has it.
     fn with(program: &str) -> Self {
-        let inner = format!("/bin/sh -c 'read x; :' {program}; :");
+        // Only the command of the one below names it.
         let mut shell = Command::new("/bin/sh");
-        shell.args(["-c", &inner]).stdin(Stdio::piped());
+        shell
+            .args(["-c", "/bin/sh -c 'read x; :' \"$PROGRAM\"; :"])
+            .env("PROGRAM", program)
+            .stdin(Stdio::piped());
         let shell = shell.spawn().expect("a shell");
         // The one below it takes a moment.
         std::thread::sleep(Duration::from_millis(200));
@@ -458,6 +500,7 @@ impl Loop {
                 ("MAYKR_DAEMON", "unix:/another.sock"),
             ])
             .envs(spec.environment())
+            .process_group(0)
             .stdin(Stdio::null())
             .stdout(fs::File::create(dir.join("screen")).unwrap())
             .stderr(Stdio::null());
@@ -580,6 +623,51 @@ fn one_that_fails_at_once_is_tried_less_and_less_and_its_error_stays() {
     }
     // Nothing clears the screen the error is on.
     assert!(!screen.contains("\x1b[2J") && !screen.contains("\x1bc"));
+}
+
+/// The waits, with a clock and a sleep that take no time.
+#[test]
+fn the_wait_doubles_up_to_half_a_minute_and_begins_anew_after_a_run_that_was_none_of_those() {
+    let scratch = Scratch::new("loop");
+    let dir = scratch.path();
+    fs::write(dir.join("runs"), "").unwrap();
+    fs::write(dir.join("clock"), "1000").unwrap();
+    program(&dir.join("sleep"), ":");
+    program(&dir.join("date"), &format!("cat '{}/clock'", dir.display()));
+    // Six failures, a quit, two failures, and one after ten seconds.
+    let runs = format!(
+        "cd '{}'; echo >>runs; case $(($(wc -l <runs))) in 7) exit 0;; 10) echo 1010 >clock; exit 1;; \
+         11) echo done; exec /bin/sleep 30;; esac; exit 1",
+        dir.display()
+    );
+    program(&dir.join("maykr-hud"), &runs);
+    let path = format!("PATH='{}':$PATH exec \"$@\"", dir.display());
+    let shell = Loop::start_in(dir, &path, "/bin/sh");
+    shell.wait("the last run", Duration::from_secs(20), |s| {
+        s.contains("done")
+    });
+    let screen = shell.screen();
+    let waits = screen.split("again in ").skip(1);
+    let waits: Vec<_> = waits.map(|rest| rest.split(' ').next().unwrap()).collect();
+    assert_eq!(waits, ["2", "4", "8", "16", "30", "30", "2", "4", "2"]);
+}
+
+#[test]
+fn ctrl_c_in_a_wait_does_not_end_the_loop() {
+    let scratch = Scratch::new("loop");
+    program(&scratch.path().join("maykr-hud"), "exit 3");
+    for with in shells() {
+        let shell = Loop::start_in(scratch.path(), "exec \"$@\"", with);
+        let fails = |n| move |s: &str| s.matches("ended with 3").count() >= n;
+        let limit = Duration::from_secs(20);
+        shell.wait("a failure", limit, fails(1));
+        let group = format!("-{}", shell.shell.id());
+        let sent = Command::new("/bin/kill")
+            .args(["-INT", "--", &group])
+            .status();
+        assert!(sent.unwrap().success());
+        shell.wait("another run", limit, fails(2));
+    }
 }
 
 #[test]

@@ -297,7 +297,8 @@ Each with its place in the head of the branch after the review.
 - **What a restart of the server left** under an id (state `lost`) is closed by the next start or
   forgetting without a look at what runs in it (`src/mux.lua`, the verbs `start` and `forget`).
   The server puts a shell there. A person who works on in that tab loses it then. It carries the
-  label of the adapter, so it is the adapter's: the install note has to say so.
+  label of the adapter, so it is the adapter's: the install note has to say so. The mux of the
+  standing HUD is told otherwise (`RexMux::giving_up`, `docs/build/hudhome.md`).
 - **A terminal that carries the label of a session is that session**, whoever made it. All the
   adapter knows is the label. A person who gives a terminal of theirs the full label of an agent,
   or an app that copies a tab with its label, makes a second terminal under the id: a stop closes

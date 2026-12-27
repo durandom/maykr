@@ -26,7 +26,11 @@ for _, s in ipairs(all.sessions) do
     assert(rex.call("session.new_window", { session_id = s.session_id, layout = rex.layout.block{
       flavor = "com.superlogical.terminal.shell",
       label = "the old loop",
-      options = { shell = "none", command = { "/bin/sh", "-c", rex.args.loop } },
+      options = {
+        shell = "none",
+        command = { "/bin/sh", "-c", rex.args.loop },
+        exit = { on_completion = false },
+      },
     } }))
   end
 end
@@ -219,6 +223,8 @@ fn one_under_another_name_is_not_doubled_and_a_tab_beside_it_keeps_none_away() {
     let mut desk = Desk::new(&dir);
     let server = PrivateServer::start_again_in(&dir);
     let session = server.session_by_hand("hud", "a tab of theirs");
+    // What was once a loop is none any more: its program is over.
+    server.script(LOOP_BY_HAND, &serde_json::json!({ "loop": "exit 0" }));
     let mut daemon = desk.daemon(&server);
     // Each look counts as ten seconds of the ninety.
     let wait = |desk: &mut Desk, daemon: &mut Standing<RexMux>| {
@@ -230,16 +236,17 @@ fn one_under_another_name_is_not_doubled_and_a_tab_beside_it_keeps_none_away() {
     assert!(said.last().unwrap().contains("is started"), "{said:?}");
     shows(&server, "HUD one");
     let tabs = server.tabs_of("hud");
-    assert_eq!(tabs.len(), 2);
+    assert_eq!(tabs.len(), 3);
     assert!(tabs.iter().all(|tab| tab.session_id == session));
     let front: Vec<_> = tabs.iter().filter(|tab| tab.active).collect();
-    assert_eq!(front[0].panes, ["a tab of theirs"], "nobody is taken away");
+    // The tab they opened last stays in front.
+    assert_eq!(front[0].panes, ["the old loop"], "nobody is taken away");
 
     let label = serde_json::json!({ "from": "maykr-hud@", "to": "my hud" });
     server.script(LABEL, &label);
     let said = wait(&mut desk, &mut daemon);
     assert!(said.len() == 1 && said[0].contains("my hud"), "{said:?}");
-    assert_eq!(server.tabs_of("hud").len(), 2);
+    assert_eq!(server.tabs_of("hud").len(), 3);
 }
 
 /// A restart of the server leaves a shell where the HUD was. Unused it makes
