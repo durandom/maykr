@@ -970,6 +970,68 @@ fn a_tab_a_person_closes_leaves_its_seat_empty_until_nothing_can_run_on() {
     stage.close_the_forge();
 }
 
+/// The HUD is there because the daemon is: one, whatever happens to the
+/// daemon; the version that is installed after a `q`; and none any more when
+/// the configuration says so.
+#[test]
+fn a_hud_stands_on_the_daemons_host_and_a_new_version_of_it_comes_up_after_q() {
+    if let Some(why) = skipped() {
+        return maykr_testkit::not_run(&why);
+    }
+    let minute = Duration::from_secs(60);
+    let mut stage = Stage::new("hud", Play::One);
+    let program = stage.a_hud_stands();
+    stage.start_daemon();
+    let shows = |stage: &Stage, what: &str| {
+        stage.wait(what, minute, || {
+            let huds = stage.standing_huds("");
+            assert!(huds.len() <= 1, "{huds:#?}");
+            huds.first()?.contains(what).then_some(())
+        });
+    };
+    shows(&stage, "Projects");
+    assert!(stage.standing_huds("")[0].starts_with("hud\n"));
+    // It is no session of a role: nothing of it is in the daemon's lists.
+    assert!(stage.tabs().is_empty());
+    let (code, said) = stage.daemon_says(&["check"]);
+    assert_eq!(code, Some(0), "{said}");
+    assert!(said.contains("ok,standing hud,runs as the tab"), "{said}");
+    // No app is connected to this server, so nothing can show it.
+    let (code, said) = stage.daemon_says(&["hud"]);
+    assert_eq!(code, Some(1), "{said}");
+    assert!(said.contains("no app showed the standing HUD"), "{said}");
+
+    // A new version is installed: it says so, and waits for the `q`.
+    stage.install_hud(&program);
+    shows(&stage, "a new version is there: q starts it");
+    stage.standing_huds("q");
+    let quit = Instant::now();
+    stage.wait("the new version", minute, || {
+        let huds = stage.standing_huds("");
+        let screen = huds.first()?;
+        (screen.contains("Projects") && !screen.contains("a new version")).then_some(())
+    });
+    println!(
+        "rehearsal: the new version was there after {:?}",
+        quit.elapsed()
+    );
+
+    // The daemon dies, and the next one finds what is there.
+    stage.kill_daemon();
+    assert_eq!(stage.standing_huds("").len(), 1);
+    stage.start_daemon();
+    std::thread::sleep(Duration::from_secs(12));
+    assert_eq!(stage.standing_huds("").len(), 1);
+    assert_eq!(stage.logged("the standing HUD is started"), 1);
+
+    stage.no_hud_stands();
+    stage.wait("the HUD to be gone", minute, || {
+        stage.standing_huds("").is_empty().then_some(())
+    });
+    stage.stop_daemon();
+    stage.close_the_forge();
+}
+
 /// A repository becomes a Project the whole way: a clone with an old store
 /// in the home of the Arena, the look from the shell, the box "New Project"
 /// in the browser, the onboarding session the daemon opens in that clone,

@@ -36,6 +36,8 @@ maykr-harness-pi = { path = "../harness-pi" }
 maykr-mux-rex = { path = "../mux-rex" }
 maykr-pager-pagerduty = { path = "../pager-pagerduty" }
 maykr-shims = { path = "../shims" }
+# The terminal `maykrd hud` is typed in. Only `src/main.rs` asks it.
+maykr-terminal = { path = "../terminal" }
 maykr-worktree-wt = { path = "../worktree-wt" }
 
 [dev-dependencies]

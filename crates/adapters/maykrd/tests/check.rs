@@ -965,6 +965,79 @@ fn the_check_says_when_the_mux_of_this_host_does_not_answer_or_does_not_list() {
     }
 }
 
+/// The HUD the daemon keeps on its host. The mux's tool is a stand-in that
+/// gives one answer to every question.
+#[test]
+fn the_check_says_how_the_standing_hud_stands_and_what_to_close() {
+    let taken = "{\"sessions\":{},\"clients\":[],\"beside\":[{\"label\":\"zsh\",\"block_id\":\"block:7\",\"session\":\"hud\",\"session_id\":\"session:3\"}]}";
+    let silent = "#!/bin/sh\necho 'no server is running' >&2\nexit 4\n".to_owned();
+    for (tool, setting, status, says) in [
+        (
+            answers(&connected(&["laptop"])),
+            "",
+            Status::Note,
+            vec!["it is not there"],
+        ),
+        (
+            answers(taken),
+            "",
+            Status::Wrong,
+            vec!["taken by", "zsh", "block:7"],
+        ),
+        (
+            silent,
+            "",
+            Status::Note,
+            vec!["cannot be told", "no server is running"],
+        ),
+        (
+            answers(taken),
+            "hud = false\n",
+            Status::Ok,
+            vec!["switched off"],
+        ),
+        (
+            answers(taken),
+            "namespace = \"a-name-of-thirty-two-characters1\"\n",
+            Status::Wrong,
+            vec!["too long"],
+        ),
+    ] {
+        let scratch = complete();
+        scratch.write("bin/mux", &tool);
+        scratch.write("config/daemon.toml", setting);
+        let hud = scratch.program("maykr-hud").display().to_string();
+        edit(
+            &scratch,
+            "config/tools.toml",
+            "proof =",
+            &format!("hud = \"{hud}\"\nproof ="),
+        );
+        let report = check(&scratch.home());
+        let found = report.about("standing hud");
+        assert_eq!(found.len(), 1, "{report}");
+        assert_eq!(found[0].status, status, "{report}");
+        for part in says {
+            assert!(found[0].message.contains(part), "{part}: {report}");
+        }
+        assert_eq!(found[0].fix.is_empty(), status == Status::Ok, "{report}");
+    }
+}
+
+/// An installation without the HUD: the rest of the daemon does its work.
+#[test]
+fn a_hud_that_is_not_installed_beside_the_daemon_is_a_note() {
+    let scratch = complete();
+    let report = check(&scratch.home());
+    let found = report.about("standing hud");
+    assert_eq!(found.len(), 1, "{report}");
+    assert_eq!(found[0].status, Status::Note, "{report}");
+    assert!(
+        found[0].message.contains("maykr-hud is not there"),
+        "{report}"
+    );
+}
+
 #[test]
 fn what_would_be_placed_elsewhere_is_looked_at_before_anybody_needs_it() {
     let with = |table: &str| {

@@ -609,7 +609,7 @@ impl Stage {
         fs::create_dir_all(&mount).unwrap();
         fs::write(mount.join(maykr_daemon::TARGET_MARK), "").unwrap();
         let daemon = format!(
-            "{listen}rhythm = 1\nlog_calls = true\n\n[backup]\nevery = 3600\nkeep = 3\nto = \"dir:{}\"\n",
+            "{listen}rhythm = 1\nlog_calls = true\nhud = false\n\n[backup]\nevery = 3600\nkeep = 3\nto = \"dir:{}\"\n",
             mount.display()
         );
         fs::write(stage.config.join("daemon.toml"), daemon).unwrap();
@@ -762,6 +762,46 @@ impl Stage {
             );
             std::thread::sleep(Duration::from_millis(50));
         }
+    }
+
+    /// The daemon keeps a HUD on this host from its next start on: the real
+    /// one, in the place `at`, so that another can be installed there.
+    pub fn a_hud_stands(&self) -> PathBuf {
+        let at = self.path("bin/maykr-hud");
+        self.install_hud(&at);
+        let file = self.config.join("daemon.toml");
+        let text = fs::read_to_string(&file).unwrap();
+        assert!(text.contains("hud = false\n"));
+        fs::write(&file, text.replace("hud = false\n", "")).unwrap();
+        let file = self.config.join("tools.toml");
+        let text = fs::read_to_string(&file).unwrap();
+        fs::write(&file, format!("hud = \"{}\"\n{text}", at.display())).unwrap();
+        at
+    }
+
+    /// The Slayer switches it off, and starts the daemon again.
+    pub fn no_hud_stands(&mut self) {
+        let file = self.config.join("daemon.toml");
+        let text = fs::read_to_string(&file).unwrap();
+        fs::write(&file, format!("hud = false\n{text}")).unwrap();
+        self.halt_daemon();
+        self.start_daemon();
+    }
+
+    /// Puts the HUD of the build there, as an installation does: in one step
+    /// in the place of the one that was there.
+    pub fn install_hud(&self, at: &Path) {
+        let new = at.with_extension("new");
+        fs::copy(built("maykr-hud"), &new).unwrap();
+        fs::rename(&new, at).unwrap();
+    }
+
+    /// `maykrd` with these words: its exit code, and all it said.
+    pub fn daemon_says(&self, args: &[&str]) -> (Option<i32>, String) {
+        let out = run(&mut self.maykrd(args));
+        let said = [out.stdout, out.stderr].concat();
+        let said = String::from_utf8_lossy(&said).into_owned();
+        (out.status.code(), said)
     }
 
     /// `kill -9`: the daemon gets no chance to do anything.

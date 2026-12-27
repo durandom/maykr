@@ -794,6 +794,7 @@ pub fn check_at(home: &Home, now: Timestamp) -> Report {
                 report.0.extend(apps);
             }
         }
+        crate::hud::check(&config, arenas, programs, &mut report);
         check_releases(programs, &mut report);
         check_there::check(home, &config, arenas, programs, &mut report);
     }

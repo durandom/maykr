@@ -1019,6 +1019,7 @@ dependencies = [
  "maykr-old-store",
  "maykr-pager-pagerduty",
  "maykr-shims",
+ "maykr-terminal",
  "maykr-testkit",
  "maykr-worktree-wt",
  "ratatui",

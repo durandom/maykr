@@ -25,6 +25,8 @@ maykrd: the daemon of maykr
                              not as declared after that
   maykrd ring                 ring the Slayer once with the program of bell.toml, whatever
                              the time; exit 1 if it did not take the ring
+  maykrd hud                  show the HUD the daemon keeps on this host in the app you sit at;
+                             starts nothing; exit 1 if it is not there or no app showed it
   maykrd service install [--program <path>]
                              write the definition by which launchd starts the daemon at every
                              login and again after a failure; starts nothing
@@ -130,6 +132,14 @@ fn main() -> ExitCode {
         }),
         ["ring"] => home().and_then(|home| {
             println!("{}", maykrd::ring::ring(&home)?);
+            Ok(())
+        }),
+        ["hud"] => home().and_then(|home| {
+            no_session("the standing HUD")?;
+            println!(
+                "{}",
+                maykrd::hud::go(&home, maykr_terminal::name().as_deref())?
+            );
             Ok(())
         }),
         ["service", "install"] | ["service", "install", "--program", _] => {

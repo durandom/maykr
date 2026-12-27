@@ -34,7 +34,7 @@ use maykr_worktree_wt::WtRelease;
 use crate::dropped::Dropped;
 use crate::rest::{Rest, Shared};
 use crate::ways::{Ways, is_here};
-use crate::{MINT, arena_tools};
+use crate::{MINT, arena_tools, hud};
 
 /// The Projects of the daemon: real work stores in front of the rest.
 pub type TheProjects = BdProjects<Rest>;
@@ -434,8 +434,14 @@ pub fn compose(home: &Home) -> Result<Composed, String> {
     }
     let mut daemon = Daemon::new(api, config.rhythm)
         .with_backups(backups)
-        .with_contacts(contacts)
-        .with_chore(Box::new(dropped));
+        .with_contacts(contacts);
+    // Before the other chore: that one may have something to do for long.
+    match hud::standing(home, &config, &arenas, &programs) {
+        Ok(Some(standing)) => daemon = daemon.with_chore(Box::new(standing)),
+        Ok(None) => {}
+        Err(error) => notes.push(format!("no HUD stands on this host: {error}")),
+    }
+    daemon = daemon.with_chore(Box::new(dropped));
     if let Some(alarms) = alarms(home)? {
         daemon = daemon.with_alarms(alarms);
     }

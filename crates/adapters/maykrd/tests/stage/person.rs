@@ -34,6 +34,33 @@ note:write(table.concat(tabs, "\n"))
 note:close()
 "#;
 
+/// Lua: the screen of every terminal of a standing HUD, one after the
+/// other, after `rex.args.keys` was typed into it.
+const HUD_SCREENS: &str = r#"
+local screens = {}
+local all = assert(rex.call("session.attach_all", { event_scope = "session" }))
+for _, s in ipairs(all.sessions or {}) do
+  local there = rex.call("session.list_blocks", { session_id = s.session_id }) or {}
+  for _, b in ipairs(there.blocks or {}) do
+    if (b.label or ""):sub(1, 10) == "maykr-hud@" then
+      local at = { session_id = s.session_id, block_id = b.block_id }
+      assert(rex.call("session.attach", { session_id = s.session_id }))
+      if rex.args.keys ~= "" then
+        at.method = "write"
+        at.args = { data = rex.args.keys }
+        assert(rex.call("block.method", at))
+      end
+      at.method = "format"
+      at.args = { format = "text", trim = true }
+      table.insert(screens, s.label .. "\n" .. assert(rex.call("block.method", at)).content)
+    end
+  end
+end
+local note = assert(io.open(rex.args.note, "w"))
+note:write(table.concat(screens, "\0"))
+note:close()
+"#;
+
 /// Lua: closes the terminals whose label holds `rex.args.of` as an app
 /// closes a tab, so that it can be undone, notes how many the server took,
 /// and stays connected until it is ended. The server frees what a client
@@ -99,6 +126,18 @@ impl Stage {
         fs::write(&file, args).unwrap();
         rex.stdin(fs::File::open(&file).unwrap());
         rex
+    }
+
+    /// What the standing HUDs on the first Arena show, each below the name of
+    /// its session of the mux. `keys` are typed into them first.
+    pub fn standing_huds(&self, keys: &str) -> Vec<String> {
+        let server = &self.servers[0].1;
+        let note = server.dir.join("huds");
+        let args = serde_json::json!({ "note": note, "keys": keys });
+        must(&mut self.mux_script(server, HUD_SCREENS, &args));
+        let found = fs::read_to_string(&note).unwrap();
+        let screens = found.split('\0').filter(|screen| !screen.is_empty());
+        screens.map(str::to_owned).collect()
     }
 
     /// The tabs of the daemon's sessions, as `<session of the mux>/<tab>`, on

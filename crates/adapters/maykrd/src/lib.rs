@@ -17,6 +17,8 @@
 //!   hosts with what is declared, and writes nothing.
 //! - [`apply`]: `maykrd apply`, which writes what that one shows. A person
 //!   starts it, and nothing else does.
+//! - [`hud`]: the HUD that stands on this host, and `maykrd hud`, which
+//!   goes to it.
 //! - [`init`]: `maykrd init`, which puts the shipped defaults where the
 //!   Slayer's configuration has none.
 //! - [`ring`]: `maykrd ring`, which rings the Slayer once by hand.
@@ -34,6 +36,7 @@ mod check_there;
 pub mod compose;
 pub mod drift;
 pub mod dropped;
+pub mod hud;
 pub mod init;
 pub mod onboard;
 pub mod rest;
