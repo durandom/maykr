@@ -16,6 +16,7 @@ use ratatui::widgets::{Block, Clear, Padding, Paragraph, Wrap};
 
 use crate::ask::{Detail, Trouble};
 use crate::hud::{Hud, Known, Link, OLD, RETRY, View};
+use crate::newer::Again;
 use crate::over::{Editor, Kind, Stage, Steer, Step};
 use crate::{tree, words, work};
 
@@ -309,6 +310,7 @@ fn draw_head(frame: &mut Frame, area: Rect, hud: &Hud, seen: &mut Seen) {
         None => "no Project",
     };
     let mut state = vec![Span::styled(format!(" {project} "), bold(INK))];
+    let mut warned = false;
     if let Link::Up { heard } = &hud.link {
         let quiet = hud.now.unix_millis().saturating_sub(heard.unix_millis());
         // A look at the sessions may take that long, and the view says that
@@ -317,10 +319,21 @@ fn draw_head(frame: &mut Frame, area: Rect, hud: &Hud, seen: &mut Seen) {
         if quiet >= OLD && !looks {
             let age = words::span(*heard, hud.now);
             let old = format!("not heard from the daemon for {age}: this may be out of date");
-            state.push(Span::styled(old, bold(RED)));
+            state.push(Span::styled(format!("{old}  "), bold(RED)));
+            warned = true;
         } else if !all {
             state.push(Span::styled("as the daemon has it now", fg(MUTED)));
         }
+    }
+    if let Some(again) = hud.newer {
+        let how = match again {
+            Again::ByItself => "q starts it",
+            Again::ByHand => "quit and start again",
+        };
+        let new = Span::styled(format!("a new version is there: {how}  "), bold(YELLOW));
+        // A narrow screen cuts off what is last. That the view may be out of
+        // date matters more than this, and how fresh it is less.
+        state.insert(if warned { state.len() } else { 1 }, new);
     }
     let lines = vec![Line::from(spans), Line::from(state)];
     frame.render_widget(Paragraph::new(lines), area);

@@ -23,6 +23,7 @@ use maykr_core::{BeadId, Change, ChangeSeq, InboxKind, ProjectKey, RoleName, Sum
 use ratatui::crossterm::event::KeyCode;
 
 use crate::ask::{Ask, Detail, Sessions, Snapshot, Told, Trouble, Write};
+use crate::newer::Again;
 use crate::onboard::{Ending, Entry, NewProject, Onboards};
 use crate::over::{Editor, Field, Kind, Opening, Opens, Pick, Stage, Steer, Step};
 use crate::tree::{self, Shown};
@@ -182,6 +183,8 @@ pub struct Hud {
     to_write: Option<Ask>,
     seen: Seen,
     over: bool,
+    /// Another build is installed, and how it comes up.
+    pub(crate) newer: Option<Again>,
 }
 
 impl Hud {
@@ -222,12 +225,19 @@ impl Hud {
             to_write: None,
             seen: Seen::default(),
             over: false,
+            newer: None,
         }
     }
 
     /// The Slayer has quit.
     pub const fn over(&self) -> bool {
         self.over
+    }
+
+    /// Another build of the browser is installed. It is said, and nothing
+    /// else happens.
+    pub fn newer(&mut self, again: Again) {
+        self.newer = Some(again);
     }
 
     pub fn tick(&mut self, now: Timestamp) {
