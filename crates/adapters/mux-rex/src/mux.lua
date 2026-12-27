@@ -2,7 +2,7 @@
 -- connection to the server. Its arguments (rex.args), which the adapter
 -- hands in on standard input, never on the command line:
 --
---   op         survey | start | send | stop | view | forget | reach
+--   op         survey | start | send | stop | view | forget | reach | beside
 --              apps | show, to bring a session before a person
 --              find | look | type, for a terminal the adapter did not make
 --   namespace  the namespace of the mux
@@ -10,6 +10,7 @@
 --              every terminal in the namespace
 --   tail       start: the label of the new terminal, after its head
 --   project    start: the label of the session of rex the terminal goes into
+--              beside: the label of the sessions of rex that are looked into
 --   window     start: the label of its window, which is its tab in the app
 --   command    start: the program and its arguments
 --   env        start: variables for the program, the session token among them
@@ -96,6 +97,8 @@ local INSTANCE = "^" .. HEX:rep(8) .. "%-" .. HEX:rep(4) .. "%-" .. HEX:rep(4) .
 --             and how it stands
 --   strays    without an id: terminals whose labels begin like one of the
 --             namespace and are none, each with where it is
+--   beside    with a.project: the terminals of others in the sessions of rex
+--             with that label, each with where it is
 --
 -- Every session is looked into, not only the Project's: a person may move a
 -- tab. A session or a terminal that goes while this looks is passed over.
@@ -119,6 +122,7 @@ local function look(id)
     holds = {},
     found = {},
     strays = {},
+    beside = {},
   }
   for _, s in ipairs(seen.sessions) do
     local blocks, e2 = rex.call("session.list_blocks", { session_id = s.session_id })
@@ -131,6 +135,14 @@ local function look(id)
         error("a session of an earlier maykr is still open, close it: the terminal labelled \""
           .. label .. "\" (" .. tostring(b.block_id) .. ") in the session \"" .. tostring(s.label)
           .. "\" (" .. tostring(s.session_id) .. ")", 0)
+      end
+      if b.flavor == SHELL and s.label == a.project and label:sub(1, #head) ~= head then
+        table.insert(seen.beside, {
+          label = label,
+          block_id = b.block_id,
+          session = s.label,
+          session_id = s.session_id,
+        })
       end
       if b.flavor == SHELL and label:sub(1, #head) == head then
         seen.holds[s.session_id] = true
@@ -403,6 +415,11 @@ end
 if a.op == "survey" then
   local seen = look(a.id)
   return { sessions = seen.found, strays = seen.strays }
+end
+
+if a.op == "beside" then
+  if type(a.project) ~= "string" then fail("beside", "it names no project") end
+  return { beside = look().beside }
 end
 
 if a.op == "reach" then

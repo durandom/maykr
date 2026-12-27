@@ -3,10 +3,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 use std::time::Duration;
 
-use maykr_core::SummonId;
 use maykr_core::{ArenaName, Ending, LaunchSpec, Mux, MuxError, Session, SessionState, Started};
 use maykr_core::{Attached, Changed, Dialog, DialogKind, Following, InputBox, Switched};
 use maykr_core::{ProgramStatus, Screen, Seen, Sent, SessionChange, SessionView, Told};
+use maykr_core::{ProjectKey, SummonId};
 
 use crate::Crash;
 use crate::mux_contract::{MuxBench, Shown};
@@ -34,6 +34,8 @@ struct Inner {
     /// The sessions a person closed in an app that keeps them for a while:
     /// they run, and no request finds them.
     hidden: BTreeMap<(ArenaName, SummonId), FakeSession>,
+    /// What a person keeps where the sessions of a Project would be put.
+    by_hand: BTreeMap<(ArenaName, ProjectKey), Vec<String>>,
     unreachable: BTreeSet<ArenaName>,
     /// Every start that started a session, in order.
     started: Vec<(ArenaName, SummonId)>,
@@ -73,6 +75,7 @@ struct Inner {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Look {
     List(ArenaName),
+    Beside(ArenaName, ProjectKey),
     State(ArenaName, SummonId),
     View(ArenaName, SummonId),
     Screen(ArenaName, SummonId),
@@ -289,6 +292,21 @@ impl FakeMux {
             assert!(!second, "two sessions run under {id} in {arena}");
             inner.sessions.insert(key(arena, id), session);
         }
+    }
+
+    /// A person opens a terminal of this name where the sessions of the
+    /// Project would be put.
+    pub fn open_by_hand(&self, arena: &ArenaName, project: &ProjectKey, name: &str) {
+        let mut inner = self.inner.borrow_mut();
+        let place = (arena.clone(), project.clone());
+        let there = inner.by_hand.entry(place).or_default();
+        there.push(format!("the terminal {name:?} in {project}"));
+    }
+
+    /// The person closes what they opened there.
+    pub fn close_by_hand(&self, arena: &ArenaName, project: &ProjectKey) {
+        let place = (arena.clone(), project.clone());
+        self.inner.borrow_mut().by_hand.remove(&place);
     }
 
     /// The program of the session reports a status; with `Unknown` it takes
@@ -570,6 +588,16 @@ impl Mux for FakeMux {
                 ended: session.ended,
             })
             .collect())
+    }
+
+    fn beside(&self, arena: &ArenaName, project: &ProjectKey) -> Result<Vec<String>, MuxError> {
+        let mut inner = self.inner.borrow_mut();
+        inner
+            .looks
+            .push(Look::Beside(arena.clone(), project.clone()));
+        inner.reach(arena)?;
+        let place = (arena.clone(), project.clone());
+        Ok(inner.by_hand.get(&place).cloned().unwrap_or_default())
     }
 
     fn state(&self, arena: &ArenaName, id: &SummonId) -> SessionState {
@@ -860,6 +888,10 @@ impl MuxBench for FakeMuxBench {
 
     fn received(&mut self, arena: &ArenaName, id: &SummonId, text: &str) -> bool {
         self.mux.sent(arena, id).iter().any(|sent| sent == text)
+    }
+
+    fn open_by_hand(&mut self, arena: &ArenaName, project: &ProjectKey) {
+        self.mux.open_by_hand(arena, project, "by hand");
     }
 
     /// The fake holds nothing but its sessions: nobody opens anything there.

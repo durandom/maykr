@@ -24,6 +24,8 @@
 //!         the terminal in it, in the session that has the name of the
 //!         Project, which is made when there is none
 //! list    the terminals whose label lies in the namespace
+//! beside  the terminals of others in the session that has the name of a
+//!         Project
 //! state   running: the program is not over; ended: see below; absent: no
 //!         terminal under the id
 //! send    paste the text into the terminal, then Enter
@@ -121,7 +123,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, Instant, SystemTime};
 
-use maykr_core::{ArenaExec, SummonId};
+use maykr_core::{ArenaExec, ProjectKey, SummonId};
 use maykr_core::{ArenaName, Ending, LaunchSpec, Mux, MuxError, Session, SessionState, Started};
 use maykr_core::{Attached, BlockedOn, InputBox, ProgramStatus, Screen, Seen};
 use maykr_core::{Sent, SessionView, Switched, Told};
@@ -559,6 +561,18 @@ impl Mux for RexMux {
         Ok(sessions.into_values().collect())
     }
 
+    fn beside(&self, arena: &ArenaName, project: &ProjectKey) -> Result<Vec<String>, MuxError> {
+        let arguments = json!({
+            "op": "beside",
+            "namespace": self.namespace,
+            "project": project,
+        });
+        let found: BesideAnswer = self.ask(arena, &arguments)?;
+        let told =
+            |other: &Stray| format!("the terminal labelled {:?}{}", other.label, other.place());
+        Ok(found.beside.iter().map(told).collect())
+    }
+
     fn state(&self, arena: &ArenaName, id: &SummonId) -> SessionState {
         let found = match self.survey(arena, Some(id)) {
             Ok(survey) => survey.sessions,
@@ -882,6 +896,14 @@ struct Survey {
     strays: Vec<Stray>,
 }
 
+/// The answer to `beside`: the terminals of others in the session of rex
+/// with the name of a Project.
+#[derive(Debug, Deserialize)]
+struct BesideAnswer {
+    #[serde(default, deserialize_with = "list_or_empty_table")]
+    beside: Vec<Stray>,
+}
+
 /// A terminal in the namespace that this mux did not write, and where a
 /// person finds it.
 #[derive(Debug, Deserialize)]
@@ -1074,12 +1096,14 @@ mod tests {
         // A switch looks first, and a look that cannot be had is no "no".
         let switch = mux.switch_to(arena, &id, None).map(drop);
         let apps = mux.apps(arena).map(drop);
+        let beside = mux.beside(arena, &spec.seat.project).map(drop);
         for (verb, result) in [
             ("screen", screen),
             ("send_if_unchanged", typed.map(drop)),
             ("forget", forget),
             ("switch", switch),
             ("apps", apps),
+            ("beside", beside),
         ] {
             match result {
                 Err(error) if is(&error) => {}

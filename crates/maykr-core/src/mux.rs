@@ -9,7 +9,7 @@ use std::time::Duration;
 use thiserror::Error;
 
 use crate::harness::Choice;
-use crate::{ArenaName, BeadId, RoleName, SeatAddress, SummonId, env};
+use crate::{ArenaName, BeadId, ProjectKey, RoleName, SeatAddress, SummonId, env};
 
 /// What a session is started with: who it is, and how its program is run.
 ///
@@ -577,6 +577,18 @@ pub trait Mux {
     /// (`LaunchSpec::who`) and how it ended. One that was stopped is not
     /// among them.
     fn list(&self, arena: &ArenaName) -> Result<Vec<Session>, MuxError>;
+
+    /// What stands in the place where the sessions of a Project are put and
+    /// is none of this mux's: each terminal a person opened there, named so
+    /// that they find it. For whoever is to start something only where
+    /// nobody else is. A place that is not there yet holds nothing.
+    fn beside(&self, arena: &ArenaName, project: &ProjectKey) -> Result<Vec<String>, MuxError> {
+        let _ = project;
+        Err(MuxError::Failed {
+            arena: arena.clone(),
+            reason: "this mux does not tell what is not its own".to_owned(),
+        })
+    }
 
     /// What is known about one session.
     fn state(&self, arena: &ArenaName, id: &SummonId) -> SessionState;

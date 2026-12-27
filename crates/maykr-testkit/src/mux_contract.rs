@@ -12,6 +12,7 @@
 //! gone. So the cases run on a bench (`MuxBench`) that can. The expression is
 //! called once per case and must give a new bench without sessions.
 
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use std::collections::BTreeMap;
@@ -19,7 +20,7 @@ use std::path::PathBuf;
 
 use maykr_core::{ArenaName, BeadId, Ending, LaunchSpec, Mux, MuxError, Session, SessionState};
 use maykr_core::{Attached, BlockedOn, Changed, Dialog, DialogKind, InputBox, ProgramStatus, Sent};
-use maykr_core::{Run, SeatAddress, Secret, Source, Started, SummonId, Switched};
+use maykr_core::{ProjectKey, Run, SeatAddress, Secret, Source, Started, SummonId, Switched};
 
 /// How long a mux may take to say that an Arena cannot be reached. The
 /// daemon asks every Arena on every tick: an answer may be "unknown", it may
@@ -64,6 +65,10 @@ pub trait MuxBench {
     /// window, and in a window of their own. A mux that holds nothing but
     /// its sessions has no such way.
     fn open_beside(&mut self, arena: &ArenaName, id: &SummonId);
+
+    /// Makes a person open a terminal of their own where the sessions of
+    /// this Project would be put. No session of the mux is there yet.
+    fn open_by_hand(&mut self, arena: &ArenaName, project: &ProjectKey);
 
     /// Whether every terminal that was opened so is still open.
     fn beside_is_open(&mut self) -> bool;
@@ -156,6 +161,7 @@ cases![
     a_stopped_session_is_absent_and_no_longer_listed,
     stopping_one_session_of_a_project_leaves_the_others_running,
     what_a_person_opened_beside_a_session_is_theirs_and_no_session,
+    what_a_person_keeps_where_a_project_would_be_is_told_and_what_the_mux_keeps_is_not,
     an_arena_that_cannot_be_reached_is_unknown_not_absent,
     nothing_is_done_in_an_arena_that_cannot_be_reached,
     a_view_gives_the_status_the_program_reports_and_who_says_so,
@@ -621,6 +627,36 @@ fn what_a_person_opened_beside_a_session_is_theirs_and_no_session(bench: &mut dy
 }
 
 // an Arena that cannot be reached
+
+/// The name of a Project nobody else has on a server that tests share.
+fn a_new_project() -> ProjectKey {
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    let n = NEXT.fetch_add(1, Ordering::Relaxed);
+    let name = format!("by-hand-{}-{n}", std::process::id());
+    name.parse().expect("a project key")
+}
+
+fn what_a_person_keeps_where_a_project_would_be_is_told_and_what_the_mux_keeps_is_not(
+    bench: &mut dyn MuxBench,
+) {
+    let arena = bench.arena();
+    let (ours, theirs) = (a_new_project(), a_new_project());
+    assert_eq!(bench.mux().beside(&arena, &ours), Ok(Vec::new()));
+
+    started(bench, &arena, &summon(42, &format!("uac@{ours}")));
+    bench.open_by_hand(&arena, &theirs);
+
+    // What the mux keeps there is its own, and what a person keeps under
+    // another name is not asked for.
+    assert_eq!(bench.mux().beside(&arena, &ours), Ok(Vec::new()));
+    let found = bench.mux().beside(&arena, &theirs).expect("an answer");
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].contains(theirs.as_str()), "where it is: {found:?}");
+    assert!(bench.beside_is_open(), "a look closes nothing");
+
+    let nereid = bench.unreachable_arena();
+    unreachable(in_time(|| bench.mux().beside(&nereid, &ours)), &nereid);
+}
 
 fn an_arena_that_cannot_be_reached_is_unknown_not_absent(bench: &mut dyn MuxBench) {
     let gone = bench.unreachable_arena();
