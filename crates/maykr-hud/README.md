@@ -24,7 +24,11 @@ Slayer's.
 | `x` | among the sessions: end the onboarding session of the line, after a `y` |
 | `/` `x` `s` space | in the beads: find, all again, closed ones too, fold |
 | `r` | read everything anew |
-| `q` | quit |
+| `q` | quit; the standing HUD starts again at once, as the version installed then |
+
+While the browser runs and another build of it is installed, the head says "a
+new version is there". It never starts itself anew. The daemon keeps one
+standing HUD on its host: `maykrd hud` goes to it.
 
 What you write, choose or confirm lies as a box over the view. It takes every
 key until Esc. A write is shown whole before it is sent, `y` sends it, once.

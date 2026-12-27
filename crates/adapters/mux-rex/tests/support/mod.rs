@@ -52,7 +52,9 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use maykr_core::{ArenaExec, ArenaName, DialogKind, Mux, ProgramStatus, SessionState, SummonId};
+use maykr_core::{
+    ArenaExec, ArenaName, DialogKind, Mux, ProgramStatus, ProjectKey, SessionState, SummonId,
+};
 use maykr_daemon::tools::LocalExec;
 use maykr_mux_rex::{RexMux, Server};
 use maykr_testkit::FarArena;
@@ -1032,6 +1034,21 @@ end)
 return { opened = opened }
 "#;
 
+/// Lua: a person makes a session of rex with this label and a terminal in it.
+const OPEN_BY_HAND: &str = r#"
+local made = assert(rex.call("session.create", {
+  label = rex.args.label,
+  initial_windows = { { window_label = "by hand", layout = rex.layout.block{
+    flavor = "com.superlogical.terminal.shell",
+    label = "by hand",
+    options = { shell = "none", command = { "cat" } },
+  } } },
+}))
+assert(rex.call("session.attach", { session_id = made.session_id }))
+local there = assert(rex.call("session.list_blocks", { session_id = made.session_id }))
+return { session = made.session_id, block = there.blocks[1].block_id }
+"#;
+
 /// Lua: how many of the terminals `rex.args.blocks` are open, in whatever
 /// session they are.
 const STILL_OPEN: &str = r#"
@@ -1424,6 +1441,14 @@ impl MuxBench for Bench {
         assert_eq!(opened.len(), 2, "beside one terminal of {id}");
         let opened = opened.into_iter().map(|block| (arena.clone(), block));
         self.beside.extend(opened);
+    }
+
+    fn open_by_hand(&mut self, arena: &ArenaName, project: &ProjectKey) {
+        let label = serde_json::json!({ "label": project });
+        let made = self.at(arena).script(OPEN_BY_HAND, &label);
+        self.beside.push((arena.clone(), text(&made["block"])));
+        // The session of rex goes with the bench, when it is empty.
+        self.own.push((arena.clone(), text(&made["session"])));
     }
 
     fn beside_is_open(&mut self) -> bool {

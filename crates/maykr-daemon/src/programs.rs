@@ -9,6 +9,8 @@
 //!     maykr  = "/opt/maykr/bin/maykr"          the CLI of the sessions
 //!     shim  = "/opt/maykr/bin/maykr-shim"     the program behind their shims
 //!     guard = "/opt/maykr/bin/guard-tool"    judges their commands; as a rule left out
+//!     hud   = "/opt/maykr/bin/maykr-hud"     the HUD the daemon keeps on its host;
+//!                                            left out, the one beside the daemon
 //!     proof = "/usr/bin/ssh-keygen"          checks the Slayer's signature
 //!     path  = ["/usr/bin", "/bin"]           a session's PATH behind its shims
 //!     ssh   = "/usr/bin/ssh"                 runs the commands on another host
@@ -115,6 +117,9 @@ pub struct Programs {
     /// The guard's tool, when a person placed it. `None`: the daemon's own
     /// copy.
     pub guard: Option<PathBuf>,
+    /// The HUD the daemon keeps on its own host. `None`: the program beside
+    /// the daemon's own.
+    pub hud: Option<PathBuf>,
     pub proof: PathBuf,
     /// A session's `PATH` behind its shims and the directory of its CLI.
     pub path: Vec<PathBuf>,
@@ -168,6 +173,7 @@ struct File {
     maykr: PathBuf,
     shim: PathBuf,
     guard: Option<PathBuf>,
+    hud: Option<PathBuf>,
     proof: Option<PathBuf>,
     path: Vec<PathBuf>,
     #[serde(default)]
@@ -461,6 +467,9 @@ impl Programs {
             .unwrap_or_else(|| PathBuf::from(crate::proof::DEFAULT_PROGRAM));
         absolute("proof", &proof)?;
         placed_guard(file.guard.as_ref())?;
+        if let Some(hud) = &file.hud {
+            absolute("hud", hud)?;
+        }
         for dir in &file.path {
             absolute("an entry of path", dir)?;
         }
@@ -487,6 +496,7 @@ impl Programs {
             maykr: file.maykr,
             shim: file.shim,
             guard: file.guard,
+            hud: file.hud,
             proof,
             path: file.path,
             harness: file.harness,
@@ -522,6 +532,9 @@ impl Programs {
         ];
         if let Some(guard) = &self.guard {
             all.push((GUARD_IS_FOR.to_owned(), guard.as_path()));
+        }
+        if let Some(hud) = &self.hud {
+            all.push(("the HUD (hud)".to_owned(), hud.as_path()));
         }
         for (name, program) in &self.harness {
             all.push((format!("the harness {name}"), program.as_path()));

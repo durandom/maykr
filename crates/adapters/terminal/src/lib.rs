@@ -2,7 +2,7 @@
 //! the name of the terminal in their environment, and the processes a
 //! program runs under.
 //!
-//! Only the binaries `maykr` and `maykr-hud` ask here. They hand what they
+//! Only the binaries `maykr`, `maykr-hud` and `maykrd` ask here. They hand what they
 //! get to their libraries as plain values, so these know no mux and read no
 //! process table, and neither do their tests.
 //!

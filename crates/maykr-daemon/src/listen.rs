@@ -10,6 +10,8 @@
 //!                                   by the labels they were given; without the
 //!                                   line every one that is connected, with []
 //!                                   none
+//!     hud = false                   the daemon keeps no HUD on its host; without
+//!                                   the line it keeps one (`standing`)
 //!     trust = "none"                who a call by the socket without a token
 //!                                   is: nobody ("login", the default) or the
 //!                                   Slayer
@@ -138,6 +140,7 @@ struct File {
     log_calls: Option<bool>,
     namespace: Option<String>,
     apps: Option<Vec<String>>,
+    hud: Option<bool>,
     trust: Option<String>,
     author: Option<Author>,
     backup: Option<BackupFile>,
@@ -230,6 +233,8 @@ pub struct DaemonConfig {
     /// to, by the labels a person gave them. `None`: every app that is
     /// connected to the mux. A list with nothing in it: no app.
     pub apps: Option<Vec<String>>,
+    /// Whether the daemon keeps a HUD on its own host.
+    pub hud: bool,
     /// Who a call by the socket without a token is. Unless the file says
     /// otherwise, nobody: the Slayer logs in.
     pub trust: Trust,
@@ -247,6 +252,7 @@ impl Default for DaemonConfig {
             log_calls: false,
             namespace: None,
             apps: None,
+            hud: true,
             trust: Trust::default(),
             author: Author::default(),
             backup: BackupConfig::default(),
@@ -316,6 +322,7 @@ impl DaemonConfig {
             log_calls: file.log_calls.unwrap_or(default.log_calls),
             namespace: file.namespace,
             apps: file.apps,
+            hud: file.hud.unwrap_or(default.hud),
             trust,
             author,
         })

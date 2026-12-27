@@ -59,7 +59,7 @@ pub struct Daemon<P, T, V> {
     refusals: Refusals,
     /// When the Slayer was last to be told something and could not be.
     not_told: Option<Timestamp>,
-    chore: Option<Box<dyn Chore>>,
+    chores: Vec<Box<dyn Chore>>,
     /// When the onboarding sessions were last looked after.
     tended: Option<Timestamp>,
     /// The intake of the pager, when one is asked.
@@ -109,7 +109,7 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Daemon<P, T, V> {
             contacts: None,
             refusals: Refusals::default(),
             not_told: None,
-            chore: None,
+            chores: Vec::new(),
             tended: None,
             alarms: None,
             bell: None,
@@ -124,16 +124,16 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Daemon<P, T, V> {
         self
     }
 
-    /// The same daemon, doing this chore between two beats.
+    /// The same daemon, doing this chore, too, between two beats.
     #[must_use]
     pub fn with_chore(mut self, chore: Box<dyn Chore>) -> Self {
-        self.chore = Some(chore);
+        self.chores.push(chore);
         self
     }
 
     /// What the daemon does between two beats: once per rhythm a look
     /// after the onboarding sessions, which belong to no Project and so to
-    /// no beat, and one piece of the chore, if one is due.
+    /// no beat, and one piece of the first chore that has something to say.
     pub fn tidy(&mut self, now: Timestamp) -> Option<String> {
         let _job = Job::begin(JOB);
         let due = self.tended.is_none_or(|last| {
@@ -146,7 +146,7 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Daemon<P, T, V> {
                 return Some(line);
             }
         }
-        self.chore.as_mut()?.turn(now)
+        self.chores.iter_mut().find_map(|chore| chore.turn(now))
     }
 
     /// The same daemon, looking after these Arenas on other hosts.

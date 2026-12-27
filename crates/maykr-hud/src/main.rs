@@ -5,7 +5,8 @@ use std::process::ExitCode;
 
 use maykr_client::{Env, PROJECT_ENV, connect};
 use maykr_core::ProjectKey;
-use maykr_hud::{Daemon, terminal};
+use maykr_core::env::HUD_PROGRAM;
+use maykr_hud::{Again, Daemon, Newer, terminal};
 
 const HELP: &str = "\
 usage: maykr-hud [--project <key>]
@@ -72,7 +73,13 @@ fn main() -> ExitCode {
         });
         daemon.asked_from(terminal.clone())
     };
-    match terminal::run(project, source) {
+    // Standing, it is told where the program lies that is started after it.
+    let newer = match std::env::var_os(HUD_PROGRAM) {
+        Some(program) => Some((program.into(), Again::ByItself)),
+        None => std::env::current_exe().ok().map(|exe| (exe, Again::ByHand)),
+    };
+    let newer = newer.map(|(program, again)| Newer::new(program, again));
+    match terminal::run(project, newer, source) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => wrong(&error.to_string(), 1),
     }

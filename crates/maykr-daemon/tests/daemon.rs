@@ -1525,3 +1525,17 @@ fn the_chore_has_its_turn_beside_the_onboarding_sessions() {
 
     assert_eq!(turns.get(), 3);
 }
+
+#[test]
+fn every_chore_has_its_turn() {
+    let stage = Stage::new();
+    let (one, two) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
+    let daemon = build(&stage.factory, &stage.tokens, &stage.proof)
+        .with_chore(Box::new(Counting(Rc::clone(&one))))
+        .with_chore(Box::new(Counting(Rc::clone(&two))));
+    *stage.daemon.borrow_mut() = daemon;
+
+    stage.daemon.borrow_mut().tidy(stage.now());
+
+    assert_eq!((one.get(), two.get()), (1, 1));
+}

@@ -5,6 +5,7 @@
 //! - `daemon`: the data layer, over the transport and the login every
 //!   client uses (`maykr-client`).
 //! - `hud`: the state. Keys and answers go in, questions come out.
+//! - `newer`: whether another build of it was installed meanwhile.
 //! - `ui`: draws the state.
 //! - `terminal`: the loop around them, the only part that waits.
 //!
@@ -14,6 +15,7 @@
 pub mod ask;
 mod daemon;
 mod hud;
+mod newer;
 mod onboard;
 mod over;
 pub mod terminal;
@@ -25,4 +27,5 @@ pub mod work;
 pub use ask::{Ask, Source, Told, Trouble, Write};
 pub use daemon::Daemon;
 pub use hud::{Hud, View};
+pub use newer::{Again, Newer};
 pub use ui::{Seen, draw};

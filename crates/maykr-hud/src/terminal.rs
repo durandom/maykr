@@ -19,7 +19,7 @@ use ratatui::crossterm::event::{
 use ratatui::crossterm::execute;
 
 use crate::ask::{Ask, Source, Told};
-use crate::{Hud, draw};
+use crate::{Hud, Newer, draw};
 
 /// How long the loop waits for a key before it looks at the clock and at
 /// what was told.
@@ -51,8 +51,10 @@ fn carrier<S: Source>(
 
 /// Runs the browser on this process's terminal until the Slayer quits.
 /// `source` makes a way to the daemon; it is called once per thread.
+/// `newer` watches the file the program came from, where that is known.
 pub fn run<S: Source>(
     project: Option<maykr_core::ProjectKey>,
+    mut newer: Option<Newer>,
     source: impl Fn() -> S + Clone + Send + 'static,
 ) -> io::Result<()> {
     let (tell, told) = channel();
@@ -62,7 +64,8 @@ pub fn run<S: Source>(
     let ready = execute!(io::stdout(), EnableMouseCapture, EnableBracketedPaste);
     let done = ready.and_then(|()| {
         let hud = Hud::new(project, now());
-        turn(&mut terminal, hud, &reads, &writes, &told)
+        let ways = (&reads, &writes, &told);
+        turn(&mut terminal, hud, ways, newer.as_mut())
     });
     let left = execute!(io::stdout(), DisableBracketedPaste, DisableMouseCapture);
     ratatui::try_restore()?;
@@ -72,13 +75,17 @@ pub fn run<S: Source>(
 fn turn(
     terminal: &mut DefaultTerminal,
     mut hud: Hud,
-    reads: &Sender<Ask>,
-    writes: &Sender<Ask>,
-    told: &Receiver<Told>,
+    (reads, writes, told): (&Sender<Ask>, &Sender<Ask>, &Receiver<Told>),
+    mut newer: Option<&mut Newer>,
 ) -> io::Result<()> {
     let gone = |_| io::Error::other("a thread of the browser has ended");
     while !hud.over() {
         hud.tick(now());
+        if let Some(newer) = &mut newer
+            && newer.look(now())
+        {
+            hud.newer(newer.again);
+        }
         for told in told.try_iter() {
             hud.told(told);
         }

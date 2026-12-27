@@ -59,9 +59,9 @@ pub use ledger::{
     ReactionIntent, Receipt, Refused, Rest, Seated, Stall, Stalled, ToldOfSilence, Watched,
 };
 pub use mux::{
-    Attached, BlockedOn, Changed, Dialog, DialogKind, Ending, Following, InputBox, LaunchSpec, Mux,
-    MuxError, ProgramStatus, Run, Screen, Secret, Seen, Sent, Session, SessionChange, SessionState,
-    SessionView, Source, Started, Switched, Told,
+    Attached, Beside, BlockedOn, Changed, Dialog, DialogKind, Ending, Following, InputBox,
+    LaunchSpec, Mux, MuxError, ProgramStatus, Run, Screen, Secret, Seen, Sent, Session,
+    SessionChange, SessionState, SessionView, Source, Started, Switched, Told,
 };
 pub use old_bead::{Adopted, Adoption, Backlog, LeftOut, Link, OldBead, OldComment};
 pub use onboarding::{Onboarding, Onboardings};

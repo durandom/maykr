@@ -2,7 +2,7 @@
 -- connection to the server. Its arguments (rex.args), which the adapter
 -- hands in on standard input, never on the command line:
 --
---   op         survey | start | send | stop | view | forget | reach
+--   op         survey | start | send | stop | view | forget | reach | beside
 --              apps | show, to bring a session before a person
 --              find | look | type, for a terminal the adapter did not make
 --   namespace  the namespace of the mux
@@ -10,7 +10,11 @@
 --              every terminal in the namespace
 --   tail       start: the label of the new terminal, after its head
 --   project    start: the label of the session of rex the terminal goes into
+--              beside: the label of the sessions of rex that are looked into
 --   window     start: the label of its window, which is its tab in the app
+--   give_up    start, forget: a terminal that a restart of the server left, and
+--              in which a program runs by now, is not closed: it gets this
+--              label, and is a person's from then on
 --   command    start: the program and its arguments
 --   env        start: variables for the program, the session token among them
 --   text       send: what to hand to the session
@@ -96,6 +100,10 @@ local INSTANCE = "^" .. HEX:rep(8) .. "%-" .. HEX:rep(4) .. "%-" .. HEX:rep(4) .
 --             and how it stands
 --   strays    without an id: terminals whose labels begin like one of the
 --             namespace and are none, each with where it is
+--   beside    of the verb beside: the terminals of others in the sessions of
+--             rex with that label, each with where it is and the process it
+--             started, where the server can tell. One whose program is over is
+--             left out: nothing runs there
 --
 -- Every session is looked into, not only the Project's: a person may move a
 -- tab. A session or a terminal that goes while this looks is passed over.
@@ -119,6 +127,7 @@ local function look(id)
     holds = {},
     found = {},
     strays = {},
+    beside = {},
   }
   for _, s in ipairs(seen.sessions) do
     local blocks, e2 = rex.call("session.list_blocks", { session_id = s.session_id })
@@ -131,6 +140,20 @@ local function look(id)
         error("a session of an earlier maykr is still open, close it: the terminal labelled \""
           .. label .. "\" (" .. tostring(b.block_id) .. ") in the session \"" .. tostring(s.label)
           .. "\" (" .. tostring(s.session_id) .. ")", 0)
+      end
+      if a.op == "beside" and b.flavor == SHELL and s.label == a.project and label:sub(1, #head) ~= head then
+        local p, e4 = rex.call("block.method",
+          { session_id = s.session_id, block_id = b.block_id, method = "process" })
+        if p == nil and not gone(e4) then fail("process", e4) end
+        if p ~= nil and p.last_exit == nil then
+          table.insert(seen.beside, {
+            label = label,
+            block_id = b.block_id,
+            session = s.label,
+            session_id = s.session_id,
+            pid = (p.child or {}).pid,
+          })
+        end
       end
       if b.flavor == SHELL and label:sub(1, #head) == head then
         seen.holds[s.session_id] = true
@@ -223,6 +246,29 @@ end
 local function terminal(s, method, args)
   return rex.call("block.method",
     { session_id = s.session_id, block_id = s.block_id, method = method, args = args })
+end
+
+-- Whether a terminal is a person's by now, which an earlier session left
+-- under the id. A restart of the server left a shell there, and a person may
+-- have started something in it. Then this takes maykr's label away, where
+-- the adapter asks for that. A shell at its prompt is the process in front:
+-- the one the terminal started, or a login shell, which is named with a
+-- dash. Where nobody can tell what is in front, it counts as in use.
+local function given_up(t)
+  if t.state ~= "lost" or a.give_up == nil then return false end
+  local p, e1 = terminal(t, "process")
+  if p == nil then
+    if gone(e1) then return false end
+    fail("process", e1)
+  end
+  local front = p.foreground
+  local at_prompt = front ~= nil
+    and (front.pid == (p.child or {}).pid or (front.argv0 or ""):sub(1, 1) == "-")
+  if p.last_exit ~= nil or at_prompt then return false end
+  local _, e2 = rex.call("session.set_block_label",
+    { session_id = t.session_id, block_id = t.block_id, label = a.give_up })
+  if e2 ~= nil and not gone(e2) then fail("session.set_block_label", e2) end
+  return true
 end
 
 -- How much of the end of a terminal's output is read, in bytes of the
@@ -405,6 +451,11 @@ if a.op == "survey" then
   return { sessions = seen.found, strays = seen.strays }
 end
 
+if a.op == "beside" then
+  if type(a.project) ~= "string" then fail("beside", "it names no project") end
+  return { beside = look().beside }
+end
+
 if a.op == "reach" then
   -- Nothing but an answer: a server that is away says so.
   local status, err = rex.call("server.status")
@@ -541,7 +592,9 @@ if a.op == "start" then
   end
   -- Only now what an earlier session left under the id makes room: a start
   -- that failed has left the record of how the one before ended.
-  for _, t in ipairs(seen.found) do close(t) end
+  for _, t in ipairs(seen.found) do
+    if not given_up(t) then close(t) end
+  end
   return { started = true }
 end
 
@@ -588,7 +641,9 @@ if a.op == "forget" then
   -- A session that runs is not one to forget, and what an earlier one left
   -- under its id goes with the next start.
   if first(found, "running") then return { forgotten = 0 } end
-  for _, t in ipairs(found) do close(t) end
+  for _, t in ipairs(found) do
+    if not given_up(t) then close(t) end
+  end
   return { forgotten = #found }
 end
 

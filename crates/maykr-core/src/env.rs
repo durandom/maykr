@@ -29,3 +29,8 @@ pub const BEAD: &str = "MAYKR_BEAD";
 
 /// The summon it was started for: what it fetches its brief with.
 pub const BRIEF: &str = "MAYKR_BRIEF";
+
+/// The absolute path of the HUD's program, for the standing HUD alone: it is
+/// told so that its loop starts that program again when it ends. No session
+/// is given it.
+pub const HUD_PROGRAM: &str = "MAYKR_HUD_PROGRAM";

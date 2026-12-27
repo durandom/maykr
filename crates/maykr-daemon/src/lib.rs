@@ -103,6 +103,11 @@ pub use secrets_file::{FileSecrets, SECRETS};
 // What rings the Slayer for a decision nobody answers.
 pub mod bell;
 
+// The HUD the daemon keeps on its own host.
+pub mod standing;
+
+pub use standing::Standing;
+
 // What the daemon keeps of the sessions that onboard a repository.
 mod onboardings_file;
 
