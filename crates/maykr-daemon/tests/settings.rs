@@ -40,6 +40,7 @@ fn the_daemon_beats_every_two_seconds_and_logs_no_call_unless_its_file_says_othe
     assert_eq!(config.rhythm, Duration::from_secs(2));
     assert!(!config.log_calls);
     assert_eq!(config.namespace, None);
+    assert!(config.hud, "a HUD stands on the daemon's host");
     assert_eq!(config.author, Author::default());
     // Four copies a day, kept for a week, and nowhere to send them.
     let plan = config.backup.plan;
@@ -83,6 +84,7 @@ fn a_daemon_file_with_a_rhythm_of_zero_an_empty_name_or_an_unknown_key_is_refuse
         "[backup]\noften = 1\n",
         // One label without the brackets is no list.
         "apps = \"laptop\"\n",
+        "hud = \"no\"\n",
     ] {
         write(&home.config().join("daemon.toml"), text);
         let refused = DaemonConfig::read(&home);
@@ -90,6 +92,16 @@ fn a_daemon_file_with_a_rhythm_of_zero_an_empty_name_or_an_unknown_key_is_refuse
             matches!(refused, Err(FilesError::Invalid { .. })),
             "{text}: {refused:?}"
         );
+    }
+}
+
+#[test]
+fn the_standing_hud_is_switched_off_in_the_file() {
+    let scratch = Scratch::new("settings");
+    let home = home(&scratch);
+    for (text, hud) in [("hud = false\n", false), ("hud = true\n", true)] {
+        write(&home.config().join("daemon.toml"), text);
+        assert_eq!(DaemonConfig::read(&home).unwrap().hud, hud);
     }
 }
 
@@ -289,6 +301,8 @@ fn the_programs_file_names_every_program_by_its_absolute_path() {
     assert_eq!(programs.shim, Path::new("/opt/v/maykr-shim"));
     // The one program with a default: the system's own.
     assert_eq!(programs.proof, Path::new("/usr/bin/ssh-keygen"));
+    // The HUD is the one beside the daemon.
+    assert_eq!(programs.hud, None);
     assert_eq!(programs.path, [Path::new("/usr/bin"), Path::new("/bin")]);
     assert_eq!(programs.harness["agent"], Path::new("/opt/v/agent"));
     let worktrees = programs.worktrees.clone().unwrap();
@@ -301,6 +315,11 @@ fn the_programs_file_names_every_program_by_its_absolute_path() {
         all.iter()
             .all(|(what, path)| !what.is_empty() && path.is_absolute())
     );
+
+    let named = PROGRAMS_TEXT.replace("[harness]", "hud = \"/opt/v/maykr-hud\"\n[harness]");
+    let programs = Programs::parse(&named).unwrap();
+    assert_eq!(programs.hud.as_deref(), Some(Path::new("/opt/v/maykr-hud")));
+    assert_eq!(programs.all().len(), 9);
 }
 
 #[test]
@@ -327,6 +346,7 @@ fn a_programs_file_with_a_missing_a_relative_or_an_unknown_entry_is_refused() {
         ("hook_patience = 45", "hook_patience = 46"),
         ("hook_patience = 45", "approve_all = true"),
         ("[harness]", "proof = \"ssh-keygen\"\n[harness]"),
+        ("[harness]", "hud = \"maykr-hud\"\n[harness]"),
     ] {
         assert!(PROGRAMS_TEXT.contains(from));
         let text = PROGRAMS_TEXT.replace(from, to);
