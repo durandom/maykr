@@ -222,18 +222,22 @@ impl LocalGate {
     fn launch(&self, run: &GateRun) -> Result<(), GateError> {
         let (repo, dir) = (&self.config.repo, self.dir(run));
         // Both commits must be here. The head comes from the remote: a
-        // Session published it.
-        let here = |repo: &Repo| -> Result<bool, GateError> {
-            let head = repo.has(&run.head).map_err(unavailable)?;
-            Ok(head && repo.has(&run.base).map_err(unavailable)?)
-        };
-        if !here(repo)? {
+        // Session published it. One that is not there after a fetch is
+        // missing for certain.
+        let (head, base, bead) = (&run.head, &run.base, &run.bead);
+        let here = |commit| repo.has(commit).map_err(unavailable);
+        if !(here(head)? && here(base)?) {
             repo.fetch().map_err(unavailable)?;
-            if !here(repo)? {
-                let (head, base, bead) = (&run.head, &run.base, &run.bead);
-                return Err(unavailable(format!(
-                    "{head} or {base} is not on the remote: is the branch of {bead} published?"
-                )));
+            if !here(head)? {
+                return Err(GateError::HeadMissing {
+                    reason: format!(
+                        "the gate fetched from the remote and did not find the head {head} of \
+                         {bead} there"
+                    ),
+                });
+            }
+            if !here(base)? {
+                return Err(unavailable(format!("the base {base} is not on the remote")));
             }
         }
         let candidate = repo.candidate(&run.head, &run.base);

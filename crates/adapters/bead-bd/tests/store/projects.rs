@@ -48,6 +48,7 @@ pub fn rest() -> FakeProjects {
         max_hops: DEFAULT_MAX_HOPS,
         hold_deadline: Duration::from_secs(120),
         silent_after: Duration::ZERO,
+        not_arrived: maykr_engine::DEFAULT_NOT_ARRIVED.to_owned(),
     })
 }
 

@@ -48,6 +48,12 @@ pub enum GateError {
     /// The gate could not be reached. Nothing was started.
     #[error("the gate is not available: {reason}")]
     Unavailable { reason: String },
+    /// The gate looked for the head where heads arrive, and it is not
+    /// there: that is for whoever reported it to mend. The reason names the
+    /// head. Nothing was started. A gate that could not look, or that
+    /// misses anything else, is `Unavailable`.
+    #[error("{reason}")]
+    HeadMissing { reason: String },
 }
 
 /// The Gate facade: runs and their verdicts.

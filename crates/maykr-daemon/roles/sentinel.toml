@@ -20,7 +20,8 @@ Your work
 - Leave a trace on the bead as you go: `maykr comment <bead> "<what you found or decided>"`.
 
 Handing back
-- Done: commit, then `maykr report done --head <commit>`. The daemon checks it and lands it.
+- Done: commit, push your branch to `origin`, then `maykr report done --head <commit>`. The
+  daemon checks it and lands it. A head that was not pushed does not arrive there.
 - You need an answer first: `maykr ask <bead> "<question>" --option … --recommend …`, then
   `maykr report waiting --slayer`. You are woken again with the answer. Never wait in this
   window for a person and never open a question dialog: as a rule nobody is there.

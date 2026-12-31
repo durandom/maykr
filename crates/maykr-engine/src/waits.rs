@@ -85,7 +85,7 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
             }
         }
         for held in &state.reactions {
-            waits.extend(self.head_that_waits(held)?);
+            waits.extend(self.head_that_waits(&state, held)?);
         }
         for (seat, seen) in &state.watched {
             waits.extend(self.silence(&state, seat, seen)?);
@@ -288,8 +288,13 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
         }
     }
 
-    /// A head that is gated or on its way to land.
-    fn head_that_waits(&self, held: &ReactionIntent) -> Result<Option<Wait>, EngineError> {
+    /// A head that is gated or on its way to land. When the gate cannot start
+    /// on it, the row says why.
+    fn head_that_waits(
+        &self,
+        state: &LedgerState,
+        held: &ReactionIntent,
+    ) -> Result<Option<Wait>, EngineError> {
         let (step, bead, head) = match &held.reaction {
             Reaction::RunGate { bead, head } => ("gate", bead, head),
             Reaction::Land { bead, head } => ("landing", bead, head),
@@ -303,7 +308,13 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
             let why = format!("the {step} stands still without a go");
             (slayer(), why, explain(bead))
         } else {
-            (step.to_owned(), format!("the head {head}"), show(bead))
+            let stuck = state.stuck.get(bead).filter(|_| step == "gate");
+            let why = match stuck.map(|stuck| &stuck.reason) {
+                Some(reason) if reason.contains(head.as_str()) => reason.clone(),
+                Some(reason) => format!("the head {head}: {reason}"),
+                None => format!("the head {head}"),
+            };
+            (step.to_owned(), why, show(bead))
         };
         let owner = self.store.show(bead)?.owner;
         Ok(Some(Wait {

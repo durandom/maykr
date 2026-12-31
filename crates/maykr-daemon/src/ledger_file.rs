@@ -23,8 +23,8 @@ use maykr_core::harness::Choice;
 use maykr_core::{
     ArenaName, BeadId, ChangeKind, ChangeSeq, CommitId, Fact, FactIntent, Intent, KeptWorktree,
     Ledger, LedgerError, LedgerState, Pointer, Program, Reaction, ReactionIntent, Receipt, Refused,
-    Rest, RuleId, SeatAddress, Seated, SessionId, Stall, Stalled, SummonId, TerminalId, Timestamp,
-    ToldOfSilence, Watched,
+    Rest, RuleId, SeatAddress, Seated, SessionId, Stall, Stalled, Stuck, SummonId, TerminalId,
+    Timestamp, ToldOfSilence, Watched,
 };
 use serde::{Deserialize, Serialize};
 
@@ -125,6 +125,8 @@ struct File {
     closing: Vec<BeadId>,
     #[serde(default)]
     offered: BTreeMap<BeadId, CommitId>,
+    #[serde(default)]
+    stuck: BTreeMap<BeadId, StuckForm>,
     #[serde(default)]
     ending: BTreeMap<SeatAddress, Timestamp>,
     #[serde(default)]
@@ -265,6 +267,19 @@ enum ToldOfSilenceForm {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+struct StuckForm {
+    reason: String,
+    #[serde(default)]
+    fault_since: Option<Timestamp>,
+    #[serde(default)]
+    told: bool,
+    #[serde(default)]
+    prompts: u32,
+    #[serde(default)]
+    woken_for: Option<ChangeSeq>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
 struct WorktreeForm {
     #[serde(default)]
     until: Option<Timestamp>,
@@ -395,6 +410,7 @@ impl File {
             hops,
             closing,
             offered,
+            stuck,
             ending,
             worktrees,
             seated,
@@ -427,6 +443,9 @@ impl File {
             hops,
             closing,
             offered,
+            stuck: (stuck.into_iter())
+                .map(|(bead, stuck)| (bead, StuckForm::of(stuck)))
+                .collect(),
             ending,
             worktrees: (worktrees.into_iter())
                 .map(|(seat, KeptWorktree { until, told })| (seat, WorktreeForm { until, told }))
@@ -477,6 +496,9 @@ impl File {
             hops: self.hops,
             closing: self.closing,
             offered: self.offered,
+            stuck: (self.stuck.into_iter())
+                .map(|(bead, form)| (bead, form.into_stuck()))
+                .collect(),
             ending: self.ending,
             worktrees: (self.worktrees.into_iter())
                 .map(|(seat, WorktreeForm { until, told })| (seat, KeptWorktree { until, told }))
@@ -489,6 +511,35 @@ impl File {
                 .map(|(seat, form)| (seat, form.into_watched()))
                 .collect(),
         })
+    }
+}
+
+impl StuckForm {
+    fn of(stuck: Stuck) -> Self {
+        let Stuck {
+            reason,
+            fault_since,
+            told,
+            prompts,
+            woken_for,
+        } = stuck;
+        Self {
+            reason,
+            fault_since,
+            told,
+            prompts,
+            woken_for,
+        }
+    }
+
+    fn into_stuck(self) -> Stuck {
+        Stuck {
+            reason: self.reason,
+            fault_since: self.fault_since,
+            told: self.told,
+            prompts: self.prompts,
+            woken_for: self.woken_for,
+        }
     }
 }
 

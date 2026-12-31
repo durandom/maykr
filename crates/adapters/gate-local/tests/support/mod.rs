@@ -183,6 +183,15 @@ impl GateBench for GateLab {
         self.other_base.clone()
     }
 
+    fn missing(&self) -> GateRun {
+        let nowhere = "1234567890123456789012345678901234567890";
+        run(
+            "maykr-99",
+            &nowhere.parse().expect("a commit id"),
+            &self.base,
+        )
+    }
+
     fn finish(&mut self, run: &GateRun) {
         self.let_go(run);
         let status = verdict(&self.gate, run);

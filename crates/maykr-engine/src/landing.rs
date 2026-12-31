@@ -10,11 +10,12 @@ use std::collections::BTreeMap;
 use maykr_core::steering::{STEER_GO, below, key};
 use maykr_core::{
     Actor, Bead, BeadError, BeadFilter, BeadId, BeadKind, BeadState, BeadStore, Change, ChangeKind,
-    ChangeSeq, CommitId, Fact, FactIntent, Forge, ForgeError, Gate, GateRun, GateStatus,
+    ChangeSeq, CommitId, Fact, FactIntent, Forge, ForgeError, Gate, GateError, GateRun, GateStatus,
     LandingResult, Ledger, LedgerError, LedgerState, Mux, Reaction, ReactionIntent, SeatAddress,
     SessionId, Timestamp, Verdict, WaitingOn, field,
 };
 
+use crate::arrival::no_longer_stuck;
 use crate::pace::Stage;
 use crate::session::{ended_by, waits_on};
 use crate::{Engine, EngineError};
@@ -266,7 +267,9 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
     /// head on that base is started and asked about at every pass. A run
     /// the gate knows already is not started again. The verdict is put
     /// down as a fact in the same save that takes the reaction from the
-    /// ledger, so it is neither lost nor recorded twice.
+    /// ledger, so it is neither lost nor recorded twice. A run that cannot
+    /// be started is tried again, and who can do something about it is told
+    /// (`arrival`).
     ///
     /// Under a hold and without go nothing is started and no verdict is
     /// taken. A head that a later report replaced is not gated.
@@ -280,25 +283,39 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
     ) -> Result<Next, LedgerError> {
         let same_bead = |held: &ReactionIntent| matches!(&held.reaction, Reaction::RunGate { bead: other, .. } if other == bead);
         let mine = state.reactions[at].reaction.clone();
-        let twice = state.reactions[..at]
-            .iter()
-            .any(|held| held.reaction == mine);
-        let replaced = state.reactions[at + 1..]
+        let change = state.reactions[at].change;
+        let (before, from_here) = state.reactions.split_at_mut(at);
+        if let Some(first) = before.iter_mut().find(|held| held.reaction == mine) {
+            // The same head was reported again: the run in hand is for that
+            // report from now on.
+            first.change = first.change.max(change);
+            return self.drop_reaction(state, at);
+        }
+        let replaced = from_here[1..]
             .iter()
             .any(|held| same_bead(held) && held.reaction != mine);
-        if twice || replaced {
+        if replaced {
             return self.drop_reaction(state, at);
         }
         match self.way(bead) {
             Way::Free => {}
             Way::Wait => return Ok(Next::On),
-            Way::Gone => return self.drop_reaction(state, at),
+            Way::Gone => {
+                no_longer_stuck(state, bead);
+                return self.drop_reaction(state, at);
+            }
         }
         let base = match state.reactions[at].base.clone() {
             Some(base) => base,
             None => {
-                let Ok(base) = self.forge.base() else {
-                    return Ok(Next::On);
+                let base = match self.forge.base() {
+                    Ok(base) => base,
+                    Err(error) => {
+                        let reason = error.to_string();
+                        let why = GateError::Unavailable { reason };
+                        self.cannot_start(state, (bead, change), &why, now)?;
+                        return Ok(Next::On);
+                    }
                 };
                 state.reactions[at].base = Some(base.clone());
                 self.ledger.save(state)?;
@@ -313,10 +330,15 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
         let mut status = self.gate.status(&run);
         if let GateStatus::Unknown { .. } = status {
             // No such run, or the gate cannot be asked: starting tells.
-            if self.gate.start(&run).is_err() {
+            if let Err(why) = self.gate.start(&run) {
+                self.cannot_start(state, (bead, change), &why, now)?;
                 return Ok(Next::On);
             }
             status = self.gate.status(&run);
+        }
+        // The gate has the head.
+        if no_longer_stuck(state, bead) {
+            self.ledger.save(state)?;
         }
         let (verdict, evidence) = match status {
             GateStatus::Green => (Verdict::Green, None),

@@ -164,6 +164,7 @@ fn config() -> Config {
         max_hops: 4,
         hold_deadline: Duration::from_secs(600),
         silent_after: Duration::ZERO,
+        not_arrived: maykr_engine::DEFAULT_NOT_ARRIVED.to_owned(),
     }
 }
 

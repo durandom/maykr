@@ -34,6 +34,9 @@ pub struct Config {
     /// After how long without a sign of work a running session that has not
     /// reported is silent. Zero: no session is watched.
     pub silent_after: Duration,
+    /// What a seat is told whose head did not arrive at the gate. `WHAT` in
+    /// it stands for what did not arrive.
+    pub not_arrived: String,
 }
 
 /// The time a session gets to stop on a hold unless a Project configures

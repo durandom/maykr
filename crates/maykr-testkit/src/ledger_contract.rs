@@ -150,6 +150,22 @@ fn some_state() -> LedgerState {
     state.closing.push(bead("maykr-11"));
     state.offered.insert(bead("maykr-12"), commit('1'));
     state.expired.insert(bead("maykr-1"), t(600));
+    // Two heads the gate cannot start on, one of them for a fault of its own.
+    let missing = maykr_core::Stuck {
+        reason: "the head is not there".to_owned(),
+        fault_since: None,
+        told: false,
+        prompts: 2,
+        woken_for: Some(ChangeSeq(41)),
+    };
+    let fault = maykr_core::Stuck {
+        reason: "the gate is not available".to_owned(),
+        fault_since: Some(t(7)),
+        told: true,
+        ..maykr_core::Stuck::default()
+    };
+    state.stuck.insert(bead("maykr-12"), missing);
+    state.stuck.insert(bead("maykr-13"), fault);
     let seat: maykr_core::SeatAddress = "uac@maykr".parse().expect("a seat address");
     let handled = state.handled.entry(seat.clone()).or_default();
     handled.extend([ChangeSeq(7), ChangeSeq(30)]);

@@ -76,6 +76,7 @@ fn config() -> Config {
         max_hops: DEFAULT_MAX_HOPS,
         hold_deadline: DEFAULT_HOLD_DEADLINE,
         silent_after: DEFAULT_SILENT_AFTER,
+        not_arrived: maykr_engine::DEFAULT_NOT_ARRIVED.to_owned(),
     }
 }
 

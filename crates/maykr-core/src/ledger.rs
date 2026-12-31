@@ -53,6 +53,9 @@ pub struct LedgerState {
     /// landed nor been given up. The daemon does not close such a bead on a
     /// report that names no head.
     pub offered: BTreeMap<BeadId, CommitId>,
+    /// The beads whose head the gate cannot start on, with what stands in
+    /// the way and who was woken for it. A bead leaves when the gate starts.
+    pub stuck: BTreeMap<BeadId, Stuck>,
     /// The seats whose session has reported and whose program is still to
     /// be stopped, with the time of the report. It is put here in the same
     /// save as the end of the session, and leaves when no session runs for
@@ -87,6 +90,25 @@ pub struct LedgerState {
     /// What the daemon saw of the running sessions that fetched a brief, by
     /// their seat. By it a session is found that stopped without a report.
     pub watched: BTreeMap<SeatAddress, Watched>,
+}
+
+/// Why the gate cannot start on the head of a bead, and what the daemon did
+/// about it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Stuck {
+    /// What the gate, or the forge that was asked for the base, said last.
+    pub reason: String,
+    /// Since when it is a fault nobody at the seat can mend. `None`: the
+    /// head is not there.
+    pub fault_since: Option<Timestamp>,
+    /// The coordinating role was woken for that fault.
+    pub told: bool,
+    /// How often the owner of the bead was woken since a head of it last
+    /// arrived.
+    pub prompts: u32,
+    /// The report somebody was last woken for, by the number of its change:
+    /// nobody is woken twice for one report.
+    pub woken_for: Option<ChangeSeq>,
 }
 
 /// A seat the Slayer filled, and what fills it.
@@ -185,6 +207,7 @@ impl Default for LedgerState {
             hops: BTreeMap::new(),
             closing: Vec::new(),
             offered: BTreeMap::new(),
+            stuck: BTreeMap::new(),
             ending: BTreeMap::new(),
             worktrees: BTreeMap::new(),
             seated: BTreeMap::new(),

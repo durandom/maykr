@@ -28,6 +28,9 @@ pub trait GateBench {
     /// A base none of these runs is on.
     fn other_base(&self) -> CommitId;
 
+    /// A run whose head did not arrive: the gate finds it nowhere.
+    fn missing(&self) -> GateRun;
+
     /// Lets a run that was started come to its end.
     fn finish(&mut self, run: &GateRun);
 
@@ -78,6 +81,7 @@ cases![
     a_run_that_is_over_is_not_started_again,
     a_verdict_is_for_its_head_on_its_base_and_for_no_other,
     the_same_head_on_another_base_is_a_run_of_its_own,
+    a_head_that_did_not_arrive_is_named_and_starts_nothing,
     a_gate_that_cannot_be_reached_starts_nothing_and_knows_nothing,
 ];
 
@@ -221,6 +225,23 @@ fn the_same_head_on_another_base_is_a_run_of_its_own(bench: &mut dyn GateBench) 
 
     assert_eq!(bench.gate().status(&again), GateStatus::Running);
     assert_eq!(bench.gate().status(&run), GateStatus::Green);
+}
+
+fn a_head_that_did_not_arrive_is_named_and_starts_nothing(bench: &mut dyn GateBench) {
+    let run = bench.missing();
+
+    // Its own answer, for it is not the fault of the gate. And it is not
+    // remembered: the head may arrive.
+    for _ in 0..2 {
+        match bench.gate().start(&run) {
+            Err(GateError::HeadMissing { reason }) => {
+                assert!(reason.contains(run.head.as_str()), "{reason}");
+            }
+            other => panic!("the head is not there, got: {other:?}"),
+        }
+        let status = bench.gate().status(&run);
+        assert!(unknown(&status), "{status:?}");
+    }
 }
 
 fn a_gate_that_cannot_be_reached_starts_nothing_and_knows_nothing(bench: &mut dyn GateBench) {

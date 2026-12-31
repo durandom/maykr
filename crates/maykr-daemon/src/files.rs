@@ -6,6 +6,8 @@
 //! <config>/tools.toml        the program of each harness on each Arena (see `programs`)
 //! <config>/harness/           the configuration of each harness (see `profiles`)
 //! <config>/guard.toml        what the guard stops and lets go (see `guard_rules`)
+//! <config>/prompts/          what the daemon tells a seat, for all Projects; without
+//!     not-arrived.md       a file, the shipped text: a head did not arrive at the gate
 //! <config>/projects/<project>/
 //!     rules.toml           the rule file; without one, the default set
 //!     limits.toml          the cap and the bounds of the daemon
@@ -16,6 +18,7 @@
 //!     harness/             the Project's and its roles' layers of a harness's
 //!                          configuration
 //!     guard.toml           the Project's word about the guard
+//!     prompts/             the Project's own texts, each in place of the one for all
 //! ```
 //!
 //! No function here takes the path of a repository: a rule, a role or a
@@ -36,8 +39,8 @@ use maykr_core::harness_config::Profile;
 use maykr_core::rule::{RuleSet, SeatScope};
 use maykr_core::{ArenaName, ProjectKey, RoleName, Tier};
 use maykr_engine::{
-    Config, DEFAULT_HOLD_DEADLINE, DEFAULT_MAX_HOPS, DEFAULT_SILENT_AFTER, ModelChoice, RoleConfig,
-    Tiers,
+    Config, DEFAULT_HOLD_DEADLINE, DEFAULT_MAX_HOPS, DEFAULT_NOT_ARRIVED, DEFAULT_SILENT_AFTER,
+    ModelChoice, RoleConfig, Tiers, WHAT,
 };
 use serde::Deserialize;
 use thiserror::Error;
@@ -54,6 +57,13 @@ pub const LIMITS: &str = "limits.toml";
 
 /// The directory with one file per role.
 pub const ROLES: &str = "roles";
+
+/// The directory with what the daemon tells a seat, one file per text:
+/// beside the Projects for all of them, and in that of a Project for it.
+pub const PROMPTS: &str = "prompts";
+
+/// The text for a seat whose head did not arrive at the gate.
+pub const NOT_ARRIVED: &str = "not-arrived.md";
 
 /// The role files maykr ships: a name and the text of its file, in the
 /// order of the names. They are a start for a Project's `roles/`
@@ -534,6 +544,23 @@ fn declared_for<'n>(
     Ok(found)
 }
 
+/// What a seat is told whose head did not arrive: the file of the Project,
+/// else the one for all, else the text maykr ships.
+fn not_arrived(home: &Home, project: &ProjectKey) -> Result<String, FilesError> {
+    for dir in [home.project_config(project), home.config().to_owned()] {
+        let path = dir.join(PROMPTS).join(NOT_ARRIVED);
+        let Some(text) = read(&path)? else {
+            continue;
+        };
+        if !text.contains(WHAT) {
+            let why = format!("it has no {WHAT}, which stands for what did not arrive");
+            return Err(invalid(&path, why));
+        }
+        return Ok(text.trim().to_owned());
+    }
+    Ok(DEFAULT_NOT_ARRIVED.trim().to_owned())
+}
+
 /// An Arena no file describes: its name is all that is known.
 fn undescribed(name: ArenaName) -> Arena {
     Arena {
@@ -680,6 +707,7 @@ pub fn load(
         silent_after: limits
             .silent_after
             .map_or(DEFAULT_SILENT_AFTER, Duration::from_secs),
+        not_arrived: not_arrived(home, project)?,
     };
     config.check().map_err(|error| invalid(&dir, error))?;
     Ok(ProjectFiles {

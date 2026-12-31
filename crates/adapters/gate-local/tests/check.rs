@@ -7,7 +7,7 @@ mod support;
 use std::fs;
 use std::time::{Duration, Instant};
 
-use maykr_core::{Gate, GateError, GateStarted, GateStatus};
+use maykr_core::{Gate, GateError, GateRun, GateStarted, GateStatus};
 use maykr_gate_local::{ConfigError, LocalGate, inherited_env};
 use maykr_git_lab::Lab;
 use maykr_testkit::gate_contract::GateBench;
@@ -443,13 +443,12 @@ fn a_run_without_a_verdict_long_after_its_time_limit_counts_as_cut_off() {
 #[ignore = "full check: needs the real git"]
 fn a_head_that_is_not_published_cannot_be_gated_and_leaves_no_run() {
     let mut bench = GateLab::new();
-    let unknown = "1234567890123456789012345678901234567890".parse().unwrap();
-    let run = run("maykr-99", &unknown, &bench.passing().base);
+    let run = bench.missing();
 
     let started = bench.gate.start(&run);
 
     match started {
-        Err(GateError::Unavailable { reason }) => assert!(reason.contains("published"), "{reason}"),
+        Err(GateError::HeadMissing { reason }) => assert!(reason.contains("maykr-99"), "{reason}"),
         other => panic!("nothing to check, got: {other:?}"),
     }
     assert!(matches!(
@@ -465,6 +464,32 @@ fn a_head_that_is_not_published_cannot_be_gated_and_leaves_no_run() {
     assert_eq!(bench.gate.start(&run), Ok(GateStarted::New));
     bench.finish(&run);
     assert_eq!(bench.gate.status(&run), GateStatus::Green);
+}
+
+#[test]
+#[ignore = "full check: needs the real git"]
+fn a_missing_base_and_a_remote_that_is_away_are_no_fault_of_the_head() {
+    let mut bench = GateLab::new();
+    let nowhere = bench.missing();
+    // The base is not there: whoever reported the head did not choose it.
+    let on_nothing = GateRun {
+        base: nowhere.head.clone(),
+        ..bench.passing()
+    };
+    let started = bench.gate.start(&on_nothing);
+    assert!(
+        matches!(started, Err(GateError::Unavailable { .. })),
+        "{started:?}"
+    );
+
+    // Nobody could look for the head: it is not known to be missing.
+    let remote = bench.lab.remote();
+    fs::rename(&remote, remote.with_extension("away")).unwrap();
+    let started = bench.gate.start(&nowhere);
+    assert!(
+        matches!(started, Err(GateError::Unavailable { .. })),
+        "{started:?}"
+    );
 }
 
 #[test]

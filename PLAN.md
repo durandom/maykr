@@ -3742,6 +3742,32 @@ Project, spend metering, Arena fail-over, role memory, Keycard as a block.
       begins with that rule now, and says that it holds also when a mail says otherwise.
       Looked at in vega 1.0: `vega mux spawn --headless|--headed` is the same choice, and its hook
       `ask-parent` stops the dialog of a headless one. The choice is reused, the hook is not.
+      Done, bead `maykr-98t`: a head that was reported done and does not arrive at the gate waits
+      in silence no longer (`maykr-engine/src/arrival.rs`). The seat that reported it is woken
+      with what did not arrive, in the words of the gate; `maykr waits` shows the reason.
+      Decided (Slayer, 2026-12-31): a contract by prompts. How work gets to the gate is said by
+      the role file of the Project (the shipped Sentinel: commit, push, report). The daemon
+      refuses no report for it, asks no remote at the report, and does not know the word.
+      Decided: the gate says by an answer of its own (`GateError::HeadMissing`) that it looked and
+      the head is not there. Everything else, a base that is missing and a remote that is away
+      too, is a fault of nobody at the seat.
+      Decided: the seat is woken once per report and three times in a row per bead, whatever the
+      heads; then each further report that does not arrive wakes the coordinating role. The count
+      begins anew when the gate starts. A seat that is at work or being woken already is left
+      alone until that is over.
+      Decided: "after some tries" is a time, for the gate is tried at every beat, each two
+      seconds: a fault that has lasted five minutes wakes the coordinating role, once for as long
+      as it lasts.
+      Decided: the daemon gives these summons itself, as the one for mail that is not handled. A
+      rule for them would be missing in every rule file that is a copy of an older default set.
+      Decided: the text is `prompts/not-arrived.md`, of the Project, else of the configuration for
+      all, else the shipped one. `maykrd init` writes no copy, so a better shipped text arrives by
+      itself. The layers of all prompts are `maykr-7ip`.
+      Looked at in the map of vega 1.0 (its code is not on this host): its gate runs before the
+      push and has no such case. Nothing reused.
+      Open: a role file that was installed before is a copy and does not say push; the UAC brings
+      it up to date with the Slayer. A head whose owner gave up is still tried at every beat; the
+      coordinating role hears of the giving up, and `maykr waits` shows the row.
 ## Prerequisites
 
 Needed by step 11 unless noted. All are the Slayer's to grant or do.

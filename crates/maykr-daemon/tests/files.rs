@@ -9,9 +9,13 @@ use std::time::Duration;
 
 use maykr_core::ProjectKey;
 use maykr_core::rule::{DEFAULT_RULES, RuleSet, SeatScope};
-use maykr_daemon::files::{self, DEFAULT_LIMITS, LIMITS, ProjectFiles, ROLES, RULES};
+use maykr_daemon::files::{
+    self, DEFAULT_LIMITS, DEFAULT_ROLES, LIMITS, NOT_ARRIVED, PROMPTS, ProjectFiles, ROLES, RULES,
+};
 use maykr_daemon::{CONFIG_ENV, FilesError, Home, STATE_ENV};
-use maykr_engine::{DEFAULT_HOLD_DEADLINE, DEFAULT_MAX_HOPS, DEFAULT_SILENT_AFTER};
+use maykr_engine::{
+    DEFAULT_HOLD_DEADLINE, DEFAULT_MAX_HOPS, DEFAULT_NOT_ARRIVED, DEFAULT_SILENT_AFTER,
+};
 use scratch::Scratch;
 
 fn home(scratch: &Scratch) -> Home {
@@ -252,4 +256,49 @@ fn nothing_is_written_by_reading() {
         "reading the configuration made the state tree"
     );
     assert!(!home.project_config(&project()).join(RULES).exists());
+}
+
+#[test]
+fn the_prompt_for_what_did_not_arrive_is_that_of_the_project_else_of_all_else_the_shipped_one() {
+    let scratch = Scratch::new("files");
+    let home = configured(&scratch);
+    let said = |home: &Home| load(home).unwrap().config.not_arrived;
+    assert_eq!(said(&home), DEFAULT_NOT_ARRIVED.trim());
+
+    let of_all = home.config().join(PROMPTS).join(NOT_ARRIVED);
+    write(&of_all, "For all: {what}\n");
+    assert_eq!(said(&home), "For all: {what}");
+
+    let own = home.project_config(&project()).join(PROMPTS);
+    write(&own.join(NOT_ARRIVED), "Here: {what}\n");
+    assert_eq!(said(&home), "Here: {what}");
+}
+
+#[test]
+fn a_prompt_that_does_not_say_what_did_not_arrive_is_refused() {
+    let scratch = Scratch::new("files");
+    let home = configured(&scratch);
+    let own = home.project_config(&project()).join(PROMPTS);
+    for text in ["", "Report again.\n"] {
+        write(&own.join(NOT_ARRIVED), text);
+        match load(&home) {
+            Err(FilesError::Invalid { path, reason }) => {
+                assert!(path.ends_with("prompts/not-arrived.md"), "{path:?}");
+                assert!(reason.contains("{what}"), "{reason}");
+            }
+            other => panic!("{text:?} is no such prompt: {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn the_shipped_sentinel_is_told_to_push_before_it_reports() {
+    let mut roles = DEFAULT_ROLES.iter();
+    let (_, text) = roles.find(|(name, _)| *name == "sentinel").unwrap();
+    let done = text.lines().position(|line| line.starts_with("- Done:"));
+    let lines: Vec<&str> = text.lines().skip(done.unwrap()).take(2).collect();
+    let said = lines.join(" ");
+    let push = said.find("push your branch").unwrap();
+    let report = said.find("maykr report done --head <commit>").unwrap();
+    assert!(push < report, "{said}");
 }

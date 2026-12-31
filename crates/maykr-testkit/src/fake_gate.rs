@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use maykr_core::{CommitId, Gate, GateError, GateRun, GateStarted, GateStatus};
@@ -25,6 +25,8 @@ struct Inner {
     runs: BTreeMap<GateRun, Option<GateStatus>>,
     /// The heads that fail, each with the pointer to its evidence.
     red: BTreeMap<CommitId, String>,
+    /// The heads that did not arrive.
+    lost: BTreeSet<CommitId>,
     /// Every start that started a run, in order.
     started: Vec<GateRun>,
     unavailable: bool,
@@ -64,6 +66,17 @@ impl FakeGate {
     /// From now on a run for this head ends green again.
     pub fn pass(&self, head: &CommitId) {
         self.inner.borrow_mut().red.remove(head);
+    }
+
+    /// From now on the gate does not find this head. A run that was started
+    /// goes on.
+    pub fn lose(&self, head: &CommitId) {
+        self.inner.borrow_mut().lost.insert(head.clone());
+    }
+
+    /// The head arrives.
+    pub fn find(&self, head: &CommitId) {
+        self.inner.borrow_mut().lost.remove(head);
     }
 
     /// The run comes to its end, with the verdict scripted for its head.
@@ -120,6 +133,11 @@ impl Gate for FakeGate {
             if inner.runs.contains_key(run) {
                 return Ok(GateStarted::AlreadyExists);
             }
+            if inner.lost.contains(&run.head) {
+                return Err(GateError::HeadMissing {
+                    reason: format!("the gate did not find the head {}", run.head),
+                });
+            }
             inner.runs.insert(run.clone(), None);
             inner.started.push(run.clone());
         }
@@ -161,6 +179,7 @@ impl FakeGateBench {
         };
         let evidence = "gate/maykr-13/1.log";
         bench.gate.fail(&bench.failing().head, evidence);
+        bench.gate.lose(&bench.missing().head);
         bench
     }
 }
@@ -200,6 +219,14 @@ impl GateBench for FakeGateBench {
 
     fn other_base(&self) -> CommitId {
         commit('b')
+    }
+
+    fn missing(&self) -> GateRun {
+        GateRun {
+            bead: "maykr-14".parse().expect("a bead id"),
+            head: commit('3'),
+            base: commit('a'),
+        }
     }
 
     fn finish(&mut self, run: &GateRun) {
