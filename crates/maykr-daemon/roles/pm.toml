@@ -41,6 +41,6 @@ tier = "flagship"
 # may not do. With true it runs with them off (yolo): it can do whatever the account it runs in
 # can. A session the daemon starts by itself does not go by this table.
 yolo = false
-# He talks with it at its window. With false it works alone unless he chooses otherwise: it has
-# no question dialog, and what it asks goes on beads.
-interactive = true
+# With false, or without the line, it works alone unless he chooses otherwise: it has no question
+# dialog, and what it asks goes on beads. With true he talks with it at its window.
+interactive = false

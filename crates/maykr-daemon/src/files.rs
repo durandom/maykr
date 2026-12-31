@@ -249,24 +249,16 @@ impl RoleSetup {
 
 /// The `[open]` table of a role file: the Slayer may have a session of the
 /// role opened, to sit at.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct OpenByHand {
     /// What he is proposed: a session with the checks of its harness off
     /// (yolo), or one that asks him before what its role may not do. He may
     /// choose otherwise each time.
     pub yolo: bool,
-    /// Whether he talks with it at its window, or it works alone there.
+    /// Whether he talks with it at its window. Without the line it works
+    /// alone there.
     pub interactive: bool,
-}
-
-impl Default for OpenByHand {
-    fn default() -> Self {
-        Self {
-            yolo: false,
-            interactive: true,
-        }
-    }
 }
 
 /// Why the configuration of a Project cannot be used. Nothing of a

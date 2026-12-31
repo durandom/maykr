@@ -177,13 +177,13 @@ fn a_role_file_says_whether_it_is_opened_by_hand_and_with_which_default() {
     // proposes yolo.
     let asking = Some(OpenByHand {
         yolo: false,
-        interactive: true,
+        interactive: false,
     });
     assert_eq!(ending("\n[open]\n").open, asking);
     assert_eq!(ending("\n[open]\nyolo = false\n").open, asking);
     let yolo = Some(OpenByHand {
         yolo: true,
-        interactive: true,
+        interactive: false,
     });
     assert_eq!(ending("\n[open]\nyolo = true\n").open, yolo);
 }
@@ -247,7 +247,7 @@ fn the_refusal_of_the_old_yolo_line_prints_what_to_write_instead() {
             open,
             Some(OpenByHand {
                 yolo,
-                interactive: true
+                interactive: false
             }),
             "{word}"
         );
@@ -342,11 +342,11 @@ fn a_role_file_lists_the_harnesses_it_runs_on_without_checks_by_itself() {
     }
 }
 
-/// Who is opened by hand is talked with, unless the role file says no.
+/// Who is opened by hand works alone, unless the role file says otherwise.
 #[test]
-fn a_role_file_may_propose_that_an_opened_session_works_alone() {
+fn a_role_file_proposes_whether_the_slayer_talks_with_an_opened_session() {
     for (table, interactive) in [
-        ("[open]\n", true),
+        ("[open]\n", false),
         ("[open]\ninteractive = true\n", true),
         ("[open]\ninteractive = false\n", false),
     ] {
@@ -379,7 +379,7 @@ fn of_the_shipped_roles_uac_and_pm_are_opened_by_hand_and_only_the_uac_in_yolo()
         open("pm"),
         Some(OpenByHand {
             yolo: false,
-            interactive: true
+            interactive: false
         })
     );
     assert_eq!(open("sentinel"), None);
@@ -428,7 +428,7 @@ fn what_can_be_opened_is_told_with_the_reason_for_each_harness_that_may_not_run(
         (harness.to_owned(), refused.expect_err(harness).to_string())
     };
     let uac = MayOpen {
-        interactive: true,
+        interactive: false,
         harness: "alpha".to_owned(),
         harnesses: vec!["alpha".to_owned()],
         yolo: true,
@@ -437,7 +437,7 @@ fn what_can_be_opened_is_told_with_the_reason_for_each_harness_that_may_not_run(
     // The one its file names may not run there: it is named all the same,
     // and what can be chosen is another.
     let pm = MayOpen {
-        interactive: true,
+        interactive: false,
         harness: "alpha".to_owned(),
         harnesses: vec!["beta".to_owned()],
         yolo: false,

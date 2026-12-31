@@ -3730,8 +3730,9 @@ Project, spend metering, Arena fail-over, role memory, Keycard as a block.
       an answer names the line it comes from. Not reused: the Slayer wants no hook.
       Done, package `interactive` (Slayer, 2026-12-31): whoever opens a session chooses whether
       they talk with it: `maykr open <role> --interactive on|off`, a line of the box in the HUD,
-      and `interactive` in the table `[open]` of the role file for what is proposed (without the
-      line: on). Off means that it works alone: no question dialog, no question for a right it
+      and `interactive` in the table `[open]` of the role file for what is proposed. Without the
+      line it is off (Slayer). The shipped UAC says on, for it is whom the Slayer works with; the
+      shipped PM says off. Off means that it works alone: no question dialog, no question for a right it
       does not have, and what it asks goes on a bead. A session the daemon starts by itself is as
       before: nobody sits there.
       Decided: with interactive off the harness claude is started without the tool of its

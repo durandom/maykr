@@ -275,7 +275,7 @@ impl Pick {
             role: 0,
             harness: String::new(),
             yolo: false,
-            interactive: true,
+            interactive: false,
             line: 0,
         };
         pick.by_its_file();
