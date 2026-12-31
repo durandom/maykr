@@ -71,7 +71,7 @@ pub enum Trust {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            version: env!("CARGO_PKG_VERSION").to_owned(),
+            version: crate::VERSION.to_owned(),
             challenge: Duration::from_secs(120),
             trust: Trust::default(),
         }

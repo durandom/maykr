@@ -57,3 +57,14 @@ fn the_help_says_what_the_browser_shows() {
     assert!(help.starts_with("usage: maykr-hud"), "{help}");
     assert!(help.contains("the sessions of all Projects"), "{help}");
 }
+
+#[test]
+fn the_version_is_that_of_the_build() {
+    let built_as = option_env!("MAYKR_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"));
+    let out = hud(&["--version"], &[]);
+    assert!(out.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        format!("{built_as}\n")
+    );
+}

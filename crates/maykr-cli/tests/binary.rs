@@ -57,10 +57,12 @@ fn serve(socket: &Path, calls: usize) -> thread::JoinHandle<()> {
 
 #[test]
 fn the_version_is_answered_without_a_daemon_and_without_an_environment() {
+    // What the build was given, or that of the workspace.
+    let built_as = option_env!("MAYKR_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"));
     for flag in ["-v", "-V", "--version"] {
         let out = maykr(&[flag], &[]);
         assert!(out.status.success());
-        assert_eq!(stdout(&out), format!("{}\n", maykr_cli::VERSION));
+        assert_eq!(stdout(&out), format!("{built_as}\n"));
     }
     // Help needs neither.
     let out = maykr(&["--help"], &[]);

@@ -56,7 +56,7 @@ pub fn run(home: &Home, stop: &AtomicBool, log: &mut dyn Write) -> Result<(), St
     }
     say(&format!(
         "maykrd {} listens on {} (process {})",
-        env!("CARGO_PKG_VERSION"),
+        maykr_api::VERSION,
         places.join(" and "),
         std::process::id()
     ));

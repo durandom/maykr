@@ -10,7 +10,7 @@ a reviewer, and later brought up to `main` `ee1b206`; where a number is his, it 
 | Call | What runs | Who calls it |
 | --- | --- | --- |
 | `sh scripts/check.sh` | format, lints, every test that needs no real tool and waits on no clock, backend names, build settings, the two tiers themselves | everybody, all the time |
-| `sh scripts/check.sh --full` | the same with every test there is, and the tests of `in-memory-tmp.sh` and `gate.sh` | CI; before `main` |
+| `sh scripts/check.sh --full` | the same with every test there is, the tests of `in-memory-tmp.sh` and `gate.sh`, and the version of a build that is given one (`version.test.sh`) | CI; before `main` |
 | `sh scripts/gate.sh` | the full check and both rehearsals, at the same time | before `main` |
 
 `mise run check` and `mise run check-full` call the first two. CI has no worktree tool and no mux

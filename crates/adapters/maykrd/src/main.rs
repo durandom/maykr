@@ -166,7 +166,7 @@ fn main() -> ExitCode {
             Ok(())
         }),
         ["--version"] => {
-            println!("maykrd {}", env!("CARGO_PKG_VERSION"));
+            println!("maykrd {}", maykr_api::VERSION);
             Ok(())
         }
         ["--help" | "-h" | "help"] => {

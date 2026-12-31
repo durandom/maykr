@@ -390,7 +390,6 @@ pub fn compose(home: &Home) -> Result<Composed, String> {
     )
     .with_program(&programs.proof);
     let settings = Settings {
-        version: env!("CARGO_PKG_VERSION").to_owned(),
         trust: config.trust,
         ..Settings::default()
     };

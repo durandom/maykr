@@ -20,6 +20,14 @@ mod seating;
 mod steady;
 pub mod wire;
 
+/// What this build says it is, for every program of the workspace that says
+/// it: the daemon and its clients. A release for another host is told apart by
+/// it, so `scripts/release.sh` gives every one a version of its own.
+pub const VERSION: &str = match option_env!("MAYKR_VERSION") {
+    Some(version) => version,
+    None => env!("CARGO_PKG_VERSION"),
+};
+
 pub use answer::{Answer, Hint, MAX_HINTS};
 pub use api::{Api, BRIEFING, Beat, Beaten, Settings, Trust};
 pub use bounds::{

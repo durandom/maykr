@@ -293,6 +293,45 @@ const TEN_MB: u64 = 10 * 1024 * 1024;
 /// that answers on a machine that is busy.
 const SHORT: Duration = Duration::from_secs(3);
 
+/// The version of this build, told apart from the code that is tested: what
+/// the build was given, or that of the workspace.
+const BUILT_AS: &str = match option_env!("MAYKR_VERSION") {
+    Some(version) => version,
+    None => env!("CARGO_PKG_VERSION"),
+};
+
+/// `scripts/version.test.sh` runs this for a build that was given a version.
+#[test]
+fn the_daemon_its_health_and_its_log_name_the_version_of_the_build() {
+    let place = Place::configured();
+    let said = place.ran(&["--version"]);
+    assert_eq!(
+        String::from_utf8_lossy(&said.stdout),
+        format!("maykrd {BUILT_AS}\n")
+    );
+
+    let _daemon = place.service();
+    let log = place.log();
+    let start = format!(" maykrd {BUILT_AS} listens on ");
+    assert!(log.iter().any(|line| line.contains(&start)), "{log:?}");
+
+    // The CLI as a library: its binary prints what this says.
+    let env = Env::new("maykr")
+        .with("MAYKR_CONFIG_DIR", place.path("c").display().to_string())
+        .with("MAYKR_STATE_DIR", place.path("s").display().to_string());
+    let maykr = |word: &str| maykr_cli::run(&[word.to_owned()], &env, &mut connect(&env)).stdout;
+    assert_eq!(maykr("--version"), format!("{BUILT_AS}\n"));
+    let health = maykr("health");
+    let version = health
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("version: "));
+    assert_eq!(
+        version.map(|text| text.trim_matches('"')),
+        Some(BUILT_AS),
+        "{health}"
+    );
+}
+
 #[test]
 fn the_service_logs_into_the_state_tree_for_its_owner_alone() {
     let place = Place::configured();

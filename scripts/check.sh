@@ -56,10 +56,11 @@ sh scripts/check-backend-names.sh
 sh scripts/check-backend-names.test.sh
 sh scripts/build-settings.test.sh
 sh scripts/check.test.sh
-# These wait on the clock.
+# These wait on the clock, and the last one builds the programs once more.
 if [ -n "$full" ]; then
     sh scripts/in-memory-tmp.test.sh
     sh scripts/gate.test.sh
+    sh scripts/version.test.sh
 fi
 
 # Unpacked debug information leaves the loose objects of every program beside

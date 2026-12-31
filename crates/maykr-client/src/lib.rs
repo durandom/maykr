@@ -21,12 +21,8 @@ use maykr_core::Backlog;
 use maykr_core::Secret;
 use maykr_daemon::{CONFIG_ENV, DAEMON_ENV, Endpoint, Home, STATE_ENV, SocketTransport};
 
-/// What this build says it is. A release for another host is told apart by
-/// it, so `scripts/release.sh` gives every one a version of its own.
-pub const VERSION: &str = match option_env!("MAYKR_VERSION") {
-    Some(version) => version,
-    None => env!("CARGO_PKG_VERSION"),
-};
+/// What this build says it is: the daemon says the same.
+pub use maykr_api::VERSION;
 
 /// The environment variable a session finds its token in: the daemon sets
 /// it at the start of the session. Where it is set, the CLI is run by a
