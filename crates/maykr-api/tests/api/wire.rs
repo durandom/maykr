@@ -148,12 +148,13 @@ fn the_new_verbs_and_answers_read_back_as_written() {
         ),
         (
             Request::new(Verb::SeatOpen {
+                interactive: Some(true),
                 role: parsed("uac"),
                 harness: Some("alpha".to_owned()),
                 yolo: Some(false),
                 asked_from: Some("terminal:1".to_owned()),
             }),
-            r#"{"verb":{"type":"seat_open","role":"uac","harness":"alpha","yolo":false,"asked_from":"terminal:1"}}"#,
+            r#"{"verb":{"type":"seat_open","role":"uac","harness":"alpha","yolo":false,"interactive":true,"asked_from":"terminal:1"}}"#,
         ),
         // What was not chosen is not there, and not chosen is not "no".
         (
@@ -185,6 +186,7 @@ fn the_new_verbs_and_answers_read_back_as_written() {
         summon: parsed("7:opened:uac@maykr"),
         arena: parsed("ganymede"),
         started: Some(Choice {
+            interactive: true,
             harness: "alpha".to_owned(),
             yolo: false,
         }),
@@ -205,6 +207,7 @@ fn the_new_verbs_and_answers_read_back_as_written() {
         (
             Reply::Openings {
                 openings: vec![OpeningView {
+                    interactive: true,
                     role: parsed("uac"),
                     seat: uac(),
                     arena: parsed("ganymede"),
@@ -213,7 +216,7 @@ fn the_new_verbs_and_answers_read_back_as_written() {
                     yolo: true,
                 }],
             },
-            r#"{"type":"openings","openings":[{"role":"uac","seat":"uac@maykr","arena":"ganymede","harness":"alpha","harnesses":["alpha","beta"],"yolo":true}]}"#,
+            r#"{"type":"openings","openings":[{"role":"uac","seat":"uac@maykr","arena":"ganymede","harness":"alpha","harnesses":["alpha","beta"],"yolo":true,"interactive":true}]}"#,
         ),
         // An empty list is left out, also one of what can be chosen.
         (
@@ -223,6 +226,7 @@ fn the_new_verbs_and_answers_read_back_as_written() {
         (
             Reply::Openings {
                 openings: vec![OpeningView {
+                    interactive: false,
                     role: parsed("uac"),
                     seat: uac(),
                     arena: parsed("ganymede"),
@@ -231,11 +235,11 @@ fn the_new_verbs_and_answers_read_back_as_written() {
                     yolo: false,
                 }],
             },
-            r#"{"type":"openings","openings":[{"role":"uac","seat":"uac@maykr","arena":"ganymede","harness":"alpha","yolo":false}]}"#,
+            r#"{"type":"openings","openings":[{"role":"uac","seat":"uac@maykr","arena":"ganymede","harness":"alpha","yolo":false,"interactive":false}]}"#,
         ),
         (
             Reply::SeatOpened(Box::new(opened.clone())),
-            r#"{"type":"seat_opened","seat":"uac@maykr","summon":"7:opened:uac@maykr","arena":"ganymede","started":{"harness":"alpha","yolo":false},"stays":true,"shown":{"is":"yes","apps":["laptop"]}}"#,
+            r#"{"type":"seat_opened","seat":"uac@maykr","summon":"7:opened:uac@maykr","arena":"ganymede","started":{"harness":"alpha","yolo":false,"interactive":true},"stays":true,"shown":{"is":"yes","apps":["laptop"]}}"#,
         ),
         // One ran already, and the daemon ends it as it does any other.
         (

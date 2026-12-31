@@ -468,6 +468,7 @@ fn what_can_be_opened_is_what_the_role_files_say_when_the_daemon_starts() {
         rest
     };
     let may = |yolo| MayOpen {
+        interactive: true,
         harness: "claude".to_owned(),
         harnesses: vec!["claude".to_owned()],
         yolo,
@@ -945,6 +946,7 @@ fn a_role_nobody_shipped_is_opened_from_its_file_alone() {
 
     let seat: SeatAddress = "scribe@widget".parse().unwrap();
     let choice = Choice {
+        interactive: true,
         harness: may.harness.clone(),
         yolo: may.yolo,
     };
@@ -1443,6 +1445,7 @@ fn a_harness_that_is_missing_stops_no_session_of_another_one() {
     let chosen = |seq, harness: &str| {
         let (id, mut spec) = summon(seq);
         spec.run.opened = Some(Choice {
+            interactive: true,
             harness: harness.to_owned(),
             yolo: false,
         });
@@ -2203,6 +2206,7 @@ fn onboards(dir: &Path, yolo: bool) -> (SummonId, LaunchSpec) {
     spec.run.dir = Some(dir.to_owned());
     spec.run.first = Some("Run `maykr guide onboard`".to_owned());
     spec.run.opened = Some(Choice {
+        interactive: true,
         harness: maykr_harness_claude::NAME.to_owned(),
         yolo,
     });

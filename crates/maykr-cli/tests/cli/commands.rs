@@ -76,7 +76,7 @@ fn every_example_of_the_help_is_a_command_line_that_makes_one_request() {
             let line: Vec<&str> = words.iter().map(String::as_str).collect();
             let made = sent_in(&adopt::env(), &line).request.verb;
             // With a role `open` opens, without one it lists.
-            let opens = command.path == ["open"] && line.get(1) == Some(&"uac");
+            let opens = command.path == ["open"] && line.len() > 1;
             // And with `--apply` `onboard open` opens, without it it looks.
             let applies = command.path == ["onboard", "open"] && line.contains(&"--apply");
             let own = (command.build)(&Default::default()).map(|verb| verb.name());
@@ -426,6 +426,7 @@ fn the_arguments_and_flags_of_a_command_become_the_fields_of_its_verb() {
             // What is not said is left to the role file.
             vec!["open", "uac"],
             Verb::SeatOpen {
+                interactive: None,
                 role: parsed("uac"),
                 harness: None,
                 yolo: None,
@@ -435,6 +436,7 @@ fn the_arguments_and_flags_of_a_command_become_the_fields_of_its_verb() {
         (
             vec!["open", "pm", "--harness", "beta", "--yolo", "on"],
             Verb::SeatOpen {
+                interactive: None,
                 role: parsed("pm"),
                 harness: Some("beta".to_owned()),
                 yolo: Some(true),
@@ -442,8 +444,9 @@ fn the_arguments_and_flags_of_a_command_become_the_fields_of_its_verb() {
             },
         ),
         (
-            vec!["open", "pm", "--yolo=off"],
+            vec!["open", "pm", "--yolo=off", "--interactive", "off"],
             Verb::SeatOpen {
+                interactive: Some(false),
                 role: parsed("pm"),
                 harness: None,
                 yolo: Some(false),

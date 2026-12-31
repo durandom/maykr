@@ -49,5 +49,8 @@ tier = "flagship"
 [open]
 # Unless he chooses otherwise it runs with the checks of its harness off (yolo): it can do
 # whatever the account it runs in can. With false, or without the line, it asks him before
-# what the UAC may not do. A session the daemon starts by itself does not go by this line.
+# what the UAC may not do. A session the daemon starts by itself does not go by this table.
 yolo = true
+# He talks with it at its window. With false it works alone unless he chooses otherwise: it has
+# no question dialog, and what it asks goes on beads.
+interactive = true

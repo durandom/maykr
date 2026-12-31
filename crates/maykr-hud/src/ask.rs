@@ -54,6 +54,7 @@ pub enum Ask {
         role: RoleName,
         harness: String,
         yolo: bool,
+        interactive: bool,
     },
     /// Every session there is, of all Projects, and what each does.
     Sessions,

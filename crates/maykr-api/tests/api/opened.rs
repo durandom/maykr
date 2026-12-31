@@ -100,13 +100,18 @@ fn typed(w: &World, summon: &SummonId) -> Vec<String> {
 
 fn choice(harness: &str, yolo: bool) -> Choice {
     let harness = harness.to_owned();
-    Choice { harness, yolo }
+    Choice {
+        harness,
+        yolo,
+        interactive: true,
+    }
 }
 
 /// From now on the Slayer may open this role, on one of these harnesses:
 /// its role file names the first.
 fn lets_open(w: &World, role: &str, harnesses: &[&str], yolo: bool) {
     let may = MayOpen {
+        interactive: true,
         harness: harnesses[0].to_owned(),
         harnesses: harnesses.iter().map(|&name| name.to_owned()).collect(),
         yolo,
@@ -157,6 +162,7 @@ fn what_can_be_opened_is_told_with_its_harnesses_and_the_coordinating_role_first
     let told = openings(&w);
 
     let view = |role: &str, harnesses: &[&str], yolo| OpeningView {
+        interactive: true,
         role: parsed(role),
         seat: parsed(&format!("{role}@maykr")),
         arena: ganymede(),
@@ -314,6 +320,7 @@ fn what_the_request_chooses_wins_over_the_role_file_each_by_itself() {
         let w = world();
         lets_open(&w, "uac", &["alpha", "beta"], true);
         let verb = Verb::SeatOpen {
+            interactive: None,
             role: parsed("uac"),
             harness: harness.map(str::to_owned),
             yolo,
@@ -321,9 +328,22 @@ fn what_the_request_chooses_wins_over_the_role_file_each_by_itself() {
         };
         assert_eq!(started(&w, verb), wanted, "{harness:?} {yolo:?}");
     }
+    // Whether they talk with it, too.
+    for (interactive, wanted) in [(None, true), (Some(true), true), (Some(false), false)] {
+        let w = world();
+        let verb = Verb::SeatOpen {
+            interactive,
+            role: parsed("uac"),
+            harness: None,
+            yolo: None,
+            asked_from: None,
+        };
+        assert_eq!(started(&w, verb).interactive, wanted, "{interactive:?}");
+    }
     // And the other way round: the file says no, and the request yes.
     let w = world();
     let verb = Verb::SeatOpen {
+        interactive: None,
         role: parsed("uac"),
         harness: None,
         yolo: Some(true),
@@ -511,6 +531,7 @@ fn a_session_that_is_open_is_gone_to_and_none_is_started() {
     // He chooses something else this time. That counts for nothing: a
     // session is there, and he is brought to it.
     let verb = Verb::SeatOpen {
+        interactive: None,
         role: parsed("pm"),
         harness: Some("beta".to_owned()),
         yolo: Some(false),
@@ -645,6 +666,7 @@ fn the_terminal_the_slayer_asked_from_reaches_the_mux() {
     let w = world();
     let from = |name: &str| Some(name.to_owned());
     let verb = Verb::SeatOpen {
+        interactive: None,
         role: parsed("uac"),
         harness: None,
         yolo: None,
@@ -679,6 +701,7 @@ fn whatever_the_caller_says_of_his_terminal_is_a_hint_and_nothing_more() {
     ] {
         let w = world();
         let verb = Verb::SeatOpen {
+            interactive: None,
             role: parsed("uac"),
             harness: None,
             yolo: None,
@@ -778,6 +801,7 @@ fn a_harness_that_is_not_there_is_refused_before_a_token_is_minted() {
     w.projects.ledger(&w.project).fail_on_load();
     let refused = |harness: &str| {
         let verb = Verb::SeatOpen {
+            interactive: None,
             role: parsed("uac"),
             harness: Some(harness.to_owned()),
             yolo: None,

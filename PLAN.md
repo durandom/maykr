@@ -3728,6 +3728,19 @@ Project, spend metering, Arena fail-over, role memory, Keycard as a block.
       comment tells the seat that asked, and wakes it. A decision is no go.
       Looked at in vega 1.0: `crates/vega-uber-msg` has hooks keep every input of the Slayer, and
       an answer names the line it comes from. Not reused: the Slayer wants no hook.
+      Done, package `interactive` (Slayer, 2026-12-31): whoever opens a session chooses whether
+      they talk with it: `maykr open <role> --interactive on|off`, a line of the box in the HUD,
+      and `interactive` in the table `[open]` of the role file for what is proposed (without the
+      line: on). Off means that it works alone: no question dialog, no question for a right it
+      does not have, and what it asks goes on a bead. A session the daemon starts by itself is as
+      before: nobody sits there.
+      Decided: with interactive off the harness claude is started without the tool of its
+      question dialog, in yolo too. That is an option at the start and no hook.
+      Seen on 2026-12-31: a PM asked in its dialog and put nothing on a bead, for a mail from the
+      prototype of the HUD had told it to settle things in its window. So the first instruction
+      begins with that rule now, and says that it holds also when a mail says otherwise.
+      Looked at in vega 1.0: `vega mux spawn --headless|--headed` is the same choice, and its hook
+      `ask-parent` stops the dialog of a headless one. The choice is reused, the hook is not.
 ## Prerequisites
 
 Needed by step 11 unless noted. All are the Slayer's to grant or do.

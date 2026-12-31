@@ -70,6 +70,7 @@ pub fn record(key: &str) -> Onboarding {
         base: "main".to_owned(),
         old: Some(PathBuf::from(format!("/work/{key}/.bare"))),
         choice: Choice {
+            interactive: true,
             harness: "agent".to_owned(),
             yolo: true,
         },

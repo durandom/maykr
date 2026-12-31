@@ -331,7 +331,11 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
             (None, old) => old.is_some(),
         };
         let seat = onboarding::seat(&key);
-        let choice = chosen(&seat.role, &may, ask.harness.as_deref(), ask.yolo)?;
+        let choice = {
+            // The Slayer is asked what the Project shall be: it always talks.
+            let how = (ask.harness.as_deref(), ask.yolo, Some(true));
+            chosen(&seat.role, &may, how)?
+        };
         let Ok(bead) = NO_BEAD.parse() else {
             return unavailable("the word for no bead");
         };

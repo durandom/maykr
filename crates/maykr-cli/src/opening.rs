@@ -25,18 +25,27 @@ pub const INSTEAD: &str = "Run `maykr open uac`: it took the place of `maykr sea
 
 /// What the Slayer chose with `--yolo`. `None`: what the role file says.
 pub fn yolo(parsed: &Parsed) -> Result<Option<bool>, String> {
-    match parsed.opt("yolo") {
+    turned(parsed, "yolo")
+}
+
+/// What they chose with `--interactive`. `None`: what the role file says.
+pub fn interactive(parsed: &Parsed) -> Result<Option<bool>, String> {
+    turned(parsed, "interactive")
+}
+
+fn turned(parsed: &Parsed, flag: &str) -> Result<Option<bool>, String> {
+    match parsed.opt(flag) {
         None => Ok(None),
         Some("on") => Ok(Some(true)),
         Some("off") => Ok(Some(false)),
-        Some(other) => Err(format!("--yolo takes on or off, got {other:?}")),
+        Some(other) => Err(format!("--{flag} takes on or off, got {other:?}")),
     }
 }
 
 /// A choice says how one role is opened. In front of the list it would be
 /// dropped in silence.
 pub fn no_choice(parsed: &Parsed) -> Result<(), String> {
-    let mut flags = ["harness", "yolo"].into_iter();
+    let mut flags = ["harness", "yolo", "interactive"].into_iter();
     match flags.find(|flag| parsed.has(flag)) {
         Some(flag) => Err(format!(
             "--{flag} belongs to a role: name the one to open, as in `maykr open uac`"
@@ -107,15 +116,24 @@ pub fn list(out: &mut Toon, hints: &mut Vec<String>, openings: &[OpeningView], c
             Cell::text(&opening.harness),
             joined(&opening.harnesses),
             Cell::bare(on_or_off(opening.yolo)),
+            Cell::bare(on_or_off(opening.interactive)),
         ]
     };
     let rows: Vec<Vec<Cell>> = openings.iter().map(row).collect();
-    let fields = ["role", "arena", "harness", "harnesses", "yolo"];
+    let fields = [
+        "role",
+        "arena",
+        "harness",
+        "harnesses",
+        "yolo",
+        "interactive",
+    ];
     out.table(0, "openings", &fields, &rows);
 
     hints.push(ctx.run("open <role>", "to open one, or to go to it when it is open"));
     hints.push(
-        "Add `--harness <name>` or `--yolo on|off` to open it otherwise than its role file says"
+        "Add `--harness <name>`, `--yolo on|off` or `--interactive on|off` to open it otherwise than \
+         its role file says"
             .to_owned(),
     );
     // The one its role file names may be one this daemon does not run.
@@ -164,9 +182,11 @@ pub fn opened(out: &mut Toon, hints: &mut Vec<String>, opened: &SeatOpenedView, 
             out.plain(0, "opened", "true");
             out.text(0, "harness", &choice.harness);
             out.plain(0, "yolo", on_or_off(choice.yolo));
+            out.plain(0, "interactive", on_or_off(choice.interactive));
         }
         None => {
-            let chose = ctx.parsed.has("harness") || ctx.parsed.has("yolo");
+            let mut flags = ["harness", "yolo", "interactive"].into_iter();
+            let chose = flags.any(|flag| ctx.parsed.has(flag));
             let for_nothing = if chose {
                 ", and what you chose now counted for nothing"
             } else {

@@ -268,6 +268,7 @@ impl Projects for FakeProjects {
         };
         let rules = RuleSet::default_set();
         let may = MayOpen {
+            interactive: true,
             harness: Self::HARNESS.to_owned(),
             harnesses: vec![Self::HARNESS.to_owned()],
             yolo: false,

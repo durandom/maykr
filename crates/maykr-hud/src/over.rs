@@ -232,15 +232,17 @@ pub enum Field {
     Role,
     Harness,
     Yolo,
+    Interactive,
 }
 
 impl Field {
-    pub const ALL: [Self; 3] = [Self::Role, Self::Harness, Self::Yolo];
+    pub const ALL: [Self; 4] = [Self::Role, Self::Harness, Self::Yolo, Self::Interactive];
 
     pub const fn name(self) -> &'static str {
         match self {
             Self::Role => "role",
             Self::Harness => "harness",
+            Self::Interactive => "interactive",
             Self::Yolo => "yolo",
         }
     }
@@ -255,6 +257,8 @@ pub struct Pick {
     role: usize,
     pub harness: String,
     pub yolo: bool,
+    /// The Slayer talks with it at its window, or it works alone.
+    pub interactive: bool,
     /// The line the arrows act upon, by its place.
     pub line: usize,
 }
@@ -271,6 +275,7 @@ impl Pick {
             role: 0,
             harness: String::new(),
             yolo: false,
+            interactive: true,
             line: 0,
         };
         pick.by_its_file();
@@ -293,6 +298,7 @@ impl Pick {
         };
         self.harness = first.unwrap_or(&opening.harness).clone();
         self.yolo = opening.yolo;
+        self.interactive = opening.interactive;
     }
 
     /// What there is to choose from on a line, and what is chosen.
@@ -306,6 +312,7 @@ impl Pick {
                 let harnesses = self.opening().harnesses.iter().map(String::as_str);
                 (harnesses.collect(), &self.harness)
             }
+            Field::Interactive => (vec!["off", "on"], words::on_or_off(self.interactive)),
             Field::Yolo => (vec!["off", "on"], words::on_or_off(self.yolo)),
         }
     }
@@ -331,6 +338,7 @@ impl Pick {
                 self.by_its_file();
             }
             Field::Harness => self.harness = choices[next].to_owned(),
+            Field::Interactive => self.interactive = !self.interactive,
             Field::Yolo => self.yolo = !self.yolo,
         }
         true
@@ -343,6 +351,7 @@ impl Pick {
             role: self.opening().role.clone(),
             harness: self.harness.clone(),
             yolo: self.yolo,
+            interactive: self.interactive,
         }
     }
 }

@@ -304,6 +304,7 @@ impl World {
 /// The Slayer has a session of this role opened, and chooses nothing.
 fn opening(role: &str) -> Verb {
     Verb::SeatOpen {
+        interactive: None,
         role: parsed(role),
         harness: None,
         yolo: None,

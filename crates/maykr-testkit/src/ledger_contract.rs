@@ -191,6 +191,7 @@ fn some_state() -> LedgerState {
         tracker: bead("maykr-1"),
         since: t(10),
         choice: Some(Choice {
+            interactive: true,
             harness: "some-agent".to_owned(),
             yolo: true,
         }),

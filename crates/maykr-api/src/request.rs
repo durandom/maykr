@@ -554,6 +554,10 @@ pub enum Verb {
         /// as the role file proposes.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         yolo: Option<bool>,
+        /// Whether the Slayer talks with it at its window. `None`: as the
+        /// role file proposes.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        interactive: Option<bool>,
         /// See `SessionSwitch`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         asked_from: Option<String>,

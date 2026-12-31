@@ -51,6 +51,7 @@ fn any_question_that_is_lost_says_that_the_daemon_is_away() {
     for ask in [
         Ask::Openings(parsed("maykr")),
         Ask::Open {
+            interactive: true,
             project: parsed("maykr"),
             role: parsed("uac"),
             harness: "alpha".to_owned(),

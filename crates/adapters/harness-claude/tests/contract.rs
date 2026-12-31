@@ -307,6 +307,13 @@ fn what_the_role_may_do_is_allowed_and_everything_else_is_denied_without_a_quest
     let permissions = &settings_of(&plan.files)["permissions"];
     assert_eq!(permissions["defaultMode"], json!("dontAsk"));
     assert_eq!(permissions["denyInsteadOfPrompting"], json!(true));
+    // Without checks a dialog would open all the same: the tool is not there.
+    for yolo in [false, true] {
+        let (_, plan) = planned(&harness(), |ask| ask.yolo = yolo);
+        // The option takes a list, so another option ends it.
+        let away = ["--disallowedTools", "AskUserQuestion", "--no-chrome"];
+        assert!(has(&plan, &away), "yolo {yolo}");
+    }
     // The CLI is every role's.
     let allow = json!([
         "Bash(maykr)",
@@ -328,6 +335,7 @@ fn a_role_that_asks_waits_for_the_person_at_the_window() {
     let permissions = &settings_of(&plan.files)["permissions"];
     assert_eq!(permissions["defaultMode"], json!("default"));
     assert_eq!(permissions["denyInsteadOfPrompting"], json!(false));
+    assert!(!has(&plan, &["--disallowedTools"]));
 }
 
 /// The daemon holds a seat to what its token may. A session without a seat

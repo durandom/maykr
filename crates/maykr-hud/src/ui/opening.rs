@@ -28,7 +28,7 @@ const ASK: (&str, KeyCode) = ("o ask again", KeyCode::Char('o'));
 const VALUE: usize = 24;
 
 /// The columns before it: the name of the line and an arrow.
-const BEFORE: u16 = 11;
+const BEFORE: u16 = 14;
 
 /// The columns the name of a fact takes, with the blanks behind it.
 const NAME: u16 = 11;
@@ -123,7 +123,7 @@ fn choice(pick: &Pick, open: bool, width: u16) -> impl Iterator<Item = Line<'sta
         let (says, color) = note(pick, field).unwrap_or_default();
         let line = one_row(
             vec![
-                Span::styled(format!("{:<9}", field.name()), fg(BLUE)),
+                Span::styled(format!("{:<12}", field.name()), fg(BLUE)),
                 Span::styled(before, fg(MUTED)),
                 Span::styled(chosen, fg(INK)),
                 Span::styled(format!("{after}{blank}  "), fg(MUTED)),
@@ -155,6 +155,9 @@ fn note(pick: &Pick, field: Field) -> Option<(String, Color)> {
         Field::Harness if only => "the only one that may run it",
         Field::Role | Field::Harness => return None,
         Field::Yolo if pick.yolo => return Some(("its harness checks nothing".to_owned(), YELLOW)),
+        Field::Interactive if pick.interactive => "it asks you at its window",
+        Field::Interactive => "it works alone, and asks on beads",
+        Field::Yolo if !pick.interactive => "what its role may not do is refused",
         Field::Yolo => "it asks you before what its role may not do",
     };
     Some((says.to_owned(), MUTED))
@@ -236,12 +239,21 @@ fn opened_lines(opened: &SeatOpenedView, width: u16) -> Vec<Line<'static>> {
         let harness = &started.harness;
         let mode = if started.yolo {
             format!("started with yolo, on the harness {harness}")
-        } else {
+        } else if started.interactive {
             format!(
                 "started without yolo, on the harness {harness}: it asks you before what its role \
                  may not do"
             )
+        } else {
+            format!(
+                "started without yolo, on the harness {harness}: what its role may not do is \
+                 refused"
+            )
         };
+        if !started.interactive {
+            let alone = "it works alone, and puts what it asks on beads";
+            lines.extend(told("alone", alone, width));
+        }
         lines.extend(told("mode", &mode, width));
     }
     let until = if *stays {

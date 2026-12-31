@@ -118,12 +118,13 @@ where
         project: &ProjectKey,
         role: &RoleName,
         harness: String,
-        yolo: bool,
+        (yolo, interactive): (bool, bool),
     ) -> Result<Box<SeatOpenedView>, Trouble> {
         let verb = Verb::SeatOpen {
             role: role.clone(),
             harness: Some(harness),
             yolo: Some(yolo),
+            interactive: Some(interactive),
             asked_from: self.terminal.clone(),
         };
         match self.call(Some(project), verb)? {
@@ -315,8 +316,9 @@ where
                 role,
                 harness,
                 yolo,
+                interactive,
             } => {
-                let opened = self.open(&project, &role, harness, yolo);
+                let opened = self.open(&project, &role, harness, (yolo, interactive));
                 Told::Opened {
                     project,
                     role,

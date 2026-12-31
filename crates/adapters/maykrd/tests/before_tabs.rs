@@ -155,7 +155,7 @@ impl Old {
         let read = files::load(&home, &project.parse().unwrap(), &known());
         let read = read.unwrap_or_else(|refused| panic!("{refused}"));
         let open = read.setups.into_iter().filter_map(|(role, setup)| {
-            let OpenByHand { yolo } = setup.open?;
+            let OpenByHand { yolo, .. } = setup.open?;
             Some((role.to_string(), yolo))
         });
         open.collect()

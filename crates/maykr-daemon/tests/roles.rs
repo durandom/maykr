@@ -175,10 +175,16 @@ fn a_role_file_says_whether_it_is_opened_by_hand_and_with_which_default() {
     assert_eq!(ending("").open, None);
     // With it he can, and is proposed a session that asks, unless the file
     // proposes yolo.
-    let asking = Some(OpenByHand { yolo: false });
+    let asking = Some(OpenByHand {
+        yolo: false,
+        interactive: true,
+    });
     assert_eq!(ending("\n[open]\n").open, asking);
     assert_eq!(ending("\n[open]\nyolo = false\n").open, asking);
-    let yolo = Some(OpenByHand { yolo: true });
+    let yolo = Some(OpenByHand {
+        yolo: true,
+        interactive: true,
+    });
     assert_eq!(ending("\n[open]\nyolo = true\n").open, yolo);
 }
 
@@ -237,7 +243,14 @@ fn the_refusal_of_the_old_yolo_line_prints_what_to_write_instead() {
         let home = with_roles(&scratch, &[("uac", &new)]);
         let files = load(&home).unwrap_or_else(|refused| panic!("{new}: {refused}"));
         let open = setup(&files, "uac").open;
-        assert_eq!(open, Some(OpenByHand { yolo }), "{word}");
+        assert_eq!(
+            open,
+            Some(OpenByHand {
+                yolo,
+                interactive: true
+            }),
+            "{word}"
+        );
     }
 
     // The table is there already, or the role is none that can be opened:
@@ -329,13 +342,46 @@ fn a_role_file_lists_the_harnesses_it_runs_on_without_checks_by_itself() {
     }
 }
 
+/// Who is opened by hand is talked with, unless the role file says no.
+#[test]
+fn a_role_file_may_propose_that_an_opened_session_works_alone() {
+    for (table, interactive) in [
+        ("[open]\n", true),
+        ("[open]\ninteractive = true\n", true),
+        ("[open]\ninteractive = false\n", false),
+    ] {
+        let scratch = Scratch::new("roles");
+        let bare = "arena = \"ganymede\"\nscope = \"project\"\nprompt = \"You are the UAC.\"\n[harness]\nname = \"some-agent\"\n";
+        let home = with_roles(&scratch, &[("uac", &format!("{bare}{table}"))]);
+        let files = load(&home).unwrap_or_else(|refused| panic!("{table}: {refused}"));
+
+        let open = setup(&files, "uac").open.expect("it is opened by hand");
+
+        assert_eq!(open.interactive, interactive, "{table}");
+        let proposed = setup(&files, "uac").may_open().expect("it may be opened");
+        assert_eq!(proposed.interactive, interactive, "{table}");
+    }
+}
+
 #[test]
 fn of_the_shipped_roles_uac_and_pm_are_opened_by_hand_and_only_the_uac_in_yolo() {
     let files = shipped();
 
     let open = |name: &str| setup(&files, name).open;
-    assert_eq!(open("uac"), Some(OpenByHand { yolo: true }));
-    assert_eq!(open("pm"), Some(OpenByHand { yolo: false }));
+    assert_eq!(
+        open("uac"),
+        Some(OpenByHand {
+            yolo: true,
+            interactive: true
+        })
+    );
+    assert_eq!(
+        open("pm"),
+        Some(OpenByHand {
+            yolo: false,
+            interactive: true
+        })
+    );
     assert_eq!(open("sentinel"), None);
     // It is the last table of a file: what a later version adds to the
     // others goes above it.
@@ -382,6 +428,7 @@ fn what_can_be_opened_is_told_with_the_reason_for_each_harness_that_may_not_run(
         (harness.to_owned(), refused.expect_err(harness).to_string())
     };
     let uac = MayOpen {
+        interactive: true,
         harness: "alpha".to_owned(),
         harnesses: vec!["alpha".to_owned()],
         yolo: true,
@@ -390,6 +437,7 @@ fn what_can_be_opened_is_told_with_the_reason_for_each_harness_that_may_not_run(
     // The one its file names may not run there: it is named all the same,
     // and what can be chosen is another.
     let pm = MayOpen {
+        interactive: true,
         harness: "alpha".to_owned(),
         harnesses: vec!["beta".to_owned()],
         yolo: false,

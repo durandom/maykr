@@ -514,11 +514,13 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
                 role,
                 harness,
                 yolo,
+                interactive,
                 asked_from,
             } => {
                 let project = self.project_of(request, &caller)?;
-                let (harness, from) = (harness.as_deref(), asked_from.as_deref());
-                self.seat_open(&project, role, harness, *yolo, from, now)
+                let harness = harness.as_deref();
+                let how = (harness, *yolo, *interactive);
+                self.seat_open(&project, role, how, asked_from.as_deref(), now)
             }
             Verb::OnboardLook { path, arena, key } => {
                 self.onboard_look(path, arena.as_ref(), key.as_ref())
@@ -921,6 +923,7 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
                     harness: may.harness,
                     harnesses: may.harnesses,
                     yolo: may.yolo,
+                    interactive: may.interactive,
                 })
             })
             .collect();
@@ -966,8 +969,7 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
         &mut self,
         project: &ProjectKey,
         role: &RoleName,
-        harness: Option<&str>,
-        yolo: Option<bool>,
+        how: How<'_>,
         from: Option<&str>,
         now: Timestamp,
     ) -> Result<Reply, ApiError> {
@@ -983,7 +985,7 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
             project: project.clone(),
             bead: None,
         };
-        let choice = chosen(role, &may, harness, yolo)?;
+        let choice = chosen(role, &may, how)?;
         let ledger = parts.ledger.load().map_err(EngineError::Ledger)?;
         let Some(tracker) = tracker(&parts.store)? else {
             let message = format!("the project {project} has no tracker bead");
@@ -1938,14 +1940,17 @@ fn not_opened(
     }
 }
 
+/// What the Slayer chose for a session: the harness, yolo, and whether they
+/// talk with it. Each may be left to the role file.
+type How<'a> = (Option<&'a str>, Option<bool>, Option<bool>);
+
 /// What a session the Slayer opens is to run as: what he chose, each by
 /// itself, and what the role file says where he chose nothing. A harness
 /// that may not run the role is refused, whoever named it.
 fn chosen(
     role: &RoleName,
     may: &MayOpen,
-    harness: Option<&str>,
-    yolo: Option<bool>,
+    (harness, yolo, interactive): How<'_>,
 ) -> Result<Choice, ApiError> {
     let harness = harness.unwrap_or(&may.harness);
     if !may.harnesses.iter().any(|name| name == harness) {
@@ -1961,6 +1966,7 @@ fn chosen(
     Ok(Choice {
         harness: harness.to_owned(),
         yolo: yolo.unwrap_or(may.yolo),
+        interactive: interactive.unwrap_or(may.interactive),
     })
 }
 

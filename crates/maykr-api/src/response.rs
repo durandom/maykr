@@ -499,6 +499,8 @@ pub struct OpeningView {
     /// Whether the role file proposes that the checks of the harness are
     /// off (yolo).
     pub yolo: bool,
+    /// Whether it proposes that the Slayer talks with it at its window.
+    pub interactive: bool,
 }
 
 /// A session for the Slayer to sit at, and where he finds it. It holds no

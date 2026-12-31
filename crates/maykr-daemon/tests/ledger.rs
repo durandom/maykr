@@ -203,11 +203,16 @@ fn a_ledger_that_does_not_say_what_an_opened_session_runs_as_still_loads() {
 
     // The form it has now.
     let chosen = r#""choice":{"harness":"some-agent","yolo":true}}"#;
+    let talked = OPENED.replace("1798000000000}", &format!("1798000000000,{chosen}"));
+    let chosen = r#""choice":{"harness":"some-agent","yolo":true,"interactive":false}}"#;
     let now = OPENED.replace("1798000000000}", &format!("1798000000000,{chosen}"));
     let choice = Choice {
+        interactive: false,
         harness: "some-agent".to_owned(),
         yolo: true,
     };
+    // Before there was a choice he talked with every one he opened.
+    assert!(load(&talked).choice.expect("a choice").interactive);
     let read = load(&now);
     assert_eq!(read.choice, Some(choice));
     let mut state = LedgerState {

@@ -32,6 +32,7 @@ struct Field {
 
 fn may() -> MayOpen {
     MayOpen {
+        interactive: true,
         harness: "agent".to_owned(),
         harnesses: vec!["agent".to_owned(), "other".to_owned()],
         yolo: true,
@@ -425,6 +426,7 @@ fn an_opening_starts_one_session_in_the_checkout_and_asks_the_app_to_show_it() {
     assert_eq!(opened.arena, ganymede());
     assert_eq!(opened.path, "/home/tester/work/widget");
     let choice = Choice {
+        interactive: true,
         harness: "agent".to_owned(),
         yolo: true,
     };
@@ -513,6 +515,7 @@ fn what_the_slayer_chose_wins_each_by_itself() {
 
     assert_eq!(opened.key, parsed("gadget"));
     let other = Choice {
+        interactive: true,
         harness: "other".to_owned(),
         yolo: false,
     };

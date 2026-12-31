@@ -70,6 +70,7 @@ fn field(test: &str) -> Shell {
 
 fn onboards(w: &World) {
     let may = MayOpen {
+        interactive: true,
         harness: "alpha".to_owned(),
         harnesses: vec!["alpha".to_owned(), "beta".to_owned()],
         yolo: true,

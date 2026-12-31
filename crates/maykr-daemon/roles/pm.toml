@@ -39,5 +39,8 @@ tier = "flagship"
 [open]
 # Unless he chooses otherwise the checks of its harness stay on: it asks him before what the PM
 # may not do. With true it runs with them off (yolo): it can do whatever the account it runs in
-# can. A session the daemon starts by itself does not go by this line.
+# can. A session the daemon starts by itself does not go by this table.
 yolo = false
+# He talks with it at its window. With false it works alone unless he chooses otherwise: it has
+# no question dialog, and what it asks goes on beads.
+interactive = true

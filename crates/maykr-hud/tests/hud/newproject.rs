@@ -21,6 +21,7 @@ const BOX: &str = "New Project";
 
 fn may() -> MayOpen {
     MayOpen {
+        interactive: true,
         harness: "agent".to_owned(),
         harnesses: vec!["agent".to_owned(), "other".to_owned()],
         yolo: true,
@@ -350,6 +351,7 @@ fn y_opens_the_session_with_what_the_box_shows() {
     let launched = mux.launched(&ganymede, &summon(&parsed("gadget")));
     let run = launched.expect("the session").run;
     let chosen = Choice {
+        interactive: true,
         harness: "other".to_owned(),
         yolo: false,
     };

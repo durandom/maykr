@@ -23,7 +23,7 @@ use maykr_daemon::allowed::{Allowed, Known, NotAllowed};
 use maykr_daemon::arenas::ARENAS;
 use maykr_daemon::files::{self, DEFAULT_LIMITS, OpenByHand};
 use maykr_daemon::launch::{
-    CONVERSATION, HOUSE, OPENED, OPENING, TOKEN as TOKEN_FILE, session_dir,
+    CONVERSATION, HOUSE, OPENED, OPENED_ALONE, OPENING, TOKEN as TOKEN_FILE, session_dir,
 };
 use maykr_daemon::programs::PROGRAMS;
 use maykr_daemon::{
@@ -73,7 +73,11 @@ fn entry(harness: &str) -> Allowed {
 
 fn choice(harness: &str, yolo: bool) -> Choice {
     let harness = harness.to_owned();
-    Choice { harness, yolo }
+    Choice {
+        harness,
+        yolo,
+        interactive: true,
+    }
 }
 
 fn role() -> RoleSetup {
@@ -253,7 +257,10 @@ fn uac_started(yolo_alone: &[&str], opened: Option<Choice>) -> (String, String) 
         may: vec![May::Read],
         // What the Slayer is proposed when he opens it is for whoever asks
         // him. Here it counts for nothing.
-        open: Some(OpenByHand { yolo: true }),
+        open: Some(OpenByHand {
+            yolo: true,
+            interactive: true,
+        }),
         yolo_alone: yolo_alone.iter().map(|&name| name.to_owned()).collect(),
         ..role()
     };
@@ -324,6 +331,37 @@ fn what_the_slayer_chose_decides_for_a_session_he_opened_whatever_the_list_says(
     }
 }
 
+/// The Slayer opened it and left it alone: whatever yolo says, nothing is
+/// asked at the window, and it is told where its questions go.
+#[test]
+fn an_opened_session_that_is_not_interactive_asks_on_beads_alone() {
+    for yolo in [true, false] {
+        let alone = Choice {
+            interactive: false,
+            ..choice("fake", yolo)
+        };
+
+        let (first, file) = uac_started(&[], Some(alone));
+
+        assert!(file.contains("unlisted: deny\n"), "{file}");
+        assert_eq!(file.contains("checks: off\n"), yolo, "{file}");
+        assert!(first.ends_with(OPENED_ALONE), "{first:?}");
+    }
+    let said: Vec<&str> = OPENED_ALONE.split_whitespace().collect();
+    let said = said.join(" ");
+    for must in [
+        "leaves you to work alone",
+        "Ask nothing in this window",
+        "with `maykr ask`",
+        "`maykr report waiting --bead <decision>`",
+        "Go and hold are the Slayer's",
+        "stay out of the Slayer's checkouts",
+    ] {
+        assert!(said.contains(must), "it does not say {must:?}");
+    }
+    assert!(OPENED_ALONE.lines().all(|line| line.len() <= 100));
+}
+
 #[test]
 fn an_opened_session_is_told_who_sits_there_and_what_a_report_does_not_end() {
     let (first, file) = uac_started(&[], Some(choice("fake", true)));
@@ -349,11 +387,14 @@ fn an_opened_session_is_told_who_sits_there_and_what_a_report_does_not_end() {
         "never as somebody else",
         "They do not widen what you may do",
         // A question is kept on a bead and settled here.
-        "put it on its bead with `maykr ask` and go on with what does not need the answer",
+        "Never ask the Slayer anything that is not on a bead yet",
+        "First `maykr ask <bead>`",
+        "also when you are told to settle something in this window",
+        "go on with what does not need the answer",
         "`maykr list --kind decision --state open`",
         "one at a time",
         "`maykr decided <decision>`",
-        "Only what they said",
+        "Write down only what they said",
         "A decision is no go",
         "Run `maykr brief` now, alone on its line",
         "`maykr briefing`",
@@ -1392,6 +1433,7 @@ fn the_guard_of_the_place_reaches_the_harness() {
         let id = id();
         let mut spec = spec(&id);
         spec.run.opened = Some(Choice {
+            interactive: true,
             harness: "fake".to_owned(),
             yolo,
         });

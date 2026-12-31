@@ -94,8 +94,17 @@ pub struct Choice {
     pub harness: String,
     /// The checks of the harness are off (yolo): the Session does what it
     /// wants without a question. Else it asks the Slayer before what its
-    /// role may not do.
+    /// role may not do, or is refused it where it is not interactive.
     pub yolo: bool,
+    /// The Slayer talks with it at its window, and it may open a dialog
+    /// there. Else it works alone and never waits at the window: what it
+    /// asks goes on a bead. A choice from before this was one is `true`.
+    #[serde(default = "yes")]
+    pub interactive: bool,
+}
+
+const fn yes() -> bool {
+    true
 }
 
 /// What a harness is asked to plan a session for.

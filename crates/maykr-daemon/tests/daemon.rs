@@ -206,6 +206,7 @@ impl Projects for Factory {
     /// The coordinating role of every Project, as its shipped file says it.
     fn openings(&self, _: &ProjectKey) -> BTreeMap<RoleName, MayOpen> {
         let may = MayOpen {
+            interactive: true,
             harness: "alpha".to_owned(),
             harnesses: vec!["alpha".to_owned()],
             yolo: true,
@@ -1024,6 +1025,7 @@ fn a_beat_that_was_cut_goes_on_with_the_next_one_after_the_other_projects() {
 /// died in the call. Gives the summon it runs under.
 fn open(stage: &Stage, project: &ProjectKey) -> SummonId {
     let opening = Verb::SeatOpen {
+        interactive: None,
         role: parsed("uac"),
         harness: None,
         yolo: None,

@@ -61,6 +61,8 @@
 //!   makes every other failure and a timeout stop it too. The commands of
 //!   a skill that run while it loads are no tool calls (hooks; read on
 //!   2026-12-26).
+//! - `--disallowedTools AskUserQuestion` takes away the tool that opens a
+//!   question dialog, in yolo too, where nobody is there to answer.
 //! - `--no-chrome` keeps the browser extension out, and the question
 //!   about it.
 //! - `--bare` and `--safe-mode` would be the short way to a clean start
@@ -150,8 +152,12 @@ impl HarnessConfig for ClaudeHarness {
             "--strict-mcp-config".to_owned(),
             "--permission-mode".to_owned(),
             config::permission_mode(ask).to_owned(),
-            "--no-chrome".to_owned(),
         ];
+        if !ask.asks {
+            // The option takes a list: another option has to follow.
+            args.extend(["--disallowedTools", "AskUserQuestion"].map(str::to_owned));
+        }
+        args.push("--no-chrome".to_owned());
         for plugin in ask.profile.plugins() {
             args.extend(["--plugin-dir".to_owned(), text(Path::new(plugin))?]);
         }

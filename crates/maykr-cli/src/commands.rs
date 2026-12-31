@@ -1131,11 +1131,17 @@ pub static COMMANDS: &[Command] = &[
                 "on|off",
                 "on: it can do whatever the account it runs under can, also while nobody looks; off: it asks you before what its role may not do (default: what its role file proposes)",
             ),
+            Flag::value(
+                "interactive",
+                "on|off",
+                "on: you talk with it at its window; off: it works alone, opens no question dialog and puts what it asks on beads (default: what its role file proposes)",
+            ),
         ],
         examples: &[
             "maykr open",
             "maykr open uac",
             "maykr open uac --yolo off --project maykr",
+            "maykr open pm --interactive off",
         ],
         // The terminal is added in `run`: it comes from the environment.
         build: |p| {
@@ -1147,6 +1153,7 @@ pub static COMMANDS: &[Command] = &[
                 role: p.typed(0)?,
                 harness: p.opt("harness").map(str::to_owned),
                 yolo: opening::yolo(p)?,
+                interactive: opening::interactive(p)?,
                 asked_from: None,
             })
         },

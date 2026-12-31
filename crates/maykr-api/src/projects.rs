@@ -49,6 +49,8 @@ pub struct MayOpen {
     /// Whether the role file proposes that the checks of the harness are
     /// off (yolo).
     pub yolo: bool,
+    /// Whether the role file proposes that the Slayer talks with it.
+    pub interactive: bool,
     /// The harnesses the daemon knows that may not run it, each with a text
     /// that says why and what to change.
     pub refused: BTreeMap<String, String>,

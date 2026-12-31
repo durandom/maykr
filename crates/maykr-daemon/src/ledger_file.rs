@@ -169,6 +169,13 @@ struct SeatedForm {
 struct ChoiceForm {
     harness: String,
     yolo: bool,
+    /// The Slayer talked with every session they opened before this was one.
+    #[serde(default = "yes")]
+    interactive: bool,
+}
+
+const fn yes() -> bool {
+    true
 }
 
 impl SeatedForm {
@@ -192,7 +199,11 @@ impl SeatedForm {
             program_name,
             tracker: seated.tracker,
             since: seated.since,
-            choice: (seated.choice).map(|Choice { harness, yolo }| ChoiceForm { harness, yolo }),
+            choice: seated.choice.map(|choice| ChoiceForm {
+                harness: choice.harness,
+                yolo: choice.yolo,
+                interactive: choice.interactive,
+            }),
         }
     }
 
@@ -219,7 +230,11 @@ impl SeatedForm {
             terminal,
             tracker: self.tracker,
             since: self.since,
-            choice: (self.choice).map(|ChoiceForm { harness, yolo }| Choice { harness, yolo }),
+            choice: self.choice.map(|choice| Choice {
+                harness: choice.harness,
+                yolo: choice.yolo,
+                interactive: choice.interactive,
+            }),
         })
     }
 }

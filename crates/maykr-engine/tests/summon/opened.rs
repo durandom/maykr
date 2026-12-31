@@ -33,6 +33,7 @@ fn token() -> Secret {
 /// What the Slayer chose for the session.
 fn choice() -> Choice {
     Choice {
+        interactive: true,
         harness: "some-agent".to_owned(),
         yolo: true,
     }
@@ -147,6 +148,7 @@ fn an_opened_session_is_listed_once_and_holds_the_seat() {
     // what was chosen for that one.
     let again = opening(&w, &tracker, "o-2");
     let other = Choice {
+        interactive: true,
         harness: "other-agent".to_owned(),
         yolo: false,
     };
@@ -184,6 +186,7 @@ fn opened_on(w: &World, harness: &str) -> Option<String> {
     w.catch_up();
     let opening = opening(w, &tracker, "o-1");
     let choice = Choice {
+        interactive: true,
         harness: harness.to_owned(),
         yolo: false,
     };

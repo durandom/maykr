@@ -43,6 +43,7 @@ fn a_record_goes_into_a_file_and_comes_back() {
         base: "main".to_owned(),
         old: Some(PathBuf::from("/work/widget/.bare")),
         choice: Choice {
+            interactive: true,
             harness: "agent".to_owned(),
             yolo: true,
         },

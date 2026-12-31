@@ -82,7 +82,12 @@ pub fn opened(opened: &SeatOpenedView) -> String {
     let mut says = match &opened.started {
         Some(started) => {
             let yolo = on_or_off(started.yolo);
-            format!("{who} is open ({}, yolo {yolo})", started.harness)
+            let alone = if started.interactive {
+                ""
+            } else {
+                ", works alone"
+            };
+            format!("{who} is open ({}, yolo {yolo}{alone})", started.harness)
         }
         None => format!("{who} was open already"),
     };

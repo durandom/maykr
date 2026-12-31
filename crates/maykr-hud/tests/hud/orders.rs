@@ -105,6 +105,7 @@ fn only_a_yes_opens_and_only_enter_goes_in_whatever_order_the_answers_come() {
                     role,
                     harness,
                     yolo,
+                    interactive,
                 }) => {
                     opened += 1;
                     assert_eq!(key, Some(KeyCode::Char('y')), "seed {seed}:\n{screen}");
@@ -117,6 +118,7 @@ fn only_a_yes_opens_and_only_enter_goes_in_whatever_order_the_answers_come() {
                     let named = [
                         ("role", role.as_str()),
                         ("harness", harness),
+                        ("interactive", if *interactive { "on" } else { "off" }),
                         ("yolo", yolo),
                     ];
                     for (name, chosen) in named {
@@ -174,12 +176,14 @@ fn lets_open(projects: &FakeProjects) {
     projects.configure_openings(&parsed("maykr"), |openings| {
         for (role, choice) in [("uac", ("alpha", true)), ("pm", ("beta", false))] {
             let choice = Choice {
+                interactive: true,
                 harness: choice.0.to_owned(),
                 yolo: choice.1,
             };
             openings.insert(
                 parsed(role),
                 maykr_api::MayOpen {
+                    interactive: true,
                     harness: choice.harness,
                     harnesses: vec!["alpha".to_owned(), "beta".to_owned()],
                     yolo: choice.yolo,

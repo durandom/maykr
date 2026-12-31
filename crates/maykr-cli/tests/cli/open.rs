@@ -36,6 +36,7 @@ fn open(w: &World) -> String {
 /// file names, `harnesses` those that may run it.
 fn lets_open(w: &World, role: &str, harness: &str, harnesses: &[&str], yolo: bool) {
     let may = MayOpen {
+        interactive: true,
         harness: harness.to_owned(),
         harnesses: harnesses.iter().map(|&name| name.to_owned()).collect(),
         yolo,
@@ -62,12 +63,12 @@ fn open_without_a_role_lists_what_can_be_opened() {
     let list = w.toon(&w.slayer, &["open"]);
 
     let wanted = "\
-openings[2]{role,arena,harness,harnesses,yolo}:
-  uac,ganymede,alpha,alpha|beta,on
-  pm,ganymede,beta,beta,off
+openings[2]{role,arena,harness,harnesses,yolo,interactive}:
+  uac,ganymede,alpha,alpha|beta,on,on
+  pm,ganymede,beta,beta,off,on
 help[2]:
   Run `maykr open <role>` to open one, or to go to it when it is open
-  Add `--harness <name>` or `--yolo on|off` to open it otherwise than its role file says
+  Add `--harness <name>`, `--yolo on|off` or `--interactive on|off` to open it otherwise than its role file says
 ";
     assert_eq!(list, wanted);
     // Nothing was opened by looking.
@@ -94,7 +95,7 @@ fn a_role_whose_own_harness_may_not_run_says_which_one_to_name() {
 
     let list = w.toon(&w.slayer, &["open"]);
 
-    let rows = "\n  uac,ganymede,gamma,alpha|beta,on\n  pm,ganymede,gamma,\"\",off\n";
+    let rows = "\n  uac,ganymede,gamma,alpha|beta,on,on\n  pm,ganymede,gamma,\"\",off,on\n";
     assert!(list.contains(rows), "{list}");
     let other = "\n  The harness gamma may not run uac now: name another with `--harness alpha`\n";
     assert!(list.contains(other), "{list}");
@@ -137,6 +138,7 @@ fn open_says_where_it_is_and_whether_it_is_shown() {
          opened: true\n\
          harness: alpha\n\
          yolo: on\n\
+         interactive: on\n\
          help[2]:\n  \
            {WHERE}\n  \
            {LEAVE}\n",
@@ -301,17 +303,27 @@ fn harness_and_yolo_are_carried_and_another_word_for_yolo_is_a_usage_error() {
     let (w, _) = project();
     lets_open(&w, "uac", "alpha", &["alpha", "beta"], true);
 
-    let line = ["open", "uac", "--harness", "beta", "--yolo", "off"];
+    let line = [
+        "open",
+        "uac",
+        "--harness",
+        "beta",
+        "--yolo",
+        "off",
+        "--interactive",
+        "off",
+    ];
     let out = w.toon(&w.slayer, &line);
 
     assert!(
-        out.contains("\nopened: true\nharness: beta\nyolo: off\n"),
+        out.contains("\nopened: true\nharness: beta\nyolo: off\ninteractive: off\n"),
         "{out}"
     );
     // That is what the session was started as.
     let id = w.running(&uac()).expect("a session");
     let launched = w.projects.mux().launched(&ganymede(), &id);
     let chosen = Choice {
+        interactive: false,
         harness: "beta".to_owned(),
         yolo: false,
     };
@@ -320,6 +332,11 @@ fn harness_and_yolo_are_carried_and_another_word_for_yolo_is_a_usage_error() {
     for word in ["yes", "true", "ON", "", "--json"] {
         let said = wrong(&["open", "uac", "--yolo", word]);
         assert!(said.contains("--yolo takes on or off"), "{word:?}: {said}");
+        let said = wrong(&["open", "uac", "--interactive", word]);
+        assert!(
+            said.contains("--interactive takes on or off"),
+            "{word:?}: {said}"
+        );
     }
     let said = wrong(&["open", "uac", "--yolo"]);
     assert!(said.contains("--yolo needs a value: <on|off>"), "{said}");
@@ -440,7 +457,7 @@ fn with_json_an_opening_is_one_line_without_a_token() {
     assert_eq!(opened["type"], "seat_opened");
     assert_eq!(opened["seat"], "uac@maykr");
     assert_eq!(opened["arena"], "ganymede");
-    let started = json!({ "harness": FakeProjects::HARNESS, "yolo": true });
+    let started = json!({ "harness": FakeProjects::HARNESS, "yolo": true, "interactive": true });
     assert_eq!(opened["started"], started);
     // Whether an app shows it is said there, too.
     assert_eq!(opened["shown"]["is"], "no");

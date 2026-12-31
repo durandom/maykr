@@ -97,6 +97,7 @@ fn a_session_the_daemon_starts_by_itself_names_no_choice() {
     // who it is: no mux keeps it, and its program is not told.
     let without = spec.environment();
     spec.run.opened = Some(Choice {
+        interactive: true,
         harness: "some-agent".to_owned(),
         yolo: true,
     });

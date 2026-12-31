@@ -36,13 +36,18 @@ fn started_as(factory: &Factory, seat: &SeatAddress) -> Option<Choice> {
 
 fn choice(harness: &str, yolo: bool) -> Option<Choice> {
     let harness = harness.to_owned();
-    Some(Choice { harness, yolo })
+    Some(Choice {
+        harness,
+        yolo,
+        interactive: true,
+    })
 }
 
 /// From now on the Slayer may open this role of `maykr`. `harness` is the
 /// one its role file names, `harnesses` those that may run it.
 fn lets_open(factory: &Factory, role: &str, harness: &str, harnesses: &[&str], yolo: bool) {
     let may = MayOpen {
+        interactive: true,
         harness: harness.to_owned(),
         harnesses: harnesses.iter().map(|&name| name.to_owned()).collect(),
         yolo,
@@ -68,6 +73,7 @@ fn apps(factory: &Factory, apps: &[&str]) {
 
 fn open(role: &str, harness: &str, yolo: bool) -> Ask {
     Ask::Open {
+        interactive: true,
         project: parsed("maykr"),
         role: parsed(role),
         harness: harness.to_owned(),
@@ -879,7 +885,7 @@ fn what_an_opening_means_is_read_to_its_end_before_a_yes_opens_one() {
     assert!(screen.contains("y open"), "{screen}");
     // Another choice is another text: it is read anew.
     let screen = m.desk.key(KeyCode::Right);
-    assert!(line(&screen, "yolo").contains("‹ off ›"), "{screen}");
+    assert!(line(&screen, "interactive").contains("‹ off ›"), "{screen}");
     m.desk.key(KeyCode::Right);
     m.desk.press("y");
     assert_eq!(asked(&factory), 0);
@@ -889,7 +895,7 @@ fn what_an_opening_means_is_read_to_its_end_before_a_yes_opens_one() {
     }
     m.desk.key(KeyCode::Up);
     let screen = m.desk.key(KeyCode::Right);
-    assert!(line(&screen, "yolo").contains("‹ off ›"), "{screen}");
+    assert!(line(&screen, "interactive").contains("‹ off ›"), "{screen}");
     m.desk.key(KeyCode::Right);
     for _ in 0..30 {
         m.desk.key(KeyCode::Down);
@@ -949,6 +955,7 @@ fn an_answer_nobody_waits_for_changes_no_screen() {
     m.desk.hud.key(KeyCode::Char('y'));
     let ask = m.desk.hud.write().expect("something to send");
     let other = m.desk.source.answer(Ask::Open {
+        interactive: true,
         project: parsed("other"),
         role: parsed("uac"),
         harness: "alpha".to_owned(),
@@ -1068,7 +1075,7 @@ fn the_lines_of_the_choice_can_be_clicked() {
     several(&m.desk.factory);
     m.desk.size = (60, 9);
     m.desk.press("o");
-    for _ in 0..3 {
+    for _ in 0..4 {
         m.desk.key(KeyCode::Down);
     }
     let screen = m.desk.screen();
@@ -1091,9 +1098,10 @@ fn the_box_as_it_is_drawn() {
         lines.join("\n"),
         "\
 ┌ Open a session in maykr ─────────────────────────────────────────────────┐
-│ role       uac      the only one that is opened by hand here             │
-│ harness    alpha    the only one that may run it                         │
-│ yolo     ‹ off ›    it asks you before what its role may not do          │
+│ role          uac      the only one that is opened by hand here          │
+│ harness       alpha    the only one that may run it                      │
+│ yolo        ‹ off ›    it asks you before what its role may not do       │
+│ interactive ‹ on ›     it asks you at its window                         │
 │                                                                          │
 │ It gets the tab `uac` in the session `maykr` of the mux on ganymede. It  │
 │ stays until you leave it, also after a report, and mail for the seat     │
@@ -1113,9 +1121,10 @@ fn the_box_as_it_is_drawn() {
         lines.join("\n"),
         "\
 ┌ Open a session in maykr ─────────────────────────────────────────────────────────────────────────┐
-│ role     ‹ uac ›                                                                                 │
-│ harness  ‹ alpha ›                                                                               │
-│ yolo     ‹ on ›     its harness checks nothing                                                   │
+│ role        ‹ uac ›                                                                              │
+│ harness     ‹ alpha ›                                                                            │
+│ yolo        ‹ on ›     its harness checks nothing                                                │
+│ interactive ‹ on ›     it asks you at its window                                                 │
 │                                                                                                  │
 │ It gets the tab `uac` in the session `maykr` of the mux on ganymede. It stays until you leave    │
 │ it, also after a report, and mail for the seat goes to it.                                       │
@@ -1127,6 +1136,34 @@ fn the_box_as_it_is_drawn() {
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘",
         "{screen}"
     );
+}
+
+/// One that works alone: it is said before the yes, sent as chosen, and what
+/// came of it says so.
+#[test]
+fn whether_it_talks_with_the_slayer_is_chosen_too() {
+    let mut m = mission();
+    let screen = m.desk.press("o");
+    assert!(line(&screen, "interactive").contains("‹ on ›"), "{screen}");
+    for _ in 0..3 {
+        m.desk.key(KeyCode::Down);
+    }
+
+    let screen = m.desk.key(KeyCode::Right);
+
+    assert!(line(&screen, "interactive").contains("‹ off ›"), "{screen}");
+    assert!(
+        screen.contains("it works alone, and asks on beads"),
+        "{screen}"
+    );
+    assert!(
+        screen.contains("what its role may not do is refused"),
+        "{screen}"
+    );
+    let screen = m.desk.press("y");
+    let started = started_as(&m.desk.factory, &uac()).expect("it was opened");
+    assert!(!started.interactive);
+    assert!(screen.contains("works alone"), "{screen}");
 }
 
 /// Names that are longer than their place are cut, and it is seen that they
@@ -1143,10 +1180,13 @@ fn long_names_in_the_box_are_cut_cleanly() {
 
     let (_, lines) = boxed(&screen, "Open a session");
     assert!(lines.iter().all(|line| line.chars().count() == 76));
-    assert!(lines[1].starts_with("│ role       uac "), "{screen}");
-    assert!(lines[2].starts_with("│ harness  ‹ a-harness-"), "{screen}");
+    assert!(lines[1].starts_with("│ role          uac "), "{screen}");
+    assert!(
+        lines[2].starts_with("│ harness     ‹ a-harness-"),
+        "{screen}"
+    );
     assert!(lines[2].contains("… ›"), "{screen}");
-    assert!(lines[3].starts_with("│ yolo     ‹ off ›"), "{screen}");
+    assert!(lines[3].starts_with("│ yolo        ‹ off ›"), "{screen}");
     assert!(lines[1].ends_with("… │"), "the note is cut:\n{screen}");
 }
 
