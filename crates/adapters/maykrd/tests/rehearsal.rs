@@ -761,7 +761,8 @@ fn the_slayer_chooses_whom_to_open_and_goes_from_one_session_to_another() {
         "{open}"
     );
     let foot = browser.key(KeyCode::Esc);
-    let says = "pm of widget is open (claude, yolo on) · not shown: no app is connected";
+    let says =
+        "pm of widget is open (claude, yolo on, works alone) · not shown: no app is connected";
     assert!(foot.contains(says), "{foot}");
 
     browser.opens_in("widget");
@@ -772,6 +773,11 @@ fn the_slayer_chooses_whom_to_open_and_goes_from_one_session_to_another() {
         box_.contains("‹ uac ›") && box_.contains("‹ off ›"),
         "{box_}"
     );
+    // The role file of an old home does not say that it is talked with.
+    assert!(box_.contains("it works alone, and asks on beads"), "{box_}");
+    browser.key(KeyCode::Down);
+    let box_ = browser.key(KeyCode::Right);
+    assert!(box_.contains("it asks you at its window"), "{box_}");
     let open = browser.press('y');
     assert!(open.contains("uac of widget is open."), "{open}");
     assert!(open.contains("started without yolo"), "{open}");

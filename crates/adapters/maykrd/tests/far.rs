@@ -467,15 +467,15 @@ fn what_can_be_opened_is_what_the_role_files_say_when_the_daemon_starts() {
         rest.add(&project).unwrap();
         rest
     };
-    let may = |yolo| MayOpen {
-        interactive: true,
+    let may = |yolo, interactive| MayOpen {
+        interactive,
         harness: "claude".to_owned(),
         harnesses: vec!["claude".to_owned()],
         yolo,
         refused: BTreeMap::new(),
     };
-    let pm = || ("pm".parse().unwrap(), may(false));
-    let uac = |yolo| ("uac".parse().unwrap(), may(yolo));
+    let pm = || ("pm".parse().unwrap(), may(false, false));
+    let uac = |yolo| ("uac".parse().unwrap(), may(yolo, true));
     let role = "projects/widget/roles/uac.toml";
     let rest = start();
 
@@ -485,6 +485,10 @@ fn what_can_be_opened_is_what_the_role_files_say_when_the_daemon_starts() {
     assert_eq!(rest.openings(&project), [pm(), uac(true)].into());
     let rest = start();
     assert_eq!(rest.openings(&project), [pm(), uac(false)].into());
+    // Without the line it works alone.
+    it.site.edit(role, "\ninteractive = true\n", "\n");
+    let alone = ("uac".parse().unwrap(), may(false, false));
+    assert_eq!(start().openings(&project), [pm(), alone].into());
     // Without the table nobody opens it.
     it.site.edit(role, "\n[open]\n", "\n");
     assert_eq!(start().openings(&project), [pm()].into());
