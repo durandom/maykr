@@ -258,11 +258,17 @@ impl Transport for Watched<'_> {
     }
 }
 
+/// The id of an old bead. The store makes ids of up to eight letters and
+/// digits by chance, the tracker's before the old beads come: with a short
+/// number one of these would now and then have the same, and stay behind.
+fn id(n: usize) -> String {
+    format!("shop-{n:09}")
+}
+
 /// `many` old beads: a tree of epics with twenty below each, chains among
 /// them, two comments and more on each. A child and what waits stand before
 /// what they need, so the order of the file is of no use.
 fn rows(many: usize, comments: usize) -> String {
-    let id = |n: usize| format!("shop-{n}");
     let mut rows = Vec::new();
     for n in 0..many {
         let mut links = Vec::new();
@@ -315,13 +321,13 @@ fn rows(many: usize, comments: usize) -> String {
 
 /// Has three beads of an export wait for each other in a ring. The tool lets
 /// nobody make one, and a store of long ago may have it.
-fn tie_a_ring(file: &Path, ring: [&str; 3]) {
+fn tie_a_ring(file: &Path, ring: &[String; 3]) {
     let text = fs::read_to_string(file).unwrap();
     let mut lines = Vec::new();
     for line in text.lines() {
         let mut row: Value = serde_json::from_str(line).unwrap();
         if let Some(n) = ring.iter().position(|id| row["id"] == *id) {
-            let to = ring[(n + 1) % 3];
+            let to = &ring[(n + 1) % 3];
             row["dependencies"] =
                 json!([{ "issue_id": ring[n], "depends_on_id": to, "type": "blocks" }]);
         }
@@ -386,8 +392,8 @@ fn a_store_of_thousands_comes_over_in_pieces_also_when_the_daemon_is_killed() {
     let words = words.replace("<file>", file.to_str().unwrap());
     let words: Vec<&str> = words.split(' ').skip(1).collect();
     place.old(&words, None);
-    let ring = ["shop-41", "shop-42", "shop-1043"];
-    tie_a_ring(&file, ring);
+    let ring = [id(41), id(42), id(1043)];
+    tie_a_ring(&file, &ring);
     let Backlog { beads: old, .. } = maykr_old_store::read_file(&file).unwrap();
     assert_eq!(old.len(), many);
     let file = file.to_str().unwrap().to_owned();
@@ -455,7 +461,10 @@ fn a_store_of_thousands_comes_over_in_pieces_also_when_the_daemon_is_killed() {
         .map(|l| (l.from.as_str(), l.to.as_str()))
         .collect();
     assert_eq!(open, whole);
-    assert!(open.len() == 1 && ring.contains(&open[0].0), "{open:?}");
+    assert!(
+        open.len() == 1 && ring.iter().any(|id| id == open[0].0),
+        "{open:?}"
+    );
     let tracker = held.values().find(|bead| bead.kind == BeadKind::Tracker);
     let comments = &tracker.expect("the tracker").comments;
     assert_eq!(comments.len(), 1, "told once, by the run that got through");
@@ -528,7 +537,7 @@ fn a_daemon_killed_in_the_middle_of_a_piece_loses_nothing_and_doubles_nothing() 
     let words = words.replace("<file>", file.to_str().unwrap());
     let words: Vec<&str> = words.split(' ').skip(1).collect();
     place.old(&words, None);
-    tie_a_ring(&file, ["shop-41", "shop-42", "shop-643"]);
+    tie_a_ring(&file, &[id(41), id(42), id(643)]);
     let old = maykr_old_store::read_file(&file).unwrap().beads;
     let file = file.to_str().unwrap().to_owned();
     let line = ["project", "adopt", "shop", &file, "--apply"];

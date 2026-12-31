@@ -3688,6 +3688,13 @@ Project, spend metering, Arena fail-over, role memory, Keycard as a block.
       shell of that system takes no `--` behind the short form of a signal; it is
       `kill -s KILL` now. A test runs the watcher in every shell the system has, so the
       host of the build sees it too.
+      Mended after the CI run of `answer`, which showed two faults of this package. The
+      watcher took the directory away as soon as the old tool had ended, now and then before
+      the caller had read the file: "the export is empty", and nothing came over. It waits
+      for the caller now. And the kill test ended a bead short once more, this time with the
+      reason in its answer: the tracker had got the id `shop-170` by chance, so the old bead
+      of that id was named as taken and stayed behind, as decided. The test's old beads have
+      ids now that the store never makes.
       Done, package `hudhome`: the daemon keeps one standing HUD on its host, in the session
       `hud` of the mux (the Slayer, 2026-12-27: to start the HUD is maykr's business). After
       `q` the installed version starts again; a HUD that runs says when a new one is there.
