@@ -7,11 +7,12 @@ use std::collections::BTreeSet;
 use thiserror::Error;
 
 use super::effective::{judge, path};
-use super::{Go, STEER_GO, Steering, is_reserved_label, is_reserved_metadata};
+use super::{ANSWER, Go, STEER_GO, Steering, is_reserved_label, is_reserved_metadata};
 use crate::protocol::{ALARM, ALARM_ENTRY, INBOX, INBOX_ENTRY, REPLY_TO, WAITING_ON};
 use crate::{
-    Actor, Adopted, Adoption, Bead, BeadError, BeadFilter, BeadId, BeadStore, BeadUpdate, Change,
-    ChangeSeq, ClaimNumber, Fact, NewBead, OldBead, SeatAddress, Timestamp, field,
+    Actor, Adopted, Adoption, Bead, BeadError, BeadFilter, BeadId, BeadKind, BeadState, BeadStore,
+    BeadUpdate, Change, ChangeSeq, ClaimNumber, Fact, NewBead, OldBead, SeatAddress, Timestamp,
+    field,
 };
 
 /// A write someone intends to make: one per writing verb of the Bead facade,
@@ -57,6 +58,11 @@ pub enum Write<'a> {
     },
     Release {
         bead: &'a BeadId,
+    },
+    /// What the Slayer decided in a session, written down by its agent.
+    Decided {
+        bead: &'a BeadId,
+        update: &'a BeadUpdate,
     },
     Close {
         bead: &'a BeadId,
@@ -169,7 +175,9 @@ impl Steering {
     /// else:
     /// - no label of the reserved namespace is put on or taken off, and no
     ///   metadata entry steering uses is written, the answer to a decision
-    ///   included;
+    ///   included. An agent has one way to put an answer on an open decision,
+    ///   `Guarded::decided`: what the Slayer said in its session, written
+    ///   down in the name of the agent;
     /// - the label that narrows a go is not taken off;
     /// - title, description and acceptance of a bead that carries a go stay
     ///   as they are, whether that go is in effect, held or void;
@@ -223,6 +231,19 @@ impl Steering {
                     marks(&held, actor, update).or_else(|| rewrite(&held, update))
                 }
             },
+            Write::Decided { bead, update } => {
+                let held = store.show(bead)?;
+                let open = held.kind == BeadKind::Decision && held.state != BeadState::Closed;
+                let steers = |(key, value): &(&String, &Option<String>)| {
+                    let answers = key.as_str() == ANSWER && value.is_some();
+                    is_reserved_metadata(key) && !(is_agent && open && answers)
+                };
+                let steers = update.metadata.iter().find(steers);
+                steers
+                    .map(|(key, _)| Refusal::ReservedMetadata { key: key.clone() })
+                    .or_else(|| marks(&held, actor, update))
+                    .or_else(|| rewrite(&held, update))
+            }
             Write::AddDependency { bead, on } | Write::RemoveDependency { bead, on } => {
                 // Both are asked before either is judged: a bead the store
                 // does not know is "not found", not a refusal.
@@ -422,6 +443,34 @@ impl<S: BeadStore> Guarded<S> {
 
     fn check(&self, actor: &Actor, write: Write<'_>) -> Result<(), BeadError> {
         self.steering.check(&self.store, actor, &write)
+    }
+
+    /// Puts what the Slayer decided in a session on an open decision, in the
+    /// name of the agent that heard it. The update holds the answer and may
+    /// hold no other entry steering uses.
+    pub fn decided(
+        &mut self,
+        actor: &Actor,
+        id: &BeadId,
+        update: BeadUpdate,
+        at: Timestamp,
+    ) -> Result<(), BeadError> {
+        let write = Write::Decided {
+            bead: id,
+            update: &update,
+        };
+        self.check(actor, write)?;
+        self.store.update(actor, id, update, at)
+    }
+
+    /// Takes a decision that has its answer out of the Inbox. One without
+    /// stays there, whoever asks.
+    pub fn settled(&mut self, actor: &Actor, id: &BeadId, at: Timestamp) -> Result<(), BeadError> {
+        let held = self.store.show(id)?;
+        if held.kind != BeadKind::Decision || !held.metadata.contains_key(ANSWER) {
+            return self.remove_label(actor, id, INBOX, at);
+        }
+        self.store.remove_label(actor, id, INBOX, at)
     }
 }
 

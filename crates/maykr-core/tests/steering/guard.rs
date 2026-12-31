@@ -814,3 +814,36 @@ fn a_refusal_says_what_stood_in_the_way() {
         assert_eq!(BeadError::Refused(refusal).to_string(), text);
     }
 }
+
+// What the Slayer decided in a session.
+
+#[test]
+fn an_agent_writes_down_a_decision_and_nothing_else_that_steers() {
+    let mut w = approved();
+    let asker = agent("sentinel@maykr/bead-2");
+    let decision = add_as(&mut w.store, &asker, BeadKind::Decision, "Which way?", None);
+    let answer = || BeadUpdate::new().set_metadata(ANSWER, "left");
+    let reserved = |key: &str| Refusal::ReservedMetadata {
+        key: key.to_owned(),
+    };
+
+    // Not the daemon, not on work, no other entry, and not taken away.
+    let daemon = w.store.decided(&Actor::Daemon, &decision, answer(), t(3));
+    assert_eq!(refused(daemon), reserved(ANSWER));
+    let task = w.one.clone();
+    let on_work = w.store.decided(&asker, &task, answer(), t(3));
+    assert_eq!(refused(on_work), reserved(ANSWER));
+    let more = answer().set_metadata("steer:go.title", "x");
+    let steers = w.store.decided(&asker, &decision, more, t(3));
+    assert_eq!(refused(steers), reserved("steer:go.title"));
+    let gone = BeadUpdate::new().remove_metadata(ANSWER);
+    let gone = w.store.decided(&asker, &decision, gone, t(3));
+    assert_eq!(refused(gone), reserved(ANSWER));
+
+    w.store.decided(&asker, &decision, answer(), t(4)).unwrap();
+    assert_eq!(show(&w.store, &decision).metadata[ANSWER], "left");
+    w.store.close(&asker, &decision, t(5)).unwrap();
+    // What is decided stays.
+    let late = w.store.decided(&asker, &decision, answer(), t(6));
+    assert_eq!(refused(late), reserved(ANSWER));
+}

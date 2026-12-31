@@ -80,6 +80,12 @@ pub enum EngineError {
     /// The decision is closed, with another answer or with none.
     #[error("the decision {bead} is closed")]
     Answered { bead: BeadId },
+    /// What the Slayer decided is written down by the seat they said it to:
+    /// the one that asked, or that of the coordinating role.
+    #[error(
+        "{seat} did not ask {bead}: who asked and the coordinating role write down what was decided"
+    )]
+    NotAsked { bead: BeadId, seat: SeatAddress },
     /// A decision is asked for, with its options; it is not a note.
     #[error("a decision is asked for, not notified")]
     NotANote,

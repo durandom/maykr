@@ -243,6 +243,32 @@ pub static COMMANDS: &[Command] = &[
         },
     },
     Command {
+        path: &["decided"],
+        who: For::Agent,
+        does: "Write down what the Slayer decided in this session about an open question, and why; only what they said",
+        args: &[("decision", true)],
+        flags: &[
+            Flag::value("option", "text", "The option they chose"),
+            Flag::value("text", "text", "Their answer in words"),
+            Flag::value("why", "text", "Their reason, where they gave one"),
+        ],
+        examples: &[
+            "maykr decided maykr-12 --option keep --why \"Two teams still use it.\"",
+            "maykr decided maykr-12 --text \"Neither: drop it.\"",
+        ],
+        build: |p| {
+            if !p.has("option") && !p.has("text") {
+                return Err("a decision needs --option, --text or both".to_owned());
+            }
+            Ok(Verb::Decided {
+                decision: p.typed(0)?,
+                option: p.opt("option").map(str::to_owned),
+                text: p.opt("text").map(str::to_owned),
+                why: p.opt("why").map(str::to_owned),
+            })
+        },
+    },
+    Command {
         path: &["notify"],
         who: For::Agent,
         does: "Put a reply or a notice for the Slayer on a bead",

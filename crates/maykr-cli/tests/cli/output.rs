@@ -1021,3 +1021,26 @@ fn a_worktree_shows_what_would_be_lost_and_the_way_to_discard_it() {
     assert!(out.contains("\nunpublished: 0 commits\n"), "{out}");
     assert!(out.contains("\nuncommitted: 0 files\n"), "{out}");
 }
+
+#[test]
+fn what_was_decided_in_a_session_is_shown_with_the_reason_and_who_wrote_it_down() {
+    let b = busy();
+    let w = &b.m.w;
+    let line = [
+        "decided",
+        &b.decision,
+        "--option",
+        "left",
+        "--why",
+        "It is shorter.",
+    ];
+    assert_eq!(
+        w.toon(&b.session, &line),
+        format!("answered: {}\n", b.decision)
+    );
+    let shown = w.toon(&w.slayer, &["show", &b.decision]);
+    let by = format!("noted-by: {}", sentinel(&b.m.one));
+    for must in ["answer: left", "why: It is shorter.", &by] {
+        assert!(shown.contains(must), "{must:?} is not in {shown}");
+    }
+}

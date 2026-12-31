@@ -368,6 +368,7 @@ fn the_slayer_is_refused_the_verbs_of_a_session() {
             "ack",
             "ask",
             "notify",
+            "decided",
             "forge_credential"
         ]
     );

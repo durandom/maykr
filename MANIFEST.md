@@ -100,7 +100,7 @@ Doom names for actors and places, Beads words for work, plain words for mechanis
 | **Mission** | A goal with an end: a feature, an epic or a milestone. Not a new kind of record: one bead and everything below it. | (a view over beads) | a root bead with children |
 | **Briefing** | The pinned status card of a Project: ELI5, TLDR, evidence, next decision. | get, set, age | a field on the tracker bead |
 | **Bead** | A unit of work with a kind, state, dependencies, labels, metadata and a log. Beads terms are kept. Kinds: idea, epic, task, bug, decision, tracker. | create, show, list, update, comment, label, dep, ready (work kinds only), assign, claim, renew, release, close, watch (numbered changes with actor, before, after) | `bd` with its embedded engine, in the daemon's home |
-| **Steering** | The Slayer's will on a bead, as reserved labels and metadata; the answer to a decision. | preview, apply (on a set), clear, effective, explain | labels on beads |
+| **Steering** | The Slayer's will on a bead, as reserved labels and metadata; the answer to a decision, but for one an agent writes down (Inbox). | preview, apply (on a set), clear, effective, explain | labels on beads |
 | **Rule** | Config: "this change, by this kind of actor, on this kind of bead, triggers this reaction for this role", with bounds. Lives where no agent branch can change it. | validate, match(change) → reactions, explain | a file per Project |
 | **Role** | A durable seat: scope, keycards, memory, degree of freedom. Address `<role>@<project>` or, per bead, `<role>@<project>/<bead>`. **UAC** coordinates one Project. **Sentinel** works one bead. | define, brief (compose from bead, mail, last checkpoint), fill, release | role files |
 | **Keycard** | Authority: which `maykr` verbs, labels, addressees and secrets a role may use. | check, list | a table in the role file |
@@ -109,7 +109,7 @@ Doom names for actors and places, Beads words for work, plain words for mechanis
 | **Arena** | A machine where sessions run, with capabilities and a trust level. | list, capabilities, health | ssh over the tailnet |
 | **Mux** | Starts, observes and stops a session in an Arena. A window is optional; watching is not interacting. | start by id (safe to repeat), list, state, send, stop (nothing is left of it), show it to the human, watch, set mode | `rex` |
 | **Post** | An addressed, durable message between seats. *(proposal)* It is an addressed comment on the bead it concerns; mail without a subject goes on the tracker bead. | send, reply, inbox, ack (= handled) | comments in the work store |
-| **Inbox** | What waits for the Slayer, across Projects: decisions, replies, notices. | ask, notify, list, answer, dismiss | a label on beads |
+| **Inbox** | What waits for the Slayer, across Projects: decisions, replies, notices. A decision is talked over in a session; the seat that asked, or the UAC, writes down what the Slayer said, why, and that it noted it. | ask, notify, list, answer, decided, dismiss | a label on beads |
 | **Summon** | Wakes a seat at least once, with at most one owner taking effect: delivers to its running session or starts one. | intend, fire, receipt, pending, reconcile, cancel | the daemon |
 | **Gate** | The evidence that a change may land: checks, CI, review. | run, verdict for a head on a base | local check + CI |
 | **Forge** | Repository, worktree, branch and landing. Landing style (direct or pull request) and who triggers it are a rule per Project; the UAC is the default. | worktree, sync, publish branch, CI status for a head, land (landed, conflict, refused) | git + GitHub |
@@ -157,7 +157,7 @@ session and goes to it.
 | Exchange | Direction | Where |
 | --- | --- | --- |
 | Status | UAC → Slayer | Briefing, pinned on top |
-| Decision | role → Slayer → role | a decision bead with options and a recommendation |
+| Decision | role → Slayer → role | a decision bead with options and a recommendation; settled in the session, kept on the bead with the reason |
 | Steering | Slayer → factory | reserved labels and metadata on a bead |
 | Conversation | Slayer ↔ a planning or research role | comments on a bead |
 | Interactive | Slayer ↔ a session | the session's window, mode `interactive` |

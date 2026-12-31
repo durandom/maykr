@@ -1229,6 +1229,10 @@ pub fn advice(error: &ApiError, ctx: Option<&Ctx>) -> Vec<String> {
         ErrorCode::NoOption | ErrorCode::NotADecision | ErrorCode::Answered => {
             vec![run("inbox", "to see the decisions and their options")]
         }
+        ErrorCode::NotAsked => vec![run(
+            "list --kind decision --state open",
+            "to see the open questions",
+        )],
         ErrorCode::NoTool => vec![run("tool list", "to see the tools and the Arenas they are on")],
         ErrorCode::NoChange => vec![run("changes", "to see the changes and their numbers")],
         ErrorCode::NoCredential => vec![

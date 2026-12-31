@@ -376,6 +376,12 @@ fn every_verb(w: &World) -> Vec<Verb> {
             option: None,
             text: Some("Left.".to_owned()),
         },
+        Verb::Decided {
+            decision: bead(),
+            option: None,
+            text: Some("Left.".to_owned()),
+            why: Some("It is shorter.".to_owned()),
+        },
         Verb::Dismiss { bead: bead() },
         Verb::Show { bead: bead() },
         Verb::List {

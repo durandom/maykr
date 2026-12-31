@@ -77,6 +77,7 @@ pub fn after(verb: &Verb) -> After {
         Verb::Ask { about: bead, .. }
         | Verb::Notify { bead, .. }
         | Verb::Answer { decision: bead, .. }
+        | Verb::Decided { decision: bead, .. }
         | Verb::Update { bead, .. }
         | Verb::Comment { bead, .. }
         | Verb::LabelAdd { bead, .. }

@@ -321,6 +321,22 @@ fn the_arguments_and_flags_of_a_command_become_the_fields_of_its_verb() {
             },
         ),
         (
+            vec![
+                "decided",
+                "maykr-12",
+                "--option",
+                "keep",
+                "--why",
+                "Two teams use it.",
+            ],
+            Verb::Decided {
+                decision: parsed("maykr-12"),
+                option: Some("keep".to_owned()),
+                text: None,
+                why: Some("Two teams use it.".to_owned()),
+            },
+        ),
+        (
             vec!["list"],
             Verb::List {
                 kind: None,
