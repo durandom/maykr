@@ -63,12 +63,14 @@ const CHARACTERS: usize = 1500;
 
 /// Reads a line with the number of the tool's group, waits for the pipe to
 /// close, and cleans up. A second line says that the tool has ended: its
-/// number may be somebody else's by then. The signal is named with `-s`: one
-/// shell takes no `--` behind `-KILL`.
+/// number may be somebody else's by then. The directory stays until the pipe
+/// closes, also after that line: the caller reads the file then. The signal
+/// is named with `-s`: one shell takes no `--` behind `-KILL`.
 const WATCH: &str = r#"
 dir=$1 group= ended=
 read -r group && read -r ended
 [ -z "$group" ] || [ -n "$ended" ] || kill -s KILL -- "-$group"
+[ -z "$ended" ] || read -r closed
 rm -rf -- "$dir"
 "#;
 
@@ -361,6 +363,34 @@ mod tests {
             let ended = ended.unwrap_or_else(|| panic!("{shell}: the tool lives on"));
             let signal = std::os::unix::process::ExitStatusExt::signal(&ended);
             assert_eq!(signal, Some(9), "{shell}");
+            assert!(!dir.exists(), "{shell}");
+        }
+    }
+
+    /// The caller still reads the file when the tool has ended.
+    #[test]
+    fn the_directory_stays_until_the_caller_is_done_with_it() {
+        for shell in ["/bin/sh", "/bin/dash", "/bin/bash"] {
+            if !Path::new(shell).exists() {
+                continue;
+            }
+            let dir = new_directory(&std::env::temp_dir()).expect("a directory");
+            let mut watcher = Command::new(shell)
+                .args(["-c", WATCH, "sh"])
+                .arg(&dir)
+                .stdin(Stdio::piped())
+                .spawn()
+                .expect("a watcher");
+            let mut pipe = watcher.stdin.take().expect("its pipe");
+            // No group has this number: nothing is to be ended here.
+            writeln!(pipe, "{}\nended", u32::MAX).unwrap();
+
+            thread::sleep(Duration::from_millis(300));
+            let stayed = dir.exists();
+            drop(pipe);
+
+            assert!(watcher.wait().unwrap().success(), "{shell}");
+            assert!(stayed, "{shell}: taken away under the caller");
             assert!(!dir.exists(), "{shell}");
         }
     }
