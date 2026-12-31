@@ -204,8 +204,12 @@ tasks. They are proposals until the Slayer steers them; then the UAC coordinates
 - 2.0 is a new, separate operation with few Projects. No migration is forced. The Slayer,
   2026-12-24: the old beads of a project can be adopted once, from an export of the old
   tool, which the command line may have made (`maykr onboard --adopt`, `maykr project adopt`).
-- A Project is one repository. It is brought in from the HUD; its onboarding session holds no
-  seat and acts as the Slayer until there is a trust model (the Slayer, 2026-12-26).
+- A Project has no repository, one or several (the Slayer, 2026-12-31; until then it was
+  exactly one). How work is brought together is a matter of each repository and never built
+  in. Today's code still knows one repository with a remote; another case is built when a
+  real Project needs it.
+- A Project is brought in from the HUD; its onboarding session holds no seat and acts as the
+  Slayer until there is a trust model (the Slayer, 2026-12-26).
 - Work store: a thin facade; `bd` does ready, claim and dependencies natively.
 - Post between agents runs over beads. No NATS.
 - Mux: `rex` first; no herdr in 2.0.
@@ -218,7 +222,7 @@ tasks. They are proposals until the Slayer steers them; then the UAC coordinates
   Session may run there, and the tool management must work on macOS and Linux alike.
 - The first Project is maykr itself; a second, small one follows for the two-Project case.
 - Landing is a rule per Project; the UAC is the default trigger.
-- "Project" is the repository-level unit; "Mission" is a goal with an end.
+- "Project" is the unit with one work store and one UAC; "Mission" is a goal with an end.
 - A go covers the whole Mission, including beads added below it later.
 - The daemon creates and owns every Project's work store itself, as a directory in its home,
   with `bd`'s embedded engine: no database server, no port, no password, no administrator.
