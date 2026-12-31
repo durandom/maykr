@@ -1599,6 +1599,19 @@ fn in_project<P: Projects, T: Tokens>(
                 decision: decision.clone(),
             })
         }
+        Verb::Decided {
+            decision,
+            option,
+            text,
+            why,
+        } => {
+            let grant = seat()?;
+            let words = (option.as_deref(), text.as_deref(), why.as_deref());
+            engine.decided(&grant.seat, Some(&grant.session), decision, words, now)?;
+            Ok(Reply::Answered {
+                decision: decision.clone(),
+            })
+        }
         Verb::Dismiss { bead } => {
             engine.dismiss(bead, &actor, now)?;
             Ok(Reply::Dismissed { bead: bead.clone() })
@@ -2031,6 +2044,7 @@ impl From<EngineError> for ApiError {
             EngineError::NoSuchOption { .. } => ErrorCode::NoOption,
             EngineError::Answered { .. } => ErrorCode::Answered,
             EngineError::NotSlayer { .. } => ErrorCode::NotSlayer,
+            EngineError::NotAsked { .. } => ErrorCode::NotAsked,
             EngineError::NotCoordinator { .. } => ErrorCode::NotCoordinator,
             EngineError::NoGreenVerdict { .. } => ErrorCode::NoGreenVerdict,
         };

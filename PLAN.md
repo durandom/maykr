@@ -3708,6 +3708,19 @@ Project, spend metering, Arena fail-over, role memory, Keycard as a block.
       in the configuration as an Arena, with the mux's server as a service of its account. What
       a first Sentinel there still needs is the bead `maykr-4j0`. From here on new work is on
       beads in maykr itself, and this plan gets what landed.
+      Done, package `answer` (Slayer, 2026-12-31): a question is kept on a bead, settled in the
+      session, and its answer goes back to the bead: `maykr decided <decision> --option ... --why
+      ...`. An agent that has a question in the middle of its work asks with `maykr ask` and goes
+      on with the rest; when the Slayer sits at a session, it brings the open ones up one by one.
+      Decided (Slayer): no hook reads the answer from the dialog; the models are trusted to write
+      down what was said. Who wrote it down stays on the bead (`noted-by`), and the change is the
+      agent's, never the Slayer's.
+      Decided: a command of its own. `maykr answer` stays the Slayer's, and the entry `answer`
+      stays closed to every other write of an agent. The seat that asked writes it down, or the
+      coordinating role for any seat, since the session of a Sentinel may be long gone; then a
+      comment tells the seat that asked, and wakes it. A decision is no go.
+      Looked at in vega 1.0: `crates/vega-uber-msg` has hooks keep every input of the Slayer, and
+      an answer names the line it comes from. Not reused: the Slayer wants no hook.
 ## Prerequisites
 
 Needed by step 11 unless noted. All are the Slayer's to grant or do.

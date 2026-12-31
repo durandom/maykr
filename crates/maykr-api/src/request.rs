@@ -242,6 +242,16 @@ pub enum Verb {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         text: Option<String>,
     },
+    /// Writes down what the Slayer decided in this session, and why.
+    Decided {
+        decision: BeadId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        option: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        text: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        why: Option<String>,
+    },
     /// Takes a bead out of the Inbox.
     Dismiss {
         bead: BeadId,
@@ -650,6 +660,7 @@ impl Verb {
         "ask",
         "notify",
         "answer",
+        "decided",
         "dismiss",
         "show",
         "list",
@@ -719,6 +730,7 @@ impl Verb {
             Self::Ask { .. } => "ask",
             Self::Notify { .. } => "notify",
             Self::Answer { .. } => "answer",
+            Self::Decided { .. } => "decided",
             Self::Dismiss { .. } => "dismiss",
             Self::Show { .. } => "show",
             Self::List { .. } => "list",
@@ -815,6 +827,7 @@ impl Verb {
             | Self::Ask { .. }
             | Self::Notify { .. }
             | Self::Answer { .. }
+            | Self::Decided { .. }
             | Self::Dismiss { .. }
             | Self::Apply { .. }
             | Self::ProjectAdd { .. }
@@ -852,6 +865,7 @@ impl Verb {
             | Self::Renew { .. }
             | Self::Release { .. }
             | Self::Ack { .. }
+            | Self::Decided { .. }
             | Self::Ask { .. }
             | Self::Notify { .. }
             | Self::ForgeCredential { .. } => Who::Seat,

@@ -298,3 +298,45 @@ fn what_waits_in_one_project_is_what_the_slayer_finds_in_its_inbox() {
     let error = w.api().waiting(&w.project).unwrap_err();
     assert_eq!(error.code, ErrorCode::Unavailable);
 }
+
+#[test]
+fn a_session_writes_down_what_the_slayer_decided_in_it() {
+    let w = world();
+    let slayer = w.slayer();
+    let one = w.sentinel_at_work(&w.one);
+    w.call(&one, Verb::Brief { summon: None }).unwrap();
+    let ask = Verb::Ask {
+        about: w.one.clone(),
+        question: "Keep the old API?".to_owned(),
+        options: vec!["keep".to_owned(), "break".to_owned()],
+        recommendation: None,
+    };
+    let Ok(Reply::Asked { decision }) = w.call(&one, ask) else {
+        panic!("no decision");
+    };
+    let decided = |option: &str| Verb::Decided {
+        decision: decision.clone(),
+        option: Some(option.to_owned()),
+        text: None,
+        why: Some("Two teams use it.".to_owned()),
+    };
+    // The Slayer has a command of their own.
+    assert_eq!(w.refused(&slayer, decided("keep")), ErrorCode::NotASeat);
+    assert_eq!(w.refused(&one, decided("maybe")), ErrorCode::NoOption);
+    assert_eq!(
+        w.call(&one, decided("keep")),
+        Ok(Reply::Answered {
+            decision: decision.clone()
+        })
+    );
+    assert_eq!(w.refused(&one, decided("break")), ErrorCode::Answered);
+    assert_eq!(inbox(&w, &slayer), []);
+    let held = w.store().show(&decision).unwrap();
+    assert_eq!(held.metadata["answer"], "keep");
+    assert_eq!(held.metadata["why"], "Two teams use it.");
+    assert_eq!(held.metadata["noted-by"], sentinel(&w.one).to_string());
+    // Its answer is not on its way any more: a wait for it would never end.
+    let on = maykr_core::WaitingOn::Bead { bead: decision };
+    let report = maykr_core::Report::Waiting { on };
+    assert_eq!(w.refused(&one, Verb::Report { report }), ErrorCode::Closed);
+}

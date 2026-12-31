@@ -21,6 +21,15 @@ pub const INBOX_ENTRY: &str = "inbox.";
 /// Slayer answers. It is set once: only the Slayer changes or removes it.
 pub const REPLY_TO: &str = "reply-to";
 
+/// The metadata entry of a decision that holds why the Slayer decided so,
+/// where they said it.
+pub const WHY: &str = "why";
+
+/// The metadata entry of a decision that names the seat that wrote down what
+/// the Slayer decided in its session. An answer without it is the Slayer's
+/// own hand.
+pub const NOTED_BY: &str = "noted-by";
+
 /// The metadata entry that says what a waiting owner waits on: a bead id, a
 /// seat address or `slayer`. The owner has no session and is not dead; its
 /// lease does not run out while the entry is there. Only the seat that

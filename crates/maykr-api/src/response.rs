@@ -164,6 +164,8 @@ codes! {
     NoOption => "no_option",
     /// The decision is closed, with another answer or with none.
     Answered => "answered",
+    /// The seat did not ask that question and does not coordinate.
+    NotAsked => "not_asked",
     /// Only the coordinating role and the Slayer ask for a landing.
     NotCoordinator => "not_coordinator",
     /// The bead has no green verdict to land on.

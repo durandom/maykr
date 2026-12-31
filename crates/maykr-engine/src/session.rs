@@ -14,7 +14,7 @@ use thiserror::Error;
 
 use crate::brief::hold;
 use crate::engine::{later, tell};
-use crate::inbox::REPLY_TO;
+use crate::inbox::{NOTED_BY, REPLY_TO};
 use crate::pace::Stage;
 use crate::post::{WHAT_TO_DO, post_command};
 use crate::{Engine, EngineError, Ticked};
@@ -293,7 +293,11 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
     ) -> Result<bool, BeadError> {
         let asked_by = closed.metadata.get(REPLY_TO);
         let asked_by = asked_by.and_then(|by| by.parse::<SeatAddress>().ok());
-        let answered = closed.kind == BeadKind::Decision && closed.metadata.contains_key(ANSWER);
+        // One an agent wrote down wakes nobody by itself: who asked wrote it,
+        // or has it by mail.
+        let answered = closed.kind == BeadKind::Decision
+            && closed.metadata.contains_key(ANSWER)
+            && !closed.metadata.contains_key(NOTED_BY);
         if !answered || asked_by.as_ref() != Some(seat) {
             return Ok(false);
         }

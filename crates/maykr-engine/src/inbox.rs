@@ -4,9 +4,9 @@
 
 use maykr_core::steering::ANSWER;
 use maykr_core::{
-    Actor, BeadError, BeadFilter, BeadId, BeadKind, BeadState, BeadStore, BeadUpdate, Forge, Gate,
-    InboxKind, Ledger, LedgerError, LedgerState, Mux, NewBead, Reaction, ReactionIntent,
-    SeatAddress, SessionId, Timestamp,
+    Actor, Bead, BeadError, BeadFilter, BeadId, BeadKind, BeadState, BeadStore, BeadUpdate,
+    Comment, Forge, Gate, InboxKind, Ledger, LedgerError, LedgerState, Mux, NewBead, Reaction,
+    ReactionIntent, SeatAddress, SessionId, Timestamp,
 };
 
 use crate::hold::Stop;
@@ -14,7 +14,7 @@ use crate::landing::Next;
 use crate::pace::Stage;
 use crate::{Engine, EngineError};
 
-pub use maykr_core::protocol::{INBOX, INBOX_ENTRY, REPLY_TO};
+pub use maykr_core::protocol::{INBOX, INBOX_ENTRY, NOTED_BY, REPLY_TO, WHY};
 
 /// The metadata entry of a decision that holds its options, one per line.
 pub const OPTIONS: &str = "options";
@@ -69,6 +69,39 @@ fn note(key: &str, value: &str) -> Option<(u32, InboxKind, String)> {
     let number = key.strip_prefix(INBOX_ENTRY)?.parse().ok()?;
     let (kind, text) = value.split_once(": ")?;
     Some((number, kind.parse().ok()?, text.to_owned()))
+}
+
+/// The words of an answer: one of the options of the decision, a text, or
+/// both.
+fn answer_of(held: &Bead, chosen: Option<&str>, text: Option<&str>) -> Result<String, EngineError> {
+    let bead = || held.id.clone();
+    if held.kind != BeadKind::Decision {
+        return Err(EngineError::NotADecision { bead: bead() });
+    }
+    let options = held.metadata.get(OPTIONS);
+    let mut options = options.map_or("", String::as_str).lines();
+    match (chosen, text) {
+        (None, None) => Err(EngineError::NoAnswer { bead: bead() }),
+        (Some(option), _) if !options.any(|held| held == option) => {
+            let option = option.to_owned();
+            Err(EngineError::NoSuchOption {
+                bead: bead(),
+                option,
+            })
+        }
+        (Some(option), Some(text)) => Ok(format!("{option}\n{text}")),
+        (Some(only), None) | (None, Some(only)) => Ok(only.to_owned()),
+    }
+}
+
+/// Whether a decision holds this very answer.
+fn same(held: &Bead, answer: &str) -> Result<(), EngineError> {
+    match held.metadata.get(ANSWER) {
+        Some(given) if given == answer => Ok(()),
+        _ => Err(EngineError::Answered {
+            bead: held.id.clone(),
+        }),
+    }
 }
 
 impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
@@ -155,35 +188,75 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
         now: Timestamp,
     ) -> Result<(), EngineError> {
         let held = self.store.show(decision)?;
-        let bead = || decision.clone();
-        if held.kind != BeadKind::Decision {
-            return Err(EngineError::NotADecision { bead: bead() });
-        }
-        let options = held.metadata.get(OPTIONS);
-        let mut options = options.map_or("", String::as_str).lines();
-        let answer = match (chosen, text) {
-            (None, None) => return Err(EngineError::NoAnswer { bead: bead() }),
-            (Some(option), _) if !options.any(|held| held == option) => {
-                let option = option.to_owned();
-                return Err(EngineError::NoSuchOption {
-                    bead: bead(),
-                    option,
-                });
-            }
-            (Some(option), Some(text)) => format!("{option}\n{text}"),
-            (Some(only), None) | (None, Some(only)) => only.to_owned(),
-        };
+        let answer = answer_of(&held, chosen, text)?;
         if held.state == BeadState::Closed {
             // Answered before: the same answer again changes nothing.
-            return match held.metadata.get(ANSWER) {
-                Some(given) if *given == answer => Ok(()),
-                _ => Err(EngineError::Answered { bead: bead() }),
-            };
+            return same(&held, &answer);
         }
         let update = BeadUpdate::new().set_metadata(ANSWER, answer);
         self.store.update(actor, decision, update, now)?;
         self.store.remove_label(actor, decision, INBOX, now)?;
         self.store.close(actor, decision, now)?;
+        Ok(())
+    }
+
+    /// Writes down what the Slayer decided in a session, in the name of the
+    /// seat that heard it: an option, their own words or both, and why where
+    /// they said it. The decision leaves the Inbox and closes.
+    ///
+    /// The seat that asked may do so, and the coordinating role for every
+    /// other: the session that asked may be long gone. Then a comment tells
+    /// the seat that asked, and wakes it. That an agent heard the Slayer
+    /// right is trusted, and who wrote it down is on the bead.
+    ///
+    /// Cut short at any point it is completed by the same call.
+    pub fn decided(
+        &mut self,
+        from: &SeatAddress,
+        session: Option<&SessionId>,
+        decision: &BeadId,
+        (chosen, text, why): (Option<&str>, Option<&str>, Option<&str>),
+        now: Timestamp,
+    ) -> Result<(), EngineError> {
+        let held = self.store.show(decision)?;
+        let answer = answer_of(&held, chosen, text)?;
+        let asked_by = held.metadata.get(REPLY_TO);
+        let asked_by = asked_by.and_then(|seat| seat.parse::<SeatAddress>().ok());
+        if asked_by.as_ref() != Some(from) && !self.coordinates(from) {
+            return Err(EngineError::NotAsked {
+                bead: decision.clone(),
+                seat: from.clone(),
+            });
+        }
+        if held.state == BeadState::Closed || held.metadata.contains_key(ANSWER) {
+            same(&held, &answer)?;
+        }
+        if held.state == BeadState::Closed {
+            return Ok(());
+        }
+        let actor = Actor::Seat {
+            seat: from.clone(),
+            session: session.cloned(),
+        };
+        let mut update = BeadUpdate::new()
+            .set_metadata(ANSWER, answer.as_str())
+            .set_metadata(NOTED_BY, from.to_string());
+        if let Some(why) = why {
+            update = update.set_metadata(WHY, why);
+        }
+        self.store.decided(&actor, decision, update, now)?;
+        if let Some(asker) = asked_by.filter(|asker| asker != from) {
+            let because = why.map_or_else(String::new, |why| format!("\nWhy: {why}"));
+            let told = format!("The Slayer decided: {answer}{because}");
+            let comments = self.store.show(decision)?.comments;
+            let there = |held: &Comment| held.to.as_ref() == Some(&asker) && held.text == told;
+            if !comments.iter().any(there) {
+                self.store
+                    .comment(&actor, decision, Some(&asker), &told, now)?;
+            }
+        }
+        self.store.settled(&actor, decision, now)?;
+        self.store.close(&actor, decision, now)?;
         Ok(())
     }
 

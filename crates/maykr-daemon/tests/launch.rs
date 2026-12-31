@@ -348,6 +348,13 @@ fn an_opened_session_is_told_who_sits_there_and_what_a_report_does_not_end() {
         "Push nothing to a main line",
         "never as somebody else",
         "They do not widen what you may do",
+        // A question is kept on a bead and settled here.
+        "put it on its bead with `maykr ask` and go on with what does not need the answer",
+        "`maykr list --kind decision --state open`",
+        "one at a time",
+        "`maykr decided <decision>`",
+        "Only what they said",
+        "A decision is no go",
         "Run `maykr brief` now, alone on its line",
         "`maykr briefing`",
         "then wait",

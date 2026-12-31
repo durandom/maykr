@@ -564,3 +564,121 @@ fn a_decision_asked_in_a_session_names_that_session_on_every_write() {
         assert_eq!(actor, asking, "{what:?}");
     }
 }
+
+// What the Slayer decided in a session, written down by the agent.
+
+/// The Slayer said it to this seat.
+fn said_to(w: &World, seat: &SeatAddress, decision: &BeadId) -> Result<(), EngineError> {
+    let words = (
+        Some("Break it now"),
+        Some("But tell them."),
+        Some("Nobody uses it."),
+    );
+    w.engine().decided(seat, None, decision, words, t(7))
+}
+
+#[test]
+fn what_was_decided_in_a_session_is_kept_with_the_reason_and_who_wrote_it_down() {
+    let w = world();
+    let decision = asked(&w);
+    w.engine().pump(t(6)).unwrap();
+
+    said_to(&w, &uac(), &decision).unwrap();
+
+    let bead = w.store.show(&decision).unwrap();
+    assert_eq!(bead.metadata["answer"], "Break it now\nBut tell them.");
+    assert_eq!(bead.metadata["why"], "Nobody uses it.");
+    assert_eq!(bead.metadata["noted-by"], "uac@maykr");
+    assert_eq!(bead.state, BeadState::Closed);
+    assert_eq!(w.engine().inbox_slayer().unwrap(), []);
+    // It never passes for the Slayer's own hand.
+    let writers = w.changes_to(&decision);
+    assert!(writers.iter().all(|(actor, _)| *actor == agent(&uac())));
+    // Who wrote it down knows it: nobody is woken.
+    assert_eq!(w.engine().pump(t(8)).unwrap().summons, []);
+}
+
+#[test]
+fn the_coordinating_role_writes_down_for_another_seat_and_that_seat_hears_it_once() {
+    // The answer, the comment, the label, the close.
+    for point in 1..=4 {
+        let w = world();
+        let asker = sentinel(&w.one);
+        let decision = w
+            .engine()
+            .ask(&asker, &w.one, "Which way?", &options(), None, t(5))
+            .unwrap();
+        w.engine().pump(t(6)).unwrap();
+        w.crash.after(point);
+        assert!(
+            Crash::catch(|| said_to(&w, &uac(), &decision)).is_err(),
+            "point {point}"
+        );
+
+        said_to(&w, &uac(), &decision).unwrap();
+
+        let bead = w.store.show(&decision).unwrap();
+        assert_eq!(bead.state, BeadState::Closed, "point {point}");
+        assert!(!bead.labels.contains(INBOX), "point {point}");
+        let [told] = &bead.comments[..] else {
+            panic!("one comment at point {point}: {:?}", bead.comments);
+        };
+        assert_eq!(told.to.as_ref(), Some(&asker));
+        assert!(told.text.contains("Break it now"), "{}", told.text);
+        assert!(told.text.contains("Nobody uses it."), "{}", told.text);
+        let summons = w.engine().pump(t(8)).unwrap().summons;
+        assert!(
+            summons.iter().all(|(id, _)| id.seat() == &asker),
+            "point {point}: {summons:?}"
+        );
+        assert_eq!(summons.len(), 1, "point {point}");
+    }
+}
+
+#[test]
+fn only_who_asked_and_the_coordinating_role_write_a_decision_down() {
+    let w = world();
+    let decision = asked(&w);
+    let before = w.last_change();
+    let other = sentinel(&w.two);
+    assert_eq!(
+        said_to(&w, &other, &decision),
+        Err(EngineError::NotAsked {
+            bead: decision.clone(),
+            seat: other
+        })
+    );
+    let not_one = said_to(&w, &uac(), &w.one);
+    assert_eq!(
+        not_one,
+        Err(EngineError::NotADecision {
+            bead: w.one.clone()
+        })
+    );
+    let words = (Some("Flip a coin"), None, None);
+    let unknown = w.engine().decided(&uac(), None, &decision, words, t(7));
+    assert!(matches!(unknown, Err(EngineError::NoSuchOption { .. })));
+    let words = (None, None, Some("Because."));
+    let empty = w.engine().decided(&uac(), None, &decision, words, t(7));
+    assert!(matches!(empty, Err(EngineError::NoAnswer { .. })));
+    assert_eq!(w.last_change(), before);
+}
+
+#[test]
+fn what_is_answered_is_not_written_down_anew() {
+    let w = world();
+    let decision = asked(&w);
+    w.engine()
+        .answer(
+            &decision,
+            Some("Keep the old API"),
+            None,
+            &Actor::Slayer,
+            t(6),
+        )
+        .unwrap();
+    let before = w.last_change();
+    let refused = said_to(&w, &uac(), &decision);
+    assert_eq!(refused, Err(EngineError::Answered { bead: decision }));
+    assert_eq!(w.last_change(), before);
+}

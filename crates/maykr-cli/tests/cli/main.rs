@@ -469,6 +469,7 @@ impl Busy {
                 "--option",
                 "down",
             ],
+            vec!["decided", &self.decision, "--option", "left"],
             vec!["notify", &one, "It is done."],
             vec!["inbox"],
             vec!["post", "uac@maykr", "Look at this.", "--about", &one],
