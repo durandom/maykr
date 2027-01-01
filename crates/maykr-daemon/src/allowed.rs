@@ -77,6 +77,9 @@ pub struct Known {
     /// Whether it has the choice between several providers. Nothing reads
     /// this yet: such a harness may run as any other may.
     pub several: bool,
+    /// The key of its configuration that says how hard a model thinks.
+    /// `None`: it has none, or nobody has said which it is.
+    pub effort: Option<String>,
 }
 
 /// Why a harness may not run. It is shown as what is so, where that is

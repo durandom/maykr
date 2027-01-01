@@ -19,7 +19,7 @@ use maykr_api::{
 };
 use maykr_core::harness_config::Host;
 use maykr_core::steering::Steering;
-use maykr_core::{ArenaName, GuardCall, Mux, ProjectKey, RoleName, Worktrees};
+use maykr_core::{ArenaName, GuardCall, Mux, ProjectKey, RoleName, SeatAddress, Worktrees};
 use maykr_daemon::allowed::Known;
 use maykr_daemon::arenas::{Arena, Arenas};
 use maykr_daemon::launch::{self, Ground, Launching, Setup};
@@ -28,9 +28,9 @@ use maykr_daemon::{
     DaemonConfig, FileLedger, Home, NoStore, Programs, ProjectFiles, Watched, evidence, files,
     programs,
 };
-use maykr_forge_git::{Config as ForgeConfig, Git, GitForge, Identity};
+use maykr_forge_git::{Config as ForgeConfig, Git, GitForge, Identity, branch_of};
 use maykr_gate_local::{Config as GateConfig, LocalGate};
-use maykr_harness_claude::{ArenaHarness, ClaudeHarness, NAME as HARNESS};
+use maykr_harness_claude::{ArenaHarness, ClaudeHarness, EFFORT, NAME as HARNESS};
 use maykr_mux_rex::RexMux;
 use maykr_worktree_wt::{Config as TreeConfig, Wt, WtWorktrees};
 
@@ -49,6 +49,7 @@ pub fn known() -> Vec<Known> {
     vec![Known {
         name: HARNESS.to_owned(),
         several: false,
+        effort: Some(EFFORT.to_owned()),
     }]
 }
 
@@ -163,6 +164,12 @@ impl Shared {
         Git::new(&self.programs.git, place::git_home(&self.home))
     }
 
+    /// What the names of the branches of the seats begin with.
+    fn namespace(&self) -> &str {
+        let named = self.daemon.namespace.as_deref();
+        named.unwrap_or(maykr_forge_git::DEFAULT_NAMESPACE)
+    }
+
     /// A clone of the Project's repository with the worktrees beside it.
     fn forge_config(
         &self,
@@ -171,14 +178,13 @@ impl Shared {
         clone: PathBuf,
         worktrees: PathBuf,
     ) -> ForgeConfig {
-        let namespace = self.daemon.namespace.clone();
         ForgeConfig {
             git,
             clone,
             worktrees,
             remote: file.remote.clone(),
             base: file.base.clone(),
-            namespace: namespace.unwrap_or_else(|| maykr_forge_git::DEFAULT_NAMESPACE.to_owned()),
+            namespace: self.namespace().to_owned(),
         }
     }
 
@@ -544,6 +550,14 @@ impl Projects for Rest {
     fn onboarding(&self) -> Result<OnboardParts<TheMux>, String> {
         let held = self.onboard.as_ref().map_err(String::clone)?;
         self.shared.onboard_parts(held)
+    }
+
+    fn branch(&self, project: &ProjectKey, seat: &SeatAddress) -> Option<String> {
+        let opened = self.opened.get(project)?.as_ref().ok()?;
+        // Who works nowhere has no branch.
+        let arena = &opened.files.config.roles.get(&seat.role)?.arena;
+        opened.seats.arenas.get(arena)?;
+        Some(branch_of(self.shared.namespace(), seat))
     }
 
     fn worktrees(&self, project: &ProjectKey, arena: &ArenaName) -> Option<Box<dyn Worktrees>> {

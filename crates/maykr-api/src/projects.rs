@@ -8,7 +8,7 @@ use maykr_core::rule::RuleSet;
 use maykr_core::steering::Steering;
 use maykr_core::{
     ArenaName, BeadStore, Checkouts, Forge, Gate, Ledger, Mux, Onboardings, ProjectKey, Repository,
-    RoleName, Terminals, Worktrees,
+    RoleName, SeatAddress, Terminals, Worktrees,
 };
 use maykr_engine::Config;
 use serde::{Deserialize, Serialize};
@@ -277,6 +277,14 @@ pub trait Projects {
     /// and forgot to pass this on would open no onboarding session, and
     /// the refusal would send the Slayer to a configuration that is right.
     fn onboarding(&self) -> Result<OnboardParts<Self::Mux>, String>;
+
+    /// The branch the sessions of a seat of the Project work on, when the
+    /// daemon starts them: by its name alone, no clone is asked. `None`: it
+    /// gives them none, or the Project is not there.
+    ///
+    /// There is no default, as for `openings`: Projects that wrap others and
+    /// forgot to pass this on would know no branch.
+    fn branch(&self, project: &ProjectKey, seat: &SeatAddress) -> Option<String>;
 
     /// The clone of a Project in an Arena, with the worktrees its sessions
     /// work in. `None` when the daemon has no hand on it, or the Project or

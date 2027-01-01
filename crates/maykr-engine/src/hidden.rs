@@ -130,6 +130,14 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
             // A clock that was set back makes no seat wait longer.
             *since = Some(since.map_or(now, |since| since.min(now)));
         }
+        // How a session was started goes with the last of it: one that
+        // ended is still listed, and one that is gone may come back.
+        let LedgerState { started, ran, .. } = state;
+        started.retain(|id, _| {
+            !self.is_in(id.seat(), arena)
+                || ran.contains_key(id)
+                || sessions.iter().any(|session| session.id == *id)
+        });
     }
 
     /// How many sessions the daemon started may run on in an Arena without

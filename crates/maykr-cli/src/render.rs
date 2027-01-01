@@ -24,7 +24,7 @@ use crate::{adopt, onboard};
 use crate::{commands, onboarding, opening, session};
 
 /// How much of a text a row of a table shows before it cuts.
-const ROW_CLIP: usize = 200;
+pub(crate) const ROW_CLIP: usize = 200;
 
 /// How many comments a bead shows before it cuts.
 const COMMENTS: usize = 10;

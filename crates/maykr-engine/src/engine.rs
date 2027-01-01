@@ -10,7 +10,7 @@ use maykr_core::{
     ChangeName, ChangeSeq, EndName, Forge, Gate, InboxKind, Intent, KeptWorktree, LaunchSpec,
     Ledger, LedgerError, LedgerState, Mux, MuxError, Pointer, Reaction, ReactionIntent,
     SeatAddress, Sent, Session, SessionEnd, SessionId, SessionState, Stall, Stalled, Started,
-    SummonId, Timestamp, tier,
+    StartedAs, SummonId, Timestamp, tier,
 };
 use thiserror::Error;
 
@@ -664,6 +664,8 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
                 .worktrees
                 .insert(seat.clone(), KeptWorktree::default());
         }
+        let started_as = self.started_as(seat, None, spec.run.model.clone(), now);
+        let before = state.started.insert(id.clone(), started_as);
         self.mark(state, id, |intent| {
             intent.starts += 1;
             intent.fired_at = Some(now);
@@ -671,6 +673,17 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
             intent.at_cap = false;
         })?;
         let started = self.mux.start(&arena, id, &spec);
+        // Nothing was started, for certain: what was kept of the session
+        // before, if there was one, still holds.
+        if matches!(
+            started,
+            Ok(Started::AlreadyExists) | Err(MuxError::Unreachable { .. })
+        ) {
+            match before {
+                Some(before) => state.started.insert(id.clone(), before),
+                None => state.started.remove(id),
+            };
+        }
         if started.is_ok() {
             // Should this not get into the ledger, the next tick sees the
             // session running and writes it down.
@@ -910,6 +923,26 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
                 tier.label()
             )
         })
+    }
+
+    /// What is kept of a start that is about to be made: the harness that
+    /// runs it, as `model` takes it, and what its configuration says now.
+    pub(crate) fn started_as(
+        &self,
+        seat: &SeatAddress,
+        chosen: Option<&str>,
+        model: Option<String>,
+        at: Timestamp,
+    ) -> StartedAs {
+        let tiers = self.role(seat).and_then(|role| role.tiers.as_ref());
+        let harness = chosen.or(tiers.map(|tiers| tiers.harness.as_str()));
+        let effort = tiers.zip(harness);
+        StartedAs {
+            at,
+            harness: harness.map(str::to_owned),
+            model,
+            effort: effort.and_then(|(tiers, harness)| tiers.efforts.get(harness).cloned()),
+        }
     }
 
     /// The Arena of a seat and the session that runs for the seat there, if

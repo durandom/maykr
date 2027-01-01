@@ -62,7 +62,7 @@ pub use secrets::{SecretValue, SecretView};
 pub use response::{CheckCaseView, RunningView, ToolCheckView, ToolUpgradeView, ToolView};
 
 // The sessions, as whoever looks at them sees them.
-pub use response::{ArenaRow, ScreenView, SessionRow, ToldView};
+pub use response::{ArenaRow, KnownView, ScreenView, SessionRow, ToldView};
 
 // A repository that shall become a Project.
 pub use response::{OnboardLookView, OnboardOpenedView};

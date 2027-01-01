@@ -485,8 +485,14 @@ fn invalid(path: &Path, reason: impl ToString) -> FilesError {
 /// What the tiers stand for on every harness a Session of a role may run on,
 /// by the configuration of each. A role on a tier needs that table for the
 /// harness it names, and a table needs every tier, on whichever harness it
-/// stands. An error prints what to add, and where.
-fn tiers(home: &Home, setup: &RoleSetup, model: &ModelChoice) -> Result<Tiers, String> {
+/// stands. An error prints what to add, and where. Beside them stands how hard
+/// a model thinks on each, where the configuration says it.
+fn tiers(
+    home: &Home,
+    setup: &RoleSetup,
+    model: &ModelChoice,
+    known: &[Known],
+) -> Result<Tiers, String> {
     let mut models = BTreeMap::new();
     for (harness, profile) in &setup.profiles {
         match profile.models() {
@@ -498,7 +504,18 @@ fn tiers(home: &Home, setup: &RoleSetup, model: &ModelChoice) -> Result<Tiers, S
     if matches!(model, ModelChoice::Tier(_)) && !models.contains_key(&harness) {
         return Err(no_model(home, &harness, Tier::ALL, false));
     }
-    Ok(Tiers { harness, models })
+    let efforts = setup.profiles.iter().filter_map(|(harness, profile)| {
+        let known = known.iter().find(|known| known.name == *harness)?;
+        let wanted = known.effort.as_ref()?;
+        let mut settings = profile.settings();
+        let (_, setting) = settings.find(|(key, _)| key.to_string() == *wanted)?;
+        Some((harness.clone(), setting.value()?.as_str()?.to_owned()))
+    });
+    Ok(Tiers {
+        harness,
+        models,
+        efforts: efforts.collect(),
+    })
 }
 
 /// These tiers have no model in the configuration of a harness: what to add,
@@ -723,7 +740,8 @@ pub fn load(
             let names = known.iter().map(|known| known.name.as_str());
             let names = names.chain([setup.harness.as_str()]);
             setup.profiles = declared_for(home, Some((project, &name)), names)?;
-            stand_for = Some(tiers(home, &setup, &model).map_err(|error| invalid(&path, error))?);
+            stand_for =
+                Some(tiers(home, &setup, &model, known).map_err(|error| invalid(&path, error))?);
             let described = declared.as_ref().and_then(|arenas| arenas.get(&arena));
             let described = described.cloned();
             let described = described.unwrap_or_else(|| undescribed(arena.clone()));

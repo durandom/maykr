@@ -18,8 +18,9 @@ use std::str::FromStr;
 use std::time::Duration;
 
 use maykr_api::{
-    Added, Answer, Api, ApiError, Credentials, ErrorCode, Hint, Lookup, MayOpen, OnboardParts,
-    Parts, ProjectError, Projects, Reply, Request, Response, Settings, Tokens, Verb,
+    Added, Answer, Api, ApiError, ByHand, Credentials, ErrorCode, Hint, Lookup, MayOpen,
+    OnboardParts, Parts, ProjectError, Projects, Reply, Request, Response, SessionRow, Settings,
+    TerminalClaim, Tokens, Verb, WhichSession,
 };
 use maykr_core::rule::{RuleSet, SeatScope};
 use maykr_core::steering::{Action, Steering};
@@ -34,8 +35,8 @@ use maykr_engine::{
     Config, DEFAULT_MAX_HOPS, MAY_LAND_RULE, Pumped, RoleConfig, Step, Ticked, pointer,
 };
 use maykr_testkit::{
-    Crash, FakeCheckouts, FakeForge, FakeGate, FakeMux, FakeProof, FakeShipping, FakeWorktrees,
-    SharedBeadStore,
+    Crash, FakeCheckouts, FakeForge, FakeGate, FakeMux, FakeProof, FakeShipping, FakeTerminals,
+    FakeWorktrees, SharedBeadStore,
 };
 use scratch::Scratch;
 
@@ -117,6 +118,8 @@ struct Factory {
     state: PathBuf,
     /// The repositories of the one Arena, for a look at a path.
     checkouts: FakeCheckouts,
+    /// The terminals the Slayer may sit at.
+    terminals: FakeTerminals,
 }
 
 impl Factory {
@@ -127,6 +130,7 @@ impl Factory {
             crash: crash.clone(),
             state,
             checkouts: FakeCheckouts::new(),
+            terminals: FakeTerminals::new(),
         }
     }
 
@@ -207,6 +211,13 @@ impl Projects for Factory {
         })
     }
 
+    fn by_hand(&self, _: &ProjectKey) -> Option<ByHand> {
+        Some(ByHand {
+            terminals: Box::new(self.terminals.clone()),
+            prompt: String::new(),
+        })
+    }
+
     /// The coordinating role of every Project, as its shipped file says it.
     fn openings(&self, _: &ProjectKey) -> BTreeMap<RoleName, MayOpen> {
         let may = MayOpen {
@@ -232,6 +243,10 @@ impl Projects for Factory {
             kept: Box::new(FileOnboardings::new(self.state.join(ONBOARDING))),
             arenas: vec![(parsed("ganymede"), may.expect("the coordinating role"))],
         })
+    }
+
+    fn branch(&self, _: &ProjectKey, seat: &SeatAddress) -> Option<String> {
+        Some(maykr_testkit::branch_of(seat))
     }
 
     fn worktrees(&self, project: &ProjectKey, _: &ArenaName) -> Option<Box<dyn Worktrees>> {
@@ -1568,4 +1583,55 @@ fn every_chore_has_its_turn() {
     stage.daemon.borrow_mut().tidy(stage.now());
 
     assert_eq!((one.get(), two.get()), (1, 1));
+}
+
+/// The Slayer sits at a terminal of their own and takes the seat of the
+/// coordinating role. A daemon built anew knows it from the ledger alone.
+#[test]
+fn a_seat_taken_by_hand_is_in_the_list_and_is_shown_also_by_the_next_daemon() {
+    let stage = Stage::new();
+    let project = stage.add_project("maykr");
+    let here = parsed("ganymede");
+    stage.factory.terminals.open(&here, "terminal:1", 4711);
+    let terminal = Some(TerminalClaim {
+        name: "terminal:1".to_owned(),
+        under: vec![4711, 1],
+    });
+    let at = stage.now();
+    stage.ok(&stage.slayer, Verb::SeatTake { terminal });
+    stage.restart();
+    let uac: SeatAddress = parsed("uac@maykr");
+    let listed = || match stage.ok(&stage.slayer, Verb::Sessions {}) {
+        Reply::Sessions { sessions, .. } => sessions,
+        other => panic!("no sessions: {other:?}"),
+    };
+    let shown = || {
+        let session = WhichSession::Seat(uac.clone());
+        match stage.ok(&stage.slayer, Verb::SessionShow { session }) {
+            Reply::SessionShown { session, .. } => *session,
+            other => panic!("no session: {other:?}"),
+        }
+    };
+    let said = |row: &SessionRow| (row.seat.clone(), row.state.clone(), row.known.since);
+
+    let rows = listed();
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    let wanted = (uac.clone(), "running".to_owned(), Some(at));
+    assert_eq!(said(&rows[0]), wanted);
+    assert_eq!(said(&shown()), wanted);
+
+    // The terminal is closed, and no beat has seen it yet.
+    stage.factory.terminals.close(&here, "terminal:1");
+    for row in [listed().remove(0), shown()] {
+        assert_eq!(row.state, "absent");
+        assert!(
+            row.problem
+                .is_some_and(|why| why.contains("terminal is gone"))
+        );
+    }
+    // The next beat gives the seat back.
+    stage.pass(RHYTHM);
+    stage.turns();
+    assert!(stage.ledger(&project).seated.is_empty());
+    assert_eq!(listed(), []);
 }

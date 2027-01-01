@@ -20,6 +20,7 @@ mod hold;
 mod inbox;
 mod landing;
 mod pace;
+mod parent;
 mod post;
 mod seated;
 mod session;

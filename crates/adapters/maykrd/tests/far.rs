@@ -1480,6 +1480,7 @@ fn two_known() -> Vec<Known> {
     two.push(Known {
         name: "other".to_owned(),
         several: false,
+        effort: None,
     });
     two
 }

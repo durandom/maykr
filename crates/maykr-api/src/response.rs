@@ -1423,6 +1423,41 @@ pub struct SessionRow {
     pub attached: ToldView,
     /// Why nothing more is known about it.
     pub problem: Option<String>,
+    /// What the daemon knows of it beside what its Arena says.
+    #[serde(flatten)]
+    pub known: KnownView,
+}
+
+/// What the daemon knows of a session from its beads and its ledger. `None`
+/// is not known, everywhere here: it is said so and never guessed.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct KnownView {
+    /// The title of its bead.
+    pub title: Option<String>,
+    /// The owner of the nearest bead above the one of its seat, at last the
+    /// coordinating role. `nobody`: it is the coordinating role itself.
+    pub parent: Option<String>,
+    /// Since when it runs. Of a seat taken by hand: since it was taken.
+    pub since: Option<Timestamp>,
+    /// What it was started as: the harness, the model, and how hard that
+    /// thinks, each in the word of the harness. What was left to the harness
+    /// is not known.
+    pub harness: Option<String>,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    /// The branch of its seat.
+    pub branch: Option<String>,
+    /// The head it last reported for its bead. `None` also when that has
+    /// landed or was given up, or when it reported none.
+    pub head: Option<CommitId>,
+    /// When it last gave a sign of work: now, while its program says that it
+    /// works, else when that began to say that it does not.
+    pub worked_at: Option<Timestamp>,
+    /// What its seat waits for, as `maykr waits` says it. Empty: nothing.
+    pub waits_for: Option<Vec<WaitView>>,
+    /// How full its context is, in percent. No way brings it here yet.
+    pub context: Option<u8>,
 }
 
 impl SessionRow {
@@ -1473,6 +1508,7 @@ impl SessionRow {
                 Attached::Unknown => "unknown",
             }),
             problem,
+            known: KnownView::default(),
         }
     }
 }

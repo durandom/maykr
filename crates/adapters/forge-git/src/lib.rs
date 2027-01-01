@@ -171,6 +171,14 @@ fn git_version(git: &Git, cwd: &Path) -> Result<(), ConfigError> {
     Err(ConfigError::GitTooOld { found })
 }
 
+/// The branch of a seat: no other seat has it.
+pub fn branch_of(namespace: &str, seat: &SeatAddress) -> String {
+    match &seat.bead {
+        Some(bead) => format!("{namespace}/{}/{bead}", seat.role),
+        None => format!("{namespace}/{}", seat.role),
+    }
+}
+
 impl GitForge {
     /// Opens the clone, and makes it when nothing is there: a repository
     /// without a main checkout that knows its remote and has not asked it
@@ -288,14 +296,14 @@ impl GitForge {
     pub fn place(&self, seat: &SeatAddress) -> Result<(String, PathBuf), WorktreeError> {
         let (branch, dir) = match &seat.bead {
             Some(bead) => (
-                format!("{}/{}/{bead}", self.namespace, seat.role),
+                branch_of(&self.namespace, seat),
                 self.worktrees
                     .join("bead")
                     .join(seat.role.as_str())
                     .join(bead.as_str()),
             ),
             None => (
-                format!("{}/{}", self.namespace, seat.role),
+                branch_of(&self.namespace, seat),
                 self.worktrees.join("seat").join(seat.role.as_str()),
             ),
         };

@@ -155,6 +155,7 @@ fn row(id: &str, arena: &str) -> SessionRow {
         input: unknown(),
         attached: unknown(),
         problem: None,
+        known: Default::default(),
         summon,
     }
 }

@@ -444,6 +444,7 @@ fn the_role_of_a_project_is_set_up_with_the_layers_of_its_harness() {
     let known = [Known {
         name: "some-agent".to_owned(),
         several: false,
+        effort: None,
     }];
     let files = files::load(&home, &project(), &known).unwrap();
 

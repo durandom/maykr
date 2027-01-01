@@ -14,9 +14,9 @@ $ maykr session list
 arenas[2]{arena,running,ended,problem}:
   far,1,1,""
   near,1,0,""
-running[2]{seat,arena,status,source,age,dialog,problem}:
-  sentinel@maykr/maykr-7,far,blocked_on_permission,tool,4m,permission,""
-  uac@maykr,near,working,tool,2h,none,""
+running[2]{seat,parent,bead,title,arena,state,since,model,waits_for}:
+  sentinel@maykr/maykr-7,uac@maykr,maykr-7,Add the check,far,"blocked_on_permission, dialog permission","2027-01-01T09:12:00Z",large,""
+  uac@maykr,nobody,maykr-1,The work of maykr,near,working,"2027-01-01T08:00:00Z",unknown,""
 ended[1]{summon,arena,how}:
   "20:r4-assign:sentinel@maykr/maykr-5",far,exited with code 1
 help[2]:
@@ -31,6 +31,17 @@ seat: sentinel@maykr/maykr-7
 bead: maykr-7
 arena: far
 state: running
+title: Add the check
+parent: uac@maykr
+since: "2027-01-01T09:12:00Z"
+harness: some-agent
+model: large
+effort: high
+branch: maykr/sentinel/maykr-7
+head: unknown
+last_work: "2027-01-01T09:40:00Z"
+context: unknown
+waits_for: nothing
 told[4]{about,says,source,age}:
   status,blocked_on_permission,tool,4m
   dialog,permission,bridge,0s

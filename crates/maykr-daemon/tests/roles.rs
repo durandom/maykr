@@ -45,6 +45,7 @@ fn known(names: &[&str]) -> Vec<Known> {
     let known = |&name: &&str| Known {
         name: name.to_owned(),
         several: false,
+        effort: Some("level".to_owned()),
     };
     names.iter().map(known).collect()
 }
@@ -930,6 +931,7 @@ fn a_harness_without_a_table_is_fine_for_a_role_that_names_no_tier() {
     let nothing = Tiers {
         harness: "some-agent".to_owned(),
         models: BTreeMap::new(),
+        efforts: BTreeMap::new(),
     };
     assert_eq!(role.tiers, Some(nothing));
 }
@@ -1216,4 +1218,29 @@ fn every_command_a_shipped_prompt_names_is_one_the_cli_has() {
             assert!(known.contains(&word.as_str()), "{name}: `maykr {word}`");
         }
     }
+}
+
+/// How hard a model thinks is a key of the harness's own, and only its
+/// adapter knows which. Where no layer says it, nobody knows.
+#[test]
+fn how_hard_a_model_thinks_is_read_from_the_configuration_of_its_harness() {
+    let scratch = Scratch::new("roles");
+    let home = with_roles(&scratch, &[("uac", &on("model = \"special\"\n"))]);
+    let high = "[managed]\nlevel = \"high\"\n";
+    write(&profiles::global_file(&home, "some-agent"), high);
+    write(&profiles::global_file(&home, "other-agent"), TIERS);
+    let efforts = |known: &[Known]| {
+        let files = files::load(&home, &project(), known).unwrap();
+        let role = &files.config.roles[&"uac".parse().unwrap()];
+        role.tiers.clone().expect("it names a harness").efforts
+    };
+    let mut known = known(&["some-agent", "other-agent"]);
+
+    let wanted = BTreeMap::from([("some-agent".to_owned(), "high".to_owned())]);
+    assert_eq!(efforts(&known), wanted);
+
+    for known in &mut known {
+        known.effort = None;
+    }
+    assert_eq!(efforts(&known), BTreeMap::new());
 }

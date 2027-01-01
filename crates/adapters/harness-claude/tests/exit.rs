@@ -28,7 +28,8 @@ use maykr_cli::Env;
 use maykr_core::harness::PlanFile;
 use maykr_core::harness_config::{Host, Profile};
 use maykr_core::{
-    ArenaName, GuardCall, ProjectKey, RoleName, SummonId, Tier, Timestamp, Worktrees, env,
+    ArenaName, GuardCall, ProjectKey, RoleName, SeatAddress, SummonId, Tier, Timestamp, Worktrees,
+    env,
 };
 use maykr_daemon::allowed::Known;
 use maykr_daemon::arenas::ARENAS;
@@ -121,6 +122,10 @@ impl Projects for Factory {
 
     fn onboarding(&self) -> Result<OnboardParts<Self::Mux>, String> {
         Err("this factory opens none".to_owned())
+    }
+
+    fn branch(&self, project: &ProjectKey, seat: &SeatAddress) -> Option<String> {
+        self.inner.branch(project, seat)
     }
 
     fn worktrees(&self, project: &ProjectKey, arena: &ArenaName) -> Option<Box<dyn Worktrees>> {
@@ -303,6 +308,7 @@ fn with_daemon(scenario: impl FnOnce(&Caller, &str) + Send + 'static) {
     let known = [Known {
         name: NAME.to_owned(),
         several: false,
+        effort: None,
     }];
     let files = files::load(&home, &project, &known).expect("the configuration");
 

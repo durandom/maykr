@@ -674,11 +674,20 @@ fn a_switch_to_a_taken_seat_names_no_tab_for_it() {
     assert!(!out.stdout.contains("tab"), "{}", out.stdout);
     // Nor can its screen be read from here: the daemon did not start it.
     assert!(!out.stdout.contains("help["), "{}", out.stdout);
-    let show = w.run_in(
-        &desk.elsewhere(),
-        &["session", "show", "uac@maykr", "--json"],
-    );
-    assert_eq!(code(&show), "no_such_session");
+    let show = w.run_in(&desk.elsewhere(), &["session", "show", "uac@maykr"]);
+    assert_eq!(show.code, 0, "{}", show.stdout);
+    let told = "\nstate: running\n";
+    assert!(show.stdout.contains(told), "{}", show.stdout);
+    for unknown in ["harness", "model", "effort", "branch", "context"] {
+        let line = format!("\n{unknown}: unknown\n");
+        assert!(show.stdout.contains(&line), "{}", show.stdout);
+    }
+    let screen = "\nscreen: \"unknown: the Slayer sits in that terminal";
+    assert!(show.stdout.contains(screen), "{}", show.stdout);
+    // Nobody is sent to the terminal they sit at.
+    assert!(!show.stdout.contains("session switch"), "{}", show.stdout);
+    let list = w.run_in(&desk.elsewhere(), &["session", "list"]).stdout;
+    assert!(list.contains("\n  uac@maykr,nobody,"), "{list}");
 }
 
 #[test]

@@ -22,8 +22,8 @@ use maykr_api::{
 };
 use maykr_core::rule::SeatScope;
 use maykr_core::{
-    ArenaName, Ledger, LedgerError, LedgerState, ProjectKey, RoleName, Timestamp, Tool,
-    ToolVersion, Wanted, Worktrees,
+    ArenaName, Ledger, LedgerError, LedgerState, ProjectKey, RoleName, SeatAddress, Timestamp,
+    Tool, ToolVersion, Wanted, Worktrees,
 };
 use maykr_daemon::backups::{Backups, BeforeAnUpgrade, Copies, Plan};
 use maykr_daemon::process::{LOCK, Lock, LockError};
@@ -139,6 +139,10 @@ impl Projects for Slowed {
 
     fn onboarding(&self) -> Result<OnboardParts<Self::Mux>, String> {
         self.inner.onboarding()
+    }
+
+    fn branch(&self, project: &ProjectKey, seat: &SeatAddress) -> Option<String> {
+        self.inner.branch(project, seat)
     }
 
     fn worktrees(&self, project: &ProjectKey, arena: &ArenaName) -> Option<Box<dyn Worktrees>> {

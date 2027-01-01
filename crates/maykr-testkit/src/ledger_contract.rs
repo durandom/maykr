@@ -222,7 +222,22 @@ fn some_state() -> LedgerState {
     // One that runs, and one the mux has had nothing of for a while.
     state.ran.insert(summon("41:r3:uac@maykr"), None);
     let gone = summon("42:r4-assign:sentinel@maykr/maykr-12");
-    state.ran.insert(gone, Some(t(11)));
+    state.ran.insert(gone.clone(), Some(t(11)));
+    // How the one was started, and the other, of which less is known.
+    let all = maykr_core::StartedAs {
+        at: t(4),
+        harness: Some("some-agent".to_owned()),
+        model: Some("large".to_owned()),
+        effort: Some("high".to_owned()),
+    };
+    let little = maykr_core::StartedAs {
+        at: t(5),
+        harness: None,
+        model: None,
+        effort: None,
+    };
+    state.started.insert(summon("41:r3:uac@maykr"), all);
+    state.started.insert(gone, little);
     state
 }
 

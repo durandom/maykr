@@ -23,8 +23,8 @@ use maykr_core::harness::Choice;
 use maykr_core::{
     ArenaName, BeadId, ChangeKind, ChangeSeq, CommitId, Fact, FactIntent, Intent, KeptWorktree,
     Ledger, LedgerError, LedgerState, Pointer, Program, Reaction, ReactionIntent, Receipt, Refused,
-    Rest, RuleId, SeatAddress, Seated, SessionId, Stall, Stalled, Stuck, SummonId, TerminalId,
-    Timestamp, ToldOfSilence, Watched,
+    Rest, RuleId, SeatAddress, Seated, SessionId, Stall, Stalled, StartedAs, Stuck, SummonId,
+    TerminalId, Timestamp, ToldOfSilence, Watched,
 };
 use serde::{Deserialize, Serialize};
 
@@ -140,6 +140,8 @@ struct File {
     #[serde(default)]
     ran: BTreeMap<SummonId, Option<Timestamp>>,
     #[serde(default)]
+    started: BTreeMap<SummonId, StartedForm>,
+    #[serde(default)]
     watched: BTreeMap<SeatAddress, WatchedForm>,
 }
 
@@ -238,6 +240,44 @@ impl SeatedForm {
                 interactive: choice.interactive,
             }),
         })
+    }
+}
+
+/// How a session was started. What is not known is left out.
+#[derive(Debug, Serialize, Deserialize)]
+struct StartedForm {
+    at: Timestamp,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    harness: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    effort: Option<String>,
+}
+
+impl StartedForm {
+    fn of(started: StartedAs) -> Self {
+        let StartedAs {
+            at,
+            harness,
+            model,
+            effort,
+        } = started;
+        Self {
+            at,
+            harness,
+            model,
+            effort,
+        }
+    }
+
+    fn into_started(self) -> StartedAs {
+        StartedAs {
+            at: self.at,
+            harness: self.harness,
+            model: self.model,
+            effort: self.effort,
+        }
     }
 }
 
@@ -421,6 +461,7 @@ impl File {
             unreachable,
             refused,
             ran,
+            started,
             watched,
         } = state.clone();
         Self {
@@ -460,6 +501,9 @@ impl File {
             unreachable,
             refused,
             ran,
+            started: (started.into_iter())
+                .map(|(id, started)| (id, StartedForm::of(started)))
+                .collect(),
             watched: (watched.into_iter())
                 .map(|(seat, watched)| (seat, WatchedForm::of(watched)))
                 .collect(),
@@ -511,6 +555,9 @@ impl File {
             unreachable: self.unreachable,
             refused: self.refused,
             ran: self.ran,
+            started: (self.started.into_iter())
+                .map(|(id, form)| (id, form.into_started()))
+                .collect(),
             watched: (self.watched.into_iter())
                 .map(|(seat, form)| (seat, form.into_watched()))
                 .collect(),

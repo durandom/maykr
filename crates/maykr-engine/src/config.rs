@@ -85,6 +85,10 @@ pub struct Tiers {
     /// The model every tier stands for, by harness, as the configuration of
     /// each says it. One that is not in here has no such table.
     pub models: BTreeMap<String, Models>,
+    /// How hard a model thinks on a harness, by harness, in the word of its
+    /// own configuration. One whose configuration does not say is not in
+    /// here.
+    pub efforts: BTreeMap<String, String>,
 }
 
 /// What a role says about the model its sessions run on.

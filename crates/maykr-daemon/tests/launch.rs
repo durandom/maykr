@@ -764,6 +764,7 @@ fn started_from_files(says: &str, on: Option<&str>) -> (Vec<String>, String) {
     let known = ["alpha", "beta"].map(|name| Known {
         name: name.to_owned(),
         several: false,
+        effort: None,
     });
     let files = files::load(&home, &project, &known).expect("the files of the project");
 

@@ -46,7 +46,7 @@ pub use fake_mux::{FakeMux, FakeMuxBench, Interference, Look};
 pub use fake_projects::FakeProjects;
 pub use fake_proof::FakeProof;
 pub use fake_tokens::FakeTokens;
-pub use fake_worktrees::{FakeWorktrees, FakeWorktreesBench};
+pub use fake_worktrees::{FakeWorktrees, FakeWorktreesBench, branch_of};
 pub use shared_bead_store::SharedBeadStore;
 
 // The tools an adapter drives, and the commands that put them on a host.

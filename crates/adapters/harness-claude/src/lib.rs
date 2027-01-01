@@ -112,6 +112,9 @@ pub struct ClaudeHarness {
 /// the daemon name it.
 pub const NAME: &str = "claude";
 
+/// The key of its settings that says how hard the model thinks.
+pub const EFFORT: &str = "effortLevel";
+
 /// The global layer of its configuration that maykr ships: a start for
 /// `<config>/harness/claude.toml`, which only the Slayer changes.
 pub const PROFILE: &str = include_str!("../profile.toml");

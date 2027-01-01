@@ -335,6 +335,10 @@ impl<P: Projects> Projects for BdProjects<P> {
         self.rest.onboarding()
     }
 
+    fn branch(&self, project: &ProjectKey, seat: &SeatAddress) -> Option<String> {
+        self.rest.branch(project, seat)
+    }
+
     fn worktrees(&self, project: &ProjectKey, arena: &ArenaName) -> Option<Box<dyn Worktrees>> {
         self.rest.worktrees(project, arena)
     }

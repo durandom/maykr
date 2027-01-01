@@ -19,6 +19,7 @@ fn known(names: &[&str]) -> Vec<Known> {
     let known = |&name: &&str| Known {
         name: name.to_owned(),
         several: false,
+        effort: None,
     };
     names.iter().map(known).collect()
 }

@@ -53,9 +53,9 @@ fn the_list_begins_with_what_waits_and_ends_with_the_command_that_shows_it() {
 arenas[2]{arena,running,ended,problem}:
   ganymede,1,0,\"\"
   triton,1,1,\"\"
-running[2]{seat,arena,status,source,age,dialog,problem}:
-  sentinel@maykr/maykr-7,triton,blocked_on_permission,tool,4m,unrecognized,\"\"
-  uac@maykr,ganymede,working,tool,2h,none,\"\"
+running[2]{seat,parent,bead,title,arena,state,since,model,waits_for}:
+  sentinel@maykr/maykr-7,unknown,maykr-7,unknown,triton,blocked_on_permission,unknown,unknown,\"\"
+  uac@maykr,nobody,maykr-1,unknown,ganymede,working,unknown,unknown,\"\"
 ended[1]{summon,arena,how}:
   \"20:r4-assign:sentinel@maykr/maykr-5\",triton,exited with code 0
 help[2]:
@@ -93,8 +93,10 @@ fn a_session_nothing_is_known_about_is_listed_as_unknown_and_says_why() {
 
     let list = w.toon(&w.slayer, &["session", "list"]);
 
-    let row = "\n  sentinel@maykr/maykr-7,triton,unknown,nobody,\"\",unknown,the test hides";
+    let row = "\n  sentinel@maykr/maykr-7,unknown,maykr-7,unknown,triton,unknown,";
     assert!(list.contains(row), "{list}");
+    let why = "\nproblems[1]{seat,problem}:\n  sentinel@maykr/maykr-7,the test hides";
+    assert!(list.contains(why), "{list}");
     // Nobody can say that it waits: no pointer to it.
     assert!(!list.contains("the first that waits"), "{list}");
 }
@@ -136,6 +138,17 @@ seat: sentinel@maykr/maykr-7
 bead: maykr-7
 arena: triton
 state: running
+title: unknown
+parent: unknown
+since: unknown
+harness: unknown
+model: unknown
+effort: unknown
+branch: maykr/sentinel/maykr-7
+head: unknown
+last_work: \"2026-12-23T04:22:30Z\"
+context: unknown
+waits_for: nothing
 told[4]{about,says,source,age}:
   status,blocked_on_permission,tool,4m
   dialog,unrecognized,tool,0s
@@ -197,8 +210,9 @@ fn a_session_that_does_not_run_says_how_it_ended_and_shows_what_is_left_of_it() 
 
     // The terminal of one that ended by itself still shows its last screen.
     let ended = show("sentinel@maykr/maykr-5");
-    let wanted = "\nstate: exited with code 0\nscreen[1]: >\n";
-    assert!(ended.contains(wanted), "{ended}");
+    for wanted in ["\nstate: exited with code 0\n", "\nscreen[1]: >\n"] {
+        assert!(ended.contains(wanted), "{ended}");
+    }
     let there = "`maykr session switch sentinel@maykr/maykr-5`";
     assert!(ended.contains(there), "{ended}");
 
@@ -208,8 +222,10 @@ fn a_session_that_does_not_run_says_how_it_ended_and_shows_what_is_left_of_it() 
     lost["session"]["exit_code"] = Value::Null;
     lost["screen"] = json!({ "is": "gone" });
     let lost = shown(serde_json::from_value(lost).unwrap(), &line);
-    let wanted = "\nstate: exited and left no code\nscreen: none, its terminal is gone\n";
-    assert!(lost.contains(wanted), "{lost}");
+    let gone = "\nscreen: none, its terminal is gone\n";
+    for wanted in ["\nstate: exited and left no code\n", gone] {
+        assert!(lost.contains(wanted), "{lost}");
+    }
     // Nobody is sent to a terminal that is gone.
     assert!(!lost.contains("session switch"), "{lost}");
 
@@ -311,9 +327,15 @@ fn a_session_looks_at_the_others_of_its_project() {
 
     let list = m.w.toon(&session, &["session", "list"]);
 
-    let own = format!("\n  {},triton,idle,", sentinel(&m.one));
+    let title = "Add the workspace";
+    let own = format!(
+        "\n  {},uac@maykr,{},{title},triton,idle,",
+        sentinel(&m.one),
+        m.one
+    );
     assert!(list.contains(&own), "{list}");
-    assert!(list.contains("\n  uac@maykr,ganymede,idle,"), "{list}");
+    let other = "\n  uac@maykr,nobody,maykr-1,";
+    assert!(list.contains(other), "{list}");
     let shown = m.w.toon(&session, &["session", "show", "uac@maykr"]);
     assert!(shown.contains("\nscreen[1]: >\n"), "{shown}");
 }

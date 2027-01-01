@@ -7,7 +7,7 @@ use maykr_api::{
 };
 use maykr_core::rule::RuleSet;
 use maykr_core::steering::Steering;
-use maykr_core::{ArenaName, ProjectKey, RoleName, Worktrees};
+use maykr_core::{ArenaName, ProjectKey, RoleName, SeatAddress, Worktrees};
 use maykr_engine::Config;
 
 use crate::{
@@ -360,6 +360,11 @@ impl Projects for FakeProjects {
             kept: Box::new(self.onboardings.clone()),
             arenas: self.onboards_in.borrow().clone(),
         })
+    }
+
+    fn branch(&self, project: &ProjectKey, seat: &SeatAddress) -> Option<String> {
+        self.inner.borrow().get(project)?;
+        Some(crate::branch_of(seat))
     }
 
     fn worktrees(&self, project: &ProjectKey, arena: &ArenaName) -> Option<Box<dyn Worktrees>> {

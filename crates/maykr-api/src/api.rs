@@ -236,6 +236,11 @@ fn later(at: Timestamp, by: Duration) -> Timestamp {
     Timestamp::from_unix_millis(at.unix_millis().saturating_add(by))
 }
 
+/// Whether the time for one job is over.
+fn is_over(pace: Option<&maykr_engine::Pace>) -> bool {
+    pace.is_some_and(|pace| (pace.elapsed)() >= pace.beat)
+}
+
 /// What the Slayer has to hear of an upgrade that was begun and failed.
 /// `None`: it went well, or it was not begun and nothing was changed.
 fn went_wrong(upgrade: &ToolUpgradeView) -> Option<String> {
@@ -527,8 +532,8 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
             }
             Verb::OnboardOpen { ask } => self.onboard_open(ask, now),
             Verb::OnboardClose { key } => self.onboard_close(key, now),
-            Verb::Sessions {} => self.sessions(request, &caller),
-            Verb::SessionShow { session } => self.session_show(request, session, &caller),
+            Verb::Sessions {} => self.sessions(request, &caller, now),
+            Verb::SessionShow { session } => self.session_show(request, session, &caller, now),
             Verb::SessionSwitch {
                 session,
                 asked_from,
@@ -1191,7 +1196,7 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
     }
 
     fn time_is_over(&self) -> bool {
-        (self.pace.as_ref()).is_some_and(|pace| (pace.elapsed)() >= pace.beat)
+        is_over(self.pace.as_ref())
     }
 
     /// What a beat does beside the engine: one worktree goes, and what is

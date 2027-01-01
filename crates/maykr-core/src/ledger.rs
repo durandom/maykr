@@ -87,9 +87,29 @@ pub struct LedgerState {
     /// program at work, and name it to nobody. So its seat gets no other
     /// session until that time is over.
     pub ran: BTreeMap<SummonId, Option<Timestamp>>,
+    /// How each session was started that its Arena still has. It is put here
+    /// in the same save that comes before the start: once a program runs,
+    /// nothing else can say what it was started as, for the configuration
+    /// may be another one by then. A session from before the ledger kept
+    /// this is not in it.
+    pub started: BTreeMap<SummonId, StartedAs>,
     /// What the daemon saw of the running sessions that fetched a brief, by
     /// their seat. By it a session is found that stopped without a report.
     pub watched: BTreeMap<SeatAddress, Watched>,
+}
+
+/// How the daemon started a session. What is `None` the daemon did not
+/// decide, or does not know: it is never filled in later.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StartedAs {
+    pub at: Timestamp,
+    /// The harness, by the name of its adapter.
+    pub harness: Option<String>,
+    /// The model, as the harness names it. `None`: the harness chose.
+    pub model: Option<String>,
+    /// How hard the model thinks, in the word of the harness. `None`: the
+    /// configuration of the harness does not say.
+    pub effort: Option<String>,
 }
 
 /// Why the gate cannot start on the head of a bead, and what the daemon did
@@ -214,6 +234,7 @@ impl Default for LedgerState {
             unreachable: BTreeSet::new(),
             refused: BTreeMap::new(),
             ran: BTreeMap::new(),
+            started: BTreeMap::new(),
             watched: BTreeMap::new(),
         }
     }

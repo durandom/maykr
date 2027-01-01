@@ -241,3 +241,16 @@ fn a_seat_with_half_a_terminal_is_not_read_as_one_the_daemon_opened() {
     };
     assert!(reason.contains("7:by-hand:uac@maykr"), "{reason}");
 }
+
+#[test]
+fn a_ledger_that_does_not_say_how_a_session_was_started_still_loads() {
+    let scratch = Scratch::new("ledger");
+    let path = scratch.path().join("ledger.json");
+    let old = r#"{"format":1,"cursor":7,"ran":{"41:r3:uac@maykr":null}}"#;
+    fs::write(&path, old).unwrap();
+
+    let state = FileLedger::new(&path).load().unwrap();
+
+    assert_eq!(state.ran.len(), 1);
+    assert!(state.started.is_empty());
+}

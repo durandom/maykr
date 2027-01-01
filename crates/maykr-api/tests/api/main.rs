@@ -10,6 +10,7 @@ mod hints;
 mod history;
 mod identity;
 mod inbox;
+mod known;
 mod look;
 mod onboard;
 mod opened;

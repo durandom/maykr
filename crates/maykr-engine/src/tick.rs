@@ -162,9 +162,15 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
                 unreachable,
                 refused,
                 ran,
+                started,
                 ..
             } = state;
-            (unreachable.clone(), refused.clone(), ran.clone())
+            (
+                unreachable.clone(),
+                refused.clone(),
+                ran.clone(),
+                started.clone(),
+            )
         };
         let before = known(state);
         state.unreachable.clear();
@@ -173,7 +179,9 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
         // another Project, in a ledger that was copied or damaged, is not
         // this one's to stop.
         let ours = |seat: &SeatAddress| seat.project == self.config.project;
-        (state.ran).retain(|id, _| ours(id.seat()) && self.role(id.seat()).is_some());
+        let looked_after = |id: &SummonId| ours(id.seat()) && self.role(id.seat()).is_some();
+        state.ran.retain(|id, _| looked_after(id));
+        state.started.retain(|id, _| looked_after(id));
         self.keep_the_time(state, now);
         let arenas: BTreeSet<&ArenaName> = self.config.roles.values().map(|r| &r.arena).collect();
         for arena in arenas {

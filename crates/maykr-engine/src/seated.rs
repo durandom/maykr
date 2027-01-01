@@ -290,6 +290,8 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
             ..opened.clone()
         };
         state.seated.insert(seat.clone(), kept);
+        let started_as = self.started_as(seat, Some(&choice.harness), model.clone(), now);
+        state.started.insert(opened.id.clone(), started_as);
         self.ledger.save(&state)?;
         let mut spec = LaunchSpec::for_summon(&opened.id, &opened.tracker);
         spec.run.token = Some(token);

@@ -47,7 +47,7 @@ struct Inner {
 }
 
 /// The branch of a seat.
-fn branch(seat: &SeatAddress) -> String {
+pub fn branch_of(seat: &SeatAddress) -> String {
     match &seat.bead {
         Some(bead) => format!("maykr/{}/{bead}", seat.role),
         None => format!("maykr/{}", seat.role),
@@ -187,7 +187,7 @@ impl FakeWorktrees {
         self.inner
             .borrow()
             .remote_branches
-            .get(&branch(seat))
+            .get(&branch_of(seat))
             .cloned()
     }
 
@@ -205,7 +205,7 @@ impl FakeWorktrees {
 impl Worktrees for FakeWorktrees {
     fn worktree(&mut self, seat: &SeatAddress) -> Result<Worktree, WorktreeError> {
         let mut inner = self.inner.borrow_mut();
-        let branch = branch(seat);
+        let branch = branch_of(seat);
         inner
             .worktrees
             .retain(|there, tree| there != seat || !tree.half);
@@ -231,7 +231,7 @@ impl Worktrees for FakeWorktrees {
         let Some(tree) = inner.worktrees.get(seat) else {
             return Ok(());
         };
-        let seen = inner.seen_branches.get(&branch(seat));
+        let seen = inner.seen_branches.get(&branch_of(seat));
         let on_remote = inner.within(&tree.head, &inner.seen_main)
             || seen.is_some_and(|seen| inner.within(&tree.head, seen));
         if !tree.half && (tree.edited || !on_remote) {
@@ -287,7 +287,7 @@ impl Worktrees for FakeWorktrees {
         let mut inner = self.inner.borrow_mut();
         let head = inner.tree(seat)?.head.clone();
         inner.reach()?;
-        let branch = branch(seat);
+        let branch = branch_of(seat);
         if let Some(there) = inner.remote_branches.get(&branch)
             && !inner.within(there, &head)
         {
@@ -305,7 +305,7 @@ impl Worktrees for FakeWorktrees {
             .inner
             .borrow()
             .seen_branches
-            .get(&branch(seat))
+            .get(&branch_of(seat))
             .cloned())
     }
 

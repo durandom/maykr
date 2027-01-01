@@ -180,6 +180,7 @@ fn runs(status: (&str, Option<u64>), dialog: (&str, Option<u64>)) -> SessionRow 
         input: told(("unknown", None)),
         attached: told(("unknown", None)),
         problem: None,
+        known: Default::default(),
         summon,
     }
 }

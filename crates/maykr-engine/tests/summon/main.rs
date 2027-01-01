@@ -27,6 +27,7 @@ mod limits;
 mod mail;
 mod opened;
 mod pace;
+mod parent;
 mod pump;
 mod scenario;
 mod seated;
@@ -179,6 +180,7 @@ fn tiers() -> Tiers {
             ),
             ("other-agent".to_owned(), models(["vast", "fair", "tiny"])),
         ]),
+        efforts: BTreeMap::from([("some-agent".to_owned(), "high".to_owned())]),
     }
 }
 

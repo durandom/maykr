@@ -48,6 +48,18 @@ struct Taken {
     tracker: BeadId,
 }
 
+impl Taken {
+    /// The session it is listed as while its terminal is there.
+    fn session(&self) -> Session {
+        Session {
+            id: self.id.clone(),
+            spec: LaunchSpec::for_summon(&self.id, &self.tracker),
+            running: true,
+            ended: None,
+        }
+    }
+}
+
 impl<M: std::fmt::Debug> std::fmt::Debug for Seating<M> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let mut shown = f.debug_struct("Seating");
@@ -82,6 +94,20 @@ impl<M> Seating<M> {
         }
     }
 
+    /// The mux below, which knows no taken seat.
+    pub const fn inner(&self) -> &M {
+        &self.inner
+    }
+
+    /// Every seat that is taken by hand, as a session in its Arena. No
+    /// terminal is asked: whether one is still there, `view` says.
+    pub fn taken(&self) -> Vec<(ArenaName, Session)> {
+        let taken = self.taken.iter();
+        taken
+            .map(|taken| (taken.arena.clone(), taken.session()))
+            .collect()
+    }
+
     /// The taken seat whose session is listed under an id in an Arena.
     fn seat(&self, arena: &ArenaName, id: &SummonId) -> Option<&Taken> {
         let mut taken = self.taken.iter();
@@ -98,7 +124,8 @@ impl<M> Seating<M> {
     }
 }
 
-const HIS: &str = "the Slayer sits in that terminal";
+/// Why nothing of such a terminal is done or read out.
+pub(crate) const HIS: &str = "the Slayer sits in that terminal";
 
 /// The Slayer's terminal is his: the daemon does none of this there.
 fn not_there(arena: &ArenaName, what: &str) -> MuxError {
@@ -125,12 +152,7 @@ impl<M: Mux> Mux for Seating<M> {
         let mut sessions = self.inner.list(arena)?;
         for taken in self.taken.iter().filter(|taken| taken.arena == *arena) {
             match self.state_of(taken) {
-                SessionState::Running => sessions.push(Session {
-                    id: taken.id.clone(),
-                    spec: LaunchSpec::for_summon(&taken.id, &taken.tracker),
-                    running: true,
-                    ended: None,
-                }),
+                SessionState::Running => sessions.push(taken.session()),
                 // Closed: it is no session of the seat any more, and
                 // nothing of it is kept to forget.
                 SessionState::Absent | SessionState::Ended(_) => {}

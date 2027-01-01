@@ -3296,8 +3296,8 @@ Project, spend metering, Arena fail-over, role memory, Keycard as a block.
       and the home of the daemon's user for the check of a declared Project.
       Decided at the merge: under `trust = "none"` a call without a token is the Slayer only
       when it came by the socket in the daemon's home; over the network it is nobody.
-      Open: `maykr session list` does not show a seat taken by hand; the guides name none of
-      the commands of this bundle; an adopted bead may bring the label `alarm`.
+      Open: `maykr session list` does not show a seat taken by hand (done since, `maykr-17i.7`);
+      the guides name none of the commands of this bundle; an adopted bead may bring the label `alarm`.
       Open: nothing of this bundle ran with the real harness, a second host or a real secret.
       The points under "Decided (please confirm)" of each piece wait for the Slayer.
 - [x] 14. **Port from vega 1.0, second bundle.** Built and attacked as the first; the notes are
@@ -3783,6 +3783,31 @@ Project, spend metering, Arena fail-over, role memory, Keycard as a block.
         line. When that moved, the gate runs again by itself. `maykr waits` has the reason.
       - `maykr-0to` and `maykr-bhn`, `docs/build/tests.md`: a test never opens a program it starts
         for writing (`maykr_testkit::put_program`), and no script depends on the locale.
+      Done, bead `maykr-17i.7`: `maykr session list` and `session show` have every session of the
+      Project, a seat taken by hand too, and say what is known of each: title, parent, since when,
+      harness, model, effort, branch, last head, last sign of work, what it waits for
+      (`maykr-api/src/api/look.rs`, `KnownView`).
+      Decided: a taken seat is asked about apart from its Arena. A terminal that is gone is a row
+      that says so and counts as no running session; one that cannot be asked is `unknown`. Neither
+      hides another session. Its screen is not read out: the Slayer sits there.
+      Decided: the parent is worked out at each question and stored nowhere (`Engine::parent`,
+      `maykr-engine/src/parent.rs`): the owner of the nearest bead above, never the seat itself, at
+      last the coordinating role, whose own parent is `nobody`. `maykr-17i.1` uses the same one.
+      Decided: how a session was started is kept in the ledger (`LedgerState::started`), in the save
+      that comes before the start: later the configuration may be another. It goes when the Arena
+      has the session no more. An older ledger loads, and its sessions say `unknown`.
+      Decided: a model that was left to the harness is `unknown`, and so is everything about the
+      program in a seat taken by hand. How hard a model thinks is a key of the harness's own, which
+      its adapter names (`Known::effort`).
+      Decided: a session that works gave its last sign of work now; any other when its program began
+      to say that it does not work. A head is shown only while its seat owns the bead.
+      Decided: the list is short (seat, parent, bead, title, arena, state, since, model, waits for);
+      why little is known of one stands in a small table below. `session show` and `--json` have
+      the rest.
+      Open: how full the context is stays `unknown`. The status line program has the number, and by
+      its own rule asks no daemon. To bring it here takes a verb, a place to keep it and a call
+      after every answer: a channel, which the bead says not to build.
+      Looked at in the map of vega 1.0: it has no list of sessions with a parent. Nothing reused.
 
 ## Prerequisites
 
