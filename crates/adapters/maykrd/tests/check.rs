@@ -213,6 +213,33 @@ fn a_home_in_which_everything_is_there_has_nothing_missing_and_nothing_wrong() {
     assert!(text.ends_with(" ok"), "{text}");
 }
 
+/// Who the commits of its sessions are by is the Project's to say. Without a
+/// word nothing is committed there, and the check says so before a session
+/// finds out.
+#[test]
+fn a_project_that_names_no_author_is_said() {
+    let scratch = complete();
+    let said = |report: &Report| {
+        let mut notes = report.0.iter().filter(|f| f.status == Status::Note);
+        notes.any(|f| {
+            f.name == "project widget"
+                && f.message.contains("git refuses every commit")
+                && f.fix.contains("[author]")
+                && f.fix.contains("forge.toml")
+        })
+    };
+    let report = check(&scratch.home());
+    assert!(said(&report), "{report}");
+    assert_eq!(problems(&report), Vec::<String>::new(), "{report}");
+
+    let path = scratch.path("config/projects/widget/forge.toml");
+    let forge = fs::read_to_string(&path).unwrap();
+    let author = "[author]\nname = \"Widget Factory\"\nemail = \"factory@example.invalid\"\n";
+    fs::write(&path, format!("{forge}\n{author}")).unwrap();
+    let report = check(&scratch.home());
+    assert!(!said(&report), "{report}");
+}
+
 #[test]
 fn the_check_writes_nothing_makes_nothing_and_shows_no_key() {
     let scratch = complete();

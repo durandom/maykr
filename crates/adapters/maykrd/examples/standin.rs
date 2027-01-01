@@ -525,13 +525,8 @@ impl Me {
         let _ = std::fs::write(&file, format!("the work of {bead}\n"));
         self.git(&["add", &file]);
         let message = format!("Do {bead}");
-        let who = [
-            "-c",
-            "user.name=Stand-in Sentinel",
-            "-c",
-            "user.email=sentinel@example.invalid",
-        ];
-        self.git(&[&who[..], &["commit", "-m", &message]].concat());
+        // Who it is by stands in its environment.
+        self.git(&["commit", "-m", &message]);
         self.push();
         self.overreach();
         let (_, head) = self.git(&["rev-parse", "HEAD"]);

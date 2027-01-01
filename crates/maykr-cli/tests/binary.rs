@@ -450,7 +450,7 @@ mod forge_token {
     use maykr_daemon::{Endpoint, Listener};
     use maykr_engine::{Config, DEFAULT_HOLD_DEADLINE, DEFAULT_MAX_HOPS, RoleConfig};
     use maykr_git_lab::{clean_env, git_program};
-    use maykr_shims::{Session, materialise, session_env};
+    use maykr_shims::{Commits, Session, materialise, session_env};
     use maykr_testkit::{FakeForgeTokens, FakeProjects, FakeProof, FakeTokens};
 
     use super::{Scratch, stdout};
@@ -559,6 +559,7 @@ mod forge_token {
             path: format!("{}:/usr/bin:/bin", git.parent().unwrap().display()).into(),
             worktree: worktree.to_owned(),
             maykr: env!("CARGO_BIN_EXE_maykr").into(),
+            commits: Commits::User,
         };
         let mut command = Command::new("/bin/sh");
         command.env_clear().envs(clean_env(&home));

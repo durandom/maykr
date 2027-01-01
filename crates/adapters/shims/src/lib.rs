@@ -137,6 +137,32 @@ pub struct Session {
     /// The `maykr` executable of the Session: its `git` asks it for a
     /// credential, and the shims ask the daemon through it.
     pub maykr: PathBuf,
+    /// Who its commits are by.
+    pub commits: Commits,
+}
+
+/// Who the commits of a Session are by, as author and as committer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Commits {
+    /// This one, whatever the git of the host has.
+    By { name: String, email: String },
+    /// Nobody: git refuses to commit, whatever the git of the host has.
+    Nobody,
+    /// Whom the git of the host has: the user the Session runs as.
+    User,
+}
+
+impl Commits {
+    /// The name and the address for the variables git reads before its
+    /// configuration. An empty name is one it refuses to commit under, and
+    /// it does not tell the agent to configure another.
+    fn given(&self) -> Option<(&str, &str)> {
+        match self {
+            Self::By { name, email } => Some((name, email)),
+            Self::Nobody => Some(("", "")),
+            Self::User => None,
+        }
+    }
 }
 
 /// A word as a POSIX shell reads it back unchanged.
@@ -173,9 +199,13 @@ fn part_of(bytes: &[u8]) -> &OsStr {
 ///   is written to a repository or to a home, and no secret is in it.
 /// - `GIT_TERMINAL_PROMPT=0`: a `git` without a credential fails; it asks
 ///   nobody.
+/// - `GIT_AUTHOR_NAME`, `GIT_AUTHOR_EMAIL`, `GIT_COMMITTER_NAME` and
+///   `GIT_COMMITTER_EMAIL`: who its commits are by (`Commits`), and
+///   `user.useConfigOnly`, so that git never makes up a name of the
+///   account and the host.
 ///
 /// A launch that sets `GIT_CONFIG_COUNT` for something else must count on
-/// from the three entries here.
+/// from the four entries here.
 pub fn session_env(session: &Session) -> Vec<(OsString, OsString)> {
     let mut path = session.shims.clone().into_os_string();
     if !session.path.is_empty() {
@@ -185,13 +215,13 @@ pub fn session_env(session: &Session) -> Vec<(OsString, OsString)> {
     let mut helper = OsString::from("!");
     helper.push(quoted(session.maykr.as_os_str()));
     helper.push(" git-credential");
-    let pairs: [(&str, OsString); 12] = [
+    let mut pairs: Vec<(&str, OsString)> = vec![
         ("PATH", path),
         (SHIMS_ENV, session.shims.clone().into_os_string()),
         (WORKTREE_ENV, session.worktree.clone().into_os_string()),
         (MAYKR_ENV, session.maykr.clone().into_os_string()),
         ("GIT_TERMINAL_PROMPT", "0".into()),
-        ("GIT_CONFIG_COUNT", "3".into()),
+        ("GIT_CONFIG_COUNT", "4".into()),
         // An empty value drops every helper configured before this one.
         ("GIT_CONFIG_KEY_0", "credential.helper".into()),
         ("GIT_CONFIG_VALUE_0", "".into()),
@@ -199,7 +229,17 @@ pub fn session_env(session: &Session) -> Vec<(OsString, OsString)> {
         ("GIT_CONFIG_VALUE_1", helper),
         ("GIT_CONFIG_KEY_2", "credential.useHttpPath".into()),
         ("GIT_CONFIG_VALUE_2", "true".into()),
+        ("GIT_CONFIG_KEY_3", "user.useConfigOnly".into()),
+        ("GIT_CONFIG_VALUE_3", "true".into()),
     ];
+    if let Some((name, email)) = session.commits.given() {
+        pairs.extend([
+            ("GIT_AUTHOR_NAME", name.into()),
+            ("GIT_AUTHOR_EMAIL", email.into()),
+            ("GIT_COMMITTER_NAME", name.into()),
+            ("GIT_COMMITTER_EMAIL", email.into()),
+        ]);
+    }
     pairs
         .into_iter()
         .map(|(name, value)| (name.into(), value))

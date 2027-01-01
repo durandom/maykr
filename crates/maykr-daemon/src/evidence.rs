@@ -5,7 +5,8 @@
 //! ```text
 //! <config>/projects/<project>/
 //!     gate.toml     the check: its command, its time limit, its evidence
-//!     forge.toml    the remote, the name of the main line, the repository
+//!     forge.toml    the remote, the name of the main line, the repository,
+//!                   and who the commits of its sessions are by
 //! ```
 //!
 //! No function here takes the path of a repository. A check that an agent
@@ -21,7 +22,7 @@ use maykr_api::holds_credential;
 use maykr_core::{ProjectKey, Repository};
 use serde::Deserialize;
 
-use crate::{FilesError, Home};
+use crate::{Author, FilesError, Home};
 
 /// The name of the file with the gate of a Project.
 pub const GATE: &str = "gate.toml";
@@ -60,6 +61,10 @@ pub struct ForgeFile {
     /// The repository on the hosted forge that a Session may get a token
     /// for. Without one no Session gets a token.
     pub repository: Option<Repository>,
+    /// Who the commits of the Project's Sessions are by, author and
+    /// committer. Without one git refuses every commit in them: no name is
+    /// guessed, and nobody else's is used.
+    pub author: Option<Author>,
 }
 
 /// `gate.toml`. The time is in seconds.
@@ -80,6 +85,24 @@ struct Forge {
     remote: String,
     base: Option<String>,
     repository: Option<Repository>,
+    author: Option<Author>,
+}
+
+/// Why git would not write a name or an address as it stands: it leaves out
+/// some signs without a word, at the ends and in the middle.
+fn not_written(what: &str, text: &str) -> Option<String> {
+    let at_an_end = |c: char| c.is_whitespace() || ".,:;\"\\'".contains(c);
+    if text.is_empty() {
+        return Some(format!("the {what} of [author] is empty"));
+    }
+    if text.starts_with(at_an_end) || text.ends_with(at_an_end) {
+        return Some(format!(
+            "the {what} of [author] begins or ends with a blank or a punctuation mark, which git leaves out"
+        ));
+    }
+    let nowhere = |c: char| c.is_control() || c == '<' || c == '>';
+    let held = text.contains(nowhere);
+    held.then(|| format!("the {what} of [author] holds <, > or a control character"))
 }
 
 fn invalid(path: &Path, reason: impl ToString) -> FilesError {
@@ -166,9 +189,16 @@ pub fn forge(home: &Home, project: &ProjectKey) -> Result<ForgeFile, FilesError>
     if base.trim().is_empty() {
         return Err(invalid(&path, "the name of the main line is empty"));
     }
+    if let Some(author) = &forge.author {
+        let wrong = not_written("name", &author.name);
+        if let Some(why) = wrong.or_else(|| not_written("email", &author.email)) {
+            return Err(invalid(&path, why));
+        }
+    }
     Ok(ForgeFile {
         remote: forge.remote,
         base,
         repository: forge.repository,
+        author: forge.author,
     })
 }

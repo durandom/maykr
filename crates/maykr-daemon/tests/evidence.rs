@@ -143,12 +143,62 @@ fn the_forge_of_a_project_is_its_remote_its_main_line_and_its_repository() {
             remote: "https://forge.example/slayer/maykr.git".to_owned(),
             base: "main".to_owned(),
             repository: Some("forge.example/slayer/maykr".parse().unwrap()),
+            author: None,
         }
     );
 
     write(&path, "remote = \"/srv/git/maykr.git\"\nbase = \"trunk\"\n");
     let forge = evidence::forge(&home, &project()).unwrap();
     assert_eq!((forge.base.as_str(), forge.repository), ("trunk", None));
+}
+
+#[test]
+fn a_forge_file_names_who_the_commits_of_the_sessions_are_by() {
+    let scratch = Scratch::new("forge-author");
+    let home = home(&scratch);
+    let path = home.project_config(&project()).join(FORGE);
+    write(
+        &path,
+        "remote = \"/srv/git/maykr.git\"\n\n[author]\nname = \"widget-factory[bot]\"\nemail = \"7+widget-factory[bot]@example.invalid\"\n",
+    );
+
+    let author = evidence::forge(&home, &project()).unwrap().author;
+
+    let author = author.expect("an author");
+    assert_eq!(author.name, "widget-factory[bot]");
+    assert_eq!(author.email, "7+widget-factory[bot]@example.invalid");
+}
+
+/// git leaves some signs out of a name without a word. What it would not
+/// write as it stands is refused here.
+#[test]
+fn an_author_git_would_not_write_as_it_stands_is_refused() {
+    let scratch = Scratch::new("forge-author-bad");
+    let home = home(&scratch);
+    let path = home.project_config(&project()).join(FORGE);
+    for author in [
+        "",
+        "name = \"Factory\"\n",
+        "email = \"factory@example.invalid\"\n",
+        "name = \"\"\nemail = \"factory@example.invalid\"\n",
+        "name = \" ., \"\nemail = \"factory@example.invalid\"\n",
+        "name = \"Factory\"\nemail = \" \"\n",
+        "name = \"Factory <x>\"\nemail = \"factory@example.invalid\"\n",
+        "name = \"Factory\"\nemail = \"<factory@example.invalid>\"\n",
+        "name = \"Fac\\ntory\"\nemail = \"factory@example.invalid\"\n",
+        "name = \"Factory.\"\nemail = \"factory@example.invalid\"\n",
+        "name = \"Factory\"\nemail = \"factory@example.invalid\"\nkey = \"x\"\n",
+    ] {
+        write(
+            &path,
+            &format!("remote = \"/srv/a.git\"\n[author]\n{author}"),
+        );
+        let forge = evidence::forge(&home, &project());
+        assert!(
+            matches!(forge, Err(FilesError::Invalid { .. })),
+            "{author:?}: {forge:?}"
+        );
+    }
 }
 
 #[test]

@@ -536,7 +536,17 @@ fn check_project(
                 evidence::FORGE
             ),
         ),
-        Ok(forge) => check_mint(project, &forge, mint, report),
+        Ok(forge) => {
+            if forge.author.is_none() {
+                report.fix(
+                    Status::Note,
+                    &name,
+                    format!("{} names no author: git refuses every commit in its sessions", evidence::FORGE),
+                    format!("write the table [author] with name and email at the end of {}: the account at the forge that pushes for its sessions", evidence::FORGE),
+                );
+            }
+            check_mint(project, &forge, mint, report);
+        }
     }
     let store = maykr_bead_bd::store_dir(home, project);
     if !store.is_dir() {

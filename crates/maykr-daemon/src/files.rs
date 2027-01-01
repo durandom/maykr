@@ -87,6 +87,9 @@ pub struct ProjectFiles {
     /// neither a prompt nor a harness has none: no session can be started
     /// for it.
     pub setups: BTreeMap<RoleName, RoleSetup>,
+    /// The coordinating role, when its file says that it commits as the
+    /// Slayer: its Sessions keep the name git has on their host.
+    pub commits_as_slayer: Option<RoleName>,
 }
 
 impl ProjectFiles {
@@ -318,6 +321,15 @@ struct Role {
     prompt: Option<String>,
     harness: Option<RoleHarness>,
     open: Option<OpenByHand>,
+    /// Whose name its commits carry, when it is not the one the Project
+    /// gives its Sessions.
+    commits_as: Option<CommitsAs>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum CommitsAs {
+    Slayer,
 }
 
 /// The `[harness]` table of a role file.
@@ -405,7 +417,16 @@ fn role(text: &str) -> Result<Role, String> {
 }
 
 /// The keys of a role file that belong to no table.
-const KEYS: [&str; 7] = ["arena", "scope", "claims", "needs", "may", "asks", "prompt"];
+const KEYS: [&str; 8] = [
+    "arena",
+    "scope",
+    "claims",
+    "needs",
+    "may",
+    "asks",
+    "prompt",
+    "commits_as",
+];
 
 /// What is to stand in a role file in place of what it is refused for.
 ///
@@ -634,6 +655,7 @@ pub fn load(
     let programs = programs::load(home)?;
     let mut roles = BTreeMap::new();
     let mut setups = BTreeMap::new();
+    let mut commits_as_slayer = None;
     let path = dir.join(ROLES);
     let entries = match fs::read_dir(&path) {
         Ok(entries) => entries.flatten().collect(),
@@ -659,6 +681,15 @@ pub fn load(
             continue;
         };
         let mut role = role(&text).map_err(|error| invalid(&path, error))?;
+        if role.commits_as == Some(CommitsAs::Slayer) {
+            // An invariant: nobody else acts with the Slayer's account.
+            let coordinator = rules.coordinator();
+            if name != *coordinator {
+                let why = format!("commits_as = \"slayer\" is for the {coordinator} alone");
+                return Err(invalid(&path, why));
+            }
+            commits_as_slayer = Some(name.clone());
+        }
         let model = role.model().map_err(|error| invalid(&path, error))?;
         let setup = role.setup().map_err(|error| invalid(&path, error))?;
         let arena = arenas::place(declared.as_ref(), &role.needs, role.arena.as_ref());
@@ -714,5 +745,6 @@ pub fn load(
         rules,
         config,
         setups,
+        commits_as_slayer,
     })
 }
