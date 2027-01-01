@@ -86,6 +86,13 @@ Bead ── Steering ── Rule ── Reaction ── Session ── report �
 - Limits stop new summons; a stopped summon stays pending, it is not lost.
 - A role that writes to a repository works in its own worktree, never in a main checkout.
 - No work without a claim. A hook enforces it, not a prompt.
+- The HUD shows nothing the CLI cannot say (Slayer, 2027-01-01). Every fact, state, count and
+  hint on its screens comes from one place both use, and a `maykr` command prints it for an
+  agent as for the Slayer. The HUD draws and steers; it works nothing out by itself. What is
+  the HUD's own is only how it looks: colour, symbol, order on the screen, what is folded.
+- Every Session of a Project can be seen, whoever started it (Slayer, 2027-01-01): that of the
+  coordinating role too, and one opened or seated by hand, each with what is known of it. A
+  parent has to be able to ask for that as the Slayer does.
 
 ## Vocabulary
 

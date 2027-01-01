@@ -14,6 +14,8 @@ before any work. `docs/scenarios.md` is the stress test behind both.
   outside its adapter crate fails the check.
 - Use the manifest's vocabulary in code and docs. Do not invent synonyms.
 - Every CLI follows AXI (https://axi.md/).
+- The HUD is a view of the CLI: whatever it shows, a `maykr` command says too, from the same
+  code. A change that gives the HUD something new brings the command in the same change.
 - Invariants in the manifest are code, never prompts.
 - If the manifest is wrong or silent, stop and ask the Slayer; do not design around it.
 
