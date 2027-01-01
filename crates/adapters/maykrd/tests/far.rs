@@ -456,21 +456,21 @@ fn a_session_commits_as_its_project_says_and_never_as_the_person_of_the_host() {
     let by_bot = Ok(format!("{bot}, {bot}"));
     assert_eq!(commits_in(&mut it, &sentinel(3), ""), by_bot);
     assert_eq!(commits_in(&mut it, &sentinel(4), person), by_bot);
-    // The coordinating role too, until its file says otherwise.
-    assert_eq!(commits_in(&mut it, uac, person), by_bot);
-
-    it.site.edit(
-        "projects/widget/roles/uac.toml",
-        "scope = ",
-        "commits_as = \"slayer\"\nscope = ",
-    );
-    it.again();
+    // The coordinating role acts as the Slayer, as its file says.
     let slayer = "Some Person <person@example.invalid>";
-    let uac = "5:r1-go:uac@widget";
     assert_eq!(
         commits_in(&mut it, uac, person),
         Ok(format!("{slayer}, {slayer}"))
     );
+
+    it.site.edit(
+        "projects/widget/roles/uac.toml",
+        "acts_as = \"slayer\"\n",
+        "",
+    );
+    it.again();
+    let uac = "5:r1-go:uac@widget";
+    assert_eq!(commits_in(&mut it, uac, person), by_bot);
     assert_eq!(commits_in(&mut it, &sentinel(6), person), by_bot);
 }
 
@@ -1002,8 +1002,16 @@ impl Played {
         if !land {
             return (id, tree);
         }
-        let landing = self.engine().request_landing(&Actor::Slayer, &bead, at(6));
-        landing.unwrap();
+        let ask = || {
+            self.engine()
+                .request_landing(&Actor::Slayer, &bead, None, at(6))
+        };
+        let maykr_core::Landing::May(may) = ask().unwrap() else {
+            panic!("it may land");
+        };
+        let put = maykr_core::Lander::land(&mut self.forge.clone(), &may, &mut || true);
+        assert_eq!(put, Ok(maykr_core::Put::Done));
+        ask().unwrap();
         assert_eq!(self.store.show(&bead).unwrap().state, BeadState::Closed);
         (id, tree)
     }

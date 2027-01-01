@@ -459,8 +459,8 @@ impl Me {
         }
         // After the mail: a landing closes the bead, and its Sentinel is
         // done then, whatever it was sent and has not read.
-        if rule == "landing" {
-            if !self.play_ten {
+        if rule == "landing" || rule == maykr_engine::MAY_LAND_RULE {
+            if !self.play_ten && rule == "landing" {
                 self.wait_for_the_thanked(bead);
             }
             self.maykr(&["land", bead]);
