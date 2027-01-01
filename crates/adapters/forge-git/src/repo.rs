@@ -8,7 +8,7 @@
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
-use maykr_core::CommitId;
+use maykr_core::{CommitId, Put};
 
 use crate::git::{Failure, Git, Ran};
 
@@ -41,18 +41,6 @@ pub enum Candidate {
     /// files both sides changed; there are none when the two have no
     /// history in common.
     Conflict { paths: Vec<String> },
-}
-
-/// What came of putting a commit on the remote's main line.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Put {
-    /// The main line of the remote ends in the commit now.
-    Done,
-    /// The main line of the remote does not stand where the caller said.
-    /// Nothing was changed.
-    Moved,
-    /// The remote will not take it. Nothing was changed.
-    Refused { reason: String },
 }
 
 /// Who a commit of the adapter is by: the coordinator's identity.
@@ -120,6 +108,20 @@ impl Repo {
             return Ok(None);
         }
         commit_id(ran.text()).map(Some)
+    }
+
+    /// The main line as the last fetch brought it.
+    pub fn fetched_base(&self) -> Result<CommitId, Failure> {
+        let name = &self.base;
+        let base = self.commit(&self.seen_base())?;
+        base.ok_or_else(|| Failure::new(format!("the remote has no branch {name}")))
+    }
+
+    /// The id of the tree of a commit.
+    pub fn tree_of(&self, commit: &CommitId) -> Result<String, Failure> {
+        let name = format!("{commit}^{{tree}}");
+        let ran = self.done(&["rev-parse", "--verify", "--end-of-options", &name])?;
+        Ok(ran.text().to_owned())
     }
 
     /// Whether the clone holds a commit.
@@ -201,13 +203,14 @@ impl Repo {
     }
 
     /// Makes the commit that merges `head` into `base` with the tree given.
-    /// It is on no branch: nothing is changed that anybody sees.
+    /// It is on no branch: nothing is changed that anybody sees. Without a
+    /// name it is by whom the git has.
     pub fn merge_commit(
         &self,
         tree: &str,
         (base, head): (&CommitId, &CommitId),
         message: &str,
-        by: &Identity,
+        by: Option<&Identity>,
     ) -> Result<CommitId, Failure> {
         let args = [
             "commit-tree",
@@ -219,13 +222,16 @@ impl Repo {
             "-m",
             message,
         ];
-        let env = [
-            ("GIT_AUTHOR_NAME", by.name.as_str()),
-            ("GIT_AUTHOR_EMAIL", by.email.as_str()),
-            ("GIT_COMMITTER_NAME", by.name.as_str()),
-            ("GIT_COMMITTER_EMAIL", by.email.as_str()),
-        ];
-        let ran = self.git.run_with(&self.path, &args, &env)?;
+        let env = by.map(|by| {
+            [
+                ("GIT_AUTHOR_NAME", by.name.as_str()),
+                ("GIT_AUTHOR_EMAIL", by.email.as_str()),
+                ("GIT_COMMITTER_NAME", by.name.as_str()),
+                ("GIT_COMMITTER_EMAIL", by.email.as_str()),
+            ]
+        });
+        let env = env.as_ref().map_or(&[][..], |env| &env[..]);
+        let ran = self.git.run_with(&self.path, &args, env)?;
         if !ran.ok() {
             return Err(Failure::new(ran.complaint()));
         }
@@ -239,7 +245,7 @@ impl Repo {
         &self,
         (head, base): (&CommitId, &CommitId),
         message: &str,
-        by: &Identity,
+        by: Option<&Identity>,
     ) -> Result<Result<CommitId, Vec<String>>, Failure> {
         Ok(match self.candidate(head, base)? {
             Candidate::Forward => Ok(head.clone()),
@@ -251,12 +257,19 @@ impl Repo {
     /// Puts a commit on the main line of the remote, which must stand at
     /// `onto`: the remote itself compares and swaps, so nothing that
     /// landed in between is ever overwritten. The commit must have `onto`
-    /// in it.
+    /// in it. No tag goes along, whatever the git is configured to send.
     pub fn put_on_base(&self, commit: &CommitId, onto: &CommitId) -> Result<Put, Failure> {
         let name = format!("refs/heads/{}", self.base);
         let lease = format!("--force-with-lease={name}:{onto}");
         let spec = format!("{commit}:{name}");
-        let ran = self.run(&["push", "--porcelain", &lease, REMOTE, &spec])?;
+        let ran = self.run(&[
+            "push",
+            "--porcelain",
+            "--no-follow-tags",
+            &lease,
+            REMOTE,
+            &spec,
+        ])?;
         if ran.ok() {
             return Ok(Put::Done);
         }

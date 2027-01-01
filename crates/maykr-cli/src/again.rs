@@ -86,8 +86,11 @@ pub fn after(verb: &Verb) -> After {
         | Verb::DepRemove { bead, .. }
         | Verb::Assign { bead, .. }
         | Verb::Close { bead }
-        | Verb::Reopen { bead }
-        | Verb::Land { bead } => look(format!("show {bead}"), "the bead as it is now"),
+        | Verb::Reopen { bead } => look(format!("show {bead}"), "the bead as it is now"),
+        Verb::Land { bead, .. } => After::GoOn {
+            command: format!("show {bead}"),
+            shows: "the bead as it is now, closed when its head landed".to_owned(),
+        },
         Verb::Dismiss { .. } => look("notify list", "what is still in the Inbox"),
         Verb::SecretSet { .. } => look("secret list", "when its value was set"),
         Verb::Create { .. } => look("list", "the bead, if it was made"),

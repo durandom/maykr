@@ -289,9 +289,10 @@ bead = { kinds = ["epic", "task", "bug"], owned = true }
 require = ["go"]
 reaction = "run_gate"
 
-# Landing. The gate is green: the coordinating role is woken and asks for the
-# landing. A Project that lands on the verdict alone writes
-# `reaction = "land"` here and leaves out target, reason and bound.
+# Landing. The gate is green: the coordinating role is woken and lands the head
+# with `maykr land`, in its own session. The daemon puts nothing on a main line.
+# With `reaction = "land"` here, and without target, reason and bound, the role
+# is woken only once the head may land: no hold, and on the base of the verdict.
 [[rule]]
 id = "landing"
 on = { change = "gate_verdict", verdict = "green" }
@@ -300,5 +301,5 @@ bead = { kinds = ["epic", "task", "bug"] }
 require = ["go"]
 reaction = "summon"
 target = { to = "coordinator" }
-reason = "The gate is green for the head reported on this bead. Ask for the landing."
+reason = "The gate is green for the head reported on this bead. Look at it, then land it with `maykr land <bead>`."
 bound = { max = 3, then = "notify_slayer" }

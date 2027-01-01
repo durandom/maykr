@@ -5,7 +5,7 @@ use maykr_api::{Api, ErrorCode, Reply, Request, Verb};
 use maykr_core::{FORGE_TOKEN_MAX_LIFE, ProjectKey, Repository, Timestamp};
 use maykr_testkit::FakeForgeTokens;
 
-use super::{World, parsed, t, world};
+use super::{World, parsed, t, uac, world};
 
 fn repository() -> Repository {
     parsed("forge.example/slayer/maykr")
@@ -148,6 +148,35 @@ fn only_a_session_in_its_seat_gets_a_token() {
     let ended = call(&w, &mint, &session, verb(), t(5));
     assert_eq!(ended.unwrap_err().code, ErrorCode::DeadToken);
     assert_eq!(mint.minted(), []);
+}
+
+/// The role that works with the Slayer's own login gets no token of the
+/// factory, and every other role gets one as before.
+#[test]
+fn a_role_that_acts_as_the_slayer_gets_no_token() {
+    let w = world();
+    let mint = mint(&w);
+    let uac = {
+        let post = Verb::Post {
+            to: uac(),
+            about: Some(w.one.clone()),
+            text: "Look at this.".to_owned(),
+        };
+        w.call(&w.slayer(), post).unwrap();
+        w.beat(t(1));
+        w.session(&uac())
+    };
+    let sentinel = w.sentinel_at_work(&w.one);
+    assert!(call(&w, &mint, &uac, credential(repository()), t(5)).is_ok());
+
+    w.projects.act_as_slayer(&w.project, &parsed("uac"));
+
+    let asked = call(&w, &mint, &uac, credential(repository()), t(5));
+    let error = asked.unwrap_err();
+    assert_eq!(error.code, ErrorCode::NoCredential);
+    assert!(error.message.contains("login"), "{}", error.message);
+    assert_eq!(mint.minted().len(), 1);
+    assert!(call(&w, &mint, &sentinel, credential(repository()), t(5)).is_ok());
 }
 
 #[test]

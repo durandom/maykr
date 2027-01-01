@@ -327,6 +327,10 @@ impl<P: Projects> Projects for BdProjects<P> {
         self.rest.openings(project)
     }
 
+    fn acts_as_slayer(&self, project: &ProjectKey) -> Option<RoleName> {
+        self.rest.acts_as_slayer(project)
+    }
+
     fn onboarding(&self) -> Result<OnboardParts<P::Mux>, String> {
         self.rest.onboarding()
     }

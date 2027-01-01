@@ -5,7 +5,7 @@
 use std::io::{Read, Write};
 use std::process::ExitCode;
 
-use maykr_cli::{Env, OldStore, VERSION, connect, credential, onboard, seat, secret};
+use maykr_cli::{Env, OldStore, VERSION, connect, credential, land, onboard, seat, secret};
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -68,6 +68,8 @@ fn main() -> ExitCode {
         let mut input = String::new();
         let _ = std::io::stdin().read_to_string(&mut input);
         credential::run(&args[1..], &input, &env, &mut *transport)
+    } else if land::is(&args) {
+        land::run(&args, &env, &mut *transport, &mut lander())
     } else {
         match secret::run(&args, &env, &mut *transport) {
             // It comes back only when the command cannot be started.
@@ -79,4 +81,13 @@ fn main() -> ExitCode {
     let _ = std::io::stdout().write_all(output.stdout.as_bytes());
     let _ = std::io::stderr().write_all(output.stderr.as_bytes());
     ExitCode::from(output.code)
+}
+
+/// Lands with the git of whoever runs this, and so with that login: in a
+/// Session the one behind the shims, as they find it.
+fn lander() -> maykr_forge_git::UserLander {
+    let path = std::env::var_os("PATH");
+    let git = maykr_shims::core::resolve_real("git", path.as_deref(), None);
+    let here = std::env::current_dir().unwrap_or_else(|_| "/".into());
+    maykr_forge_git::UserLander::new(git.unwrap_or_else(|| "git".into()), here)
 }

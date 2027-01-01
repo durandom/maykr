@@ -25,12 +25,14 @@ use maykr_core::rule::{RuleSet, SeatScope};
 use maykr_core::steering::{Action, Steering};
 use maykr_core::{
     ArenaName, Backlog, BeadId, BeadKind, BeadState, BeadStore, ChangeKind, ChangeSeq, CommitId,
-    Ledger, LedgerError, LedgerState, OldBead, ParseError, ProjectKey, Report, RoleName,
-    SeatAddress, SummonId, Timestamp, Worktrees,
+    Lander, Landing, Ledger, LedgerError, LedgerState, OldBead, ParseError, ProjectKey, Put,
+    Report, RoleName, SeatAddress, SummonId, Timestamp, Worktrees,
 };
 use maykr_daemon::backups::{Backups, Copies, Inline, Plan};
 use maykr_daemon::{Daemon, FileLedger, FileOnboardings, FileTokens, ONBOARDING, Turn};
-use maykr_engine::{Config, DEFAULT_MAX_HOPS, Pumped, RoleConfig, Step, Ticked, pointer};
+use maykr_engine::{
+    Config, DEFAULT_MAX_HOPS, MAY_LAND_RULE, Pumped, RoleConfig, Step, Ticked, pointer,
+};
 use maykr_testkit::{
     Crash, FakeCheckouts, FakeForge, FakeGate, FakeMux, FakeProof, FakeShipping, FakeWorktrees,
     SharedBeadStore,
@@ -218,6 +220,10 @@ impl Projects for Factory {
     }
 
     /// One Arena, with the records as files in the state of the daemon.
+    fn acts_as_slayer(&self, _: &ProjectKey) -> Option<RoleName> {
+        None
+    }
+
     fn onboarding(&self) -> Result<OnboardParts<FakeMux>, String> {
         let may = self.openings(&parsed("any")).remove(&parsed("uac"));
         Ok(OnboardParts {
@@ -741,14 +747,8 @@ impl Stage {
                             self.ok(&who, assign);
                         }
                     }
-                    if rule == "landing" {
-                        // Asked again after a kill, the head may have
-                        // landed and the bead be closed by now.
-                        match self.call(&who, Verb::Land { bead: bead.clone() }) {
-                            Ok(_) => {}
-                            Err(error) if error.code == ErrorCode::Closed => {}
-                            Err(error) => panic!("the landing of {bead}: {error}"),
-                        }
+                    if rule == "landing" || rule == MAY_LAND_RULE {
+                        self.land(&who, m, bead);
                     }
                 }
                 if let Ok(Reply::Mail { mail }) = self.call(&who, Verb::Inbox {}) {
@@ -771,6 +771,32 @@ impl Stage {
                 }
                 Err(error) => panic!("the report of {seat}: {error}"),
             }
+        }
+    }
+
+    /// What `maykr land` does. The daemon may die in any of its answers.
+    fn land(&self, who: &Credentials, m: &Mission, bead: &BeadId) {
+        let ask = || {
+            let verb = Verb::Land {
+                bead: bead.clone(),
+                failed: None,
+            };
+            match self.call(who, verb) {
+                Ok(Reply::Landing { landing, .. }) => landing,
+                other => panic!("the landing of {bead}: {other:?}"),
+            }
+        };
+        if let Landing::May(may) = ask() {
+            let mut forge = self.factory.of(&m.project).forge;
+            let mut still = || ask() == Landing::May(may.clone());
+            let Ok(put) = Crash::catch(|| forge.land(&may, &mut still)) else {
+                // The command was cut off right after its push, and the
+                // daemon lives on: it has to find out by itself.
+                self.kills.set(self.kills.get() + 1);
+                return;
+            };
+            assert!(matches!(put, Ok(Put::Done | Put::Moved)), "{put:?}");
+            ask();
         }
     }
 

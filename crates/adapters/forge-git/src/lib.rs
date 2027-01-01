@@ -5,8 +5,9 @@
 //! nothing else. It holds two things.
 //!
 //! The main line (`Forge`): its base is the tip of the remote's main
-//! branch, and a head lands there by a push the remote itself guards. The
-//! main line goes forward to the head when the head has the base in it;
+//! branch. The clone only looks at it. A landing is made elsewhere, with
+//! the login of a user (`UserLander`), by a push the remote itself guards.
+//! The main line goes forward to the head when the head has the base in it;
 //! otherwise it gets one merge commit with the base as first parent and
 //! the head as second. The merge is worked out without a working tree, so
 //! a conflict changes nothing anywhere, and no checkout of anybody is
@@ -22,6 +23,7 @@
 //! cut off is finished by whoever asks for that worktree next.
 
 mod git;
+mod land;
 mod lone;
 pub mod provision;
 mod repo;
@@ -29,14 +31,16 @@ mod repo;
 use std::path::{Path, PathBuf};
 
 use maykr_core::{
-    BeadId, CommitId, Forge, ForgeError, LandingResult, LoneCommit, SeatAddress, Unpublished,
+    BeadId, CommitId, Forge, ForgeError, LoneCommit, MayLand, SeatAddress, Standing, Unpublished,
     Worktree, WorktreeError, Worktrees,
 };
 use thiserror::Error;
 
 pub use git::{DEFAULT_PATIENCE, Failure, Git, Ran, run_bounded};
+pub use land::UserLander;
 pub use lone::lone_work;
-pub use repo::{Candidate, Identity, OLDEST_GIT, Put, REMOTE, Repo};
+pub use maykr_core::Put;
+pub use repo::{Candidate, Identity, OLDEST_GIT, REMOTE, Repo};
 
 /// The first part of the name of every seat's branch, unless the adapter
 /// is given another.
@@ -63,8 +67,6 @@ pub struct Config {
     pub base: String,
     /// The first part of the name of every seat's branch.
     pub namespace: String,
-    /// Who a merge commit of a landing is by: the coordinator's identity.
-    pub identity: Identity,
 }
 
 /// Why a clone cannot be used as it is configured.
@@ -125,7 +127,7 @@ pub struct GitForge {
     repo: Repo,
     worktrees: PathBuf,
     namespace: String,
-    identity: Identity,
+    remote: String,
     /// The main checkout of the clone, when it has one.
     main: Option<PathBuf>,
 }
@@ -181,7 +183,6 @@ impl GitForge {
             remote,
             base,
             namespace,
-            identity,
         } = config;
         for (what, path) in [
             ("clone", &clone),
@@ -266,7 +267,7 @@ impl GitForge {
             repo,
             worktrees,
             namespace,
-            identity,
+            remote,
             main,
         })
     }
@@ -462,21 +463,15 @@ impl Forge for GitForge {
         self.repo.remote_base().map_err(not_available)
     }
 
-    fn land(
-        &mut self,
+    fn standing(
+        &self,
         bead: &BeadId,
         head: &CommitId,
         onto: &CommitId,
-    ) -> Result<LandingResult, ForgeError> {
+    ) -> Result<Standing, ForgeError> {
         let repo = &self.repo;
         repo.fetch().map_err(not_available)?;
-        let seen = repo.seen_base();
-        let Some(base) = repo.commit(&seen).map_err(not_available)? else {
-            let name = repo.base_name();
-            return Err(ForgeError::Unavailable {
-                reason: format!("the remote has no branch {name}"),
-            });
-        };
+        let base = repo.fetched_base().map_err(not_available)?;
         if !repo.has(head).map_err(not_available)? {
             return Err(ForgeError::Unavailable {
                 reason: format!(
@@ -484,31 +479,27 @@ impl Forge for GitForge {
                 ),
             });
         }
-        // It landed before: the answer of the first time, and nothing more.
+        // It landed, whoever put it there.
         if repo.within(head, &base).map_err(not_available)? {
             let commit = repo.landed_as(head, &base).map_err(not_available)?;
-            return Ok(LandingResult::Landed { commit });
+            return Ok(Standing::Landed { commit });
         }
         if base != *onto {
             return Err(ForgeError::BaseMoved { base });
         }
-        let message = format!("Land {bead}\n\nMerge {head} onto {onto}.");
-        let landing = repo.landing_commit((head, onto), &message, &self.identity);
-        let Ok(commit) = landing.map_err(not_available)? else {
-            return Ok(LandingResult::Conflict);
+        let tree = match repo.candidate(head, onto).map_err(not_available)? {
+            Candidate::Forward => repo.tree_of(head).map_err(not_available)?,
+            Candidate::Merge { tree } => tree,
+            Candidate::Conflict { .. } => return Ok(Standing::Conflict),
         };
-        match repo.put_on_base(&commit, onto).map_err(not_available)? {
-            Put::Done => Ok(LandingResult::Landed { commit }),
-            Put::Refused { .. } => Ok(LandingResult::Refused),
-            Put::Moved => {
-                // Somebody landed between the look and the push.
-                repo.fetch().map_err(not_available)?;
-                let base = repo.commit(&seen).map_err(not_available)?;
-                Err(ForgeError::BaseMoved {
-                    base: base.unwrap_or_else(|| onto.clone()),
-                })
-            }
-        }
+        Ok(Standing::Ready(MayLand {
+            bead: bead.clone(),
+            head: head.clone(),
+            onto: onto.clone(),
+            tree,
+            remote: self.remote.clone(),
+            branch: repo.base_name().to_owned(),
+        }))
     }
 }
 

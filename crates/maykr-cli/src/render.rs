@@ -11,8 +11,8 @@ use maykr_api::{
 use maykr_core::protocol::ADOPTED;
 use maykr_core::rule::WhyNot;
 use maykr_core::{
-    Actor, ArenaName, Change, InboxKind, LeftOut, Link, ProjectKey, SecretState, Timestamp,
-    VariableName,
+    Actor, ArenaName, Change, InboxKind, Landing, LeftOut, Link, ProjectKey, SecretState,
+    Timestamp, VariableName,
 };
 
 use crate::again::{After, after};
@@ -310,10 +310,23 @@ pub fn reply(reply: &Reply, ctx: &Ctx) -> String {
                 out.plain(0, "changed", "false (no-op: it was so already)");
             }
         }
-        Reply::Landing { bead, head } => {
-            out.text(0, "landing", "asked for").text(0, "bead", bead);
+        Reply::Landing { bead, landing } => {
+            let (state, head) = match landing {
+                Landing::Landed { head, .. } => ("landed", head),
+                Landing::May(may) => ("may land", &may.head),
+                Landing::Waits { head, .. } => ("waits", head),
+            };
+            out.text(0, "landing", state).text(0, "bead", bead);
             out.text(0, "head", head);
-            hints.push(ctx.run(&format!("show {bead}"), "to see whether it landed"));
+            match landing {
+                Landing::Landed { commit, .. } => {
+                    out.text(0, "on_main", commit);
+                }
+                Landing::Waits { why, .. } => {
+                    out.text(0, "why", why);
+                }
+                Landing::May(_) => {}
+            }
         }
         Reply::ForgeCredential {
             repository,
@@ -1235,6 +1248,10 @@ pub fn advice(error: &ApiError, ctx: Option<&Ctx>) -> Vec<String> {
         )],
         ErrorCode::NoTool => vec![run("tool list", "to see the tools and the Arenas they are on")],
         ErrorCode::NoChange => vec![run("changes", "to see the changes and their numbers")],
+        ErrorCode::NotLanded => vec![
+            run("waits", "to see what it waits for"),
+            run("land <bead>", "again when that is gone: the gate runs again by itself, the coordinating role is woken when the head may land, and nothing lands twice. Never push to the main line yourself"),
+        ],
         ErrorCode::NoCredential => vec![
             "A session writes to the repository of its Project and to no other: check the address of the remote".to_owned(),
         ],

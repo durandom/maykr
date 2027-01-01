@@ -559,6 +559,7 @@ fn a_taken_seat_without_a_summon_may_ask_for_a_landing() {
     let (_, session) = taken(&w);
     let land = Verb::Land {
         bead: w.one.clone(),
+        failed: None,
     };
 
     // It gets as far as the question itself: nothing was reported that

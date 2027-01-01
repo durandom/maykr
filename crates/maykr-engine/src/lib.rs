@@ -44,6 +44,7 @@ pub use forget::ENDED_KEPT;
 pub use hidden::{HIDDEN_FOR, stop_session};
 pub use hold::HOLD_TEXT;
 pub use inbox::{INBOX, INBOX_ENTRY, InboxItem, OPTIONS, RECOMMENDATION, REPLY_TO};
+pub use landing::MAY_LAND_RULE;
 pub use pace::{Cut, Pace};
 pub use post::{MAIL_RULE, Mail};
 pub use seated::{HeldBy, Opened, SeatError};

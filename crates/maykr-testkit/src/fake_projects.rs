@@ -60,6 +60,8 @@ struct Project {
     config: Config,
     /// What the Slayer may have opened, as the role files would say it.
     openings: BTreeMap<RoleName, MayOpen>,
+    /// The role whose sessions act as the Slayer at the forge.
+    acts_as_slayer: Option<RoleName>,
     unavailable: bool,
 }
 
@@ -176,6 +178,12 @@ impl FakeProjects {
         self.with(project, |held| change(&mut held.openings));
     }
 
+    /// From now on this role of the Project acts as the Slayer at the forge,
+    /// as a line in its role file would say.
+    pub fn act_as_slayer(&self, project: &ProjectKey, role: &RoleName) {
+        self.with(project, |held| held.acts_as_slayer = Some(role.clone()));
+    }
+
     /// From now on every session the Slayer has opened in the Project is
     /// proposed with the checks of its harness off, as a line in the role
     /// files would say.
@@ -283,6 +291,7 @@ impl Projects for FakeProjects {
             openings: BTreeMap::from([(rules.coordinator().clone(), may)]),
             rules,
             config,
+            acts_as_slayer: None,
             unavailable: false,
         };
         inner.insert(project.clone(), new);
@@ -338,6 +347,10 @@ impl Projects for FakeProjects {
         let inner = self.inner.borrow();
         let held = inner.get(project);
         held.map_or_else(BTreeMap::new, |held| held.openings.clone())
+    }
+
+    fn acts_as_slayer(&self, project: &ProjectKey) -> Option<RoleName> {
+        self.inner.borrow().get(project)?.acts_as_slayer.clone()
     }
 
     fn onboarding(&self) -> Result<OnboardParts<FakeMux>, String> {

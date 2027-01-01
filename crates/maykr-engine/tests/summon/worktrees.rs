@@ -64,9 +64,8 @@ impl Arena {
     fn landed(&self) -> SeatAddress {
         self.works(&self.w.one);
         self.w.judged(&self.w.one, "s-1", &commit('1'));
-        let mut engine = self.w.engine();
-        engine
-            .request_landing(&Actor::Slayer, &self.w.one, t(6))
+        self.w
+            .land(&Actor::Slayer, &self.w.one, t(6))
             .expect("landing");
         assert!(self.w.is_closed(&self.w.one));
         sentinel(&self.w.one)

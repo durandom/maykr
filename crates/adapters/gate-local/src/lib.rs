@@ -339,7 +339,8 @@ impl LocalGate {
             Candidate::Merge { tree } => {
                 let message = format!("Check {} on {}", run.head, run.base);
                 let parents = (&run.base, &run.head);
-                let merged = repo.merge_commit(&tree, parents, &message, &self.config.identity);
+                let merged =
+                    repo.merge_commit(&tree, parents, &message, Some(&self.config.identity));
                 merged.map_err(unavailable)?
             }
             Candidate::Conflict { paths } => {

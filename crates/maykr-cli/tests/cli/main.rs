@@ -10,6 +10,7 @@ mod guide;
 mod hints;
 mod history;
 mod identity;
+mod land;
 mod login;
 mod onboard;
 mod onboarding;
@@ -21,7 +22,7 @@ mod secrets;
 mod session;
 mod usage;
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::str::FromStr;
 use std::time::Duration;
@@ -30,8 +31,9 @@ use maykr_api::{Api, Credentials, InMemory, Request, Settings};
 use maykr_cli::{Env, Output, TOKEN_ENV};
 use maykr_core::rule::SeatScope;
 use maykr_core::{
-    Actor, ArenaName, BeadId, BeadState, BeadStore, Change, ChangeKind, ChangeSeq, LedgerState,
-    Mux, ParseError, ProjectKey, SeatAddress, Secret, SummonId, Timestamp,
+    Actor, ArenaName, BeadId, BeadState, BeadStore, Change, ChangeKind, ChangeSeq, ForgeError,
+    Lander, LedgerState, MayLand, Mux, ParseError, ProjectKey, Put, SeatAddress, Secret, SummonId,
+    Timestamp,
 };
 use maykr_engine::{Config, DEFAULT_MAX_HOPS, RoleConfig, Ticked};
 use maykr_testkit::{
@@ -114,6 +116,23 @@ fn json<'a>(args: &[&'a str]) -> Vec<&'a str> {
     [&["--json"], args].concat()
 }
 
+/// What a git does with what may land. It has the question whether it still
+/// may.
+type Landed = Box<dyn FnOnce(&MayLand, &mut dyn FnMut() -> bool) -> Result<Put, ForgeError>>;
+
+/// The git of whoever runs the CLI.
+struct Git<'a>(&'a World);
+
+impl Lander for Git<'_> {
+    fn land(&mut self, may: &MayLand, still: &mut dyn FnMut() -> bool) -> Result<Put, ForgeError> {
+        let own = self.0.git.borrow_mut().take();
+        match own {
+            Some(own) => own(may, still),
+            None => self.0.projects.forge(&self.0.project).land(may, still),
+        }
+    }
+}
+
 /// A daemon over the fakes, a clock the test moves, and a Slayer who has
 /// logged in. Everybody talks to the daemon through the CLI.
 struct World {
@@ -126,6 +145,9 @@ struct World {
     /// The secrets of the daemon. None is declared until a test does it.
     secrets: FakeSecrets,
     project: ProjectKey,
+    /// What the git of whoever runs the next `maykr land` does, in place of
+    /// putting it on the main line of the Project.
+    git: RefCell<Option<Landed>>,
     /// Seconds after `T0`.
     clock: Cell<u64>,
     /// The token of the Slayer's session.
@@ -152,6 +174,7 @@ fn nobody() -> World {
         mint: FakeForgeTokens::new(),
         secrets: FakeSecrets::new(),
         project: parsed("maykr"),
+        git: RefCell::default(),
         clock: Cell::new(0),
         slayer: String::new(),
     }
@@ -218,7 +241,7 @@ impl World {
         let mut transport =
             InMemory::new(|request: &Request, who: &Credentials| api.answer(request, who, now));
         let args: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
-        maykr_cli::run(&args, env, &mut transport)
+        maykr_cli::land::run(&args, env, &mut transport, &mut Git(self))
     }
 
     /// One run of the CLI by whoever holds `token`.

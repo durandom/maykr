@@ -2,7 +2,7 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use maykr_core::{BeadId, CommitId, Forge, ForgeError, LandingResult};
+use maykr_core::{BeadId, CommitId, Forge, ForgeError, Lander, MayLand, Put, Standing};
 
 use crate::Crash;
 use crate::forge_contract::ForgeBench;
@@ -14,19 +14,29 @@ use crate::forge_contract::ForgeBench;
 /// gives the other away. Through its handle a test scripts what a forge
 /// finds in its repository: which head meets a conflict, which one is
 /// refused, and that the main line moved. A head nothing was scripted for
-/// lands.
+/// lands. The same handle is the `Lander` of a session: nothing is on the
+/// main line that did not go through it.
 #[derive(Debug, Clone)]
 pub struct FakeForge {
     inner: Rc<RefCell<Inner>>,
     crash: Crash,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Scripted {
+    Conflict,
+    Refused,
+}
+
+/// What the remote says to a head it refuses.
+pub const REFUSED_BECAUSE: &str = "the test refuses it";
+
 #[derive(Debug)]
 struct Inner {
     /// The main line, oldest first. Never empty.
     line: Vec<CommitId>,
-    /// What landing a head comes to, where it is not "landed".
-    scripted: BTreeMap<CommitId, LandingResult>,
+    /// The heads that do not land, and whether that is a conflict.
+    scripted: BTreeMap<CommitId, Scripted>,
     /// Every landing that took place: the bead, its head and the commit on
     /// the main line, in order.
     landings: Vec<(BeadId, CommitId, CommitId)>,
@@ -45,6 +55,13 @@ impl Inner {
 
     fn tip(&self) -> CommitId {
         self.line.last().cloned().expect("a main line has a tip")
+    }
+
+    /// The commit a head landed as, when it did.
+    fn landed(&self, bead: &BeadId, head: &CommitId) -> Option<CommitId> {
+        let same = |(landed, its, _): &&(BeadId, CommitId, CommitId)| landed == bead && its == head;
+        let found = self.landings.iter().find(same);
+        found.map(|(_, _, commit)| commit.clone())
     }
 
     /// Puts a new commit on the main line and gives it.
@@ -91,13 +108,13 @@ impl FakeForge {
     /// From now on landing this head meets a conflict.
     pub fn conflict(&self, head: &CommitId) {
         let mut inner = self.inner.borrow_mut();
-        inner.scripted.insert(head.clone(), LandingResult::Conflict);
+        inner.scripted.insert(head.clone(), Scripted::Conflict);
     }
 
     /// From now on the forge refuses to land this head.
     pub fn refuse(&self, head: &CommitId) {
         let mut inner = self.inner.borrow_mut();
-        inner.scripted.insert(head.clone(), LandingResult::Refused);
+        inner.scripted.insert(head.clone(), Scripted::Refused);
     }
 
     /// From now on this head lands again.
@@ -140,35 +157,68 @@ impl Forge for FakeForge {
         Ok(inner.tip())
     }
 
-    fn land(
-        &mut self,
+    fn standing(
+        &self,
         bead: &BeadId,
         head: &CommitId,
         onto: &CommitId,
-    ) -> Result<LandingResult, ForgeError> {
-        let commit = {
+    ) -> Result<Standing, ForgeError> {
+        let inner = self.inner.borrow();
+        inner.reach()?;
+        if let Some(commit) = inner.landed(bead, head) {
+            return Ok(Standing::Landed { commit });
+        }
+        if inner.tip() != *onto {
+            return Err(ForgeError::BaseMoved { base: inner.tip() });
+        }
+        if inner.scripted.get(head) == Some(&Scripted::Conflict) {
+            return Ok(Standing::Conflict);
+        }
+        Ok(Standing::Ready(MayLand {
+            bead: bead.clone(),
+            head: head.clone(),
+            onto: onto.clone(),
+            tree: format!("the tree of {head} on {onto}"),
+            remote: "the fake".to_owned(),
+            branch: "main".to_owned(),
+        }))
+    }
+}
+
+impl Lander for FakeForge {
+    fn land(&mut self, may: &MayLand, still: &mut dyn FnMut() -> bool) -> Result<Put, ForgeError> {
+        self.inner.borrow().reach()?;
+        if self.inner.borrow().landed(&may.bead, &may.head).is_some() {
+            return Ok(Put::Done);
+        }
+        // Whoever is asked may look at the same forge.
+        if !still() {
+            return Ok(Put::Moved);
+        }
+        {
             let mut inner = self.inner.borrow_mut();
-            inner.reach()?;
-            let before =
-                |(landed, its, _): &&(BeadId, CommitId, CommitId)| landed == bead && its == head;
-            if let Some((_, _, commit)) = inner.landings.iter().find(before) {
-                return Ok(LandingResult::Landed {
-                    commit: commit.clone(),
-                });
+            if inner.tip() != may.onto {
+                return Ok(Put::Moved);
             }
-            if inner.tip() != *onto {
-                return Err(ForgeError::BaseMoved { base: inner.tip() });
-            }
-            if let Some(result) = inner.scripted.get(head) {
-                return Ok(result.clone());
+            match inner.scripted.get(&may.head) {
+                Some(Scripted::Refused) => {
+                    return Ok(Put::Refused {
+                        reason: REFUSED_BECAUSE.to_owned(),
+                    });
+                }
+                Some(Scripted::Conflict) => {
+                    return Err(ForgeError::Unavailable {
+                        reason: "a conflict".to_owned(),
+                    });
+                }
+                None => {}
             }
             let commit = inner.grow();
-            let landing = (bead.clone(), head.clone(), commit.clone());
+            let landing = (may.bead.clone(), may.head.clone(), commit);
             inner.landings.push(landing);
-            commit
-        };
+        }
         self.crash.effect();
-        Ok(LandingResult::Landed { commit })
+        Ok(Put::Done)
     }
 }
 
@@ -205,6 +255,10 @@ fn branch(bead: &str, digit: char) -> (BeadId, CommitId) {
 
 impl ForgeBench for FakeForgeBench {
     fn forge(&mut self) -> &mut dyn Forge {
+        &mut self.forge
+    }
+
+    fn lander(&mut self) -> &mut dyn Lander {
         &mut self.forge
     }
 

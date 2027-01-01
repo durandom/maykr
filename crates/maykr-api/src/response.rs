@@ -13,8 +13,8 @@ use maykr_core::rule::{Explanation as RuleExplanation, MatchContext, Outcome};
 use maykr_core::steering::{Action, Effective, Explanation, Preview};
 use maykr_core::{
     Actor, Bead, BeadId, BeadKind, BeadState, Change, ChangeSeq, ClaimNumber, CommitId, InboxKind,
-    LeftOut, Link, MuxError, ProjectKey, Reaction, Repository, RoleName, RuleId, SeatAddress,
-    SecretName, SessionId, SummonId, Switched, Timestamp, VariableName,
+    Landing, LeftOut, Link, MuxError, ProjectKey, Reaction, Repository, RoleName, RuleId,
+    SeatAddress, SecretName, SessionId, SummonId, Switched, Timestamp, VariableName,
 };
 use maykr_engine::{Brief, InboxItem, Mail, Wait};
 use serde::{Deserialize, Serialize};
@@ -170,6 +170,8 @@ codes! {
     NotCoordinator => "not_coordinator",
     /// The bead has no green verdict to land on.
     NoGreenVerdict => "no_green_verdict",
+    /// Nothing is on the main line: the message says why.
+    NotLanded => "not_landed",
     /// There is no change of that number.
     NoChange => "no_change",
     /// The repository is not the one of the Project: no forge token is
@@ -315,9 +317,10 @@ pub enum Reply {
         bead: BeadId,
         changed: bool,
     },
+    /// How it stands with the landing of a bead.
     Landing {
         bead: BeadId,
-        head: CommitId,
+        landing: Landing,
     },
     /// A token for the forge, as `git` takes a credential. It may write
     /// contents to this repository and to nothing else, until `expires`.

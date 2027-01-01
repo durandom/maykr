@@ -16,7 +16,7 @@ use maykr_core::{
     ChangeSeq, CommitId, InboxKind, LandingResult, Mux, NewBead, Reaction, ReactionIntent, Report,
     SeatAddress, Verdict, WaitingOn,
 };
-use maykr_engine::{Brief, InboxItem};
+use maykr_engine::{Brief, InboxItem, MAY_LAND_RULE};
 
 use super::{
     EVIDENCE, TestEngine, World, landed, parsed, sentinel, t, triton, uac, verdict, world,
@@ -310,9 +310,9 @@ fn coordinator(call: &mut Call) -> Report {
                     .expect("assign");
             }
         }
-        if rule == "landing" {
-            call.engine
-                .request_landing(&actor, &bead, call.now)
+        if rule == "landing" || rule == MAY_LAND_RULE {
+            call.w
+                .land(&actor, &bead, call.now)
                 .expect("a green verdict to land on");
         }
     }
@@ -446,7 +446,8 @@ fn scenario_1_from_an_idea_to_a_landed_and_closed_mission() {
     // The sessions that were started are the ones the scenario needs: the
     // planner twice (the idea, the answer), one Sentinel per task, and the
     // coordinating role for the go, for the green verdicts (the first two
-    // came together and found one session) and once per landing.
+    // came together and found one session), once per landing, and for the
+    // head whose base the first landing had moved.
     assert_eq!(stage.sessions_of("pm"), 2);
     assert_eq!(stage.sessions_of("sentinel"), 3);
     for task in &tasks {
@@ -458,7 +459,9 @@ fn scenario_1_from_an_idea_to_a_landed_and_closed_mission() {
     }
     assert_eq!(
         stage.woken(&uac()),
-        ["r3", "landing", "landing", "r9", "r9", "landing", "r9"]
+        [
+            "r3", "landing", "landing", "r9", "may-land", "r9", "landing", "r9"
+        ]
     );
     assert_eq!(stage.sessions_of("uac"), 6);
     assert_eq!(w.mux.started().len(), 11);
@@ -605,11 +608,7 @@ fn scenario_4_a_hold_after_the_green_verdict_lands_nothing_until_it_is_cleared()
     assert_eq!(stage.w.owner(&one).unwrap().seat, sentinel(&one));
     // Not even when the Slayer herself asks for it.
     let now = stage.now();
-    stage
-        .w
-        .engine()
-        .request_landing(&Actor::Slayer, &one, now)
-        .unwrap();
+    stage.w.land(&Actor::Slayer, &one, now).unwrap();
     stage.rounds(10);
     assert_eq!(stage.w.forge.landings(), []);
 

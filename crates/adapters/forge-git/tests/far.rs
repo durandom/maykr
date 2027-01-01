@@ -18,7 +18,7 @@ use maykr_forge_git::{Config, DEFAULT_NAMESPACE, Git, GitForge};
 use maykr_git_lab::{Lab, MAIN};
 use maykr_testkit::FarArena;
 use maykr_testkit::worktrees_contract::WorktreesBench;
-use support::{coordinator, seat};
+use support::seat;
 
 fn triton() -> ArenaName {
     "triton".parse().expect("an arena name")
@@ -53,7 +53,6 @@ fn config(lab: &Lab, far: &FarArena) -> Config {
         remote: lab.remote().to_str().expect("text").to_owned(),
         base: MAIN.to_owned(),
         namespace: DEFAULT_NAMESPACE.to_owned(),
-        identity: coordinator(),
     }
 }
 

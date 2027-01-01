@@ -704,20 +704,17 @@ fn landing_flow() -> Vec<Step> {
             "the coordinating role is woken for the green verdict",
             |w, engine, now| woken_by(w, engine, &uac(), "landing", now),
         ),
-        step(
-            "the coordinating role asks for the landing",
-            |w, engine, now| {
-                // Asked again after a crash, the bead may have landed and
-                // be closed: then there is nothing left to ask for.
-                let closed = BeadError::Closed { id: w.one.clone() };
-                match engine.request_landing(&agent(&uac()), &w.one, now) {
-                    Ok(_) => {}
-                    Err(EngineError::Store(error)) if error == closed => {}
-                    Err(error) => panic!("the landing was refused: {error}"),
-                }
-                true
-            },
-        ),
+        step("the coordinating role asks for the landing", |w, _, now| {
+            // Asked again after a crash, the bead may have landed and
+            // be closed: then there is nothing left to ask for.
+            let closed = BeadError::Closed { id: w.one.clone() };
+            match w.land(&agent(&uac()), &w.one, now) {
+                Ok(_) => {}
+                Err(EngineError::Store(error)) if error == closed => {}
+                Err(error) => panic!("the landing was refused: {error}"),
+            }
+            true
+        }),
         step(
             "the coordinating role reports done, and ends",
             |w, engine, now| {

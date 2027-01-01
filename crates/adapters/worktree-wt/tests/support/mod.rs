@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use maykr_core::{CommitId, SeatAddress, Worktrees};
-use maykr_forge_git::{Config as GitConfig, DEFAULT_NAMESPACE, Git, GitForge, Identity};
+use maykr_forge_git::{Config as GitConfig, DEFAULT_NAMESPACE, Git, GitForge};
 use maykr_git_lab::{Lab, MAIN};
 use maykr_testkit::worktrees_contract::WorktreesBench;
 use maykr_worktree_wt::{Config, PLACES, Wt, WtWorktrees};
@@ -70,10 +70,6 @@ fn git_config(lab: &Lab) -> GitConfig {
         remote: lab.remote().to_str().expect("text").to_owned(),
         base: MAIN.to_owned(),
         namespace: DEFAULT_NAMESPACE.to_owned(),
-        identity: Identity {
-            name: "The Coordinator".to_owned(),
-            email: "uac@example.invalid".to_owned(),
-        },
     }
 }
 

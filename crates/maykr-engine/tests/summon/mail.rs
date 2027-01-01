@@ -464,9 +464,7 @@ fn landed_under_a_session_just_woken(w: &World) -> (ChangeSeq, maykr_core::Summo
     let woken = summon(late, "r4-comment", &seat);
     let pumped = w.engine().pump(t(7)).unwrap();
     assert!(pumped.summons.contains(&(woken.clone(), Step::Started)));
-    (w.engine())
-        .request_landing(&agent(&uac()), &w.one, t(8))
-        .unwrap();
+    w.land(&agent(&uac()), &w.one, t(8)).unwrap();
     assert!(w.is_closed(&w.one));
     (late, woken)
 }
@@ -547,7 +545,7 @@ fn mail_that_was_handled_or_told_of_before_the_bead_closed_is_no_news() {
     }
     w.engine().tick(t(20)).unwrap();
     let before = w.engine().inbox_slayer().unwrap().len();
-    w.engine().request_landing(&from, &w.one, t(21)).unwrap();
+    w.land(&from, &w.one, t(21)).unwrap();
     w.engine().pump(t(22)).unwrap();
     assert!(w.is_closed(&w.one));
     assert_eq!(told_unread(&w), [] as [&str; 0]);

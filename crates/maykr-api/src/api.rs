@@ -535,6 +535,16 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
             } => self.session_switch(request, session, asked_from.as_deref(), &caller),
             Verb::ForgeCredential { repository } => {
                 let project = self.project_of(request, &caller)?;
+                let own = self.projects.acts_as_slayer(&project);
+                if let (Caller::Seat { grant, .. }, Some(role)) = (&caller, own)
+                    && grant.seat.role == role
+                {
+                    let message = format!(
+                        "the {role} works with the login of the Slayer that git has on its host: \
+                         it gets no forge token"
+                    );
+                    return refuse(ErrorCode::NoCredential, message);
+                }
                 self.forge_credential(&project, repository, now)
             }
             Verb::SecretList {} => self.secret_list(&caller),
@@ -1812,7 +1822,7 @@ fn in_project<P: Projects, T: Tokens>(
                 changed: closed,
             })
         }
-        Verb::Land { bead } => {
+        Verb::Land { bead, failed } => {
             // No work without a claim, and a landing is work handed in: a
             // session that has fetched no brief, whose work has ended or
             // that stands under a hold asks for none.
@@ -1821,13 +1831,11 @@ fn in_project<P: Projects, T: Tokens>(
                     .may_work(&grant.session, now)
                     .map_err(ApiError::from)?;
             }
-            match engine.request_landing(&actor, bead, now)? {
-                maykr_core::Reaction::Land { bead, head } => Ok(Reply::Landing { bead, head }),
-                other => {
-                    let message = format!("asked for a landing, got {}", other.name());
-                    refuse(ErrorCode::Unavailable, message)
-                }
-            }
+            let landing = engine.request_landing(&actor, bead, failed.as_ref(), now)?;
+            Ok(Reply::Landing {
+                bead: bead.clone(),
+                landing,
+            })
         }
         Verb::Preview { action, bead } => {
             let store = engine.store();

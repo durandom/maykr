@@ -707,6 +707,7 @@ dependencies = [
  "maykr-core",
  "maykr-daemon",
  "maykr-engine",
+ "maykr-forge-git",
  "maykr-git-lab",
  "maykr-old-store",
  "maykr-shims",

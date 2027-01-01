@@ -7,6 +7,9 @@
 //! `git` of the adapter sees is made here, plus what whoever builds the
 //! adapter adds by name.
 //!
+//! One `git` is another: that of a landing (`Git::of_user`). It is the
+//! user's own, with the configuration and the login the user has.
+//!
 //! A clone may lie on another Arena than the daemon's host (`Git::on`).
 //! Then every `git`, and every look at a directory, is a command run there
 //! through `maykr_core::ArenaExec`, and every path is one of that Arena.
@@ -23,6 +26,23 @@ use maykr_core::{ArenaExec, ArenaName, Call};
 /// How long one `git` may take unless told otherwise.
 pub const DEFAULT_PATIENCE: Duration = Duration::from_secs(120);
 
+/// The variables that tell a `git` of another repository than the one it is
+/// run in, as a hook has them. Those that carry configuration are not here.
+const OF_A_REPOSITORY: [&str; 12] = [
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_COMMON_DIR",
+    "GIT_DIR",
+    "GIT_GRAFT_FILE",
+    "GIT_INDEX_FILE",
+    "GIT_NAMESPACE",
+    "GIT_NO_REPLACE_OBJECTS",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_PREFIX",
+    "GIT_REPLACE_REF_BASE",
+    "GIT_SHALLOW_FILE",
+    "GIT_WORK_TREE",
+];
+
 /// The `git` an adapter runs, and what it sees.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Git {
@@ -30,6 +50,8 @@ pub struct Git {
     home: PathBuf,
     extra: Vec<(OsString, OsString)>,
     patience: Duration,
+    /// It is the git of the user this process runs as.
+    of_user: bool,
     /// The Arena it runs on, when that is not this host.
     there: Option<There>,
 }
@@ -129,7 +151,18 @@ impl Git {
             home: home.into(),
             extra: Vec::new(),
             patience: DEFAULT_PATIENCE,
+            of_user: false,
             there: None,
+        }
+    }
+
+    /// The `git` of the user this process runs as, in the environment the
+    /// process has: with the configuration, the name and the login that are
+    /// there. It asks nobody for a login it does not find.
+    pub fn of_user(program: impl Into<PathBuf>) -> Self {
+        Self {
+            of_user: true,
+            ..Self::new(program, PathBuf::new())
         }
     }
 
@@ -162,6 +195,16 @@ impl Git {
 
     /// The whole environment of a `git` of the adapter.
     pub fn environment(&self) -> Vec<(OsString, OsString)> {
+        if self.of_user {
+            let mut all: Vec<(OsString, OsString)> = std::env::vars_os()
+                .filter(|(name, _)| !OF_A_REPOSITORY.iter().any(|other| name == other))
+                .collect();
+            all.push(("GIT_TERMINAL_PROMPT".into(), "0".into()));
+            // Its words are read.
+            all.push(("LC_ALL".into(), "C".into()));
+            all.extend(self.extra.iter().cloned());
+            return all;
+        }
         let mut path = OsString::new();
         if let Some(dir) = self.program.parent().filter(|dir| dir.is_absolute()) {
             path.push(dir);

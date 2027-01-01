@@ -358,6 +358,10 @@ struct ReactionForm {
     told: bool,
     #[serde(default)]
     base: Option<CommitId>,
+    #[serde(default)]
+    unseen: Option<String>,
+    #[serde(default)]
+    failed: Option<String>,
 }
 
 /// A fact is written as the change it becomes: the core has one JSON form
@@ -670,6 +674,8 @@ impl ReactionForm {
             deadline,
             told,
             base,
+            unseen,
+            failed,
         } = reaction;
         Self {
             change,
@@ -679,6 +685,8 @@ impl ReactionForm {
             deadline,
             told,
             base,
+            unseen,
+            failed,
         }
     }
 
@@ -691,6 +699,8 @@ impl ReactionForm {
             deadline: self.deadline,
             told: self.told,
             base: self.base,
+            unseen: self.unseen,
+            failed: self.failed,
         }
     }
 }
