@@ -234,6 +234,9 @@ fn the_directory_a_session_works_in_is_trusted_before_it_starts() {
 
     assert_eq!(harness.trusted(&host()), [PathBuf::from("/work/maykr")]);
     assert!(OPENING.contains("`maykr brief`"));
+    for first in [OPENING, OPENED, OPENED_ALONE] {
+        assert!(first.contains("without a filter or a cut"), "{first}");
+    }
 }
 
 // A session the Slayer opened: the seat of the role that coordinates.

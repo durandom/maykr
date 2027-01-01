@@ -37,6 +37,10 @@ pub struct Config {
     /// What a seat is told whose head did not arrive at the gate. `WHAT` in
     /// it stands for what did not arrive.
     pub not_arrived: String,
+    /// What is typed into the running session of a seat that a new summon
+    /// waits for: one line. `COMMAND` in it stands for the command that
+    /// fetches the brief.
+    pub new_summon: String,
 }
 
 /// The time a session gets to stop on a hold unless a Project configures

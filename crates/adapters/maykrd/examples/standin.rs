@@ -63,7 +63,7 @@ const STAYS: Duration = Duration::from_secs(60);
 const QUESTION: &str = "One Mission or two?";
 
 /// What the daemon types to a running session in place of a second one.
-const POINTER: &str = "Fetch its brief: ";
+const POINTER: &str = ": maykr brief ";
 
 /// What the first message says to a session the Slayer opened.
 const OPENED: &str = "The Slayer opened this Session";

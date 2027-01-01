@@ -492,6 +492,7 @@ mod forge_token {
             hold_deadline: DEFAULT_HOLD_DEADLINE,
             silent_after: Duration::ZERO,
             not_arrived: maykr_engine::DEFAULT_NOT_ARRIVED.to_owned(),
+            new_summon: maykr_engine::DEFAULT_NEW_SUMMON.to_owned(),
         }
     }
 

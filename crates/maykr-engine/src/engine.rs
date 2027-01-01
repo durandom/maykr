@@ -15,7 +15,7 @@ use maykr_core::{
 use thiserror::Error;
 
 use crate::brief::hold;
-use crate::deliver::{Due, How, NotTyped, decide, due, waited_out, works};
+use crate::deliver::{Due, How, NotTyped, decide, due, pointer_in, waited_out, works};
 use crate::hidden::may_run_on;
 use crate::hold::HOLD_REASON;
 use crate::pace::{Pacing, Stage};
@@ -144,12 +144,6 @@ pub(crate) fn tell(
     let intent = ReactionIntent::new(change, notice.clone(), told, now);
     state.reactions.push(intent);
     notice
-}
-
-/// The text sent to a running session in place of a second session: a
-/// pointer to the summon whose brief it shall fetch.
-pub fn pointer(id: &SummonId) -> String {
-    format!("A new summon waits for your seat. Fetch its brief: {id}")
 }
 
 impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
@@ -785,7 +779,7 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
             intent.pointer = Some(typed);
             intent.fired_at = Some(now);
         })?;
-        let text = pointer(id);
+        let text = pointer_in(&self.config.new_summon, id);
         let sent = match how {
             How::Freely => self.mux.send(arena, carrier, &text).map(|()| Sent::Typed),
             How::IntoTheBox(seen) => self.mux.send_if_unchanged(arena, carrier, &text, &seen),

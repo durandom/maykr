@@ -41,3 +41,31 @@ Open:
 Looked at in vega 1.0 (`plugins/gate/src/start.rs`, and the map in `docs/reuse-from-vega1.md`): its gate is a
 review by a model. It has "the reviewer could not start" apart from a verdict, and its key holds the configuration.
 Both ideas are the same here; no code fits.
+
+## `maykr-7ez`: the wake-up line names the command
+
+- A running session that a new summon waits for gets the whole command, at the end of one line:
+  `maykr: a new summon waits for your seat. Run exactly this, ...: maykr brief <summon>`. An id with a sign a shell
+  could read otherwise stands in single quotes.
+- The text is `prompts/new-summon.md`, of the Project, else of the configuration for all, else the shipped one.
+  `{command}` in it stands for the command.
+
+Decided:
+
+- A text without `{command}` is refused when it is loaded, and so is one of more than one line: it is pasted into
+  an input box and entered, and a program that takes a line at a time would run half of it.
+- The message says "summon" and not "task", the word of the bead: what waits may be mail.
+- The first message of a new session named the command already, `maykr brief`, which needs no id there. It now
+  says "without a filter or a cut" too, in its three forms. It did not become a file: the layers of all prompts are
+  `maykr-7ip`.
+- A line that is still in the input box is found by the box (`mux-rex/src/bridge/draft.rs`) and never by its
+  words, so nothing had to change for another text. Tests now hold that.
+- The stand-in of the rehearsal reads the id behind `: maykr brief `. It knows the shipped text only.
+
+Open:
+
+- The line for a hold and the one for a silent session are still texts in the code (`HOLD_TEXT`, `SILENT_TEXT`).
+- As for `gate.toml`, a changed text counts after the next start of the daemon.
+
+Looked at in vega 1.0: its pointer names the command as well (`Run: vega post inbox`). The idea is the same; its
+inbox takes no id, so it quotes nothing. No code reused.

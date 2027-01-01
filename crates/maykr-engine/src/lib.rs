@@ -38,8 +38,8 @@ pub use config::{
     Config, ConfigError, DEFAULT_HOLD_DEADLINE, DEFAULT_MAX_HOPS, DEFAULT_SILENT_AFTER,
     ModelChoice, RoleConfig, Tiers,
 };
-pub use deliver::NotTyped;
-pub use engine::{Engine, EngineError, Pumped, pointer};
+pub use deliver::{COMMAND, DEFAULT_NEW_SUMMON, NotTyped, pointer};
+pub use engine::{Engine, EngineError, Pumped};
 pub use forget::ENDED_KEPT;
 pub use hidden::{HIDDEN_FOR, stop_session};
 pub use hold::HOLD_TEXT;

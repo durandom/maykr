@@ -94,6 +94,22 @@ fn a_pointer_is_typed_into_a_session_at_rest_and_written_down() {
 }
 
 #[test]
+fn the_text_of_the_configuration_is_what_is_typed_and_it_stands_like_any_other() {
+    let (mut w, carrier, id) = woken_again();
+    w.config.new_summon = "Here: {command} and then go on.".to_owned();
+
+    assert_eq!(pump(&w, &id, 3), delivered(&carrier));
+
+    let text = format!("Here: maykr brief {id} and then go on.");
+    assert_eq!(typed(&w, &carrier), [text]);
+    // It was typed and not entered: it stands in the box, and nothing is
+    // typed on top of it, also when its time is over.
+    w.mux.show(&ganymede(), &carrier, Shown::Draft);
+    assert_eq!(tick(&w, &id, 4 + DEADLINE), held(&carrier, NotTyped::Draft));
+    assert_eq!(typed(&w, &carrier).len(), 1);
+}
+
+#[test]
 fn nothing_is_typed_while_the_session_is_blocked_and_the_pointer_follows_when_it_is_free() {
     for on in [
         BlockedOn::Permission,
