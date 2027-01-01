@@ -40,8 +40,11 @@ on `maykr-testkit` for its hook.
 **The search.** This shows every place that makes a file executable or copies one:
 
 ```
-grep -rnE '0o7[0-9]5|fs::copy|hard_link' crates --include='*.rs' | grep -v '& 0o777'
+grep -rnE '0o7[0-9]5|fs::copy|hard_link|bin/chmod' crates --include='*.rs' | grep -v '& 0o777'
 ```
+
+The review added `bin/chmod`: without it two programs of `checkout-git/tests/look.rs` were missed,
+a stand-in for git and the hooks of a repository. They use the shared way now too.
 
 What is left and is a program:
 

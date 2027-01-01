@@ -361,16 +361,7 @@ fn a_program_the_repository_names_is_not_run_by_a_look() {
         "post-index-change",
         "reference-transaction",
     ] {
-        fs::write(hooks.join(hook), format!("#!/bin/sh\n{leaves}\n")).expect("a hook");
-        let mut executable = Command::new("/bin/chmod");
-        assert!(
-            executable
-                .arg("+x")
-                .arg(hooks.join(hook))
-                .status()
-                .expect("chmod")
-                .success()
-        );
+        maykr_testkit::put_program(hooks.join(hook), format!("#!/bin/sh\n{leaves}\n"));
     }
 
     let found = bench.look("work/widget-feature");
@@ -436,16 +427,7 @@ fn the_remote_is_asked_from_outside_the_repository_and_without_a_question() {
         notes = notes.display(),
         git = bench.git.display(),
     );
-    fs::write(&noting, script).expect("a script");
-    let mut executable = Command::new("/bin/chmod");
-    assert!(
-        executable
-            .arg("+x")
-            .arg(&noting)
-            .status()
-            .expect("chmod")
-            .success()
-    );
+    maykr_testkit::put_program(&noting, script);
     bench.checkouts = bench
         .checkouts
         .clone()
