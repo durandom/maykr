@@ -63,6 +63,15 @@ clean_tree mixed_case
 printf '// see GitHub\n' >"$root/crates/maykr-core/src/lib.rs"
 expect 1 "a name in another case fails"
 
+# What counts as a letter is a matter of the locale, and the check has its own.
+for locale in C en_US.UTF-8; do
+    clean_tree "locale_$locale"
+    printf '// \303\251bd\n' >"$root/crates/maykr-core/src/lib.rs"
+    export LC_ALL="$locale"
+    expect 1 "a name after a letter outside ASCII fails with LC_ALL=$locale"
+done
+unset LC_ALL
+
 clean_tree identifier
 printf 'fn bd_show() {}\n' >"$root/crates/maykr-core/src/lib.rs"
 expect 1 "a name as one part of a snake_case identifier fails"

@@ -9,8 +9,11 @@
 #
 # A name counts when it stands as a whole word, in any case. Letters and digits
 # continue a word; everything else ends it, the underscore too, so `bd_show`
-# counts and `bdd` does not.
+# counts and `bdd` does not. Only those of ASCII are meant, whatever the locale
+# of the host says: the same tree is clean everywhere or nowhere.
 set -eu
+LC_ALL=C
+export LC_ALL
 
 names='bd|dolt|rex|gh|github|claude|codex|pi|herdr|nats|pagerduty|dcg'
 pattern="(^|[^[:alnum:]])($names)([^[:alnum:]]|\$)"
