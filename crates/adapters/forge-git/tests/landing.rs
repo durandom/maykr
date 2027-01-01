@@ -390,6 +390,30 @@ fn no_hook_the_user_has_configured_runs_for_a_landing() {
     seen(&bench.forge, &bead, &head, &onto);
 }
 
+#[test]
+#[ignore = "full check: needs the real git"]
+fn a_landing_leaves_no_repository_of_its_own_behind() {
+    let mut bench = ForgeLab::new();
+    // One lab at a time: what this process leaves is of this test.
+    let mine = format!("maykr-land-{}-", std::process::id());
+    let left = || {
+        let all = fs::read_dir(std::env::temp_dir()).unwrap();
+        let names = all.map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned());
+        names.filter(|name| name.starts_with(&mine)).count()
+    };
+    for (bead, head) in [bench.refused(), bench.landing()] {
+        let onto = bench.forge.base().unwrap();
+        let may = ready(&bench.forge, &bead, &head, &onto);
+        let mut during = 0;
+        let put = bench.lander.land(&may, &mut || {
+            during = left();
+            true
+        });
+        assert!(put.is_ok(), "{put:?}");
+        assert_eq!((during, left()), (1, 0));
+    }
+}
+
 /// A server that wants a login for everything, on a port of this host.
 fn wants_a_login() -> std::net::SocketAddr {
     use std::io::{BufRead, BufReader, Write};

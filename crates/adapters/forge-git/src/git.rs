@@ -487,7 +487,30 @@ pub fn run_bounded(command: &mut Command, patience: Duration, what: &str) -> Res
 
 #[cfg(test)]
 mod tests {
-    use super::without_login;
+    use super::{Git, OF_A_REPOSITORY, without_login};
+
+    /// The process of a test cannot change its own environment: the test
+    /// runs itself once more in another one.
+    #[test]
+    fn the_git_of_a_user_is_sent_to_no_repository_by_the_environment() {
+        const INSIDE: &str = "MAYKR_TEST_IN_A_HOOK";
+        if std::env::var_os(INSIDE).is_none() {
+            let name = "git::tests::the_git_of_a_user_is_sent_to_no_repository_by_the_environment";
+            let mut again = std::process::Command::new(std::env::current_exe().unwrap());
+            again.args(["--exact", name]).env(INSIDE, "1");
+            again.envs(OF_A_REPOSITORY.map(|name| (name, "/elsewhere")));
+            let ran = again.env("GIT_CONFIG_GLOBAL", "/mine").output().unwrap();
+            let said = String::from_utf8_lossy(&ran.stdout);
+            assert!(ran.status.success() && said.contains("1 passed"), "{said}");
+            return;
+        }
+        let environment = Git::of_user("git").environment();
+        let has = |name: &str| environment.iter().any(|(held, _)| held == name);
+        assert!(has("GIT_CONFIG_GLOBAL"), "what it is configured with stays");
+        for name in OF_A_REPOSITORY {
+            assert!(!has(name), "{name}");
+        }
+    }
 
     #[test]
     fn no_login_of_an_address_is_shown() {

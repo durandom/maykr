@@ -880,6 +880,21 @@ fn an_older_head_that_landed_late_is_not_taken_for_the_newer_green_one() {
 }
 
 #[test]
+fn a_bead_that_is_closed_by_hand_has_nothing_left_to_land() {
+    let w = world();
+    w.judged(&w.one, "s-1", &commit('1'));
+    w.engine()
+        .request_landing(&agent(&uac()), &w.one, None, t(6))
+        .unwrap();
+    w.store().close(&Actor::Slayer, &w.one, t(7)).unwrap();
+
+    w.engine().tick(t(8)).unwrap();
+
+    assert_eq!(in_hand(&w), []);
+    assert_eq!(w.forge.landings(), []);
+}
+
+#[test]
 fn a_bead_that_landed_and_stays_open_lands_no_second_time() {
     let w = world();
     let head = commit('1');
