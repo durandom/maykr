@@ -33,7 +33,7 @@ pub use alarms::Alarmed;
 pub use arrival::{
     DEFAULT_NOT_ARRIVED, FAULT_AFTER, GATE_FAULT_RULE, NOT_ARRIVED_PROMPTS, NOT_ARRIVED_RULE, WHAT,
 };
-pub use brief::{Brief, BriefError};
+pub use brief::{Brief, BriefError, EVIDENCE_IN_BRIEF};
 pub use config::{
     Config, ConfigError, DEFAULT_HOLD_DEADLINE, DEFAULT_MAX_HOPS, DEFAULT_SILENT_AFTER,
     ModelChoice, RoleConfig, Tiers,

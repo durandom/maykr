@@ -10,12 +10,16 @@
 //! repository: an agent cannot change in a branch what its branch is
 //! checked with.
 //!
-//! Every run has a directory named by what it is for: head, base and
-//! bead. A small script (`run.sh`) runs the check there, stops it when its
-//! time is up, and writes the verdict with a bounded excerpt of the output.
+//! Every run has a directory named by what it is for: head, base and bead,
+//! and by the configuration it was made with, so a verdict counts for that
+//! one alone. A small script (`run.sh`) runs the check there, stops it when
+//! its time is up, and writes the verdict with a bounded excerpt of the output.
 //! The script is no child of the daemon: a run goes on while the daemon is
 //! restarted, and the adapter keeps nothing in memory. All it knows is in
 //! those directories.
+//!
+//! A check that ends with 126 or 127 could not run, and gives no verdict. It
+//! is tried again every `RETRY`, for what it missed may be installed since.
 
 use std::ffi::OsString;
 use std::fs;
@@ -24,7 +28,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use maykr_bounded::{end_group, signal};
-use maykr_core::{Gate, GateError, GateRun, GateStarted, GateStatus};
+use maykr_core::{Gate, GateError, GateRun, GateStarted, GateStatus, end_of};
 use maykr_forge_git::{Candidate, Identity, Repo};
 use thiserror::Error;
 
@@ -37,6 +41,16 @@ const SHELL: &str = "/bin/sh";
 /// How long after its time limit a run without a verdict still counts as
 /// running. Past that, whatever ran it is gone.
 const GRACE: Duration = Duration::from_secs(30);
+
+/// How long after a check that could not run it is tried again.
+const RETRY: Duration = Duration::from_secs(300);
+
+/// How much of what such a check said last stands in the reason, in bytes.
+const LAST_WORDS: usize = 200;
+
+/// The file in the directory of a run that is tried again: why it could not
+/// run the last time.
+const NOT_RUN: &str = "not-run";
 
 /// The variables a check finds its run in.
 pub const BEAD_ENV: &str = "MAYKR_GATE_BEAD";
@@ -91,6 +105,12 @@ enum Found {
     Nothing,
     Verdict(GateStatus),
     Running,
+    /// The check could not run, for this reason. It is over, and it is time
+    /// to try again or not; or it is being tried again.
+    NotRun {
+        reason: String,
+        due: bool,
+    },
     /// It was started and whatever ran it is gone without a verdict.
     CutOff,
 }
@@ -101,9 +121,65 @@ fn unavailable(reason: impl ToString) -> GateError {
     }
 }
 
+/// A file as text, whatever a check wrote; none when it cannot be read.
+fn lossy(path: &Path) -> Option<String> {
+    let bytes = fs::read(path).ok()?;
+    Some(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+/// How long ago a file was written. One nobody can say it of is new.
+fn age(path: &Path) -> Duration {
+    let written = fs::metadata(path).and_then(|file| file.modified());
+    let age = written.ok().and_then(|written| written.elapsed().ok());
+    age.unwrap_or_default()
+}
+
 fn now_seconds() -> u64 {
     let since = SystemTime::now().duration_since(UNIX_EPOCH);
     since.map_or(0, |since| since.as_secs())
+}
+
+/// A number for a configuration: another one when the command, the
+/// environment or a limit is another (FNV-1a, the same in every build).
+fn fingerprint(config: &Config) -> u64 {
+    let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+    let mut add = |part: &[u8]| {
+        // The length keeps "a", "bc" and "ab", "c" apart.
+        for &byte in (part.len() as u64).to_be_bytes().iter().chain(part) {
+            hash = (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
+        }
+    };
+    add(&config.time_limit.as_secs().to_be_bytes());
+    add(&config.evidence_bytes.to_be_bytes());
+    add(&config.command.len().to_be_bytes());
+    for word in &config.command {
+        add(word.as_bytes());
+    }
+    for (name, value) in &config.env {
+        add(name.as_encoded_bytes());
+        add(value.as_encoded_bytes());
+    }
+    hash
+}
+
+/// Why a check could not run, in one line: its exit code, and the last line
+/// it left in its evidence, where the shell says what it did not find.
+fn not_run(code: &str, evidence: &str) -> String {
+    // The first two lines are what happened and the mark before the output.
+    let said = evidence.lines().skip(2).map(str::trim);
+    let last = said
+        .filter(|line| !line.is_empty())
+        .last()
+        .unwrap_or_default();
+    let last: String = last.chars().filter(|sign| !sign.is_control()).collect();
+    // What is missing stands at the end, behind the path of the script.
+    let last = end_of(&last, LAST_WORDS);
+    let why = format!("the check could not run, exit code {code}");
+    if last.is_empty() {
+        why
+    } else {
+        format!("{why}: {last}")
+    }
 }
 
 /// The process group a run wrote down; none when it did not get that far.
@@ -129,7 +205,8 @@ impl LocalGate {
     /// The directory of a run. Its name starts with the head, so no bead
     /// id can make it `.` or `..`.
     fn dir(&self, run: &GateRun) -> PathBuf {
-        let name = format!("{}-{}-{}", run.head, run.base, run.bead);
+        let made_with = fingerprint(&self.config);
+        let name = format!("{}-{}-{made_with:016x}-{}", run.head, run.base, run.bead);
         self.config.runs.join(name)
     }
 
@@ -156,15 +233,18 @@ impl LocalGate {
             return Found::Nothing;
         }
         let read = |name: &str| fs::read_to_string(dir.join(name)).unwrap_or_default();
-        let verdict = || match read("verdict").trim() {
-            "green" => Some(GateStatus::Green),
-            "red" => Some(GateStatus::Red {
+        let over = || match read("verdict").trim() {
+            "green" => Some(Found::Verdict(GateStatus::Green)),
+            "red" => Some(Found::Verdict(GateStatus::Red {
                 evidence: self.evidence(run).display().to_string(),
+            })),
+            other => other.strip_prefix("not-run ").map(|code| Found::NotRun {
+                reason: not_run(code, &lossy(&dir.join("evidence")).unwrap_or_default()),
+                due: age(&dir.join("verdict")) >= RETRY,
             }),
-            _ => None,
         };
-        if let Some(verdict) = verdict() {
-            return Found::Verdict(verdict);
+        if let Some(over) = over() {
+            return over;
         }
         // No verdict yet. It runs while a process of its group is there
         // and its time, with some to spare, is not over.
@@ -172,14 +252,14 @@ impl LocalGate {
         let limit = self.config.time_limit + GRACE;
         let overdue = now_seconds() > started.saturating_add(limit.as_secs());
         if !overdue && group_of(&read("group")).is_some_and(|group| signal(group, "0")) {
-            return Found::Running;
+            return match fs::read_to_string(dir.join(NOT_RUN)) {
+                Ok(reason) => Found::NotRun { reason, due: false },
+                Err(_) => Found::Running,
+            };
         }
         // The script ends right after it wrote the verdict: one that ended
         // between the two looks left its verdict behind.
-        match verdict() {
-            Some(verdict) => Found::Verdict(verdict),
-            None => Found::CutOff,
-        }
+        over().unwrap_or(Found::CutOff)
     }
 
     /// Stops a run that is under way, as a machine that goes down would:
@@ -218,8 +298,9 @@ impl LocalGate {
         fs::rename(dir.join("verdict.tmp"), dir.join("verdict"))
     }
 
-    /// Makes the directory of a run anew and starts the check in it.
-    fn launch(&self, run: &GateRun) -> Result<(), GateError> {
+    /// Makes the directory of a run anew and starts the check in it. `again`
+    /// is why it could not run the last time.
+    fn launch(&self, run: &GateRun, again: Option<&str>) -> Result<(), GateError> {
         let (repo, dir) = (&self.config.repo, self.dir(run));
         // Both commits must be here. The head comes from the remote: a
         // Session published it. One that is not there after a fetch is
@@ -249,6 +330,9 @@ impl LocalGate {
         }
         fs::create_dir(&dir).map_err(unavailable)?;
         fs::write(dir.join("started"), now_seconds().to_string()).map_err(unavailable)?;
+        if let Some(reason) = again {
+            fs::write(dir.join(NOT_RUN), reason).map_err(unavailable)?;
+        }
 
         let commit = match candidate {
             Candidate::Forward => run.head.clone(),
@@ -313,12 +397,15 @@ impl LocalGate {
 impl Gate for LocalGate {
     fn start(&mut self, run: &GateRun) -> Result<GateStarted, GateError> {
         self.reach()?;
-        match self.found(run) {
-            Found::Verdict(_) | Found::Running => return Ok(GateStarted::AlreadyExists),
-            Found::Nothing | Found::CutOff => {}
-        }
+        let again = match self.found(run) {
+            Found::Verdict(_) | Found::Running | Found::NotRun { due: false, .. } => {
+                return Ok(GateStarted::AlreadyExists);
+            }
+            Found::NotRun { reason, .. } => Some(reason),
+            Found::Nothing | Found::CutOff => None,
+        };
         self.tidy();
-        match self.launch(run) {
+        match self.launch(run, again.as_deref()) {
             Ok(()) => Ok(GateStarted::New),
             Err(error) => {
                 // Nothing was started: no directory says otherwise.
@@ -341,6 +428,7 @@ impl Gate for LocalGate {
         match self.found(run) {
             Found::Verdict(verdict) => verdict,
             Found::Running => GateStatus::Running,
+            Found::NotRun { reason, .. } => GateStatus::NotRun { reason },
             Found::Nothing => GateStatus::Unknown {
                 reason: format!("the gate has no run for {head} on {base} of {bead}"),
             },
@@ -350,6 +438,28 @@ impl Gate for LocalGate {
                 ),
             },
         }
+    }
+
+    /// The first line, which says what happened, is kept where there is room
+    /// for it: the end of the output does not say that the time ran out.
+    fn read_evidence(&self, pointer: &str, most: usize) -> Option<String> {
+        // A file called so in the directory of a run, and nothing else.
+        let path = Path::new(pointer);
+        let of_a_run = path.parent().and_then(Path::parent) == Some(&self.config.runs);
+        let named = path.file_name().is_some_and(|name| name == "evidence");
+        if !of_a_run || !named || pointer.contains("/../") {
+            return None;
+        }
+        let text = lossy(path)?;
+        if text.len() <= most {
+            return Some(text);
+        }
+        let first = text.lines().next().unwrap_or_default();
+        let head = format!("{first}\n[...]\n");
+        Some(match most.checked_sub(head.len()) {
+            Some(rest) => head + end_of(&text, rest),
+            None => end_of(&text, most).to_owned(),
+        })
     }
 }
 

@@ -3,7 +3,7 @@
 
 use maykr_core::steering::Action;
 use maykr_core::{Actor, BeadStore, Reaction, Report, Verdict};
-use maykr_engine::Step;
+use maykr_engine::{EVIDENCE_IN_BRIEF, Step};
 
 use super::{EVIDENCE, World, commit, parsed, sentinel, summon, t, uac, verdict, world};
 
@@ -208,4 +208,73 @@ fn a_bead_that_was_closed_meanwhile_is_not_gated() {
 
     assert_eq!(in_hand(&w), []);
     assert_eq!(w.facts(&w.one).len(), 1, "no verdict on a closed bead");
+}
+
+/// The owner of a red head is woken, and the brief it gets.
+fn brief_of_red(w: &World, head: &str) -> String {
+    let head = commit(head.chars().next().unwrap());
+    w.gate.fail(&head, EVIDENCE);
+    w.judged(&w.one, "s-1", &head);
+    w.engine().pump(t(6)).unwrap();
+    let wake = summon(w.last_change(), "r8-gate-red", &sentinel(&w.one));
+    let brief = w.engine().brief(&wake, &parsed("s-2"), t(7)).unwrap();
+    brief.reason
+}
+
+#[test]
+fn the_brief_of_a_red_verdict_holds_the_end_of_the_evidence_and_never_more_than_its_bound() {
+    let w = world();
+    let long = format!(
+        "the beginning\n{}the very end\n",
+        "a line \u{e4}\n".repeat(5000)
+    );
+    w.gate.write_evidence(EVIDENCE, &long);
+
+    let reason = brief_of_red(&w, "1");
+
+    let (said, end) = reason.split_once("evidence:\n").expect("the evidence");
+    assert!(said.contains("The gate is red"), "{said}");
+    assert!(end.ends_with("the very end"), "{end}");
+    assert!(!end.contains("the beginning"));
+    assert!(end.len() <= EVIDENCE_IN_BRIEF, "{}", end.len());
+    assert!(end.len() > EVIDENCE_IN_BRIEF / 2, "{}", end.len());
+}
+
+#[test]
+fn without_evidence_to_read_the_brief_is_given_all_the_same() {
+    let w = world();
+    let reason = brief_of_red(&w, "1");
+    assert!(reason.contains("The gate is red"), "{reason}");
+    assert!(!reason.contains("evidence"), "{reason}");
+}
+
+#[test]
+fn a_red_head_reported_again_is_gated_anew_only_when_the_gate_was_configured_anew() {
+    for reconfigured in [false, true] {
+        let w = world();
+        let head = commit('1');
+        brief_of_red(&w, "1");
+        if reconfigured {
+            w.gate.reconfigure();
+            w.gate.pass(&head);
+        }
+
+        let report = Report::Done {
+            head: Some(head.clone()),
+        };
+        w.engine().report(&parsed("s-2"), report, t(8)).unwrap();
+        w.exit(&sentinel(&w.one));
+        w.engine().pump(t(9)).unwrap();
+        w.gate.finish_all();
+        w.engine().tick(t(10)).unwrap();
+
+        assert_eq!(w.gate.started().len(), if reconfigured { 2 } else { 1 });
+        let base = w.forge.tip();
+        let says = if reconfigured {
+            Verdict::Green
+        } else {
+            Verdict::Red
+        };
+        assert_eq!(w.facts(&w.one).last(), Some(&verdict(&head, &base, says)));
+    }
 }

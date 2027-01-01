@@ -328,13 +328,21 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
             base: base.clone(),
         };
         let mut status = self.gate.status(&run);
-        if let GateStatus::Unknown { .. } = status {
-            // No such run, or the gate cannot be asked: starting tells.
+        if let GateStatus::Unknown { .. } | GateStatus::NotRun { .. } = status {
+            // No such run, or the gate cannot be asked: starting tells. A
+            // check that could not run is tried again, when the gate thinks
+            // it is time.
             if let Err(why) = self.gate.start(&run) {
                 self.cannot_start(state, (bead, change), &why, now)?;
                 return Ok(Next::On);
             }
             status = self.gate.status(&run);
+        }
+        if let GateStatus::NotRun { reason } = status {
+            // No verdict on the work: a fault nobody at the seat can mend.
+            let why = GateError::Unavailable { reason };
+            self.cannot_start(state, (bead, change), &why, now)?;
+            return Ok(Next::On);
         }
         // The gate has the head.
         if no_longer_stuck(state, bead) {
@@ -343,7 +351,9 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
         let (verdict, evidence) = match status {
             GateStatus::Green => (Verdict::Green, None),
             GateStatus::Red { evidence } => (Verdict::Red, Some(evidence)),
-            GateStatus::Running | GateStatus::Unknown { .. } => return Ok(Next::On),
+            GateStatus::Running | GateStatus::NotRun { .. } | GateStatus::Unknown { .. } => {
+                return Ok(Next::On);
+            }
         };
         state.reactions.remove(at);
         state.facts.push(FactIntent {

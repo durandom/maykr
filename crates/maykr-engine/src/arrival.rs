@@ -7,8 +7,8 @@
 //! the gate looked and the head is not there   the seat that reported it is woken, once
 //!                                             per report, `NOT_ARRIVED_PROMPTS` times;
 //!                                             after that the coordinating role is
-//! the gate or the forge cannot be asked       the coordinating role is woken, once,
-//!                                             when it has lasted for `FAULT_AFTER`
+//! the gate or the forge cannot be asked,      the coordinating role is woken, once,
+//! or the check could not run                  when it has lasted for `FAULT_AFTER`
 //! ```
 //!
 //! How a head gets to the gate is not known here: it is the contract of the
@@ -179,8 +179,8 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
         }
         stuck.told = true;
         let reason = format!(
-            "The gate cannot start for the head reported on this bead: {}. It is tried again all \
-             the time. The seat that reported can do nothing about it. See `maykr waits`.",
+            "The gate cannot start for the head reported on this bead: {}. It is tried again by \
+             itself. The seat that reported can do nothing about it. See `maykr waits`.",
             bare(&stuck.reason)
         );
         let seat = self.coordinator();

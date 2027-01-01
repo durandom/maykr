@@ -297,3 +297,38 @@ fn a_bead_that_closed_leaves_nothing_behind() {
     assert!(state.stuck.is_empty() && state.reactions.is_empty());
     assert_eq!(woken(&w, NOT_ARRIVED_RULE, &sentinel(&w.one)), []);
 }
+
+#[test]
+fn a_check_that_could_not_run_is_no_verdict_and_wakes_the_coordinating_role_and_not_the_seat() {
+    let w = world();
+    let (head, seat) = (commit('1'), sentinel(&w.one));
+    w.gate.break_down(&head, "exit code 127");
+    w.offered(&w.one, "s-1", &head);
+    w.gate.finish_all();
+
+    // It is tried again all the while, and that is one fault.
+    for second in 5..10 {
+        beat(&w, second, 1);
+        w.gate.finish_all();
+    }
+    assert!(gate_row(&w).why.contains("exit code 127"));
+    assert_eq!(woken(&w, GATE_FAULT_RULE, &uac()), [], "it may pass");
+    beat(&w, LONG, 1);
+    let [id] = &woken(&w, GATE_FAULT_RULE, &uac())[..] else {
+        panic!("the coordinating role is woken once");
+    };
+    assert!(w.intent(id).reason.contains("exit code 127"));
+    assert!(gate_row(&w).why.contains("exit code 127"));
+
+    // No verdict, and nothing for the seat.
+    assert_eq!(w.facts(&w.one).len(), 1, "the report alone");
+    assert_eq!(w.session_of(&seat), None);
+    assert!(w.ledger.state().intents.keys().all(|id| *id.seat() != seat));
+
+    w.gate.mend(&head);
+    beat(&w, LONG + 5, 1);
+    w.gate.finish_all();
+    beat(&w, LONG + 6, 1);
+    assert_eq!(w.facts(&w.one).len(), 2, "the verdict");
+    assert!(w.ledger.state().stuck.is_empty());
+}
