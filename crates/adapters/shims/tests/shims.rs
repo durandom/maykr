@@ -975,6 +975,25 @@ const PERSON: &str = "[user]\n\tname = Some Person\n\temail = person@example.inv
                       [author]\n\tname = Some Person\n\temail = person@example.invalid\n\
                       [committer]\n\tname = Some Person\n\temail = person@example.invalid\n";
 
+/// A host that signs every commit looks for the key of the committer, or has
+/// that of the person: a commit of the Project's name needs neither.
+#[test]
+#[ignore = "full check: needs the real git"]
+fn a_commit_in_the_name_of_the_project_is_not_signed_by_the_person_of_the_host() {
+    let host = Host::new("signed");
+    let signs = format!("{PERSON}[commit]\n\tgpgSign = true\n[gpg]\n\tprogram = /usr/bin/false\n");
+    let bot = Commits::By {
+        name: "Widget Factory".to_owned(),
+        email: "factory@example.invalid".to_owned(),
+    };
+    let by = "Widget Factory <factory@example.invalid>";
+    assert_eq!(commits(&host, bot, &signs), Ok(format!("{by}, {by}")));
+
+    // Who commits as the person signs as the person, too.
+    let refused = commits(&host, Commits::User, &signs).unwrap_err();
+    assert!(refused.contains("failed to sign"), "{refused}");
+}
+
 #[test]
 #[ignore = "full check: needs the real git"]
 fn a_commit_of_a_session_is_by_whom_it_was_given_and_else_by_nobody() {

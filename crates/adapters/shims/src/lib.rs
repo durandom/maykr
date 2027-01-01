@@ -203,9 +203,12 @@ fn part_of(bytes: &[u8]) -> &OsStr {
 ///   `GIT_COMMITTER_EMAIL`: who its commits are by (`Commits`), and
 ///   `user.useConfigOnly`, so that git never makes up a name of the
 ///   account and the host.
+/// - `commit.gpgSign=false` where they are by a name it was given: a host
+///   that signs every commit would sign with the key of its user, or find
+///   none for that name and make no commit.
 ///
 /// A launch that sets `GIT_CONFIG_COUNT` for something else must count on
-/// from the four entries here.
+/// from the entries here.
 pub fn session_env(session: &Session) -> Vec<(OsString, OsString)> {
     let mut path = session.shims.clone().into_os_string();
     if !session.path.is_empty() {
@@ -215,13 +218,15 @@ pub fn session_env(session: &Session) -> Vec<(OsString, OsString)> {
     let mut helper = OsString::from("!");
     helper.push(quoted(session.maykr.as_os_str()));
     helper.push(" git-credential");
+    let given = session.commits.given();
+    let count = if given.is_some() { "5" } else { "4" };
     let mut pairs: Vec<(&str, OsString)> = vec![
         ("PATH", path),
         (SHIMS_ENV, session.shims.clone().into_os_string()),
         (WORKTREE_ENV, session.worktree.clone().into_os_string()),
         (MAYKR_ENV, session.maykr.clone().into_os_string()),
         ("GIT_TERMINAL_PROMPT", "0".into()),
-        ("GIT_CONFIG_COUNT", "4".into()),
+        ("GIT_CONFIG_COUNT", count.into()),
         // An empty value drops every helper configured before this one.
         ("GIT_CONFIG_KEY_0", "credential.helper".into()),
         ("GIT_CONFIG_VALUE_0", "".into()),
@@ -232,12 +237,14 @@ pub fn session_env(session: &Session) -> Vec<(OsString, OsString)> {
         ("GIT_CONFIG_KEY_3", "user.useConfigOnly".into()),
         ("GIT_CONFIG_VALUE_3", "true".into()),
     ];
-    if let Some((name, email)) = session.commits.given() {
+    if let Some((name, email)) = given {
         pairs.extend([
             ("GIT_AUTHOR_NAME", name.into()),
             ("GIT_AUTHOR_EMAIL", email.into()),
             ("GIT_COMMITTER_NAME", name.into()),
             ("GIT_COMMITTER_EMAIL", email.into()),
+            ("GIT_CONFIG_KEY_4", "commit.gpgSign".into()),
+            ("GIT_CONFIG_VALUE_4", "false".into()),
         ]);
     }
     pairs
