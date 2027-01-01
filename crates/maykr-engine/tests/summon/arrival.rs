@@ -5,7 +5,7 @@ use maykr_core::steering::Action;
 use maykr_core::{BeadStore, Report, SeatAddress, SummonId};
 use maykr_engine::{FAULT_AFTER, GATE_FAULT_RULE, NOT_ARRIVED_PROMPTS, NOT_ARRIVED_RULE, Wait};
 
-use super::{World, beat, commit, parsed, sentinel, t, uac, world};
+use super::{EVIDENCE, World, beat, commit, parsed, sentinel, t, uac, world};
 
 /// The summons of a rule the ledger holds, for a seat.
 fn woken(w: &World, rule: &str, seat: &SeatAddress) -> Vec<SummonId> {
@@ -331,4 +331,26 @@ fn a_check_that_could_not_run_is_no_verdict_and_wakes_the_coordinating_role_and_
     beat(&w, LONG + 6, 1);
     assert_eq!(w.facts(&w.one).len(), 2, "the verdict");
     assert!(w.ledger.state().stuck.is_empty());
+}
+
+#[test]
+fn the_brief_of_a_fault_carries_no_evidence_of_a_verdict_that_came_later() {
+    let w = world();
+    let head = commit('1');
+    w.gate.break_down(&head, "exit code 127");
+    w.offered(&w.one, "s-1", &head);
+    w.gate.finish_all();
+    beat(&w, 5, 1);
+    beat(&w, LONG, 1);
+    let id = woken(&w, GATE_FAULT_RULE, &uac())[0].clone();
+
+    w.gate.mend(&head);
+    w.gate.fail(&head, EVIDENCE);
+    w.gate.write_evidence(EVIDENCE, "it failed");
+    w.gate.finish_all();
+    beat(&w, LONG + 1, 1);
+    assert_eq!(w.facts(&w.one).len(), 2, "the verdict");
+
+    let brief = w.engine().brief(&id, &parsed("s-9"), t(LONG + 2)).unwrap();
+    assert!(!brief.reason.contains("it failed"), "{}", brief.reason);
 }

@@ -156,6 +156,15 @@ mod tests {
             let screen = format!("answer\n{RULE}\n\u{276f} {text}\n{RULE}\n  status\n");
             let reading = read(&lines(&screen), ProgramStatus::Idle);
             assert_eq!(reading.input, InputBox::Draft, "{text}");
+            // A narrow terminal breaks it over several lines.
+            let wrapped = text.replace(' ', "\n  ");
+            for screen in [
+                format!("answer\n{RULE}\n\u{276f} {wrapped}\n{RULE}\n  status\n"),
+                format!("answer\n\n\u{203a} {wrapped}\n\n  ? for shortcuts\n"),
+            ] {
+                let reading = read(&lines(&screen), ProgramStatus::Idle);
+                assert_eq!(reading.input, InputBox::Draft, "{screen}");
+            }
         }
     }
 
