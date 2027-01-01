@@ -89,7 +89,8 @@ struct Forge {
 }
 
 /// Why git would not write a name or an address as it stands: it leaves out
-/// some signs without a word, at the ends and in the middle.
+/// some signs without a word, at the ends and in the middle. Which ones
+/// depends on its version: 2.54 keeps a full stop at an end.
 fn not_written(what: &str, text: &str) -> Option<String> {
     let at_an_end = |c: char| c.is_whitespace() || ".,:;\"\\'".contains(c);
     if text.is_empty() {
@@ -97,7 +98,7 @@ fn not_written(what: &str, text: &str) -> Option<String> {
     }
     if text.starts_with(at_an_end) || text.ends_with(at_an_end) {
         return Some(format!(
-            "the {what} of [author] begins or ends with a blank or a punctuation mark, which git leaves out"
+            "the {what} of [author] begins or ends with a blank or a punctuation mark, which not every git keeps"
         ));
     }
     let nowhere = |c: char| c.is_control() || c == '<' || c == '>';

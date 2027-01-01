@@ -169,6 +169,20 @@ fn a_forge_file_names_who_the_commits_of_the_sessions_are_by() {
     assert_eq!(author.email, "7+widget-factory[bot]@example.invalid");
 }
 
+/// A new git keeps a full stop at an end and an older one leaves it out: the
+/// reason must be so for both.
+#[test]
+fn an_author_that_ends_with_a_full_stop_is_refused_for_what_is_so() {
+    let scratch = Scratch::new("forge-author-stop");
+    let home = home(&scratch);
+    write(
+        &home.project_config(&project()).join(FORGE),
+        "remote = \"/srv/a.git\"\n[author]\nname = \"Widgets Inc.\"\nemail = \"factory@example.invalid\"\n",
+    );
+    let refused = evidence::forge(&home, &project()).unwrap_err().to_string();
+    assert!(refused.contains("which not every git keeps"), "{refused}");
+}
+
 /// git leaves some signs out of a name without a word. What it would not
 /// write as it stands is refused here.
 #[test]

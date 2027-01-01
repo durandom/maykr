@@ -232,6 +232,19 @@ fn a_project_that_names_no_author_is_said() {
     assert!(said(&report), "{report}");
     assert_eq!(problems(&report), Vec::<String>::new(), "{report}");
 
+    // A role that commits as the Slayer is not refused, and is named.
+    let role = scratch.path("config/projects/widget/roles/uac.toml");
+    let text = fs::read_to_string(&role).unwrap();
+    let as_slayer = text.replacen("scope = ", "commits_as = \"slayer\"\nscope = ", 1);
+    fs::write(&role, as_slayer).unwrap();
+    let report = check(&scratch.home());
+    assert!(
+        report
+            .to_string()
+            .contains("in its sessions but those of the uac"),
+        "{report}"
+    );
+
     let path = scratch.path("config/projects/widget/forge.toml");
     let forge = fs::read_to_string(&path).unwrap();
     let author = "[author]\nname = \"Widget Factory\"\nemail = \"factory@example.invalid\"\n";
@@ -1407,6 +1420,17 @@ fn what_is_declared_of_a_project_is_read_back_as_it_was_declared_and_nothing_is_
     assert_eq!(roles, ["pm", "sentinel", "uac"]);
     let report = check(&home);
     assert_eq!(problems(&report), Vec::<String>::new(), "{report}");
+
+    // The author stands there to be filled in, in the place it is read from.
+    assert_eq!(forge.author, None);
+    let path = scratch.path("config/projects/gadget/forge.toml");
+    let filled = (fs::read_to_string(&path).unwrap())
+        .replace("# [author]", "[author]")
+        .replace("# name = \"\"", "name = \"Gadget Factory\"")
+        .replace("# email = \"\"", "email = \"gadget@example.invalid\"");
+    fs::write(&path, filled).unwrap();
+    let author = evidence::forge(&home, &project).unwrap().author;
+    assert_eq!(author.expect("an author").name, "Gadget Factory");
 }
 
 #[test]
