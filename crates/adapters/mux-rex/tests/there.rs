@@ -306,10 +306,7 @@ cat >/dev/null
 echo "run=${XDG_RUNTIME_DIR-none} start=$REX_AUTOSTART first=$1 second=$2" >&2
 exit 1
 "#;
-    std::fs::write(&tool, says).unwrap();
-    let mut executable = std::fs::metadata(&tool).unwrap().permissions();
-    std::os::unix::fs::PermissionsExt::set_mode(&mut executable, 0o755);
-    std::fs::set_permissions(&tool, executable).unwrap();
+    maykr_testkit::put_program(&tool, says);
     let told = |server: Server| {
         let exec = LocalExec::new(arena("second"), dir.path().join("home"));
         let listed = second(Rc::new(exec), server, &tool).list(&arena("second"));
@@ -344,10 +341,7 @@ fn an_arena_asked_there_is_not_followed_and_no_server_of_this_host_is_in_its_pla
     // A stand-in for the daemon's own tool that leaves a trace.
     let dir = KeptDir::new("traced");
     let (tool, trace) = (dir.path().join("tool"), dir.path().join("trace"));
-    std::fs::write(&tool, format!("#!/bin/sh\ntouch {}\n", trace.display())).unwrap();
-    let mut executable = std::fs::metadata(&tool).unwrap().permissions();
-    std::os::unix::fs::PermissionsExt::set_mode(&mut executable, 0o755);
-    std::fs::set_permissions(&tool, executable).unwrap();
+    maykr_testkit::put_program(&tool, format!("#!/bin/sh\ntouch {}\n", trace.display()));
     let far = Answers::new(|_: &ArenaName, _: &Call| Ok(wrote("{}")));
     let mux = second(Rc::clone(&far) as _, Server::own(), TOOL).with_program(&tool);
 

@@ -709,8 +709,6 @@ fn lives(process: &str) -> bool {
 #[test]
 #[ignore = "full check: waits for a question that is cut off"]
 fn a_question_that_is_cut_off_leaves_none_of_the_programs_it_started() {
-    use std::os::unix::fs::PermissionsExt;
-
     let mut bench = Bench::new();
     bench.make(&Made {
         remotes: vec![(
@@ -738,8 +736,7 @@ fn a_question_that_is_cut_off_leaves_none_of_the_programs_it_started() {
         git = bench.git.display(),
         started = started.display(),
     );
-    fs::write(&asks, script).expect("the stand-in for git");
-    fs::set_permissions(&asks, fs::Permissions::from_mode(0o755)).expect("its rights");
+    maykr_testkit::put_program(&asks, script);
     bench.checkouts = bench
         .checkouts
         .clone()

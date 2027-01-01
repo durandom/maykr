@@ -14,7 +14,6 @@ mod support;
 
 use std::collections::BTreeSet;
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::rc::Rc;
@@ -144,8 +143,7 @@ impl Stage {
     }
 
     fn script(&self, script: &str) {
-        fs::write(self.program(), script).expect("a script");
-        fs::set_permissions(self.program(), PermissionsExt::from_mode(0o755)).expect("a mode");
+        maykr_testkit::put_program(self.program(), script);
     }
 
     fn models(&self, models: &str) {

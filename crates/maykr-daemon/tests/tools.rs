@@ -10,7 +10,6 @@ mod scratch;
 
 use std::cell::Cell;
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::rc::Rc;
@@ -60,8 +59,7 @@ fn script(version: &str) -> String {
 
 fn write_script(path: &Path, text: &str) {
     fs::create_dir_all(path.parent().expect("a parent")).expect("a directory");
-    fs::write(path, text).expect("a script");
-    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).expect("mode");
+    maykr_testkit::put_program(path, text);
 }
 
 /// What the stand-in is: where it comes from is `base`.

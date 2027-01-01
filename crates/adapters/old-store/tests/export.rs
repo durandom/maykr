@@ -2,7 +2,6 @@
 //! was asked, where it ran, and what it did to its file.
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -26,8 +25,7 @@ impl Shop {
             "#!/bin/sh\necho \"$PWD|$*|${{BEADS_DIR:-none}}\" >> '{here}/calls'\nout=$5\n\
              ls -ld \"$(dirname \"$out\")\" | cut -c1-10 > '{here}/mode'\n{does}\n"
         );
-        fs::write(shop.tool(), script).unwrap();
-        fs::set_permissions(shop.tool(), fs::Permissions::from_mode(0o755)).unwrap();
+        maykr_testkit::put_program(shop.tool(), script);
         shop
     }
 
@@ -140,9 +138,10 @@ fn a_tool_is_found_from_where_the_caller_is() {
     let name = format!("maykr-export-tool-{}", std::process::id());
     let tool = Path::new("../../../target").join(name);
     // Only where the build is in its usual place, below the repository.
-    if fs::copy(shop.tool(), &tool).is_err() {
+    if !tool.parent().is_some_and(Path::is_dir) {
         return maykr_testkit::not_run(&"the build is not in target/");
     }
+    maykr_testkit::copy_program(shop.tool(), &tool);
     assert!(tool.is_relative());
     let backlog = export(&shop.dir(), Some(&tool));
     fs::remove_file(&tool).expect("the copy");

@@ -11,7 +11,6 @@
 //! git every program it runs, so that a secret in one of them is found.
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use super::{Play, Stage, below, built, git_program};
@@ -26,8 +25,7 @@ pub const TRACES: &str = "m-traces";
 
 fn program(path: &Path, script: &str) {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, script).unwrap();
-    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+    maykr_testkit::put_program(path, script);
 }
 
 /// Starts the forge with the repositories of the play. Where a Session is
@@ -76,7 +74,7 @@ impl Stage {
         self.git_that_reaches_the_forge(&dir.join("git"), "session", &[]);
         fs::create_dir_all(dir.join("real")).unwrap();
         let real = dir.join("real/maykr");
-        fs::copy(built("maykr"), &real).unwrap();
+        maykr_testkit::copy_program(built("maykr"), &real);
         let script = format!(
             "#!/bin/sh\n{{ echo maykr \"$@\"; /usr/bin/env; }} >>'{0}/session.log'\n\
              PATH=\"{1}:$PATH\"\nexec '{2}' \"$@\"\n",

@@ -61,8 +61,8 @@ fn write(path: &Path, text: &str) {
 }
 
 fn program(path: &Path, text: &str) {
-    write(path, text);
-    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    maykr_testkit::put_program(path, text);
 }
 
 /// What stands for the mux's tool over there: its server has no session.

@@ -4,7 +4,6 @@
 //! is the wire: `tests/real.rs`, which runs only when asked.
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
@@ -46,8 +45,7 @@ impl Bench {
             "#!/bin/bash\ndir='{}'\nprintf '%s\\n' \"$@\" >> \"$dir/args\"\nfor command in \"$@\"; do :; done\n{what}\n",
             dir.display()
         );
-        fs::write(&program, script).unwrap();
-        fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+        maykr_testkit::put_program(&program, script);
         let exec = SshExec::new(triton(), Some("agent"), "triton.example").unwrap();
         let exec = exec.with_program(program).unwrap();
         Self { dir, exec }

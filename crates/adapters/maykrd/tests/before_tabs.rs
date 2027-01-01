@@ -258,8 +258,7 @@ fn a_run_that_is_interrupted_leaves_no_half_file_and_the_next_one_ends_it() {
                 old.0.display()
             );
             let file = bin.join(tool);
-            fs::write(&file, text).unwrap();
-            fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
+            maykr_testkit::put_program(&file, text);
         }
         let _ = fs::remove_file(old.path("calls"));
         let done = old.script(&format!("{}:", bin.display())).output().unwrap();

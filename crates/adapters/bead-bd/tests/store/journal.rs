@@ -2,8 +2,6 @@
 //! lost when a daemon dies, and a write that went around the adapter is
 //! found.
 
-use std::os::unix::fs::PermissionsExt;
-
 use maykr_bead_bd::{BdStore, StoreError, Tool};
 use maykr_core::{
     Actor, BeadError, BeadFilter, BeadId, BeadKind, BeadState, BeadStore, BeadUpdate, ChangeKind,
@@ -135,8 +133,7 @@ fn dies_after_an_update(scratch: &Scratch) -> Tool {
         "#!/bin/sh\n\"{}\" \"$@\"\nstatus=$?\nif [ \"$1\" = update ]; then kill -9 $$; fi\nexit $status\n",
         program.display()
     );
-    std::fs::write(&script, text).unwrap();
-    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    maykr_testkit::put_program(&script, text);
     Tool::new(script, home()).unwrap()
 }
 

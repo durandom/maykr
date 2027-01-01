@@ -6,7 +6,6 @@
 //! it: the real binary in every call but `import`.
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 
 use maykr_bead_bd::{BdStore, Tool};
@@ -81,8 +80,7 @@ pub fn stand_in_for(command: &str, scratch: &Scratch, lines: &str) -> (Tool, Pat
         program().display(),
         log.display(),
     );
-    fs::write(&script, text).expect("a script");
-    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).expect("its mode");
+    maykr_testkit::put_program(&script, text);
     let tool = Tool::new(&script, home()).expect("a tool");
     (tool, log)
 }

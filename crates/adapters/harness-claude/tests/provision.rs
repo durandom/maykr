@@ -12,7 +12,6 @@
 //! it that one test is left out.
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
@@ -129,8 +128,7 @@ impl Host {
     fn publish(&self, says: &str, names: &[&str], next: &str) {
         let path = self.mirror().join(format!("claude-{says}"));
         fs::create_dir_all(self.mirror()).expect("a directory");
-        fs::write(&path, stand_in(says, names, &self.mirror(), next)).expect("a script");
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).expect("mode");
+        maykr_testkit::put_program(&path, stand_in(says, names, &self.mirror(), next));
     }
 
     /// Puts a stand-in for the makers' script on the mirror: it installs

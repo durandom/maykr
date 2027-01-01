@@ -70,8 +70,9 @@ impl Scratch {
             "shim" => guard::SHIM.to_owned(),
             _ => "#!/bin/false\n".to_owned(),
         };
-        let path = self.write(&format!("bin/{name}"), &text);
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        let path = self.path(&format!("bin/{name}"));
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        maykr_testkit::put_program(&path, text);
         path
     }
 }
@@ -435,8 +436,9 @@ const OWN_GUARD: &str = "state/tools/use/dcg/dcg";
 
 /// Puts the guard's tool where the daemon keeps its own copy.
 fn place_guard(s: &Scratch, text: &str) {
-    let path = s.write(OWN_GUARD, text);
-    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+    let path = s.path(OWN_GUARD);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    maykr_testkit::put_program(path, text);
 }
 
 #[test]

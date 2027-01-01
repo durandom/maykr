@@ -104,20 +104,11 @@ impl Stage {
         );
     }
 
-    /// A shell script in the place of the tool. Another process writes it:
-    /// see `guard-dcg/tests/support`.
+    /// A shell script in the place of the tool.
     fn script(&self, body: &str) {
-        let mut writer = start(
-            Command::new("/bin/sh")
-                .args(["-c", "cat > \"$1\" && chmod 0755 \"$1\"", "sh"])
-                .arg(self.tool())
-                .stdin(Stdio::piped()),
-        );
-        let mut input = writer.stdin.take().expect("its input");
         let dir = self.dir().display();
-        write!(input, "#!/bin/sh\ndir='{dir}'\n{body}\n").expect("a script");
-        drop(input);
-        assert!(writer.wait().expect("a shell").success());
+        let script = format!("#!/bin/sh\ndir='{dir}'\n{body}\n");
+        maykr_testkit::put_program(self.tool(), script);
     }
 
     /// The commands the tool was asked about.

@@ -11,7 +11,6 @@ mod scratch;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::rc::Rc;
@@ -146,8 +145,7 @@ impl Hosts {
             "#!/bin/sh\ncase \"$1\" in\n  version) echo \"tool {version}\"; exit 0;;\n  selftest) {selftest};;\nesac\nexit 0\n#{filler}\n"
         );
         for (name, text) in [("tool", script.as_str()), ("helper", "#!/bin/sh\nexit 0\n")] {
-            fs::write(dir.join(name), text).unwrap();
-            fs::set_permissions(dir.join(name), fs::Permissions::from_mode(0o755)).unwrap();
+            maykr_testkit::put_program(dir.join(name), text);
         }
         fs::write(dir.join("README"), "neither of them").unwrap();
         let archive = self.archive(version);
@@ -603,8 +601,7 @@ impl Slow {
              touch \"$to\"\nif [ {bytes} -gt 0 ]; then tail -c +$((have + 1)) \"$from\" | head -c {bytes} >>\"$to\"; fi\n\
              [ $(($(wc -c <\"$to\"))) -eq $(($(wc -c <\"$from\"))) ] || exit 28\n"
         );
-        fs::write(bin.join("curl"), script).unwrap();
-        fs::set_permissions(bin.join("curl"), fs::Permissions::from_mode(0o755)).unwrap();
+        maykr_testkit::put_program(bin.join("curl"), script);
         Rc::new(Self {
             far: hosts.far.clone(),
             bin: text(&hosts.far.path("bin")),

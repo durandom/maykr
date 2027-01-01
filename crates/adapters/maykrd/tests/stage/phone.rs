@@ -2,7 +2,6 @@
 //! the ring brings.
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::process::Command;
 
 use maykr_daemon::bell::{BELL, local_minute};
@@ -21,8 +20,7 @@ impl Stage {
             "#!/bin/sh\ncd '{}' && cat >coming && mv coming \"$(($(ls | wc -l)))\"\n",
             rings.display()
         );
-        fs::write(&program, script).unwrap();
-        fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+        maykr_testkit::put_program(&program, script);
         // Quiet for one minute, half a day from now.
         let time = |minute: u16| {
             let minute = minute % (24 * 60);

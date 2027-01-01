@@ -7,7 +7,6 @@
 mod support;
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -61,8 +60,7 @@ fn install(at: &Path, name: &str) {
          while read -r key; do [ \"$key\" = q ] && exit 0; done\nexit 1\n"
     );
     let new = at.with_extension("new");
-    fs::write(&new, text).unwrap();
-    fs::set_permissions(&new, fs::Permissions::from_mode(0o755)).unwrap();
+    maykr_testkit::put_program(&new, text);
     fs::rename(&new, at).unwrap();
 }
 

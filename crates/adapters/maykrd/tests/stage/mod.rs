@@ -15,7 +15,6 @@ mod phone;
 
 use std::fs;
 use std::io::Write;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Output, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -54,8 +53,7 @@ pub fn text(value: &Value) -> String {
 /// the shims to ask it. The real tool is what `tests/real.rs` of the guard's
 /// adapter asks.
 fn place_guard(path: &Path) {
-    fs::write(path, guard::TOOL).unwrap();
-    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+    maykr_testkit::put_program(path, guard::TOOL);
 }
 
 /// Which part is played.
@@ -532,7 +530,7 @@ impl Stage {
             tool.display()
         );
         let wrapper = stage.path("bin/store-tool");
-        fs::copy(built("examples/storewrap"), &wrapper).unwrap();
+        maykr_testkit::copy_program(built("examples/storewrap"), &wrapper);
         let conf = format!(
             "{}\n{}\n",
             tool.display(),
@@ -551,8 +549,7 @@ impl Stage {
             if play == Play::Ten { "ten" } else { "one" },
             built("examples/standin").display()
         );
-        fs::write(&harness, script).unwrap();
-        fs::set_permissions(&harness, fs::Permissions::from_mode(0o755)).unwrap();
+        maykr_testkit::put_program(&harness, script);
 
         // What stands for the way to another host.
         let far = stage.path("a-triton");
@@ -567,8 +564,7 @@ impl Stage {
             wire.display(),
             far.display()
         );
-        fs::write(&ssh, script).unwrap();
-        fs::set_permissions(&ssh, fs::Permissions::from_mode(0o755)).unwrap();
+        maykr_testkit::put_program(&ssh, script);
 
         // The Arenas, each with a mux server of its own.
         let arenas: &[(&str, &str)] = match play {
@@ -660,9 +656,9 @@ impl Stage {
             // a shim, and would find another git.
             let tools = far.join("tools");
             stage.session_programs(&tools);
-            fs::copy(built("maykr-shim"), bin.join("maykr-shim")).unwrap();
+            maykr_testkit::copy_program(built("maykr-shim"), bin.join("maykr-shim"));
             place_guard(&bin.join("guard"));
-            fs::copy(&harness, bin.join("harness")).unwrap();
+            maykr_testkit::copy_program(&harness, bin.join("harness"));
             std::os::unix::fs::symlink(on_path("rex"), bin.join("rex")).unwrap();
             programs.push_str(&format!(
                 "\n[arena.triton]\nmux = \"{0}/rex\"\ngit = \"{1}/git\"\nmaykr = \"{1}/maykr\"\nshim = \"{0}/maykr-shim\"\nguard = \"{0}/guard\"\npath = [\"/usr/bin\", \"/bin\"]\n\n[arena.triton.harness]\nclaude = \"{0}/harness\"\n",
@@ -792,7 +788,7 @@ impl Stage {
     /// in the place of the one that was there.
     pub fn install_hud(&self, at: &Path) {
         let new = at.with_extension("new");
-        fs::copy(built("maykr-hud"), &new).unwrap();
+        maykr_testkit::copy_program(built("maykr-hud"), &new);
         fs::rename(&new, at).unwrap();
     }
 
@@ -942,8 +938,7 @@ impl Stage {
             slayer.project,
             self.root.display()
         );
-        fs::write(path, script).unwrap();
-        fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+        maykr_testkit::put_program(path, script);
     }
 
     /// What a client program finds around it on the Slayer's device.

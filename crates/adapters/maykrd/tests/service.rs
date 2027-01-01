@@ -107,8 +107,9 @@ impl Place {
     }
 
     fn program(&self, name: &str, text: &str) -> PathBuf {
-        let path = self.write(name, text);
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        let path = self.path(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        maykr_testkit::put_program(&path, text);
         path
     }
 

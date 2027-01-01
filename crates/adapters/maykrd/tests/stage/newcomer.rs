@@ -97,8 +97,7 @@ impl Stage {
             tool.expect("the work store tool").display()
         );
         let old = self.path("bin/bd");
-        fs::write(&old, script).unwrap();
-        fs::set_permissions(&old, fs::Permissions::from_mode(0o755)).unwrap();
+        maykr_testkit::put_program(&old, script);
         clone
     }
 
