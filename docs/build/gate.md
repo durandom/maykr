@@ -20,6 +20,7 @@ Decided:
   script that ends with 127 without an end.
 - While it is tried again the gate still says `NotRun`. Otherwise each try would end the fault in the ledger and
   the coordinating role would be told never, or again and again.
+  This holds also when the host goes down during such a try.
 - "The same head runs again" holds from when the gate comes to the head again: it is reported again, or its
   landing finds that the base moved. A change of `gate.toml` starts nothing by itself.
 - Another configuration makes another directory. The old evidence stays where the bead points to, and the old

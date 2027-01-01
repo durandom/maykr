@@ -402,7 +402,9 @@ impl Gate for LocalGate {
                 return Ok(GateStarted::AlreadyExists);
             }
             Found::NotRun { reason, .. } => Some(reason),
-            Found::Nothing | Found::CutOff => None,
+            // A try that was cut off goes on with the reason it had.
+            Found::CutOff => fs::read_to_string(self.dir(run).join(NOT_RUN)).ok(),
+            Found::Nothing => None,
         };
         self.tidy();
         match self.launch(run, again.as_deref()) {

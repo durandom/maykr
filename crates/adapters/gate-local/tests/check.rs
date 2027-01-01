@@ -664,6 +664,11 @@ fn a_check_that_could_not_run_is_tried_again_after_a_while_and_says_so_until_it_
     assert!(!verdict_file.exists(), "it runs");
     assert_eq!(bench.gate.status(&run), why);
     assert_eq!(bench.gate.start(&run), Ok(GateStarted::AlreadyExists));
+
+    // The host goes down meanwhile: it is still the same fault.
+    bench.gate.stop(&run);
+    assert_eq!(bench.gate.start(&run), Ok(GateStarted::New));
+    assert_eq!(bench.gate.status(&run), why);
 }
 
 #[test]
