@@ -4,6 +4,7 @@
 //! caller the Slayer or a seat without the token that says so.
 
 mod adopt;
+mod agreed;
 mod commands;
 mod credential;
 mod guide;
@@ -539,6 +540,7 @@ impl Busy {
             vec!["briefing"],
             vec!["create", "task", "One more", "--parent", &mission],
             vec!["update", &two, "--set", "note=seen"],
+            vec!["agreed", &two],
             vec!["comment", &one, "A word."],
             vec!["label", "add", &two, "parser"],
             vec!["label", "remove", &two, "parser"],

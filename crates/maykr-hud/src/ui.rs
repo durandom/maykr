@@ -18,8 +18,11 @@ use crate::ask::{Detail, Trouble};
 use crate::hud::{Hud, Known, Link, OLD, RETRY, View};
 use crate::newer::Again;
 use crate::over::{Editor, Kind, Stage, Steer, Step};
+use crate::state::{self, State};
 use crate::{tree, words, work};
 
+mod chat;
+mod desk;
 mod newproject;
 mod opening;
 mod sessions;
@@ -32,6 +35,7 @@ const BLUE: Color = Color::Rgb(137, 180, 250);
 const GREEN: Color = Color::Rgb(166, 227, 161);
 const YELLOW: Color = Color::Rgb(249, 226, 175);
 const RED: Color = Color::Rgb(243, 139, 168);
+const ORANGE: Color = Color::Rgb(240, 120, 48);
 
 /// How many lines of the Briefing are pinned.
 const PINNED: u16 = 3;
@@ -151,7 +155,42 @@ pub fn draw(frame: &mut Frame, hud: &Hud) -> Seen {
     seen
 }
 
+/// Sketch: the browser's own words in a layer. The manifest's word for a goal is mission.
+fn named(hud: &Hud, text: &str) -> String {
+    if !hud.in_a_layer() {
+        return text.to_owned();
+    }
+    (text.replace("Bead", "Mission")).replace("bead", "mission")
+}
+
+/// Sketch: the colour of a state. Orange is the Slayer's.
+const fn state_color(state: State) -> Color {
+    match state {
+        State::WaitsForYou => ORANGE,
+        State::Failed | State::OnHold | State::Unclear => RED,
+        State::Works => GREEN,
+        State::Ready | State::Notice => BLUE,
+        State::Waits | State::New | State::Done => MUTED,
+    }
+}
+
+/// Sketch: how long ago, without counting seconds in a layer.
+fn ago(hud: &Hud, then: maykr_core::Timestamp) -> String {
+    let past = hud.now.unix_millis().saturating_sub(then.unix_millis());
+    if hud.in_a_layer() && past < 60_000 {
+        return "just now".to_owned();
+    }
+    words::ago(then, hud.now)
+}
+
 fn draw_view(frame: &mut Frame, hud: &Hud, seen: &mut Seen) {
+    if hud.in_a_layer() {
+        return desk::draw(frame, hud, seen);
+    }
+    draw_body_and_edges(frame, hud, seen);
+}
+
+fn draw_body_and_edges(frame: &mut Frame, hud: &Hud, seen: &mut Seen) {
     let says = foot_lines(hud, frame.area());
     let [head, body, foot, keys] = Layout::vertical([
         Constraint::Length(2),
@@ -163,6 +202,10 @@ fn draw_view(frame: &mut Frame, hud: &Hud, seen: &mut Seen) {
     draw_head(frame, head, hud, seen);
     frame.render_widget(Paragraph::new(says), foot);
     draw_view_keys(frame, keys, hud, seen);
+    draw_body(frame, body, hud, seen);
+}
+
+fn draw_body(frame: &mut Frame, body: Rect, hud: &Hud, seen: &mut Seen) {
     match &hud.link {
         Link::Down { why, .. } => return draw_down(frame, body, why),
         Link::Asking => {
@@ -197,6 +240,9 @@ fn draw_view(frame: &mut Frame, hud: &Hud, seen: &mut Seen) {
         let reading = format!(" Reading {}…", known.key);
         return frame.render_widget(Line::styled(reading, fg(MUTED)), body);
     };
+    if hud.is_chat() || (hud.on_desk() && hud.pages.is_empty()) {
+        return desk::missions(frame, body, hud, seen);
+    }
     if !hud.pages.is_empty() {
         return draw_page(frame, body, hud, seen);
     }
@@ -279,7 +325,11 @@ fn draw_head(frame: &mut Frame, area: Rect, hud: &Hud, seen: &mut Seen) {
     };
     let tabs = [
         ('p', View::Projects, "Projects".to_owned()),
-        ('b', View::Beads, "Beads".to_owned()),
+        (
+            if hud.in_a_layer() { 'm' } else { 'b' },
+            View::Beads,
+            named(hud, "Beads"),
+        ),
         ('w', View::Work, "Work".to_owned()),
         ('i', View::Inbox, inbox),
         ('v', View::Briefing, "Briefing".to_owned()),
@@ -316,12 +366,14 @@ fn draw_head(frame: &mut Frame, area: Rect, hud: &Hud, seen: &mut Seen) {
         // A look at the sessions may take that long, and the view says that
         // it is under way.
         let looks = all && hud.asks_for_sessions();
-        if quiet >= OLD && !looks {
+        // The others are asked every 15 s: less than that is no silence.
+        let old = if hud.in_a_layer() { 45_000 } else { OLD };
+        if quiet >= old && !looks {
             let age = words::span(*heard, hud.now);
             let old = format!("not heard from the daemon for {age}: this may be out of date");
             state.push(Span::styled(format!("{old}  "), bold(RED)));
             warned = true;
-        } else if !all {
+        } else if !all && !hud.in_a_layer() {
             state.push(Span::styled("as the daemon has it now", fg(MUTED)));
         }
     }
@@ -334,6 +386,10 @@ fn draw_head(frame: &mut Frame, area: Rect, hud: &Hud, seen: &mut Seen) {
         // A narrow screen cuts off what is last. That the view may be out of
         // date matters more than this, and how fresh it is less.
         state.insert(if warned { state.len() } else { 1 }, new);
+    }
+    if let Some(built) = hud.built {
+        let built = format!("prototype, built {}", ago(hud, built));
+        state.push(Span::styled(built, fg(MUTED)));
     }
     let lines = vec![Line::from(spans), Line::from(state)];
     frame.render_widget(Paragraph::new(lines), area);
@@ -362,7 +418,7 @@ fn foot_lines(hud: &Hud, screen: Rect) -> Vec<Line<'static>> {
         return lines.into_iter().map(line).collect();
     } else if let Some(news) = hud.news.as_ref().filter(|_| !hud.is_down()) {
         let what = words::change(&news.what);
-        let ago = words::ago(news.at, hud.now);
+        let ago = ago(hud, news.at);
         let news = format!(" {ago}  {}  {}: {what}", news.bead, news.actor);
         Line::styled(news, fg(MUTED))
     } else {
@@ -373,8 +429,39 @@ fn foot_lines(hud: &Hud, screen: Rect) -> Vec<Line<'static>> {
 
 /// The keys of the view that is on the screen.
 fn draw_view_keys(frame: &mut Frame, area: Rect, hud: &Hud, seen: &mut Seen) {
+    let page = desk::keys(hud);
     let named: &[(&str, KeyCode)] = if hud.is_down() {
         &[("r ask again", KeyCode::Char('r'))]
+    } else if hud.is_chat() && hud.chat.writing {
+        &[
+            ("enter send", KeyCode::Enter),
+            ("tab to somebody else", KeyCode::Tab),
+            ("esc stop writing", KeyCode::Esc),
+        ]
+    } else if hud.is_chat() && hud.thread {
+        &[
+            ("esc back", KeyCode::Esc),
+            ("↑↓ read", KeyCode::Down),
+            ("c order", KeyCode::Char('c')),
+            ("L facts", KeyCode::Char('L')),
+        ]
+    } else if hud.is_chat() {
+        &page
+    } else if hud.on_desk() && hud.pages.is_empty() {
+        &[
+            ("enter open", KeyCode::Enter),
+            ("←→ project", KeyCode::Right),
+            ("i next call", KeyCode::Char('i')),
+            ("p plan", KeyCode::Char('p')),
+            ("g go", KeyCode::Char('g')),
+            ("h hold", KeyCode::Char('h')),
+            ("o session", KeyCode::Char('o')),
+            ("c order", KeyCode::Char('c')),
+            ("/ find", KeyCode::Char('/')),
+            ("s cleared", KeyCode::Char('s')),
+            ("S agents", KeyCode::Char('S')),
+            ("v briefing", KeyCode::Char('v')),
+        ]
     } else if !hud.pages.is_empty() {
         &[
             ("esc back", KeyCode::Esc),
@@ -400,7 +487,14 @@ fn draw_view_keys(frame: &mut Frame, area: Rect, hud: &Hud, seen: &mut Seen) {
             View::Inbox => &[
                 ("a answer", KeyCode::Char('a')),
                 ("d dismiss", KeyCode::Char('d')),
-                ("enter open the bead", KeyCode::Enter),
+                (
+                    if hud.in_a_layer() {
+                        "enter open the mission"
+                    } else {
+                        "enter open the bead"
+                    },
+                    KeyCode::Enter,
+                ),
                 OPEN,
                 ("r read anew", KeyCode::Char('r')),
             ],
@@ -439,9 +533,16 @@ fn draw_view_keys(frame: &mut Frame, area: Rect, hud: &Hud, seen: &mut Seen) {
             ],
         }
     };
-    let quit = [("q quit", KeyCode::Char('q'))];
+    let write = [("c write to it", KeyCode::Char('c'))];
+    let write = &write[..usize::from(hud.in_a_layer() && hud.view == View::Sessions)];
+    let quit = [(
+        if hud.in_a_layer() { "q hide" } else { "q quit" },
+        KeyCode::Char('q'),
+    )];
+    // While a message is written every letter is one of it.
+    let quit = &quit[usize::from(hud.is_chat() && hud.chat.writing)..];
     let [_, keys] = Layout::horizontal([Constraint::Length(1), Constraint::Fill(1)]).areas(area);
-    draw_keys(frame, keys, named.iter().chain(&quit), seen);
+    draw_keys(frame, keys, write.iter().chain(named).chain(quit), seen);
 }
 
 /// The key that has a session opened, as the line of keys names it. It
@@ -697,7 +798,7 @@ fn bead_line(
 fn draw_tree(frame: &mut Frame, area: Rect, hud: &Hud, known: &Known, seen: &mut Seen) {
     let shown = &known.place.shown;
     let beads = hud.beads();
-    let mut title = " Beads ".to_owned();
+    let mut title = named(hud, " Beads ");
     if !shown.filter.is_empty() {
         title.push_str(&format!("· /{} ", words::line(&shown.filter)));
     }
@@ -724,7 +825,10 @@ fn draw_tree(frame: &mut Frame, area: Rect, hud: &Hud, known: &Known, seen: &mut
     };
     let mut lines: Vec<_> = lines.into_iter().enumerate().map(line).collect();
     if lines.is_empty() {
-        lines.push((None, Line::styled("No bead to show here.", fg(MUTED))));
+        lines.push((
+            None,
+            Line::styled(named(hud, "No bead to show here."), fg(MUTED)),
+        ));
     }
     draw_list(frame, area, block, lines, hud.line(), seen);
 }
@@ -765,7 +869,7 @@ fn draw_bead(frame: &mut Frame, area: Rect, hud: &Hud, seen: &mut Seen) {
     draw_text(
         frame,
         area,
-        panel(" Bead ".to_owned()),
+        panel(named(hud, " Bead ")),
         lines,
         hud.scroll,
         seen,
@@ -787,7 +891,7 @@ fn draw_page(frame: &mut Frame, area: Rect, hud: &Hud, seen: &mut Seen) {
         })
         .collect();
     if lines.is_empty() {
-        lines.push((None, Line::styled("no other bead", fg(MUTED))));
+        lines.push((None, Line::styled(named(hud, "no other bead"), fg(MUTED))));
     }
     let block = panel(" Hangs together with ".to_owned());
     draw_list(frame, side, block, lines, hud.related_at, seen);
@@ -796,7 +900,7 @@ fn draw_page(frame: &mut Frame, area: Rect, hud: &Hud, seen: &mut Seen) {
     draw_text(
         frame,
         text,
-        panel(title.to_owned()),
+        panel(named(hud, title)),
         lines,
         hud.scroll,
         seen,
@@ -1273,6 +1377,9 @@ fn draw_steer(frame: &mut Frame, hud: &Hud, steer: &Steer, seen: &mut Seen) {
             lines.push(Line::styled(changed, bold(YELLOW)));
             lines.push(Line::default());
         }
+        if hud.in_a_layer() && steer.action == Action::Go {
+            lines.extend(desk::lacks(hud, &steer.bead));
+        }
         lines.extend(preview_lines(preview));
     }
     let says = |end: bool| -> Says {
@@ -1284,7 +1391,15 @@ fn draw_steer(frame: &mut Frame, hud: &Hud, steer: &Steer, seen: &mut Seen) {
             Stage::Shown { .. } if !end => (Some(to_the_end()), &[LEAVE]),
             Stage::Shown { .. } => (
                 Some(("Shall this be done?".to_owned(), YELLOW)),
-                &[("y do it", KeyCode::Char('y')), LEAVE],
+                if hud.in_a_layer() && steer.action == Action::Go {
+                    &[
+                        ("y go", KeyCode::Char('y')),
+                        ("p plan first", KeyCode::Char('p')),
+                        LEAVE,
+                    ]
+                } else {
+                    &[("y do it", KeyCode::Char('y')), LEAVE]
+                },
             ),
             Stage::Applying => (Some(on_its_way()), &[]),
             Stage::Failed(why) => (Some(failed(why)), &[LEAVE]),

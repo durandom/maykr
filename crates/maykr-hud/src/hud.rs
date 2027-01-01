@@ -19,13 +19,22 @@ use maykr_api::{
 use maykr_core::onboarding::is_onboarding;
 use maykr_core::protocol::INBOX;
 use maykr_core::steering::{Action, is_reserved_label};
-use maykr_core::{BeadId, Change, ChangeSeq, InboxKind, ProjectKey, RoleName, SummonId, Timestamp};
+use maykr_core::{
+    BeadId, BeadKind, BeadState, Change, ChangeSeq, InboxKind, ProjectKey, RoleName, SeatAddress,
+    SummonId, Timestamp,
+};
 use ratatui::crossterm::event::KeyCode;
 
+use std::collections::BTreeMap;
+
 use crate::ask::{Ask, Detail, Sessions, Snapshot, Told, Trouble, Write};
+use crate::board::{self, Item};
+use crate::chat::Chat;
 use crate::newer::Again;
+use crate::next::Next;
 use crate::onboard::{Ending, Entry, NewProject, Onboards};
 use crate::over::{Editor, Field, Kind, Opening, Opens, Pick, Stage, Steer, Step};
+use crate::state::{self, State};
 use crate::tree::{self, Shown};
 use crate::ui::{Hit, Seen};
 use crate::{words, work};
@@ -181,8 +190,35 @@ pub struct Hud {
     reading: bool,
     /// What is to be sent next on the way of the writes.
     to_write: Option<Ask>,
+    /// Sketch: the page said what a go lacks, and it lacks nothing: it is not asked for again.
+    sure: bool,
     seen: Seen,
     over: bool,
+    /// Sketch: it runs in a layer over a tab, which can be hidden.
+    layer: bool,
+    /// Sketch: when the program that runs was built.
+    pub(crate) built: Option<Timestamp>,
+    /// Sketch: the terminal has the keys. A hidden layer has not.
+    looked_at: bool,
+    /// Sketch: the mission a session is being opened for.
+    opening_for: Option<(ProjectKey, BeadId)>,
+    pub(crate) chat: Chat,
+    /// Sketch: what was begun to write, mission by mission.
+    drafts: BTreeMap<BeadId, String>,
+    /// Sketch: the texts of the missions, for the list, and which of them are to be read.
+    views: BTreeMap<BeadId, maykr_api::BeadView>,
+    views_behind: Vec<BeadId>,
+    /// Sketch: the skirmishes are shown one by one; and the choice stands on their one line.
+    unfolded: bool,
+    pub(crate) on_fold: bool,
+    /// Sketch: the page shows the log of the mission.
+    pub(crate) thread: bool,
+    /// Sketch: the session that is being opened is to plan.
+    planning: bool,
+    /// Sketch: the Projects to begin with, the best first.
+    wanted: Vec<String>,
+    /// Sketch: the layer is to be hidden now.
+    hide: bool,
     /// Another build is installed, and how it comes up.
     pub(crate) newer: Option<Again>,
 }
@@ -225,8 +261,431 @@ impl Hud {
             to_write: None,
             seen: Seen::default(),
             over: false,
+            layer: false,
+            built: None,
+            looked_at: false,
+            opening_for: None,
+            chat: Chat::default(),
+            drafts: BTreeMap::new(),
+            views: BTreeMap::new(),
+            views_behind: Vec::new(),
+            unfolded: false,
+            on_fold: false,
+            thread: false,
+            planning: false,
+            sure: false,
+            wanted: Vec::new(),
+            hide: false,
             newer: None,
         }
+    }
+
+    /// Sketch: it stands in a layer. It begins with the desk.
+    pub fn in_layer(&mut self, built: Option<Timestamp>, wanted: Vec<String>) {
+        self.wanted = wanted;
+        self.built = built;
+        self.layer = true;
+        self.view = View::Beads;
+        self.sessions_behind = true;
+    }
+
+    /// Sketch: the keys come here now, or go somewhere else.
+    /// A terminal says so only when it changes: until then nobody looks.
+    pub fn looks(&mut self, here: bool) {
+        self.looked_at = here;
+        self.sessions_behind |= here && !self.on_desk();
+    }
+
+    pub(crate) const fn opened_project(&self) -> Option<&ProjectKey> {
+        self.open.as_ref()
+    }
+
+    pub(crate) const fn in_a_layer(&self) -> bool {
+        self.layer
+    }
+
+    /// Sketch: a bead is shown as a thread of messages.
+    pub(crate) fn is_chat(&self) -> bool {
+        self.layer && !self.pages.is_empty() && !self.log
+    }
+
+    /// Sketch: the one screen of a layer: the missions, and the thread of the selected one.
+    pub(crate) fn on_desk(&self) -> bool {
+        self.layer && self.view == View::Beads
+    }
+
+    /// Sketch: the lines of the list. The selected one stays, whatever becomes of it: the keys
+    /// move to no other by themselves.
+    pub(crate) fn board(&self) -> Vec<Item> {
+        let (Some(shown), Some(known)) = (&self.shown, self.known()) else {
+            return Vec::new();
+        };
+        let place = &known.place;
+        let how = (
+            place.shown.filter.as_str(),
+            place.shown.closed,
+            self.unfolded,
+        );
+        let stays = place.bead.as_ref();
+        let stays = stays.filter(|_| !self.on_fold && place.shown.filter.is_empty());
+        board::items(&shown.beads, &shown.inbox, self.all_sessions(), how, stays)
+    }
+
+    /// Sketch: what is known of a bead's own texts: as the page has it, else as it was read
+    /// for the list.
+    pub(crate) fn text_of(&self, bead: &BeadId) -> Option<&maykr_api::BeadView> {
+        // What was read for a page is among them too, and may be older than what came since.
+        self.views.get(bead).or_else(|| {
+            let detail = self.detail.as_ref().filter(|(of, ..)| of == bead);
+            let detail = detail.and_then(|(_, _, told)| told.as_ref().ok())?;
+            Some(&detail.bead)
+        })
+    }
+
+    /// The same, unless it changed and was not read again yet.
+    pub(crate) fn fresh_text_of(&self, bead: &BeadId) -> Option<&maykr_api::BeadView> {
+        let text = self.text_of(bead)?;
+        (!self.views_behind.contains(bead)).then_some(text)
+    }
+
+    /// Sketch: the beads whose texts the list and the pages speak of: the missions, and what has
+    /// no go yet with everything below it. The missions come first.
+    fn to_read(&self, beads: &[BeadRow], touched: Option<&[BeadId]>) -> Vec<BeadId> {
+        let no_go = |row: &BeadRow| !row.steering.as_ref().is_some_and(|says| says.go_in_effect);
+        let spoken_of = |row: &&BeadRow| {
+            let top = board::root(beads, &row.id);
+            let top = beads.iter().find(|row| row.id == *top);
+            row.state != BeadState::Closed
+                && !matches!(row.kind, BeadKind::Tracker | BeadKind::Decision)
+                && (board::is_mission(beads, row) || no_go(row) || top.is_some_and(no_go))
+        };
+        let holds = |row: &BeadRow| {
+            touched.is_some_and(|touched| !touched.contains(&row.id))
+                && self.views.contains_key(&row.id)
+                && !self.views_behind.contains(&row.id)
+        };
+        let mut rows: Vec<&BeadRow> = beads.iter().filter(spoken_of).collect();
+        rows.retain(|row| !holds(row));
+        rows.sort_by_key(|row| !board::is_mission(beads, row));
+        rows.into_iter().map(|row| row.id.clone()).collect()
+    }
+
+    /// Sketch: the open questions about a bead that is closed. It is done, and they are not.
+    pub(crate) fn asked_when_done(&self) -> Vec<BeadId> {
+        let items = self.shown_inbox().iter().filter(|item| state::asks(item));
+        let about = items.filter_map(|item| item.about.clone());
+        let closed = |bead: &BeadId| {
+            self.row(bead)
+                .is_some_and(|row| row.state == BeadState::Closed)
+        };
+        about.filter(closed).collect()
+    }
+
+    /// Sketch: whether something was said on this bead itself that is not put away.
+    pub(crate) fn has_note(&self, bead: &BeadId) -> bool {
+        let mut notes = self.shown_inbox().iter().filter(|item| !state::asks(item));
+        notes.any(|item| item.bead == *bead)
+    }
+
+    /// Sketch: the session of the seat that has the mission, when one runs.
+    pub(crate) fn session_for(&self, bead: &BeadId) -> Option<&SessionRow> {
+        let row = self.row(bead)?;
+        let seat = row.owner.as_ref().or(row.assigned.as_ref())?;
+        let mut sessions = self.all_sessions().iter();
+        sessions.find(|session| session.seat == *seat && session.state == "running")
+    }
+
+    /// Sketch: where the open question of a mission is settled: with who asked, or with the
+    /// coordinating role where that session is gone.
+    pub(crate) fn settles(&self, bead: &BeadId) -> Option<&SessionRow> {
+        let row = self.row(bead)?;
+        let asked_by = match self.next(row) {
+            Next::Answer(seat, _) => seat,
+            _ => return self.session_for(bead),
+        };
+        let running = |fits: &dyn Fn(&SeatAddress) -> bool| {
+            let mut sessions = self.all_sessions().iter();
+            sessions.find(|session| session.state == "running" && fits(&session.seat))
+        };
+        // One the daemon started works by itself: nobody talks to it there.
+        let asked = running(&|seat| Some(seat) == asked_by.as_ref() && seat.bead.is_none());
+        let project = &self.open;
+        asked.or_else(|| {
+            running(&|seat| seat.role.as_str() == "uac" && Some(&seat.project) == project.as_ref())
+        })
+    }
+
+    /// Sketch: goes to the agent of the mission, or has one opened for it.
+    fn enter_session(&mut self) {
+        let session = self.bead().and_then(|(_, bead)| {
+            let session = self.settles(&bead)?;
+            Some(session.summon.clone())
+        });
+        match session {
+            Some(session) => self.go_to(session),
+            None => self.open_session(),
+        }
+    }
+
+    /// Sketch: opens the pm for the mission, to settle its objective and its tasks.
+    fn plan(&mut self) {
+        let Some((_, bead)) = self.bead() else {
+            return;
+        };
+        let pm = self.session_for(&bead);
+        if pm.is_some_and(|session| session.seat.role.as_str() == "pm") {
+            return self.enter_session();
+        }
+        self.open_session();
+        self.planning = true;
+    }
+
+    /// Sketch: the line for one order to an agent, or for an answer in his own words.
+    fn begin_line(&mut self, answer: bool) {
+        let Some((_, bead)) = self.bead() else {
+            return;
+        };
+        if self.pages.is_empty() {
+            self.page(bead);
+        }
+        self.tune();
+        if answer {
+            self.chat.to = None;
+            if self.answers().is_none() {
+                self.message = Some("Nothing is asked here.".to_owned());
+                return;
+            }
+        } else {
+            self.chat.to = self.writes_to();
+        }
+        self.chat.writing = true;
+    }
+
+    /// Sketch: the thread on the screen is that of this mission, with what was begun to write.
+    fn tune(&mut self) {
+        if !self.layer || self.chat.writing {
+            return;
+        }
+        let bead = self.bead().map(|(_, bead)| bead);
+        if self.chat.of == bead {
+            return;
+        }
+        self.fresh_chat();
+        if let Some(draft) = bead.as_ref().and_then(|bead| self.drafts.remove(bead)) {
+            self.chat.draft = crate::onboard::Typed::of(&draft);
+        }
+        self.chat.of = bead;
+    }
+
+    /// Sketch: the next thing that waits for the Slayer, in whatever Project it is.
+    fn next_waiting(&mut self) {
+        let now = self.pages.first().cloned();
+        self.view = View::Beads;
+        let beads = self.beads();
+        let waits = self.board().into_iter().filter_map(|item| match item {
+            Item::Entry(entry) if entry.state == State::WaitsForYou => {
+                Some(beads[entry.at].id.clone())
+            }
+            _ => None,
+        });
+        let waits: Vec<BeadId> = waits.chain(self.asked_when_done()).collect();
+        let at = waits.iter().position(|bead| Some(bead) == now.as_ref());
+        if let Some(next) = waits.get(at.map_or(0, |at| at + 1)).cloned() {
+            return self.go_into(next);
+        }
+        let open = (self.projects.iter()).position(|known| Some(&known.key) == self.open.as_ref());
+        let many = self.projects.len();
+        let others = (1..many).map(|by| (open.unwrap_or(0) + by) % many);
+        let mut others = others.filter_map(|at| self.projects.get(at));
+        let there = others.find_map(|known| {
+            let item = known.inbox.iter().find(|item| state::asks(item))?;
+            let bead = item.about.as_ref().unwrap_or(&item.bead);
+            Some((known.key.clone(), bead.clone()))
+        });
+        if let Some((project, bead)) = there {
+            self.open(project);
+            self.go_into(bead);
+        } else if let Some(first) = waits.first().filter(|first| Some(*first) != now.as_ref()) {
+            self.go_into(first.clone());
+        } else {
+            self.message = Some("Nothing else waits for you.".to_owned());
+        }
+    }
+
+    fn go_into(&mut self, bead: BeadId) {
+        self.pages.clear();
+        self.on_fold = false;
+        let top = board::root(self.beads(), &bead).clone();
+        self.select(Some(top));
+        self.page(bead);
+    }
+
+    /// Sketch: the Project beside the open one.
+    fn beside(&mut self, by: isize) {
+        let many = self.projects.len();
+        let open = self
+            .projects
+            .iter()
+            .position(|known| Some(&known.key) == self.open.as_ref());
+        if many > 1 {
+            let step = if by < 0 { many - 1 } else { 1 };
+            let at = open.map_or(0, |at| (at + step) % many);
+            self.open(self.projects[at].key.clone());
+        }
+    }
+
+    /// Sketch: who can be written to on this bead. First who hears it when
+    /// nobody was chosen: its owner, else the role that coordinates.
+    fn seats(&self) -> Vec<SeatAddress> {
+        let Some((project, bead)) = self.bead() else {
+            return Vec::new();
+        };
+        let mut seats = Vec::new();
+        let read = self.detail.as_ref().filter(|(of, ..)| *of == bead);
+        let read = read.and_then(|(_, _, told)| told.as_ref().ok());
+        seats.extend(read.and_then(|read| Some(read.bead.owner.as_ref()?.seat.clone())));
+        // Whom it was handed to hears it, when somebody sits there.
+        let handed = read.and_then(|read| read.bead.assigned.clone());
+        seats.extend(handed.filter(|seat| {
+            let mut sessions = self.all_sessions().iter();
+            sessions.any(|row| row.seat == *seat && row.state == "running")
+        }));
+        seats.extend(format!("uac@{project}").parse::<SeatAddress>().ok());
+        for comment in read.iter().flat_map(|read| &read.bead.comments) {
+            if let maykr_core::Actor::Seat { seat, .. } = &comment.author {
+                seats.push(seat.clone());
+            }
+            seats.extend(comment.to.clone());
+        }
+        let running = self.all_sessions().iter();
+        let running = running.filter(|row| row.state == "running" && row.seat.project == project);
+        seats.extend(running.map(|row| row.seat.clone()));
+        let mut once: Vec<SeatAddress> = Vec::new();
+        for seat in seats {
+            if !once.contains(&seat) {
+                once.push(seat);
+            }
+        }
+        once
+    }
+
+    /// Sketch: the open question a text answers, unless somebody was chosen to write to.
+    pub(crate) fn answers(&self) -> Option<&InboxView> {
+        self.asked().filter(|_| self.chat.to.is_none())
+    }
+
+    /// Sketch: the open question on this page. The Inbox has it at once, before the page is read.
+    pub(crate) fn asked(&self) -> Option<&InboxView> {
+        let (_, bead) = self.bead()?;
+        let mut items = self.shown_inbox().iter();
+        items.find(|item| {
+            item.kind == maykr_core::InboxKind::Decision
+                && item.about.as_ref().unwrap_or(&item.bead) == &bead
+        })
+    }
+
+    /// Sketch: the title of the mission a session is being opened for.
+    pub(crate) fn opens_for(&self) -> Option<String> {
+        let (_, bead) = self.opening_for.as_ref()?;
+        Some(self.row(bead)?.title.clone())
+    }
+
+    /// Sketch: a number chooses an option of the open question, Enter sends it.
+    fn send(&mut self, text: String, write: Write) {
+        if self.to_write.is_some() {
+            return;
+        }
+        if self.is_down() {
+            self.message = Some("Not sent: the daemon cannot be reached.".to_owned());
+        } else if let Some(project) = self.open.clone() {
+            self.to_write = Some(Ask::Write { project, write });
+            self.chat.sending = Some(text);
+            self.chat.stick = true;
+        }
+    }
+
+    pub(crate) fn writes_to(&self) -> Option<SeatAddress> {
+        let chosen = self.chat.to.clone();
+        chosen.or_else(|| self.seats().into_iter().next())
+    }
+
+    fn write_key(&mut self, key: KeyCode) {
+        match key {
+            _ if self.chat.sending.is_some() => {}
+            KeyCode::Esc => self.chat.writing = false,
+            KeyCode::Tab | KeyCode::BackTab => {
+                let seats = self.seats();
+                let now = self.writes_to();
+                let question = self.asked().is_some();
+                let last = if key == KeyCode::Tab {
+                    seats.last()
+                } else {
+                    seats.first()
+                };
+                if question && self.chat.to.is_some() && last == now.as_ref() {
+                    // Round again: the text is the answer.
+                    self.chat.to = None;
+                } else if question && self.chat.to.is_none() {
+                    let first = if key == KeyCode::Tab {
+                        seats.first()
+                    } else {
+                        seats.last()
+                    };
+                    self.chat.to = first.cloned();
+                } else if !seats.is_empty() {
+                    let at = seats.iter().position(|seat| Some(seat) == now.as_ref());
+                    let by = if key == KeyCode::Tab {
+                        1
+                    } else {
+                        seats.len() - 1
+                    };
+                    let at = at.map_or(0, |at| (at + by) % seats.len());
+                    self.chat.to = seats.get(at).cloned();
+                }
+            }
+            KeyCode::Enter => {
+                let text = self.chat.draft.text().trim().to_owned();
+                if let Some(question) = self.answers()
+                    && !text.is_empty()
+                {
+                    let decision = question.bead.clone();
+                    let write = Write::Answer {
+                        decision,
+                        option: None,
+                        text: Some(text.clone()),
+                    };
+                    return self.send(text, write);
+                }
+                let there = self.bead().zip(self.writes_to());
+                // Who hears it is not known before the bead was read.
+                let read = self.bead().is_some_and(|(_, bead)| {
+                    (self.detail.as_ref()).is_some_and(|(of, _, told)| *of == bead && told.is_ok())
+                });
+                if text.is_empty() || !read {
+                    return;
+                }
+                if let Some(((_, bead), to)) = there {
+                    let write = Write::Post {
+                        to,
+                        bead,
+                        text: text.clone(),
+                    };
+                    self.send(text, write);
+                }
+            }
+            KeyCode::Up => self.move_text(-1),
+            KeyCode::Down => self.move_text(1),
+            KeyCode::PageUp => self.move_text(-10),
+            KeyCode::PageDown => self.move_text(10),
+            _ => {
+                self.chat.draft.key(key);
+            }
+        }
+    }
+
+    /// Sketch: whether the layer is to be hidden, told once.
+    pub fn take_hide(&mut self) -> bool {
+        std::mem::take(&mut self.hide)
     }
 
     /// The Slayer has quit.
@@ -248,8 +707,12 @@ impl Hud {
     /// What was drawn as selected is selected from now on: a line that
     /// comes above it does not move the keys to another bead.
     pub fn seen(&mut self, seen: Seen) {
+        self.tune();
         let on_top = self.on_top();
         *on_top = (*on_top).min(seen.scroll_max);
+        if self.is_chat() && !self.covered() && self.chat.stick && self.thread {
+            self.scroll = seen.scroll_max;
+        }
         self.seen = seen;
         if !self.pages.is_empty() {
             return;
@@ -330,6 +793,14 @@ impl Hud {
         if self.sessions_behind && self.view == View::Sessions {
             return Some(Ask::Sessions);
         }
+        let heard = self.sessions.as_ref().map(|(at, _)| *at);
+        // A hidden one asks seldom: each question costs the daemon a look at
+        // every host.
+        let every = if self.looked_at { 5_000 } else { 60_000 };
+        let shows = self.layer && matches!(self.view, View::Sessions | View::Beads);
+        if shows && self.since(heard) >= every {
+            return Some(Ask::Sessions);
+        }
         // One that is not available is not asked again at once.
         let wanted = |known: &Known| {
             known.behind && (known.trouble.is_none() || self.since(known.heard) >= FOLLOW_OTHERS)
@@ -337,9 +808,13 @@ impl Hud {
         let open = self.known();
         if let Some(known) = open {
             if wanted(known) {
-                return Some(Ask::Project(known.key.clone()));
+                let read = self.shown.as_ref().map(|shown| shown.seen);
+                return Some(Ask::Project(known.key.clone(), read));
             }
-            if let Some(bead) = self.shown.as_ref().and_then(|_| self.bead()) {
+            // Sketch: each read of a bead takes the daemon a while: only for what is on the screen.
+            let read = !self.layer || !self.pages.is_empty() || self.steer.is_some();
+            let bead = self.shown.as_ref().filter(|_| read);
+            if let Some(bead) = bead.and_then(|_| self.bead()) {
                 let log = self.log && !self.pages.is_empty();
                 let there = (self.detail.as_ref())
                     .is_some_and(|(id, with, _)| (id, *with) == (&bead.1, log));
@@ -348,6 +823,9 @@ impl Hud {
                     return Some(Ask::Bead { project, bead, log });
                 }
             }
+        }
+        if let Some((project, bead)) = self.open.clone().zip(self.views_behind.first().cloned()) {
+            return Some(Ask::View { project, bead });
         }
         let follow = |known: &Known, every: u64| {
             let seen = known.seen.filter(|_| !known.behind)?;
@@ -386,6 +864,7 @@ impl Hud {
             | Told::Waiting(_, Err(why))
             | Told::Since(_, Err(why))
             | Told::Bead(_, _, Err(why))
+            | Told::View(_, Err(why))
             | Told::Preview {
                 preview: Err(why), ..
             }
@@ -417,6 +896,31 @@ impl Hud {
                     known.trouble = None;
                 });
                 if self.open.as_ref() == Some(&project) {
+                    let mut snapshot = snapshot;
+                    if self.layer {
+                        // Sketch: the card of the Project is the Briefing, and a question
+                        // stands in the thread of its mission.
+                        let inbox = &snapshot.inbox;
+                        let marked = |row: &BeadRow| inbox.iter().any(|item| item.bead == row.id);
+                        snapshot.beads.retain(|row| match row.kind {
+                            BeadKind::Tracker => marked(row),
+                            BeadKind::Decision => row.parent.is_none(),
+                            _ => true,
+                        });
+                    }
+                    if self.layer {
+                        // What was read of a Project that was left meanwhile may have changed.
+                        let touched = snapshot.touched.as_deref();
+                        let touched = touched.filter(|_| self.shown.is_some());
+                        self.views_behind = self.to_read(&snapshot.beads, touched);
+                        // One that changed and is not read again now is not known any more: it
+                        // would pass for what it says once the list speaks of it.
+                        let behind = &self.views_behind;
+                        self.views.retain(|bead, _| {
+                            let same = touched.is_some_and(|touched| !touched.contains(bead));
+                            same || behind.contains(bead)
+                        });
+                    }
                     self.shown = Some(snapshot);
                     self.detail_behind = true;
                 }
@@ -433,7 +937,20 @@ impl Hud {
                     self.news = news;
                 }
             }
+            Told::View(bead, told) => {
+                self.views_behind.retain(|behind| *behind != bead);
+                match told {
+                    Ok(view) => self.views.insert(bead, *view),
+                    Err(_) => self.views.remove(&bead),
+                };
+            }
             Told::Bead(project, bead, detail) => {
+                if let Ok(detail) = &detail
+                    && self.layer
+                {
+                    self.views_behind.retain(|behind| *behind != bead);
+                    self.views.insert(bead.clone(), detail.bead.clone());
+                }
                 if self.open.as_ref() == Some(&project) && !self.is_down() {
                     let log = matches!(&detail, Ok(detail) if detail.log.is_some());
                     let log = log || (detail.is_err() && self.log && !self.pages.is_empty());
@@ -568,6 +1085,14 @@ impl Hud {
             }
             None => match &self.projects[..] {
                 [only] if self.view != View::Projects => self.open(only.key.clone()),
+                [first, ..] if self.layer => {
+                    let known = |key: &String| {
+                        let mut all = self.projects.iter();
+                        all.find(|known| known.key.as_str() == key)
+                    };
+                    let best = self.wanted.iter().find_map(known).unwrap_or(first);
+                    self.open(best.key.clone());
+                }
                 _ => self.view = View::Projects,
             },
         }
@@ -582,7 +1107,15 @@ impl Hud {
         let Stage::Asking { again } = steer.stage else {
             return;
         };
+        let sure = std::mem::take(&mut self.sure) && !again;
         steer.stage = match told {
+            Ok(preview) if sure && preview.changed > 0 => {
+                self.to_write = Some(Ask::Write {
+                    project: steer.project.clone(),
+                    write: Write::Apply(preview.token),
+                });
+                Stage::Applying
+            }
             Ok(preview) => Stage::Shown { preview, again },
             Err(why) => Stage::Failed(why),
         };
@@ -598,7 +1131,27 @@ impl Hud {
             })
         );
         let mut touched = None;
-        if let Some(steer) = &mut self.steer {
+        if let Some(sent) = self.chat.sending.take() {
+            touched = self.open.clone();
+            self.message = match done {
+                Ok(()) => {
+                    // Another mission may be on the screen by now.
+                    if self.chat.draft.text().trim() == sent {
+                        self.chat.draft = crate::onboard::Typed::of("");
+                    }
+                    if self.layer {
+                        self.chat.writing = false;
+                    }
+                    self.drafts.retain(|_, draft| draft.trim() != sent);
+                    self.detail_behind = true;
+                    self.layer.then(|| format!("Sent: {sent}"))
+                }
+                Err(why) if why.may_be_done() => {
+                    Some(format!("Whether it was sent is not known: {why}"))
+                }
+                Err(why) => Some(format!("Not sent: {why}")),
+            };
+        } else if let Some(steer) = &mut self.steer {
             touched = Some(steer.project.clone());
             match done {
                 Ok(()) => self.message = self.steer.take().map(|steer| steer.done()),
@@ -655,6 +1208,13 @@ impl Hud {
             return Vec::new();
         };
         let places: Vec<usize> = match self.view {
+            View::Beads if self.layer => {
+                let entry = |item| match item {
+                    Item::Entry(entry) => Some(entry.at),
+                    Item::Fold { .. } => None,
+                };
+                self.board().into_iter().filter_map(entry).collect()
+            }
             View::Beads => {
                 let lines = tree::lines(beads, &known.place.shown);
                 lines.into_iter().map(|line| line.at).collect()
@@ -670,6 +1230,13 @@ impl Hud {
         let open = self.open.clone()?;
         if let Some(page) = self.pages.last() {
             return Some((open, page.clone()));
+        }
+        if self.layer && self.chat.writing && self.chat.of.is_some() {
+            // What is being written goes to this one and to no other.
+            return self.chat.of.clone().map(|bead| (open, bead));
+        }
+        if self.on_desk() && self.on_fold {
+            return None;
         }
         let listed = self.listed();
         let at = self.known()?.place.bead.as_ref();
@@ -695,6 +1262,19 @@ impl Hud {
     /// The item the keys act upon: the selected one, or what waits on the
     /// bead of the page.
     fn item(&self) -> Option<&InboxView> {
+        self.item_for(true)
+    }
+
+    /// The same. Where a question and a notice are on one page it is the question, or else the
+    /// notice.
+    fn item_for(&self, question: bool) -> Option<&InboxView> {
+        if self.layer && self.view != View::Inbox {
+            let (project, bead) = self.bead()?;
+            let items = self.inbox().into_iter().filter(|item| {
+                item.project == project && (item.bead == bead || item.about.as_ref() == Some(&bead))
+            });
+            return items.min_by_key(|item| state::asks(item) != question);
+        }
         match self.pages.last() {
             Some(page) => {
                 let on_page = |item: &&&InboxView| {
@@ -708,7 +1288,12 @@ impl Hud {
     }
 
     /// The sessions that are listed, in the order of the daemon.
-    fn all_sessions(&self) -> &[SessionRow] {
+    /// What waits for the Slayer in the open Project.
+    pub(crate) fn shown_inbox(&self) -> &[InboxView] {
+        self.shown.as_ref().map_or(&[], |shown| &shown.inbox)
+    }
+
+    pub(crate) fn all_sessions(&self) -> &[SessionRow] {
         match &self.sessions {
             Some((_, Ok(sessions))) => &sessions.sessions,
             _ => &[],
@@ -741,6 +1326,10 @@ impl Hud {
         let Some(page) = self.pages.last() else {
             return Vec::new();
         };
+        if self.layer {
+            let tasks = board::tasks(self.beads(), page);
+            return tasks.map(|row| ("below", row.id.clone())).collect();
+        }
         let mut related = Vec::new();
         if let Some(row) = self.row(page) {
             related.extend(row.parent.iter().map(|above| ("above", above.clone())));
@@ -786,12 +1375,39 @@ impl Hud {
     /// Another text comes onto the screen.
     fn turn(&mut self) {
         self.pages.clear();
+        self.thread = false;
+        self.fresh_chat();
         self.related_at = 0;
         self.scroll = 0;
     }
 
+    /// What is on its way stays known: its answer is still to come.
+    fn fresh_chat(&mut self) {
+        let sending = self.chat.sending.take();
+        if let Some(of) = self.chat.of.take()
+            && !self.chat.draft.text().trim().is_empty()
+        {
+            self.drafts.insert(of, self.chat.draft.text().to_owned());
+        }
+        self.chat = Chat {
+            sending,
+            ..Chat::default()
+        };
+    }
+
     fn page(&mut self, bead: BeadId) {
+        // Sketch: a question is answered in the thread it is about.
+        let mut bead = bead;
+        if self.layer {
+            let items = self.inbox();
+            let mut items = items.iter().filter(|item| item.bead == bead);
+            if let Some(about) = items.find_map(|item| item.about.clone()) {
+                bead = about;
+            }
+        }
         self.pages.push(bead);
+        self.thread = false;
+        self.fresh_chat();
         self.related_at = 0;
         self.scroll = 0;
     }
@@ -799,6 +1415,8 @@ impl Hud {
     // Keys.
 
     pub fn key(&mut self, key: KeyCode) {
+        self.looked_at = true;
+        self.tune();
         if self.editor.is_some() {
             return self.editor_key(key);
         }
@@ -814,18 +1432,44 @@ impl Hud {
         if self.ending.is_some() {
             return self.ending_key(key);
         }
+        if self.is_chat() && self.chat.writing {
+            self.message = None;
+            return self.write_key(key);
+        }
         if self.typing {
             return self.filter_key(key);
         }
         self.message = None;
         let view = match key {
+            KeyCode::Char('q') if self.layer => {
+                self.hide = true;
+                return;
+            }
+            KeyCode::Esc if self.layer && self.pages.is_empty() => {
+                if self.view != View::Beads {
+                    self.view = View::Beads;
+                    return;
+                }
+                let filter = self.place().map(|place| &mut place.shown.filter);
+                match filter.filter(|filter| !filter.is_empty()) {
+                    Some(filter) => filter.clear(),
+                    None => self.hide = true,
+                }
+                return;
+            }
+            KeyCode::Char('i') if self.layer => return self.next_waiting(),
+            KeyCode::Left if self.on_desk() && self.pages.is_empty() => return self.beside(-1),
+            KeyCode::Right if self.on_desk() && self.pages.is_empty() => return self.beside(1),
             KeyCode::Char('q') => {
                 self.over = true;
                 return;
             }
             KeyCode::Char('r') => return self.read_anew(),
+            KeyCode::Char('p') if self.on_desk() => return self.plan(),
+            KeyCode::Char('w') if self.layer => return,
             KeyCode::Char('p') => View::Projects,
             KeyCode::Char('b') => View::Beads,
+            KeyCode::Char('m') if self.layer => View::Beads,
             KeyCode::Char('w') => View::Work,
             KeyCode::Char('i') => View::Inbox,
             KeyCode::Char('v') => View::Briefing,
@@ -869,20 +1513,65 @@ impl Hud {
             KeyCode::PageUp => self.move_text(-10),
             KeyCode::PageDown => self.move_text(10),
             KeyCode::Enter => self.enter(),
+            KeyCode::Esc | KeyCode::Backspace if self.thread || (self.layer && self.log) => {
+                self.thread = false;
+                self.log = false;
+                self.scroll = 0;
+            }
             KeyCode::Esc | KeyCode::Backspace => {
-                self.pages.pop();
-                self.related_at = 0;
+                let left = self.pages.pop();
+                self.fresh_chat();
+                let related = self.related();
+                let at = related
+                    .iter()
+                    .position(|(_, bead)| Some(bead) == left.as_ref());
+                self.related_at = at.filter(|_| self.layer).unwrap_or(0);
                 self.scroll = 0;
             }
             KeyCode::Tab | KeyCode::BackTab => {
                 let step = if key == KeyCode::Tab { 1 } else { -1 };
                 self.related_at = stepped(self.related_at, step, self.related().len());
             }
+            KeyCode::Char('l' | 'L') if self.layer => {
+                if self.pages.is_empty()
+                    && let Some((_, bead)) = self.bead()
+                {
+                    self.page(bead);
+                }
+                if key == KeyCode::Char('l') {
+                    self.log = false;
+                    self.thread = !self.thread;
+                } else {
+                    self.log = !self.log;
+                }
+                self.chat.stick = true;
+                self.scroll = 0;
+            }
             KeyCode::Char('l') if !self.pages.is_empty() => self.log = !self.log,
             KeyCode::Char('g') => self.steer(Action::Go),
             KeyCode::Char('h') => self.steer(Action::Hold),
             KeyCode::Char('G') => self.steer(Action::ClearGo),
             KeyCode::Char('H') => self.steer(Action::ClearHold),
+            // Sketch: write to the seat of this session, on the bead it is at.
+            KeyCode::Char('c') if self.layer && self.view == View::Sessions => {
+                let row = self.selected();
+                if let Some((seat, bead)) = row.map(|row| (row.seat.clone(), row.bead.clone())) {
+                    if self.open.as_ref() == Some(&seat.project) {
+                        self.view = View::Beads;
+                    } else {
+                        self.open(seat.project.clone());
+                    }
+                    self.page(bead);
+                    self.tune();
+                    self.chat.to = Some(seat);
+                    self.chat.writing = true;
+                }
+            }
+            KeyCode::Char('c') if self.on_desk() => self.begin_line(false),
+            // A question is settled in the session of who asked.
+            KeyCode::Char('a') if self.on_desk() => self.enter_session(),
+            KeyCode::Char('o') if self.on_desk() => self.enter_session(),
+            KeyCode::Char('n' | '+' | '-') if self.on_desk() => {}
             KeyCode::Char('c') => self.edit(Kind::Comment),
             KeyCode::Char('+') => self.edit(Kind::LabelAdd),
             KeyCode::Char('-') => self.edit(Kind::LabelRemove),
@@ -945,6 +1634,9 @@ impl Hud {
     /// A key that was pressed with the control key. It edits the line that
     /// is typed in the box "New Project", and does nothing anywhere else.
     pub fn chord(&mut self, key: KeyCode) {
+        if self.is_chat() && self.chat.writing && !self.covered() {
+            self.chat.draft.chord(key);
+        }
         if let Some(form) = &mut self.newproject
             && form.stage == Onboards::Fill
             && let Some(typed) = form.typed_mut()
@@ -956,6 +1648,9 @@ impl Hud {
 
     /// A text that was pasted. It is never a key.
     pub fn paste(&mut self, text: &str) {
+        if self.is_chat() && self.chat.writing && !self.covered() {
+            return self.chat.draft.add(&text.replace(['\n', '\r'], " "));
+        }
         if let Some(form) = &mut self.newproject {
             if form.stage == Onboards::Fill
                 && let Some(typed) = form.typed_mut()
@@ -978,8 +1673,29 @@ impl Hud {
 
     /// Moves the selection, or the text where there is none.
     fn step(&mut self, by: isize) {
+        if self.is_chat() && !self.thread {
+            let many = self.related().len();
+            if many > 0 {
+                self.related_at = stepped(self.related_at, by, many);
+                return;
+            }
+        }
         if !self.pages.is_empty() || self.view == View::Briefing {
             return self.move_text(by);
+        }
+        if self.on_desk() {
+            let board = self.board();
+            let at = stepped(self.line(), by, board.len());
+            match board.get(at) {
+                Some(Item::Fold { .. }) => self.on_fold = true,
+                Some(Item::Entry(entry)) => {
+                    let bead = self.beads()[entry.at].id.clone();
+                    self.on_fold = false;
+                    self.select(Some(bead));
+                }
+                None => {}
+            }
+            return;
         }
         match self.view {
             View::Projects => {
@@ -1025,9 +1741,36 @@ impl Hud {
         let on_top = self.on_top();
         let to = stepped(usize::from(*on_top), by, max + 1);
         *on_top = u16::try_from(to).unwrap_or(u16::MAX);
+        if self.is_chat() && !self.covered() {
+            self.chat.stick = to == max;
+        }
     }
 
     fn enter(&mut self) {
+        if self.is_chat() {
+            let task = self.related().into_iter().nth(self.related_at);
+            match task.filter(|_| !self.thread) {
+                Some((_, task)) => self.page(task),
+                None => {
+                    let session = self.bead().and_then(|(_, bead)| {
+                        let session = self.settles(&bead)?;
+                        Some(session.summon.clone())
+                    });
+                    match session {
+                        Some(session) => self.go_to(session),
+                        None => {
+                            let none = "Nobody is on it: o opens an agent, p plans it.";
+                            self.message = Some(none.to_owned());
+                        }
+                    }
+                }
+            }
+            return;
+        }
+        if self.on_desk() && self.on_fold {
+            self.unfolded = !self.unfolded;
+            return;
+        }
         if !self.pages.is_empty() {
             if let Some((_, bead)) = self.related().into_iter().nth(self.related_at) {
                 self.page(bead);
@@ -1078,6 +1821,12 @@ impl Hud {
         let Some((project, bead)) = self.bead().filter(|(_, bead)| self.row(bead).is_some()) else {
             return;
         };
+        // Sketch: only from the page that shows the plan. From the list it is asked for.
+        self.sure = self.is_chat()
+            && action == Action::Go
+            && self
+                .row(&bead)
+                .is_some_and(|row| self.next(row) == Next::Go && self.lacks(row).is_empty());
         self.to_write = Some(Ask::Preview {
             project: project.clone(),
             action,
@@ -1119,6 +1868,10 @@ impl Hud {
                 });
                 steer.stage = Stage::Applying;
             }
+            (Stage::Shown { .. }, KeyCode::Char('p')) if self.layer => {
+                self.steer = None;
+                self.plan();
+            }
             (_, KeyCode::Up) => self.move_text(-1),
             (_, KeyCode::Down) => self.move_text(1),
             (_, KeyCode::PageUp) => self.move_text(-10),
@@ -1152,7 +1905,10 @@ impl Hud {
         }
         self.going = None;
         let says = match told {
-            Ok(switched) => words::shown(&switched.shown),
+            Ok(switched) => {
+                self.hide |= self.layer && matches!(switched.shown, ShownView::Yes { .. });
+                words::shown(&switched.shown)
+            }
             Err(why) if why.may_be_done() => {
                 "whether an app was asked to show it is not known".to_owned()
             }
@@ -1167,6 +1923,9 @@ impl Hud {
     /// about the Project of the line the choice stands on, elsewhere about
     /// the open one. Nothing is opened before the yes.
     fn open_session(&mut self) {
+        self.planning = false;
+        let on_one = self.layer && self.view == View::Beads;
+        self.opening_for = self.bead().filter(|_| on_one);
         let of_the_line = match self.view {
             View::Projects => {
                 let chosen = self.projects.get(self.project_at);
@@ -1201,7 +1960,12 @@ impl Hud {
             && opening.stage == Opens::Asking
         {
             opening.stage = match told {
-                Ok(openings) => Pick::new(openings).map_or(Opens::Nothing, Opens::Pick),
+                Ok(openings) => Pick::new(openings).map_or(Opens::Nothing, |mut pick| {
+                    if self.planning {
+                        pick.role("pm");
+                    }
+                    Opens::Pick(pick)
+                }),
                 Err(why) => Opens::Unknown(why),
             };
             self.cover();
@@ -1229,6 +1993,31 @@ impl Hud {
         match told {
             Ok(opened) => {
                 self.message = Some(words::opened(&opened));
+                self.hide |= self.layer && matches!(opened.shown, ShownView::Yes { .. });
+                if let Some((project, bead)) = self.opening_for.take() {
+                    let row = self.shown.iter().flat_map(|shown| &shown.beads);
+                    let row = row.into_iter().find(|row| row.id == bead);
+                    let assign = row.is_some_and(|row| {
+                        row.owner.is_none()
+                            && row
+                                .assigned
+                                .as_ref()
+                                .is_none_or(|seat| *seat == opened.seat)
+                    });
+                    let write = Write::TakeUp {
+                        seat: opened.seat.clone(),
+                        bead,
+                        assign,
+                        plan: self.planning,
+                        alone: (opened.started.as_ref())
+                            .is_some_and(|started| !started.interactive),
+                    };
+                    self.to_write = Some(Ask::Write { project, write });
+                    self.chat.sending = Some("tells the agent which mission it is for".to_owned());
+                }
+                let Some(opening) = &mut self.opening else {
+                    return;
+                };
                 if matches!(opened.shown, ShownView::Yes { .. }) {
                     self.opening = None;
                     return;
@@ -1575,7 +2364,7 @@ impl Hud {
     }
 
     fn dismiss(&mut self) {
-        let Some(item) = self.item() else {
+        let Some(item) = self.item_for(false) else {
             return;
         };
         let (project, bead) = (item.project.clone(), item.bead.clone());
@@ -1705,6 +2494,15 @@ impl Hud {
             View::Projects => self.project_at,
             View::Inbox => self.item_at(),
             View::Sessions => self.session_at().unwrap_or(usize::MAX),
+            View::Beads if self.layer => {
+                let chosen = self.known().and_then(|known| known.place.bead.as_ref());
+                let beads = self.beads();
+                let on = |item: &Item| match item {
+                    Item::Fold { .. } => self.on_fold,
+                    Item::Entry(entry) => !self.on_fold && Some(&beads[entry.at].id) == chosen,
+                };
+                self.board().iter().position(on).unwrap_or(0)
+            }
             View::Beads | View::Work => {
                 let bead = self.known().and_then(|known| known.place.bead.as_ref());
                 let listed = self.listed();

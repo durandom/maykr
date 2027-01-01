@@ -10,7 +10,7 @@ use maykr_core::steering::Action;
 use maykr_core::{ChangeSeq, ClaimNumber, InboxKind, Report, WaitingOn};
 
 use crate::args::{Command, Flag, For, Parsed};
-use crate::{history, onboarding, opening};
+use crate::{agreed, history, onboarding, opening};
 
 /// How many beads a list gives when no limit is named.
 pub const DEFAULT_LIMIT: u32 = 100;
@@ -540,6 +540,16 @@ pub static COMMANDS: &[Command] = &[
             }
             Ok(verb)
         },
+    },
+    Command {
+        path: &[agreed::WORD],
+        who: For::Both,
+        does: "Mark that the Slayer agreed to a bead as it reads now, once you talked it through with them; each open task below needs its own mark. The HUD shows it and nothing else reads it: it is no go and no authority",
+        args: &[("bead", true)],
+        flags: &[],
+        examples: &["maykr agreed maykr-7"],
+        // The bead is read first; the mark is made of what it says.
+        build: |p| Ok(Verb::Show { bead: p.typed(0)? }),
     },
     Command {
         path: &["comment"],

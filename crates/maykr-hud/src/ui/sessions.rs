@@ -11,7 +11,7 @@ use super::{
 };
 use crate::ask::Sessions;
 use crate::hud::Hud;
-use crate::words;
+use crate::{state, words};
 
 /// The fewest columns a name is cut down to before what is said of the
 /// session is cut, too.
@@ -34,7 +34,7 @@ pub(super) fn draw(frame: &mut Frame, area: Rect, hud: &Hud, seen: &mut Seen) {
         }
         Some((_, Ok(sessions))) => {
             let title = format!("{}{}", age(hud), without(sessions));
-            (title, lines(sessions, width))
+            (title, lines(sessions, width, hud))
         }
     };
     let title = fit(&format!("Sessions{title}"), usize::from(width));
@@ -47,6 +47,10 @@ fn age(hud: &Hud) -> String {
     let Some((asked, _)) = &hud.sessions else {
         return String::new();
     };
+    // It asks by itself in a layer: only a list that stays old says so.
+    if hud.in_a_layer() && hud.now.unix_millis().saturating_sub(asked.unix_millis()) < 90_000 {
+        return String::new();
+    }
     let ago = words::ago(*asked, hud.now);
     if hud.asks_for_sessions() {
         format!(" · as of {ago}, asking again…")
@@ -70,8 +74,16 @@ fn without(sessions: &Sessions) -> String {
 
 type Listed = (Option<usize>, Line<'static>);
 
-fn lines(sessions: &Sessions, width: u16) -> Vec<Listed> {
-    let columns = Columns::of(&sessions.sessions, usize::from(width));
+/// What a session does. Sketch: in a layer one word out of the small set.
+fn does(hud: &Hud, row: &SessionRow) -> String {
+    if hud.in_a_layer() {
+        return state::agent(row, hud.inbox().into_iter()).word().to_owned();
+    }
+    words::session(row)
+}
+
+fn lines(sessions: &Sessions, width: u16, hud: &Hud) -> Vec<Listed> {
+    let columns = Columns::of(&sessions.sessions, usize::from(width), hud);
     let mut lines: Vec<Listed> = Vec::new();
     let mut ended = false;
     for (at, row) in sessions.sessions.iter().enumerate() {
@@ -79,7 +91,7 @@ fn lines(sessions: &Sessions, width: u16) -> Vec<Listed> {
             ended = true;
             lines.push((None, Line::styled("Ended", bold(BLUE))));
         }
-        lines.push((Some(at), columns.line(row, width)));
+        lines.push((Some(at), columns.line(row, width, hud)));
         if let Some(why) = &row.problem {
             lines.extend(beneath(why, "  ", MUTED, width));
         }
@@ -131,7 +143,7 @@ struct Columns {
 impl Columns {
     /// As wide as the widest of each. Where that is too much, the widest
     /// name gives way first, and what a session does last.
-    fn of(rows: &[SessionRow], width: usize) -> Self {
+    fn of(rows: &[SessionRow], width: usize, hud: &Hud) -> Self {
         let most = |of: &dyn Fn(&SessionRow) -> String| {
             let wide = rows.iter().map(|row| Span::raw(of(row)).width());
             wide.max().unwrap_or_default()
@@ -143,7 +155,7 @@ impl Columns {
         ];
         // Two blanks behind each of the names and the words.
         let room = width.saturating_sub(4 * 2 + AGE);
-        let mut does = most(&|row| words::session(row));
+        let mut does = most(&|row| does(hud, row));
         while names.iter().sum::<usize>() + does > room {
             let widest = names.iter_mut().max().filter(|name| **name > NAME);
             match widest {
@@ -161,9 +173,9 @@ impl Columns {
         }
     }
 
-    fn line(&self, row: &SessionRow, width: u16) -> Line<'static> {
+    fn line(&self, row: &SessionRow, width: u16, hud: &Hud) -> Line<'static> {
         let over = has_ended(row);
-        let (name, does) = match row.status.what.as_str() {
+        let (name, mut color) = match row.status.what.as_str() {
             _ if over => (MUTED, MUTED),
             "error" => (INK, RED),
             _ if row.waits => (INK, YELLOW),
@@ -176,14 +188,17 @@ impl Columns {
         let project = fit(row.seat.project.as_str(), self.project);
         let who = without_its_middle(&row.seat.title(), self.who);
         let arena = fit(row.arena.as_str(), self.arena);
-        let says = fit(&words::session(row), self.does);
+        let says = fit(&does(hud, row), self.does);
+        if hud.in_a_layer() {
+            color = super::state_color(state::agent(row, hud.inbox().into_iter()));
+        }
         let held = words::held(row).unwrap_or_default();
         one_row(
             vec![
                 Span::styled(column(project, self.project), fg(MUTED)),
                 Span::styled(column(who, self.who), fg(name)),
                 Span::styled(column(arena, self.arena), fg(MUTED)),
-                Span::styled(column(says, self.does), fg(does)),
+                Span::styled(column(says, self.does), fg(color)),
                 Span::styled(format!("{held:>AGE$}"), fg(MUTED)),
             ],
             width,

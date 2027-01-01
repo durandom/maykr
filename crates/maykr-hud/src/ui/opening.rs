@@ -34,7 +34,10 @@ const BEFORE: u16 = 14;
 const NAME: u16 = 11;
 
 pub(super) fn draw(frame: &mut Frame, hud: &Hud, opening: &Opening, seen: &mut Seen) {
-    let title = format!("Open a session in {}", opening.project);
+    let title = hud.opens_for().map_or_else(
+        || format!("Open a session in {}", opening.project),
+        |mission| format!("Open an agent for: {mission}"),
+    );
     let width = inside(frame.area());
     let project = &opening.project;
     let lines = match &opening.stage {

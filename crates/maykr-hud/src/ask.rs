@@ -19,8 +19,9 @@ use maykr_core::{ArenaName, BeadId, Change, ChangeSeq, ProjectKey, RoleName};
 pub enum Ask {
     /// Which Projects there are.
     Projects,
-    /// Everything the browser shows of the open Project.
-    Project(ProjectKey),
+    /// Everything the browser shows of the open Project, and which beads changed after the change
+    /// it knows.
+    Project(ProjectKey, Option<ChangeSeq>),
     /// What waits for the Slayer in a Project that is not open.
     Waiting(ProjectKey),
     /// What happened in a Project after a change.
@@ -58,6 +59,11 @@ pub enum Ask {
     },
     /// Every session there is, of all Projects, and what each does.
     Sessions,
+    /// Sketch: the texts of a mission, for the list.
+    View {
+        project: ProjectKey,
+        bead: BeadId,
+    },
     /// Has an app of the Slayer's asked to show a session.
     Switch(WhichSession),
     /// What is at a path of an Arena, and what the daemon proposes for the
@@ -79,6 +85,23 @@ pub enum Write {
     /// Does what a preview showed, named by its token.
     Apply(String),
     Comment {
+        bead: BeadId,
+        text: String,
+    },
+    /// Sketch: tells a seat the Slayer opened which mission it is for, and hands it over where
+    /// nobody has it.
+    TakeUp {
+        seat: maykr_core::SeatAddress,
+        bead: BeadId,
+        assign: bool,
+        /// It is to settle the objective and the tasks, and nothing else yet.
+        plan: bool,
+        /// The Slayer does not talk with it at its window.
+        alone: bool,
+    },
+    /// Sketch: a message to one seat.
+    Post {
+        to: maykr_core::SeatAddress,
         bead: BeadId,
         text: String,
     },
@@ -105,6 +128,8 @@ pub struct Snapshot {
     /// The last change when the reading began. What happened meanwhile
     /// comes after it, and so is heard of.
     pub seen: ChangeSeq,
+    /// The beads that changed since the reading before. `None`: every one may have.
+    pub touched: Option<Vec<BeadId>>,
     pub briefing: BriefingView,
     /// Every bead, in the order they were created, each with what steering
     /// makes of it.
@@ -125,6 +150,8 @@ pub struct Sessions {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Detail {
     pub bead: BeadView,
+    /// Sketch: what was asked about it, and what was answered. Read in a layer only.
+    pub questions: Vec<BeadView>,
     /// The changes of the bead, oldest first. `None`: not asked for.
     pub log: Option<Vec<Change>>,
 }
@@ -141,6 +168,7 @@ pub enum Told {
         Result<(ChangeSeq, Option<Box<Change>>), Trouble>,
     ),
     Bead(ProjectKey, BeadId, Result<Box<Detail>, Trouble>),
+    View(BeadId, Result<Box<BeadView>, Trouble>),
     /// Says what it was asked for: the Slayer may have turned to another
     /// one meanwhile.
     Preview {

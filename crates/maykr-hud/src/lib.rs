@@ -13,11 +13,15 @@
 //! says so and shows nothing of what it had read.
 
 pub mod ask;
+mod board;
+mod chat;
 mod daemon;
 mod hud;
 mod newer;
+mod next;
 mod onboard;
 mod over;
+mod state;
 pub mod terminal;
 pub mod tree;
 mod ui;
