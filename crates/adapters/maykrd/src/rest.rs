@@ -179,7 +179,6 @@ impl Shared {
             remote: file.remote.clone(),
             base: file.base.clone(),
             namespace: namespace.unwrap_or_else(|| maykr_forge_git::DEFAULT_NAMESPACE.to_owned()),
-            identity: self.identity(),
         }
     }
 
@@ -274,7 +273,7 @@ impl Shared {
         let mut seats = Seats {
             contacts: self.ways.contacts(),
             author: forge.author.clone(),
-            commits_as_slayer: files.commits_as_slayer.clone(),
+            acts_as_slayer: files.acts_as_slayer.clone(),
             ..Seats::default()
         };
         for role in files.config.roles.values() {
@@ -535,6 +534,11 @@ impl Projects for Rest {
             Some(Ok(opened)) => opened.files.openings(),
             _ => BTreeMap::new(),
         }
+    }
+
+    fn acts_as_slayer(&self, project: &ProjectKey) -> Option<RoleName> {
+        let opened = self.opened.get(project)?.as_ref().ok()?;
+        opened.files.acts_as_slayer.clone()
     }
 
     fn onboarding(&self) -> Result<OnboardParts<TheMux>, String> {

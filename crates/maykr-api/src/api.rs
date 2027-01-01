@@ -535,6 +535,17 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
             } => self.session_switch(request, session, asked_from.as_deref(), &caller),
             Verb::ForgeCredential { repository } => {
                 let project = self.project_of(request, &caller)?;
+                let own = self.projects.acts_as_slayer(&project);
+                if let (Caller::Seat { grant, .. }, Some(role)) = (&caller, own)
+                    && grant.seat.role == role
+                {
+                    let message = format!(
+                        "the {role} works with the login of the Slayer that git has on its host \
+                         and gets no forge token. This Session was started before that was so: \
+                         end it with `maykr report`, and one that is started anew has the login"
+                    );
+                    return refuse(ErrorCode::NoCredential, message);
+                }
                 self.forge_credential(&project, repository, now)
             }
             Verb::SecretList {} => self.secret_list(&caller),
@@ -635,7 +646,11 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
                 expires: token.expires,
             }),
             Err(error @ ForgeTokenError::NotAllowed { .. }) => {
-                refuse(ErrorCode::NoCredential, error.to_string())
+                let message = format!(
+                    "{error}. A session writes to the repository of its project alone: push the \
+                     branch of your worktree to `origin`"
+                );
+                refuse(ErrorCode::NoCredential, message)
             }
             Err(error @ ForgeTokenError::Unavailable { .. }) => {
                 refuse(ErrorCode::Unavailable, error.to_string())
@@ -1812,7 +1827,7 @@ fn in_project<P: Projects, T: Tokens>(
                 changed: closed,
             })
         }
-        Verb::Land { bead } => {
+        Verb::Land { bead, failed } => {
             // No work without a claim, and a landing is work handed in: a
             // session that has fetched no brief, whose work has ended or
             // that stands under a hold asks for none.
@@ -1821,13 +1836,11 @@ fn in_project<P: Projects, T: Tokens>(
                     .may_work(&grant.session, now)
                     .map_err(ApiError::from)?;
             }
-            match engine.request_landing(&actor, bead, now)? {
-                maykr_core::Reaction::Land { bead, head } => Ok(Reply::Landing { bead, head }),
-                other => {
-                    let message = format!("asked for a landing, got {}", other.name());
-                    refuse(ErrorCode::Unavailable, message)
-                }
-            }
+            let landing = engine.request_landing(&actor, bead, failed.as_ref(), now)?;
+            Ok(Reply::Landing {
+                bead: bead.clone(),
+                landing,
+            })
         }
         Verb::Preview { action, bead } => {
             let store = engine.store();

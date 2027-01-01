@@ -58,7 +58,7 @@ fn bare(reason: &str) -> &str {
 }
 
 /// Puts a summon that no rule gave into the state.
-fn wake(
+pub(crate) fn wake(
     state: &mut LedgerState,
     (rule, seat): (&str, &SeatAddress),
     (bead, change): (&BeadId, ChangeSeq),
@@ -188,7 +188,7 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
     }
 
     /// The seat of the role that coordinates the Project.
-    fn coordinator(&self) -> SeatAddress {
+    pub(crate) fn coordinator(&self) -> SeatAddress {
         SeatAddress {
             role: self.rules.coordinator().clone(),
             project: self.config.project.clone(),

@@ -200,7 +200,7 @@ fn a_close_the_daemon_died_before_is_made_by_the_next_tick() {
 
 // Work reported with a head waits for its landing.
 
-fn offers(head: char) -> Report {
+pub(crate) fn offers(head: char) -> Report {
     Report::Done {
         head: Some(commit(head)),
     }
@@ -232,9 +232,7 @@ fn a_plain_done_after_a_head_leaves_the_bead_open_until_that_head_has_landed() {
     assert!(!w.is_closed(&w.one), "its head has not landed");
     assert_eq!(w.owner(&w.one).unwrap().seat, sentinel(&w.one));
     // The landing is not refused, and closes the bead.
-    w.engine()
-        .request_landing(&Actor::Slayer, &w.one, t(13))
-        .unwrap();
+    w.land(&Actor::Slayer, &w.one, t(13)).unwrap();
     assert_eq!(w.forge.landings().len(), 1);
     assert!(w.is_closed(&w.one));
     assert!(w.ledger.state().offered.is_empty());
@@ -338,9 +336,7 @@ fn a_head_that_landed_is_waited_for_no_longer_even_when_the_close_must_wait() {
     w.judged(&w.one, "s-1", &commit('1'));
     let below = w.add(BeadKind::Task, "One more", Some(&w.one));
 
-    w.engine()
-        .request_landing(&Actor::Slayer, &w.one, t(6))
-        .unwrap();
+    w.land(&Actor::Slayer, &w.one, t(6)).unwrap();
 
     assert_eq!(w.forge.landings().len(), 1);
     assert!(!w.is_closed(&w.one), "a bead below it is open");
@@ -359,7 +355,7 @@ fn an_older_head_does_not_land_once_a_newer_one_was_reported() {
     woken_again(&w, &w.one, "s-2", offers('2'), 10);
     // The daemon has not read the new report yet: no gate runs for it. The
     // latest verdict is still green for the old head.
-    let asked = w.engine().request_landing(&Actor::Slayer, &w.one, t(12));
+    let asked = w.land(&Actor::Slayer, &w.one, t(12));
 
     let bead = w.one.clone();
     assert_eq!(asked, Err(EngineError::NoGreenVerdict { bead }));
@@ -372,10 +368,7 @@ fn a_landing_that_waits_is_dropped_when_a_newer_head_is_reported() {
     let w = world();
     w.judged(&w.one, "s-1", &commit('1'));
     w.forge.make_unavailable();
-    let mut engine = w.engine();
-    engine
-        .request_landing(&Actor::Slayer, &w.one, t(6))
-        .unwrap();
+    w.land(&Actor::Slayer, &w.one, t(6)).unwrap();
     woken_again(&w, &w.one, "s-2", offers('2'), 10);
     w.forge.make_available();
 
@@ -390,20 +383,16 @@ fn a_landing_that_waits_is_dropped_when_a_newer_head_is_reported() {
 fn a_landing_under_way_for_an_older_head_does_not_close_the_bead_under_the_newer_one() {
     let w = world();
     w.judged(&w.one, "s-1", &commit('1'));
-    // The landing is begun and the daemon dies before the forge is asked.
-    let base = w.forge.tip();
+    // The head is put on the main line, and a newer one is reported before
+    // the daemon has seen it there.
+    let may = w
+        .engine()
+        .request_landing(&Actor::Slayer, &w.one, None, t(6));
+    let Ok(maykr_core::Landing::May(may)) = may else {
+        panic!("it may land, got: {may:?}");
+    };
+    assert_eq!(w.put(&may), None);
     let mut state = w.ledger.state();
-    let mut landing = maykr_core::ReactionIntent::new(
-        w.last_change(),
-        maykr_core::Reaction::Land {
-            bead: w.one.clone(),
-            head: commit('1'),
-        },
-        "Asked.",
-        t(6),
-    );
-    landing.base = Some(base);
-    state.reactions.push(landing);
     state.offered.insert(w.one.clone(), commit('2'));
     w.ledger.set(state);
 

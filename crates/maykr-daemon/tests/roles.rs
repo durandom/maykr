@@ -191,28 +191,29 @@ fn a_role_file_says_whether_it_is_opened_by_hand_and_with_which_default() {
 /// Only the coordinating role acts with the Slayer's account, and only when
 /// its file says so.
 #[test]
-fn only_the_coordinating_role_can_commit_as_the_slayer_and_only_by_its_file() {
+fn only_the_coordinating_role_can_act_as_the_slayer_and_only_by_its_file() {
     let read = |roles: &[(&str, &str)]| {
         let scratch = Scratch::new("roles");
         load(&with_roles(&scratch, roles))
     };
-    let line = with_line("commits_as = \"slayer\"\n");
+    let line = with_line("acts_as = \"slayer\"\n");
 
     assert_eq!(
-        read(&[("uac", &with_end(""))]).unwrap().commits_as_slayer,
+        read(&[("uac", &with_end(""))]).unwrap().acts_as_slayer,
         None
     );
     let files = read(&[("uac", &line)]).unwrap();
-    assert_eq!(files.commits_as_slayer, Some("uac".parse().unwrap()));
-    assert_eq!(shipped().commits_as_slayer, None, "no shipped role does");
+    assert_eq!(files.acts_as_slayer, Some("uac".parse().unwrap()));
+    let shipped = shipped().acts_as_slayer;
+    assert_eq!(shipped, Some("uac".parse().unwrap()), "as it is shipped");
 
     let refused = read(&[("uac", &with_end("")), ("pm", &line)]).unwrap_err();
     let said = refused.to_string();
     assert!(
-        said.contains("pm.toml") && said.contains("commits_as") && said.contains("uac"),
+        said.contains("pm.toml") && said.contains("acts_as") && said.contains("uac"),
         "{said}"
     );
-    let reason = refusal(&with_line("commits_as = \"sentinel\"\n"));
+    let reason = refusal(&with_line("acts_as = \"sentinel\"\n"));
     assert!(reason.contains("expected `slayer`"), "{reason}");
 }
 

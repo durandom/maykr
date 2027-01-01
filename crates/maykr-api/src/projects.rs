@@ -262,6 +262,14 @@ pub trait Projects {
     /// refusal would send the Slayer to a role file that is right.
     fn openings(&self, project: &ProjectKey) -> BTreeMap<RoleName, MayOpen>;
 
+    /// The coordinating role of the Project, when its role file says that it
+    /// acts as the Slayer at the forge: its sessions have the login of their
+    /// host, and no forge token is minted for them.
+    ///
+    /// There is no default, as for `openings`: Projects that wrap others and
+    /// forgot to pass this on would hand out tokens nobody wants.
+    fn acts_as_slayer(&self, project: &ProjectKey) -> Option<RoleName>;
+
     /// What an onboarding session is looked for, opened and kept with. An
     /// error says why this daemon opens none.
     ///

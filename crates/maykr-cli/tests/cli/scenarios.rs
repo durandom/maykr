@@ -360,7 +360,7 @@ fn planner(call: &Call) -> Vec<String> {
 }
 
 /// The coordinating role. Woken for a go, it assigns every bead below to
-/// its Sentinel seat. Woken for a green verdict, it asks for the landing.
+/// its Sentinel seat. Woken for a green verdict, it lands.
 /// Whatever else it is woken for, it reads its mail and reports done.
 fn coordinator(call: &Call) -> Vec<String> {
     for (rule, bead) in call.rules() {
@@ -371,8 +371,11 @@ fn coordinator(call: &Call) -> Vec<String> {
                 call.maykr(&["assign", id, &format!("sentinel@maykr/{id}")]);
             }
         }
-        if rule == "landing" {
-            call.maykr(&["land", &bead]);
+        if rule == "landing" || rule == maykr_engine::MAY_LAND_RULE {
+            // What does not land yet is an error, and says why.
+            let out = call.w.run(Some(call.token), &["land", &bead]);
+            let waits = out.stdout.contains("code: not_landed");
+            assert!(out.code == 0 || waits, "{}", out.stdout);
         }
     }
     let mail = call.maykr(&["inbox"]);
@@ -492,7 +495,9 @@ fn scenario_1_from_an_idea_to_a_landed_and_closed_mission() {
     assert_eq!(stage.sessions_of("sentinel"), 3);
     assert_eq!(
         stage.woken(&uac()),
-        ["r3", "landing", "landing", "r9", "r9", "landing", "r9"]
+        [
+            "r3", "landing", "landing", "r9", "may-land", "r9", "landing", "r9"
+        ]
     );
     assert_eq!(stage.sessions_of("uac"), 6);
     assert_eq!(w.projects.mux().started().len(), 11);
@@ -552,6 +557,8 @@ fn building() -> (Stage, Mission) {
     let seat = sentinel(&m.one);
     m.w.slayer(&["assign", &m.one.to_string(), &seat.to_string()]);
     let w = World {
+        cut: Default::default(),
+        git: Default::default(),
         projects: m.w.projects.clone(),
         tokens: m.w.tokens.clone(),
         proof: m.w.proof.clone(),
@@ -665,7 +672,10 @@ fn scenario_4_a_hold_after_the_green_verdict_lands_nothing_until_it_is_cleared()
     assert!(!stage.w.is_closed(&one));
     assert_eq!(owner(&stage.w, &one), Some(sentinel(&one)));
     // Not even when the Slayer herself asks for it.
-    stage.w.slayer(&["land", &one.to_string()]);
+    let slayer = stage.w.slayer.clone();
+    let out = stage.w.run(Some(&slayer), &["land", &one.to_string()]);
+    assert_eq!(out.code, 1);
+    assert!(out.stdout.contains("a hold on"), "{}", out.stdout);
     stage.rounds(10);
     assert_eq!(forge.landings(), []);
 

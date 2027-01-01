@@ -139,11 +139,6 @@ pub fn run(operation: &[String], input: &str, env: &Env, transport: &mut dyn Tra
         Ok(Response::Done(_)) => quit("the daemon answered something else"),
         Ok(Response::Refused(error)) => {
             let next = match error.code {
-                ErrorCode::NoCredential => {
-                    ". A session writes to the repository of its project alone: push the \
-                     branch of your worktree to `origin`"
-                        .to_owned()
-                }
                 ErrorCode::Unavailable => {
                     format!(". Try once more; if it stays so, {TELL_THE_SLAYER}")
                 }

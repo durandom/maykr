@@ -5,10 +5,10 @@
 
 #![allow(dead_code)]
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use maykr_core::{BeadId, CommitId, Forge, SeatAddress, Worktrees};
-use maykr_forge_git::{Config, DEFAULT_NAMESPACE, Git, GitForge, Identity};
+use maykr_core::{BeadId, CommitId, Forge, Lander, SeatAddress, Worktrees};
+use maykr_forge_git::{Config, DEFAULT_NAMESPACE, Git, GitForge, UserLander};
 use maykr_git_lab::{Lab, MAIN};
 use maykr_testkit::forge_contract::ForgeBench;
 use maykr_testkit::worktrees_contract::WorktreesBench;
@@ -18,12 +18,28 @@ pub fn git(lab: &Lab) -> Git {
     Git::new(lab.program(), lab.home())
 }
 
-/// Who lands in the tests.
-pub fn coordinator() -> Identity {
-    Identity {
-        name: "The Coordinator".to_owned(),
-        email: "uac@example.invalid".to_owned(),
+/// What the git of whoever lands in the tests has: a name.
+pub const PERSON: &str = "[user]\n\tname = Some Person\n\temail = person@example.invalid\n";
+
+/// Who that is.
+pub const BY_PERSON: &str = "Some Person <person@example.invalid>";
+
+/// The landing of a user whose git is configured so, run in `here`. Nothing
+/// of who runs the test takes part.
+pub fn lander(lab: &Lab, configured: &str, here: &Path) -> UserLander {
+    let home = lab.dir("person");
+    std::fs::create_dir_all(&home).expect("a home");
+    let file = home.join(".gitconfig");
+    std::fs::write(&file, configured).expect("a configuration");
+    let mut lander = UserLander::new(lab.program(), here);
+    for (name, value) in maykr_git_lab::clean_env(&home) {
+        // The name is the configuration's to say.
+        let name = name.to_str().expect("text").to_owned();
+        if !name.contains("AUTHOR") && !name.contains("COMMITTER") {
+            lander = lander.env(&name, value);
+        }
     }
+    lander.env("GIT_CONFIG_GLOBAL", file)
 }
 
 /// The configuration of a clone called `name` on a lab.
@@ -35,7 +51,6 @@ pub fn config(lab: &Lab, name: &str) -> Config {
         remote: lab.remote().to_str().expect("text").to_owned(),
         base: MAIN.to_owned(),
         namespace: DEFAULT_NAMESPACE.to_owned(),
-        identity: coordinator(),
     }
 }
 
@@ -72,6 +87,7 @@ pub fn seat(text: &str) -> SeatAddress {
 pub struct ForgeLab {
     pub lab: Lab,
     pub forge: GitForge,
+    pub lander: UserLander,
     landing: CommitId,
     other: CommitId,
     conflicting: CommitId,
@@ -90,9 +106,11 @@ impl ForgeLab {
         let refused = lab.branch("maykr/sentinel/maykr-15", &base, "r.txt", "r\n");
         lab.refuse(&refused);
         let forge = forge(&lab);
+        let lander = lander(&lab, PERSON, &lab.dir(""));
         Self {
             lab,
             forge,
+            lander,
             landing,
             other,
             conflicting,
@@ -104,6 +122,10 @@ impl ForgeLab {
 impl ForgeBench for ForgeLab {
     fn forge(&mut self) -> &mut dyn Forge {
         &mut self.forge
+    }
+
+    fn lander(&mut self) -> &mut dyn Lander {
+        &mut self.lander
     }
 
     fn landing(&self) -> (BeadId, CommitId) {

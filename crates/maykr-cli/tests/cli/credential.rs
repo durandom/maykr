@@ -253,6 +253,21 @@ fn a_session_that_gets_no_token_is_told_what_to_do() {
     refused(&out, "maykr report waiting --slayer");
 }
 
+/// A Session that was started before its role got the login of the Slayer
+/// still has maykr for its helper.
+#[test]
+fn an_older_session_of_a_role_that_acts_as_the_slayer_is_told_to_start_anew() {
+    let (m, session) = at_work();
+    m.w.projects
+        .act_as_slayer(&m.w.project, &super::parsed("sentinel"));
+
+    let out = helper(&m, Some(&session), &["get"], ASKED);
+
+    refused(&out, "started anew");
+    assert!(!out.stderr.contains("push the branch"), "{}", out.stderr);
+    assert_eq!(out.stderr.lines().count(), 1, "git passes on one line");
+}
+
 #[test]
 fn the_command_shows_that_a_credential_is_there_and_never_the_secret() {
     let (m, session) = at_work();

@@ -11,8 +11,8 @@ use std::str::FromStr;
 use maykr_core::steering::Action;
 use maykr_core::{
     Actor, ArenaName, Backlog, BeadId, BeadKind, BeadState, ChangeSeq, ClaimNumber, InboxKind,
-    ParseError, ProjectKey, Purpose, Report, Repository, RoleName, SeatAddress, SecretName,
-    SummonId, Timestamp,
+    NotLanded, ParseError, ProjectKey, Purpose, Report, Repository, RoleName, SeatAddress,
+    SecretName, SummonId, Timestamp,
 };
 use serde::{Deserialize, Serialize};
 
@@ -379,9 +379,13 @@ pub enum Verb {
     Reopen {
         bead: BeadId,
     },
-    /// Asks for the landing of the head the gate judged green.
+    /// Asks what may land of a bead, or what became of it: the head the gate
+    /// judged green. Who asks puts it on the main line, and not the daemon.
     Land {
         bead: BeadId,
+        /// Why it did not go through, when it was tried.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        failed: Option<NotLanded>,
     },
     /// Asks for a short-lived token that may write contents to one
     /// repository on the forge: the one of the Project of the seat. This is

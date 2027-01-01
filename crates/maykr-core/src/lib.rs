@@ -48,7 +48,7 @@ pub use change::{
 };
 pub use checkout::{Checkout, Checkouts, LookError};
 pub use error::ParseError;
-pub use forge::{Forge, ForgeError};
+pub use forge::{Forge, ForgeError, Lander, Landing, MayLand, NotLanded, Put, Standing};
 pub use forge_token::{FORGE_TOKEN_MAX_LIFE, ForgeToken, ForgeTokenError, ForgeTokens, Repository};
 pub use gate::{Gate, GateError, GateRun, GateStarted, GateStatus, end_of};
 pub use harness::{Harness, HarnessError};

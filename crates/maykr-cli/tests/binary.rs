@@ -560,7 +560,10 @@ mod forge_token {
             path: format!("{}:/usr/bin:/bin", git.parent().unwrap().display()).into(),
             worktree: worktree.to_owned(),
             maykr: env!("CARGO_BIN_EXE_maykr").into(),
-            commits: Commits::User,
+            commits: Commits::By {
+                name: "Widget Factory".to_owned(),
+                email: "factory@example.invalid".to_owned(),
+            },
         };
         let mut command = Command::new("/bin/sh");
         command.env_clear().envs(clean_env(&home));

@@ -451,7 +451,10 @@ fn every_verb(w: &World) -> Vec<Verb> {
         },
         Verb::Close { bead: bead() },
         Verb::Reopen { bead: bead() },
-        Verb::Land { bead: bead() },
+        Verb::Land {
+            bead: bead(),
+            failed: None,
+        },
         Verb::ForgeCredential {
             repository: parsed("forge.example/slayer/maykr"),
         },

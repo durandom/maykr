@@ -133,6 +133,10 @@ impl Projects for Slowed {
         self.inner.openings(project)
     }
 
+    fn acts_as_slayer(&self, project: &ProjectKey) -> Option<RoleName> {
+        self.inner.acts_as_slayer(project)
+    }
+
     fn onboarding(&self) -> Result<OnboardParts<Self::Mux>, String> {
         self.inner.onboarding()
     }

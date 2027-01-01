@@ -578,6 +578,7 @@ impl Stage {
             // The state file of the harness, as a user who ran it has one.
             fs::write(dir.join("home/.claude.json"), "{}\n").unwrap();
             let server = MuxServer::start(stage.path(&format!("m-{arena}")));
+            stage.the_user_has_a_login(&stage.path(&format!("m-{arena}/home")));
             declared.push_str(&format!(
                 "[[arena]]\nname = \"{arena}\"\ncapabilities = [{can}]\nhome = \"{}\"\nwork = \"{}\"\nmux = \"socket:{}\"\n",
                 dir.join("home").display(),

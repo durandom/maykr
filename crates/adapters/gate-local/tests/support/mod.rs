@@ -11,7 +11,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use maykr_core::{CommitId, Gate, GateRun, GateStatus, Worktrees};
-use maykr_forge_git::{Config as ForgeConfig, DEFAULT_NAMESPACE, Git, GitForge, Identity};
+use maykr_forge_git::{
+    Config as ForgeConfig, DEFAULT_NAMESPACE, Git, GitForge, Identity, UserLander,
+};
 use maykr_gate_local::{Config, LocalGate};
 use maykr_git_lab::{Lab, MAIN};
 use maykr_testkit::gate_contract::GateBench;
@@ -35,11 +37,19 @@ pub fn forge(lab: &Lab) -> GitForge {
         remote: lab.remote().to_str().expect("text").to_owned(),
         base: MAIN.to_owned(),
         namespace: DEFAULT_NAMESPACE.to_owned(),
-        identity: identity(),
     };
     let mut forge = GitForge::open(config).expect("the clone opens");
     forge.sync().expect("the first sync");
     forge
+}
+
+/// The landing of whoever coordinates, run in no repository.
+pub fn lander(lab: &Lab) -> UserLander {
+    let env = maykr_git_lab::clean_env(&lab.home()).into_iter();
+    env.fold(
+        UserLander::new(lab.program(), lab.home()),
+        |lander, (name, value)| lander.env(name.to_str().expect("text"), value),
+    )
 }
 
 /// The environment of a check in the tests: what a shell script needs,

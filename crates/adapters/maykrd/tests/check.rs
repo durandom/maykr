@@ -233,18 +233,18 @@ fn a_project_that_names_no_author_is_said() {
     assert!(said(&report), "{report}");
     assert_eq!(problems(&report), Vec::<String>::new(), "{report}");
 
-    // A role that commits as the Slayer is not refused, and is named.
+    // A role that acts as the Slayer is not refused, and is named. The
+    // shipped one does.
+    let but_the_uac = "in its sessions but those of the uac";
+    assert!(report.to_string().contains(but_the_uac), "{report}");
     let role = scratch.path("config/projects/widget/roles/uac.toml");
     let text = fs::read_to_string(&role).unwrap();
-    let as_slayer = text.replacen("scope = ", "commits_as = \"slayer\"\nscope = ", 1);
-    fs::write(&role, as_slayer).unwrap();
+    let as_all = text.replacen("acts_as = \"slayer\"\n", "", 1);
+    assert_ne!(as_all, text);
+    fs::write(&role, as_all).unwrap();
     let report = check(&scratch.home());
-    assert!(
-        report
-            .to_string()
-            .contains("in its sessions but those of the uac"),
-        "{report}"
-    );
+    assert!(said(&report), "{report}");
+    assert!(!report.to_string().contains(but_the_uac), "{report}");
 
     let path = scratch.path("config/projects/widget/forge.toml");
     let forge = fs::read_to_string(&path).unwrap();

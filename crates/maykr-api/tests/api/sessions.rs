@@ -594,6 +594,7 @@ fn a_seat_without_its_brief_asks_for_no_landing() {
     let session = w.session(&me);
     let land = || Verb::Land {
         bead: w.one.clone(),
+        failed: None,
     };
 
     // No work without a claim, and a landing is work handed in.

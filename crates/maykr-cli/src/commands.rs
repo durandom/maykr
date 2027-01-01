@@ -646,11 +646,16 @@ pub static COMMANDS: &[Command] = &[
     Command {
         path: &["land"],
         who: For::Both,
-        does: "Ask for the landing of the head the gate judged green (coordinating role and Slayer)",
+        does: "Put the head the gate judged green on the main line, with the login of the git here, or say why it does not land (coordinating role and Slayer)",
         args: &[("bead", true)],
         flags: &[],
         examples: &["maykr land maykr-7"],
-        build: |p| Ok(Verb::Land { bead: p.typed(0)? }),
+        build: |p| {
+            Ok(Verb::Land {
+                bead: p.typed(0)?,
+                failed: None,
+            })
+        },
     },
     Command {
         path: &["forge", "credential"],

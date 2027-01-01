@@ -37,7 +37,7 @@ pub use program::{copy_program, put_program};
 
 pub use crash::{Crash, Crashed};
 pub use fake_bead_store::FakeBeadStore;
-pub use fake_forge::{FakeForge, FakeForgeBench};
+pub use fake_forge::{FakeForge, FakeForgeBench, REFUSED_BECAUSE};
 pub use fake_forge_tokens::{FakeForgeTokens, FakeForgeTokensBench};
 pub use fake_gate::{FakeGate, FakeGateBench};
 pub use fake_harness::{FakeHarness, FakeHarnessBench};

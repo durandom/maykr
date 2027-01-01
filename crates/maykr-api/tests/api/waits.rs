@@ -541,7 +541,8 @@ fn a_head_in_the_gate_and_one_on_its_way_to_land_are_shown() {
     w.beat(t(10));
     let show = format!("maykr show {}", w.one);
     let why = format!("the head {head}");
-    let shown = |on: &str, since: u64| row(&w.one, &sentinel(&w.one), (on, since), &why, &show);
+    let row_of = |why: &str, on: (&str, u64)| row(&w.one, &sentinel(&w.one), on, why, &show);
+    let shown = |on: &str, since: u64| row_of(&why, (on, since));
     assert_eq!(rows(&w), [shown("gate", 10)]);
 
     // Green, the landing is asked for, and the forge does not answer.
@@ -550,9 +551,16 @@ fn a_head_in_the_gate_and_one_on_its_way_to_land_are_shown() {
     w.projects.forge(&w.project).make_unavailable();
     let land = Verb::Land {
         bead: w.one.clone(),
+        failed: None,
     };
     w.call_at(&w.slayer(), land, t(30)).unwrap();
-    let landing = |rows: &[WaitView]| rows.iter().any(|row| *row == shown("landing", 30));
+    let landing = |rows: &[WaitView]| {
+        rows.iter().any(|row| {
+            let why = format!("{why}: the forge is not available: the test cut it off");
+            let wanted = row_of(&why, ("landing", 30));
+            *row == wanted
+        })
+    };
     assert!(landing(&rows(&w)), "{:?}", rows(&w));
 
     // Under a hold it is the Slayer it waits for.

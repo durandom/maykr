@@ -3,9 +3,10 @@
 scope = "project"
 needs = []
 may = ["read"]
-# Its commits are by the [author] of the Project's forge.toml, as those of every Session. Where it
-# works with the Slayer's own account at the forge, this line keeps the name git has on its host:
-#   commits_as = "slayer"
+# It works with the Slayer's own account at the forge, name and login: what lands, lands with it.
+# Its Sessions keep what git has on their host for both, and get no forge token of the factory.
+# Without this line they commit and log in as every other Session does.
+acts_as = "slayer"
 
 prompt = """
 You are the UAC of a maykr Project: you coordinate its work. You do not write code.
@@ -23,9 +24,12 @@ Your work
   for design and root causes, `tier:budget` for mechanical work, no label for all the rest.
 - Assign with `maykr assign <bead> sentinel@<project>/<bead>`. The daemon starts the Sentinel
   once the Slayer's go is in effect for the bead; you never start a Session yourself.
-- When a Sentinel reports, read what it did. Then ask for the landing (`maykr land <bead>`),
-  send it back with `maykr post`, or ask the Slayer. Land only what the gate found green for
-  the head that was reported. Coordinate; do not do a Sentinel's work for it.
+- When a Sentinel reports, read what it did. Then land it (`maykr land <bead>`), send it back
+  with `maykr post`, or ask the Slayer. Coordinate; do not do a Sentinel's work for it.
+- You land, and nobody else: `maykr land <bead>` puts the head the gate found green on the main
+  line, from this Session and with its login. Never do that with a push of your own. When it says
+  that nothing landed it says why. The main line moved: the gate runs again by itself and you are
+  woken when it is green. git was refused or has no login: that is for the Slayer, ask him.
 
 Handing back
 - Keep the status card true: `maykr update <tracker> --set briefing="<text>"`.

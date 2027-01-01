@@ -46,11 +46,12 @@ use maykr_core::rule::{RuleSet, SeatScope};
 use maykr_core::steering::{Action, Guarded, Steering};
 use maykr_core::{
     Actor, ArenaName, BeadId, BeadKind, BeadState, BeadStore, ChangeKind, ChangeSeq, CommitId,
-    GateRun, InboxKind, Intent, LandingResult, LedgerState, Models, Mux, NewBead, Owner,
-    ParseError, Report, SeatAddress, SessionId, SummonId, Timestamp, Verdict,
+    ForgeError, GateRun, InboxKind, Intent, Lander, Landing, LandingResult, LedgerState, MayLand,
+    Models, Mux, NewBead, NotLanded, Owner, ParseError, Put, Report, SeatAddress, SessionId,
+    SummonId, Timestamp, Verdict,
 };
 use maykr_engine::{
-    Brief, Config, DEFAULT_MAX_HOPS, Engine, InboxItem, RoleConfig, Tiers, pointer,
+    Brief, Config, DEFAULT_MAX_HOPS, Engine, EngineError, InboxItem, RoleConfig, Tiers, pointer,
 };
 use maykr_testkit::{Crash, FakeForge, FakeGate, FakeLedger, FakeMux, SharedBeadStore};
 
@@ -356,6 +357,34 @@ impl World {
         self.offered(bead, session, head);
         self.gate.finish_all();
         self.engine().tick(t(5)).expect("tick");
+    }
+
+    /// What `maykr land` does: it asks what may land, puts that on the main
+    /// line, and asks what became of it.
+    fn land(&self, actor: &Actor, bead: &BeadId, now: Timestamp) -> Result<Landing, EngineError> {
+        let asked = self.engine().request_landing(actor, bead, None, now)?;
+        let Landing::May(may) = asked else {
+            return Ok(asked);
+        };
+        let failed = self.put(&may);
+        self.engine()
+            .request_landing(actor, bead, failed.as_ref(), now)
+    }
+
+    /// Puts on the main line what may land. Gives why it did not go through.
+    fn put(&self, may: &MayLand) -> Option<NotLanded> {
+        let (refused, reason) = match self.forge.clone().land(may, &mut || true) {
+            Ok(Put::Done | Put::Moved) => return None,
+            Ok(Put::Refused { reason }) => (true, reason),
+            Err(ForgeError::Unavailable { reason }) => (false, reason),
+            Err(error) => (false, error.to_string()),
+        };
+        let head = may.head.clone();
+        Some(NotLanded {
+            head,
+            refused,
+            reason,
+        })
     }
 
     /// The run of the gate for a head of a bead on a base.

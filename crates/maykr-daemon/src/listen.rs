@@ -195,8 +195,8 @@ impl BackupFile {
     }
 }
 
-/// Who the commits the daemon itself makes are by: the merge of a
-/// landing, and the merge a check runs on.
+/// Who the commits the daemon itself makes are by: the merge a check runs
+/// on. It lands nothing.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Author {

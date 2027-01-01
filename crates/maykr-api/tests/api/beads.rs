@@ -6,7 +6,8 @@ use std::collections::BTreeMap;
 use maykr_api::{BRIEFING, BeadRow, Credentials, ErrorCode, Reply, Verb};
 use maykr_core::steering::Action;
 use maykr_core::{
-    Actor, BeadId, BeadKind, BeadState, BeadStore, ChangeKind, ChangeSeq, CommitId, Reaction,
+    Actor, BeadId, BeadKind, BeadState, BeadStore, ChangeKind, ChangeSeq, CommitId, Lander,
+    Landing, Put, Reaction,
 };
 
 use super::{World, parsed, sentinel, t, uac, world};
@@ -103,7 +104,10 @@ fn a_bead_that_is_not_there_is_not_found_for_every_verb_that_names_one() {
             label: "x".to_owned(),
         },
         Verb::ExplainSteering { bead: bead.clone() },
-        Verb::Land { bead: bead.clone() },
+        Verb::Land {
+            bead: bead.clone(),
+            failed: None,
+        },
         Verb::Preview {
             action: Action::Go,
             bead,
@@ -513,6 +517,7 @@ fn only_the_coordinating_role_and_the_slayer_ask_for_a_landing() {
     w.call(&session, Verb::Brief { summon: None }).unwrap();
     let land = Verb::Land {
         bead: w.one.clone(),
+        failed: None,
     };
     assert_eq!(w.refused(&session, land.clone()), ErrorCode::NotCoordinator);
     assert_eq!(w.refused(&slayer, land.clone()), ErrorCode::NoGreenVerdict);
@@ -531,21 +536,34 @@ fn only_the_coordinating_role_and_the_slayer_ask_for_a_landing() {
     // The coordinating role was woken for the verdict; it asks.
     let coordinator = w.session(&uac());
     w.call(&coordinator, Verb::Brief { summon: None }).unwrap();
-    let asked = w.call_at(&coordinator, land.clone(), t(5));
-    let bead = w.one.clone();
-    assert_eq!(
-        asked,
-        Ok(Reply::Landing {
-            bead,
-            head: head.clone()
-        })
-    );
-    let landings = w.projects.forge(&w.project).landings();
+    let ask = |at| match w.call_at(&coordinator, land.clone(), at) {
+        Ok(Reply::Landing { bead, landing }) if bead == w.one => landing,
+        other => panic!("no answer about the landing: {other:?}"),
+    };
+    let Landing::May(may) = ask(t(5)) else {
+        panic!("it may land");
+    };
+    assert_eq!((&may.bead, &may.head), (&w.one, &head));
+    // The daemon lands nothing. Who asked does, and asks again.
+    let mut forge = w.projects.forge(&w.project);
+    w.beat(t(5));
+    assert_eq!(forge.landings(), []);
+    assert_eq!(forge.land(&may, &mut || true), Ok(Put::Done));
+    let landed = Landing::Landed {
+        head: head.clone(),
+        commit: forge.tip(),
+    };
+    assert_eq!(ask(t(6)), landed);
+    let landings = forge.landings();
     assert_eq!(landings.len(), 1);
     assert_eq!((&landings[0].0, &landings[0].1), (&w.one, &head));
     w.beat(t(6));
     assert_eq!(w.store().show(&w.one).unwrap().state, BeadState::Closed);
-    assert_eq!(w.refused(&slayer, land), ErrorCode::Closed);
+    // Asked again, it says what is so.
+    let again = w.call_at(&slayer, land, t(7));
+    let landing = landed;
+    let bead = w.one.clone();
+    assert_eq!(again, Ok(Reply::Landing { bead, landing }));
 }
 
 #[test]

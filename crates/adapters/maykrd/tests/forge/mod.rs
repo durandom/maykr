@@ -44,6 +44,10 @@ pub const INSTALLATION: u64 = 111;
 /// Who a push is by that carries the landing identity.
 pub const LANDING: &str = "landing";
 
+/// Who a push is by that carries the reading identity: what the daemon's
+/// git has. The ruleset of the main line lets it do nothing there.
+pub const READING: &str = "reading";
+
 const HOST: &str = "github.com";
 
 /// How long a silent client is waited for.
@@ -89,6 +93,7 @@ struct Shared {
     private: bool,
     public: Vec<u8>,
     landing: String,
+    reading: String,
     tls: Arc<rustls::ServerConfig>,
     stop: AtomicBool,
     state: Mutex<State>,
@@ -195,6 +200,11 @@ impl Forge {
             &dir.join("landing"),
             &format!("https://{LANDING}:{landing}@{HOST}\n"),
         );
+        let reading = random(40);
+        private_file(
+            &dir.join("reading"),
+            &format!("https://{READING}:{reading}@{HOST}\n"),
+        );
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         let shared = Arc::new(Shared {
@@ -203,6 +213,7 @@ impl Forge {
             private,
             public: fs::read(dir.join("app.pub")).unwrap(),
             landing,
+            reading,
             tls: Arc::new(tls),
             stop: AtomicBool::new(false),
             state: Mutex::default(),
@@ -314,6 +325,11 @@ impl Forge {
         self.shared.dir.join("landing")
     }
 
+    /// The same with the reading identity.
+    pub fn reading_file(&self) -> PathBuf {
+        self.shared.dir.join("reading")
+    }
+
     /// The table of a Project for the mint's configuration.
     pub fn mint_table(&self, project: &str, repository: &str) -> String {
         format!(
@@ -356,10 +372,13 @@ impl Forge {
     }
 
     /// Everything secret there is: what it is, and its text. The tokens,
-    /// the JWTs, the landing identity and the lines of the App's key.
+    /// the JWTs, the two identities and the lines of the App's key.
     pub fn secrets(&self) -> Vec<(&'static str, String)> {
         let state = self.state();
-        let mut secrets = vec![("the landing identity", self.shared.landing.clone())];
+        let mut secrets = vec![
+            ("the landing identity", self.shared.landing.clone()),
+            ("the reading identity", self.shared.reading.clone()),
+        ];
         for token in &state.issued {
             secrets.push(("a token of the forge", token.secret.clone()));
         }
@@ -710,6 +729,9 @@ impl Shared {
         };
         if user == LANDING && secret == self.landing {
             return Ok(Some(LANDING.to_owned()));
+        }
+        if user == READING && secret == self.reading {
+            return Ok(Some(READING.to_owned()));
         }
         let mut state = self.state.lock().unwrap();
         let mut known = state.issued.iter_mut().enumerate();

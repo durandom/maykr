@@ -394,12 +394,10 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
                         Next::On => Stop::Wait,
                     }
                 }
-                Reaction::Land { bead, head } => {
-                    match self.land_step(state, at, bead, head, now)? {
-                        Next::Again => continue,
-                        Next::On => Stop::Wait,
-                    }
-                }
+                Reaction::Land { .. } => match self.land_step(state, at, now)? {
+                    Next::Again => continue,
+                    Next::On => Stop::Wait,
+                },
                 Reaction::Summon { .. } => Stop::Wait,
             };
             match stop {

@@ -24,12 +24,12 @@ use maykr_core::rule::{RuleSet, SeatScope};
 use maykr_core::steering::{Action, Guarded, Steering};
 use maykr_core::{
     Actor, ArenaName, BeadId, BeadKind, BeadState, BeadStore, ChangeKind, ChangeSeq, CommitId,
-    Gate, LandingResult, LedgerState, Mux, NewBead, ParseError, Report, SeatAddress, SessionId,
-    SummonId, Timestamp, Verdict, Worktrees,
+    Gate, Lander, Landing, LandingResult, LedgerState, Mux, NewBead, ParseError, Put, Report,
+    SeatAddress, SessionId, SummonId, Timestamp, Verdict, Worktrees,
 };
 use maykr_engine::{
     Brief, Config, DEFAULT_HOLD_DEADLINE, DEFAULT_MAX_HOPS, DEFAULT_SILENT_AFTER, Engine,
-    RoleConfig, SILENT_TEXT, pointer,
+    MAY_LAND_RULE, RoleConfig, SILENT_TEXT, pointer,
 };
 use maykr_forge_git::GitForge;
 use maykr_git_lab::{Lab, MAIN};
@@ -235,8 +235,19 @@ impl<G: Gate> Stage<G> {
         Report::Done { head: Some(head) }
     }
 
-    /// The coordinating role: woken for a green verdict, it asks for the
-    /// landing. Woken for a silent session, it looks at what waits and tells
+    /// What `maykr land` does.
+    fn land(&mut self, actor: &Actor, bead: &BeadId, now: Timestamp) {
+        let green = "a green verdict to land on";
+        let asked = self.engine.request_landing(actor, bead, None, now);
+        if let Landing::May(may) = asked.expect(green) {
+            let put = support::lander(&self.lab).land(&may, &mut || true);
+            assert_eq!(put, Ok(Put::Done));
+            let seen = self.engine.request_landing(actor, bead, None, now);
+            assert!(matches!(seen, Ok(Landing::Landed { .. })), "{seen:?}");
+        }
+    }
+
+    /// The coordinating role: woken for a green verdict, it lands the head. Woken for a silent session, it looks at what waits and tells
     /// the seat to go on. Whatever else it is woken for, it looks and
     /// reports done.
     fn coordinate(&mut self, seat: &SeatAddress, briefs: &[Brief], now: Timestamp) -> Report {
@@ -246,10 +257,8 @@ impl<G: Gate> Stage<G> {
         };
         for brief in briefs {
             let rule = brief.summon.rule().to_string();
-            if rule == "landing" {
-                self.engine
-                    .request_landing(&actor, &brief.bead, now)
-                    .expect("a green verdict to land on");
+            if rule == "landing" || rule == MAY_LAND_RULE {
+                self.land(&actor, &brief.bead, now);
             }
             if rule == "silent" {
                 let waits = self.engine.waits().expect("the view").waits;

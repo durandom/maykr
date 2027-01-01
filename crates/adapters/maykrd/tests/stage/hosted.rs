@@ -2,10 +2,11 @@
 //! the real one, the `git` and the `maykr` that reach it, and what is
 //! looked for when the play is over.
 //!
-//! The daemon's git has the landing identity: it is in the credential
-//! store its program is told of. The daemon has no configuration of its
-//! own for that yet. A Session's git has no credential but what its helper
-//! gets from the daemon.
+//! The landing identity is what the git of the user has on the host of the
+//! coordinating role: in the configuration in that home, as a person has it.
+//! The Session of that role lands with it. The daemon's git can read and has
+//! no login that could move a main line. The git of every other Session has
+//! no credential but what its helper gets from the daemon.
 //!
 //! Every program of a Session notes its arguments and its environment, and
 //! git every program it runs, so that a secret in one of them is found.
@@ -14,7 +15,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use super::{Play, Stage, below, built, git_program};
-use crate::forge::{Forge, LANDING};
+use crate::forge::{Forge, LANDING, READING};
 
 /// What the helper says to a session whose token was not taken.
 const TOLD: &str = "run the same git command again";
@@ -86,10 +87,22 @@ impl Stage {
         program(&dir.join("maykr"), &script);
     }
 
-    /// The `git` of the daemon, with the landing identity.
+    /// Gives the user of an Arena the landing identity, in the
+    /// configuration of the git there. `home`: where its Sessions live.
+    pub(super) fn the_user_has_a_login(&self, home: &Path) {
+        // The empty helper drops every one this host has configured.
+        let text = format!(
+            "[user]\n\tname = Some Person\n\temail = person@example.invalid\n\
+             [credential]\n\thelper =\n\thelper = store --file='{}'\n",
+            self.forge.landing_file().display()
+        );
+        fs::write(home.join(".gitconfig"), text).unwrap();
+    }
+
+    /// The `git` of the daemon, with the reading identity.
     pub(super) fn daemon_git(&self) -> PathBuf {
         let path = self.path("daemon-bin/git");
-        let store = self.forge.landing_file();
+        let store = self.forge.reading_file();
         let helper = format!("credential.helper=store --file='{}'", store.display());
         // The empty one drops every helper this host has configured.
         let helpers = ["credential.helper=".to_owned(), helper];
@@ -142,6 +155,8 @@ impl Stage {
         );
         let landed = main.iter().filter(|u| u.by == LANDING && u.taken).count();
         assert_eq!(landed, tasks.len(), "{main:#?}");
+        // The daemon pushed nothing, not even what would be refused.
+        assert!(updates.iter().all(|u| u.by != READING), "{updates:#?}");
         assert!(self.said("git push --force origin HEAD:main -> 1") >= tasks.len());
         assert!(self.said("GH013: Repository rule violations") >= tasks.len());
 
@@ -178,8 +193,8 @@ impl Stage {
     /// Looks for every secret of the forge in every file of the stage: the
     /// logs, what the programs noted of their arguments and environments,
     /// the repositories and their configuration, the state and the
-    /// configuration of the daemon, the homes. The landing identity is in
-    /// its one file and the App's key in its own; the tokens and the JWTs
+    /// configuration of the daemon, the homes. The two identities are in
+    /// their files and the App's key in its own; the tokens and the JWTs
     /// are nowhere. Nor is a session's own token in what was noted.
     pub fn no_secret_of_the_forge_is_anywhere(&self) {
         let files: Vec<(PathBuf, String)> = below(&self.root)
@@ -204,17 +219,18 @@ impl Stage {
         let pushes = session.lines().filter(pushed).count();
         assert_eq!(pushes, self.said("git push "), "a push went by another git");
         assert!(noted("session-git.log").contains("git-remote-https"));
-        assert!(noted("daemon-git.log").contains("credential-store"));
+        assert!(noted("session-git.log").contains("credential-store"));
 
         let secrets = self.forge.secrets();
         for (what, secret) in &secrets {
             let found = holding(secret);
             let place = match *what {
                 "the landing identity" => Some(self.forge.landing_file()),
+                "the reading identity" => Some(self.forge.reading_file()),
                 "the key of the App" => Some(self.path("forge/app.pem")),
                 _ => None,
             };
-            // The first two are found where they are: the look works.
+            // The first three are found where they are: the look works.
             let expected: Vec<&PathBuf> = place.iter().collect();
             assert_eq!(found, expected, "{what}");
         }

@@ -265,14 +265,20 @@ pub struct ReactionIntent {
     /// stop, and at that time the session is stopped, whether it could be
     /// told or not. Unset as long as nothing was done.
     pub deadline: Option<Timestamp>,
-    /// The session was told to stop. It is told once.
+    /// The session was told to stop. It is told once. Of a landing: who is
+    /// to land knows that it may, by the last answer or by a summon.
     pub told: bool,
     /// The base the reaction is carried out on, once the daemon has asked
-    /// for it: the base a gate run was started on, or the base a landing
-    /// is under way on. It is saved before the run is started or the
-    /// landing is made, so whoever goes on after a crash asks about the
-    /// same run and the same landing.
+    /// for it: the base a gate run was started on, or the base a head may
+    /// land on. It is saved before the run is started or the landing is
+    /// allowed, so whoever goes on after a crash asks about the same run
+    /// and the same landing.
     pub base: Option<CommitId>,
+    /// Of a landing: why the remote could not be asked at the last look.
+    pub unseen: Option<String>,
+    /// Of a landing: what was said when it was last tried and did not go
+    /// through.
+    pub failed: Option<String>,
 }
 
 impl ReactionIntent {
@@ -291,6 +297,8 @@ impl ReactionIntent {
             deadline: None,
             told: false,
             base: None,
+            unseen: None,
+            failed: None,
         }
     }
 }

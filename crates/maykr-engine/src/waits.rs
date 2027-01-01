@@ -314,7 +314,12 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
                 Some(reason) => format!("the head {head}: {reason}"),
                 None => format!("the head {head}"),
             };
-            (step.to_owned(), why, show(bead))
+            if step == "landing" {
+                let (why, next) = how_it_lands(held, why, bead);
+                (step.to_owned(), why, next)
+            } else {
+                (step.to_owned(), why, show(bead))
+            }
         };
         let owner = self.store.show(bead)?.owner;
         Ok(Some(Wait {
@@ -359,6 +364,19 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
             why,
             next,
         }))
+    }
+}
+
+/// Why a head that is to land has not, and what to do about it.
+fn how_it_lands(held: &ReactionIntent, head: String, bead: &BeadId) -> (String, String) {
+    let land = format!("maykr land {bead}");
+    if let Some(unseen) = &held.unseen {
+        return (format!("{head}: {unseen}"), show(bead));
+    }
+    match (&held.base, &held.failed) {
+        (_, Some(failed)) => (format!("{head} was tried and did not land: {failed}"), land),
+        (Some(_), None) => (format!("{head} may land, and nobody landed it yet"), land),
+        (None, None) => (head, show(bead)),
     }
 }
 

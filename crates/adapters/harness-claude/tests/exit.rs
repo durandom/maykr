@@ -115,6 +115,10 @@ impl Projects for Factory {
         self.openings.clone()
     }
 
+    fn acts_as_slayer(&self, _: &ProjectKey) -> Option<RoleName> {
+        None
+    }
+
     fn onboarding(&self) -> Result<OnboardParts<Self::Mux>, String> {
         Err("this factory opens none".to_owned())
     }

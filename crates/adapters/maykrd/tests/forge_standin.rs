@@ -12,8 +12,9 @@ use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use forge::{Forge, Issued, LANDING, Update};
-use maykr_core::{ForgeToken, ForgeTokens, Timestamp};
+use forge::{Forge, Issued, LANDING, READING, Update};
+use maykr_core::{ForgeError, ForgeToken, ForgeTokens, Lander, MayLand, Put, Timestamp};
+use maykr_forge_git::UserLander;
 use maykr_forge_token_github::{Allowlist, GithubAppTokens, HttpsTransport};
 
 fn git_program() -> PathBuf {
@@ -204,4 +205,71 @@ fn a_token_of_the_mint_works_on_its_one_repository_and_until_its_end() {
         let (taken, said) = bench.push(Some(&bench.store(&bench.mint())), "widget", "work");
         assert!(taken, "{said}");
     }
+}
+
+/// What may land is put there with the login the git of the environment has:
+/// with that of the Slayer it lands, with another the forge says no, and
+/// with none git says so.
+#[test]
+#[ignore = "full check: needs the real git and openssl"]
+fn a_landing_goes_with_the_login_of_its_environment() {
+    let Some(bench) = Bench::new(true) else {
+        return;
+    };
+    let (landing, reading) = (bench.forge.landing_file(), bench.forge.reading_file());
+    let (taken, said) = bench.push(Some(&landing), "widget", "work");
+    assert!(taken, "{said}");
+    let read = |what: &str| {
+        let mut ask = bench.command(&bench.dir.join("work"), &["rev-parse", what]);
+        String::from_utf8_lossy(&ask.output().unwrap().stdout)
+            .trim()
+            .to_owned()
+    };
+    let may = MayLand {
+        bead: "widget-1".parse().unwrap(),
+        head: read("HEAD").parse().unwrap(),
+        onto: read("HEAD~1").parse().unwrap(),
+        tree: read("HEAD^{tree}"),
+        remote: bench.forge.address("widget"),
+        branch: "main".to_owned(),
+    };
+    let home = bench.dir.join("home");
+    let land = |store: Option<&Path>| {
+        let mut words = bench.forge.git_config().to_vec();
+        words.extend(store.map(|at| format!("credential.helper=store --file='{}'", at.display())));
+        let mut lander = UserLander::new(git_program(), &home)
+            .env("HOME", &home)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_COUNT", words.len().to_string());
+        for (n, word) in words.iter().enumerate() {
+            let (key, value) = word.split_once('=').unwrap();
+            lander = lander
+                .env(&format!("GIT_CONFIG_KEY_{n}"), key)
+                .env(&format!("GIT_CONFIG_VALUE_{n}"), value);
+        }
+        lander.land(&may, &mut || true)
+    };
+
+    let none = land(None);
+    assert!(
+        matches!(&none, Err(ForgeError::Unavailable { reason }) if reason.contains("Username")),
+        "{none:?}"
+    );
+    let another = land(Some(&reading));
+    assert!(
+        matches!(&another, Ok(Put::Refused { reason }) if reason.contains("GH013")),
+        "{another:?}"
+    );
+    assert_eq!(land(Some(&landing)), Ok(Put::Done));
+    // Run again it finds it there.
+    assert_eq!(land(Some(&landing)), Ok(Put::Done));
+    assert_eq!(
+        bench.forge.updates(),
+        [
+            update(LANDING, "widget", "work", true),
+            update(READING, "widget", "main", false),
+            update(LANDING, "widget", "main", true),
+        ]
+    );
 }
