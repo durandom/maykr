@@ -54,9 +54,11 @@ What is left and is a program:
 The others are directories and files that are no programs.
 
 **On Linux.** The fault does not show on macOS, so nothing here proves the cure. The three
-programs, 200 times each, with their threads as usual:
+programs, 200 times each, with their threads as usual. One test of `service` wants the work
+store's tool; `skip` leaves that one out.
 
 ```
+export MAYKR_TEST_BD=/path/to/the/work/store/tool
 export CARGO_TARGET_DIR="$PWD/target" CARGO_INCREMENTAL=0
 red=0; n=0
 while [ $n -lt 200 ]; do
