@@ -44,7 +44,7 @@ root="$tmp/root"
 mkdir -p "$root/scripts" "$root/crates" "$root/target/debug/deps" "$tmp/bin" "$tmp/tmp"
 cp "$here"/*.sh "$root/scripts"
 for test in "$root"/scripts/*.test.sh; do
-    echo "echo \"stand-in: ${test##*/}\"" >"$test"
+    echo "echo \"stand-in: ${test##*/}\"; env | grep '^GIT_' >>\"\$of_git\" || :" >"$test"
 done
 cat >"$tmp/bin/cargo" <<'END'
 #!/bin/sh
@@ -52,6 +52,7 @@ cat >"$tmp/bin/cargo" <<'END'
 [ -z "$waits" ] || [ "$1" != test ] ||
     trap 'sleep 0.5; echo "cleaned up" >>"$asked"; exit 1' INT TERM
 echo "$*" >>"$asked"
+env | grep '^GIT_' >>"$of_git"
 if [ "$1" = test ]; then
     echo "not run: far::a_test: no tool" >>"$MAYKR_TEST_NOT_RUN"
     echo "not run: contract::left_out: this test says so" >>"$MAYKR_TEST_NOT_RUN"
@@ -70,7 +71,10 @@ red='' waits=''
 # does.
 start() {
     : >"$tmp/asked"
-    env PATH="$tmp/bin:$PATH" asked="$tmp/asked" red="$red" waits="$waits" \
+    : >"$tmp/of_git"
+    env PATH="$tmp/bin:$PATH" asked="$tmp/asked" red="$red" waits="$waits" of_git="$tmp/of_git" \
+        GIT_AUTHOR_NAME="Some One" GIT_COMMITTER_NAME="Some One" GIT_CONFIG_COUNT=1 \
+        GIT_CONFIG_KEY_0=credential.helper GIT_CONFIG_VALUE_0="!of a session" \
         TMPDIR="$tmp/tmp" MAYKR_TMP_IN_MEMORY=no \
         perl -e 'setpgrp(0, 0); $SIG{INT} = "DEFAULT"; exec @ARGV or die' \
         sh "$root/scripts/check.sh" "$@" >"$tmp/out" 2>&1 &
@@ -103,6 +107,8 @@ holds "a green full check ends with 0" test "$code" -eq 0
 holds "the full check runs every test, and goes on after a red program" \
     test "$(tests)" = "test --workspace --locked --no-fail-fast -- --include-ignored"
 holds "and every test of the scripts" test "$(played)" = "$(there_are)"
+# A Session says by such variables who commits and what its credentials are.
+holds "nothing it starts sees a git variable of whoever starts it" test ! -s "$tmp/of_git"
 
 for tier in '' --full; do
     for red in fmt clippy test; do

@@ -32,6 +32,11 @@ CARGO_TARGET_DIR="$root/target"
 CARGO_INCREMENTAL=0
 export CARGO_TARGET_DIR CARGO_INCREMENTAL
 
+# No git of a test sees what whoever starts the check has set for theirs: a
+# Session has its author and its credential helper there. The gate of a landing
+# does the same (inherited_env in crates/adapters/gate-local).
+for name in $(env | sed -n 's/^\(GIT_[A-Za-z0-9_]*\)=.*/\1/p'); do unset "$name"; done
+
 # Whoever ends the check has it wait for what runs below it to clean up.
 trap 'exit 130' INT
 trap 'exit 143' TERM HUP

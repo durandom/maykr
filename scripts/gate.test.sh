@@ -71,6 +71,7 @@ END
 cat >"$tmp/bin/cargo" <<'END'
 #!/bin/sh
 echo "cargo $*" >>"$said"
+env | grep '^GIT_' >>"$of_git"
 echo $$ >>"$pids"
 case $breaks in
 build) exit 101 ;;
@@ -99,6 +100,7 @@ cat >"$root/scripts/part.sh" <<'END'
 part=$1
 shift
 echo $$ >>"$pids"
+env | grep '^GIT_' >>"$of_git"
 [ "$ends_gate" != "$part" ] || kill -INT "-$PPID"
 line=
 read -r line || :
@@ -142,8 +144,11 @@ calm
 start() {
     : >"$tmp/said"
     : >"$tmp/slept"
+    : >"$tmp/of_git"
     echo "a line" | env PATH="$path:$PATH" said="$tmp/said" pids="$tmp/pids" red="$red" slow="$slow" \
-        slept="$tmp/slept" \
+        slept="$tmp/slept" of_git="$tmp/of_git" \
+        GIT_AUTHOR_NAME="Some One" GIT_COMMITTER_NAME="Some One" GIT_CONFIG_COUNT=1 \
+        GIT_CONFIG_KEY_0=credential.helper GIT_CONFIG_VALUE_0="!of a session" \
         seconds="$seconds" stays="$stays" breaks="$breaks" ends_gate="$ends_gate" \
         MAYKR_TEST_BD="$store" MAYKR_TEST_WT="$worktree" MAYKR_TEST_REX="$rex" \
         perl -e 'setpgrp(0, 0); $SIG{INT} = "DEFAULT"; exec @ARGV or die' \
@@ -178,6 +183,7 @@ echo "of another tree" >"$root/target/debug/deps/rehearsal-9f9f"
 run
 holds "three green parts make a green gate" test "$code" -eq 0
 holds "all three were played to their end" all ended
+holds "nothing it starts sees a git variable of whoever starts it" test ! -s "$tmp/of_git"
 holds "the check is the full one" grep -q '^check called with: --full;' "$tmp/said"
 copies="$root/target/gate/debug"
 holds "the rehearsals play with the programs of this build" \

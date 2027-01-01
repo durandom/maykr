@@ -15,6 +15,8 @@
 set -eu
 cd "$(dirname "$0")/.."
 export CARGO_TARGET_DIR="$PWD/target" CARGO_INCREMENTAL=0
+# As in scripts/check.sh: the rehearsals see no git variable of the caller either.
+for name in $(env | sed -n 's/^\(GIT_[A-Za-z0-9_]*\)=.*/\1/p'); do unset "$name"; done
 # Three hours, five times what the slowest gate on a busy machine took. What
 # still runs then hangs.
 left=10800
