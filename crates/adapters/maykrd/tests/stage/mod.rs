@@ -693,7 +693,7 @@ impl Stage {
         fs::write(
             project.join("forge.toml"),
             format!(
-                "remote = \"{}\"\nbase = \"main\"\nrepository = \"{}\"\n",
+                "remote = \"{}\"\nbase = \"main\"\nrepository = \"{}\"\n\n[author]\nname = \"Stand-in Sentinel\"\nemail = \"sentinel@example.invalid\"\n",
                 stage.forge.address("widget"),
                 stage.forge.repository("widget")
             ),

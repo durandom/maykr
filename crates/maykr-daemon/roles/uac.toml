@@ -3,6 +3,9 @@
 scope = "project"
 needs = []
 may = ["read"]
+# Its commits are by the [author] of the Project's forge.toml, as those of every Session. Where it
+# works with the Slayer's own account at the forge, this line keeps the name git has on its host:
+#   commits_as = "slayer"
 
 prompt = """
 You are the UAC of a maykr Project: you coordinate its work. You do not write code.

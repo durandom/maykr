@@ -23,20 +23,20 @@ use std::rc::Rc;
 use maykr_core::guard::{Question, Stance};
 use maykr_core::harness_config::Host;
 use maykr_core::{
-    ArenaName, Call, CommitId, GuardCall, GuardRules, LaunchSpec, ProjectKey, SeatAddress,
-    SummonId, Unpublished, Worktree, WorktreeError, Worktrees,
+    ArenaName, Call, CommitId, GuardCall, GuardRules, LaunchSpec, ProjectKey, RoleName,
+    SeatAddress, SummonId, Unpublished, Worktree, WorktreeError, Worktrees,
 };
 use maykr_daemon::allowed::Allowed;
 use maykr_daemon::launch::{Ground, Place, Placing};
 use maykr_daemon::programs::{ArenaPrograms, PROGRAMS};
 use maykr_daemon::tools::LocalExec;
-use maykr_daemon::{ArenaFiles, Contacts, Home, guard_rules};
+use maykr_daemon::{ArenaFiles, Author, Contacts, Home, guard_rules};
 use maykr_forge_git::GitForge;
 use maykr_guard_dcg::{RULES_FILE, TRIAL, rules_file, shipped};
 use maykr_harness_claude::NAME as HARNESS;
 use maykr_harness_claude::provision::ClaudeRelease;
 use maykr_shims::guard::{NO, call, question};
-use maykr_shims::{ACTIVATE, ACTIVATE_SCRIPT, Session, TOOLS, materialise, session_env};
+use maykr_shims::{ACTIVATE, ACTIVATE_SCRIPT, Commits, Session, TOOLS, materialise, session_env};
 use maykr_worktree_wt::WtWorktrees;
 
 use crate::arena_tools::mend_guard;
@@ -194,6 +194,23 @@ pub struct Seats {
     /// These are the places of onboarding sessions (see `onboard`): each
     /// works in the checkout its launch names, and no worktree is made.
     pub in_checkout: bool,
+    /// Who the commits of the sessions are by. `None`: git refuses them.
+    pub author: Option<Author>,
+    /// The role whose sessions commit as the Slayer instead: with the name
+    /// git has on their host.
+    pub commits_as_slayer: Option<RoleName>,
+}
+
+impl Seats {
+    fn commits(&self, role: &RoleName) -> Commits {
+        if self.commits_as_slayer.as_ref() == Some(role) {
+            return Commits::User;
+        }
+        match self.author.clone() {
+            Some(Author { name, email }) => Commits::By { name, email },
+            None => Commits::Nobody,
+        }
+    }
 }
 
 /// The session's `PATH` behind its shims: the directory of its CLI, then
@@ -424,12 +441,13 @@ impl Placing for Seats {
             path,
             worktree: work.clone(),
             maykr: programs.maykr.clone(),
+            commits: self.commits(&spec.role),
         };
         let mut env = BTreeMap::from(maykr_browser_ab::session_env(id));
         for (name, value) in session_env(&session) {
             let name = text("the name of a variable", name)?;
             // In the Slayer's own checkout `git` stays the Slayer's: its
-            // credentials are not replaced by those of a seat.
+            // credentials and its name are not replaced by those of a seat.
             if self.in_checkout && name.starts_with("GIT_") {
                 continue;
             }

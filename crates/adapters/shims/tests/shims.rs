@@ -13,8 +13,8 @@ use std::process::{Command, Output, Stdio};
 
 use maykr_git_lab::{Scratch, clean_env, git_program};
 use maykr_shims::{
-    ACTIVATE, ACTIVATE_SCRIPT, MARKER_ENV, MARKER_FILE_ENV, MAYKR_ENV, REFUSED, SHIMS_ENV, Session,
-    TOOLS, WORKTREE_ENV, materialise, session_env,
+    ACTIVATE, ACTIVATE_SCRIPT, Commits, MARKER_ENV, MARKER_FILE_ENV, MAYKR_ENV, REFUSED, SHIMS_ENV,
+    Session, TOOLS, WORKTREE_ENV, materialise, session_env,
 };
 
 /// The shim program of this crate.
@@ -860,6 +860,7 @@ fn credential(host: &Host, maykr: &Path, operation: &str, input: &str) -> Output
         path: host.path(),
         worktree: host.worktree.clone(),
         maykr: maykr.to_owned(),
+        commits: Commits::Nobody,
     };
     let mut command = Command::new("/bin/sh");
     command.args(["-c", "\"$@\"", "sh", "git", "credential", operation]);
@@ -892,6 +893,7 @@ fn the_environment_of_a_session_puts_the_shims_first_and_names_the_worktree() {
         path: "/usr/local/bin:/usr/bin".into(),
         worktree: "/state/worktrees/bead/sentinel/maykr-1".into(),
         maykr: "/opt/maykr/bin/maykr".into(),
+        commits: Commits::User,
     };
 
     let env = session_env(&session);
@@ -925,7 +927,100 @@ fn the_environment_of_a_session_puts_the_shims_first_and_names_the_worktree() {
             .all(|(name, _)| markers.iter().all(|marker| name != marker))
     );
     let names: Vec<&str> = env.iter().map(|(name, _)| name.to_str().unwrap()).collect();
-    assert_eq!(names.len(), 12, "{names:?}");
+    assert_eq!(names.len(), 14, "{names:?}");
+    // git counts from nought: an entry past the count would not be read.
+    assert_eq!(value("GIT_CONFIG_COUNT"), "4");
+    assert_eq!(value("GIT_CONFIG_KEY_3"), "user.useConfigOnly");
+    assert_eq!(value("GIT_CONFIG_VALUE_3"), "true");
+}
+
+/// What `git commit` in the seat's worktree does in a Session whose commits
+/// are by `commits`, on a host whose git has this configuration. Gives who
+/// the commit is by, author and committer, or what git said.
+fn commits(host: &Host, commits: Commits, configured: &str) -> Result<String, String> {
+    let global = host.home().join("gitconfig");
+    fs::write(&global, configured).unwrap();
+    let session = Session {
+        shims: host.shims.clone(),
+        path: host.path(),
+        worktree: host.worktree.clone(),
+        maykr: host.maykr(),
+        commits,
+    };
+    let git = |args: &[&str]| {
+        let mut command = Command::new(git_program());
+        command.env_clear().envs(clean_env(&host.home()));
+        for role in ["AUTHOR", "COMMITTER"] {
+            for what in ["NAME", "EMAIL"] {
+                command.env_remove(format!("GIT_{role}_{what}"));
+            }
+        }
+        command.env("GIT_CONFIG_GLOBAL", &global);
+        command.envs(session_env(&session));
+        command.current_dir(&host.worktree).args(args);
+        command.output().unwrap()
+    };
+    let made = git(&["commit", "-q", "--allow-empty", "-m", "Work"]);
+    if !made.status.success() {
+        return Err(err(&made));
+    }
+    let by = git(&["log", "-1", "--format=%an <%ae>, %cn <%ce>"]);
+    Ok(out(&by).trim().to_owned())
+}
+
+/// A git that has the name and the address of a person in every place it
+/// looks for one.
+const PERSON: &str = "[user]\n\tname = Some Person\n\temail = person@example.invalid\n\
+                      [author]\n\tname = Some Person\n\temail = person@example.invalid\n\
+                      [committer]\n\tname = Some Person\n\temail = person@example.invalid\n";
+
+/// A host that signs every commit looks for the key of the committer, or has
+/// that of the person: a commit of the Project's name needs neither.
+#[test]
+#[ignore = "full check: needs the real git"]
+fn a_commit_in_the_name_of_the_project_is_not_signed_by_the_person_of_the_host() {
+    let host = Host::new("signed");
+    let signs = format!("{PERSON}[commit]\n\tgpgSign = true\n[gpg]\n\tprogram = /usr/bin/false\n");
+    let bot = Commits::By {
+        name: "Widget Factory".to_owned(),
+        email: "factory@example.invalid".to_owned(),
+    };
+    let by = "Widget Factory <factory@example.invalid>";
+    assert_eq!(commits(&host, bot, &signs), Ok(format!("{by}, {by}")));
+
+    // Who commits as the person signs as the person, too.
+    let refused = commits(&host, Commits::User, &signs).unwrap_err();
+    assert!(refused.contains("failed to sign"), "{refused}");
+}
+
+#[test]
+#[ignore = "full check: needs the real git"]
+fn a_commit_of_a_session_is_by_whom_it_was_given_and_else_by_nobody() {
+    let host = Host::new("author");
+    let name = "widget-factory[bot]";
+    let email = "7+widget-factory[bot]@example.invalid";
+    let bot = || Commits::By {
+        name: name.to_owned(),
+        email: email.to_owned(),
+    };
+
+    for configured in ["", PERSON] {
+        let by = commits(&host, bot(), configured);
+        assert_eq!(by, Ok(format!("{name} <{email}>, {name} <{email}>")));
+        // Nobody was named: no guess, and not the person whose host it is.
+        let refused = commits(&host, Commits::Nobody, configured).unwrap_err();
+        assert!(refused.contains("empty ident name"), "{refused}");
+        assert!(!refused.contains("git config"), "{refused}");
+    }
+
+    // The user of the host: what its git has, and no guess where it has none.
+    let person = "Some Person <person@example.invalid>";
+    assert_eq!(
+        commits(&host, Commits::User, PERSON),
+        Ok(format!("{person}, {person}"))
+    );
+    let refused = commits(&host, Commits::User, "").unwrap_err();
+    assert!(refused.contains("auto-detection is disabled"), "{refused}");
 }
 
 #[test]

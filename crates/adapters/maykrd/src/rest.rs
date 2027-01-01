@@ -273,6 +273,8 @@ impl Shared {
             programs::approvals(&self.home, project).map_err(|error| error.to_string())?;
         let mut seats = Seats {
             contacts: self.ways.contacts(),
+            author: forge.author.clone(),
+            commits_as_slayer: files.commits_as_slayer.clone(),
             ..Seats::default()
         };
         for role in files.config.roles.values() {
