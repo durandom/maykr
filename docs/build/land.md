@@ -93,11 +93,17 @@ receipt, and the rest is the daemon's. No code fits.
   write can go.
 - **A Project that exists has a role file of its own.** Without `acts_as = "slayer"` in it the UAC lands with the
   App's token, and the forge refuses that where the main line is protected. The old key is refused when read.
+- A Project whose rules name another coordinating role and that still has the shipped `uac.toml` is refused when it is
+  read, with the line to take out: only that role may act as the Slayer.
 - Between the last question and the push there is a moment in which a hold comes too late. It is the time of one push.
 - Who was told that a head may land and never lands it is not woken again. `maykr waits` shows it, and the UAC reads
   that on every wake.
 - The repository of the landing does not see what only the checkout configures: a helper in its `.git/config`, or an
   `includeIf "gitdir:"`. Login and name have to be in the configuration of the user.
+- A credential helper that asks at the screen, as that of a system keychain can, answers nobody in a Session of the mux.
+  The command then ends after two minutes and says that git did not come back. Apple's git has such a helper in its
+  own configuration, before the user's. An empty `helper =` line before the user's own one drops it. The stage of the
+  rehearsal does so.
 - A command that is killed leaves its temporary directory `maykr-land-*`. It holds no secret.
 - Merges of a landing are not signed, also where the host signs every commit.
 - The git of the UAC's host must know `merge-tree --write-tree` (2.38) for a merge. An older one says so and lands

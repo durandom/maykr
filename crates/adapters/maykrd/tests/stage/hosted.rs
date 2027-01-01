@@ -92,9 +92,10 @@ impl Stage {
     /// Gives the user of an Arena the landing identity, in the
     /// configuration of the git there. `home`: where its Sessions live.
     pub(super) fn the_user_has_a_login(&self, home: &Path) {
+        // The empty helper drops every one this host has configured.
         let text = format!(
             "[user]\n\tname = Some Person\n\temail = person@example.invalid\n\
-             [credential]\n\thelper = store --file='{}'\n",
+             [credential]\n\thelper =\n\thelper = store --file='{}'\n",
             self.forge.landing_file().display()
         );
         fs::write(home.join(".gitconfig"), text).unwrap();
