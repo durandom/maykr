@@ -14,7 +14,6 @@
 //! these tests.
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
@@ -104,8 +103,7 @@ fn stand_in(says: &str) -> String {
 
 fn write_script(path: &Path, text: &str) {
     fs::create_dir_all(path.parent().expect("a parent")).expect("a directory");
-    fs::write(path, text).expect("a script");
-    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).expect("mode");
+    maykr_testkit::put_program(path, text);
 }
 
 /// A throwaway host that says it is `system`.

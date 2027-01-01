@@ -8,3 +8,5 @@ publish.workspace = true
 
 [dependencies]
 maykr-core = { path = "../../maykr-core" }
+# The one way to put a program in place that is started.
+maykr-testkit = { path = "../../maykr-testkit" }

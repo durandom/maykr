@@ -4,6 +4,9 @@
 # interrupt ends everything it started. The parts are stand-ins that do what a
 # test tells them; nothing is built.
 set -eu
+# In which order ls names the programs is a matter of the locale.
+LC_ALL=C
+export LC_ALL
 
 here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 tmp=$(CDPATH='' cd -- "$(mktemp -d)" && pwd -P)

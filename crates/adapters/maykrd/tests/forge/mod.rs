@@ -279,8 +279,7 @@ impl Forge {
         );
         let file = path.join("hooks/update");
         fs::create_dir_all(path.join("hooks")).unwrap();
-        fs::write(&file, hook).unwrap();
-        fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
+        maykr_testkit::put_program(&file, hook);
         path
     }
 

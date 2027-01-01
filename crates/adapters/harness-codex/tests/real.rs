@@ -32,7 +32,6 @@ mod support;
 
 use std::collections::BTreeSet;
 use std::io::{BufRead, BufReader, Write};
-use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
@@ -136,8 +135,7 @@ impl Daemon {
         let token = env::TOKEN_FILE;
         let words = format!("printf '%s\\n' \"$* ${token}\"");
         let script = format!("#!/bin/sh\n{words} | {TALKS} -U '{socket}'\n");
-        std::fs::write(&maykr, script).expect("a script");
-        std::fs::set_permissions(&maykr, PermissionsExt::from_mode(0o755)).expect("a mode");
+        maykr_testkit::put_program(&maykr, script);
         maykr
     }
 }

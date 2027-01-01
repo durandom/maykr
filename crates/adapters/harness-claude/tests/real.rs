@@ -348,14 +348,12 @@ fn the_real_program_starts_without_a_question_and_acts_on_its_first_message() {
     // A stand-in for the CLI: what the session is told to run first.
     let maykr = bin.join("maykr");
     let script = format!("#!/bin/sh\necho \"brief: probe=${PROBE}\"\n");
-    std::fs::write(&maykr, script).expect("a script");
-    std::fs::set_permissions(&maykr, std::fs::Permissions::from_mode(0o755)).expect("a program");
+    maykr_testkit::put_program(&maykr, script);
 
     // A stand-in for the guard: it notes what it is asked, and lets it go.
     let (guard, noted) = (bin.join("guard"), scratch.0.join("asked"));
     let script = format!("#!/bin/sh\ncat >>'{}'\n", noted.display());
-    std::fs::write(&guard, script).expect("a script");
-    std::fs::set_permissions(&guard, std::fs::Permissions::from_mode(0o755)).expect("a program");
+    maykr_testkit::put_program(&guard, script);
     let guard = GuardCall {
         command: vec![guard.display().to_string()],
     };

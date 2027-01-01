@@ -286,7 +286,6 @@ impl Lab {
     /// this commit, as a ruleset of a hosted forge would.
     pub fn refuse(&self, commit: &CommitId) {
         use std::io::Write;
-        use std::os::unix::fs::PermissionsExt;
 
         let remote = self.remote();
         let mut list = fs::OpenOptions::new()
@@ -297,8 +296,7 @@ impl Lab {
         writeln!(list, "{commit}").expect("the list is written");
         let hook = remote.join("hooks").join("update");
         fs::create_dir_all(remote.join("hooks")).expect("the hooks of the remote");
-        fs::write(&hook, REFUSING_HOOK).expect("the hook");
-        fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).expect("the hook runs");
+        maykr_testkit::put_program(&hook, REFUSING_HOOK);
     }
 }
 

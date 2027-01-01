@@ -22,8 +22,7 @@ const SHIM: &str = env!("CARGO_BIN_EXE_maykr-shim");
 
 fn script(path: &Path, text: &str) {
     fs::create_dir_all(path.parent().expect("a parent")).expect("mkdir");
-    fs::write(path, text).expect("a script");
-    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).expect("chmod");
+    maykr_testkit::put_program(path, text);
 }
 
 fn out(output: &Output) -> String {

@@ -4,8 +4,6 @@
 //! what these tests guard against is a loop that never ends.
 
 use std::fs;
-use std::io::Write;
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
@@ -61,10 +59,10 @@ fn two_builds(scratch: &Scratch, tool: &str) -> [std::path::PathBuf; 2] {
     let dirs = [scratch.path().join("a"), scratch.path().join("b")];
     for dir in &dirs {
         fs::create_dir(dir).unwrap();
-        fs::copy(SHIM, dir.join(tool)).unwrap();
     }
-    let other = fs::OpenOptions::new().append(true).open(dirs[1].join(tool));
-    other.unwrap().write_all(b"another build").unwrap();
+    let build = fs::read(SHIM).unwrap();
+    maykr_testkit::put_program(dirs[0].join(tool), &build);
+    maykr_testkit::put_program(dirs[1].join(tool), [&build, &b"another build"[..]].concat());
     dirs
 }
 
@@ -126,7 +124,7 @@ fn wrapper_loops_stop_at_the_marker_or_hop_limit() {
         let shims = scratch.path().join("shims");
         fs::create_dir(&shims).unwrap();
         let program = shims.join(tool);
-        fs::copy(SHIM, &program).unwrap();
+        maykr_testkit::copy_program(SHIM, &program);
         let wrappers = scratch.path().join("wrappers");
         fs::create_dir(&wrappers).unwrap();
         let wrapper = wrappers.join(tool);
@@ -140,8 +138,7 @@ fn wrapper_loops_stop_at_the_marker_or_hop_limit() {
                 "hop limit reached",
             ),
         ] {
-            fs::write(&wrapper, format!("#!/bin/sh\n{body}\n")).unwrap();
-            fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).unwrap();
+            maykr_testkit::put_program(&wrapper, format!("#!/bin/sh\n{body}\n"));
             let mut command = shim(&program, &scratch, wrappers.as_os_str());
             command.arg("--version").env("TEST_SHIM", &program);
 
@@ -167,13 +164,12 @@ fn in_a_session_a_loop_of_wrappers_ends_too() {
     let shims = scratch.path().join("shims");
     fs::create_dir(&shims).unwrap();
     let program = shims.join("git");
-    fs::copy(SHIM, &program).unwrap();
+    maykr_testkit::copy_program(SHIM, &program);
     let wrappers = scratch.path().join("wrappers");
     fs::create_dir(&wrappers).unwrap();
     let wrapper = wrappers.join("git");
     let body = "#!/bin/sh\nunset MAYKR_GIT_SHIM_ACTIVE\nexec \"$TEST_SHIM\" \"$@\"\n";
-    fs::write(&wrapper, body).unwrap();
-    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).unwrap();
+    maykr_testkit::put_program(&wrapper, body);
     let mut command = shim(&program, &scratch, wrappers.as_os_str());
     command
         .args(["commit", "-m", "x"])

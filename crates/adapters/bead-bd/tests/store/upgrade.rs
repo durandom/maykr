@@ -12,7 +12,6 @@
 //! the throwaway directory.
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::rc::Rc;
@@ -237,8 +236,7 @@ impl Bench {
         let script = self.scratch.path().join(format!("build-{says}/bd"));
         fs::create_dir_all(script.parent().expect("a parent")).expect("a directory");
         let log = self.calls_of(says);
-        fs::write(&script, stand_in(says, broken, &log)).expect("a script");
-        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).expect("mode");
+        maykr_testkit::put_program(&script, stand_in(says, broken, &log));
         self.publish(says, &script);
     }
 

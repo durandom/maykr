@@ -361,16 +361,7 @@ fn a_program_the_repository_names_is_not_run_by_a_look() {
         "post-index-change",
         "reference-transaction",
     ] {
-        fs::write(hooks.join(hook), format!("#!/bin/sh\n{leaves}\n")).expect("a hook");
-        let mut executable = Command::new("/bin/chmod");
-        assert!(
-            executable
-                .arg("+x")
-                .arg(hooks.join(hook))
-                .status()
-                .expect("chmod")
-                .success()
-        );
+        maykr_testkit::put_program(hooks.join(hook), format!("#!/bin/sh\n{leaves}\n"));
     }
 
     let found = bench.look("work/widget-feature");
@@ -436,16 +427,7 @@ fn the_remote_is_asked_from_outside_the_repository_and_without_a_question() {
         notes = notes.display(),
         git = bench.git.display(),
     );
-    fs::write(&noting, script).expect("a script");
-    let mut executable = Command::new("/bin/chmod");
-    assert!(
-        executable
-            .arg("+x")
-            .arg(&noting)
-            .status()
-            .expect("chmod")
-            .success()
-    );
+    maykr_testkit::put_program(&noting, script);
     bench.checkouts = bench
         .checkouts
         .clone()
@@ -709,8 +691,6 @@ fn lives(process: &str) -> bool {
 #[test]
 #[ignore = "full check: waits for a question that is cut off"]
 fn a_question_that_is_cut_off_leaves_none_of_the_programs_it_started() {
-    use std::os::unix::fs::PermissionsExt;
-
     let mut bench = Bench::new();
     bench.make(&Made {
         remotes: vec![(
@@ -738,8 +718,7 @@ fn a_question_that_is_cut_off_leaves_none_of_the_programs_it_started() {
         git = bench.git.display(),
         started = started.display(),
     );
-    fs::write(&asks, script).expect("the stand-in for git");
-    fs::set_permissions(&asks, fs::Permissions::from_mode(0o755)).expect("its rights");
+    maykr_testkit::put_program(&asks, script);
     bench.checkouts = bench
         .checkouts
         .clone()

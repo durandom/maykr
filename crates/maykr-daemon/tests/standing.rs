@@ -7,7 +7,6 @@ use std::ffi::OsStr;
 use std::fs;
 use std::io::Read;
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -34,8 +33,7 @@ fn home(scratch: &Scratch) -> Home {
 fn program(path: &Path, text: &str) {
     // As an installation does it: the new one takes the place in one step.
     let new = path.with_extension("new");
-    fs::write(&new, format!("#!/bin/sh\n{text}\n")).unwrap();
-    fs::set_permissions(&new, fs::Permissions::from_mode(0o755)).unwrap();
+    maykr_testkit::put_program(&new, format!("#!/bin/sh\n{text}\n"));
     fs::rename(&new, path).unwrap();
 }
 

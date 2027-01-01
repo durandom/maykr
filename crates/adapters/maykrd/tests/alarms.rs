@@ -103,6 +103,9 @@ impl Site {
     fn write(&self, name: &str, text: &str, mode: u32) {
         let path = self.path(name);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
+        if mode == 0o755 {
+            return maykr_testkit::put_program(path, text);
+        }
         fs::write(&path, text).unwrap();
         fs::set_permissions(&path, fs::Permissions::from_mode(mode)).unwrap();
     }

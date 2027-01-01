@@ -31,6 +31,10 @@ pub mod worktrees_contract;
 mod not_run;
 pub use not_run::not_run;
 
+// Stand-ins for a program, on the disk.
+mod program;
+pub use program::{copy_program, put_program};
+
 pub use crash::{Crash, Crashed};
 pub use fake_bead_store::FakeBeadStore;
 pub use fake_forge::{FakeForge, FakeForgeBench};

@@ -1171,11 +1171,11 @@ fn with_another_host(script: &str) -> Site {
     let far = site.path("far");
     let script = script.replace("FAR", &far.display().to_string());
     let calls = site.path("calls");
-    site.write(
-        "bin/ssh",
-        &format!("#!/bin/sh\necho called >> '{}'\n{script}", calls.display()),
+    fs::create_dir_all(ssh.parent().unwrap()).unwrap();
+    maykr_testkit::put_program(
+        &ssh,
+        format!("#!/bin/sh\necho called >> '{}'\n{script}", calls.display()),
     );
-    fs::set_permissions(&ssh, fs::Permissions::from_mode(0o755)).unwrap();
     site.write(
         "config/tools.toml",
         &tools(&ssh.display().to_string(), "claude"),

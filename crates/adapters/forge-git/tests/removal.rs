@@ -5,7 +5,6 @@
 mod support;
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 
 use maykr_core::{WorktreeError, Worktrees};
@@ -33,8 +32,7 @@ fn dying(name: &str) -> (Lab, GitForge, PathBuf) {
          exec '{real}' \"$@\"\n",
         tree.path.join("work.txt").display()
     );
-    fs::write(&program, script).unwrap();
-    fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+    maykr_testkit::put_program(&program, script);
     let mut config = config(&lab, "clone");
     config.git = Git::new(&program, lab.home());
     let dying = GitForge::open(config).unwrap();

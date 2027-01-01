@@ -316,7 +316,6 @@ fn no_git_of_the_adapter_reads_what_the_host_configures() {
 #[ignore = "full check: needs the real git"]
 fn no_hook_of_the_clone_runs_for_what_the_adapter_does() {
     use maykr_core::Worktrees;
-    use std::os::unix::fs::PermissionsExt;
 
     let lab = Lab::new("hooks");
     let mut forge = forge_with_main_checkout(&lab);
@@ -326,8 +325,7 @@ fn no_hook_of_the_clone_runs_for_what_the_adapter_does() {
         let path = main.join(".git/hooks").join(hook);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         let script = format!("#!/bin/sh\necho {hook} >> {}\n", marker.display());
-        fs::write(&path, script).unwrap();
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        maykr_testkit::put_program(&path, script);
     }
     let seat = support::seat("sentinel@maykr/maykr-12");
 

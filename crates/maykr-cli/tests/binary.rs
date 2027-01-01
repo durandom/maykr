@@ -975,8 +975,7 @@ impl OldShop {
         // The name of the tool is the reader's to know.
         let name = maykr_old_store::HOW.split('`').nth(1).unwrap();
         let tool = shop.at("bin").join(name.split(' ').next().unwrap());
-        fs::write(&tool, script).unwrap();
-        fs::set_permissions(&tool, fs::Permissions::from_mode(0o755)).unwrap();
+        maykr_testkit::put_program(&tool, script);
         shop
     }
 

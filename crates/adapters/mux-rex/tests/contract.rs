@@ -1443,10 +1443,7 @@ fn a_program_that_asks_to_be_brought_back_after_a_restart_is_not_in_a_session_of
     let dir = support::KeptDir::new("resume");
     let (asks, log) = (dir.path().join("asks.sh"), dir.path().join("starts.log"));
     let script = ASKS_TO_COME_BACK.replace("{log}", log.to_str().unwrap());
-    std::fs::write(&asks, script).unwrap();
-    let mut executable = std::fs::metadata(&asks).unwrap().permissions();
-    std::os::unix::fs::PermissionsExt::set_mode(&mut executable, 0o755);
-    std::fs::set_permissions(&asks, executable).unwrap();
+    maykr_testkit::put_program(&asks, script);
     let asks = asks.to_str().unwrap();
     let trusted = format!(
         r#"rex.set("resume.trust.standin", {{ command = {{ "{asks}", {{ "own", "maykrs" }} }} }})"#

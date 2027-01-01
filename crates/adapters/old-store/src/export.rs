@@ -304,9 +304,7 @@ mod tests {
             "#!/bin/sh\nsleep 600 &\necho $! $$ > '{0}.new'\nmv '{0}.new' '{0}'\nwait\n",
             pids.display()
         );
-        fs::write(&tool, script).unwrap();
-        let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
-        fs::set_permissions(&tool, mode).unwrap();
+        maykr_testkit::put_program(&tool, script);
 
         // Long enough for the script to have written its numbers down.
         let patience = Duration::from_millis(1500);
