@@ -18,7 +18,8 @@ use maykr_core::{
     Actor, Bead, BeadError, BeadFilter, BeadId, BeadKind, BeadState, BeadStore, Change, ChangeKind,
     ChangeSeq, CommitId, Fact, FactIntent, Forge, ForgeError, Gate, GateError, GateRun, GateStatus,
     Landing, LandingResult, Ledger, LedgerError, LedgerState, MayLand, Mux, NotLanded, Reaction,
-    ReactionIntent, SeatAddress, SessionId, Standing, Timestamp, Verdict, WaitingOn, field,
+    ReactionIntent, SeatAddress, SessionId, Standing, SummonId, Timestamp, Verdict, WaitingOn,
+    field,
 };
 
 use crate::arrival::{no_longer_stuck, wake};
@@ -165,7 +166,7 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
     /// everybody can see it.
     ///
     /// Until it landed the intent waits in the ledger. Asked twice, it is
-    /// there once. Asked for a bead that is closed because its head landed,
+    /// there once. Asked for a bead whose head landed, closed or not yet,
     /// the answer is that landing.
     pub fn request_landing(
         &mut self,
@@ -186,12 +187,18 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
         }
         let closed = self.store.show(bead)?.state == BeadState::Closed;
         let green = self.judged(bead)?;
+        let mut state = self.ledger.load()?;
+        // It landed already. An open bead may still wait for beads below it
+        // to close. With a head on offer it waits for that one.
+        if let Some(judged) = &green
+            && (closed || !state.offered.contains_key(bead))
+            && let Some(commit) = self.landed_as(&state, bead)?
+        {
+            let head = judged.head.clone();
+            return Ok(Landing::Landed { head, commit });
+        }
         if closed {
-            let head = green.map(|judged| judged.head);
-            return match head.zip(self.landed_as(bead)?) {
-                Some((head, commit)) => Ok(Landing::Landed { head, commit }),
-                None => Err(BeadError::Closed { id: bead.clone() }.into()),
-            };
+            return Err(BeadError::Closed { id: bead.clone() }.into());
         }
         let Some(green) = green.filter(|judged| judged.verdict == Verdict::Green) else {
             return Err(EngineError::NoGreenVerdict { bead: bead.clone() });
@@ -201,7 +208,6 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
             bead: bead.clone(),
             head: head.clone(),
         };
-        let mut state = self.ledger.load()?;
         if state.replaced(bead, &head) {
             return Err(EngineError::NoGreenVerdict { bead: bead.clone() });
         }
@@ -248,8 +254,17 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
     }
 
     /// The commit the latest landing on a bead gave, as the daemon recorded
-    /// it, when nothing was judged there since.
-    fn landed_as(&self, bead: &BeadId) -> Result<Option<CommitId>, BeadError> {
+    /// it or is to record it, when nothing was judged there since.
+    fn landed_as(&self, state: &LedgerState, bead: &BeadId) -> Result<Option<CommitId>, BeadError> {
+        let coming = state.facts.iter().find_map(|held| match &held.fact {
+            Fact::LandingResult {
+                result: LandingResult::Landed { commit },
+            } if held.bead == *bead => Some(commit.clone()),
+            _ => None,
+        });
+        if coming.is_some() {
+            return Ok(coming);
+        }
         let changes = self.store.changes_since(ChangeSeq(0))?;
         let last = changes.into_iter().rev().find(|change| {
             let evidence = matches!(
@@ -330,8 +345,13 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
     /// it: of all the verdicts and landing results the daemon recorded on
     /// the bead, the last one before this change is a green verdict for the
     /// same head. That is the gate run again on a base that moved. A landing
-    /// the remote refused is no end: it is still asked for.
-    pub(crate) fn green_again(&self, change: &Change) -> Result<bool, BeadError> {
+    /// the remote refused is no end as long as it is still asked for, or
+    /// when something came of it since.
+    pub(crate) fn green_again(
+        &self,
+        state: &LedgerState,
+        change: &Change,
+    ) -> Result<bool, BeadError> {
         let ChangeKind::GateVerdict {
             head,
             verdict: Verdict::Green,
@@ -341,14 +361,25 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
             return Ok(false);
         };
         let changes = self.store.changes_since(ChangeSeq(0))?;
+        let asked = Reaction::Land {
+            bead: change.bead.clone(),
+            head: head.clone(),
+        };
+        let asked = state.reactions.iter().any(|held| held.reaction == asked);
+        let ended = changes.iter().any(|later| {
+            let result = matches!(later.what, ChangeKind::LandingResult { .. });
+            result && later.seq > change.seq && later.bead == change.bead
+        });
+        let goes_on = asked || ended;
         let before = changes.iter().rev().find(|earlier| {
-            let evidence = matches!(
-                earlier.what,
-                ChangeKind::GateVerdict { .. }
-                    | ChangeKind::LandingResult {
-                        result: LandingResult::Landed { .. } | LandingResult::Conflict
-                    }
-            );
+            let evidence = match &earlier.what {
+                ChangeKind::GateVerdict { .. } => true,
+                ChangeKind::LandingResult {
+                    result: LandingResult::Refused,
+                } => !goes_on,
+                ChangeKind::LandingResult { .. } => true,
+                _ => false,
+            };
             earlier.seq < change.seq
                 && earlier.bead == change.bead
                 && earlier.actor == Actor::Daemon
@@ -529,27 +560,31 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
             _ => None,
         };
         let gated: Vec<CommitId> = state.reactions.iter().filter_map(gate_of).collect();
-        // Another head was reported for the bead: this one does not land.
-        if twice || gated.iter().any(|other| other != head) {
-            return self.no_landing(state, at);
+        if twice {
+            self.drop_reaction(state, at)?;
+            return Ok(Looked::Dropped);
         }
-        match self.way(bead) {
-            Way::Free => {}
-            Way::Wait => {
-                // Who asked got a no, and is woken when it may land.
-                if asked && state.reactions[at].base.take().is_some() {
-                    self.ledger.save(state)?;
-                }
-                return Ok(Looked::Waits(self.why_wait(bead)));
-            }
+        // Another head was reported for the bead since: this one does not
+        // land any more. It may have landed before.
+        let newer = state.replaced(bead, head) || gated.iter().any(|other| other != head);
+        let free = match self.way(bead) {
+            Way::Free => true,
+            Way::Wait => false,
             Way::Gone => return self.no_landing(state, at),
-        }
+        };
 
+        // It may have landed by now, also when it may no more: under a hold
+        // too, for to write that down lands nothing.
+        let mut onto = state.reactions[at].base.clone();
+        if onto.is_none() && asked && !free {
+            let judged = self.judged(bead).ok().flatten();
+            let judged = judged.filter(|judged| judged.head == *head);
+            onto = judged.map(|judged| judged.base);
+        }
         let mut standing = None;
-        if let Some(onto) = state.reactions[at].base.clone() {
-            // It may have landed by now, also when it may no more.
-            let replaced = state.replaced(bead, head) || !gated.is_empty();
-            if !asked && !replaced {
+        if let Some(onto) = onto {
+            let told = state.reactions[at].told || !free;
+            if !asked && told && !newer && gated.is_empty() {
                 match self.forge.base() {
                     // Nothing happened there since the last look.
                     Ok(tip) if tip == onto => {
@@ -557,25 +592,38 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
                         return Ok(Looked::Waits(String::new()));
                     }
                     Ok(_) => {}
-                    Err(error) => return self.not_seen(state, at, &error),
+                    Err(error) => return self.not_seen(state, at, asked, &error),
                 }
             }
             match self.forge.standing(bead, head, &onto) {
                 Ok(Standing::Landed { commit }) => return self.landed(state, at, commit, now),
-                Err(error @ ForgeError::Unavailable { .. }) => {
-                    return self.not_seen(state, at, &error);
+                Err(error @ ForgeError::Unavailable { .. }) if free || newer => {
+                    return self.not_seen(state, at, asked, &error);
                 }
                 other => standing = Some((onto, other)),
             }
         }
-        // A newer head was reported, and the daemon has not come to it yet.
-        if state.replaced(bead, head) {
+        if newer {
             return self.no_landing(state, at);
+        }
+        if !free {
+            let held = &mut state.reactions[at];
+            // Who asked got a no, and is woken when it may land.
+            let mut changed = asked && std::mem::take(&mut held.told);
+            if let Some((_, Err(ForgeError::BaseMoved { .. }))) = standing {
+                changed |= held.base.take().is_some();
+                held.told = false;
+            }
+            if changed {
+                self.ledger.save(state)?;
+            }
+            return Ok(Looked::Waits(self.why_wait(bead)));
         }
         // The gate runs for it, or its verdict is not on the bead yet.
         let coming = state.facts.iter().any(|fact| fact.bead == *bead);
         if !gated.is_empty() || coming {
             if !gated.is_empty() && state.reactions[at].base.take().is_some() {
+                state.reactions[at].told = false;
                 self.ledger.save(state)?;
             }
             return Ok(Looked::Waits("the gate runs for it".to_owned()));
@@ -595,9 +643,10 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
             Ok(Standing::Conflict) => self.came(state, at, LandingResult::Conflict, now),
             Ok(Standing::Ready(may)) => {
                 let held = &mut state.reactions[at];
-                let new = held.base.as_ref() != Some(&green.base);
+                let new = !held.told || held.base.as_ref() != Some(&green.base);
                 if new {
                     held.base = Some(green.base);
+                    held.told = true;
                     held.failed = None;
                 }
                 let seen = held.unseen.take().is_some();
@@ -618,13 +667,14 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
                 };
                 let held = &mut state.reactions[at];
                 (held.base, held.unseen, held.failed) = (None, None, None);
+                held.told = false;
                 let intent = ReactionIntent::new(held.change, again, BASE_MOVED, now);
                 state.reactions.push(intent);
                 forget_may_land(state, bead);
                 self.ledger.save(state)?;
                 Ok(Looked::Waits(MOVED.to_owned()))
             }
-            Err(error @ ForgeError::Unavailable { .. }) => self.not_seen(state, at, &error),
+            Err(error @ ForgeError::Unavailable { .. }) => self.not_seen(state, at, asked, &error),
         }
     }
 
@@ -648,14 +698,19 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
         }
     }
 
-    /// The forge could not say how it stands: keeps why.
+    /// The forge could not say how it stands: keeps why. Who asked got a
+    /// no, and is woken when it may land.
     fn not_seen(
         &mut self,
         state: &mut LedgerState,
         at: usize,
+        asked: bool,
         error: &ForgeError,
     ) -> Result<Looked, LedgerError> {
         let why = error.to_string();
+        if asked && std::mem::take(&mut state.reactions[at].told) {
+            self.ledger.save(state)?;
+        }
         self.note_unseen(state, at, Some(why.clone()))?;
         Ok(Looked::Waits(why))
     }
@@ -673,16 +728,34 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
         self.ledger.save(state)
     }
 
-    /// Wakes the coordinating role for a head that may land now. `after` is
-    /// the latest change: each time it has to wait anew gives a summon of
-    /// its own.
+    /// Wakes the coordinating role for a head that may land now, unless a
+    /// summon about it is on its way.
+    ///
+    /// Each time it has to wait anew gives a summon of its own, so its
+    /// number is that of the latest change there is (`last`). Heads that may
+    /// land at the same moment would have the same: the next one takes the
+    /// number before.
     fn tell_it_may_land(
         &self,
         state: &mut LedgerState,
         bead: &BeadId,
-        after: ChangeSeq,
+        last: ChangeSeq,
         now: Timestamp,
     ) {
+        let about_it = |id: &SummonId| id.rule().as_str() == MAY_LAND_RULE;
+        let on_its_way = state.intents.iter().any(|(id, intent)| {
+            let unread = intent.receipt.is_none() && intent.stalled.is_none();
+            about_it(id) && intent.bead == *bead && unread
+        });
+        if on_its_way {
+            return;
+        }
+        let taken = |seq: u64| {
+            let ids = state.intents.keys().chain(state.ran.keys());
+            ids.filter(|id| about_it(id)).any(|id| id.seq().0 == seq)
+        };
+        let after = (1..=last.0).rev().find(|seq| !taken(*seq));
+        let after = after.map_or(last, ChangeSeq);
         let reason = format!(
             "The head of this bead may land now: run `maykr land {bead}`. Nothing lands by itself."
         );

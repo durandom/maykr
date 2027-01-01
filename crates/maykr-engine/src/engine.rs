@@ -269,7 +269,7 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
             // The gate ran again for a head that was green already,
             // because the base had moved before its landing: the landing
             // is asked for, and who is to land is woken when it may.
-            if change.actor == Actor::Daemon && self.green_again(change)? {
+            if change.actor == Actor::Daemon && self.green_again(&state, change)? {
                 state.cursor = change.seq;
                 continue;
             }

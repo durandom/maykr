@@ -28,16 +28,14 @@ fn land(bead: &BeadId, head: &CommitId) -> Reaction {
     }
 }
 
-/// The landings the ledger still has in hand, each with whether it is
-/// under way.
+/// The landings the ledger still has in hand, each with whether who is to
+/// land knows that it may.
 fn in_hand(w: &World) -> Vec<(Reaction, bool)> {
     let reactions = w.ledger.state().reactions;
     let lands = reactions
         .into_iter()
         .filter(|held| matches!(held.reaction, Reaction::Land { .. }));
-    lands
-        .map(|held| (held.reaction, held.base.is_some()))
-        .collect()
+    lands.map(|held| (held.reaction, held.told)).collect()
 }
 
 /// Why a landing waits, as who asked for it is told.
@@ -61,6 +59,26 @@ fn may_land(w: &World) -> usize {
     let intents = w.ledger.state().intents;
     let about_it = |id: &&maykr_core::SummonId| id.rule().as_str() == MAY_LAND_RULE;
     intents.keys().filter(about_it).count()
+}
+
+/// The beads the coordinating role was told of that may land, in the order
+/// of the ids.
+fn told_of(w: &World) -> Vec<BeadId> {
+    let intents = w.ledger.state().intents.into_iter();
+    let told = intents.filter(|(id, _)| id.rule().as_str() == MAY_LAND_RULE);
+    let mut beads: Vec<BeadId> = told.map(|(_, intent)| intent.bead).collect();
+    beads.sort();
+    beads
+}
+
+/// The daemon said that the head may land, and who asked put it there and
+/// told nobody.
+fn pushed_in_silence(w: &World, bead: &BeadId, at: u64) {
+    let asked = (w.engine()).request_landing(&agent(&uac()), bead, None, t(at));
+    let Ok(Landing::May(may)) = asked else {
+        panic!("it may land, got: {asked:?}");
+    };
+    assert_eq!(w.put(&may), None);
 }
 
 fn result(result: LandingResult) -> ChangeKind {
@@ -686,6 +704,224 @@ fn a_newer_head_takes_back_what_the_older_one_was_allowed() {
     w.engine().tick(t(10)).unwrap();
     assert_eq!(in_hand(&w), []);
     assert_eq!(w.forge.landings(), []);
+}
+
+#[test]
+fn two_heads_that_may_land_at_the_same_moment_are_both_told() {
+    for remote_away in [true, false] {
+        let w = world();
+        w.judged(&w.one, "s-1", &commit('1'));
+        w.judged(&w.two, "s-2", &commit('2'));
+        w.engine().pump(t(6)).unwrap();
+        match remote_away {
+            true => w.forge.make_unavailable(),
+            false => w.steer(Action::Hold, &w.mission),
+        }
+        for bead in [&w.one, &w.two] {
+            waits(w.land(&agent(&uac()), bead, t(7)));
+        }
+        match remote_away {
+            true => w.forge.make_available(),
+            false => w.steer(Action::ClearHold, &w.mission),
+        }
+
+        for second in 8..11 {
+            w.engine().tick(t(second)).unwrap();
+        }
+
+        let both = [w.one.clone(), w.two.clone()];
+        assert_eq!(told_of(&w), both, "remote away: {remote_away}");
+    }
+}
+
+#[test]
+fn a_remote_that_went_away_after_the_yes_wakes_the_coordinating_role_when_it_is_back() {
+    let w = world();
+    let head = commit('1');
+    w.judged(&w.one, "s-1", &head);
+    w.engine().pump(t(6)).unwrap();
+    let asked = (w.engine()).request_landing(&agent(&uac()), &w.one, None, t(6));
+    assert!(matches!(asked, Ok(Landing::May(_))), "{asked:?}");
+    w.forge.make_unavailable();
+    let why = waits(w.land(&agent(&uac()), &w.one, t(7)));
+    assert!(why.contains("the test cut it off"), "{why}");
+    w.engine().tick(t(8)).unwrap();
+    assert_eq!(may_land(&w), 0);
+
+    w.forge.make_available();
+    w.engine().tick(t(9)).unwrap();
+    w.engine().tick(t(10)).unwrap();
+
+    assert_eq!(told_of(&w), std::slice::from_ref(&w.one));
+    w.land(&agent(&uac()), &w.one, t(11)).unwrap();
+    assert!(w.is_closed(&w.one));
+}
+
+#[test]
+fn a_landing_the_daemon_before_was_at_is_told_to_who_lands_now() {
+    let w = world();
+    let (head, base) = (commit('1'), w.forge.tip());
+    w.judged(&w.one, "s-1", &head);
+    w.engine().pump(t(6)).unwrap();
+    // It saved the base before its own push, and that had no login.
+    let mut state = w.ledger.state();
+    let mut held =
+        maykr_core::ReactionIntent::new(w.last_change(), land(&w.one, &head), "asked", t(6));
+    held.base = Some(base);
+    state.reactions.push(held);
+    w.ledger.set(state);
+
+    w.engine().tick(t(7)).unwrap();
+    w.engine().tick(t(8)).unwrap();
+
+    assert_eq!(told_of(&w), std::slice::from_ref(&w.one));
+}
+
+#[test]
+fn a_head_that_landed_is_seen_under_a_hold_and_without_a_go() {
+    for stop in [Action::Hold, Action::ClearGo] {
+        for asked in [true, false] {
+            let w = world();
+            let head = commit('1');
+            w.judged(&w.one, "s-1", &head);
+            pushed_in_silence(&w, &w.one, 6);
+            w.forge.make_unavailable();
+            w.steer(stop, &w.mission);
+            let why = waits(w.land(&agent(&uac()), &w.one, t(7)));
+            assert!(why.contains("in effect"), "{why}");
+            w.forge.make_available();
+
+            if asked {
+                let commit = w.forge.tip();
+                let said = w.land(&agent(&uac()), &w.one, t(8));
+                assert_eq!(said, Ok(Landing::Landed { head, commit }));
+            } else {
+                w.engine().tick(t(8)).unwrap();
+            }
+
+            assert_eq!(w.facts(&w.one).last(), Some(&landed(&w.forge.tip())));
+            assert!(w.is_closed(&w.one));
+            assert_eq!(in_hand(&w), []);
+        }
+    }
+}
+
+#[test]
+fn a_head_that_was_put_there_by_hand_is_seen_under_a_hold_by_who_asks() {
+    let w = world();
+    let head = commit('1');
+    w.judged(&w.one, "s-1", &head);
+    let may = match maykr_core::Forge::standing(&w.forge, &w.one, &head, &w.forge.tip()) {
+        Ok(maykr_core::Standing::Ready(may)) => may,
+        other => panic!("it may land, got: {other:?}"),
+    };
+    assert_eq!(w.put(&may), None);
+    w.steer(Action::Hold, &w.mission);
+
+    let commit = w.forge.tip();
+    let said = w.land(&Actor::Slayer, &w.one, t(7));
+
+    assert_eq!(said, Ok(Landing::Landed { head, commit }));
+}
+
+#[test]
+fn a_head_that_landed_is_recorded_when_a_newer_one_is_at_the_gate_already() {
+    let w = world();
+    let (old, new) = (commit('1'), commit('2'));
+    w.judged(&w.one, "s-1", &old);
+    pushed_in_silence(&w, &w.one, 6);
+    w.forge.make_unavailable();
+    super::closing::woken_again(&w, &w.one, "s-7", super::closing::offers('2'), 7);
+    w.engine().pump(t(9)).unwrap();
+    w.engine().tick(t(10)).unwrap();
+    assert!(!w.facts(&w.one).contains(&landed(&w.forge.tip())));
+
+    w.forge.make_available();
+    w.engine().tick(t(11)).unwrap();
+
+    assert!(w.facts(&w.one).contains(&landed(&w.forge.tip())));
+    // The bead waits for the newer head.
+    assert!(!w.is_closed(&w.one));
+    assert_eq!(in_hand(&w), []);
+    let base = w.forge.tip();
+    assert_eq!(w.gate.started().last(), Some(&w.run(&w.one, &new, &base)));
+}
+
+#[test]
+fn an_older_head_that_landed_late_is_not_taken_for_the_newer_green_one() {
+    let w = world();
+    let new = commit('2');
+    w.judged(&w.one, "s-1", &commit('1'));
+    pushed_in_silence(&w, &w.one, 6);
+    let base = w.forge.tip();
+    w.forge.make_unavailable();
+    super::closing::woken_again(&w, &w.one, "s-7", super::closing::offers('2'), 7);
+    w.engine().pump(t(9)).unwrap();
+    // The gate had started on the newer head before the remote went away.
+    let mut state = w.ledger.state();
+    for held in &mut state.reactions {
+        if matches!(held.reaction, Reaction::RunGate { .. }) {
+            held.base = Some(base.clone());
+        }
+    }
+    w.ledger.set(state);
+    w.engine().tick(t(10)).unwrap();
+    w.gate.finish_all();
+    w.engine().tick(t(11)).unwrap();
+    w.forge.make_available();
+    w.engine().tick(t(12)).unwrap();
+    assert_eq!(w.facts(&w.one).last(), Some(&landed(&base)));
+
+    let said = w.land(&agent(&uac()), &w.one, t(13));
+
+    let commit = w.forge.tip();
+    assert_eq!(said, Ok(Landing::Landed { head: new, commit }));
+    assert_eq!(w.forge.landings().len(), 2);
+}
+
+#[test]
+fn a_bead_that_landed_and_stays_open_lands_no_second_time() {
+    let w = world();
+    let head = commit('1');
+    w.add(maykr_core::BeadKind::Task, "Below it", Some(&w.one));
+    w.judged(&w.one, "s-1", &head);
+    w.land(&agent(&uac()), &w.one, t(6)).unwrap();
+    assert!(!w.is_closed(&w.one), "a bead below it is open");
+    let before = w.facts(&w.one);
+    assert_eq!(before.last(), Some(&landed(&w.forge.tip())));
+
+    let commit = w.forge.tip();
+    let again = w.land(&agent(&uac()), &w.one, t(7));
+
+    assert_eq!(again, Ok(Landing::Landed { head, commit }));
+    assert_eq!(w.facts(&w.one), before);
+    assert_eq!(in_hand(&w), []);
+}
+
+#[test]
+fn a_refused_head_nobody_asks_for_any_more_is_news_when_it_is_green_again() {
+    let w = world();
+    let head = commit('1');
+    w.judged(&w.one, "s-1", &head);
+    w.engine().pump(t(6)).unwrap();
+    w.forge.refuse(&head);
+    w.land(&agent(&uac()), &w.one, t(7)).unwrap();
+    w.engine().pump(t(8)).unwrap();
+    // The daemon before this one ended the landing with the refusal.
+    let mut state = w.ledger.state();
+    state
+        .reactions
+        .retain(|held| !matches!(held.reaction, Reaction::Land { .. }));
+    w.ledger.set(state);
+
+    super::closing::woken_again(&w, &w.one, "s-7", super::closing::offers('1'), 9);
+    w.engine().pump(t(12)).unwrap();
+    w.gate.finish_all();
+    w.engine().tick(t(13)).unwrap();
+    let wake = summon(w.last_change(), "landing", &uac());
+    w.engine().pump(t(14)).unwrap();
+
+    assert!(w.ledger.state().intents.contains_key(&wake));
 }
 
 #[test]
