@@ -2,13 +2,17 @@
 //! receipt of the summon.
 
 use maykr_core::{
-    Actor, BeadError, BeadId, BeadStore, BeadUpdate, ClaimNumber, Forge, Gate, Ledger, LedgerError,
-    Mux, Receipt, Refused, SeatAddress, SessionEnd, SessionId, SummonId, Timestamp,
+    Actor, BeadError, BeadId, BeadStore, BeadUpdate, ChangeKind, ChangeSeq, ClaimNumber, Forge,
+    Gate, Ledger, LedgerError, Mux, Receipt, Refused, SeatAddress, SessionEnd, SessionId, SummonId,
+    Timestamp, Verdict,
 };
 use thiserror::Error;
 
 use crate::engine::later;
 use crate::{Engine, Mail, WAITING_ON};
+
+/// The most bytes of the evidence of a red verdict a brief carries.
+pub const EVIDENCE_IN_BRIEF: usize = 4096;
 
 /// What a session needs to begin.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -18,7 +22,9 @@ pub struct Brief {
     pub seat: SeatAddress,
     /// The bead of the change it was woken for.
     pub bead: BeadId,
-    /// Why it was woken: the reason of the rule.
+    /// Why it was woken: the reason of the rule. When that was a red
+    /// verdict, the end of its evidence stands below: the file lies with the
+    /// daemon, and the session may be on another host.
     pub reason: String,
     /// The number of the claim on the bead of its seat, when its role
     /// claims. The session needs it to renew and to release.
@@ -110,7 +116,7 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
             summon: id.clone(),
             seat: seat.clone(),
             bead: intent.bead.clone(),
-            reason: intent.reason.clone(),
+            reason: self.with_evidence(id.seq(), &intent.reason)?,
             claim: None,
             mail: self.unhandled(&state, seat)?,
         };
@@ -161,6 +167,27 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
             let _ = self.settle(&mut state);
         }
         Ok(brief)
+    }
+
+    /// The reason of a summon, with the end of the evidence below it when
+    /// the change that woke the seat is a red verdict. Evidence that cannot
+    /// be read is left out: the brief is given all the same.
+    fn with_evidence(&self, seq: ChangeSeq, reason: &str) -> Result<String, BeadError> {
+        let before = ChangeSeq(seq.0.saturating_sub(1));
+        let changes = self.store.changes_since(before)?;
+        let pointer = changes.iter().find_map(|change| match &change.what {
+            ChangeKind::GateVerdict {
+                verdict: Verdict::Red,
+                evidence,
+                ..
+            } if change.seq == seq && change.actor == Actor::Daemon => evidence.as_deref(),
+            _ => None,
+        });
+        let end = pointer.and_then(|pointer| self.gate.read_evidence(pointer, EVIDENCE_IN_BRIEF));
+        Ok(match end {
+            Some(end) => format!("{reason}\n\nThe end of the evidence:\n{}", end.trim_end()),
+            None => reason.to_owned(),
+        })
     }
 }
 

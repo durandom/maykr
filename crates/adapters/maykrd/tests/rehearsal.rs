@@ -181,7 +181,7 @@ fn scenario_1_from_an_idea_to_a_closed_mission_with_the_daemon_killed_on_the_way
         "a session was given a hint"
     );
     assert!(
-        said("typed: ") > 0 && said("Fetch its brief: ") > 0,
+        said("typed: ") > 0 && said("Run exactly this, ") > 0,
         "a pointer was typed to a session"
     );
     stage.every_session_has_its_guard();
@@ -485,9 +485,12 @@ fn scenario_10_two_arenas_on_one_host() {
     assert!(of("uac@widget", "daemon=unix") >= 1);
     // The question went by post and the answer came back by post, typed
     // into the Sentinel's session as a pointer through the second server.
-    assert_eq!(of(&sentinel, "typed: "), of(&sentinel, "Fetch its brief: "));
+    assert_eq!(
+        of(&sentinel, "typed: "),
+        of(&sentinel, "Run exactly this, ")
+    );
     assert!(
-        of(&sentinel, "Fetch its brief: ") >= 1,
+        of(&sentinel, "Run exactly this, ") >= 1,
         "the answer was pointed to"
     );
     assert_eq!(of(&sentinel, "answered by post: 1 mail"), 1);

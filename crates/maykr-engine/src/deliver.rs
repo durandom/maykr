@@ -1,9 +1,11 @@
 //! Delivery: how a summon reaches a seat whose session runs already.
 //!
-//! The daemon types a pointer into the session: one short line that says
-//! which brief to fetch. What the summon is about stays in the work store.
-//! A pointer is safe to repeat, and it is repeated until the session has
-//! fetched the brief: that fetch is the receipt, and nothing else is.
+//! The daemon types a pointer into the session: one short line with the
+//! command that fetches the brief, as it can be pasted into a shell. The
+//! line is a file (`Config::new_summon`). What the summon is about stays in
+//! the work store. A pointer is safe to repeat, and it is repeated until the
+//! session has fetched the brief: that fetch is the receipt, and nothing
+//! else is.
 //!
 //! The rules are those of vega 1.0 (`plugins/post/src/delivery.rs`), put
 //! on what the Mux facade says about a session and on the engine's own
@@ -52,10 +54,39 @@ use std::time::Duration;
 
 use maykr_core::{
     Attached, BlockedOn, Dialog, DialogKind, InputBox, Pointer, ProgramStatus, Seen, SessionView,
-    Source, Timestamp, Told,
+    Source, SummonId, Timestamp, Told,
 };
 
 use crate::engine::later;
+
+/// What is typed into a running session that a new summon waits for, unless
+/// the configuration has another text.
+pub const DEFAULT_NEW_SUMMON: &str = include_str!("../prompts/new-summon.md");
+
+/// Where such a text has the command to run.
+pub const COMMAND: &str = "{command}";
+
+/// The pointer to a summon, with the text maykr ships.
+pub fn pointer(id: &SummonId) -> String {
+    pointer_in(DEFAULT_NEW_SUMMON, id)
+}
+
+/// The pointer to a summon: the text sent to a running session in place of
+/// a second session.
+pub(crate) fn pointer_in(text: &str, id: &SummonId) -> String {
+    let command = format!("maykr brief {}", shell_word(&id.to_string()));
+    text.trim().replace(COMMAND, &command)
+}
+
+/// A word as a shell reads it back unchanged: quoted only when a sign in it
+/// could mean something to one. A bead id may hold any sign but a few.
+fn shell_word(word: &str) -> String {
+    let plain = |sign: char| sign.is_ascii_alphanumeric() || "@:/._-".contains(sign);
+    if word.chars().all(plain) {
+        return word.to_owned();
+    }
+    format!("'{}'", word.replace('\'', r"'\''"))
+}
 
 /// Why a pointer was not typed into the running session of its seat.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -383,6 +414,47 @@ mod tests {
         // A view of nothing at all.
         let nothing = SessionView::unknown(SessionState::Running);
         assert_eq!(decide(&nothing), Err(NotTyped::StatusUnknown));
+    }
+
+    /// The words `maykr` is called with when a shell runs `line`.
+    fn called_with(line: &str) -> Vec<String> {
+        let script = format!("maykr() {{ printf '%s\\n' \"$@\"; }}\n{line}");
+        let out = std::process::Command::new("/bin/sh")
+            .args(["-c", &script])
+            .output()
+            .expect("a shell");
+        assert!(out.status.success(), "{line}: {out:?}");
+        let said = String::from_utf8(out.stdout).expect("text");
+        said.lines().map(str::to_owned).collect()
+    }
+
+    #[test]
+    fn a_pointer_holds_the_command_as_it_can_be_pasted_into_a_shell() {
+        for id in [
+            "42:r3:uac@maykr",
+            "42:r8-gate-red:sentinel@maykr/maykr-0h4c.106",
+            "7:r2:sentinel@maykr/it's",
+            "7:r2:sentinel@maykr/$HOME`id`$(id)",
+            "7:r2:sentinel@maykr/a;b&c|d>e<f",
+            "7:r2:sentinel@maykr/*?[a]{b,c}~!#",
+            "7:r2:sentinel@maykr/\"a\\b\"(c)",
+            "7:r2:sentinel@maykr/gr\u{fc}n",
+        ] {
+            let id: SummonId = id.parse().expect("a summon id");
+            // With the text maykr ships the command is the end of the line.
+            let line = super::pointer(&id);
+            let at = line.find("maykr brief ").expect("the command");
+            assert_eq!(called_with(&line[at..]), ["brief", &id.to_string()]);
+            assert!(!line.contains('\n') && !line.contains(COMMAND), "{line}");
+            // And with any other.
+            let other = pointer_in(COMMAND, &id);
+            assert_eq!(called_with(&other), ["brief", &id.to_string()]);
+        }
+        // What needs no quotes has none.
+        let plain: SummonId = "42:r3:sentinel@maykr/maykr-12.1".parse().unwrap();
+        let line = super::pointer(&plain);
+        assert!(line.ends_with(": maykr brief 42:r3:sentinel@maykr/maykr-12.1"));
+        assert!(line.contains("exactly this") && line.contains("without a filter"));
     }
 
     const DEADLINE: Duration = Duration::from_secs(60);

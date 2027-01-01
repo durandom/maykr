@@ -11,9 +11,9 @@
 # written whether the daemon is still there or not.
 #
 # Files in the run directory: `log` (the output so far, gone when the run
-# is over), `evidence` and then `verdict`, which holds one word, green or
-# red, and marks the end. As long as a process of the group is there and no
-# verdict is, the run is under way.
+# is over), `evidence` and then `verdict`, which holds green, red or, for a
+# check that could not run, "not-run <exit code>", and marks the end. As long
+# as a process of the group is there and no verdict is, the run is under way.
 
 group=$1
 dir=$2
@@ -33,6 +33,10 @@ tool() {
 claim() {
     ( set -C; : > "$dir/settled" ) 2> /dev/null
 }
+
+# A check that is no program (126) or not there (127) says nothing about the
+# work. A script that ends so because it misses a program cannot be told from
+# that, and need not.
 
 # settle <verdict> <what happened>
 settle() {
@@ -60,11 +64,11 @@ check=$!
 wait "$check"
 code=$?
 if claim; then
-    if [ "$code" -eq 0 ]; then
-        settle green "The check passed."
-    else
-        settle red "The check failed: exit code $code."
-    fi
+    case $code in
+    0) settle green "The check passed." ;;
+    126 | 127) settle "not-run $code" "The check could not run: exit code $code." ;;
+    *) settle red "The check failed: exit code $code." ;;
+    esac
     kill -s KILL -- "-$group"
 fi
 # The time ran out at this very moment: the other one writes the verdict

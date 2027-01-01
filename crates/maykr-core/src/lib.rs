@@ -50,7 +50,7 @@ pub use checkout::{Checkout, Checkouts, LookError};
 pub use error::ParseError;
 pub use forge::{Forge, ForgeError};
 pub use forge_token::{FORGE_TOKEN_MAX_LIFE, ForgeToken, ForgeTokenError, ForgeTokens, Repository};
-pub use gate::{Gate, GateError, GateRun, GateStarted, GateStatus};
+pub use gate::{Gate, GateError, GateRun, GateStarted, GateStatus, end_of};
 pub use harness::{Harness, HarnessError};
 pub use harness_config::{ConfigError, HarnessConfig};
 pub use id::{ArenaName, BeadId, CommitId, ProjectKey, RoleName, RuleId, SessionId};

@@ -121,9 +121,11 @@ pub fn evidence(gate: &LocalGate, run: &GateRun) -> String {
 
 /// The check of the bench: it waits until the test lets its run go, then
 /// passes unless the tree holds a file called `fail`.
-const WAITING_CHECK: &str = r#"
+pub const WAITING_CHECK: &str = r#"
 while [ ! -e "$RELEASE/$MAYKR_GATE_HEAD.$MAYKR_GATE_BASE" ]; do sleep 0.05; done
 echo "checked $MAYKR_GATE_BEAD"
+[ ! -e broken ] || no-such-program-anywhere
+[ ! -e broken ] || exit 127
 [ ! -e fail ]
 "#;
 
@@ -137,6 +139,7 @@ pub struct GateLab {
     other_base: CommitId,
     passing: CommitId,
     failing: CommitId,
+    broken: CommitId,
 }
 
 impl GateLab {
@@ -145,6 +148,7 @@ impl GateLab {
         let base = lab.tip();
         let passing = lab.branch("maykr/sentinel/maykr-12", &base, "ok.txt", "ok\n");
         let failing = lab.branch("maykr/sentinel/maykr-13", &base, "fail", "broken\n");
+        let broken = lab.branch("maykr/sentinel/maykr-15", &base, "broken", "\n");
         let other_base = lab.advance();
         let forge = forge(&lab);
         let gate = gate(&lab, &forge, WAITING_CHECK);
@@ -156,6 +160,7 @@ impl GateLab {
             other_base,
             passing,
             failing,
+            broken,
         }
     }
 
@@ -190,6 +195,20 @@ impl GateBench for GateLab {
             &nowhere.parse().expect("a commit id"),
             &self.base,
         )
+    }
+
+    fn unrunnable(&self) -> GateRun {
+        run("maykr-15", &self.broken, &self.base)
+    }
+
+    fn last_words(&self) -> &'static str {
+        "checked maykr-13"
+    }
+
+    fn reconfigure(&mut self) {
+        let mut other = config(&self.lab, &self.forge, WAITING_CHECK);
+        other.env.push(("OTHER".into(), "1".into()));
+        self.gate = LocalGate::new(other).expect("a gate");
     }
 
     fn finish(&mut self, run: &GateRun) {

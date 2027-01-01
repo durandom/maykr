@@ -11,7 +11,9 @@ use maykr_core::{Gate, GateError, GateRun, GateStarted, GateStatus};
 use maykr_gate_local::{ConfigError, LocalGate, inherited_env};
 use maykr_git_lab::Lab;
 use maykr_testkit::gate_contract::GateBench;
-use support::{GateLab, config, evidence, forge, gate, judged, out, run, seen, verdict};
+use support::{
+    GateLab, WAITING_CHECK, config, evidence, forge, gate, judged, out, run, seen, verdict,
+};
 
 /// A check that writes down where it ran and on what, and passes.
 const LOOK: &str = r#"
@@ -300,7 +302,7 @@ fn a_verdict_outlives_the_gate_that_gave_it() {
     let red = bench.gate.status(&failing);
 
     // A restarted daemon builds a new gate over the same directories.
-    let mut again = gate(&bench.lab, &bench.forge, "exit 1");
+    let mut again = gate(&bench.lab, &bench.forge, WAITING_CHECK);
 
     assert_eq!(again.status(&passing), GateStatus::Green);
     assert_eq!(again.status(&failing), red);
@@ -319,7 +321,7 @@ fn a_run_goes_on_while_the_gate_that_started_it_is_gone() {
     let passing = bench.passing();
     bench.gate.start(&passing).unwrap();
 
-    let again = gate(&bench.lab, &bench.forge, "exit 1");
+    let again = gate(&bench.lab, &bench.forge, WAITING_CHECK);
     assert_eq!(again.status(&passing), GateStatus::Running);
     bench.let_go(&passing);
 
@@ -597,4 +599,127 @@ fn the_command_comes_from_the_daemons_home_and_not_from_the_repository() {
         evidence.starts_with("The check failed: exit code 1."),
         "{evidence}"
     );
+}
+
+#[test]
+#[ignore = "full check: needs the real git"]
+fn a_check_that_ends_with_126_or_127_could_not_run_and_the_reason_is_what_it_said_last() {
+    let lab = Lab::new("not-run");
+    let base = lab.tip();
+    let forge = forge(&lab);
+    let started = |command: &[&str]| {
+        let mut config = config(&lab, &forge, "");
+        config.command = command.iter().map(|&word| word.to_owned()).collect();
+        let mut gate = LocalGate::new(config).unwrap();
+        match judged(&mut gate, &run("maykr-12", &base, &base)) {
+            GateStatus::NotRun { reason } => reason,
+            other => panic!("{command:?}: {other:?}"),
+        }
+    };
+
+    // The program is not there, it is no program, and a script misses one.
+    let reason = started(&["no-such-program-anywhere"]);
+    assert!(reason.contains("127"), "{reason}");
+    assert!(reason.contains("no-such-program-anywhere"), "{reason}");
+    let reason = started(&["/etc/hosts"]);
+    assert!(reason.contains("126"), "{reason}");
+    let reason = started(&["sh", "-c", "echo on the way; no-such-tool"]);
+    assert!(reason.contains("127"), "{reason}");
+    assert!(reason.contains("no-such-tool"), "{reason}");
+    assert!(!reason.contains('\n'), "{reason}");
+    // It says nothing, and it says too much.
+    let reason = started(&["sh", "-c", "exit 127"]);
+    assert!(reason.ends_with("127"), "{reason}");
+    let reason = started(&["sh", "-c", "printf '%05000d' 1; exit 127"]);
+    assert!(reason.len() < 400, "{}", reason.len());
+    // Every other code is a verdict.
+    for code in ["125", "128"] {
+        let script = format!("exit {code}");
+        let mut gate = gate(&lab, &forge, &script);
+        assert!(red(&judged(&mut gate, &run("maykr-12", &base, &base))));
+    }
+}
+
+#[test]
+#[ignore = "full check: needs the real git"]
+fn a_check_that_could_not_run_is_tried_again_after_a_while_and_says_so_until_it_ran() {
+    let mut bench = GateLab::new();
+    let run = bench.unrunnable();
+    bench.gate.start(&run).unwrap();
+    bench.finish(&run);
+    let why = bench.gate.status(&run);
+    assert!(matches!(why, GateStatus::NotRun { .. }), "{why:?}");
+
+    // Not at every beat.
+    assert_eq!(bench.gate.start(&run), Ok(GateStarted::AlreadyExists));
+
+    // A while later it is, and as long as that runs the reason stands.
+    let verdict_file = bench.gate.evidence(&run).with_file_name("verdict");
+    let long_ago = std::time::SystemTime::now() - Duration::from_secs(3600);
+    let file = fs::File::options().append(true).open(&verdict_file);
+    file.unwrap().set_modified(long_ago).unwrap();
+    fs::remove_dir_all(bench.lab.dir("release")).unwrap();
+    fs::create_dir_all(bench.lab.dir("release")).unwrap();
+    assert_eq!(bench.gate.start(&run), Ok(GateStarted::New));
+    assert!(!verdict_file.exists(), "it runs");
+    assert_eq!(bench.gate.status(&run), why);
+    assert_eq!(bench.gate.start(&run), Ok(GateStarted::AlreadyExists));
+
+    // The host goes down meanwhile: it is still the same fault.
+    bench.gate.stop(&run);
+    assert_eq!(bench.gate.start(&run), Ok(GateStarted::New));
+    assert_eq!(bench.gate.status(&run), why);
+}
+
+#[test]
+#[ignore = "full check: needs the real git"]
+fn a_change_of_the_command_the_environment_or_a_limit_makes_another_run() {
+    let lab = Lab::new("config-of-a-run");
+    let base = lab.tip();
+    let forge = forge(&lab);
+    let first = config(&lab, &forge, "exit 1");
+    let run = run("maykr-12", &base, &base);
+    assert!(red(&judged(
+        &mut LocalGate::new(first.clone()).unwrap(),
+        &run
+    )));
+    let kept = |config: &maykr_gate_local::Config| {
+        let gate = LocalGate::new(config.clone()).unwrap();
+        red(&gate.status(&run))
+    };
+    assert!(kept(&first));
+
+    let mut command = first.clone();
+    command.command[2] = "exit 2".to_owned();
+    let mut env = first.clone();
+    env.env.push(("PATH".into(), "/elsewhere".into()));
+    let mut time = first.clone();
+    time.time_limit += Duration::from_secs(1);
+    let mut size = first.clone();
+    size.evidence_bytes += 1;
+    for other in [command, env, time, size] {
+        assert!(!kept(&other), "{other:?}");
+    }
+    // The verdict it had is there when the old configuration is again.
+    assert!(kept(&first));
+}
+
+#[test]
+#[ignore = "full check: needs the real git"]
+fn the_evidence_that_is_cut_still_says_what_happened() {
+    let lab = Lab::new("cut");
+    let base = lab.tip();
+    let forge = forge(&lab);
+    let script = "i=0; while [ $i -lt 300 ]; do echo \"line $i\"; i=$((i + 1)); done; exit 7";
+    let mut gate = gate(&lab, &forge, script);
+    let run = run("maykr-12", &base, &base);
+    let GateStatus::Red { evidence } = judged(&mut gate, &run) else {
+        panic!("it fails");
+    };
+
+    let cut = gate.read_evidence(&evidence, 200).unwrap();
+
+    assert!(cut.len() <= 200, "{cut}");
+    assert!(cut.starts_with("The check failed: exit code 7.\n"), "{cut}");
+    assert!(cut.ends_with("line 299\n"), "{cut}");
 }

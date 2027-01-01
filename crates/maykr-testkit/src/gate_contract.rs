@@ -31,6 +31,17 @@ pub trait GateBench {
     /// A run whose head did not arrive: the gate finds it nowhere.
     fn missing(&self) -> GateRun;
 
+    /// A run whose check cannot run: the gate finds no program for it.
+    fn unrunnable(&self) -> GateRun;
+
+    /// What `read_evidence` gives at the pointer of the failing run ends with
+    /// this.
+    fn last_words(&self) -> &'static str;
+
+    /// From now on the gate has another configuration, with which every
+    /// head passes or fails as before.
+    fn reconfigure(&mut self);
+
     /// Lets a run that was started come to its end.
     fn finish(&mut self, run: &GateRun);
 
@@ -81,6 +92,9 @@ cases![
     a_run_that_is_over_is_not_started_again,
     a_verdict_is_for_its_head_on_its_base_and_for_no_other,
     the_same_head_on_another_base_is_a_run_of_its_own,
+    a_verdict_counts_only_for_the_configuration_it_was_made_with,
+    a_check_that_could_not_run_is_no_verdict_and_says_why,
+    the_end_of_the_evidence_is_read_at_its_pointer_and_never_more_than_asked_for,
     a_head_that_did_not_arrive_is_named_and_starts_nothing,
     a_gate_that_cannot_be_reached_starts_nothing_and_knows_nothing,
 ];
@@ -225,6 +239,72 @@ fn the_same_head_on_another_base_is_a_run_of_its_own(bench: &mut dyn GateBench) 
 
     assert_eq!(bench.gate().status(&again), GateStatus::Running);
     assert_eq!(bench.gate().status(&run), GateStatus::Green);
+}
+
+fn a_verdict_counts_only_for_the_configuration_it_was_made_with(bench: &mut dyn GateBench) {
+    let (passing, failing) = (bench.passing(), bench.failing());
+    for run in [&passing, &failing] {
+        started(bench, run);
+        bench.finish(run);
+    }
+
+    bench.reconfigure();
+
+    for run in [&passing, &failing] {
+        let status = bench.gate().status(run);
+        assert!(unknown(&status), "{run:?}: {status:?}");
+        started(bench, run);
+        bench.finish(run);
+    }
+    assert_eq!(bench.gate().status(&passing), GateStatus::Green);
+    let status = bench.gate().status(&failing);
+    assert!(red(&status), "{status:?}");
+}
+
+fn a_check_that_could_not_run_is_no_verdict_and_says_why(bench: &mut dyn GateBench) {
+    let run = bench.unrunnable();
+    started(bench, &run);
+    bench.finish(&run);
+
+    // Asked for again, the gate may try again. Until that is over the
+    // answer stays: whoever asks sees one fault and not many.
+    for _ in 0..3 {
+        match bench.gate().status(&run) {
+            GateStatus::NotRun { reason } => assert!(!reason.trim().is_empty()),
+            other => panic!("the check could not run, got: {other:?}"),
+        }
+        let started = bench.gate().start(&run);
+        assert!(started.is_ok(), "{started:?}");
+    }
+}
+
+fn the_end_of_the_evidence_is_read_at_its_pointer_and_never_more_than_asked_for(
+    bench: &mut dyn GateBench,
+) {
+    let run = bench.failing();
+    started(bench, &run);
+    bench.finish(&run);
+    let GateStatus::Red { evidence } = bench.gate().status(&run) else {
+        panic!("the head fails");
+    };
+    let end = bench.last_words();
+
+    let whole = bench
+        .gate()
+        .read_evidence(&evidence, 100_000)
+        .expect("evidence");
+    assert!(whole.trim_end().ends_with(end), "{whole:?}");
+    for most in [0, 1, end.len(), whole.len() - 1] {
+        let cut = bench
+            .gate()
+            .read_evidence(&evidence, most)
+            .expect("evidence");
+        assert!(cut.len() <= most, "{most}: {cut:?}");
+    }
+    // What the gate did not point to is not read.
+    for other in ["", "/etc/hosts", "no-such-evidence"] {
+        assert_eq!(bench.gate().read_evidence(other, 100), None, "{other:?}");
+    }
 }
 
 fn a_head_that_did_not_arrive_is_named_and_starts_nothing(bench: &mut dyn GateBench) {

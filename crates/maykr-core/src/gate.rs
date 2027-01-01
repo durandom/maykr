@@ -8,6 +8,10 @@ use crate::{BeadId, CommitId};
 /// One run of the gate: a head on a base, on the branch of a bead. This is
 /// what a verdict is for. The same head on another base is another run, and
 /// its verdict says nothing about this one.
+///
+/// A verdict also counts only for the configuration of the gate it was made
+/// with. Under another one the gate has no such run: the caller need not
+/// know, and starts it.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct GateRun {
     /// The bead whose branch is gated.
@@ -38,6 +42,10 @@ pub enum GateStatus {
     /// The head may not land on the base. The evidence is a pointer to why:
     /// a path or a link, not the log itself.
     Red { evidence: String },
+    /// The check could not run: no verdict, and no fault of the head. The
+    /// reason is one line. `start` tries it again when the gate thinks the
+    /// time has come, and until that ended this stays the answer.
+    NotRun { reason: String },
     /// The gate knows no such run, or could not be asked.
     Unknown { reason: String },
 }
@@ -66,9 +74,23 @@ pub enum GateError {
 pub trait Gate {
     /// Starts the run. When the gate knows a run for this head on this base
     /// of this bead already, nothing happens and the answer says so: a run
-    /// that is over keeps its verdict.
+    /// that is over keeps its verdict. One that could not run has none.
     fn start(&mut self, run: &GateRun) -> Result<GateStarted, GateError>;
 
     /// What is known about a run. A verdict, once given, stays.
     fn status(&self, run: &GateRun) -> GateStatus;
+
+    /// What the evidence of a red run says, by the pointer its verdict gave:
+    /// its end, in at most `most` bytes. `None`: it cannot be read, or this
+    /// gate gave no such pointer.
+    fn read_evidence(&self, pointer: &str, most: usize) -> Option<String>;
+}
+
+/// The end of a text in at most `most` bytes, cut between two characters.
+pub fn end_of(text: &str, most: usize) -> &str {
+    let mut from = text.len().saturating_sub(most);
+    while !text.is_char_boundary(from) {
+        from += 1;
+    }
+    &text[from..]
 }

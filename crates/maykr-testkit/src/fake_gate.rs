@@ -2,7 +2,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
-use maykr_core::{CommitId, Gate, GateError, GateRun, GateStarted, GateStatus};
+use maykr_core::{CommitId, Gate, GateError, GateRun, GateStarted, GateStatus, end_of};
 
 use crate::Crash;
 use crate::gate_contract::GateBench;
@@ -25,6 +25,12 @@ struct Inner {
     runs: BTreeMap<GateRun, Option<GateStatus>>,
     /// The heads that fail, each with the pointer to its evidence.
     red: BTreeMap<CommitId, String>,
+    /// What can be read at a pointer.
+    evidence: BTreeMap<String, String>,
+    /// The heads whose check cannot run, each with the reason.
+    broken: BTreeMap<CommitId, String>,
+    /// The runs that could not run and are tried again.
+    again: BTreeSet<GateRun>,
     /// The heads that did not arrive.
     lost: BTreeSet<CommitId>,
     /// Every start that started a run, in order.
@@ -68,6 +74,30 @@ impl FakeGate {
         self.inner.borrow_mut().red.remove(head);
     }
 
+    /// From now on this is what can be read at a pointer.
+    pub fn write_evidence(&self, pointer: &str, text: &str) {
+        let mut inner = self.inner.borrow_mut();
+        inner.evidence.insert(pointer.to_owned(), text.to_owned());
+    }
+
+    /// From now on the check of this head cannot run, for this reason.
+    pub fn break_down(&self, head: &CommitId, reason: &str) {
+        let mut inner = self.inner.borrow_mut();
+        inner.broken.insert(head.clone(), reason.to_owned());
+    }
+
+    /// The check of this head can run again.
+    pub fn mend(&self, head: &CommitId) {
+        self.inner.borrow_mut().broken.remove(head);
+    }
+
+    /// The gate gets another configuration: no run it had counts.
+    pub fn reconfigure(&self) {
+        let mut inner = self.inner.borrow_mut();
+        inner.runs.clear();
+        inner.again.clear();
+    }
+
     /// From now on the gate does not find this head. A run that was started
     /// goes on.
     pub fn lose(&self, head: &CommitId) {
@@ -83,14 +113,20 @@ impl FakeGate {
     /// Nothing happens when the gate has no such run or the run is over.
     pub fn finish(&self, run: &GateRun) {
         let mut inner = self.inner.borrow_mut();
-        let verdict = match inner.red.get(&run.head) {
-            Some(evidence) => GateStatus::Red {
+        let verdict = match (inner.broken.get(&run.head), inner.red.get(&run.head)) {
+            (Some(reason), _) => GateStatus::NotRun {
+                reason: reason.clone(),
+            },
+            (None, Some(evidence)) => GateStatus::Red {
                 evidence: evidence.clone(),
             },
-            None => GateStatus::Green,
+            (None, None) => GateStatus::Green,
         };
-        if let Some(open @ None) = inner.runs.get_mut(run) {
-            *open = Some(verdict);
+        let again = inner.again.remove(run);
+        if let Some(held) = inner.runs.get_mut(run)
+            && (held.is_none() || again)
+        {
+            *held = Some(verdict);
         }
     }
 
@@ -104,7 +140,8 @@ impl FakeGate {
     /// The runs that are under way, whether the gate can be reached or not.
     pub fn running(&self) -> Vec<GateRun> {
         let inner = self.inner.borrow();
-        let open = inner.runs.iter().filter(|(_, verdict)| verdict.is_none());
+        let goes_on = |run: &GateRun| inner.again.contains(run);
+        let open = (inner.runs.iter()).filter(|(run, held)| held.is_none() || goes_on(run));
         open.map(|(run, _)| run.clone()).collect()
     }
 
@@ -130,8 +167,13 @@ impl Gate for FakeGate {
         {
             let mut inner = self.inner.borrow_mut();
             inner.reach()?;
-            if inner.runs.contains_key(run) {
-                return Ok(GateStarted::AlreadyExists);
+            match inner.runs.get(run) {
+                Some(Some(GateStatus::NotRun { .. })) if !inner.again.contains(run) => {
+                    inner.again.insert(run.clone());
+                    return Ok(GateStarted::New);
+                }
+                Some(_) => return Ok(GateStarted::AlreadyExists),
+                None => {}
             }
             if inner.lost.contains(&run.head) {
                 return Err(GateError::HeadMissing {
@@ -163,10 +205,17 @@ impl Gate for FakeGate {
             Some(Some(verdict)) => verdict.clone(),
         }
     }
+
+    fn read_evidence(&self, pointer: &str, most: usize) -> Option<String> {
+        let inner = self.inner.borrow();
+        inner.reach().ok()?;
+        let text = inner.evidence.get(pointer)?;
+        Some(end_of(text, most).to_owned())
+    }
 }
 
-/// The fake on the bench of the Gate contract: one head that passes and one
-/// that fails.
+/// The fake on the bench of the Gate contract: one head that passes, one
+/// that fails, and one whose check cannot run.
 #[derive(Debug)]
 pub struct FakeGateBench {
     gate: FakeGate,
@@ -179,6 +228,8 @@ impl FakeGateBench {
         };
         let evidence = "gate/maykr-13/1.log";
         bench.gate.fail(&bench.failing().head, evidence);
+        bench.gate.write_evidence(evidence, "It failed.\nthe end");
+        bench.gate.break_down(&bench.unrunnable().head, "exit 127");
         bench.gate.lose(&bench.missing().head);
         bench
     }
@@ -227,6 +278,22 @@ impl GateBench for FakeGateBench {
             head: commit('3'),
             base: commit('a'),
         }
+    }
+
+    fn unrunnable(&self) -> GateRun {
+        GateRun {
+            bead: "maykr-15".parse().expect("a bead id"),
+            head: commit('4'),
+            base: commit('a'),
+        }
+    }
+
+    fn last_words(&self) -> &'static str {
+        "the end"
+    }
+
+    fn reconfigure(&mut self) {
+        self.gate.reconfigure();
     }
 
     fn finish(&mut self, run: &GateRun) {

@@ -147,6 +147,27 @@ mod tests {
         assert_eq!(guessed.input, InputBox::Draft);
     }
 
+    /// What the daemon types is a file, so no reading may hang on its words.
+    #[test]
+    fn a_line_of_the_daemon_that_was_not_entered_is_a_draft_whatever_it_says() {
+        let id = "42:r3:sentinel@maykr/it's";
+        for text in ["maykr: run exactly this: {}", "{}", "Los: {} (sofort)"] {
+            let text = text.replace("{}", &format!("maykr brief '{id}'"));
+            let screen = format!("answer\n{RULE}\n\u{276f} {text}\n{RULE}\n  status\n");
+            let reading = read(&lines(&screen), ProgramStatus::Idle);
+            assert_eq!(reading.input, InputBox::Draft, "{text}");
+            // A narrow terminal breaks it over several lines.
+            let wrapped = text.replace(' ', "\n  ");
+            for screen in [
+                format!("answer\n{RULE}\n\u{276f} {wrapped}\n{RULE}\n  status\n"),
+                format!("answer\n\n\u{203a} {wrapped}\n\n  ? for shortcuts\n"),
+            ] {
+                let reading = read(&lines(&screen), ProgramStatus::Idle);
+                assert_eq!(reading.input, InputBox::Draft, "{screen}");
+            }
+        }
+    }
+
     #[test]
     fn a_screen_without_a_known_input_box_is_unknown_never_empty() {
         for screen in ["", "user@host ~ $ ", "plain output\nmore output"] {

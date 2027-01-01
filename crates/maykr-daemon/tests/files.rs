@@ -10,11 +10,13 @@ use std::time::Duration;
 use maykr_core::ProjectKey;
 use maykr_core::rule::{DEFAULT_RULES, RuleSet, SeatScope};
 use maykr_daemon::files::{
-    self, DEFAULT_LIMITS, DEFAULT_ROLES, LIMITS, NOT_ARRIVED, PROMPTS, ProjectFiles, ROLES, RULES,
+    self, DEFAULT_LIMITS, DEFAULT_ROLES, LIMITS, NEW_SUMMON, NOT_ARRIVED, PROMPTS, ProjectFiles,
+    ROLES, RULES,
 };
 use maykr_daemon::{CONFIG_ENV, FilesError, Home, STATE_ENV};
 use maykr_engine::{
-    DEFAULT_HOLD_DEADLINE, DEFAULT_MAX_HOPS, DEFAULT_NOT_ARRIVED, DEFAULT_SILENT_AFTER,
+    DEFAULT_HOLD_DEADLINE, DEFAULT_MAX_HOPS, DEFAULT_NEW_SUMMON, DEFAULT_NOT_ARRIVED,
+    DEFAULT_SILENT_AFTER,
 };
 use scratch::Scratch;
 
@@ -287,6 +289,43 @@ fn a_prompt_that_does_not_say_what_did_not_arrive_is_refused() {
                 assert!(reason.contains("{what}"), "{reason}");
             }
             other => panic!("{text:?} is no such prompt: {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn the_line_for_a_new_summon_is_that_of_the_project_else_of_all_else_the_shipped_one() {
+    let scratch = Scratch::new("files");
+    let home = configured(&scratch);
+    let said = |home: &Home| load(home).unwrap().config.new_summon;
+    assert_eq!(said(&home), DEFAULT_NEW_SUMMON.trim());
+
+    let of_all = home.config().join(PROMPTS).join(NEW_SUMMON);
+    write(&of_all, "For all: {command}\n");
+    assert_eq!(said(&home), "For all: {command}");
+
+    let own = home.project_config(&project()).join(PROMPTS);
+    write(&own.join(NEW_SUMMON), "Here: {command}\n");
+    assert_eq!(said(&home), "Here: {command}");
+}
+
+#[test]
+fn a_line_for_a_new_summon_without_the_command_or_with_a_second_line_is_refused() {
+    let scratch = Scratch::new("files");
+    let home = configured(&scratch);
+    let own = home.project_config(&project()).join(PROMPTS);
+    for (text, why) in [
+        ("", "{command}"),
+        ("Fetch your brief.\n", "{command}"),
+        ("Run this:\n{command}\n", "one line"),
+    ] {
+        write(&own.join(NEW_SUMMON), text);
+        match load(&home) {
+            Err(FilesError::Invalid { path, reason }) => {
+                assert!(path.ends_with("prompts/new-summon.md"), "{path:?}");
+                assert!(reason.contains(why), "{reason}");
+            }
+            other => panic!("{text:?} is no such line: {other:?}"),
         }
     }
 }
