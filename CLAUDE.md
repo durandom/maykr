@@ -52,6 +52,10 @@ this repository itself; a bare `cargo` call outside it must set it too.
 - When you change an adapter: its marked tests too, with
   `cargo test -p <crate> -- --include-ignored`. In front of it,
   `sh scripts/in-memory-tmp.sh` keeps their files in memory: many times faster.
+- In a Session on an Arena without the real tools (work store, guard, worktrees):
+  `MAYKR_TEST_BD=skip MAYKR_TEST_DCG=skip MAYKR_TEST_WT=skip sh scripts/check.sh --full`. It
+  names at its end what was not run. Switch off only a tool that is not there: one that is
+  missing and not switched off is red.
 - Before `main` takes a tree: `sh scripts/gate.sh`, with `MAYKR_TEST_BD` and `MAYKR_TEST_WT`
   naming the two tools by absolute paths. It runs the full check and both rehearsals at once,
   and ends with 0 when all three did. Until then leave the tree alone.

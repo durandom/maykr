@@ -31,7 +31,7 @@ pub fn lander(lab: &Lab, configured: &str, here: &Path) -> UserLander {
     std::fs::create_dir_all(&home).expect("a home");
     let file = home.join(".gitconfig");
     std::fs::write(&file, configured).expect("a configuration");
-    let mut lander = UserLander::new(lab.program(), here);
+    let mut lander = UserLander::new(git_without_the_callers(lab, &home), here);
     for (name, value) in maykr_git_lab::clean_env(&home) {
         // The name is the configuration's to say.
         let name = name.to_str().expect("text").to_owned();
@@ -40,6 +40,33 @@ pub fn lander(lab: &Lab, configured: &str, here: &Path) -> UserLander {
         }
     }
     lander.env("GIT_CONFIG_GLOBAL", file)
+}
+
+/// The `git` of the lab, without the `GIT_*` variables the test was started
+/// with: the git of a user is handed the whole environment, and in a Session
+/// that says who commits and has a credential helper. What a lander is given
+/// by `env` under such a name is set again by `lander` and stays.
+fn git_without_the_callers(lab: &Lab, home: &Path) -> PathBuf {
+    let kept = maykr_git_lab::clean_env(home);
+    let kept = |name: &str| {
+        let of_a_person = name.contains("AUTHOR") || name.contains("COMMITTER");
+        !of_a_person && kept.iter().any(|(held, _)| held == name)
+    };
+    let names: Vec<String> = std::env::vars_os()
+        .filter_map(|(name, _)| name.into_string().ok())
+        .filter(|name| name.starts_with("GIT_") && !kept(name))
+        .collect();
+    if names.is_empty() {
+        return lab.program().to_owned();
+    }
+    let program = home.join("git");
+    let text = format!(
+        "#!/bin/sh\nunset {}\nexec '{}' \"$@\"\n",
+        names.join(" "),
+        lab.program().display()
+    );
+    maykr_testkit::put_program(&program, text);
+    program
 }
 
 /// The configuration of a clone called `name` on a lab.
