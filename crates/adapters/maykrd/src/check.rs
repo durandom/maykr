@@ -485,7 +485,7 @@ fn check_project(
     match files::load(home, project, &known()) {
         Err(error) => report.fix(Status::Wrong, &name, error, "correct the file it names"),
         Ok(files) => {
-            as_slayer = files.commits_as_slayer.clone();
+            as_slayer = files.acts_as_slayer.clone();
             check_roles(&name, &files, report);
             for (role, config) in &files.config.roles {
                 let complete = arenas

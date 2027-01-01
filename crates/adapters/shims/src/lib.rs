@@ -137,7 +137,7 @@ pub struct Session {
     /// The `maykr` executable of the Session: its `git` asks it for a
     /// credential, and the shims ask the daemon through it.
     pub maykr: PathBuf,
-    /// Who its commits are by.
+    /// Who its commits are by. The user of the host logs in as itself, too.
     pub commits: Commits,
 }
 
@@ -148,7 +148,9 @@ pub enum Commits {
     By { name: String, email: String },
     /// Nobody: git refuses to commit, whatever the git of the host has.
     Nobody,
-    /// Whom the git of the host has: the user the Session runs as.
+    /// Whom the git of the host has: the user the Session runs as. With the
+    /// name goes the login: `git` keeps the credential helpers of that user,
+    /// and maykr gives it none.
     User,
 }
 
@@ -196,7 +198,9 @@ fn part_of(bytes: &[u8]) -> &OsStr {
 ///   every helper configured elsewhere is dropped, `maykr git-credential`
 ///   is the one helper, and git names the repository when it asks. The
 ///   configuration lives in the environment of the Session alone: nothing
-///   is written to a repository or to a home, and no secret is in it.
+///   is written to a repository or to a home, and no secret is in it. A
+///   Session that commits as the user of its host (`Commits::User`) has
+///   none of this: it logs in as that user does.
 /// - `GIT_TERMINAL_PROMPT=0`: a `git` without a credential fails; it asks
 ///   nobody.
 /// - `GIT_AUTHOR_NAME`, `GIT_AUTHOR_EMAIL`, `GIT_COMMITTER_NAME` and
@@ -219,23 +223,25 @@ pub fn session_env(session: &Session) -> Vec<(OsString, OsString)> {
     helper.push(quoted(session.maykr.as_os_str()));
     helper.push(" git-credential");
     let given = session.commits.given();
-    let count = if given.is_some() { "5" } else { "4" };
+    let mut configured: Vec<(&str, OsString)> = Vec::new();
+    if session.commits != Commits::User {
+        configured.extend([
+            // An empty value drops every helper configured before this one.
+            ("credential.helper", "".into()),
+            ("credential.helper", helper),
+            ("credential.useHttpPath", "true".into()),
+        ]);
+    }
+    configured.push(("user.useConfigOnly", "true".into()));
+    if given.is_some() {
+        configured.push(("commit.gpgSign", "false".into()));
+    }
     let mut pairs: Vec<(&str, OsString)> = vec![
         ("PATH", path),
         (SHIMS_ENV, session.shims.clone().into_os_string()),
         (WORKTREE_ENV, session.worktree.clone().into_os_string()),
         (MAYKR_ENV, session.maykr.clone().into_os_string()),
         ("GIT_TERMINAL_PROMPT", "0".into()),
-        ("GIT_CONFIG_COUNT", count.into()),
-        // An empty value drops every helper configured before this one.
-        ("GIT_CONFIG_KEY_0", "credential.helper".into()),
-        ("GIT_CONFIG_VALUE_0", "".into()),
-        ("GIT_CONFIG_KEY_1", "credential.helper".into()),
-        ("GIT_CONFIG_VALUE_1", helper),
-        ("GIT_CONFIG_KEY_2", "credential.useHttpPath".into()),
-        ("GIT_CONFIG_VALUE_2", "true".into()),
-        ("GIT_CONFIG_KEY_3", "user.useConfigOnly".into()),
-        ("GIT_CONFIG_VALUE_3", "true".into()),
     ];
     if let Some((name, email)) = given {
         pairs.extend([
@@ -243,12 +249,15 @@ pub fn session_env(session: &Session) -> Vec<(OsString, OsString)> {
             ("GIT_AUTHOR_EMAIL", email.into()),
             ("GIT_COMMITTER_NAME", name.into()),
             ("GIT_COMMITTER_EMAIL", email.into()),
-            ("GIT_CONFIG_KEY_4", "commit.gpgSign".into()),
-            ("GIT_CONFIG_VALUE_4", "false".into()),
         ]);
     }
-    pairs
-        .into_iter()
-        .map(|(name, value)| (name.into(), value))
-        .collect()
+    let count = configured.len().to_string();
+    let named = |(name, value): (&str, OsString)| (name.into(), value);
+    let mut env: Vec<(OsString, OsString)> = pairs.into_iter().map(named).collect();
+    env.push(("GIT_CONFIG_COUNT".into(), count.into()));
+    for (n, (key, value)) in configured.into_iter().enumerate() {
+        env.push((format!("GIT_CONFIG_KEY_{n}").into(), key.into()));
+        env.push((format!("GIT_CONFIG_VALUE_{n}").into(), value));
+    }
+    env
 }

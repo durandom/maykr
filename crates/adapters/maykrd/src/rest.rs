@@ -274,7 +274,7 @@ impl Shared {
         let mut seats = Seats {
             contacts: self.ways.contacts(),
             author: forge.author.clone(),
-            commits_as_slayer: files.commits_as_slayer.clone(),
+            acts_as_slayer: files.acts_as_slayer.clone(),
             ..Seats::default()
         };
         for role in files.config.roles.values() {

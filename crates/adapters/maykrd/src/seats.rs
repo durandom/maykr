@@ -196,14 +196,14 @@ pub struct Seats {
     pub in_checkout: bool,
     /// Who the commits of the sessions are by. `None`: git refuses them.
     pub author: Option<Author>,
-    /// The role whose sessions commit as the Slayer instead: with the name
-    /// git has on their host.
-    pub commits_as_slayer: Option<RoleName>,
+    /// The role whose sessions act as the Slayer at the forge instead: with
+    /// the name and the login git has on their host.
+    pub acts_as_slayer: Option<RoleName>,
 }
 
 impl Seats {
     fn commits(&self, role: &RoleName) -> Commits {
-        if self.commits_as_slayer.as_ref() == Some(role) {
+        if self.acts_as_slayer.as_ref() == Some(role) {
             return Commits::User;
         }
         match self.author.clone() {

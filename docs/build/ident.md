@@ -4,6 +4,9 @@ The commits of a Session are by the name its Project gives, and by nobody else's
 Branch `b-ident`, begun on `bae6e7d`. This file stands in for the entry in `PLAN.md`, which was not
 edited. The names here are made up.
 
+`commits_as`, as it is called here, became `acts_as` before it was released: name and login, and on in the
+shipped `uac.toml`. See `land.md`.
+
 ## What was built
 
 A Project says in its `forge.toml` who the commits of its Sessions are by:

@@ -38,7 +38,9 @@ fn shipped(role: &str) -> String {
 
 /// The one of the UAC as it was before, with these lines above its prompt.
 fn uac(lines: &str) -> String {
-    shipped("uac").replacen("\nprompt = ", &format!("{lines}\nprompt = "), 1)
+    // As whom it acts at the forge came later, and only it may say so.
+    let text = shipped("uac").replacen("acts_as = \"slayer\"\n", "", 1);
+    text.replacen("\nprompt = ", &format!("{lines}\nprompt = "), 1)
 }
 
 /// The configuration of the harness as it was before.

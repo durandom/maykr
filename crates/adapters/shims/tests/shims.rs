@@ -894,7 +894,7 @@ fn the_environment_of_a_session_puts_the_shims_first_and_names_the_worktree() {
         path: "/usr/local/bin:/usr/bin".into(),
         worktree: "/state/worktrees/bead/sentinel/maykr-1".into(),
         maykr: "/opt/maykr/bin/maykr".into(),
-        commits: Commits::User,
+        commits: Commits::Nobody,
     };
 
     let env = session_env(&session);
@@ -928,11 +928,40 @@ fn the_environment_of_a_session_puts_the_shims_first_and_names_the_worktree() {
             .all(|(name, _)| markers.iter().all(|marker| name != marker))
     );
     let names: Vec<&str> = env.iter().map(|(name, _)| name.to_str().unwrap()).collect();
-    assert_eq!(names.len(), 14, "{names:?}");
+    assert_eq!(names.len(), 20, "{names:?}");
     // git counts from nought: an entry past the count would not be read.
-    assert_eq!(value("GIT_CONFIG_COUNT"), "4");
+    assert_eq!(value("GIT_CONFIG_COUNT"), "5");
     assert_eq!(value("GIT_CONFIG_KEY_3"), "user.useConfigOnly");
     assert_eq!(value("GIT_CONFIG_VALUE_3"), "true");
+}
+
+/// The Session that acts as the user of its host has the name and the login
+/// its git has there: nothing set for it touches either.
+#[test]
+fn the_environment_of_a_session_that_acts_as_its_user_leaves_name_and_login_alone() {
+    let session = Session {
+        shims: "/state/shims".into(),
+        path: "/usr/bin".into(),
+        worktree: "/state/worktrees/uac".into(),
+        maykr: "/opt/maykr/bin/maykr".into(),
+        commits: Commits::User,
+    };
+
+    let env = session_env(&session);
+
+    let of_git = env.iter().filter_map(|(name, value)| {
+        let (name, value) = (name.to_str().unwrap(), value.to_str().unwrap());
+        name.starts_with("GIT_").then_some((name, value))
+    });
+    assert_eq!(
+        of_git.collect::<Vec<_>>(),
+        [
+            ("GIT_TERMINAL_PROMPT", "0"),
+            ("GIT_CONFIG_COUNT", "1"),
+            ("GIT_CONFIG_KEY_0", "user.useConfigOnly"),
+            ("GIT_CONFIG_VALUE_0", "true"),
+        ]
+    );
 }
 
 /// What `git commit` in the seat's worktree does in a Session whose commits
