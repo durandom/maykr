@@ -80,6 +80,14 @@ fn quoted(text: &str) -> String {
     out
 }
 
+/// What a declared `forge.toml` says of the one thing nobody was asked for.
+const AUTHOR: &str = "
+# Who the commits of its sessions are by. Until this is filled in git refuses every one.
+# [author]
+# name = \"\"
+# email = \"\"
+";
+
 /// The text of the `forge.toml` of a declaration.
 fn forge_text(declaration: &Declaration) -> String {
     let mut text = String::from("# Declared with `maykr onboard`: where the repository is.\n");
@@ -91,6 +99,7 @@ fn forge_text(declaration: &Declaration) -> String {
         let repository = repository.to_string();
         text.push_str(&format!("repository = {}\n", quoted(&repository)));
     }
+    text.push_str(AUTHOR);
     text
 }
 

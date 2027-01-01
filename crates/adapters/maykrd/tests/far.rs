@@ -13,6 +13,7 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::rc::Rc;
 
 use maykr_api::{MayOpen, Projects};
@@ -390,6 +391,87 @@ fn every_session_is_given_a_browser_of_its_own_and_nothing_is_made_for_it() {
     }
     let asked = format!("{:?}", it.far.calls());
     assert!(!asked.contains("browser"), "{asked}");
+}
+
+/// Starts a session of a seat and commits in its worktree with the
+/// environment it was started with, on a host whose git has this
+/// configuration. Gives who the commit is by, author and committer, or what
+/// git said.
+fn commits_in(it: &mut Far, id: &str, configured: &str) -> Result<String, String> {
+    let id: SummonId = id.parse().unwrap();
+    let mut spec = LaunchSpec::for_summon(&id, &"widget-1".parse().unwrap());
+    spec.run.token = Some(Secret::new(TOKEN));
+    // The shipped roles: a Sentinel needs the other host.
+    let arena = match spec.role.as_str() {
+        "sentinel" => triton(),
+        _ => ganymede(),
+    };
+    it.launching.start(&arena, &id, &spec).unwrap();
+    let run = it.mux.launched(&arena, &id).unwrap().run;
+    let tree = on_disk(it, &arena, run.dir.as_ref().unwrap());
+    let home = it.site.lab.dir("person");
+    fs::create_dir_all(&home).unwrap();
+    fs::write(home.join(".gitconfig"), configured).unwrap();
+    let git = |args: &[&str]| {
+        let mut command = Command::new(it.site.lab.program());
+        command
+            .env_clear()
+            .env("HOME", &home)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .envs(&run.env)
+            .current_dir(&tree)
+            .args(args);
+        command.output().unwrap()
+    };
+    let made = git(&["commit", "-q", "--allow-empty", "-m", "Work"]);
+    if !made.status.success() {
+        return Err(String::from_utf8_lossy(&made.stderr).into_owned());
+    }
+    let by = git(&["log", "-1", "--format=%an <%ae>, %cn <%ce>"]);
+    Ok(String::from_utf8_lossy(&by.stdout).trim().to_owned())
+}
+
+#[test]
+#[ignore = "full check: needs the real git"]
+fn a_session_commits_as_its_project_says_and_never_as_the_person_of_the_host() {
+    let mut it = far();
+    let person = "[user]\n\tname = Some Person\n\temail = person@example.invalid\n";
+    let uac = "2:r1-go:uac@widget";
+    let sentinel = |seq: u32| format!("{seq}:r4-assign:sentinel@widget/widget-1");
+
+    // The Project names nobody: no commit, whatever the host has.
+    it.again();
+    for (seq, configured) in [(1, ""), (2, person)] {
+        let refused = commits_in(&mut it, &sentinel(seq), configured).unwrap_err();
+        assert!(refused.contains("empty ident name"), "{refused}");
+    }
+
+    let forge = it.site.lab.dir("daemon/config/projects/widget/forge.toml");
+    let text = fs::read_to_string(&forge).unwrap();
+    let author =
+        "[author]\nname = \"widget-factory[bot]\"\nemail = \"7+factory@example.invalid\"\n";
+    write(&forge, &format!("{text}\n{author}"));
+    it.again();
+    let bot = "widget-factory[bot] <7+factory@example.invalid>";
+    let by_bot = Ok(format!("{bot}, {bot}"));
+    assert_eq!(commits_in(&mut it, &sentinel(3), ""), by_bot);
+    assert_eq!(commits_in(&mut it, &sentinel(4), person), by_bot);
+    // The coordinating role too, until its file says otherwise.
+    assert_eq!(commits_in(&mut it, uac, person), by_bot);
+
+    it.site.edit(
+        "projects/widget/roles/uac.toml",
+        "scope = ",
+        "commits_as = \"slayer\"\nscope = ",
+    );
+    it.again();
+    let slayer = "Some Person <person@example.invalid>";
+    let uac = "5:r1-go:uac@widget";
+    assert_eq!(
+        commits_in(&mut it, uac, person),
+        Ok(format!("{slayer}, {slayer}"))
+    );
+    assert_eq!(commits_in(&mut it, &sentinel(6), person), by_bot);
 }
 
 #[test]

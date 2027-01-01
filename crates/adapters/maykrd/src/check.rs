@@ -481,9 +481,11 @@ fn check_project(
 ) {
     let name = format!("project {project}");
     let before = report.problems();
+    let mut as_slayer = None;
     match files::load(home, project, &known()) {
         Err(error) => report.fix(Status::Wrong, &name, error, "correct the file it names"),
         Ok(files) => {
+            as_slayer = files.commits_as_slayer.clone();
             check_roles(&name, &files, report);
             for (role, config) in &files.config.roles {
                 let complete = arenas
@@ -536,7 +538,19 @@ fn check_project(
                 evidence::FORGE
             ),
         ),
-        Ok(forge) => check_mint(project, &forge, mint, report),
+        Ok(forge) => {
+            if forge.author.is_none() {
+                let but = as_slayer.map(|role| format!(" but those of the {role}"));
+                let but = but.unwrap_or_default();
+                report.fix(
+                    Status::Note,
+                    &name,
+                    format!("{} names no author: git refuses every commit in its sessions{but}", evidence::FORGE),
+                    format!("write the table [author] with name and email at the end of {}: the account at the forge that pushes for its sessions", evidence::FORGE),
+                );
+            }
+            check_mint(project, &forge, mint, report);
+        }
     }
     let store = maykr_bead_bd::store_dir(home, project);
     if !store.is_dir() {
