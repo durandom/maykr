@@ -3768,6 +3768,18 @@ Project, spend metering, Arena fail-over, role memory, Keycard as a block.
       Open: a role file that was installed before is a copy and does not say push; the UAC brings
       it up to date with the Slayer. A head whose owner gave up is still tried at every beat; the
       coordinating role hears of the giving up, and `maykr waits` shows the row.
+      Done, 2027-01-01, built in the coding session on the Slayer's word, for they stood in the way
+      of every Sentinel. Each was attacked and mended by a second agent; what was decided, what
+      vega 1.0 has for it and what stays open stands in the notes:
+      - `maykr-4n0` and `maykr-7ez`, `docs/build/gate.md`: a check that could not run is no
+        verdict, a verdict counts for the configuration it was made with, and the brief of a red
+        one carries the end of the evidence. The wake-up line names the whole command.
+      - `maykr-8nv`, `docs/build/ident.md`: the commits of a Session are by the `[author]` of the
+        Project's `forge.toml`. Without one git refuses them. No Session takes the Slayer's name
+        by default. Every Project needs its `[author]` before a daemon with this starts.
+      - `maykr-0to` and `maykr-bhn`, `docs/build/tests.md`: a test never opens a program it starts
+        for writing (`maykr_testkit::put_program`), and no script depends on the locale.
+
 ## Prerequisites
 
 Needed by step 11 unless noted. All are the Slayer's to grant or do.

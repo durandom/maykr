@@ -59,6 +59,8 @@ this repository itself; a bare `cargo` call outside it must set it too.
   starts hundreds of processes: `#[ignore = "full check: needs the real git"]`. No other test
   is marked. A contract takes the mark as its first words:
   `forge_contract!(#[ignore = "full check: ..."] || ...)`.
+- A test that writes a program and starts it uses `maykr_testkit::put_program`, never
+  `fs::write`: on Linux the start fails now and then otherwise ("Text file busy").
 - A test that finds its tool switched off returns through `maykr_testkit::not_run(&why)`. The
   check shows these lines at its end; read them.
 
