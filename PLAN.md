@@ -3777,6 +3777,10 @@ Project, spend metering, Arena fail-over, role memory, Keycard as a block.
       - `maykr-8nv`, `docs/build/ident.md`: the commits of a Session are by the `[author]` of the
         Project's `forge.toml`. Without one git refuses them. No Session takes the Slayer's name
         by default. Every Project needs its `[author]` before a daemon with this starts.
+      - `maykr-a1q`, `docs/build/land.md`: the session of the coordinating role lands itself, by
+        `maykr land`, with the Slayer's name and login (`acts_as = "slayer"` in its role file).
+        The daemon says what may land and sees at the remote that it did; it pushes to no main
+        line. When that moved, the gate runs again by itself. `maykr waits` has the reason.
       - `maykr-0to` and `maykr-bhn`, `docs/build/tests.md`: a test never opens a program it starts
         for writing (`maykr_testkit::put_program`), and no script depends on the locale.
 
