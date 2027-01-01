@@ -43,6 +43,9 @@ const OF_A_REPOSITORY: [&str; 12] = [
     "GIT_WORK_TREE",
 ];
 
+/// Says to git whether a hook of its configuration runs.
+const HOOK_RUNS: &str = "MAYKR_GIT_HOOK_RUNS";
+
 /// The `git` an adapter runs, and what it sees.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Git {
@@ -52,6 +55,8 @@ pub struct Git {
     patience: Duration,
     /// It is the git of the user this process runs as.
     of_user: bool,
+    /// The hooks in its configuration that do not run (`hooks_off`).
+    off: Vec<String>,
     /// The Arena it runs on, when that is not this host.
     there: Option<There>,
 }
@@ -111,14 +116,31 @@ impl Ran {
         self.stdout.trim()
     }
 
-    /// The first line of what it complained about, for a reason.
+    /// The first line of what it complained about, for a reason. No address
+    /// in it names a login.
     pub fn complaint(&self) -> String {
         let lines = self.stderr.lines().chain(self.stdout.lines());
         let mut said = lines.map(str::trim).filter(|line| !line.is_empty());
         let line = said.next().unwrap_or("git failed and said nothing");
         let line = line.strip_prefix("fatal: ").unwrap_or(line);
-        line.strip_prefix("error: ").unwrap_or(line).to_owned()
+        without_login(line.strip_prefix("error: ").unwrap_or(line))
     }
+}
+
+/// A text without the logins in the addresses it has: `https://x@host` and
+/// `https://x:y@host` become `https://host`. git leaves out the password of
+/// an address where it shows one, and not a token that is its user name.
+pub(crate) fn without_login(text: &str) -> String {
+    let mut parts = text.split("://");
+    let mut out = parts.next().unwrap_or_default().to_owned();
+    for part in parts {
+        let end = |sign: char| sign == '/' || sign.is_whitespace() || "'\"<>".contains(sign);
+        let host = part.find(end).unwrap_or(part.len());
+        let login = part[..host].rfind('@').map_or(0, |at| at + 1);
+        out.push_str("://");
+        out.push_str(&part[login..]);
+    }
+    out
 }
 
 /// Why a `git` did not run to an end the adapter can use.
@@ -152,6 +174,7 @@ impl Git {
             extra: Vec::new(),
             patience: DEFAULT_PATIENCE,
             of_user: false,
+            off: Vec::new(),
             there: None,
         }
     }
@@ -164,6 +187,32 @@ impl Git {
             of_user: true,
             ..Self::new(program, PathBuf::new())
         }
+    }
+
+    /// The same `git` without the hooks that stand in the configuration it
+    /// reads in a directory. Since 2.54 git runs such, and `core.hooksPath`
+    /// does not stop them.
+    pub(crate) fn hooks_off(mut self, cwd: &Path) -> Result<Self, Failure> {
+        let args = [
+            "config",
+            "-z",
+            "--name-only",
+            "--get-regexp",
+            r"^hook\..*\.",
+        ];
+        let ran = self.run(cwd, &args)?;
+        // 1: there is none.
+        if !matches!(ran.code, Some(0 | 1)) {
+            return Err(Failure::new(ran.complaint()));
+        }
+        let names = ran.stdout.split('\0').filter_map(|key| {
+            let (name, _) = key.strip_prefix("hook.")?.rsplit_once('.')?;
+            Some(name.to_owned())
+        });
+        self.off = names.collect();
+        self.off.sort();
+        self.off.dedup();
+        Ok(self)
     }
 
     /// The same `git` on an Arena that is not this host. The program, the
@@ -246,8 +295,16 @@ impl Git {
     ) -> Result<Ran, Failure> {
         // No hook runs for anything the adapter does, whoever put it there.
         let mut all: Vec<&OsStr> = vec!["-c".as_ref(), "core.hooksPath=/dev/null".as_ref()];
+        // By a variable: the name of a hook may have any sign in it.
+        let off = self.off.iter();
+        let off = off.map(|name| format!("--config-env=hook.{name}.enabled={HOOK_RUNS}"));
+        let off: Vec<String> = off.collect();
+        all.extend(off.iter().map(AsRef::<OsStr>::as_ref));
         all.extend(args.iter().map(AsRef::as_ref));
         let mut environment = self.environment();
+        if !off.is_empty() {
+            environment.push((HOOK_RUNS.into(), "false".into()));
+        }
         let more = env.iter().map(|(name, value)| (name.into(), value.into()));
         environment.extend(more);
         self.run_program(&self.program, cwd, &all, &environment, self.patience)
@@ -425,5 +482,29 @@ pub fn run_bounded(command: &mut Command, patience: Duration, what: &str) -> Res
         Err(maykr_bounded::Failure::Lost(error)) => Err(Failure::new(format!(
             "{what} cannot be waited for: {error}"
         ))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::without_login;
+
+    #[test]
+    fn no_login_of_an_address_is_shown() {
+        for (said, shown) in [
+            (
+                "could not read Password for 'https://a-token@forge.example': no",
+                "could not read Password for 'https://forge.example': no",
+            ),
+            (
+                "https://x:y@forge.example/a/b.git and ssh://git@other.example:22/c",
+                "https://forge.example/a/b.git and ssh://other.example:22/c",
+            ),
+            ("https://forge.example/a@b", "https://forge.example/a@b"),
+            ("mail a@b.example", "mail a@b.example"),
+            ("https://", "https://"),
+        ] {
+            assert_eq!(without_login(said), shown);
+        }
     }
 }

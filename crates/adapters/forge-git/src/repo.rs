@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use maykr_core::{CommitId, Put};
 
-use crate::git::{Failure, Git, Ran};
+use crate::git::{Failure, Git, Ran, without_login};
 
 /// The name of the remote in every clone the adapter works on.
 pub const REMOTE: &str = "origin";
@@ -342,5 +342,5 @@ fn remote_said(ran: &Ran) -> Option<String> {
         (!line.is_empty() && !line.starts_with("error: hook declined")).then_some(line)
     });
     let said: Vec<&str> = said.collect();
-    (!said.is_empty()).then(|| said.join("; "))
+    (!said.is_empty()).then(|| without_login(&said.join("; ")))
 }

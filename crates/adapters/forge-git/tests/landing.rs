@@ -359,6 +359,84 @@ fn no_hook_of_the_clone_runs_for_what_the_adapter_does() {
     assert_eq!(lab.tip(), head);
 }
 
+#[test]
+#[ignore = "full check: needs the real git"]
+fn no_hook_the_user_has_configured_runs_for_a_landing() {
+    let mut bench = ForgeLab::new();
+    let (bead, head) = bench.landing();
+    let marker = bench.lab.dir("a-hook-ran");
+    let hook = bench.lab.dir("guard.sh");
+    // The remote of the test is a directory, and the git there reads the
+    // same configuration: what runs there is the remote's.
+    let script = format!(
+        "case \"$PWD\" in *maykr-land-*) echo ran >> '{}'; exit 1;; esac\n",
+        marker.display()
+    );
+    fs::write(&hook, script).unwrap();
+    // Since 2.54 git runs hooks that stand in its configuration.
+    let configured = format!(
+        "{PERSON}[hook \"my.own guard\"]\n\tevent = pre-push\n\tevent = reference-transaction\n\
+         \tcommand = \"sh '{}'\"\n",
+        hook.display()
+    );
+    // A merge too: it makes objects and a commit before the push.
+    let onto = bench.advance();
+    let may = ready(&bench.forge, &bead, &head, &onto);
+
+    let put = lander(&bench.lab, &configured, &bench.lab.dir("")).land(&may, &mut || true);
+
+    assert_eq!(put, Ok(Put::Done));
+    assert!(!marker.exists(), "{:?}", fs::read_to_string(&marker));
+    seen(&bench.forge, &bead, &head, &onto);
+}
+
+/// A server that wants a login for everything, on a port of this host.
+fn wants_a_login() -> std::net::SocketAddr {
+    use std::io::{BufRead, BufReader, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            let lines = BufReader::new(stream.try_clone().unwrap()).lines();
+            let asked = lines.map_while(Result::ok);
+            let _ = asked.take_while(|line| !line.is_empty()).count();
+            let _ = stream.write_all(
+                b"HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"x\"\r\n\
+                  Content-Length: 0\r\nConnection: close\r\n\r\n",
+            );
+        }
+    });
+    address
+}
+
+#[test]
+#[ignore = "full check: needs the real git"]
+fn what_git_says_of_an_address_names_no_login_that_is_in_it() {
+    let bench = ForgeLab::new();
+    let (bead, head) = bench.landing();
+    let onto = bench.forge.base().unwrap();
+    let may = MayLand {
+        remote: ELSEWHERE.to_owned(),
+        ..ready(&bench.forge, &bead, &head, &onto)
+    };
+    let server = wants_a_login();
+    // A login as the user name of an address, as some have it. No helper of
+    // this host is asked.
+    let configured = format!(
+        "{PERSON}[credential]\n\thelper =\n\
+         [url \"http://not-to-be-seen@{server}/\"]\n\tinsteadOf = https://forge.invalid/\n"
+    );
+
+    let put = lander(&bench.lab, &configured, &bench.lab.dir("")).land(&may, &mut || true);
+
+    let Err(ForgeError::Unavailable { reason }) = put else {
+        panic!("nothing can land, got: {put:?}");
+    };
+    assert!(reason.contains(&server.to_string()), "{reason}");
+    assert!(!reason.contains("not-to-be-seen"), "{reason}");
+}
+
 /// Where a remote is that only the configuration of a user knows: what a
 /// login is, for a remote that is a directory.
 const ELSEWHERE: &str = "https://forge.invalid/acme/widget";
@@ -431,7 +509,11 @@ fn nothing_goes_along_with_a_landing_whatever_the_user_has_configured() {
 fn another_tree_than_the_gate_judged_is_not_put_on_the_main_line() {
     let mut bench = ForgeLab::new();
     let (bead, head) = bench.landing();
-    for onto in [bench.forge.base().unwrap(), bench.advance()] {
+    for merge in [false, true] {
+        let onto = match merge {
+            true => bench.advance(),
+            false => bench.forge.base().unwrap(),
+        };
         let may = MayLand {
             tree: "1234567890123456789012345678901234567890".to_owned(),
             ..ready(&bench.forge, &bead, &head, &onto)

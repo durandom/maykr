@@ -6,7 +6,7 @@
 //! in, where there is one, so only what is missing there is fetched. That
 //! repository is only read: no file of its working tree, no index, no
 //! branch and no object of it changes, and nothing it configures, a hook or
-//! another remote, takes part.
+//! another remote, takes part. No hook the user has configured runs either.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -101,11 +101,16 @@ impl UserLander {
     }
 
     fn repository(&self, own: &Own, may: &MayLand) -> Result<Repo, Failure> {
-        let repo = Repo::new(self.git.clone(), own.dir.clone(), may.branch.clone());
+        // No hook that is only in the user's configuration runs either.
+        let git = self.git.clone().hooks_off(&own.dir)?;
+        let repo = Repo::new(git.clone(), own.dir.clone(), may.branch.clone());
         // Not a bare one: a user may forbid git to find such by itself.
         let branch = may.branch.as_str();
         repo.done(&["init", "--quiet", "--template=", "--initial-branch", branch])?;
         repo.done(&["remote", "add", REMOTE, &may.remote])?;
+        // What is configured for this remote or this place counts by now.
+        let git = git.hooks_off(&own.dir)?;
+        let repo = Repo::new(git, own.dir.clone(), may.branch.clone());
         if let Some(objects) = self.objects_here() {
             borrow(&own.dir, &objects).map_err(|error| Failure {
                 reason: format!("the objects at hand cannot be borrowed: {error}"),
