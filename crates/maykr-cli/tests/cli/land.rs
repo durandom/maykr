@@ -170,3 +170,61 @@ fn a_push_the_daemon_cannot_see_yet_is_no_error_and_is_seen_later() {
     assert!(w.is_closed(&one));
     assert_eq!(forge.landings().len(), 1);
 }
+
+#[test]
+fn a_question_before_the_push_that_gets_no_answer_is_no_main_line_that_moved() {
+    for of_daemon in [true, false] {
+        let (w, one, _) = green();
+        let forge = w.projects.forge(&w.project);
+        let (cut, remote) = (w.cut.clone(), forge.clone());
+        // It is gone for the moment of that question only.
+        *w.git.borrow_mut() = Some(Box::new(move |_, still| {
+            match of_daemon {
+                true => cut.set(true),
+                false => remote.make_unavailable(),
+            }
+            assert!(!still());
+            cut.set(false);
+            remote.make_available();
+            Ok(Put::Moved)
+        }));
+
+        let (said, code) = land(&w, &one);
+
+        assert_eq!(code, 1, "{said}");
+        let reason = match of_daemon {
+            true => "the test cut the line",
+            false => "the test cut it off",
+        };
+        assert!(said.contains(reason), "{said}");
+        assert!(said.contains("nothing was pushed"), "{said}");
+        assert!(!said.contains("the main line moved just now"), "{said}");
+        // Everybody can see why, and the same command lands it.
+        let row = waits(&w, &one);
+        assert!(row.contains(reason), "{row}");
+        assert_eq!(land(&w, &one).1, 0);
+        assert_eq!(forge.landings().len(), 1);
+    }
+}
+
+#[test]
+fn a_command_that_is_cut_off_from_the_daemon_after_the_push_says_it_is_there() {
+    let (w, one, _) = green();
+    let mut forge = w.projects.forge(&w.project);
+    let cut = w.cut.clone();
+    *w.git.borrow_mut() = Some(Box::new(move |may, still| {
+        let put = forge.land(may, still);
+        cut.set(true);
+        put
+    }));
+
+    let (said, code) = land(&w, &one);
+
+    assert_eq!(code, 0, "{said}");
+    assert!(said.starts_with("landing: put on main\n"), "{said}");
+    w.cut.set(false);
+    w.pass(1);
+    w.beat();
+    assert!(w.is_closed(&one));
+    assert_eq!(w.projects.forge(&w.project).landings().len(), 1);
+}

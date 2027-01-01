@@ -1250,7 +1250,7 @@ pub fn advice(error: &ApiError, ctx: Option<&Ctx>) -> Vec<String> {
         ErrorCode::NoChange => vec![run("changes", "to see the changes and their numbers")],
         ErrorCode::NotLanded => vec![
             run("waits", "to see what it waits for"),
-            run("land <bead>", "again when that is gone: the gate runs again by itself, the coordinating role is woken when the head may land, and nothing lands twice. Never push to the main line yourself"),
+            run("land <bead>", "again when that is gone: nothing lands twice. When the main line moved the gate runs again by itself. The coordinating role is woken when the daemon says anew that the head may land, and not when only git failed here. Never push to the main line yourself"),
         ],
         ErrorCode::NoCredential => vec![
             "A session writes to the repository of its Project and to no other: check the address of the remote".to_owned(),

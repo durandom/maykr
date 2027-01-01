@@ -75,7 +75,7 @@ impl Pushed {
             .text(0, "head", head)
             .text(0, "not_seen_yet", &self.unseen);
         out.help(&[
-            "The daemon sees it at the remote by itself and closes the bead then: nothing is left to do"
+            "The daemon sees it at the remote by itself and closes the bead then, unless a newer head waits: nothing is left to do"
                 .to_owned(),
             format!("Run `maykr land {bead}` again to see whether it has: it lands nothing twice"),
         ]);
@@ -114,14 +114,12 @@ impl Hands<'_> {
     /// Puts on the main line what may land, and asks what became of it.
     fn land(&mut self, asked: &Envelope, may: &MayLand) -> Response {
         let inner = &mut *self.inner;
+        let mut taken_back = None;
         // Right before the push: a hold, a newer head or an end of the
         // session counts until then.
         let mut still = || {
-            let again = inner.call(asked);
-            matches!(
-                again,
-                Ok(Response::Done(Reply::Landing { landing: Landing::May(now), .. })) if now == *may
-            )
+            taken_back = no_more(inner.call(asked), may);
+            taken_back.is_none()
         };
         let put = self.lander.land(may, &mut still);
         let failed = |refused, reason| NotLanded {
@@ -130,7 +128,8 @@ impl Hands<'_> {
             reason,
         };
         let failed = match &put {
-            Ok(Put::Done | Put::Moved) => None,
+            Ok(Put::Done) => None,
+            Ok(Put::Moved) => taken_back.map(|why| failed(false, why)),
             Ok(Put::Refused { reason }) => Some(failed(true, reason.clone())),
             Err(ForgeError::Unavailable { reason }) => Some(failed(false, reason.clone())),
             Err(error) => Some(failed(false, error.to_string())),
@@ -171,6 +170,7 @@ impl Hands<'_> {
         }
         let why = match (failed, now) {
             (Some(failed), Ok(())) => failed.reason,
+            (Some(failed), Err(why)) if failed.reason.contains(&why) => failed.reason,
             (Some(failed), Err(why)) if why.contains(&failed.reason) => why,
             (Some(failed), Err(why)) => format!("{}; the daemon says: {why}", failed.reason),
             (None, Ok(())) => MOVED.to_owned(),
@@ -178,6 +178,22 @@ impl Hands<'_> {
         };
         not_landed(&may.bead, &why)
     }
+}
+
+/// Why what was allowed is not any more, by what the daemon said to the
+/// question right before the push. `None`: it still is.
+fn no_more(again: Result<Response, TransportError>, may: &MayLand) -> Option<String> {
+    let why = match again {
+        Ok(Response::Done(Reply::Landing { landing, .. })) => match landing {
+            Landing::May(now) if now == *may => return None,
+            Landing::Waits { why, .. } => why,
+            Landing::May(_) | Landing::Landed { .. } => "something else may land now".to_owned(),
+        },
+        Ok(Response::Done(_)) => "the daemon answered something else".to_owned(),
+        Ok(Response::Refused(error)) => error.message,
+        Err(error) => error.to_string(),
+    };
+    Some(format!("nothing was pushed: {why}"))
 }
 
 fn not_landed(bead: &BeadId, why: &str) -> Response {

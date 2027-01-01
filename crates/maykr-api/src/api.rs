@@ -540,8 +540,9 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
                     && grant.seat.role == role
                 {
                     let message = format!(
-                        "the {role} works with the login of the Slayer that git has on its host: \
-                         it gets no forge token"
+                        "the {role} works with the login of the Slayer that git has on its host \
+                         and gets no forge token. This Session was started before that was so: \
+                         end it with `maykr report`, and one that is started anew has the login"
                     );
                     return refuse(ErrorCode::NoCredential, message);
                 }
@@ -645,7 +646,11 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
                 expires: token.expires,
             }),
             Err(error @ ForgeTokenError::NotAllowed { .. }) => {
-                refuse(ErrorCode::NoCredential, error.to_string())
+                let message = format!(
+                    "{error}. A session writes to the repository of its project alone: push the \
+                     branch of your worktree to `origin`"
+                );
+                refuse(ErrorCode::NoCredential, message)
             }
             Err(error @ ForgeTokenError::Unavailable { .. }) => {
                 refuse(ErrorCode::Unavailable, error.to_string())

@@ -557,6 +557,7 @@ fn building() -> (Stage, Mission) {
     let seat = sentinel(&m.one);
     m.w.slayer(&["assign", &m.one.to_string(), &seat.to_string()]);
     let w = World {
+        cut: Default::default(),
         git: Default::default(),
         projects: m.w.projects.clone(),
         tokens: m.w.tokens.clone(),
