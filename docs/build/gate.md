@@ -70,3 +70,12 @@ Open:
 
 Looked at in vega 1.0: its pointer names the command as well (`Run: vega post inbox`). The idea is the same; its
 inbox takes no id, so it quotes nothing. No code reused.
+
+## `maykr-cyj`: the gate settings may name the real test tools
+
+- **Names that begin with `MAYKR_TEST_` are let through under `[env]` of `gate.toml`.** They are the switches of
+  maykr's own tests (`docs/build/fast.md`): they say where the real tools are, and none of them carries a token.
+  maykr's own gate runs `sh scripts/gate.sh`, which has to be told that.
+- **Every other name that begins with `MAYKR_` is refused, as before**, and the message names it: a check runs as
+  nobody, and no token reaches it. `MAYKR_TEST` without the last underscore is refused too.
+- Only what stands in the file reaches the check. A switch that the daemon has in its own environment does not.

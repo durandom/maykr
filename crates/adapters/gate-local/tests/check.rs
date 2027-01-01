@@ -273,6 +273,7 @@ fn a_daemon_hands_a_check_its_environment_without_what_is_maykrs_or_gits() {
         ("HOME", "/home/maykrd"),
         ("MAYKR_TOKEN", "a-session"),
         ("MAYKR_STATE_DIR", "/state"),
+        ("MAYKR_TEST_BD", "/opt/tools/bd"),
         ("GIT_DIR", "/elsewhere/.git"),
         ("GIT_CONFIG_GLOBAL", "/home/someone/.gitconfig"),
         ("CARGO_HOME", "/home/maykrd/.cargo"),
@@ -288,6 +289,65 @@ fn a_daemon_hands_a_check_its_environment_without_what_is_maykrs_or_gits() {
         .map(|(name, _)| name.to_str().unwrap())
         .collect();
     assert_eq!(names, ["PATH", "HOME", "CARGO_HOME"]);
+}
+
+/// The process of a test cannot change its own environment: the test runs
+/// itself once more in another one, which is the daemon's here.
+#[test]
+#[ignore = "full check: needs the real git"]
+fn a_switch_of_the_tests_reaches_the_check_from_the_gate_file_and_not_from_the_daemon() {
+    use maykr_daemon::evidence::{self, GATE};
+    use maykr_daemon::{CONFIG_ENV, Home, STATE_ENV};
+
+    const OF_THE_DAEMON: &str = "MAYKR_TEST_ONLY_THE_DAEMON_HAS";
+    if std::env::var_os(OF_THE_DAEMON).is_none() {
+        let name =
+            "a_switch_of_the_tests_reaches_the_check_from_the_gate_file_and_not_from_the_daemon";
+        let mut again = std::process::Command::new(std::env::current_exe().unwrap());
+        again.args(["--exact", name, "--include-ignored"]);
+        let ran = again.env(OF_THE_DAEMON, "1").output().unwrap();
+        let said = String::from_utf8_lossy(&ran.stdout);
+        assert!(ran.status.success() && said.contains("1 passed"), "{said}");
+        return;
+    }
+
+    let lab = Lab::new("switches");
+    let (config_tree, state_tree) = (lab.dir("config"), lab.dir("state"));
+    let home = Home::from_env(|name| match name {
+        CONFIG_ENV => Some(config_tree.display().to_string()),
+        STATE_ENV => Some(state_tree.display().to_string()),
+        _ => None,
+    })
+    .unwrap();
+    let project = "maykr".parse().unwrap();
+    let dir = home.project_config(&project);
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(
+        dir.join(GATE),
+        "command = [\"make\"]\ntime_limit = 30\n[env]\nMAYKR_TEST_BD = \"/opt/tools/bd\"\n",
+    )
+    .unwrap();
+    let file = evidence::gate(&home, &project).unwrap();
+    let named = file.env.get("MAYKR_TEST_BD").map(String::as_str);
+    assert_eq!(named, Some("/opt/tools/bd"));
+    let base = lab.tip();
+    let forge = forge(&lab);
+    let mut config = config(&lab, &forge, LOOK);
+    let of_the_file = file.env.into_iter();
+    config
+        .env
+        .extend(of_the_file.map(|(name, value)| (name.into(), value.into())));
+    let mut gate = LocalGate::new(config).unwrap();
+
+    let status = judged(&mut gate, &run("maykr-12", &base, &base));
+
+    assert_eq!(status, GateStatus::Green);
+    let env = seen(&lab, "env");
+    let switches: Vec<&str> = env
+        .lines()
+        .filter(|line| line.starts_with("MAYKR_TEST_"))
+        .collect();
+    assert_eq!(switches, ["MAYKR_TEST_BD=/opt/tools/bd"]);
 }
 
 #[test]

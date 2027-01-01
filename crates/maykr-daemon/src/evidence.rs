@@ -34,6 +34,9 @@ pub const FORGE: &str = "forge.toml";
 /// Project configures another size, in bytes.
 pub const DEFAULT_EVIDENCE_BYTES: u32 = 8192;
 
+/// How the switches of maykr's own tests begin (`docs/build/fast.md`).
+const TEST_SWITCH: &str = "MAYKR_TEST_";
+
 /// The name of the main line unless a Project configures another.
 pub const DEFAULT_BASE: &str = "main";
 
@@ -153,8 +156,11 @@ pub fn gate(home: &Home, project: &ProjectKey) -> Result<GateFile, FilesError> {
     if gate.evidence_bytes == Some(0) {
         return Err(invalid(&path, "the evidence would be empty"));
     }
-    // A check runs as nobody: it is handed no token, by no way.
-    if let Some(name) = gate.env.keys().find(|name| name.starts_with("MAYKR_")) {
+    // A check runs as nobody: it is handed no token, by no way. The switches
+    // of maykr's own tests are let through: they say where the real tools
+    // are, which maykr's own gate has to be told, and none carries a token.
+    let refused = |name: &&String| name.starts_with("MAYKR_") && !name.starts_with(TEST_SWITCH);
+    if let Some(name) = gate.env.keys().find(refused) {
         return Err(invalid(
             &path,
             format!("{name} is maykr's own and not for a check"),

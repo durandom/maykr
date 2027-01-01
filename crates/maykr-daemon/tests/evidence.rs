@@ -89,6 +89,50 @@ fn a_gate_file_with_a_problem_is_refused_as_a_whole() {
     }
 }
 
+/// Where the real tools of maykr's own tests are: no token is among them.
+#[test]
+fn a_gate_file_may_set_the_switches_of_maykrs_own_tests() {
+    let scratch = Scratch::new("gate-switches");
+    let home = home(&scratch);
+    write(
+        &home.project_config(&project()).join(GATE),
+        "command = [\"make\"]\ntime_limit = 60\n[env]\nMAYKR_TEST_WT = \"/opt/tools/wt\"\n",
+    );
+
+    let gate = evidence::gate(&home, &project()).unwrap();
+
+    let named = gate.env.get("MAYKR_TEST_WT").map(String::as_str);
+    assert_eq!(named, Some("/opt/tools/wt"));
+}
+
+#[test]
+fn a_gate_file_that_sets_another_variable_of_maykr_is_refused_by_its_name() {
+    let scratch = Scratch::new("gate-own");
+    let home = home(&scratch);
+    let path = home.project_config(&project()).join(GATE);
+    for name in [
+        "MAYKR_TOKEN",
+        "MAYKR_TOKEN_FILE",
+        "MAYKR_STATE_DIR",
+        "MAYKR_TEST",
+    ] {
+        // One that is let through stands before it and hides nothing.
+        write(
+            &path,
+            &format!(
+                "command = [\"make\"]\ntime_limit = 60\n[env]\nMAYKR_TEST_WT = \"/opt/tools/wt\"\n{name} = \"x\"\n"
+            ),
+        );
+        match evidence::gate(&home, &project()) {
+            Err(FilesError::Invalid { reason, .. }) => assert!(
+                reason.starts_with(&format!("{name} is ")),
+                "{name}: {reason}"
+            ),
+            other => panic!("{name}: {other:?}"),
+        }
+    }
+}
+
 #[test]
 fn a_project_without_a_gate_file_has_no_gate_and_says_so() {
     let scratch = Scratch::new("gate-none");
