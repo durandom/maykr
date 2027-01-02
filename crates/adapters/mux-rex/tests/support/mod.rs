@@ -856,6 +856,16 @@ impl StandIn {
         noted.lines().map(request).collect()
     }
 
+    /// It leaves and says so, as an app that is quit. What it closed can be
+    /// undone no more then, and the server ends it. For one whose connection
+    /// only drops the server waits.
+    pub fn leaves(&mut self) {
+        let pid = self.child.id().to_string();
+        let told = Command::new("/bin/kill").args(["-TERM", &pid]).status();
+        assert!(told.expect("kill").success());
+        let _ = self.child.wait();
+    }
+
     /// Its connection drops without a goodbye.
     pub fn drop_off(&mut self) {
         // The process this value started itself, by its handle.

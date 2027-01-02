@@ -9,6 +9,7 @@ mod guard;
 use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::SystemTime;
 
@@ -753,6 +754,44 @@ fn the_check_names_the_roles_that_are_opened_by_hand() {
     }
     let line = line_of_widget(&scratch, begins);
     assert_eq!(line.message, format!("{begins}none"));
+}
+
+/// A home that was set up before there were tabs: the check says which line
+/// has to go, and after the script `docs/port/tabs.md` names, it says who is
+/// opened by hand. What the script does to other homes: `before_tabs.rs`.
+#[test]
+fn a_home_from_before_the_tabs_is_refused_and_passes_once_it_is_brought_over() {
+    let s = complete();
+    let cut = |name: &str, line: &str| {
+        let text = fs::read_to_string(s.path(name)).unwrap();
+        let at = text.find(line).unwrap_or_else(|| panic!("{name}: {line}"));
+        s.write(name, &text[..at]);
+    };
+    let uac = "config/projects/widget/roles/uac.toml";
+    let by_hand = "\n# The Slayer may have a session";
+    cut(uac, by_hand);
+    cut("config/projects/widget/roles/pm.toml", by_hand);
+    edit(&s, uac, "\nprompt = ", "\nyolo = \"opened\"\nprompt = ");
+
+    let said = check(&s.home()).to_string();
+    assert!(said.contains("Take the line `yolo` out"), "{said}");
+
+    let script = Command::new("/bin/sh")
+        .args(["-c", include_str!("../../../../scripts/before-tabs.sh")])
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("HOME", s.path("person"))
+        .env("MAYKR_CONFIG_DIR", s.path("config"))
+        .env("MAYKR_STATE_DIR", s.path("state"))
+        .output()
+        .unwrap();
+    assert!(script.status.success(), "{script:?}");
+
+    let report = check(&s.home());
+    assert_eq!(problems(&report), Vec::<String>::new());
+    let said = report.to_string();
+    let opened = "opened by hand: pm (claude), uac (claude, yolo)";
+    assert!(said.contains(opened), "{said}");
 }
 
 /// Nobody sits at such a session, and nothing it does is asked: the Slayer

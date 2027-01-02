@@ -917,7 +917,7 @@ fn a_terminal_closed_for_undoing_is_hidden_from_every_look_while_its_program_run
     // and out of every list, with its program running, until the person
     // undoes the close, the app leaves, or the time is over: a minute with
     // rex 1.0.1, up to ten as a later one is documented.
-    let app = server.stand_in(Answers::Went);
+    let mut app = server.stand_in(Answers::Went);
     assert_eq!(server.close_for_undoing(&app, &bench.prefix(&id)), 1);
 
     // No request of the tool names such a terminal. So the mux says that
@@ -950,6 +950,20 @@ fn a_terminal_closed_for_undoing_is_hidden_from_every_look_while_its_program_run
     bench.mux.stop(&ganymede, &id).expect("a stop");
     wait_until("both programs to end", || !runs(&first) && !runs(&second));
     assert_eq!(server.terminals(&bench.prefix(&id)).len(), 0);
+
+    // The app that can undo a close goes: so does the program behind it,
+    // and no second one is left that nobody sees.
+    let started = bench.mux.start(&ganymede, &id, &spec(&id));
+    assert_eq!(started, Ok(Started::New));
+    wait_until("the third program to say who it is", || {
+        who().ends_with('\n') && who().trim() != second
+    });
+    let third = who().trim().to_owned();
+    assert_eq!(server.close_for_undoing(&app, &bench.prefix(&id)), 1);
+    assert!(runs(&third));
+    app.leaves();
+    wait_until("the program to end with the app", || !runs(&third));
+    assert_eq!(bench.mux.state(&ganymede, &id), SessionState::Absent);
 }
 
 // The script, asked past the adapter: what it does for a caller that leaves

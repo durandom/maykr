@@ -1190,6 +1190,12 @@ impl<P: Projects, T: Tokens, V: SlayerProof> Api<P, T, V> {
         self
     }
 
+    /// What the steady clock says now. `None`: none was handed over, and a
+    /// clock of the wall that jumps ahead is taken at its word.
+    pub fn steady_time(&self) -> Option<Duration> {
+        self.steady.as_ref().map(Steady::time)
+    }
+
     /// Whether the last beat of a Project stopped before it was through.
     pub fn was_cut(&self, project: &ProjectKey) -> bool {
         self.stopped.contains_key(project)

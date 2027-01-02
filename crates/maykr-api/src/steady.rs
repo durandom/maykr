@@ -36,6 +36,10 @@ impl Steady {
         }
     }
 
+    pub(crate) fn time(&self) -> Duration {
+        (self.clock)()
+    }
+
     /// By how much the time jumped ahead since the last tick of a Project.
     pub(crate) fn ahead(&self, project: &ProjectKey, now: Timestamp) -> Duration {
         let Some((at, stood)) = self.ticked.get(project) else {

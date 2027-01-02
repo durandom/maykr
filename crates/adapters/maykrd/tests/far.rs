@@ -367,6 +367,36 @@ fn the_mux_of_an_arena_is_asked_over_there_whatever_its_word() {
     }
 }
 
+/// The mux a beat works with leaves an Arena alone that did not answer a
+/// command a moment ago: it says so at once and asks nobody there.
+#[test]
+#[ignore = "full check: needs the real git"]
+fn the_mux_of_a_project_asks_nothing_of_an_arena_that_is_away() {
+    let it = far();
+    let way = Rc::new(it.far.clone());
+    let mut shared = it.site.shared(way.clone());
+    shared.ways = Ways::default().watching(triton(), way, None);
+    let ways = shared.ways.clone();
+    let project: ProjectKey = "widget".parse().unwrap();
+    let mut rest = Rest::new(shared);
+    rest.add(&project).unwrap();
+    let mux = rest.open(&project).unwrap().mux;
+    assert_eq!(mux.list(&triton()), Ok(Vec::new()));
+    it.far.away(true);
+    let call = Call::new("/bin/sh", &["-c", ":"]);
+    let exec = ways.exec(&triton()).expect("a way");
+    exec.run(&triton(), &call).expect_err("it is away");
+    exec.run(&triton(), &call).expect_err("it is away");
+    it.far.away(false);
+    let before = it.far.calls().len();
+
+    let said = mux.list(&triton()).expect_err("it is left alone");
+
+    let said = said.to_string();
+    assert!(said.contains("it did not answer lately"), "{said}");
+    assert_eq!(it.far.calls().len(), before);
+}
+
 #[test]
 #[ignore = "full check: needs the real git"]
 fn every_session_is_given_a_browser_of_its_own_and_nothing_is_made_for_it() {

@@ -930,6 +930,16 @@ fn a_refused_or_failed_opening_leaves_no_token_and_no_seat() {
     assert!(open_at(&w, 4).is_ok());
     assert_eq!(live(&w, &uac()), 1);
 
+    // It refuses, and the Slayer reads why: what is missing is theirs to
+    // mend.
+    let w = world();
+    let why = "no guard answers there: a command was not judged";
+    w.projects.mux().refuses_to_start(&ganymede(), why);
+    let refused = open(&w).expect_err("refused");
+    assert!(refused.message.contains(why), "{refused}");
+    assert_eq!(w.tokens.sessions().unwrap(), []);
+    assert_eq!(w.projects.mux().started(), []);
+
     // The Arena cannot be asked.
     let w = world();
     w.projects.mux().make_unreachable(&ganymede());

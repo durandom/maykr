@@ -424,7 +424,10 @@ fn from_an_idea_to_a_closed_mission(cap: u32) -> (Stage, BeadId, Vec<BeadId>) {
 
     // 3. The Slayer answers. The planner writes the plan.
     let decision = text(&item["bead"]).to_owned();
-    stage.w.slayer(&["answer", &decision, "--option", "One"]);
+    // In the words the bell brings to the phone (`maykr-daemon`,
+    // tests/bell.rs: the last line of a ring).
+    let typed = ["answer", &decision, "--project", "maykr", "--option", "One"];
+    stage.w.slayer(&typed);
     stage.settle();
     let mut planned = all(&stage.w)
         .into_iter()

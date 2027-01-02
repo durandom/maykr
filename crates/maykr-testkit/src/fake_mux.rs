@@ -47,6 +47,8 @@ struct Inner {
     forgotten: Vec<(ArenaName, SummonId)>,
     /// The Arenas that go away between a look and a start.
     starts_nothing: BTreeSet<ArenaName>,
+    /// Why every start there is refused, for the Arenas where it is.
+    refuses: BTreeMap<ArenaName, String>,
     /// The Arenas where a start is done and the mux cannot say so.
     starts_unsaid: BTreeSet<ArenaName>,
     /// The Arenas that go away before a switch.
@@ -389,6 +391,13 @@ impl FakeMux {
         }
     }
 
+    /// From now on the Arena is reached and every start there is refused, as
+    /// where the guard of the sessions is missing: the mux says why.
+    pub fn refuses_to_start(&self, arena: &ArenaName, why: &str) {
+        let mut inner = self.inner.borrow_mut();
+        inner.refuses.insert(arena.clone(), why.to_owned());
+    }
+
     /// From now on, or no longer, the Arena is lost between the look at its
     /// sessions and a start: nothing is started there, for certain.
     pub fn starts_nothing(&self, arena: &ArenaName, lost: bool) {
@@ -537,6 +546,12 @@ impl Mux for FakeMux {
         {
             let mut inner = self.inner.borrow_mut();
             inner.reach(arena)?;
+            if let Some(why) = inner.refuses.get(arena) {
+                return Err(MuxError::Failed {
+                    arena: arena.clone(),
+                    reason: why.clone(),
+                });
+            }
             if inner.starts_nothing.contains(arena) {
                 return Err(MuxError::Unreachable {
                     arena: arena.clone(),
