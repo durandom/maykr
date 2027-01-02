@@ -6,8 +6,8 @@ use std::time::Duration;
 use maykr_api::{Reply, Verb, WaitView};
 use maykr_core::steering::Action;
 use maykr_core::{
-    Actor, ArenaName, BeadId, BeadKind, BeadStore, BlockedOn, Ledger, NewBead, ProgramStatus,
-    Report, SeatAddress, WaitingOn,
+    Actor, ArenaName, BeadId, BeadKind, BeadStore, BeadUpdate, BlockedOn, Ledger, NewBead,
+    ProgramStatus, Report, SeatAddress, WaitingOn, agreed,
 };
 
 use super::{T0, World, sentinel, t, triton, uac, world};
@@ -712,4 +712,229 @@ fn a_sentinel_sees_the_same_view_as_the_slayer() {
     let same = w.call_at(&w.slayer(), Verb::Waits { limit: None }, t(20));
     assert_eq!(seen, same);
     assert!(matches!(seen, Ok(Reply::Waits { total: 1, .. })));
+}
+
+/// The Slayer agreed to a bead as it reads now, at a time.
+fn agrees(w: &World, bead: &BeadId, at: u64) {
+    let held = w.store().show(bead).unwrap();
+    let mark = agreed::fingerprint(&held.title, &held.description, &held.acceptance);
+    let update = BeadUpdate::new().set_metadata(agreed::MARK, mark);
+    (w.store().update(&Actor::Slayer, bead, update, t(at))).unwrap();
+}
+
+fn assigns(w: &World, bead: &BeadId, at: u64) {
+    let seat = sentinel(bead);
+    (w.store().assign(&Actor::Slayer, bead, &seat, t(at))).unwrap();
+}
+
+/// A task outside the Mission, which has a go: this one has none.
+fn alone(w: &World, title: &str) -> BeadId {
+    let new = NewBead::new(BeadKind::Task, title);
+    w.store().create(&Actor::Slayer, new, T0).unwrap()
+}
+
+#[test]
+fn a_bead_that_lacks_nothing_but_the_go_waits_for_the_slayer() {
+    let w = world();
+    let bead = alone(&w, "Add the docs");
+    assigns(&w, &bead, 10);
+    assert_eq!(rows(&w), [], "it was not agreed to");
+    agrees(&w, &bead, 20);
+    let why = "agreed to as it reads now, and it has no go";
+    let go = format!("maykr go {bead}");
+    let wanted = row(&bead, &sentinel(&bead), ("slayer", 20), why, &go);
+    assert_eq!(rows(&w), [wanted]);
+
+    // Each thing that stands in its way is another wait, or none.
+    let update = BeadUpdate::new().description("More.");
+    (w.store().update(&Actor::Slayer, &bead, update, t(30))).unwrap();
+    assert_eq!(rows(&w), [], "it reads different now");
+    agrees(&w, &bead, 40);
+    assert_eq!(rows(&w).len(), 1);
+    (w.store()
+        .add_dependency(&Actor::Slayer, &bead, &w.one, t(50)))
+    .unwrap();
+    assert_eq!(rows(&w), [], "it waits for another bead");
+    w.store().close(&Actor::Slayer, &w.one, t(60)).unwrap();
+    assert_eq!(rows(&w).len(), 1);
+    let question = NewBead::new(BeadKind::Decision, "Which docs?").parent(bead.clone());
+    let question = w.store().create(&Actor::Slayer, question, t(61)).unwrap();
+    assert_eq!(rows(&w), [], "a question about it is open");
+    w.store().close(&Actor::Slayer, &question, t(62)).unwrap();
+    w.steer(&w.slayer(), Action::Hold, &bead);
+    assert_eq!(rows(&w), [], "it was stopped");
+    w.steer(&w.slayer(), Action::ClearHold, &bead);
+    assert_eq!(rows(&w).len(), 1);
+    w.steer(&w.slayer(), Action::Go, &bead);
+    assert_eq!(rows(&w), [], "it has its go");
+}
+
+#[test]
+fn a_bead_nobody_was_given_or_that_is_closed_waits_for_no_go() {
+    let w = world();
+    let bead = alone(&w, "Add the docs");
+    agrees(&w, &bead, 10);
+    assert_eq!(rows(&w), [], "nobody is to do it");
+    assigns(&w, &bead, 20);
+    assert_eq!(rows(&w).len(), 1);
+    w.store().close(&Actor::Slayer, &bead, t(30)).unwrap();
+    assert_eq!(rows(&w), []);
+}
+
+#[test]
+fn one_go_for_a_mission_is_one_row_and_needs_every_open_task_agreed_to() {
+    let w = world();
+    w.steer(&w.slayer(), Action::ClearGo, &w.mission);
+    let seat = uac();
+    (w.store().assign(&Actor::Slayer, &w.mission, &seat, t(10))).unwrap();
+    assigns(&w, &w.one, 10);
+    agrees(&w, &w.mission, 20);
+    agrees(&w, &w.one, 30);
+    // The Mission lacks a mark below. The task has all of its own.
+    let beads = |w: &World| -> Vec<BeadId> { rows(w).into_iter().map(|row| row.bead).collect() };
+    assert_eq!(beads(&w), [w.one.clone()]);
+    agrees(&w, &w.two, 40);
+    assert_eq!(beads(&w), [w.mission.clone()]);
+}
+
+/// The head of `one` was reported, and the gate judged it green at second 20.
+fn green(w: &World) -> maykr_core::CommitId {
+    let head: maykr_core::CommitId = super::parsed(&"a".repeat(40));
+    let session = w.sentinel_at_work(&w.one);
+    w.call(&session, Verb::Brief { summon: None }).unwrap();
+    let report = Report::Done {
+        head: Some(head.clone()),
+    };
+    w.call(&session, Verb::Report { report }).unwrap();
+    w.exit(&sentinel(&w.one));
+    w.beat(t(10));
+    w.projects.gate(&w.project).finish_all();
+    w.beat(t(20));
+    head
+}
+
+#[test]
+fn a_green_head_that_is_not_landed_waits_for_the_coordinating_role() {
+    let w = world();
+    let head = green(&w);
+    let why = format!("the head {head} is green, and nobody landed it yet");
+    let land = format!("maykr land {}", w.one);
+    let wanted = row(&w.one, &sentinel(&w.one), ("uac@maykr", 20), &why, &land);
+    assert_eq!(rows(&w), [wanted]);
+
+    // Without a go or under a hold the landing is refused: that is the Slayer's.
+    w.steer(&w.slayer(), Action::Hold, &w.one);
+    let why = format!("the landing stands still under a hold on {}", w.one);
+    let explain = format!("maykr steering explain {}", w.one);
+    let held = row(&w.one, &sentinel(&w.one), ("slayer", 20), &why, &explain);
+    assert_eq!(rows(&w), [held]);
+    w.steer(&w.slayer(), Action::ClearHold, &w.one);
+
+    // Asked for, it is one row still, and says who has to act.
+    let land = Verb::Land {
+        bead: w.one.clone(),
+        failed: None,
+    };
+    w.call_at(&w.slayer(), land, t(30)).unwrap();
+    let of_it = rows(&w);
+    let [asked] = &of_it[..] else {
+        panic!("{of_it:?}");
+    };
+    assert_eq!(asked.on, "uac@maykr");
+    assert_eq!(asked.next, format!("maykr land {}", w.one));
+}
+
+#[test]
+fn a_head_that_landed_or_was_judged_anew_waits_for_nobody() {
+    let w = world();
+    green(&w);
+    w.store().close(&Actor::Slayer, &w.one, t(30)).unwrap();
+    assert_eq!(rows(&w), [], "it is done");
+
+    let w = world();
+    let head = green(&w);
+    let fact = maykr_core::Fact::LandingResult {
+        result: maykr_core::LandingResult::Landed { commit: head },
+    };
+    (w.store().record_fact(&Actor::Daemon, &w.one, fact, t(30))).unwrap();
+    assert_eq!(rows(&w), [], "it landed");
+}
+
+/// The coordinating role owns no bead, so none says what it waits for. What it reported does.
+#[test]
+fn a_seat_without_a_bead_that_reported_what_it_waits_for_is_named() {
+    let w = world();
+    let wakes = |text: &str, at: u64| {
+        let post = Verb::Post {
+            to: uac(),
+            about: Some(w.mission.clone()),
+            text: text.to_owned(),
+        };
+        let Ok(Reply::Posted { mail }) = w.call_at(&w.slayer(), post, t(at)) else {
+            panic!("no post");
+        };
+        w.beat(t(at));
+        let session = w.session(&uac());
+        (w.call_at(&session, Verb::Brief { summon: None }, t(at))).unwrap();
+        (w.call_at(&session, Verb::Ack { mail }, t(at))).unwrap();
+        session
+    };
+    let session = wakes("Look at the check.", 10);
+    let report = Report::Waiting {
+        on: WaitingOn::Bead {
+            bead: w.two.clone(),
+        },
+    };
+    (w.call_at(&session, Verb::Report { report }, t(20))).unwrap();
+    w.exit(&uac());
+    w.beat(t(21));
+    let show = format!("maykr show {}", w.two);
+    let of_uac = || {
+        let rows = rows(&w).into_iter();
+        let mut rows: Vec<_> = rows.filter(|row| row.who == Some(uac())).collect();
+        assert!(rows.len() < 2, "{rows:?}");
+        rows.pop()
+    };
+    let said = of_uac().expect("a row");
+    let wanted = row(
+        &said.bead,
+        &uac(),
+        (w.two.as_str(), 20),
+        "Add the check",
+        &show,
+    );
+    assert_eq!(said, wanted);
+
+    // Woken again it waits no longer, and a later report counts.
+    let session = wakes("Go on.", 30);
+    assert_eq!(of_uac(), None);
+    let report = Report::Done { head: None };
+    (w.call_at(&session, Verb::Report { report }, t(40))).unwrap();
+    w.exit(&uac());
+    w.beat(t(41));
+    assert_eq!(of_uac(), None);
+}
+
+#[test]
+fn who_waited_for_a_bead_that_is_closed_waits_for_it_no_longer() {
+    let w = world();
+    let post = Verb::Post {
+        to: uac(),
+        about: Some(w.mission.clone()),
+        text: "Look at the check.".to_owned(),
+    };
+    w.call_at(&w.slayer(), post, t(10)).unwrap();
+    w.beat(t(10));
+    let session = w.session(&uac());
+    (w.call_at(&session, Verb::Brief { summon: None }, t(10))).unwrap();
+    let report = Report::Waiting {
+        on: WaitingOn::Bead {
+            bead: w.two.clone(),
+        },
+    };
+    (w.call_at(&session, Verb::Report { report }, t(20))).unwrap();
+    w.exit(&uac());
+    w.store().close(&Actor::Slayer, &w.two, t(30)).unwrap();
+    let on_it = |row: &WaitView| row.on == w.two.as_str();
+    assert!(!rows(&w).iter().any(on_it), "{:?}", rows(&w));
 }
