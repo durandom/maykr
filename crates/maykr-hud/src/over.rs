@@ -282,6 +282,15 @@ impl Pick {
         Some(pick)
     }
 
+    /// Sketch: chooses this role, where it can be opened.
+    pub fn role(&mut self, name: &str) {
+        let mut openings = self.openings.iter();
+        if let Some(at) = openings.position(|opening| opening.role.as_str() == name) {
+            self.role = at;
+            self.by_its_file();
+        }
+    }
+
     /// The role chosen, and what its file says.
     pub fn opening(&self) -> &OpeningView {
         &self.openings[self.role]

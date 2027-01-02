@@ -9,6 +9,7 @@
 
 pub mod adopt;
 pub mod again;
+pub mod agreed;
 pub mod args;
 pub mod commands;
 pub mod credential;
@@ -187,7 +188,7 @@ fn help_group(word: &str) -> String {
 }
 
 /// Runs the CLI once: reads the command line, asks the daemon at most
-/// once (many old beads are the exception: `pieces`), and gives what to print and the exit code. `args` are the
+/// once (many old beads and `agreed` are the exceptions), and gives what to print and the exit code. `args` are the
 /// arguments without the name of the program.
 ///
 /// What the daemon adds to its answer for a Session (`hints`) goes to
@@ -372,6 +373,7 @@ fn answered(
         None => said.push_str(&format!("{line}\n")),
     };
     let (answer, stopped) = match pieces {
+        None if command.path == [agreed::WORD] => (agreed::mark(&mut envelope, transport), None),
         None => (transport.call(&envelope), None),
         Some(pieces) => {
             let sent = pieces.send(&mut envelope, transport, &mut tell);

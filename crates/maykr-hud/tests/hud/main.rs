@@ -10,6 +10,7 @@ mod orders;
 mod sessions;
 mod stale;
 mod steers;
+mod truth;
 mod views;
 mod words;
 mod writes;

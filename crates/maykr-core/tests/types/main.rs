@@ -2,6 +2,7 @@
 //! round-trips, and malformed input is rejected with a typed error.
 
 mod actor;
+mod agreed;
 mod bead;
 mod change;
 mod checkout;

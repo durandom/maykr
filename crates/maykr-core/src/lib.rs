@@ -9,6 +9,7 @@
 mod text;
 
 mod actor;
+pub mod agreed;
 mod bead;
 mod bead_store;
 mod change;

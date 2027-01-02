@@ -25,6 +25,9 @@ use crate::{Hud, Newer, draw};
 /// what was told.
 const LOOK: Duration = Duration::from_millis(100);
 
+/// Sketch: names the program that hides the layer the browser runs in.
+pub const HIDE: &str = "MAYKR_HUD_HIDE";
+
 fn now() -> Timestamp {
     let since = SystemTime::now().duration_since(UNIX_EPOCH);
     let millis = since.unwrap_or_default().as_millis();
@@ -61,13 +64,36 @@ pub fn run<S: Source>(
     let reads = carrier(source.clone(), tell.clone());
     let writes = carrier(source, tell);
     let mut terminal = ratatui::try_init()?;
-    let ready = execute!(io::stdout(), EnableMouseCapture, EnableBracketedPaste);
+    let ready = execute!(io::stdout(), EnableMouseCapture, EnableBracketedPaste).and_then(|()| {
+        match std::env::var_os(HIDE) {
+            Some(_) => execute!(io::stdout(), event::EnableFocusChange),
+            None => Ok(()),
+        }
+    });
     let done = ready.and_then(|()| {
-        let hud = Hud::new(project, now());
+        let mut hud = Hud::new(project, now());
+        if std::env::var_os(HIDE).is_some() {
+            let built = std::env::current_exe().and_then(std::fs::metadata);
+            let built = built.and_then(|file| file.modified()).ok();
+            let built = built.and_then(|at| at.duration_since(UNIX_EPOCH).ok());
+            let built = built.and_then(|at| u64::try_from(at.as_millis()).ok());
+            // The Project of the session he came from, else the last one he had open.
+            let from = std::env::var("MAYKR_HUD_FROM").ok();
+            let last = std::env::var_os("MAYKR_HUD_LAST").map(std::fs::read_to_string);
+            let last = last.and_then(Result::ok);
+            let wanted = from.into_iter().chain(last);
+            let wanted = wanted.map(|key| key.trim().to_owned()).collect();
+            hud.in_layer(built.map(Timestamp::from_unix_millis), wanted);
+        }
         let ways = (&reads, &writes, &told);
         turn(&mut terminal, hud, ways, newer.as_mut())
     });
-    let left = execute!(io::stdout(), DisableBracketedPaste, DisableMouseCapture);
+    let left = execute!(io::stdout(), DisableBracketedPaste, DisableMouseCapture).and_then(|()| {
+        match std::env::var_os(HIDE) {
+            Some(_) => execute!(io::stdout(), event::DisableFocusChange),
+            None => Ok(()),
+        }
+    });
     ratatui::try_restore()?;
     done.and(left)
 }
@@ -79,7 +105,27 @@ fn turn(
     mut newer: Option<&mut Newer>,
 ) -> io::Result<()> {
     let gone = |_| io::Error::other("a thread of the browser has ended");
+    let mut last = None;
     while !hud.over() {
+        if hud.opened_project() != last.as_ref()
+            && let Some(file) = std::env::var_os("MAYKR_HUD_LAST")
+        {
+            last = hud.opened_project().cloned();
+            if let Some(key) = &last {
+                let _ = std::fs::write(file, key.as_str());
+            }
+        }
+        // Sketch: a program hides the layer this terminal lies in.
+        if hud.take_hide()
+            && let Some(program) = std::env::var_os(HIDE)
+        {
+            let quiet = || std::process::Stdio::null();
+            let mut hiding = std::process::Command::new(program);
+            hiding.stdin(quiet()).stdout(quiet()).stderr(quiet());
+            if let Ok(mut child) = hiding.spawn() {
+                thread::spawn(move || child.wait());
+            }
+        }
         hud.tick(now());
         if let Some(newer) = &mut newer
             && newer.look(now())
@@ -125,6 +171,8 @@ fn input(hud: &mut Hud, event: Event) -> bool {
             return !(modifiers == KeyModifiers::CONTROL && code == KeyCode::Char('c'));
         }
         Event::Paste(text) => hud.paste(&text),
+        Event::FocusGained => hud.looks(true),
+        Event::FocusLost => hud.looks(false),
         Event::Mouse(mouse) => match mouse.kind {
             MouseEventKind::Down(MouseButton::Left) => hud.click(mouse.column, mouse.row),
             MouseEventKind::ScrollUp => hud.wheel(mouse.column, mouse.row, false),
