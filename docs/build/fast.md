@@ -5,13 +5,17 @@ What the branch `b-fast` builds, so that a change is tested in about a minute. W
 the rules for builders. The branch was then brought up to `main` `833d26d`, attacked and mended by
 a reviewer, and later brought up to `main` `ee1b206`; where a number is his, it says so.
 
+On 2027-01-02 the package `fewer` changed what the rehearsal is, where its files lie and when what
+runs (`docs/build/fewer.md`). Sections 1, 2, 9, 10 and 12 say what holds today. The numbers in
+section 4 and the runs in section 6 are those of 2025-12-25.
+
 ## 1. Two tiers
 
 | Call | What runs | Who calls it |
 | --- | --- | --- |
 | `sh scripts/check.sh` | format, lints, every test that needs no real tool and waits on no clock, backend names, build settings, the two tiers themselves | everybody, all the time |
-| `sh scripts/check.sh --full` | the same with every test there is, the tests of `in-memory-tmp.sh` and `gate.sh`, and the version of a build that is given one (`version.test.sh`) | CI; before `main` |
-| `sh scripts/gate.sh` | the full check and both rehearsals, at the same time | before `main` |
+| `sh scripts/check.sh --full` | the same with every test there is, the tests of `in-memory-tmp.sh`, `gate.sh` and `rehearsal.sh`, and the version of a build that is given one (`version.test.sh`) | CI, on every push |
+| `sh scripts/gate.sh` | the full check with the tools the CI does not have, and the rehearsal, at the same time | once before every install |
 
 `mise run check` and `mise run check-full` call the first two. CI has no worktree tool and no mux
 tool, and still says so with `skip`.
@@ -29,7 +33,7 @@ many minutes tells everything it found, and is red all the same.
 A test that is part of the run and still does nothing, because its switch is off or nobody asked,
 returns through `maykr_testkit::not_run(&why)`. The harness counts it as passed and hides what it
 prints, so the line goes to `target/not-run` and `check.sh` shows them all at its end: `not run:
-<test>: <why>`. The six scenarios of the rehearsal are such tests in both tiers; only
+<test>: <why>`. The scenes of the rehearsal are such tests in both tiers; only
 `rehearsal.sh` and the gate play them, and a mark on one of them would not change that.
 
 What each call ends with, tried with probes in a copy of the tree:
@@ -52,7 +56,7 @@ What each call ends with, tried with probes in a copy of the tree:
 | `MAYKR_TEST_DCG` | the guard's tool, absolute path; `skip` | the tests fail and say so |
 | `MAYKR_TEST_REX` | `skip` leaves the mux tool's tests out; the gate refuses that | the tool is looked for on `PATH` |
 | `MAYKR_TEST_REX_SSH` | `<user>@<host>:<path>`, a mux tool on another host | not run |
-| `MAYKR_TEST_WT` | the worktree tool, absolute path; `skip` | looked for where a package manager puts it; the rehearsal then takes plain git, and does so for a relative path too, which the gate refuses |
+| `MAYKR_TEST_WT` | the worktree tool, absolute path; `skip` | looked for where a package manager puts it; the rehearsal then takes plain git, and the gate refuses to start |
 | `MAYKR_TEST_GIT` | another git for the rehearsal and the stand-in for the forge | `/usr/bin/git` |
 | `MAYKR_TEST_SSH` | `<user>@<host>`, a real connection | not run |
 | `MAYKR_TEST_HARNESS` | a real harness program, to provision | not run: 1 test |
@@ -171,7 +175,10 @@ parts was left. What can be left is one `sleep 600` of `maykr-exec-ssh`, whose t
 on purpose for two seconds, and the directories of a rehearsal (`vr-*`, 28 MB) and of the test of
 the demo (`vdt.*`) in the temporary directory of the system.
 
-The files of the rehearsals stay on the disk. In memory one alone took 9 min 27 s and passed, but
+Since `fewer` the gate has two parts and not three: there is one rehearsal, with the worktree tool,
+and its files are in memory. What follows is why they were not before.
+
+The files of the rehearsals stayed on the disk. In memory one alone took 9 min 27 s and passed, but
 beside the full check scenario 10 failed in both, on a false alarm of the product: see "Open". A
 stage that failed would also be gone with the volume.
 
@@ -249,23 +256,15 @@ All 458 tests that run there passed joined as well. So about 25 s of processor t
   time). The price: of the 84 tests of `maykr-forge-git` two run every day, so whoever changes that
   crate runs its marked tests himself.
 - The full check goes on after a red test program. It ends with 101 all the same.
-- The rehearsals keep their files on the disk, until the false alarm below is mended.
+- The rehearsal keeps its files in memory. With `MAYKR_REHEARSAL_KEEP=1` they are on the disk, or
+  they would be gone with the volume.
 
 The everyday check leaves no crate out any more.
 
 ## 10. Open
 
-- **A false alarm of `maykrd check`.** Between the moment the first backup of a Project is made and
-  the moment it has arrived at its target, the check says `wrong` and "shipped never: that is more
-  than 7200 s ago". `crates/adapters/maykrd/src/check.rs` takes a copy that never arrived for an old
-  one: `old(shipped)` holds where nothing was shipped yet. The scene that shows it: `sh
-  scripts/in-memory-tmp.sh sh scripts/rehearsal.sh` beside a full check. In
-  `scenario_10_two_arenas_on_one_host` the stage calls `maykrd check`
-  (`the_check_reaches_the_daemon_from_there`) while the daemon's first backup is on its way, and
-  the scenario is red with that line. It is a race that is there on the disk too; a fast store makes
-  it likely. Proposed: while `shipped` is empty, measure the age of the copy that was made. Then the
-  rehearsals can go into memory: put `sh scripts/in-memory-tmp.sh` before both plays in
-  `scripts/rehearsal.sh`.
+- Mended by `fewer`: `maykrd check` called a first backup "shipped never" while it was on its way.
+  It is a note now, until the copy is late or held up.
 - **Linux.** Nothing of this has run there; CI will be the first. The scripts and their tests were
   tried on the Mac with dash, which is the `sh` of the runner, and with stand-ins for what Linux has
   and macOS has not (`/dev/shm`, `setsid`). Not shown: that every test passes with its files in
@@ -284,8 +283,7 @@ The everyday check leaves no crate out any more.
 
 ## 11. Next, by seconds saved for the effort
 
-1. Mend the false alarm and put the rehearsals into memory: a small change, about 20 minutes per
-   gate.
+1. Done by `fewer`: the false alarm is mended and the rehearsal is in memory.
 2. Join the test programs per crate, `maykr-daemon` (25) and `maykr-testkit` (17) first: work by
    hand but simple, seconds on every build.
 3. `release.rs` and `recursion.rs`: 15 s of the everyday check's minute, 25 s on a busy machine.
@@ -329,11 +327,14 @@ with the switch of its tool set:
 After a change to a contract or a port: `sh scripts/check.sh --full`, because the adapters that keep
 it are tried with their real tools there alone.
 
-**Before `main` takes a tree.** `sh scripts/gate.sh`, one at a time in a worktree, with the store
-tool and the worktree tool named by absolute paths. Leave the tree alone until it has ended, and
-take the tree only when it ended with 0.
+**Before every install.** `sh scripts/gate.sh`, one at a time in a worktree, with the store tool and
+the worktree tool named by absolute paths. Leave the tree alone until it has ended, and install the
+tree only when it ended with 0. Before a landing the everyday check is enough; the CI runs the full
+one beside it, and while that is red on `main` nothing new lands.
 
 ## 13. Proposed for the rules of the build in `PLAN.md`
+
+Proposed on 2025-12-25. The third rule holds no more: see `PLAN.md` and `docs/build/fewer.md`.
 
 > - The everyday check is `sh scripts/check.sh`: no real tool, no waiting on a clock, about a
 >   minute. A test that needs either carries `#[ignore = "full check: <why>"]`, and nothing else

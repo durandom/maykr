@@ -57,9 +57,9 @@ this repository itself; a bare `cargo` call outside it must set it too.
   `MAYKR_TEST_BD=skip MAYKR_TEST_DCG=skip MAYKR_TEST_WT=skip sh scripts/check.sh --full`. It
   names at its end what was not run. Switch off only a tool that is not there: one that is
   missing and not switched off is red.
-- Before `main` takes a tree: `sh scripts/gate.sh`, with `MAYKR_TEST_BD` and `MAYKR_TEST_WT`
-  naming the two tools by absolute paths. It runs the full check and both rehearsals at once,
-  and ends with 0 when all three did. Until then leave the tree alone.
+- What a rule, an order, a deadline or a text comes to is tested on the fakes, with a clock that
+  is set. A real tool is for the place where maykr touches it, and for what deletes files or
+  writes on the main line.
 - Mark a new test when it runs a real tool (git too), waits for seconds of real time, or
   starts hundreds of processes: `#[ignore = "full check: needs the real git"]`. No other test
   is marked. A contract takes the mark as its first words:
@@ -69,4 +69,15 @@ this repository itself; a bare `cargo` call outside it must set it too.
 - A test that finds its tool switched off returns through `maykr_testkit::not_run(&why)`. The
   check shows these lines at its end; read them.
 
-The switches (`MAYKR_TEST_*`) and the numbers are in `docs/build/fast.md`.
+What runs when:
+
+- Before a landing: the everyday check, on fakes alone. The gate of this Project runs it.
+- Beside it, in the CI, on every push: the full check. While it is red on `main`, nothing new
+  lands until it is mended.
+- Once before every install: the rehearsals, and the real tests of the tools the CI does not
+  have (the mux, the worktrees). `sh scripts/gate.sh` is that, with `MAYKR_TEST_BD` and
+  `MAYKR_TEST_WT` naming the two tools by absolute paths. It runs the full check and the
+  rehearsal at once and ends with 0 when both did. Until then leave the tree alone.
+
+The switches (`MAYKR_TEST_*`) are in `docs/build/fast.md`, the numbers of today in
+`docs/build/fewer.md`.

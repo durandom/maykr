@@ -32,9 +32,11 @@ No human types into a session in any of them.
   does.
 - Whoever changes an adapter runs its marked tests too, before he hands over:
   `sh scripts/in-memory-tmp.sh cargo test -p <crate> -- --include-ignored`.
-- `main` takes only a tree whose `sh scripts/gate.sh` ended with 0: the full check, and the
-  rehearsal with plain git's worktrees and with those of the worktree tool.
-- One step at a time. A step is done when its exit test passes and the gate is green.
+- Before a landing the everyday check runs, as the gate of the Project. Beside it the CI runs
+  the full check; while that is red on `main`, nothing new lands until it is mended.
+- Before every install `sh scripts/gate.sh` ends with 0 once: the full check with the tools the
+  CI does not have, and the rehearsal.
+- One step at a time. A step is done when its exit test passes and the everyday check is green.
 
 ## Steps
 
@@ -3529,7 +3531,7 @@ Project, spend metering, Arena fail-over, role memory, Keycard as a block.
       `--full`; `cargo test -p maykr-exec-ssh --test real` needs `-- --include-ignored`.
       Open: nothing of the volume in memory ran on Linux before the CI. No check notices a
       mark that was forgotten. `maykrd check` calls a backup "shipped never" while its first
-      copy is still on its way, so the rehearsals stay on the disk.
+      copy is still on its way, so the rehearsals stay on the disk. (Mended, package `fewer`.)
       Mended after the first CI run: the test of the build settings names the mux tool itself,
       because the CI switches it off and the gate refuses that. The volume in memory runs on
       Linux.
@@ -3822,6 +3824,16 @@ Project, spend metering, Arena fail-over, role memory, Keycard as a block.
       Decided: `waits` names a bead that lacks only the go, a green head nobody landed and a seat
       that waits for a bead. The daemon still starts nothing by itself.
       Looked at in the map of vega 1.0: nothing for this. Nothing reused.
+      Package `fewer` (`maykr-2d1`): fewer tests with real tools. Seven scenes of the rehearsal
+      are tests on the fakes now; the rest play side by side and in memory, once, with the
+      worktree tool. Notes, with what proves each scene and test now: `docs/build/fewer.md`.
+      Decided (the Slayer, 2027-01-02): the everyday check before a landing, the full check
+      beside it in the CI, the gate once before every install. This overtakes "`main` takes only
+      a tree whose gate ended with 0".
+      Decided: a first copy of a backup that is on its way is a note of `maykrd check`, and wrong
+      when it is late or held up.
+      Decided: no mock library for git. Where many tests need a repository, one is made and
+      copied; where git only has to be there, a stand-in of 21 lines answers.
 
 ## Prerequisites
 
