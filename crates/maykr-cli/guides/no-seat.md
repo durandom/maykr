@@ -21,6 +21,8 @@ Only the rule below keeps the two of you apart.
 ## What you may do
 
 - Read what you like: `maykr briefing`, `maykr list`, `maykr show <bead>`, `maykr changes`.
+  `maykr board` says where each mission stands, in the words of the HUD, and `maykr waits` what
+  stands still and who can help.
   `maykr steering explain <bead>` says why a bead does or does not run.
 - Write with a command marked `both` when the Slayer wants it, and say first what you will write.
   Seats act on it as on the Slayer's word: a comment wakes the owner of the bead, an assignment

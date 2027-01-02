@@ -35,6 +35,25 @@ key until Esc. A write is shown whole before it is sent, `y` sends it, once.
 When the answer to it is lost, the browser says that nobody knows whether it
 was done.
 
+## The same in words
+
+The HUD is a view of the CLI: what it shows, a `maykr` command says too. What
+follows from the beads, the Inbox and the sessions is worked out in
+`crates/maykr-view`, for both. Here are only the colours, the symbols and the
+keys; `scripts/check-hud-view.sh` refuses more.
+
+| Here | The command |
+| --- | --- |
+| the missions | `maykr board`, with `--cleared`, `--single`, `--find <text>` |
+| the page of a mission or a task | `maykr show <bead>` |
+| its log | `maykr show <bead> --full`, `maykr changes --bead <bead>` |
+| Work | `maykr list --fields work` |
+| Inbox, Briefing | `maykr inbox`, `maykr briefing` |
+| Sessions, Projects | `maykr session list`, `maykr project list` |
+
+`maykr waits` says what stands still and who can help. The whole table is in
+`docs/build/hudview.md`.
+
 ## Opening a session
 
 `o` has the daemon open a session for you to sit at, in the mux of its role's

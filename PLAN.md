@@ -3808,6 +3808,20 @@ Project, spend metering, Arena fail-over, role memory, Keycard as a block.
       its own rule asks no daemon. To bring it here takes a verb, a place to keep it and a call
       after every answer: a channel, which the bead says not to build.
       Looked at in the map of vega 1.0: it has no list of sessions with a parent. Nothing reused.
+      Done, bead `maykr-17i.8`, `docs/build/hudview.md`: the HUD is a view of the CLI. What it works
+      out lies in `crates/maykr-view`, and `maykr board`, `maykr show`, `maykr waits` and
+      `maykr list --fields work` say it. The note has the table of what the HUD shows and the command.
+      With it the HUD of `hud-base` and `maykr agreed` come to main (`docs/build/hudtruth.md`).
+      Decided: `board` and the page in `show` are put together in the CLI from requests there are. No
+      new verb, so nobody sees more than before; a Session reads what waits for the Slayer from the
+      beads labelled `inbox`.
+      Decided: texts are read one by one and 30 at most (`--texts`); the rest is "not read".
+      Decided: a test holds the screen against the commands (`maykr-view/tests/same.rs`), and
+      `scripts/check-hud-view.sh` refuses a HUD that works such things out itself. It knows the names
+      of the facts, no Rust.
+      Decided: `waits` names a bead that lacks only the go, a green head nobody landed and a seat
+      that waits for a bead. The daemon still starts nothing by itself.
+      Looked at in the map of vega 1.0: nothing for this. Nothing reused.
 
 ## Prerequisites
 

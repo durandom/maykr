@@ -40,8 +40,9 @@ sh scripts/check.sh          # the everyday check, about a minute
 sh scripts/check.sh --full   # every test there is
 ```
 
-It runs `cargo fmt --check`, clippy with warnings as errors, the tests and the backend-name
-check (`scripts/check-backend-names.sh`, with its own test). `mise run check` and
+It runs `cargo fmt --check`, clippy with warnings as errors, the tests, the backend-name
+check (`scripts/check-backend-names.sh`) and the check that the HUD works nothing out by itself
+(`scripts/check-hud-view.sh`), each with its own test. `mise run check` and
 `mise run check-full` run the same script. The script sets `CARGO_TARGET_DIR` to `target/` in
 this repository itself; a bare `cargo` call outside it must set it too.
 

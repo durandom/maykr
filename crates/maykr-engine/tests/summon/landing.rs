@@ -46,12 +46,17 @@ fn waits(asked: Result<Landing, EngineError>) -> String {
     }
 }
 
-/// The row of `waits` about the landing of a bead: why, and what to run.
+/// The row of `waits` about the landing of a bead: why, and what to run. It is
+/// for the coordinating role exactly where the command is to land.
 fn row(w: &World, bead: &BeadId) -> (String, String) {
     let waits = w.engine().waits().unwrap().waits;
+    let coordinator = uac().to_string();
     let mut rows = waits.into_iter().filter(|wait| wait.bead == *bead);
-    let row = rows.find(|wait| wait.on == "landing" || wait.on == "slayer");
-    row.map(|row| (row.why, row.next)).expect("a row")
+    let row = rows.find(|wait| ["landing", "slayer", &coordinator].contains(&wait.on.as_str()));
+    let row = row.expect("a row");
+    let lands = row.next == format!("maykr land {bead}");
+    assert_eq!(row.on == coordinator, lands, "{row:?}");
+    (row.why, row.next)
 }
 
 /// The summons in the ledger that say a head may land.
