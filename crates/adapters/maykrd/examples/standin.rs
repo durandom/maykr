@@ -32,8 +32,6 @@
 //! `STANDIN_LOG` names a file it appends what it did to, one line each;
 //! `STANDIN_TOKENS` one it appends the token of its session to, for the
 //! rehearsal to look for in everything else;
-//! `STANDIN_HOLD` a file: while it is there a session that has done its work
-//! does not report, so it is at work for as long as the rehearsal needs;
 //! `STANDIN_PLAY` is `ten` for the part with two Arenas, where a Sentinel
 //! asks the coordinating role by post and waits for the answer.
 
@@ -72,9 +70,6 @@ const OPENED: &str = "The Slayer opened this Session";
 /// next pointer: longer than its part of the rehearsal takes.
 /// The demo is looked at by a person, and that may take a while.
 const OPEN: Duration = Duration::from_secs(3600);
-
-/// How long a session holds its report back at most.
-const HELD: Duration = Duration::from_secs(120);
 
 /// The input box of a harness that waits for its user, empty.
 const EMPTY_BOX: &str = "An answer.\n\n\
@@ -725,10 +720,6 @@ fn main() {
         }
     }
     let report = report.unwrap_or_else(|| vec!["done".to_owned()]);
-    let held = std::time::Instant::now();
-    while std::path::Path::new(&var("STANDIN_HOLD")).exists() && held.elapsed() < HELD {
-        std::thread::sleep(Duration::from_millis(100));
-    }
     me.note(&format!("reports {}", report.join(" ")));
     let answer = me.maykr(&reporting(&report));
     if !answer.is_null() {

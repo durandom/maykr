@@ -180,11 +180,6 @@ impl Stage {
         project
     }
 
-    /// A second Project beside the one of the play, with no hook.
-    pub fn has_another_project(&self, name: &str) {
-        self.project_with(name, "", &[]);
-    }
-
     fn wake(&self, slayer: &Slayer) {
         let mission = text(&slayer.ok(&["create", "epic", "Look at the hooks"])["bead"]);
         slayer.steer("go", &mission);

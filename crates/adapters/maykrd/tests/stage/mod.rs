@@ -4,14 +4,12 @@
 // Each of the two needs parts the other does not.
 #![allow(dead_code)]
 
-mod before;
 #[path = "../guard/mod.rs"]
 mod guard;
 mod hooks;
 mod hosted;
 mod newcomer;
 mod person;
-mod phone;
 
 use std::fs;
 use std::io::Write;
@@ -74,27 +72,6 @@ fn place_guard(path: &Path) {
 pub enum Play {
     One,
     Ten,
-}
-
-/// Runs the words of a guard with a question about a command. Gives the exit
-/// code and what was said.
-pub fn ask_guard(words: &[String], command: &str) -> (Option<i32>, String) {
-    let question = serde_json::json!({
-        "tool_name": "Bash", "tool_input": { "command": command }, "cwd": "/",
-    });
-    let mut guard = Command::new(&words[0])
-        .args(&words[1..])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let mut stdin = guard.stdin.take().unwrap();
-    stdin.write_all(question.to_string().as_bytes()).unwrap();
-    drop(stdin);
-    let out = guard.wait_with_output().unwrap();
-    let said = String::from_utf8_lossy(&out.stderr).into_owned();
-    (out.status.code(), said)
 }
 
 fn run(command: &mut Command) -> Output {
@@ -566,11 +543,10 @@ impl Stage {
         // The stand-in in place of the harness's program.
         let harness = stage.path("bin/harness");
         let script = format!(
-            "#!/bin/sh\n{}STANDIN_LOG='{}' STANDIN_TOKENS='{}' STANDIN_HOLD='{}' STANDIN_PLAY='{}' exec '{}' \"$@\"\n",
+            "#!/bin/sh\n{}STANDIN_LOG='{}' STANDIN_TOKENS='{}' STANDIN_PLAY='{}' exec '{}' \"$@\"\n",
             stage.forge.every_way_out(),
             stage.path("standin.log").display(),
             stage.path("tokens-handed-out").display(),
-            stage.path("hold").display(),
             if play == Play::Ten { "ten" } else { "one" },
             built("examples/standin").display()
         );
@@ -582,9 +558,6 @@ impl Stage {
         let wire = stage.path("m-triton");
         let script = format!(
             "#!/bin/sh\nprintf '%s\\n' \"$@\" >>'{0}/ssh-args.log'\nfor command in \"$@\"; do :; done\n\
-             if [ -e '{0}/leave-when' ] && [ -e \"$(cat '{0}/leave-when')\" ]; then\n\
-             mv '{0}/leave-when' '{0}/away'\nfi\n\
-             if [ -e '{0}/away' ]; then echo hung >>'{0}/hung.log'; exec sleep 900; fi\n\
              tee -a '{0}/ssh-stdin.log' | env -i HOME='{1}/home' /bin/sh -c \"$command\"\n",
             wire.display(),
             far.display()
@@ -1043,16 +1016,6 @@ impl Stage {
         pids.any(|line| line.pid().is_some_and(is_a_standin))
     }
 
-    /// From now on a session of the daemon's own that has done its work
-    /// holds its report back, until `sessions_report`.
-    pub fn sessions_hold_their_report(&self) {
-        fs::write(self.path("hold"), "").unwrap();
-    }
-
-    pub fn sessions_report(&self) {
-        fs::remove_file(self.path("hold")).unwrap();
-    }
-
     /// How many sessions of a seat reported.
     pub fn sessions_reported(&self, seat: &str) -> usize {
         let reported = |line: &&Line| line.seat == seat && line.what.starts_with("reports ");
@@ -1069,28 +1032,6 @@ impl Stage {
         let no = "the guard about `git reset --hard HEAD~1`: 2 maykr: refused: ";
         assert_eq!(count(no), started, "{log:#?}");
         assert_eq!(count("the guard about `git status`: 0 "), started);
-    }
-
-    /// The words the harness of the one session of a Project runs before a
-    /// command, as its settings say them.
-    pub fn guard_words(&self, project: &str) -> Vec<String> {
-        let sessions = self.session_directories(project);
-        assert_eq!(sessions.len(), 1, "{sessions:?}");
-        let dir = self.state.join("projects").join(project).join("sessions");
-        let settings = dir.join(&sessions[0]).join("settings.json");
-        let settings = fs::read_to_string(settings).unwrap();
-        let settings: Value = serde_json::from_str(&settings).unwrap();
-        let hook = &settings["hooks"]["PreToolUse"][0]["hooks"][0];
-        let args = hook["args"].as_array().unwrap().iter();
-        std::iter::once(&hook["command"])
-            .chain(args)
-            .map(text)
-            .collect()
-    }
-
-    /// Takes the guard's tool off the daemon's own host.
-    pub fn takes_the_guard_away(&self) {
-        fs::remove_file(self.path("bin/guard")).unwrap();
     }
 
     /// Checks that every session saw the answer to its report, but at most
@@ -1320,37 +1261,6 @@ impl Stage {
     fn sent(&self) -> usize {
         let args = fs::read_to_string(self.path("m-triton/ssh-args.log")).unwrap_or_default();
         args.lines().filter(|line| *line == "agent").count()
-    }
-
-    /// The second Arena stops answering once this is there: from then on
-    /// every command there hangs, and nothing of it is done. Its mux is
-    /// asked at every beat, so no number of commands says how far a start
-    /// has come.
-    pub fn triton_leaves_when(&self, there: &Path) {
-        let leave = self.path("m-triton/leave-when");
-        fs::write(leave, there.display().to_string()).unwrap();
-    }
-
-    /// How many commands hung there.
-    pub fn hung(&self) -> usize {
-        let hung = fs::read_to_string(self.path("m-triton/hung.log")).unwrap_or_default();
-        hung.lines().count()
-    }
-
-    pub fn triton_is_away(&self) -> bool {
-        self.path("m-triton/away").exists()
-    }
-
-    pub fn triton_returns(&self) {
-        fs::remove_file(self.path("m-triton/away")).unwrap();
-    }
-
-    /// The files below the second Arena's work directory whose name says
-    /// that they hold a token.
-    pub fn tokens_on_triton(&self) -> Vec<String> {
-        let files = below(&self.arena_work("triton")).into_iter();
-        let names = files.filter_map(|path| Some(path.file_name()?.to_str()?.to_owned()));
-        names.filter(|name| name.starts_with("token")).collect()
     }
 
     /// Prints what the Slayer asked for: is the store the bottleneck.

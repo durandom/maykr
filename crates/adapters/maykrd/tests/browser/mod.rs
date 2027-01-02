@@ -6,7 +6,7 @@
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use maykr_client::{Env, connect};
-use maykr_core::{BeadId, Timestamp};
+use maykr_core::Timestamp;
 use maykr_hud::{Daemon, Hud, Source, draw};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
@@ -75,19 +75,6 @@ impl Browser {
         })
     }
 
-    /// Moves down the beads until the keys act upon this one.
-    pub fn select(&mut self, bead: &str) {
-        self.press('b');
-        self.key(KeyCode::Home);
-        for _ in 0..100 {
-            if self.bead().is_some_and(|at| at.as_str() == bead) {
-                return;
-            }
-            self.key(KeyCode::Down);
-        }
-        panic!("{bead} is not on the screen:\n{}", self.look());
-    }
-
     /// Has the browser ask what can be opened in a Project: its line among
     /// the Projects, then `o`. Gives the box with its question.
     pub fn opens_in(&mut self, project: &str) -> String {
@@ -104,17 +91,5 @@ impl Browser {
             self.key(KeyCode::Down);
         }
         panic!("{project} is no line of the Projects:\n{}", self.look());
-    }
-
-    fn bead(&self) -> Option<BeadId> {
-        self.hud.bead().map(|(_, bead)| bead)
-    }
-
-    /// Previews a go on the selected bead, reads it, and says yes.
-    pub fn go(&mut self) {
-        let preview = self.press('g');
-        assert!(preview.contains("y do it"), "{preview}");
-        let done = self.press('y');
-        assert!(done.contains("Go is on"), "{done}");
     }
 }
