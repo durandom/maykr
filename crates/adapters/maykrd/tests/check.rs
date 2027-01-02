@@ -16,7 +16,7 @@ use maykr_api::{
     CameFrom, Credentials, Declaration, ErrorCode, Reply, Request, Response, SecretValue, Verb,
 };
 use maykr_core::{ProjectKey, Secret, Secrets, Timestamp};
-use maykr_daemon::backups::{Backups, Copies, Inline, Plan};
+use maykr_daemon::backups::{Backups, Carry, Copies, Done, Inline, Job, Plan};
 use maykr_daemon::{DirShipping, FileSecrets, TARGET_MARK};
 use maykr_daemon::{Home, evidence, files};
 use maykrd::check::{Finding, Report, Status, check, check_at};
@@ -1324,6 +1324,58 @@ fn the_check_says_when_the_last_good_backup_was_made_and_shipped_and_what_is_wro
     let backups = report.about("backups");
     assert_eq!(backups[0].status, Status::Note);
     assert!(backups[0].message.contains("stay on this host"));
+}
+
+/// A courier that is still under way: it never says what came of its job.
+#[derive(Debug)]
+struct UnderWay;
+
+impl Carry for UnderWay {
+    fn target(&self) -> String {
+        "a slow target".to_owned()
+    }
+
+    fn start(&mut self, _: Job) {}
+
+    fn done(&mut self, _: std::time::Duration) -> Option<Done> {
+        None
+    }
+}
+
+/// The first copy takes its time to the target. Until it is there nothing is
+/// wrong, unless it is late.
+#[test]
+fn a_first_backup_that_is_on_its_way_to_the_target_is_no_fault_until_it_is_late() {
+    let scratch = complete();
+    let home = scratch.home();
+    fs::create_dir_all(home.state().join("projects/widget/beads")).unwrap();
+    let mount = scratch.path("mount");
+    fs::create_dir_all(&mount).unwrap();
+    fs::write(mount.join(TARGET_MARK), "").unwrap();
+    let config = format!("[backup]\nevery = 3600\nto = \"dir:{}\"\n", mount.display());
+    scratch.write("config/daemon.toml", &config);
+    let at = |seconds: u64| Timestamp::from_unix_millis(1_798_000_000_000 + seconds * 1000);
+    let plan = Plan {
+        every: std::time::Duration::from_secs(3600),
+        keep: 3,
+    };
+    let mut backups = Backups::new(home.state().join("backups"), plan, Box::new(Copying(true)))
+        .shipping(Box::new(UnderWay));
+    backups.turn(at(0), &["widget".parse().unwrap()]);
+
+    let line = |now: Timestamp| {
+        let report = check_at(&home, now);
+        let found = report.about("backup widget");
+        assert_eq!(found.len(), 1, "{report}");
+        (found[0].status, found[0].message.clone())
+    };
+    let (status, message) = line(at(10));
+    assert_eq!(status, Status::Note, "{message}");
+    assert!(message.contains("on its way"), "{message}");
+    assert!(!message.contains("never"), "{message}");
+    let (status, message) = line(at(7300));
+    assert_eq!(status, Status::Wrong, "{message}");
+    assert!(message.contains("shipped never"), "{message}");
 }
 
 /// The daemon that starts looks at a change of the store tool the last one

@@ -42,6 +42,19 @@ pub fn skipped() -> Option<String> {
     None
 }
 
+/// The worktree tool to rehearse with, when one is named.
+fn named_worktree_tool() -> Option<PathBuf> {
+    let named = PathBuf::from(std::env::var_os("MAYKR_TEST_WT")?);
+    (named.is_absolute() && named.is_file()).then_some(named)
+}
+
+/// The reason to leave out what differs with the worktree tool, when none is
+/// named.
+pub fn no_worktree_tool() -> Option<String> {
+    let why = "MAYKR_TEST_WT names no worktree tool: every scene has the worktrees of plain git";
+    named_worktree_tool().is_none().then(|| why.to_owned())
+}
+
 pub fn text(value: &Value) -> String {
     value
         .as_str()
@@ -462,17 +475,29 @@ impl Stage {
 
     /// A stage in a new directory of its own.
     pub fn new(name: &str, play: Play) -> Self {
-        let root = std::env::temp_dir().join(format!(
+        Self::build(&Self::root_of(name), play, named_worktree_tool())
+    }
+
+    /// The same whose worktrees are plain git's, whatever tool is named.
+    pub fn with_plain_git(name: &str, play: Play) -> Self {
+        Self::build(&Self::root_of(name), play, None)
+    }
+
+    fn root_of(name: &str) -> PathBuf {
+        std::env::temp_dir().join(format!(
             "vr-{}-{}-{name}",
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        Self::at(&root, play)
+        ))
     }
 
     /// Builds the whole stage in a directory: the repository, the tools,
     /// the mux servers, the configuration. Nothing of the daemon runs yet.
     pub fn at(root: &Path, play: Play) -> Self {
+        Self::build(root, play, named_worktree_tool())
+    }
+
+    fn build(root: &Path, play: Play, worktrees: Option<PathBuf>) -> Self {
         // Its links followed: a path is compared with what programs say.
         fs::create_dir_all(root).unwrap();
         let root = fs::canonicalize(root).unwrap();
@@ -614,19 +639,10 @@ impl Stage {
         let git = stage.daemon_git();
         let own = stage.path("session-bin");
         stage.session_programs(&own);
-        let worktrees = match std::env::var_os("MAYKR_TEST_WT").map(PathBuf::from) {
-            Some(wt) if wt.is_absolute() && wt.is_file() => {
-                println!("rehearsal: the worktrees are made by {}", wt.display());
-                Some(wt)
-            }
-            _ => {
-                println!(
-                    "rehearsal: MAYKR_TEST_WT names no worktree tool: the worktrees are plain git's, \
-                     made by the forge adapter"
-                );
-                None
-            }
-        };
+        match &worktrees {
+            Some(wt) => println!("rehearsal: the worktrees are made by {}", wt.display()),
+            None => println!("rehearsal: the worktrees are plain git's, made by the forge adapter"),
+        }
         let guard = stage.path("bin/guard");
         place_guard(&guard);
         let mut programs = format!(

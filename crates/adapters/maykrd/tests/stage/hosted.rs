@@ -253,5 +253,11 @@ impl Stage {
         self.forge.stop();
         assert!(self.forge.is_gone(), "the port of the forge is still taken");
         println!("rehearsal: port {} is free again", self.forge.port());
+        let scene = self.root.file_name().unwrap_or_default();
+        println!(
+            "rehearsal: the scene {} took {} s",
+            scene.display(),
+            self.began.elapsed().as_secs()
+        );
     }
 }

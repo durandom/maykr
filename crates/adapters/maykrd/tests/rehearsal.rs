@@ -114,13 +114,13 @@ fn scenario_1_from_an_idea_to_a_closed_mission_with_the_daemon_killed_on_the_way
         (slayer.ok(&["show", &mission])["state"] == "closed").then_some(())
     });
 
-    // The daemon backed the work up by itself, and shipped it.
-    let (copies, said) = stage.backup_of("widget");
-    assert!(copies >= 1, "no backup was shipped: {said}");
-    assert!(
-        said.contains("ok") && !said.contains("never"),
-        "maykrd check says: {said}"
-    );
+    // The daemon backed the work up by itself, and shipped it. Where files
+    // are in memory the Mission may be closed while the copy is on its way.
+    let said = stage.wait("a backup at the target", Duration::from_secs(60), || {
+        let (copies, said) = stage.backup_of("widget");
+        (copies >= 1 && said.contains("ok")).then_some(said)
+    });
+    assert!(!said.contains("never"), "maykrd check says: {said}");
 
     // Every task landed, and landed once.
     let main = stage.main_line();
@@ -189,7 +189,6 @@ fn scenario_1_from_an_idea_to_a_closed_mission_with_the_daemon_killed_on_the_way
     stage.the_forge_was_pushed_to_with_tokens(&tasks);
     stage.every_worktree_was_set_up_once();
     stage.the_worktrees_of_the_tasks_go(&tasks);
-    stage.hooks_are_refused_and_given_up_on(&slayer);
     stage.no_secret_in_any_output();
 
     stage
@@ -197,6 +196,22 @@ fn scenario_1_from_an_idea_to_a_closed_mission_with_the_daemon_killed_on_the_way
     stage.stop_daemon();
     stage.close_the_forge();
     stage.no_secret_of_the_forge_is_anywhere();
+}
+
+/// A Project's hook nobody approved, and one that never ends. Only the
+/// worktree tool runs hooks.
+#[test]
+fn hooks_are_refused_by_name_and_given_up_on() {
+    if let Some(why) = skipped().or_else(stage::no_worktree_tool) {
+        return maykr_testkit::not_run(&why);
+    }
+    let mut stage = Stage::new("hooks", Play::One);
+    stage.start_daemon();
+    let slayer = stage.login();
+    stage.hooks_are_refused_and_given_up_on(&slayer);
+    stage.no_secret_in_any_output();
+    stage.stop_daemon();
+    stage.close_the_forge();
 }
 
 /// Nobody looks into the Inbox: the planner's question rings the Slayer,
@@ -423,7 +438,22 @@ fn scenario_10_two_arenas_on_one_host() {
     if let Some(why) = skipped() {
         return maykr_testkit::not_run(&why);
     }
-    let mut stage = Stage::new("ten", Play::Ten);
+    scenario_10(Stage::new("ten", Play::Ten));
+}
+
+/// The same with the worktrees of plain git, which the adapter of the forge
+/// makes and removes: on the daemon's host for the one role, over the way to
+/// the other Arena for the other. Nothing else differs without the tool, so
+/// no other scene is played twice.
+#[test]
+fn scenario_10_with_the_worktrees_of_plain_git() {
+    if let Some(why) = skipped().or_else(stage::no_worktree_tool) {
+        return maykr_testkit::not_run(&why);
+    }
+    scenario_10(Stage::with_plain_git("ten-git", Play::Ten));
+}
+
+fn scenario_10(mut stage: Stage) {
     // The first token a session gets is dead when it comes.
     stage.forge.next_token_is_dead();
     stage.start_daemon();

@@ -746,6 +746,19 @@ fn check_backups(home: &Home, stored: &[ProjectKey], now: Timestamp, report: &mu
         } else if made.is_none() && kept.tried.is_none() {
             let fix = "start the daemon: it makes the first one at once";
             report.fix(Status::Note, name, line, fix);
+        } else if config.to.is_some()
+            && shipped.is_none()
+            && !old(made)
+            && !record.held_up.contains(project)
+        {
+            // The daemon calls a copy held up that failed or takes too long.
+            let made = when(made);
+            report.fix(
+                Status::Note,
+                name,
+                format!("the first backup was made {made} and is on its way to the target"),
+                "nothing, unless it still says so in some minutes",
+            );
         } else if old(made) || (config.to.is_some() && old(shipped)) {
             report.fix(
                 Status::Wrong,

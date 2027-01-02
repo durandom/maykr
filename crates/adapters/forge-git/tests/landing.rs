@@ -6,7 +6,9 @@
 
 mod support;
 
+use std::collections::BTreeSet;
 use std::fs;
+use std::time::{Duration, Instant};
 
 use maykr_core::{BeadId, CommitId, Forge, ForgeError, Lander, MayLand, Standing};
 use maykr_forge_git::{Candidate, Put};
@@ -392,23 +394,32 @@ fn no_hook_the_user_has_configured_runs_for_a_landing() {
 #[ignore = "full check: needs the real git"]
 fn a_landing_leaves_no_repository_of_its_own_behind() {
     let mut bench = ForgeLab::new();
-    // One lab at a time: what this process leaves is of this test.
+    // Those of the tests beside this one are among them, each under a name
+    // of its own that is never used again.
     let mine = format!("maykr-land-{}-", std::process::id());
-    let left = || {
+    let there = || -> BTreeSet<String> {
         let all = fs::read_dir(std::env::temp_dir()).unwrap();
         let names = all.map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned());
-        names.filter(|name| name.starts_with(&mine)).count()
+        names.filter(|name| name.starts_with(&mine)).collect()
     };
     for (bead, head) in [bench.refused(), bench.landing()] {
         let onto = bench.forge.base().unwrap();
         let may = ready(&bench.forge, &bead, &head, &onto);
-        let mut during = 0;
+        let before = there();
+        let mut during = BTreeSet::new();
         let put = bench.lander.land(&may, &mut || {
-            during = left();
+            during = there();
             true
         });
         assert!(put.is_ok(), "{put:?}");
-        assert_eq!((during, left()), (1, 0));
+        let made: BTreeSet<_> = during.difference(&before).cloned().collect();
+        assert!(!made.is_empty(), "none is seen while it lands");
+        // One of them is this landing's. The others end theirs in a moment.
+        let asked = Instant::now();
+        while !made.is_disjoint(&there()) {
+            assert!(asked.elapsed() < Duration::from_secs(30), "left: {made:?}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
 }
 

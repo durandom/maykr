@@ -13,7 +13,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Condvar, Mutex, OnceLock, PoisonError};
 
 use maykr_core::CommitId;
 
@@ -22,10 +22,50 @@ pub const GIT_ENV: &str = "MAYKR_TEST_GIT";
 
 static NEXT: AtomicU32 = AtomicU32::new(0);
 
-/// One lab at a time in a test process. Every step of a test on a lab is a
-/// `git` process or several; on a machine that looks at every new process
-/// and file, many of them at once take far longer than one after the other.
-static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+/// How many labs of a test process live at once. Every step of a test on a
+/// lab is a `git` process or several. macOS looks at every new process and
+/// file: there many of them at once take far longer than one after the other.
+/// Elsewhere they do not.
+static LABS: Labs = Labs {
+    alive: Mutex::new(0),
+    gone: Condvar::new(),
+};
+
+struct Labs {
+    alive: Mutex<usize>,
+    gone: Condvar,
+}
+
+impl Labs {
+    fn at_once() -> usize {
+        if cfg!(target_os = "macos") {
+            return 1;
+        }
+        std::thread::available_parallelism().map_or(1, |cores| (cores.get() / 2).max(1))
+    }
+
+    fn turn(&self) -> Turn {
+        let alive = self.alive.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut alive = self
+            .gone
+            .wait_while(alive, |alive| *alive >= Self::at_once())
+            .unwrap_or_else(PoisonError::into_inner);
+        *alive += 1;
+        Turn
+    }
+}
+
+/// The turn of one lab. The next one has it when this value goes, also
+/// after a test that failed.
+#[derive(Debug)]
+struct Turn;
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        *LABS.alive.lock().unwrap_or_else(PoisonError::into_inner) -= 1;
+        LABS.gone.notify_one();
+    }
+}
 
 /// A throwaway directory below the temporary directory of the system. It
 /// is removed when the value is dropped.
@@ -110,38 +150,81 @@ pub struct Lab {
     git: PathBuf,
     /// Held as long as the lab lives. Declared last: it is let go after
     /// the directory is removed.
-    _turn: MutexGuard<'static, ()>,
+    _turn: Turn,
 }
 
 /// The name of the main line in every lab.
 pub const MAIN: &str = "main";
 
+/// The address of the remote in the lab the others are copied from.
+const ELSEWHERE: &str = "/the/remote/of/the/lab";
+
+/// A lab as every one begins, made once in a test process with six calls of
+/// `git`. The others are copies of its files. It stays until the system
+/// clears its temporary directory; `check.sh` clears its own.
+fn first_lab() -> &'static Path {
+    static FIRST: OnceLock<PathBuf> = OnceLock::new();
+    FIRST.get_or_init(|| {
+        let scratch = Scratch::new("first-lab");
+        let root = scratch.path().to_owned();
+        // It is never dropped: a static of a test process is not.
+        std::mem::forget(scratch);
+        let (remote, author) = (root.join("remote.git"), root.join("author"));
+        fs::create_dir_all(root.join("home")).expect("a home");
+        let git = |cwd: &Path, args: &[&str]| {
+            let mut git = Command::new(git_program());
+            git.env_clear().envs(clean_env(&root.join("home")));
+            let done = git.current_dir(cwd).args(args).output().expect("git runs");
+            let said = String::from_utf8_lossy(&done.stderr);
+            assert!(done.status.success(), "git {args:?} failed: {said}");
+        };
+        let bare = remote.to_str().expect("text");
+        git(&root, &["init", "-q", "--bare", "-b", MAIN, bare]);
+        git(
+            &root,
+            &["init", "-q", "-b", MAIN, author.to_str().expect("text")],
+        );
+        fs::write(author.join("a.txt"), "one\n").expect("a file");
+        git(&author, &["add", "."]);
+        git(&author, &["commit", "-q", "-m", "The first commit"]);
+        git(&author, &["remote", "add", "origin", bare]);
+        git(&author, &["push", "-q", "origin", MAIN]);
+        git(&author, &["remote", "set-url", "origin", ELSEWHERE]);
+        root
+    })
+}
+
+/// Copies what lies in a directory: directories and plain files, with their
+/// rights. A lab has nothing else.
+fn copy(from: &Path, to: &Path) {
+    fs::create_dir_all(to).expect("a directory");
+    for entry in fs::read_dir(from).expect("a directory to copy") {
+        let entry = entry.expect("an entry");
+        let target = to.join(entry.file_name());
+        if entry.path().is_dir() {
+            copy(&entry.path(), &target);
+        } else {
+            fs::copy(entry.path(), target).expect("a copied file");
+        }
+    }
+}
+
 impl Lab {
     /// A new lab. `what` is a short word for the name of its directory.
     pub fn new(what: &str) -> Self {
-        // A test that failed on its lab still let the next one have a turn.
-        let turn = ONE_AT_A_TIME
-            .lock()
-            .unwrap_or_else(|failed| failed.into_inner());
+        let turn = LABS.turn();
         let lab = Self {
             scratch: Scratch::new(what),
             git: git_program(),
             _turn: turn,
         };
-        fs::create_dir_all(lab.home()).expect("a home");
-        let (remote, author) = (lab.remote(), lab.author());
-        let (remote, author) = (
-            remote.to_str().expect("text"),
-            author.to_str().expect("text"),
-        );
-        let root = lab.scratch.path().to_owned();
-        lab.git(&root, &["init", "-q", "--bare", "-b", MAIN, remote]);
-        lab.git(&root, &["init", "-q", "-b", MAIN, author]);
-        lab.git(&lab.author(), &["remote", "add", "origin", remote]);
-        fs::write(lab.author().join("a.txt"), "one\n").expect("a file");
-        lab.git(&lab.author(), &["add", "."]);
-        lab.git(&lab.author(), &["commit", "-q", "-m", "The first commit"]);
-        lab.git(&lab.author(), &["push", "-q", "origin", MAIN]);
+        copy(first_lab(), lab.scratch.path());
+        // The one thing in a repository that names its place.
+        let config = lab.author().join(".git/config");
+        let text = fs::read_to_string(&config).expect("the configuration of the clone");
+        let remote = lab.remote();
+        let text = text.replace(ELSEWHERE, remote.to_str().expect("text"));
+        fs::write(&config, text).expect("the configuration of the clone");
         lab
     }
 
