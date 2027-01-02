@@ -1101,7 +1101,9 @@ impl Stage {
     /// a mux server keeps. The one way a token takes to another host is the
     /// standard input of the command that writes its file there: there it
     /// is once for each session of that host, and no other secret is.
-    pub fn no_secret_in_any_output(&self) {
+    /// The scene says how many tokens it handed out at the least, the login
+    /// among them: with fewer, the look would pass without having looked.
+    pub fn no_secret_in_any_output(&self, at_least: usize) {
         // What the sessions found in the files they were named, and the login
         // the Slayer's CLI keeps.
         let login = self.path("slayer-home/.config/maykr-cli/slayer-token");
@@ -1114,8 +1116,8 @@ impl Stage {
         secrets.sort();
         secrets.dedup();
         assert!(
-            secrets.len() >= 3 && secrets.iter().all(|token| token.len() >= 64),
-            "the tokens of the sessions and of the login: {}",
+            secrets.len() >= at_least && secrets.iter().all(|token| token.len() >= 64),
+            "the tokens of the sessions and of the login: {}, and not {at_least} or more",
             secrets.len()
         );
         assert!(self.state.join("tokens.json").is_file());

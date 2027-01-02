@@ -189,7 +189,7 @@ fn scenario_1_from_an_idea_to_a_closed_mission_with_the_daemon_killed_on_the_way
     stage.the_forge_was_pushed_to_with_tokens(&tasks);
     stage.every_worktree_was_set_up_once();
     stage.the_worktrees_of_the_tasks_go(&tasks);
-    stage.no_secret_in_any_output();
+    stage.no_secret_in_any_output(3);
 
     stage
         .report("Scenario 1 (three tasks, one waits for another; maykrd killed once with kill -9)");
@@ -209,7 +209,8 @@ fn hooks_are_refused_by_name_and_given_up_on() {
     stage.start_daemon();
     let slayer = stage.login();
     stage.hooks_are_refused_and_given_up_on(&slayer);
-    stage.no_secret_in_any_output();
+    // One session, and the login.
+    stage.no_secret_in_any_output(2);
     stage.stop_daemon();
     stage.close_the_forge();
 }
@@ -336,7 +337,7 @@ fn scenario_10(mut stage: Stage) {
     stage.the_forge_was_pushed_to_with_tokens(&tasks);
     stage.every_worktree_was_set_up_once();
     stage.the_worktrees_of_the_tasks_go(&tasks);
-    stage.no_secret_in_any_output();
+    stage.no_secret_in_any_output(3);
 
     stage.report(
         "Scenario 10 (two Arenas on one host: two mux servers, two clones, TCP to the daemon)",
