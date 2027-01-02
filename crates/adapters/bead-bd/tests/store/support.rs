@@ -157,12 +157,17 @@ impl DerefMut for Scratched {
     }
 }
 
+/// Puts a new, empty store that nobody has opened into `dir`.
+pub fn put_new_store(dir: &Path) {
+    copy(template(), dir);
+}
+
 /// The directory of a new, empty store that nobody has opened, in a
 /// scratch directory of the name given.
 pub fn new_store_dir(name: &str) -> (Scratch, PathBuf) {
     let scratch = Scratch::new(name);
     let dir = scratch.path().join("beads");
-    copy(template(), &dir);
+    put_new_store(&dir);
     (scratch, dir)
 }
 

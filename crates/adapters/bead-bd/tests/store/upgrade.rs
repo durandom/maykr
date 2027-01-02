@@ -32,7 +32,7 @@ use maykr_daemon::{CONFIG_ENV, DirShipping, Home, STATE_ENV, TARGET_MARK};
 use maykr_engine::{ManagedTool, Running, Sessions, Tools, Upgrade};
 use maykr_testkit::FakeProjects;
 
-use crate::support::{Scratch, program, project, root, skipped, task};
+use crate::support::{Scratch, program, project, put_new_store, root, skipped, task};
 
 const REAL: &str = "1.4.2";
 const NEXT: &str = "1.4.3";
@@ -296,11 +296,12 @@ impl Bench {
         let tool = release.tool_in_use(&self.site).expect("the site answers");
         let tool = tool.expect("a version in use");
         let dir = self.stores().join("maykr/beads");
-        if dir.exists() {
-            // Opening is the cheaper of the two by seconds.
-            return BdStore::open(&tool, &dir).expect("the store");
+        if !dir.exists() {
+            // Made once by this same version, and copied: that is the
+            // cheaper of the two by seconds.
+            put_new_store(&dir);
         }
-        BdStore::create(&tool, &dir, &project()).expect("the store")
+        BdStore::open(&tool, &dir).expect("the store")
     }
 
     fn beads(&self, accepted: &[&str]) -> Vec<Bead> {
@@ -515,13 +516,11 @@ fn a_version_that_shows_other_work_when_it_opens_a_store_is_not_taken_into_use()
     task(&mut bench.store(ACCEPTED_VERSIONS), "Written before");
     let running = bench.projects(ACCEPTED_VERSIONS);
     let before = bench.beads(ACCEPTED_VERSIONS);
-    let release = bench.release(ACCEPTED_VERSIONS);
-    let tool = release.tool_in_use(&bench.site).unwrap().unwrap();
     let other = bench
         .scratch
         .path()
         .join(format!("calls-{NEXT}.other/beads"));
-    BdStore::create(&tool, &other, &project()).unwrap();
+    put_new_store(&other);
     bench.publish_stand_in(NEXT, Some(Broken::Elsewhere));
 
     let refused = bench.upgrade_with(&[REAL, NEXT], &running);

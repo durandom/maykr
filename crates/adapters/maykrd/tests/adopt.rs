@@ -372,17 +372,18 @@ fn is_as_exported(held: &Bead, old: &OldBead, not: Option<&BeadId>) {
     assert_eq!((&held.owner, &held.assigned), (&None, &None));
 }
 
-/// The big scale. The daemon is killed before the third piece, as the power
+/// The big scale: four pieces, so that whole ones came before the stop and
+/// more than one is left after it. The daemon is killed before the third piece, as the power
 /// goes, and the same command brings the rest.
 #[test]
 #[ignore = "full check: needs the real bd and git, and takes minutes"]
-fn a_store_of_thousands_comes_over_in_pieces_also_when_the_daemon_is_killed() {
+fn a_store_of_more_than_a_thousand_comes_over_in_pieces_also_when_the_daemon_is_killed() {
     let Some(tool) = store_tool() else {
         return;
     };
     // `MAYKR_ADOPT_BEADS` measures another number of them.
     let many = std::env::var("MAYKR_ADOPT_BEADS").ok();
-    let many: usize = many.map_or(2500, |n| n.parse().expect("a number"));
+    let many: usize = many.map_or(1200, |n| n.parse().expect("a number"));
     let mut place = Place::new(tool);
     place.old_store(&rows(many, 2));
     let file = place.path("old.jsonl");
@@ -400,7 +401,7 @@ fn a_store_of_thousands_comes_over_in_pieces_also_when_the_daemon_is_killed() {
 
     let shown = place.maykr(&["project", "adopt", "shop", &file]);
     let pieces = usize::try_from(shown["pieces"].as_u64().unwrap()).unwrap();
-    assert!(pieces > 4, "{pieces}");
+    assert!(pieces > 3, "{pieces}");
     let line = ["project", "adopt", "shop", &file, "--apply"];
     let env = place.env();
     let mut way = Watched {
