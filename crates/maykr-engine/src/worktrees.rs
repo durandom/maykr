@@ -30,8 +30,10 @@ const HOUR: Duration = Duration::from_secs(60 * 60);
 
 /// How long the worktree of a bead that landed and is closed is kept. Its
 /// work is on the main line; what is left to look at is what was not
-/// committed because git ignores it: build output, logs of the tests.
-pub const LANDED_KEPT: Duration = HOUR.saturating_mul(24);
+/// committed because git ignores it: build output, logs of the tests. That
+/// is gigabytes for each bead, so it does not stay for long: a few of them
+/// fill the disk of an Arena.
+pub const LANDED_KEPT: Duration = HOUR;
 
 /// How long a worktree is kept whose seat had claimed the bead and lost it
 /// or saw it closed without a landing: given up, closed by the Slayer,

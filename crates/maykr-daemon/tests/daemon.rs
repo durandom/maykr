@@ -924,7 +924,7 @@ fn a_mission_lands_task_by_task_through_the_daemons_turns() {
 }
 
 #[test]
-fn the_worktrees_of_a_closed_mission_are_gone_a_day_later_wherever_the_daemon_dies() {
+fn the_worktrees_of_a_closed_mission_are_gone_an_hour_later_wherever_the_daemon_dies() {
     // Kills after the n-th side effect of the clearing; 0: none.
     let clearing = |n: u64| {
         let stage = Stage::new();
@@ -936,13 +936,13 @@ fn the_worktrees_of_a_closed_mission_are_gone_a_day_later_wherever_the_daemon_di
             let seat = parsed(&format!("sentinel@{}/{task}", m.project));
             trees.worktree(&seat).expect("a worktree");
         }
-        // Notes that nobody needs them, and keeps them for the day.
+        // Notes that nobody needs them, and keeps them for the hour.
         stage.pass(RHYTHM);
         stage.turns();
         let notes = stage.ledger(&m.project).worktrees;
         let until = notes.values().map(|kept| kept.until.expect("a time"));
         let first = until.min().expect("a note").unix_millis();
-        assert!(first > T0 + 24 * 3600 * 1000, "a day has not passed");
+        assert!(first > T0 + 3600 * 1000, "an hour has not passed");
         stage.clock.set(first - 1);
         stage.turns();
         assert_eq!(trees.there().len(), m.tasks.len());

@@ -2043,7 +2043,7 @@ fn the_worktree_of_a_landed_seat_outlives_the_session_the_mux_forgets() {
     assert_eq!(played.it.mux.state(&triton(), &id), SessionState::Absent);
     assert!(
         real.is_dir(),
-        "gone 4 seconds after the landing, not after a day"
+        "gone 4 seconds after the landing, not after an hour"
     );
 }
 

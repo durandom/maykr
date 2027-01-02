@@ -79,20 +79,22 @@ impl Arena {
 const LANDED: u64 = LANDED_KEPT.as_secs();
 const UNLANDED: u64 = UNLANDED_KEPT.as_secs();
 const UNCLAIMED: u64 = UNCLAIMED_KEPT.as_secs();
+const HOUR: u64 = 60 * 60;
+const DAY: u64 = 24 * HOUR;
 
 #[test]
-fn the_worktree_of_work_that_landed_is_kept_for_a_day_and_then_goes() {
+fn the_worktree_of_work_that_landed_is_kept_for_an_hour_and_then_goes() {
     let a = arena();
     let seat = a.landed();
     assert_eq!(a.beat(10), None);
 
-    assert_eq!(a.beat(10 + LANDED - 1), None);
+    assert_eq!(a.beat(10 + HOUR - 1), None);
     assert!(a.there(&seat));
-    assert_eq!(a.beat(10 + LANDED), Some(Cleared::Removed));
+    assert_eq!(a.beat(10 + HOUR), Some(Cleared::Removed));
 
     assert!(!a.there(&seat));
     assert!(a.w.ledger.state().worktrees.is_empty());
-    assert_eq!(a.beat(11 + LANDED), None);
+    assert_eq!(a.beat(11 + HOUR), None);
 }
 
 #[test]
@@ -121,6 +123,7 @@ fn a_worktree_is_kept_as_long_as_its_seat_owns_an_open_bead() {
     a.w.exit(&seat);
     assert_eq!(a.beat(closed), None);
     assert_eq!(a.beat(closed + LANDED), None, "it did not land");
+    assert_eq!(UNLANDED, 7 * DAY);
     assert_eq!(a.beat(closed + UNLANDED - 1), None);
     assert_eq!(a.beat(closed + UNLANDED), Some(Cleared::Removed));
     assert!(!a.there(&seat));
@@ -180,11 +183,13 @@ fn a_worktree_with_unpublished_work_is_never_removed_and_the_slayer_is_told_once
 
     let why = WorktreeError::NotPublished { seat: seat.clone() };
     let notices = || a.told();
+    // Tried when its time is over, and once a day from then on.
+    let tried = |day: u64| 10 + LANDED + (day - 1) * DAY;
     for day in 1..=5 {
-        let cleared = a.beat(10 + day * LANDED);
+        let cleared = a.beat(tried(day));
         assert_eq!(cleared, Some(Cleared::Kept { why: why.clone() }));
         // It is not tried again at every beat.
-        assert_eq!(a.beat(11 + day * LANDED), None);
+        assert_eq!(a.beat(tried(day) + 1), None);
         assert!(a.there(&seat));
         if day == 1 {
             assert_eq!(notices(), [(a.w.one.clone(), InboxKind::Notice)]);
@@ -198,7 +203,7 @@ fn a_worktree_with_unpublished_work_is_never_removed_and_the_slayer_is_told_once
     }
     // What was in it is taken care of: the next try removes it.
     a.trees.settle(&seat);
-    assert_eq!(a.beat(10 + 6 * LANDED), Some(Cleared::Removed));
+    assert_eq!(a.beat(tried(6)), Some(Cleared::Removed));
 }
 
 #[test]

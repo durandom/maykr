@@ -2296,6 +2296,12 @@ No human types into a session in any of them.
       it after a time).
       Decided (please confirm): 1 day, 7 days, 1 hour, as constants; seats of the Project (pm,
       uac) keep their worktree; the branch on the remote stays.
+      Overtaken on 2027-01-02 (`maykr-08p`): the 1 day of landed work.
+      Decided (the Slayer, 2027-01-02): the worktree of a bead that landed and is closed is kept
+      for 1 hour. Each task leaves 6 to 7 GB of build output on its Arena; in the night of
+      2027-01-01 two landed ones filled the disk below the limit for a build, and the work stood
+      still. The code is on the main line, and what the gate said lies with the daemon. The 7
+      days, the 1 hour of a worktree nobody claimed in, and the rules of the removal stay.
       Open: there is no verb for the Slayer to discard a worktree with unpublished work: he
       removes it by hand, and the daemon notices. Session directories and the clones of a
       dropped Project are still never removed. (All three: closed in 10j.) A worktree from before this change is not known.

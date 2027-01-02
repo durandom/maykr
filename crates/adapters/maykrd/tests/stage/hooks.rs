@@ -135,8 +135,8 @@ impl Stage {
                     .then_some(())
             },
         );
-        // A day later, by the only clock there is: the ledger is told that
-        // it was yesterday.
+        // Their time is over, by the only clock there is: the ledger is told
+        // that it was over long ago.
         self.end_daemon();
         let mut state = ledger.load().unwrap();
         for kept in state.worktrees.values_mut() {
