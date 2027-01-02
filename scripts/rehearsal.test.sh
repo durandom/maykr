@@ -72,7 +72,7 @@ END
 cat >"$root/scripts/in-memory-tmp.sh" <<'END'
 TMPDIR="$in_memory"
 export TMPDIR
-"$@"
+exec "$@"
 END
 mkdir "$tmp/memory" "$tmp/disk"
 cat >"$tmp/bin/cargo" <<'END'
