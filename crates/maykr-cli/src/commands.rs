@@ -524,7 +524,7 @@ pub static COMMANDS: &[Command] = &[
     Command {
         path: &["update"],
         who: For::Both,
-        does: "Change the texts or the metadata of a bead",
+        does: "Change the texts or the metadata of a bead, or the bead it lies below",
         args: &[("bead", true)],
         flags: &[
             Flag::value("title", "text", "A new title"),
@@ -540,12 +540,37 @@ pub static COMMANDS: &[Command] = &[
                 "key",
                 "A metadata entry to remove; may be given more than once",
             ),
+            Flag::value(
+                "parent",
+                "bead",
+                "Move it, with all that lies below it, below this bead; given alone. Where a go or a hold covers the bead, one below it or the new parent, only the Slayer moves it",
+            ),
+            Flag::switch(
+                "no-parent",
+                "Move it, with all that lies below it, out from under its parent; given alone",
+            ),
         ],
         examples: &[
             "maykr update maykr-7 --title \"Add the model\"",
             "maykr update maykr-7 --set branch=model",
+            "maykr update maykr-7 --parent maykr-3",
         ],
         build: |p| {
+            let texts = ["title", "description", "acceptance", "set", "unset"];
+            let texts = texts.iter().any(|flag| p.has(flag));
+            let parent = p.typed_opt("parent")?;
+            if parent.is_some() || p.has("no-parent") {
+                if texts || (parent.is_some() && p.has("no-parent")) {
+                    return Err(
+                        "a move is a command of its own: give --parent or --no-parent alone"
+                            .to_owned(),
+                    );
+                }
+                return Ok(Verb::Move {
+                    bead: p.typed(0)?,
+                    parent,
+                });
+            }
             let mut set = BTreeMap::new();
             for entry in p.all("set") {
                 let Some((key, value)) = entry.split_once('=').filter(|(key, _)| !key.is_empty())
@@ -562,11 +587,8 @@ pub static COMMANDS: &[Command] = &[
                 set,
                 unset: p.all("unset").to_vec(),
             };
-            let nothing = !["title", "description", "acceptance", "set", "unset"]
-                .iter()
-                .any(|flag| p.has(flag));
-            if nothing {
-                return Err("nothing to change: give --title, --description, --acceptance, --set or --unset".to_owned());
+            if !texts {
+                return Err("nothing to change: give --title, --description, --acceptance, --set, --unset, --parent or --no-parent".to_owned());
             }
             Ok(verb)
         },
@@ -626,7 +648,7 @@ pub static COMMANDS: &[Command] = &[
     Command {
         path: &["dep", "add"],
         who: For::Both,
-        does: "Make a bead wait for another",
+        does: "Make a bead wait for another, in whatever Mission; once a go covers the bead that waits, only for what the same go covers, and else the Slayer does it",
         args: &[("bead", true), ("on", true)],
         flags: &[],
         examples: &["maykr dep add maykr-9 maykr-7"],

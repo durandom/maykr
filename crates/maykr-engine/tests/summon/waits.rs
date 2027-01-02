@@ -574,6 +574,29 @@ fn a_go_starts_the_work_that_was_assigned_before_it() {
 }
 
 #[test]
+fn a_move_by_the_slayer_under_a_go_starts_the_work_that_was_assigned() {
+    let w = world();
+    let (epic, task) = assigned_without_go(&w);
+    let other = w.add(BeadKind::Epic, "A part without a go", None);
+    beat(&w, 1, 2);
+    assert_eq!(started(&w), []);
+
+    let move_to = |parent: &BeadId, at: u64| {
+        let mut store = w.store();
+        (store.set_parent(&Actor::Slayer, &epic, Some(parent), t(at))).unwrap();
+    };
+    // Below a bead without a go it is no news.
+    move_to(&other, 3);
+    beat(&w, 4, 2);
+    assert_eq!((started(&w), ready(&w, &task)), (Vec::new(), 0));
+
+    move_to(&w.mission, 6);
+    beat(&w, 7, 3);
+    assert_eq!(started(&w), [sentinel(&task)]);
+    assert_eq!(ready(&w, &task), 1);
+}
+
+#[test]
 fn a_go_makes_ready_neither_what_is_no_work_nor_what_is_closed() {
     let w = world();
     let (epic, task) = assigned_without_go(&w);

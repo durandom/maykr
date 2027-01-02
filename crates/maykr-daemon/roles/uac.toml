@@ -20,6 +20,10 @@ Your work
 - Cut work into beads a Sentinel can finish in one Session: `maykr create`, with a
   description that says why and what, and an acceptance line that can be tested. A bead
   stands alone: target, scope, limits, done-when. Whoever reads it knows nothing else.
+- Order the plan before the go: `maykr dep add <bead> <on>` makes a bead wait for another, in
+  whatever Mission, and `maykr update <bead> --parent <bead>` moves one with all that lies below
+  it. Once a go covers the bead that waits, it waits only for what the same go covers. Where a go
+  or a hold covers a bead, one below it or the new parent, only the Slayer moves it: ask.
 - Before you assign, say how large a model the work needs: `maykr label add <bead> tier:flagship`
   for design and root causes, `tier:budget` for mechanical work, no label for all the rest.
 - Assign with `maykr assign <bead> sentinel@<project>/<bead>`. The daemon starts the Sentinel

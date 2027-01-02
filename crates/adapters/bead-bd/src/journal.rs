@@ -189,11 +189,15 @@ impl View {
 pub(crate) struct Held {
     pub bead: Bead,
     pub kept: Kept,
+    /// Who made it and when, until the record of its first parent. `bd`
+    /// writes that one apart, and it belongs to the creation when it says
+    /// the same: a bead that is moved is moved later.
+    made: Option<Envelope>,
 }
 
 impl Held {
     /// A bead as `create` leaves it: its kind and its texts, nothing else.
-    fn new(id: &BeadId, view: &View) -> Self {
+    fn new(id: &BeadId, view: &View, made: &Envelope) -> Self {
         Self {
             bead: Bead {
                 id: id.clone(),
@@ -211,6 +215,7 @@ impl Held {
                 comments: Vec::new(),
             },
             kept: Kept::default(),
+            made: Some(made.clone()),
         }
     }
 
@@ -314,6 +319,15 @@ impl Held {
     }
 }
 
+/// The change of a move, if it is one.
+fn moved(before: Option<BeadId>, after: Option<BeadId>) -> Option<ChangeKind> {
+    (before != after).then(|| ChangeKind::FieldSet {
+        field: field::PARENT.to_owned(),
+        before: before.map(|id| id.to_string()),
+        after: after.map(|id| id.to_string()),
+    })
+}
+
 /// The beads of a store and their changes, as far as the journal was read.
 #[derive(Debug, Default)]
 pub(crate) struct Projection {
@@ -358,6 +372,27 @@ impl Projection {
             self.apply(record)?;
         }
         Ok(())
+    }
+
+    /// The parent a bead was taken from by the same write: `bd` records the
+    /// way to another parent as two steps. They are one change, so the first
+    /// one is taken back. Nobody has read it: both are of one transaction.
+    fn left(&mut self, id: &BeadId, by: &Envelope) -> Option<BeadId> {
+        let last = self.changes.last()?;
+        if last.bead != *id || last.actor != by.by || last.at != by.at {
+            return None;
+        }
+        let ChangeKind::FieldSet {
+            field,
+            before: Some(before),
+            after: None,
+        } = &last.what
+        else {
+            return None;
+        };
+        let before = before.parse().ok().filter(|_| field == field::PARENT)?;
+        self.changes.pop();
+        Some(before)
     }
 
     /// Takes one record in. On an error nothing is taken: what the record
@@ -408,7 +443,7 @@ impl Projection {
                     (true, None) => {
                         created = true;
                         done.push(ChangeKind::Created { kind: view.kind });
-                        Held::new(&id, &view)
+                        Held::new(&id, &view, &envelope)
                     }
                     (false, Some(held)) => held.clone(),
                     (true, Some(_)) => return Err(format!("{about}: the bead is there already")),
@@ -432,9 +467,18 @@ impl Projection {
                 // A second add of the same edge is recorded too, and `bd`
                 // knows more kinds of edge than the facade's "waits for".
                 match (dep.kind.as_str(), op == "dep_add") {
-                    ("parent-child", true) => bead.parent = Some(on),
+                    ("parent-child", true) => {
+                        let before = bead.parent.replace(on.clone());
+                        let at_creation = held.made.take().is_some_and(|made| made == envelope);
+                        if !at_creation && before.as_ref() != Some(&on) {
+                            let before = before.or_else(|| self.left(&id, &envelope));
+                            done.extend(moved(before, Some(on)));
+                        }
+                    }
                     ("parent-child", false) if bead.parent.as_ref() == Some(&on) => {
                         bead.parent = None;
+                        held.made = None;
+                        done.extend(moved(Some(on), None));
                     }
                     ("blocks", true) if bead.dependencies.insert(on.clone()) => {
                         done.push(ChangeKind::DependencyAdded { on });
@@ -608,6 +652,59 @@ mod tests {
         let order: Vec<&BeadId> = read.beads().map(|bead| &bead.id).collect();
         assert_eq!(order, [&id("maykr-g9i"), &id("maykr-g9i.1")]);
         assert_eq!(read.head(), 3);
+    }
+
+    /// As bd 1.4.2 writes `update --parent`: two steps, and between them what
+    /// it derived, without an actor.
+    #[test]
+    fn a_move_is_one_change_and_the_first_parent_is_part_of_the_creation() {
+        let one = issue("maykr-3", "task", "Three", "");
+        let link = |to: &str| {
+            format!(r#"{one},"dep":{{"kind":"parent-child","target":"{to}","metadata":"{{}}"}}"#)
+        };
+        let step = |seq, op, at: &str, to| record(seq, op, "maykr-3", at, &link(to));
+        let read = read(&[
+            created(1, "maykr-1", "One"),
+            created(2, "maykr-2", "Two"),
+            created(3, "maykr-3", "Three"),
+            step(4, "dep_add", "at=1000 by=slayer", "maykr-1"),
+            step(5, "dep_remove", "at=2000 by=uac@maykr", "maykr-1"),
+            record(6, "update", "maykr-3", "", &one),
+            step(7, "dep_add", "at=2000 by=uac@maykr", "maykr-2"),
+            step(8, "dep_remove", "at=3000 by=slayer", "maykr-2"),
+            step(9, "dep_add", "at=4000 by=slayer", "maykr-1"),
+            // A bead made below nothing and moved later.
+            created(10, "maykr-4", "Four"),
+            record(
+                11,
+                "dep_add",
+                "maykr-4",
+                "at=5000 by=slayer",
+                &link("maykr-1"),
+            ),
+        ]);
+
+        let moved = |before: Option<&str>, after: Option<&str>| ChangeKind::FieldSet {
+            field: field::PARENT.to_owned(),
+            before: before.map(str::to_owned),
+            after: after.map(str::to_owned),
+        };
+        let made = ChangeKind::Created {
+            kind: BeadKind::Task,
+        };
+        assert_eq!(
+            done(&read)[3..],
+            [
+                (7000, moved(Some("maykr-1"), Some("maykr-2"))),
+                (8000, moved(Some("maykr-2"), None)),
+                (9000, moved(None, Some("maykr-1"))),
+                (10_000, made),
+                (11_000, moved(None, Some("maykr-1"))),
+            ]
+        );
+        let parent = |id_: &str| read.get(&id(id_)).unwrap().bead.parent.clone();
+        assert_eq!(parent("maykr-3"), Some(id("maykr-1")));
+        assert_eq!(parent("maykr-4"), Some(id("maykr-1")));
     }
 
     #[test]

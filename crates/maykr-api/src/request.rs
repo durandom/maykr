@@ -348,6 +348,13 @@ pub enum Verb {
         #[serde(default)]
         unset: Vec<String>,
     },
+    /// Puts a bead with all that lies below it under another one, or under
+    /// none. A verb of its own: a daemon that does not know it says so.
+    Move {
+        bead: BeadId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        parent: Option<BeadId>,
+    },
     /// A comment addressed to nobody.
     Comment {
         bead: BeadId,
@@ -679,6 +686,7 @@ impl Verb {
         "briefing",
         "create",
         "update",
+        "move",
         "comment",
         "label_add",
         "label_remove",
@@ -749,6 +757,7 @@ impl Verb {
             Self::Briefing {} => "briefing",
             Self::Create { .. } => "create",
             Self::Update { .. } => "update",
+            Self::Move { .. } => "move",
             Self::Comment { .. } => "comment",
             Self::LabelAdd { .. } => "label_add",
             Self::LabelRemove { .. } => "label_remove",
@@ -846,6 +855,7 @@ impl Verb {
             | Self::Reply { .. }
             | Self::Create { .. }
             | Self::Update { .. }
+            | Self::Move { .. }
             | Self::Comment { .. }
             | Self::LabelAdd { .. }
             | Self::LabelRemove { .. }
@@ -912,6 +922,7 @@ impl Verb {
             | Self::Briefing {}
             | Self::Create { .. }
             | Self::Update { .. }
+            | Self::Move { .. }
             | Self::Comment { .. }
             | Self::LabelAdd { .. }
             | Self::LabelRemove { .. }

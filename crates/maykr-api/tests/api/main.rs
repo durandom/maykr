@@ -426,6 +426,10 @@ fn every_verb(w: &World) -> Vec<Verb> {
             set: BTreeMap::from([("note".to_owned(), "seen".to_owned())]),
             unset: Vec::new(),
         },
+        Verb::Move {
+            bead: bead(),
+            parent: None,
+        },
         Verb::Comment {
             bead: bead(),
             text: "A word.".to_owned(),

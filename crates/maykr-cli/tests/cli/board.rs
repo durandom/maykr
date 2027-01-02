@@ -90,6 +90,38 @@ fn what_is_folded_away_is_counted_and_the_flag_that_shows_it_is_named() {
     assert!(!all.contains("folded"), "{all}");
 }
 
+/// The roadmap that could not be put in: the tasks were there before the
+/// Mission they belong to, and wait for tasks of another one.
+#[test]
+fn a_session_puts_tasks_below_their_mission_and_the_board_counts_them() {
+    let m = mission();
+    let slayer = &m.w.slayer;
+    let roadmap = m.w.create(slayer, "epic", "Roadmap", None);
+    let first = m.w.create(slayer, "task", "First", Some(&roadmap));
+    let loose = m.w.create(slayer, "task", "Loose", None);
+    let session = m.w.sentinel_at_work(&m.one);
+    let (roadmap, loose) = (roadmap.as_str(), loose.as_str());
+    assert!(board(&m.w, &[]).contains("Roadmap,0/1,"));
+
+    m.w.ok(&session, &["update", loose, "--parent", roadmap]);
+    let moved = m.w.last_change().to_string();
+    m.w.ok(&session, &["dep", "add", roadmap, m.mission.as_str()]);
+    let said = board(&m.w, &[]);
+    assert!(said.contains("Roadmap,0/2,"), "{said}");
+    let since = (m.w.last_change().0 - 2).to_string();
+    let said = m.w.toon(&session, &["changes", "--since", &since]);
+    assert!(said.contains(&moved) && said.contains("parent"), "{said}");
+
+    // Into the approved Mission and out of it only the Slayer moves one.
+    let into = ["update", first.as_str(), "--parent", m.mission.as_str()];
+    let said = m.w.run(Some(&session), &into).stdout;
+    let why = format!("the go on {} covers {}", m.mission, m.mission);
+    let how = format!("`maykr {}`", into.join(" "));
+    assert!(said.contains(&why) && said.contains(&how), "{said}");
+    m.w.slayer(&into);
+    assert!(board(&m.w, &[]).contains("Roadmap,0/1,"));
+}
+
 #[test]
 fn a_text_finds_missions_by_their_tasks_too() {
     let m = mission();

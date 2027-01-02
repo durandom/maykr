@@ -83,19 +83,25 @@ fn create_a_child_under_a_risky_mission_is_allowed_and_not_covered() {
 }
 
 #[test]
-fn move_a_bead_under_an_approved_mission_cannot_be_done() {
+fn move_a_bead_under_an_approved_mission_is_refused() {
     let mut w = approved();
     let uac = agent("uac@maykr");
     let stray = add_as(&mut w.store, &uac, BeadKind::Task, "Something else", None);
-    // No verb changes where a bead lies. An entry that says otherwise is a
-    // note and nothing more.
+    // Not below the Mission, and not below a bead its go reaches.
+    for parent in [&w.mission, &w.one] {
+        refused(w.store.set_parent(&uac, &stray, Some(parent), t(2)));
+    }
+    // An entry that says otherwise is a note and nothing more.
     let update = BeadUpdate::new().set_metadata("parent", w.mission.as_str());
     w.store.update(&uac, &stray, update, t(2)).unwrap();
     assert_eq!(show(&w.store, &stray).parent, None);
     assert_eq!(effective(&w.store, &stray).go, Go::Missing);
-    // Nor does a dependency pull it in.
+    // Nor does a dependency pull it in, and it may wait for approved work.
     refused(w.store.add_dependency(&uac, &w.one, &stray, t(3)));
-    refused(w.store.add_dependency(&uac, &stray, &w.one, t(3)));
+    w.store.add_dependency(&uac, &stray, &w.one, t(3)).unwrap();
+    assert_eq!(effective(&w.store, &stray).go, Go::Missing);
+    // And no approved work is taken out.
+    refused(w.store.set_parent(&uac, &w.one, None, t(4)));
 }
 
 #[test]

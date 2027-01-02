@@ -5,8 +5,8 @@
 
 use maykr_core::steering::Action;
 use maykr_core::{
-    Actor, BeadStore, BlockedOn, ChangeKind, ClaimNumber, DialogKind, ProgramStatus, Reaction,
-    Report, SeatAddress, SessionEnd, WaitingOn,
+    Actor, BeadKind, BeadStore, BlockedOn, ChangeKind, ClaimNumber, DialogKind, ProgramStatus,
+    Reaction, Report, SeatAddress, SessionEnd, WaitingOn,
 };
 use maykr_engine::{DEFAULT_HOLD_DEADLINE, HOLD_TEXT, NoWork, Pending, Step, WAITING_ON};
 use maykr_testkit::Interference;
@@ -437,6 +437,48 @@ fn a_bead_that_another_hold_still_covers_is_not_woken() {
     let pumped = w.engine().pump(t(501)).unwrap();
     assert_eq!(pumped.summons.len(), 1);
     assert_eq!(pumped.summons[0].0.seat(), &sentinel(&w.two));
+}
+
+// A bead the Slayer moves under a hold, and out of one.
+
+#[test]
+fn a_move_under_a_hold_stops_what_is_moved_and_a_move_out_wakes_its_owner() {
+    let w = world();
+    let low = w.add(BeadKind::Task, "A step of it", Some(&w.two));
+    let first = w.at_work(&w.two, "s-1");
+    let second = w.at_work(&low, "s-2");
+    let beside = w.at_work(&w.one, "s-3");
+    let parked = w.add(BeadKind::Epic, "Parked", None);
+    w.steer(Action::Go, &parked);
+    w.steer(Action::Hold, &parked);
+    w.engine().pump(t(9)).unwrap();
+    let move_to = |parent: &maykr_core::BeadId, at: u64| {
+        let mut store = w.store();
+        (store.set_parent(&Actor::Slayer, &w.two, Some(parent), t(at))).unwrap();
+        w.last_change()
+    };
+
+    let moved = move_to(&parked, 10);
+    let pumped = w.engine().pump(t(11)).unwrap();
+    assert_eq!(
+        pumped.reactions,
+        [(moved, stop(&low)), (moved, stop(&w.two))]
+    );
+    assert_eq!(w.mux.sent(&triton(), &first), [HOLD_TEXT]);
+    assert_eq!(w.mux.sent(&triton(), &second), [HOLD_TEXT]);
+    assert!(w.mux.sent(&triton(), &beside).is_empty());
+    let mut engine = w.engine();
+    engine.tick(t(11 + HOLD_DEADLINE)).unwrap();
+    engine.tick(t(12 + HOLD_DEADLINE)).unwrap();
+    all_held(&engine.pump(t(13 + HOLD_DEADLINE)).unwrap().summons);
+    assert_eq!(w.mux.stopped().len(), 2);
+
+    let back = move_to(&w.mission, 500);
+    let pumped = w.engine().pump(t(501)).unwrap();
+    let of = |bead| (summon(back, "r6", &sentinel(bead)), Step::Started);
+    assert_eq!(pumped.summons, [of(&low), of(&w.two)]);
+    owner_kept(&w, &w.two);
+    owner_kept(&w, &low);
 }
 
 // A hold that arrives while no session runs.

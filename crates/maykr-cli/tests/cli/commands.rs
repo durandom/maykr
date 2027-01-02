@@ -112,6 +112,9 @@ fn every_verb_of_the_api_has_a_command() {
     made.insert(sent_in(&env, &everywhere).request.verb.name());
     // And what can be opened: `open` without a role.
     made.insert(sent_in(&env, &["open"]).request.verb.name());
+    // And a move: an update with another parent.
+    let moved = ["update", "maykr-7", "--no-parent"];
+    made.insert(sent_in(&env, &moved).request.verb.name());
     // And the opening of an onboarding session: the look with `--apply`.
     let opening = ["onboard", "open", "~/work/widget", "--apply"];
     made.insert(sent_in(&env, &opening).request.verb.name());
@@ -544,6 +547,20 @@ fn the_arguments_and_flags_of_a_command_become_the_fields_of_its_verb() {
             Verb::Comment {
                 bead: parsed("maykr-7"),
                 text: "- a text that starts with a dash".to_owned(),
+            },
+        ),
+        (
+            vec!["update", "maykr-7", "--parent", "maykr-3"],
+            Verb::Move {
+                bead: parsed("maykr-7"),
+                parent: Some(parsed("maykr-3")),
+            },
+        ),
+        (
+            vec!["update", "maykr-7", "--no-parent"],
+            Verb::Move {
+                bead: parsed("maykr-7"),
+                parent: None,
             },
         ),
         (

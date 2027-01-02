@@ -434,6 +434,9 @@ No human types into a session in any of them.
       no go. One bead with a go in effect and one without stay refused, below one topmost
       bead too, and so do two beads below different topmost beads. The daemon is under the
       same rule as an agent.
+      Overtaken on 2027-01-02 (`maykr-wnz.2`): "below the same topmost bead" kept the UAC from
+      ordering a roadmap of several Missions. Package `order` under step 16 has the rule of
+      today.
       Decided: applying a hold is never refused as stale. It needs its token (so a preview
       was made), the Slayer and a bead that exists; it takes effect on whatever lies below
       the bead at that moment. Applied again it writes nothing. Go, clear go and clear hold
@@ -3834,6 +3837,26 @@ Project, spend metering, Arena fail-over, role memory, Keycard as a block.
       when it is late or held up.
       Decided: no mock library for git. Where many tests need a repository, one is made and
       copied; where git only has to be there, a stand-in of 21 lines answers.
+      Package `order` (`maykr-wnz.2`): the UAC can order a plan across Missions.
+      Decided (the Slayer, 2027-01-02): the bead that waits decides. While no go is in effect for
+      it, anyone may add and remove its dependencies, on any bead of the Project, with a go or
+      without. While one is, both beads must be covered by the go of the same bead, else only the
+      Slayer does it. A void go and a narrow go that does not cover the bead count as no go.
+      Decided (the Slayer, 2027-01-02): a bead moves, with all that lies below it, below another
+      one or below none (`maykr update <bead> --parent <bead>`, `--no-parent`). An agent and the
+      daemon may where no go and no hold is in effect for the bead, for anything below it and for
+      the new parent. Else only the Slayer: both flow down. The id stays.
+      Decided: the guard also judges what would hold after the move. A narrow go names its beads,
+      and one the Slayer took out of its reach would be covered again.
+      Decided: a move is a verb of its own in the facade (`BeadStore::set_parent`) and in the API
+      (`move`), and the command takes no other flag beside it: no update is done by half. It is
+      one change, `field_set` of `parent`, on the bead that moved.
+      Decided: no bead comes to lie below itself, nor where it or one below it and the new parent
+      or one above that wait for each other (`can_lie_below`, in the core, for every store). The
+      tool behind the store lets the one way through and refuses the other.
+      Decided: a move by the Slayer under a go wakes the seat that was assigned before, as a go
+      does; one under a hold stops the sessions it reaches, and one out of a hold wakes the
+      owners.
 
 ## Prerequisites
 

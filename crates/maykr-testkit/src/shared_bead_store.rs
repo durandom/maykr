@@ -177,6 +177,16 @@ impl BeadStore for SharedBeadStore {
         self.write(|store| store.remove_dependency(actor, id, on, at))
     }
 
+    fn set_parent(
+        &mut self,
+        actor: &Actor,
+        id: &BeadId,
+        parent: Option<&BeadId>,
+        at: Timestamp,
+    ) -> Result<(), BeadError> {
+        self.write(|store| store.set_parent(actor, id, parent, at))
+    }
+
     fn assign(
         &mut self,
         actor: &Actor,

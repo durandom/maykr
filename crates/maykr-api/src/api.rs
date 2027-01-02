@@ -1786,6 +1786,9 @@ fn in_project<P: Projects, T: Tokens>(
                 store.update(&actor, bead, update, now)
             })
         }
+        Verb::Move { bead, parent } => written(engine.store_mut(), bead, |store| {
+            store.set_parent(&actor, bead, parent.as_ref(), now)
+        }),
         Verb::Comment { bead, text } => {
             let store = engine.store_mut();
             store.comment(&actor, bead, None, text, now)?;
@@ -2049,7 +2052,9 @@ impl From<BeadError> for ApiError {
             BeadError::NotOwned { .. } => ErrorCode::NotOwner,
             BeadError::Closed { .. } => ErrorCode::Closed,
             BeadError::OpenChildren { .. } => ErrorCode::OpenChildren,
-            BeadError::DependencyCycle { .. } => ErrorCode::Cycle,
+            BeadError::DependencyCycle { .. }
+            | BeadError::BelowItself { .. }
+            | BeadError::WaitsAcross { .. } => ErrorCode::Cycle,
             BeadError::SecondTracker { .. } => ErrorCode::BadRequest,
             BeadError::Refused(_) => ErrorCode::Refused,
             BeadError::Unavailable { .. } => ErrorCode::Unavailable,

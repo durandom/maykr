@@ -30,6 +30,7 @@ use std::path::{Path, PathBuf};
 use maykr_core::{
     Actor, Adopted, Bead, BeadError, BeadFilter, BeadId, BeadState, BeadStore, BeadUpdate, Change,
     ChangeKind, ChangeSeq, ClaimNumber, Fact, NewBead, OldBead, ProjectKey, SeatAddress, Timestamp,
+    can_lie_below,
 };
 use thiserror::Error;
 
@@ -788,6 +789,30 @@ impl BeadStore for BdStore {
         let args = ["dep", "remove", id.as_str(), on.as_str()];
         self.write(Envelope::new(actor, at), &args, None)?;
         Ok(())
+    }
+
+    fn set_parent(
+        &mut self,
+        actor: &Actor,
+        id: &BeadId,
+        parent: Option<&BeadId>,
+        at: Timestamp,
+    ) -> Result<(), BeadError> {
+        {
+            let read = self.current()?;
+            if find(&read, id)?.bead.parent.as_ref() == parent {
+                return Ok(());
+            }
+            if let Some(parent) = parent {
+                // The tool would let a bead come below one that a bead below
+                // it waits for.
+                let all: Vec<Bead> = read.beads().cloned().collect();
+                can_lie_below(&all, id, parent)?;
+            }
+        }
+        // An empty one is none.
+        let flag = format!("--parent={}", parent.map_or("", BeadId::as_str));
+        self.update_issue(actor, at, id, &[flag])
     }
 
     fn assign(

@@ -594,6 +594,52 @@ fn the_briefing_is_the_card_on_the_tracker_bead_with_its_age() {
 }
 
 #[test]
+fn a_move_is_written_once_counted_and_refused_where_a_go_covers() {
+    let w = world();
+    let slayer = w.slayer();
+    let session = w.sentinel_at_work(&w.one);
+    w.call(&session, Verb::Brief { summon: None }).unwrap();
+    let create = |kind, title: &str| {
+        let verb = Verb::Create {
+            kind,
+            title: title.to_owned(),
+            description: String::new(),
+            acceptance: String::new(),
+            parent: None,
+        };
+        match w.call(&session, verb) {
+            Ok(Reply::Created { bead }) => bead,
+            other => panic!("no bead: {other:?}"),
+        }
+    };
+    let plan = create(BeadKind::Epic, "A plan");
+    let task = create(BeadKind::Task, "A task");
+    let go_to = |bead: &BeadId, parent: Option<&BeadId>| Verb::Move {
+        bead: bead.clone(),
+        parent: parent.cloned(),
+    };
+    assert!(changed(w.call(&session, go_to(&task, Some(&plan)))));
+    let moved = w.changes().pop().unwrap();
+    assert_eq!(moved.bead, task);
+    assert_eq!(moved.what.name().as_str(), "field_set");
+    assert!(!changed(w.call(&session, go_to(&task, Some(&plan)))));
+    let Ok(Reply::Bead(held)) = w.call(&session, Verb::Show { bead: plan.clone() }) else {
+        panic!("no bead");
+    };
+    assert_eq!((held.children, held.children_open), (1, 1));
+
+    let itself = go_to(&plan, Some(&task));
+    assert_eq!(w.refused(&session, itself), ErrorCode::Cycle);
+    let nowhere = go_to(&plan, Some(&parsed("nowhere-1")));
+    assert_eq!(w.refused(&session, nowhere), ErrorCode::NotFound);
+    for covered in [go_to(&task, Some(&w.mission)), go_to(&w.two, None)] {
+        let refused = w.refused(&session, covered.clone());
+        assert_eq!(refused, ErrorCode::Refused);
+        assert!(changed(w.call(&slayer, covered)));
+    }
+}
+
+#[test]
 fn explain_steering_puts_intent_readiness_and_ownership_side_by_side() {
     let w = world();
     let slayer = w.slayer();

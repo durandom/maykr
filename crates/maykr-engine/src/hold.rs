@@ -6,6 +6,7 @@ use maykr_core::steering::{STEER_HOLD, below};
 use maykr_core::{
     Actor, Bead, BeadError, BeadFilter, BeadId, BeadStore, Change, ChangeKind, Forge, Gate, Ledger,
     LedgerError, LedgerState, Mux, MuxError, Reaction, ReactionIntent, Sent, SummonId, Timestamp,
+    field,
 };
 
 use crate::Engine;
@@ -28,6 +29,24 @@ pub(crate) enum Stop {
     Wait,
 }
 
+/// Puts down the stop of the session on a bead that came under a hold by
+/// this change, once.
+fn stop_it(
+    state: &mut LedgerState,
+    change: &Change,
+    bead: BeadId,
+    now: Timestamp,
+    pumped: &mut Pumped,
+) {
+    let stop = Reaction::StopSession { bead };
+    let known = |held: &ReactionIntent| held.change == change.seq && held.reaction == stop;
+    if !state.reactions.iter().any(known) {
+        let intent = ReactionIntent::new(change.seq, stop.clone(), HOLD_REASON, now);
+        state.reactions.push(intent);
+    }
+    pumped.reactions.push((change.seq, stop));
+}
+
 impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
     /// Carries a change of a hold by the Slayer to the owned beads below
     /// the bead it was made on. The rule matcher sees one bead at a time.
@@ -36,6 +55,9 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
     /// the change is matched again for every owned bead below, as if it had
     /// been made there, so the rule for a cleared hold wakes each owner,
     /// unless another hold still covers the bead.
+    ///
+    /// A bead moved by the Slayer comes under a hold or leaves one with all
+    /// that lies below it: that is the same as a hold applied or cleared.
     pub(crate) fn spread(
         &mut self,
         state: &mut LedgerState,
@@ -51,20 +73,10 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
             ChangeKind::LabelAdded { label } if label == STEER_HOLD => {
                 let steering = self.store.steering();
                 let stopped = steering.stopped_by_hold(&self.store, &change.bead)?;
-                for held in stopped {
-                    if held.id == change.bead {
-                        // The core gave the stop for the bead itself.
-                        continue;
-                    }
-                    let stop = Reaction::StopSession { bead: held.id };
-                    let known =
-                        |held: &ReactionIntent| held.change == change.seq && held.reaction == stop;
-                    if !state.reactions.iter().any(known) {
-                        let intent =
-                            ReactionIntent::new(change.seq, stop.clone(), HOLD_REASON, now);
-                        state.reactions.push(intent);
-                    }
-                    pumped.reactions.push((change.seq, stop));
+                // The core gave the stop for the bead itself.
+                let below = stopped.into_iter().filter(|held| held.id != change.bead);
+                for held in below {
+                    stop_it(state, change, held.id, now, pumped);
                 }
             }
             ChangeKind::LabelRemoved { label } if label == STEER_HOLD => {
@@ -74,6 +86,31 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
                         ..change.clone()
                     };
                     self.react(state, &there, &owned, now, pumped, new)?;
+                }
+            }
+            ChangeKind::FieldSet { field, before, .. } if field == field::PARENT => {
+                let steering = self.store.steering();
+                let before = before.as_deref().and_then(|id| id.parse().ok());
+                let was_held = match &before {
+                    Some(before) => steering.effective(&self.store, before)?.hold_in_effect(),
+                    None => false,
+                };
+                let mut moved = self.owned_below(&change.bead)?;
+                let own = self.store.show(&change.bead)?;
+                moved.extend(Some(own).filter(|own| own.owner.is_some()));
+                for owned in moved {
+                    let steering = self.store.steering();
+                    if steering.effective(&self.store, &owned.id)?.hold_in_effect() {
+                        stop_it(state, change, owned.id, now, pumped);
+                    } else if was_held {
+                        let label = STEER_HOLD.to_owned();
+                        let there = Change {
+                            bead: owned.id.clone(),
+                            what: ChangeKind::LabelRemoved { label },
+                            ..change.clone()
+                        };
+                        self.react(state, &there, &owned, now, pumped, new)?;
+                    }
                 }
             }
             _ => {}

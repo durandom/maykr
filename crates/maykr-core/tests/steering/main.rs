@@ -10,6 +10,7 @@ mod guard;
 mod hold;
 mod marks;
 mod narrow;
+mod order;
 mod preview;
 mod x2;
 

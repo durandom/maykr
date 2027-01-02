@@ -23,6 +23,7 @@ pub mod harness;
 pub mod harness_config;
 mod id;
 mod ledger;
+mod moving;
 mod mux;
 mod old_bead;
 pub mod onboarding;
@@ -60,6 +61,7 @@ pub use ledger::{
     ReactionIntent, Receipt, Refused, Rest, Seated, Stall, Stalled, StartedAs, Stuck,
     ToldOfSilence, Watched,
 };
+pub use moving::can_lie_below;
 pub use mux::{
     Attached, Beside, BlockedOn, Changed, Dialog, DialogKind, Ending, Following, InputBox,
     LaunchSpec, Mux, MuxError, ProgramStatus, Run, Screen, Secret, Seen, Sent, Session,

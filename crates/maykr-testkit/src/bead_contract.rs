@@ -102,6 +102,13 @@ cases![
     a_dependency_needs_both_beads,
     a_bead_cannot_depend_on_itself,
     a_dependency_cycle_is_refused,
+    a_move_takes_along_what_lies_below_and_is_one_change,
+    a_bead_moves_to_none_and_from_none,
+    a_move_to_where_the_bead_lies_records_nothing,
+    a_bead_never_comes_to_lie_below_itself,
+    a_move_needs_both_beads,
+    a_move_does_not_make_two_beads_wait_for_each_other,
+    a_closed_bead_moves_and_a_closed_one_takes_a_bead,
     close_closes_the_bead_and_records_it,
     close_of_a_closed_bead_records_nothing,
     close_is_refused_while_a_child_is_not_closed,
@@ -908,6 +915,215 @@ fn a_dependency_cycle_is_refused(store: &mut dyn BeadStore) {
     store.remove_dependency(&slayer, &b, &a, t(4)).unwrap();
     store.add_dependency(&slayer, &a, &b, t(5)).unwrap();
     assert_eq!(dependencies(store, &a), [b]);
+}
+
+// moves
+
+fn parent(store: &dyn BeadStore, id: &BeadId) -> Option<BeadId> {
+    store.show(id).unwrap().parent
+}
+
+fn moved(before: Option<&BeadId>, after: Option<&BeadId>) -> ChangeKind {
+    let text = |id: Option<&BeadId>| id.map(BeadId::to_string);
+    field_set(
+        field::PARENT,
+        text(before).as_deref(),
+        text(after).as_deref(),
+    )
+}
+
+fn below(store: &dyn BeadStore, parent: &BeadId) -> Vec<BeadId> {
+    let filter = BeadFilter {
+        parent: Some(parent.clone()),
+        ..BeadFilter::default()
+    };
+    listed(store, filter)
+}
+
+fn a_move_takes_along_what_lies_below_and_is_one_change(store: &mut dyn BeadStore) {
+    let old = add(store, BeadKind::Epic, "Old Mission");
+    let epic = child(store, BeadKind::Epic, "Part", &old);
+    let low = child(store, BeadKind::Task, "Low", &epic);
+    // Made after what comes below it.
+    let new = add(store, BeadKind::Epic, "New Mission");
+    let before = cursor(store);
+
+    let uac = agent("uac@maykr");
+    store.set_parent(&uac, &epic, Some(&new), t(1)).unwrap();
+
+    assert_eq!(parent(store, &epic), Some(new.clone()));
+    assert_eq!(parent(store, &low), Some(epic.clone()));
+    assert_eq!(below(store, &old), []);
+    assert_eq!(below(store, &new), std::slice::from_ref(&epic));
+    let changes = changes_after(store, before);
+    assert_eq!(changes.len(), 1, "{changes:?}");
+    assert_eq!(changes[0].bead, epic);
+    assert_eq!((&changes[0].actor, changes[0].at), (&uac, t(1)));
+    assert_eq!(changes[0].what, moved(Some(&old), Some(&new)));
+    // The order of creation and the ids are what they were.
+    let all = listed(store, BeadFilter::default());
+    assert_eq!(all, [old.clone(), epic, low, new.clone()]);
+    store.close(&Actor::Slayer, &old, t(2)).unwrap();
+    let closed = store.close(&Actor::Slayer, &new, t(3));
+    assert!(matches!(closed, Err(BeadError::OpenChildren { .. })));
+}
+
+fn a_bead_moves_to_none_and_from_none(store: &mut dyn BeadStore) {
+    let mission = add(store, BeadKind::Epic, "Mission");
+    let task = child(store, BeadKind::Task, "Task", &mission);
+    let loose = add(store, BeadKind::Task, "Loose");
+    let before = cursor(store);
+
+    let slayer = Actor::Slayer;
+    store.set_parent(&slayer, &task, None, t(1)).unwrap();
+    assert_eq!(parent(store, &task), None);
+    store
+        .set_parent(&slayer, &task, Some(&mission), t(2))
+        .unwrap();
+    store
+        .set_parent(&slayer, &loose, Some(&mission), t(3))
+        .unwrap();
+
+    assert_eq!(below(store, &mission), [task, loose]);
+    assert_eq!(
+        done_after(store, before),
+        [
+            moved(Some(&mission), None),
+            moved(None, Some(&mission)),
+            moved(None, Some(&mission)),
+        ]
+    );
+}
+
+fn a_move_to_where_the_bead_lies_records_nothing(store: &mut dyn BeadStore) {
+    let mission = add(store, BeadKind::Epic, "Mission");
+    let task = child(store, BeadKind::Task, "Task", &mission);
+    let before = cursor(store);
+
+    let slayer = Actor::Slayer;
+    store
+        .set_parent(&slayer, &task, Some(&mission), t(1))
+        .unwrap();
+    store.set_parent(&slayer, &mission, None, t(1)).unwrap();
+
+    assert_eq!(parent(store, &task), Some(mission));
+    assert_eq!(changes_after(store, before), []);
+}
+
+fn a_bead_never_comes_to_lie_below_itself(store: &mut dyn BeadStore) {
+    let top = add(store, BeadKind::Epic, "Top");
+    let epic = child(store, BeadKind::Epic, "Epic", &top);
+    let low = child(store, BeadKind::Task, "Low", &epic);
+    let before = cursor(store);
+
+    for (id, below) in [(&top, &top), (&top, &epic), (&top, &low), (&epic, &low)] {
+        assert_eq!(
+            store.set_parent(&Actor::Slayer, id, Some(below), t(1)),
+            Err(BeadError::BelowItself {
+                id: id.clone(),
+                parent: below.clone(),
+            })
+        );
+    }
+
+    assert_eq!(parent(store, &top), None);
+    assert_eq!(parent(store, &epic), Some(top));
+    assert_eq!(changes_after(store, before), []);
+}
+
+fn a_move_needs_both_beads(store: &mut dyn BeadStore) {
+    let mission = add(store, BeadKind::Epic, "Mission");
+    let task = child(store, BeadKind::Task, "Task", &mission);
+    let before = cursor(store);
+
+    let nobody = unknown();
+    for (id, below) in [
+        (&task, Some(&nobody)),
+        (&nobody, Some(&mission)),
+        (&nobody, None),
+    ] {
+        assert_eq!(
+            store.set_parent(&Actor::Slayer, id, below, t(1)),
+            Err(not_found(&nobody))
+        );
+    }
+
+    assert_eq!(parent(store, &task), Some(mission));
+    assert_eq!(changes_after(store, before), []);
+}
+
+/// A bead closes after all that lie below it, so a bead and one above it
+/// that wait for each other would never end.
+fn a_move_does_not_make_two_beads_wait_for_each_other(store: &mut dyn BeadStore) {
+    let slayer = Actor::Slayer;
+    let top = add(store, BeadKind::Epic, "Top");
+    let mission = child(store, BeadKind::Epic, "Mission", &top);
+    let epic = add(store, BeadKind::Epic, "Epic");
+    let low = child(store, BeadKind::Task, "Low", &epic);
+    let between = task(store, "Between");
+
+    let pairs = [
+        (&epic, &mission),
+        (&low, &mission),
+        (&low, &top),
+        (&mission, &epic),
+        (&mission, &low),
+        (&top, &epic),
+    ];
+    for (waits, on) in pairs {
+        store.add_dependency(&slayer, waits, on, t(1)).unwrap();
+        let before = cursor(store);
+        assert_eq!(
+            store.set_parent(&slayer, &epic, Some(&mission), t(2)),
+            Err(BeadError::WaitsAcross {
+                id: epic.clone(),
+                parent: mission.clone(),
+                waits: waits.clone(),
+                on: on.clone(),
+            })
+        );
+        assert_eq!(changes_after(store, before), []);
+        store.remove_dependency(&slayer, waits, on, t(3)).unwrap();
+    }
+
+    // Also through another bead.
+    store.add_dependency(&slayer, &low, &between, t(4)).unwrap();
+    store
+        .add_dependency(&slayer, &between, &mission, t(4))
+        .unwrap();
+    let refused = store.set_parent(&slayer, &epic, Some(&mission), t(5));
+    assert!(matches!(refused, Err(BeadError::WaitsAcross { .. })));
+    store
+        .remove_dependency(&slayer, &between, &mission, t(6))
+        .unwrap();
+
+    // What lies beside them may wait, and be waited for.
+    let beside = child(store, BeadKind::Task, "Beside", &mission);
+    store.add_dependency(&slayer, &beside, &epic, t(7)).unwrap();
+    store
+        .set_parent(&slayer, &epic, Some(&mission), t(8))
+        .unwrap();
+    assert_eq!(parent(store, &epic), Some(mission));
+    assert_eq!(dependencies(store, &beside), [epic]);
+}
+
+fn a_closed_bead_moves_and_a_closed_one_takes_a_bead(store: &mut dyn BeadStore) {
+    let slayer = Actor::Slayer;
+    let mission = add(store, BeadKind::Epic, "Mission");
+    let done = task(store, "Done");
+    let open = task(store, "Open");
+    store.close(&slayer, &done, t(1)).unwrap();
+    store
+        .set_parent(&slayer, &done, Some(&mission), t(2))
+        .unwrap();
+    assert_eq!(state(store, &done), BeadState::Closed);
+    store.close(&slayer, &mission, t(3)).unwrap();
+
+    store
+        .set_parent(&slayer, &open, Some(&mission), t(4))
+        .unwrap();
+    assert_eq!(state(store, &mission), BeadState::Closed);
+    assert_eq!(below(store, &mission), [done, open]);
 }
 
 // close, reopen
@@ -2407,6 +2623,7 @@ fn every_verb_refuses_an_unknown_id(store: &mut dyn BeadStore) {
             "remove_label",
             store.remove_label(&slayer, &id, "risky", t(1)),
         ),
+        ("set_parent", store.set_parent(&slayer, &id, None, t(1))),
         ("assign", store.assign(&slayer, &id, &sentinel, t(1))),
         (
             "claim",

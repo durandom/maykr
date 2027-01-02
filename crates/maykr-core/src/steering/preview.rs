@@ -256,8 +256,8 @@ impl Steering {
 /// Project.
 pub fn below<'a>(all: &'a [Bead], top: &BeadId) -> Vec<&'a Bead> {
     let mut inside: BTreeSet<&BeadId> = BTreeSet::from([top]);
-    // A store lists a bead after the bead it lies below, so one pass finds
-    // all. The loop does not rely on it.
+    // A store lists most beads after the bead they lie below, and one that
+    // was moved maybe before it.
     loop {
         let size = inside.len();
         for bead in all {

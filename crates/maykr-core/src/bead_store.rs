@@ -16,6 +16,8 @@ pub mod field {
     pub const TITLE: &str = "title";
     pub const DESCRIPTION: &str = "description";
     pub const ACCEPTANCE: &str = "acceptance";
+    /// The bead it lies below, by its id. Only a move writes it.
+    pub const PARENT: &str = "parent";
 
     /// What the field name of every metadata entry starts with.
     pub const METADATA_PREFIX: &str = "metadata.";
@@ -41,7 +43,7 @@ pub struct Bead {
     pub description: String,
     /// What must be true for the bead to count as done.
     pub acceptance: String,
-    /// The bead this one lies below. Set at creation, never changed.
+    /// The bead this one lies below. Set at creation, changed by `set_parent`.
     pub parent: Option<BeadId>,
     pub labels: BTreeSet<String>,
     pub metadata: BTreeMap<String, String>,
@@ -208,6 +210,24 @@ pub enum BeadError {
     #[error("bead {id} cannot depend on {on}: it would wait for itself")]
     DependencyCycle { id: BeadId, on: BeadId },
 
+    /// The bead would come to lie below itself, directly or through others.
+    #[error("bead {id} cannot lie below {parent}: it would lie below itself")]
+    BelowItself { id: BeadId, parent: BeadId },
+
+    /// The bead, or one below it, and the new parent, or one above that,
+    /// would wait for each other. `waits` is the bead that waits for `on`
+    /// now.
+    #[error(
+        "bead {id} cannot lie below {parent}: {waits} waits for {on}, and a bead and one below it \
+         cannot wait for each other; take that dependency away first"
+    )]
+    WaitsAcross {
+        id: BeadId,
+        parent: BeadId,
+        waits: BeadId,
+        on: BeadId,
+    },
+
     /// A tracker among old beads: a Project has one, and it is not old.
     #[error("old bead {id} is a tracker: a Project has one, and the daemon made it")]
     SecondTracker { id: BeadId },
@@ -235,7 +255,8 @@ fn join(ids: &[BeadId]) -> String {
 /// from any actor, and it records whatever actor it is handed. The layers above decide what an actor
 /// may do before they call. What the store does guard is the shape of the
 /// work itself: one owner per bead, claim numbers that only rise, no
-/// dependency that waits for itself, no closing above open children.
+/// dependency that waits for itself, no bead below itself, no closing above
+/// open children.
 ///
 /// It never reads a clock. Every writing verb is handed the time, which is
 /// stamped on the changes it makes; `claim` also judges the lease by it.
@@ -313,6 +334,21 @@ pub trait BeadStore {
         actor: &Actor,
         id: &BeadId,
         on: &BeadId,
+        at: Timestamp,
+    ) -> Result<(), BeadError>;
+
+    /// Puts the bead, with all that lies below it, below `parent`, or below
+    /// none. Its id stays as it is, and so does its place in the order of
+    /// creation: a bead may stand before the one it lies below. Records one
+    /// `FieldSet` of `field::PARENT`, on this bead alone.
+    ///
+    /// Refused as `can_lie_below` says. A closed bead moves too, and a
+    /// closed one takes an open bead below it.
+    fn set_parent(
+        &mut self,
+        actor: &Actor,
+        id: &BeadId,
+        parent: Option<&BeadId>,
         at: Timestamp,
     ) -> Result<(), BeadError>;
 

@@ -111,6 +111,14 @@ fn uncovers(change: &Change) -> bool {
     gone && change.actor == Actor::Slayer
 }
 
+/// Whether the Slayer moved a bead by this change: what is below it may have
+/// come under a go.
+fn is_move(change: &Change) -> bool {
+    let moved =
+        matches!(&change.what, ChangeKind::FieldSet { field, .. } if field == field::PARENT);
+    moved && change.actor == Actor::Slayer
+}
+
 /// Takes back the summon for a head that may land, as long as nothing was
 /// done about it: whoever it is for knows, or there is nothing to land. Says
 /// whether there was one; the caller saves.
@@ -895,7 +903,8 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
     /// its seat. That is work a seat was assigned to before, with no owner
     /// yet, and work whose owner waited for something that closed while
     /// there was no go. A narrow go that is given for everything below is
-    /// such a go: it covers what it did not before.
+    /// such a go: it covers what it did not before. So is a move by the
+    /// Slayer, for what comes under a go by it.
     ///
     /// Nothing is recorded where the seat is woken anyway: by a summon that
     /// is on its way, or by an assignment that came after the go and is yet
@@ -908,7 +917,7 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
         now: Timestamp,
     ) -> Result<(), BeadError> {
         let widened = uncovers(go);
-        if !is_go(go) && !widened {
+        if !is_go(go) && !widened && !is_move(go) {
             return Ok(());
         }
         let all = self.store.list(&BeadFilter::default())?;

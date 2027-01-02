@@ -4,7 +4,7 @@ use maykr_core::protocol::ADOPTED;
 use maykr_core::{
     Actor, Adopted, Adoption, Bead, BeadError, BeadFilter, BeadId, BeadState, BeadStore,
     BeadUpdate, Change, ChangeKind, ChangeSeq, ClaimNumber, Comment, Fact, NewBead, OldBead, Owner,
-    SeatAddress, Timestamp, field,
+    SeatAddress, Timestamp, can_lie_below, field,
 };
 
 /// A work store in memory. It passes the contract in `bead_contract` and holds
@@ -297,6 +297,30 @@ impl BeadStore for FakeBeadStore {
                 ChangeKind::DependencyRemoved { on: on.clone() },
             );
         }
+        Ok(())
+    }
+
+    fn set_parent(
+        &mut self,
+        actor: &Actor,
+        id: &BeadId,
+        parent: Option<&BeadId>,
+        at: Timestamp,
+    ) -> Result<(), BeadError> {
+        let index = self.index(id)?;
+        if self.beads[index].parent.as_ref() == parent {
+            return Ok(());
+        }
+        if let Some(parent) = parent {
+            can_lie_below(&self.beads, id, parent)?;
+        }
+        let before = std::mem::replace(&mut self.beads[index].parent, parent.cloned());
+        let what = ChangeKind::FieldSet {
+            field: field::PARENT.to_owned(),
+            before: before.map(|id| id.to_string()),
+            after: parent.map(BeadId::to_string),
+        };
+        self.record(id, actor, at, what);
         Ok(())
     }
 

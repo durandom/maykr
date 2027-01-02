@@ -1204,7 +1204,7 @@ fn every_command_a_shipped_prompt_names_is_one_the_cli_has() {
     // nobody has sends its reader into a wall.
     let known = [
         "brief", "show", "report", "ask", "post", "notify", "briefing", "ready", "list", "create",
-        "assign", "land", "update", "comment", "inbox", "seat", "waits", "label", "decided",
+        "assign", "land", "update", "comment", "inbox", "seat", "waits", "label", "decided", "dep",
     ];
     let house = ("the house text", HOUSE);
     let opened = ("the first instruction of an opened session", OPENED);

@@ -263,6 +263,10 @@ fn a_command_that_needs_one_of_several_flags_says_which() {
     assert!(said.contains("nothing to change"), "{said}");
     let said = wrong(&["update", "maykr-1", "--set", "novalue"]);
     assert!(said.contains("--set takes key=value"), "{said}");
+    for more in [&["--title", "New"][..], &["--no-parent"]] {
+        let said = wrong(&[&["update", "maykr-1", "--parent", "maykr-2"], more].concat());
+        assert!(said.contains("a move is a command of its own"), "{said}");
+    }
     let said = wrong(&["answer", "maykr-1"]);
     assert!(said.contains("--option, --text or both"), "{said}");
     let said = wrong(&["login", "--challenge", "c"]);

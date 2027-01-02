@@ -2,12 +2,15 @@
 //! work store. Agents never steer, and neither does the daemon; a fact from
 //! evidence is the daemon's alone to record.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use thiserror::Error;
 
 use super::effective::{judge, path};
-use super::{ANSWER, Go, STEER_GO, Steering, is_reserved_label, is_reserved_metadata};
+use super::{
+    ANSWER, Action, Effective, Go, STEER_GO, Steering, below, is_reserved_label,
+    is_reserved_metadata,
+};
 use crate::protocol::{ALARM, ALARM_ENTRY, INBOX, INBOX_ENTRY, REPLY_TO, WAITING_ON};
 use crate::{
     Actor, Adopted, Adoption, Bead, BeadError, BeadFilter, BeadId, BeadKind, BeadState, BeadStore,
@@ -44,6 +47,11 @@ pub enum Write<'a> {
     RemoveDependency {
         bead: &'a BeadId,
         on: &'a BeadId,
+    },
+    /// Under another parent, or under none.
+    Move {
+        bead: &'a BeadId,
+        parent: Option<&'a BeadId>,
     },
     Assign {
         bead: &'a BeadId,
@@ -109,14 +117,36 @@ pub enum Refusal {
     #[error("an agent does not reopen work: {bead} stays closed")]
     ReopenByAgent { bead: BeadId },
 
-    /// A dependency, added or removed, between two beads that are neither
-    /// both covered by the go of one Mission nor both without a go below one
-    /// topmost bead.
+    /// A dependency of a bead for which a go is in effect, added or removed,
+    /// on one the same go does not cover.
     #[error(
-        "{bead} and {on} lie neither in one approved Mission nor, both without a go, \
-         below one topmost bead: only the Slayer sets a dependency between them"
+        "the go on {carrier} covers {bead} and not {on}: only the Slayer changes whether {bead} \
+         waits for it, with `maykr dep add|remove {bead} {on}`"
     )]
-    DependencyOutsideMission { bead: BeadId, on: BeadId },
+    ApprovedOrder {
+        bead: BeadId,
+        on: BeadId,
+        /// The bead that carries the go.
+        carrier: BeadId,
+    },
+
+    /// A move where a go or a hold is in effect, or would be after it: for
+    /// the bead, for one below it or for the new parent.
+    #[error(
+        "the {steering} on {carrier} covers {covered}, and a move of {bead} would give a go or a \
+         hold or take one away: only the Slayer makes it, with `maykr update {bead} {}`",
+        place(parent.as_ref())
+    )]
+    SteeredMove {
+        bead: BeadId,
+        parent: Option<BeadId>,
+        /// The bead that stands in the way.
+        covered: BeadId,
+        /// A go or a hold.
+        steering: Action,
+        /// The bead that carries it.
+        carrier: BeadId,
+    },
 
     /// The Inbox mark, taken off by anyone but the Slayer: what waits for
     /// the Slayer leaves the Inbox by an answer or a dismissal.
@@ -181,11 +211,15 @@ impl Steering {
     /// - the label that narrows a go is not taken off;
     /// - title, description and acceptance of a bead that carries a go stay
     ///   as they are, whether that go is in effect, held or void;
-    /// - a dependency is added or removed only between two beads for which
-    ///   the go of the same bead is in effect, or between two beads for
-    ///   which no go is in effect and which lie below the same topmost bead:
-    ///   a plan may be ordered before the Slayer says go, approved work may
-    ///   not be made to wait for work that is not approved;
+    /// - the bead that waits decides over its dependencies: while no go is in
+    ///   effect for it, it may wait for any bead, in whatever Mission, with a
+    ///   go or without. While one is, it waits only for what the same go
+    ///   covers: a plan may be ordered before the Slayer says go, approved
+    ///   work may not be made to wait for work that is not approved;
+    /// - a bead moves below another one, or below none, only where no go and
+    ///   no hold is in effect, before the move or after it, for the bead, for
+    ///   what lies below it and for the new parent: both flow down, so a move
+    ///   would give them or take them away;
     /// - an agent neither closes nor reopens an epic, a task or a bug. The
     ///   daemon does;
     /// - the marks the daemon relies on stay true: nobody takes a bead out
@@ -247,21 +281,19 @@ impl Steering {
             Write::AddDependency { bead, on } | Write::RemoveDependency { bead, on } => {
                 // Both are asked before either is judged: a bead the store
                 // does not know is "not found", not a refusal.
-                let (one, other) = (standing(store, bead)?, standing(store, on)?);
-                let same = match (&one.approved_by, &other.approved_by) {
-                    // Inside one approved Mission.
-                    (Some(mission), Some(theirs)) => mission == theirs,
-                    // A plan before the go: nothing here may run yet.
-                    (None, None) => one.top == other.top,
-                    // Approved work and work that is not: the dependency
-                    // would hold the one back or pull the other in.
-                    _ => false,
-                };
-                (!same).then(|| Refusal::DependencyOutsideMission {
-                    bead: bead.clone(),
-                    on: on.clone(),
-                })
+                let (waits, other) = (self.effective(store, bead)?, self.effective(store, on)?);
+                match waits.go {
+                    Go::InEffect { source } if lies_outside(&source, &other.go) => {
+                        Some(Refusal::ApprovedOrder {
+                            bead: bead.clone(),
+                            on: on.clone(),
+                            carrier: source,
+                        })
+                    }
+                    _ => None,
+                }
             }
+            Write::Move { bead, parent } => steered_move(store, bead, parent)?,
             Write::Adopt { beads } => {
                 let mut labels = beads.iter().flat_map(|bead| &bead.labels);
                 match labels.find_map(|label| reserved_label(label)) {
@@ -323,24 +355,81 @@ impl Steering {
     }
 }
 
-/// Where a bead stands for the rule on dependencies.
-struct Standing {
-    /// The bead whose go is in effect for it, if one is.
-    approved_by: Option<BeadId>,
-    /// The topmost bead it lies below; itself when it lies below nothing.
-    top: BeadId,
+/// Whether a bead lies outside what the go on `carrier` covers.
+fn lies_outside(carrier: &BeadId, go: &Go) -> bool {
+    !matches!(go, Go::InEffect { source } if source == carrier)
 }
 
-fn standing(store: &dyn BeadStore, bead: &BeadId) -> Result<Standing, BeadError> {
-    let path = path(&|id| store.show(id), bead)?;
-    let approved_by = match judge(&path).go {
-        Go::InEffect { source } => Some(source),
-        _ => None,
+/// Why a move is not for an agent, if it is not: a go or a hold is in effect
+/// for the bead, for one below it or for the new parent, or would be for one
+/// of them after the move. That last one is a narrow go: it names its beads,
+/// and one that was taken out of its reach is still named.
+fn steered_move(
+    store: &dyn BeadStore,
+    bead: &BeadId,
+    parent: Option<&BeadId>,
+) -> Result<Option<Refusal>, BeadError> {
+    let all = store.list(&BeadFilter::default())?;
+    let by_id: BTreeMap<&BeadId, &Bead> = all.iter().map(|held| (&held.id, held)).collect();
+    let now = |id: &BeadId| match by_id.get(id) {
+        Some(held) => Ok((*held).clone()),
+        None => Err(BeadError::NotFound { id: id.clone() }),
     };
-    let top = path
-        .last()
-        .map_or_else(|| bead.clone(), |top| top.id.clone());
-    Ok(Standing { approved_by, top })
+    let held = now(bead)?;
+    if let Some(parent) = parent {
+        now(parent)?;
+    }
+    if held.parent.as_ref() == parent {
+        return Ok(None);
+    }
+    let refused = |covered: &BeadId, found: Effective| {
+        let (steering, carrier) = match found {
+            Effective {
+                go: Go::InEffect { source },
+                ..
+            } => (Action::Go, source),
+            Effective { hold, .. } => (Action::Hold, hold?),
+        };
+        Some(Refusal::SteeredMove {
+            bead: bead.clone(),
+            parent: parent.cloned(),
+            covered: covered.clone(),
+            steering,
+            carrier,
+        })
+    };
+    let mut moved: Vec<&BeadId> = vec![bead];
+    moved.extend(below(&all, bead).iter().map(|low| &low.id));
+    for id in moved.iter().copied().chain(parent) {
+        if let Some(refusal) = refused(id, judge(&path(&now, id)?)) {
+            return Ok(Some(refusal));
+        }
+    }
+    // The store says no to a bead below itself, and why.
+    if parent.is_some_and(|parent| moved.contains(&parent)) {
+        return Ok(None);
+    }
+    let then = |id: &BeadId| {
+        let mut held = now(id)?;
+        if id == bead {
+            held.parent = parent.cloned();
+        }
+        Ok(held)
+    };
+    for id in moved {
+        if let Some(refusal) = refused(id, judge(&path(&then, id)?)) {
+            return Ok(Some(refusal));
+        }
+    }
+    Ok(None)
+}
+
+/// The new place of a bead, as `maykr update` is told it.
+fn place(parent: Option<&BeadId>) -> String {
+    match parent {
+        Some(parent) => format!("--parent {parent}"),
+        None => "--no-parent".to_owned(),
+    }
 }
 
 fn reserved_label(label: &str) -> Option<Refusal> {
@@ -561,6 +650,17 @@ impl<S: BeadStore> BeadStore for Guarded<S> {
     ) -> Result<(), BeadError> {
         self.check(actor, Write::RemoveDependency { bead: id, on })?;
         self.store.remove_dependency(actor, id, on, at)
+    }
+
+    fn set_parent(
+        &mut self,
+        actor: &Actor,
+        id: &BeadId,
+        parent: Option<&BeadId>,
+        at: Timestamp,
+    ) -> Result<(), BeadError> {
+        self.check(actor, Write::Move { bead: id, parent })?;
+        self.store.set_parent(actor, id, parent, at)
     }
 
     fn assign(

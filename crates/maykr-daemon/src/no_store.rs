@@ -92,6 +92,16 @@ impl BeadStore for NoStore {
         none()
     }
 
+    fn set_parent(
+        &mut self,
+        _: &Actor,
+        _: &BeadId,
+        _: Option<&BeadId>,
+        _: Timestamp,
+    ) -> Result<(), BeadError> {
+        none()
+    }
+
     fn assign(
         &mut self,
         _: &Actor,

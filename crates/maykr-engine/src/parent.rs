@@ -33,8 +33,8 @@ impl<S: BeadStore, M: Mux, L: Ledger, G: Gate, F: Forge> Engine<S, M, L, G, F> {
             Some(bead) => find(bead)?.parent.as_ref(),
             None => None,
         };
-        // A parent is set when a bead is created and never changed, so the
-        // way up ends. Were a store to say otherwise, it ends here.
+        // No bead lies below itself, so the way up ends. Were a store to say
+        // otherwise, it ends here.
         for _ in beads {
             let Some(id) = above else { break };
             let bead = find(id)?;

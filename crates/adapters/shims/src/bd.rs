@@ -28,7 +28,7 @@ pub fn instead(args: &[OsString]) -> &'static str {
         "list" | "search" | "blocked" => "maykr list   (flags: maykr list --help)",
         "create" | "q" => "maykr create <kind> \"<title>\" [--parent <bead>]",
         "update" => {
-            "maykr update <bead> --set <key>=<value>, or maykr comment <bead> \"<text>\" for a note"
+            "maykr update <bead> --set <key>=<value> or --parent <bead>, or maykr comment <bead> \"<text>\" for a note"
         }
         "comment" | "comments" | "note" => "maykr comment <bead> \"<text>\"",
         "label" => "maykr label add|remove <bead> <label>",

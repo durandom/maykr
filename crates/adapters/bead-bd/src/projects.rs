@@ -400,6 +400,16 @@ impl BeadStore for OpenStore {
         self.0.borrow_mut().remove_dependency(actor, id, on, at)
     }
 
+    fn set_parent(
+        &mut self,
+        actor: &Actor,
+        id: &BeadId,
+        parent: Option<&BeadId>,
+        at: Timestamp,
+    ) -> Done {
+        self.0.borrow_mut().set_parent(actor, id, parent, at)
+    }
+
     fn assign(&mut self, actor: &Actor, id: &BeadId, seat: &SeatAddress, at: Timestamp) -> Done {
         self.0.borrow_mut().assign(actor, id, seat, at)
     }
