@@ -32,6 +32,7 @@ members = [
     "crates/maykr-engine",
     "crates/maykr-hud",
     "crates/maykr-testkit",
+    "crates/maykr-view",
 ]
 
 [workspace.package]

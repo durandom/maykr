@@ -20,24 +20,27 @@ use maykr_core::onboarding::is_onboarding;
 use maykr_core::protocol::INBOX;
 use maykr_core::steering::{Action, is_reserved_label};
 use maykr_core::{
-    BeadId, BeadKind, BeadState, Change, ChangeSeq, InboxKind, ProjectKey, RoleName, SeatAddress,
-    SummonId, Timestamp,
+    BeadId, Change, ChangeSeq, InboxKind, ProjectKey, RoleName, SeatAddress, SummonId, Timestamp,
 };
 use ratatui::crossterm::event::KeyCode;
 
 use std::collections::BTreeMap;
 
 use crate::ask::{Ask, Detail, Sessions, Snapshot, Told, Trouble, Write};
-use crate::board::{self, Item};
+use maykr_view::board::{self, Item};
+use maykr_view::next::asks_about;
+use maykr_view::state::{self, State};
+use maykr_view::tree::{self, Shown};
+use maykr_view::{Look, work};
+
 use crate::chat::Chat;
 use crate::newer::Again;
-use crate::next::Next;
+
 use crate::onboard::{Ending, Entry, NewProject, Onboards};
 use crate::over::{Editor, Field, Kind, Opening, Opens, Pick, Stage, Steer, Step};
-use crate::state::{self, State};
-use crate::tree::{self, Shown};
+
 use crate::ui::{Hit, Seen};
-use crate::{words, work};
+use crate::words;
 
 /// How often the browser asks what happened in the open Project, in
 /// milliseconds.
@@ -317,108 +320,55 @@ impl Hud {
     /// Sketch: the lines of the list. The selected one stays, whatever becomes of it: the keys
     /// move to no other by themselves.
     pub(crate) fn board(&self) -> Vec<Item> {
-        let (Some(shown), Some(known)) = (&self.shown, self.known()) else {
+        let Some(place) = self.known().map(|known| &known.place) else {
             return Vec::new();
         };
-        let place = &known.place;
-        let how = (
-            place.shown.filter.as_str(),
-            place.shown.closed,
-            self.unfolded,
-        );
         let stays = place.bead.as_ref();
-        let stays = stays.filter(|_| !self.on_fold && place.shown.filter.is_empty());
-        board::items(&shown.beads, &shown.inbox, self.all_sessions(), how, stays)
+        let shown = board::Shown {
+            filter: &place.shown.filter,
+            cleared: place.shown.closed,
+            single: self.unfolded,
+            stays: stays.filter(|_| !self.on_fold && place.shown.filter.is_empty()),
+        };
+        self.look().board(shown).items
     }
 
-    /// Sketch: what is known of a bead's own texts: as the page has it, else as it was read
-    /// for the list.
-    pub(crate) fn text_of(&self, bead: &BeadId) -> Option<&maykr_api::BeadView> {
-        // What was read for a page is among them too, and may be older than what came since.
-        self.views.get(bead).or_else(|| {
-            let detail = self.detail.as_ref().filter(|(of, ..)| of == bead);
-            let detail = detail.and_then(|(_, _, told)| told.as_ref().ok())?;
-            Some(&detail.bead)
-        })
+    /// What was read of the open Project. What follows from it is worked out in `maykr-view`, for
+    /// the CLI as well, and never here.
+    pub(crate) fn look(&self) -> Look<'_> {
+        let page = self.detail.as_ref();
+        let page = page.and_then(|(_, _, told)| told.as_ref().ok());
+        Look {
+            project: self.open.as_ref(),
+            beads: self.beads(),
+            inbox: self.shown_inbox(),
+            sessions: self.all_sessions(),
+            texts: &self.views,
+            page: page.map(|detail| &detail.bead),
+            behind: &self.views_behind,
+        }
     }
 
-    /// The same, unless it changed and was not read again yet.
-    pub(crate) fn fresh_text_of(&self, bead: &BeadId) -> Option<&maykr_api::BeadView> {
-        let text = self.text_of(bead)?;
-        (!self.views_behind.contains(bead)).then_some(text)
-    }
-
-    /// Sketch: the beads whose texts the list and the pages speak of: the missions, and what has
-    /// no go yet with everything below it. The missions come first.
+    /// Sketch: the beads whose texts the list and the pages speak of and that are to be read.
     fn to_read(&self, beads: &[BeadRow], touched: Option<&[BeadId]>) -> Vec<BeadId> {
-        let no_go = |row: &BeadRow| !row.steering.as_ref().is_some_and(|says| says.go_in_effect);
-        let spoken_of = |row: &&BeadRow| {
-            let top = board::root(beads, &row.id);
-            let top = beads.iter().find(|row| row.id == *top);
-            row.state != BeadState::Closed
-                && !matches!(row.kind, BeadKind::Tracker | BeadKind::Decision)
-                && (board::is_mission(beads, row) || no_go(row) || top.is_some_and(no_go))
+        let look = Look {
+            beads,
+            ..self.look()
         };
-        let holds = |row: &BeadRow| {
-            touched.is_some_and(|touched| !touched.contains(&row.id))
-                && self.views.contains_key(&row.id)
-                && !self.views_behind.contains(&row.id)
+        let holds = |bead: &BeadId| {
+            touched.is_some_and(|touched| !touched.contains(bead))
+                && self.views.contains_key(bead)
+                && !self.views_behind.contains(bead)
         };
-        let mut rows: Vec<&BeadRow> = beads.iter().filter(spoken_of).collect();
-        rows.retain(|row| !holds(row));
-        rows.sort_by_key(|row| !board::is_mission(beads, row));
-        rows.into_iter().map(|row| row.id.clone()).collect()
-    }
-
-    /// Sketch: the open questions about a bead that is closed. It is done, and they are not.
-    pub(crate) fn asked_when_done(&self) -> Vec<BeadId> {
-        let items = self.shown_inbox().iter().filter(|item| state::asks(item));
-        let about = items.filter_map(|item| item.about.clone());
-        let closed = |bead: &BeadId| {
-            self.row(bead)
-                .is_some_and(|row| row.state == BeadState::Closed)
-        };
-        about.filter(closed).collect()
-    }
-
-    /// Sketch: whether something was said on this bead itself that is not put away.
-    pub(crate) fn has_note(&self, bead: &BeadId) -> bool {
-        let mut notes = self.shown_inbox().iter().filter(|item| !state::asks(item));
-        notes.any(|item| item.bead == *bead)
-    }
-
-    /// Sketch: the session of the seat that has the mission, when one runs.
-    pub(crate) fn session_for(&self, bead: &BeadId) -> Option<&SessionRow> {
-        let row = self.row(bead)?;
-        let seat = row.owner.as_ref().or(row.assigned.as_ref())?;
-        let mut sessions = self.all_sessions().iter();
-        sessions.find(|session| session.seat == *seat && session.state == "running")
-    }
-
-    /// Sketch: where the open question of a mission is settled: with who asked, or with the
-    /// coordinating role where that session is gone.
-    pub(crate) fn settles(&self, bead: &BeadId) -> Option<&SessionRow> {
-        let row = self.row(bead)?;
-        let asked_by = match self.next(row) {
-            Next::Answer(seat, _) => seat,
-            _ => return self.session_for(bead),
-        };
-        let running = |fits: &dyn Fn(&SeatAddress) -> bool| {
-            let mut sessions = self.all_sessions().iter();
-            sessions.find(|session| session.state == "running" && fits(&session.seat))
-        };
-        // One the daemon started works by itself: nobody talks to it there.
-        let asked = running(&|seat| Some(seat) == asked_by.as_ref() && seat.bead.is_none());
-        let project = &self.open;
-        asked.or_else(|| {
-            running(&|seat| seat.role.as_str() == "uac" && Some(&seat.project) == project.as_ref())
-        })
+        let mut rows = look.to_read();
+        rows.retain(|bead| !holds(bead));
+        rows
     }
 
     /// Sketch: goes to the agent of the mission, or has one opened for it.
     fn enter_session(&mut self) {
         let session = self.bead().and_then(|(_, bead)| {
-            let session = self.settles(&bead)?;
+            let session = self.look().settles(&bead)?;
             Some(session.summon.clone())
         });
         match session {
@@ -432,7 +382,7 @@ impl Hud {
         let Some((_, bead)) = self.bead() else {
             return;
         };
-        let pm = self.session_for(&bead);
+        let pm = self.look().agent_on(&bead);
         if pm.is_some_and(|session| session.seat.role.as_str() == "pm") {
             return self.enter_session();
         }
@@ -488,7 +438,7 @@ impl Hud {
             }
             _ => None,
         });
-        let waits: Vec<BeadId> = waits.chain(self.asked_when_done()).collect();
+        let waits: Vec<BeadId> = waits.chain(self.look().asked_when_done()).collect();
         let at = waits.iter().position(|bead| Some(bead) == now.as_ref());
         if let Some(next) = waits.get(at.map_or(0, |at| at + 1)).cloned() {
             return self.go_into(next);
@@ -548,7 +498,7 @@ impl Hud {
         let handed = read.and_then(|read| read.bead.assigned.clone());
         seats.extend(handed.filter(|seat| {
             let mut sessions = self.all_sessions().iter();
-            sessions.any(|row| row.seat == *seat && row.state == "running")
+            sessions.any(|row| row.seat == *seat && state::runs(row))
         }));
         seats.extend(format!("uac@{project}").parse::<SeatAddress>().ok());
         for comment in read.iter().flat_map(|read| &read.bead.comments) {
@@ -558,7 +508,7 @@ impl Hud {
             seats.extend(comment.to.clone());
         }
         let running = self.all_sessions().iter();
-        let running = running.filter(|row| row.state == "running" && row.seat.project == project);
+        let running = running.filter(|row| state::runs(row) && row.seat.project == project);
         seats.extend(running.map(|row| row.seat.clone()));
         let mut once: Vec<SeatAddress> = Vec::new();
         for seat in seats {
@@ -578,10 +528,7 @@ impl Hud {
     pub(crate) fn asked(&self) -> Option<&InboxView> {
         let (_, bead) = self.bead()?;
         let mut items = self.shown_inbox().iter();
-        items.find(|item| {
-            item.kind == maykr_core::InboxKind::Decision
-                && item.about.as_ref().unwrap_or(&item.bead) == &bead
-        })
+        items.find(|item| asks_about(item, &bead))
     }
 
     /// Sketch: the title of the mission a session is being opened for.
@@ -900,13 +847,8 @@ impl Hud {
                     if self.layer {
                         // Sketch: the card of the Project is the Briefing, and a question
                         // stands in the thread of its mission.
-                        let inbox = &snapshot.inbox;
-                        let marked = |row: &BeadRow| inbox.iter().any(|item| item.bead == row.id);
-                        snapshot.beads.retain(|row| match row.kind {
-                            BeadKind::Tracker => marked(row),
-                            BeadKind::Decision => row.parent.is_none(),
-                            _ => true,
-                        });
+                        let beads = std::mem::take(&mut snapshot.beads);
+                        snapshot.beads = board::listed(beads, &snapshot.inbox);
                     }
                     if self.layer {
                         // What was read of a Project that was left meanwhile may have changed.
@@ -1330,19 +1272,7 @@ impl Hud {
             let tasks = board::tasks(self.beads(), page);
             return tasks.map(|row| ("below", row.id.clone())).collect();
         }
-        let mut related = Vec::new();
-        if let Some(row) = self.row(page) {
-            related.extend(row.parent.iter().map(|above| ("above", above.clone())));
-            let waits = row.dependencies.iter();
-            related.extend(waits.map(|on| ("waits for", on.clone())));
-        }
-        let rows = self.beads().iter();
-        let waiting = rows.filter(|row| row.dependencies.contains(page));
-        related.extend(waiting.map(|row| ("waited for by", row.id.clone())));
-        let rows = self.beads().iter();
-        let below = rows.filter(|row| row.parent.as_ref() == Some(page));
-        related.extend(below.map(|row| ("below", row.id.clone())));
-        related
+        self.look().related(page)
     }
 
     fn title(&self, bead: &BeadId) -> String {
@@ -1753,7 +1683,7 @@ impl Hud {
                 Some((_, task)) => self.page(task),
                 None => {
                     let session = self.bead().and_then(|(_, bead)| {
-                        let session = self.settles(&bead)?;
+                        let session = self.look().settles(&bead)?;
                         Some(session.summon.clone())
                     });
                     match session {
@@ -1824,9 +1754,7 @@ impl Hud {
         // Sketch: only from the page that shows the plan. From the list it is asked for.
         self.sure = self.is_chat()
             && action == Action::Go
-            && self
-                .row(&bead)
-                .is_some_and(|row| self.next(row) == Next::Go && self.lacks(row).is_empty());
+            && self.row(&bead).is_some_and(|row| self.look().is_whole(row));
         self.to_write = Some(Ask::Preview {
             project: project.clone(),
             action,

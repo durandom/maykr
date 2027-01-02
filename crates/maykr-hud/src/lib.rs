@@ -9,27 +9,27 @@
 //! - `ui`: draws the state.
 //! - `terminal`: the loop around them, the only part that waits.
 //!
+//! What follows from what was read, a state, a section, what is next, is
+//! worked out in `maykr-view`: a `maykr` command says the same from there.
+//! Here it is drawn, and the keys are read.
+//!
 //! There is no way past the daemon. When it cannot be reached the browser
 //! says so and shows nothing of what it had read.
 
 pub mod ask;
-mod board;
 mod chat;
 mod daemon;
 mod hud;
 mod newer;
-mod next;
 mod onboard;
 mod over;
-mod state;
 pub mod terminal;
-pub mod tree;
 mod ui;
 pub mod words;
-pub mod work;
 
 pub use ask::{Ask, Source, Told, Trouble, Write};
 pub use daemon::Daemon;
 pub use hud::{Hud, View};
+pub use maykr_view::{tree, work};
 pub use newer::{Again, Newer};
 pub use ui::{Seen, draw};

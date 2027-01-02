@@ -1,0 +1,12 @@
+[package]
+name = "maykr-view"
+description = "What is so in a Project, worked out once: the states, sections and next steps the CLI says and the HUD draws."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+# Plain data in, plain data out: no screen, no daemon, no clock.
+[dependencies]
+maykr-api = { path = "../maykr-api" }
+maykr-core = { path = "../maykr-core" }

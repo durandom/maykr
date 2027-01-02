@@ -1,15 +1,13 @@
 //! The data layer: asks the daemon through its API, and nobody else.
 
-use std::collections::BTreeSet;
-
 use maykr_api::{
     BeadRow, Envelope, ErrorCode, InboxView, OnboardAsk, OnboardOpenedView, OpeningView, Reply,
     Request, Response, SeatOpenedView, SwitchedView, Transport, TransportError, Verb, WhichSession,
 };
-use maykr_core::{BeadId, BeadState, ChangeSeq, ProjectKey, RoleName};
+use maykr_core::{BeadState, ChangeSeq, ProjectKey, RoleName};
 
 use crate::ask::{Ask, Detail, Sessions, Snapshot, Source, Told, Trouble, Write};
-use crate::state;
+use maykr_view::state;
 
 /// The daemon behind a transport.
 ///
@@ -121,7 +119,7 @@ where
         project: &ProjectKey,
         beads: Option<&[BeadRow]>,
     ) -> Result<Vec<InboxView>, Trouble> {
-        let mut items = self.inbox(project)?;
+        let items = self.inbox(project)?;
         if items.iter().all(state::asks) {
             return Ok(items);
         }
@@ -133,10 +131,7 @@ where
                 &read
             }
         };
-        let closed = beads.iter().filter(|row| row.state == BeadState::Closed);
-        let closed: BTreeSet<&BeadId> = closed.map(|row| &row.id).collect();
-        items.retain(|item| state::asks(item) || !closed.contains(&item.bead));
-        Ok(items)
+        Ok(state::waiting(items, beads))
     }
 
     fn list(

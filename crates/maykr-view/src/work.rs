@@ -3,7 +3,7 @@
 //! Go, hold, readiness and ownership are four facts, and each line shows
 //! all four. A group is only where a line is put.
 
-use maykr_api::BeadRow;
+use maykr_api::{BeadRow, SteeringView};
 use maykr_core::{BeadKind, BeadState};
 
 /// Where a bead is put, by the first of these that is so.
@@ -74,4 +74,21 @@ pub fn lines(beads: &[BeadRow]) -> Vec<(Group, usize)> {
         .collect();
     lines.sort_by_key(|(group, _)| *group);
     lines
+}
+
+/// What steering makes of a bead, as the lines of a list mark it: each for itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Marks {
+    pub go: bool,
+    pub hold: bool,
+    /// For how many beads that are not closed it waits.
+    pub waits_for: usize,
+}
+
+pub fn marks(says: &SteeringView) -> Marks {
+    Marks {
+        go: says.go_in_effect,
+        hold: says.hold.is_some(),
+        waits_for: says.blocked_by.len(),
+    }
 }

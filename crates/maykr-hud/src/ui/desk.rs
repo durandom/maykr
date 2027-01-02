@@ -6,8 +6,8 @@ use std::sync::LazyLock;
 use maykr_core::SeatAddress;
 
 use super::*;
-use crate::board::{self, Entry, Item, Section};
-use crate::next::{Agreed, Next};
+use maykr_view::board::{self, Entry, Item, Section, short};
+use maykr_view::next::{Mood, Next, Phase, Says, TaskSays};
 
 const BLOOD: Color = Color::Rgb(229, 72, 77);
 const LINE: Color = Color::Rgb(69, 71, 90);
@@ -40,7 +40,7 @@ static HOSTS: LazyLock<Vec<(String, String)>> = LazyLock::new(|| {
 });
 
 fn hand(count: usize) -> Span<'static> {
-    let symbol = State::WaitsForYou.symbol();
+    let symbol = symbol(State::WaitsForYou);
     Span::styled(format!("{symbol} {count} "), bold(ORANGE))
 }
 
@@ -64,7 +64,7 @@ pub fn name(seat: &SeatAddress) -> Span<'static> {
 pub fn who(hud: &Hud, seat: &SeatAddress) -> Vec<Span<'static>> {
     let mut says = vec![name(seat)];
     if let Some((_, Ok(told))) = &hud.sessions {
-        let mut running = told.sessions.iter().filter(|row| row.state == "running");
+        let mut running = told.sessions.iter().filter(|row| state::runs(row));
         if let Some(row) = running.find(|row| row.seat == *seat) {
             let arena = row.arena.as_str();
             let host = HOSTS.iter().find(|(name, _)| name == arena);
@@ -111,24 +111,10 @@ fn status(frame: &mut Frame, area: Rect, hud: &Hud) {
         };
         spans.push(Span::styled(format!(" {} ", known.key), style));
         spans.push(Span::raw(" "));
-        let of_it = |row: &&maykr_api::SessionRow| row.seat.project == known.key;
-        let agents = sessions.iter().filter(of_it);
-        let agents = agents.map(|row| (row, state::agent(row, known.inbox.iter())));
-        let count = |state: State| agents.clone().filter(|(_, is)| *is == state).count();
         let waits = if open && hud.shown.is_some() {
-            let top = |row: &&BeadRow| board::root(hud.beads(), &row.id) == &row.id;
-            let rows = hud.beads().iter().filter(top);
-            let waits = rows.filter(|row| hud.state_of(row) == Some(State::WaitsForYou));
-            waits.count() + hud.asked_when_done().len()
+            hud.look().waits_for_you()
         } else {
-            // Its missions are not read: who asked, and the agents that stand by.
-            let by = agents.clone().filter(|(row, is)| {
-                let asked = |item: &InboxView| item.asked_by.as_ref() == Some(&row.seat);
-                *is == State::WaitsForYou
-                    && row.seat.role.as_str() != "uac"
-                    && !known.inbox.iter().any(asked)
-            });
-            known.inbox.iter().filter(|item| state::asks(item)).count() + by.count()
+            board::waits_elsewhere(&known.key, &known.inbox, sessions)
         };
         if known.trouble.is_some() {
             spans.push(Span::styled("✗ ", bold(RED)));
@@ -136,9 +122,9 @@ fn status(frame: &mut Frame, area: Rect, hud: &Hud) {
         if waits > 0 {
             spans.push(hand(waits));
         }
-        let works = count(State::Works);
+        let works = board::at_work(&known.key, &known.inbox, sessions);
         if works > 0 {
-            let symbol = State::Works.symbol();
+            let symbol = symbol(State::Works);
             spans.push(Span::styled(format!("{symbol} {works} "), fg(GREEN)));
         }
         spans.push(Span::raw(" "));
@@ -170,8 +156,7 @@ fn status(frame: &mut Frame, area: Rect, hud: &Hud) {
 
 /// Who has a mission: its symbol where it has one.
 fn has_it(row: &BeadRow) -> Span<'static> {
-    let seat = row.owner.as_ref().or(row.assigned.as_ref());
-    seat.map_or_else(
+    state::has_it(row).map_or_else(
         || Span::raw(""),
         |seat| {
             // A Sentinel has the name of its task: the line says it already.
@@ -198,12 +183,6 @@ fn padded(mut span: Span<'static>, width: usize) -> Vec<Span<'static>> {
     vec![span, Span::raw(" ".repeat(gap))]
 }
 
-/// What people call a bead: its id without the name of the Project, which stands above.
-fn short(bead: &maykr_core::BeadId) -> &str {
-    let id = bead.as_str();
-    id.rsplit_once('-').map_or(id, |(_, short)| short)
-}
-
 /// How wide the column of the short ids is, so that every title begins at the same place.
 fn ids<'a>(beads: impl Iterator<Item = &'a maykr_core::BeadId>) -> usize {
     beads
@@ -212,50 +191,32 @@ fn ids<'a>(beads: impl Iterator<Item = &'a maykr_core::BeadId>) -> usize {
         .map_or(0, |most| most.min(8))
 }
 
+/// A seat as the texts call it.
+fn title(seat: &SeatAddress) -> String {
+    name(seat).content.into_owned()
+}
+
+/// A few words in the colour of how they are meant.
+fn said(says: &Says) -> Span<'static> {
+    let color = match says.mood {
+        Mood::Yours => ORANGE,
+        Mood::Failed => RED,
+        Mood::Ready => GREEN,
+        Mood::Warns => YELLOW,
+        Mood::Quiet => MUTED,
+        Mood::As(state) => state_color(state),
+    };
+    Span::styled(words::line(&says.text), fg(color))
+}
+
 /// The one thing that is next, in a few words.
-fn sentence(hud: &Hud, row: &BeadRow, state: State) -> Span<'static> {
-    let who = |seat: Option<SeatAddress>, says: &str| {
-        let who = seat.map_or_else(|| "maykrd".to_owned(), |seat| name(&seat).content.into());
-        format!("{who} {says}")
-    };
-    let (says, color) = match hud.next(row) {
-        Next::Answer(seat, text) => (
-            format!("{}: {}", who(seat, "asks"), words::line(&text)),
-            ORANGE,
-        ),
-        Next::Talk(seat) => (who(Some(seat), "waits to talk to you"), ORANGE),
-        Next::Failed(seat) => (who(Some(seat), "failed"), RED),
-        Next::Below(task) => (format!("{}: {task}", state.word()), state_color(state)),
-        Next::Plan => ("not planned yet".to_owned(), MUTED),
-        Next::Go => {
-            let (_, tasks) = board::progress(hud.beads(), &row.id);
-            let agreed = hud.agreed(row);
-            let (says, color) = match (agreed, agreed.word()) {
-                (Agreed::Changed, Some(says)) => (says, YELLOW),
-                (_, Some(says)) => (says, MUTED),
-                // Nothing is said of what is not read.
-                (Agreed::Unread, None) => ("", MUTED),
-                (_, None) if hud.gaps(row).is_empty() => ("ready for your go", GREEN),
-                (_, None) => ("plan has gaps", YELLOW),
-            };
-            let tasks = match tasks {
-                0 => String::new(),
-                1 => "1 task".to_owned(),
-                _ => format!("{tasks} tasks"),
-            };
-            let both = !tasks.is_empty() && !says.is_empty();
-            let between = if both { ", " } else { "" };
-            (format!("{tasks}{between}{says}"), color)
-        }
-        Next::Held => (State::OnHold.word().to_owned(), MUTED),
-        Next::Nothing => (state.word().to_owned(), state_color(state)),
-    };
-    Span::styled(says, fg(color))
+fn sentence(hud: &Hud, row: &BeadRow) -> Span<'static> {
+    said(&hud.look().says(row, &title))
 }
 
 /// The mark of something that was said to the Slayer, in the one cell before the state.
 fn note_mark(is: bool) -> Span<'static> {
-    Span::styled(if is { state::NOTE } else { " " }, fg(BLUE))
+    Span::styled(if is { NOTE } else { " " }, fg(BLUE))
 }
 
 fn entry_line(hud: &Hud, entry: &Entry, ids: usize, width: usize) -> Line<'static> {
@@ -269,7 +230,7 @@ fn entry_line(hud: &Hud, entry: &Entry, ids: usize, width: usize) -> Line<'stati
     }
     let says = (width * 2 / 5).clamp(18, 56);
     let says = says.saturating_sub(right.iter().map(Span::width).sum());
-    right.extend(padded(sentence(hud, row, entry.state), says));
+    right.extend(padded(sentence(hud, row), says));
     if width >= 60 {
         right.push(Span::raw("  "));
         right.extend(padded(has_it(row), 7));
@@ -281,7 +242,7 @@ fn entry_line(hud: &Hud, entry: &Entry, ids: usize, width: usize) -> Line<'stati
     } else {
         INK
     };
-    let mark = format!(" {} ", entry.state.symbol());
+    let mark = format!(" {} ", symbol(entry.state));
     let mut line = vec![
         note_mark(entry.note && entry.state != State::Notice),
         Span::styled(mark, fg(state_color(entry.state))),
@@ -393,31 +354,23 @@ fn first(text: &str) -> &str {
 
 /// How the mission stands: the bar is counted here, the texts are the UAC's.
 fn sitrep(lines: &mut Lines, hud: &Hud, bead: &BeadView, width: u16) {
-    let says = |key: &str| {
-        let text = bead.metadata.get(&format!("sitrep.{key}"));
-        text.map(String::as_str)
-            .filter(|text| !text.trim().is_empty())
-    };
-    let (done, of) = board::progress(hud.beads(), &bead.id);
-    if of == 0 && says("now").is_none() {
+    let Some(says) = hud.look().sitrep(bead) else {
         return;
-    }
+    };
     let mut head = vec![Span::raw(" ")];
     head.extend(padded(Span::styled("SITREP", bold(YELLOW)), LABEL));
-    if of > 0 {
-        head.extend(bar(done, of, 20));
-        head.push(Span::styled(format!("  {done}/{of}   "), fg(INK)));
+    if says.of > 0 {
+        head.extend(bar(says.done, says.of, 20));
+        let count = format!("  {}/{}   ", says.done, says.of);
+        head.push(Span::styled(count, fg(INK)));
     }
-    if let Some(at) = says("at").and_then(|at| at.parse().ok()) {
-        let at = maykr_core::Timestamp::from_unix_millis(at);
+    if let Some(at) = says.written {
         head.push(Span::styled("u▲c", bold(BLOOD)));
         head.push(Span::styled(format!("  {}", ago(hud, at)), fg(MUTED)));
-        let then = says("count").and_then(|count| count.split('/').next()?.parse().ok());
-        let more = done.saturating_sub(then.unwrap_or(done));
-        if more > 0 {
-            let tasks = if more == 1 { "task" } else { "tasks" };
+        if says.since > 0 {
+            let tasks = if says.since == 1 { "task" } else { "tasks" };
             head.push(Span::styled(
-                format!(" · since then {more} {tasks} done"),
+                format!(" · since then {} {tasks} done", says.since),
                 fg(ORANGE),
             ));
         }
@@ -426,13 +379,13 @@ fn sitrep(lines: &mut Lines, hud: &Hud, bead: &BeadView, width: u16) {
     }
     gap(lines);
     lines.push((None, Line::from(head)));
-    for (key, name, color) in [
-        ("done", "Done", MUTED),
-        ("stuck", "Stuck", RED),
-        ("now", "Now", MUTED),
-        ("next", "Next", MUTED),
+    for (text, name, color) in [
+        (says.was_done, "Done", MUTED),
+        (says.stuck, "Stuck", RED),
+        (says.now, "Now", MUTED),
+        (says.next, "Next", MUTED),
     ] {
-        if let Some(text) = says(key) {
+        if let Some(text) = text {
             field(
                 lines,
                 Span::styled(format!("  {name}"), fg(color)),
@@ -448,22 +401,19 @@ fn sitrep(lines: &mut Lines, hud: &Hud, bead: &BeadView, width: u16) {
 fn decisions(lines: &mut Lines, hud: &Hud, bead: &BeadView, width: u16) {
     let detail = hud.detail.as_ref().filter(|(of, ..)| *of == bead.id);
     let detail = detail.and_then(|(_, _, told)| told.as_ref().ok());
-    let questions = detail.map_or(&[][..], |detail| &detail.questions);
-    let decided = questions.iter().rev().filter_map(|question| {
-        let answer = question.metadata.get(maykr_core::steering::ANSWER)?;
-        Some((question, answer))
-    });
-    let many = decided.clone().count();
-    for (at, (question, answer)) in decided.take(3).enumerate() {
+    let decided = page::decided(detail.map_or(&[][..], |detail| &detail.questions));
+    let many = decided.len();
+    for (at, decided) in decided.into_iter().take(3).enumerate() {
         if at == 0 {
             gap(lines);
         }
         let label = if at == 0 { "DECISIONS" } else { "" };
         let label = Span::styled(label, bold(YELLOW));
-        field(lines, label, &words::line(&question.title), width, 1);
-        let why = question.metadata.get("why");
-        let why = why.map_or_else(String::new, |why| format!(" ({})", words::line(why)));
-        let says = format!("→ {}{why}", words::line(answer));
+        field(lines, label, &words::line(decided.question), width, 1);
+        let why = decided
+            .why
+            .map_or_else(String::new, |why| format!(" ({})", words::line(why)));
+        let says = format!("→ {}{why}", words::line(decided.answer));
         field(lines, Span::raw(""), &says, width, 2);
     }
     if many > 3 {
@@ -474,18 +424,14 @@ fn decisions(lines: &mut Lines, hud: &Hud, bead: &BeadView, width: u16) {
 
 /// What the pm proposes. It stands where the sitrep comes once the mission runs.
 fn plan(lines: &mut Lines, bead: &BeadView, width: u16) {
+    let plan = page::plan(bead);
     gap(lines);
-    for (key, name, color) in [
-        ("plan.what", "PLAN", bold(YELLOW)),
-        ("plan.not-in", "  Not in", fg(MUTED)),
-        ("plan.risk", "  Risk", fg(MUTED)),
+    for (text, name, color) in [
+        (plan.what, "PLAN", bold(YELLOW)),
+        (plan.not_in, "  Not in", fg(MUTED)),
+        (plan.risk, "  Risk", fg(MUTED)),
     ] {
-        let text = bead.metadata.get(key).map_or("", String::as_str);
-        let text = if text.trim().is_empty() {
-            "not said yet"
-        } else {
-            text
-        };
+        let text = text.unwrap_or("not said yet");
         field(lines, Span::styled(name, color), text, width, 4);
     }
 }
@@ -502,72 +448,41 @@ fn choice(lines: &mut Lines, key: &str, says: &str, style: Style, more: &str) {
     ));
 }
 
-/// The one thing only the Slayer can bring on. Nothing stands here when it goes on without him.
+/// The one thing only the Slayer can bring on. Nothing stands here when it goes on without them.
 fn your_call(lines: &mut Lines, hud: &Hud, bead: &BeadView, width: u16) {
     let Some(row) = hud.row(&bead.id) else {
         return;
     };
-    let call = |lines: &mut Lines, text: &str| {
-        field(
-            lines,
-            Span::styled("YOUR CALL", bold(ORANGE)),
-            text,
-            width,
-            6,
-        );
+    let look = hud.look();
+    let next = look.next(row);
+    let calls = look.call(row, &title);
+    // Several questions may stand here: each has less room.
+    let most = if matches!(next, Next::Answer(..)) {
+        4
+    } else {
+        6
     };
-    let title = |seat: &SeatAddress| name(seat).content.into_owned();
+    for (at, text) in calls.iter().enumerate() {
+        let label = if at == 0 { "YOUR CALL" } else { "" };
+        field(lines, Span::styled(label, bold(ORANGE)), text, width, most);
+    }
     let plain = fg(INK);
-    let runs = hud.session_for(&bead.id).map(|row| title(&row.seat));
-    match hud.next(row) {
+    match next {
         Next::Answer(..) => {
-            let asked = |item: &&InboxView| {
-                item.kind == maykr_core::InboxKind::Decision
-                    && item.about.as_ref().unwrap_or(&item.bead) == &bead.id
-            };
-            for (at, item) in hud.shown_inbox().iter().filter(asked).enumerate() {
-                let label = if at == 0 { "YOUR CALL" } else { "" };
-                let text = item.text.trim();
-                field(lines, Span::styled(label, bold(ORANGE)), text, width, 4);
-            }
-            let says = match hud.settles(&bead.id) {
+            let says = match look.settles(&bead.id) {
                 Some(session) => format!("Settle it with {}", title(&session.seat)),
                 None => "Open an agent to settle it with".to_owned(),
             };
             choice(lines, "o", &says, plain, "");
         }
         Next::Talk(seat) => {
-            let who = title(&seat);
-            call(lines, &format!("{who} waits for you in its session."));
-            choice(lines, "o", &format!("Talk to {who}"), plain, "");
+            choice(lines, "o", &format!("Talk to {}", title(&seat)), plain, "");
         }
-        Next::Failed(seat) => {
-            let who = title(&seat);
-            call(lines, &format!("{who} ended with an error."));
-            choice(lines, "o", "Look at its session", plain, "");
-        }
-        Next::Below(task) => {
-            call(lines, &format!("It is about a task: {task}"));
-            choice(lines, "↑↓", "Choose it below, enter opens it", plain, "");
-        }
-        Next::Plan => {
-            call(lines, "Nobody plans it yet.");
-            choice(lines, "p", "Plan it with the pm", plain, "");
-        }
+        Next::Failed(_) => choice(lines, "o", "Look at its session", plain, ""),
+        Next::Below(_) => choice(lines, "↑↓", "Choose it below, enter opens it", plain, ""),
+        Next::Plan => choice(lines, "p", "Plan it with the pm", plain, ""),
         Next::Go => {
-            let lacks = hud.lacks(row);
-            let mission = board::is_mission(hud.beads(), row);
-            let whole = hud.gaps(row).is_empty();
-            call(
-                lines,
-                match (mission, whole, hud.agreed(row)) {
-                    (true, false, _) => "The plan has gaps.",
-                    (true, true, Agreed::Yes) => "The plan is ready. Go?",
-                    (true, true, _) => "The plan is written.",
-                    (false, ..) => "Go?",
-                },
-            );
-            for lack in lacks {
+            for lack in look.lacks(row) {
                 let lack = format!("{}⚠ {lack}", " ".repeat(LABEL + 1));
                 lines.push((None, Line::styled(lack, fg(YELLOW))));
             }
@@ -578,17 +493,14 @@ fn your_call(lines: &mut Lines, hud: &Hud, bead: &BeadView, width: u16) {
                 _ => format!("Go, all {of} tasks"),
             };
             choice(lines, "g", &says, plain, "");
-            if mission {
-                match runs {
+            if board::is_mission(hud.beads(), row) {
+                match look.agent_on(&bead.id).map(|row| title(&row.seat)) {
                     Some(who) => choice(lines, "o", &format!("Change it with {who}"), plain, ""),
                     None => choice(lines, "p", "Change it with the pm", plain, ""),
                 }
             }
         }
-        Next::Held => {
-            call(lines, "You put it on hold.");
-            choice(lines, "H", "Let it go on", plain, "");
-        }
+        Next::Held => choice(lines, "H", "Let it go on", plain, ""),
         Next::Nothing => {}
     }
     gap(lines);
@@ -596,7 +508,7 @@ fn your_call(lines: &mut Lines, hud: &Hud, bead: &BeadView, width: u16) {
 
 /// What was said to the Slayer here and is not put away. It asks for nothing.
 fn notices(lines: &mut Lines, hud: &Hud, bead: &BeadView, width: u16) {
-    if !hud.has_note(&bead.id) {
+    if !hud.look().has_note(&bead.id) {
         return;
     }
     for (at, (who, text)) in chat::told(bead).into_iter().enumerate() {
@@ -613,8 +525,8 @@ pub fn keys(hud: &Hud) -> Vec<(&'static str, KeyCode)> {
     let mut keys = vec![("esc back", KeyCode::Esc)];
     let bead = hud.bead().map(|(_, bead)| bead);
     if let Some(row) = bead.as_ref().and_then(|bead| hud.row(bead)) {
-        let next = hud.next(row);
-        let runs = hud.session_for(&row.id).is_some();
+        let next = hud.look().next(row);
+        let runs = hud.look().agent_on(&row.id).is_some();
         match &next {
             Next::Answer(..) => keys.push(("o settle it", KeyCode::Char('o'))),
             Next::Plan => keys.push(("p plan", KeyCode::Char('p'))),
@@ -627,7 +539,7 @@ pub fn keys(hud: &Hud) -> Vec<(&'static str, KeyCode)> {
             Next::Held => keys.push(("H hold off", KeyCode::Char('H'))),
             Next::Talk(_) | Next::Failed(_) | Next::Below(_) | Next::Nothing => {}
         }
-        if hud.has_note(&row.id) {
+        if hud.look().has_note(&row.id) {
             keys.push(("d put away", KeyCode::Char('d')));
         }
         if runs && !matches!(next, Next::Answer(..)) {
@@ -636,8 +548,8 @@ pub fn keys(hud: &Hud) -> Vec<(&'static str, KeyCode)> {
         if !hud.related().is_empty() {
             keys.push(("enter open task", KeyCode::Enter));
         }
-        let state = hud.state_of(row);
-        if hud.section_of(row) == Section::Engaged && state != Some(State::OnHold) {
+        let state = hud.look().state_of(row);
+        if hud.look().section_of(row) == Section::Engaged && state != Some(State::OnHold) {
             keys.push(("h hold", KeyCode::Char('h')));
         }
     }
@@ -652,42 +564,29 @@ fn headline(hud: &Hud, bead: &BeadView, width: u16) -> Line<'static> {
     if let Some((project, _)) = hud.bead() {
         path.push(Span::styled(format!(" {project} › "), bold(MAUVE)));
     }
-    let mut above = Vec::new();
-    let mut at = bead.parent.clone();
-    while let Some(row) = at.as_ref().and_then(|at| hud.row(at)) {
-        if above.len() > 5 {
-            break;
-        }
-        above.push(format!("{} › ", fit(&row.title, 24)));
-        at.clone_from(&row.parent);
-    }
-    path.extend(
-        above
-            .into_iter()
-            .rev()
-            .map(|above| Span::styled(above, fg(MUTED))),
-    );
+    let look = hud.look();
+    let above = look.above(bead.parent.as_ref()).into_iter().take(6);
+    let above: Vec<&BeadRow> = above.collect();
+    let above = above.into_iter().rev();
+    path.extend(above.map(|row| Span::styled(format!("{} › ", fit(&row.title, 24)), fg(MUTED))));
     let row = hud.row(&bead.id);
-    let state = row
-        .and_then(|row| hud.state_of(row))
-        .unwrap_or(State::Unclear);
-    let phase = row.filter(|row| board::is_mission(hud.beads(), row));
-    let phase = phase.map(|row| hud.section_of(row));
+    let phase = row.map_or(Phase::Task(State::Unclear), |row| look.phase(row));
     let mut right = vec![match phase {
-        _ if state == State::OnHold => Span::styled("ON HOLD", bold(MUTED)),
-        Some(Section::Engaged) => Span::styled("ENGAGED", bold(GREEN)),
-        Some(phase) => Span::styled(phase.title(), bold(YELLOW)),
-        None => {
-            let says = format!("{} {}", state.symbol(), state.word());
+        Phase::OnHold => Span::styled(phase.word(), bold(MUTED)),
+        Phase::Mission(Section::Engaged) => Span::styled(phase.word(), bold(GREEN)),
+        Phase::Mission(_) => Span::styled(phase.word(), bold(YELLOW)),
+        Phase::Task(state) => {
+            let says = format!("{} {}", symbol(state), phase.word());
             Span::styled(says, fg(state_color(state)))
         }
     }];
+    let alone = !row.is_some_and(|row| board::is_mission(hud.beads(), row));
     let seat = bead.owner.as_ref().map(|owner| &owner.seat);
     if let Some(seat) = seat.or(bead.assigned.as_ref()) {
         right.push(Span::raw("   "));
         right.extend(who(hud, seat));
     }
-    if phase.is_none() && bead.steering.go_in_effect {
+    if alone && work::marks(&bead.steering).go {
         right.push(Span::styled("   go", fg(GREEN)));
     }
     // What an agent calls it, whole: the lists show the short one.
@@ -718,7 +617,7 @@ fn mission(frame: &mut Frame, area: Rect, hud: &Hud, seen: &mut Seen) {
     let Some((_, id)) = hud.bead() else {
         return;
     };
-    let Some(bead) = hud.text_of(&id) else {
+    let Some(bead) = hud.look().text_of(&id) else {
         // It is there in a moment; only what went wrong is said.
         if let Some((of, _, Err(why))) = &hud.detail
             && *of == id
@@ -745,46 +644,38 @@ fn mission(frame: &mut Frame, area: Rect, hud: &Hud, seen: &mut Seen) {
     let mut lines = Lines::new();
     your_call(&mut lines, hud, bead, width);
     notices(&mut lines, hud, bead, width);
-    let says = |key: &str| bead.metadata.get(key).map(String::as_str);
-    let objective = says("objective").unwrap_or_else(|| {
+    let settled = |text: &str| {
+        let text = if text.trim().is_empty() {
+            "not settled yet"
+        } else {
+            text
+        };
+        text.to_owned()
+    };
+    let objective = page::objective(bead).unwrap_or_else(|| {
         if most == 3 {
             first(&bead.description)
         } else {
             &bead.description
         }
     });
-    let objective = if objective.trim().is_empty() {
-        "not settled yet"
-    } else {
-        objective
-    };
     field(
         &mut lines,
         Span::styled("OBJECTIVE", bold(YELLOW)),
-        objective,
+        &settled(objective),
         width,
         most,
     );
     gap(&mut lines);
-    let done = says("done-when").unwrap_or(&bead.acceptance);
-    let done = if done.trim().is_empty() {
-        "not settled yet"
-    } else {
-        done
-    };
     field(
         &mut lines,
         Span::styled("DONE WHEN", bold(YELLOW)),
-        done,
+        &settled(page::done_when(bead)),
         width,
         most,
     );
     if most == 3 {
-        let planning = hud
-            .row(&id)
-            .is_some_and(|row| hud.section_of(row) == Section::Planning);
-        let proposed = bead.metadata.keys().any(|key| key.starts_with("plan."));
-        if planning && (proposed || !tasks.is_empty()) {
+        if hud.look().is_planned(bead) {
             plan(&mut lines, bead, width);
         } else {
             sitrep(&mut lines, hud, bead, width);
@@ -805,23 +696,16 @@ fn mission(frame: &mut Frame, area: Rect, hud: &Hud, seen: &mut Seen) {
         let Some(row) = hud.row(task) else {
             continue;
         };
-        let state = hud.state_of(row).unwrap_or(State::Unclear);
-        let waits = row
-            .dependencies
-            .iter()
-            .find_map(|on| hud.row(on).filter(|on| on.state != BeadState::Closed));
-        let note = match (state, waits) {
-            (State::Waits | State::New, Some(on)) => {
-                Span::styled(format!("after “{}”", fit(&on.title, 20)), fg(MUTED))
-            }
-            // The go is for the whole mission, and stands above: only what is not agreed is said.
-            _ if hud.next(row) == Next::Go && hud.agreed(row).word().is_none() => Span::raw(""),
-            _ => sentence(hud, row, state),
+        let state = hud.look().state_of(row).unwrap_or(State::Unclear);
+        let note = match hud.look().task_says(row, &title) {
+            TaskSays::After(on) => Span::styled(format!("after “{}”", fit(&on, 20)), fg(MUTED)),
+            TaskSays::Nothing => Span::raw(""),
+            TaskSays::Says(says) => said(&says),
         };
         let mut right = padded(has_it(row), 9);
         right.extend(padded(note, 30));
         let ink = if state == State::Done { MUTED } else { INK };
-        let mark = format!(" {} ", state.symbol());
+        let mark = format!(" {} ", symbol(state));
         let noted = board::has_note(hud.beads(), row, hud.shown_inbox());
         let mut line = vec![
             Span::raw(" "),
@@ -845,7 +729,10 @@ fn mission(frame: &mut Frame, area: Rect, hud: &Hud, seen: &mut Seen) {
 
 /// What a go on this would lack, for the box that asks.
 pub fn lacks(hud: &Hud, bead: &maykr_core::BeadId) -> Vec<Line<'static>> {
-    let lacks = hud.row(bead).map(|row| hud.lacks(row)).unwrap_or_default();
+    let lacks = hud
+        .row(bead)
+        .map(|row| hud.look().lacks(row))
+        .unwrap_or_default();
     let warn = |text: &&str| Line::styled(format!("⚠ {text}"), bold(ORANGE));
     let mut lines: Vec<Line<'static>> = lacks.iter().map(warn).collect();
     if !lines.is_empty() {

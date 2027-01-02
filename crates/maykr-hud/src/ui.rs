@@ -18,8 +18,9 @@ use crate::ask::{Detail, Trouble};
 use crate::hud::{Hud, Known, Link, OLD, RETRY, View};
 use crate::newer::Again;
 use crate::over::{Editor, Kind, Stage, Steer, Step};
-use crate::state::{self, State};
-use crate::{tree, words, work};
+use crate::words;
+use maykr_view::state::{self, State};
+use maykr_view::{page, tree, work};
 
 mod chat;
 mod desk;
@@ -171,6 +172,25 @@ const fn state_color(state: State) -> Color {
         State::Works => GREEN,
         State::Ready | State::Notice => BLUE,
         State::Waits | State::New | State::Done => MUTED,
+    }
+}
+
+/// Something was said to the Slayer that asks for nothing. It stands beside the state.
+const NOTE: &str = "\u{f01ee}";
+
+/// One cell for each state, as in vega 1.0 where it had one.
+const fn symbol(state: State) -> &'static str {
+    match state {
+        State::WaitsForYou => "\u{f256}",
+        State::Failed => "✗",
+        State::Works => "●",
+        State::Ready => "○",
+        State::Waits => "◐",
+        State::New => "·",
+        State::OnHold => "\u{f0717}",
+        State::Unclear => "?",
+        State::Notice => NOTE,
+        State::Done => "✓",
     }
 }
 
@@ -767,11 +787,12 @@ fn steering_marks(steering: Option<&SteeringView>) -> Vec<Span<'static>> {
     let Some(says) = steering else {
         return vec![Span::styled(" steering unknown", fg(RED))];
     };
+    let says = work::marks(says);
     let mut marks = Vec::new();
-    if says.go_in_effect {
+    if says.go {
         marks.push(Span::styled(" go", fg(GREEN)));
     }
-    if says.hold.is_some() {
+    if says.hold {
         marks.push(Span::styled(" hold", bold(RED)));
     }
     marks
@@ -846,7 +867,10 @@ fn draw_work(frame: &mut Frame, area: Rect, hud: &Hud, seen: &mut Seen) {
         }
         let row = &beads[at];
         let mut back = steering_marks(row.steering.as_ref());
-        if let Some(waits) = row.steering.as_ref().map(|says| says.blocked_by.len())
+        if let Some(waits) = row
+            .steering
+            .as_ref()
+            .map(|says| work::marks(says).waits_for)
             && waits > 0
         {
             back.push(Span::styled(format!(" waits for {waits}"), fg(YELLOW)));
@@ -936,39 +960,7 @@ fn detail_lines(detail: &Detail, hud: &Hud) -> Vec<Line<'static>> {
         Line::default(),
     ];
     // Four facts, side by side.
-    let says = &bead.steering;
-    lines.push(fact("go", &says.go));
-    let hold = says.hold.as_ref();
-    lines.push(fact(
-        "hold",
-        hold.map_or("none".to_owned(), |on| format!("from {on}")),
-    ));
-    let waits: Vec<&str> = says
-        .blocked_by
-        .iter()
-        .map(maykr_core::BeadId::as_str)
-        .collect();
-    let waits = if waits.is_empty() {
-        "nothing".to_owned()
-    } else {
-        waits.join(", ")
-    };
-    lines.push(fact("waits for", waits));
-    let owner = bead.owner.as_ref();
-    lines.push(fact(
-        "owner",
-        owner.map_or("none".to_owned(), |by| by.seat.to_string()),
-    ));
-    if let Some(seat) = &bead.assigned {
-        lines.push(fact("assigned to", seat.to_string()));
-    }
-    if bead.children > 0 {
-        let below = format!("{} beads, {} not closed", bead.children, bead.children_open);
-        lines.push(fact("below", below));
-    }
-    if !bead.labels.is_empty() {
-        lines.push(fact("labels", bead.labels.join(", ")));
-    }
+    lines.extend((page::facts(bead).into_iter()).map(|(name, says)| fact(name, says)));
     section(&mut lines, "Description", &bead.description);
     section(&mut lines, "Acceptance", &bead.acceptance);
     for (key, value) in &bead.metadata {

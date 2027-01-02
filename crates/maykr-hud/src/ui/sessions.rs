@@ -11,7 +11,9 @@ use super::{
 };
 use crate::ask::Sessions;
 use crate::hud::Hud;
-use crate::{state, words};
+use crate::words;
+use maykr_view::sessions::has_ended;
+use maykr_view::state;
 
 /// The fewest columns a name is cut down to before what is said of the
 /// session is cut, too.
@@ -126,10 +128,6 @@ fn beneath(
     let room = u16::try_from(room).unwrap_or(u16::MAX);
     let lines = wrapped(&words::line(text), room).into_iter();
     lines.map(move |line| (None, Line::styled(format!("{before}{line}"), fg(color))))
-}
-
-fn has_ended(row: &SessionRow) -> bool {
-    matches!(row.state.as_str(), "exited" | "absent")
 }
 
 /// How wide the parts of a line are, so that they stand beneath each other.

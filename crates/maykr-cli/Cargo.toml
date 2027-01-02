@@ -25,6 +25,8 @@ maykr-forge-git = { path = "../adapters/forge-git" }
 maykr-shims = { path = "../adapters/shims" }
 maykr-client = { path = "../maykr-client" }
 maykr-core = { path = "../maykr-core" }
+# What is so in a Project: the HUD draws the same, from the same place.
+maykr-view = { path = "../maykr-view" }
 maykr-daemon = { path = "../maykr-daemon" }
 # Reads old beads. Only `main.rs` uses it.
 maykr-old-store = { path = "../adapters/old-store" }

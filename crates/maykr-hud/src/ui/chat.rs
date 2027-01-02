@@ -1,7 +1,6 @@
 //! Sketch: the log of a mission, and the line for one order or one answer. To talk there is the
 //! session of the agent.
 
-use maykr_api::CommentView;
 use maykr_core::{Actor, SeatAddress};
 use ratatui::widgets::Borders;
 
@@ -18,18 +17,6 @@ fn says(lines: &mut Vec<Line<'static>>, text: &str, width: u16) {
     lines.push(Line::default());
 }
 
-/// The seat that was written to last and has said nothing since.
-pub fn owes(comments: &[CommentView]) -> Option<&CommentView> {
-    let at = comments
-        .iter()
-        .rposition(|c| c.author == Actor::Slayer && c.to.is_some())?;
-    let asked = &comments[at];
-    let answered = comments[at + 1..]
-        .iter()
-        .any(|c| matches!(&c.author, Actor::Seat { seat, .. } if Some(seat) == asked.to.as_ref()));
-    (!answered).then_some(asked)
-}
-
 fn status(hud: &Hud, seat: &SeatAddress) -> String {
     let Some((_, Ok(told))) = &hud.sessions else {
         return "asking what it does…".to_owned();
@@ -37,35 +24,21 @@ fn status(hud: &Hud, seat: &SeatAddress) -> String {
     let row = told
         .sessions
         .iter()
-        .find(|row| row.seat == *seat && row.state == "running");
+        .find(|row| row.seat == *seat && state::runs(row));
     row.map_or_else(
         || "no session of it is listed; it hears of it when one is there".to_owned(),
         |row| state::agent(row, hud.inbox().into_iter()).word().to_owned(),
     )
 }
 
-/// Replies and notices for the Slayer: they are no comments, and stand on the bead itself until
-/// he puts them away, without a time. Who says it, and what.
+/// What was said to the Slayer on a bead: who says it, and what.
 pub fn told(bead: &BeadView) -> Vec<(String, String)> {
-    let mut told: Vec<(u64, &String)> = bead
-        .metadata
-        .iter()
-        .filter_map(|(key, text)| {
-            let number = key.strip_prefix(maykr_core::protocol::INBOX_ENTRY)?;
-            Some((number.parse().ok()?, text))
-        })
-        .collect();
-    told.sort_unstable();
-    let split = |(_, entry): (u64, &String)| {
-        let text = entry.split_once(": ").map_or(entry.as_str(), |(_, t)| t);
-        let who = text.split_once(": ");
-        let who = who.and_then(|(who, text)| Some((who.parse::<SeatAddress>().ok()?, text)));
-        who.map_or_else(
-            || ("maykrd".to_owned(), text.to_owned()),
-            |(seat, text)| (desk::name(&seat).content.into_owned(), text.to_owned()),
-        )
-    };
-    told.into_iter().map(split).collect()
+    let who = |seat: &SeatAddress| desk::name(seat).content.into_owned();
+    let told = page::notices(bead).into_iter().map(|(seat, text)| {
+        let who = seat.as_ref().map_or_else(|| "maykrd".to_owned(), who);
+        (who, text.to_owned())
+    });
+    told.collect()
 }
 
 /// Everything that was said of a mission, in full.
@@ -122,7 +95,7 @@ pub fn log(frame: &mut Frame, area: Rect, hud: &Hud, bead: &BeadView, seen: &mut
         lines.push(head(who, " → you".to_owned()));
         says(&mut lines, &text, width);
     }
-    if let Some(asked) = owes(&bead.comments)
+    if let Some(asked) = page::owes(&bead.comments)
         && let Some(seat) = &asked.to
     {
         let waits = format!("… {}: {}", desk::name(seat).content, status(hud, seat));

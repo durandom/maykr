@@ -713,6 +713,7 @@ dependencies = [
  "maykr-shims",
  "maykr-terminal",
  "maykr-testkit",
+ "maykr-view",
  "serde_json",
 ]
 
@@ -899,6 +900,7 @@ dependencies = [
  "maykr-engine",
  "maykr-terminal",
  "maykr-testkit",
+ "maykr-view",
  "ratatui",
  "serde_json",
 ]
@@ -975,6 +977,14 @@ dependencies = [
  "maykr-core",
  "maykr-engine",
  "toml",
+]
+
+[[package]]
+name = "maykr-view"
+version = "0.0.0"
+dependencies = [
+ "maykr-api",
+ "maykr-core",
 ]
 
 [[package]]

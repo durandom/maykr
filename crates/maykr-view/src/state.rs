@@ -1,12 +1,16 @@
-//! Sketch: one small set of states, the same words for an agent and for a mission. Each is told
-//! from facts of the daemon; where they do not say, it is `Unclear` and never a guess.
+//! One small set of states, the same words for an agent and for a mission. Each is told from
+//! facts of the daemon; where they do not say, it is `Unclear` and never a guess. Symbols and
+//! colours are the HUD's own.
+
+use std::collections::BTreeSet;
 
 use maykr_api::{BeadRow, InboxView, SessionRow};
-use maykr_core::{BeadKind, BeadState, InboxKind};
+use maykr_core::{BeadId, BeadKind, BeadState, InboxKind, SeatAddress};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum State {
-    /// Only the Slayer can bring it on: a question, a permission, a login, or it is his turn to talk.
+    /// Only the Slayer can bring it on: a question, a permission, a login, or it is their turn to
+    /// talk.
     WaitsForYou,
     /// It ended with an error, and nothing goes on by itself.
     Failed,
@@ -26,22 +30,6 @@ pub enum State {
 }
 
 impl State {
-    /// One cell each, as in vega 1.0 where it had one.
-    pub const fn symbol(self) -> &'static str {
-        match self {
-            Self::WaitsForYou => "\u{f256}",
-            Self::Failed => "✗",
-            Self::Works => "●",
-            Self::Ready => "○",
-            Self::Waits => "◐",
-            Self::New => "·",
-            Self::OnHold => "\u{f0717}",
-            Self::Unclear => "?",
-            Self::Notice => NOTE,
-            Self::Done => "✓",
-        }
-    }
-
     pub const fn word(self) -> &'static str {
         match self {
             Self::WaitsForYou => "waits for you",
@@ -58,15 +46,21 @@ impl State {
     }
 }
 
-/// Something was said to the Slayer that asks for nothing. It stands beside the state.
-pub const NOTE: &str = "\u{f01ee}";
-
 /// Whether it is the Slayer's to bring on: a question is, a reply and a notice are not.
 pub fn asks(item: &InboxView) -> bool {
     item.kind == InboxKind::Decision
 }
 
-/// `None`: the card of the Project, which is no work.
+/// What of the Inbox still waits, without what was said on a bead that is closed: that is done.
+/// A question stays: it was asked, and nobody answered it.
+pub fn waiting(mut items: Vec<InboxView>, beads: &[BeadRow]) -> Vec<InboxView> {
+    let closed = beads.iter().filter(|row| row.state == BeadState::Closed);
+    let closed: BTreeSet<&BeadId> = closed.map(|row| &row.id).collect();
+    items.retain(|item| asks(item) || !closed.contains(&item.bead));
+    items
+}
+
+/// The state of one bead by itself. `None`: the card of the Project, which is no work.
 pub fn mission(row: &BeadRow, inbox: &[InboxView], sessions: &[SessionRow]) -> Option<State> {
     if row.state == BeadState::Closed {
         return Some(State::Done);
@@ -98,16 +92,30 @@ pub fn mission(row: &BeadRow, inbox: &[InboxView], sessions: &[SessionRow]) -> O
     })
 }
 
-/// What the agent does that has the mission: who owns it, else whom it was handed to. `None`:
-/// nobody has it, or nobody of them runs.
+/// The seat that has a bead: who owns it, else whom it was handed to.
+pub fn has_it(row: &BeadRow) -> Option<&SeatAddress> {
+    row.owner.as_ref().or(row.assigned.as_ref())
+}
+
+pub fn runs(session: &SessionRow) -> bool {
+    session.state == "running"
+}
+
+/// The session that runs for a seat, if one does.
+pub fn running<'a>(sessions: &'a [SessionRow], seat: &SeatAddress) -> Option<&'a SessionRow> {
+    let mut running = sessions.iter().filter(|session| runs(session));
+    running.find(|session| session.seat == *seat)
+}
+
+/// What the agent does that has the mission. `None`: nobody has it, or nobody of them runs.
 fn at_it(row: &BeadRow, inbox: &[InboxView], sessions: &[SessionRow]) -> Option<State> {
-    let seat = row.owner.as_ref().or(row.assigned.as_ref())?;
-    let mut running = sessions.iter().filter(|session| session.state == "running");
-    let session = running.find(|session| session.seat == *seat)?;
+    let session = running(sessions, has_it(row)?)?;
     let state = agent(session, inbox.iter());
     (state != State::Ready).then_some(state)
 }
 
+/// What the agent of a session does. The Inbox says whether it asked something: one that did and
+/// is at rest waits for the answer.
 pub fn agent<'a>(row: &SessionRow, mut inbox: impl Iterator<Item = &'a InboxView>) -> State {
     match row.state.as_str() {
         "running" => {}
@@ -122,7 +130,7 @@ pub fn agent<'a>(row: &SessionRow, mut inbox: impl Iterator<Item = &'a InboxView
         "working" => State::Works,
         "error" => State::Failed,
         "idle" | "done" => {
-            // One the Slayer opened to talk to is at rest until he says something.
+            // One the Slayer opened to talk to is at rest until they say something.
             let opened = row.summon.to_string().contains(":opened:");
             if opened || inbox.any(|item| asks(item) && item.asked_by.as_ref() == Some(&row.seat)) {
                 State::WaitsForYou
