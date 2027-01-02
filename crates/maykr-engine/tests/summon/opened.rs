@@ -906,6 +906,38 @@ fn an_opened_session_closed_in_an_app_holds_its_seat_until_it_can_run_no_longer(
     assert_eq!(w.mux.running().len(), 1);
 }
 
+/// Mail for that seat waits: nothing is typed to the program nobody sees and
+/// none is started beside it, also when it has ended before the time is over,
+/// for the mux tells nobody. Then the mail brings a session of the daemon's
+/// own.
+#[test]
+fn mail_for_an_opened_session_closed_in_an_app_waits_until_that_can_run_no_longer() {
+    let w = world();
+    let (carrier, _) = opened(&w);
+    w.mux.close_in_app(&ganymede(), &carrier);
+    w.engine().tick(t(1)).expect("tick");
+    let id = mail(&w, 2);
+
+    for second in [3, 30, 60, HIDDEN] {
+        if second == 60 {
+            w.mux.vanish(&ganymede(), &carrier);
+        }
+        w.engine().pump(t(second)).expect("pump");
+        w.engine().tick(t(second)).expect("tick");
+        assert_eq!(w.mux.started().len(), 1, "started at second {second}");
+        assert_eq!(typed(&w, &carrier), Vec::<String>::new());
+    }
+
+    for second in [1 + HIDDEN, 2 + HIDDEN, 3 + HIDDEN] {
+        w.engine().tick(t(second)).expect("tick");
+        w.engine().pump(t(second)).expect("pump");
+    }
+    assert_eq!(running(&w), std::slice::from_ref(&id));
+    assert_eq!(w.mux.started().len(), 2);
+    let launched = w.mux.launched(&ganymede(), &id).expect("launched");
+    assert_eq!(launched.run.opened, None);
+}
+
 /// It takes no place under the cap while it is there, and none when it is
 /// gone and may run on.
 #[test]

@@ -340,6 +340,19 @@ fn what_the_request_chooses_wins_over_the_role_file_each_by_itself() {
         };
         assert_eq!(started(&w, verb).interactive, wanted, "{interactive:?}");
     }
+    // It counts for that one session: what is proposed is as it was.
+    let w = world();
+    lets_open(&w, "uac", &["alpha", "beta"], true);
+    let before = openings(&w);
+    let verb = Verb::SeatOpen {
+        interactive: Some(false),
+        role: parsed("uac"),
+        harness: Some("beta".to_owned()),
+        yolo: Some(false),
+        asked_from: None,
+    };
+    started(&w, verb);
+    assert_eq!(openings(&w), before);
     // And the other way round: the file says no, and the request yes.
     let w = world();
     let verb = Verb::SeatOpen {
@@ -573,6 +586,17 @@ fn a_session_of_the_daemons_own_is_gone_to_and_said_to_end_with_its_report() {
     let apps = vec!["laptop".to_owned()];
     assert_eq!(there.shown, ShownView::Yes { apps });
     assert_eq!(switched(&w), [(own.clone(), None)]);
+    assert_eq!(mux.started().len(), 1);
+    // Nor does a choice of his count for it.
+    let chosen = Verb::SeatOpen {
+        interactive: None,
+        role: parsed("uac"),
+        harness: None,
+        yolo: Some(true),
+        asked_from: None,
+    };
+    let again = answered(&w, chosen, 2).expect("he is brought there");
+    assert_eq!((again.started, again.stays), (None, false));
     assert_eq!(mux.started().len(), 1);
     // It is not made one of his. Its token is the one it had, and it does
     // what it was woken for.
@@ -1281,6 +1305,11 @@ fn every_brief_reminds_a_session_the_slayer_filled_a_seat_with() {
     w.call(&w.slayer(), post).expect("post");
     w.beat(t(2));
     let summon = Some(waiting(&w).remove(0));
+    // The brief of a mail it was pointed to has it too.
+    let named = Verb::Brief {
+        summon: summon.clone(),
+    };
+    assert_eq!(hints(&w, &session, named).first(), Some(&Hint::Limits {}));
     let fetched = w.call(&session, Verb::Brief { summon });
     assert!(matches!(fetched, Ok(Reply::Brief(_))), "{fetched:?}");
     w.steer(&w.slayer(), Action::Hold, &w.mission);

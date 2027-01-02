@@ -1,8 +1,11 @@
 //! The exit condition of `PLAN.md` step 12: the Slayer steers one Mission
 //! from the browser alone.
 
-use maykr_api::{BRIEFING, Verb};
-use maykr_core::{Actor, BeadState, BeadStore, BeadUpdate, ChangeKind};
+use maykr_api::{BRIEFING, Reply, Verb};
+use maykr_core::{
+    Actor, BeadId, BeadKind, BeadState, BeadStore, BeadUpdate, ChangeKind, InboxKind, Lander,
+    Landing, NewBead, Put, Report, SeatAddress, WaitingOn,
+};
 use ratatui::crossterm::event::KeyCode;
 
 use super::{Mission, mission, parsed, uac};
@@ -87,6 +90,139 @@ fn the_slayer_steers_one_mission_from_the_browser_alone() {
         .rev()
         .find(|c| c.what == ChangeKind::Closed);
     assert_eq!(closed.unwrap().actor, Actor::Slayer);
+}
+
+/// From an idea to a closed Mission: what the Slayer does is done with the
+/// keys, and what they know is on the screen. The roles play as their
+/// sessions do, by the API.
+#[test]
+fn an_idea_becomes_a_closed_mission_from_the_browser_alone() {
+    let mut m = mission();
+    let factory = m.desk.factory.clone();
+    let (pm, project) = (parsed("pm@maykr"), parsed("maykr"));
+    let mut store = factory.store("maykr");
+    let idea = NewBead::new(BeadKind::Idea, "A widget for the briefing");
+    let idea = store.create(&Actor::Slayer, idea, factory.now()).unwrap();
+    // Time for the daemon to end a session that reported.
+    let later = |m: &mut Mission| {
+        for _ in 0..6 {
+            m.desk.pass(5);
+            factory.projects.gate(&project).finish_all();
+            factory.beat();
+        }
+        m.desk.pass(2)
+    };
+    let as_seat = |seat: &SeatAddress, verb| {
+        let session = factory.session(seat);
+        let session = session.unwrap_or_else(|| panic!("{seat} was not woken"));
+        factory.call_as(Some(&session), None, verb).unwrap()
+    };
+    let brief = || Verb::Brief { summon: None };
+    let report = |report| Verb::Report { report };
+
+    // 1. The idea gets its go.
+    later(&mut m);
+    m.desk.press("b");
+    m.desk.select(&idea);
+    m.desk.press("g");
+    let done = m.desk.press("y");
+    assert!(done.contains("Go is on"), "{done}");
+
+    // 2. The planner asks, and is answered from the Inbox.
+    later(&mut m);
+    as_seat(&pm, brief());
+    let ask = Verb::Ask {
+        about: idea.clone(),
+        question: "One Mission or two?".to_owned(),
+        options: vec!["One".to_owned(), "Two".to_owned()],
+        recommendation: Some("One".to_owned()),
+    };
+    let asked = as_seat(&pm, ask);
+    let Reply::Asked { decision, .. } = asked else {
+        panic!("not asked: {asked:?}");
+    };
+    let on = WaitingOn::Bead { bead: decision };
+    as_seat(&pm, report(Report::Waiting { on }));
+    let screen = later(&mut m);
+    assert!(screen.contains("Inbox 1"), "{screen}");
+    m.desk.press("i");
+    m.desk.press("a");
+    let review = m.desk.enter();
+    assert!(review.contains("Answer: One"), "{review}");
+    let done = m.desk.press("y");
+    assert!(done.contains("is answered"), "{done}");
+
+    // 3. The plan arrives as a reply, and its Mission gets its go.
+    later(&mut m);
+    as_seat(&pm, brief());
+    let make = |kind, title: &str, parent: Option<&BeadId>| {
+        let made = Verb::Create {
+            kind,
+            title: title.to_owned(),
+            description: String::new(),
+            acceptance: String::new(),
+            parent: parent.cloned(),
+        };
+        match as_seat(&pm, made) {
+            Reply::Created { bead } => bead,
+            other => panic!("no bead: {other:?}"),
+        }
+    };
+    let plan = make(BeadKind::Epic, "Ship the widget", None);
+    let task = make(BeadKind::Task, "Add the model", Some(&plan));
+    let told = format!("The plan is the Mission {plan}.");
+    let reply = Verb::Notify {
+        bead: idea,
+        kind: InboxKind::Reply,
+        text: told.clone(),
+    };
+    as_seat(&pm, reply);
+    as_seat(&pm, report(Report::Done { head: None }));
+    later(&mut m);
+    let inbox = m.desk.press("i");
+    assert!(inbox.contains(&told), "{inbox}");
+    m.desk.press("b");
+    m.desk.select(&plan);
+    m.desk.press("g");
+    let done = m.desk.press("y");
+    assert!(done.contains("Go is on"), "{done}");
+
+    // 4. It is built and lands, while the browser shows its page.
+    let page = m.desk.enter();
+    assert!(!page.contains("✓ closed"), "{page}");
+    later(&mut m);
+    as_seat(&uac(), brief());
+    let seat: SeatAddress = parsed(&format!("sentinel@maykr/{task}"));
+    let assign = Verb::Assign {
+        bead: task.clone(),
+        seat: seat.clone(),
+    };
+    as_seat(&uac(), assign);
+    as_seat(&uac(), report(Report::Done { head: None }));
+    later(&mut m);
+    as_seat(&seat, brief());
+    let head = Some(parsed(&"a".repeat(40)));
+    as_seat(&seat, report(Report::Done { head }));
+    later(&mut m);
+    as_seat(&uac(), brief());
+    let land = || Verb::Land {
+        bead: task.clone(),
+        failed: None,
+    };
+    let Reply::Landing { landing, .. } = as_seat(&uac(), land()) else {
+        panic!("no landing");
+    };
+    let Landing::May(may) = landing else {
+        panic!("it may land: {landing:?}");
+    };
+    let mut forge = factory.projects.forge(&project);
+    assert_eq!(forge.land(&may, &mut || true), Ok(Put::Done));
+    as_seat(&uac(), land());
+    as_seat(&uac(), report(Report::Done { head: None }));
+    let page = later(&mut m);
+    assert!(page.contains("✓ closed · epic"), "{page}");
+    assert_eq!(store.show(&task).unwrap().state, BeadState::Closed);
+    assert_eq!(forge.landings().len(), 1);
 }
 
 /// Hold reaches everything below, and the browser says whose session it

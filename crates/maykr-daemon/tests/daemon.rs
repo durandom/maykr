@@ -1120,6 +1120,56 @@ fn an_opening_the_daemon_dies_in_leaves_one_session_and_one_token() {
     }
 }
 
+/// A report ends neither an opened session nor its seat, and a daemon that is
+/// killed after it and started again finds both as they were, long after it
+/// would have stopped a session of its own. The next mail goes there too.
+#[test]
+fn an_opened_session_that_reported_is_still_there_for_a_daemon_that_starts_again() {
+    let stage = Stage::new();
+    let project = stage.add_project("maykr");
+    stage.turns();
+    let summon = open(&stage, &project);
+    let session = stage.token_of(&summon).expect("its token");
+    let running = [(parsed("ganymede"), summon.clone())];
+    for (nth, text) in ["Where does it stand?", "And its view?"].iter().enumerate() {
+        let post = Verb::Post {
+            to: parsed("uac@maykr"),
+            about: None,
+            text: (*text).to_owned(),
+        };
+        let post = Request::new(post).in_project(project.clone());
+        let posted = stage.ask(&stage.slayer, &post).response.into_result();
+        assert!(posted.is_ok(), "{posted:?}");
+        stage.pass(RHYTHM);
+        stage.turns();
+        let waiting = stage.ledger(&project).intents.into_keys();
+        let id = waiting.max().expect("a summon for the mail");
+        let sent = stage.factory.mux.sent(&running[0].0, &summon);
+        assert!(sent.contains(&pointer(&id)), "{nth}: {sent:?}");
+
+        let brief = Verb::Brief { summon: Some(id) };
+        let Reply::Brief(brief) = stage.ok(&session, brief) else {
+            panic!("no brief");
+        };
+        assert_eq!(brief.mail.len(), 1, "{nth}");
+        let mail = brief.mail[0].id;
+        stage.ok(&session, Verb::Ack { mail });
+        let report = Report::Done { head: None };
+        let told = stage.ok(&session, Verb::Report { report });
+        let goes_on = matches!(told, Reply::Reported { goes_on: true, .. });
+        assert!(goes_on, "{nth}: {told:?}");
+
+        stage.restart();
+        for _ in 0..30 {
+            stage.pass(RHYTHM);
+            stage.turns();
+        }
+        assert_eq!(stage.factory.mux.running(), running, "{nth}");
+        assert_eq!(stage.factory.mux.started(), running, "{nth}");
+        assert!(stage.token_of(&summon).is_some(), "{nth}");
+    }
+}
+
 /// The daemon dies right after it minted the token, before the ledger says
 /// anything: nothing holds the token, and it is dead with the next beat.
 #[test]
@@ -1495,6 +1545,124 @@ fn an_arena_that_stays_away_reaches_the_inbox_once_and_as_soon_as_there_is_one()
         .filter(|text| text.contains("The arena triton does not answer"))
         .collect();
     assert_eq!(told.len(), 1, "{told:?}");
+}
+
+/// A host that hangs as long as it is away, and that only answers else.
+struct Comes(Rc<Cell<bool>>);
+
+impl maykr_core::ArenaExec for Comes {
+    fn run(
+        &self,
+        arena: &ArenaName,
+        call: &maykr_core::Call,
+    ) -> Result<maykr_core::Ran, maykr_core::ExecError> {
+        if self.0.get() {
+            return Gone.run(arena, call);
+        }
+        Ok(maykr_core::Ran {
+            code: Some(0),
+            stdout: String::new(),
+            stderr: String::new(),
+        })
+    }
+}
+
+/// The Arena of the Sentinels goes away before the first of them starts, and
+/// comes back minutes later. Meanwhile whoever asks is answered, and the
+/// other Arena works on: its role takes up a second Mission and assigns the
+/// tasks. Then everything that waited is done, once.
+#[test]
+fn an_arena_that_stops_answering_in_the_middle_holds_up_nobody() {
+    let stage = Stage::new();
+    let triton: ArenaName = parsed("triton");
+    let (time, away) = (Rc::new(Cell::new(Duration::ZERO)), Rc::default());
+    let clock = Rc::clone(&time);
+    let contacts = maykr_daemon::Contacts::by_clock(Rc::new(move || clock.get()));
+    contacts.watch(&triton, Rc::new(Comes(Rc::clone(&away))), None);
+    let daemon = build(&stage.factory, &stage.tokens, &stage.proof).with_contacts(contacts);
+    *stage.daemon.borrow_mut() = daemon;
+
+    let first = mission(&stage);
+    let (project, epic) = (&first.project, BeadKind::Epic);
+    let second = stage.create(project, epic, "Ship the gadget", None);
+    let task = |title| stage.create(project, BeadKind::Task, title, Some(&second));
+    let second = Mission {
+        project: project.clone(),
+        tasks: [task("Its model"), task("Its view")],
+        epic: second,
+    };
+    stage.turns();
+    let all = || first.tasks.iter().chain(&second.tasks);
+    let show = |bead: &BeadId| stage.factory.of(project).store.show(bead).unwrap();
+    // A minute of the daemon, with the sessions that run meanwhile. What the
+    // daemon said of the Arena is given.
+    let minute = |m: &Mission| {
+        let mut said = String::new();
+        for _ in 0..30 {
+            time.set(time.get() + RHYTHM);
+            stage.pass(RHYTHM);
+            stage.turns();
+            said += &stage
+                .daemon
+                .borrow_mut()
+                .look(stage.now())
+                .unwrap_or_default();
+            stage.sessions(m);
+            // Nobody who asks is held up or refused.
+            stage.ok(&stage.slayer, Verb::Inbox {});
+        }
+        said
+    };
+    let told = || {
+        let Reply::Inbox { items } = stage.ok(&stage.slayer, Verb::Inbox {}) else {
+            panic!("no inbox");
+        };
+        let items = items
+            .iter()
+            .map(|item| serde_json::to_string(item).unwrap());
+        items
+            .filter(|text| text.contains("The arena triton does not answer"))
+            .count()
+    };
+
+    away.set(true);
+    stage.factory.mux.make_unreachable(&triton);
+    stage.go(project, &first.epic);
+    let said = minute(&first);
+    assert!(said.contains("triton: it does not answer"), "{said}");
+    stage.go(project, &second.epic);
+    for _ in 0..4 {
+        minute(&second);
+    }
+    for task in all() {
+        let seat = parsed(&format!("sentinel@maykr/{task}"));
+        assert_eq!(show(task).assigned, Some(seat), "{task} is assigned");
+    }
+    let of_sentinels = || {
+        let started = stage.factory.mux.started().into_iter();
+        let beads = started.filter_map(|(_, id)| id.seat().bead.clone());
+        beads.collect::<Vec<_>>()
+    };
+    assert_eq!(of_sentinels(), []);
+    assert_eq!(told(), 1, "the Slayer hears of it, once");
+
+    away.set(false);
+    stage.factory.mux.make_reachable(&triton);
+    let said = minute(&second);
+    assert!(said.contains("it answers again"), "{said}");
+    stage.play(&second);
+    let landed = stage.factory.of(project).forge.landings();
+    for task in all() {
+        assert_eq!(show(task).state, BeadState::Closed, "{task}");
+        let landings = landed.iter().filter(|(bead, ..)| bead == task);
+        assert_eq!(landings.count(), 1, "one landing of {task}");
+        let started = of_sentinels().into_iter().filter(|bead| bead == task);
+        assert_eq!(started.count(), 1, "one session for {task}");
+    }
+    for epic in [&first.epic, &second.epic] {
+        assert_eq!(show(epic).state, BeadState::Closed);
+    }
+    assert_eq!(told(), 1, "told more than once");
 }
 
 /// A chore that says each time that it had a turn.

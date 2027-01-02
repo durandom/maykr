@@ -499,7 +499,9 @@ fn a_session_of_the_daemons_own_is_said_to_end_with_its_report() {
     let ends = "stays      until it reports: the daemon started it by itself";
     assert!(says.contains(ends), "{screen}");
     assert!(!says.contains("seat leave"), "{screen}");
-    m.desk.key(KeyCode::Esc);
+    let screen = m.desk.key(KeyCode::Esc);
+    let says = "uac of maykr was open already, and ends with its report · not shown";
+    assert!(foot(&screen).starts_with(says), "{screen}");
 
     let apps = vec!["laptop".to_owned()];
     let screen = answer(&mut m, ShownView::Yes { apps });
@@ -1164,6 +1166,41 @@ fn whether_it_talks_with_the_slayer_is_chosen_too() {
     let started = started_as(&m.desk.factory, &uac()).expect("it was opened");
     assert!(!started.interactive);
     assert!(screen.contains("works alone"), "{screen}");
+}
+
+/// A role file that does not say that it is talked with: that it works alone
+/// is proposed, and can be changed. Opened so, the foot says it, and why
+/// nobody was shown it.
+#[test]
+fn a_role_that_works_alone_is_proposed_so() {
+    let mut m = mission();
+    let may = MayOpen {
+        interactive: false,
+        harness: "alpha".to_owned(),
+        harnesses: vec!["alpha".to_owned()],
+        yolo: true,
+        refused: BTreeMap::new(),
+    };
+    let projects = m.desk.factory.projects.clone();
+    projects.configure_openings(&parsed("maykr"), |openings| {
+        openings.insert(parsed("uac"), may);
+    });
+    let screen = m.desk.press("o");
+    assert!(line(&screen, "interactive").contains("‹ off ›"), "{screen}");
+    let alone = "it works alone, and asks on beads";
+    assert!(screen.contains(alone), "{screen}");
+    for _ in 0..3 {
+        m.desk.key(KeyCode::Down);
+    }
+    let screen = m.desk.key(KeyCode::Right);
+    assert!(line(&screen, "interactive").contains("‹ on ›"), "{screen}");
+    assert!(screen.contains("it asks you at its window"), "{screen}");
+    m.desk.key(KeyCode::Left);
+    m.desk.press("y");
+    let screen = m.desk.key(KeyCode::Esc);
+    let says =
+        "uac of maykr is open (alpha, yolo on, works alone) · not shown: no app is connected";
+    assert!(foot(&screen).starts_with(says), "{screen}");
 }
 
 /// Names that are longer than their place are cut, and it is seen that they

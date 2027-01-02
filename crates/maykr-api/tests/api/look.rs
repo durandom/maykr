@@ -503,6 +503,28 @@ fn a_session_sees_its_own_project_and_no_other() {
     assert_eq!(theirs.0.summon, others);
 }
 
+/// Every Project is asked where its sessions are: one of them may have an
+/// Arena that no other has.
+#[test]
+fn a_session_in_an_arena_of_one_project_alone_is_in_the_list_of_all() {
+    let w = world();
+    let slayer = with_other(&w);
+    let workshop: ArenaName = parsed("workshop");
+    w.projects.configure(&parsed("other"), |config| {
+        let role = config.roles.get_mut(&uac().role).expect("the role");
+        role.arena = workshop.clone();
+    });
+    let ours = started(&w, &ganymede(), "3:r3-post:uac@maykr");
+    let others = started(&w, &workshop, "9:r3-post:uac@other");
+
+    let (arenas, sessions) = list(&w, &slayer);
+
+    let listed = ids(&sessions);
+    assert_eq!(listed.len(), 2, "{listed:?}");
+    assert!(listed.contains(&&ours) && listed.contains(&&others));
+    assert!(arenas.iter().any(|row| row.arena == workshop));
+}
+
 /// Whoever opens windows by this list must not go blind because the files of
 /// one Project are wrong.
 #[test]

@@ -741,6 +741,44 @@ fn a_start_on_an_arena_that_is_away_or_goes_away_in_it_was_certainly_none() {
     assert!(commands[0] > 5, "a start has {commands:?} commands");
 }
 
+/// Not the daemon dies but the Arena goes, at any command of a start: what
+/// that start had left goes once the Arena is back.
+#[test]
+fn an_arena_lost_in_a_start_keeps_no_second_token_once_it_is_back() {
+    let mut beside = 0;
+    for left in 0.. {
+        let scratch = Scratch::new("far");
+        let far = far(&scratch);
+        let leaves = Rc::new(Leaves(far.clone(), std::cell::Cell::new(u32::MAX)));
+        let time = Rc::new(std::cell::Cell::new(std::time::Duration::ZERO));
+        let clock = Rc::clone(&time);
+        let contacts = Contacts::by_clock(Rc::new(move || clock.get()));
+        let work = far.path("work").parent().unwrap().to_owned();
+        let way = contacts.watch(&triton(), Rc::clone(&leaves) as _, Some(work));
+        let mut stage = stage_by(scratch, far, way, contacts.clone());
+        let id = id(42);
+        stage.launching.start(&triton(), &id, &spec(&id)).unwrap();
+        stage.mux.end(&triton(), &id);
+        while contacts.turn().is_some() {}
+
+        leaves.1.set(left);
+        let again = stage.launching.start(&triton(), &id, &spec(&id));
+        if again.is_ok() {
+            assert!(left >= 5, "a second start has {left} commands");
+            break;
+        }
+        beside += usize::from(tokens_there(&stage, &id).len() > 1);
+
+        leaves.1.set(u32::MAX);
+        for _ in 0..3 {
+            time.set(time.get() + maykr_api::AWAY);
+            while contacts.turn().is_some() {}
+        }
+        assert_eq!(tokens_there(&stage, &id), ["token"], "gone after {left}");
+    }
+    assert!(beside > 0, "no start ever left a second token");
+}
+
 /// Notes how much time each command was given.
 struct Timed(FarArena, std::cell::RefCell<Vec<std::time::Duration>>);
 
