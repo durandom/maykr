@@ -27,10 +27,14 @@ pub const LIST_FIELDS: &[&str] = &[
     "assigned",
     "owner",
     STEERING,
+    WORK,
 ];
 
 /// The field that says what steering makes of a bead.
 pub const STEERING: &str = "steering";
+
+/// The field that says what stands in the way of a bead, in one word.
+pub const WORK: &str = "work";
 
 /// The columns `steering` stands for.
 pub const STEERING_COLUMNS: &[&str] = &["would_run", "go", "hold", "blocked_by"];
@@ -382,7 +386,7 @@ pub static COMMANDS: &[Command] = &[
             Flag::value(
                 "fields",
                 "a,b",
-                "More columns: parent, labels, dependencies, assigned, owner, steering",
+                "More columns: parent, labels, dependencies, assigned, owner, steering, work (held, at work, may run, waits or without a go, as the HUD groups them)",
             ),
         ],
         examples: &[
@@ -397,7 +401,7 @@ pub static COMMANDS: &[Command] = &[
                 label: p.opt("label").map(str::to_owned),
                 parent: p.typed_opt("parent")?,
                 assigned: p.typed_opt("assigned")?,
-                steering: fields.contains(&STEERING),
+                steering: fields.contains(&STEERING) || fields.contains(&WORK),
                 limit: limit(p)?,
             })
         },

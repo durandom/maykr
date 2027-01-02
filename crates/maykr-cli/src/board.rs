@@ -21,7 +21,7 @@ use serde_json::{Value, json};
 
 use crate::args::Parsed;
 use crate::render::{Ctx, ROW_CLIP, at};
-use crate::toon::{Cell, Toon, clip};
+use crate::toon::{Cell, Toon, clip, span};
 
 pub const WORD: &str = "board";
 
@@ -36,8 +36,14 @@ const NOT_READ: &str = "not read";
 /// Why there is no board.
 pub enum Stop {
     /// The daemon said something else, a refusal for one: that is the answer.
-    Said(Response),
+    Said(Box<Response>),
     Lost(TransportError),
+}
+
+impl Stop {
+    fn said(answer: Response) -> Self {
+        Self::Said(Box::new(answer))
+    }
 }
 
 /// What is not known of a Project, each thing in a sentence.
@@ -75,7 +81,7 @@ impl Asks<'_> {
         self.envelope.request.verb = verb;
         match self.transport.call(self.envelope) {
             Ok(Response::Done(reply)) => Ok(reply),
-            Ok(refused) => Err(Stop::Said(refused)),
+            Ok(refused) => Err(Stop::said(refused)),
             Err(lost) => Err(Stop::Lost(lost)),
         }
     }
@@ -95,7 +101,7 @@ impl Asks<'_> {
             self.left -= 1;
             match self.ask(Verb::Show { bead: bead.clone() })? {
                 Reply::Bead(text) => read.texts.insert(bead, *text),
-                other => return Err(Stop::Said(Response::Done(other))),
+                other => return Err(Stop::said(Response::Done(other))),
             };
         }
         Ok(())
@@ -108,15 +114,15 @@ impl Asks<'_> {
             Reply::Inbox { items } => items,
             Reply::Mail { .. } => {
                 read.session = true;
-                self.from_the_beads(read)?
+                self.marked_beads(read)?
             }
-            other => return Err(Stop::Said(Response::Done(other))),
+            other => return Err(Stop::said(Response::Done(other))),
         };
         read.inbox = state::waiting(items, &read.beads);
         Ok(())
     }
 
-    fn from_the_beads(&mut self, read: &mut Read) -> Result<Vec<InboxView>, Stop> {
+    fn marked_beads(&mut self, read: &mut Read) -> Result<Vec<InboxView>, Stop> {
         let Some(project) = read.project.clone() else {
             return Ok(Vec::new());
         };
@@ -151,12 +157,15 @@ impl Asks<'_> {
                 read.sessions = sessions;
                 read.looked = true;
             }
-            Ok(other) => return Err(Stop::Said(Response::Done(other))),
+            Ok(other) => return Err(Stop::said(Response::Done(other))),
             // Nothing else hangs on them: the rest is said all the same.
-            Err(Stop::Said(Response::Refused(error))) => {
-                read.gaps.push(format!("the sessions: {}", error.message));
-            }
-            Err(other) => return Err(other),
+            Err(Stop::Said(said)) => match *said {
+                Response::Refused(error) => {
+                    read.gaps.push(format!("the sessions: {}", error.message));
+                }
+                other => return Err(Stop::said(other)),
+            },
+            Err(lost) => return Err(lost),
         }
         Ok(())
     }
@@ -165,14 +174,14 @@ impl Asks<'_> {
     fn project(&mut self) -> Result<Read, Stop> {
         let beads = match self.ask(all())? {
             Reply::Beads { beads, .. } => beads,
-            other => return Err(Stop::Said(Response::Done(other))),
+            other => return Err(Stop::said(Response::Done(other))),
         };
         // Where none is named it is the one of the Session, or the only one there is.
         let project = match self.envelope.request.project.clone() {
             Some(project) => Some(project),
             None => match self.ask(Verb::Home {})? {
                 Reply::Home(home) => home.projects.into_iter().next(),
-                other => return Err(Stop::Said(Response::Done(other))),
+                other => return Err(Stop::said(Response::Done(other))),
             },
         };
         let mut read = Read {
@@ -335,6 +344,23 @@ pub fn board(
             }
         }
     }
+    let here = |row: &&SessionRow| Some(&row.seat.project) == read.project.as_ref();
+    let running = read
+        .sessions
+        .iter()
+        .filter(here)
+        .filter(|row| state::runs(row));
+    let sessions: Vec<Value> = running
+        .map(|row| {
+            json!({
+                "seat": row.seat,
+                "state": state::agent(row, read.inbox.iter()).word(),
+                "says": maykr_view::sessions::does(row),
+                "for_ms": maykr_view::sessions::held(row),
+                "arena": row.arena,
+            })
+        })
+        .collect();
     let agents = read.project.as_ref().filter(|_| read.looked);
     let agents = agents.map(|project| board::at_work(project, &read.inbox, &read.sessions));
     Ok(Board(json!({
@@ -345,6 +371,7 @@ pub fn board(
         // Questions about what is done stand on no line of the list.
         "asked_when_done": look.asked_when_done(),
         "agents_at_work": agents,
+        "agents": sessions,
         "missions": missions,
         "single_tasks": { "open": open, "at_work": works },
         "folded": { "cleared": found.cleared, "single_tasks": found.single },
@@ -450,6 +477,22 @@ impl Board {
             let says = format!("{} open, {works} at work", count(&single["open"]));
             out.plain(0, "single_tasks", says);
         }
+        let agents = many(&board["agents"]);
+        if !agents.is_empty() {
+            let row = |agent: &Value| {
+                let held = agent["for_ms"].as_u64().map(span);
+                vec![
+                    Cell::text(word(agent, "state")),
+                    Cell::text(word(agent, "seat")),
+                    Cell::text(word(agent, "says")),
+                    Cell::maybe(held),
+                    Cell::text(word(agent, "arena")),
+                ]
+            };
+            let rows: Vec<Vec<Cell>> = agents.iter().map(row).collect();
+            let fields = ["state", "seat", "says", "for", "arena"];
+            out.table(0, "agents", &fields, &rows);
+        }
         // The same question again with one flag more.
         let mut asked = WORD.to_owned();
         for flag in ["cleared", "single", "full"] {
@@ -508,8 +551,10 @@ pub fn page(
     // The bead itself is there, whatever becomes of the rest.
     Some(match read_page(&mut asks, bead) {
         Ok(page) => page,
-        Err(Stop::Said(Response::Refused(error))) => Page::unknown(&error.message),
-        Err(Stop::Said(Response::Done(_))) => Page::unknown("the daemon said something else"),
+        Err(Stop::Said(said)) => match *said {
+            Response::Refused(error) => Page::unknown(&error.message),
+            Response::Done(_) => Page::unknown("the daemon said something else"),
+        },
         Err(Stop::Lost(why)) => Page::unknown(&why.to_string()),
     })
 }
@@ -576,6 +621,9 @@ fn read_page(asks: &mut Asks, bead: &BeadView) -> Result<Page, Stop> {
         let written = says.written?;
         Some(json!({ "written": written, "done_since": says.since }))
     });
+    let waited = look.related(&bead.id).into_iter();
+    let waited = waited.filter(|(how, _)| *how == page::WAITED_FOR_BY);
+    let waited: Vec<BeadId> = waited.map(|(_, bead)| bead).collect();
     let plan = page::plan(bead);
     let parts = [
         ("what", plan.what),
@@ -625,6 +673,8 @@ fn read_page(asks: &mut Asks, bead: &BeadView) -> Result<Page, Stop> {
         "call": look.call(row, &SeatAddress::to_string),
         "settle_with": settle,
         "notice": look.has_note(&bead.id),
+        "waited_for_by": waited,
+        "no_answer_from": page::owes(&bead.comments).and_then(|asked| asked.to.as_ref()),
         "agreed": agreed(&look, row),
         "lacks": lacks,
         "plan_does_not_say": unsaid,
@@ -678,6 +728,11 @@ impl Page {
         if page["notice"] == true {
             out.plain(1, "notice", "yes, it stands under metadata as inbox.<n>");
         }
+        let waited = words(&page["waited_for_by"]);
+        if !waited.is_empty() {
+            out.list(1, "waited_for_by", &waited);
+        }
+        out.maybe(1, "no_answer_from", page["no_answer_from"].as_str());
         out.maybe(1, "agreed", page["agreed"].as_str());
         for key in ["lacks", "plan_does_not_say"] {
             let says = words(&page[key]);

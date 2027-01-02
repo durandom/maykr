@@ -901,6 +901,9 @@ fn beads(out: &mut Toon, hints: &mut Vec<String>, total: u32, beads: &[BeadRow],
                     "labels" => joined(&bead.labels),
                     "dependencies" => joined(&bead.dependencies),
                     "assigned" => Cell::maybe(bead.assigned.as_ref()),
+                    commands::WORK => {
+                        Cell::maybe(maykr_view::work::group(bead).map(|group| group.title()))
+                    }
                     _ => Cell::maybe(bead.owner.as_ref()),
                 });
             }

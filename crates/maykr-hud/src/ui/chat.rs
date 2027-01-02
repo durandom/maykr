@@ -76,7 +76,7 @@ pub fn log(frame: &mut Frame, area: Rect, hud: &Hud, bead: &BeadView, seen: &mut
     let detail = hud.detail.as_ref().filter(|(of, ..)| *of == bead.id);
     let detail = detail.and_then(|(_, _, told)| told.as_ref().ok());
     let questions = detail.map_or(&[][..], |detail| &detail.questions);
-    for question in questions.iter().filter(|q| q.state == BeadState::Closed) {
+    for question in questions.iter().filter(|q| page::is_settled(q)) {
         let answer = question.metadata.get(maykr_core::steering::ANSWER);
         let answer = answer.map_or("closed without an answer", String::as_str);
         lines.push(Line::styled("Your call", bold(ORANGE)));

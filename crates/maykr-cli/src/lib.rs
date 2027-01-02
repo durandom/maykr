@@ -381,7 +381,7 @@ fn answered(
             match board::board(&mut envelope, transport, &parsed) {
                 Ok(board) if json => return Output::ok(board.json()),
                 Ok(board) => return Output::ok(board.toon(&ctx)),
-                Err(board::Stop::Said(other)) => (Ok(other), None),
+                Err(board::Stop::Said(other)) => (Ok(*other), None),
                 Err(board::Stop::Lost(why)) => (Err(why), None),
             }
         }

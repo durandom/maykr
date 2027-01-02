@@ -1,6 +1,6 @@
 #!/bin/sh
-# The check: format, lints with warnings as errors, tests, backend names, build
-# settings, and these scripts themselves.
+# The check: format, lints with warnings as errors, tests, backend names, a HUD
+# that works nothing out by itself, build settings, and these scripts themselves.
 # Runs the same on a developer machine and in CI.
 #
 #   sh scripts/check.sh          the everyday check: every test that needs no
@@ -59,6 +59,8 @@ sh scripts/in-memory-tmp.sh cargo test --workspace --locked "$@" || code=$?
 }
 sh scripts/check-backend-names.sh
 sh scripts/check-backend-names.test.sh
+sh scripts/check-hud-view.sh
+sh scripts/check-hud-view.test.sh
 sh scripts/build-settings.test.sh
 sh scripts/check.test.sh
 # These wait on the clock, and the last one builds the programs once more.

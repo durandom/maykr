@@ -792,9 +792,9 @@ fn one_go_for_a_mission_is_one_row_and_needs_every_open_task_agreed_to() {
     agrees(&w, &w.one, 30);
     // The Mission lacks a mark below. The task has all of its own.
     let beads = |w: &World| -> Vec<BeadId> { rows(w).into_iter().map(|row| row.bead).collect() };
-    assert_eq!(beads(&w), [w.one.clone()]);
+    assert_eq!(beads(&w), std::slice::from_ref(&w.one));
     agrees(&w, &w.two, 40);
-    assert_eq!(beads(&w), [w.mission.clone()]);
+    assert_eq!(beads(&w), std::slice::from_ref(&w.mission));
 }
 
 /// The head of `one` was reported, and the gate judged it green at second 20.

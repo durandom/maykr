@@ -6,7 +6,7 @@
 
 use maykr_api::{AffectedView, BeadRow, BeadView, BriefingView, InboxView, SteeringView};
 use maykr_core::steering::{Action, is_reserved_metadata};
-use maykr_core::{BeadState, ChangeKind, InboxKind};
+use maykr_core::{BeadState, ChangeKind};
 use ratatui::Frame;
 use ratatui::crossterm::event::KeyCode;
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
@@ -1011,11 +1011,7 @@ fn draw_inbox(frame: &mut Frame, area: Rect, hud: &Hud, seen: &mut Seen) {
     let (list, text) = panes(area, 50);
     let items = hud.inbox();
     let line = |(at, item): (usize, &&InboxView)| {
-        let color = if item.kind == InboxKind::Decision {
-            YELLOW
-        } else {
-            MUTED
-        };
+        let color = if state::asks(item) { YELLOW } else { MUTED };
         let line = Line::from(vec![
             Span::styled(format!("{:<8} ", item.kind.as_str()), fg(color)),
             Span::styled(format!("{}  ", item.project), fg(BLUE)),

@@ -20,7 +20,7 @@ use maykr_core::onboarding::is_onboarding;
 use maykr_core::protocol::INBOX;
 use maykr_core::steering::{Action, is_reserved_label};
 use maykr_core::{
-    BeadId, Change, ChangeSeq, InboxKind, ProjectKey, RoleName, SeatAddress, SummonId, Timestamp,
+    BeadId, Change, ChangeSeq, ProjectKey, RoleName, SeatAddress, SummonId, Timestamp,
 };
 use ratatui::crossterm::event::KeyCode;
 
@@ -2281,7 +2281,7 @@ impl Hud {
         let Some(item) = self.item() else {
             return;
         };
-        if item.kind != InboxKind::Decision {
+        if !state::asks(item) {
             self.message = Some("This asks for no answer: `d` takes it off the list.".to_owned());
             return;
         }
@@ -2300,7 +2300,7 @@ impl Hud {
         let same: Vec<&InboxView> = inbox
             .filter(|other| (&other.project, &other.bead) == (&project, &bead))
             .collect();
-        let decision = same.iter().any(|item| item.kind == InboxKind::Decision);
+        let decision = same.iter().any(|item| state::asks(item));
         let notes = same.iter().map(|item| item.text.clone()).collect();
         let kind = Kind::Dismiss { notes, decision };
         let title = self.title(&bead);

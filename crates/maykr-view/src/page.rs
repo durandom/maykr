@@ -10,6 +10,9 @@ use maykr_core::{
 use crate::Look;
 use crate::board::{self, Section};
 
+/// How a bead hangs together with one that waits for it.
+pub const WAITED_FOR_BY: &str = "waited for by";
+
 /// A metadata entry that says something.
 pub fn entry<'a>(bead: &'a BeadView, key: &str) -> Option<&'a str> {
     let text = bead.metadata.get(key).map(String::as_str);
@@ -164,7 +167,7 @@ impl<'a> Look<'a> {
         }
         let waiting = self.beads.iter();
         let waiting = waiting.filter(|row| row.dependencies.contains(bead));
-        related.extend(waiting.map(|row| ("waited for by", row.id.clone())));
+        related.extend(waiting.map(|row| (WAITED_FOR_BY, row.id.clone())));
         let below = self.beads.iter();
         let below = below.filter(|row| row.parent.as_ref() == Some(bead));
         related.extend(below.map(|row| ("below", row.id.clone())));

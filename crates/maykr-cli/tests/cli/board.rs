@@ -213,6 +213,43 @@ fn show_says_where_a_mission_stands() {
     assert!(shown.contains(&expected), "{shown}");
 }
 
+/// What the HUD has in its other views: who is at it, the groups of the work, what hangs
+/// together with a bead and an order nobody answered.
+#[test]
+fn what_the_other_views_show_is_said_too() {
+    let m = mission();
+    m.w.sentinel_at_work(&m.one);
+    let (one, two) = (m.one.as_str(), m.two.as_str());
+    m.w.slayer(&["dep", "add", two, one]);
+    let said = board(&m.w, &[]);
+    let agent = format!(
+        "agents[1]{{state,seat,says,for,arena}}:\n  ready,{},is idle,0s,triton\n",
+        sentinel(&m.one)
+    );
+    assert!(said.contains(&agent), "{said}");
+
+    let listed = m.w.toon(&m.w.slayer, &["list", "--fields", "work"]);
+    assert!(listed.contains("{id,kind,state,title,work}"), "{listed}");
+    assert!(listed.contains("Add the workspace,At work\n"), "{listed}");
+    let waits = "Add the check,Waits for another bead\n";
+    assert!(listed.contains(waits), "{listed}");
+
+    m.w.slayer(&[
+        "post",
+        &sentinel(&m.one).to_string(),
+        "How far?",
+        "--about",
+        one,
+    ]);
+    let shown = m.w.toon(&m.w.slayer, &["show", one]);
+    assert!(
+        shown.contains(&format!("\n  waited_for_by[1]: {two}\n")),
+        "{shown}"
+    );
+    let open = format!("\n  no_answer_from: {}\n", sentinel(&m.one));
+    assert!(shown.contains(&open), "{shown}");
+}
+
 /// What stands still has a line, and only then nothing is said to stand still.
 #[test]
 fn waits_names_what_lacks_only_the_go() {
